@@ -391,7 +391,10 @@ describe('a database too full even to say a chapter waits', () => {
 			expect(warn).toHaveBeenCalledTimes(1);
 			expect(row(n.entry(2))).toMatchObject({ state: 'downloading' });
 			refusing = false;
+			// A pass that threw is followed by a longer wait (engine/lane.ts): not yet.
 			await vi.advanceTimersByTimeAsync(3000);
+			expect(row(n.entry(2))).toMatchObject({ state: 'downloading' });
+			await vi.advanceTimersByTimeAsync(30_000);
 			expect(row(n.entry(2))).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
 			expect(asked).toHaveLength(1);
 		} finally {

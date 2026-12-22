@@ -92,7 +92,7 @@ class KeepQueueTest {
 	}
 
 	@Test
-	fun `a failure is tried three more times, waiting longer, while the queue moves on`() {
+	fun `a failure is tried three times in all, waiting longer, while the queue moves on`() {
 		val q = KeepQueue()
 		q.pick(zen, "ZEN", plan(item(1), item(2)), null, now)
 		val first = (q.next(KeepQueue.NET_WIFI, plenty, now) as Decision.Copy).item
@@ -109,6 +109,8 @@ class KeepQueueTest {
 			assertTrue(wait > 0)
 		}
 		assertTrue(first.failed)
+		// Three tries in all, as the computer's queue counts them (MAX_TRIES).
+		assertEquals(3, first.tries)
 		assertEquals(Decision.Idle, q.next(KeepQueue.NET_WIFI, plenty, now))
 		val state = JSONObject(q.stateJson(zen, plenty, KeepQueue.NET_WIFI, null))
 		assertEquals("failed", state.getJSONObject("series").getJSONObject("12").getJSONObject("items").getJSONObject("1").getString("s"))
@@ -490,8 +492,8 @@ class KeepQueueTest {
 		val q = KeepQueue()
 		q.pick(zen, "ZEN", plan(item(7)), null, now)
 		q.local(listOf(7), listOf(mine(7)))
-		for (i in q.queue.toList()) repeat(4) { q.failed(i, KeepQueue.REASON_ERROR, now) }
-		assertTrue(q.queue.all { it.failed && it.tries == 4 })
+		for (i in q.queue.toList()) repeat(3) { q.failed(i, KeepQueue.REASON_ERROR, now) }
+		assertTrue(q.queue.all { it.failed && it.tries == 3 })
 		q.retryLocal(listOf(7))
 		assertEquals(listOf(true, false), q.queue.map { it.failed })
 	}

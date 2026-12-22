@@ -24,8 +24,8 @@ import org.json.JSONObject
  *   that does not fit, under the LIMIT or above the 2 GB the app always
  *   leaves free, and waits; nothing kept is ever removed to make room, and
  *   removing anything lets it go on ([next]).
- * - **A failed item is tried again by itself**, three times, waiting longer
- *   each time, and again whenever its computer answers after being away
+ * - **A failed item is tried again by itself**, three tries in all as the
+ *   computer's queue counts them (`MAX_TRIES`), waiting longer each time, and again whenever its computer answers after being away
  *   ([answered]); the queue moves on meanwhile. Gone from the computer (a
  *   404) is not tried again.
  * - **THE FILE CHANGED is a routine re-copy**, never a failure ([changed]):
@@ -466,8 +466,8 @@ class KeepQueue {
 
 	/**
 	 * [item] did not copy. Gone (a 404) is final at once; anything else is
-	 * tried again after [BACKOFF_MS], three times, then marked failed with
-	 * its reason.
+	 * tried again after each of [BACKOFF_MS], then marked failed with its
+	 * reason: three tries in all, as the computer's queue (`MAX_TRIES`).
 	 */
 	fun failed(item: Queued, reason: String, now: Long) {
 		if (item !in queue) return
@@ -841,8 +841,8 @@ class KeepQueue {
 		const val REASON_APK = "apk"
 		const val REASON_CHECK = "check"
 
-		/** The waits between tries: 30 s, 2 min, 8 min; the fourth failure is final. */
-		val BACKOFF_MS = longArrayOf(30_000, 120_000, 480_000)
+		/** The waits between tries: 30 s, then 2 min; the third failure is final. */
+		val BACKOFF_MS = longArrayOf(30_000, 120_000)
 
 		/** `which` for a whole series. */
 		const val ALL = "all"

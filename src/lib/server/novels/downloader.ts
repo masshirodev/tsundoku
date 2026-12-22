@@ -20,6 +20,7 @@ import {
 	type QueueRow
 } from '../engine/queue.ts';
 import { edition, hasDisk } from '../edition.ts';
+import { settleTry, startLane, type Lane } from '../engine/lane.ts';
 import { fits, isFull, readRoom, type Room } from '../../web/room.ts';
 import { mihonFolderName } from '../../import/mihon-plan.ts';
 import {
@@ -545,12 +546,11 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
 			arrived.push(await fetchChapter(p, { ...j, id: j.entryId }, p.lang, image));
 			mark.run(1, j.entryId);
 		} catch (err) {
-			if (offline()) {
-				waitFor(j.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
-				break;
-			}
+			// No network is no fault of the chapter's: it waits, and so does the rest of the batch.
+			const down = offline();
 			const f = err instanceof NovelDownloadError ? err.failure : 'source';
-			failed(j.entryId, f, (err as Error).message, d.now(), d.db);
+			settleTry(j, f, (err as Error).message, down ? 'down' : null, d.now(), d.db);
+			if (down) break;
 		}
 	}
 	if (arrived.length === 0) return 0;
@@ -575,9 +575,6 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
 }
 
 // ---- in a tab and on THIS PHONE -----------------------------------------------------------
-
-/** How long a chapter waits for a network that went while it was asked for. */
-const DOWN_WAIT_MS = 30_000;
 
 /**
  * What a chapter adds to a book, until the book's own say more. Not
@@ -699,57 +696,34 @@ export async function runNovelOnce(d: NovelDeps): Promise<number> {
 
 // ---- running in the app -----------------------------------------------------------------
 
-let loop: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-
 /** As the engine's worker waits (engine/worker.ts), on THIS PHONE too. */
 const siteWaits: NovelWaits = { room: () => readRoom(), online: () => navigator.onLine !== false };
 
 /**
- * Starts the novel downloader in the app, once, beside the engine's
- * (engine/run.ts). [onArrived] gets the files that landed: attached at once
- * (engine/run.ts).
+ * Starts the novel downloader in the app, once a process, beside the engine's
+ * (engine/run.ts), in the lanes' one shell (engine/lane.ts). [onArrived] gets
+ * the files that landed: attached at once (engine/run.ts).
  */
 export function startNovelWorker(
 	library: string,
 	onArrived: (files: string[]) => void,
 	db: Database.Database = getDb()
-): void {
-	if (loop || running) return;
-	recover(db, SOURCE_KINDS.lnreader);
+): Lane {
 	const d: NovelDeps = {
 		db,
 		library,
 		now: Date.now,
 		...(hasDisk(edition()) ? {} : { waits: siteWaits })
 	};
-	/** A pass ended without settling its rows: a full database refused even that. */
-	let unsettled = false;
-	const tick = async () => {
-		running = true;
-		try {
-			if (unsettled) recover(db, SOURCE_KINDS.lnreader);
-			unsettled = false;
+	return startLane({
+		name: 'novel downloader',
+		recover: () => recover(db, SOURCE_KINDS.lnreader),
+		pass: async () => {
 			const written: string[] = [];
 			d.arrived = (file) => written.push(file);
 			if ((await runNovelOnce(d)) > 0) onArrived(written);
-		} catch (err) {
-			unsettled = d.waits !== undefined;
-			console.warn(`tsundoku: novel downloader: ${(err as Error).message}`);
-		} finally {
-			running = false;
-			loop = setTimeout(() => void tick(), 3000);
-			loop.unref();
 		}
-	};
-	loop = setTimeout(() => void tick(), 1000);
-	loop.unref();
-	const stop = () => {
-		if (loop) clearTimeout(loop);
-		loop = null;
-	};
-	process.once('SIGTERM', stop);
-	process.once('SIGINT', stop);
+	});
 }
 
 // ---- the series screen ------------------------------------------------------------------

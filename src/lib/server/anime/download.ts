@@ -21,15 +21,8 @@ import type { Kind } from '../../library/kinds.ts';
 import { wantPictures } from './pictures.ts';
 import { keptOf } from '../../settings/catalog.ts';
 import { EngineError, engineDownSince } from '../engine/client.ts';
-import {
-	DOWN_WAIT_MS,
-	failed,
-	isPaused,
-	nextUp,
-	queueRows,
-	recover,
-	waitFor
-} from '../engine/queue.ts';
+import { isPaused, nextUp, queueRows, recover } from '../engine/queue.ts';
+import { settleTry, startLane, type Lane } from '../engine/lane.ts';
 import { parseAnimeKey, type DownloadState } from '../../library/downloads.ts';
 import {
 	episodeNfo,
@@ -592,47 +585,32 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 		// mark set during this try counts: an older one may outlive it, since a
 		// list that times out or a source with no extension clears nothing
 		// (doc/ANIME.md, "Downloading").
-		if (f === 'down' || (f === 'source' && (engineDownSince() ?? -Infinity) >= began))
-			waitFor(job.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
-		else failed(job.entryId, f, (err as Error).message, d.now(), d.db);
+		const down = f === 'down' || (f === 'source' && (engineDownSince() ?? -Infinity) >= began);
+		settleTry(job, f, (err as Error).message, down ? 'down' : null, d.now(), d.db);
 		return 0;
 	}
 }
 
-let loop: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-
-/** The episode lane, started beside the chapter and novel workers (engine/run.ts). */
+/**
+ * The episode lane, started beside the chapter and novel workers
+ * (engine/run.ts), once a process, in the lanes' one shell (engine/lane.ts).
+ */
 export function startAnimeWorker(
 	library: string,
 	onArrived: (files: string[]) => void,
 	db: Database.Database = getDb()
-): void {
-	if (loop || running) return;
-	recover(db, 'anime');
+): Lane {
 	const d: AnimeDeps = { db, library, now: Date.now };
-	const tick = async () => {
-		running = true;
-		try {
+	return startLane({
+		name: 'episode downloader',
+		recover: () => recover(db, 'anime'),
+		pass: async () => {
 			const written: string[] = [];
 			d.arrived = (file) => written.push(file);
 			if ((await runAnimeOnce(d)) > 0) onArrived(written);
-		} catch (err) {
-			console.warn(`tsundoku: episode downloader: ${(err as Error).message}`);
-		} finally {
-			running = false;
-			loop = setTimeout(() => void tick(), 3000);
-			loop.unref();
-		}
-	};
-	loop = setTimeout(() => void tick(), 1500);
-	loop.unref();
-	const stop = () => {
-		if (loop) clearTimeout(loop);
-		loop = null;
-	};
-	process.once('SIGTERM', stop);
-	process.once('SIGINT', stop);
+		},
+		firstMs: 1500
+	});
 }
 
 /** Episodes written and not imported yet: a restart dropped their import. */

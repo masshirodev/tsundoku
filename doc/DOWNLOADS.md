@@ -25,7 +25,7 @@ downloads](#where-each-edition-downloads) says.
 | What stops it          | PAUSE                                        | PAUSE; no tab open; no network or no engine; no room              | PAUSE; the LIMIT; mobile data; no network; six hours a day in the background           |
 | How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | 1 item of the one queue, a page at a time                                              |
 | No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | the same, under the LIMIT or 2 GB free                                                 |
-| Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 4, 30 s, 2 min and 8 min apart                                        |
+| Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 3, 30 s then 2 min apart                                              |
 | No engine answering    | it waits 30 s, with no try spent             | the same                                                          | the same                                                                               |
 | Taking one chapter off | delete the file in the folder, and scan      | SELECT › REMOVE FILE                                              | SELECT › REMOVE FILE                                                                   |
 | DELETE a series        | its files go to the trash folder             | its files are erased                                              | erased                                                                                 |
@@ -360,6 +360,50 @@ QUEUED with `failure = 'down'`, its tries untouched, and is asked again in
 computer as in a tab and on THIS PHONE, so a restart fails no queue. An
 episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). No room
 on a computer is still a try: nothing there reads the room before a chapter.
+
+**Every lane runs in one shell** (`src/lib/server/engine/lane.ts`): the chapter
+worker, the novel worker and the episode lane. Each brings its pass and the
+rows it recovers; the shell brings the rest, the same for all three:
+
+- **The rows a stopped process left DOWNLOADING go back to the queue** before
+  the first pass, each lane its own, and again after a pass that threw, which
+  may not have settled its rows (the database refused even that). A chapter
+  worker's pass ends only when every chapter it started has, so nothing still
+  being written is put back.
+- **A pass that throws is logged and the next waits 30 s** (`AFTER_THROW_MS`):
+  the disk or the database, most likely, which three seconds won't have
+  mended. Otherwise a pass every 3 s; the first a second after the start (the
+  episode lane's a second and a half).
+- **One lane of a kind runs in a process.** A second start, which a dev
+  server's reload makes with a fresh module, stops the first, waits for its
+  pass to end, and only then recovers. SIGTERM, SIGINT and
+  `sveltekit:shutdown` stop every lane.
+- **Every lane's failure lands in one place** (`settleTry`): a wait, which
+  spends no try, or a try counted with its backoff. What waits is each kind's
+  to say:
+
+| Lane                         | Edition           | Waits, with no try spent                                                                         |
+| ---------------------------- | ----------------- | ------------------------------------------------------------------------------------------------ |
+| Chapters (`worker.ts`)       | every one         | an engine not answering (`'down'`, 30 s)                                                         |
+|                              | a tab             | no network (`'down'`); no room, or a write refused for it (`'full'`)                             |
+| Novels (`novels/downloader`) | a tab, THIS PHONE | no network (`'down'`, the batch stops); no room (`'full'`)                                       |
+| Episodes (`anime/download`)  | self-hosted       | an engine not answering; a source's failure when the engine's mark was set during this try       |
+| The phone round              | THIS PHONE        | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's |
+
+The phone round is no timer: the app downloads, and `syncPhone` asks it at the
+start, while a screen listens and after every press. It takes the shell's
+guard and stop, and its failures land in `settleTry`, but no pass every 3 s.
+
+**A download's page in a tab has a time limit**, 180 s from the ask to its
+last byte (`PAGE_WAIT_MS`, `worker.ts`), after which it is the source's try. One
+limit on the whole, not on a quiet spell: the port answers a call whole or not
+at all (`web/engine-port.js`), and a download's call waits behind every
+reader's page and up to twelve pictures or slices (`web/engine-queue.js`).
+Longer than the port's own wait for an engine that is starting (120 s), so a
+starting engine fails as not answering, with no try. A page given up is not
+taken out of the engine's line, since neither the port nor the line reads a
+signal: it is fetched when its turn comes and its answer dropped, one turn of
+the line the lane loses behind its next try.
 
 **The device's backup carries the library's own keys and URLs**, never the
 source's new ones, and a series' folder title is fixed at its first download

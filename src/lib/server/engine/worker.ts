@@ -37,7 +37,6 @@ import {
 } from './device.ts';
 import {
 	backoffMs,
-	DOWN_WAIT_MS,
 	failed,
 	isPaused,
 	nextUp,
@@ -46,9 +45,11 @@ import {
 	roomCame,
 	setPaused,
 	waitFor,
-	type QueueRow
+	type QueueRow,
+	type Wait
 } from './queue.ts';
 import { edition } from '../edition.ts';
+import { guardOnce, settleTry, startLane, type Lane } from './lane.ts';
 import { fits, isFull, readRoom, UNKNOWN_CHAPTER, type Room } from '../../web/room.ts';
 import { bookOrigin, entryOriginSql } from '../season-facts.ts';
 import { sourceSays } from '../series-edit.ts';
@@ -546,14 +547,53 @@ const infoOf = (
 const DOWNLOAD_HEADER = 'x-tsundoku-download';
 
 /**
+ * How long a download's page may take in a tab, from the ask to its last byte,
+ * before the try is counted. One limit on the whole, not on a quiet spell: the
+ * port answers a call whole or not at all (web/engine-port.js), so nothing
+ * comes before the end, and a download's call waits behind every reader's page
+ * and some pictures and slices of video (web/engine-queue.js). Longer than the
+ * port's own wait for an engine that is starting (`STARTING_WAIT_MS`, 120 s),
+ * so a starting engine fails as the port says (not answering) and is no try.
+ *
+ * Nothing reaches the call when it is given up: the port reads no signal and
+ * the engine's line has no way to take a call out. An abandoned page is still
+ * fetched when its turn comes and its answer dropped; what the lane loses is
+ * that one turn of the line, behind the next try's.
+ */
+export const PAGE_WAIT_MS = 180_000;
+
+/**
  * A page's bytes. In a tab, where one line leads to the engine, a page of the
  * engine's own is asked for as a download, behind whatever the reader waits
  * for; the line takes the header off. Anything else is `fetchProxied`'s.
  */
-async function fetchPage(url: string, behind: boolean): Promise<Uint8Array> {
+export async function fetchPage(
+	url: string,
+	behind: boolean,
+	waitMs = PAGE_WAIT_MS
+): Promise<Uint8Array> {
 	const path = behind ? engineMediaPath(url) : null;
 	if (!path) return (await fetchProxied(url)).bytes;
 	const address = `${(process.env.ENGINE_URL ?? '').replace(/\/$/, '')}${path}`;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, refuse) => {
+		timer = setTimeout(
+			() =>
+				// The source's try, not the engine's wait: an engine that is down
+				// says so itself, sooner than this.
+				refuse(new EngineError(`The page didn’t come in ${waitMs / 1000} s`, 'source')),
+			waitMs
+		);
+		timer.unref?.();
+	});
+	try {
+		return await Promise.race([pageAt(address), late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+async function pageAt(address: string): Promise<Uint8Array> {
 	let res: Response;
 	try {
 		res = await fetch(address, {
@@ -909,7 +949,10 @@ export async function runOnce(d: Deps): Promise<number> {
 	const mark = d.db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`);
 	for (const j of jobs) mark.run(j.entryId);
 	let done = 0;
-	await Promise.all(
+	// Every chapter of the pass ends before the pass does, even when one could not
+	// settle its row: the shell puts back what a thrown pass left DOWNLOADING, and
+	// must not put back one still being written.
+	const ends = await Promise.allSettled(
 		jobs.map(async (j) => {
 			try {
 				const file = await downloadChapter(j.entryId, d);
@@ -918,42 +961,41 @@ export async function runOnce(d: Deps): Promise<number> {
 				done++;
 			} catch (err) {
 				const f = err instanceof EngineError ? err.failure : 'source';
+				let wait: Wait | null = null;
 				if (d.waits && isFull(err)) {
 					refusedAt = (await d.waits.room())?.free ?? 0;
-					waitFor(j.entryId, 'full', 0, d.db);
+					wait = 'full';
 				} else if (f === 'down' || (d.waits && !d.waits.online()))
 					// No engine is no fault of the chapter's, in every edition: an
 					// engine restarting for an update would otherwise fail a whole
 					// queue in three tries. No network is the tab's to say.
-					waitFor(j.entryId, 'down', d.now() + DOWN_WAIT_MS, d.db);
-				else failed(j.entryId, f, (err as Error).message, d.now(), d.db);
+					wait = 'down';
+				settleTry(j, f, (err as Error).message, wait, d.now(), d.db);
 			}
 		})
 	);
 	if (done > 0) nameWritten(d, true);
+	const refused = ends.find((e) => e.status === 'rejected');
+	if (refused) throw refused.reason;
 	return done;
 }
 
 // ---- running in the app -----------------------------------------------------------------
 
-let loop: ReturnType<typeof setTimeout> | null = null;
-let running = false;
-
 /** What the tab waits for (doc/DOWNLOADS.md, "In a tab"); nothing on a computer. */
 const tabWaits: Waits = { room: () => readRoom(), online: () => navigator.onLine !== false };
 
 /**
- * Starts the downloader in the app, once, when downloading is on (the
- * engine is configured: engine/run.ts). [onArrived] gets the files that landed:
- * attached at once (engine/run.ts).
+ * Starts the downloader in the app, once a process, when downloading is on
+ * (the engine is configured: engine/run.ts), in the lanes' one shell
+ * (engine/lane.ts). [onArrived] gets the files that landed: attached at once
+ * (engine/run.ts).
  */
 export function startWorker(
 	library: string,
 	onArrived: (files: string[]) => void,
 	db: Database.Database = getDb()
-): void {
-	if (loop || running) return;
-	recover(db, SOURCE_KINDS.mihon);
+): Lane {
 	const inTab = edition() === 'web';
 	/** Written, and not handed on yet: the backup has to name them first. */
 	const written: string[] = [];
@@ -964,37 +1006,16 @@ export function startWorker(
 		arrived: (file) => written.push(file),
 		...(inTab ? { pace: TAB_PACE, waits: tabWaits } : {})
 	};
-	/** A pass ended without settling its rows: the database refused even that. */
-	let unsettled = false;
-	const tick = async () => {
-		running = true;
-		let wait = 3000;
-		try {
-			if (unsettled) recover(db, SOURCE_KINDS.mihon);
-			unsettled = true;
+	return startLane({
+		name: 'downloader',
+		recover: () => recover(db, SOURCE_KINDS.mihon),
+		pass: async () => {
 			nameWritten(d);
 			if (written.length > 0) onArrived(written.splice(0));
 			await runOnce(d);
-			unsettled = false;
 			if (written.length > 0) onArrived(written.splice(0));
-		} catch (err) {
-			// The disk, most likely: asked again soon, not every three seconds.
-			wait = 30_000;
-			console.warn(`tsundoku: downloader: ${(err as Error).message}`);
-		} finally {
-			running = false;
-			loop = setTimeout(() => void tick(), wait);
-			loop.unref();
 		}
-	};
-	loop = setTimeout(() => void tick(), 1000);
-	loop.unref();
-	const stop = () => {
-		if (loop) clearTimeout(loop);
-		loop = null;
-	};
-	process.once('SIGTERM', stop);
-	process.once('SIGINT', stop);
+	});
 }
 
 // ---- on THIS PHONE --------------------------------------------------------------------
@@ -1244,8 +1265,14 @@ export async function phoneRound(d: Deps, phone: PhoneBridge): Promise<string[]>
 			} catch (e) {
 				// Asked about here, so it is this side's to say: the app never had it.
 				const f = e instanceof EngineError ? e.failure : 'source';
-				if (f === 'down') waitFor(id, 'down', d.now() + DOWN_WAIT_MS, d.db);
-				else failed(id, f, (e as Error).message, d.now(), d.db);
+				settleTry(
+					{ entryId: id },
+					f,
+					(e as Error).message,
+					f === 'down' ? 'down' : null,
+					d.now(),
+					d.db
+				);
 			}
 		}
 		if (add.length > 0) {
@@ -1373,22 +1400,42 @@ export async function tellPhone(
 	await syncPhone();
 }
 
-/** Starts the rounds, once the app has said which files it keeps (engine/run.ts). */
+const PHONE_SIGNALS = ['SIGTERM', 'SIGINT', 'sveltekit:shutdown'] as const;
+
+/**
+ * Starts the rounds, once the app has said which files it keeps (engine/run.ts).
+ * No timer: `syncPhone` asks. Of the lanes' shell it takes the guard (a second
+ * start, a dev reload's, stops the first and waits for its round) and the stop.
+ */
 export function startPhone(
 	library: string,
 	phone: PhoneBridge,
 	onArrived: (files: string[]) => void,
 	db: Database.Database = getDb()
-): void {
+): () => Promise<void> {
 	const d: Deps = { db, library, now: Date.now };
 	/** Landed, and waiting for the backup that names them. */
 	const landed: string[] = [];
-	round = async () => {
+	const mine = async () => {
 		const files = await phoneRound(d, phone);
 		heard();
 		if (files.length > 0) landed.push(...files);
 		nameWritten(d, files.length > 0);
 		if (landed.length > 0) onArrived(landed.splice(0));
 	};
-	void syncPhone();
+	let stopped = false;
+	const stopping = () => void stop();
+	const stop = async () => {
+		stopped = true;
+		if (round === mine) round = null;
+		for (const s of PHONE_SIGNALS) process.off?.(s as NodeJS.Signals, stopping);
+		await rounds;
+	};
+	for (const s of PHONE_SIGNALS) process.once?.(s as NodeJS.Signals, stopping);
+	void guardOnce('phone round', stop).then(() => {
+		if (stopped) return;
+		round = mine;
+		void syncPhone();
+	});
+	return stop;
 }
