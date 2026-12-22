@@ -13,6 +13,11 @@ duplicate, the same book downloaded twice. Every delete asks first.
 | The library's bulk bar (SELECT)     | Every selected series.                                                                                                                                                    |
 | The duplicates review, KEEP         | The other copy of a book ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)); the review is its confirmation, and UNDO works until the next decision.                            |
 
+**Another copy of the book here** (a pair the duplicates review holds): the
+confirmation of the first three says so and offers to let it take this one's
+place, series, history, highlights and all
+([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "Deleting a copy by hand").
+
 Each opens a confirmation (`ConfirmSheet`, `src/lib/components/chrome/`; on
 the series screen its copy `series/[id]/DeleteSheet.svelte`, for the
 highlights' row): the question, what it will do, CANCEL, and the action in
@@ -172,7 +177,8 @@ ERASED FROM THIS DEVICE`, and says nothing of files when the series has none
    way: its sheet says how many highlights the selection holds and across how
    many series (`?/held`), with the same switch, off each time it opens; a
    read that fails or takes over three seconds leaves the line and the switch
-   out, and the delete keeps them. The duplicates review's KEEP keeps them.
+   out, and the delete keeps them. The duplicates review's KEEP hands them to
+   the copy that stays.
 
 When the library folder is a Syncthing receive-only folder, a file moved out of
 it shows up as a local change. Leave it: **Revert Local Changes** would fetch

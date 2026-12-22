@@ -79,7 +79,13 @@
 
 	const matched = $derived(pair ? pair.rows.filter((r) => r.a !== null && r.b !== null).length : 0);
 	const most = $derived(pair ? Math.max(pair.a.pages, pair.b.pages) : 0);
-	const carry = $derived(pair && sel ? carryOver(pair[sel], pair[other(sel)]) : []);
+	/** Two copies each in a series: whose series the kept one ends in; null is its own. */
+	let home = $state<'a' | 'b' | null>(null);
+	const homes = $derived(
+		sel && pair?.a.series && pair.b.series ? { a: pair.a.series, b: pair.b.series } : null
+	);
+	const moves = $derived(!!homes && home !== null && home !== sel);
+	const carry = $derived(pair && sel ? carryOver(pair[sel], pair[other(sel)], moves) : []);
 
 	// ---- the fields, and which differ ------------------------------------------------------
 	// The reader's own day, as HISTORY's: a book added in the evening is not tomorrow's.
@@ -247,7 +253,8 @@
 			const answer = await post({
 				pair: key,
 				decision,
-				keep: decision === 'keep' && sel ? pair[sel].entryId : null
+				keep: decision === 'keep' && sel ? pair[sel].entryId : null,
+				moves: decision === 'keep' && moves
 			});
 			busy = false;
 			if (!answer) {
@@ -269,6 +276,7 @@
 			undo = { title, detail, pair: null, before: null };
 		}
 		chosen = null;
+		home = null;
 	}
 
 	async function undoLast() {
@@ -289,6 +297,7 @@
 		if (!answer.undone) {
 			undo = null;
 			chosen = null;
+			home = null;
 			failed = m.dupes_already_done();
 			return;
 		}
@@ -296,6 +305,7 @@
 		done = u.before.done;
 		undo = null;
 		chosen = null;
+		home = null;
 	}
 
 	/**
@@ -656,6 +666,25 @@
 						</div>
 					{/each}
 				</div>
+
+				{#if homes}
+					<div class="homes" role="radiogroup" aria-label="{L} STAYS IN">
+						<div class="hl">{L} STAYS IN</div>
+						{#each ['a', 'b'] as const as k (k)}
+							<button
+								type="button"
+								role="radio"
+								aria-checked={(home ?? sel) === k}
+								class:on={(home ?? sel) === k}
+								onclick={() => (home = k)}
+								>{homes[k].title.toUpperCase()} · {String(homes[k].position).padStart(
+									2,
+									'0'
+								)}</button
+							>
+						{/each}
+					</div>
+				{/if}
 
 				<div class="plabel">
 					<div>{m.dupes_pages_label()}</div>
@@ -1087,6 +1116,39 @@
 	.carry {
 		font: 500 12px/1.4 var(--font-mono);
 		color: var(--accent);
+	}
+	.homes {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: stretch;
+		gap: 1px;
+		margin: 24px var(--pad) 0;
+		background: var(--line-1);
+		border: 1px solid var(--line-1);
+	}
+	.homes > * {
+		display: flex;
+		align-items: center;
+		min-height: 48px;
+		padding: 10px 14px;
+		background: var(--surface-page);
+		font: 500 13px/1.3 var(--font-mono);
+		letter-spacing: 0.06em;
+	}
+	.hl {
+		color: var(--text-2);
+	}
+	.homes button {
+		flex: 1 1 200px;
+		border: 0;
+		color: var(--text-1);
+		text-align: left;
+		overflow-wrap: anywhere;
+		cursor: pointer;
+	}
+	.homes button.on {
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
 	}
 	.plabel {
 		display: flex;

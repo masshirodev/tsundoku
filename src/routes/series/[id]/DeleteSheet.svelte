@@ -4,7 +4,10 @@
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import Switch from '$lib/components/controls/Switch.svelte';
 	import { m } from '$lib/paraglide/messages';
+	import { resolve } from '$app/paths';
 	import { deleteWithLine, keptLine } from '$lib/library/highlights';
+	import { HISTORY_GOES } from '$lib/library/dupes';
+	import type { OtherCopy } from '$lib/server/dupes';
 
 	/**
 	 * DELETE's confirmation on the series screen (doc/DELETING.md), with the
@@ -14,6 +17,10 @@
 	 * sits after the lines and before the actions, where the shared sheet has
 	 * no place for it. With no highlights it draws exactly what ConfirmSheet
 	 * does.
+	 *
+	 * With another copy of the book in the library (doc/DUPLICATE-BOOKS.md),
+	 * it offers to let that one take the place: then nothing of this one's is
+	 * lost, so the lines and the row about what goes are not drawn.
 	 */
 	let {
 		open,
@@ -23,6 +30,7 @@
 		action,
 		fields,
 		highlights,
+		copy = null,
 		why,
 		onclose,
 		ondone
@@ -35,6 +43,8 @@
 		fields: Record<string, string>;
 		/** How many highlights this delete would leave ORPHAN; 0 draws no row. */
 		highlights: number;
+		/** Another copy that may take this one's place; null draws no row. */
+		copy?: OtherCopy | null;
 		/** Where the kept ones will say they came from, in the sheet's words. */
 		why: string;
 		onclose: () => void;
@@ -43,9 +53,16 @@
 
 	let busy = $state(false);
 	let too = $state(false);
+	let refused = $state<string | null>(null);
+	/** The reader's own answer on the other copy; null follows how sure the pair is. */
+	let answered = $state<boolean | null>(null);
+	const takes = $derived(!!copy && !copy.review && (answered ?? copy.likely));
 	// Off every time the sheet opens: deleting them is never carried over.
 	$effect(() => {
-		if (open) too = false;
+		if (!open) return;
+		too = false;
+		answered = null;
+		refused = null;
 	});
 </script>
 
@@ -55,9 +72,31 @@
 		<button type="button" class="x" aria-label={m.chrome_close()} onclick={onclose}>✕</button>
 	</div>
 	<div class="body">
-		{#each lines as line (line)}<p>{line}</p>{/each}
+		{#each lines.filter((l) => !takes || l !== HISTORY_GOES) as line (line)}<p>{line}</p>{/each}
 	</div>
-	{#if highlights > 0}
+	{#if copy}
+		<div class="kept" data-other-copy>
+			<div class="r col">
+				<span class="lbl">ANOTHER COPY IS HERE · {copy.title.toUpperCase()}</span>
+				<span class="why"
+					>{copy.review
+						? 'Both are in a series. The review asks which one it stays in.'
+						: 'It can take over this one’s series, shelves, rating, tags, reading history and highlights.'}</span
+				>
+			</div>
+			{#if copy.review}
+				<a class="r lbl" href="{resolve('/duplicates')}?pair={encodeURIComponent(copy.key)}"
+					>REVIEW →</a
+				>
+			{:else}
+				<div class="r">
+					<span class="lbl too">IT TAKES THIS ONE’S PLACE</span>
+					<Switch checked={takes} onchange={(v) => (answered = v)} />
+				</div>
+			{/if}
+		</div>
+	{/if}
+	{#if highlights > 0 && !takes}
 		<div class="kept" data-highlights-kept>
 			<div class="r col">
 				<span class="lbl">{keptLine(highlights)}</span>
@@ -69,13 +108,21 @@
 			</div>
 		</div>
 	{/if}
+	{#if refused}<p class="refused" role="alert">{refused}</p>{/if}
 	<form
 		method="POST"
 		{action}
 		class="actions"
 		use:enhance={() => {
 			busy = true;
+			refused = null;
 			return async ({ result, update }) => {
+				// The library's own no: said here, where the other answer is one press away.
+				if (result.type === 'failure' && result.data?.copyRefused) {
+					refused = 'THE OTHER COPY CAN’T TAKE ITS PLACE · NOTHING WAS DELETED';
+					busy = false;
+					return;
+				}
 				if (ondone) await ondone(result);
 				else await update();
 				busy = false;
@@ -87,12 +134,13 @@
 				{name}
 				{value}
 			/>{/each}
-		{#if too && highlights > 0}<input type="hidden" name="highlights" value="1" />{/if}
+		{#if takes && copy}<input type="hidden" name="copy" value={copy.key} />{/if}
+		{#if too && highlights > 0 && !takes}<input type="hidden" name="highlights" value="1" />{/if}
 		<button type="button" onclick={onclose} disabled={busy}>{m.chrome_cancel()}</button>
 		<button type="submit" class="go" disabled={busy}
 			>{busy
 				? m.chrome_working()
-				: too && highlights > 0
+				: too && highlights > 0 && !takes
 					? deleteWithLine(highlights)
 					: confirm}</button
 		>
@@ -172,6 +220,16 @@
 	.why {
 		font: 400 14px/1.45 var(--font-sans);
 		color: var(--text-2);
+	}
+	a.r {
+		color: var(--text-1);
+		text-decoration: none;
+	}
+	.refused {
+		margin: 0;
+		padding: 0 var(--pad) 16px;
+		font: 500 13px/1.4 var(--font-mono);
+		color: var(--accent);
 	}
 	.actions {
 		display: grid;

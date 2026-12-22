@@ -1,6 +1,8 @@
 import sharp from 'sharp';
+import type Database from 'better-sqlite3';
 import type { ReadStream } from 'node:fs';
 import { getDb } from './db.ts';
+import { fillLanguages } from './gallery-language.ts';
 import { VISIBLE_SQL } from './visibility.ts';
 import { manifest, readPage } from './pages/index.ts';
 import { EngineError } from './engine/client.ts';
@@ -14,7 +16,7 @@ import { sharedStart } from '../library/books.ts';
 import { kindsGrouped } from '../library/kinds.ts';
 import { serviceOfPath } from '../web/cloud/services.ts';
 import { SAMPLE_PREFIX } from './pages/sample.ts';
-import { langCode, partOfBigger } from '../library/editions.ts';
+import { baseToEdition, langCode, partOfBigger } from '../library/editions.ts';
 import {
 	candidatePairs,
 	confidence,
@@ -63,6 +65,7 @@ type Row = {
 	hidden: number;
 	books: number;
 	position: number;
+	work: string | null;
 };
 
 const TAG = (ns: string) => `COALESCE(
@@ -81,6 +84,7 @@ function copyOf(entryId: number, size: [number, number] = [0, 0]): Copy | null {
 				e.read_at, e.last_position, e.rating AS erating, e.favourite AS efav,
 				s.rating AS srating, s.favourite AS sfav, NOT ${VISIBLE_SQL} AS hidden, e.position,
 				(SELECT COUNT(*) FROM entries x WHERE x.series_id = s.id AND x.shadowed = 0) AS books,
+				(SELECT w.name FROM work_series ws JOIN works w ON w.id = ws.work_id WHERE ws.series_id = s.id) AS work,
 				COALESCE(e.language, ${TAG('language')}) AS language, ${TAG('source')} AS site
 			FROM entries e JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
 			WHERE e.id = ?`
@@ -111,6 +115,7 @@ function copyOf(entryId: number, size: [number, number] = [0, 0]): Copy | null {
 		read: r.read_at !== null ? 'read' : r.last_position !== null ? r.last_position + 1 : null,
 		shelves,
 		series: single ? null : { id: r.series_id, title: r.stitle, position: r.position },
+		work: r.work,
 		hidden: !!r.hidden
 	};
 }
@@ -267,6 +272,9 @@ export async function findDuplicates(
 ): Promise<{ pairs: number; hashed: number }> {
 	const db = getDb();
 	const log = o.log ?? (() => {});
+	// Before the pairs: two languages are a fold, and a book that says none reads as a copy.
+	const filled = fillLanguages(o.now);
+	if (filled) log(`dupes: ${filled} books given their gallery's language`);
 	const left = await hashCovers(o.covers ?? COVERS_PER_PASS);
 	if (left) log(`dupes: ${left} covers not hashed yet`);
 	const hashesOf = (hash: string, join = '') =>
@@ -454,11 +462,42 @@ export function reviewQueue(reveal: boolean): Pair[] {
 	return out;
 }
 
-/** The series screen's band: a pair to review with a book of this series in it. */
-export function twinOf(seriesId: number, reveal: boolean): Pair | null {
-	return (
-		reviewQueue(reveal).find((p) => p.a.seriesId === seriesId || p.b.seriesId === seriesId) ?? null
-	);
+/** The pairs to review with a book of this series in them: the series screen's band is the first. */
+export function twinsOf(seriesId: number, reveal: boolean): Pair[] {
+	return reviewQueue(reveal).filter((p) => p.a.seriesId === seriesId || p.b.seriesId === seriesId);
+}
+
+/** Another copy of a book DELETE asks about, which may take its place. */
+export type OtherCopy = {
+	key: string;
+	title: string;
+	/** Surely the same book: the offer comes switched on. */
+	likely: boolean;
+	/** Both are in a series, so the review asks which one the kept copy ends in. */
+	review: boolean;
+	/** The book is all its series holds: deleting the series is deleting it. */
+	alone: boolean;
+};
+
+const holdsOne = (seriesId: number): boolean =>
+	getDb().prepare(`SELECT COUNT(*) FROM entries WHERE series_id = ?`).pluck().get(seriesId) === 1;
+
+/** By book, the closest other copy of each book in these pairs. An edition in another language is none. */
+export function otherCopies(seriesId: number, pairs: Pair[]): Record<number, OtherCopy> {
+	const out: Record<number, OtherCopy> = {};
+	const alone = holdsOne(seriesId);
+	for (const p of pairs) {
+		if (p.kind !== 'dup') continue;
+		const [mine, other] = p.a.seriesId === seriesId ? [p.a, p.b] : [p.b, p.a];
+		out[mine.entryId] ??= {
+			key: p.key,
+			title: other.title,
+			likely: p.conf === 'likely',
+			review: !!(p.a.series && p.b.series),
+			alone
+		};
+	}
+	return out;
 }
 
 export type Decision = 'keep' | 'both' | 'group' | 'fold' | 'apart';
@@ -504,7 +543,9 @@ export async function decide(
 	decision: Decision,
 	keep: number | null,
 	reveal: boolean,
-	now = Date.now()
+	now = Date.now(),
+	/** KEEP between two series of books: the kept copy goes to the other's. */
+	moves = false
 ): Promise<Decided> {
 	const pair = reviewQueue(reveal).find((p) => p.key === key);
 	if (!pair) throw new Error('no such pair');
@@ -512,9 +553,46 @@ export async function decide(
 		throw new Error('keep which?');
 	const { refused, failed } = await applyPending();
 	getDb()
-		.prepare(`INSERT OR REPLACE INTO dupe_decisions (pair, decision, keep, at) VALUES (?, ?, ?, ?)`)
-		.run(key, decision, decision === 'keep' ? keep : null, now);
+		.prepare(
+			`INSERT OR REPLACE INTO dupe_decisions (pair, decision, keep, moves, at) VALUES (?, ?, ?, ?, ?)`
+		)
+		.run(
+			key,
+			decision,
+			decision === 'keep' ? keep : null,
+			decision === 'keep' && moves && pair.a.series && pair.b.series ? 1 : 0,
+			now
+		);
 	return { refused, failed };
+}
+
+/**
+ * DELETE with the other copy taking its place: KEEP of that copy, carried out
+ * now, since the confirmation was the asking. Refused or failed, it leaves no
+ * decision behind: the reader is told, and no later load deletes by itself.
+ */
+export async function deleteForCopy(
+	key: string,
+	seriesId: number,
+	entryId: number | null,
+	reveal: boolean
+): Promise<void> {
+	const pair = twinsOf(seriesId, reveal).find((p) => p.key === key);
+	const mine = pair && (pair.a.seriesId === seriesId ? pair.a : pair.b);
+	if (!pair || !mine || pair.kind !== 'dup' || (entryId ?? mine.entryId) !== mine.entryId)
+		throw new DupeRefused('no such copy');
+	// DELETE of a whole series is a copy's only when the copy is all it holds.
+	if (entryId === null && !holdsOne(seriesId))
+		throw new DupeRefused('the series holds other books');
+	if (pair.a.series && pair.b.series) throw new DupeRefused('both are in a series');
+	await decide(key, 'keep', mine === pair.a ? pair.b.entryId : pair.a.entryId, reveal);
+	const { refused, failed } = await applyPending();
+	const no = refused.find((r) => r.pair === key);
+	if (no) throw new DupeRefused(no.reason);
+	const stuck = failed.find((f) => f.pair === key);
+	if (!stuck) return;
+	undoDecision(key);
+	throw new Error(stuck.error);
 }
 
 /** UNDO: the last decision forgotten, if it hasn't been carried out. */
@@ -559,8 +637,8 @@ function seriesOfEntries(ids: number[]): number[] {
 export async function applyPending(now = Date.now()): Promise<PendingApplied> {
 	const db = getDb();
 	const waiting = db
-		.prepare(`SELECT pair, decision, keep FROM dupe_decisions WHERE applied_at IS NULL`)
-		.all() as { pair: string; decision: Decision; keep: number | null }[];
+		.prepare(`SELECT pair, decision, keep, moves FROM dupe_decisions WHERE applied_at IS NULL`)
+		.all() as { pair: string; decision: Decision; keep: number | null; moves: number }[];
 	let applied = 0;
 	const refused: Refusal[] = [];
 	const failed: PendingFailed[] = [];
@@ -568,7 +646,8 @@ export async function applyPending(now = Date.now()): Promise<PendingApplied> {
 	for (const d of waiting) {
 		const [a, b] = d.pair.split(',').map(Number);
 		try {
-			if (d.decision === 'keep' && d.keep) await keepOne(d.keep, d.keep === a ? b : a, now);
+			if (d.decision === 'keep' && d.keep)
+				await keepOne(d.keep, d.keep === a ? b : a, now, d.moves === 1);
 			if (d.decision === 'group') await group(a, b, now);
 			if (d.decision === 'fold') await fold(a, b);
 		} catch (e) {
@@ -604,10 +683,91 @@ export async function applyPending(now = Date.now()): Promise<PendingApplied> {
 	return { applied, refused, failed };
 }
 
+/** Where a page of the copy that goes is in the kept one (0-based), by the pair's lined-up pages. */
+function pageIn(keepId: number, loseId: number): (page: number) => number {
+	const stored = getDb()
+		.prepare(`SELECT rows FROM dupe_pairs WHERE a = ? AND b = ?`)
+		.get(Math.min(keepId, loseId), Math.max(keepId, loseId)) as { rows: string } | undefined;
+	if (!stored) return (page) => page;
+	const { rows } = JSON.parse(stored.rows) as Stored;
+	const lined = loseId < keepId ? rows : rows.map((r) => ({ a: r.b, b: r.a }));
+	return (page) => baseToEdition(lined, page).page;
+}
+
+/**
+ * A series about to leave hands its place in a Work to the one that stands for
+ * it now. One already in a Work stays there: a series is in one at most. The
+ * books rule holds here too: a Work is all hidden or all visible.
+ */
+function handWork(db: Database.Database, from: number, to: number): void {
+	const inWork = db.prepare(`SELECT 1 FROM work_series WHERE series_id = ?`);
+	if (from === to || !inWork.get(from) || inWork.get(to)) return;
+	const visible = db
+		.prepare(`SELECT ${VISIBLE_SQL} FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ?`)
+		.pluck();
+	if (visible.get(from) !== visible.get(to))
+		throw new DupeRefused("hidden and visible series can't share a Work");
+	db.prepare(`UPDATE work_series SET series_id = ? WHERE series_id = ?`).run(to, from);
+}
+
+/**
+ * The records that name the copy that goes, named to the kept one before the
+ * delete would take them: its reading history, its highlights, its tags and
+ * people, and a series cover chosen from it. A record keeps the page it was
+ * made at. The language and the site stay behind: they say what a file is, not
+ * what the book is.
+ */
+function handRecords(
+	db: Database.Database,
+	keepId: number,
+	lose: Copy,
+	page: (page: number) => number
+): void {
+	const seriesId = db
+		.prepare(`SELECT series_id FROM entries WHERE id = ?`)
+		.pluck()
+		.get(keepId) as number;
+	for (const table of ['reading_events', 'highlights']) {
+		db.prepare(`UPDATE ${table} SET entry_id = ?, series_id = ? WHERE entry_id = ?`).run(
+			keepId,
+			seriesId,
+			lose.entryId
+		);
+		// A single's series goes with it, and what names only the series would too.
+		if (!lose.series && lose.seriesId !== seriesId)
+			db.prepare(`UPDATE ${table} SET series_id = ? WHERE series_id = ? AND entry_id IS NULL`).run(
+				seriesId,
+				lose.seriesId
+			);
+	}
+	// The keys a highlight finds its way back by are its entry's.
+	db.prepare(
+		`UPDATE highlights SET (number, season) =
+			(SELECT COALESCE(episode_number, position), season FROM entries WHERE id = ?)
+		WHERE entry_id = ?`
+	).run(keepId, keepId);
+
+	const theirs = lose.series
+		? `SELECT tag_id FROM entry_tags WHERE entry_id = ${lose.entryId}`
+		: `SELECT tag_id FROM series_tags WHERE series_id = ${lose.seriesId}`;
+	const tags = `SELECT ?, t.id FROM tags t
+		WHERE t.id IN (${theirs}) AND t.namespace NOT IN ('language', 'source')`;
+	db.prepare(`INSERT OR IGNORE INTO series_tags (series_id, tag_id) ${tags}`).run(seriesId);
+	if (copyOf(keepId)?.series)
+		db.prepare(`INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) ${tags}`).run(keepId);
+
+	const cover = db.prepare(`UPDATE series SET cover_entry = ?, cover_page = ? WHERE id = ?`);
+	for (const s of db
+		.prepare(`SELECT id, cover_page AS page FROM series WHERE cover_entry = ? AND id = ?`)
+		.all(lose.entryId, seriesId) as { id: number; page: number | null }[])
+		cover.run(keepId, s.page === null ? null : page(s.page), s.id);
+}
+
 /**
  * KEEP: the kept copy takes over what the other had more of (rating, FAV,
- * progress, shelves, a place in a series of books), then the other goes to
- * the trash as any delete does (doc/DELETING.md).
+ * progress, shelves), its place in a series of books or a Work, and the
+ * records that name it (`handRecords`), then the other goes to the trash as
+ * any delete does (doc/DELETING.md).
  *
  * What it takes over is one transaction: a KEEP refused halfway (a
  * book of another library folder, a series of books that isn't one any more)
@@ -623,7 +783,7 @@ export async function applyPending(now = Date.now()): Promise<PendingApplied> {
  * carry-over stays, the decision waits, and `applyPending` answers it under
  * `failed`.
  */
-async function keepOne(keepId: number, loseId: number, now: number): Promise<void> {
+async function keepOne(keepId: number, loseId: number, now: number, moves: boolean): Promise<void> {
 	const db = getDb();
 	// The modules a decision needs, loaded before the transaction: an `await`
 	// inside it would end it. They bring the app's Vite-only imports, which is
@@ -633,6 +793,7 @@ async function keepOne(keepId: number, loseId: number, now: number): Promise<voi
 	const keep = copyOf(keepId);
 	const lose = copyOf(loseId);
 	if (!keep || !lose) return;
+	const page = pageIn(keepId, loseId);
 	const rating = Math.max(keep.rating, lose.rating);
 	const favourite = keep.favourite || lose.favourite;
 	const k = db
@@ -645,26 +806,31 @@ async function keepOne(keepId: number, loseId: number, now: number): Promise<voi
 	const l = db
 		.prepare(`SELECT read_at, last_position, last_opened_at FROM entries WHERE id = ?`)
 		.get(loseId) as typeof k;
+	const reached = l.last_position === null ? null : page(l.last_position);
 	let loser: { series_id: number; n: number } | undefined;
 	try {
 		loser = db
 			.transaction((): { series_id: number; n: number } | undefined => {
 				// Shelves first: the lost copy's series may be about to go.
-				const shelvesTo = lose.series && !keep.series ? lose.series.id : keep.seriesId;
+				const into = lose.series && (!keep.series || moves) ? lose.series.id : null;
+				const shelvesTo = into ?? keep.seriesId;
 				db.prepare(
 					`INSERT OR IGNORE INTO collection_series (collection_id, series_id)
 					SELECT collection_id, ? FROM collection_series WHERE series_id IN (?, ?)`
 				).run(shelvesTo, keep.seriesId, lose.seriesId);
+				// Before the move, which deletes the kept single's own series.
+				if (!keep.series) handWork(db, keep.seriesId, shelvesTo);
+				if (!lose.series) handWork(db, lose.seriesId, shelvesTo);
 				// Its place in a series of books: the kept single moves in where the other was.
 				let inSeries = !!keep.series;
-				if (lose.series && !keep.series) {
+				if (into !== null) {
 					const order = (
 						db
 							.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position, id`)
-							.all(lose.series.id) as { id: number }[]
+							.all(into) as { id: number }[]
 					).map((r) => (r.id === loseId ? keepId : r.id));
-					moveBook(keep.seriesId, keepId, lose.series.id);
-					reorderBooks(lose.series.id, [...order, loseId]);
+					moveBook(keep.seriesId, keepId, into);
+					reorderBooks(into, [...order, loseId]);
 					inSeries = true;
 				}
 				const seriesId = (
@@ -684,17 +850,15 @@ async function keepOne(keepId: number, loseId: number, now: number): Promise<voi
 						favourite ? 1 : 0,
 						seriesId
 					);
+				handRecords(db, keepId, lose, page);
 				// Progress: read beats unread; otherwise the further page.
 				if (k.read_at === null && l.read_at !== null)
 					db.prepare(`UPDATE entries SET read_at = ?, last_position = NULL WHERE id = ?`).run(
 						l.read_at,
 						keepId
 					);
-				else if (k.read_at === null && (l.last_position ?? -1) > (k.last_position ?? -1))
-					db.prepare(`UPDATE entries SET last_position = ? WHERE id = ?`).run(
-						l.last_position,
-						keepId
-					);
+				else if (k.read_at === null && reached !== null && reached > (k.last_position ?? -1))
+					db.prepare(`UPDATE entries SET last_position = ? WHERE id = ?`).run(reached, keepId);
 				if ((l.last_opened_at ?? 0) > (k.last_opened_at ?? 0))
 					db.prepare(`UPDATE entries SET last_opened_at = ? WHERE id = ?`).run(
 						l.last_opened_at,

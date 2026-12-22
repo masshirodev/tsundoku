@@ -6,8 +6,9 @@ import { applyPending, decide, undoDecision, type Decided, type Decision } from 
 const DECISIONS: Decision[] = ['keep', 'both', 'group', 'fold', 'apart'];
 
 /**
- * The review's decisions (doc/DUPLICATE-BOOKS.md): `{ pair, decision, keep }`
- * settles a pair (what was decided before is carried out first);
+ * The review's decisions (doc/DUPLICATE-BOOKS.md): `{ pair, decision, keep, moves }`
+ * settles a pair (what was decided before is carried out first); `moves` sends a
+ * kept copy of one series to the other copy's;
  * `{ undo: pair }` forgets the last one; `{ apply: true }` carries out what
  * waits, on leaving the review. Both carrying-out answers bring `refused`
  * (decisions the library's state could not carry, with the reason, dropped so
@@ -19,6 +20,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		pair?: string;
 		decision?: Decision;
 		keep?: number | null;
+		moves?: boolean;
 		undo?: string;
 		apply?: boolean;
 	} | null;
@@ -30,7 +32,14 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (!b?.pair || !b.decision || !DECISIONS.includes(b.decision)) error(400, 'pair and decision');
 	let answer: Decided;
 	try {
-		answer = await decide(b.pair, b.decision, b.keep ?? null, isRevealed(cookies));
+		answer = await decide(
+			b.pair,
+			b.decision,
+			b.keep ?? null,
+			isRevealed(cookies),
+			Date.now(),
+			b.moves === true
+		);
 	} catch (e) {
 		error(409, (e as Error).message);
 	}

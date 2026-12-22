@@ -52,6 +52,7 @@ export const PUT_BACK: Record<string, PutBack> = {
 	entry_origins: 'back',
 	entry_former_urls: 'back',
 	entry_tags: 'back',
+	language_found: 'back',
 	opds_books: 'back',
 	history_removed: 'back',
 	reading_events: 'back',

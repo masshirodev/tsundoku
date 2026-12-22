@@ -46,9 +46,9 @@ pairs, **98 the same book** (69 likely, 24 maybe, 5 in two languages). Page
 distances split cleanly: the same page lands at 0–12 bits, a different one at
 23 and up.
 
-**Our covers' line, 10 bits, was measured on made-up covers**, since no real
-library was at hand: 300 drawn ones, each made smaller, re-encoded as JPEG and
-WebP, brightened, scanned grey and cropped.
+**Our covers' line, 10 bits, was first measured on made-up covers**: 300 drawn
+ones, each made smaller, re-encoded as JPEG and WebP, brightened, scanned grey
+and cropped.
 
 | What the other copy is   | 8 bits or fewer | 10 or fewer | 12 or fewer |
 | ------------------------ | --------------- | ----------- | ----------- |
@@ -57,6 +57,18 @@ WebP, brightened, scanned grey and cropped.
 | cropped 2%               | 93%             | 98%         | 100%        |
 | cropped 5%               | 35%             | 57%         | 76%         |
 | another cover (44,850)   | none            | none        | 1 pair      |
+
+On a real library of 6,942 books, the pairs already decided left out, that line
+gives 780 pairs, and Hentoid's own hash 16 more, none of them the same book. Every pair's pages were lined up:
+**671 are the same book**, 1,192 books in 565 groups, nearly all of two.
+
+| Bits between the covers | Pairs | The same book |
+| ----------------------- | ----- | ------------- |
+| 0–3                     | 587   | 559 (95%)     |
+| 4–7                     | 112   | 82 (73%)      |
+| 8–10                    | 81    | 30 (37%)      |
+
+Past it the pairs climb fast (84 at 11 bits, 164 at 12, 421 at 13).
 
 A line too loose costs time and never a wrong pair: the pages still settle it
 (`sameBook`).
@@ -81,6 +93,32 @@ time**, once a scan: no hash is stored for it, because its file may be whole or
 its folder allowed by then. (It was stored as an empty hash and never tried
 again; an empty one still in `page_hashes` counts as none.) Lining them up again is cheap and follows any change in how pages
 are matched. It logs counts, never titles.
+
+### A book with no language
+
+A pair is offered as a fold, never a delete, only when both books say their
+language. One that says none reads as a copy, so before the pairs are looked
+for, `fillLanguages` (`src/lib/server/gallery-language.ts`; the rule is pure, in
+`src/lib/library/gallery-language.ts`) gives it the language of **another copy of
+the same gallery**:
+
+- the gallery's number is the same: from Hentoid's address, an extension's
+  `/g/1002/`, or the `[1002]` ending a downloaded folder's name;
+- the title agrees too (one holds the other, brackets aside) and the page count
+  within two, because a folder doesn't name its site and two sites can use one
+  number;
+- the copies that match all say one language. Two that disagree settle nothing.
+
+**Never from a book that only looks alike**: a translation has the same drawings.
+A book no copy speaks for stays without a language, since a wrong one is worse
+than none.
+
+It is written as a `language:` tag, as Hentoid's books have, and noted in
+`language_found` (migration 101) with the gallery's number. A book is filled
+once, so a tag the reader takes off doesn't come back, and a language found this
+way is never evidence for another book. The note goes in a library file with its
+book ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)), so both still hold in another library. A book in a series of books is left
+alone: its tag is on the series too, where it would speak for the others.
 
 ### In the web edition
 
@@ -226,13 +264,49 @@ load calls `applyPending` on every load and answers even if it throws. A KEEP
 whose trash move fails is the case: the carry-over is committed, the loser
 stays, and the pair is retried on the next load.
 
-| Decision          | Carried out                                                                                                                                                                                                                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| KEEP              | The kept copy takes over the higher rating, FAV, read state or the further page, the other's shelves, and its place in a series of books (moving in where it was). Then the other is **deleted** as any delete is: files to the trash, a tombstone ([`DELETING.md`](DELETING.md)). |
-| KEEP BOTH         | Nothing. The pair is never offered again, even after a rescan.                                                                                                                                                                                                                     |
-| GROUP AS A SERIES | The two become a series of books through the library's grouping ([`BOOKS.md`](BOOKS.md)), named by their titles' shared start. A book already in a series brings the other into it.                                                                                                |
-| KEEP APART        | As KEEP BOTH, for a fold.                                                                                                                                                                                                                                                          |
-| FOLD              | The two become one book in two languages ([`EDITIONS.md`](EDITIONS.md)): the folded side, else A, is the base. The band offers OPEN →, which carries it out now and opens the book.                                                                                                |
+| Decision          | Carried out                                                                                                                                                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| KEEP              | The kept copy takes over the higher rating, FAV, read state or the further page, the other's shelves, and its whole place ("What KEEP hands over", below). Then the other is **deleted** as any delete is: files to the trash, a tombstone ([`DELETING.md`](DELETING.md)). |
+| KEEP BOTH         | Nothing. The pair is never offered again, even after a rescan.                                                                                                                                                                                                             |
+| GROUP AS A SERIES | The two become a series of books through the library's grouping ([`BOOKS.md`](BOOKS.md)), named by their titles' shared start. A book already in a series brings the other into it.                                                                                        |
+| KEEP APART        | As KEEP BOTH, for a fold.                                                                                                                                                                                                                                                  |
+| FOLD              | The two become one book in two languages ([`EDITIONS.md`](EDITIONS.md)): the folded side, else A, is the base. The band offers OPEN →, which carries it out now and opens the book.                                                                                        |
+
+### What KEEP hands over
+
+The copy that goes leaves its whole place to the one that stays, in one
+transaction, before anything is deleted (`keepOne`, `handRecords`, `handWork`):
+
+- **Its place in a series of books**, when the kept copy is in none: it moves in
+  at the same number, with its own title, rating and tags (`moveBook`). **Two
+  copies each in a series**: a book is in one at most, so the review asks, B STAYS
+  IN [COMETS · 02] [SPACE · 05], with the kept copy's own series chosen first.
+  The series not chosen loses the book (`dupe_decisions.moves`).
+- **Its place in a Work** ([`WORKS.md`](WORKS.md)), when the kept copy is in none.
+  A kept single that moves into a series leaves that series its own place. One
+  hidden and one visible refuse, as in a series of books.
+- **Its reading history**, so the time read still counts, and **its highlights**,
+  which open the kept copy from now on. Both keep the page they were made at,
+  which can be a page off where the two copies differ.
+- **Its tags and people**, added to the kept copy's, but not `language:` and
+  `source:`: they say what a file is.
+- **A series' cover chosen from it**, as the matched page of the kept copy.
+- **How far it was read**, when that is further, also as the matched page, since
+  that is where reading goes on.
+
+### Deleting a copy by hand
+
+DELETE on the series screen, on a book's sheet and on the reader's end page says
+ANOTHER COPY IS HERE when the book is in a pair the review holds
+(`otherCopies`), with a switch, IT TAKES THIS ONE'S PLACE: on for LIKELY SAME, off
+for MAYBE THE SAME. With it on, the delete is a KEEP of the other copy, carried
+out at once (`deleteForCopy`), since the confirmation did the asking. A refusal is
+said in the sheet and nothing is deleted.
+
+- An edition in another language is no copy, and is never offered.
+- Two copies each in a series: REVIEW → instead of the switch.
+- Deleting a whole series offers it only when the book is all the series holds.
+- The library's selection, which deletes many at once, doesn't ask.
 
 ## The ways in
 
@@ -253,6 +327,7 @@ reveal off, a pair with a hidden book isn't in any list or count.
 - **A copy cropped harder than a few percent can be missed**, as can one whose
   first page is another (a credits page put before the cover).
 - **A large library is compared over several imports**, a thousand covers each.
+  `yarn run dupes` hashes them all in one go.
 - **A manga series in two languages** is the same idea one level up, and is
   not handled.
 
@@ -262,6 +337,14 @@ reveal off, a pair with a hidden book isn't in any list or count.
   same ones comparing each with every other finds),
   pages lined up, the rules of the pick, fold and confidence, carry-over, same
   book or alike covers.
+- `tests/gallery-language.spec.ts` and `tests/gallery-language-db.spec.ts`: the
+  gallery's number in each shape, what must agree, and that a pair turns into a
+  fold, a tag taken off stays off, and a series of books is left alone.
+- `tests/keep-place-db.spec.ts`: all that KEEP hands over, a refusal that changes
+  nothing, the choice between two series, and DELETE leaving the place to the
+  other copy. `tests/keep-choose-flow.e2e.ts`: both on the screens.
+- `tests/dupes-script-db.spec.ts`: `yarn run dupes`, run as its own process over
+  more covers than an import's pass, leaves none unhashed.
 - `tests/dupes-db.spec.ts`: hidden pairs hidden, finding again from the
   hashes, a decision waiting for UNDO, KEEP BOTH remembered, KEEP's carry-over
   and delete; and our own covers: paired with Hentoid's books, covers alike over
