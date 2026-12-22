@@ -27,6 +27,8 @@ process.env.COVER_DIR = join(work, 'covers');
 const { getDb } = await import('$lib/server/db');
 const {
 	automaticCover,
+	coverComing,
+	fetchNewCover,
 	readBookCover,
 	readCover,
 	readPageThumb,
@@ -151,6 +153,39 @@ describe('covers', () => {
 		);
 		await refreshCovers({ ids: [gone], remote: true, now: 4000 });
 		expect(existsSync(join(work, 'covers', `${gone}.webp`))).toBe(false);
+	});
+
+	it('of a series just added are waited for a moment, and said to be on their way', async () => {
+		const url = 'https://site.example/covers/new.jpg';
+		const [quick, slow, refused] = ['Quick', 'Slow', 'Refused'].map((title) =>
+			series({ title, available: false, coverUrl: `${url}?${title}` })
+		);
+		let answer = () => {};
+		const gate = new Promise<void>((go) => (answer = go));
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (u: string | URL) => {
+				if (String(u).includes('Slow')) await gate;
+				if (String(u).includes('Refused')) return new Response('', { status: 403 });
+				return new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } });
+			})
+		);
+		// Nothing was added: nobody waits.
+		expect(await coverComing()).toBe(false);
+		for (const id of [quick, slow, refused]) fetchNewCover(id);
+		// The screen ADD leads to is asked for at once, and has the cover.
+		expect(await coverComing(quick)).toBe(false);
+		expect(row(quick).cover_at).not.toBeNull();
+		// A slow site: the screen isn't held, and looks again.
+		expect(await coverComing(slow, 20)).toBe(true);
+		expect(await coverComing(undefined, 20)).toBe(true);
+		// Refused ends too, with none.
+		expect(await coverComing(refused)).toBe(false);
+		expect(row(refused).cover_at).toBeNull();
+		answer();
+		expect(await coverComing(slow)).toBe(false);
+		expect(row(slow).cover_at).not.toBeNull();
+		expect(await coverComing()).toBe(false);
 	});
 
 	it('remember a refusing site for a week, and keep a page meanwhile', async () => {

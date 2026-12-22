@@ -128,6 +128,15 @@ page's strip of series use the series' own cover.
 A volume of a novel has what was chosen for it, else its EPUB's cover, kept by its file
 ([`BOOKS.md`](BOOKS.md), "A volume's cover").
 
+## Right after ADD
+
+ADD answers as soon as the series is written, and its cover is fetched off the
+request (`fetchNewCover`), usually within a tenth of a second. The screen ADD leads
+to can be asked for sooner than that, so the library and the series screen wait up
+to 0.8 s for a cover known to be on its way (`coverComing`), and no time at all
+otherwise. When a slow site takes longer they show the stripes and load again until
+the fetch ends (`lookAgain`, `src/lib/look-again.svelte.ts`).
+
 ## Page thumbnails
 
 A book's page grid (a single doujin's screen, or `?book=` in a series of

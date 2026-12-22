@@ -6,7 +6,7 @@ import { getDb } from '../db.ts';
 import { seriesHolding } from '../season-facts.ts';
 import { ensureNamedRoot, writeSeries } from '../import/write.ts';
 import { libraryRoot } from '../import/index.ts';
-import { refreshCovers } from '../covers.ts';
+import { fetchNewCover } from '../covers.ts';
 import { forgetSourceUse, libraryIndex, sourceUse } from '../library-sources.ts';
 import { checkPublic } from '../net-guard.ts';
 import { TSUNDOKU_DEVICE } from '../engine/device.ts';
@@ -423,7 +423,7 @@ export async function addNovel(id: string, now = Date.now(), browsing = false): 
 		hideIfAddedHidden(row.id, db);
 		forgetSourceUse();
 	}
-	void refreshCovers({ ids: [row.id], remote: true });
+	fetchNewCover(row.id);
 	return row.id;
 }
 

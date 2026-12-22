@@ -51,6 +51,7 @@
 	import { trail } from '$lib/start-trail.svelte';
 	import { partOf, trailHere } from '$lib/library/start';
 	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
+	import { lookAgain } from '$lib/look-again.svelte';
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { watchQueue } from '$lib/downloads-live.svelte';
@@ -112,6 +113,7 @@
 	} from '$lib/library/series';
 
 	let { data, form } = $props();
+	lookAgain(() => data);
 	// FIRST READ's band (doc/ONBOARDING.md, "The way back"): just after ADD it
 	// takes the place of ADDED TO THE LIBRARY, with its UNDO, and the DOWNLOAD
 	// row wears the ring while 07 is next.

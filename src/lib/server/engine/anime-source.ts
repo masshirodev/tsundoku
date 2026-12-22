@@ -4,7 +4,7 @@ import { sourceKindOfKey } from './source-kind.ts';
 import { getDb } from '../db.ts';
 import { ensureNamedRoot, writeSeries } from '../import/write.ts';
 import { libraryRoot } from '../import/index.ts';
-import { refreshCovers } from '../covers.ts';
+import { fetchNewCover } from '../covers.ts';
 import { keepOrPromote } from '../browsing.ts';
 import { forgetSourceUse } from '../library-sources.ts';
 import { replanEpisodes } from '../anime/replan.ts';
@@ -257,7 +257,7 @@ async function writeAnime(
 		{ id: number } | undefined;
 	if (!row) throw new AddError('it couldn’t be added');
 	if (!browsing) forgetSourceUse();
-	void refreshCovers({ ids: [row.id], remote: true });
+	fetchNewCover(row.id);
 	return row.id;
 }
 

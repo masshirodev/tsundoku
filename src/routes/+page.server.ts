@@ -48,7 +48,7 @@ import { lastImport, tickingImport } from '$lib/server/import/log';
 import { seeOpen, tidyNowAndThen } from '$lib/server/library-file/open';
 import { unfinishedOpen } from '$lib/server/library-file/opened';
 import { firstReadExtras, readSources } from '$lib/server/start';
-import { refreshCovers } from '$lib/server/covers';
+import { coverComing, refreshCovers } from '$lib/server/covers';
 import { refreshMany } from '$lib/server/refresh';
 import { deleteSeries } from '$lib/server/delete';
 import { heldBy } from '$lib/server/highlights';
@@ -79,6 +79,8 @@ import { pageSizeOf } from '$lib/library/paging';
 
 export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 	const { scan } = await parent();
+	// A series just added has its cover a moment later (doc/COVERS.md, "Right after ADD").
+	const coverLate = await coverComing();
 	const reveal = isRevealed(cookies);
 	// While a scan is running or just finished, the grid defaults to what it
 	// brought in: "02 — ARRIVING" / "02 — JUST IMPORTED".
@@ -196,6 +198,7 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		[...workFeetFor(tileIds, reveal)].map(([id, w]) => [String(id), w])
 	);
 	return {
+		coverComing: coverLate,
 		shelf,
 		tag,
 		filters,

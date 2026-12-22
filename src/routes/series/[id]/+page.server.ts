@@ -8,6 +8,7 @@ import {
 	refreshCovers,
 	refreshSeriesCover
 } from '$lib/server/covers';
+import { coverComing } from '$lib/server/covers';
 import { ownChoices, readChoice } from '$lib/server/series-covers';
 import { isChosen } from '$lib/library/cover-pick';
 import { DeleteError, deleteBook, deleteSeries } from '$lib/server/delete';
@@ -266,8 +267,11 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 	// series that does not exist, so the URL cannot be used to probe.
 	const id = seriesId(params.id);
 	if (heldByMerge(id)) error(404, 'not found');
-	const series = seriesPage(id, reveal);
+	let series = seriesPage(id, reveal);
 	if (!series) error(404, 'not found');
+	// Just added: its cover is a moment behind it (doc/COVERS.md, "Right after ADD").
+	const coverLate = series.cover === null && (await coverComing(id));
+	if (series.cover === null && !coverLate) series = seriesPage(id, reveal) ?? series;
 	// A browsing record (doc/READING-ONLINE.md) has no series screen of its own: it is
 	// its source's preview, with + ADD, until it is added.
 	const browsing = getDb()
@@ -307,6 +311,7 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		books || hasExtras ? (series.entries.find((e) => e.id === bookParam) ?? null) : null;
 	return {
 		series,
+		coverComing: coverLate,
 		// TAGS search the series' own source too; its filters only when IN <SOURCE> is followed (tag-search/).
 		tagSource: tagSourceOf(series.id, reveal),
 		back: backTo(url.searchParams.get('from'), series.id, shelves),
