@@ -9,6 +9,7 @@ import { namesOf } from '../engine/device.ts';
 import { carryFacts, movedSource } from '../series-edit.ts';
 import { chosenAt, isChosen, laterCover, type CoverChoice } from '../../library/cover-pick.ts';
 import { readChoice, writeChoice } from '../series-covers.ts';
+import { dropLeftoversLater, removeSeries } from '../remove-series.ts';
 
 /**
  * A Mihon download imports keyed by its folder (`mihon-dir:`) until a backup
@@ -674,7 +675,8 @@ export function foldSeries(db: Database.Database, from: number, into: number): D
 		WHERE id = @into`
 	).run({ from, into });
 	carryFacts(db, from, into);
-	db.prepare(`DELETE FROM series WHERE id = ?`).run(from);
+	// Inside the writer's transaction: its cover file goes once that has ended.
+	dropLeftoversLater(db, removeSeries(db, from));
 	// A hidden series stays hidden, and a Work is hidden or shown whole
 	// (doc/WORKS.md, "The one rule"): so when either side was hidden, `into`
 	// is hidden through the rule's own write, taking any Work it is a part of

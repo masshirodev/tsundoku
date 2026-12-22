@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 import { getDb } from '../db.ts';
-import { remember, restoreRemembered } from '../import/picked.ts';
+import { restoreRemembered } from '../import/picked.ts';
+import { addLeftovers, dropLeftovers, noLeftovers, removeSeries } from '../remove-series.ts';
 import { deleteServer, serverById, serverFor, type Server } from './servers.ts';
 import { forgetServer, feedOf } from './client.ts';
 import { addSeries, feedOfKey, seriesFolder } from './library.ts';
@@ -38,13 +39,11 @@ export function removeServer(id: number, takeOut: boolean, now = Date.now(), db 
 	const s = serverById(id, db);
 	if (!s) return 0;
 	const series = seriesOfServer(id, db);
+	const left = noLeftovers();
 	const out = db
 		.transaction((): number => {
 			let n = 0;
-			if (takeOut) {
-				const keep = db.prepare(
-					`INSERT OR REPLACE INTO remembered_series (origin_key, remembered_at, state) VALUES (?, ?, ?)`
-				);
+			if (takeOut)
 				for (const x of series) {
 					// A browsing record (READ without ADD) comes back as one, never
 					// in the library: the memory says which it was.
@@ -53,19 +52,15 @@ export function removeServer(id: number, takeOut: boolean, now = Date.now(), db 
 							in_library: number;
 						}
 					).in_library;
-					keep.run(
-						x.key,
-						now,
-						JSON.stringify({ ...remember(db, x.id), browsing: inLibrary === 0 })
-					);
-					db.prepare(`DELETE FROM series WHERE id = ?`).run(x.id);
+					const also = { browsing: inLibrary === 0 };
+					addLeftovers(left, removeSeries(db, x.id, { remember: { now, also } }));
 					n++;
 				}
-			}
 			deleteServer(id, db);
 			return n;
 		})
 		.immediate();
+	dropLeftovers(db, left);
 	// The books kept offline go with their series, once the rows are gone.
 	if (takeOut)
 		for (const x of series) rmSync(seriesFolder(x.key), { recursive: true, force: true });

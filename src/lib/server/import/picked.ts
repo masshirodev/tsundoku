@@ -2,10 +2,20 @@ import type Database from 'better-sqlite3';
 import { isUnder } from '../paths.ts';
 import { VISIBLE_SQL } from '../visibility.ts';
 import type { NotRead } from '../../import/folder-plan.ts';
-import { comeBack, nameHere, type SeriesFacts } from '../../library/series-edit.ts';
+import { comeBack, nameHere } from '../../library/series-edit.ts';
 import { readFacts, writeFacts } from '../series-edit.ts';
-import { chosenAt, isChosen, type CoverChoice } from '../../library/cover-pick.ts';
-import { readChoice, writeChoice } from '../series-covers.ts';
+import { chosenAt } from '../../library/cover-pick.ts';
+import { writeChoice } from '../series-covers.ts';
+import {
+	addLeftovers,
+	dropLeftovers,
+	entryKeySql,
+	noLeftovers,
+	remember,
+	removeSeries,
+	type Leftovers,
+	type Remembered
+} from '../remove-series.ts';
 
 /**
  * The web edition's folder of the reader's own, as the library keeps it
@@ -141,102 +151,9 @@ export function seriesUnder(db: Database.Database, root: string): number[] {
 		.map((s) => s.id);
 }
 
-/**
- * What a take-out keeps of a series (doc/WEB-FOLDER.md, "REMOVE"): what the
- * reader made of it, never what the folder says. The owner named read state,
- * ratings and shelves; with them go the rest of the reader's own marks on
- * the series (favourite, hidden, its kind and direction, and its title, other
- * names, synopsis and status where they were set here),
- * each entry's read state, rating and favourite (by the entry's key), and
- * the reading log, so HISTORY and the counts come back too. Tags, links and
- * highlights are not kept: a RESCAN finds the tags again, a link is asked
- * again, and a highlight's copy is a file of its own.
- */
-type Remembered = {
-	series: {
-		title: string;
-		kind: string;
-		direction: string | null;
-		rating: number;
-		favourite: number;
-		hidden: number;
-	};
-	/** Whose each fact was; missing in a take-out from before that was kept. */
-	facts?: SeriesFacts;
-	/** What was chosen as its cover, a page's entry told by its key; missing as `facts` is. */
-	cover?: CoverChoice & { key: string | null };
-	shelves: string[];
-	entries: {
-		key: string;
-		read_at: number | null;
-		last_position: number | null;
-		last_opened_at: number | null;
-		rating: number;
-		favourite: number;
-		/** What was chosen for the book, or for the volume it begins; only where something was. */
-		cover?: CoverChoice;
-	}[];
-	events: {
-		key: string | null;
-		at: number;
-		kind: string;
-		page: number | null;
-		duration_ms: number;
-	}[];
-};
-
-/** The key an entry is found by again: its source URL, else its file. */
-const entryKeySql = `CASE WHEN e.source_url != '' THEN e.source_url ELSE 'file:' || e.file END`;
-
-/** Whether the choice is in this entry's own row. */
-const holdsCover = (db: Database.Database, entry: number): boolean =>
-	!!db
-		.prepare(
-			`SELECT 1 FROM entries WHERE id = ? AND (cover_picture != '' OR cover_page IS NOT NULL)`
-		)
-		.get(entry);
-
-export function remember(db: Database.Database, id: number): Remembered {
-	const series = db
-		.prepare(`SELECT title, kind, direction, rating, favourite, hidden FROM series WHERE id = ?`)
-		.get(id) as Remembered['series'];
-	const shelves = (
-		db
-			.prepare(
-				`SELECT c.name FROM collection_series cs JOIN collections c ON c.id = cs.collection_id
-				WHERE cs.series_id = ? ORDER BY c.name`
-			)
-			.all(id) as { name: string }[]
-	).map((r) => r.name);
-	const entries = db
-		.prepare(
-			`SELECT e.id, ${entryKeySql} AS key, read_at, last_position, last_opened_at, rating, favourite
-			FROM entries e WHERE e.series_id = ?`
-		)
-		.all(id) as (Remembered['entries'][number] & { id: number })[];
-	const events = db
-		.prepare(
-			`SELECT CASE WHEN e.id IS NULL THEN NULL ELSE ${entryKeySql} END AS key,
-				r.at, r.kind, r.page, r.duration_ms
-			FROM reading_events r LEFT JOIN entries e ON e.id = r.entry_id WHERE r.series_id = ? ORDER BY r.id`
-		)
-		.all(id) as Remembered['events'];
-	const cover = readChoice(id, null, db);
-	return {
-		series,
-		facts: readFacts(id, db) ?? undefined,
-		cover: cover
-			? { ...cover, key: entries.find((e) => e.id === cover.entry)?.key ?? null }
-			: undefined,
-		shelves,
-		entries: entries.map(({ id: entry, ...e }) => {
-			const own = readChoice(id, entry, db);
-			// A volume's is read by its file: on the entry that holds it, once.
-			return own && isChosen(own) && holdsCover(db, entry) ? { ...e, cover: own } : e;
-		}),
-		events
-	};
-}
+// What a take-out keeps (`Remembered`) is the one list in remove-series.ts;
+// `remember` stays importable from here, where REMOVE's callers found it.
+export { remember };
 
 /**
  * REMOVE (doc/WEB-FOLDER.md): the library stops reading the folder. With
@@ -253,13 +170,16 @@ export function removePicked(
 	// Every series in the folder, hidden or not: REMOVE takes the folder whole.
 	const record = pickedRecord(db, true);
 	if (!record) return [];
-	return db
+	const left = noLeftovers();
+	const out = db
 		.transaction((): number[] => {
-			const ids = opts.takeOut ? takeOutUnder(db, record.root, now) : [];
+			const ids = opts.takeOut ? takeOutUnder(db, record.root, now, left) : [];
 			db.prepare(`DELETE FROM picked_folder WHERE id = 1`).run();
 			return ids;
 		})
 		.immediate();
+	dropLeftovers(db, left);
+	return out;
 }
 
 /**
@@ -267,19 +187,17 @@ export function removePicked(
  * reader made of each by its key (`remembered_series`), so bringing the same
  * files back restores it. REMOVE's "take its series out", for the folder and
  * for a cloud service (import/cloud.ts) alike. Runs inside the caller's
- * transaction. Returns the series taken out.
+ * transaction; what it leaves on disk is added to `left`, for the caller to
+ * drop once that has committed. Returns the series taken out.
  */
-export function takeOutUnder(db: Database.Database, root: string, now: number): number[] {
+export function takeOutUnder(
+	db: Database.Database,
+	root: string,
+	now: number,
+	left: Leftovers
+): number[] {
 	const ids = seriesUnder(db, root);
-	const key = db.prepare(`SELECT origin_key FROM series WHERE id = ?`);
-	const keep = db.prepare(
-		`INSERT OR REPLACE INTO remembered_series (origin_key, remembered_at, state) VALUES (?, ?, ?)`
-	);
-	for (const id of ids) {
-		const k = (key.get(id) as { origin_key: string | null }).origin_key;
-		if (k) keep.run(k, now, JSON.stringify(remember(db, id)));
-		db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
-	}
+	for (const id of ids) addLeftovers(left, removeSeries(db, id, { remember: { now } }));
 	return ids;
 }
 
@@ -299,13 +217,15 @@ export function restoreRemembered(db: Database.Database, originKey: string): boo
 	const was = JSON.parse(row.state) as Remembered;
 	db.transaction(() => {
 		db.prepare(
-			`UPDATE series SET kind = ?, direction = ?, rating = ?, favourite = ?, hidden = ? WHERE id = ?`
+			`UPDATE series SET kind = ?, direction = ?, rating = ?, favourite = ?, hidden = ?, public = ?
+			WHERE id = ?`
 		).run(
 			was.series.kind,
 			was.series.direction,
 			was.series.rating,
 			was.series.favourite,
 			was.series.hidden,
+			was.series.public ?? 0,
 			s.id
 		);
 		// What the folder says is read afresh; what was set here stands over it.

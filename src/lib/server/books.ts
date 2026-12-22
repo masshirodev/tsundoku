@@ -21,6 +21,7 @@ import { hasOwnFile, sameVolume, type VolumeFacts } from '../library/series.ts';
 import { newcomerSeason, rankShows, seasonMark } from '../library/season-name.ts';
 import { isChosen } from '../library/cover-pick.ts';
 import { coverToPart, coverToSeries, NO_PICTURE, readChoice, singleBook } from './series-covers.ts';
+import { dropLeftoversLater, removeSeries } from './remove-series.ts';
 
 const { dirname, join, relative, basename } = posix;
 
@@ -304,7 +305,7 @@ function absorb(db: Database.Database, singleton: SeriesRow, target: number, pos
 		target,
 		singleton.id
 	);
-	db.prepare(`DELETE FROM series WHERE id = ?`).run(singleton.id);
+	dropLeftoversLater(db, removeSeries(db, singleton.id));
 	return entryId;
 }
 
@@ -644,7 +645,7 @@ function groupVolumes(
 			SELECT collection_id, ? FROM collection_series WHERE series_id = ?`
 		).run(target.id, b.id);
 		db.prepare(`UPDATE reading_events SET series_id = ? WHERE series_id = ?`).run(target.id, b.id);
-		db.prepare(`DELETE FROM series WHERE id = ?`).run(b.id);
+		dropLeftoversLater(db, removeSeries(db, b.id));
 	}
 	// A new cover is made from the first volume at the next refresh, unless one was chosen.
 	if (!isChosen(readChoice(target.id, null, db)!))
@@ -743,7 +744,7 @@ export function takeOutVolumes(
 				created.push(single);
 			}
 			const left = volumesOf(volumeEntries(db, seriesId));
-			if (left.length === 0) db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+			if (left.length === 0) dropLeftoversLater(db, removeSeries(db, seriesId));
 			else {
 				renumber(db, seriesId);
 				// One volume left is a book again, not a volume of one.
@@ -821,8 +822,7 @@ export function takeOut(seriesId: number, entryIds: number[], now = Date.now()):
 				coverToSeries(db, single);
 				created.push(single);
 			}
-			if (entryIdsOf(db, seriesId).length === 0)
-				db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+			if (entryIdsOf(db, seriesId).length === 0) dropLeftoversLater(db, removeSeries(db, seriesId));
 			else {
 				renumber(db, seriesId);
 				coverToSeries(db, seriesId);
@@ -900,7 +900,7 @@ export function moveBook(fromSeries: number, entryId: number, toSeries: number):
 		).run(toSeries, entryId);
 		db.prepare(`UPDATE reading_events SET series_id = ? WHERE entry_id = ?`).run(toSeries, entryId);
 		if (entryIdsOf(db, fromSeries).length === 0)
-			db.prepare(`DELETE FROM series WHERE id = ?`).run(fromSeries);
+			dropLeftoversLater(db, removeSeries(db, fromSeries));
 		else {
 			renumber(db, fromSeries);
 			coverToSeries(db, fromSeries);
@@ -1223,7 +1223,7 @@ export function foldEditions(
 					baseSeries,
 					id
 				);
-				db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+				dropLeftoversLater(db, removeSeries(db, id));
 				folded.push(entry);
 			}
 			void now;
@@ -2679,7 +2679,9 @@ function absorbSeasons(
 	);
 	// The seasons' own rows go, and with them what cascades: the journal
 	// has every row the undo will need to put them back.
-	for (const d of others) db.prepare(`DELETE FROM series WHERE id = ?`).run(d.series.id);
+	// Their ids are reserved for UNGROUP, which puts the same rows back: the
+	// cover files stay for them.
+	for (const d of others) removeSeries(db, d.series.id, { files: false });
 	for (const d of data)
 		db.prepare(
 			`INSERT INTO series_season_facts (series_id, season, origin_key, folder, source_title, cover_file)
@@ -3809,7 +3811,9 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 			// The other seasons' rows were put back whole by `restoreAll`; their
 			// content is the show's now, so only the taken-out season and the new
 			// show keep a row.
-			for (const id of gone) db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+			// Still the journal's, put back by an UNGROUP with the same ids: their
+			// cover files stay for that.
+			for (const id of gone) removeSeries(db, id, { files: false });
 			journal.order = journal.order.slice(1);
 			journal.snapshots = Object.fromEntries(
 				journal.order.map((id) => [String(id), journal.snapshots[String(id)]])
