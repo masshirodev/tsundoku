@@ -236,7 +236,7 @@ review is ("12 OF 98").
 
 `POST /api/dupes`. A decision is recorded in `dupe_decisions` (migration 22)
 and **waits**: it's carried out when the next one is made, on leaving the
-review, or when the library next loads (`applyPending`). So **UNDO** only
+review, or when the library next loads (`settleWaiting`). So **UNDO** only
 forgets it; nothing is deleted and then brought back. SKIP isn't recorded: the
 pair goes to the back of this visit's queue and comes up again next time.
 
@@ -285,9 +285,10 @@ logged, and the answer names the pair under `failed`, which the review draws
 as `THE WORKSTATION COULDN’T CARRY THAT OUT · IT STAYS WAITING`. One such
 decision does not abort the ones behind it (they are still carried out and
 their covers remade), and it can never take the library's own load down: the
-load calls `applyPending` on every load and answers even if it throws. A KEEP
-whose trash move fails is the case: the carry-over is committed, the loser
-stays, and the pair is retried on the next load.
+load settles what waits and answers even if it throws. A KEEP whose trash move
+fails is the case: the carry-over is committed and the loser stays. A library
+load leaves such a one alone, so a disk that refuses is not asked again at every
+load: TRY IT AGAIN or the next decision does it.
 
 | Decision          | Carried out                                                                                                                                                                                                                                                                |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -296,6 +297,57 @@ stays, and the pair is retried on the next load.
 | GROUP AS A SERIES | The two become a series of books through the library's grouping ([`BOOKS.md`](BOOKS.md)), named by their titles' shared start. A book already in a series brings the other into it.                                                                                        |
 | KEEP APART        | As KEEP BOTH, for a fold.                                                                                                                                                                                                                                                  |
 | FOLD              | The two become one book in two languages ([`EDITIONS.md`](EDITIONS.md)): the folded side, else A, is the base. The band offers OPEN →, which carries it out now and opens the book.                                                                                        |
+
+### Many at once
+
+`/duplicates/many`: every LIKELY SAME book in one list, a row each, settled
+together. REVIEW → opens it from 10 rows on, and the one-pair review below that;
+each has a door to the other. Rules: `src/lib/library/dupes-many.ts` (pure);
+the batch and its files: `src/lib/server/dupes-many.ts`.
+
+**What is in it** (`fitsBatch`): KEEP pairs that are LIKELY SAME. Left for ONE AT A
+TIME: MAYBE THE SAME (it may be part of a bigger book), a fold, a book folded
+already, and two copies each in a series, where the reader says which series the
+kept one ends in. Three copies or more of one book are one row.
+
+**Two parts**, the least alike first in each, since that is where a wrong one is:
+
+- **SAME LANGUAGE**: every copy says its language and they agree. Ticked.
+- **LANGUAGE NOT KNOWN**: a copy doesn't say, and a translation has the same
+  drawings. Nothing is ticked, and each row shows a page of both copies, large
+  enough to read the words on (`thumb?size=large`, [`COVERS.md`](COVERS.md)). It
+  starts a third of the way in, past covers and credits; OTHER PAGE steps through
+  8 matched pages. After each ten rows, TICK THE 10 ticks those looked at (their
+  pages were drawn) and not left out.
+
+**A row**: the copy that stays first, then those that go, why, and what the kept one
+takes over. A press anywhere on it ticks or leaves out. KEEP THE OTHER swaps two;
+CHOOSE WHICH STAYS asks among three or more. COMPARE → opens the one-pair review on
+that row alone (`?pair=&row=`), where the answer changes the row and nothing is
+decided. On a phone these are behind CHANGE, on a TV behind a held OK. The choices
+live in the tab (`src/lib/web/dupes-many.svelte.ts`): a reload starts over.
+
+**SETTLE asks once**, with how many books, copies and bytes, what happens to the
+files, and how many have a language not known. A batch is ordinary KEEP decisions
+with one number (`dupe_decisions.batch`, migration 103), so what KEEP hands over and
+what can refuse it are the review's own. The server checks the whole batch against
+the pairs as they are (`batchRefusal`) and records all of it or none.
+
+**One UNDO for the batch**, until the reader leaves for the library or decides again.
+Going between the list and the one-pair review is not leaving. Both screens turn off
+the links' preloading: resting on ← LIBRARY would run the library's load, which is
+what ends the UNDO.
+
+**The files move as a job** (`moveInBackground`), one move at a time with any other
+decision (`applyPending` is serialised). The library shows how far it is
+(`DupesMove`, polling `GET /api/dupes`), and says the result once, until dismissed.
+A copy the state refuses comes back to the review. One the disk refuses stays
+waiting, and the list then shows both kinds by name with TRY IT AGAIN. A
+restart in the middle loses only the count: what waits is carried out at the
+next load.
+
+On THIS PHONE there is no folder to compare yet ([`PARITY.md`](PARITY.md)), so
+the list is empty there.
 
 ### What KEEP hands over
 
@@ -339,7 +391,8 @@ Only while there are pairs the viewer can see. **Hidden means hidden**: with
 reveal off, a pair with a hidden book isn't in any list or count.
 
 - **A band in the library**, "03 POSSIBLE DUPLICATES · SAME COVER, DOWNLOADED
-  TWICE · REVIEW →" (the `action` Banner).
+  TWICE · REVIEW →" (the `action` Banner). From 10 rows on it opens the list
+  ("Many at once").
 - **A band on the series screen** of a book with a twin, the treatment
   MIGHT BE ONE SERIES has: "SAME BOOK AS … · LIKELY · 24 OF 24 PAGES MATCH"
   with **KEEP BOTH** and **REVIEW →**, which opens the review on that pair
@@ -390,3 +443,7 @@ reveal off, a pair with a hidden book isn't in any list or count.
   Its last block runs a world of its own for a fold the state refuses: the
   third language a book already has, the band that says so, the pair back in
   the review on the next load, and OPEN → landing on the refusal.
+- `tests/dupes-many-domain.spec.ts` and `tests/dupes-many-db.spec.ts`: what a batch
+  may hold, rows of three, pages to look at, a batch recorded whole or not at all,
+  its UNDO, and a move that fails halfway. `tests/dupes-many.e2e.ts`: the list on
+  a desktop, a tablet, a phone and a TV, with real files that really move.

@@ -1016,7 +1016,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(102);
+		expect(db.pragma('user_version', { simple: true })).toBe(103);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1498,7 +1498,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(102);
+		expect(conn.pragma('user_version', { simple: true })).toBe(103);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1679,7 +1679,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(102);
+		expect(conn.pragma('user_version', { simple: true })).toBe(103);
 	});
 });
 
@@ -1805,7 +1805,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(102);
+		expect(conn.pragma('user_version', { simple: true })).toBe(103);
 	});
 });
 
@@ -1918,7 +1918,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(102);
+		expect(conn.pragma('user_version', { simple: true })).toBe(103);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2100,13 +2100,6 @@ describe('migration 101: a language no importer gave a book', () => {
 });
 
 describe('migration 102: the series a KEEP ends in', () => {
-	// The top migration's own block says it is the top; the next one moves this line.
-	it('is the top of a fresh database', () => {
-		const conn = new Database(':memory:');
-		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(102);
-	});
-
 	it('leaves a decision made before it in the kept copy’s own series, run twice or once', () => {
 		const conn = new Database(':memory:');
 		climb(conn, 101);
@@ -2116,6 +2109,27 @@ describe('migration 102: the series a KEEP ends in', () => {
 		climb(conn);
 		expect(conn.prepare(`SELECT keep, moves FROM dupe_decisions`).all()).toEqual([
 			{ keep: 1, moves: 0 }
+		]);
+	});
+});
+
+describe('migration 103: the decisions settled together', () => {
+	// The top migration's own block says it is the top; the next one moves this line.
+	it('is the top of a fresh database', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(103);
+	});
+
+	it('leaves a decision made before it on its own, run twice or once', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 102);
+		conn.exec(`INSERT INTO dupe_decisions (pair, decision, keep, at) VALUES ('1,2', 'keep', 1, 0)`);
+		climb(conn);
+		conn.pragma('user_version = 102');
+		climb(conn);
+		expect(conn.prepare(`SELECT keep, batch FROM dupe_decisions`).all()).toEqual([
+			{ keep: 1, batch: null }
 		]);
 	});
 });

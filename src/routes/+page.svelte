@@ -14,6 +14,7 @@
 	import { navigating, page } from '$app/state';
 	import { pollWhileVisible, refreshInBackground, refreshUnlessLeaving } from '$lib/refresh';
 	import Banner from '$lib/components/chrome/Banner.svelte';
+	import DupesMove from '$lib/components/chrome/DupesMove.svelte';
 	import { browser, version } from '$app/environment';
 	import UpdateModal from './UpdateModal.svelte';
 	import StartList from '$lib/components/start/StartList.svelte';
@@ -2571,6 +2572,7 @@
 		</Banner>
 	{/if}
 
+	<DupesMove move={data.dupesMove} />
 	{#if data.dupes > 0 && !data.empty}
 		<!-- Only while there are pairs the viewer can see (doc/DUPLICATE-BOOKS.md). -->
 		<Banner
@@ -2579,7 +2581,10 @@
 			detail={m.library_dupes_detail()}
 		>
 			{#snippet action()}
-				<a href={resolve('/duplicates')}>{m.library_review()}</a>
+				<!-- A handful is quicker one at a time; each screen has a door to the other. -->
+				<a href={data.dupesMany >= 10 ? resolve('/duplicates/many') : resolve('/duplicates')}
+					>{m.library_review()}</a
+				>
 			{/snippet}
 		</Banner>
 	{/if}

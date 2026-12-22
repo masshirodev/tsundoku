@@ -143,6 +143,10 @@ books) shows each page as a thumbnail (`readPageThumb`,
   count, so it's kept as immutable and changes with the file;
 - a hidden book's pages are a 404 while reveal is off, as the pages are.
 
+`?size=large` asks for 900px instead, kept beside the small one: the duplicates list
+shows it where the reader has to read the words on a page
+([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md), "Many at once").
+
 A page is about 1MB, so the full pages would be 30MB for a 30-page grid; the
 thumbnails are a few KB each.
 

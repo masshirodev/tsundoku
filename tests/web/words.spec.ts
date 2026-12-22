@@ -293,6 +293,13 @@ const SAYS: [string, (on: Edition) => string, string, string, string][] = [
 		'KEPT A · B LEAVES THE LIBRARY · YOUR OWN FILES STAY'
 	],
 	[
+		'the files of many settled together',
+		words.filesOfMany,
+		'THEIR FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION. THE SPACE IS BACK WHEN YOU EMPTY IT.',
+		'FILES DOWNLOADED HERE ARE ERASED. YOUR OWN FILES STAY.',
+		'THEIR FILES ARE ERASED FROM THIS DEVICE. THE SPACE IS BACK AT ONCE.'
+	],
+	[
 		'a KEEP refused',
 		words.keepRefused,
 		'A BOOK CAN’T GO TO THE TRASH · THE PAIR ISN’T WHAT IT WAS',

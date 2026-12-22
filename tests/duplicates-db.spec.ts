@@ -8,7 +8,7 @@ vi.mock('$lib/server/covers', async (importOriginal) => ({
 	refreshCovers: refresh
 }));
 // A KEEP's delete failing on I/O is not a refusal, and the
-// library's load must survive whatever `applyPending` does. Both replace one
+// library's load must survive whatever `settleWaiting` does. Both replace one
 // export and keep the rest real.
 vi.mock('$lib/server/delete', async (importOriginal) => {
 	const real = await importOriginal<typeof import('$lib/server/delete')>();
@@ -16,7 +16,7 @@ vi.mock('$lib/server/delete', async (importOriginal) => {
 });
 vi.mock('$lib/server/dupes', async (importOriginal) => {
 	const real = await importOriginal<typeof import('$lib/server/dupes')>();
-	return { ...real, applyPending: vi.fn(real.applyPending) };
+	return { ...real, settleWaiting: vi.fn(real.settleWaiting) };
 });
 import type { PlannedEntry, PlannedSeries } from '$lib/import/plan';
 
@@ -437,12 +437,12 @@ describe('a decision the review cannot carry out', () => {
 		db.prepare(`DELETE FROM dupe_decisions WHERE pair = ?`).run(keepKey);
 	});
 
-	it('the library’s own load survives applyPending failing outright', async () => {
-		// The belt to the per-decision braces above: even if applyPending
+	it('the library’s own load survives settleWaiting failing outright', async () => {
+		// The belt to the per-decision braces above: even if settleWaiting
 		// itself throws, the library's home load answers.
 		const dupes = await import('$lib/server/dupes');
 		const { load } = await import('../src/routes/+page.server');
-		vi.mocked(dupes.applyPending).mockRejectedValueOnce(new Error('EACCES'));
+		vi.mocked(dupes.settleWaiting).mockRejectedValueOnce(new Error('EACCES'));
 		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const data = await load({
 			url: new URL('http://tsundoku.test/'),
