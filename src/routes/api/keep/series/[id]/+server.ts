@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { keepPlan } from '$lib/server/keep';
+import { seenSeriesOr404 } from '$lib/server/seen';
 
 /**
  * What the phone app copies to keep a series' chapters on the phone
@@ -10,7 +11,10 @@ import { keepPlan } from '$lib/server/keep';
  * `private, no-store`: a plan names a series' files, and goes stale with them.
  */
 export const GET: RequestHandler = async ({ params }) => {
-	const plan = await keepPlan(Number(params.id));
+	// Asked with reveal off whatever the viewer's reveal: a hidden series is
+	// never kept, so the cookie must not loosen this guard.
+	const { id } = seenSeriesOr404(params.id, false);
+	const plan = await keepPlan(id);
 	if (!plan) error(404, 'not found');
 	return json(plan, { headers: { 'cache-control': 'private, no-store' } });
 };

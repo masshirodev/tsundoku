@@ -1,4 +1,4 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect, type Cookies } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isRevealed } from '$lib/server/prefs';
 import { parseRating } from '$lib/library/rating';
@@ -16,8 +16,10 @@ import {
 	undoAdd,
 	undoTakeOuts,
 	undoWorkSave,
+	visibleWork,
 	workPage
 } from '$lib/server/works';
+import { seenWorkOr404 } from '$lib/server/seen';
 import { m } from '$lib/paraglide/messages';
 import {
 	editUndo,
@@ -34,8 +36,8 @@ import {
  */
 export const load: PageServerLoad = async ({ params, cookies }) => {
 	const reveal = isRevealed(cookies);
-	const id = Number(params.id);
-	const page = Number.isInteger(id) && id > 0 ? workPage(id, { reveal }) : null;
+	const { id } = seenWorkOr404(params.id, reveal);
+	const page = workPage(id, { reveal });
 	if (!page) error(404, 'not found');
 	const current = continuePart(page.parts);
 	const first = page.parts[0];
@@ -49,7 +51,18 @@ export const load: PageServerLoad = async ({ params, cookies }) => {
 	};
 };
 
-const idOf = (params: { id: string }) => Number(params.id);
+/**
+ * The Work a form acts on, as this viewer may see it (`visibleWork`, the rule
+ * the load's guard asks). One the viewer may not see is refused as a stale
+ * Work, the answer an ended one gets: a form drawn before the Work ended or
+ * was hidden keeps its band, and a hidden Work answers as an ended one does.
+ */
+function idOf(params: { id: string }, cookies: Cookies): number {
+	const id = Number(params.id);
+	if (!Number.isInteger(id) || id <= 0 || !visibleWork(id, isRevealed(cookies)))
+		throw new StaleWorkError();
+	return id;
+}
 
 /**
  * The moment of making the screen read its Work at: every form here
@@ -79,10 +92,14 @@ function refused(e: unknown) {
 
 export const actions: Actions = {
 	/** ORDER's DONE: the whole list, in the order the rows were dragged into. */
-	reorder: async ({ request, params }) => {
+	reorder: async ({ request, params, cookies }) => {
 		const form = await request.formData();
 		try {
-			reorder(idOf(params), form.getAll('part').map(Number).filter(Number.isInteger), madeOf(form));
+			reorder(
+				idOf(params, cookies),
+				form.getAll('part').map(Number).filter(Number.isInteger),
+				madeOf(form)
+			);
 		} catch (e) {
 			return refused(e);
 		}
@@ -95,12 +112,12 @@ export const actions: Actions = {
 	 * library with the facts UNDO needs (doc/NAVIGATION.md, "Screens that are
 	 * gone").
 	 */
-	takeOut: async ({ request, params }) => {
+	takeOut: async ({ request, params, cookies }) => {
 		const form = await request.formData();
 		const facts = [];
 		for (const seriesId of form.getAll('part').map(Number)) {
 			try {
-				const one = takeOut(idOf(params), seriesId, madeOf(form));
+				const one = takeOut(idOf(params, cookies), seriesId, madeOf(form));
 				facts.push(one);
 				if (one.ended) break;
 			} catch (e) {
@@ -140,10 +157,10 @@ export const actions: Actions = {
 	},
 
 	/** + ADD A SERIES: a series from the library, or one moving in from another Work. */
-	add: async ({ request, params }) => {
+	add: async ({ request, params, cookies }) => {
 		const form = await request.formData();
 		try {
-			const facts = addSeries(idOf(params), Number(form.get('series')), madeOf(form));
+			const facts = addSeries(idOf(params, cookies), Number(form.get('series')), madeOf(form));
 			return { added: facts };
 		} catch (e) {
 			return refused(e);
@@ -164,7 +181,12 @@ export const actions: Actions = {
 
 	/** UNDO of the edit page's SAVE, for the Work it was made on: its id and its moment. */
 	undoEdit: async ({ request, params, cookies }) => {
-		const id = idOf(params);
+		let id: number;
+		try {
+			id = idOf(params, cookies);
+		} catch (e) {
+			return refused(e);
+		}
 		const form = await request.formData();
 		// A claim, read as a series' is, whose facts these have the shape of.
 		const undo = editUndo(parsePosted(form.get('facts')), id);
@@ -191,11 +213,11 @@ export const actions: Actions = {
 	 * UNGROUP takes every series out and ends the Work, so the screen goes too:
 	 * the library shows the band and UNDO restores the same id, name and order.
 	 */
-	ungroup: async ({ request, params }) => {
+	ungroup: async ({ request, params, cookies }) => {
 		const form = await request.formData();
 		let facts;
 		try {
-			facts = ungroup(idOf(params), madeOf(form));
+			facts = ungroup(idOf(params, cookies), madeOf(form));
 		} catch (e) {
 			return refused(e);
 		}
@@ -213,22 +235,22 @@ export const actions: Actions = {
 	 * the agreement again over every membership, so a partial page cannot write
 	 * what it could not see.
 	 */
-	rate: async ({ request, params }) => {
+	rate: async ({ request, params, cookies }) => {
 		const form = await request.formData();
 		const rating = parseRating(form.get('rating'));
 		if (rating === undefined) return fail(400, { message: 'RATING MUST BE 0-10' });
 		try {
-			setWorkRating(idOf(params), rating, madeOf(form));
+			setWorkRating(idOf(params, cookies), rating, madeOf(form));
 		} catch (e) {
 			return refused(e);
 		}
 		return { ok: true };
 	},
 
-	favourite: async ({ request, params }) => {
+	favourite: async ({ request, params, cookies }) => {
 		const form = await request.formData();
 		try {
-			setWorkFavourite(idOf(params), form.get('on') === '1', madeOf(form));
+			setWorkFavourite(idOf(params, cookies), form.get('on') === '1', madeOf(form));
 		} catch (e) {
 			return refused(e);
 		}

@@ -33,6 +33,8 @@ export function movable(
 	const id = Number(raw);
 	if (!Number.isInteger(id) || id <= 0) error(404, 'not found');
 	const reveal = isRevealed(cookies);
+	// `seriesPage` asks the route guard's lookup first (`visibleSeries`), so a
+	// hidden series with reveal off and a merge's placeholder are this 404.
 	const series = seriesPage(id, reveal);
 	if (!series) error(404, 'not found');
 	const state = moveState(id);

@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { ONLINE_FILE } from '$lib/server/novels/online';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { epubMember } from '$lib/server/epub';
 
 const TYPES: Record<string, string> = {
@@ -27,6 +28,7 @@ const TYPES: Record<string, string> = {
  * while reveal is off.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenSeriesOr404(params.id, isRevealed(cookies));
 	const name = url.searchParams.get('p');
 	if (!name) error(400, 'which file');
 	const got = await epubMember(

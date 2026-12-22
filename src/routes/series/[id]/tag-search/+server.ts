@@ -1,6 +1,7 @@
 import { error, redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { resolve } from '$app/paths';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { isRevealed } from '$lib/server/prefs';
 import { filterSchema } from '$lib/server/engine/browse';
 import {
@@ -24,10 +25,10 @@ import { tagSourceOf } from '../tag-source.server';
  * reveal off, or has no source BROWSE can open, is not found.
  */
 export const GET: RequestHandler = async ({ params, url, cookies }) => {
-	const id = Number(params.id);
+	const reveal = isRevealed(cookies);
+	const { id } = seenSeriesOr404(params.id, reveal);
 	const asked = readTagRoute(url);
-	const source =
-		Number.isInteger(id) && id > 0 && asked ? tagSourceOf(id, isRevealed(cookies)) : null;
+	const source = asked ? tagSourceOf(id, reveal) : null;
 	if (!asked || !source) error(404, 'not found');
 	const schema = await settleWithin(filterSchema(source.id), TAG_SCHEMA_WAIT_MS, []);
 	redirect(

@@ -64,6 +64,8 @@ import {
 	setDirection
 } from '$lib/server/series';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
+import { visibleSeries } from '$lib/server/visibility';
 import { seriesReadingTime } from '$lib/server/reading-time';
 import { setScanlator } from '$lib/server/duplicates';
 import { parseRating } from '$lib/library/rating';
@@ -207,12 +209,6 @@ function animeFolderOf(seriesId: number, kind: Kind, title: string, hidden: bool
 	);
 }
 
-function seriesId(raw: string): number {
-	const id = Number(raw);
-	if (!Number.isInteger(id) || id <= 0) error(404, 'not found');
-	return id;
-}
-
 /**
  * Where the back cell leads, and what it says. `from` is set by the link that
  * opened the series: a shelf key, `continue`, a source's BROWSE page or the
@@ -264,8 +260,7 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 	const reveal = isRevealed(cookies);
 	// A hidden series is unreachable while reveal is off: the same 404 as a
 	// series that does not exist, so the URL cannot be used to probe.
-	const id = seriesId(params.id);
-	if (heldByMerge(id)) error(404, 'not found');
+	const { id } = seenSeriesOr404(params.id, reveal);
 	const series = seriesPage(id, reveal);
 	if (!series) error(404, 'not found');
 	// A browsing record (doc/READING-ONLINE.md) has no series screen of its own: it is
@@ -534,22 +529,11 @@ function twinBand(seriesId: number, p: Pair | undefined) {
  */
 const recover = (ids: number[]) => void refreshCovers({ ids, remote: false });
 
-/**
- * Whether an id is a merge's placeholder: an absorbed season's id held open
- * for UNGROUP (doc/WORKS.md, "An absorbed id is held open while the journal
- * lives"). It is no series, with reveal on as off: the screen and every form
- * answer it the same 404 as an id nothing holds. Not a redirect to its show,
- * which would tell a viewer with reveal off a hidden show's id.
- */
-function heldByMerge(id: number): boolean {
-	return !!getDb().prepare(`SELECT 1 FROM series WHERE id = ? AND reserve_at IS NOT NULL`).get(id);
-}
-
 /** Resolve the series a form acted on, refusing one reveal would hide, and a placeholder. */
 function target(params: { id: string }, cookies: Parameters<Actions[string]>[0]['cookies']) {
-	const id = seriesId(params.id);
-	if (heldByMerge(id)) error(404, 'not found');
-	const series = seriesPage(id, isRevealed(cookies));
+	const reveal = isRevealed(cookies);
+	const { id } = seenSeriesOr404(params.id, reveal);
+	const series = seriesPage(id, reveal);
 	if (!series) error(404, 'not found');
 	return series;
 }
@@ -1298,7 +1282,7 @@ export const actions: Actions = {
 		const seriesIds = form.getAll('series').map(Number).filter(Number.isInteger);
 		// A newcomer the viewer cannot see is no series, as on its own screen.
 		for (const id of seriesIds)
-			if (heldByMerge(id) || !seriesPage(id, isRevealed(cookies)))
+			if (!visibleSeries(getDb(), id, isRevealed(cookies)))
 				return fail(400, { groupMessage: 'A SEASON NO LONGER EXISTS' });
 		let made;
 		try {
@@ -1383,7 +1367,7 @@ export const actions: Actions = {
 		if (ids[0] !== s.id || ids.length < 2 || ids.some((id) => !Number.isInteger(id) || id <= 0))
 			return fail(400, { message: 'NOTHING TO GROUP AGAIN' });
 		const reveal = isRevealed(cookies);
-		if (ids.some((id) => heldByMerge(id) || !seriesPage(id, reveal)))
+		if (ids.some((id) => !visibleSeries(getDb(), id, reveal)))
 			return fail(400, { message: 'A SEASON NO LONGER EXISTS ON ITS OWN' });
 		try {
 			mergeSeasons({ seriesIds: ids, name: String(form.get('name') ?? '') });
@@ -1400,7 +1384,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const form = await request.formData();
 		const id = Number(form.get('series'));
-		if (heldByMerge(id) || !seriesPage(id, isRevealed(cookies)))
+		if (!visibleSeries(getDb(), id, isRevealed(cookies)))
 			return fail(400, { message: 'THAT SEASON NO LONGER EXISTS' });
 		try {
 			putSeasonBack(s.id, id, Number(form.get('season')));

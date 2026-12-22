@@ -3,7 +3,7 @@ import { pictureRoute } from './anime/pictures.ts';
 import { kindFacts } from '../library/kinds.ts';
 import { getDb } from './db.ts';
 import { editionToBase } from '../library/editions.ts';
-import { libraryWhere, VISIBLE_SQL } from './visibility.ts';
+import { libraryWhere, visibleEntry, visibleSeries } from './visibility.ts';
 import { seriesDetail } from './library.ts';
 import { scanlatorsOf } from './duplicates.ts';
 import { getSetting, isSettingKey } from './settings.ts';
@@ -93,7 +93,13 @@ function sourceNames(
 	return out;
 }
 
+/**
+ * A series' screen as the viewer may see it, or null: the route guard's own
+ * lookup first (`visibleSeries`), so a hidden series with reveal off and a
+ * merge's placeholder are no page whoever asks, then the card.
+ */
 export function seriesPage(id: number, reveal: boolean): SeriesPage | null {
+	if (!visibleSeries(getDb(), id, reveal)) return null;
 	const card = seriesDetail(id, reveal);
 	if (!card) return null;
 	const db = getDb();
@@ -441,14 +447,7 @@ export function recordReading(e: ReadingEvent): boolean {
  * turn, so it is one indexed lookup rather than the whole series page.
  */
 export function readableEntry(seriesId: number, entryId: number, reveal: boolean): boolean {
-	return (
-		getDb()
-			.prepare(
-				`SELECT 1 FROM entries e JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
-				WHERE e.id = ? AND s.id = ? AND (? OR ${VISIBLE_SQL})`
-			)
-			.get(entryId, seriesId, reveal ? 1 : 0) !== undefined
-	);
+	return visibleEntry(getDb(), entryId, reveal)?.seriesId === seriesId;
 }
 
 /** Where a series of [kind] starts reading, as SETTINGS has it (doc/SETTINGS.md). */

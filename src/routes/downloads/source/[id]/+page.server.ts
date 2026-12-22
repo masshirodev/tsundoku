@@ -1,6 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { downloadsHere, edition } from '$lib/server/edition';
 import { seriesPage } from '$lib/server/series';
 import {
@@ -88,7 +89,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	const origin = browsed || searchOrigin(q);
 	const mine = seriesForKey(key);
 	if (mine) {
-		if (mine.hidden && !isRevealed(cookies)) error(404, 'not found');
+		seenSeriesOr404(mine.id, isRevealed(cookies));
 		redirect(303, seriesWithOrigin(mine.id, origin));
 	}
 	// Hidden means hidden: a mostly-hidden source's series isn't previewed with reveal off.

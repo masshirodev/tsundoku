@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { readPageThumb } from '$lib/server/covers';
 
 /**
@@ -11,6 +12,7 @@ import { readPageThumb } from '$lib/server/covers';
  * off.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenEntryOr404(params.id, isRevealed(cookies));
 	const thumb = await readPageThumb(
 		Number(params.id),
 		Number(params.n),

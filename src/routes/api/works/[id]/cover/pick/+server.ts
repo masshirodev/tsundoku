@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { readCover } from '$lib/server/covers';
 import { tvAsks } from '$lib/server/library-file/view';
 import { isRevealed } from '$lib/server/prefs';
+import { seenWorkOr404 } from '$lib/server/seen';
 import {
 	bringFor,
 	dropUpload,
@@ -24,6 +25,7 @@ const ownerOf = (id: string, reveal: boolean) =>
 	workOwner(Number(id), reveal) ?? error(404, 'not found');
 
 export const GET: RequestHandler = ({ params, cookies, url }) => {
+	seenWorkOr404(params.id, isRevealed(cookies));
 	const reveal = isRevealed(cookies);
 	const { id } = ownerOf(params.id, reveal);
 	if (url.searchParams.get('way') !== 'has') error(404, 'not found');
@@ -46,6 +48,7 @@ export const GET: RequestHandler = ({ params, cookies, url }) => {
 };
 
 export const POST: RequestHandler = async ({ params, cookies, url, request }) => {
+	seenWorkOr404(params.id, isRevealed(cookies));
 	if (tvAsks(request)) error(403, 'not on a TV');
 	const reveal = isRevealed(cookies);
 	const owner = ownerOf(params.id, reveal);

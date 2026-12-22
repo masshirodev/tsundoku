@@ -1,9 +1,8 @@
 import { error, json } from '@sveltejs/kit';
-import { videoKindsSql } from '$lib/library/kinds';
+import { kindFacts, type Kind } from '$lib/library/kinds';
 import type { RequestHandler } from './$types';
-import { getDb } from '$lib/server/db';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
-import { VISIBLE_SQL } from '$lib/server/visibility';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { WHATS, choose, cleanChoice, type What } from '$lib/server/anime/choices';
 
 /**
@@ -13,15 +12,9 @@ import { WHATS, choose, cleanChoice, type What } from '$lib/server/anime/choices
  * (`api/anime/look`). Incognito keeps nothing.
  */
 export const POST: RequestHandler = async ({ params, request, cookies }) => {
-	const id = Number(params.id);
-	const reveal = isRevealed(cookies);
-	const s = getDb()
-		.prepare(
-			`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
-			WHERE s.id = ? AND ${videoKindsSql('s')} AND (? OR ${VISIBLE_SQL})`
-		)
-		.get(id, reveal ? 1 : 0);
-	if (!s) error(404, 'not found');
+	const { id, kind } = seenSeriesOr404(params.id, isRevealed(cookies));
+	// Only a video's series has tracks to choose: another kind is the same 404.
+	if (kindFacts(kind as Kind).medium !== 'video') error(404, 'not found');
 	const body = (await request.json().catch(() => null)) as { what?: unknown; v?: unknown } | null;
 	const what = body?.what as What;
 	if (!WHATS.includes(what)) error(400, 'which choice');

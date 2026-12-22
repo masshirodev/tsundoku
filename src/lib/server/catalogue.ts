@@ -2,7 +2,13 @@ import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
 import { catalogueClient } from './catalogue-clients.ts';
 import { tmdbPass, type TmdbPassResult } from './tmdb-links.ts';
-import { HIDDEN_SQL, IN_LIBRARY_SQL, VISIBLE_SQL, visibleWhere } from './visibility.ts';
+import {
+	HIDDEN_SQL,
+	IN_LIBRARY_SQL,
+	VISIBLE_SQL,
+	visibleSeries,
+	visibleWhere
+} from './visibility.ts';
 import { clearAniSkip } from './anime/marks.ts';
 import { KINDS, anilistType, anilistTypeOf, kindFacts } from '../library/kinds.ts';
 import {
@@ -2278,15 +2284,14 @@ export function asReviewCandidate(item: ReviewItem, c: Candidate): ReviewCandida
 	};
 }
 
-/** Whether a series can be seen (reveal on, or not hidden), and whether it's hidden. Null: no such series. */
+/**
+ * Whether a series can be seen (reveal on, or not hidden), and whether it's
+ * hidden. Null: no such series, or one the viewer may not see (`visibleSeries`,
+ * the route guard's lookup: a merge's placeholder is none either).
+ */
 export function seriesAccess(seriesId: number, reveal: boolean): { hidden: boolean } | null {
-	const r = getDb()
-		.prepare(
-			`SELECT ${HIDDEN_SQL} AS hidden FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ?`
-		)
-		.get(seriesId) as { hidden: number } | undefined;
-	if (!r || (r.hidden && !reveal)) return null;
-	return { hidden: !!r.hidden };
+	const seen = visibleSeries(getDb(), seriesId, reveal);
+	return seen ? { hidden: seen.hidden } : null;
 }
 
 // ---- SEARCH AGAIN, now ----------------------------------------------------------------------

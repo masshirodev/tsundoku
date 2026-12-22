@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { spawn } from 'node:child_process';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { episodeFile, episodeRow, sidecarSubtitle } from '$lib/server/anime/streams';
 import { edition, runsFfmpeg } from '$lib/server/edition';
 
@@ -13,6 +14,7 @@ import { edition, runsFfmpeg } from '$lib/server/edition';
  * from there.
  */
 export const GET: RequestHandler = async ({ params, cookies }) => {
+	seenEntryOr404(params.entry, isRevealed(cookies));
 	const id = Number(params.entry);
 	const n = Number(params.n);
 	if (!Number.isInteger(id) || !Number.isInteger(n) || n < 0 || n > 31) error(404, 'not found');

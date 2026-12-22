@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 import type { RequestHandler } from './$types';
 import { ONLINE_FILE } from '$lib/server/novels/online';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { readEpubFile } from '$lib/server/epub';
 
 /**
@@ -11,6 +12,7 @@ import { readEpubFile } from '$lib/server/epub';
  * downloads a book once. `private`, as every page is.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenSeriesOr404(params.id, isRevealed(cookies));
 	// `f`: one volume's file, in a novel grouped from several EPUBs.
 	const book = await readEpubFile(
 		Number(params.id),

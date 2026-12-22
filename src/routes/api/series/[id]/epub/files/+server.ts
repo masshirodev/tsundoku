@@ -2,6 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { ONLINE_FILE } from '$lib/server/novels/online';
 import { isRevealed } from '$lib/server/prefs';
+import { seenSeriesOr404 } from '$lib/server/seen';
 import { BrokenBook, epubFiles } from '$lib/server/epub';
 
 /**
@@ -12,6 +13,7 @@ import { BrokenBook, epubFiles } from '$lib/server/epub';
  * the reader opens the book again.
  */
 export const GET: RequestHandler = async ({ params, cookies, url }) => {
+	seenSeriesOr404(params.id, isRevealed(cookies));
 	let book: Awaited<ReturnType<typeof epubFiles>>;
 	try {
 		book = await epubFiles(

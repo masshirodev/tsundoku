@@ -2,6 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import type { TextBlock } from '$lib/ocr/blocks';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { seenEntryOr404 } from '$lib/server/seen';
 import { dropBlock, pageText, restoreBlock } from '$lib/server/ocr/text';
 import { lookedUpIn } from '$lib/server/languages/ja/mining';
 
@@ -12,6 +13,7 @@ import { lookedUpIn } from '$lib/server/languages/ja/mining';
  * the chapter.
  */
 export const GET: RequestHandler = ({ params, cookies }) => {
+	seenEntryOr404(params.id, isRevealed(cookies));
 	const pages = pageText(Number(params.id), isRevealed(cookies));
 	if (!pages) error(404, 'not found');
 	return json(
@@ -25,6 +27,7 @@ export const GET: RequestHandler = ({ params, cookies }) => {
  * answers it; `{ restore: { page, index, block } }` puts it back.
  */
 export const POST: RequestHandler = async ({ params, cookies, request }) => {
+	seenEntryOr404(params.id, isRevealed(cookies));
 	const id = Number(params.id);
 	if (!pageText(id, isRevealed(cookies))) error(404, 'not found');
 	const b = (await request.json().catch(() => null)) as {
