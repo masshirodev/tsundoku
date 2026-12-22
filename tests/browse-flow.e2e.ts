@@ -1,4 +1,4 @@
-import { devices } from '@playwright/test';
+import { devices, type Page } from '@playwright/test';
 import { test, expect, hydrated } from './helpers/hydrated';
 import { behindACheck, engineCalls, engineDown, resetEngine, SOURCES } from './browse-world';
 import { revealOn } from './helpers/reveal';
@@ -443,4 +443,87 @@ test('a site’s browser check is named at once, and BROWSE says a first visit w
 	await expect(
 		page.locator('.rows').nth(2).locator('.row', { hasText: 'Open Source' })
 	).toContainText("FIRST VISIT WAITS FOR THE SITE'S CHECK");
+});
+
+/**
+ * Each of these screens in Portuguese, read and never pressed: a word drawn
+ * the same in English and in Portuguese is an English literal no message
+ * holds, unless `ALLOW` names it with its reason (tests/i18n-flow.e2e.ts makes
+ * the same check of SETTINGS and the rest, in a world with no engine). The
+ * world's names, and phrases still English on purpose (doc/I18N.md,
+ * "Limits"), are taken out first; `hide` names a screen's other data.
+ */
+test.describe('in Portuguese', () => {
+	/** This world's sources, servers, series and author: data, in any case. */
+	const NAMES = [
+		SOURCES.open.name,
+		SOURCES.broken.name,
+		'Moonlight Streams',
+		'Shelf Novels',
+		'Frame Shelf',
+		'Lindenborough Heir',
+		'Movenberg Heir',
+		'Toonily One',
+		'Filtered One',
+		'Open Book Online',
+		'SOMEONE'
+	];
+	/** Still English, drawn by modules these screens call (doc/I18N.md, "Limits"). */
+	const KNOWN = [
+		// src/lib/library/browsing.ts' first-read offer
+		'▶ READ CH. 1',
+		// src/lib/server/engine/backend.ts' tile line: the source's status
+		'ONGOING'
+	];
+	const ALLOW: Record<string, string> = {
+		tsundoku: 'the product',
+		ANIME: 'a kind, the same word',
+		NOVELS: 'a kind, the same word',
+		OPDS: 'a protocol',
+		KOMGA: 'a product',
+		KAVITA: 'a product',
+		CALIBRE: 'a product',
+		PROTOBUF: 'the engine’s own words for a failure, drawn as sent',
+		TAGS: 'the same word',
+		ONLINE: 'the same word',
+		DOWNLOAD: 'a name in both (doc/I18N.md, the glossary)',
+		DOWNLOADS: 'a name in both (doc/I18N.md, the glossary)'
+	};
+	const out = (text: string, phrase: string) =>
+		text.replace(new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), ' ');
+
+	async function drawnWords(
+		page: Page,
+		baseURL: string,
+		lang: 'en' | 'pt-BR',
+		path: string,
+		hide: string[]
+	): Promise<Set<string>> {
+		await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL }]);
+		await page.goto(path);
+		await expect(page.locator('html')).toHaveAttribute('lang', lang);
+		await page.waitForLoadState('networkidle');
+		await page.addStyleTag({
+			content: `${['.shelf-scroll', ...hide].join(', ')} { display: none !important; }`
+		});
+		const text = [...NAMES, ...KNOWN].reduce(out, await page.locator('body').innerText());
+		// A run of four letters or more: shorter ones are codes and glyph words (EN, CH., ←).
+		return new Set(text.match(/\p{L}{4,}/gu) ?? []);
+	}
+
+	for (const [path, hide] of [
+		['/browse', []],
+		[OPEN, []],
+		// the series' description and its chapters' names are the source's
+		['/downloads/source/100~L3MxMDAvcDEtMw', ['.about', '.ch .t']],
+		['/browse/extensions', []],
+		['/downloads/search?q=open', []],
+		['/downloads', []]
+	] as const)
+		test(`${path} leaves no English word`, async ({ page, baseURL }) => {
+			const en = await drawnWords(page, baseURL!, 'en', path, [...hide]);
+			const pt = await drawnWords(page, baseURL!, 'pt-BR', path, [...hide]);
+			expect(pt.size, `${path} drew no words`).toBeGreaterThan(0);
+			expect([...pt].filter((w) => en.has(w) && !Object.hasOwn(ALLOW, w)).sort()).toEqual([]);
+		});
 });
