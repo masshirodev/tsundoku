@@ -10,7 +10,7 @@ import android.os.IBinder
 import android.util.Log
 import tsundoku.android.AndroidEngine
 import java.io.File
-import java.util.concurrent.FutureTask
+import java.util.concurrent.Executors
 
 /**
  * Whether the engine and its extensions run in a process of their own
@@ -97,23 +97,38 @@ object LocalEngine {
 }
 
 /**
- * The engine itself, started once in the process this runs in: its own, or
- * the app's where [engineApart] says so. Started by whichever call is first, on
- * its thread, and the rest wait for it.
+ * The engine itself, in the process this runs in: its own, or the app's where
+ * [engineApart] says so. Started by the first call on a thread of its own, the
+ * rest waiting for it, and started again by the next call when it failed
+ * ([StartOnce]).
  */
 object EngineHere {
-	@Volatile private var started: FutureTask<String>? = null
+	/** The start's own thread: a caller's can be interrupted, and a start cut midway would fail for everybody. */
+	private val starter = Executors.newSingleThreadExecutor()
 
-	private fun startOf(app: Application): FutureTask<String> =
-		started ?: synchronized(this) {
-			started ?: FutureTask {
-				AndroidEngine.start(app, File(app.filesDir, "engine"), LocalCopier.ENGINE_ORIGIN).also { Log.i(LocalEngine.LOG, "engine $it") }
-			}.also { started = it }
+	@Volatile private var once: StartOnce? = null
+
+	private fun onceOf(app: Application): StartOnce =
+		once ?: synchronized(this) {
+			once ?: StartOnce({ starter.execute(it) }, { start(app) }, ::startedWell).also { once = it }
 		}
 
-	/** One call; one with no head only starts the engine. */
+	/** The engine's answer, said in the log: a failure's is its stack trace, never a call's words. */
+	private fun start(app: Application): String {
+		val said =
+			try {
+				AndroidEngine.start(app, File(app.filesDir, "engine"), LocalCopier.ENGINE_ORIGIN)
+			} catch (e: Throwable) {
+				Log.w(LocalEngine.LOG, "the engine did not start: ${e.javaClass.simpleName}")
+				throw e
+			}
+		if (startedWell(said)) Log.i(LocalEngine.LOG, "engine $said") else Log.w(LocalEngine.LOG, "the engine did not start: $said")
+		return said
+	}
+
+	/** One call; one with no head only starts the engine. `ERR` when the engine did not start, or the caller stopped waiting. */
 	fun handle(app: Application, head: String, body: String): String {
-		startOf(app).apply { run() }.get()
+		onceOf(app).await()?.let { return it }
 		return if (head.isEmpty()) "" else AndroidEngine.handle(head, body)
 	}
 }

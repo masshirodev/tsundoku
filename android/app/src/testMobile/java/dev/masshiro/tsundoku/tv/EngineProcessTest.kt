@@ -88,4 +88,13 @@ class EngineProcessTest {
 		assertTrue(talk.indexOf("far.use {") in 0 until talk.indexOf("Crossing.read("))
 		assertTrue(talk.indexOf("transact(") in 0 until talk.indexOf("Crossing.write("))
 	}
+	@Test
+	fun `the engine's door gives each call the test of whether its caller has gone, and the watcher has it`() {
+		val door = service.substring(service.indexOf("private class EngineDoor(")).substringBefore("\n}")
+		val served = door.lines().single { it.contains("serve(end)") }
+		assertFalse(served, served.contains("_ ->"))
+		assertTrue(served, served.contains("{ head, body, gone -> EngineProcess.hangUps.during(gone) { EngineHere.handle("))
+		// And the watcher is the engine's process's alone: the app's side never starts its thread.
+		assertTrue(service.indexOf("val hangUps = HungUpWatch(") in service.indexOf("private object EngineProcess") until service.indexOf("private const val CALL"))
+	}
 }

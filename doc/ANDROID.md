@@ -1229,6 +1229,22 @@ owns which fact). In the app:
   next call after that process ended makes another.
   `LocalHost`'s threads and its calls to the engine end with the activity
   (`OpenCalls`); the copy is on the keeper's own.
+  In the engine's process (`EngineHere`), the engine is started by the first call
+  on a thread of its own, never a caller's, so a caller that is interrupted stops
+  waiting (`ERR nobody waits for this call`) and the start goes on for the rest. A
+  start that failed (it answered an error, or threw: a full disk) is forgotten,
+  and that call answers `ERR the engine did not start`, which LOCAL's page reads as
+  an engine that is down; the next call starts it again (`StartOnce`). One that
+  started is kept for the process's life. A call whose caller hung up (LOCAL's page
+  closed, or the app's process ended) is interrupted (`HungUpWatch`, which asks
+  every call being served every 250 ms), so it ends at its next step instead of
+  running on for nobody: a wait or a sleep at once, a read of a site blocked on
+  its socket only at OkHttp's two-minute limit. A chapter downloaded with no
+  activity passes no `OpenCalls`, so its call is hung up only by the app's process
+  ending. Before Android 9, where the engine is in the app's process, the page's
+  call runs on `LocalHost`'s own thread, and the activity's end
+  (`work.shutdownNow()`) interrupts it: the same rule, in one process. None of this
+  has run on a device or an emulator yet.
 - **The engine's process ending midway** fails the chapter being copied as any
   failure of its source does: one try, and the next asks for the pages again. With
   the app closed, `KeepService` keeps both processes: Android ranks the engine's by
@@ -2409,13 +2425,26 @@ has not got:
   each fact of a cookie after the trip. No cookie of tsundoku's own makes it.
 - `CrossingTest` (phone only): a call's texts between the processes, over byte
   arrays: empty, 3 MB, not ASCII, cut short at every byte, a length that can't be.
+  The engine's side of a hang-up (`HungUpWatch`): a call whose caller has gone is
+  interrupted and its wait ends within 2 s, one whose caller stays never is, a
+  thread whose call ended is never interrupted in its next call (thirty calls on a
+  one-thread pool, each said gone as it ends), an interrupt meant for a call is
+  cleared as it ends, and closing the watcher leaves no thread.
 - `EngineHolderTest` (phone only): the engine's process starting, ending and starting
   again, over a made-up Android: a first call and a restart on one path, twenty
   calls and one engine, what is sent again and what never is, a late word about an
-  old process, a connection refused or never made.
+  old process, a connection refused or never made, and a caller interrupted while
+  it waits keeping its interrupt. Then the engine's own start (`StartOnce`): one
+  that answered an error and one that threw, each forgotten so the next call
+  starts again; a good one never run twice; twenty calls during one start run one;
+  a caller interrupted while it waits answers `LEFT` and the start goes on; a slow
+  caller of a failed start never forgets the good start after it; a start that
+  could not be begun; and what answer counts as started (`startedWell`).
 - `EngineProcessTest` (phone only): which Android gives the engine a process of its
   own. Then read from the source: the manifest's service, the WebView's folder named
-  before anything else, OkHttp given its list, and what neither side may name.
+  before anything else, OkHttp given its list, what neither side may name, and the
+  engine's door handing each call its caller's hang-up to the watcher, which is
+  the engine's process's alone.
 - `CheckWebViewTest` (phone only): read from the source, as `ListenerWiringTest` is:
   no bridge on a check's WebView, its profile before anything else, what it is
   refused.

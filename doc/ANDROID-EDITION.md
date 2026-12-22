@@ -236,7 +236,13 @@ starts another (`EngineHolder`), which loads its extensions from the APKs it kep
 What went with the old one: the clearances of passed checks, and the addresses of
 pages and video it had handed out, which are asked for again. The app ending leaves
 the engine's process for a while, and the app's next start finds it and goes on with
-it.
+it. So a start that failed inside that process (a full disk) is not kept for its
+life: the call that met it answers `ERR the engine did not start`, and the next call
+starts the engine again (`StartOnce`, on a thread of its own, so an interrupted
+caller never cuts it). A call nobody waits for any more (LOCAL's page closed, or the
+app ended) is interrupted in the engine's process and ends at its next step: a wait
+at once, a read of a site blocked on its socket only at OkHttp's two-minute limit.
+Both are built and tested on the JVM, and not yet seen on a device.
 
 **What it costs**, on an emulator (Android 14, 4 cores, a debug build, the computer
 busy): the same calls from LOCAL's page, over the bridge both times, the two APKs
