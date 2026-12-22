@@ -20,8 +20,8 @@ import {
 	type QueueRow
 } from '../engine/queue.ts';
 import { edition, hasDisk } from '../edition.ts';
-import { settleTry, startLane, type Lane } from '../engine/lane.ts';
-import { fits, isFull, readRoom, type Room } from '../../web/room.ts';
+import { roomFor, settleTry, startLane, type Lane } from '../engine/lane.ts';
+import { fits, isFull, type Room } from '../../web/room.ts';
 import { mihonFolderName } from '../../import/mihon-plan.ts';
 import {
 	CHAPTER_HREF,
@@ -697,7 +697,10 @@ export async function runNovelOnce(d: NovelDeps): Promise<number> {
 // ---- running in the app -----------------------------------------------------------------
 
 /** As the engine's worker waits (engine/worker.ts), on THIS PHONE too. */
-const siteWaits: NovelWaits = { room: () => readRoom(), online: () => navigator.onLine !== false };
+const siteWaits = (library: string): NovelWaits => ({
+	room: () => roomFor(library),
+	online: () => navigator.onLine !== false
+});
 
 /**
  * Starts the novel downloader in the app, once a process, beside the engine's
@@ -713,7 +716,7 @@ export function startNovelWorker(
 		db,
 		library,
 		now: Date.now,
-		...(hasDisk(edition()) ? {} : { waits: siteWaits })
+		...(hasDisk(edition()) ? {} : { waits: siteWaits(library) })
 	};
 	return startLane({
 		name: 'novel downloader',

@@ -49,8 +49,8 @@ import {
 	type Wait
 } from './queue.ts';
 import { edition } from '../edition.ts';
-import { guardOnce, settleTry, startLane, type Lane } from './lane.ts';
-import { fits, isFull, readRoom, UNKNOWN_CHAPTER, type Room } from '../../web/room.ts';
+import { guardOnce, roomFor, settleTry, startLane, type Lane } from './lane.ts';
+import { fits, isFull, UNKNOWN_CHAPTER, type Room } from '../../web/room.ts';
 import { bookOrigin, entryOriginSql } from '../season-facts.ts';
 import { sourceSays } from '../series-edit.ts';
 import { statusOf } from '../../import/mihon-plan.ts';
@@ -913,7 +913,7 @@ function likelySize(seriesId: number, db: Database.Database): number {
 }
 
 /** Whether there is room for this chapter, by what the browser says and what it last refused. */
-async function roomFor(job: QueueRow, d: Deps, waits: Waits): Promise<boolean> {
+async function chapterFits(job: QueueRow, d: Deps, waits: Waits): Promise<boolean> {
 	const room = await waits.room();
 	if (!room) return refusedAt === null;
 	// It said there was room and a write found none: only more than it said
@@ -936,7 +936,7 @@ export async function runOnce(d: Deps): Promise<number> {
 	if (jobs.length === 0) return 0;
 	if (d.waits) {
 		// The whole lane waits, not this chapter: the next one would fit no better.
-		if (!(await roomFor(jobs[0], d, d.waits))) {
+		if (!(await chapterFits(jobs[0], d, d.waits))) {
 			if (jobs[0].failure !== 'full') {
 				roomCame(d.db);
 				waitFor(jobs[0].entryId, 'full', 0, d.db);
@@ -983,7 +983,10 @@ export async function runOnce(d: Deps): Promise<number> {
 // ---- running in the app -----------------------------------------------------------------
 
 /** What the tab waits for (doc/DOWNLOADS.md, "In a tab"); nothing on a computer. */
-const tabWaits: Waits = { room: () => readRoom(), online: () => navigator.onLine !== false };
+const tabWaits = (library: string): Waits => ({
+	room: () => roomFor(library),
+	online: () => navigator.onLine !== false
+});
 
 /**
  * Starts the downloader in the app, once a process, when downloading is on
@@ -1004,7 +1007,7 @@ export function startWorker(
 		library,
 		now: Date.now,
 		arrived: (file) => written.push(file),
-		...(inTab ? { pace: TAB_PACE, waits: tabWaits } : {})
+		...(inTab ? { pace: TAB_PACE, waits: tabWaits(library) } : {})
 	};
 	return startLane({
 		name: 'downloader',

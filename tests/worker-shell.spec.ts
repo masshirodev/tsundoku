@@ -274,3 +274,41 @@ describe('a download’s page in a tab has a time limit', () => {
 		}
 	});
 });
+
+describe('one reading of the room', () => {
+	it('a computer’s lanes read the disk, with the reserve a tab keeps', async () => {
+		const { reserveOf, roomLeft } = await import('$lib/web/room');
+		const disk = lane.diskRoom(library);
+		expect(disk).not.toBeNull();
+		expect(disk!.free).toBeGreaterThan(0);
+		expect(disk!.used).toBeGreaterThan(0);
+		expect(await lane.roomFor(library)).toEqual(lane.diskRoom(library));
+		// A disk keeps back what a browser's share does: never the last 256 MB.
+		expect(roomLeft(disk!)).toBe(Math.max(0, Math.round(disk!.free - reserveOf(disk!))));
+		expect(reserveOf(disk!)).toBeGreaterThan(0);
+	});
+
+	it('a folder the disk can’t say anything of is no reading', async () => {
+		const { writeFileSync } = await import('node:fs');
+		const file = join(library, 'a-file');
+		writeFileSync(file, '');
+		expect(lane.diskRoom(join(file, 'under-a-file'))).toBeNull();
+	});
+
+	it('an I/O error means no room in a tab only; a computer’s is the disk failing', async () => {
+		const { isFull } = await import('$lib/web/room');
+		const backup = await import('$lib/server/import/backup');
+		for (const code of ['ENOSPC', 'SQLITE_FULL']) {
+			expect(isFull({ code })).toBe(true);
+			expect(backup.isFull({ code })).toBe(true);
+		}
+		expect(backup.isFull({ name: 'QuotaExceededError' })).toBe(true);
+		for (const code of ['SQLITE_IOERR', 'SQLITE_IOERR_WRITE']) {
+			// The tab's lanes: the browser's pool has no other word for a full share.
+			expect(isFull({ code })).toBe(true);
+			// The backup's upload on a computer (vitest is the self-hosted build).
+			expect(backup.isFull({ code })).toBe(false);
+		}
+		expect(backup.isFull({ code: 'EACCES' })).toBe(false);
+	});
+});

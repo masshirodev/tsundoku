@@ -113,6 +113,14 @@ at 25 MB when it never had one.
   two numbers. They are the whole site's, the app and its library included, and
   the browser rounds them, hence ABOUT.
 - PAUSE, CANCEL and RETRY work over the wait.
+- **One reader of the room for every lane** (`roomFor`,
+  `src/lib/server/engine/lane.ts`): the browser's share in a tab and on THIS
+  PHONE, the disk's on a computer (`diskRoom`, from `statfs`, read in a server
+  module so `node:fs` never reaches a screen's bundle), with the same reserve
+  and `fits` (`src/lib/web/room.ts`). On a computer the chapter and episode
+  lanes still read none, as above. And one reading of a refusal,
+  `isFull`: the backup's upload takes it too, but on a computer an
+  `SQLITE_IOERR` is the disk failing, not a full one, and says so as itself.
 
 ### Removing a chapter
 

@@ -1,5 +1,8 @@
+import { mkdirSync, statfsSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import { DOWN_WAIT_MS, failed, waitFor, type QueueRow, type Wait } from './queue.ts';
+import { hasDisk, edition } from '../edition.ts';
+import { readRoom, type Room } from '../../web/room.ts';
 
 /**
  * The one worker shell every download lane runs in (doc/DOWNLOADS.md, "The
@@ -69,6 +72,8 @@ export function startLane(spec: LaneSpec): Lane {
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let pass: Promise<void> | null = null;
 	let again = false;
+	/** Woken before its first timer was set: the first pass comes at once. */
+	let soon = false;
 	/** A pass ended without settling its rows. */
 	let unsettled = true;
 
@@ -112,6 +117,7 @@ export function startLane(spec: LaneSpec): Lane {
 			if (stopped) return;
 			if (pass) again = true;
 			else if (timer) schedule(0);
+			else soon = true;
 		}
 	};
 	lanes()[spec.name] = lane;
@@ -119,7 +125,7 @@ export function startLane(spec: LaneSpec): Lane {
 	// The old lane's pass ends before this one's first recover: until then it may
 	// still be writing a row that recover would put back.
 	void (before ? before.stop().catch(() => {}) : Promise.resolve()).then(() =>
-		schedule(spec.firstMs ?? 1000)
+		schedule(soon ? 0 : (spec.firstMs ?? 1000))
 	);
 	return lane;
 }
@@ -141,3 +147,28 @@ export function settleTry(
 	else if (wait === 'full') waitFor(row.entryId, 'full', 0, db);
 	else failed(row.entryId, failure, message, now, db);
 }
+
+/**
+ * The room a disk leaves under [dir], in `web/room.ts`' terms, so its reserve
+ * and its `fits` hold for a disk too; null where the disk won't say. Read here
+ * and not in room.ts, which screens import: `node:fs` would follow it into the
+ * client's bundle.
+ */
+export function diskRoom(dir: string): Room | null {
+	try {
+		mkdirSync(dir, { recursive: true });
+		const s = statfsSync(dir);
+		const free = Number(s.bavail) * Number(s.bsize);
+		return { used: Math.max(0, Number(s.blocks) * Number(s.bsize) - free), free };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The room every lane asks before it writes under [dir]: what the browser
+ * leaves this site where the library is in it (a tab, THIS PHONE), else the
+ * disk's. One reader, so each lane's reserve and refusals agree.
+ */
+export const roomFor = (dir: string): Promise<Room | null> =>
+	hasDisk(edition()) ? Promise.resolve(diskRoom(dir)) : readRoom();
