@@ -2,6 +2,7 @@ package dev.masshiro.tsundoku.tv
 
 import org.json.JSONArray
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Base64
 import java.util.zip.CRC32
@@ -17,11 +18,13 @@ import java.util.zip.ZipOutputStream
  * stored in order, then ComicInfo.xml. One page is in memory at a time.
  *
  * [engine] is LocalEngine.handle and [site] NativeFetch.answer, both in the
- * engine's text frame; passed in, so LocalCopierTest runs all of it.
+ * engine's text frame; [sync] puts what was written on the disk itself. All
+ * passed in, so LocalCopierTest runs all of it.
  */
 class LocalCopier(
 	private val engine: (String, String) -> String,
-	private val site: (String, String) -> String
+	private val site: (String, String) -> String,
+	private val sync: (FileOutputStream) -> Unit = { it.fd.sync() }
 ) {
 	sealed class Result {
 		data class Done(val bytes: Long) : Result()
@@ -50,8 +53,10 @@ class LocalCopier(
 
 	/**
 	 * Fetch [fetch] into [into], the `.part` file the caller renames once this is
-	 * [Result.Done]. [progress] hears the pages in and the pages in all;
-	 * [cancelled] is asked between pages.
+	 * [Result.Done]: by then it is whole on the disk, not only in the system's
+	 * cache, so a power cut after the rename never leaves an empty or cut chapter
+	 * under the chapter's name. [progress] hears the pages in and the pages in
+	 * all; [cancelled] is asked between pages.
 	 */
 	fun copy(
 		fetch: KeepQueue.Fetch,
@@ -69,7 +74,8 @@ class LocalCopier(
 		return try {
 			val parent = into.parentFile
 			if (parent == null || !(parent.isDirectory || parent.mkdirs())) return Result.Failed(KeepQueue.REASON_ERROR)
-			ZipOutputStream(into.outputStream().buffered()).use { zip ->
+			val file = FileOutputStream(into)
+			ZipOutputStream(file.buffered()).use { zip ->
 				for ((i, address) in pages.withIndex()) {
 					if (cancelled()) return Result.Cancelled
 					// Asked twice, as the server asks it. A 404 is no more final than the
@@ -87,6 +93,11 @@ class LocalCopier(
 				zip.putNextEntry(entry("ComicInfo.xml"))
 				zip.write(fetch.info.toByteArray())
 				zip.closeEntry()
+				// The ZIP's own directory is written by finish(): synced before it, the file
+				// on the disk would not be a ZIP. Then the buffer, then the disk.
+				zip.finish()
+				zip.flush()
+				sync(file)
 			}
 			Result.Done(into.length())
 		} catch (_: IOException) {

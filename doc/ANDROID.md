@@ -1252,6 +1252,14 @@ owns which fact). In the app:
 - **Pages at a site's own address** go through `NativeFetch` marked as somebody
   else's choice: to the internet or nowhere ([What a plugin may
   reach](#what-a-novel-plugin-may-reach)).
+- **On the disk before it is named.** Every finished file is synced to the disk
+  before it is renamed into place, and its folder after: a chapter's `.cbz.part`
+  once its ZIP is finished (`LocalCopier`), each file of a computer's item and its
+  `item.json` last (`KeepCopier`), and the queue's `keep.json.tmp` (`PhoneKeeper`),
+  so a power cut never leaves an empty file under a whole one's name. A `.cbz` of 0
+  bytes is not listed as a chapter, and the next start deletes it (`LocalFiles`).
+  Before this, a power cut on an emulator left two chapters at 0 bytes, listed as
+  downloaded. The syncs are not yet seen on a device.
 - **The permission for notifications** is asked at a first download too
   (`askToNotify`).
 - **THIS PHONE's row in SERVERS** counts the files: the page says what its own
@@ -2518,6 +2526,16 @@ has not got:
   the engine's process's alone; `LocalEngine.warm` going through `handle`, and
   both of `handle`'s paths inside its catch, which takes an `Exception` and never
   an `Error`.
+- `LocalCopierTest` (phone only): a chapter THIS PHONE fetches for itself, against a
+  made-up engine: its pages in order and its `ComicInfo.xml`, the same file each time,
+  a site's own address, an extension the engine lacks, a page asked twice, a page
+  told by its bytes. At the moment it is synced, the file on the disk opens as a
+  whole ZIP with every page and its `ComicInfo.xml`, and is still open; a chapter
+  cancelled or failed is never synced, and a sync the disk refuses is a failed try.
+- `KeptFilesTest` (phone only): read from the source, so it says only that the code
+  is in that order (`LocalCopierTest` and `LocalFilesTest` hold the behaviour): the
+  queue, a computer's item and a chapter are each synced before their rename and
+  their folder after, and nothing kept is written with `writeText`.
 - `CheckWebViewTest` (phone only): read from the source, as `ListenerWiringTest` is:
   no bridge on a check's WebView, its profile before anything else, what it is
   refused.
@@ -2739,6 +2757,12 @@ an older server's own reads against the message object.
   meter, COPYING, order, SELECT and REMOVE READ, and its empty and no-app
   states. `tests/keep-app.spec.ts` and `tests/keep-plan.spec.ts` hold the
   page's sums and words and the computer's plan.
+- `LocalFilesTest`: THIS PHONE's own chapters on the disk (`LocalFiles`, in both
+  flavours, since it is in `main/`): whole chapters listed and read by range; no
+  path out of the folder, by `..`, a link, a backslash or a control character; a
+  removal taking the folders it empties; a start dropping the `.part`s and a
+  chapter of 0 bytes, which is never listed or counted; a name too long for the
+  disk.
 - `KeepQueueTest`: the queue's rules without a device: pick order, an item
   kept only once whole and never queued twice, the limit and the 2 GB
   reserve as a wait with nothing kept going, three tries with backoff, gone
