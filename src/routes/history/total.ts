@@ -1,5 +1,5 @@
 import { readTime, sinceDay } from '$lib/library/history';
-import { kindLabel } from '$lib/library/labels';
+import { kindName } from '$lib/i18n/kinds';
 import type { Kind } from '$lib/library/types';
 
 /** `readingTotals`' shape (reading-time.ts), as `historyTotals` gives it. */
@@ -33,7 +33,7 @@ export function historyTotal(t: Totals) {
 			.map((k) => ({
 				kind: k.kind,
 				label: [
-					`${kindLabel(k.kind)} ${readTime(k.ms)}`,
+					`${kindName(k.kind)} ${readTime(k.ms)}`,
 					...(k.since === since ? [] : [sinceDay(k.since!)])
 				].join(' · ')
 			}))

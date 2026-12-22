@@ -1,8 +1,10 @@
 import { KEEP_DAYS } from './keep.ts';
 import { clock as timeAt } from './anime.ts';
-import { kindLabel } from './labels.ts';
 import { kindFacts } from './kinds.ts';
 import type { Kind } from './types.ts';
+import { kindName } from '../i18n/kinds.ts';
+import { dateWords, num } from '../i18n/format.ts';
+import { m as say } from '../paraglide/messages.js';
 
 /**
  * History: one row per series per day, newest first, built
@@ -74,29 +76,32 @@ export function entryRange(first: string, last: string): string {
  * where the phone runs out of width first.
  */
 export function historyMeta(d: HistoryDay, short = false): string {
-	const parts = [kindLabel(d.kind)];
+	const parts = [kindName(d.kind)];
 	if (d.pruned)
 		return [
 			...parts,
-			'NOT KEPT',
-			d.pruned === 'unopened' ? `NOT OPENED IN ${KEEP_DAYS} DAYS` : 'FORGOTTEN'
+			say.history_not_kept(),
+			d.pruned === 'unopened'
+				? say.history_not_opened({ count: KEEP_DAYS, n: num(KEEP_DAYS) })
+				: say.history_forgotten()
 		].join(' · ');
-	if (d.inLibrary === false) parts.push(short ? 'NOT IN LIB' : 'NOT IN LIBRARY');
+	if (d.inLibrary === false)
+		parts.push(short ? say.history_not_in_lib() : say.history_not_in_library());
 	const single = d.entryCount <= 1;
 	const range = d.first.rank !== d.last.rank;
 	if (!single) {
 		parts.push(
 			kindFacts(d.kind).grouping === 'books'
 				? range
-					? `BOOK ${d.first.rank} → ${d.last.rank}`
-					: `BOOK ${d.last.rank}`
+					? say.history_book_range({ a: d.first.rank, b: d.last.rank })
+					: say.history_book({ n: d.last.rank })
 				: entryRange(d.first.label, d.last.label)
 		);
 	}
 	const atEnd = d.last.finished && d.last.rank >= d.entryCount;
 	if (atEnd) {
-		if (single || d.status === 'completed') parts.push('FINISHED');
-		else if (!(short && range)) parts.push('UP TO DATE');
+		if (single || d.status === 'completed') parts.push(say.history_finished());
+		else if (!(short && range)) parts.push(say.history_up_to_date());
 	} else if (kindFacts(d.kind).medium === 'video' && !d.last.finished && d.last.page !== null) {
 		// An episode's place is seconds into it (doc/ANIME.md): "EP. 7 · 9:28".
 		if (!(short && range)) parts.push(timeAt(d.last.page));
@@ -104,14 +109,22 @@ export function historyMeta(d: HistoryDay, short = false): string {
 		const page = Math.min(d.last.pageCount, d.last.page + 1);
 		if (kindFacts(d.kind).medium === 'text')
 			parts.push(`${Math.round((page / d.last.pageCount) * 100)}%`);
-		else if (!range) parts.push(`P. ${page} OF ${d.last.pageCount}`);
+		else if (!range) parts.push(say.history_page_of({ page, total: d.last.pageCount }));
 		else if (!short) parts.push(`P. ${page}`);
 	}
 	return parts.join(' · ');
 }
 
-const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** A weekday's word by `getDay()`, in the reader's language; the month is `dateWords`'. */
+const DAYS = [
+	say.history_wd_sun,
+	say.history_wd_mon,
+	say.history_wd_tue,
+	say.history_wd_wed,
+	say.history_wd_thu,
+	say.history_wd_fri,
+	say.history_wd_sat
+];
 
 /** `YYYY-MM-DD` of a local date. */
 export function dayKey(d: Date): string {
@@ -127,7 +140,7 @@ function parseDay(day: string): Date {
 /** "WED 23 SEP" */
 export function dayName(day: string): string {
 	const d = parseDay(day);
-	return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+	return `${DAYS[d.getDay()]()} ${dateWords(d)}`;
 }
 
 /**
@@ -145,8 +158,8 @@ export function dayLabel(
 ): { left: string; right: string } {
 	const n = String(index).padStart(2, '0');
 	const yesterday = dayKey(new Date(parseDay(today).getTime() - 12 * 3600e3));
-	if (day === today) return { left: `${n} — TODAY`, right: dayName(day) };
-	if (day === yesterday) return { left: `${n} — YESTERDAY`, right: dayName(day) };
+	if (day === today) return { left: `${n} — ${say.history_today()}`, right: dayName(day) };
+	if (day === yesterday) return { left: `${n} — ${say.history_yesterday()}`, right: dayName(day) };
 	const year = day.slice(0, 4);
 	const prev = (above ?? today).slice(0, 4);
 	return { left: `${n} — ${dayName(day)}`, right: year !== prev ? year : '' };
@@ -173,5 +186,5 @@ export function readTime(ms: number): string {
 /** "SINCE 12 MAY 2023": where a total starts, so it isn't read as everything. */
 export function sinceDay(day: string): string {
 	const d = parseDay(day);
-	return `SINCE ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+	return say.history_since({ date: dateWords(d, { year: true }) });
 }

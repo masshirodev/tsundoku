@@ -49,6 +49,8 @@ import {
 import { modeLine } from '../src/routes/settings/mode-line';
 import { carryOver, pick, RULES, type Copy } from '$lib/library/dupes';
 import { parseBar, parseSearch } from '$lib/library/search';
+import { dayLabel, dayName, historyMeta, sinceDay, type HistoryDay } from '$lib/library/history';
+import { historyTotal } from '../src/routes/history/total';
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -1118,6 +1120,147 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 				expect(parseSearch('/configuracao').type).toBe('query');
 				expect(parseSearch('ajuda').type).toBe('query');
 			}
+		});
+	});
+}
+
+{
+	/** Both languages' answers to one call: Portuguese first, then the English, unchanged. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+
+	const day = (
+		over: Partial<Omit<HistoryDay, 'last'>> & { last?: Partial<HistoryDay['last']> } = {}
+	): HistoryDay => {
+		const { last, ...rest } = over;
+		return {
+			seriesId: 1,
+			title: 'T',
+			kind: 'manhwa',
+			hue: 0,
+			cover: null,
+			day: '2026-09-23',
+			lastAt: 0,
+			entryCount: 400,
+			status: 'ongoing',
+			first: { label: 'Ch. 380', rank: 380 },
+			...rest,
+			last: { label: 'Ch. 388', rank: 388, page: 11, pageCount: 54, finished: false, ...last }
+		};
+	};
+
+	describe('history in Portuguese', () => {
+		it('a forgotten record, a pruned one and a browsing record', () => {
+			expect(both(() => historyMeta(day({ kind: 'anime', pruned: 'unopened' })))).toEqual({
+				pt: 'ANIME · NÃO GUARDADO · SEM ABRIR HÁ 30 DIAS',
+				en: 'ANIME · NOT KEPT · NOT OPENED IN 30 DAYS'
+			});
+			expect(both(() => historyMeta(day({ kind: 'manga', pruned: 'forgotten' })))).toEqual({
+				pt: 'MANGÁ · NÃO GUARDADO · ESQUECIDO',
+				en: 'MANGA · NOT KEPT · FORGOTTEN'
+			});
+			const record = day({ inLibrary: false, first: { label: 'Ch. 388', rank: 388 } });
+			expect(both(() => historyMeta(record))).toEqual({
+				pt: 'MANHWA · FORA DA BIBLIOTECA · CH. 388 · P. 12 DE 54',
+				en: 'MANHWA · NOT IN LIBRARY · CH. 388 · P. 12 OF 54'
+			});
+			expect(both(() => historyMeta(record, true))).toEqual({
+				pt: 'MANHWA · FORA DA BIB · CH. 388 · P. 12 DE 54',
+				en: 'MANHWA · NOT IN LIB · CH. 388 · P. 12 OF 54'
+			});
+		});
+
+		it('books, the end of a series and a single book', () => {
+			const books = (first: number, last: number, more: Partial<HistoryDay['last']> = {}) =>
+				day({
+					kind: 'doujin',
+					entryCount: 20,
+					first: { label: `Vol. ${first}`, rank: first },
+					last: { label: `Vol. ${last}`, rank: last, page: null, ...more }
+				});
+			expect(both(() => historyMeta(books(3, 5)))).toEqual({
+				pt: 'DOUJIN · LIVRO 3 → 5',
+				en: 'DOUJIN · BOOK 3 → 5'
+			});
+			expect(both(() => historyMeta(books(5, 5)))).toEqual({
+				pt: 'DOUJIN · LIVRO 5',
+				en: 'DOUJIN · BOOK 5'
+			});
+			expect(both(() => historyMeta(books(18, 20, { finished: true })))).toEqual({
+				pt: 'DOUJIN · LIVRO 18 → 20 · EM DIA',
+				en: 'DOUJIN · BOOK 18 → 20 · UP TO DATE'
+			});
+			expect(
+				both(() => historyMeta(books(18, 20, { finished: true }), true)),
+				'the phone drops UP TO DATE from a range'
+			).toEqual({ pt: 'DOUJIN · LIVRO 18 → 20', en: 'DOUJIN · BOOK 18 → 20' });
+			const single = day({
+				kind: 'doujin',
+				entryCount: 1,
+				first: { label: 'Book', rank: 1 },
+				last: { label: 'Book', rank: 1, page: 29, pageCount: 30, finished: true }
+			});
+			expect(both(() => historyMeta(single))).toEqual({
+				pt: 'DOUJIN · CONCLUÍDO',
+				en: 'DOUJIN · FINISHED'
+			});
+		});
+
+		it('a day: today, yesterday, then its weekday and month', () => {
+			expect(both(() => dayLabel('2026-09-23', 1, '2026-09-23', null))).toEqual({
+				pt: { left: '01 — HOJE', right: 'QUA 23 SET' },
+				en: { left: '01 — TODAY', right: 'WED 23 SEP' }
+			});
+			expect(both(() => dayLabel('2026-09-22', 2, '2026-09-23', null).left)).toEqual({
+				pt: '02 — ONTEM',
+				en: '02 — YESTERDAY'
+			});
+			expect(both(() => dayLabel('2026-02-21', 3, '2026-09-23', null).left)).toEqual({
+				pt: '03 — SÁB 21 FEV',
+				en: '03 — SAT 21 FEB'
+			});
+		});
+
+		it('every weekday and month says in English what the old tables said', () => {
+			const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+			const MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
+			const pad = (n: number) => String(n).padStart(2, '0');
+			// Fourteen days in each month walks every weekday twice, in all twelve months.
+			for (let month = 0; month < 12; month++)
+				for (let date = 1; date <= 14; date++) {
+					const d = new Date(2026, month, date);
+					const key = `2026-${pad(month + 1)}-${pad(date)}`;
+					expect(dayName(key)).toBe(`${DAYS[d.getDay()]} ${date} ${MONTHS[month]}`);
+					expect(sinceDay(key)).toBe(`SINCE ${date} ${MONTHS[month]} 2026`);
+				}
+		});
+
+		it('SINCE, and the totals by kind', () => {
+			expect(both(() => sinceDay('2023-05-12'))).toEqual({
+				pt: 'DESDE 12 MAI 2023',
+				en: 'SINCE 12 MAY 2023'
+			});
+			const total = () =>
+				historyTotal({
+					ms: 3 * 3600e3,
+					since: '2023-05-12',
+					kinds: [
+						{ kind: 'manga', ms: 2 * 3600e3, since: '2023-05-12' },
+						{ kind: 'movie', ms: 3600e3, since: '2024-09-01' }
+					]
+				})!;
+			expect(both(() => total().since)).toEqual({
+				pt: 'DESDE 12 MAI 2023',
+				en: 'SINCE 12 MAY 2023'
+			});
+			expect(both(() => total().kinds.map((k) => k.label))).toEqual({
+				pt: ['MANGÁ 2 H 00', 'FILME 1 H 00 · DESDE 1 SET 2024'],
+				en: ['MANGA 2 H 00', 'MOVIE 1 H 00 · SINCE 1 SEP 2024']
+			});
 		});
 	});
 }
