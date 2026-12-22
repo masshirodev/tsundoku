@@ -1384,8 +1384,12 @@ pure parts in `src/lib/library/anime-files.ts`).
     the MKV (`subtitleSidecar`, `sidecarsOf` in `anime-files.ts`). mediabunny
     copies no subtitle track into Matroska, and reads none back, so a track in
     the file could be neither written nor served. The player lists them as
-    the file's tracks and `…/subtitle/<n>` answers from them in a tab. REMOVE
-    FILE takes the MKV, not its sidecars.
+    the file's tracks and `…/subtitle/<n>` answers from them in a tab.
+  - **REMOVE FILE does not take a kept episode back yet**: it removes only what
+    is under the downloads folder (`downloadedHere`, `src/lib/server/downloaded.ts`),
+    and an episode is kept in the library's own folder, as on a computer. So
+    is a kept episode whose file is gone at the next start: it isn't marked
+    NOT DOWNLOADED, as a chapter is.
   - **Room twice the episode**: the tab's store writes a file only forwards,
     and Matroska's writer goes back to its head twice (the Segment's size, the
     Duration). So the first MiB is held in memory, the rest written to
