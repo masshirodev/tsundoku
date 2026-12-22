@@ -2898,10 +2898,9 @@ function isHiddenSeries(db: Database.Database, id: number): boolean {
 }
 
 /**
- * Why a series cannot be a newcomer to any show, or null. The merge's own
- * refusals, and one of its own: a series in a Work. Its Work membership has no
- * place in the show's journal (the journal's Works are merge time's), so it is
- * taken out of its Work first, and the sheet offers it no show until then.
+ * Why a series cannot be a newcomer to any show, or null: the merge's own
+ * refusals. A newcomer's Work is the show's to judge (`appendRefusal`), since
+ * a Work this show's journal names is welcome back where another is not.
  */
 function newcomerRefusal(db: Database.Database, id: number): string | null {
 	const s = seriesRow(db, id);
@@ -2921,17 +2920,33 @@ function newcomerRefusal(db: Database.Database, id: number): string | null {
  * that held Work (the take-out's own rule), and its snapshot carries the
  * membership, so UNGROUP still brings the Work back whole; any other Work's
  * membership has no place in the journal, whose Works are merge time's.
+ *
+ * A take-out's UNDO (`back`) also takes a season from a Work the merge left
+ * live, a Work that held the show and a member outside it: the take-out gave
+ * the season back to it, and the journal names it, so the same snapshot
+ * carries the membership, the absorb's delete takes the season out of it
+ * again, and UNGROUP gives it back. Only while it is the journal's Work by
+ * `isSameWork`: one ended since and its id reissued is a stranger.
  */
-function inOtherWork(db: Database.Database, showId: number, id: number): boolean {
+function inOtherWork(db: Database.Database, showId: number, id: number, back: boolean): boolean {
 	const work = workHoldingSeries(db, id);
 	if (work === null) return false;
-	return !db
+	const held = db
 		.prepare(`SELECT 1 FROM season_reservations WHERE merge = ? AND kind = 'works' AND id = ?`)
 		.get(showId, work);
+	if (held) return false;
+	if (!back) return true;
+	const named = readJournal(db, showId)?.works.find((w) => Number(w.id) === work);
+	return !(named && journalsWork(db, named));
 }
 
 /** Why these newcomers cannot join this show, or null. */
-function appendRefusal(db: Database.Database, showId: number, ids: number[]): string | null {
+function appendRefusal(
+	db: Database.Database,
+	showId: number,
+	ids: number[],
+	back = false
+): string | null {
 	if (!readJournal(db, showId)) return 'this series is not a merged show';
 	if (ids.includes(showId)) return 'a show cannot take itself';
 	const show = seriesRow(db, showId);
@@ -2940,7 +2955,7 @@ function appendRefusal(db: Database.Database, showId: number, ids: number[]): st
 	if (!alike(db, roots)) return MIXED;
 	const hidden = isHiddenSeries(db, showId);
 	if (ids.some((id) => isHiddenSeries(db, id) !== hidden)) return MIXED;
-	const worked = ids.find((id) => inOtherWork(db, showId, id));
+	const worked = ids.find((id) => inOtherWork(db, showId, id, back));
 	if (worked !== undefined)
 		return `"${seriesRow(db, worked)?.title ?? ''}" is in a Work: take it out of the Work first`;
 	return null;
@@ -3151,6 +3166,14 @@ export function appendSeasons(opts: {
 	seriesIds: number[];
 	now?: number;
 }): AppendResult {
+	return append(opts, false);
+}
+
+/** ADD TO A SHOW, or a take-out's UNDO (`back`, `putSeasonBack`), which `inOtherWork` reads. */
+function append(
+	opts: { showId: number; seriesIds: number[]; now?: number },
+	back: boolean
+): AppendResult {
 	const db = getDb();
 	const now = opts.now ?? Date.now();
 	const covers = keepSeasonCovers(db, opts.seriesIds);
@@ -3164,7 +3187,7 @@ export function appendSeasons(opts: {
 				const why = newcomerRefusal(db, id);
 				if (why) throw new GroupingError(why);
 			}
-			const why = appendRefusal(db, target, ids);
+			const why = appendRefusal(db, target, ids, back);
 			if (why) throw new GroupingError(why);
 			const journal = readJournal(db, target)!;
 			if (ids.some((id) => journal.order.includes(id)))
@@ -3370,7 +3393,7 @@ export function putSeasonBack(
 	db.transaction(() => {
 		const before = db.prepare(`SELECT followed_at AS f FROM series WHERE id = ?`).get(showId) as
 			{ f: number | null } | undefined;
-		const made = appendSeasons({ showId, seriesIds: [seriesId], now });
+		const made = append({ showId, seriesIds: [seriesId], now }, true);
 		const journal = readJournal(db, showId)!;
 		const record = journal.appends!.find((a) => a.at === made.at && a.ids.includes(seriesId))!;
 		record.back = true;

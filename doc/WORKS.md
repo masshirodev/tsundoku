@@ -411,6 +411,22 @@ The append lands on the show with `?created=N&append=<moment>`, whose band,
 `ADDED · 2 SEASONS · S3, S4`, draws only while the show still holds that
 append; its UNDO posts `?/undoAppend`.
 
+**✕ on a season that was in a Work, and its UNDO.** SEASONS · EDIT's ✕
+(`takeOutSeason`) gives the season taken out its Work back, as it was before
+the merge: the Work the merge held for its undo, or one the merge left live
+because it also held the show and a member outside the show. The band's UNDO
+(`putSeasonBack`) is an append of that one season, and an append takes no
+series that is in a Work, with two exceptions it shares: the Work this show's
+merge holds, and, for a take-out's UNDO only, a Work the show's journal names
+that is still that Work (`isSameWork`: its id and the moment it was made). The
+season's snapshot then carries its membership, the absorb's delete takes it
+out of the Work again, leaving the Work as the merge had it, and UNGROUP gives
+it back in its place with every other season's. A Work ended since and made
+again around the season is another Work: the UNDO refuses, saying the season
+is in a Work, and nothing changes. ADD TO A SHOW keeps the stricter rule: a
+newcomer in a live Work is taken out of it first, since nothing in the
+journal says where it would go back.
+
 ### A season added later
 
 **MIGHT BE SEASON N OF <SHOW>** is MIGHT CONTINUE's band, for a show: on a
