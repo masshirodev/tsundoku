@@ -4358,5 +4358,95 @@
 	"settings_look_white": "WHITE",
 	"settings_look_soft": "SOFT",
 	"settings_look_yellow": "YELLOW",
-	"settings_look_cyan": "CYAN"
+	"settings_look_cyan": "CYAN",
+	"words_retry_send": "RETRY SEND →",
+	"words_send_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SEND {n} TO KUMIKO →",
+				"countPlural=*": "SEND {n} TO KUMIKO →"
+			}
+		}
+	],
+	"words_reject_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "REJECT {n} →",
+				"countPlural=*": "REJECT {n} →"
+			}
+		}
+	],
+	"words_send": "SEND TO KUMIKO →",
+	"words_approved": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} APPROVED",
+				"countPlural=*": "{n} APPROVED"
+			}
+		}
+	],
+	"words_rejected": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} REJECTED",
+				"countPlural=*": "{n} REJECTED"
+			}
+		}
+	],
+	"words_nothing_approved": "NOTHING APPROVED",
+	"words_doc_title": "Words · tsundoku",
+	"words_label": "Words",
+	"words_not_set_up": "KUMIKO ISN'T SET UP",
+	"words_kept": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} APPROVED ARE KEPT",
+				"countPlural=*": "{n} APPROVED ARE KEPT"
+			}
+		}
+	],
+	"words_set_up": "SET IT UP →",
+	"words_no_answer_kumiko": "KUMIKO DID NOT ANSWER",
+	"words_sent": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "✓ {n} SENT TO KUMIKO",
+				"countPlural=*": "✓ {n} SENT TO KUMIKO"
+			}
+		}
+	],
+	"words_sent_where": "YOMU DECK · TAGGED TSUNDOKU",
+	"words_empty_label": "00 — NO WORDS WAITING",
+	"words_empty_p": "Words looked up while reading raw Japanese wait here until you approve them. Approved words go to your deck in Kumiko.",
+	"words_sent_so_far": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SENT SO FAR · NOTHING WAITING",
+				"countPlural=*": "{n} SENT SO FAR · NOTHING WAITING"
+			}
+		}
+	],
+	"words_to_review": "01 — WORDS TO REVIEW",
+	"words_newest_first": "{n} · NEWEST FIRST",
+	"words_series_label": "Series",
+	"words_all": "All",
+	"words_hidden": "HIDDEN",
+	"words_reject_word": "Reject {word}",
+	"words_approve_word": "Approve {word}",
+	"words_reject_all": "REJECT ALL",
+	"words_approve_all": "APPROVE ALL"
 }
