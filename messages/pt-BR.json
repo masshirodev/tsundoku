@@ -6506,5 +6506,37 @@
 				"countPlural=*": "{n} SÉRIES · NO FIM DA SEQUÊNCIA"
 			}
 		}
-	]
+	],
+	"parts_back_to_top": "VOLTAR AO TOPO ↑",
+	"parts_close_menu": "Fechar o menu",
+	"parts_since": "DESDE",
+	"parts_unrated": "SEM NOTA",
+	"parts_unrated_label": "Sem nota",
+	"parts_at_least": "Pelo menos",
+	"parts_rating_label": "Nota",
+	"parts_at_least_n": "Pelo menos {n}",
+	"parts_rate_n": "Dar nota {n} de 10",
+	"parts_new_shelf": "+ NOVA",
+	"parts_up_next": "A SEGUIR",
+	"parts_work_part": "OBRA · PARTE {n}",
+	"parts_start": "Começar {title}",
+	"parts_resume": "Retomar {title}",
+	"parts_indexing": "indexando",
+	"parts_rate_unrated": "Dar nota, sem nota",
+	"parts_rate_rated": "Dar nota, nota {n} de 10",
+	"parts_favourite": "Favorita",
+	"parts_hold_ok": "SEGURE OK",
+	"parts_close_page_menu": "Fechar o menu da página",
+	"parts_page_label": "Página {n}",
+	"parts_page_head": "PÁGINA · P. {n} DE {pages}",
+	"parts_as_tile": "COMO CAPA: O TOPO DA PÁGINA",
+	"parts_as_tile_short": "COMO CAPA: O TOPO",
+	"parts_this_page": "✓ ESTA PÁGINA",
+	"parts_read_from": "▶ LER A PARTIR DA P. {n}",
+	"parts_rated": "Nota {n} de 10",
+	"parts_work_n": "OBRA · {n}",
+	"parts_of_n": "DE {n}",
+	"parts_loading_label": "Carregando",
+	"parts_back": "← VOLTAR",
+	"parts_loading": "CARREGANDO"
 }

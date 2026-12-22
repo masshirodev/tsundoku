@@ -3,6 +3,7 @@
 	import Badge from './Badge.svelte';
 	import RatingBars from './RatingBars.svelte';
 	import type { Rating } from '$lib/library/types';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A book in a cover grid: the series-of-books screen and person pages
@@ -124,7 +125,7 @@
 	oncontextmenu={contextmenu}
 >
 	<Cover {src} {hue} ring={selected}>
-		{#if favourite}<Badge tone="accent" corner="top-right">FAV</Badge>{/if}
+		{#if favourite}<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>{/if}
 		{#if number}
 			<span class="num" class:on={current || !!moving} class:big={!!moving}>{number}</span>
 		{/if}

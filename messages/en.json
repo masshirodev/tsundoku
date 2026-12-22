@@ -6506,5 +6506,37 @@
 				"countPlural=*": "{n} SERIES · AT THE END OF THE RUN"
 			}
 		}
-	]
+	],
+	"parts_back_to_top": "BACK TO TOP ↑",
+	"parts_close_menu": "Close the menu",
+	"parts_since": "SINCE",
+	"parts_unrated": "UNRATED",
+	"parts_unrated_label": "Unrated",
+	"parts_at_least": "At least",
+	"parts_rating_label": "Rating",
+	"parts_at_least_n": "At least {n}",
+	"parts_rate_n": "Rate {n} of 10",
+	"parts_new_shelf": "+ NEW",
+	"parts_up_next": "UP NEXT",
+	"parts_work_part": "WORK · PART {n}",
+	"parts_start": "Start {title}",
+	"parts_resume": "Resume {title}",
+	"parts_indexing": "indexing",
+	"parts_rate_unrated": "Rate, unrated",
+	"parts_rate_rated": "Rate, rated {n} of 10",
+	"parts_favourite": "Favourite",
+	"parts_hold_ok": "HOLD OK",
+	"parts_close_page_menu": "Close the page menu",
+	"parts_page_label": "Page {n}",
+	"parts_page_head": "PAGE · P. {n} OF {pages}",
+	"parts_as_tile": "AS A TILE: THE TOP OF THE PAGE",
+	"parts_as_tile_short": "AS A TILE: THE TOP",
+	"parts_this_page": "✓ THIS PAGE",
+	"parts_read_from": "▶ READ FROM P. {n}",
+	"parts_rated": "Rated {n} of 10",
+	"parts_work_n": "WORK · {n}",
+	"parts_of_n": "OF {n}",
+	"parts_loading_label": "Loading",
+	"parts_back": "← BACK",
+	"parts_loading": "LOADING"
 }

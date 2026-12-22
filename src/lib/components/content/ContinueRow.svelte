@@ -3,6 +3,8 @@
 	import ProgressBar from './ProgressBar.svelte';
 	import { longpress } from '$lib/actions/longpress';
 	import { percent } from '$lib/library/labels';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * A continue-reading row. On a phone it is compact -- a 48x68 cover and the
@@ -139,10 +141,12 @@
 			{#if work}
 				<!-- The part's own label, and the Work it belongs to. -->
 				<div class="meta">
-					{#if work.upNext}<span class="nx">UP NEXT</span><span class="ink"
+					{#if work.upNext}<span class="nx">{m.parts_up_next()}</span><span class="ink"
 							>{work.partTitle} · {meta}</span
 						>
-					{:else}WORK · PART {work.part} · <span class="ink">{work.partTitle}</span> · {meta}{/if}
+					{:else}{m.parts_work_part({ n: num(work.part) })} ·
+						<span class="ink">{work.partTitle}</span>
+						· {meta}{/if}
 				</div>
 			{:else}
 				<div class="meta">{meta}</div>
@@ -150,7 +154,9 @@
 			<div class="inline-progress"><ProgressBar value={progress} /></div>
 		</div>
 		<div class="progress">
-			<div class="pct">{work && work.upNext ? `PART ${work.part}` : percent(progress)}</div>
+			<div class="pct">
+				{work && work.upNext ? m.links_part_n({ n: num(work.part) }) : percent(progress)}
+			</div>
 			<ProgressBar value={progress} width={110} />
 		</div>
 	</svelte:element>
@@ -159,7 +165,7 @@
 		class="go"
 		class:acc={work?.upNext}
 		disabled={unavailable || !onresume}
-		aria-label={work?.upNext ? `Start ${title}` : `Resume ${title}`}
+		aria-label={work?.upNext ? m.parts_start({ title }) : m.parts_resume({ title })}
 		data-focus-id={focusId}
 		data-focus-down={focusDown}
 		data-focus-start={startFocus ? '' : undefined}

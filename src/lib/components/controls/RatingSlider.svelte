@@ -3,6 +3,7 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import { TV } from '$lib/device.svelte';
 	import { halfOn, minLabel, readout, valueAt, type SliderMode } from '$lib/library/rating';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * The blocky slider: five blocks, each split in two. Press anywhere on the
@@ -31,7 +32,7 @@
 	let {
 		value,
 		mode = 'rate',
-		label = 'RATING',
+		label,
 		labelWidth = 120,
 		phoneLabelWidth = 84,
 		height = 64,
@@ -55,6 +56,7 @@
 		/** The rating (0-10) or threshold (1-10). Undefined is the bulk bar: several series, no one value. */
 		value?: number;
 		mode?: SliderMode;
+		/** RATING when left out, in the reader's language. */
 		label?: string | null;
 		/** Null lets the label size to its text (the bulk bar's RATE). */
 		labelWidth?: number | null;
@@ -99,14 +101,23 @@
 	const stored = $derived(bulk ? (flash ?? 0) : (value ?? 0));
 	const shown = $derived(drag ?? stored);
 	const on = $derived(unsaved ? 0 : shown);
+	/**
+	 * RATING, left out or passed: its 0 reads UNRATED. A caller still passing
+	 * the English word (the Work screen's 'RATING') is matched as before, and
+	 * one passing the message is matched in either language.
+	 */
+	const rating = $derived(
+		label === undefined || label === 'RATING' || label === m.dupes_f_rating()
+	);
+	const named = $derived(label === undefined ? m.dupes_f_rating() : label);
 	const labelTop = $derived(
 		unsaved
-			? 'NOT SAVED'
-			: bulk || label === null
-				? (label ?? '')
-				: label === 'RATING' && shown === 0
-					? 'UNRATED'
-					: label
+			? m.save_not_saved()
+			: bulk || named === null
+				? (named ?? '')
+				: rating && shown === 0
+					? m.parts_unrated()
+					: named
 	);
 	const numText = $derived(mode === 'min' ? minLabel(shown) : String(shown));
 	const bubble = $derived(drag !== null ? readout(drag, mode) : null);
@@ -224,7 +235,7 @@
 				class="zero"
 				{name}
 				value="0"
-				aria-label="Unrated"
+				aria-label={m.parts_unrated_label()}
 				{disabled}
 				data-focus-adjust={tvScreen.current ? '' : undefined}
 				onkeydown={adjust}
@@ -238,7 +249,7 @@
 			<button
 				type="button"
 				class="zero"
-				aria-label="Unrated"
+				aria-label={m.parts_unrated_label()}
 				{disabled}
 				data-focus-adjust={tvScreen.current ? '' : undefined}
 				onkeydown={adjust}
@@ -252,7 +263,7 @@
 		class="track"
 		bind:this={track}
 		role="group"
-		aria-label={mode === 'min' ? 'At least' : 'Rating'}
+		aria-label={mode === 'min' ? m.parts_at_least() : m.parts_rating_label()}
 		data-focus-adjust={tvScreen.current ? '' : undefined}
 		onpointerdown={down}
 		onpointermove={move}
@@ -266,7 +277,10 @@
 			<div class="block" class:last={k === 4}>
 				{#each [l + 1, l + 2] as n, h (n)}
 					{@const filled = h === 0 ? lf : rf}
-					{@const said = mode === 'min' ? `At least ${minLabel(n)}` : `Rate ${n} of 10`}
+					{@const said =
+						mode === 'min'
+							? m.parts_at_least_n({ n: minLabel(n) })
+							: m.parts_rate_n({ n: String(n) })}
 					{@const chosen = !bulk && n === stored}
 					{#if href}
 						<!-- eslint-disable svelte/no-navigation-without-resolve -- the caller's href resolves (minHref) -->
@@ -335,7 +349,7 @@
 			class:unsaved={fav.unsaved}
 			aria-pressed={fav.on}
 			{disabled}
-			onclick={fav.onclick}>{fav.on ? 'FAV ✓' : 'FAV'}</button
+			onclick={fav.onclick}>{fav.on ? `${m.dupes_fav()} ✓` : m.dupes_fav()}</button
 		>
 	{/if}
 	{#if count}

@@ -15,6 +15,8 @@
 	} from '$lib/library/grouped';
 	import { seasonCoverSrc, volumeCoverSrc } from '$lib/library/links';
 	import type { Rating } from '$lib/library/types';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * One cell of the library grid. Badges are pinned flush to the cover's
@@ -334,7 +336,7 @@
 
 {#if indexing}
 	<div class="tile" data-state="indexing">
-		<Cover hue={0} dashed label="indexing" />
+		<Cover hue={0} dashed label={m.parts_indexing()} />
 		<div class="skel-title"></div>
 		<div class="skel-rating"></div>
 	</div>
@@ -416,7 +418,9 @@
 						{#if hidden}
 							<!-- A grouped tile is drawn as a Work is, whose HIDDEN sits
 							     bottom-left (WorkTile). -->
-							<Badge tone="reveal" corner={grouped ? 'bottom-left' : 'top-left'}>HIDDEN</Badge>
+							<Badge tone="reveal" corner={grouped ? 'bottom-left' : 'top-left'}
+								>{m.browse_hidden()}</Badge
+							>
 						{/if}
 						{#if badge}
 							<!-- Both words, one shown by the tile's width; the long one stays
@@ -433,25 +437,26 @@
 								     no badge at all, so the corner has to carry the mark by itself. -->
 								<span class="fav-plain unsaved">
 									{#if favourite}
-										<Badge tone="accent" corner="top-right">FAV</Badge>
+										<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>
 									{:else}
 										<span class="ghost" aria-hidden="true">☆</span>
 									{/if}
 								</span>
 							{:else if favourite}
-								<Badge tone="accent" corner="top-right">FAV</Badge>
+								<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>
 							{/if}
 						{/if}
 						<!-- On a grouped tile HIDDEN holds the bottom-left corner, as on a Work. -->
 						{#if !(grouped && hidden)}
-							{#if newCount > 0}<Badge corner="bottom-left">+{newCount}</Badge>
+							{#if newCount > 0}<Badge corner="bottom-left">+{num(newCount)}</Badge>
 							{:else if languages.length > 1}<Badge corner="bottom-left"
 									>{languages.join(' · ')}</Badge
 								>{/if}
 						{/if}
-						{#if kept != null && kept > 0}<Badge tone="accent" corner="bottom-right">↓ {kept}</Badge
+						{#if kept != null && kept > 0}<Badge tone="accent" corner="bottom-right"
+								>↓ {num(kept)}</Badge
 							>{:else if cached != null}<Badge tone="inverse" corner="bottom-right"
-								>↓ {cached}</Badge
+								>↓ {num(cached)}</Badge
 							>{/if}
 						{#if selectable}
 							<span class="check" class:on={selected} aria-hidden="true">{selected ? '✓' : ''}</span
@@ -468,7 +473,9 @@
 				type="button"
 				class="rating"
 				class:unsaved={ratingUnsaved}
-				aria-label={rating === 0 ? 'Rate, unrated' : `Rate, rated ${rating} of 10`}
+				aria-label={rating === 0
+					? m.parts_rate_unrated()
+					: m.parts_rate_rated({ n: String(rating) })}
 				aria-expanded={picking}
 				data-focus-skip
 				onclick={() => (picking = !picking)}
@@ -486,13 +493,13 @@
 				type="button"
 				class="fav"
 				class:unsaved={favUnsaved}
-				aria-label="Favourite"
+				aria-label={m.parts_favourite()}
 				aria-pressed={favourite}
 				data-focus-skip
 				onclick={() => onfavourite(!favourite)}
 			>
 				{#if favourite}
-					<Badge tone="accent" corner="top-right">FAV</Badge>
+					<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>
 				{:else}
 					<span class="ghost" aria-hidden="true">☆</span>
 				{/if}

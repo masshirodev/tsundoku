@@ -6,6 +6,7 @@
 	import type { Shelf } from '$lib/library/types';
 	import type { Destination } from '$lib/waiting';
 	import GridOutline from './GridOutline.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * The next screen in outline (Loading States 1c–1f, 1i, 1j), drawn by the
@@ -28,13 +29,14 @@
 
 <div class="waiting" aria-busy="true" data-arrive>
 	{#if to.kind === 'library'}
-		<TopBar label="Library">
-			{#snippet left()}<a class="brand" href={resolve('/')} aria-label="Library"><Wordmark /></a
+		<TopBar label={m.nav_library_label()}>
+			{#snippet left()}<a class="brand" href={resolve('/')} aria-label={m.nav_library_label()}
+					><Wordmark /></a
 				>{/snippet}
-			{#snippet middle()}<span class="hint">/ search</span>{/snippet}
-			{#snippet right()}<span class="cellish">SELECT</span>{/snippet}
+			{#snippet middle()}<span class="hint">/ {m.search_word()}</span>{/snippet}
+			{#snippet right()}<span class="cellish">{m.search_select()}</span>{/snippet}
 		</TopBar>
-		<div class="label"><span>02 — SHELVES</span><span>LOADING</span></div>
+		<div class="label"><span>02 — {m.name_shelves()}</span><span>{m.parts_loading()}</span></div>
 		<div class="tabs">
 			<ShelfTabs
 				{shelves}
@@ -47,22 +49,27 @@
 		<div class="kinds" aria-hidden="true"><i></i><i></i><i></i></div>
 		<GridOutline />
 	{:else if person}
-		<TopBar label="Library">
-			{#snippet left()}<a class="cellish" href={resolve('/')} aria-label="Back to library">←</a
+		<TopBar label={m.nav_library_label()}>
+			{#snippet left()}<a
+					class="cellish"
+					href={resolve('/')}
+					aria-label={m.downloads_back_library()}>←</a
 				>{/snippet}
 			{#snippet middle()}
 				<span class="tag-title"><span class="ns">{person.namespace}</span>{person.value}</span>
 			{/snippet}
 		</TopBar>
-		<div class="label"><span>01 — {person.namespace.toUpperCase()}</span><span>LOADING</span></div>
+		<div class="label">
+			<span>01 — {person.namespace.toUpperCase()}</span><span>{m.parts_loading()}</span>
+		</div>
 		<h1 class="name">{person.value}</h1>
 		<GridOutline />
 	{:else if to.kind === 'history'}
-		<TopBar label="History">
+		<TopBar label={m.history_label()}>
 			{#snippet left()}
-				<a class="cellish" href={resolve('/')}><span class="arrow">←</span>LIBRARY</a>
+				<a class="cellish" href={resolve('/')}><span class="arrow">←</span>{m.name_library()}</a>
 			{/snippet}
-			{#snippet middle()}<span class="title">HISTORY</span>{/snippet}
+			{#snippet middle()}<span class="title">{m.name_history()}</span>{/snippet}
 		</TopBar>
 		{#each history as w, i (i)}
 			{#if i % 4 === 0}
