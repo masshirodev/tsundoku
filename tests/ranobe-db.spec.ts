@@ -394,6 +394,239 @@ describe('after reading', () => {
 	});
 });
 
+describe('a want made while its send is out', () => {
+	const last = () =>
+		(
+			db
+				.prepare(
+					`SELECT id FROM entries WHERE series_id = ? AND shadowed = 0 ORDER BY position DESC LIMIT 1`
+				)
+				.get(HONZUKI) as { id: number }
+		).id;
+	const UNIT = 'e3:volume:33';
+	const row = () => unitsOf('w2').find((u) => u.unit === UNIT)!;
+	/** Ranobe as faked, but `during` runs once when a request matching `when` is out, and may answer for it. */
+	const holding = (
+		when: (method: string, path: string) => boolean,
+		during: () => Response | void
+	) => {
+		let once = true;
+		rb.setRanobeFetch(async (input, init) => {
+			const path = new URL(String(input)).pathname.replace('/api/v1', '');
+			if (once && when(init?.method ?? 'GET', path)) {
+				once = false;
+				const answer = during();
+				if (answer) return answer;
+			}
+			return fake(input, init);
+		});
+	};
+	const read = (on: boolean, at: number) => {
+		markEntries(HONZUKI, [last()], on, at);
+		rb.afterReading(HONZUKI);
+	};
+	afterEach(() => rb.setRanobeFetch(fake));
+
+	// sent_at says what Ranobe holds, not what was wanted: the read landed, so
+	// it is marked sent, and the same pass takes it back. Marking it only if
+	// still read would leave Ranobe's read there for good.
+	it('a MARK UNREAD made while its read was out still goes', async () => {
+		read(true, NOW + 10);
+		await rb.flush();
+		read(false, NOW + 11);
+		await rb.flush();
+		expect(row()).toMatchObject({ read_at: null, sent_at: null });
+
+		calls = [];
+		holding(
+			(m, p) => m === 'POST' && p === '/me/reads',
+			() => read(false, NOW + 13)
+		);
+		read(true, NOW + 12);
+		await rb.flush();
+		await rb.flush();
+		expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+			'POST /me/reads',
+			`DELETE /me/reads/${encodeURIComponent(UNIT)}`
+		]);
+		expect(row()).toMatchObject({ read_at: null, sent_at: null, error: null });
+	});
+
+	// The same the other way: the DELETE landed, so Ranobe holds no read, and
+	// the read made since goes with the next flush.
+	it('a MARK READ made while its unread was out still goes', async () => {
+		read(true, NOW + 20);
+		await rb.flush();
+		calls = [];
+		holding(
+			(m, p) => m === 'DELETE' && p.startsWith('/me/reads/'),
+			() => read(true, NOW + 22)
+		);
+		read(false, NOW + 21);
+		await rb.flush();
+		await rb.flush();
+		expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+			`DELETE /me/reads/${encodeURIComponent(UNIT)}`,
+			'POST /me/reads'
+		]);
+		expect(row().sent_at).not.toBeNull();
+		expect(row().read_at).not.toBeNull();
+	});
+
+	it('a read that failed is not marked failed when it was unread meanwhile', async () => {
+		read(false, NOW + 30);
+		await rb.flush();
+		holding(
+			(m, p) => m === 'POST' && p === '/me/reads',
+			() => {
+				read(false, NOW + 32);
+				throw new TypeError('fetch failed');
+			}
+		);
+		read(true, NOW + 31);
+		await rb.flush();
+		await rb.flush();
+		expect(row()).toMatchObject({ read_at: null, sent_at: null, error: null });
+	});
+
+	it('an unread that failed is not marked failed when it was read again meanwhile', async () => {
+		read(true, NOW + 40);
+		await rb.flush();
+		expect(row().sent_at).not.toBeNull();
+		holding(
+			(m, p) => m === 'DELETE' && p.startsWith('/me/reads/'),
+			() => {
+				read(true, NOW + 42);
+				throw new TypeError('fetch failed');
+			}
+		);
+		read(false, NOW + 41);
+		await rb.flush();
+		await rb.flush();
+		expect(row().error).toBeNull();
+		expect(row().sent_at).not.toBeNull();
+	});
+
+	it('a rating whose send failed is not marked failed when another was set meanwhile', async () => {
+		const work = () =>
+			db.prepare(`SELECT rating, failed_at, error FROM ranobe_works WHERE work = 'w2'`).get() as {
+				rating: number | null;
+				failed_at: number | null;
+				error: string | null;
+			};
+		// The newer rating's own flush is held at its first ask, so the row is
+		// read as the older send's failure left it.
+		let next!: () => void;
+		const held = new Promise<void>((r) => (next = r));
+		let reached = false;
+		let puts = 0;
+		rb.setRanobeFetch(async (input, init) => {
+			const path = new URL(String(input)).pathname.replace('/api/v1', '');
+			if (path === '/me/library/w2' && init?.method === 'PUT' && ++puts === 1) {
+				rb.afterRating([HONZUKI], 6);
+				return error(400, 'invalid_field');
+			}
+			if (path === '/me/library/w2' && (init?.method ?? 'GET') === 'GET' && puts === 1) {
+				reached = true;
+				await held;
+			}
+			return fake(input, init);
+		});
+		rb.afterRating([HONZUKI], 5);
+		await vi.waitFor(() => expect(reached).toBe(true));
+		expect(work()).toMatchObject({ rating: 6, failed_at: null, error: null });
+		next();
+		await rb.flush();
+		expect(library.get('w2')).toMatchObject({ rating: 6 });
+		expect(work()).toMatchObject({ rating: 6, failed_at: null, error: null });
+	});
+});
+
+describe('one flush at a time, and what ends one', () => {
+	const UNIT = 'e3:volume:33';
+	const lastEntry = () =>
+		(
+			db
+				.prepare(
+					`SELECT id FROM entries WHERE series_id = ? AND shadowed = 0 ORDER BY position DESC LIMIT 1`
+				)
+				.get(HONZUKI) as { id: number }
+		).id;
+	/** Honzuki's last unit taken back, so it can be read again. */
+	const unread = async (at: number) => {
+		markEntries(HONZUKI, [lastEntry()], false, at);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+	};
+	/**
+	 * A read and a rating to go, for Honzuki's work. Each flushes at once, so
+	 * the stand-in is in place before this.
+	 */
+	const want = (at: number) => {
+		markEntries(HONZUKI, [lastEntry()], true, at);
+		rb.afterReading(HONZUKI);
+		rb.afterRating([HONZUKI], 4);
+	};
+	/** Every ask, answered by `answer` while it gives one, else by the fake. */
+	const asking = (answer: (method: string, path: string) => Response | 'down' | void) => {
+		const asked: string[] = [];
+		rb.setRanobeFetch(async (input, init) => {
+			const path = new URL(String(input)).pathname.replace('/api/v1', '');
+			const method = init?.method ?? 'GET';
+			asked.push(`${method} ${path}`);
+			const a = answer(method, path);
+			if (a === 'down') throw new TypeError('fetch failed');
+			return a ?? fake(input, init);
+		});
+		return asked;
+	};
+	afterEach(() => rb.setRanobeFetch(fake));
+
+	it('two flushes asked at once post a read once', async () => {
+		markEntries(HONZUKI, [lastEntry()], false, NOW + 50);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+		markEntries(HONZUKI, [lastEntry()], true, NOW + 51);
+		const units = db.prepare(`SELECT unit FROM ranobe_units WHERE work = 'w2'`);
+		expect(units.all().length).toBeGreaterThan(0);
+		calls = [];
+		await Promise.all([rb.afterReading(HONZUKI), rb.flush(), rb.flush()]);
+		expect(sentReads()).toEqual([UNIT]);
+	});
+
+	it('Ranobe not answering ends the pass: nothing after it is asked', async () => {
+		await unread(NOW + 60);
+		const asked = asking(() => 'down');
+		want(NOW + 61);
+		// The read's flush, the rating's and this one: each stops at its first ask.
+		await rb.flush();
+		expect(asked).toEqual(['POST /me/reads', 'POST /me/reads', 'POST /me/reads']);
+		rb.setRanobeFetch(fake);
+		await rb.flush();
+	});
+
+	it('a refusal that names no read sets the batch aside, and the rest of the pass goes on', async () => {
+		await unread(NOW + 70);
+		const asked = asking((m, p) =>
+			m === 'POST' && p === '/me/reads' ? error(400, 'bad_request') : undefined
+		);
+		want(NOW + 71);
+		await rb.flush();
+		expect(asked.slice(0, 3)).toEqual([
+			'POST /me/reads',
+			'GET /me/library/w2',
+			'PUT /me/library/w2'
+		]);
+		expect(library.get('w2')).toMatchObject({ rating: 4 });
+		expect(unitsOf('w2').find((u) => u.unit === UNIT)).toMatchObject({
+			sent_at: null,
+			error: 'RANOBE REFUSED IT'
+		});
+		rb.setRanobeFetch(fake);
+		await rb.flush();
+	});
+});
+
 describe('a link made by hand', () => {
 	it('maps the series and sends what was read before it at once, not at the next pass', async () => {
 		// As "Ane no Tomodachi" was: read, then linked in the review after the last pass.

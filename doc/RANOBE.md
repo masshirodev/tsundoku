@@ -357,6 +357,16 @@ and one flush at a time. A send that fails keeps **RANOBE DID NOT ANSWER**,
 **RANOBE REFUSED THE TOKEN** or **RANOBE REFUSED IT**, and goes with the next
 flush.
 
+**A want made while its send is out still goes.** A read's or an unread's
+success is written whatever the unit says by then, because `sent_at` says
+what Ranobe holds: a MARK UNREAD made while the read was out is taken back
+in the same flush, and a MARK READ made while the unread was out goes with
+the next. A failure is written only on a unit that still says what went, and
+on a work that still holds the rating and FAV that went, so an older send's
+failure never marks a newer want failed. Ranobe not answering, or answering
+for every row (a 5xx, the token's 401 or 403, a 429), ends the flush; a read
+or a batch it refuses is set aside and the rest go.
+
 **A 429** is waited out once, as long as its `Retry-After` says (in seconds
 or as a date), up to a minute. One that asks for longer, or a second 429, is
 **RANOBE DID NOT ANSWER** at once: nothing waits a minute more for Ranobe.
