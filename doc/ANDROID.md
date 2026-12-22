@@ -1270,23 +1270,48 @@ owns which fact). In the app:
 ### Choosing a file
 
 A page's file input gets the phone's own sheet: `onShowFileChooser`
-(`MainActivity.chrome`) hands the press to `LocalLibrary.chooseFile`, and the phone's
-answers through `FileChooser.kt`, with `OpenDocument` on the activity's result registry.
-The TV has no LocalLibrary, so its inputs do nothing, as before.
+(`MainActivity.chrome`) hands the press to `LocalLibrary.chooseFile` with what the input
+asks for (`Picking`), and the phone answers through `FileChooser.kt`, on the activity's
+result registry. The TV has no LocalLibrary, so its inputs do nothing, as before.
 
 - **A paired computer's page gets it too.** It is the person who chooses the file, as in
   any browser, and OPEN A FILE there had the same dead button.
-- **One file, of any type.** A provider has no type for `.tsundoku`, and the page tells the
-  files apart by what is inside. An input that asks for several, or for a folder, is
-  refused.
-- **The input's callback is always answered**, with nothing when the sheet was closed,
-  when no app opens one, and when a second press comes while one is up: a WebView's input
-  is dead until it is. The second press takes the sheet that is already there.
+- **One file, several, or a folder, by the input's mode.** `MODE_OPEN` is one file
+  (`OpenDocument`: OPEN A FILE); `MODE_OPEN_MULTIPLE`, an input with `multiple`, is several
+  (`OpenMultipleDocuments`: on a phone both OPEN A FOLDER and OPEN FILES press
+  `OpenFolder.svelte`'s `data-open-files`, since `wayHere` says `files` for a coarse
+  pointer); and AOSP's hidden `MODE_OPEN_FOLDER` (2) is a folder (`OpenDocumentTree`).
+  **Unchecked**: whether Chromium's WebView sends 2 for a `webkitdirectory` input; the app
+  logs each input's mode (`a file input asks for mode n`), and any other mode is refused as
+  before.
+- **Of any type.** A provider has no type for `.tsundoku` or `.cbz`, and the page tells the
+  files apart by what is inside, so the input's `accept` is not passed on (`*/*`).
+- **Only Uris cross.** Nothing is copied into the app nor into memory: the WebView hands the
+  page a `File` per Uri, which the page reads in slices (`web/mount.js`), as it does one.
+- **A folder is walked, bounded** (`FolderWalk`, off the main thread, answered on it): its
+  provider is asked each folder's children (`buildChildDocumentsUriUsingTree`, id, type and
+  name), folders recursed into, each file handed back as `buildDocumentUriUsingTree(tree, id)`.
+  At most 8 folders down and 5,000 files, and a name starting with `.` is passed by
+  (`.thumbnails` alone can hold thousands); a folder its provider won't list is passed by
+  and the rest walked. Any of that is logged (`a folder read in part: …`).
+- **A folder's files have no relative path** (unchecked, by reading: a `File` the WebView
+  makes from a Uri carries none). `openPickedFolder` (`src/lib/web/folder.ts`) takes the
+  folder's name from `webkitRelativePath` and reads an empty one as cancelled, so a
+  `webkitdirectory` press answered with a tree reads as nothing chosen until the page takes
+  a name from elsewhere. Only a tablet with a mouse presses that input; a phone's OPEN A
+  FOLDER picks files.
+- **The input's callback is always answered**, with nothing when the sheet was closed (an
+  empty list from the several sheet included), when a folder held no files, when no app
+  opens one, and when a second press comes while one is up: a WebView's input is dead
+  until it is. One input waits at a time, whichever of the three sheets it opened: the
+  second press takes the sheet that is already there, of whichever kind.
 - **A result nobody waits for is passed by**: Android can end the app behind its own sheet,
   and the page that asked went with it.
 
-`FileChooserTest.kt` runs those rules; the sheet is a person's to check ("A file of the
-reader's own", below).
+`FileChooserTest.kt` holds those rules, the three sheets' answers, the modes and the walk
+over a stand-in provider (written in wave 65 and not compiled or run: no Gradle on the box
+it was written on); the sheets are a person's to check ("A file of the reader's own", and
+"Several files and a folder", below).
 
 ### Saving a file
 
@@ -2326,7 +2351,34 @@ On THIS PHONE, SETTINGS › 05 › OPEN A FILE › CHOOSE A FILE →, then CHOOS
 8. On a paired computer's page: the same input opens the same sheet.
 9. Swipe the app away while a file opens, then open it: THE LAST OPEN DIDN'T FINISH, once,
    and the library as it was.
-10. OPEN A FOLDER → does nothing still ([`PARITY.md`](PARITY.md)).
+10. OPEN A FOLDER → opens the sheet for several files ("Several files and a folder",
+    below, is that walk).
+
+### Several files and a folder
+
+**Not walked** (wave 65, c1310): nobody has seen these sheets answer a page. On THIS
+PHONE, with `adb logcat -s TsundokuLocal` open, and a folder on the phone holding two
+series as CBZs (one in a folder of its own, one a level deeper) and an EPUB:
+
+1. SETTINGS › 05 › OPEN A FOLDER →: the log says `a file input asks for mode 1`, and
+   Android's sheet lets several files be chosen. Choose the CBZs and the EPUB: they are
+   copied in, and the library shows both series and the book. This is the card's "Done
+   when".
+2. OPEN FILES with three files: all three come in, and the log says mode 1 again.
+3. Open either sheet and close it with back: nothing comes in, and the next press opens
+   the sheet again.
+4. With `Don't keep activities` on: open the several sheet, choose two files. The app
+   starts again, the files are passed by, and the next press works.
+5. A tablet with a mouse (`wayHere` says `pick`), or `chrome://inspect` running
+   `document.querySelector('[data-open-folder-input]').click()` on a phone: the log's mode
+   for a `webkitdirectory` input. If it is 2, Android's folder sheet opens; choose the
+   folder above. Note whether the page reads it as cancelled (the relative-path limit in
+   "Choosing a file"): until `folder.ts` takes a name another way it will. If the mode is
+   another number, note it: `Picking.of` refuses it.
+6. A folder of more than 5,000 files, or nine folders deep: the log says `a folder read in
+part`. A folder from Google Drive: whether its provider lists children at all, and how
+   long the walk takes.
+7. Each `adb logcat` line of the walks above, kept with the results here.
 
 ### What a spike measured only on a computer
 

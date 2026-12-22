@@ -61,10 +61,8 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 	/** The phone's sheet for a page's file input (FileChooser.kt). */
 	private val choose by lazy { FileChooser(activity) }
 
-	override fun chooseFile(callback: ValueCallback<Array<Uri>>, several: Boolean): Boolean {
-		// Several files, or a folder: not here yet (doc/PARITY.md).
-		if (several) return false
-		choose.ask(callback)
+	override fun chooseFile(callback: ValueCallback<Array<Uri>>, picking: Picking): Boolean {
+		choose.ask(callback, picking)
 		return true
 	}
 

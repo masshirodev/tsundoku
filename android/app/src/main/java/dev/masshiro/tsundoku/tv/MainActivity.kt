@@ -732,12 +732,17 @@ class MainActivity : ComponentActivity(), PairingBridge.Host {
 			override fun onShowCustomView(view: View, callback: CustomViewCallback) =
 				callback.onCustomViewHidden()
 
-			// OPEN A FILE's input (doc/ANDROID.md, "Choosing a file").
+			// A page's file input: OPEN A FILE's, OPEN FILES', a folder's (doc/ANDROID.md, "Choosing a file").
 			override fun onShowFileChooser(
 				view: WebView,
 				callback: ValueCallback<Array<Uri>>,
 				params: FileChooserParams
-			): Boolean = local?.chooseFile(callback, params.mode != FileChooserParams.MODE_OPEN) ?: false
+			): Boolean {
+				// Which mode each input really sends is a device's to say (`webkitdirectory`'s is unchecked).
+				Log.i("TsundokuLocal", "a file input asks for mode ${params.mode}")
+				val picking = Picking.of(params.mode) ?: return false
+				return local?.chooseFile(callback, picking) ?: false
+			}
 		}
 
 	private fun frame() = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
