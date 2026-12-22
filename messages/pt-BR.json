@@ -6273,5 +6273,18 @@
 	"browse_not_a_value": "Não é um dos valores dela",
 	"opds_add_doc_title": "adicionar um servidor · explorar · tsundoku",
 	"opds_refused_no_book": "o servidor não lista mais esse livro",
-	"opds_refused_not_book": "não é um livro de um servidor"
+	"opds_refused_not_book": "não é um livro de um servidor",
+	"browse_last_browsed": "ÚLTIMAS EXPLORADAS",
+	"browse_recent_hide": "ESCONDER ↑",
+	"browse_recent_show": "MOSTRAR ↓",
+	"browse_n_recent": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} RECENTE",
+				"countPlural=*": "{n} RECENTES"
+			}
+		}
+	]
 }

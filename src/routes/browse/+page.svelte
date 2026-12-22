@@ -19,8 +19,7 @@
 		PREPAINT_ATTR,
 		PREPAINT_TAG,
 		RECENT_KEY,
-		recentFolded,
-		recentRight
+		recentFolded
 	} from '$lib/library/browse-recent';
 	import { beforeNavigate } from '$app/navigation';
 	import SelectBar from './SelectBar.svelte';
@@ -168,8 +167,15 @@
 		sel.end();
 	}
 
-	const recentOpen = $derived(recentRight(false, list.recent.length));
-	const recentClosed = $derived(recentRight(true, list.recent.length));
+	/**
+	 * RECENT's label row, open and folded, in the reader's language: the words
+	 * `recentRight` (browse-recent.ts) says in English.
+	 */
+	const recentOpen = $derived({ text: m.browse_last_browsed(), toggle: m.browse_recent_hide() });
+	const recentClosed = $derived({
+		text: m.browse_n_recent({ count: list.recent.length, n: num(list.recent.length) }),
+		toggle: m.browse_recent_show()
+	});
 </script>
 
 <svelte:head>

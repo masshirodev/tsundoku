@@ -6273,5 +6273,18 @@
 	"browse_not_a_value": "Not one of its values",
 	"opds_add_doc_title": "add a server · browse · tsundoku",
 	"opds_refused_no_book": "the server no longer lists that book",
-	"opds_refused_not_book": "not a book of a server"
+	"opds_refused_not_book": "not a book of a server",
+	"browse_last_browsed": "LAST BROWSED",
+	"browse_recent_hide": "HIDE ↑",
+	"browse_recent_show": "SHOW ↓",
+	"browse_n_recent": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} RECENT",
+				"countPlural=*": "{n} RECENT"
+			}
+		}
+	]
 }
