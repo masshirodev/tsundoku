@@ -11,6 +11,7 @@
 	import { sheetMeta } from '$lib/library/labels';
 	import { coverSrc, seriesHref, readHref } from '$lib/library/links';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 	import type { SeriesDetail, Shelf } from '$lib/library/types';
 	import type { HideFacts, LibraryCard, ShowFacts, WholeAnswer } from '$lib/library/works';
 	import type { SubmitFunction } from '@sveltejs/kit';
@@ -87,6 +88,18 @@
 			if (id !== null) await load(id);
 		};
 
+	/**
+	 * HIDE or UNHIDE, and on a Work's part ALL with the count of its parts,
+	 * which only a revealed library says (see the cell's own note).
+	 */
+	function hideWord(hidden: boolean, of: number | null): string {
+		if (of === null) return hidden ? m.library_sheet_unhide() : m.library_sheet_hide();
+		if (page.data.reveal !== true)
+			return hidden ? m.library_sheet_unhide_all() : m.library_hide_all();
+		const n = num(of);
+		return hidden ? m.library_sheet_unhide_all_n({ n }) : m.library_hide_all_n({ n });
+	}
+
 	const afterHide: SubmitFunction =
 		() =>
 		async ({ update, result }) => {
@@ -101,14 +114,20 @@
 		};
 </script>
 
-<Sheet open={id !== null && detail !== null} {onclose} label={detail?.title ?? 'Series'}>
+<Sheet
+	open={id !== null && detail !== null}
+	{onclose}
+	label={detail?.title ?? m.library_sheet_label()}
+>
 	{#if detail}
 		<div class="head">
 			<Cover src={coverSrc(detail.id, detail.cover)} hue={detail.hue} width={96} height={139} />
 			<div class="text">
 				<h2>{detail.title}</h2>
 				<div class="meta">{sheetMeta(detail)}</div>
-				{#if detail.artist}<div class="meta">artist · {detail.artist}</div>{/if}
+				{#if detail.artist}<div class="meta">
+						{m.library_sheet_artist({ name: detail.artist })}
+					</div>{/if}
 			</div>
 		</div>
 
@@ -118,14 +137,14 @@
 			<RatingSlider value={detail.rating} name="rating" borderTop={false} fontSize={15} />
 		</form>
 
-		<SheetRow label="Favourite">
+		<SheetRow label={m.library_sheet_favourite()}>
 			<form method="POST" action="/?/favourite" use:enhance={after}>
 				<input type="hidden" name="id" value={detail.id} />
 				<Switch checked={detail.favourite} name="on" value={detail.favourite ? '0' : '1'} />
 			</form>
 		</SheetRow>
 
-		<SheetRow label="Shelves">
+		<SheetRow label={m.nav_shelves_label()}>
 			{#each collections.filter((c) => member.has(shelfId(c.key))) as c (c.key)}
 				<form method="POST" action="/?/shelf" use:enhance={after}>
 					<input type="hidden" name="id" value={detail.id} />
@@ -147,14 +166,14 @@
 					<input
 						name="name"
 						bind:value={newShelf}
-						placeholder="NEW SHELF"
-						aria-label="New shelf name"
+						placeholder={m.library_new_shelf()}
+						aria-label={m.nav_new_shelf_label()}
 						autocomplete="off"
 					/>
 					<button type="submit" class="shelf" disabled={newShelf.trim() === ''}>+</button>
 				</form>
 			{:else}
-				<TagChip height={40} onclick={() => (adding = true)}>+ ADD</TagChip>
+				<TagChip height={40} onclick={() => (adding = true)}>{m.library_sheet_add_shelf()}</TagChip>
 			{/if}
 		</SheetRow>
 
@@ -162,20 +181,20 @@
 			{#if detail.nextEntryId !== null}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves -->
 				<a class="primary" href={readHref(detail.nextEntryId)}
-					>▶ {(detail.nextEntry ?? 'READ').toUpperCase()}</a
+					>▶ {(detail.nextEntry ?? m.library_sheet_read()).toUpperCase()}</a
 				>
 			{:else}
-				<button type="button" class="primary" disabled>▶ READ</button>
+				<button type="button" class="primary" disabled>{m.opds_read()}</button>
 			{/if}
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- seriesHref() resolves -->
-			<a href={seriesHref(detail.id)}>SERIES</a>
+			<a href={seriesHref(detail.id)}>{m.library_sheet_series()}</a>
 			<!-- EDIT's page (doc/SERIES.md, "The edit page"): never on a TV, which types nothing. -->
 			<a
 				class="edit-cell"
 				href={resolve('/series/[id]/edit', { id: String(detail.id) })}
 				aria-label={m.edit_open()}>{m.edit_word()}</a
 			>
-			<a href={seriesHref(detail.id, null, { edit: 'tags' })}>TAGS</a>
+			<a href={seriesHref(detail.id, null, { edit: 'tags' })}>{m.browse_tags()}</a>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			<!-- A Work is hidden or shown whole (doc/WORKS.md, "The one rule"): on a
 			     part, ?/hide takes every part with it, so the cell says how many, in
@@ -186,12 +205,7 @@
 			<form method="POST" action="/?/hide" use:enhance={afterHide}>
 				<input type="hidden" name="id" value={detail.id} />
 				<input type="hidden" name="on" value={detail.hidden ? '0' : '1'} />
-				<button type="submit"
-					>{detail.hidden ? 'UNHIDE' : 'HIDE'}{detail.work
-						? page.data.reveal === true
-							? ` ALL ${detail.work.of}`
-							: ' ALL'
-						: ''}</button
+				<button type="submit">{hideWord(detail.hidden, detail.work ? detail.work.of : null)}</button
 				>
 			</form>
 		</div>

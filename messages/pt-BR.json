@@ -6507,6 +6507,110 @@
 			}
 		}
 	],
+	"library_sheet_label": "Série",
+	"library_sheet_artist": "artista · {name}",
+	"library_sheet_favourite": "Favorita",
+	"library_sheet_add_shelf": "+ ADICIONAR",
+	"library_sheet_read": "LER",
+	"library_sheet_series": "SÉRIE",
+	"library_sheet_hide": "OCULTAR",
+	"library_sheet_unhide": "MOSTRAR",
+	"library_sheet_unhide_all": "MOSTRAR TODAS",
+	"library_sheet_unhide_all_n": "MOSTRAR TODAS AS {n}",
+	"library_hide_all": "OCULTAR TODAS",
+	"library_hide_all_n": "OCULTAR TODAS AS {n}",
+	"library_new_shelf": "NOVA ESTANTE",
+	"library_new_shelf_label": "Nova estante",
+	"library_new_shelf_name": "Nome da estante",
+	"library_new_shelf_empty": "VAZIA ATÉ VOCÊ ADICIONAR ALGO",
+	"library_new_shelf_create": "CRIAR {name}",
+	"library_hide_label": "Ocultar",
+	"library_hide_the_work": "A OBRA",
+	"library_hide_all_series": "Todas as {n} séries",
+	"library_hide_every_part": "Todas as partes da obra",
+	"library_hide_every_part_n": "Todas as partes das {n} obras",
+	"library_hide_and_alone": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": ", e a {n} avulsa",
+				"countPlural=*": ", e as {n} avulsas"
+			}
+		}
+	],
+	"library_hide_whole": "OCULTA E MOSTRADA INTEIRA",
+	"library_hide_only_this": "SÓ ESTA",
+	"library_hide_take_out_line": "Tirar da obra e ocultar",
+	"library_hide_rest_stay": "AS OUTRAS FICAM · UMA SOZINHA ENCERRA A OBRA",
+	"library_hide_other_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A OUTRA {n} FICA COMO OBRA",
+				"countPlural=*": "AS OUTRAS {n} FICAM COMO OBRA"
+			}
+		}
+	],
+	"library_hide_take_out": "TIRAR",
+	"library_shelf_pick_label": "Adicionar à estante",
+	"library_shelf_pick_row": "Adicionar {n} a",
+	"library_person_person": "PESSOA",
+	"library_person_tag": "TAG",
+	"library_person_books": "LIVROS",
+	"library_person_series": "SÉRIES",
+	"library_person_single": "AVULSOS",
+	"library_person_read": "LIDOS",
+	"library_person_favourite": "FAVORITAS",
+	"library_person_fav": "FAV",
+	"library_person_fav_on": "FAV ✓",
+	"library_person_work": "OBRA",
+	"library_person_work_here": "{here} DE {of} AQUI",
+	"library_person_up_next": "A SEGUIR:",
+	"library_person_artists": "ARTISTAS",
+	"library_person_by_recent": "{n} · POR RECENTES",
+	"library_person_n_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIVRO",
+				"countPlural=*": "{n} LIVROS"
+			}
+		}
+	],
+	"library_person_read_of": "{read} DE {books} LIDOS",
+	"library_person_change_sort": "Mudar a ordem",
+	"library_person_sort_added": "DATA DE ENTRADA ↓",
+	"library_person_sort_title": "A–Z ↓",
+	"library_person_sort_rating": "NOTA ↓",
+	"library_person_filter": "Filtro",
+	"library_person_all": "TUDO",
+	"library_person_unread": "NÃO LIDOS",
+	"library_person_of": "{shown} DE {total}",
+	"library_person_by_series": "POR SÉRIE",
+	"library_person_none": "Nada nesta página atende a estes filtros.",
+	"library_person_holds": "A página tem {n}.",
+	"library_person_clear": "✕ LIMPAR · MOSTRAR {n}",
+	"library_person_part": "PARTE {part} · {name}",
+	"library_person_in_series": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input series",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{series} · {n} LIVRO",
+				"countPlural=*": "{series} · {n} LIVROS"
+			}
+		}
+	],
+	"library_person_kind_read": "{kind} · LIDO",
+	"library_person_pages_read": "{n} P · LIDO",
 	"parts_back_to_top": "VOLTAR AO TOPO ↑",
 	"parts_close_menu": "Fechar o menu",
 	"parts_since": "DESDE",
@@ -6538,5 +6642,202 @@
 	"parts_of_n": "DE {n}",
 	"parts_loading_label": "Carregando",
 	"parts_back": "← VOLTAR",
-	"parts_loading": "CARREGANDO"
+	"parts_loading": "CARREGANDO",
+	"library_group_label": "Agrupar em uma série",
+	"library_group_as": "COMO",
+	"library_group_as_sub": "O QUE ELAS VIRAM",
+	"library_group_as_label": "Agrupar como",
+	"library_group_ans_books": "UMA SÉRIE · LIVROS",
+	"library_group_ans_volumes": "UMA SÉRIE · VOLUMES",
+	"library_group_ans_show": "UMA SÉRIE DE TV",
+	"library_group_ans_work": "UMA OBRA · SÉRIES",
+	"library_group_meta_work": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE, SEPARADA",
+				"countPlural=*": "{n} SÉRIES, SEPARADAS"
+			}
+		}
+	],
+	"library_group_meta_show": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} TEMPORADA, UMA SÉRIE",
+				"countPlural=*": "{n} TEMPORADAS, UMA SÉRIE"
+			}
+		}
+	],
+	"library_group_meta_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOLUME, UMA SÉRIE",
+				"countPlural=*": "{n} VOLUMES, UMA SÉRIE"
+			}
+		}
+	],
+	"library_group_meta_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIVRO, UMA SÉRIE",
+				"countPlural=*": "{n} LIVROS, UMA SÉRIE"
+			}
+		}
+	],
+	"library_group_into": "PARA",
+	"library_group_into_label": "Agrupar em",
+	"library_group_new_work": "NOVA OBRA",
+	"library_group_new_series": "NOVA SÉRIE",
+	"library_group_needs_2": "PRECISA DE 2",
+	"library_group_add_work": "ADICIONAR A UMA OBRA · {n}",
+	"library_group_add_show": "ADICIONAR A UMA SÉRIE DE TV · {n}",
+	"library_group_add_existing": "ADICIONAR A UMA EXISTENTE · {n}",
+	"library_group_without": "SEM “{what}”",
+	"library_group_shortest": "O TÍTULO MAIS CURTO",
+	"library_group_no_words": "OS TÍTULOS NÃO TÊM PALAVRAS EM COMUM",
+	"library_group_shared_words": "PALAVRAS QUE INICIAM TODOS OS TÍTULOS",
+	"library_group_work_name": "Nome da obra",
+	"library_group_show_name": "Nome da série de TV",
+	"library_group_series_name": "Nome da série",
+	"library_group_name_it": "DÊ UM NOME VOCÊ MESMO",
+	"library_group_show": "SÉRIE DE TV",
+	"library_group_closest": "TÍTULO MAIS PRÓXIMO PRIMEIRO",
+	"library_group_n_seasons": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} TEMPORADA",
+				"countPlural=*": "{n} TEMPORADAS"
+			}
+		}
+	],
+	"library_group_n_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIVRO",
+				"countPlural=*": "{n} LIVROS"
+			}
+		}
+	],
+	"library_group_n_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOLUME",
+				"countPlural=*": "{n} VOLUMES"
+			}
+		}
+	],
+	"library_group_n_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE",
+				"countPlural=*": "{n} SÉRIES"
+			}
+		}
+	],
+	"library_group_work": "OBRA",
+	"library_group_series": "SÉRIE",
+	"library_group_own_order": "ELA MANTÉM A PRÓPRIA ORDEM",
+	"library_group_same_root": "MESMA PASTA DA BIBLIOTECA",
+	"library_group_seasons_n": "TEMPORADAS · {n}",
+	"library_group_order": "ORDEM",
+	"library_group_newcomer_last": "A NOVA VAI POR ÚLTIMO",
+	"library_group_new_last": "AS NOVAS VÃO POR ÚLTIMO",
+	"library_group_order_numbering": "A ORDEM É A NUMERAÇÃO",
+	"library_group_hand_selected": "À MÃO: COMO SELECIONADAS",
+	"library_group_by_date_added": "POR DATA DE ENTRADA",
+	"library_group_by_date": "POR DATA",
+	"library_group_by_title": "POR TÍTULO",
+	"library_group_by_hand": "À MÃO",
+	"library_group_season_short": "T{n}",
+	"library_group_in_show": "NA SÉRIE DE TV",
+	"library_group_in_work": "NA OBRA",
+	"library_group_include": "Incluir {title}",
+	"library_group_move_up": "Subir {title}",
+	"library_group_move_down": "Descer {title}",
+	"library_group_moves_here": "EM {name} · VEM PARA CÁ",
+	"library_group_here": "{n} AQUI",
+	"library_group_new": "NOVA",
+	"library_group_keeps_a": "CADA UMA MANTÉM",
+	"library_group_keeps_b": "NOTA, FAV, SEGUIR, VÍNCULO E PASTA",
+	"library_group_keeps_c": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": ". NADA SE FUNDE; DESAGRUPAR DEVOLVE {n} SÉRIE.",
+				"countPlural=*": ". NADA SE FUNDE; DESAGRUPAR DEVOLVE {n} SÉRIES."
+			}
+		}
+	],
+	"library_group_offer_a": "T{n} MANTÉM A ENTRADA NA FONTE E SE TORNA",
+	"library_group_offer_b": "A TEMPORADA QUE SEGUIR ACOMPANHA",
+	"library_group_nothing_else": "NADA MAIS NA SÉRIE DE TV MUDA.",
+	"library_group_each_keeps_watched": "CADA TEMPORADA MANTÉM O VÍNCULO COM O ANILIST, A PASTA E O QUE FOI VISTO.",
+	"library_group_not_this_line": "NÃO É ESTA RECUSA DE VEZ; O AVISO NÃO VOLTA PARA ESTAS DUAS.",
+	"library_group_append_a": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OS EPISÓDIOS DELA VIRAM",
+				"countPlural=*": "OS EPISÓDIOS DELAS VIRAM"
+			}
+		}
+	],
+	"library_group_season_n": "TEMPORADA {n}",
+	"library_group_seasons_range": "TEMPORADAS {from} – {to}",
+	"library_group_append_c": "DE {name}. ESTANTES E TAGS SE JUNTAM ÀS DA SÉRIE DE TV; A NOTA E O FAV DELA FICAM. CADA TEMPORADA MANTÉM A ENTRADA NA FONTE, O VÍNCULO COM O ANILIST, A PASTA E O QUE FOI VISTO.",
+	"library_group_merge_a": "OS EPISÓDIOS DA T{n} VIRAM",
+	"library_group_merge_c": "DE UMA SÉRIE: UMA CAPA, UM CONTINUAR (T{n} · EP. 1). CADA TEMPORADA MANTÉM A ENTRADA NA FONTE, O VÍNCULO COM O ANILIST, A PASTA E O QUE FOI VISTO.",
+	"library_group_add_season": "ADICIONAR · TEMPORADA {n} A {name}",
+	"library_group_undo_after": "DÁ PARA DESFAZER",
+	"library_group_add_seasons": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADICIONAR · {n} TEMPORADA A {name}",
+				"countPlural=*": "ADICIONAR · {n} TEMPORADAS A {name}"
+			}
+		}
+	],
+	"library_group_merge": "JUNTAR · {n} TEMPORADAS EM UMA SÉRIE",
+	"library_group_noun_books": "LIVROS",
+	"library_group_noun_volumes": "VOLUMES",
+	"library_group_noun_seasons": "TEMPORADAS",
+	"library_group_noun_series": "SÉRIES",
+	"library_group_create_series": "CRIAR SÉRIE · {n} {noun}",
+	"library_group_add_n": "ADICIONAR {n} {noun}",
+	"library_group_create_work": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "CRIAR OBRA · {n} SÉRIE",
+				"countPlural=*": "CRIAR OBRA · {n} SÉRIES"
+			}
+		}
+	],
+	"library_group_add_to_work": "ADICIONAR {n} À OBRA",
+	"library_group_title_season": "ADICIONAR COMO TEMPORADA · DE PODE SER A TEMPORADA {n}",
+	"library_group_title_suggested": "SUGERIDAS · {chosen} DE {total} MARCADAS",
+	"library_group_title_show": "AGRUPAR · {n} SELECIONADAS",
+	"library_group_title": "AGRUPAR {n} {noun}",
+	"library_group_not_done": "NÃO FEITO",
+	"library_group_did_not": "NÃO AGRUPOU"
 }

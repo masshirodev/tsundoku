@@ -3,6 +3,8 @@
 	import { invalidateAll } from '$app/navigation';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * HIDE on a part of a Work (W4; doc/WORKS.md, "The one
@@ -100,45 +102,47 @@
 		};
 </script>
 
-<Sheet {open} {onclose} label="Hide">
+<Sheet {open} {onclose} label={m.library_hide_label()}>
 	<div class="head sheet-head">
 		<div class="h-title">
 			<div class="t">{title}</div>
 			{#if detail}<div class="s">{detail}</div>{/if}
 		</div>
-		<button type="button" class="cancel" onclick={onclose}>CANCEL</button>
+		<button type="button" class="cancel" onclick={onclose}>{m.chrome_cancel()}</button>
 	</div>
 	{#if keptLine}<p class="kept-line" data-hide-kept-line>{keptLine}</p>{/if}
 
 	<form method="POST" action={actionAll} use:enhance={after} class="row">
 		{#each ids as id (id)}<input type="hidden" name="id" value={id} />{/each}
 		{#if workMade !== null}<input type="hidden" name="made" value={workMade} />{/if}
-		<div class="lb">THE WORK</div>
+		<div class="lb">{m.library_hide_the_work()}</div>
 		<div class="lk">
 			<div class="a">
 				{wholeCount !== undefined
-					? `All ${wholeCount} series`
-					: `${works === 1 ? 'Every part of the Work' : `Every part of the ${works} Works`}${alone > 0 ? `, and the ${alone} on ${alone === 1 ? 'its' : 'their'} own` : ''}`}
+					? m.library_hide_all_series({ n: num(wholeCount) })
+					: `${works === 1 ? m.library_hide_every_part() : m.library_hide_every_part_n({ n: num(works) })}${alone > 0 ? m.library_hide_and_alone({ count: alone, n: num(alone) }) : ''}`}
 			</div>
-			<div class="b">HIDDEN AND SHOWN WHOLE</div>
+			<div class="b">{m.library_hide_whole()}</div>
 		</div>
 		<button type="submit" class="lc acc"
-			>{wholeCount === undefined ? 'HIDE ALL' : `HIDE ALL ${wholeCount}`}</button
+			>{wholeCount === undefined
+				? m.library_hide_all()
+				: m.library_hide_all_n({ n: num(wholeCount) })}</button
 		>
 	</form>
 
 	<form method="POST" action={actionPart} use:enhance={after} class="row">
 		{#each ids as id (id)}<input type="hidden" name="id" value={id} />{/each}
-		<div class="lb">ONLY THIS</div>
+		<div class="lb">{m.library_hide_only_this()}</div>
 		<div class="lk">
-			<div class="a">Take it out, then hide it</div>
+			<div class="a">{m.library_hide_take_out_line()}</div>
 			<div class="b">
 				{remainCount === undefined
-					? 'THE REST STAY · ONE LEFT ALONE ENDS THE WORK'
-					: `THE OTHER ${remainCount} STAY A WORK`}
+					? m.library_hide_rest_stay()
+					: m.library_hide_other_stay({ count: remainCount, n: num(remainCount) })}
 			</div>
 		</div>
-		<button type="submit" class="lc">TAKE OUT</button>
+		<button type="submit" class="lc">{m.library_hide_take_out()}</button>
 	</form>
 </Sheet>
 

@@ -18,13 +18,15 @@
 	import { untrack } from 'svelte';
 	import { defaultWorkName } from '$lib/library/works';
 	import { defaultShowName } from '$lib/library/season-name';
-	import { count, unitLabel } from '$lib/library/labels';
+	import { unitLabel } from '$lib/library/labels';
 	import { kindUnit } from '$lib/library/kinds';
 	import type { ShowFacts } from '$lib/library/selection';
 	import type { Kind } from '$lib/library/types';
 	import { addedMonth } from '$lib/library/series';
 	import { coverSrc } from '$lib/library/links';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
+	import { unitWord } from '$lib/i18n/kinds';
 
 	/**
 	 * Grouping by hand: what the selection becomes first, then NEW / ADD TO, a NAME, an
@@ -210,10 +212,10 @@
 		const unit = kindUnit(b.kind);
 		const parts = [
 			b.show.source ? { text: b.show.source.toUpperCase() } : null,
-			{ text: `${count(b.entryCount)} ${unitLabel(b.kind)}.` },
+			{ text: `${num(b.entryCount)} ${unitWord(unitLabel(b.kind))}.` },
 			b.show.year ? { text: String(b.show.year) } : null,
-			{ text: `${count(b.readCount ?? 0)} ${unit.done}`, ink: true },
-			{ text: `${count(b.show.here)} HERE` }
+			{ text: `${num(b.readCount ?? 0)} ${unitWord(unit.done)}`, ink: true },
+			{ text: m.library_group_here({ n: num(b.show.here) }) }
 		];
 		return parts.filter((p) => p !== null);
 	}
@@ -298,9 +300,9 @@
 		refused = '';
 	}
 
-	function setOrder(m: OrderMode) {
-		orderMode = m;
-		if (m !== 'hand') rows = orderBooks(rows.map(withId), m);
+	function setOrder(to: OrderMode) {
+		orderMode = to;
+		if (to !== 'hand') rows = orderBooks(rows.map(withId), to);
 	}
 
 	function nudge(i: number, by: number) {
@@ -318,6 +320,28 @@
 		show ? 'SEASONS' : work ? 'SERIES' : answer === 'volumes' ? 'VOLUMES' : 'BOOKS'
 	);
 	const sheetNoun = $derived(show ? 'SEASONS' : work ? 'SERIES' : noun);
+	/**
+	 * A noun in the reader's language. The nouns themselves stay English: they
+	 * are the props' and the answers' identities, never drawn as they are.
+	 */
+	const NOUN_WORDS: Record<'BOOKS' | 'VOLUMES' | 'SEASONS' | 'SERIES', () => string> = {
+		BOOKS: m.library_group_noun_books,
+		VOLUMES: m.library_group_noun_volumes,
+		SEASONS: m.library_group_noun_seasons,
+		SERIES: m.library_group_noun_series
+	};
+	/** "1 BOOK", "3 SERIES": an INTO row's count, in the noun of the answer. */
+	const NOUN_COUNTS: Record<
+		'BOOKS' | 'VOLUMES' | 'SEASONS' | 'SERIES',
+		(i: { count: number; n: string }) => string
+	> = {
+		BOOKS: m.library_group_n_books,
+		VOLUMES: m.library_group_n_volumes,
+		SEASONS: m.library_group_n_seasons,
+		SERIES: m.library_group_n_series
+	};
+	const nounCount = (k: keyof typeof NOUN_COUNTS, count: number) =>
+		NOUN_COUNTS[k]({ count, n: num(count) });
 	const chosen = $derived(rows.filter((b) => ticked.includes(b.seriesId)));
 	/** Reading positions for the ticked rows; an unticked row shows a dash. An
 	 * offer's newcomer counts on from the run it would join: it goes last. */
@@ -328,8 +352,19 @@
 			out[b.seriesId] = ticked.includes(b.seriesId) ? String(++n).padStart(2, '0') : '—';
 		return out;
 	});
+	/**
+	 * The order as posted: English, an identity the group action carries on to
+	 * the new series' address. `orderWord` is the same order drawn.
+	 */
 	const orderLabel = $derived(
 		orderMode === 'date' ? 'BY DATE ADDED' : orderMode === 'title' ? 'BY TITLE' : 'BY HAND'
+	);
+	const orderWord = $derived(
+		orderMode === 'date'
+			? m.library_group_by_date_added()
+			: orderMode === 'title'
+				? m.library_group_by_title()
+				: m.library_group_by_hand()
 	);
 	/**
 	 * The Works this selection can join: hidden and visible series never share
@@ -383,29 +418,33 @@
 	);
 	const title = $derived(
 		seasonOffer
-			? `ADD AS A SEASON · FROM MIGHT BE SEASON ${seasonOffer.season}`
+			? m.library_group_title_season({ n: num(seasonOffer.season) })
 			: offer
 				? m.offer_into_part({ name: offer.name.toUpperCase(), part: offer.part })
 				: suggested
-					? `SUGGESTED · ${chosen.length} OF ${books.length} TICKED`
+					? m.library_group_title_suggested({
+							chosen: num(chosen.length),
+							total: num(books.length)
+						})
 					: show
-						? `GROUP · ${books.length} SELECTED`
-						: `GROUP ${books.length} ${sheetNoun}`
+						? m.library_group_title_show({ n: num(books.length) })
+						: m.library_group_title({ n: num(books.length), noun: NOUN_WORDS[sheetNoun]() })
 	);
 	/** Ticks on the rows: a books suggestion's, and an offer's one newcomer. */
 	const ticks = $derived(suggested || offer !== null || seasonOffer !== null);
 
 	/** "2 BOOKS, ONE SERIES"; "3 SERIES, KEPT APART": the answer's own line. */
 	function answerMeta(a: GroupAnswer): string {
-		const n = books.length;
-		if (a === 'work') return `${n} SERIES, KEPT APART`;
-		if (a === 'show') return `${n} SEASONS, ONE SERIES`;
-		if (a === 'volumes') return `${n} VOLUMES, ONE SERIES`;
-		return `${n} ${n === 1 ? 'BOOK' : 'BOOKS'}, ONE SERIES`;
+		const count = books.length;
+		const say = { count, n: num(count) };
+		if (a === 'work') return m.library_group_meta_work(say);
+		if (a === 'show') return m.library_group_meta_show(say);
+		if (a === 'volumes') return m.library_group_meta_volumes(say);
+		return m.library_group_meta_books(say);
 	}
 </script>
 
-<Sheet {open} {onclose} label="Group into a series">
+<Sheet {open} {onclose} label={m.library_group_label()}>
 	<!-- A refusal says why, in the sheet, which stays open. -->
 	<form
 		method="POST"
@@ -434,12 +473,16 @@
 					if (data?.stale === true) {
 						await update();
 						await invalidateAll();
-						onstale?.(String(data.workMessage ?? data.groupMessage ?? data.message ?? 'NOT DONE'));
+						onstale?.(
+							String(
+								data.workMessage ?? data.groupMessage ?? data.message ?? m.library_group_not_done()
+							)
+						);
 						onclose();
 						return;
 					}
 					refused = String(
-						data?.groupMessage ?? data?.workMessage ?? data?.message ?? 'DID NOT GROUP'
+						data?.groupMessage ?? data?.workMessage ?? data?.message ?? m.library_group_did_not()
 					);
 					return;
 				}
@@ -472,13 +515,15 @@
 	>
 		<div class="head sheet-head">
 			<div class="h-title">{title}</div>
-			<button type="button" class="cancel" onclick={onclose}>CANCEL</button>
+			<button type="button" class="cancel" onclick={onclose}>{m.chrome_cancel()}</button>
 		</div>
 
 		{#if !suggested && !offer}
 			<!-- AS: only what the selection allows, and a Work always. -->
-			<div class="sl as"><span>AS</span><span>WHAT THEY BECOME</span></div>
-			<div class="seg tall answers" role="radiogroup" aria-label="Group as">
+			<div class="sl as">
+				<span>{m.library_group_as()}</span><span>{m.library_group_as_sub()}</span>
+			</div>
+			<div class="seg tall answers" role="radiogroup" aria-label={m.library_group_as_label()}>
 				{#each answers as a (a)}
 					<button
 						type="button"
@@ -488,20 +533,20 @@
 						onclick={() => setAnswer(a)}
 					>
 						{a === 'books'
-							? 'ONE SERIES · BOOKS'
+							? m.library_group_ans_books()
 							: a === 'volumes'
-								? 'ONE SERIES · VOLUMES'
+								? m.library_group_ans_volumes()
 								: a === 'show'
-									? 'ONE SHOW'
-									: 'A WORK · SERIES'}<span class="m">{answerMeta(a)}</span>
+									? m.library_group_ans_show()
+									: m.library_group_ans_work()}<span class="m">{answerMeta(a)}</span>
 					</button>
 				{/each}
 			</div>
 		{/if}
 
 		{#if !offer}
-			<div class="sl into"><span>INTO</span><span></span></div>
-			<div class="seg into" role="radiogroup" aria-label="Group into">
+			<div class="sl into"><span>{m.library_group_into()}</span><span></span></div>
+			<div class="seg into" role="radiogroup" aria-label={m.library_group_into_label()}>
 				<button
 					type="button"
 					role="radio"
@@ -509,8 +554,10 @@
 					class:on={mode === 'new'}
 					disabled={show && books.length < 2}
 					onclick={() => (mode = 'new')}
-					>{work ? 'NEW WORK' : 'NEW SERIES'}{#if show && books.length < 2}<span class="m"
-							>NEEDS 2</span
+					>{work
+						? m.library_group_new_work()
+						: m.library_group_new_series()}{#if show && books.length < 2}<span class="m"
+							>{m.library_group_needs_2()}</span
 						>{/if}</button
 				>
 				<button
@@ -523,22 +570,26 @@
 						mode = 'existing';
 						changing = false;
 					}}
-					>{work ? 'ADD TO A WORK' : show ? 'ADD TO A SHOW' : 'ADD TO EXISTING'} · {intoList.length}</button
+					>{(work
+						? m.library_group_add_work
+						: show
+							? m.library_group_add_show
+							: m.library_group_add_existing)({ n: num(intoList.length) })}</button
 				>
 			</div>
 		{/if}
 
 		{#if mode === 'new'}
 			<div class="sl name-label">
-				<span>NAME</span>
+				<span>{m.work_fact_name()}</span>
 				<span
 					>{show
 						? showWithout
-							? `WITHOUT “${showWithout}”`
-							: 'THE SHORTEST TITLE'
+							? m.library_group_without({ what: showWithout })
+							: m.library_group_shortest()
 						: work && name.trim() === ''
-							? 'THE TITLES SHARE NO WORDS'
-							: 'WORDS EVERY TITLE STARTS WITH'}</span
+							? m.library_group_no_words()
+							: m.library_group_shared_words()}</span
 				>
 			</div>
 			<input
@@ -546,25 +597,30 @@
 				class:show
 				name="name"
 				bind:value={name}
-				aria-label={work ? 'Work name' : show ? 'Show name' : 'Series name'}
-				placeholder={work ? 'NAME IT FOR YOURSELF' : ''}
+				aria-label={work
+					? m.library_group_work_name()
+					: show
+						? m.library_group_show_name()
+						: m.library_group_series_name()}
+				placeholder={work ? m.library_group_name_it() : ''}
 				autocomplete="off"
 			/>
 		{:else if show}
 			<!-- The pick: a radio list, closest title first, folded to the picked
 			     show once there is one; CHANGE opens it again. -->
 			<div class="sl">
-				<span>SHOW</span><span>{changing || !intoShow ? 'CLOSEST TITLE FIRST' : ''}</span>
+				<span>{m.library_group_show()}</span><span
+					>{changing || !intoShow ? m.library_group_closest() : ''}</span
+				>
 			</div>
 			<div class="existing">
 				{#if intoShow && !changing}
 					<div class="ex on picked">
 						<span class="ex-title">{intoShow.name}</span>
-						<span class="dim"
-							>{intoShow.seasons.length}
-							{intoShow.seasons.length === 1 ? 'SEASON' : 'SEASONS'}</span
+						<span class="dim">{nounCount('SEASONS', intoShow.seasons.length)}</span>
+						<button type="button" class="change" onclick={() => (changing = true)}
+							>{m.settings_change()}</button
 						>
-						<button type="button" class="change" onclick={() => (changing = true)}>CHANGE</button>
 					</div>
 				{:else}
 					{#each shows as s (s.id)}
@@ -581,17 +637,15 @@
 								}}
 							/>
 							<span class="ex-title">{s.name}</span>
-							<span class="dim"
-								>{s.seasons.length} {s.seasons.length === 1 ? 'SEASON' : 'SEASONS'}</span
-							>
+							<span class="dim">{nounCount('SEASONS', s.seasons.length)}</span>
 						</label>
 					{/each}
 				{/if}
 			</div>
 		{:else}
 			<div class="sl">
-				<span>{work ? 'WORK' : 'SERIES'}</span><span
-					>{work ? 'IT KEEPS ITS OWN ORDER' : 'SAME LIBRARY ROOT'}</span
+				<span>{work ? m.library_group_work() : m.library_group_series()}</span><span
+					>{work ? m.library_group_own_order() : m.library_group_same_root()}</span
 				>
 			</div>
 			<div class="existing">
@@ -605,7 +659,7 @@
 							onchange={() => (into = s.id)}
 						/>
 						<span class="ex-title">{s.title}</span>
-						<span class="dim">{s.books} {s.books === 1 ? nouns.slice(0, -1) : nouns}</span>
+						<span class="dim">{nounCount(nouns, s.books)}</span>
 					</label>
 				{/each}
 			</div>
@@ -614,39 +668,43 @@
 		{#if !offer}
 			<div class="sl order-label">
 				<span
-					>{show ? `SEASONS · ${chosen.length + (intoShow?.seasons.length ?? 0)}` : 'ORDER'}</span
+					>{show
+						? m.library_group_seasons_n({
+								n: num(chosen.length + (intoShow?.seasons.length ?? 0))
+							})
+						: m.library_group_order()}</span
 				><span
 					>{show
 						? seasonOffer
-							? 'THE NEWCOMER GOES LAST'
+							? m.library_group_newcomer_last()
 							: intoShow
-								? 'THE NEW ONES GO LAST'
-								: 'THE ORDER IS THE NUMBERING'
+								? m.library_group_new_last()
+								: m.library_group_order_numbering()
 						: work && orderMode === 'hand'
-							? 'BY HAND: AS SELECTED'
-							: orderLabel}</span
+							? m.library_group_hand_selected()
+							: orderWord}</span
 				>
 			</div>
 			<div class="seg order">
 				{#if work}
 					<button type="button" class:on={orderMode === 'hand'} onclick={() => setOrder('hand')}
-						>BY HAND</button
+						>{m.library_group_by_hand()}</button
 					>
 					<button type="button" class:on={orderMode === 'date'} onclick={() => setOrder('date')}
-						>{show ? 'BY DATE ADDED' : 'BY DATE'}</button
+						>{show ? m.library_group_by_date_added() : m.library_group_by_date()}</button
 					>
 					<button type="button" class:on={orderMode === 'title'} onclick={() => setOrder('title')}
-						>BY TITLE</button
+						>{m.library_group_by_title()}</button
 					>
 				{:else}
 					<button type="button" class:on={orderMode === 'date'} onclick={() => setOrder('date')}
-						>{show ? 'BY DATE ADDED' : 'BY DATE'}</button
+						>{show ? m.library_group_by_date_added() : m.library_group_by_date()}</button
 					>
 					<button type="button" class:on={orderMode === 'title'} onclick={() => setOrder('title')}
-						>BY TITLE</button
+						>{m.library_group_by_title()}</button
 					>
 					<button type="button" class:on={orderMode === 'hand'} onclick={() => setOrder('hand')}
-						>BY HAND</button
+						>{m.library_group_by_hand()}</button
 					>
 				{/if}
 			</div>
@@ -657,8 +715,10 @@
 				<!-- The show as it stands: its numbers kept, no ↑ ↓, not posted. -->
 				{#each intoShow.seasons as f (f.number)}
 					<li class="row gr inrun">
-						<span class="num">S{f.number}</span>
-						<span class="t"><span class="a">{f.title}</span><span class="b">IN THE SHOW</span></span
+						<span class="num">{m.library_group_season_short({ n: num(f.number) })}</span>
+						<span class="t"
+							><span class="a">{f.title}</span><span class="b">{m.library_group_in_show()}</span
+							></span
 						>
 					</li>
 				{/each}
@@ -677,7 +737,9 @@
 								height={49}
 							/></span
 						>
-						<span class="t"><span class="a">{p.title}</span><span class="b">IN THE WORK</span></span
+						<span class="t"
+							><span class="a">{p.title}</span><span class="b">{m.library_group_in_work()}</span
+							></span
 						>
 					</li>
 				{/each}
@@ -692,13 +754,15 @@
 							class="tick"
 							role="checkbox"
 							aria-checked={on}
-							aria-label="Include {b.title}"
+							aria-label={m.library_group_include({ title: b.title })}
 							onclick={() => toggle(b.seriesId)}
 							><span class="box" class:on>{on ? '✓' : ''}</span></button
 						>
 					{/if}
 					<span class="num"
-						>{show ? `S${i + 1 + (intoShow?.seasons.length ?? 0)}` : numbers[b.seriesId]}</span
+						>{show
+							? m.library_group_season_short({ n: num(i + 1 + (intoShow?.seasons.length ?? 0)) })
+							: numbers[b.seriesId]}</span
 					>
 					<span class="cov"
 						><Cover src={coverSrc(b.seriesId, b.cover)} hue={b.hue} width={34} height={49} /></span
@@ -708,7 +772,7 @@
 							<span class="a">{b.title}</span>
 							<span class="b">
 								{b.meta ?? ''}{b.inWork
-									? `${b.meta ? ' · ' : ''}IN ${b.inWork.toUpperCase()} · MOVES HERE`
+									? `${b.meta ? ' · ' : ''}${m.library_group_moves_here({ name: b.inWork.toUpperCase() })}`
 									: ''}
 							</span>
 						</span>
@@ -717,7 +781,7 @@
 						<span class="t">
 							<span class="a">{b.title}</span>
 							<span class="b">
-								{#if isNew}<span class="ink">NEW</span>{/if}{isNew
+								{#if isNew}<span class="ink">{m.library_group_new()}</span>{/if}{isNew
 									? ' · '
 									: ''}{#if line}{#each line as p, i (i)}{i > 0 ? ' · ' : ''}{#if p.ink}<span
 												class="ink">{p.text}</span
@@ -732,14 +796,14 @@
 						<button
 							type="button"
 							class="nudge"
-							aria-label="Move {b.title} up"
+							aria-label={m.library_group_move_up({ title: b.title })}
 							disabled={i === 0}
 							onclick={() => nudge(i, -1)}>↑</button
 						>
 						<button
 							type="button"
 							class="nudge"
-							aria-label="Move {b.title} down"
+							aria-label={m.library_group_move_down({ title: b.title })}
 							disabled={i === rows.length - 1}
 							onclick={() => nudge(i, 1)}>↓</button
 						>
@@ -751,36 +815,41 @@
 		{#if work}
 			<!-- What a Work promises, and what it does not do: every part stays itself. -->
 			<div class="keeps">
-				EACH KEEPS ITS OWN <span class="ink">RATING, FAV, FOLLOW, LINK AND FOLDER</span>. NOTHING
-				MERGES; UNGROUP PUTS {chosen.length === 1 ? 'ONE SERIES' : `${chosen.length} SERIES`} BACK.
+				{m.library_group_keeps_a()}
+				<span class="ink">{m.library_group_keeps_b()}</span>{m.library_group_keeps_c({
+					count: chosen.length,
+					n: num(chosen.length)
+				})}
 			</div>
 		{:else if seasonOffer}
 			<!-- What ADD AS SEASON N promises, and what NOT THIS does. -->
 			<div class="keeps">
-				S{seasonOffer.season} KEEPS ITS SOURCE ENTRY, AND BECOMES
-				<span class="ink">THE SEASON FOLLOW FOLLOWS</span>. {intoShow
-					? 'NOTHING ELSE IN THE SHOW CHANGES.'
-					: 'EACH SEASON KEEPS ITS ANILIST LINK, ITS FOLDER AND WHAT’S WATCHED.'} NOT THIS DISMISSES FOR
-				GOOD; THE BAND WON'T COME BACK FOR THESE TWO.
+				{m.library_group_offer_a({ n: num(seasonOffer.season) })}
+				<span class="ink">{m.library_group_offer_b()}</span>. {intoShow
+					? m.library_group_nothing_else()
+					: m.library_group_each_keeps_watched()}
+				{m.library_group_not_this_line()}
 			</div>
 		{:else if intoShow}
 			<!-- What an append promises: the show stays itself, and each season its own things. -->
 			<div class="keeps">
-				{chosen.length === 1 ? 'ITS' : 'THEIR'} EPISODES BECOME
+				{m.library_group_append_a({ count: chosen.length, n: num(chosen.length) })}
 				<span class="ink"
 					>{chosen.length === 1
-						? `SEASON ${intoShow.seasons.length + 1}`
-						: `SEASONS ${intoShow.seasons.length + 1} – ${intoShow.seasons.length + chosen.length}`}</span
+						? m.library_group_season_n({ n: num(intoShow.seasons.length + 1) })
+						: m.library_group_seasons_range({
+								from: num(intoShow.seasons.length + 1),
+								to: num(intoShow.seasons.length + chosen.length)
+							})}</span
 				>
-				OF {intoShow.name.toUpperCase()}. SHELVES AND TAGS JOIN THE SHOW'S; ITS RATING AND FAV STAY.
-				EACH SEASON KEEPS ITS SOURCE ENTRY, ITS ANILIST LINK, ITS FOLDER AND WHAT'S WATCHED.
+				{m.library_group_append_c({ name: intoShow.name.toUpperCase() })}
 			</div>
 		{:else if show}
 			<!-- What the merge promises: one tile, and every season's own things stay its own. -->
 			<div class="keeps">
-				S{chosen.length}'S EPISODES BECOME <span class="ink">SEASON {chosen.length}</span> OF ONE
-				SERIES: ONE TILE, ONE CONTINUE (S{chosen.length} · EP. 1). EACH SEASON KEEPS ITS SOURCE ENTRY,
-				ITS ANILIST LINK, ITS FOLDER AND WHAT'S WATCHED.
+				{m.library_group_merge_a({ n: num(chosen.length) })}
+				<span class="ink">{m.library_group_season_n({ n: num(chosen.length) })}</span>
+				{m.library_group_merge_c({ n: num(chosen.length) })}
 			</div>
 		{/if}
 
@@ -832,29 +901,36 @@
 						: undefined}
 			>
 				{#if intoShow && seasonOffer && chosen.length === 1}
-					ADD · SEASON {seasonOffer.season} TO {intoShow.name.toUpperCase()}<span class="m"
-						>UNDO AFTER</span
-					>
+					{m.library_group_add_season({
+						n: num(seasonOffer.season),
+						name: intoShow.name.toUpperCase()
+					})}<span class="m">{m.library_group_undo_after()}</span>
 				{:else if intoShow}
 					<!-- The foot names the show in full. -->
-					ADD · {chosen.length}
-					{chosen.length === 1 ? 'SEASON' : 'SEASONS'} TO {intoShow.name.toUpperCase()}<span
-						class="m">UNDO AFTER</span
-					>
+					{m.library_group_add_seasons({
+						count: chosen.length,
+						n: num(chosen.length),
+						name: intoShow.name.toUpperCase()
+					})}<span class="m">{m.library_group_undo_after()}</span>
 				{:else if show}
-					MERGE · {chosen.length} SEASONS INTO ONE SERIES<span class="m">UNDO AFTER</span>
+					{m.library_group_merge({ n: num(chosen.length) })}<span class="m"
+						>{m.library_group_undo_after()}</span
+					>
 				{:else if !work}
-					{mode === 'new'
-						? `CREATE SERIES · ${chosen.length} ${noun}`
-						: `ADD ${chosen.length} ${noun}`}
+					{(mode === 'new' ? m.library_group_create_series : m.library_group_add_n)({
+						n: num(chosen.length),
+						noun: NOUN_WORDS[noun]()
+					})}
 				{:else if mode === 'new'}
-					CREATE WORK · {chosen.length} SERIES
+					{m.library_group_create_work({ count: chosen.length, n: num(chosen.length) })}
 				{:else}
-					ADD {chosen.length} TO THE WORK
+					{m.library_group_add_to_work({ n: num(chosen.length) })}
 				{/if}
 			</button>
 			{#if seasonOffer}
-				<button type="submit" class="not" formaction="?/dismissSeasonOffer">NOT THIS</button>
+				<button type="submit" class="not" formaction="?/dismissSeasonOffer"
+					>{m.offer_not_this()}</button
+				>
 			{:else if offer}
 				<!-- NOT THIS, never "NOT A …": the books' NOT A SERIES is another
 				     cell, and a locator by name matches by substring. -->

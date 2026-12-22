@@ -6507,6 +6507,110 @@
 			}
 		}
 	],
+	"library_sheet_label": "Series",
+	"library_sheet_artist": "artist · {name}",
+	"library_sheet_favourite": "Favourite",
+	"library_sheet_add_shelf": "+ ADD",
+	"library_sheet_read": "READ",
+	"library_sheet_series": "SERIES",
+	"library_sheet_hide": "HIDE",
+	"library_sheet_unhide": "UNHIDE",
+	"library_sheet_unhide_all": "UNHIDE ALL",
+	"library_sheet_unhide_all_n": "UNHIDE ALL {n}",
+	"library_hide_all": "HIDE ALL",
+	"library_hide_all_n": "HIDE ALL {n}",
+	"library_new_shelf": "NEW SHELF",
+	"library_new_shelf_label": "New shelf",
+	"library_new_shelf_name": "Shelf name",
+	"library_new_shelf_empty": "EMPTY UNTIL YOU ADD TO IT",
+	"library_new_shelf_create": "CREATE {name}",
+	"library_hide_label": "Hide",
+	"library_hide_the_work": "THE WORK",
+	"library_hide_all_series": "All {n} series",
+	"library_hide_every_part": "Every part of the Work",
+	"library_hide_every_part_n": "Every part of the {n} Works",
+	"library_hide_and_alone": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": ", and the {n} on its own",
+				"countPlural=*": ", and the {n} on their own"
+			}
+		}
+	],
+	"library_hide_whole": "HIDDEN AND SHOWN WHOLE",
+	"library_hide_only_this": "ONLY THIS",
+	"library_hide_take_out_line": "Take it out, then hide it",
+	"library_hide_rest_stay": "THE REST STAY · ONE LEFT ALONE ENDS THE WORK",
+	"library_hide_other_stay": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "THE OTHER {n} STAY A WORK",
+				"countPlural=*": "THE OTHER {n} STAY A WORK"
+			}
+		}
+	],
+	"library_hide_take_out": "TAKE OUT",
+	"library_shelf_pick_label": "Add to shelf",
+	"library_shelf_pick_row": "Add {n} to",
+	"library_person_person": "PERSON",
+	"library_person_tag": "TAG",
+	"library_person_books": "BOOKS",
+	"library_person_series": "SERIES",
+	"library_person_single": "SINGLE",
+	"library_person_read": "READ",
+	"library_person_favourite": "FAVOURITE",
+	"library_person_fav": "FAV",
+	"library_person_fav_on": "FAV ✓",
+	"library_person_work": "WORK",
+	"library_person_work_here": "{here} OF {of} HERE",
+	"library_person_up_next": "UP NEXT:",
+	"library_person_artists": "ARTISTS",
+	"library_person_by_recent": "{n} · BY RECENT",
+	"library_person_n_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} BOOKS",
+				"countPlural=*": "{n} BOOKS"
+			}
+		}
+	],
+	"library_person_read_of": "{read} OF {books} READ",
+	"library_person_change_sort": "Change sort",
+	"library_person_sort_added": "DATE ADDED ↓",
+	"library_person_sort_title": "A–Z ↓",
+	"library_person_sort_rating": "RATING ↓",
+	"library_person_filter": "Filter",
+	"library_person_all": "ALL",
+	"library_person_unread": "UNREAD",
+	"library_person_of": "{shown} OF {total}",
+	"library_person_by_series": "BY SERIES",
+	"library_person_none": "Nothing on this page matches these filters.",
+	"library_person_holds": "It holds {n}.",
+	"library_person_clear": "✕ CLEAR · SHOW {n}",
+	"library_person_part": "PART {part} · {name}",
+	"library_person_in_series": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input series",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{series} · {n} BOOKS",
+				"countPlural=*": "{series} · {n} BOOKS"
+			}
+		}
+	],
+	"library_person_kind_read": "{kind} · READ",
+	"library_person_pages_read": "{n} P · READ",
 	"parts_back_to_top": "BACK TO TOP ↑",
 	"parts_close_menu": "Close the menu",
 	"parts_since": "SINCE",
@@ -6538,5 +6642,202 @@
 	"parts_of_n": "OF {n}",
 	"parts_loading_label": "Loading",
 	"parts_back": "← BACK",
-	"parts_loading": "LOADING"
+	"parts_loading": "LOADING",
+	"library_group_label": "Group into a series",
+	"library_group_as": "AS",
+	"library_group_as_sub": "WHAT THEY BECOME",
+	"library_group_as_label": "Group as",
+	"library_group_ans_books": "ONE SERIES · BOOKS",
+	"library_group_ans_volumes": "ONE SERIES · VOLUMES",
+	"library_group_ans_show": "ONE SHOW",
+	"library_group_ans_work": "A WORK · SERIES",
+	"library_group_meta_work": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIES, KEPT APART",
+				"countPlural=*": "{n} SERIES, KEPT APART"
+			}
+		}
+	],
+	"library_group_meta_show": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SEASONS, ONE SERIES",
+				"countPlural=*": "{n} SEASONS, ONE SERIES"
+			}
+		}
+	],
+	"library_group_meta_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOLUMES, ONE SERIES",
+				"countPlural=*": "{n} VOLUMES, ONE SERIES"
+			}
+		}
+	],
+	"library_group_meta_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} BOOK, ONE SERIES",
+				"countPlural=*": "{n} BOOKS, ONE SERIES"
+			}
+		}
+	],
+	"library_group_into": "INTO",
+	"library_group_into_label": "Group into",
+	"library_group_new_work": "NEW WORK",
+	"library_group_new_series": "NEW SERIES",
+	"library_group_needs_2": "NEEDS 2",
+	"library_group_add_work": "ADD TO A WORK · {n}",
+	"library_group_add_show": "ADD TO A SHOW · {n}",
+	"library_group_add_existing": "ADD TO EXISTING · {n}",
+	"library_group_without": "WITHOUT “{what}”",
+	"library_group_shortest": "THE SHORTEST TITLE",
+	"library_group_no_words": "THE TITLES SHARE NO WORDS",
+	"library_group_shared_words": "WORDS EVERY TITLE STARTS WITH",
+	"library_group_work_name": "Work name",
+	"library_group_show_name": "Show name",
+	"library_group_series_name": "Series name",
+	"library_group_name_it": "NAME IT FOR YOURSELF",
+	"library_group_show": "SHOW",
+	"library_group_closest": "CLOSEST TITLE FIRST",
+	"library_group_n_seasons": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SEASON",
+				"countPlural=*": "{n} SEASONS"
+			}
+		}
+	],
+	"library_group_n_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} BOOK",
+				"countPlural=*": "{n} BOOKS"
+			}
+		}
+	],
+	"library_group_n_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOLUME",
+				"countPlural=*": "{n} VOLUMES"
+			}
+		}
+	],
+	"library_group_n_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SERIE",
+				"countPlural=*": "{n} SERIES"
+			}
+		}
+	],
+	"library_group_work": "WORK",
+	"library_group_series": "SERIES",
+	"library_group_own_order": "IT KEEPS ITS OWN ORDER",
+	"library_group_same_root": "SAME LIBRARY ROOT",
+	"library_group_seasons_n": "SEASONS · {n}",
+	"library_group_order": "ORDER",
+	"library_group_newcomer_last": "THE NEWCOMER GOES LAST",
+	"library_group_new_last": "THE NEW ONES GO LAST",
+	"library_group_order_numbering": "THE ORDER IS THE NUMBERING",
+	"library_group_hand_selected": "BY HAND: AS SELECTED",
+	"library_group_by_date_added": "BY DATE ADDED",
+	"library_group_by_date": "BY DATE",
+	"library_group_by_title": "BY TITLE",
+	"library_group_by_hand": "BY HAND",
+	"library_group_season_short": "S{n}",
+	"library_group_in_show": "IN THE SHOW",
+	"library_group_in_work": "IN THE WORK",
+	"library_group_include": "Include {title}",
+	"library_group_move_up": "Move {title} up",
+	"library_group_move_down": "Move {title} down",
+	"library_group_moves_here": "IN {name} · MOVES HERE",
+	"library_group_here": "{n} HERE",
+	"library_group_new": "NEW",
+	"library_group_keeps_a": "EACH KEEPS ITS OWN",
+	"library_group_keeps_b": "RATING, FAV, FOLLOW, LINK AND FOLDER",
+	"library_group_keeps_c": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": ". NOTHING MERGES; UNGROUP PUTS ONE SERIES BACK.",
+				"countPlural=*": ". NOTHING MERGES; UNGROUP PUTS {n} SERIES BACK."
+			}
+		}
+	],
+	"library_group_offer_a": "S{n} KEEPS ITS SOURCE ENTRY, AND BECOMES",
+	"library_group_offer_b": "THE SEASON FOLLOW FOLLOWS",
+	"library_group_nothing_else": "NOTHING ELSE IN THE SHOW CHANGES.",
+	"library_group_each_keeps_watched": "EACH SEASON KEEPS ITS ANILIST LINK, ITS FOLDER AND WHAT’S WATCHED.",
+	"library_group_not_this_line": "NOT THIS DISMISSES FOR GOOD; THE BAND WON'T COME BACK FOR THESE TWO.",
+	"library_group_append_a": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ITS EPISODES BECOME",
+				"countPlural=*": "THEIR EPISODES BECOME"
+			}
+		}
+	],
+	"library_group_season_n": "SEASON {n}",
+	"library_group_seasons_range": "SEASONS {from} – {to}",
+	"library_group_append_c": "OF {name}. SHELVES AND TAGS JOIN THE SHOW'S; ITS RATING AND FAV STAY. EACH SEASON KEEPS ITS SOURCE ENTRY, ITS ANILIST LINK, ITS FOLDER AND WHAT'S WATCHED.",
+	"library_group_merge_a": "S{n}'S EPISODES BECOME",
+	"library_group_merge_c": "OF ONE SERIES: ONE TILE, ONE CONTINUE (S{n} · EP. 1). EACH SEASON KEEPS ITS SOURCE ENTRY, ITS ANILIST LINK, ITS FOLDER AND WHAT'S WATCHED.",
+	"library_group_add_season": "ADD · SEASON {n} TO {name}",
+	"library_group_undo_after": "UNDO AFTER",
+	"library_group_add_seasons": [
+		{
+			"declarations": ["input count", "input n", "input name", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADD · {n} SEASON TO {name}",
+				"countPlural=*": "ADD · {n} SEASONS TO {name}"
+			}
+		}
+	],
+	"library_group_merge": "MERGE · {n} SEASONS INTO ONE SERIES",
+	"library_group_noun_books": "BOOKS",
+	"library_group_noun_volumes": "VOLUMES",
+	"library_group_noun_seasons": "SEASONS",
+	"library_group_noun_series": "SERIES",
+	"library_group_create_series": "CREATE SERIES · {n} {noun}",
+	"library_group_add_n": "ADD {n} {noun}",
+	"library_group_create_work": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "CREATE WORK · {n} SERIES",
+				"countPlural=*": "CREATE WORK · {n} SERIES"
+			}
+		}
+	],
+	"library_group_add_to_work": "ADD {n} TO THE WORK",
+	"library_group_title_season": "ADD AS A SEASON · FROM MIGHT BE SEASON {n}",
+	"library_group_title_suggested": "SUGGESTED · {chosen} OF {total} TICKED",
+	"library_group_title_show": "GROUP · {n} SELECTED",
+	"library_group_title": "GROUP {n} {noun}",
+	"library_group_not_done": "NOT DONE",
+	"library_group_did_not": "DID NOT GROUP"
 }

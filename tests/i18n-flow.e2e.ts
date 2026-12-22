@@ -149,23 +149,23 @@ test.describe('a browser that speaks Portuguese', () => {
 				await page.getByRole('button', { name: 'AGRUPAR', exact: true }).click();
 			};
 			await select('Sakura no Uta', 'Sakura no Uta Zero');
-			const sheet = page.getByRole('dialog', { name: 'Group into a series' });
-			await sheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
-			await sheet.getByRole('textbox', { name: 'Work name' }).fill('Sakura');
-			await sheet.getByRole('button', { name: /CREATE WORK · 2 SERIES/ }).click();
+			const sheet = page.getByRole('dialog', { name: 'Agrupar em uma série' });
+			await sheet.getByRole('radio', { name: /UMA OBRA · SÉRIES/ }).click();
+			await sheet.getByRole('textbox', { name: 'Nome da obra' }).fill('Sakura');
+			await sheet.getByRole('button', { name: /CRIAR OBRA · 2 SÉRIES/ }).click();
 			await expect(page.locator('.band', { hasText: 'SAKURA É UMA OBRA' })).toBeVisible();
 
 			// ADD TO A WORK: the third joins the same Work, and its band.
 			await select('Sakura no Uta Zoku');
-			const addSheet = page.getByRole('dialog', { name: 'Group into a series' });
+			const addSheet = page.getByRole('dialog', { name: 'Agrupar em uma série' });
 			// A doujin single opens on ONE SERIES · BOOKS; the Work is chosen.
-			await addSheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
+			await addSheet.getByRole('radio', { name: /UMA OBRA · SÉRIES/ }).click();
 			// One: a hidden single can join only a hidden Work, so the sheet offers
 			// the Sakura it just made and not the seed's visible Work beside it
 			// (GroupSheet.svelte, the Works a selection can join).
-			await addSheet.getByRole('radio', { name: 'ADD TO A WORK · 1', exact: true }).click();
+			await addSheet.getByRole('radio', { name: 'ADICIONAR A UMA OBRA · 1', exact: true }).click();
 			await addSheet.getByText('Sakura', { exact: true }).click();
-			await addSheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
+			await addSheet.getByRole('button', { name: /ADICIONAR 1 À OBRA/ }).click();
 			await expect(page.locator('.band', { hasText: 'ADICIONADO A SAKURA' })).toBeVisible();
 		} catch (e) {
 			failed = e;
