@@ -25,3 +25,38 @@ export function kept(
 	if (!marker) return false;
 	return 'book' in at ? marker.book === at.book : marker.version === at.version;
 }
+
+/**
+ * Whether a kept reader copy has the shape from before migration 83, when the
+ * reader's `ocr` said `japanese` where it now says `pack`
+ * (doc/LANGUAGES.md, "A copy kept before migration 83"). Read off the copy
+ * itself, with no request:
+ * - `__data.json` is devalue's: every node's `data` is a flat list, and an
+ *   object in it maps each key to an index, so the old `ocr` is an object
+ *   with `japanese`, `done` and `total` and no `pack`;
+ * - the page has its data written into it as JavaScript: `ocr:{japanese:`.
+ */
+export function oldReader(copy: { data: string | null; page: string | null }): boolean {
+	if (copy.page !== null && /\bocr:\{japanese:/.test(copy.page)) return true;
+	if (copy.data === null) return false;
+	try {
+		const [head] = copy.data.split('\n', 1);
+		const body = JSON.parse(head) as { nodes?: ({ data?: unknown } | null)[] };
+		return (body.nodes ?? []).some(
+			(node) =>
+				Array.isArray(node?.data) &&
+				node.data.some(
+					(v) =>
+						!!v &&
+						typeof v === 'object' &&
+						!Array.isArray(v) &&
+						'japanese' in v &&
+						'done' in v &&
+						'total' in v &&
+						!('pack' in v)
+				)
+		);
+	} catch {
+		return false;
+	}
+}

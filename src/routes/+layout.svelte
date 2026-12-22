@@ -102,11 +102,13 @@
 	// What the device keeps of a series hidden since (or deleted) goes
 	// (src/lib/cache/sweep.ts; doc/OFFLINE.md): asked on opening, on coming
 	// back online, and after every screen change or reload of its data, which
-	// is what a HIDE anywhere ends in. Debounced, so a burst asks once.
+	// is what a HIDE anywhere ends in. Debounced, so a burst asks once. Then,
+	// once per build, every kept reader copy from before a release is brought
+	// up to date.
 	$effect(() => {
 		void page.data;
 		if (offline.serverOut) return;
-		sweepSoon();
+		sweepSoon({ reveal: !!page.data.reveal });
 		// LOCAL keeps nothing of its own: only a computer's pages ask.
 		if (!__WEB_EDITION__ && hasBridge()) keepSweepSoon();
 	});

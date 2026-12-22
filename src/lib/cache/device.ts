@@ -16,6 +16,7 @@ import { send } from '$lib/net/send';
 import { mayLeave, type PrivacyFacts } from './privacy';
 import {
 	apiCopy,
+	existingBucket,
 	markerAnswer,
 	openBucket,
 	readMarker,
@@ -154,14 +155,81 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 	}
 }
 
+/**
+ * How a reader copy's asks went: both answered (whether or not either was
+ * kept), the page rendered while reveal is on (so neither is kept), or one
+ * not answered, or answered with the workstation's own failure (a 5xx), which
+ * may answer later.
+ */
+type ReaderAsk = 'answered' | 'revealed' | 'unanswered';
+
 /** The reader's page and its data for one entry, each kept only if `readerCopy` says so. */
-async function readerPages(cache: Cache, entryId: number): Promise<void> {
+async function readerPages(cache: Cache, entryId: number): Promise<ReaderAsk> {
 	const page = await ask(`/read/${entryId}`, { credentials: 'same-origin' });
 	// The page rendered while reveal is on: its data was too, and neither is kept.
-	if (page?.ok && revealed(page)) return;
+	if (page?.ok && revealed(page)) return 'revealed';
 	if (page && (await readerCopy(page, false))) await cache.put(`/read/${entryId}`, page);
 	const data = await ask(`/read/${entryId}/__data.json`, { credentials: 'same-origin' });
 	if (data && (await readerCopy(data, true))) await cache.put(`/read/${entryId}/__data.json`, data);
+	const failed = (r: Response | null) => !r || r.status >= 500;
+	return failed(page) || failed(data) ? 'unanswered' : 'answered';
+}
+
+/** A kept chapter's reader page and data, as text (null: not kept). */
+async function readerKept(cache: Cache, entryId: number) {
+	const text = async (url: string) => (await (await cache.match(url))?.text()) ?? null;
+	return {
+		data: await text(`/read/${entryId}/__data.json`),
+		page: await text(`/read/${entryId}`)
+	};
+}
+
+/** How many old copies are asked for at once: a few, not a phone's few hundred in one burst. */
+const OLD_AT_ONCE = 3;
+
+/** A reader copy's path, and the entry it is of. */
+const READER_PATH = /^\/read\/(\d+)(?:\/__data\.json)?$/;
+
+/**
+ * Bring every kept chapter's reader copy to today's shape (`oldReader`,
+ * ./buckets/entries.ts). A keep pass refreshes only the series being read or
+ * chosen, so a chapter kept from another series would keep a copy from before
+ * a release for as long as it is not read online.
+ *
+ * Only the copies that are old are asked for, read off the bucket first, a
+ * few at a time. One the workstation answers but will not give again (the
+ * chapter deleted, or its load now redirecting) is let go: its reader page and
+ * data only, never its pages or marker, so it opens online and the next keep
+ * pass writes both again. A kept chapter that does not open offline is honest;
+ * one that opens with no blocks and no LOOK UP is the bug.
+ *
+ * Answers whether nothing old is left. False when the pass was cut short: the
+ * device offline, the workstation not answering (or answering a 5xx), or
+ * reveal on (nothing rendered then is kept). The caller asks again later.
+ */
+export async function refreshOldReaders(): Promise<boolean> {
+	if (!offline.online) return false;
+	const cache = await existingBucket(entryBucket.ENTRIES);
+	if (!cache) return true;
+	const ids = new Set<number>();
+	for (const req of await cache.keys()) {
+		const m = READER_PATH.exec(new URL(req.url).pathname);
+		if (m) ids.add(Number(m[1]));
+	}
+	const old: number[] = [];
+	for (const id of ids) if (entryBucket.oldReader(await readerKept(cache, id))) old.push(id);
+	for (let i = 0; i < old.length; i += OLD_AT_ONCE) {
+		const asks = await Promise.all(
+			old.slice(i, i + OLD_AT_ONCE).map(async (id) => ({ id, how: await readerPages(cache, id) }))
+		);
+		if (asks.some((a) => a.how !== 'answered')) return false;
+		for (const { id } of asks)
+			if (entryBucket.oldReader(await readerKept(cache, id))) {
+				await cache.delete(`/read/${id}`);
+				await cache.delete(`/read/${id}/__data.json`);
+			}
+	}
+	return true;
 }
 
 /**

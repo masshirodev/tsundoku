@@ -463,3 +463,136 @@ describe('what the service worker may keep of a screen', () => {
 		expect(storable(new Response('x'))).toBe(false);
 	});
 });
+
+describe('a reader copy kept before migration 83', () => {
+	/** The reader's data, devalue's way: `ocr` an object of indexes into the node's `data`. */
+	const shaped = (ocr: 'old' | 'new') =>
+		JSON.stringify({
+			type: 'data',
+			nodes: [
+				null,
+				{
+					type: 'data',
+					data:
+						ocr === 'old'
+							? [{ ocr: 1 }, { japanese: 2, done: 3, total: 4 }, true, 1, 2]
+							: [{ ocr: 1 }, { pack: 2, done: 3, total: 4 }, 'ja', 1, 2]
+				}
+			]
+		}) + '\n';
+	const shapedPage = (ocr: 'old' | 'new') =>
+		page(
+			`<!doctype html><script>data:{ocr:{${ocr === 'old' ? 'japanese:true' : 'pack:"ja"'},done:1,total:2}}</script>`
+		);
+	/** A chapter kept with its reader copy in either shape, its pages and marker beside it. */
+	async function keptChapter(id: number, ocr: 'old' | 'new') {
+		const cache = await caches.open('tsundoku-entries');
+		await cache.put(`/read/${id}`, shapedPage(ocr));
+		await cache.put(
+			`/read/${id}/__data.json`,
+			new Response(shaped(ocr), { headers: { 'content-type': 'application/json' } })
+		);
+		await cache.put(`/api/entries/${id}/pages/0?v=a`, new Response(bytes(4)));
+		await cache.put(`/__cache/series/1/entries/${id}`, new Response('{}'));
+	}
+	/** The workstation answering today's shape for [id]. */
+	function today(id: number) {
+		answers.set(`/read/${id}`, () => shapedPage('new'));
+		answers.set(
+			`/read/${id}/__data.json`,
+			() =>
+				new Response(shaped('new'), {
+					headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' }
+				})
+		);
+	}
+	const text = async (url: string) => (await (await entries().match(url))?.text()) ?? null;
+
+	it('tells the old shape from today’s, in the data and in the page', async () => {
+		const { oldReader } = await import('$lib/cache/buckets/entries');
+		expect(oldReader({ data: shaped('old'), page: null })).toBe(true);
+		expect(oldReader({ data: null, page: await shapedPage('old').text() })).toBe(true);
+		expect(oldReader({ data: shaped('new'), page: await shapedPage('new').text() })).toBe(false);
+		// A chapter with no OCR at all says neither.
+		expect(oldReader({ data: JSON.stringify(READER_DATA), page: null })).toBe(false);
+		expect(oldReader({ data: 'not json', page: null })).toBe(false);
+	});
+
+	it('asks for the old copies only, and brings them to today’s shape', async () => {
+		await keptChapter(81, 'old');
+		await keptChapter(82, 'new');
+		today(81);
+		today(82);
+		expect(await device.refreshOldReaders()).toBe(true);
+		expect(asked.map((a) => a.url).sort()).toEqual(['/read/81', '/read/81/__data.json']);
+		expect(await text('/read/81/__data.json')).toContain('"pack"');
+		expect(await text('/read/81')).toContain('pack:"ja"');
+	});
+
+	it('lets go of one the workstation will not give again: its reader copy only', async () => {
+		await keptChapter(83, 'old');
+		// The chapter deleted since: the page is the load's 404, its data a load error.
+		answers.set('/read/83', new Response('gone', { status: 404 }));
+		answers.set(
+			'/read/83/__data.json',
+			data({ type: 'data', nodes: [null, { type: 'error', error: { message: 'Not Found' } }] })
+		);
+		expect(await device.refreshOldReaders()).toBe(true);
+		const held = entries().held();
+		expect(held).not.toContain('/read/83');
+		expect(held).not.toContain('/read/83/__data.json');
+		expect(held).toContain('/api/entries/83/pages/0?v=a');
+		expect(held).toContain('/__cache/series/1/entries/83');
+	});
+
+	it('stops, keeping what it has, when the workstation does not answer, fails, or reveal is on', async () => {
+		await keptChapter(84, 'old');
+		// Not answered: `fetch` finds no answer for these, so make it throw.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Promise.reject(new TypeError('offline')))
+		);
+		expect(await device.refreshOldReaders()).toBe(false);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('down', { status: 502 }))
+		);
+		expect(await device.refreshOldReaders()).toBe(false);
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('x', { headers: { 'cache-control': 'no-store' } }))
+		);
+		expect(await device.refreshOldReaders()).toBe(false);
+		expect(await text('/read/84/__data.json')).toContain('"japanese"');
+		expect(await text('/read/84')).toContain('japanese:true');
+	});
+
+	it('asks a few at a time', async () => {
+		for (let id = 90; id < 97; id++) {
+			await keptChapter(id, 'old');
+			today(id);
+		}
+		let now = 0;
+		let most = 0;
+		const answer = fetch;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				most = Math.max(most, ++now);
+				await new Promise((r) => setTimeout(r, 5));
+				now--;
+				return answer(url, init);
+			})
+		);
+		expect(await device.refreshOldReaders()).toBe(true);
+		expect(most).toBeGreaterThan(1);
+		expect(most).toBeLessThanOrEqual(3);
+	});
+
+	it('asks nothing when no copy is old, or nothing is kept', async () => {
+		expect(await device.refreshOldReaders()).toBe(true);
+		await keptChapter(85, 'new');
+		expect(await device.refreshOldReaders()).toBe(true);
+		expect(asked).toEqual([]);
+	});
+});

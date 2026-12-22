@@ -115,20 +115,43 @@ out, never a redirect.
 (`dropEpisode`), the budget's and the hide sweep (`src/lib/cache/sweep.ts`)
 all read it, so none can leave a copy another one knows.
 
-**A copy kept before a release can still be old.** A pass runs only for the
-series open in the reader (`keepAhead`), or for the chapters the series screen
-is asked to keep (`cacheMany`), so a chapter kept from another series keeps its
-old reader data until that series is read, or kept again, online. The reader
-reads such a copy's `ocr.japanese` as the `ja` pack (`readerPackId`,
-`src/lib/ocr/place.ts`), and the series screen, whose copy is the service
-worker's network-first one, reads its `japanese` as `reads` (`ocrPlaceOf`,
-same file); [`LANGUAGES.md`](LANGUAGES.md), "OCR". Dropping those fallbacks
-needs every kept copy refreshed first: a one-time sweep over the markers
-(`listCached`) fetching each entry's `/read/<id>` and `__data.json`, which
-costs two requests per kept chapter on the first online open after the
-release (a phone with a few hundred kept chapters asks a few hundred pages of
-the workstation at once, so it would want pacing), and does nothing for the
-series screens, which refresh only when opened. Not built.
+**A copy kept before a release is brought up to date once per build.** A
+keep pass runs only for the series open in the reader (`keepAhead`), or for
+the chapters the series screen is asked to keep (`cacheMany`), so a chapter
+kept from another series would keep its old reader data until that series is
+read, or kept again, online. Migration 83 is the case in point: it turned the
+reader's `ocr: { japanese }` into `ocr: { pack }`, and a copy of the old shape
+opens offline with no blocks and no LOOK UP.
+
+So the layout's sweep (`sweep`, `src/lib/cache/sweep.ts`), after it has let go
+of what was hidden since, runs `refreshOldReaders` (`src/lib/cache/device.ts`)
+once per build:
+
+1. it reads every kept `/read/<id>` and `__data.json` off the entries bucket,
+   with no request, and finds the ones of the old shape (`oldReader`,
+   `buckets/entries.ts`);
+2. it asks the workstation for those only, three at a time, through the same
+   `readerCopy` a keep pass uses;
+3. a copy the workstation answered but would not give again (the chapter
+   deleted, its load now redirecting) is **let go: its reader page and data
+   only**, never its pages or its marker. The chapter opens online, and the
+   next keep pass writes both again. Until then its ↓ mark stays and it does
+   not open offline: a kept chapter that does not open is honest, where one
+   that opens with no blocks is the bug.
+
+A `localStorage` mark (`tsundoku.reader-copies`) holds the build, and is set
+only when nothing old is left. A pass cut short leaves no mark, and the next
+sweep runs it again. That covers the device going offline, the workstation
+not answering or answering a 5xx, or the page closing. With reveal on the pass
+does not run: nothing rendered then is kept. Hidden series never come into it,
+because the hide sweep has let them go first, and the pass runs only once the
+workstation answered that.
+
+The series screen needs no such pass. SvelteKit sends every `__data.json`
+`no-store`, and the service worker has never stored one (`storable`), so the
+screens bucket holds documents only. A kept document runs its own build's
+scripts ("A screen kept under an older build"), which read the data written
+into it in the shape they were built for.
 
 The offline state (`src/lib/offline.svelte.ts`) reads the markers. From them
 come the library's CACHED shelf and dimmed uncached tiles, CONTINUE's "N OF M
@@ -749,14 +772,17 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/device-cache.spec.ts`: the device cache's writes and drops, each
   bucket's "already kept", the screens bucket's `storable`, and every keep
   asking nothing and putting nothing for a hidden series, reveal or
-  incognito.
+  incognito. The old-copy pass: only old copies asked, a few at a time,
+  brought to today's shape, one that can't be refreshed losing its reader copy only,
+  and a pass that stops when nobody answers, a 5xx, or reveal.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing
   only its own. `tests/send.spec.ts`: the one request and its time limit.
 - `tests/pending-queue.spec.ts`: which answers keep the reading queue.
 - `tests/cache-sweep.spec.ts`, `tests/device-cache-db.spec.ts`: hiding takes a
-  series off the device.
+  series off the device; the old-copy pass runs after it, once per build,
+  and again after a pass cut short.
 - `tests/service-worker-builds.spec.ts`: the rules of a screen kept under an
   older build (`kept-shells.ts`), on pages taken from a real build: the files
   a page names, read past a title that looks like one; a copy passed over
@@ -766,11 +792,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   caches ahead, reads the next chapter with the network cut, queues the
   events, replays them when back online, and checks ↓ CACHE / REMOVE CACHE
   and the `no-store` rule. A chapter whose kept reader page and data are
-  rewritten to the shape before migration 83 opens offline with its blocks
-  and LOOK UP (by a link, from `__data.json`, and by a load, from the page),
-  and a keep pass online replaces both copies. With the service worker
-  blocked, a keep pass answered for `__data.json` with a redirect, or with a
-  load's error, leaves the kept copy as it was. A kept screen rewritten to
+  rewritten to the shape before migration 83 is brought to today's by the
+  sweep of the next online open, at the library, and then opens offline with
+  its blocks and LOOK UP (by a link, from `__data.json`, and by a load, from
+  the page); a keep pass online replaces both copies too. With the service
+  worker blocked, a keep pass answered for `__data.json` with a redirect, or
+  with a load's error, leaves the kept copy as it was, and an old copy the
+  workstation will not give again is let go, its pages and marker kept. A kept screen rewritten to
   name a `start` no cache has is not the answer offline (the 503 under
   `/series/<id>`; the library's copy at `/search`, which runs), and the worker
   installed again keeps the old shell a kept screen names, drops the one
