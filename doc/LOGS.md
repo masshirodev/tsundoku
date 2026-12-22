@@ -88,8 +88,17 @@ aren't trusted to be clean: the whole report goes through `scrub`
   from it, and the loopback proxy's header. Then session and pairing cookies,
   pairing links and bearer tokens whatever their values: `[secret]`,
   `/pair/[code]`.
-- Every hidden series' title and folder (the app's own `HIDDEN_SQL`) and every
-  hidden root's folder: `[hidden]`, case-blind, longest first.
+- Every name a hidden series goes by (the app's own `HIDDEN_SQL`;
+  `hiddenNames` in `report.ts`) and every hidden root's folder: `[hidden]`,
+  case-blind, longest first. A name is more than the title: its other names
+  and old names, what its source called it, its folder, its keys (its own, its
+  seasons', its books', the ones a MOVE left) and its seasons' folders, its
+  chapters' titles and volumes, and the names of every Work whose parts are
+  all hidden. An engine error can quote any of them.
+- `scrub` takes a string out wherever it appears, so a short one would take
+  every match in the log with it. A name under three characters is left
+  (scrub's own floor), and so is a chapter title or volume name under six
+  ("Ch. 1", "Vol. 2", "Extra" name no series alone).
 - The data folder and the user's home: `<data>`, `<user>`, with either slash.
 
 Signed in only; never cached. A phone over Wi-Fi saves its own copy, of the
