@@ -16,22 +16,56 @@ import { entryOriginSql } from '../season-facts.ts';
  */
 
 /**
- * Which worker a queued chapter is for: a novel plugin's, the engine's for a
- * manga, or the engine's episode lane for an anime (doc/ANIME.md), by its
- * series' key.
+ * Which worker a queued row is for: a novel plugin's, the engine's for a
+ * manga, the engine's episode lane for an anime (doc/ANIME.md), by its
+ * series' key; or the OPDS keep's, for a server's book kept offline
+ * (doc/OPDS.md, "Kept offline"), which is no source family and needs no engine.
  */
-export type QueueKind = SourceKind;
+export type QueueKind = SourceKind | 'opds';
 
 /**
- * The worker a queued chapter's series key sends it to: its family's kind
- * (`keyKind`, `SOURCE_KINDS`). A key that is no family's (Hentoid's, a
- * folder's, an EPUB's, none) never enters the queue (`enqueue` asks
- * `sourceOfKey` first), so one here is a series whose key changed after its
- * chapter was queued; it stays in the engine's lane, the Mihon worker's,
- * which fails it as it fails any chapter its source cannot be asked for.
+ * A server's series key begins so: `OPDS_PREFIX` (opds/library.ts), not
+ * imported, since that module reaches this one through the importer.
+ * `tests/opds-keep-db.spec.ts` holds the two together.
  */
-export const queueKindOf = (key: string | null): QueueKind => keyKind(key) ?? SOURCE_KINDS.mihon;
+const OPDS_KEY = 'opds:';
+const isOpdsKey = (key: string | null): boolean => !!key && key.startsWith(OPDS_KEY);
+
+/**
+ * The worker a queued row's series key sends it to: the OPDS keep for a
+ * server's book, else its family's kind (`keyKind`, `SOURCE_KINDS`). Asked
+ * for the OPDS key first, or a book would go to the Mihon worker and fail
+ * there three times. A key that is no family's (Hentoid's, a folder's, an
+ * EPUB's, none) never enters the queue (`enqueue` asks `sourceOfKey` first),
+ * so one here is a series whose key changed after its chapter was queued; it
+ * stays in the engine's lane, the Mihon worker's, which fails it as it fails
+ * any chapter its source cannot be asked for.
+ */
+export const queueKindOf = (key: string | null): QueueKind =>
+	isOpdsKey(key) ? 'opds' : (keyKind(key) ?? SOURCE_KINDS.mihon);
 const ofKind = (r: QueueRow, kind: QueueKind | undefined) => kind === undefined || r.kind === kind;
+
+/**
+ * An OPDS book's lane: its server's, by the origin its series' key names, so
+ * one server downloads one book at a time and several servers go side by side.
+ */
+function opdsLaneOf(key: string): string {
+	const feed = key.slice(OPDS_KEY.length).split('#')[0];
+	try {
+		return `${OPDS_KEY}${new URL(feed).origin}`;
+	} catch {
+		return OPDS_KEY;
+	}
+}
+
+/**
+ * SQL that keeps a queue's row of a chapter, episode or novel and leaves a
+ * server's book out: what every screen of the download queue reads, which
+ * an OPDS book never reaches (it has its own, doc/OPDS.md). [e] and [s] name
+ * the row's entry and series.
+ */
+export const notOpdsSql = (e: string, s: string) =>
+	`COALESCE(${entryOriginSql(e, s)}, '') NOT LIKE '${OPDS_KEY}%'`;
 
 /** After this many tries a chapter is FAILED and waits for RETRY. */
 export const MAX_TRIES = 3;
@@ -70,6 +104,30 @@ export function enqueue(
 		WHERE e.id = ? AND e.available = 0 AND e.source_url != ''
 			AND NOT EXISTS (SELECT 1 FROM download_queue q WHERE q.entry_id = e.id)`
 	);
+	return db.transaction(() => {
+		const ok: { id: number; seriesId: number }[] = [];
+		for (const id of entryIds) {
+			const r = row.get(id) as
+				{ id: number; series_id: number; origin_key: string | null } | undefined;
+			const family = keyFamily(r?.origin_key ?? null);
+			if (!r || !family || !downloadsHere(on, family)) continue;
+			ok.push({ id: r.id, seriesId: r.series_id });
+		}
+		return putLast(ok, now, db);
+	})();
+}
+
+/**
+ * Puts [rows] at the end of the queue, in the order given, each once. The
+ * doors decide what may enter: `enqueue` for a source's chapters, the OPDS
+ * keep's own for a server's books (opds/keep.ts).
+ */
+export function putLast(
+	rows: { id: number; seriesId: number }[],
+	now = Date.now(),
+	db: Database.Database = getDb()
+): number {
+	const queued = db.prepare(`SELECT 1 FROM download_queue WHERE entry_id = ?`);
 	const put = db.prepare(
 		`INSERT INTO download_queue (entry_id, series_id, position, queued_at) VALUES (?, ?, ?, ?)`
 	);
@@ -80,12 +138,9 @@ export function enqueue(
 			}
 		).p;
 		let n = 0;
-		for (const id of entryIds) {
-			const r = row.get(id) as
-				{ id: number; series_id: number; origin_key: string | null } | undefined;
-			const family = keyFamily(r?.origin_key ?? null);
-			if (!r || !family || !downloadsHere(on, family)) continue;
-			put.run(r.id, r.series_id, ++at, now);
+		for (const r of rows) {
+			if (queued.get(r.id)) continue;
+			put.run(r.id, r.seriesId, ++at, now);
 			n++;
 		}
 		return n;
@@ -124,7 +179,16 @@ export function toTheTop(seriesId: number, db: Database.Database = getDb()): voi
 	})();
 }
 
-export function queueRows(db: Database.Database = getDb()): QueueRow[] {
+/**
+ * The queue's rows, in its order. A server's book kept offline is in the same
+ * table but on no screen of the queue's: left out unless [which] asks for
+ * them (the OPDS keep's lane), so every reader of the chapters' queue (the
+ * series screens, FOLLOW, DOWNLOADS) is unchanged by them.
+ */
+export function queueRows(
+	db: Database.Database = getDb(),
+	which: 'chapters' | 'opds' = 'chapters'
+): QueueRow[] {
 	return (
 		db
 			.prepare(
@@ -148,27 +212,31 @@ export function queueRows(db: Database.Database = getDb()): QueueRow[] {
 			pages: number;
 			position: number;
 		}[]
-	).map((r) => ({
-		entryId: r.entry_id,
-		seriesId: r.series_id,
-		// A chapter kept from the source the series left downloads from there
-		// (doc/MOVE.md), so its lane is that source's too.
-		sourceId: r.origin_source || sourceOfKey(r.origin_key) || '',
-		kind: queueKindOf(r.origin_key),
-		state: r.state,
-		tries: r.tries,
-		failure: r.failure,
-		error: r.error,
-		nextAt: r.next_at,
-		donePages: r.done_pages,
-		pages: r.pages,
-		position: r.position
-	}));
+	)
+		.filter((r) => isOpdsKey(r.origin_key) === (which === 'opds'))
+		.map((r) => ({
+			entryId: r.entry_id,
+			seriesId: r.series_id,
+			// A chapter kept from the source the series left downloads from there
+			// (doc/MOVE.md), so its lane is that source's too. A server's book, its server's.
+			sourceId: isOpdsKey(r.origin_key)
+				? opdsLaneOf(r.origin_key)
+				: r.origin_source || sourceOfKey(r.origin_key) || '',
+			kind: queueKindOf(r.origin_key),
+			state: r.state,
+			tries: r.tries,
+			failure: r.failure,
+			error: r.error,
+			nextAt: r.next_at,
+			donePages: r.done_pages,
+			pages: r.pages,
+			position: r.position
+		}));
 }
 
 /** One worker's chapters, in the queue's order. */
 export const queueOf = (kind: QueueKind, db: Database.Database = getDb()): QueueRow[] =>
-	queueRows(db).filter((r) => ofKind(r, kind));
+	queueRows(db, kind === 'opds' ? 'opds' : 'chapters').filter((r) => ofKind(r, kind));
 
 /**
  * The chapters to start now: the first ready one of each source not already
@@ -219,8 +287,9 @@ export function failed(
 		{ tries: number } | undefined;
 	if (!r) return;
 	const tries = r.tries + 1;
-	// A chapter the source doesn't list won't appear by retrying.
-	const final = tries >= MAX_TRIES || failure === 'not-at-source';
+	// A chapter the source doesn't list won't appear by retrying, nor a book
+	// bigger than the room left (opds/keep.ts) fit by trying again.
+	const final = tries >= MAX_TRIES || failure === 'not-at-source' || failure === 'too-big';
 	db.prepare(
 		`UPDATE download_queue SET state = ?, tries = ?, failure = ?, error = ?, next_at = ?, done_pages = 0 WHERE entry_id = ?`
 	).run(
@@ -282,7 +351,9 @@ export const setPaused = (paused: boolean, now = Date.now()) =>
  * to the queue; with [kind], only that worker's.
  */
 export function recover(db: Database.Database = getDb(), kind?: QueueKind): number {
-	const stuck = queueRows(db).filter((r) => r.state === 'downloading' && ofKind(r, kind));
+	const rows =
+		kind === undefined ? [...queueRows(db), ...queueRows(db, 'opds')] : queueOf(kind, db);
+	const stuck = rows.filter((r) => r.state === 'downloading');
 	const put = db.prepare(
 		`UPDATE download_queue SET state = 'queued', done_pages = 0 WHERE entry_id = ? AND state = 'downloading'`
 	);

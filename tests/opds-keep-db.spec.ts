@@ -1,0 +1,290 @@
+/**
+ * A server's book kept offline waits in the download queue (opds/keep.ts;
+ * doc/OPDS.md, "Kept offline"; doc/DOWNLOADS.md, "The queue and the worker"):
+ * one book of a server at a time, the queue's tries and backoff, TOO BIG final
+ * at once and short of the reserve, CANCEL leaving nothing, a restart resuming,
+ * and no chapter worker ever taking one. Against the fake Calibre-Web
+ * (tests/helpers/opds-server.ts), never a real server. The passes are run by
+ * hand (`runKeepOnce`) unless a case is about the lane itself.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+	OPDS_PASSWORD,
+	OPDS_USER,
+	cbzBytes,
+	LIBRARY,
+	startOpdsServer,
+	type OpdsServer
+} from './helpers/opds-server';
+
+process.env.DATABASE_PATH = ':memory:';
+const work = mkdtempSync(join(tmpdir(), 'tsundoku-opds-keep-'));
+process.env.LIBRARY_ROOT = join(work, 'library');
+process.env.COVER_DIR = join(work, 'covers');
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+const { getDb } = await import('$lib/server/db');
+const { parseAddress } = await import('$lib/opds/address');
+const { checkServer } = await import('$lib/opds/check');
+const servers = await import('$lib/server/opds/servers');
+const client = await import('$lib/server/opds/client');
+const library = await import('$lib/server/opds/library');
+const keep = await import('$lib/server/opds/keep');
+const queue = await import('$lib/server/engine/queue');
+const lane = await import('$lib/server/engine/lane');
+const backend = await import('$lib/server/engine/backend');
+const { reserveOf } = await import('$lib/web/room');
+
+type Found = Extract<Awaited<ReturnType<typeof checkServer>>, { kind: 'found' }>;
+const BASIC = { kind: 'basic' as const, user: OPDS_USER, password: OPDS_PASSWORD };
+const S3 = LIBRARY[2];
+
+let one: OpdsServer;
+let two: OpdsServer;
+beforeAll(async () => {
+	[one, two] = await Promise.all([
+		startOpdsServer({ flavour: 'calibre' }),
+		startOpdsServer({ flavour: 'calibre' })
+	]);
+});
+afterAll(async () => {
+	await Promise.all([one.close(), two.close()]);
+});
+
+/** The fake server's series s3 added from [s]: its key and its books' entries. */
+async function seriesOn(s: OpdsServer) {
+	const a = parseAddress(s.url);
+	if (typeof a === 'string') throw new Error(a);
+	const r = await checkServer(a, (u, i) => fetch(u, i), BASIC);
+	expect(r.kind).toBe('found');
+	const server = servers.addServer(r as Found, '', BASIC);
+	const href = `${s.url}/opds/x/series-s3`;
+	const id = library.addSeries(server, href, await client.feedOf(server, href));
+	const key = library.seriesKey(server, href);
+	const books = library.entriesOfBooks(id, key);
+	// b31 and b33 are CBZs sent whole; b32 (a CBR) and b34 (an EPUB) read nowhere.
+	return { id, key, b31: books.get('urn:fake:b31')!.id, b33: books.get('urn:fake:b33')!.id };
+}
+
+const rowOf = (entryId: number) =>
+	getDb()
+		.prepare(
+			`SELECT state, tries, failure, next_at AS nextAt FROM download_queue WHERE entry_id = ?`
+		)
+		.get(entryId) as { state: string; tries: number; failure: string; nextAt: number } | undefined;
+
+const put = (seriesId: number, ...ids: number[]) =>
+	queue.putLast(
+		ids.map((id) => ({ id, seriesId })),
+		Date.now(),
+		getDb()
+	);
+
+const fileOf = (key: string, entryId: number) => join(library.seriesFolder(key), `${entryId}.cbz`);
+
+async function until<T>(get: () => T, ok: (v: T) => boolean, ms = 5000): Promise<T> {
+	const end = Date.now() + ms;
+	for (;;) {
+		const v = get();
+		if (ok(v) || Date.now() > end) return v;
+		await new Promise((r) => setTimeout(r, 20));
+	}
+}
+
+beforeEach(() => {
+	getDb().exec(`DELETE FROM opds_servers; DELETE FROM series; DELETE FROM tombstones;`);
+	keep.forgetKeeps();
+	// Every case adds the same series again, whose ids come back: no file of another case may answer for it.
+	rmSync(process.env.LIBRARY_ROOT!, { recursive: true, force: true });
+	for (const id of [1, 2, 3, 4, 5, 6, 7, 8]) client.forgetServer(id);
+	one.setDown(false);
+	two.setDown(false);
+});
+afterEach(async () => {
+	await lane.laneOf('opds keep')?.stop();
+	queue.setPaused(false);
+});
+
+describe('the queue holds a server’s books', () => {
+	it('downloads one book of a server at a time, and two servers side by side', async () => {
+		const a = await seriesOn(one);
+		const b = await seriesOn(two);
+		put(a.id, a.b31, a.b33);
+		put(b.id, b.b31);
+		// One lane a server, by its origin: a's second book waits for its first.
+		expect(queue.nextUp(3, Date.now(), getDb(), 'opds').map((r) => r.entryId)).toEqual([
+			a.b31,
+			b.b31
+		]);
+
+		expect(await keep.runKeepOnce(getDb())).toBe(2);
+		expect(rowOf(a.b31)).toBeUndefined();
+		expect(rowOf(b.b31)).toBeUndefined();
+		expect(rowOf(a.b33)).toMatchObject({ state: 'queued', tries: 0 });
+		expect(keep.keepState(a.b33)?.state).toBe('running');
+
+		expect(await keep.runKeepOnce(getDb())).toBe(1);
+		expect(await keep.runKeepOnce(getDb())).toBe(0);
+		expect(Buffer.compare(readFileSync(fileOf(a.key, a.b33)), cbzBytes(S3.books[2]))).toBe(0);
+		expect(keep.keepState(a.b31)).toMatchObject({ state: 'done' });
+		expect(keep.keptOffline()).toMatchObject({ books: 3 });
+	});
+
+	it('tries a failing book MAX_TRIES times, each after the queue’s backoff, then says FAILED', async () => {
+		const a = await seriesOn(one);
+		put(a.id, a.b31);
+		one.setDown(true);
+		let at = Date.now();
+		for (let n = 1; n < queue.MAX_TRIES; n++) {
+			expect(await keep.runKeepOnce(getDb(), at)).toBe(1);
+			const r = rowOf(a.b31)!;
+			expect(r).toMatchObject({ state: 'queued', tries: n, failure: 'source' });
+			// Not before its backoff.
+			const wait = r.nextAt - Date.now();
+			expect(wait).toBeGreaterThan(queue.backoffMs(n, 'source') - 2000);
+			expect(wait).toBeLessThanOrEqual(queue.backoffMs(n, 'source'));
+			expect(await keep.runKeepOnce(getDb(), r.nextAt - 1000)).toBe(0);
+			at = r.nextAt;
+		}
+		expect(await keep.runKeepOnce(getDb(), at)).toBe(1);
+		expect(rowOf(a.b31)).toMatchObject({ state: 'failed', tries: queue.MAX_TRIES });
+		expect(keep.keepState(a.b31)?.state).toBe('failed');
+		expect(existsSync(`${fileOf(a.key, a.b31)}.partial`)).toBe(false);
+
+		// TRY AGAIN: its tries afresh.
+		one.setDown(false);
+		keep.keepBook(a.b31);
+		expect(
+			(
+				await until(
+					() => keep.keepState(a.b31),
+					(s) => s?.state !== 'running'
+				)
+			)?.state
+		).toBe('done');
+	});
+
+	it('refuses a book past the room at once and for good, short of the reserve', async () => {
+		const a = await seriesOn(one);
+		const room = lane.diskRoom(library.seriesFolder(a.key))!;
+		// Less than the disk's free space, but into the reserve every lane keeps.
+		const size = Math.round(room.free - reserveOf(room) / 2);
+		getDb()
+			.prepare(`UPDATE opds_books SET files = json_set(files, '$[0].size', ?) WHERE entry_id = ?`)
+			.run(size, a.b31);
+		put(a.id, a.b31);
+		one.requests.length = 0;
+		expect(await keep.runKeepOnce(getDb())).toBe(1);
+		expect(rowOf(a.b31)).toMatchObject({ state: 'failed', tries: 1, failure: 'too-big' });
+		const s = keep.keepState(a.b31)!;
+		expect(s.state).toBe('too-big');
+		expect(s.free).toBeGreaterThan(0);
+		expect(s.free).toBeLessThan(size);
+		// Refused before anything was asked or written.
+		expect(one.requests.filter((r) => r.url.includes('/books/'))).toEqual([]);
+		expect(existsSync(`${fileOf(a.key, a.b31)}.partial`)).toBe(false);
+	});
+
+	it('leaves no row and no file on CANCEL mid-book', async () => {
+		keep.forgetKeeps(100);
+		const a = await seriesOn(one);
+		put(a.id, a.b31);
+		const pass = keep.runKeepOnce(getDb());
+		await until(
+			() => keep.keepState(a.b31)?.got ?? 0,
+			(got) => got > 0
+		);
+		expect(keep.keepState(a.b31)).toMatchObject({ state: 'running' });
+		keep.cancelKeep(a.b31);
+		await pass;
+		expect(rowOf(a.b31)).toBeUndefined();
+		expect(keep.keepState(a.b31)?.state).toBe('cancelled');
+		expect(existsSync(fileOf(a.key, a.b31))).toBe(false);
+		expect(existsSync(`${fileOf(a.key, a.b31)}.partial`)).toBe(false);
+	});
+
+	it('resumes after a restart: the book left downloading goes back to the queue and finishes', async () => {
+		const a = await seriesOn(one);
+		put(a.id, a.b31);
+		// What a process stopped mid-book leaves: the row downloading, half a file.
+		getDb()
+			.prepare(
+				`UPDATE download_queue SET state = 'downloading', done_pages = 10, pages = 99 WHERE entry_id = ?`
+			)
+			.run(a.b31);
+		mkdirSync(library.seriesFolder(a.key), { recursive: true });
+		writeFileSync(`${fileOf(a.key, a.b31)}.partial`, 'half');
+
+		keep.startKeepLane(getDb());
+		const s = await until(
+			() => keep.keepState(a.b31),
+			(x) => x?.state === 'done'
+		);
+		expect(s?.state).toBe('done');
+		expect(rowOf(a.b31)).toBeUndefined();
+		expect(Buffer.compare(readFileSync(fileOf(a.key, a.b31)), cbzBytes(S3.books[0]))).toBe(0);
+		expect(existsSync(`${fileOf(a.key, a.b31)}.partial`)).toBe(false);
+	});
+
+	it('starts the lane on KEEP when nothing runs it', async () => {
+		const a = await seriesOn(one);
+		expect(lane.laneOf('opds keep')).toBeNull();
+		expect(keep.keepBook(a.b31)?.state).toBe('running');
+		expect(lane.laneOf('opds keep')).not.toBeNull();
+		expect(
+			(
+				await until(
+					() => keep.keepState(a.b31),
+					(s) => s?.state === 'done'
+				)
+			)?.state
+		).toBe('done');
+	});
+
+	it('goes on while the chapters’ queue is PAUSED', async () => {
+		const a = await seriesOn(one);
+		queue.setPaused(true);
+		put(a.id, a.b31);
+		expect(await keep.runKeepOnce(getDb())).toBe(1);
+		expect(keep.keepState(a.b31)?.state).toBe('done');
+	});
+});
+
+describe('the chapters’ lanes never take a book', () => {
+	it('sends a server’s book to the OPDS lane, and leaves it off every screen of the chapters’ queue', async () => {
+		const a = await seriesOn(one);
+		expect(queue.queueKindOf(a.key)).toBe('opds');
+		expect(queue.queueKindOf(library.bookKey(a.key, 'urn:fake:b31'))).toBe('opds');
+		put(a.id, a.b31);
+		expect(queue.queueRows(getDb())).toEqual([]);
+		expect(queue.nextUp(3, Date.now(), getDb())).toEqual([]);
+		for (const kind of ['manga', 'novel', 'anime'] as const)
+			expect(queue.queueOf(kind, getDb())).toEqual([]);
+		expect(backend.engineQueue().items).toEqual([]);
+		expect(queue.queueRows(getDb(), 'opds').map((r) => r.entryId)).toEqual([a.b31]);
+		// The chapters' recovery leaves a book downloading where it is.
+		getDb().prepare(`UPDATE download_queue SET state = 'downloading'`).run();
+		expect(queue.recover(getDb(), 'manga')).toBe(0);
+		expect(rowOf(a.b31)?.state).toBe('downloading');
+	});
+});
+
+describe('KEEP OFFLINE on a series', () => {
+	it('counts its books from the queue and the library alone, so the count holds across a restart', async () => {
+		const a = await seriesOn(one);
+		keep.keepSeries(a.id);
+		// Stopped before its first tick: the passes are this case's, and its memory is never read.
+		await lane.laneOf('opds keep')?.stop();
+		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 0, of: 2 });
+		await keep.runKeepOnce(getDb());
+		const mid = keep.seriesKeepState(a.id);
+		expect(mid).toMatchObject({ at: 1, of: 2 });
+		expect(mid?.book?.entryId).toBe(a.b33);
+		await keep.runKeepOnce(getDb());
+		expect(keep.seriesKeepState(a.id)).toBeNull();
+		expect(keep.keptOffline()).toMatchObject({ books: 2 });
+	});
+});

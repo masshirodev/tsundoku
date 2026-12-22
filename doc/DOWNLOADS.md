@@ -118,7 +118,8 @@ at 25 MB when it never had one.
   PHONE, the disk's on a computer (`diskRoom`, from `statfs`, read in a server
   module so `node:fs` never reaches a screen's bundle), with the same reserve
   and `fits` (`src/lib/web/room.ts`). On a computer the chapter and episode
-  lanes still read none, as above. And one reading of a refusal,
+  lanes still read none, as above; the OPDS lane reads it before every book,
+  which TOO BIG refuses short of the reserve. And one reading of a refusal,
   `isFull`: the backup's upload takes it too, but on a computer an
   `SQLITE_IOERR` is the disk failing, not a full one, and says so as itself.
 
@@ -370,8 +371,10 @@ episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). No room
 on a computer is still a try: nothing there reads the room before a chapter.
 
 **Every lane runs in one shell** (`src/lib/server/engine/lane.ts`): the chapter
-worker, the novel worker and the episode lane. Each brings its pass and the
-rows it recovers; the shell brings the rest, the same for all three:
+worker, the novel worker, the episode lane and the OPDS lane, which downloads
+a server's books kept offline ([`OPDS.md`](OPDS.md), "Kept offline"). Each
+brings its pass and the rows it recovers; the shell brings the rest, the same
+for all four:
 
 - **The rows a stopped process left DOWNLOADING go back to the queue** before
   the first pass, each lane its own, and again after a pass that threw, which
@@ -390,13 +393,14 @@ rows it recovers; the shell brings the rest, the same for all three:
   spends no try, or a try counted with its backoff. What waits is each kind's
   to say:
 
-| Lane                         | Edition           | Waits, with no try spent                                                                         |
-| ---------------------------- | ----------------- | ------------------------------------------------------------------------------------------------ |
-| Chapters (`worker.ts`)       | every one         | an engine not answering (`'down'`, 30 s)                                                         |
-|                              | a tab             | no network (`'down'`); no room, or a write refused for it (`'full'`)                             |
-| Novels (`novels/downloader`) | a tab, THIS PHONE | no network (`'down'`, the batch stops); no room (`'full'`)                                       |
-| Episodes (`anime/download`)  | self-hosted       | an engine not answering; a source's failure when the engine's mark was set during this try       |
-| The phone round              | THIS PHONE        | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's |
+| Lane                           | Edition           | Waits, with no try spent                                                                         |
+| ------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
+| Chapters (`worker.ts`)         | every one         | an engine not answering (`'down'`, 30 s)                                                         |
+|                                | a tab             | no network (`'down'`); no room, or a write refused for it (`'full'`)                             |
+| Novels (`novels/downloader`)   | a tab, THIS PHONE | no network (`'down'`, the batch stops); no room (`'full'`)                                       |
+| Episodes (`anime/download`)    | self-hosted       | an engine not answering; a source's failure when the engine's mark was set during this try       |
+| The phone round                | THIS PHONE        | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's |
+| A server's books (`opds/keep`) | every one         | no network (`'down'`); nothing else: a book past the room is TOO BIG at once, never a wait       |
 
 The phone round is no timer: the app downloads, and `syncPhone` asks it at the
 start, while a screen listens and after every press. It takes the shell's

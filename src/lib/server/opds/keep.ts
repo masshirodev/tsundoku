@@ -1,4 +1,5 @@
-import { appendFileSync, mkdirSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import type Database from 'better-sqlite3';
+import { appendFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { zip } from '../zip-write.ts';
@@ -7,6 +8,10 @@ import { pseAddress, manifestPages } from '../../opds/feed.ts';
 import { askServer, ServerAway } from './client.ts';
 import { liveAddress } from './servers.ts';
 import { opdsBook, readWayOf, seriesFolder, type OpdsBook } from './library.ts';
+import { nextUp, putLast, queueOf, recover, retry, type QueueRow } from '../engine/queue.ts';
+import { diskRoom, laneOf, roomFor, settleTry, startLane, type Lane } from '../engine/lane.ts';
+import { edition, hasDisk } from '../edition.ts';
+import { fits, roomLeft, type Room } from '../../web/room.ts';
 
 /**
  * A server's book kept in the library (doc/OPDS.md, "Kept offline"; the
@@ -23,10 +28,19 @@ import { opdsBook, readWayOf, seriesFolder, type OpdsBook } from './library.ts';
  *   one and written as a CBZ, so a CBR or a PDF the server pictures page by
  *   page is kept readable too.
  *
+ * **Every book waits in the download queue** (`download_queue`, keyed by its
+ * entry: a book is an entry), in a lane of its own run by the lanes' one shell
+ * (engine/lane.ts): one book of a server at a time, a few servers at once, its
+ * tries and backoff the queue's, and a restart resumes it. No column is added:
+ * the bytes come and expected sit in `done_pages` and `pages`, as an
+ * episode's per-mille does. Its rows are on no screen of the chapters' queue
+ * (`queueRows`).
+ *
  * **A file is either whole or absent**: written beside as `.partial`, renamed
  * when complete, removed on a failure or CANCEL. A book bigger than the room
- * left (the browser's share, or the disk) is refused before anything is
- * written (TOO BIG FOR THIS BROWSER'S SHARE).
+ * downloads may use (the browser's share or the disk, less the reserve
+ * `web/room.ts` keeps) is refused before anything is written (TOO BIG FOR THIS
+ * BROWSER'S SHARE), at once and for good.
  */
 
 export type KeepState = {
@@ -40,135 +54,197 @@ export type KeepState = {
 	message: string;
 };
 
+/** The lane's name in the shell, and its kind in the queue. */
+const LANE = 'opds keep';
+/** Servers downloading at once; a book each. */
+const LANES = 3;
+/** A failure the queue makes final at once: no retry makes a book fit. */
+const TOO_BIG = 'too-big';
+
 let piece = 8 * 1024 * 1024;
-const jobs = new Map<number, KeepState & { stop: boolean }>();
-const ends = new Map<number, Promise<void>>();
+/** The download under way of each book, so CANCEL can stop it at its next piece. */
+const running = new Map<number, AbortController>();
+/**
+ * What was said of a book that has no row: CANCELLED (CANCEL took it out), or
+ * FAILED for a book nothing of which can be read here, which never went in.
+ * Its page says so rather than nothing. Memory only, the page's words: after
+ * a restart it offers the book again.
+ */
+const said = new Map<number, { state: 'cancelled' | 'failed'; message: string }>();
+/** The last room a tab's lane read, for TOO BIG's line, which is asked without waiting. */
+let lastRoom: Room | null = null;
 
 /**
- * The room left for kept books: the browser's share, in the web edition
- * (`navigator.storage.estimate()`, which a worker has), else the disk's.
- * Null when neither says.
+ * The room left for kept books: the browser's share in a tab and on THIS
+ * PHONE, else the disk's (engine/lane.ts' `roomFor`, every lane's one
+ * reader). Null when neither says.
  */
-export async function room(
-	dir: string
-): Promise<{ free: number; quota: number | null; used: number | null } | null> {
-	const storage = (
-		globalThis as { navigator?: { storage?: { estimate?: () => Promise<StorageEstimate> } } }
-	).navigator?.storage;
-	if (storage?.estimate) {
-		try {
-			const e = await storage.estimate();
-			if (typeof e.quota === 'number' && typeof e.usage === 'number')
-				return { free: Math.max(0, e.quota - e.usage), quota: e.quota, used: e.usage };
-		} catch {
-			// Not measured: the disk's word, below.
-		}
-	}
-	try {
-		mkdirSync(dir, { recursive: true });
-		const s = statfsSync(dir);
-		return { free: Number(s.bavail) * Number(s.bsize), quota: null, used: null };
-	} catch {
-		return null;
-	}
+export async function room(dir: string): Promise<Room | null> {
+	const r = await roomFor(dir);
+	if (!hasDisk(edition())) lastRoom = r;
+	return r;
 }
 
-export function keepState(entryId: number): KeepState | null {
-	const j = jobs.get(entryId);
-	if (!j) return null;
-	return {
-		entryId: j.entryId,
-		state: j.state,
-		got: j.got,
-		total: j.total,
-		free: j.free,
-		message: j.message
-	};
-}
-
-/** CANCEL: the download stops at its next piece, and nothing of it is kept. */
-export function cancelKeep(entryId: number): void {
-	const j = jobs.get(entryId);
-	if (j && j.state === 'running') j.stop = true;
-}
-
-/** Start keeping a book, or say how it goes: one download per book at a time. */
-export function keepBook(entryId: number): KeepState | null {
-	const running = jobs.get(entryId);
-	if (running?.state === 'running') return keepState(entryId);
-	const b = opdsBook(entryId);
-	if (!b) return null;
-	if (b.available) {
-		jobs.set(entryId, {
-			entryId,
-			state: 'done',
-			got: 0,
-			total: null,
-			free: null,
-			message: '',
-			stop: false
-		});
-		return keepState(entryId);
+/** What TOO BIG says is left: read again each time it is asked (the disk), or the tab's last reading. */
+function freeSaid(b: OpdsBook | null): number | null {
+	if (hasDisk(edition())) {
+		const r = b ? diskRoom(seriesFolder(b.seriesKey)) : null;
+		return r ? roomLeft(r) : null;
 	}
-	const job: KeepState & { stop: boolean } = {
-		entryId,
-		state: 'running',
-		got: 0,
-		total: null,
-		free: null,
-		message: '',
-		stop: false
-	};
-	jobs.set(entryId, job);
-	ends.set(
-		entryId,
-		run(b, job).finally(() => ends.delete(entryId))
+	return lastRoom ? roomLeft(lastRoom) : null;
+}
+
+type Row = { state: QueueRow['state']; failure: string; error: string; got: number; total: number };
+
+function rowOf(entryId: number, db: Database.Database): Row | null {
+	return (
+		(db
+			.prepare(
+				`SELECT state, failure, error, done_pages AS got, pages AS total FROM download_queue WHERE entry_id = ?`
+			)
+			.get(entryId) as Row | undefined) ?? null
 	);
-	return keepState(entryId);
+}
+
+export function keepState(entryId: number, db = getDb()): KeepState | null {
+	const r = rowOf(entryId, db);
+	const b = opdsBook(entryId, db);
+	if (r) {
+		const size = b ? readWayOf(b) : null;
+		const total = r.total > 0 ? r.total : size?.way === 'file' ? size.file.size : null;
+		if (r.state === 'failed' && r.failure === TOO_BIG)
+			return {
+				entryId,
+				state: 'too-big',
+				got: 0,
+				total,
+				free: freeSaid(b),
+				message: ''
+			};
+		return {
+			entryId,
+			// QUEUED behind another book of its server, or waiting out a backoff:
+			// the book's page says it is on its way.
+			state: r.state === 'failed' ? 'failed' : 'running',
+			got: r.got,
+			total,
+			free: null,
+			message: r.state === 'failed' ? r.error : ''
+		};
+	}
+	if (b?.available) {
+		const bytes = (
+			db.prepare(`SELECT bytes FROM entries WHERE id = ?`).get(entryId) as { bytes: number }
+		).bytes;
+		return { entryId, state: 'done', got: bytes, total: bytes, free: null, message: '' };
+	}
+	const was = said.get(entryId);
+	return was ? { entryId, ...was, got: 0, total: null, free: null } : null;
+}
+
+/**
+ * The OPDS keep's door into the queue: books of a server this library holds,
+ * with no file here, that tsundoku can read a file of. Not `enqueue`, whose
+ * door is a source family's, which a server is not. Returns how many went in.
+ */
+export function enqueueBooks(entryIds: number[], now = Date.now(), db = getDb()): number {
+	const ok: { id: number; seriesId: number }[] = [];
+	for (const id of entryIds) {
+		const b = opdsBook(id, db);
+		if (!b || b.available || readWayOf(b).way === 'none') continue;
+		ok.push({ id, seriesId: b.seriesId });
+	}
+	const n = putLast(ok, now, db);
+	for (const r of ok) said.delete(r.id);
+	if (n > 0) ensureKeepLane(db).wake();
+	return n;
+}
+
+/** CANCEL: out of the queue at once, and the download under way stops at its next piece, keeping nothing. */
+export function cancelKeep(entryId: number, db = getDb()): void {
+	const r = rowOf(entryId, db);
+	if (!r) return;
+	db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(entryId);
+	said.set(entryId, { state: 'cancelled', message: '' });
+	const going = running.get(entryId);
+	if (going) going.abort();
+	else {
+		const b = opdsBook(entryId, db);
+		if (b) rmSync(`${join(seriesFolder(b.seriesKey), `${entryId}.cbz`)}.partial`, { force: true });
+	}
+}
+
+/** Start keeping a book, or say how it goes: one row per book, so asking twice changes nothing. */
+export function keepBook(entryId: number, db = getDb()): KeepState | null {
+	const b = opdsBook(entryId, db);
+	if (!b) return null;
+	if (b.available) return keepState(entryId, db);
+	const r = rowOf(entryId, db);
+	if (r?.state === 'failed') {
+		// TRY AGAIN: its tries afresh, where it was.
+		retry([entryId], db);
+		said.delete(entryId);
+		ensureKeepLane(db).wake();
+	} else if (!r && readWayOf(b).way === 'none') {
+		// Nothing of it can be read here: said as a failure, and never queued.
+		said.set(entryId, { state: 'failed', message: 'tsundoku reads no file of this book yet' });
+	} else if (!r) enqueueBooks([entryId], Date.now(), db);
+	return keepState(entryId, db);
 }
 
 class Stopped extends Error {}
+class TooBig extends Error {}
 
-async function run(b: OpdsBook, job: KeepState & { stop: boolean }): Promise<void> {
+/** One book of the queue, downloaded; throws to be settled as a try, a wait or final. */
+async function keepOne(row: QueueRow, db: Database.Database, stop: AbortSignal): Promise<void> {
+	const b = opdsBook(row.entryId, db);
+	if (!b || b.available) {
+		db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(row.entryId);
+		return;
+	}
 	const dir = seriesFolder(b.seriesKey);
 	const name = `${b.entryId}.cbz`;
 	const final = join(dir, name);
 	const partial = `${final}.partial`;
+	const progress = db.prepare(
+		`UPDATE download_queue SET done_pages = ?, pages = ? WHERE entry_id = ?`
+	);
+	const job = {
+		got: 0,
+		total: 0,
+		say() {
+			progress.run(this.got, this.total, row.entryId);
+		}
+	};
 	try {
 		if (!b.server) throw new ServerAway('no server holding this book is added');
 		const way = readWayOf(b);
 		const space = await room(dir);
-		job.free = space?.free ?? null;
 		if (way.way === 'file') {
-			job.total = way.file.size;
-			if (way.file.size !== null && space && way.file.size > space.free) {
-				job.state = 'too-big';
-				return;
-			}
+			job.total = way.file.size ?? 0;
+			job.say();
+			if (way.file.size !== null && space && !fits(space, way.file.size))
+				throw new TooBig(`${way.file.size} bytes, past the room downloads may use`);
 			mkdirSync(dir, { recursive: true });
-			await downloadFile(b, way.file.href, partial, job);
+			await downloadFile(b, way.file.href, partial, job, stop);
 		} else if (way.way === 'pages') {
 			mkdirSync(dir, { recursive: true });
-			await downloadPages(b, partial, job, space?.free ?? null);
-			if (job.state === 'too-big') return;
+			await downloadPages(b, partial, job, space ? roomLeft(space) : null, stop);
 		} else {
 			throw new Error('tsundoku reads no file of this book yet');
 		}
-		if (job.stop) throw new Stopped();
+		if (stop.aborted) throw new Stopped();
 		renameSync(partial, final);
-		const db = getDb();
-		db.prepare(`UPDATE series SET path = ? WHERE id = ? AND path = ''`).run(dir, b.seriesId);
-		db.prepare(
-			`UPDATE entries SET available = 1, file = ?, bytes = ?, arrived_at = COALESCE(arrived_at, ?) WHERE id = ?`
-		).run(name, job.got, Date.now(), b.entryId);
-		job.state = 'done';
+		db.transaction(() => {
+			db.prepare(`UPDATE series SET path = ? WHERE id = ? AND path = ''`).run(dir, b.seriesId);
+			db.prepare(
+				`UPDATE entries SET available = 1, file = ?, bytes = ?, arrived_at = COALESCE(arrived_at, ?) WHERE id = ?`
+			).run(name, job.got, Date.now(), b.entryId);
+			db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(b.entryId);
+		})();
 	} catch (e) {
 		rmSync(partial, { force: true });
-		if (e instanceof Stopped || job.stop) job.state = 'cancelled';
-		else {
-			job.state = 'failed';
-			job.message = e instanceof Error ? e.message : String(e);
-		}
+		throw e;
 	}
 }
 
@@ -176,11 +252,12 @@ async function downloadFile(
 	b: OpdsBook,
 	href: string,
 	partial: string,
-	job: KeepState & { stop: boolean }
+	job: { got: number; total: number; say(): void },
+	stop: AbortSignal
 ) {
 	let at = 0;
 	for (;;) {
-		if (job.stop) throw new Stopped();
+		if (stop.aborted) throw new Stopped();
 		const res = await askServer(b.server!, href, {
 			accept: '*/*',
 			range: [at, at + piece - 1],
@@ -195,24 +272,26 @@ async function downloadFile(
 			throw new ServerAway(`${b.server!.name} answered ${res.status}`);
 		}
 		const bytes = new Uint8Array(await res.arrayBuffer());
-		if (job.stop) throw new Stopped();
+		if (stop.aborted) throw new Stopped();
 		if (at === 0) writeFileSync(partial, bytes);
 		else appendFileSync(partial, bytes);
 		at += bytes.length;
 		job.got = at;
 		// Whole, at once: the server ignored the range.
-		if (res.status === 200) return;
+		if (res.status === 200) return job.say();
 		const total = Number(/\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '')?.[1]);
 		if (Number.isFinite(total) && total > 0) job.total = total;
-		if (bytes.length === 0 || (job.total !== null && at >= job.total)) return;
+		job.say();
+		if (bytes.length === 0 || (job.total > 0 && at >= job.total)) return;
 	}
 }
 
 async function downloadPages(
 	b: OpdsBook,
 	partial: string,
-	job: KeepState & { stop: boolean },
-	free: number | null
+	job: { got: number; total: number; say(): void },
+	free: number | null,
+	stop: AbortSignal
 ) {
 	let pages: string[];
 	if (b.stream === 'pse') {
@@ -228,7 +307,7 @@ async function downloadPages(
 	const members: { name: string; data: Buffer }[] = [];
 	const width = String(pages.length).length;
 	for (const [i, href] of pages.entries()) {
-		if (job.stop) throw new Stopped();
+		if (stop.aborted) throw new Stopped();
 		const res = await askServer(b.server!, href, { accept: 'image/*', timeoutMs: 60_000 });
 		if (!res.ok) throw new ServerAway(`${b.server!.name} answered ${res.status}`);
 		const bytes = Buffer.from(await res.arrayBuffer());
@@ -239,14 +318,70 @@ async function downloadPages(
 			data: bytes
 		});
 		job.got += bytes.length;
-		// The size grows as pages arrive: past the room left, stop before writing.
-		if (free !== null && job.got > free) {
-			job.state = 'too-big';
-			return;
-		}
+		job.say();
+		// The size grows as pages arrive: past the room downloads may use, stop before writing.
+		if (free !== null && job.got > free)
+			throw new TooBig(`past the room downloads may use, at page ${i + 1}`);
 	}
 	writeFileSync(partial, zip(members));
 }
+
+/** Whether there is a network to ask with: a tab's or a phone's word; a computer always has one to try. */
+const online = () => hasDisk(edition()) || globalThis.navigator?.onLine !== false;
+
+/**
+ * One pass of the OPDS lane: the next book of each server not already
+ * downloading, up to LANES servers, each to its end. PAUSE is the chapters'
+ * queue's and doesn't hold a book (doc/OPDS.md, "Kept offline"). Returns how
+ * many books it took.
+ */
+export async function runKeepOnce(
+	db: Database.Database = getDb(),
+	now = Date.now()
+): Promise<number> {
+	if (!online()) return 0;
+	const rows = nextUp(LANES, now, db, 'opds');
+	if (rows.length === 0) return 0;
+	const mark = db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`);
+	for (const r of rows) mark.run(r.entryId);
+	const ends = await Promise.allSettled(
+		rows.map(async (r) => {
+			const stop = new AbortController();
+			running.set(r.entryId, stop);
+			try {
+				await keepOne(r, db, stop.signal);
+			} catch (e) {
+				// CANCEL took the row out already: nothing is written back.
+				if (stop.signal.aborted || e instanceof Stopped) return;
+				const message = e instanceof Error ? e.message : String(e);
+				if (e instanceof TooBig) settleTry(r, TOO_BIG, message, null, Date.now(), db);
+				else settleTry(r, 'source', message, online() ? null : 'down', Date.now(), db);
+			} finally {
+				running.delete(r.entryId);
+			}
+		})
+	);
+	const refused = ends.find((e) => e.status === 'rejected');
+	if (refused) throw refused.reason;
+	return rows.length;
+}
+
+/**
+ * The OPDS lane, in the lanes' one shell: started with the server
+ * (hooks.server.ts' `init`, in a tab's server worker too, with no engine
+ * needed), and by the first KEEP if it isn't running.
+ */
+export function startKeepLane(db: Database.Database = getDb()): Lane {
+	return startLane({
+		name: LANE,
+		recover: () => recover(db, 'opds'),
+		// Book after book while any is ready: a series' next book needn't wait for the next tick.
+		pass: async () => {
+			while ((await runKeepOnce(db)) > 0);
+		}
+	});
+}
+const ensureKeepLane = (db: Database.Database): Lane => laneOf(LANE) ?? startKeepLane(db);
 
 /** What the server's books keep in the library: SETTINGS' KEPT OFFLINE line. */
 export function keptOffline(db = getDb()): { books: number; bytes: number } {
@@ -271,28 +406,34 @@ export function forgetKept(entryIds: number[], db = getDb()): number {
 		if (!r) continue;
 		rmSync(join(r.path, r.file), { force: true });
 		db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ?`).run(id);
-		jobs.delete(id);
+		said.delete(id);
 		n++;
 	}
 	return n;
 }
 
-/** For tests: forget every download, and set the piece's size (small pieces walk the ranges). */
-export function forgetKeeps(pieceBytes = 8 * 1024 * 1024): void {
-	jobs.clear();
+/**
+ * For tests: forget every download, the books waiting in the queue included,
+ * and set the piece's size (small pieces walk the ranges).
+ */
+export function forgetKeeps(pieceBytes = 8 * 1024 * 1024, db = getDb()): void {
+	// The next KEEP starts it again; a case that runs the passes itself queues with `putLast`.
+	void laneOf(LANE)?.stop();
+	for (const stop of running.values()) stop.abort();
+	said.clear();
+	lastRoom = null;
+	for (const r of queueOf('opds', db))
+		db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(r.entryId);
 	piece = pieceBytes;
 }
 
 /**
  * KEEP OFFLINE on a series in the library (doc/OPDS.md, "Kept offline"):
- * every book of it the server serves and this library has no file of, one
- * after another, so a long series never opens fifty downloads at once. A
+ * every book of it the server serves and this library has no file of,
+ * queued in order, so the series' server downloads them one after another. A
  * book that fails or is too big is passed, and the rest go on.
  */
-const seriesJobs = new Map<number, { ids: number[]; at: number; stop: boolean }>();
-
 export function keepSeries(seriesId: number, db = getDb()): void {
-	if (seriesJobs.has(seriesId)) return;
 	const ids = (
 		db
 			.prepare(
@@ -300,44 +441,50 @@ export function keepSeries(seriesId: number, db = getDb()): void {
 				WHERE e.series_id = ? AND e.available = 0 AND e.shadowed = 0 ORDER BY e.position`
 			)
 			.all(seriesId) as { id: number }[]
-	)
-		.map((r) => r.id)
-		.filter((id) => {
-			const b = opdsBook(id, db);
-			return !!b && readWayOf(b).way !== 'none';
-		});
-	if (!ids.length) return;
-	const job = { ids, at: 0, stop: false };
-	seriesJobs.set(seriesId, job);
-	void (async () => {
-		try {
-			for (const id of ids) {
-				if (job.stop) break;
-				keepBook(id);
-				await ends.get(id);
-				job.at++;
-			}
-		} finally {
-			seriesJobs.delete(seriesId);
-		}
-	})();
+	).map((r) => r.id);
+	enqueueBooks(ids, Date.now(), db);
 }
 
-/** CANCEL on KEEP OFFLINE: the book downloading stops, and no other starts. */
-export function cancelSeriesKeep(seriesId: number): void {
-	const job = seriesJobs.get(seriesId);
-	if (!job) return;
-	job.stop = true;
-	const now = job.ids[job.at];
-	if (now !== undefined) cancelKeep(now);
+/** CANCEL on KEEP OFFLINE: every book of the series out of the queue, the one under way stopped. */
+export function cancelSeriesKeep(seriesId: number, db = getDb()): void {
+	for (const r of queueOf('opds', db).filter((r) => r.seriesId === seriesId))
+		cancelKeep(r.entryId, db);
 }
 
-/** How KEEP OFFLINE goes for a series: which book of how many, or null when it isn't running. */
+/**
+ * How KEEP OFFLINE goes for a series, or null when none of its books waits:
+ * `of` is how many were queued together, `at` how many of them have left the
+ * queue since (kept, or passed as failed), `book` the one under way or next.
+ * Read from the rows and the entries alone, so it holds across a restart: the
+ * books still waiting were queued at one time, a failed one of them is still a
+ * row, and a kept one arrived since then.
+ */
 export function seriesKeepState(
-	seriesId: number
+	seriesId: number,
+	db = getDb()
 ): { at: number; of: number; book: KeepState | null } | null {
-	const job = seriesJobs.get(seriesId);
-	if (!job) return null;
-	const now = job.ids[job.at];
-	return { at: job.at, of: job.ids.length, book: now === undefined ? null : keepState(now) };
+	const rows = db
+		.prepare(
+			`SELECT q.entry_id, q.state, q.queued_at FROM download_queue q
+			JOIN opds_books b ON b.entry_id = q.entry_id WHERE q.series_id = ? ORDER BY q.position`
+		)
+		.all(seriesId) as { entry_id: number; state: QueueRow['state']; queued_at: number }[];
+	const waiting = rows.filter((r) => r.state !== 'failed');
+	if (waiting.length === 0) return null;
+	const since = Math.min(...waiting.map((r) => r.queued_at));
+	const passed = rows.filter((r) => r.state === 'failed' && r.queued_at >= since).length;
+	const kept = (
+		db
+			.prepare(
+				`SELECT COUNT(*) AS n FROM entries e JOIN opds_books b ON b.entry_id = e.id
+				WHERE e.series_id = ? AND e.available = 1 AND e.arrived_at >= ?`
+			)
+			.get(seriesId, since) as { n: number }
+	).n;
+	const now = waiting.find((r) => r.state === 'downloading') ?? waiting[0];
+	return {
+		at: kept + passed,
+		of: kept + passed + waiting.length,
+		book: keepState(now.entry_id, db)
+	};
 }

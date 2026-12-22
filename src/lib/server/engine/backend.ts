@@ -76,6 +76,8 @@ export function engineQueue(): Queue {
 				COALESCE(e.episode_number, e.position) AS position, e.label, e.title,
 				${entryOriginSql('e', 's')} AS origin_key, s.title AS series_title
 			FROM download_queue q JOIN entries e ON e.id = q.entry_id JOIN series s ON s.id = q.series_id
+			-- A server's book kept offline is in the same table, on no screen of this one's.
+			WHERE ${queue.notOpdsSql('e', 's')}
 			ORDER BY q.position`
 		)
 		.all() as {

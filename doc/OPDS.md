@@ -148,6 +148,17 @@ Kept books are written to `<library>/OPDS/<series>/<entry>.cbz`, a folder no sca
 
 **KEEP OFFLINE** on a series keeps every book the server serves that has no file here. It runs one book after another, so a long series never opens fifty downloads at once. A book that fails, or is too big, is passed over and the rest go on. While it runs, the page says KEEPING BOOK n OF m, with CANCEL. The strip asks again a second after each answer, only while the tab is shown, and never over a tap or the page's ← on its way (doc/NAVIGATION.md); so does a server's series page while a book downloads. SETTINGS shows how much is kept in all (KEPT OFFLINE · n BOOKS · size).
 
+**Every book waits in the download queue** (`download_queue`, keyed by its entry, `src/lib/server/opds/keep.ts`), in a lane of its own in the downloads' one shell ([`DOWNLOADS.md`](DOWNLOADS.md), "The queue and the worker"). The lane starts with the server (`init` in `hooks.server.ts`, in every edition: it needs no engine), and the first KEEP starts it if it isn't running.
+
+- **One book of a server at a time, three servers at once.** A server is told apart by its address's origin, which its series' key holds. KEEP OFFLINE on a series queues its books in order, so they download one after another; the lane takes the next as soon as one ends.
+- **The queue's tries.** A failure is tried three times in all, from 15 s apart, then says FAILED with TRY AGAIN, which gives it its tries afresh. No network is a wait, with no try spent.
+- **TOO BIG is final at once.** Before a book sent whole is asked for, its size is held against the room downloads may use, the same reader and reserve as every lane's (`roomFor`, `src/lib/web/room.ts`): the disk on a computer, the browser's share in a tab and on THIS PHONE. A book streamed by page is stopped once its pages pass that room. Either way nothing is kept, and no try makes it fit.
+- **A restart resumes.** A book a stopped process left half-way goes back to the queue, its `.partial` written again from the start.
+- **CANCEL** takes the book out of the queue at once, and the download under way stops at its next piece, keeping nothing.
+- **KEEPING BOOK n OF m** is read from the queue's rows and the library alone: the books still waiting, the ones passed as failed, and the ones kept since the first of them was queued. So it holds across a restart.
+- **PAUSE doesn't hold a book.** It is the chapters' queue's, and the downloads screen doesn't list a server's books (see "What is not done").
+- **No chapter's lane takes one** (`queueKindOf` asks for the OPDS key first), and the downloads screen and the chapters' recovery leave them out.
+
 ## In the library
 
 The library's series page (`/series/<id>`) treats a server's series as read from the server:
@@ -214,12 +225,14 @@ Where the boards and the repository disagree, the repository wins. These are the
 - **EPUB from a server** (see Departures).
 - **A book from a 1.2 list opens as a series of one.** Only Komga's OPDS 2.0 feed links a book to its series (`metadata.belongsTo.series`). Komga's 1.2 lists (On Deck, Keep Reading, Latest books) and Kavita's chapter entries carry no series link: the series is only in Komga's title (`<series> <n>: <title>`). Calibre-Web puts it only in the entry's content (`SERIES: <name> [<index>]`). A tile from such a list opens a page holding that one book. Reading the series from the title or content text would join them, which is left for a follow-up. Kavita's own lists are of series, so they are not affected.
 - **GET STARTED's block has no end-to-end test of its own.** Its facts are tested (`tests/opds-flow-db.spec.ts`, `tests/start-domain.spec.ts`) and its way back (`?from=start` returns to `/start`) is walked in `tests/browse-opds.e2e.ts`.
+- **The downloads screen doesn't list a server's books.** They wait in the same queue, but `/downloads` reads only the chapters', episodes' and novels' rows, so a kept book's progress, its failure and TRY AGAIN are on its own page and the series page only, and PAUSE there doesn't hold it.
 - **Joining editions** (card c1228), by the owner's answer 4.
 
 ## Tests
 
 - **`tests/opds-domain.spec.ts`**: the pure half. It covers reading an address, CHECK against the fake servers, both feed versions, formats, and the tabs.
 - **`tests/opds-library-db.spec.ts`**: the servers kept; the sign-in sent to its own origin only; ADD; reading over PSE and a manifest; keeping a book (streamed, and sent whole in pieces); too big, CANCEL; SAME TITLE; covers; and the books named NOT READ YET for the library's series page, a CBR sent whole and a real EPUB book from the fake Calibre-Web, besides a stored book whose file is rewritten into an EPUB.
+- **`tests/opds-keep-db.spec.ts`**: the books in the queue. It covers one book of a server at a time and two servers side by side, a failure tried three times after the queue's backoff and then TRY AGAIN, TOO BIG refused at once short of the reserve with nothing asked, CANCEL mid-book leaving no row and no file, a restart resuming a book left half-way, the first KEEP starting the lane, PAUSE not holding a book, no chapter's lane or screen taking one, and KEEPING BOOK n OF m read from the rows alone.
 - **`tests/opds-flow-db.spec.ts`**: the screens' server half. It covers CHECK and the held ticket, the key masked in every address FOUND shows, CHANGE SIGN-IN refused, a server's page and a series (hidden kept out), REMOVE keeping or taking out and bringing back, KEEP OFFLINE on a series and CANCEL, and GET STARTED's facts.
 - **`tests/hidden-routes-db.spec.ts`**: hidden means hidden on the download page (its load, kept or not, CANCEL and DOWNLOAD AGAIN) and on the series page's KEEP OFFLINE, CANCEL and a row's download, with reveal off and on; a book of another series refused; a series made public out of a hidden root shown.
 - **`tests/opds-progress-db.spec.ts`**: progress sent back, through the reader's own call. It covers what Komga and Kavita are each sent, pages held and the last one sent, a page still on its way let land before the finish, a finished book paged through again, a late offline event, a server away or refusing, Kavita's token bought once and again when it runs out, `saveProgress=false` on every Kavita page read or kept, and nothing for Calibre-Web, incognito or a book of no server. The fakes have none of these routes, so the requests are read where they leave.
