@@ -13,6 +13,7 @@ import {
 	type Cached,
 	type EntryRef
 } from './policy';
+import { send } from '$lib/net/send';
 
 /**
  * The device cache (doc/OFFLINE.md): an entry is cached as its manifest,
@@ -52,6 +53,18 @@ async function markersIn(cache: Cache, keys: readonly Request[]): Promise<Marker
 		if (res) out.push((await res.json()) as Marker);
 	}
 	return out;
+}
+
+/**
+ * One ask of a keep pass, through `send` (`$lib/net/send`) with its limit on
+ * the headers only (`until: 'headers'`): what follows is put into the cache as
+ * it streams, and a page image, an EPUB or an episode's file can rightly take
+ * minutes on a slow link, where a limit on the whole would cut a healthy
+ * download. A workstation that never answers still ends the ask. Null: nobody
+ * answered in time.
+ */
+async function ask(url: string, init: RequestInit = {}): Promise<Response | null> {
+	return (await send(url, { ...init, until: 'headers' })).res;
 }
 
 const pageUrl = (entryId: number, n: number, version: string) =>
@@ -111,8 +124,8 @@ const inFlight = new Set<number>();
  */
 const revealed = (res: Response) => /no-store/.test(res.headers.get('cache-control') ?? '');
 
-async function readerCopy(res: Response, data: boolean): Promise<boolean> {
-	if (!res.ok || res.redirected) return false;
+async function readerCopy(res: Response | null, data: boolean): Promise<boolean> {
+	if (!res?.ok || res.redirected) return false;
 	if (!data) return !revealed(res);
 	try {
 		// The first line is the whole answer, or its head when promises stream after it.
@@ -134,13 +147,13 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 	if (!cache || inFlight.has(entryId)) return false;
 	inFlight.add(entryId);
 	try {
-		const manifestRes = await fetch(`/api/entries/${entryId}/pages`);
-		if (!manifestRes.ok) return false;
+		const manifestRes = await ask(`/api/entries/${entryId}/pages`);
+		if (!manifestRes?.ok) return false;
 		const manifest = (await manifestRes.clone().json()) as { version: string; pages: unknown[] };
 		// Its OCR'd text, for lookups offline (doc/JAPANESE.md): refreshed every
 		// time, since OCR reads a chapter after it's kept.
-		const text = await fetch(`/api/entries/${entryId}/text`, { credentials: 'same-origin' });
-		if (text.ok) await cache.put(`/api/entries/${entryId}/text`, text);
+		const text = await ask(`/api/entries/${entryId}/text`, { credentials: 'same-origin' });
+		if (text?.ok) await cache.put(`/api/entries/${entryId}/text`, text);
 		// The reader's own page and data, so it opens without the workstation.
 		// Refreshed every pass too, before the version check: the pages keep
 		// their version, but what the reader is given changes with releases
@@ -155,8 +168,8 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		let bytes = 0;
 		for (let n = 0; n < manifest.pages.length; n++) {
 			const url = pageUrl(entryId, n, manifest.version);
-			const res = await fetch(url);
-			if (!res.ok) return false;
+			const res = await ask(url);
+			if (!res?.ok) return false;
 			const body = await res.blob();
 			bytes += body.size;
 			await cache.put(url, new Response(body, { headers: res.headers }));
@@ -186,12 +199,12 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 
 /** The reader's page and its data for one entry, each kept only if `readerCopy` says so. */
 async function readerPages(cache: Cache, entryId: number): Promise<void> {
-	const page = await fetch(`/read/${entryId}`, { credentials: 'same-origin' });
+	const page = await ask(`/read/${entryId}`, { credentials: 'same-origin' });
 	// The page rendered while reveal is on: its data was too, and neither is kept.
-	if (page.ok && revealed(page)) return;
-	if (await readerCopy(page, false)) await cache.put(`/read/${entryId}`, page);
-	const data = await fetch(`/read/${entryId}/__data.json`, { credentials: 'same-origin' });
-	if (await readerCopy(data, true)) await cache.put(`/read/${entryId}/__data.json`, data);
+	if (page?.ok && revealed(page)) return;
+	if (page && (await readerCopy(page, false))) await cache.put(`/read/${entryId}`, page);
+	const data = await ask(`/read/${entryId}/__data.json`, { credentials: 'same-origin' });
+	if (data && (await readerCopy(data, true))) await cache.put(`/read/${entryId}/__data.json`, data);
 }
 
 /**
@@ -383,7 +396,7 @@ export async function listCachedEpisodes(): Promise<EpisodeMarker[]> {
  * 401, never a redirect, so `ok` and not `redirected` is the whole check. A
  * reader page is `readerCopy`'s.
  */
-const apiCopy = (res: Response) => res.ok && !res.redirected;
+const apiCopy = (res: Response | null): res is Response => !!res?.ok && !res.redirected;
 
 /**
  * The file's own version, from its answer: its `etag` (the file route's size
@@ -419,7 +432,7 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 	try {
 		const had = await cache.match(episodeMarkerPath(seriesId, entryId));
 		const kept = had ? ((await had.json()) as EpisodeMarker) : null;
-		const videos = await fetch(`/api/anime/episode/${entryId}/videos`, {
+		const videos = await ask(`/api/anime/episode/${entryId}/videos`, {
 			credentials: 'same-origin'
 		});
 		// Not answered now: what is kept still plays.
@@ -434,17 +447,17 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 		if (kept) {
 			// Kept already: one byte of the workstation's file says whether it
 			// is still that file, or one downloaded again since.
-			const probe = await fetch(asked, {
+			const probe = await ask(asked, {
 				credentials: 'same-origin',
 				cache: 'no-store',
 				headers: { range: 'bytes=0-0' }
 			});
 			const now = apiCopy(probe) ? fileVersion(probe) : null;
-			await probe.body?.cancel().catch(() => undefined);
+			await probe?.body?.cancel().catch(() => undefined);
 			// No answer, or none that says: the kept copy stays as it is.
 			if (now === null || now === kept.version) return true;
 		}
-		const file = await fetch(asked, { credentials: 'same-origin', cache: 'no-store' });
+		const file = await ask(asked, { credentials: 'same-origin', cache: 'no-store' });
 		if (!apiCopy(file) || !file.body) return kept !== null;
 		// Weighed by what is stored, as it streams in (never into memory): an
 		// answer without `content-length` (a proxy that re-chunks it) still
@@ -463,7 +476,7 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 			new Response(counted, { status: file.status, headers: file.headers })
 		);
 		for (const t of local.subtitles) {
-			const r = await fetch(t.src, { credentials: 'same-origin' });
+			const r = await ask(t.src, { credentials: 'same-origin' });
 			if (apiCopy(r)) await cache.put(t.src, r);
 		}
 		await cache.put(`/api/anime/episode/${entryId}/videos`, videos);

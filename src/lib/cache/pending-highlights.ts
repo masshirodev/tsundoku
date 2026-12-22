@@ -30,6 +30,7 @@
 import { mergeNotes } from '$lib/library/highlights';
 import { editionHere } from '$lib/web/room';
 import { refusedIt } from '$lib/web/words';
+import { answerTimeout } from '$lib/net/send';
 
 export type RefusedWhy = 'gone' | 'source' | 'refused';
 
@@ -103,26 +104,13 @@ export const SOURCE_WAIT_MS = 5 * 60_000;
 export const RETRY_MS = 15_000;
 /**
  * How long a highlight's POST (the reader's press, the queue's send) waits for
- * its answer. A workstation that stopped mid-answer (asleep, a tunnel that
- * dropped the connection without closing it) otherwise holds the press at
- * KEEPING… and the queue's one sender for good. Given up, the press waits on
+ * its answer: `send`'s one limit (`$lib/net/send`). Given up, the press waits on
  * the device and the queue tries again at its next pass; a POST that landed
  * after all is the same one highlight when sent again (the one-per-page and
  * one-per-passage rules: src/lib/server/highlights/pages.ts, "One highlight
  * per page").
  */
-export const ANSWER_MS = 20_000;
-
-/**
- * A signal that gives up after [ms], and `clear` to stand it down once the
- * answer (its body included) is read. Not `AbortSignal.timeout`: the Android
- * app's oldest WebView (minSdk 23) can predate it.
- */
-export function answerTimeout(ms = ANSWER_MS): { signal: AbortSignal; clear: () => void } {
-	const c = new AbortController();
-	const t = setTimeout(() => c.abort(), ms);
-	return { signal: c.signal, clear: () => clearTimeout(t) };
-}
+export { ANSWER_MS, answerTimeout } from '$lib/net/send';
 
 /**
  * What an answer means for the item and the ones behind it.

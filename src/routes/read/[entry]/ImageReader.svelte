@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, noAnswer, nobodyAnswered, refusedIt, unsure } from '$lib/web/words';
+	import { SERVER_OUT, noAnswer, refusedIt, unsure } from '$lib/web/words';
+	import { send as sendRequest } from '$lib/net/send';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { kindFacts } from '$lib/library/kinds';
 	import { leave } from '$lib/motion';
@@ -54,7 +55,6 @@
 		isQuoteKey,
 		onQueueChange,
 		queueHighlight,
-		answerTimeout,
 		refusedDetail,
 		refusedHighlights,
 		takeBackHighlight,
@@ -1943,33 +1943,28 @@
 		if (keeping.includes(key)) return;
 		keeping = [...keeping, key];
 		hlBand = null;
-		let answer: Response | null;
 		// A workstation that never answers must not hold KEEPING… for good: past
-		// ANSWER_MS it is no answer, and the press waits on the device below.
-		const timer = answerTimeout();
-		let made: KeptPage | null = null;
-		try {
-			answer = await fetch(resolve('/api/highlights/pages'), {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' }),
-				signal: timer.signal
-			});
-			if (answer.ok) made = ((await answer.json()) as { highlight: KeptPage }).highlight;
-		} catch {
-			answer = null;
-		} finally {
-			timer.clear();
-			keeping = keeping.filter((k) => k !== key);
-		}
-		if (answer?.ok && made) {
+		// `sendRequest`'s limit it is no answer, and the press waits on the device below.
+		const sent = await sendRequest(resolve('/api/highlights/pages'), {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' }),
+			on: thisEdition
+		});
+		keeping = keeping.filter((k) => k !== key);
+		const made = sent.ok
+			? ((sent.body as { highlight?: KeptPage } | null)?.highlight ?? null)
+			: null;
+		if (made) {
 			addKept(entry, made);
 			// Refused on arrival earlier and kept now: no reader should say NOT KEPT.
 			void dismissRefused([key]);
 			return;
 		}
-		// No answer at all is the workstation out of reach, whatever the device reports.
-		if (nobodyAnswered(thisEdition, answer)) answer = null;
+		// No answer at all is the workstation out of reach, whatever the device reports;
+		// so is a page served in the answer's place (the sign-in's redirect, a 2xx
+		// that is not the highlight).
+		const answer = sent.lost || sent.redirected || sent.ok ? null : sent;
 		if (answer === null && (await waitOnDevice(key, entry, page, pageEnd))) return;
 		const p = pageName(page, pageEnd);
 		const lost = !answer;

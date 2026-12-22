@@ -54,6 +54,7 @@
 	import { refreshFolder } from '$lib/web/folder-state.svelte';
 	import { saveThroughServer } from '$lib/web/download';
 	import { refreshInBackground, retryDroppedLinks } from '$lib/refresh';
+	import { poll } from '$lib/net/poll';
 
 	let { data, children } = $props();
 
@@ -169,10 +170,10 @@
 	}
 	// Only this load is asked again, every two seconds, while a scan is queued:
 	// no other page follows the queue, and the line must not outlive the wait.
+	// Not from a hidden tab, and the next ask only after the last answer (`poll`).
 	$effect(() => {
 		if (!data.scanWaits) return;
-		const timer = setInterval(() => void refreshInBackground('tsundoku:scan'), 2000);
-		return () => clearInterval(timer);
+		return poll(() => refreshInBackground('tsundoku:scan'), { everyMs: 2000 });
 	});
 
 	// ---- RESCAN asks first (doc/LIBRARY.md, "RESCAN") ---------------------------

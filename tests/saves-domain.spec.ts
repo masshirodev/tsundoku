@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { saves, type FailedSave } from '../src/lib/saves.svelte';
+import { postAction, saves, type FailedSave } from '../src/lib/saves.svelte';
+import { ANSWER_MS } from '../src/lib/net/send';
 import { coverSaveKey } from '../src/lib/library/cover-menu';
 
 // The store behind the bands (doc/WAITING.md, "Writes that fail"): a list
@@ -275,5 +276,45 @@ describe('a band naming its tile', () => {
 	it('says a band with no tile as it is', () => {
 		saves.fail(failure('cover:book:7', { what: 'BOOK COVER NOT SAVED' }));
 		expect(saves.words(saves.failed[0])).toBe('BOOK COVER NOT SAVED');
+	});
+});
+
+describe('postAction', () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it('a save the workstation never answers is given up at the limit, not held for good', async () => {
+		vi.useFakeTimers();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(
+				(_u: string, init?: RequestInit) =>
+					new Promise((_, no) =>
+						init?.signal?.addEventListener('abort', () =>
+							no(new DOMException('aborted', 'AbortError'))
+						)
+					)
+			)
+		);
+		let stored: boolean | null = null;
+		void postAction('/series/1?/rate', { rating: '4' }).then((ok) => (stored = ok));
+		await vi.advanceTimersByTimeAsync(ANSWER_MS - 1);
+		expect(stored).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(stored).toBe(false);
+	});
+
+	it("reads the action's own type: success is stored, a failure is not", async () => {
+		const answer = (body: unknown) =>
+			vi.fn(
+				async () =>
+					new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+			);
+		vi.stubGlobal('fetch', answer({ type: 'success', status: 200 }));
+		expect(await postAction('/?/favourite', { on: '1' })).toBe(true);
+		vi.stubGlobal('fetch', answer({ type: 'failure', status: 400 }));
+		expect(await postAction('/?/favourite', { on: '1' })).toBe(false);
 	});
 });

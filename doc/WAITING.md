@@ -113,6 +113,54 @@ Most waits stay under the line's threshold on a home Wi-Fi: the library's
 shelves answer in tens of milliseconds. The outline and the band are for a
 sleeping workstation and poor Wi-Fi.
 
+### One request: `send`
+
+A screen's own request, a write above all, goes through `send`
+(`src/lib/net/send.ts`), which answers `{ ok, status, body, lost, redirected,
+res }` and never throws. It has a time limit, `ANSWER_MS` (20 s), on the
+answer and its body: a workstation that stopped mid-answer (asleep, a tunnel
+that dropped the connection without closing it) would otherwise hold a press
+at KEEPING…, a rating with no band, or a queue's one sender, for good. A
+request given up is `{ status: null, lost: true }`, the same as no answer at
+all. A download can rightly take minutes, so the device cache's asks limit
+only the wait for the headers (`until: 'headers'`) and stream what follows.
+The timer is an `AbortController`'s, not `AbortSignal.timeout`, which the
+Android app's oldest WebView can predate.
+
+What came back is read once, here:
+
+- `ok` is a 2xx that wasn't redirected, and for a form action
+  (`x-sveltekit-action`) one whose own `type` is `success` or `redirect`. An
+  action's `failure` and `error` are not `ok`, whatever the status.
+- `lost` is `nobodyAnswered` (`src/lib/web/words.ts`): no answer at all, or in
+  a tab the relay's plain-text 503 for a server gone with its tab, where the
+  write may have been made. It is never drawn as a refusal.
+- `redirected` is a page answering for the address (the sign-in, a captive
+  portal), not for the write: neither taken nor refused.
+- Anything else that is not `ok` is the workstation's answer, and its band
+  says so ("Writes that fail" below).
+
+### One loop: `poll`
+
+A screen that follows something (a scan queued behind an import, a download,
+a site's browser check) asks through `poll` (`src/lib/net/poll.ts`). It asks
+again `everyMs` after the last _answer_, never on a clock, so a slow answer is
+not thrown away by the next ask; it asks nothing while the tab is hidden
+(`pauseHidden`, the default) and asks at once when it is shown again; it may
+end after `maxMs`, calling `onEnd` once; and `refresh` reloads the screen
+after each answer the way a poll must (`'background'` is
+`refreshInBackground`, `'leaving'` `refreshUnlessLeaving`,
+[`NAVIGATION.md`](NAVIGATION.md)). `pollWhileVisible` in `src/lib/refresh.ts`
+is `poll` with its defaults. A site's check (`SiteCheck`) asks on it, for the
+readers, the player and the browse page alike, and keeps its clock apart, so
+the clock still ticks each second while an answer is slow.
+
+UPDATE's loop (`installAndWait`, [`UPDATES.md`](UPDATES.md)) is not a poll:
+it has no end but the new version answering or a failure, since an install
+can take minutes on a slow disk. Each of its asks has `send`'s limit, so a
+server that stalls mid-answer counts as away, the modal's clock of how long
+nobody has answered goes on, and the loop asks again.
+
 ## Writes that fail
 
 Rating and FAV, on the series screen and on library tiles, and a page set as

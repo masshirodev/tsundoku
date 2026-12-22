@@ -122,6 +122,7 @@
 	} from '$lib/library/streams';
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
+	import { FIRST_CALL, SiteCheck } from '$lib/site-check.svelte';
 	import { keepEpisodesAhead } from '$lib/cache/device';
 	import { flushPending, sendProgress } from '$lib/cache/pending';
 	import { refreshInBackground } from '$lib/refresh';
@@ -266,7 +267,12 @@
 		| 'offline';
 	let phase = $state<Phase>('resolving');
 	let waited = $state(0);
-	let checkingSince = $state<number | null>(null);
+	/** A site's check, named at once (Browse Calls), not after ten seconds: the readers' own `SiteCheck`. */
+	const siteCheck = new SiteCheck();
+	const checkingSince = $derived(siteCheck.since);
+	$effect(() => {
+		if (siteCheck.since !== null && phase === 'resolving') phase = 'challenge';
+	});
 	let streams = $state<Streams | null>(null);
 	let serverN = $state(1);
 	let qualityIndex = $state(0);
@@ -722,28 +728,15 @@
 
 	// ---- resolving --------------------------------------------------------------------------------
 	let waitTimer: ReturnType<typeof setInterval> | undefined;
-	let checkTimer: ReturnType<typeof setInterval> | undefined;
 
 	async function resolveVideos(fresh: boolean): Promise<Streams | 'down' | 'none'> {
 		phase = 'resolving';
 		waited = 0;
 		zipSaid = null;
-		checkingSince = null;
 		const started = Date.now();
 		clearInterval(waitTimer);
 		waitTimer = setInterval(() => (waited = Math.round((Date.now() - started) / 1000)), 1000);
-		// A site's check is named at once (Browse Calls), not after ten seconds.
-		if (data.source)
-			checkTimer = setInterval(async () => {
-				try {
-					const r = await fetch(resolve('/api/browse/check/[source]', { source: data.source!.id }));
-					const since = r.ok ? ((await r.json()) as { since: number | null }).since : null;
-					checkingSince = since;
-					if (since !== null && phase === 'resolving') phase = 'challenge';
-				} catch {
-					// Quiet: the wait says what it can.
-				}
-			}, 1000);
+		if (data.source) siteCheck.start(data.source.id);
 		try {
 			const r = await fetch(
 				`${resolve('/api/anime/episode/[entry]/videos', { entry: String(ep.id) })}${fresh ? '?fresh=1' : ''}`
@@ -761,7 +754,7 @@
 			return 'down';
 		} finally {
 			clearInterval(waitTimer);
-			clearInterval(checkTimer);
+			siteCheck.stop();
 		}
 	}
 
@@ -2429,7 +2422,8 @@
 		// A stop still waiting on hls.js's chunk must not open a preview on a gone player.
 		previewAsk++;
 		preview?.destroy();
-		for (const t of [waitTimer, checkTimer, stallTimer]) clearInterval(t);
+		siteCheck.stop();
+		for (const t of [waitTimer, stallTimer]) clearInterval(t);
 		for (const t of [hideTimer, flashTimer, previewTimer, noticeTimer]) clearTimeout(t);
 	});
 
@@ -3540,7 +3534,7 @@
 							: phase === 'resolving'
 								? `${waited} S · USUALLY A FEW SECONDS`
 								: phase === 'challenge'
-									? 'THE FIRST CALL OF THE DAY TAKES 20–45 S · THEN SECONDS'
+									? FIRST_CALL
 									: phase === 'noServer'
 										? zipSaid && !keepQuality
 											? 'NO SERVER TO TRY'

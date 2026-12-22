@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { send } from '$lib/net/send';
 /**
  * Writes that failed (doc/WAITING.md). A write shows its result at once and
  * saves behind it. When the save doesn't go through, the new value stays --
@@ -100,22 +101,12 @@ class Saves {
 export const saves = new Saves();
 
 /**
- * POST a form action and say whether it was stored. A network failure, a
- * 5xx or an action's `fail()` are all "not stored".
+ * POST a form action and say whether it was stored. A network failure, no
+ * answer within `send`'s limit (a hung save must not hold the field with no
+ * band), a 5xx or an action's `fail()` are all "not stored".
  */
 export async function postAction(url: string, fields: Record<string, string>): Promise<boolean> {
 	const body = new FormData();
 	for (const [k, v] of Object.entries(fields)) body.set(k, v);
-	try {
-		const res = await fetch(url, {
-			method: 'POST',
-			body,
-			headers: { 'x-sveltekit-action': 'true' }
-		});
-		if (!res.ok) return false;
-		const json = (await res.json()) as { type?: string };
-		return json.type === 'success';
-	} catch {
-		return false;
-	}
+	return (await send(url, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } })).ok;
 }

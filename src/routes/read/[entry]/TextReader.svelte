@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { num } from '$lib/i18n/format';
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, nobodyAnswered, notDone } from '$lib/web/words';
+	import { SERVER_OUT, notDone } from '$lib/web/words';
+	import { send as sendRequest } from '$lib/net/send';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { leave } from '$lib/motion';
 	import { volumePlace } from '$lib/library/series';
@@ -54,7 +55,6 @@
 	import {
 		carriedBy,
 		isQuoteKey,
-		answerTimeout,
 		onQueueChange,
 		queueCovering,
 		queueHighlight,
@@ -2019,46 +2019,42 @@
 
 	/** Band's say-so for a press that didn't take, and marks taken back. */
 	async function sendQuote(id: number, body: QuoteBody): Promise<Sent> {
-		// Past ANSWER_MS a workstation that never answers is no answer: the quote
-		// waits on the device (the catch below) rather than staying KEEPING….
-		const timer = answerTimeout();
-		try {
-			const res = await fetch(QUOTES_URL, {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(body),
-				signal: timer.signal
-			});
-			// Lost with the tab that ran the server: it waits, and is sent again. The
-			// same words twice are the one highlight, if it had been made after all.
-			if (nobodyAnswered(thisEdition, res)) throw new Error('nobody answered');
-			if (!res.ok) {
-				restoreJoinedWaiting(id, body.entry);
-				settleQuote(id, null, [], body.entry);
-				if (!deletedInFlight.has(id))
-					say(`NOT KEPT · ${refusedDetail(res.status === 404 ? 'gone' : 'refused')}`);
-				return { row: null, unreachable: false };
-			}
-			const j = (await res.json()) as { highlight: KeptQuote; folded: number[] };
-			// Kept by the workstation, which folded what it covers: those leave the
-			// device now (superseded, so a POST of theirs still out DELETEs nothing).
-			// Unless the press was deleted on its way: then what it covered is wanted
-			// gone with it, and a POST of theirs still out (which the workstation
-			// may answer after the DELETE, with a row of its own) DELETEs what it made.
-			for (const key of waitingKeysOf(id)) {
-				landedWhileJoined.delete(key);
-				void (deletedInFlight.has(id) ? takeBackHighlight(key) : supersedeHighlight(key));
-			}
-			// Deleted on its way: the row is DELETE's now, and it isn't drawn again.
-			settleQuote(id, deletedInFlight.has(id) ? null : j.highlight, j.folded, body.entry);
-			return { row: j.highlight, unreachable: false };
-		} catch {
+		// Past `sendRequest`'s limit a workstation that never answers is no answer:
+		// the quote waits on the device rather than staying KEEPING…. So does one
+		// lost with the tab that ran the server, and a page served in the answer's
+		// place (the sign-in's redirect): it is sent again, and the same words twice
+		// are the one highlight, if it had been made after all.
+		const res = await sendRequest(QUOTES_URL, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(body),
+			on: thisEdition
+		});
+		const j = res.ok ? (res.body as { highlight?: KeptQuote; folded?: number[] } | null) : null;
+		if (!res.lost && !res.redirected && !res.ok) {
+			restoreJoinedWaiting(id, body.entry);
+			settleQuote(id, null, [], body.entry);
+			if (!deletedInFlight.has(id))
+				say(`NOT KEPT · ${refusedDetail(res.status === 404 ? 'gone' : 'refused')}`);
+			return { row: null, unreachable: false };
+		}
+		if (!j?.highlight) {
 			// The device says it's online and the workstation didn't answer.
 			await waitOnDevice(id, body);
 			return { row: null, unreachable: true };
-		} finally {
-			timer.clear();
 		}
+		// Kept by the workstation, which folded what it covers: those leave the
+		// device now (superseded, so a POST of theirs still out DELETEs nothing).
+		// Unless the press was deleted on its way: then what it covered is wanted
+		// gone with it, and a POST of theirs still out (which the workstation
+		// may answer after the DELETE, with a row of its own) DELETEs what it made.
+		for (const key of waitingKeysOf(id)) {
+			landedWhileJoined.delete(key);
+			void (deletedInFlight.has(id) ? takeBackHighlight(key) : supersedeHighlight(key));
+		}
+		// Deleted on its way: the row is DELETE's now, and it isn't drawn again.
+		settleQuote(id, deletedInFlight.has(id) ? null : j.highlight, j.folded ?? [], body.entry);
+		return { row: j.highlight, unreachable: false };
 	}
 
 	// Sent, or refused, from any page of the app: the layout's flush is what sends.

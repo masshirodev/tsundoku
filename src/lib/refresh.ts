@@ -1,5 +1,6 @@
 import { afterNavigate, beforeNavigate, goto, invalidate, invalidateAll } from '$app/navigation';
 import { navigating, page } from '$app/state';
+import { poll } from './net/poll.ts';
 
 /**
  * Reloads the screen's data, unless a navigation off it has begun
@@ -47,47 +48,13 @@ export function refreshInBackground(key?: string): Promise<void> {
 /**
  * Asks `refresh` again `ms` after its last answer, while the tab is shown,
  * until the returned function is called (a screen's `$effect` returns it).
- *
- * Never on a clock, as `follow` (`$lib/components/library-file/follow.ts`)
- * says: a refresh that takes longer than the wait would be thrown away by
- * the next. While the tab is hidden nothing is asked, since nobody sees the
- * answer and each ask costs the server a read; when it is shown again it
- * asks at once, so the screen does not wait out a whole interval. `refresh`
- * is `refreshInBackground` for a poll, or `refreshUnlessLeaving` where the
- * screen's way out is a back step. The seed of one shared `poll()` for
- * every screen's poll (the small-helpers card).
+ * `poll` (`$lib/net/poll`) with its defaults: never on a clock, nothing asked
+ * while the tab is hidden and asked at once when it is shown again, no end.
+ * `refresh` is `refreshInBackground` for a poll, or `refreshUnlessLeaving`
+ * where the screen's way out is a back step.
  */
 export function pollWhileVisible(ms: number, refresh: () => Promise<unknown>): () => void {
-	let on = true;
-	let asking = false;
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const shown = () => document.visibilityState !== 'hidden';
-	const ask = () => {
-		clearTimeout(timer);
-		timer = undefined;
-		if (!on || asking) return;
-		if (!shown()) return; // `visibilitychange` asks when the tab is back.
-		asking = true;
-		void refresh()
-			.catch(() => {})
-			.then(() => {
-				asking = false;
-				wait();
-			});
-	};
-	const wait = () => {
-		if (on && timer === undefined) timer = setTimeout(ask, ms);
-	};
-	const onVisibility = () => {
-		if (shown()) ask();
-	};
-	document.addEventListener('visibilitychange', onVisibility);
-	wait();
-	return () => {
-		on = false;
-		clearTimeout(timer);
-		document.removeEventListener('visibilitychange', onVisibility);
-	};
+	return poll(refresh, { everyMs: ms });
 }
 
 /** A link's own router option, read as SvelteKit reads it: the closest element that names it. */
