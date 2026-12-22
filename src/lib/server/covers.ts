@@ -780,6 +780,45 @@ export async function refreshCovers(
 	return counts;
 }
 
+/** How long a screen waits for the cover of a series just added: most are there in a tenth of it. */
+const COVER_WAIT_MS = 800;
+/** The series just added whose covers are being fetched, each until its pass ends. */
+const coming = new Map<number, Promise<void>>();
+
+/**
+ * The cover of a series just added, fetched off the request so ADD answers at
+ * once. The screen ADD leads to is asked for a moment later, before the cover is
+ * there: `coverComing` is how it knows one is on its way.
+ */
+export function fetchNewCover(seriesId: number): void {
+	const pass: Promise<void> = refreshCovers({ ids: [seriesId], remote: true })
+		.then(
+			() => undefined,
+			(e: unknown) => console.error('covers: a new series’ cover failed', e)
+		)
+		.finally(() => {
+			if (coming.get(seriesId) === pass) coming.delete(seriesId);
+		});
+	coming.set(seriesId, pass);
+}
+
+/**
+ * Wait a moment for the covers on their way, of one series or of them all. True
+ * when one still is: the screen looks again (`lookAgain`, src/lib/look-again.svelte.ts).
+ */
+export async function coverComing(seriesId?: number, waitMs = COVER_WAIT_MS): Promise<boolean> {
+	const passes =
+		seriesId === undefined
+			? [...coming.values()]
+			: [coming.get(seriesId)].filter((p) => p !== undefined);
+	if (!passes.length) return false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<true>((done) => (timer = setTimeout(() => done(true), waitMs)));
+	const still = await Promise.race([Promise.all(passes).then(() => false), late]);
+	clearTimeout(timer);
+	return still;
+}
+
 /** A visible series' thumbnail, or null. */
 export async function readCover(
 	seriesId: number,

@@ -6,7 +6,7 @@ import { browsedIds } from './browse.ts';
 import { ensureNamedRoot, writeSeries } from '../import/write.ts';
 import { dataPaths } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
-import { refreshCovers } from '../covers.ts';
+import { fetchNewCover } from '../covers.ts';
 import {
 	forgetSourceUse,
 	libraryIndex,
@@ -711,7 +711,7 @@ export async function addToLibrary(
 	}
 	rememberAtSource(row.id, m, now);
 	if (!browsing) forgetSourceUse();
-	void refreshCovers({ ids: [row.id], remote: true });
+	fetchNewCover(row.id);
 	return row.id;
 }
 

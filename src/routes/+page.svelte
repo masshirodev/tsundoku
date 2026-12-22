@@ -7,6 +7,7 @@
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
+	import { lookAgain } from '$lib/look-again.svelte';
 	import { resolve } from '$app/paths';
 	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery, SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -130,6 +131,7 @@
 	import type { Snapshot } from './$types';
 
 	let { data, form } = $props();
+	lookAgain(() => data);
 
 	/**
 	 * A TV lays CONTINUE's cards three across, so ↓ from the first ▶ names the

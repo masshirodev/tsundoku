@@ -375,7 +375,15 @@ function answer(b: EngineCall): unknown {
 			const title =
 				{ '/manga/linden': 'Lindenborough Heir', '/manga/move-me': 'Movenberg Heir' }[url] ??
 				'Open Book Online';
-			return { url, title, description: 'Read before adding.', status: 1 };
+			// Its cover, for the two series of tests/browse-add-cover.e2e.ts alone.
+			const cover = /^\/manga\/covered-(quick|slow)$/.exec(url)?.[1];
+			return {
+				url,
+				title,
+				description: 'Read before adding.',
+				status: 1,
+				...(cover && { thumbnail_url: `http://127.0.0.1:8080/image/cover-${cover}` })
+			};
 		}
 		case 'getChapterList': {
 			const url = (b as { mangaData?: { url: string } }).mangaData?.url ?? '';
@@ -553,6 +561,13 @@ function startEngine(): Promise<Server> {
 		if (req.url === '/challenges' && !down) return json(200, challenges);
 		if (req.url?.startsWith('/video/') && !down) return video(req, res);
 		// A page read online: a real image, 600 × 900 (the second 600 × 3000), as a source's would be.
+		if (req.url?.startsWith('/image/cover-') && !down) {
+			const wait = req.url.startsWith('/image/cover-slow') ? 2500 : 0;
+			void png(400, 580).then((body) =>
+				setTimeout(() => res.writeHead(200, { 'content-type': 'image/png' }).end(body), wait)
+			);
+			return;
+		}
 		if (req.url?.startsWith('/image/page') && !down) {
 			void pageImage(req.url).then((image) =>
 				res.writeHead(200, { 'content-type': 'image/png' }).end(image)
