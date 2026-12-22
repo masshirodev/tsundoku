@@ -454,7 +454,11 @@ test('a site’s browser check is named at once, and BROWSE says a first visit w
  * "Limits"), are taken out first; `hide` names a screen's other data.
  */
 test.describe('in Portuguese', () => {
-	/** This world's sources, servers, series and author: data, in any case. */
+	/**
+	 * This world's sources, servers, series and author: data, in any case. A
+	 * title the screens draw in a tile is hidden by its selector instead, since
+	 * the suite's other cases add more as they run.
+	 */
 	const NAMES = [
 		SOURCES.open.name,
 		SOURCES.broken.name,
@@ -485,6 +489,7 @@ test.describe('in Portuguese', () => {
 		CALIBRE: 'a product',
 		PROTOBUF: 'the engine’s own words for a failure, drawn as sent',
 		TAGS: 'the same word',
+		SITE: 'the same word',
 		ONLINE: 'the same word',
 		DOWNLOAD: 'a name in both (doc/I18N.md, the glossary)',
 		DOWNLOADS: 'a name in both (doc/I18N.md, the glossary)'
@@ -513,11 +518,12 @@ test.describe('in Portuguese', () => {
 
 	for (const [path, hide] of [
 		['/browse', []],
-		[OPEN, []],
+		// a tile's title (.t) is the source's
+		[OPEN, ['.t']],
 		// the series' description and its chapters' names are the source's
 		['/downloads/source/100~L3MxMDAvcDEtMw', ['.about', '.ch .t']],
 		['/browse/extensions', []],
-		['/downloads/search?q=open', []],
+		['/downloads/search?q=open', ['.t']],
 		['/downloads', []]
 	] as const)
 		test(`${path} leaves no English word`, async ({ page, baseURL }) => {
