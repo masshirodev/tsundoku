@@ -1,3 +1,13 @@
+<script module lang="ts">
+	import type { BandShelf } from '$lib/library/add-shelf';
+	/**
+	 * Per run: the shelves its band last drew, so a kept chip keeps its place
+	 * across a reload of the layout and the browse screens the band is drawn on,
+	 * and every shelf a chip of it has put on, taken off since or not.
+	 */
+	const drawn = new WeakMap<object, { list: BandShelf[]; chosen: Map<number, BandShelf> }>();
+</script>
+
 <script lang="ts">
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
@@ -11,6 +21,7 @@
 		bandChips,
 		bandOrder,
 		collectionShelves,
+		keepPlaces,
 		lastShelf,
 		shelfLine
 	} from '$lib/library/add-shelf';
@@ -55,13 +66,25 @@
 		}
 	});
 	const on = $derived(new Set(run?.shelves.map((s) => s.id) ?? []));
-	const offered = $derived(
-		bandChips(
-			bandOrder(collectionShelves((page.data.shelves ?? []) as Shelf[]), last),
-			on,
-			BAND_SHELVES
-		)
-	);
+	/**
+	 * The layout's shelves, plus each a chip of this run has put on: with
+	 * reveal off the layout's leaves out a shelf only hidden series are on,
+	 * which a press from a source that adds hidden makes of an empty one, and
+	 * its chip would go as the run ends and the layout is read again
+	 * (doc/BROWSE.md, "Shelves in the ADD band"). Kept at its place, from the
+	 * list last drawn; and kept once taken off too, since nothing reads the
+	 * layout again after a chip, so a shelf the layout lost stays lost.
+	 */
+	const shelves = $derived.by(() => {
+		const now = collectionShelves((page.data.shelves ?? []) as Shelf[]);
+		if (!run) return now;
+		const kept = drawn.get(run) ?? { list: now, chosen: new Map() };
+		for (const s of run.shelves) kept.chosen.set(s.id, s);
+		kept.list = keepPlaces(now, kept.list, [...kept.chosen.values()]);
+		drawn.set(run, kept);
+		return kept.list;
+	});
+	const offered = $derived(bandChips(bandOrder(shelves, last), on, BAND_SHELVES));
 	/**
 	 * ✕, through the one double-tap guard every band's ✕ shares (doc/BANDS.md):
 	 * this band sits above the others on a browse screen, so the one under it

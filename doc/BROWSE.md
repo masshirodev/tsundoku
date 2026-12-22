@@ -877,6 +877,15 @@ applied to the whole press, and live from the run's start: a chip chosen while
 it runs reaches every series added after it, as well as those already added
 (`POST /api/browse/press/shelve`, `shelvePress`, the SHELVES sheet's own
 write). The last chip chosen on this device is first, as on the ADD band.
+Like that band, it keeps the shelves its own series are on: a press from a
+source that adds hidden, with reveal off, can leave a shelf with only hidden
+series on it, which the library then names nowhere, and the layout read again
+as the run ends would drop its chip. So the band draws the layout's shelves
+plus every shelf a chip of this run put on (taken off since or not: nothing
+reads the layout again after a chip), each at the place it had in the list the
+band last drew (`keepPlaces` in `add-shelf.ts`, kept per run across the browse
+screens it is drawn on; `tests/browse-select.e2e.ts`, "a press that adds
+hidden").
 
 **One UNDO for the press** (`POST /api/browse/press/undo`, `undoPress`) takes
 out every series of it with nothing downloaded or read, and its queued

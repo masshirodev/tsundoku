@@ -84,3 +84,37 @@ export function shelfLine(chips: readonly BandShelf[], on: ReadonlySet<number>):
 	const names = chips.filter((c) => on.has(c.id)).map((c) => c.name.toUpperCase());
 	return names.length ? `ON ${names.join(', ')}` : 'PUT ON A SHELF:';
 }
+
+/**
+ * The shelves a band draws from now (`now`, the library's list as this viewer
+ * gets it), with each shelf it must keep (`keep`, the ones its series are on)
+ * that `now` has lost put back where it was in the list drawn before
+ * (`before`): after the nearest shelf ahead of it that is still there, so a
+ * tapped chip does not move. With reveal off a shelf only hidden series are on
+ * leaves the library's list (doc/LIBRARY.md), and a band's series can be
+ * hidden; the band was just showing that name. A kept shelf `before` never
+ * held either goes last, so the band never hides that it is on one.
+ */
+export function keepPlaces(
+	now: readonly BandShelf[],
+	before: readonly BandShelf[],
+	keep: readonly BandShelf[]
+): BandShelf[] {
+	const out = [...now];
+	const has = (id: number) => out.some((s) => s.id === id);
+	const kept = new Set(keep.map((s) => s.id));
+	before.forEach((s, i) => {
+		if (!kept.has(s.id) || has(s.id)) return;
+		let at = 0;
+		for (let j = i - 1; j >= 0; j--) {
+			const k = out.findIndex((o) => o.id === before[j].id);
+			if (k >= 0) {
+				at = k + 1;
+				break;
+			}
+		}
+		out.splice(at, 0, s);
+	});
+	for (const s of keep) if (!has(s.id)) out.push({ id: s.id, name: s.name });
+	return out;
+}

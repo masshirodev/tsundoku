@@ -297,6 +297,90 @@ test.describe('on a tablet', () => {
 		await expect(band(page)).toHaveCount(0);
 	});
 
+	test('a press that adds hidden: a shelf it put its series on keeps its chip, at its place, once the run ends', async ({
+		page
+	}) => {
+		// ADDED HIDDEN on, reveal off, and an empty shelf: once the press's one series
+		// is on it, the library names it nowhere outside reveal (doc/LIBRARY.md).
+		const flag = async (on: boolean) => {
+			const r = await page.request.post(url(`/browse/${PAPER.id}/settings?/flag`), {
+				form: { flag: 'addedHidden', value: String(on) },
+				headers: { origin: world.base }
+			});
+			expect(r.ok(), `ADDED HIDDEN ${on}: ${r.status()}`).toBe(true);
+		};
+		const made = await page.request.post(url('/?/newShelf'), {
+			form: { name: 'Only Press' },
+			headers: { origin: world.base, accept: 'text/html' },
+			maxRedirects: 0
+		});
+		expect(made.status()).toBe(303);
+		const shelf = Number(/shelf=c:(\d+)/.exec(made.headers()['location'] ?? '')![1]);
+		await flag(true);
+		try {
+			// The press is held, so the chip is tapped while it runs, as a reader would.
+			let release!: () => void;
+			const held = new Promise<void>((r) => (release = r));
+			await page.route('**/api/browse/press', async (route) => {
+				await held;
+				await route.continue();
+			});
+			await page.goto(url(`/browse/${PAPER.id}`));
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await tick(page, TITLES['/a/3']).click();
+			await bulk(page)
+				.getByRole('button', { name: /ADD \+ FIRST 10 EACH/ })
+				.click();
+			const strip = band(page).getByRole('group', { name: 'Put on a shelf' });
+			const chip = () => strip.getByRole('button', { name: /^(✓ )?ONLY PRESS$/ });
+			const names = async () =>
+				(await strip.getByRole('button').allInnerTexts()).map((t) => t.replace(/^✓ /, ''));
+			await expect(band(page)).toContainText('ADDING 1 SERIES');
+			const order = await names();
+			await chip().click();
+			await expect(chip()).toHaveAttribute('aria-pressed', 'true');
+			// The run's end reads the page's loads again (`invalidateAll`): waited for below.
+			const reread = page.waitForResponse(
+				(r) => r.url().includes('__data.json') && r.url().includes('x-sveltekit-invalidated')
+			);
+			release();
+			await expect(band(page)).toContainText('ADDED 1 SERIES · 1 OF THEM HIDDEN');
+			await reread;
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+			await expect
+				.poll(
+					() =>
+						read<{ n: number }>(
+							`SELECT COUNT(*) AS n FROM collection_series WHERE collection_id = ?`,
+							shelf
+						).n
+				)
+				.toBe(1);
+			// The layout read again no longer names the shelf: the band still draws
+			// it, pressed, where it was, and says so.
+			const outside = await (await page.request.get(url('/'))).text();
+			expect(outside).not.toMatch(new RegExp(`c:${shelf}\\b`));
+			await expect(chip()).toHaveAttribute('aria-pressed', 'true');
+			await expect(strip).toContainText('ON ONLY PRESS');
+			expect(await names()).toEqual(order);
+			// A second tap takes it off, and the chip stays: the shelf is empty, named again.
+			await chip().click();
+			await expect(chip()).toHaveAttribute('aria-pressed', 'false');
+			await expect
+				.poll(
+					() =>
+						read<{ n: number }>(
+							`SELECT COUNT(*) AS n FROM collection_series WHERE collection_id = ?`,
+							shelf
+						).n
+				)
+				.toBe(0);
+			expect(await names()).toEqual(order);
+		} finally {
+			await flag(false);
+		}
+	});
+
 	test('the press band’s ✕ starts the double tap’s wait: a second press does not take the band that moves up', async ({
 		page
 	}) => {
