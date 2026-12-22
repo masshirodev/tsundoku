@@ -152,9 +152,11 @@ network-first rules. Two differences, both because the server is in the tab:
 
 - **Install does not wait for the app's files.** The tab cannot start until
   the worker controls it, so keeping 13 MB first would hold every first
-  visit. The tab asks for the copy once it runs (`tsundoku-precache`), and the
-  worker keeps the client, the shell, `boot.js` and the server's files (listed
-  by the build in `server/files.json`).
+  visit. The tab asks for the copy once it runs (`tsundoku-precache`, at every
+  start), and the worker keeps the client, the shell, `boot.js` and the
+  server's files (listed by the build in `server/files.json`): only those this
+  build's cache lacks, a hundred at a time, since a build's files never change
+  and Chromium fails a tab's own requests in a burst of every one.
 - **No copy of each screen.** The self-hosted worker keeps the last answer of
   each screen for when the server cannot be reached; the in-tab server always
   can, so it keeps none.
