@@ -5,6 +5,7 @@ import { snapshotBeforeMigration } from './backup.ts';
 import { isSourceSeriesKey, scopeOf } from './tombstones.ts';
 import { folderTitleMatches } from '../import/mihon-plan.ts';
 import { unmarked } from '../library/series-edit.ts';
+import { hiddenOf } from './visibility.ts';
 
 /**
  * The library database. One file, one connection per process.
@@ -1749,7 +1750,7 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	BEGIN
 		UPDATE highlights SET series_id = NEW.series_id,
 			origin_key = (SELECT origin_key FROM series WHERE id = NEW.series_id),
-			hidden = COALESCE((SELECT CASE WHEN s.hidden = 1 OR (r.hidden = 1 AND s.public = 0) THEN 1 ELSE 0 END
+			hidden = COALESCE((SELECT CASE WHEN ${hiddenOf('s', 'r')} THEN 1 ELSE 0 END
 				FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = NEW.series_id), hidden)
 		WHERE entry_id = NEW.id;
 	END;
@@ -1761,7 +1762,7 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	BEGIN
 		UPDATE highlights SET
 			origin_key = (SELECT origin_key FROM series WHERE id = NEW.series_id),
-			hidden = COALESCE((SELECT CASE WHEN s.hidden = 1 OR (r.hidden = 1 AND s.public = 0) THEN 1 ELSE 0 END
+			hidden = COALESCE((SELECT CASE WHEN ${hiddenOf('s', 'r')} THEN 1 ELSE 0 END
 				FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = NEW.series_id), hidden)
 		WHERE id = NEW.id;
 	END;
@@ -1791,7 +1792,7 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	BEGIN
 		UPDATE highlights SET origin_key = NEW.origin_key WHERE series_id = NEW.id;
 		UPDATE highlights SET series_id = NEW.id, state = 'orphan_entry', rejoin = 1,
-			hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0) THEN 1 ELSE 0 END
+			hidden = (SELECT CASE WHEN ${hiddenOf('NEW', 'r')} THEN 1 ELSE 0 END
 				FROM roots r WHERE r.id = NEW.root_id)
 		WHERE series_id IS NULL AND origin_key = NEW.origin_key AND NEW.in_library = 1;
 		UPDATE highlights SET entry_id = (SELECT e.id FROM entries e WHERE e.series_id = NEW.id
@@ -1806,7 +1807,7 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		WHEN NEW.origin_key IS NOT NULL AND NEW.in_library = 1
 	BEGIN
 		UPDATE highlights SET series_id = NEW.id, state = 'orphan_entry', rejoin = 1,
-			hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0) THEN 1 ELSE 0 END
+			hidden = (SELECT CASE WHEN ${hiddenOf('NEW', 'r')} THEN 1 ELSE 0 END
 				FROM roots r WHERE r.id = NEW.root_id)
 		WHERE series_id IS NULL AND origin_key = NEW.origin_key;
 		UPDATE highlights SET entry_id = (SELECT e.id FROM entries e WHERE e.series_id = NEW.id
@@ -1822,7 +1823,7 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		WHEN NEW.in_library = 1 AND OLD.in_library = 0 AND NEW.origin_key IS NOT NULL
 	BEGIN
 		UPDATE highlights SET series_id = NEW.id, state = 'orphan_entry', rejoin = 1,
-			hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0) THEN 1 ELSE 0 END
+			hidden = (SELECT CASE WHEN ${hiddenOf('NEW', 'r')} THEN 1 ELSE 0 END
 				FROM roots r WHERE r.id = NEW.root_id)
 		WHERE series_id IS NULL AND origin_key = NEW.origin_key;
 		UPDATE highlights SET entry_id = (SELECT e.id FROM entries e WHERE e.series_id = NEW.id
@@ -1837,13 +1838,13 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	-- Hidden follows the series while it exists, by visibility.ts' one rule.
 	CREATE TRIGGER highlights_series_hidden AFTER UPDATE OF hidden, public, root_id ON series
 	BEGIN
-		UPDATE highlights SET hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0)
+		UPDATE highlights SET hidden = (SELECT CASE WHEN ${hiddenOf('NEW', 'r')}
 			THEN 1 ELSE 0 END FROM roots r WHERE r.id = NEW.root_id)
 		WHERE series_id = NEW.id;
 	END;
 	CREATE TRIGGER highlights_root_hidden AFTER UPDATE OF hidden ON roots
 	BEGIN
-		UPDATE highlights SET hidden = (SELECT CASE WHEN s.hidden = 1 OR (NEW.hidden = 1 AND s.public = 0)
+		UPDATE highlights SET hidden = (SELECT CASE WHEN ${hiddenOf('s', 'NEW')}
 			THEN 1 ELSE 0 END FROM series s WHERE s.id = highlights.series_id)
 		WHERE series_id IN (SELECT id FROM series WHERE root_id = NEW.id);
 	END;
@@ -2456,7 +2457,7 @@ function keepWorkFacts(conn: Database.Database): void {
 	for (const [name, type] of Object.entries(WORK_FACTS))
 		if (!has.has(name)) conn.exec(`ALTER TABLE works ADD COLUMN ${name} ${type}`);
 	const freed = (table: string) => `UPDATE ${table} SET cover_part = CASE
-		WHEN OLD.hidden = 1 OR (OLD.public = 0 AND EXISTS (SELECT 1 FROM roots WHERE id = OLD.root_id AND hidden = 1))
+		WHEN (SELECT ${hiddenOf('OLD', 'r')} FROM (SELECT 1) LEFT JOIN roots r ON r.id = OLD.root_id)
 		THEN -1 ELSE NULL END WHERE cover_part = OLD.id;`;
 	conn.exec(`
 	CREATE TABLE IF NOT EXISTS works_ended (

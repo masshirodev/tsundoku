@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { climb } from '$lib/server/db';
 import { KINDS } from '$lib/library/kinds';
+import { HIDDEN_SQL, VISIBLE_SQL } from '$lib/server/visibility';
 
 /**
  * Migrations that move data, run against a database stopped at the one before,
@@ -2131,5 +2132,238 @@ describe('migration 103: the decisions settled together', () => {
 		expect(conn.prepare(`SELECT keep, batch FROM dupe_decisions`).all()).toEqual([
 			{ keep: 1, batch: null }
 		]);
+	});
+});
+
+describe('the hidden rule in the highlight and Work-cover triggers, built from visibility.ts', () => {
+	/** The eight triggers' text as rungs 72 and 94 wrote it: history, copied as it shipped. */
+	const OLD_TRIGGERS: Record<string, string> = {
+		highlights_entry_moved: `CREATE TRIGGER highlights_entry_moved AFTER UPDATE OF series_id ON entries
+			WHEN NEW.series_id IS NOT OLD.series_id
+		BEGIN
+			UPDATE highlights SET series_id = NEW.series_id,
+				origin_key = (SELECT origin_key FROM series WHERE id = NEW.series_id),
+				hidden = COALESCE((SELECT CASE WHEN s.hidden = 1 OR (r.hidden = 1 AND s.public = 0) THEN 1 ELSE 0 END
+					FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = NEW.series_id), hidden)
+			WHERE entry_id = NEW.id;
+		END;`,
+		highlights_moved: `CREATE TRIGGER highlights_moved AFTER UPDATE OF series_id ON highlights
+			WHEN NEW.series_id IS NOT NULL AND NEW.series_id IS NOT OLD.series_id
+		BEGIN
+			UPDATE highlights SET
+				origin_key = (SELECT origin_key FROM series WHERE id = NEW.series_id),
+				hidden = COALESCE((SELECT CASE WHEN s.hidden = 1 OR (r.hidden = 1 AND s.public = 0) THEN 1 ELSE 0 END
+					FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = NEW.series_id), hidden)
+			WHERE id = NEW.id;
+		END;`,
+		highlights_series_rekeyed: `CREATE TRIGGER highlights_series_rekeyed AFTER UPDATE OF origin_key ON series
+			WHEN NEW.origin_key IS NOT NULL AND NEW.origin_key IS NOT OLD.origin_key
+		BEGIN
+			UPDATE highlights SET origin_key = NEW.origin_key WHERE series_id = NEW.id;
+			UPDATE highlights SET series_id = NEW.id, state = 'orphan_entry', rejoin = 1,
+				hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0) THEN 1 ELSE 0 END
+					FROM roots r WHERE r.id = NEW.root_id)
+			WHERE series_id IS NULL AND origin_key = NEW.origin_key AND NEW.in_library = 1;
+			UPDATE highlights SET entry_id = (SELECT e.id FROM entries e WHERE e.series_id = NEW.id
+					AND COALESCE(e.episode_number, e.position) = highlights.number AND e.season IS highlights.season
+					ORDER BY e.id LIMIT 1),
+				state = 'ok', rejoin = 0, orphaned_at = NULL
+			WHERE rejoin = 1 AND entry_id IS NULL AND series_id = NEW.id AND EXISTS (SELECT 1 FROM entries e
+				WHERE e.series_id = NEW.id AND COALESCE(e.episode_number, e.position) = highlights.number
+					AND e.season IS highlights.season);
+		END;`,
+		highlights_series_back: `CREATE TRIGGER highlights_series_back AFTER INSERT ON series
+			WHEN NEW.origin_key IS NOT NULL AND NEW.in_library = 1
+		BEGIN
+			UPDATE highlights SET series_id = NEW.id, state = 'orphan_entry', rejoin = 1,
+				hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0) THEN 1 ELSE 0 END
+					FROM roots r WHERE r.id = NEW.root_id)
+			WHERE series_id IS NULL AND origin_key = NEW.origin_key;
+			UPDATE highlights SET entry_id = (SELECT e.id FROM entries e WHERE e.series_id = NEW.id
+					AND COALESCE(e.episode_number, e.position) = highlights.number AND e.season IS highlights.season
+					ORDER BY e.id LIMIT 1),
+				state = 'ok', rejoin = 0, orphaned_at = NULL
+			WHERE rejoin = 1 AND entry_id IS NULL AND series_id = NEW.id AND EXISTS (SELECT 1 FROM entries e
+				WHERE e.series_id = NEW.id AND COALESCE(e.episode_number, e.position) = highlights.number
+					AND e.season IS highlights.season);
+		END;`,
+		highlights_series_added: `CREATE TRIGGER highlights_series_added AFTER UPDATE OF in_library ON series
+			WHEN NEW.in_library = 1 AND OLD.in_library = 0 AND NEW.origin_key IS NOT NULL
+		BEGIN
+			UPDATE highlights SET series_id = NEW.id, state = 'orphan_entry', rejoin = 1,
+				hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0) THEN 1 ELSE 0 END
+					FROM roots r WHERE r.id = NEW.root_id)
+			WHERE series_id IS NULL AND origin_key = NEW.origin_key;
+			UPDATE highlights SET entry_id = (SELECT e.id FROM entries e WHERE e.series_id = NEW.id
+					AND COALESCE(e.episode_number, e.position) = highlights.number AND e.season IS highlights.season
+					ORDER BY e.id LIMIT 1),
+				state = 'ok', rejoin = 0, orphaned_at = NULL
+			WHERE rejoin = 1 AND entry_id IS NULL AND series_id = NEW.id AND EXISTS (SELECT 1 FROM entries e
+				WHERE e.series_id = NEW.id AND COALESCE(e.episode_number, e.position) = highlights.number
+					AND e.season IS highlights.season);
+		END;`,
+		highlights_series_hidden: `CREATE TRIGGER highlights_series_hidden AFTER UPDATE OF hidden, public, root_id ON series
+		BEGIN
+			UPDATE highlights SET hidden = (SELECT CASE WHEN NEW.hidden = 1 OR (r.hidden = 1 AND NEW.public = 0)
+				THEN 1 ELSE 0 END FROM roots r WHERE r.id = NEW.root_id)
+			WHERE series_id = NEW.id;
+		END;`,
+		highlights_root_hidden: `CREATE TRIGGER highlights_root_hidden AFTER UPDATE OF hidden ON roots
+		BEGIN
+			UPDATE highlights SET hidden = (SELECT CASE WHEN s.hidden = 1 OR (NEW.hidden = 1 AND s.public = 0)
+				THEN 1 ELSE 0 END FROM series s WHERE s.id = highlights.series_id)
+			WHERE series_id IN (SELECT id FROM series WHERE root_id = NEW.id);
+		END;`,
+		series_deleted_frees_cover: `CREATE TRIGGER series_deleted_frees_cover BEFORE DELETE ON series
+		BEGIN
+			UPDATE works SET cover_part = CASE
+			WHEN OLD.hidden = 1 OR (OLD.public = 0 AND EXISTS (SELECT 1 FROM roots WHERE id = OLD.root_id AND hidden = 1))
+			THEN -1 ELSE NULL END WHERE cover_part = OLD.id;
+			UPDATE works_ended SET cover_part = CASE
+			WHEN OLD.hidden = 1 OR (OLD.public = 0 AND EXISTS (SELECT 1 FROM roots WHERE id = OLD.root_id AND hidden = 1))
+			THEN -1 ELSE NULL END WHERE cover_part = OLD.id;
+		END;`
+	};
+
+	/**
+	 * A climbed database whose eight triggers are the new text, or the old one
+	 * put back in their place, with a hidden-able root (1), a spare root (2),
+	 * and the rows each trigger acts on.
+	 */
+	function world(old: boolean) {
+		const conn = new Database(':memory:');
+		climb(conn);
+		conn.pragma('foreign_keys = ON');
+		if (old)
+			for (const [name, sql] of Object.entries(OLD_TRIGGERS)) {
+				conn.exec(`DROP TRIGGER ${name}`);
+				conn.exec(sql);
+			}
+		conn.exec(`
+			INSERT INTO roots (id, name, path) VALUES (1, 'R', '/r'), (2, 'Gone', '/g');
+			INSERT INTO series (id, root_id, title, kind, added_at, origin_key) VALUES
+				(10, 1, 'S', 'manga', 1, 'k:10'), (20, 1, 'Other', 'manga', 1, 'k:20'),
+				(50, 1, 'Rekeyed', 'manga', 1, 'k:50'), (60, 2, 'In a root that goes', 'manga', 1, 'k:60');
+			INSERT INTO series (id, root_id, title, kind, added_at, origin_key, in_library) VALUES
+				(40, 1, 'Browsing', 'manga', 1, 'k:40', 0);
+			INSERT INTO entries (id, series_id, position, label, added_at) VALUES
+				(100, 10, 1, 'Ch. 1', 1), (200, 20, 1, 'Ch. 1', 1);
+		`);
+		const hl = conn.prepare(
+			`INSERT INTO highlights (id, kind, series_id, entry_id, origin_key, number, series_title, series_kind, made_at)
+			VALUES (?, 'page', ?, ?, ?, 1, 'S', 'manga', 1)`
+		);
+		hl.run(1, 20, 200, 'k:20'); // moves with its entry
+		hl.run(2, 20, null, 'k:20'); // moved by itself
+		hl.run(3, 10, 100, 'k:10'); // follows its series' and root's flags
+		hl.run(4, null, null, 'k:30'); // finds a series made later
+		hl.run(5, null, null, 'k:40'); // finds a browsing record ADDed
+		hl.run(6, null, null, 'k:51'); // finds a series re-keyed to its key
+		return conn;
+	}
+
+	/** Every trigger fired once with the series' and root's flags at `f`; what each wrote. */
+	function run(old: boolean, f: { sh: number; pub: number; rh: number; cover: boolean }) {
+		const conn = world(old);
+		const seen: unknown[] = [];
+		const read = () =>
+			seen.push(
+				conn.prepare(`SELECT id, hidden FROM highlights ORDER BY id`).all(),
+				conn.prepare(`SELECT id, cover_part FROM works ORDER BY id`).all(),
+				conn.prepare(`SELECT name, cover_part FROM works_ended ORDER BY name`).all()
+			);
+		const flags = (id: number) =>
+			conn.prepare(`UPDATE series SET hidden = ?, public = ? WHERE id = ?`).run(f.sh, f.pub, id);
+		// The root first, then the series: highlights_root_hidden, then highlights_series_hidden.
+		conn.prepare(`UPDATE roots SET hidden = ? WHERE id IN (1, 2)`).run(f.rh);
+		read();
+		for (const id of [10, 20, 40, 50, 60]) flags(id);
+		read();
+		// The root turned the other way and back: highlights_root_hidden over set flags.
+		conn.prepare(`UPDATE roots SET hidden = ? WHERE id = 1`).run(1 - f.rh);
+		read();
+		conn.prepare(`UPDATE roots SET hidden = ? WHERE id = 1`).run(f.rh);
+		read();
+		conn.exec(`UPDATE entries SET series_id = 10 WHERE id = 200`); // highlights_entry_moved
+		conn.exec(`UPDATE highlights SET series_id = 10 WHERE id = 2`); // highlights_moved
+		read();
+		conn
+			.prepare(
+				`INSERT INTO series (id, root_id, title, kind, added_at, origin_key, hidden, public)
+				VALUES (30, 1, 'Back', 'manga', 1, 'k:30', ?, ?)`
+			)
+			.run(f.sh, f.pub); // highlights_series_back
+		conn.exec(`UPDATE series SET in_library = 1 WHERE id = 40`); // highlights_series_added
+		conn.exec(`UPDATE series SET origin_key = 'k:51' WHERE id = 50`); // highlights_series_rekeyed
+		read();
+		// A Work's cover taken from a part, then the part deleted: series_deleted_frees_cover.
+		conn.exec(
+			`INSERT INTO works (id, name, created_at, order_mode, cover_part) VALUES
+				(1, 'W', 1, 'hand', ${f.cover ? 10 : 'NULL'}), (2, 'Gone root', 2, 'hand', ${f.cover ? 60 : 'NULL'});
+			INSERT INTO works_ended (created_at, name, ended_at, cover_part) VALUES
+				(1, 'Ended', 1, ${f.cover ? 10 : 'NULL'}), (2, 'Ended gone root', 1, ${f.cover ? 60 : 'NULL'});`
+		);
+		conn.exec(`DELETE FROM series WHERE id = 10`);
+		// A root deleted takes its series by cascade: the trigger runs with no root row to read.
+		conn.exec(`DELETE FROM roots WHERE id = 2`);
+		read();
+		conn.close();
+		return seen;
+	}
+
+	it('reads every column it builds on as NOT NULL', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		const notNull = (table: string, column: string) =>
+			(conn.pragma(`table_info(${table})`) as { name: string; notnull: number }[]).find(
+				(c) => c.name === column
+			)?.notnull;
+		expect([
+			notNull('series', 'hidden'),
+			notNull('series', 'public'),
+			notNull('roots', 'hidden')
+		]).toEqual([1, 1, 1]);
+		// VISIBLE_SQL is its own text: for every value of the three NOT NULL flags it is HIDDEN_SQL's complement.
+		for (const sh of [0, 1])
+			for (const pub of [0, 1])
+				for (const rh of [0, 1]) {
+					const row = conn
+						.prepare(
+							`SELECT ${HIDDEN_SQL} AS h, ${VISIBLE_SQL} AS v FROM (SELECT ? AS hidden, ? AS public) s, (SELECT ? AS hidden) r`
+						)
+						.get(sh, pub, rh) as { h: number; v: number };
+					expect(row.h + row.v, `${sh}${pub}${rh}`).toBe(1);
+				}
+		conn.close();
+	});
+
+	it('writes the same hidden flags and cover marks as the shipped text, for every series, root and cover', () => {
+		let sawHidden = false;
+		let sawFreed = false;
+		for (const sh of [0, 1])
+			for (const pub of [0, 1])
+				for (const rh of [0, 1])
+					for (const cover of [false, true]) {
+						const f = { sh, pub, rh, cover };
+						const was = run(true, f);
+						expect(run(false, f), JSON.stringify(f)).toEqual(was);
+						const text = JSON.stringify(was);
+						if (text.includes('"hidden":1')) sawHidden = true;
+						if (text.includes('"cover_part":-1')) sawFreed = true;
+					}
+		// The matrix reached both answers of each rule, so equal is not equal-and-empty.
+		expect([sawHidden, sawFreed]).toEqual([true, true]);
+	});
+
+	it('is the text a fresh climb stores: the new rule, not the old', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		const sql = (name: string) =>
+			conn.prepare(`SELECT sql FROM sqlite_master WHERE name = ?`).pluck().get(name) as string;
+		for (const name of Object.keys(OLD_TRIGGERS)) {
+			expect(sql(name), name).not.toEqual(OLD_TRIGGERS[name].replace(/;$/, ''));
+			expect(sql(name), name).toMatch(/\.hidden = 1 OR \(\w+\.hidden = 1 AND \w+\.public = 0\)\)/);
+		}
+		conn.close();
 	});
 });
