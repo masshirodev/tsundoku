@@ -256,9 +256,10 @@ deleted. `tests/migrations-db.spec.ts` proves the cascade; the merge spec adds
 a series and a Work between merge and undo and watches both come back.
 
 **A placeholder series' id is no series, with reveal on as off.**
-`/series/<id>` answers it 404, and so does every form posted to it (the
-route's `load` and `target()` ask `reserve_at` before anything else), the
-same 404 as an id nothing holds. Not a redirect to the show: the show may be
+`/series/<id>` answers it 404, and so does every form posted to it and every
+other route that takes a series by id (the route guard, `seenSeriesOr404` in
+`src/lib/server/seen.ts`, asks `reserve_at` before anything else; LIBRARY.md,
+"Hidden means hidden"), the same 404 as an id nothing holds. Not a redirect to the show: the show may be
 hidden, and a redirect would have to check it is visible under the current
 reveal first, or `/series/<absorbed id>` becomes a way to learn a hidden
 show's id. Before this the page's 404 rested on the browsing-record branch
