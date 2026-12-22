@@ -166,7 +166,8 @@ test.describe('two quick taps on a tile', () => {
 
 	/**
 	 * Hold the first POST of the library's `?/<action>` until `release()`;
-	 * every later one is aborted (the wire losing the newest tap). Counts the
+	 * every later one fails (answered 500: an aborted one would wait on the
+	 * device instead, doc/OFFLINE.md, "Saves on it"). Counts the
 	 * answers the page got, and the most saves it had out at once.
 	 */
 	async function holdFirst(
@@ -189,7 +190,7 @@ test.describe('two quick taps on a tile', () => {
 				await held;
 				return route.continue();
 			}
-			return after === 'abort' ? route.abort() : route.continue();
+			return after === 'abort' ? route.fulfill({ status: 500 }) : route.continue();
 		});
 		page.on('requestfinished', (r) => {
 			if (isAction(new URL(r.url()))) answered++;
@@ -326,7 +327,9 @@ test.describe('two quick taps on a tile', () => {
 		const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
 		let posts = 0;
 		let firstAnswered = false;
-		await page.route(isFav, (route) => (++posts === 1 ? route.continue() : route.abort()));
+		await page.route(isFav, (route) =>
+			++posts === 1 ? route.continue() : route.fulfill({ status: 500 })
+		);
 		page.on('requestfinished', (r) => {
 			if (isFav(new URL(r.url()))) firstAnswered = true;
 		});
@@ -410,7 +413,9 @@ test.describe('two quick taps on a tile', () => {
 		const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
 		let posts = 0;
 		let firstAnswered = false;
-		await page.route(isFav, (route) => (++posts === 1 ? route.continue() : route.abort()));
+		await page.route(isFav, (route) =>
+			++posts === 1 ? route.continue() : route.fulfill({ status: 500 })
+		);
 		page.on('requestfinished', (r) => {
 			if (isFav(new URL(r.url()))) firstAnswered = true;
 		});
@@ -621,7 +626,9 @@ test.describe('two quick taps on a tile', () => {
 		// band is the mark that everything the first turned sent is in.
 		const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
 		let posts = 0;
-		await page.route(isFav, (route) => (++posts === 1 ? route.continue() : route.abort()));
+		await page.route(isFav, (route) =>
+			++posts === 1 ? route.continue() : route.fulfill({ status: 500 })
+		);
 		await fav.click();
 		await expect(fav).toHaveAttribute('aria-pressed', 'true');
 		await fav.click();
@@ -677,7 +684,7 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		await page.route(isAction, (route) => {
 			if (!first) return route.continue();
 			first = false;
-			return route.abort();
+			return route.fulfill({ status: 500 });
 		});
 		return () => page.unroute(isAction);
 	}
@@ -689,7 +696,7 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 	 */
 	async function loseAll(page: Page, action: 'favourite' | 'rate') {
 		const isAction = (u: URL) => u.pathname === '/' && u.search === `?/${action}`;
-		await page.route(isAction, (route) => route.abort());
+		await page.route(isAction, (route) => route.fulfill({ status: 500 }));
 		return () => page.unroute(isAction);
 	}
 
@@ -752,7 +759,7 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		// so this one sends 4 -- neither the seed's 0 nor the lost 6.
 		const isRate = (u: URL) => u.pathname === '/' && u.search === '?/rate';
 		let lose = true;
-		await page.route(isRate, (route) => (lose ? route.abort() : route.continue()));
+		await page.route(isRate, (route) => (lose ? route.fulfill({ status: 500 }) : route.continue()));
 		const pick = async (name: string) => {
 			await rate.click();
 			await tile.getByRole('button', { name }).click();
@@ -948,7 +955,7 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		const held = new Promise<Route>((resolve) => (arrived = resolve));
 		await page.route(isAction, (route) => {
 			const step = script.shift();
-			if (step === 'lose') return route.abort();
+			if (step === 'lose') return route.fulfill({ status: 500 });
 			if (step === 'hold') return arrived(route);
 			return route.continue();
 		});
@@ -1076,10 +1083,10 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		await expect(favC).not.toHaveClass(/unsaved/);
 		await expect(favA).toHaveClass(/unsaved/);
 
-		const lost = page.waitForEvent('requestfailed', {
-			predicate: (r) => new URL(r.url()).search === '?/favourite'
-		});
-		await retry.abort();
+		const lost = page.waitForResponse(
+			(r) => new URL(r.url()).search === '?/favourite' && r.status() === 500
+		);
+		await retry.fulfill({ status: 500 });
 		await lost;
 		await expect(band).toHaveCount(1);
 		await expect(favA).toHaveAttribute('aria-pressed', flip(wasA));
@@ -1118,7 +1125,7 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		const tile = page.locator('.grid .tile', { hasText: TITLE });
 		const isSeriesFav = (u: URL) =>
 			/^\/series\/\d+$/.test(u.pathname) && u.search === '?/favourite';
-		await page.route(isSeriesFav, (route) => route.abort());
+		await page.route(isSeriesFav, (route) => route.fulfill({ status: 500 }));
 		const noTileFav = await loseAll(page, 'favourite');
 		// The series screen's own words name no tile.
 		const seriesBand = page
@@ -1328,15 +1335,15 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 			const visible = page.locator('.grid .tile', { hasText: VISIBLE });
 			await expect(visible.getByText('HIDDEN', { exact: true })).toHaveCount(0);
 
-			// Aborted for the whole case, so the nudge HIDE AGAIN causes loses too.
+			// Failing for the whole case, so the nudge HIDE AGAIN causes fails too.
 			let favsLost = 0;
 			const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
 			const isRate = (u: URL) => u.pathname === '/' && u.search === '?/rate';
 			await page.route(isFav, (route) => {
 				favsLost++;
-				return route.abort();
+				return route.fulfill({ status: 500 });
 			});
-			await page.route(isRate, (route) => route.abort());
+			await page.route(isRate, (route) => route.fulfill({ status: 500 }));
 
 			const fav = hidden.getByRole('button', { name: 'Favourite' });
 			const word = (await fav.getAttribute('aria-pressed')) === 'true' ? 'UNFAV' : 'FAV';
@@ -1418,7 +1425,7 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		const fav = tile.getByRole('button', { name: 'Favourite' });
 		const word = (await fav.getAttribute('aria-pressed')) === 'true' ? 'UNFAV' : 'FAV';
 		const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
-		await page.route(isFav, (route) => route.abort());
+		await page.route(isFav, (route) => route.fulfill({ status: 500 }));
 		await fav.click();
 		const band = page.locator('[role="alert"]');
 		const named = `${word} NOT SAVED · ${TITLE.toUpperCase()}`;
@@ -1466,7 +1473,7 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
 		await page.route(isFav, async (route) => {
 			await lost;
-			await route.abort();
+			await route.fulfill({ status: 500 });
 		});
 		const asked = page.waitForRequest((r) => isFav(new URL(r.url())));
 		await fav.click();
@@ -2431,7 +2438,7 @@ test.describe('a failed save’s band pushes sheets and the bulk bar up', () => 
 
 	/** One FAV lost, as a dropped connection loses it: its band is up. */
 	async function raiseBand(page: Page) {
-		await page.route(isFav, (route) => route.abort());
+		await page.route(isFav, (route) => route.fulfill({ status: 500 }));
 		await page.goto('/?shelf=all&sort=title');
 		const tile = page.locator('.grid .tile', { hasText: VISIBLE });
 		await expect(tile).toBeVisible();

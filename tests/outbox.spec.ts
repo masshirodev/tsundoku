@@ -286,3 +286,133 @@ describe('mayQueue', () => {
 		expect(mayQueue({ incognito: true })).toBe(false);
 	});
 });
+
+describe('saves on the outbox', () => {
+	/** The form each POST carried, by URL. */
+	let posted: { url: string; fields: Record<string, string> }[];
+	let reply: (url: string) => Response | Promise<Response>;
+	beforeEach(() => {
+		posted = [];
+		reply = () => json({ type: 'success', status: 204 });
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init: RequestInit) => {
+				posted.push({
+					url,
+					fields: Object.fromEntries(init.body as FormData) as Record<string, string>
+				});
+				return reply(url);
+			})
+		);
+	});
+	async function loadSaves() {
+		const store = memory();
+		const outbox = await import('$lib/cache/outbox');
+		const saves = await import('$lib/cache/pending-saves');
+		outbox.useOutboxStore(store);
+		return { outbox, saves, store };
+	}
+
+	it('one item per field: a later save replaces the waiting one, so FAV on then off sends one, the last', async () => {
+		const { outbox, saves, store } = await loadSaves();
+		expect(await saves.queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {})).toBe(
+			true
+		);
+		expect(await saves.queueSave('fav:5', '/series/5?/favourite', { form: { on: '0' } }, {})).toBe(
+			true
+		);
+		expect(
+			await saves.queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {})
+		).toBe(true);
+		expect([...store.items.keys()].sort()).toEqual(['save:fav:5', 'save:rating:5']);
+		await outbox.flushOutbox();
+		expect(posted).toEqual([
+			{ url: '/series/5?/favourite', fields: { on: '0' } },
+			{ url: '/series/5?/rate', fields: { rating: '4' } }
+		]);
+		expect(store.items.size).toBe(0);
+	});
+
+	it('taken back, it is never sent', async () => {
+		const { outbox, saves, store } = await loadSaves();
+		await saves.queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+		await saves.takeBackSave('rating:5');
+		await outbox.flushOutbox();
+		expect(posted).toEqual([]);
+		expect(store.items.size).toBe(0);
+	});
+
+	it('a NEW SHELF never waits: sent twice it would make two shelves; a chip of one that exists does', async () => {
+		const { saves, store } = await loadSaves();
+		expect(
+			await saves.queueSave('shelf:5:new', '/series/5?/shelf', { form: { name: 'Later' } }, {})
+		).toBe(false);
+		expect(
+			await saves.queueSave(
+				'shelf:5:3',
+				'/series/5?/shelf',
+				{ form: { collection: '3', on: '1' } },
+				{}
+			)
+		).toBe(true);
+		expect([...store.items.keys()]).toEqual(['save:shelf:5:3']);
+	});
+
+	it('a hidden series, reveal or incognito never leaves a save waiting', async () => {
+		const { saves, store } = await loadSaves();
+		for (const facts of [{ hidden: true }, { reveal: true }, { incognito: true }])
+			expect(
+				await saves.queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, facts)
+			).toBe(false);
+		expect(store.items.size).toBe(0);
+	});
+
+	it('reads an action’s answer: a redirect is taken, its 404 and its failure are refused and kept to be told, the rest wait', async () => {
+		const { outbox, saves, store } = await loadSaves();
+		const answers: Record<string, () => Response | Promise<Response>> = {
+			// HIDE with reveal off ends on the library.
+			'/series/1?/hide': () => json({ type: 'redirect', status: 303, location: '/' }),
+			// `target()`'s error(404): the series gone, or hidden since.
+			'/series/2?/rate': () => json({ type: 'error', error: { message: 'not found' } }, 404),
+			// An action's own `fail(400)`: answered 200, with its status inside.
+			'/series/3?/rate': () => json({ type: 'failure', status: 400, data: '[]' }),
+			// The workstation's own failure, and no answer: both wait.
+			'/series/4?/rate': () => new Response('down', { status: 503 }),
+			'/series/6?/rate': () => Promise.reject(new TypeError('offline'))
+		};
+		reply = (url) => answers[url]();
+		await saves.queueSave('hide:1', '/series/1?/hide', { form: { on: '1' } }, {});
+		for (const id of [2, 3, 4, 6])
+			await saves.queueSave(`rating:${id}`, `/series/${id}?/rate`, { form: { rating: '2' } }, {});
+		const told: string[][] = [];
+		outbox.onOutboxChange((c) => c.refused.length && told.push(c.refused.map((r) => r.key)));
+		// A computer's pass ends at the first that waits; each pass after takes the next.
+		for (let i = 0; i < 3; i++) await outbox.flushOutbox();
+		const left = Object.fromEntries(
+			[...store.items.values()].map((i) => [i.key, { refused: i.refused, tries: i.tries }])
+		);
+		expect(left).toEqual({
+			'save:rating:2': { refused: 'gone', tries: 0 },
+			'save:rating:3': { refused: 'refused', tries: 0 },
+			'save:rating:4': { refused: null, tries: 3 },
+			// Behind the one that waits: never asked yet.
+			'save:rating:6': { refused: null, tries: 0 }
+		});
+		expect(told.flat().sort()).toEqual(['save:rating:2', 'save:rating:3']);
+		expect((await saves.savesOnOutbox()).filter((s) => s.refused)).toHaveLength(2);
+		await saves.forgetRefusedSaves();
+		expect([...store.items.keys()].sort()).toEqual(['save:rating:4', 'save:rating:6']);
+	});
+
+	it('a HIDE answered 404 went: the series is hidden already (one sent again) or gone, and nothing is told', async () => {
+		const { outbox, saves, store } = await loadSaves();
+		reply = () => json({ type: 'error', error: { message: 'not found' } }, 404);
+		await saves.queueSave('hide:7', '/series/7?/hide', { form: { on: '1' } }, {});
+		const told: string[] = [];
+		outbox.onOutboxChange((c) => told.push(...c.refused.map((r) => r.key)));
+		await outbox.flushOutbox();
+		expect(posted).toHaveLength(1);
+		expect(store.items.size).toBe(0);
+		expect(told).toEqual([]);
+	});
+});

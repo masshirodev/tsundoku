@@ -159,6 +159,44 @@ describe('the queue', () => {
 		expect(await refusedHighlights()).toEqual([]);
 	});
 
+	it('a rating, FAV, a shelf and HIDE wait beside the highlights, and all go oldest first', async () => {
+		const { queueSave } = await import('$lib/cache/pending-saves');
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(100);
+			await queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+			await queueHighlight(page(1), 150);
+			vi.setSystemTime(200);
+			await queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+			vi.setSystemTime(300);
+			await queueSave('shelf:5:3', '/series/5?/shelf', { form: { collection: '3', on: '1' } }, {});
+			await queueHighlight(page(2), 350);
+			vi.setSystemTime(400);
+			await queueSave('hide:5', '/series/5?/hide', { form: {} }, {});
+		} finally {
+			vi.useRealTimers();
+		}
+		const order: string[] = [];
+		fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+			if (url.startsWith('/api/highlights')) {
+				order.push(`page ${(JSON.parse(String(init.body)) as { page: number }).page}`);
+				return answer(201);
+			}
+			order.push(url);
+			return new Response(JSON.stringify({ type: url.endsWith('hide') ? 'redirect' : 'success' }));
+		});
+		await flushHighlights();
+		expect(order).toEqual([
+			'/series/5?/rate',
+			'page 1',
+			'/series/5?/favourite',
+			'/series/5?/shelf',
+			'page 2',
+			'/series/5?/hide'
+		]);
+		expect(store.items.size).toBe(0);
+	});
+
 	it('two presses are one item, and ask nothing of the workstation', async () => {
 		await queueHighlight(page(1), 10);
 		await queueHighlight(page(1), 20);

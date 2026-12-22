@@ -153,7 +153,7 @@ const band = (page: Page) => page.locator('[role="alert"]');
 
 /** One rating lost on the series screen, as a dropped connection loses it. */
 async function raiseRating(page: Page) {
-	await page.route('**/series/*?/rate', (route) => route.abort());
+	await page.route('**/series/*?/rate', (route) => route.fulfill({ status: 500 }));
 	const panel = page.getByRole('region', { name: 'About this series' });
 	await panel.getByRole('button', { name: 'Rate 4 of 10' }).click();
 	await expect(band(page)).toHaveCount(1);
@@ -163,7 +163,7 @@ async function raiseRating(page: Page) {
 /** One FAV lost on a library tile: the band rides along to the next screen in memory. */
 const isFav = (u: URL) => u.pathname === '/' && u.search === '?/favourite';
 async function raiseFav(page: Page) {
-	await page.route(isFav, (route) => route.abort());
+	await page.route(isFav, (route) => route.fulfill({ status: 500 }));
 	await page.goto('/?shelf=all&sort=title');
 	const tile = page.locator('.grid .tile', { hasText: 'Hoshi no Umi no Tabibito' });
 	await expect(tile).toBeVisible();

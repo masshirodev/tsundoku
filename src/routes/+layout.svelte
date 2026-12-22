@@ -99,6 +99,11 @@
 			});
 	});
 
+	// Saves waiting on the device (doc/OFFLINE.md, "Saves on it"): their marks
+	// and bands follow the outbox in every tab, and a screen whose save was
+	// sent, or refused, is read again to draw what is stored.
+	onMount(() => saves.watch(() => refreshInBackground()));
+
 	// What the device keeps of a series hidden since (or deleted) goes
 	// (src/lib/cache/sweep.ts; doc/OFFLINE.md): asked on opening, on coming
 	// back online, and after every screen change or reload of its data, which

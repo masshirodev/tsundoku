@@ -1,5 +1,12 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { postAction, saves, type FailedSave } from '../src/lib/saves.svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { formSave, postAction, saveAction, saves, type FailedSave } from '../src/lib/saves.svelte';
+import {
+	flushOutbox,
+	useOutboxStore,
+	type OutboxItem,
+	type QueueStore
+} from '../src/lib/cache/outbox';
+import { queueSave } from '../src/lib/cache/pending-saves';
 import { ANSWER_MS } from '../src/lib/net/send';
 import { coverSaveKey } from '../src/lib/library/cover-menu';
 
@@ -316,5 +323,140 @@ describe('postAction', () => {
 		expect(await postAction('/?/favourite', { on: '1' })).toBe(true);
 		vi.stubGlobal('fetch', answer({ type: 'failure', status: 400 }));
 		expect(await postAction('/?/favourite', { on: '1' })).toBe(false);
+	});
+});
+
+describe('saves that wait on the device', () => {
+	let items: Map<string, OutboxItem>;
+	beforeEach(async () => {
+		items = new Map();
+		const store: QueueStore = {
+			all: async () => [...items.values()],
+			get: async (k) => items.get(k),
+			put: async (i) => void items.set(i.key, structuredClone(i)),
+			remove: async (k) => void items.delete(k)
+		};
+		useOutboxStore(store);
+		await saves.reread();
+	});
+	afterEach(async () => {
+		vi.unstubAllGlobals();
+		items.clear();
+		await saves.reread();
+	});
+	const nobody = () => vi.fn(async () => Promise.reject(new TypeError('offline')));
+	const answers = (body: unknown) =>
+		vi.fn(
+			async () =>
+				new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
+		);
+
+	it('a save nobody answers waits; one answered with a failure, or one that may leave nothing, does not', async () => {
+		vi.stubGlobal('fetch', nobody());
+		expect(await saveAction('rating:5', '/series/5?/rate', { rating: '4' }, {})).toBe('queued');
+		expect([...items.keys()]).toEqual(['save:rating:5']);
+		expect(
+			await saveAction('fav:5', '/series/5?/favourite', { on: '1' }, { incognito: true })
+		).toBe(false);
+		vi.stubGlobal('fetch', answers({ type: 'failure', status: 400 }));
+		expect(await saveAction('fav:6', '/series/6?/favourite', { on: '1' }, {})).toBe(false);
+		expect([...items.keys()]).toEqual(['save:rating:5']);
+	});
+
+	it('a newer save of the field takes the waiting one back first', async () => {
+		vi.stubGlobal('fetch', nobody());
+		await saveAction('rating:5', '/series/5?/rate', { rating: '4' }, {});
+		vi.stubGlobal('fetch', answers({ type: 'success', status: 204 }));
+		expect(await saveAction('rating:5', '/series/5?/rate', { rating: '2' }, {})).toBe(true);
+		expect(items.size).toBe(0);
+	});
+
+	it("an enhanced form's save waits only when no answer came, and a newer one takes it back", async () => {
+		const url = '/series/5?/shelf';
+		const fields = { collection: '3', on: '1' };
+		// enhance's result for a POST that got no answer: an error with no status.
+		const unanswered = { type: 'error', error: new TypeError('offline') } as const;
+		expect(await formSave('shelf:5:3')(unanswered, url, fields, {})).toBe('queued');
+		expect(items.get('save:shelf:5:3')).toMatchObject({ url, body: fields });
+		expect(saves.waitingValue('shelf:5:3')).toEqual(fields);
+		// Answered: the workstation speaking, never queued.
+		expect(
+			await formSave('hide:5')(
+				{ type: 'error', status: 500, error: 'x' },
+				'/series/5?/hide',
+				{ on: '1' },
+				{}
+			)
+		).toBe(false);
+		expect(
+			await formSave('shelf:5:4')(
+				{ type: 'failure', status: 400 },
+				url,
+				{ collection: '4', on: '1' },
+				{}
+			)
+		).toBe(false);
+		// Hidden, reveal or incognito: nothing waits.
+		expect(
+			await formSave('hide:6')(unanswered, '/series/6?/hide', { on: '1' }, { reveal: true })
+		).toBe(false);
+		expect([...items.keys()]).toEqual(['save:shelf:5:3']);
+		// A newer tap on the chip, answered: the waiting one is gone before it lands.
+		const settle = formSave('shelf:5:3');
+		expect(await settle({ type: 'success', status: 204 }, url, { ...fields, on: '0' }, {})).toBe(
+			true
+		);
+		expect(items.size).toBe(0);
+		// HIDE answers a redirect with reveal off: taken.
+		expect(
+			await formSave('hide:5')(
+				{ type: 'redirect', status: 303, location: '/' },
+				'/series/5?/hide',
+				{ on: '1' },
+				{}
+			)
+		).toBe(true);
+	});
+
+	it('PUT BACK takes the waiting save off the outbox before it puts the value back', async () => {
+		await queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+		await saves.reread();
+		expect(saves.unsaved('rating:5')).toBe(true);
+		let waitedThen: boolean | null = null;
+		const putBack = vi.fn(() => (waitedThen = items.has('save:rating:5')));
+		saves.fail(failure('rating:5', { waits: true, putBack }));
+		await saves.putBack('rating:5');
+		expect(putBack).toHaveBeenCalledOnce();
+		expect(waitedThen).toBe(false);
+		expect(saves.unsaved('rating:5')).toBe(false);
+		// Nothing is left for a pass to send after the value was put back.
+		vi.stubGlobal('fetch', answers({ type: 'success', status: 204 }));
+		await flushOutbox();
+		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('after a reload, a waiting save still marks its field and has its band, worded from the item', async () => {
+		await queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+		await saves.reread();
+		expect(saves.failed).toEqual([]);
+		expect(saves.unsaved('fav:5')).toBe(true);
+		expect(saves.waitingValue('fav:5')).toEqual({ on: '1' });
+		const band = saves.bands.find((b) => b.key === 'fav:5')!;
+		expect(band).toMatchObject({ what: 'FAV NOT SAVED', waits: true });
+		// The same band while the item is the same: a redraw scrolls nothing.
+		expect(saves.bands.find((b) => b.key === 'fav:5')).toBe(band);
+	});
+
+	it('a waiting band goes once the outbox has sent it, after the screen is read again', async () => {
+		const order: string[] = [];
+		saves.watch(async () => void order.push('reload'));
+		vi.stubGlobal('fetch', nobody());
+		await saveAction('fav:5', '/series/5?/favourite', { on: '1' }, {});
+		saves.fail(failure('fav:5', { waits: true, done: () => order.push('done') }));
+		vi.stubGlobal('fetch', answers({ type: 'success', status: 204 }));
+		await flushOutbox();
+		await vi.waitFor(() => expect(order).toEqual(['reload', 'done']));
+		expect(keys()).toEqual([]);
+		expect(saves.unsaved('fav:5')).toBe(false);
 	});
 });

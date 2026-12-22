@@ -1,11 +1,35 @@
 import { untrack } from 'svelte';
+import type { ActionResult } from '@sveltejs/kit';
 import { send } from '$lib/net/send';
+import { editionHere } from '$lib/web/room';
+import { m } from '$lib/paraglide/messages';
+import { onOutboxChange } from '$lib/cache/outbox';
+import type { PrivacyFacts } from '$lib/cache/privacy';
+import {
+	flushSaves,
+	forgetRefusedSaves,
+	holdSave,
+	queueSave,
+	saveInit,
+	savesOnOutbox,
+	saveKeyOf,
+	takeBackSave,
+	type SaveBody
+} from '$lib/cache/pending-saves';
+import type { Saved } from '$lib/serial-saves';
 /**
  * Writes that failed (doc/WAITING.md). A write shows its result at once and
  * saves behind it. When the save doesn't go through, the new value stays --
  * drawn dashed, "not stored yet" -- and a band offers RETRY and PUT BACK. It
  * also tries again by itself with the next request that reaches the
  * workstation. The value only changes back when asked to.
+ *
+ * On the self-hosted app a save that got **no answer** waits on this device
+ * instead (`saveAction`; doc/OFFLINE.md, "Saves on it"): the outbox sends it
+ * when the workstation answers, in this tab or another. Its band says so,
+ * RETRY sends now, and PUT BACK takes it off the outbox. What waits is read
+ * from the device (`waiting`), so the mark and the band come back after a
+ * reload and in every tab.
  *
  * Failures are held per save, so a second one never takes the first one's
  * way back. They live here, not on a page, so they outlive the
@@ -27,7 +51,31 @@ export type FailedSave = {
 	key: string;
 	retry: () => Promise<boolean>;
 	putBack: () => void;
+	/**
+	 * It got no answer and waits on this device, to be sent when the
+	 * workstation answers: RETRY sends what waits now, and PUT BACK takes it
+	 * off the outbox first.
+	 */
+	waits?: boolean;
+	/**
+	 * A waiting save was sent or refused (here or by another tab): the screen
+	 * has been read again, and lets go of the value it held.
+	 */
+	done?: () => void;
 };
+
+/** The band's words for a save that waits with no band of this tab's: from its key and fields, never a title. */
+function waitingWords(key: string, fields: Record<string, string>): string {
+	const [field] = key.split(':', 1);
+	if (field === 'fav')
+		return fields.on === '1' ? m.library_fav_not_saved() : m.library_unfav_not_saved();
+	if (field === 'rating') return m.library_rating_not_saved({ rating: fields.rating ?? '0' });
+	if (field === 'cover') return m.save_cover_not_saved();
+	if (field === 'shelf')
+		return fields.on === '1' ? m.save_shelf_on_not_saved() : m.save_shelf_off_not_saved();
+	if (field === 'hide') return m.save_hide_not_saved();
+	return m.save_change_not_saved();
+}
 
 class Saves {
 	/**
@@ -36,13 +84,57 @@ class Saves {
 	 * failure I retried?" can be asked by identity.
 	 */
 	failed = $state.raw<FailedSave[]>([]);
+	/**
+	 * What waits on the outbox, by key: the fields it sends. Read from the
+	 * device (`reread`), so it holds after a reload and in a second tab, where
+	 * `failed`, being memory, is empty.
+	 */
+	waiting = $state.raw<ReadonlyMap<string, Record<string, string>>>(new Map());
+	/** Saves the workstation refused since they waited (the series gone, or hidden since), not yet told. */
+	refused = $state(0);
 
 	/** Failures whose retry is out, so a nudge or a second tap does not double it. */
 	#out = new Set<FailedSave>();
 	/** Series this device hid since: a band about one says its words without the name. */
 	#unnamed = $state(new Set<number>());
+	/** When each band was raised, by count: a re-read begun before it can't say it went. */
+	#raised = new WeakMap<FailedSave, number>();
+	#raises = 0;
+	/** A band per waiting key with none of this tab's, kept while the item is the same. */
+	#rebuilt = new Map<string, { fields: Record<string, string>; band: FailedSave }>();
+	/** Reads the screen again (`refreshInBackground`), given by the layout. */
+	#reload: () => Promise<unknown> = async () => {};
+	#watching = false;
 
-	/** The band's words: `what`, and the tile's name while it may still be said. */
+	/**
+	 * Every band: this tab's, then one for each save that waits with none here
+	 * (made before a reload, or in another tab), worded from the item.
+	 */
+	get bands(): FailedSave[] {
+		const own = new Set(this.failed.map((f) => f.key));
+		const rebuilt: FailedSave[] = [];
+		for (const [key, fields] of this.waiting) {
+			if (own.has(key)) continue;
+			const had = this.#rebuilt.get(key);
+			if (had && had.fields === fields) {
+				rebuilt.push(had.band);
+				continue;
+			}
+			const band: FailedSave = {
+				what: waitingWords(key, fields),
+				putBackLabel: m.save_put_back(),
+				key,
+				waits: true,
+				retry: () => this.sendNow(key),
+				putBack: () => {}
+			};
+			this.#rebuilt.set(key, { fields, band });
+			rebuilt.push(band);
+		}
+		return [...this.failed, ...rebuilt];
+	}
+
+	/** The band's words, `what`, and the tile's name while it may still be said. */
 	words(f: FailedSave): string {
 		return f.about && !this.#unnamed.has(f.about.series) ? `${f.what} · ${f.about.name}` : f.what;
 	}
@@ -59,42 +151,116 @@ class Saves {
 	}
 
 	fail(f: FailedSave) {
+		this.#raised.set(f, ++this.#raises);
 		this.failed = [...this.failed.filter((x) => x.key !== f.key), f];
 	}
 
-	/** The control `key` holds a value that isn't stored. */
+	/** The control `key` holds a value that isn't stored: failed here, or waiting on the device. */
 	unsaved(key: string): boolean {
-		return this.failed.some((x) => x.key === key);
+		return this.failed.some((x) => x.key === key) || this.waiting.has(key);
+	}
+
+	/** The fields a save waiting for `key` sends (a value the screen draws, dashed), if one waits. */
+	waitingValue(key: string): Record<string, string> | undefined {
+		return this.waiting.get(key);
 	}
 
 	async retry(key: string) {
-		const f = this.failed.find((x) => x.key === key);
+		const f = this.bands.find((x) => x.key === key);
 		if (!f || this.#out.has(f)) return;
 		this.#out.add(f);
 		try {
 			// Only this failure: by the time it lands the list may hold others,
 			// or a newer failure of this same key, which still has its own say.
-			if (await f.retry()) this.failed = this.failed.filter((x) => x !== f);
+			// A waiting save's band goes once the outbox says it went, after the
+			// screen is read again (`watch`), so its value is never drawn stale.
+			if ((await f.retry()) && !f.waits) this.failed = this.failed.filter((x) => x !== f);
 		} finally {
 			this.#out.delete(f);
 		}
 	}
 
-	putBack(key: string) {
-		const f = this.failed.find((x) => x.key === key);
+	/**
+	 * PUT BACK. A save that waits is taken off the outbox first, so it can
+	 * never be sent after the value was put back.
+	 */
+	putBack(key: string): Promise<void> | void {
+		const f = this.bands.find((x) => x.key === key);
 		if (!f) return;
-		f.putBack();
 		this.failed = this.failed.filter((x) => x !== f);
+		if (!f.waits && !this.waiting.has(key)) return f.putBack();
+		this.waiting = new Map([...this.waiting].filter(([k]) => k !== key));
+		return takeBackSave(key).then(() => {
+			f.putBack();
+			return this.reread();
+		});
 	}
 
-	/** Something reached the workstation: try each failed save again, once. */
+	/** Something reached the workstation: try each failed save again, once, and send what waits. */
 	nudge() {
-		for (const f of this.failed) void this.retry(f.key);
+		const bands = this.bands;
+		if (bands.some((f) => f.waits)) void flushSaves();
+		for (const f of bands) if (!f.waits) void this.retry(f.key);
 	}
 
 	/** Its control saved something newer: this failure no longer matters. */
 	clear(key: string) {
 		this.failed = this.failed.filter((x) => x.key !== key);
+	}
+
+	/** Send what waits now (a waiting band's RETRY); true once `key` no longer waits. */
+	async sendNow(key: string): Promise<boolean> {
+		await flushSaves();
+		await this.reread();
+		return !this.waiting.has(key);
+	}
+
+	/** Read what waits and what was refused from the device. */
+	async reread(): Promise<void> {
+		const all = await savesOnOutbox();
+		this.waiting = new Map(
+			all
+				.filter((s) => !s.refused)
+				.map((s) => [saveKeyOf(s), s.json ? {} : (s.body as Record<string, string>)])
+		);
+		this.refused = all.filter((s) => s.refused).length;
+	}
+
+	/**
+	 * Follow the outbox from the layout, once: on every change, what waits is
+	 * read again, and a band of this tab's that no longer waits (sent or
+	 * refused, here or in another tab) goes, after the screen has been read
+	 * again so it draws what the workstation has.
+	 */
+	watch(reload: () => Promise<unknown>) {
+		this.#reload = reload;
+		if (this.#watching) return;
+		this.#watching = true;
+		onOutboxChange(() => void this.#changed());
+		void this.reread();
+	}
+
+	async #changed() {
+		const asked = this.#raises;
+		const before = this.waiting;
+		await this.reread();
+		// Sent or refused since: a band rebuilt after a reload has no value of
+		// the screen's to let go, but the screen still draws the waiting one.
+		const left = [...before.keys()].some((k) => !this.waiting.has(k));
+		const gone = this.failed.filter(
+			(f) => f.waits && !this.waiting.has(f.key) && (this.#raised.get(f) ?? 0) <= asked
+		);
+		if (!left && gone.length === 0) return;
+		await this.#reload();
+		this.failed = this.failed.filter((f) => !gone.includes(f));
+		for (const f of gone) f.done?.();
+	}
+
+	/** The refusal band's OK: the refused saves have been told, and go. */
+	async forgetRefused(): Promise<void> {
+		this.refused = 0;
+		await forgetRefusedSaves();
+		await this.reread();
 	}
 }
 
@@ -106,7 +272,79 @@ export const saves = new Saves();
  * band), a 5xx or an action's `fail()` are all "not stored".
  */
 export async function postAction(url: string, fields: Record<string, string>): Promise<boolean> {
-	const body = new FormData();
-	for (const [k, v] of Object.entries(fields)) body.set(k, v);
-	return (await send(url, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } })).ok;
+	return (await send(url, saveInit({ form: fields }))).ok;
+}
+
+/**
+ * A save of the field `key` (doc/OFFLINE.md, "Saves on it"): the request,
+ * and on the self-hosted app, when it got no answer (offline, `send`'s limit,
+ * a page answering for the address), it waits on the outbox and answers
+ * `queued`. Never for a hidden series, reveal or incognito (`facts`), and
+ * never in a tab or on THIS PHONE, whose server is never out of reach. A
+ * value waiting for the same field is taken back: this one is newer, and the
+ * outbox must not send the older one after it. The POST still leaves in the
+ * tap's own task (a page closed just after the tap still sends it): the
+ * waiting one is held from any pass while this one is out, and taken back
+ * beside it. `body`: the answer's, when stored (a cover's `was`).
+ */
+export async function saveRequest(
+	key: string,
+	url: string,
+	b: SaveBody,
+	facts: PrivacyFacts
+): Promise<{ saved: Saved; body: unknown }> {
+	holdSave(key, true);
+	let a: Awaited<ReturnType<typeof send>>;
+	try {
+		const asked = send(url, saveInit(b));
+		await takeBackSave(key);
+		a = await asked;
+	} finally {
+		holdSave(key, false);
+	}
+	if (a.ok) return { saved: true, body: a.body };
+	if (!(a.lost || a.redirected) || editionHere() !== 'self') return { saved: false, body: a.body };
+	return { saved: (await queueSave(key, url, b, facts)) ? 'queued' : false, body: null };
+}
+
+/** `saveRequest` of a form action's fields: stored, not stored, or waiting on the device. */
+export async function saveAction(
+	key: string,
+	url: string,
+	fields: Record<string, string>,
+	facts: PrivacyFacts
+): Promise<Saved> {
+	return (await saveRequest(key, url, { form: fields }, facts)).saved;
+}
+
+/**
+ * `saveRequest` for a form posted by `use:enhance` (+ SHELF and HIDE on the
+ * series screen; the next screen to wait calls it too). Call it in the submit
+ * function, so the value waiting for the field is taken back as the POST
+ * leaves, and give its answer to what it returns. Stored on a success or a
+ * redirect; and on the self-hosted app, a POST that got **no answer**
+ * (`enhance`'s error with no status: offline, or a body that was not the
+ * action's) waits on the outbox under `key`, as `saveRequest`'s do. Any other
+ * answer is the workstation speaking: not stored, the form's band as before.
+ */
+export function formSave(
+	key: string
+): (
+	result: ActionResult,
+	url: string,
+	fields: Record<string, string>,
+	facts: PrivacyFacts
+) => Promise<Saved> {
+	holdSave(key, true);
+	// Released once the older value is gone: nothing then waits under the key to be held.
+	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
+	return async (result, url, fields, facts) => {
+		await takenBack;
+		if (result.type === 'success' || result.type === 'redirect') return true;
+		const unanswered = result.type === 'error' && result.status === undefined;
+		if (!unanswered || editionHere() !== 'self') return false;
+		if (!(await queueSave(key, url, { form: fields }, facts))) return false;
+		await saves.reread();
+		return 'queued';
+	};
 }

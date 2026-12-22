@@ -365,11 +365,12 @@ since.
 
 **Every write that can't reach the workstation waits on the device's one
 outbox** (`src/lib/cache/outbox.ts`), survives the app being closed, and is
-sent at the next connection with no further press. Today it carries **reading
-progress** (`src/lib/cache/pending.ts`, above) and **highlights**
-(`src/lib/cache/pending-highlights.ts`, below); a rating or FAV does not. Each
-kind adds only what is its own; everything below is the outbox's, for every
-kind alike.
+sent at the next connection with no further press. It carries **reading
+progress** (`src/lib/cache/pending.ts`, above), **highlights**
+(`src/lib/cache/pending-highlights.ts`, below) and, on the self-hosted app,
+**saves**: a rating, FAV, a chosen cover, + SHELF and HIDE
+(`src/lib/cache/pending-saves.ts`, "Saves on it", below). Each kind adds only
+what is its own; everything below is the outbox's, for every kind alike.
 
 **Offline here is what the top of this page says: the workstation can't be
 reached.** The device may still report that it's online (the workstation
@@ -386,7 +387,7 @@ given up may have landed after all; sent again it is the same one write
 
 ### An item, and the store
 
-An item names its own **key**, **kind** (`reading`, `highlight`), **address**
+An item names its own **key**, **kind** (`reading`, `highlight`, `save`), **address**
 and **body**, as the online write would have sent it, the moment it was made
 (`at`), and its tries. **One item per key**: two presses of one page are one
 item, a reading event is `reading:<its id>`. The store is this browser's
@@ -546,6 +547,63 @@ refused one is told at the next image reader opened (or in the one open, when
 a pass refuses it), until it dismisses it. A refused page pressed again is a
 fresh item, and kept online it is forgotten; one still waiting is left exactly
 as it is.
+
+### Saves on it
+
+**A save that got no answer waits on the device**, on the self-hosted app
+only. In a tab and on THIS PHONE the server is the browser itself, so it is
+never out of reach: a failure there is the server speaking, and keeps its
+NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
+
+| Save                                   | Where                                             | Key                                |
+| -------------------------------------- | ------------------------------------------------- | ---------------------------------- |
+| the rating                             | the series screen, the library tile               | `rating:<series>`                  |
+| FAV                                    | the series screen, the library tile               | `fav:<series>`                     |
+| a chosen cover (and its UNDO)          | the series screen's pages, the reader's page menu | `cover:book\|series\|both:<entry>` |
+| + SHELF, a chip of a shelf that exists | the series screen's band after an ADD             | `shelf:<series>:<shelf>`           |
+| HIDE of a series in no Work            | the series screen                                 | `hide:<series>`                    |
+
+Each item is the request the online save posts, kept as it was posted: a form
+action's fields (`?/rate`, `?/favourite`, `?/shelf`, `?/hide`, the library's
+`/?/rate` and `/?/favourite`), or a cover's JSON to `/api/covers`. Every one of
+those **sets a value** rather than adding one, so a save sent twice (a pass cut
+off after the workstation took it) stores the same thing.
+
+- **What waits: no answer only.** Offline, `send`'s time limit, or a page
+  answering for the address. One the workstation answered with a failure (an
+  action's `fail()`, a 5xx) keeps its NOT SAVED band, RETRY and PUT BACK, as
+  it always did. A form posted by `use:enhance` reads the same through
+  `formSave` (`saves.svelte.ts`): its result with no status is no answer. That
+  helper is the one the screens still to move call (Limits, below).
+- **One item per field.** A later change replaces the one waiting, so FAV on
+  then off sends one save, the last. The tap's own POST leaves at once; the
+  item waiting for its field is held from any pass and taken back beside it,
+  so the older value is never sent after the newer one. An item that goes
+  back to the value the workstation has is still sent: it stores what is
+  already there.
+- **Never queued:** a hidden series, reveal and incognito (`mayQueue`); and
+  **+ NEW SHELF**, which creates a shelf and would make two if sent twice
+  (`queueSave` refuses a `?/shelf` with a `name`), so it keeps its failure.
+- **The screen.** The value stays drawn dashed, Index's "not stored yet": it
+  is still not stored. Its band, one per key, says it **WAITS ON THIS DEVICE ·
+  SENT WHEN THE WORKSTATION ANSWERS**; RETRY sends now, and PUT BACK takes the
+  item off the device before it puts the value back. What waits is read from
+  the device (`saves.waiting`), so after a reload, and in every tab, the mark
+  comes back and the band is rebuilt from the item: its words come from the
+  key and the fields (`RATING 7 NOT SAVED`, `ON A SHELF · NOT SAVED`), never a
+  title. When the outbox says it went, in this tab or another, the screen is
+  read again and the mark and the band go.
+- **HIDE offline** takes the series off the device at once, as a HIDE that
+  answered does ("Hiding takes it off the device"): `forget` drops its kept
+  copies and every screen copy, a band about it no longer says its name, and
+  the screen leaves for the library, as a hidden series' does with reveal
+  off. A HIDE that waited and is answered 404 went: the series is hidden
+  already (one the workstation took, whose answer was lost, sent again) or
+  deleted, and there is nothing to tell.
+- **Refused** (404 or 410: the series deleted, or hidden since; any other
+  4xx): one band says how many, with no title, **1 CHANGE NOT SAVED · THE
+  SERIES IS GONE OR HIDDEN**, and its OK forgets them. The screen is read
+  again, so the value is the workstation's.
 
 ## Kept on the phone
 
@@ -816,19 +874,35 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   never), `tests/downloads-editions-db.spec.ts` (the round, and each row of the
   table above), `web/tests/phone-downloads.e2e.ts` (LOCAL with a made-up app:
   finished with the page closed, read with no network).
+- `tests/outbox.spec.ts` ("saves on the outbox"), `tests/saves-domain.spec.ts`
+  ("saves that wait on the device"): one item per field, taken back never
+  sent, NEW SHELF and the three privacy facts never waiting, what each answer
+  means (HIDE's 404 included), PUT BACK taking the item off first, and an
+  enhanced form waiting only on no answer.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
-  once, and the trying again. `tests/highlights-queue-flow.e2e.ts`: a page kept
+  once, and the trying again; a rating, FAV, a shelf and HIDE waiting beside the
+  highlights, all sent oldest first. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,
   incognito, a hidden series or reveal, a workstation that doesn't answer
   while the device says it's online, a page another tab sent drawn kept in the
   tab that pressed it, and a tab reading another chapter, or whose own press
   answers after it moved on, that keeps that chapter's earlier highlights.
+  Saves made offline: a rating and FAV sent on reconnection, by the next open
+  after the app was closed, drawn again after a reload with PUT BACK and
+  RETRY, refused and told once, and sent by a second tab; + SHELF and HIDE
+  sent oldest first after the screen left, a refused shelf told, and a chip
+  sent by another tab losing its dashes.
 
 ## Limits
 
 - **Offline history, series and library screens** show the last copy seen.
-  Changes made offline (a rating, FAV) need the network: only reading
-  progress and highlights ("Writes that wait", above) are queued.
+  Of the changes made there, the saves in "Saves on it" wait on the device;
+  the rest still need the workstation: LISTS (`ListsRow.svelte`), a setting
+  (`settings/`), the library's own SHELF and HIDE sheets (`SeriesSheet`,
+  `ShelfPicker`, `HideSheet`), HIDE ALL on a Work (`?/hideWork`,
+  `?/hidePart`), EndPage's UNHIDE, the SHELVES sheet (`EditSheet`), and
+  - NEW SHELF anywhere. Each is a form posted by `use:enhance`, and
+    `formSave` is what it would call.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are

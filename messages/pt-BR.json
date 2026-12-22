@@ -6950,6 +6950,23 @@
 	"library_put_back_not_fav": "RESTAURAR · NÃO FAV",
 	"library_rating_not_saved": "NOTA {rating} NÃO SALVA",
 	"library_put_back_rating": "RESTAURAR {rating}",
+	"save_put_back": "RESTAURAR",
+	"save_change_not_saved": "UMA MUDANÇA NÃO SALVA",
+	"save_cover_not_saved": "CAPA NÃO SALVA",
+	"save_shelf_on_not_saved": "NA ESTANTE · NÃO SALVO",
+	"save_shelf_off_not_saved": "FORA DA ESTANTE · NÃO SALVO",
+	"save_hide_not_saved": "OCULTAR NÃO SALVO",
+	"save_refused": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} MUDANÇA NÃO SALVA · A SÉRIE FOI APAGADA OU OCULTADA",
+				"countPlural=*": "{count} MUDANÇAS NÃO SALVAS · A SÉRIE FOI APAGADA OU OCULTADA"
+			}
+		}
+	],
+	"save_refused_ok": "OK",
 	"library_importing": "IMPORTANDO · {what}",
 	"library_import_of": "{n} DE {total} SÉRIES",
 	"library_import_so_far_new": "{n} ATÉ AGORA EM NOVIDADES",

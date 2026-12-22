@@ -416,9 +416,11 @@ export async function flushOutbox({ again: ask = true } = {}): Promise<void> {
 
 // The browser back online: a nudge, since the layout's own flush on the same
 // event asks for the pass after one that is out (`+layout.svelte`); this one
-// covers a page with no layout of the app's.
+// covers a page with no layout of the app's. A task later, so the layout's
+// goes first whichever module was loaded first: started before it, this one's
+// pass would have the layout's ask for a second pass straight behind it.
 if (typeof window !== 'undefined')
-	addEventListener('online', () => void flushOutbox({ again: false }));
+	addEventListener('online', () => setTimeout(() => void flushOutbox({ again: false })));
 
 /**
  * Tests only: the rules without a browser's IndexedDB, and none of the last

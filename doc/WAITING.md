@@ -206,6 +206,27 @@ fails:
 
 The value only goes back if you ask.
 
+**An answered failure, and a write that waits.** On the self-hosted app a
+save that got **no answer** at all (offline, `send`'s time limit, a page
+answering for the address) is not a failure: it waits on the device's outbox
+and is sent when the workstation answers, in this tab or another (doc/OFFLINE.md,
+"Saves on it"; + SHELF and HIDE on the series screen wait the same way). Its
+value is drawn dashed as above, since it is still not stored, and its band
+keeps the shape: the same words, then "WAITS ON THIS DEVICE · SENT WHEN THE
+WORKSTATION ANSWERS" in place of "TRIES AGAIN WITH THE NEXT REQUEST" (on the
+series screen the rating label still reads NOT SAVED). RETRY sends what waits
+now, PUT BACK takes it off the device before it puts the value back, and the
+mark and the band go when the outbox says it went. After a reload, or in
+another tab, the band is rebuilt from the waiting item, named by its field
+(`FAV NOT SAVED`, `ON A SHELF · NOT SAVED`), never by a title. A save the
+workstation **answered** with a failure (an action's `fail()`, a 5xx) is the
+workstation speaking: the bands above, as always. So is every failure in the
+web edition and on THIS PHONE, whose server is never out of reach, and in a
+hidden series, with reveal on or in incognito, which leave nothing on the
+device. One that waited and is then refused (the series deleted or hidden
+since) is told in one band, with no title: "1 CHANGE NOT SAVED · THE SERIES IS
+GONE OR HIDDEN", and OK.
+
 ### The stack covers nothing: sheets sit above it
 
 The stack is pinned to the bottom of every screen but the readers (the
