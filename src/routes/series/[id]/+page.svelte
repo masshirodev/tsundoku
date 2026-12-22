@@ -13,6 +13,7 @@
 	import { markedWords, putBackWords } from './through-words';
 	import ConfirmSheet from '$lib/components/chrome/ConfirmSheet.svelte';
 	import DeleteSheet from './DeleteSheet.svelte';
+	import { HISTORY_GOES } from '$lib/library/dupes';
 	import { entriesLine } from '$lib/reader/library-row';
 	import { lostLine } from '$lib/library/highlights';
 	import { replacing, settleReplacing, stepsBackTo } from '$lib/back';
@@ -1900,13 +1901,14 @@
 	lines={[
 		entriesLine(series.entries),
 		...filesGo(series.entries.map((e) => e.id)),
-		'ITS READING HISTORY GOES WITH IT.',
+		HISTORY_GOES,
 		'A SCAN OR A SYNC WON’T BRING IT BACK.'
 	]}
 	confirm="DELETE"
 	action="?/delete"
 	fields={{}}
 	highlights={data.highlights?.n ?? 0}
+	copy={Object.values(data.copies).find((c) => c.alone) ?? null}
 	why="THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A SERIES NO LONGER IN THE LIBRARY."
 	onclose={() => (deletingSeries = false)}
 	ondone={leaveDeleted}
@@ -1924,6 +1926,7 @@
 	action="?/deleteBook"
 	fields={{ entry: String(deletingBook?.id ?? '') }}
 	highlights={deletingBook ? (data.highlights?.byEntry[deletingBook.id] ?? 0) : 0}
+	copy={deletingBook ? (data.copies[deletingBook.id] ?? null) : null}
 	why="THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A BOOK NO LONGER IN THE SERIES."
 	onclose={() => (deletingBook = null)}
 	ondone={async (r) => {

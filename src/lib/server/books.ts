@@ -877,8 +877,17 @@ export function moveBook(fromSeries: number, entryId: number, toSeries: number):
 		// the series keeps; that key has one holder.
 		if (entryIdsOf(db, fromSeries).length === 1) keepOrigin(db, from, [entryId]);
 		if (holdsSourceKey(db, from, entryId)) nameFromRoot(db, toSeries);
-		// A single's tile is its book's.
-		if (singleBook(fromSeries, db) === entryId) coverToPart(db, fromSeries, entryId);
+		// A single's tile, title, rating and tags are its book's.
+		if (singleBook(fromSeries, db) === entryId) {
+			coverToPart(db, fromSeries, entryId);
+			db.prepare(
+				`UPDATE entries SET title = CASE WHEN title = '' THEN ? ELSE title END,
+					rating = MAX(rating, ?), favourite = MAX(favourite, ?) WHERE id = ?`
+			).run(from.title, from.rating, from.favourite, entryId);
+			db.prepare(
+				`INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) SELECT ?, tag_id FROM series_tags WHERE series_id = ?`
+			).run(entryId, fromSeries);
+		}
 		rehome(db, entryId, fromSeries, toSeries);
 		db.prepare(`UPDATE entries SET series_id = ?, position = ? WHERE id = ?`).run(
 			toSeries,

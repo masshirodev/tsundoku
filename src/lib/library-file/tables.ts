@@ -351,6 +351,15 @@ export const TABLES = {
 		cols: { former_url: ref, left_at: time },
 		by: { entry_id: 'its entry’s record' }
 	},
+	language_found: {
+		cols: {
+			language: text(200),
+			how: oneOf(['copy', 'site'], 'copy'),
+			gallery: text(200),
+			at: time
+		},
+		by: { entry_id: 'its entry’s record' }
+	},
 	opds_books: {
 		cols: {
 			stream: oneOf(['', 'pse', 'manifest'], ''),
@@ -493,7 +502,10 @@ export const TABLES = {
 			applied_at: time
 		},
 		by: { pair: 'the `settled` record’s `a` and `b`, when both are in the file' },
-		out: { keep: 'the copy kept when one was deleted: then the pair is not in the file' }
+		out: {
+			keep: 'the copy kept when one was deleted: then the pair is not in the file',
+			moves: 'the series that copy ended in, as `keep`'
+		}
 	},
 	settings: {
 		cols: {},

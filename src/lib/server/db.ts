@@ -2320,6 +2320,33 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 			`CREATE UNIQUE INDEX IF NOT EXISTS reading_events_client ON reading_events(client_id)
 			WHERE client_id IS NOT NULL`
 		);
+	},
+
+	// Migration 101: a language no importer gave a book, and how it was found
+	// (doc/DUPLICATE-BOOKS.md, "A book with no language"): `how` is 'copy' for
+	// another copy of the gallery numbered `gallery`, 'site' for its page there. The
+	// language itself is a `language:` tag, as every book's is; the row stays when
+	// the reader takes the tag off, so it isn't found again. An empty language is a
+	// book the site was asked about and didn't settle. Run again, it changes nothing.
+	(conn) => {
+		conn.exec(
+			`CREATE TABLE IF NOT EXISTS language_found (
+				entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+				language TEXT NOT NULL,
+				how TEXT NOT NULL,
+				gallery TEXT NOT NULL,
+				at INTEGER NOT NULL
+			) WITHOUT ROWID`
+		);
+	},
+
+	// Migration 102: which series a KEEP between two series ends in
+	// (doc/DUPLICATE-BOOKS.md, "What KEEP hands over"): 1 is the other copy's,
+	// 0 the kept copy's own. Run again, it changes nothing.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('dupe_decisions')`);
+		if (!has.pluck().all().includes('moves'))
+			conn.exec(`ALTER TABLE dupe_decisions ADD COLUMN moves INTEGER NOT NULL DEFAULT 0`);
 	}
 ];
 

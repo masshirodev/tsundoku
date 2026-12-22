@@ -7,6 +7,7 @@ import { isIncognito, isRevealed } from '$lib/server/prefs';
 import { seriesPage } from '$lib/server/series';
 import type { SeriesPage } from '$lib/library/series';
 import { seriesHighlights } from '$lib/server/highlights';
+import { otherCopies, twinsOf } from '$lib/server/dupes';
 import { entriesLine } from '$lib/reader/library-row';
 import { manifest } from '$lib/server/pages';
 import { readerOcr } from '$lib/server/ocr/packs';
@@ -416,7 +417,13 @@ export const actions: Actions = {
 			.get(Number(params.entry)) as { series_id: number } | undefined;
 		const series = row ? seriesPage(row.series_id, reveal) : null;
 		if (!series) error(404, 'not found');
-		return { highlights: seriesHighlights(series.id, reveal).length };
+		return {
+			highlights: seriesHighlights(series.id, reveal).length,
+			// Asked here and not in the load: it reads every pair, for a sheet few openings reach.
+			copy:
+				Object.values(otherCopies(series.id, twinsOf(series.id, reveal))).find((c) => c.alone) ??
+				null
+		};
 	},
 	/**
 	 * REMEMBER on the text reader's DIRECTION row: the series reads that

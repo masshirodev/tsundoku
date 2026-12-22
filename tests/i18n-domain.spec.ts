@@ -1019,6 +1019,7 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 		read: null,
 		shelves: [],
 		series: null,
+		work: null,
 		hidden: false,
 		...o
 	});

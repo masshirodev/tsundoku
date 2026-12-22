@@ -20,7 +20,15 @@ import { restoreNotText } from '$lib/server/ocr/text';
 import { offeredPack, seriesOcrPlace } from '$lib/server/ocr/packs';
 import { wordsOf } from '$lib/server/languages/ja/mining';
 import { readsOnline } from '$lib/server/pages/online';
-import { decide, twinOf, type Decided } from '$lib/server/dupes';
+import {
+	DupeRefused,
+	decide,
+	deleteForCopy,
+	otherCopies,
+	twinsOf,
+	type Decided,
+	type Pair
+} from '$lib/server/dupes';
 import {
 	linkState,
 	parseUnlinkFacts,
@@ -293,6 +301,7 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 	const single = kindFacts(series.kind).grouping === 'books' && series.entries.length === 1;
 	const bookParam = Number(url.searchParams.get('book'));
 	const root = rootOf(series.id);
+	const twins = twinsOf(series.id, reveal);
 	// The book a `?book=` opens, if any: its own page's offer reads this book.
 	const openBook =
 		books || hasExtras ? (series.entries.find((e) => e.id === bookParam) ?? null) : null;
@@ -348,7 +357,9 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// The PAGES grid's page menu: where the covers come from now.
 		cover: coverState(series.id),
 		// A book here with a likely twin (doc/DUPLICATE-BOOKS.md): the band.
-		twin: twinBand(series.id, reveal),
+		twin: twinBand(series.id, twins[0]),
+		// By book, the other copy DELETE offers to leave in its place.
+		copies: otherCopies(series.id, twins),
 		// One book in several languages (doc/EDITIONS.md): its LANGUAGE and EDITIONS rows.
 		editions: kindFacts(series.kind).grouping === 'books' ? bookEditions(series.id) : null,
 		words: kindFacts(series.kind).medium === 'pages' ? wordsOf(series.id, reveal) : null,
@@ -467,6 +478,24 @@ function movedUrl(id: number, r: { added: number; kept: number; highlightsLost: 
 /** DELETE THEM TOO: the sheet's switch, posted as `highlights=1`. */
 const withHighlights = (form: FormData) => form.get('highlights') === '1';
 
+/** DELETE with IT TAKES THIS ONE'S PLACE on: the other copy is kept as the review's KEEP does. */
+async function leaveToCopy(
+	form: FormData,
+	seriesId: number,
+	entryId: number | null,
+	reveal: boolean
+): Promise<'no' | 'done' | 'refused'> {
+	const key = form.get('copy');
+	if (typeof key !== 'string') return 'no';
+	try {
+		await deleteForCopy(key, seriesId, entryId, reveal);
+		return 'done';
+	} catch (e) {
+		if (e instanceof DupeRefused) return 'refused';
+		throw e;
+	}
+}
+
 /** The series' chosen cover, what automatic would give, and which entries' files carry one. */
 function coverState(seriesId: number) {
 	const db = getDb();
@@ -486,8 +515,7 @@ function coverState(seriesId: number) {
 }
 
 /** The series screen's SAME BOOK AS band: the other copy, and how alike. */
-function twinBand(seriesId: number, reveal: boolean) {
-	const p = twinOf(seriesId, reveal);
+function twinBand(seriesId: number, p: Pair | undefined) {
 	if (!p) return null;
 	const other = p.a.seriesId === seriesId ? p.b : p.a;
 	const matched = p.rows.filter((r) => r.a !== null && r.b !== null).length;
@@ -1500,8 +1528,11 @@ export const actions: Actions = {
 	 */
 	delete: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
-		const highlights = withHighlights(await request.formData());
-		await deleteSeries([s.id], isRevealed(cookies), { highlights });
+		const form = await request.formData();
+		const kept = await leaveToCopy(form, s.id, null, isRevealed(cookies));
+		if (kept === 'refused') return fail(409, { copyRefused: true });
+		if (kept === 'no')
+			await deleteSeries([s.id], isRevealed(cookies), { highlights: withHighlights(form) });
 		// The page leaves by itself, the way its ← does (src/lib/back.ts).
 		return { deletedSeries: s.id };
 	},
@@ -1511,6 +1542,13 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const form = await request.formData();
 		const entry = Number(form.get('entry'));
+		const kept = await leaveToCopy(form, s.id, entry, isRevealed(cookies));
+		if (kept === 'refused') return fail(409, { copyRefused: true });
+		if (kept === 'done') {
+			// Its last book: the series went too.
+			if (!seriesPage(s.id, isRevealed(cookies))) redirect(303, '/');
+			return { deletedBook: entry };
+		}
 		let gone: boolean;
 		try {
 			gone = (
