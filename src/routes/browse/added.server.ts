@@ -156,21 +156,21 @@ export async function addedBand(
 export const bandShelves = (band: AddedBand | null): number[] =>
 	band ? (seriesDetail(band.seriesId, true)?.collections ?? []) : [];
 
+/** shelveGone()'s English, as the specs compare it. */
+export const SHELVE_GONE = 'the series is not in the library now';
 /**
  * A chip tapped on a band whose series has gone (UNDO, another tab): the words
  * the band shows, in the request's language, so made per call.
  */
-/** shelveGone()'s English, as the specs compare it: the words drawn are shelveGone()'s, in the request's language. */
-export const SHELVE_GONE = 'the series is not in the library now';
 export const shelveGone = () => m.browse_shelve_gone();
 
+/** bandUnknown()'s English, as the specs compare it. */
+export const BAND_UNKNOWN = 'this page could not say which series · use a shelf above';
 /**
  * + NEW SHELF posted with no band to read (no `band` field and no usable
  * Referer: an old page under a no-referrer policy): nothing is known about the
  * series, so the words say so and send the reader to the chips.
  */
-/** bandUnknown()'s English, as the specs compare it: the words drawn are bandUnknown()'s, in the request's language. */
-export const BAND_UNKNOWN = 'this page could not say which series · use a shelf above';
 export const bandUnknown = () => m.browse_band_unknown();
 
 /**
@@ -279,9 +279,9 @@ export function afterUndo(
 	return keepOrigin(`/downloads/source/${preview}`, back);
 }
 
-/** The refusal words the band shows, and the e2e reads; per call, in the request's language. */
-/** undoRefused()'s English, as the specs compare it: the words drawn are undoRefused()'s, in the request's language. */
+/** undoRefused()'s English, as the specs compare it. */
 export const UNDO_REFUSED = 'something of it is downloaded or read now';
+/** The refusal words the band shows, and the e2e reads; per call, in the request's language. */
 export const undoRefused = () => m.browse_undo_refused();
 
 /**
