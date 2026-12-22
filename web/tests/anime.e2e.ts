@@ -19,6 +19,8 @@ import { fetcherBrowser, type FakeSite } from './extension';
 import {
 	MP4_BYTES,
 	SEGMENT_BYTES,
+	SHOWS,
+	SOURCE,
 	animeEngine,
 	animeRepo,
 	clock,
@@ -392,6 +394,89 @@ test('a tab that plays on from another’s server asks afresh when that tab clos
 		},
 		{ readahead: 'short' }
 	));
+
+/**
+ * The show's Episode 1 kept in this tab (doc/ANIME.md, "Downloading", in a tab):
+ * the series added, its DOWNLOAD asked for that one episode, and the file
+ * waited for. Answers the episode's address in the player.
+ */
+async function keepFirst(page: Page, show: Show): Promise<string> {
+	await page.goto(`/browse/${SOURCE.id}`);
+	await page
+		.locator('a[href^="/downloads/source/"]', { hasText: SHOWS[show] })
+		.click({ timeout: 60_000 });
+	await expect(page.getByRole('heading', { name: SHOWS[show] })).toBeVisible({ timeout: 60_000 });
+	await page.getByRole('button', { name: /^\+ ADD/ }).click();
+	await expect(page).toHaveURL(/\/series\/\d+/, { timeout: 60_000 });
+	const series = new URL(page.url()).pathname;
+	// Every door that queues is there now, as for a chapter.
+	await expect(
+		page
+			.getByRole('button', { name: /^(FIRST|NEXT|ALL|DOWNLOAD)\b/ })
+			.locator('visible=true')
+			.first()
+	).toBeVisible();
+	// The series' own way in: a new series opens on its first episode.
+	const read = await page.locator('a[href^="/read/"]:visible').first().getAttribute('href');
+	const id = Number(read?.split('/')[2]);
+	expect(id).toBeGreaterThan(0);
+	const asked = await page.evaluate(
+		({ at, id }) =>
+			fetch(`${at}?/download`, {
+				method: 'POST',
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					'x-sveltekit-action': 'true'
+				},
+				body: `entry=${id}`
+			}).then((r) => r.text()),
+		{ at: series, id }
+	);
+	expect(asked).toContain('success');
+	// The file is there once the server answers a byte of it.
+	await expect
+		.poll(
+			() =>
+				page.evaluate(
+					(id) =>
+						fetch(`/api/anime/file/${id}`, { headers: { range: 'bytes=0-0' } }).then(
+							(r) => r.status
+						),
+					id
+				),
+			{ timeout: 300_000, intervals: [2000] }
+		)
+		.toBe(206);
+	return `/read/${id}`;
+}
+
+for (const show of ['hls', 'mp4'] as const)
+	test(`an ${show.toUpperCase()} episode kept in a tab plays, seeks and draws its subtitles with the network off`, async ({
+		baseURL,
+		browserName
+	}) =>
+		world({ baseURL, browserName }, `keep-${show}`, async ({ page, engine }) => {
+			const episode = await keepFirst(page, show);
+			// Kept in slices: no call to the engine for a video was answered with more.
+			expect(largest(engine)).toBeLessThanOrEqual(VIDEO_SLICE);
+			const asked = engine.videos.length;
+			await page.context().setOffline(true);
+			try {
+				await page.goto(episode);
+				await expect(page.locator('.player')).toBeVisible({ timeout: 60_000 });
+				await plays(page);
+				await lineFits(page);
+				await seekTo(page, 0.6);
+				await landsAt(page, 36);
+				await lineFits(page);
+				await seekTo(page, 0.1);
+				await landsAt(page, 6);
+			} finally {
+				await page.context().setOffline(false);
+			}
+			// Played from the file: the engine was asked for nothing more.
+			expect(engine.videos.length).toBe(asked);
+		}));
 
 test.describe('as the phone app sees it', () => {
 	test.skip(({ browserName }) => browserName !== 'chromium', 'the app’s WebView is a Chromium');

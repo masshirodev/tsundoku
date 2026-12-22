@@ -9,7 +9,7 @@ import type { Edition } from '../library/start.ts';
  */
 const DOWNLOADS: Record<Edition, readonly SourceFamily[]> = {
 	self: ['mihon', 'lnreader', 'aniyomi'],
-	web: ['mihon', 'lnreader'],
+	web: ['mihon', 'lnreader', 'aniyomi'],
 	local: ['mihon', 'lnreader']
 };
 export const downloadsHere = (on: Edition, family: SourceFamily): boolean =>

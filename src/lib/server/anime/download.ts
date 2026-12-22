@@ -1,5 +1,13 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { dirname, join, posix } from '../fspath.ts';
 import type Database from 'better-sqlite3';
 import { getDb } from '../db.ts';
@@ -21,8 +29,10 @@ import type { Kind } from '../../library/kinds.ts';
 import { wantPictures } from './pictures.ts';
 import { keptOf } from '../../settings/catalog.ts';
 import { EngineError, engineDownSince } from '../engine/client.ts';
-import { isPaused, nextUp, queueRows, recover } from '../engine/queue.ts';
-import { settleTry, startLane, type Lane } from '../engine/lane.ts';
+import { isPaused, nextUp, queueOf, queueRows, recover, roomCame } from '../engine/queue.ts';
+import { roomFor, settleTry, startLane, type Lane } from '../engine/lane.ts';
+import { edition, hasDisk, runsFfmpeg } from '../edition.ts';
+import { fits } from '../../web/room.ts';
 import { parseAnimeKey, type DownloadState } from '../../library/downloads.ts';
 import {
 	episodeNfo,
@@ -33,6 +43,8 @@ import {
 	muxArgs,
 	progressSeconds,
 	seriesFolderName,
+	sidecarsOf,
+	subtitleSidecar,
 	tvshowNfo
 } from '../../library/anime-files.ts';
 import { kindFacts, storageOf } from '../../library/kinds.ts';
@@ -40,7 +52,15 @@ import { tmdbQuery } from '../../library/tmdb.ts';
 import { tmdbFacts } from '../tmdb-links.ts';
 import type { SeriesDownloads } from '../download-types.ts';
 import { hostFailureIn, hostLine } from '../../library/player.ts';
-import { episodeStreams, hostFailureAt, probe, type StreamServer } from './streams.ts';
+import {
+	StreamError,
+	episodeStreams,
+	hostFailureAt,
+	probe,
+	serveMedia,
+	serveSubtitle,
+	type StreamServer
+} from './streams.ts';
 
 /**
  * Downloading episodes (doc/ANIME.md, "Downloading"): one at a
@@ -71,7 +91,12 @@ export type AnimeDeps = {
 export const REASK_MS = [10_000, 30_000];
 
 export class AnimeDownloadError extends Error {
-	readonly failure: 'source' | 'not-found' | 'down' | 'disk';
+	/**
+	 * `full`: no room for it in a tab, a wait (doc/DOWNLOADS.md, "A full device
+	 * waits"); `not-yet`: a way of sending video a tab doesn't keep yet, final
+	 * at once, as no try changes it.
+	 */
+	readonly failure: 'source' | 'not-found' | 'down' | 'disk' | 'full' | 'not-yet';
 	constructor(message: string, failure: AnimeDownloadError['failure']) {
 		super(message);
 		this.failure = failure;
@@ -457,12 +482,9 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 	const path = join(dir, rel);
 	mkdirSync(dirname(path), { recursive: true });
 
-	const { port, secret } = await loopback();
-	const local = (src: string) => `http://127.0.0.1:${port}${src}`;
 	const progress = d.db.prepare(
 		`UPDATE download_queue SET pages = 1000, done_pages = ? WHERE entry_id = ?`
 	);
-	const partial = `${path}.partial`;
 	// What's kept of each server's tracks: SETTINGS' DOWNLOADING.
 	const keep = {
 		kept: keptOf(getSetting('anime_download_audio')),
@@ -475,67 +497,88 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 		ts.map((t) => ({ ...t, lang: t.lang.split('-')[0] }));
 	const kept = (q: (typeof tries)[number]['quality']) =>
 		keptTracks(base(q.audio), base(q.subtitles), keep);
+	const writeNfo = (durationS: number | null) =>
+		writeFileSync(
+			path.replace(/\.mkv$/, '.nfo'),
+			film
+				? filmNfo(d.db, s, place, {
+						sourceUrl: e.source_url,
+						position: e.position,
+						durationS
+					})
+				: episodeNfo({
+						sourceUrl: e.source_url,
+						title: e.title,
+						season: e.season,
+						number,
+						position: e.position,
+						durationS,
+						note: (e.episode_note || '') as '' | 'filler' | 'recap'
+					})
+		);
 	let got: (typeof tries)[number] | null = null;
 	let last: unknown = null;
-	for (const pick of tries) {
-		progress.run(0, entryId);
-		const began = Date.now();
-		// How long the episode is, so the queue's share means something.
-		const length =
-			(await probe(pick.quality.src).catch(() => null))?.seconds ?? e.duration_s ?? null;
-		// The length is asked first, so it may be what met the host's refusal.
-		const probed = hostFailureAt(pick.quality.src, began);
-		try {
-			await run(
-				FFMPEG(),
-				muxArgs({
-					video: local(pick.quality.src),
-					videoKind: pick.quality.kind,
-					audio: kept(pick.quality).audio.map((a) => ({ url: local(a.src), lang: a.lang })),
-					subtitles: kept(pick.quality).subtitles.map((t) => ({ url: local(t.src), lang: t.lang })),
-					header: `x-tsundoku: ${secret}`,
-					out: partial,
-					title: e.title || `Episode ${number}`,
-					hlsReader: await hlsReaderArgs(FFMPEG())
-				}),
-				(block) => {
-					const at = progressSeconds(block);
-					if (at !== null && length)
-						progress.run(Math.min(999, Math.round((at / length) * 1000)), entryId);
-				}
-			);
-			const facts = await fileFacts(partial);
-			if (!facts.video) throw new AnimeDownloadError('The stream had no picture', 'source');
-			renameSync(partial, path);
-			writeFileSync(
-				path.replace(/\.mkv$/, '.nfo'),
-				film
-					? filmNfo(d.db, s, place, {
-							sourceUrl: e.source_url,
-							position: e.position,
-							durationS: facts.seconds ?? length
-						})
-					: episodeNfo({
-							sourceUrl: e.source_url,
-							title: e.title,
-							season: e.season,
-							number,
-							position: e.position,
-							durationS: facts.seconds ?? length,
-							note: (e.episode_note || '') as '' | 'filler' | 'recap'
-						})
-			);
-			got = pick;
-			break;
-		} catch (err) {
-			rmSync(partial, { force: true });
-			// ffmpeg says only that its input failed: why is what the host answered,
-			// in the player's words. A disk that failed is the disk's.
-			const host = hostFailureAt(pick.quality.src, began) ?? probed;
-			last =
-				host && err instanceof AnimeDownloadError && err.failure === 'source'
-					? new AnimeDownloadError(hostLine(host, pick.server.name), 'source')
-					: err;
+	if (!runsFfmpeg(edition())) {
+		got = await keepWithoutFfmpeg({
+			entryId,
+			tries,
+			path,
+			dir,
+			progress: (permille) => progress.run(permille, entryId),
+			subtitles: (q) => kept(q).subtitles,
+			writeNfo,
+			length: e.duration_s ?? null
+		});
+	} else {
+		const { port, secret } = await loopback();
+		const local = (src: string) => `http://127.0.0.1:${port}${src}`;
+		const partial = `${path}.partial`;
+		for (const pick of tries) {
+			progress.run(0, entryId);
+			const began = Date.now();
+			// How long the episode is, so the queue's share means something.
+			const length =
+				(await probe(pick.quality.src).catch(() => null))?.seconds ?? e.duration_s ?? null;
+			// The length is asked first, so it may be what met the host's refusal.
+			const probed = hostFailureAt(pick.quality.src, began);
+			try {
+				await run(
+					FFMPEG(),
+					muxArgs({
+						video: local(pick.quality.src),
+						videoKind: pick.quality.kind,
+						audio: kept(pick.quality).audio.map((a) => ({ url: local(a.src), lang: a.lang })),
+						subtitles: kept(pick.quality).subtitles.map((t) => ({
+							url: local(t.src),
+							lang: t.lang
+						})),
+						header: `x-tsundoku: ${secret}`,
+						out: partial,
+						title: e.title || `Episode ${number}`,
+						hlsReader: await hlsReaderArgs(FFMPEG())
+					}),
+					(block) => {
+						const at = progressSeconds(block);
+						if (at !== null && length)
+							progress.run(Math.min(999, Math.round((at / length) * 1000)), entryId);
+					}
+				);
+				const facts = await fileFacts(partial);
+				if (!facts.video) throw new AnimeDownloadError('The stream had no picture', 'source');
+				renameSync(partial, path);
+				writeNfo(facts.seconds ?? length);
+				got = pick;
+				break;
+			} catch (err) {
+				rmSync(partial, { force: true });
+				// ffmpeg says only that its input failed: why is what the host answered,
+				// in the player's words. A disk that failed is the disk's.
+				const host = hostFailureAt(pick.quality.src, began) ?? probed;
+				last =
+					host && err instanceof AnimeDownloadError && err.failure === 'source'
+						? new AnimeDownloadError(hostLine(host, pick.server.name), 'source')
+						: err;
+			}
 		}
 	}
 	if (!got)
@@ -559,9 +602,134 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 	return path;
 }
 
+// ---- with no ffmpeg ------------------------------------------------------------------------
+
+const MEDIA_ROUTE = /^\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/;
+const SUBTITLE_ROUTE = /^\/api\/anime\/subtitle\/([A-Za-z0-9_-]{32})$/;
+
+/** The server's own video route, asked in the process: what a player's request reaches. */
+async function askRoute(route: string, range: string): Promise<Response> {
+	const token = MEDIA_ROUTE.exec(route)?.[1];
+	if (!token) return new Response('not found', { status: 404 });
+	try {
+		return await serveMedia(token, range);
+	} catch (e) {
+		return new Response((e as Error).message, {
+			status: e instanceof StreamError ? e.status : 502
+		});
+	}
+}
+
+/** The room each episode waiting for it last asked, by entry: a tab's lane waits until that much is free. */
+const roomAsked = new Map<number, number>();
+
+/**
+ * Keeps an episode where no ffmpeg runs (a tab): src/lib/server/media/keep.ts,
+ * loaded only here, copies the video's packets into the MKV, and its kept
+ * subtitles are written beside it (`subtitleSidecar`), since nothing here
+ * reads one back out of the file. Each server in turn, as ffmpeg's way does.
+ * Answers the one that sent it.
+ */
+async function keepWithoutFfmpeg<
+	P extends { quality: { src: string }; server: { name: string } }
+>(o: {
+	entryId: number;
+	tries: P[];
+	path: string;
+	dir: string;
+	progress: (permille: number) => void;
+	subtitles: (q: P['quality']) => { src: string; lang: string }[];
+	writeNfo: (durationS: number | null) => void;
+	length: number | null;
+}): Promise<P> {
+	const media = await import('../media/keep.ts');
+	let last: unknown = null;
+	for (const pick of o.tries) {
+		o.progress(0);
+		const began = Date.now();
+		try {
+			// Asked first, and small: one that fails fails the try before the video is.
+			const subs: { lang: string; text: string }[] = [];
+			for (const t of o.subtitles(pick.quality as P['quality'])) {
+				const token = SUBTITLE_ROUTE.exec(t.src)?.[1];
+				if (!token) continue;
+				const res = await serveSubtitle(token);
+				subs.push({ lang: t.lang, text: await res.text() });
+			}
+			const kept = await media.keep({
+				src: pick.quality.src,
+				ask: askRoute,
+				path: o.path,
+				fits: async (need) => {
+					const room = await roomFor(o.dir);
+					return !room || fits(room, need);
+				},
+				progress: (done) => o.progress(Math.min(999, Math.round(done * 1000)))
+			});
+			if (!kept.video) {
+				rmSync(o.path, { force: true });
+				throw new AnimeDownloadError('The stream had no picture', 'source');
+			}
+			const folder = dirname(o.path);
+			for (const old of sidecarsOf(o.path, readdirOr(folder)))
+				rmSync(join(folder, old.name), { force: true });
+			const seen = new Map<string, number>();
+			for (const t of subs) {
+				const k = (seen.get(t.lang) ?? 0) + 1;
+				seen.set(t.lang, k);
+				writeFileSync(subtitleSidecar(o.path, t.lang, k), t.text);
+			}
+			o.writeNfo(kept.seconds ?? o.length);
+			roomAsked.delete(o.entryId);
+			return pick;
+		} catch (err) {
+			if (err instanceof media.NoRoom) {
+				roomAsked.set(o.entryId, err.need);
+				throw new AnimeDownloadError(err.message, 'full');
+			}
+			const host = hostFailureAt(pick.quality.src, began);
+			last =
+				err instanceof media.NotKeptYet
+					? new AnimeDownloadError(`Not kept in a tab yet: ${err.message}`, 'not-yet')
+					: host
+						? new AnimeDownloadError(hostLine(host, pick.server.name), 'source')
+						: err instanceof AnimeDownloadError
+							? err
+							: new AnimeDownloadError((err as Error).message, 'source');
+		}
+	}
+	throw last instanceof AnimeDownloadError
+		? last
+		: new AnimeDownloadError('No server sent the episode', 'source');
+}
+
+const readdirOr = (dir: string): string[] => {
+	try {
+		return readdirSync(dir);
+	} catch {
+		return [];
+	}
+};
+
+/**
+ * In a tab the whole lane waits for room, not the episode alone (doc/DOWNLOADS.md,
+ * "A full device waits"): while one waits, none starts until the room it asked
+ * is there. True when it may go on.
+ */
+async function roomForLane(d: AnimeDeps): Promise<boolean> {
+	const waiting = queueOf('anime', d.db).find((r) => r.state === 'queued' && r.failure === 'full');
+	if (!waiting) return true;
+	const need = roomAsked.get(waiting.entryId);
+	const room = need === undefined ? null : await roomFor(d.library);
+	if (need !== undefined && room && !fits(room, need)) return false;
+	roomCame(d.db);
+	return true;
+}
+
 /** One pass: the next ready episode, if any. Returns how many arrived (0 or 1). */
 export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 	if (isPaused()) return 0;
+	if (!hasDisk(edition()) && !(await roomForLane(d))) return 0;
 	const [job] = nextUp(1, d.now(), d.db, 'anime');
 	if (!job) return 0;
 	d.db
@@ -586,7 +754,14 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 		// list that times out or a source with no extension clears nothing
 		// (doc/ANIME.md, "Downloading").
 		const down = f === 'down' || (f === 'source' && (engineDownSince() ?? -Infinity) >= began);
-		settleTry(job, f, (err as Error).message, down ? 'down' : null, d.now(), d.db);
+		settleTry(
+			job,
+			f,
+			(err as Error).message,
+			down ? 'down' : f === 'full' ? 'full' : null,
+			d.now(),
+			d.db
+		);
 		return 0;
 	}
 }

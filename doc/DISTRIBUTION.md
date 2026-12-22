@@ -306,6 +306,12 @@ a build to someone obliges:
   who receives the engine's binary is entitled to the source of the MPL
   files, and gets it from
   [tsundoku-engine](https://github.com/masshirodev/tsundoku-engine).
+- **mediabunny** is MPL-2.0, per file: the web edition keeps an episode with
+  it, unmodified ([`ANIME.md`](ANIME.md), "Downloading"). Shipping its
+  unmodified files beside tsundoku's own obliges only that their source stays
+  available under MPL-2.0, which npm's package is, and that its licence travels
+  with it, which THIRD-PARTY-NOTICES does as for any dependency. A change to
+  one of its files would have to be published under MPL-2.0.
 - **ffmpeg** is LGPL or GPL depending on the build chosen for a bundle. The
   bundle ships its licence and says where its source is, as ffmpeg's own
   builds do. An LGPL build is preferred where one fits; the pinned one

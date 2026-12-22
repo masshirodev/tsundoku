@@ -19,11 +19,11 @@ downloads](#where-each-edition-downloads) says.
 
 |                        | Self-hosted                                  | In a tab (the web edition)                                        | THIS PHONE (LOCAL)                                                                     |
 | ---------------------- | -------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| What                   | manga, novels, episodes                      | manga                                                             | manga                                                                                  |
+| What                   | manga, novels, episodes                      | manga, novels, episodes                                           | manga                                                                                  |
 | Where the bytes go     | `$LIBRARY_ROOT/devices/tsundoku/`            | the browser's own storage, a file each (`web/kept-files.js`)      | the app's storage, real files ([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone") |
 | Who runs the queue     | the server, always                           | the tab that leads, while it is open                              | the app, with LOCAL closed too                                                         |
 | What stops it          | PAUSE                                        | PAUSE; no tab open; no network or no engine; no room              | PAUSE; the LIMIT; mobile data; no network; six hours a day in the background           |
-| How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | 1 item of the one queue, a page at a time                                              |
+| How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, and an episode, behind what is read | 1 item of the one queue, a page at a time                                              |
 | No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | the same, under the LIMIT or 2 GB free                                                 |
 | Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 3, 30 s then 2 min apart                                              |
 | No engine answering    | it waits 30 s, with no try spent             | the same                                                          | the same                                                                               |
@@ -61,6 +61,11 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
   came round at most 0.06 s late in Chromium 153 and 0.35 s in Firefox 155
   (2026-12-12). What was not measured: hours behind, a laptop on battery, a browser
   that puts tabs to sleep, a phone's.
+- **An episode is kept with no ffmpeg** ([`ANIME.md`](ANIME.md), "Downloading",
+  in a tab): mediabunny copies its packets into the same MKV, asking 2 MiB at a
+  time, with its subtitles as WebVTT files beside it. It needs room for the
+  episode twice, and waits for it as a chapter does. An HLS of MPEG-TS
+  segments, an encrypted one, and one with its audio apart are NOT YET.
 - **The reader goes first.** The engine in a tab takes one call at a time
   (about 3 MB a second, [`ANIME.md`](ANIME.md)). A download's pages carry a
   header (`x-tsundoku-download`) that puts them in a line of their own in

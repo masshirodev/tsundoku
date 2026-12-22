@@ -288,8 +288,13 @@ export function failed(
 	if (!r) return;
 	const tries = r.tries + 1;
 	// A chapter the source doesn't list won't appear by retrying, nor a book
-	// bigger than the room left (opds/keep.ts) fit by trying again.
-	const final = tries >= MAX_TRIES || failure === 'not-at-source' || failure === 'too-big';
+	// bigger than the room left (opds/keep.ts) fit by trying again, nor an
+	// episode sent in a way a tab doesn't keep yet (anime/download.ts) be kept.
+	const final =
+		tries >= MAX_TRIES ||
+		failure === 'not-at-source' ||
+		failure === 'too-big' ||
+		failure === 'not-yet';
 	db.prepare(
 		`UPDATE download_queue SET state = ?, tries = ?, failure = ?, error = ?, next_at = ?, done_pages = 0 WHERE entry_id = ?`
 	).run(
