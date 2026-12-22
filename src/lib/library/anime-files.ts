@@ -209,6 +209,31 @@ export function readEpisodeNfo(text: string): {
 	};
 }
 
+/**
+ * A kept subtitle beside its episode where no ffmpeg puts it inside the MKV (a
+ * tab, THIS PHONE): `<episode>.<lang>.vtt`, as Jellyfin reads one, and
+ * `<episode>.<lang>.<n>.vtt` for a second of the same language. [k] counts from 1.
+ */
+export function subtitleSidecar(episode: string, lang: string, k = 1): string {
+	const stem = episode.replace(/\.mkv$/i, '');
+	const code = fileSafe(lang || 'und').replace(/\./g, '') || 'und';
+	return k > 1 ? `${stem}.${code}.${k}.vtt` : `${stem}.${code}.vtt`;
+}
+
+/** An episode's sidecars among [names] (a folder's), in the order they were kept, with each one's language. */
+export function sidecarsOf(episode: string, names: string[]): { name: string; lang: string }[] {
+	const stem = (episode.split('/').pop() ?? episode).replace(/\.mkv$/i, '');
+	const out: { name: string; lang: string; k: number }[] = [];
+	for (const name of names) {
+		if (!name.startsWith(`${stem}.`) || !name.endsWith('.vtt')) continue;
+		const m = /^([^.]+)(?:\.(\d+))?$/.exec(name.slice(stem.length + 1, -4));
+		if (m) out.push({ name, lang: m[1], k: Number(m[2] ?? 1) });
+	}
+	return out
+		.sort((a, b) => a.k - b.k || a.lang.localeCompare(b.lang))
+		.map(({ name, lang }) => ({ name, lang }));
+}
+
 // ---- a film ---------------------------------------------------------------------------------
 
 /**

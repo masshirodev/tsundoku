@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { videoKindsSql } from '../../library/kinds.ts';
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
-import { join } from '../fspath.ts';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { edition, runsFfmpeg } from '../edition.ts';
 import { VISIBLE_SQL } from '../visibility.ts';
@@ -11,6 +11,7 @@ import { engineMedia, engineMediaPath, EngineError } from '../engine/client.ts';
 import { callSource } from '../engine/backend.ts';
 import { USER_AGENT } from '../engine/protocol.ts';
 import { parseAnimeKey } from '../../library/downloads.ts';
+import { sidecarsOf } from '../../library/anime-files.ts';
 import { entryOriginSql } from '../season-facts.ts';
 import { chosenMarks, saveSourceMarks } from './marks.ts';
 import { lookupAniSkip } from './aniskip.ts';
@@ -460,6 +461,29 @@ export function episodeRow(entryId: number, reveal: boolean): EpisodeRow | null 
 	);
 }
 
+/** The names in the folder of [path], or none. */
+function namesBeside(path: string): string[] {
+	try {
+		return readdirSync(dirname(path));
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * A downloaded episode's [n]th subtitle sidecar as WebVTT, where its file
+ * keeps none inside (a tab): null when there is no such one.
+ */
+export function sidecarSubtitle(path: string, n: number): string | null {
+	const t = sidecarsOf(path, namesBeside(path))[n];
+	if (!t) return null;
+	try {
+		return readFileSync(join(dirname(path), t.name), 'utf8');
+	} catch {
+		return null;
+	}
+}
+
 /** A downloaded episode's file, under the library folder, or null: a downloaded copy always wins. */
 export function episodeFile(entryId: number): string | null {
 	const r = getDb()
@@ -482,7 +506,9 @@ export function episodeFile(entryId: number): string | null {
  * picture's height. Without ffprobe the file plays with neither told.
  */
 async function fileTracks(path: string): Promise<{ subtitles: string[]; height: number | null }> {
-	if (!runsFfmpeg(edition())) return { subtitles: [], height: null };
+	// Kept with no ffmpeg (a tab): its subtitles are beside it, by name.
+	if (!runsFfmpeg(edition()))
+		return { subtitles: sidecarsOf(path, namesBeside(path)).map((t) => t.lang), height: null };
 	const out = await new Promise<string>((ok) => {
 		const p = spawn(process.env.FFPROBE ?? 'ffprobe', [
 			'-v',

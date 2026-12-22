@@ -19,13 +19,13 @@ downloads](#where-each-edition-downloads) says.
 
 |                        | Self-hosted                                  | In a tab (the web edition)                                        | THIS PHONE (LOCAL)                                                                     |
 | ---------------------- | -------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| What                   | manga, novels, episodes                      | manga                                                             | manga                                                                                  |
+| What                   | manga, novels, episodes                      | manga, novels, episodes                                           | manga                                                                                  |
 | Where the bytes go     | `$LIBRARY_ROOT/devices/tsundoku/`            | the browser's own storage, a file each (`web/kept-files.js`)      | the app's storage, real files ([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone") |
 | Who runs the queue     | the server, always                           | the tab that leads, while it is open                              | the app, with LOCAL closed too                                                         |
 | What stops it          | PAUSE                                        | PAUSE; no tab open; no network or no engine; no room              | PAUSE; the LIMIT; mobile data; no network; six hours a day in the background           |
-| How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, behind whatever the reader asks for | 1 item of the one queue, a page at a time                                              |
+| How many at once       | 3 sources, a chapter each, 6 pages at a time | 1 chapter, 2 pages at a time, and an episode, behind what is read | 1 item of the one queue, a page at a time                                              |
 | No room left           | the try fails, as any other                  | it waits, with no try spent, and goes on by itself                | the same, under the LIMIT or 2 GB free                                                 |
-| Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 4, 30 s, 2 min and 8 min apart                                        |
+| Tries                  | 3, from 15 s apart                           | 3, from 15 s apart                                                | KEEP ON PHONE's: 3, 30 s then 2 min apart                                              |
 | No engine answering    | it waits 30 s, with no try spent             | the same                                                          | the same                                                                               |
 | Taking one chapter off | delete the file in the folder, and scan      | SELECT › REMOVE FILE                                              | SELECT › REMOVE FILE                                                                   |
 | DELETE a series        | its files go to the trash folder             | its files are erased                                              | erased                                                                                 |
@@ -61,6 +61,11 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
   came round at most 0.06 s late in Chromium 153 and 0.35 s in Firefox 155
   (2026-12-12). What was not measured: hours behind, a laptop on battery, a browser
   that puts tabs to sleep, a phone's.
+- **An episode is kept with no ffmpeg** ([`ANIME.md`](ANIME.md), "Downloading",
+  in a tab): mediabunny copies its packets into the same MKV, asking 2 MiB at a
+  time, with its subtitles as WebVTT files beside it. It needs room for the
+  episode twice, and waits for it as a chapter does. An HLS of MPEG-TS
+  segments, an encrypted one, and one with its audio apart are NOT YET.
 - **The reader goes first.** The engine in a tab takes one call at a time
   (about 3 MB a second, [`ANIME.md`](ANIME.md)). A download's pages carry a
   header (`x-tsundoku-download`) that puts them in a line of their own in
@@ -113,6 +118,15 @@ at 25 MB when it never had one.
   two numbers. They are the whole site's, the app and its library included, and
   the browser rounds them, hence ABOUT.
 - PAUSE, CANCEL and RETRY work over the wait.
+- **One reader of the room for every lane** (`roomFor`,
+  `src/lib/server/engine/lane.ts`): the browser's share in a tab and on THIS
+  PHONE, the disk's on a computer (`diskRoom`, from `statfs`, read in a server
+  module so `node:fs` never reaches a screen's bundle), with the same reserve
+  and `fits` (`src/lib/web/room.ts`). On a computer the chapter and episode
+  lanes still read none, as above; the OPDS lane reads it before every book,
+  which TOO BIG refuses short of the reserve. And one reading of a refusal,
+  `isFull`: the backup's upload takes it too, but on a computer an
+  `SQLITE_IOERR` is the disk failing, not a full one, and says so as itself.
 
 ### Removing a chapter
 
@@ -360,6 +374,102 @@ QUEUED with `failure = 'down'`, its tries untouched, and is asked again in
 computer as in a tab and on THIS PHONE, so a restart fails no queue. An
 episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). No room
 on a computer is still a try: nothing there reads the room before a chapter.
+
+**Every lane runs in one shell** (`src/lib/server/engine/lane.ts`): the chapter
+worker, the novel worker, the episode lane and the OPDS lane, which downloads
+a server's books kept offline ([`OPDS.md`](OPDS.md), "Kept offline"). Each
+brings its pass and the rows it recovers; the shell brings the rest, the same
+for all four:
+
+- **The rows a stopped process left DOWNLOADING go back to the queue** before
+  the first pass, each lane its own, and again after a pass that threw, which
+  may not have settled its rows (the database refused even that). A chapter
+  worker's pass ends only when every chapter it started has, so nothing still
+  being written is put back.
+- **A pass that throws is logged and the next waits 30 s** (`AFTER_THROW_MS`):
+  the disk or the database, most likely, which three seconds won't have
+  mended. Otherwise a pass every 3 s; the first a second after the start (the
+  episode lane's a second and a half).
+- **One lane of a kind runs in a process.** A second start, which a dev
+  server's reload makes with a fresh module, stops the first, waits for its
+  pass to end, and only then recovers. SIGTERM, SIGINT and
+  `sveltekit:shutdown` stop every lane.
+- **Every lane's failure lands in one place** (`settleTry`): a wait, which
+  spends no try, or a try counted with its backoff. What waits is each kind's
+  to say:
+
+| Lane                           | Edition           | Waits, with no try spent                                                                         |
+| ------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
+| Chapters (`worker.ts`)         | every one         | an engine not answering (`'down'`, 30 s)                                                         |
+|                                | a tab             | no network (`'down'`); no room, or a write refused for it (`'full'`)                             |
+| Novels (`novels/downloader`)   | a tab, THIS PHONE | no network (`'down'`, the batch stops); no room (`'full'`)                                       |
+| Episodes (`anime/download`)    | self-hosted       | an engine not answering; a source's failure when the engine's mark was set during this try       |
+| The phone round                | THIS PHONE        | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's |
+| A server's books (`opds/keep`) | every one         | no network (`'down'`); nothing else: a book past the room is TOO BIG at once, never a wait       |
+
+The phone round is no timer: the app downloads, and `syncPhone` asks it at the
+start, while a screen listens and after every press. It takes the shell's
+guard and stop, and its failures land in `settleTry`, but no pass every 3 s.
+
+**A download's page in a tab has a time limit**, 180 s from the ask to its
+last byte (`PAGE_WAIT_MS`, `worker.ts`), after which it is the source's try. One
+limit on the whole, not on a quiet spell: the port answers a call whole or not
+at all (`web/engine-port.js`), and a download's call waits behind every
+reader's page and up to twelve pictures or slices (`web/engine-queue.js`).
+Longer than the port's own wait for an engine that is starting (120 s), so a
+starting engine fails as not answering, with no try. A page given up is not
+taken out of the engine's line, since neither the port nor the line reads a
+signal: it is fetched when its turn comes and its answer dropped, one turn of
+the line the lane loses behind its next try.
+
+#### What a stopped process left
+
+Every writer writes beside its file as `.partial` (the episode's sprite as
+`.partial.jpg`, since ffmpeg picks its encoder by the extension) and renames it
+once whole. **One sweep at start-up** (`src/lib/server/partials.ts`, from
+`init` in `hooks.server.ts`, before any writer starts) takes what a stopped
+process left half-written:
+
+- **In a tab and on THIS PHONE, every one.** The server is the only writer of
+  a `.partial` there: one tab leads and serves (`web/boot.js`, `lead`), and the
+  phone app's copiers write `.part`, which the sweep never touches.
+- **On a computer, one whose writer is gone**: the pid its name carries is not
+  running, or nothing has written to it for an hour. A second process may share
+  the data folder (a second server on it, or the launcher's handover at an
+  update), which is why the cover and book writers put their pid in the name.
+  Every writer writes as it goes (a page, a piece, ffmpeg's output), and none
+  is quiet for an hour while it lives; the comic cache already forgets a
+  half-unpacked comic after an hour (`rar.ts`). A fresh one with no pid is left
+  for the next start, and the next download of that file writes over it.
+- **The phone's downloads folder waits for the app.** It is the app's, so the
+  start-up sweep leaves it, and `settleDownloaded` sweeps it once the app's
+  `refresh()` has answered (`run.ts`, `settle`); a tab's downloads folder goes
+  the same way.
+
+**The sweep never stops a start.** A file it may not remove (a read-only share,
+one a container left as root, a share that answers busy) is left with a warning
+naming the file and its writer, and the sweep goes on to the next; should the
+sweep itself fail, `init` logs `[downloads] the start-up sweep failed` and
+starts the fills and the keep lane all the same. What it leaves, the next start
+takes once it can.
+
+It walks the writers' folders only, never the library, which may be a NAS of a
+hundred thousand files, or OPFS, where a walk costs, and in them it stats only
+a `.partial`, reading which names are folders off the folder's own listing. The
+list, each with its writer, is `places()` in `partials.ts`: the downloads
+folder (chapters), the device's `autobackup` (its backup),
+`devices/tsundoku/Library/Novels` (novels), the folders of each series with an
+episode in the download queue, its own and its seasons' as `anime_series` and
+`series_season_facts` name them (episodes: an episode's `.partial` lies only
+beside one the lane was downloading, which the queue keeps across a stop, so
+the rest of the library's anime is never walked), `OPDS/` (a server's books),
+the covers folder and its `books`, `works`, `volumes`, `pages`, `episodes` (an
+episode's picture and sprite), `seasons` and `comics` (an unpacked comic, a
+folder taken whole), `cover-pictures`, `backups` (snapshots), and the engine's
+store, its `icons` and the novel plugins'. A new writer is added there. Clips
+write `.part` and sweep their own (`sweepClips`, which never takes a clip
+`holdPart` holds), and a backup's mirror writes over its own `.partial` at its
+next run.
 
 **The device's backup carries the library's own keys and URLs**, never the
 source's new ones, and a series' folder title is fixed at its first download

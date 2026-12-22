@@ -9,7 +9,7 @@ import type { Edition } from '../library/start.ts';
  */
 const DOWNLOADS: Record<Edition, readonly SourceFamily[]> = {
 	self: ['mihon', 'lnreader', 'aniyomi'],
-	web: ['mihon', 'lnreader'],
+	web: ['mihon', 'lnreader', 'aniyomi'],
 	local: ['mihon', 'lnreader']
 };
 export const downloadsHere = (on: Edition, family: SourceFamily): boolean =>
@@ -66,14 +66,16 @@ export async function readRoom(
 }
 
 /**
- * Whether a failure is the storage being full. A file's write says ENOSPC
- * (web/kept-files.js); through SQLite the same refusal is an I/O error, because
- * the browser's pool has no other word for a write that did not happen.
+ * Whether a failure is the storage being full: the disk's, the browser's or
+ * SQLite's way of saying so. A file's write says ENOSPC (web/kept-files.js);
+ * through SQLite in a browser the same refusal is an I/O error, because the
+ * browser's pool has no other word for a write that did not happen. On a
+ * computer an I/O error is a real fault of the disk, not a full one, so
+ * [ioErrorIsFull] says whose SQLite this is (the tab's lanes pass nothing).
  */
-export function isFull(e: unknown): boolean {
+export function isFull(e: unknown, ioErrorIsFull = true): boolean {
 	const { code, name } = (e ?? {}) as { code?: unknown; name?: unknown };
-	return (
-		name === 'QuotaExceededError' ||
-		(typeof code === 'string' && /^(ENOSPC|SQLITE_FULL|SQLITE_IOERR.*)$/.test(code))
-	);
+	if (name === 'QuotaExceededError') return true;
+	if (typeof code !== 'string') return false;
+	return /^(ENOSPC|SQLITE_FULL)$/.test(code) || (ioErrorIsFull && /^SQLITE_IOERR/.test(code));
 }

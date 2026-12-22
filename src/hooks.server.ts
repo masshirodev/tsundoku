@@ -4,6 +4,8 @@ import { getDb } from '$lib/server/db';
 import { closeDeadJobs } from '$lib/server/import/write';
 import { startRelationsFill } from '$lib/server/relations-fill';
 import { startTmdbFill } from '$lib/server/tmdb-fill';
+import { startKeepLane } from '$lib/server/opds/keep';
+import { sweepPartials } from '$lib/server/partials';
 import { sequence } from '@sveltejs/kit/hooks';
 import { defineCustomServerStrategy } from '$lib/paraglide/runtime';
 import { paraglideMiddleware } from '$lib/paraglide/server';
@@ -159,13 +161,29 @@ export const handle = sequence(language, guard);
  * The relation cache fills from here (doc/LINKS.md, "How the cache fills"), on
  * every install, a friend's included, and so do TMDB's links (`tmdb-fill.ts`). Never while building: SvelteKit runs
  * this hook for a prerender, where there is nothing to fill for.
+ *
+ * A server's books kept offline download from here too (doc/OPDS.md, "Kept
+ * offline"): their lane needs no engine, so it starts with the server, and a
+ * book a restart left half-way goes back to the queue at once.
  */
 export const init: ServerInit = () => {
 	const closed = closeDeadJobs(getDb());
 	if (closed > 0) console.log(`[import] closed ${closed} import left unfinished by the last run`);
 	if (!building) {
+		// Before any writer starts: what a stopped process was writing (doc/DOWNLOADS.md).
+		// Never the reason the server doesn't start: what it leaves, the next start takes.
+		try {
+			const swept = sweepPartials().length;
+			if (swept > 0)
+				console.log(
+					`[downloads] took ${swept} file${swept === 1 ? '' : 's'} left half-written by the last run`
+				);
+		} catch (e) {
+			console.error(`[downloads] the start-up sweep failed: ${(e as Error).message}`);
+		}
 		startRelationsFill();
 		// Films and shows: no key, no request; the first tick after one is the backfill.
 		startTmdbFill();
+		startKeepLane();
 	}
 };

@@ -258,12 +258,13 @@ async function have(...ns: number[]) {
 }
 
 describe('what each edition downloads', () => {
-	it('is every family on a computer, and manga and novels in a tab and on the phone', () => {
+	it('is every family on a computer and in a tab, and manga and novels on the phone', () => {
 		const families = ['mihon', 'lnreader', 'aniyomi'] as const;
 		const of = (e: Edition) => families.filter((f) => downloadsHere(e, f));
 		expect([of('self'), of('web'), of('local')]).toEqual([
 			[...families],
-			['mihon', 'lnreader'],
+			// Episodes in a tab with no ffmpeg (src/lib/server/media/keep.ts).
+			[...families],
 			['mihon', 'lnreader']
 		]);
 		expect([hasDisk('self'), hasDisk('web'), hasDisk('local')]).toEqual([true, false, false]);
@@ -271,7 +272,7 @@ describe('what each edition downloads', () => {
 
 	it.each([
 		['self', [1, 1, 1]],
-		['web', [1, 1, 0]],
+		['web', [1, 1, 1]],
 		['local', [1, 1, 0]]
 	] as [Edition, number[]][])('%s: the queue takes no other, whoever asks', (edition, taken) => {
 		on.edition = edition;
@@ -282,14 +283,18 @@ describe('what each edition downloads', () => {
 		);
 	});
 
-	it('FOLLOW queues a manga’s new chapter in a tab, and nothing of a family not kept there', async () => {
+	it('FOLLOW queues a manga’s new chapter and an episode in a tab, and no episode on the phone', async () => {
 		db.prepare(`UPDATE series SET followed_at = 5 WHERE id = ?`).run(seriesId);
 		chapters = [4, 3, 2, 1];
 		expect(await followNew(10)).toEqual({ series: 1, queued: 1 });
 		// The step of a novel's or an anime's FOLLOW ends at the same queue.
 		const novel = addSeries('lnreader:made.up:/novel', 'A Novel', ['/novel/1']);
 		const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
-		expect([queue.enqueue([idOf(1, novel)]), queue.enqueue([idOf(1, anime)])]).toEqual([1, 0]);
+		expect([queue.enqueue([idOf(1, novel)]), queue.enqueue([idOf(1, anime)])]).toEqual([1, 1]);
+		// On the phone an episode is still a family not kept there.
+		on.edition = 'local';
+		const other = addSeries(`aniyomi:${SOURCE}:/other`, 'Another Anime', ['/other/1']);
+		expect(queue.enqueue([idOf(1, other)])).toBe(0);
 	});
 });
 

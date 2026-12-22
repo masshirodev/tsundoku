@@ -1,9 +1,10 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { fullPicture, pictureRoute } from '$lib/server/anime/pictures';
+import { episodeFile } from '$lib/server/anime/streams';
 import { coverOptions, readOption } from '$lib/server/covers';
 import { getDb } from '$lib/server/db';
-import { edition, runsFfmpeg } from '$lib/server/edition';
+import { drawsFrames, edition, runsFfmpeg } from '$lib/server/edition';
 import { manifest } from '$lib/server/pages/index';
 import { isRevealed } from '$lib/server/prefs';
 import {
@@ -75,6 +76,9 @@ export const GET: RequestHandler = async ({ params, cookies, url }) => {
 
 	if (way === 'frame' && medium === 'video') {
 		const ffmpeg = runsFfmpeg(edition());
+		// With no ffmpeg, a kept episode's frame is drawn here where the worker can
+		// (doc/ANIME.md, "Episode pictures"); a streamed one's is never read for it.
+		const draws = drawsFrames(edition());
 		const episodes = db
 			.prepare(
 				`SELECT id, label, thumb_at AS at, thumb_url != '' AS own FROM entries
@@ -87,7 +91,7 @@ export const GET: RequestHandler = async ({ params, cookies, url }) => {
 					id: e.id,
 					label: e.label,
 					src: pictureRoute(e.id, e.at),
-					can: ffmpeg || e.own === 1
+					can: ffmpeg || e.own === 1 || (draws && episodeFile(e.id) !== null)
 				}))
 			},
 			{ headers }

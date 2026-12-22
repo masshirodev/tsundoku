@@ -701,7 +701,11 @@ screen but the video, and the subtitles, until a tap.
     another entry's (an id SQLite reused), so nothing that changes a file has
     to remember it, and no migration is needed. The tile shown is the frame
     nearest the time, at most 5 s off. Until the sheet exists the tip shows
-    the time alone.
+    the time alone. **In a tab** the same sheet, each tile the key frame at or
+    before its time, is drawn in the server's worker with WebCodecs and an OffscreenCanvas
+    (`media/frames.ts`, "Episode pictures"), as soon as the episode is kept
+    rather than at its first play, and never beside the keep of another:
+    the media jobs take turns (`media/turn.ts`).
   - **A stream**: no sprite, which would mean reading the whole episode.
     The player keeps a second, hidden picture on the server's **lowest**
     quality, through the same loopback addresses, seeks it to the time under
@@ -1354,8 +1358,57 @@ pure parts in `src/lib/library/anime-files.ts`).
   waiting on a scan.
 - **A downloaded copy always wins**: the player plays the file
   (`/api/anime/file/<entry>`, Range and all) and its subtitles out of it
-  (`…/subtitle/<n>`, through ffmpeg), without asking the source at all, so it
+  (`…/subtitle/<n>`, through ffmpeg; in a tab, its sidecars), without asking
+  the source at all, so it
   plays while the engine is down. If the file fails, TRY AGAIN streams.
+
+- **In a tab, with no ffmpeg** (`keepWithoutFfmpeg` in `anime/download.ts`,
+  `src/lib/server/media/`): the web edition keeps an episode too, into the
+  same place and the same layout. [mediabunny](https://github.com/Vanilagy/mediabunny)
+  copies the video's packets into the MKV, never decoding them, so it works
+  where WebCodecs is absent (Node) as well as in a browser. Loaded with
+  `await import` on that path alone: the self-hosted server never loads it.
+  - **What it reads**: a plain file, or an HLS of fMP4 or WebM segments (a
+    master's highest-BANDWIDTH variant). An HLS of MPEG-TS segments, one
+    encrypted, or one with its audio in a playlist apart is **NOT YET**: the
+    try fails at once, final, `failure = 'not-yet'`, and its row says why:
+    "Not kept in a tab yet: an HLS of MPEG-TS segments isn’t kept in a tab
+    yet". So is a host that ignores Range and sends a file longer than 16 MiB
+    whole.
+  - **How it asks**: every request is a bounded range of at most 2 MiB, the
+    first of them asked once and reused, through the same route the player
+    uses (`serveMedia`, nothing fetched by mediabunny itself), so the engine
+    never answers more than a slice and the guard is the player's.
+  - **Subtitles are sidecars**, `<episode stem>.<lang>.vtt` (and
+    `.<lang>.<k>.vtt` for a second of one language), Jellyfin's naming, beside
+    the MKV (`subtitleSidecar`, `sidecarsOf` in `anime-files.ts`). mediabunny
+    copies no subtitle track into Matroska, and reads none back, so a track in
+    the file could be neither written nor served. The player lists them as
+    the file's tracks and `…/subtitle/<n>` answers from them in a tab.
+  - **REMOVE FILE does not take a kept episode back yet**: it removes only what
+    is under the downloads folder (`downloadedHere`, `src/lib/server/downloaded.ts`),
+    and an episode is kept in the library's own folder, as on a computer. So
+    is a kept episode whose file is gone at the next start: it isn't marked
+    NOT DOWNLOADED, as a chapter is.
+  - **Room twice the episode**: the tab's store writes a file only forwards,
+    and Matroska's writer goes back to its head twice (the Segment's size, the
+    Duration). So the first MiB is held in memory, the rest written to
+    `<file>.body.partial`, and the two joined into `<file>.partial` at the end:
+    two copies on disk for a moment. The room asked is the episode's size
+    (the Content-Range's total, or the playlist's byte ranges, or its first
+    segment times the count) **times two**, before a byte is written. When it
+    doesn't fit, the episode stays QUEUED with `failure = 'full'`, no try
+    spent, and **the whole lane waits** until that much room is there; then it
+    goes on by itself (`roomForLane`).
+  - **Memory doesn't grow with the episode**: a made-up 708 MB, 80-minute
+    episode (the suite's 18 MB VP9 and Opus MP4 forty times over), kept by
+    `keep()` in Node from a local file in the ranges the tab's server
+    answers: the live heap after a forced GC stayed at 22 to 26 MB from the
+    first slice to the last, buffers at 24 to 66 MB (the 16 MiB read cache and
+    the slices in flight), and it finished under `--max-old-space-size=64`
+    (not under 48). Peak RSS without forced GCs rises with the size (172 MB
+    for 18 MB, 369 MB for 708 MB): V8 collects late when nothing presses it.
+    Measured in Node, which runs the same code; not in a tab's worker.
 
 `tests/anime-files.spec.ts`, `tests/anime-download-db.spec.ts` (the real
 ffmpeg: a broken server passed over, VP9 and Opus and SubRip in one MKV with
@@ -1380,10 +1433,10 @@ same player.
 | Opening and ending from the source, or from AniSkip      | yes                           | yes                                                    | yes                                        |
 | Opening and ending from a fingerprint                    | yes                           | no: ffmpeg reads the sound                             | no                                         |
 | An episode's picture from its source                     | yes                           | yes                                                    | yes                                        |
-| An episode's picture from a frame                        | yes                           | no: ffmpeg takes the frame, so the placeholder stays   | no                                         |
-| The seek preview                                         | a sprite, or a second picture | the time alone: no second picture                      | the second picture, where a pointer hovers |
+| An episode's picture from a frame                        | yes                           | a kept file's, drawn here; a stream's: no              | no: nothing is kept there                  |
+| The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
 | Clips                                                    | yes                           | no: ffmpeg cuts them. MARK IN reads `SELF-HOSTED ONLY` | no, the same                               |
-| Keeping an episode                                       | yes                           | not yet ([`BROWSE.md`](BROWSE.md))                     | not yet                                    |
+| Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in
 `src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
@@ -1491,7 +1544,13 @@ episode's picture is made on the workstation
    stale when the engine restarts, so it's fetched soon after the list
    arrives and kept as a file; one that no longer answers falls through to a
    frame.
-2. **A frame of the downloaded file.**
+2. **A frame of the downloaded file.** In a tab, with no ffmpeg, the frame is
+   drawn in the server's worker (`src/lib/server/media/frames.ts`): mediabunny
+   reads the kept file in pieces through the server's own files, WebCodecs
+   decodes from the key frame before the time, and an OffscreenCanvas gives the
+   PNG the rest of this takes. Only where the worker has `VideoDecoder` and
+   `OffscreenCanvas` (`drawsFrames` in `edition.ts`); Chromium 153 and Firefox
+   155 both do. Never of a stream: that frame stays ffmpeg's.
 3. **A frame of the stream**: the first server, its lowest quality (360P is a
    segment of a megabyte or two), the video alone for a separate-audio source
    (`videoOnly`). ffmpeg reads it through the loopback proxy that downloads
@@ -1516,12 +1575,17 @@ so a file left by a deleted entry is never shown for a new one with its id.
 
 **As a cover** ([`COVERS.md`](COVERS.md), "A frame"), the picture is made again at
 its full size: the source's own, else a frame of the file, else one of the stream at
-its **best** quality (`fullPicture`).
+its **best** quality (`fullPicture`). In a tab, the cover picker can take an
+episode whose source gives a picture or that is kept here; the others' cells say
+NOT YET HERE, and the line above them says why (`can` in
+`api/series/[id]/cover/pick`).
 
 **When**: one at a time, in the background, 1.5 s apart, for episodes without
 one: on opening an anime's series screen (they show on the next visit), when
 the player resolves an episode (not incognito), and when a download lands.
-One that couldn't be made isn't tried again for six hours. The episode list
+One that couldn't be made isn't tried again for six hours, except by a download
+landing: its frame is read from the file just written, before the library has
+attached it. The episode list
 draws it over the striped placeholder, and so do the player's NEXT card and
 UP NEXT rows.
 

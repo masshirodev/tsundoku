@@ -31,6 +31,16 @@ export function edition(
 export const runsFfmpeg = (on: Edition): boolean => on === 'self';
 
 /**
+ * Whether this server draws a kept episode's frames itself, with no ffmpeg:
+ * an edition without it, in a worker with WebCodecs and an OffscreenCanvas
+ * (doc/ANIME.md, "Episode pictures"). Asked of the global scope, since the
+ * same edition runs in a browser's worker and, under the tests, in Node, which
+ * has neither.
+ */
+export const drawsFrames = (on: Edition, scope: object = globalThis): boolean =>
+	!runsFfmpeg(on) && 'VideoDecoder' in scope && 'OffscreenCanvas' in scope;
+
+/**
  * Whether anything here reads the text of a page (OCR): a child process on the
  * workstation's timer (scripts/ocr.ts). Where nothing ever will, a series has no
  * OCR row to offer it and a page no blocks to wait for (doc/JAPANESE.md).

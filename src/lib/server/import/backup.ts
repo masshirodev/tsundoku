@@ -26,6 +26,7 @@ import { ProtobufError } from '../../import/protobuf.ts';
 import { LibraryFileRefused, type Refusal } from '../../library-file/refusal.ts';
 import { isLibraryFile, keep, readHolds } from '../library-file/kept.ts';
 import type { FileOutcome } from '../library-file/outcome.ts';
+import { isFull as roomIsFull } from '../../web/room.ts';
 
 /**
  * IMPORT A BACKUP's server half (doc/IMPORT-BACKUP.md): a file arrives in
@@ -278,11 +279,14 @@ export type ChunkAnswer =
 	| { state: 'refused'; id: number | null; reason: string; refusal?: Refusal | NoRoom };
 export type NoRoom = { reason: 'no-room' };
 
-/** The disk's, the browser's or SQLite's way of saying there is no room. */
-export function isFull(e: unknown): boolean {
-	const { code, name } = (e ?? {}) as { code?: unknown; name?: unknown };
-	return code === 'ENOSPC' || code === 'SQLITE_FULL' || name === 'QuotaExceededError';
-}
+/**
+ * The disk's, the browser's or SQLite's way of saying there is no room:
+ * `web/room.ts`' one reading, whose I/O error means no room only in a tab
+ * (on a computer it is the disk failing, and says so as itself).
+ */
+export const isFull = (e: unknown): boolean =>
+	// Read with care: scripts run this folder under plain Node, which defines no edition.
+	roomIsFull(e, typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__);
 
 /** What a file name may carry into a path: its own name, no folders. */
 const safeName = (name: string) =>

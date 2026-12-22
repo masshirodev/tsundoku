@@ -636,7 +636,7 @@
 			</SectionLabel>
 			{#if episodes}
 				{#if episodes.some((e) => !e.can)}<p class="meta say-line ink">
-						{m.cover_frame_not_yet()}
+						{m.cover_frame_not_kept()}
 					</p>{/if}
 				<div class="picks frames">
 					{#each episodes.slice(0, cells) as e (e.id)}

@@ -1131,6 +1131,10 @@ and its journal).
   only: a `*Sync` read of one throws `ENOTSUP`, as a picked folder's does.
 - **Listing never reads a file.** `existsSync`, `statSync` and `readdirSync` ask
   a row's length, not its bytes; `tests/web/kept-files.spec.ts` holds it.
+- **A file is written forwards.** A write at a position behind the end is
+  not one these files take. An episode's MKV, whose writer goes back to its head
+  twice, is kept as a head in memory and a body written in order, joined at the
+  end ([`ANIME.md`](ANIME.md), "Downloading", in a tab).
 - **A tab closed midway** leaves the two stores disagreeing, so the bytes are
   written whole before a row names them, and a row goes before its bytes do. The
   next start, once the pool is this worker's alone, drops bytes no row names and
@@ -1449,7 +1453,8 @@ What is still open is in [`PARITY.md`](PARITY.md), feature by feature. Two facts
 under it:
 
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
-  browser equivalent; the engine and the novel plugins run in the tab
+  browser equivalent; an episode is kept with mediabunny instead of ffmpeg
+  ([`ANIME.md`](ANIME.md), "Downloading"); the engine and the novel plugins run in the tab
   ([`NOVELS.md`](NOVELS.md), "The browser host").
 - **No server-rendered HTML.** Every page is the shell, then its data. Layout
   is CSS media queries, so the first paint is still right for the device.
@@ -2296,7 +2301,8 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   plugins, a hostile one among them, with no policy from the host and under
   these ([`NOVELS.md`](NOVELS.md), "Its tests"). `web/tests/anime.e2e.ts`
   plays an episode, HLS and MP4, from a source and an engine stood in for
-  ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
+  ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE"), and keeps one of
+  each and plays it with the network off ("Downloading").
   `web/tests/engine-profile.e2e.ts`, with the engine's jar, walks to a
   chapter's first page with the timing log on, once with the jar just
   forgotten by the service worker and once with everything kept, holds the

@@ -3540,6 +3540,7 @@
 	"cover_frame_none": "{entry} NÃO DEU UM QUADRO · TENTE OUTRO",
 	"cover_not_yet": "AINDA NÃO AQUI",
 	"cover_frame_not_yet": "AINDA NÃO NO NAVEGADOR NEM NO CELULAR: UM QUADRO DO VÍDEO · DÁ PARA ESCOLHER UM EPISÓDIO CUJA FONTE TEM IMAGEM",
+	"cover_frame_not_kept": "UM QUADRO DE UM EPISÓDIO NÃO GUARDADO AQUI: AINDA NÃO NO NAVEGADOR NEM NO CELULAR · DÁ PARA ESCOLHER UM GUARDADO AQUI, OU UM CUJA FONTE TEM IMAGEM",
 	"cover_the_cut": "O corte",
 	"cover_cut_label": "A moldura da capa sobre a imagem",
 	"cover_cut_left": "← ESQUERDA",

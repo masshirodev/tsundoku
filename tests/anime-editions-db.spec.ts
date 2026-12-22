@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -78,7 +78,7 @@ afterAll(async () => {
 });
 
 const realFetch = globalThis.fetch;
-vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) =>
+const aniskip = async (input: string | URL | Request, init?: RequestInit) =>
 	String(input).startsWith('https://api.aniskip.com/')
 		? Response.json({
 				found: true,
@@ -87,8 +87,8 @@ vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit)
 					{ interval: { startTime: 1320, endTime: 1410 }, skipType: 'ed' }
 				]
 			})
-		: realFetch(input, init)
-);
+		: realFetch(input, init);
+vi.stubGlobal('fetch', aniskip);
 
 const { getDb } = await import('$lib/server/db');
 const { ensureRoot } = await import('$lib/server/import/write');
@@ -96,8 +96,9 @@ const { forgetStreams } = await import('$lib/server/anime/streams');
 const { picturesIdle, wantPictures } = await import('$lib/server/anime/pictures');
 const { skipMarksIdle } = await import('$lib/server/anime/skip-marks');
 const { spritesIdle } = await import('$lib/server/anime/sprites');
-const { runsFfmpeg } = await import('$lib/server/edition');
+const { drawsFrames, runsFfmpeg } = await import('$lib/server/edition');
 const { GET: videos } = await import('../src/routes/api/anime/episode/[entry]/videos/+server');
+const { GET: coverPick } = await import('../src/routes/api/series/[id]/cover/pick/+server');
 
 const db = getDb();
 db.prepare(
@@ -156,6 +157,34 @@ beforeEach(() => {
 it('only the self-hosted edition runs ffmpeg', () => {
 	expect((['self', 'web', 'local'] as const).map(runsFfmpeg)).toEqual([true, false, false]);
 });
+
+it('an edition with no ffmpeg draws frames only in a worker that decodes, and Node is none', () => {
+	const worker = { VideoDecoder: class {}, OffscreenCanvas: class {} };
+	const all = ['self', 'web', 'local'] as const;
+	expect(all.map((e) => drawsFrames(e, worker))).toEqual([false, true, true]);
+	expect(all.map((e) => drawsFrames(e, { VideoDecoder: class {} }))).toEqual([false, false, false]);
+	expect(all.map((e) => drawsFrames(e))).toEqual([false, false, false]);
+});
+
+/** The cover picker's frames for a series: each episode, and whether it can be picked. */
+async function frameCells(series: number) {
+	const res = await coverPick({
+		params: { id: String(series) },
+		cookies: { get: () => undefined },
+		url: new URL(`http://t/api/series/${series}/cover/pick?way=frame`)
+	} as never);
+	const body = (await res.json()) as { episodes: { id: number; can: boolean }[] };
+	return body.episodes.map((e) => [e.id, e.can]);
+}
+
+/** Gives the episode a kept file, as a download would have. */
+function keep(series: number, entry: number) {
+	const { path } = db.prepare(`SELECT path FROM series WHERE id = ?`).get(series) as {
+		path: string;
+	};
+	writeFileSync(join(path, `${entry}.mkv`), 'a video');
+	db.prepare(`UPDATE entries SET available = 1, file = ? WHERE id = ?`).run(`${entry}.mkv`, entry);
+}
 
 describe.each(['web', 'local'] as const)('in the %s edition', (edition) => {
 	beforeEach(() => void (on.edition = edition));
@@ -226,6 +255,44 @@ describe.each(['web', 'local'] as const)('in the %s edition', (edition) => {
 		}
 	});
 });
+
+describe.each(['web', 'local'] as const)(
+	'in the %s edition, in a worker that decodes',
+	(edition) => {
+		beforeEach(() => {
+			on.edition = edition;
+			vi.stubGlobal('VideoDecoder', class {});
+			vi.stubGlobal('OffscreenCanvas', class {});
+		});
+		afterEach(() => {
+			vi.unstubAllGlobals();
+			vi.stubGlobal('fetch', aniskip);
+		});
+
+		it('the cover picker can take a kept episode’s frame, and not a streamed one’s', async () => {
+			const { series, episodes } = show(3);
+			db.prepare(`UPDATE entries SET thumb_url = ? WHERE id = ?`).run(
+				`${ENGINE_SELF}/image/own`,
+				episodes[2]
+			);
+			keep(series, episodes[0]);
+			expect(await frameCells(series)).toEqual([
+				[episodes[0], true],
+				[episodes[1], false],
+				[episodes[2], true]
+			]);
+			expect(asked).toEqual([]);
+		});
+
+		it('a streamed episode’s picture still asks its source for no video', async () => {
+			const { episodes } = show(3);
+			wantPictures(episodes);
+			await picturesIdle();
+			expect(asked).toEqual([]);
+			expect(on.spawned).toBe(0);
+		}, 20_000);
+	}
+);
 
 describe('in the self-hosted edition', () => {
 	beforeEach(() => void (on.edition = 'self'));

@@ -1,7 +1,15 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs';
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync
+} from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -14,6 +22,13 @@ const library = join(work, 'library');
 process.env.LIBRARY_ROOT = library;
 process.env.COVER_DIR = join(work, 'covers');
 afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+/** The edition each case runs as: a computer's, but for the cases in a tab. */
+const on = vi.hoisted(() => ({ edition: 'self' as 'self' | 'web' }));
+vi.mock('$lib/server/edition', async (real) => ({
+	...(await real<typeof import('$lib/server/edition')>()),
+	edition: () => on.edition
+}));
 
 // Downloading episodes (doc/ANIME.md, "Downloading"), with the real
 // ffmpeg, from a fake engine whose first server is broken and whose second
@@ -44,6 +59,11 @@ beforeAll(async () => {
 		if (req.url === '/video/en.vtt')
 			return res.writeHead(200, { 'content-type': 'text/vtt' }).end(SUBS);
 		if (req.url === '/video/refused.webm') return res.writeHead(400).end('Bad Request');
+		// An HLS of MPEG-TS segments, which a tab doesn't keep yet.
+		if (req.url === '/video/ts.webm')
+			return res
+				.writeHead(200, { 'content-type': 'application/vnd.apple.mpegurl' })
+				.end('#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg.ts\n#EXT-X-ENDLIST\n');
 		if (req.url === '/video/down.webm') return res.writeHead(503).end('down');
 		if (req.url === '/video/limited.webm')
 			return res.writeHead(301, { location: '/video/404?msg=Quota+exceeded' }).end();
@@ -723,6 +743,97 @@ describe('a film', () => {
 			).run(many, n, `Ep. ${n}`, `/eight/${n}`);
 		expect(ks.planKindSwitch(many, 'movie', library, db)?.refused).toBe('ONE ENTRY · THIS HAS 8');
 		await expect(ks.switchKind(many, 'movie', library, db)).rejects.toThrow(/ONE ENTRY/);
+	});
+});
+
+describe('in a tab, with no ffmpeg', () => {
+	/** What the browser says this site may still use, as `navigator.storage.estimate()` answers. */
+	const room = { usage: 0, quota: 1e12 };
+	const was = process.env.FFMPEG;
+	beforeAll(() => {
+		on.edition = 'web';
+		servers = null;
+		// Nothing may be spawned: a run of ffmpeg or ffprobe fails at once.
+		process.env.FFMPEG = join(work, 'no-ffmpeg');
+		process.env.FFPROBE = join(work, 'no-ffprobe');
+		vi.stubGlobal('navigator', { onLine: true, storage: { estimate: async () => room } });
+	});
+	afterAll(() => {
+		on.edition = 'self';
+		process.env.FFMPEG = was;
+		delete process.env.FFPROBE;
+		vi.unstubAllGlobals();
+		servers = null;
+	});
+	const tabShow = Number(
+		db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, added_at, origin_key, hidden, source, description) VALUES (?, 'Glass Tide', 'anime', 0, 'aniyomi:7000:/show/tab', 0, 'AnimePahe', 'A tide.')`
+			)
+			.run(root).lastInsertRowid
+	);
+	const tabFile = (n: number, title: string) =>
+		join(library, 'Anime', 'Glass Tide', 'Season 01', `Glass Tide S01E0${n} ${title}.mkv`);
+	const state = (id: number) =>
+		db
+			.prepare(`SELECT state, tries, failure, error FROM download_queue WHERE entry_id = ?`)
+			.get(id) as { state: string; tries: number; failure: string; error: string } | undefined;
+
+	it('copies the next server that answers into an MKV, its subtitles beside it, which the player reads', async () => {
+		const one = episode(tabShow, 1, 'Ebb');
+		await downloads.enqueue(tabShow, [one], 360);
+		const r = await anime.runAnimeOnce(deps);
+		console.log('DBG', JSON.stringify(state(one)));
+		expect(r).toBe(1);
+		const file = tabFile(1, 'Ebb');
+		expect(existsSync(file)).toBe(true);
+		expect(readdirSync(join(file, '..')).filter((f) => f.includes('.partial'))).toEqual([]);
+		const { ALL_FORMATS, BufferSource, Input } = await import('mediabunny');
+		const input = new Input({ source: new BufferSource(readFileSync(file)), formats: ALL_FORMATS });
+		expect((await input.getFormat()).name).toBe('Matroska');
+		expect((await input.getTracks()).map((t) => `${t.type}:${t.codec}`)).toEqual([
+			'video:vp9',
+			'audio:opus'
+		]);
+		input.dispose();
+		// Its three subtitles beside it, in the order kept, each the source's WebVTT.
+		const { sidecarsOf } = await import('$lib/library/anime-files');
+		const sides = sidecarsOf(file, readdirSync(join(file, '..')));
+		expect(sides).toHaveLength(3);
+		for (let n = 0; n < 3; n++) expect(streams.sidecarSubtitle(file, n)).toBe(SUBS.toString());
+		expect(streams.sidecarSubtitle(file, 3)).toBeNull();
+		expect(readFileSync(file.replace(/\.mkv$/, '.nfo'), 'utf8')).toContain('<episode>1</episode>');
+		expect(state(one)).toBeUndefined();
+	});
+
+	it('waits for room as a lane: no try spent, no other episode started, and both go once there is room', async () => {
+		const two = episode(tabShow, 2, 'Flood');
+		const three = episode(tabShow, 3, 'Neap');
+		await downloads.enqueue(tabShow, [two, three], 360);
+		room.quota = 1000;
+		expect(await anime.runAnimeOnce(deps)).toBe(0);
+		expect(state(two)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+		expect(state(three)).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		// While it waits, the next pass asks nothing of the source.
+		const asked = seen.length;
+		expect(await anime.runAnimeOnce(deps)).toBe(0);
+		expect(seen.length).toBe(asked);
+		expect(state(three)).toMatchObject({ state: 'queued', failure: '' });
+		room.quota = 1e12;
+		expect(await anime.runAnimeOnce(deps)).toBe(1);
+		expect(existsSync(tabFile(2, 'Flood'))).toBe(true);
+		expect(await anime.runAnimeOnce(deps)).toBe(1);
+		expect(existsSync(tabFile(3, 'Neap'))).toBe(true);
+	});
+
+	it('fails at once, with no try left, a way of sending video it doesn’t keep yet', async () => {
+		const four = episode(tabShow, 4, 'Slack');
+		await downloads.enqueue(tabShow, [four], 360);
+		servers = [{ name: 'Strait', file: 'ts' }];
+		expect(await anime.runAnimeOnce(deps)).toBe(0);
+		expect(state(four)).toMatchObject({ state: 'failed', tries: 1, failure: 'not-yet' });
+		expect(state(four)?.error).toMatch(/MPEG-TS/);
+		servers = null;
 	});
 });
 

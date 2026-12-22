@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { readdirSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { getDb } from './db.ts';
 import { heldElsewhere, holdersOf } from './delete.ts';
@@ -8,6 +8,7 @@ import { expectedFiles, roomMayHaveCome } from './engine/worker.ts';
 import { join, relative } from './fspath.ts';
 import { libraryRoot } from './import/index.ts';
 import { isUnder } from './paths.ts';
+import { sweepDownloads } from './partials.ts';
 
 /**
  * The chapters a tab or the phone downloaded for itself (doc/DOWNLOADS.md,
@@ -116,12 +117,11 @@ function filesUnder(folder: string): string[] {
  */
 export async function settleDownloaded(db: Database.Database = getDb()): Promise<string[]> {
 	const folder = downloadsFolder();
+	// What was being written goes first: the one sweep's (partials.ts), here because the phone's app has answered.
+	sweepDownloads();
 	const files = filesUnder(folder);
 	const whole = new Set<string>();
-	for (const f of files) {
-		if (f.endsWith('.partial')) rmSync(f, { force: true });
-		else if (/\.cbz$/i.test(f)) whole.add(f);
-	}
+	for (const f of files) if (/\.cbz$/i.test(f)) whole.add(f);
 	const named = new Set<string>();
 	const lost: number[] = [];
 	for (const r of rowsWhere(db, '1')) {
