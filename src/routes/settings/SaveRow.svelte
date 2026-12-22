@@ -2,7 +2,14 @@
 	import { resolve } from '$app/paths';
 	import { num } from '$lib/i18n/format';
 	import type { Edition } from '$lib/library/start';
-	import { line, series, size, uninstalling, when } from '$lib/components/library-file/words';
+	import {
+		goesTo,
+		line,
+		series,
+		size,
+		uninstalling,
+		when
+	} from '$lib/components/library-file/words';
 	import { answerReminder } from '$lib/components/library-file/remind.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import type { SaveRow } from '$lib/server/library-file/view';
@@ -11,8 +18,8 @@
 	/**
 	 * SETTINGS › 05 — LIBRARY › SAVE (doc/LIBRARY-FILE.md, "The rows"; boards C1,
 	 * C1b, C3, P1 and T3): when this library was last saved to a file, or how big
-	 * one would be, and the way to save one. A TV and a computer's page inside the
-	 * phone app say where to do it, with nothing to press.
+	 * one would be, and the way to save one. A TV, and a computer's page inside an
+	 * app without the save door, say where to do it, with nothing to press.
 	 */
 	let {
 		row,
@@ -33,14 +40,18 @@
 		onhow: () => void;
 	} = $props();
 
-	const here = $derived(row.by === 'here');
+	/** A SAVE to press: here, or through the app's door. */
+	const here = $derived(row.by === 'here' || row.by === 'door');
 	/** What is worth knowing before the press, by where the library lives. */
 	const where = $derived(
-		edition === 'self'
-			? [m.save_row_move()]
-			: edition === 'web'
-				? [m.save_row_downloads()]
-				: [m.save_to_android(), uninstalling()]
+		row.by === 'door'
+			? // A computer's page inside the phone app: Android's sheet, and the file is the computer's.
+				[goesTo(edition, row.by), m.save_row_move()]
+			: edition === 'self'
+				? [m.save_row_move()]
+				: edition === 'web'
+					? [m.save_row_downloads()]
+					: [m.save_to_android(), uninstalling()]
 	);
 	const hidden = $derived(
 		!row.last?.hidden

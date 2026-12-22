@@ -43,6 +43,8 @@ export type State =
 			why: Exclude<End['end'], 'saved'>;
 			free: number | null;
 			left: boolean;
+			/** What the person chose was an earlier file, lost on the way: the library itself is as it was. */
+			gone: boolean;
 			pictures: boolean;
 			all: boolean;
 	  };
@@ -115,6 +117,7 @@ export class LibrarySaving {
 				why: end.end,
 				free,
 				left: 'left' in end && end.left === true,
+				gone: 'gone' in end && end.gone === true,
 				pictures: choices.pictures,
 				all: choices.hidden
 			};

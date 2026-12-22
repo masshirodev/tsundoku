@@ -32,6 +32,7 @@ const { nightlyCopy, saverOf, saveRow } = await import('$lib/server/library-file
 const { saveLibrary, whatGoesIn } = await import('$lib/server/library-file/write');
 const { highlightsArea } = await import('$lib/server/data-dirs');
 const { fileBytes, madeShare, rounded, textBytes } = await import('$lib/library-file/estimate');
+const { appVersion, isTsundokuApp } = await import('$lib/settings/catalog');
 const route = await import('../src/routes/api/library-file/+server');
 const one = await import('../src/routes/api/library-file/[id]/+server');
 const screen = await import('../src/routes/settings/save/+page.server');
@@ -433,7 +434,7 @@ describe('following a save', () => {
 });
 
 describe('who may save', () => {
-	it('not a TV, nor a computer’s page inside the phone app, which has no way out', async () => {
+	it('not a TV, nor a computer’s page inside an app without the save door, which has no way out', async () => {
 		expect(saverOf('self', UA)).toBe('here');
 		expect(saverOf('self', TV)).toBe('tv');
 		expect(saverOf('self', APP)).toBe('app');
@@ -445,6 +446,26 @@ describe('who may save', () => {
 			expect(row).toMatchObject({ last: null, about: null });
 			expect(screenOf(browser(), agent).by).toBe(saverOf('self', agent));
 		}
+	});
+	it('a computer’s page inside an app with the door saves through it, and only that app', async () => {
+		// What the app sends once its door is in (SaveDoor.AGENT_WORD), after its own token.
+		const DOOR = `${APP} TsundokuSave/1`;
+		expect(saverOf('self', DOOR)).toBe('door');
+		// The word alone is not the app, and LOCAL is THIS PHONE's own page either way.
+		expect(saverOf('self', `${UA} TsundokuSave/1`)).toBe('here');
+		expect(saverOf('local', DOOR)).toBe('here');
+		// A TV is a TV whatever else it says; a word that only looks like it is not the door.
+		expect(saverOf('self', `${TV} TsundokuSave/1`)).toBe('tv');
+		expect(saverOf('self', `${APP} NotTsundokuSave/1`)).toBe('app');
+		expect(saverOf('self', `${APP} TsundokuSave/`)).toBe('app');
+		// The app's version still reads as it did with the word after it (catalog.ts).
+		expect(appVersion(DOOR)).toBe('2026.12.01');
+		expect(isTsundokuApp(DOOR)).toBe(true);
+		library(true);
+		const { save: row } = await rowOf(browser(), DOOR);
+		expect(row).toMatchObject({ by: 'door', last: null });
+		expect(row.about).not.toBeNull();
+		expect(screenOf(browser(), DOOR).by).toBe('door');
 	});
 });
 

@@ -223,10 +223,17 @@ SETTINGS › 05 — LIBRARY (handoff `library-backup`, boards C1, C1b, C3, P1, T
   HELP's part on it. In the web edition it stands under KEPT and CLEARED BY.
 - **NIGHTLY COPY**, on a self-hosted computer with a copy
   ([`BACKUPS.md`](BACKUPS.md), "In SETTINGS").
-- **A TV** says _From the computer or a phone_, with nothing to press. So does
-  **a computer's page inside the phone app**: its WebView saves no download, and
-  the app's own door is THIS PHONE's alone. `saverOf` (`view.ts`) tells them by
-  the user agent, for the rows and the screen.
+- **A TV** says _From the computer or a phone_, with nothing to press.
+- **A computer's page inside the phone app** saves through the app's door
+  (`door`): its WebView saves no download, so the file goes to the app a piece
+  at a time, as THIS PHONE's does, and Android asks where it goes. The row says
+  ANDROID ASKS WHERE IT GOES before how to move the library, and the file keeps
+  the computer's name. An app without the door (an APK from before it, or a
+  WebView with no web message listener) adds no word to its user agent, and its
+  row still says THE APP CAN'T SAVE A COMPUTER'S LIBRARY TO A FILE YET, with
+  nothing to press: a press there would do nothing. `saverOf` (`view.ts`) tells
+  them all by the user agent (`TsundokuSave/1` after the app's own token), for
+  the rows and the screen.
 
 ## The screen
 
@@ -303,14 +310,25 @@ then does it say THIS BROWSER HAS NO ROOM FOR THE FILE.
 file once every byte has come, so `finish` asks again before it hands the file over,
 and a save is told to the server only after it is known to be wanted.
 
-**THIS PHONE** has no download listener, so a blob's link does nothing there. The
-page sends the file to the app a piece at a time, in base64, waiting for each
-answer ([`ANDROID.md`](ANDROID.md), "Saving a file"), and the app asks Android
-where it goes. Saved, closed, no room, nobody to ask and failed are each an
-answer. A place that gives the file no name leaves it the one that was asked for.
-TO DOWNLOADS is said only when the place is Android's own Downloads. The
-file is named for the phone's model, which the page passes on; the route takes it
-from THIS PHONE alone.
+**Inside the phone app**, THIS PHONE's page and a paired computer's alike, the
+WebView has no download listener, so a blob's link does nothing there. The page
+sends the file to the app a piece at a time, in base64, waiting for each answer
+([`ANDROID.md`](ANDROID.md), "Saving a file"), and the app asks Android where it
+goes: THIS PHONE's page through its own `tsundokuNative`, a computer's through
+the door the app gives a paired computer's page (`tsundokuSave`), which answers
+the same six calls and nothing else. The screen's words are the app's on both
+(`viaApp`). Saved, closed, no room, nobody to ask and failed are each an
+answer. A failure after the app had written over an earlier file the person chose
+in the sheet says so: THE EARLIER FILE IS GONE in place of NOTHING CHANGED, and THE
+LIBRARY IS AS IT WAS beside what is left of the file. A place that gives the file no name leaves it the one that was asked for.
+TO DOWNLOADS is said only when the place is Android's own Downloads. THIS
+PHONE's file is named for the phone's model, which the page passes on; the route
+takes it from THIS PHONE alone, so a computer's file keeps the computer's name.
+**Any other file the page saves goes the same way** (`saveBlob`,
+`src/lib/web/download.ts`): SAVE A REPORT, HIGHLIGHTS' `.MD`, whatever a
+`download` link names, which the layout takes wherever the app's door is. Its
+callers are told nothing, as in a browser; what the app could not do is logged
+in the page's console.
 
 **Where the room is known first** (the browser's answer for the site, or the
 app's for the phone, which needs the file's size twice while it copies) pictures

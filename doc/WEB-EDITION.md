@@ -1191,8 +1191,8 @@ service worker, so the host answers with the app's page and the reader saves
 `report.html`. Firefox saves nothing. Both were measured on tsundoku.lt on
 2026-12-07.
 
-So the layout takes the click over, in the web edition only
-(`src/lib/web/download.ts`). A plain click on a same-origin `download` link
+So the layout takes the click over, in the web edition and inside the phone
+app (`takesDownloadLinks`, `src/lib/web/download.ts`). A plain click on a same-origin `download` link
 is fetched with `fetch()`, which always goes through the service worker, and
 saved from a blob under the name the answer's `Content-Disposition` gives. A
 modified click, another site's link and the blob link it makes itself are
@@ -1200,6 +1200,9 @@ left to the browser. When the fetch fails, the address is opened as a page
 instead. The service worker sends an `/api/` address navigated to on to the
 server rather than answering it with the shell, so the reader at least sees
 the answer. `web/tests/web-edition.e2e.ts` saves the report in both browsers.
+Inside the phone app, THIS PHONE's page and a paired computer's alike, the
+blob goes to the app instead, whose WebView saves no download, and Android asks
+where it goes ([`ANDROID.md`](ANDROID.md), "Saving a file").
 
 SAVE THIS LIBRARY ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) is a POST the page makes
 itself, so nothing is taken over: it gathers the answer and saves it with the same

@@ -7,7 +7,7 @@
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
 	import FileCell from '$lib/components/library-file/FileCell.svelte';
 	import Pick from '$lib/components/library-file/Pick.svelte';
-	import { appHere, browserOut, phoneOut, roomHere } from '$lib/components/library-file/out';
+	import { browserOut, phoneOut, roomHere, saveDoorHere } from '$lib/components/library-file/out';
 	import { LibrarySaving } from '$lib/components/library-file/saving.svelte';
 	import {
 		goesTo,
@@ -35,6 +35,14 @@
 	 */
 	let { data } = $props();
 	const on = $derived(data.edition);
+	/**
+	 * The file goes through the app, and Android asks where: THIS PHONE's page, or
+	 * a paired computer's page inside the app (`door`, the server read it from the
+	 * app's user agent). Its words are the app's, not a browser's.
+	 */
+	const viaApp = $derived(on === 'local' || data.by === 'door');
+	/** A SAVE can be pressed here. */
+	const saves = $derived(data.by === 'here' || data.by === 'door');
 	const saving = new LibrarySaving();
 	const at = $derived(saving.state.at);
 
@@ -80,7 +88,8 @@
 	// ---- saving ------------------------------------------------------------------------
 	function save(withPictures = pictures) {
 		if (!ready || saving.busy) return;
-		const app = on === 'local' ? appHere() : null;
+		// The app's door wherever there is one, whatever the edition; a browser's own downloads otherwise.
+		const app = saveDoorHere();
 		const choices = {
 			pictures: withPictures,
 			hidden: all,
@@ -132,8 +141,12 @@
 						? m.save_not_saved()
 						: ''
 	);
+	/** What is left of the file, and, where an earlier file is gone, that the library itself is not. */
 	const noFile = $derived(
-		saving.state.at === 'not' && saving.state.left ? m.save_file_left() : m.save_no_file_left()
+		line(
+			saving.state.at === 'not' && saving.state.left ? m.save_file_left() : m.save_no_file_left(),
+			saving.state.at === 'not' && saving.state.gone && m.save_library_as_it_was()
+		)
 	);
 	let helping = $state(false);
 	const n = (i: number) => String(i).padStart(2, '0');
@@ -142,7 +155,7 @@
 <svelte:head><title>{m.save_title()}</title></svelte:head>
 <svelte:window onpagehide={() => saving.cancel()} />
 
-<div class="save" class:pinned={at === 'before' && data.by === 'here'}>
+<div class="save" class:pinned={at === 'before' && saves}>
 	<TopBar label={m.save_title()}>
 		{#snippet left()}
 			<a class="back" href={resolve('/settings')} use:backLink={{ back: m.name_back() }}
@@ -159,7 +172,7 @@
 	</TopBar>
 	<div class="sr" role="status">{said}</div>
 
-	{#if data.by !== 'here'}
+	{#if !saves}
 		<section class="pg">
 			<h1>{data.by === 'tv' ? m.save_tv_name() : m.save_app_name()}</h1>
 			<div class="note">{data.by === 'tv' ? m.save_tv_meta() : m.save_app_meta()}</div>
@@ -334,7 +347,7 @@
 					>{namedFor(on)}</span
 				>
 			</div>
-			<FileCell {name} meta={line(goesTo(on), m.save_row_about({ size: about }))} />
+			<FileCell {name} meta={line(goesTo(on, data.by), m.save_row_about({ size: about }))} />
 		</section>
 		<div class="confirm">
 			<div class="sum">
@@ -368,7 +381,7 @@
 		<section class="pg" aria-busy="true">
 			<div class="lab first">
 				<span>00 — {m.save_making()}</span><span class="r wide-only"
-					>{on === 'local' ? m.save_making_stay_app() : m.save_making_stay()}</span
+					>{viaApp ? m.save_making_stay_app() : m.save_making_stay()}</span
 				>
 			</div>
 			<h1 bind:this={title} tabindex="-1">{m.save_making_head()}</h1>
@@ -394,7 +407,7 @@
 				<div class="note">{s.leftMs === null ? '' : left(s.leftMs)}</div>
 			</div>
 			<div class="note phone-only under">
-				{on === 'local' ? m.save_making_stay_app() : m.save_making_stay()}
+				{viaApp ? m.save_making_stay_app() : m.save_making_stay()}
 			</div>
 			<div class="blk stop">
 				<div class="note">{m.save_making_note()}</div>
@@ -423,7 +436,7 @@
 			<FileCell
 				name={s.name}
 				meta={line(
-					s.place && (on === 'local' ? m.save_saved_app_downloads() : m.save_saved_downloads()),
+					s.place && (viaApp ? m.save_saved_app_downloads() : m.save_saved_downloads()),
 					tells && size(s.bytes),
 					tells && s.series !== null && series(s.series)
 				) || m.save_saved()}
@@ -448,14 +461,16 @@
 		{@const lighter = s.why === 'full' && s.pictures}
 		<section class="pg">
 			<div class="lab first">
-				<span>00 — {m.save_not_saved()}</span><span class="r">{m.save_nothing_changed()}</span>
+				<span>00 — {m.save_not_saved()}</span><span class="r"
+					>{s.gone ? m.save_earlier_gone() : m.save_nothing_changed()}</span
+				>
 			</div>
 			<div class="fail" role="group" bind:this={title} tabindex="-1">
 				{#if s.why === 'closed'}
 					<div class="a">{m.save_closed_a()}</div>
 					<div class="b">{m.save_closed_b()}</div>
 				{:else if s.why === 'full'}
-					<div class="a">{on === 'local' ? m.save_full_app() : m.save_full_tab()}</div>
+					<div class="a">{viaApp ? m.save_full_app() : m.save_full_tab()}</div>
 					<div class="b">
 						{line(
 							tells &&
@@ -476,9 +491,9 @@
 					<div class="b">{noFile}</div>
 					<div class="c">{m.save_nobody_do()}</div>
 				{:else}
-					<div class="a">{on === 'local' ? m.save_app_failed_a() : m.save_failed_a()}</div>
+					<div class="a">{viaApp ? m.save_app_failed_a() : m.save_failed_a()}</div>
 					<div class="b">{noFile}</div>
-					<div class="c">{on === 'local' ? m.save_app_failed_do() : m.save_failed_do()}</div>
+					<div class="c">{viaApp ? m.save_app_failed_do() : m.save_failed_do()}</div>
 				{/if}
 			</div>
 			<div class="acts">

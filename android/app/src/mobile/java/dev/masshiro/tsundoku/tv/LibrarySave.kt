@@ -182,6 +182,8 @@ object SaveCopy {
 	private const val WAIT_MS = 300L
 
 	fun put(from: File, to: SavePlace, pause: () -> Unit = { Thread.sleep(WAIT_MS) }): String {
+		// Known to hold something: opening it to write empties it. A place that doesn't say isn't accused.
+		val earlier = (to.size() ?: 0L) > 0L
 		var opened = false
 		val said =
 			try {
@@ -194,7 +196,15 @@ object SaveCopy {
 							it.flush()
 							out.length()
 						}
-					if (!isWhole(length ?: settled(to, from.length(), pause), from.length())) throw IOException("another size")
+					// Asked of the open file first. If that doesn't say, or says another size, its
+					// provider is asked again now that it is closed, and has the last word where it
+					// has one: some providers' open files lag behind what was written. One that
+					// says nothing leaves the open file's word standing, another size included.
+					val made = from.length()
+					if (length != made) {
+						val after = settled(to, made, pause)
+						if (!isWhole(after ?: length, made)) throw IOException("another size")
+					}
 				}
 			} catch (e: RuntimeException) {
 				// A provider's own failure (a SecurityException, an IllegalStateException).
@@ -206,7 +216,9 @@ object SaveCopy {
 			removeIfEmpty(to)
 			return said
 		}
-		return if (to.remove()) said else "$said\nleft"
+		val answer = if (to.remove()) said else "$said\nleft"
+		// Written over and then not a save: the earlier file is lost either way.
+		return if (earlier) "$answer\ngone" else answer
 	}
 
 	private fun settled(to: SavePlace, made: Long, pause: () -> Unit): Long? {
@@ -226,8 +238,9 @@ object SaveCopy {
  *
  * CREATE_DOCUMENT and not a share, because a share never says whether anything
  * was kept. Its answers: `SAVED\n<downloads or nothing>\n<name>`, `CLOSED`,
- * `FULL`, `NOBODY` (no app answers), `ERR …`; a second line `left` on FULL and
- * ERR says that the document could not be taken away again.
+ * `FULL`, `NOBODY` (no app answers), `ERR …`; a line `left` on FULL and ERR
+ * says that the document could not be taken away again, and a line `gone` (after
+ * `left` where both are said) that it was an earlier file, which is lost.
  */
 internal class LibrarySaver(private val activity: ComponentActivity) {
 	val pieces = SavePieces(File(activity.cacheDir, "library-save"))
