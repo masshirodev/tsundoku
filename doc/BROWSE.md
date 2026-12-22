@@ -877,6 +877,19 @@ applied to the whole press, and live from the run's start: a chip chosen while
 it runs reaches every series added after it, as well as those already added
 (`POST /api/browse/press/shelve`, `shelvePress`, the SHELVES sheet's own
 write). The last chip chosen on this device is first, as on the ADD band.
+Like that band, it keeps a shelf it made one only hidden series are on: a
+press from a source that adds hidden, with reveal off, can leave a shelf with
+only its hidden series on it, which the library then names nowhere, and the
+layout read again as the run ends would drop its chip. So the band draws the
+layout's shelves plus every shelf a chip of this run put on **outside
+reveal** (taken off since or not: nothing reads the layout again after a
+chip), each at the place it had in the list the band last drew (`keptShelves`
+and `keepPlaces` in `add-shelf.ts`, kept per run across the browse screens it
+is drawn on). A chip tapped inside reveal is never kept: there the layout
+names every shelf, one other hidden series are on among them, and that name
+is theirs once reveal is off; when reveal turns off the band's list starts
+again from the layout's (`tests/browse-select.e2e.ts`, "a press that adds
+hidden").
 
 **One UNDO for the press** (`POST /api/browse/press/undo`, `undoPress`) takes
 out every series of it with nothing downloaded or read, and its queued
@@ -1548,6 +1561,29 @@ both back** (the series row goes, and its shelf rows with it); the shelves
 themselves stay. Without script a chip's post carries the band in its URL,
 as UNDO's does. Tested in `tests/add-shelf-domain.spec.ts`,
 `tests/add-shelf-db.spec.ts` and `tests/browse-add-shelf.e2e.ts`.
+
+**The band keeps the shelves only its own series is on.** With reveal off, a
+shelf only hidden series are on is named nowhere (`listShelves`,
+[`LIBRARY.md`](LIBRARY.md)): its name is theirs. The band's series is hidden,
+so the moment a chip puts it on an empty shelf, that shelf would leave the
+library's list, and its chip with it: the band could not say ON it, nor take
+it off again. So the band draws its chips and its SHELVES sheet from a list of
+its own (`bandShelfList` in `added.server.ts`, loaded as `addedShelfList` on
+the source page and BROWSE): every shelf `listShelves` names for this viewer,
+plus each shelf the band's series is on **that no other series is on**, at its
+library place (`position`, then id), so a tapped chip stays where it was,
+pressed, a reload draws it again, and a second tap takes it off (the shelf is
+then empty and named by the rule again). A shelf other hidden series are on
+is never added back, though the band's series is on it too: its name is
+theirs, and the band would read it out with reveal off. The band's series can
+reach such a shelf through a chip tapped inside reveal (the band is its URL,
+drawn whatever reveal says) or a post naming any shelf's id. A shelf a visible
+series is on is named by `listShelves` anyway. Nothing else draws that list:
+the sidebar, the search and every other sheet of shelves still name no such
+shelf with reveal off. The rule is taken by calling `listShelves`, never
+copied. With reveal on the two lists are the same. Tested in
+`tests/add-shelf-db.spec.ts` ("the band's own shelves") and
+`tests/browse-add-shelf.e2e.ts`.
 
 **The series screen's band is its own.** An ADD that is not hidden (the common
 case) lands on the new series with its own ADDED TO THE LIBRARY band

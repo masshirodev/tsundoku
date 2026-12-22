@@ -9,6 +9,7 @@ import {
 	startSelectWorld,
 	type SelectWorld
 } from './helpers/select-world';
+import { revealOn } from './helpers/reveal';
 
 /**
  * SELECT in a source's catalog (doc/BROWSE.md, "SELECT in a
@@ -295,6 +296,166 @@ test.describe('on a tablet', () => {
 		expect(inLibrary(PAPER.id, '/a/3')).toBe(1);
 		await band(page).getByRole('button', { name: 'Close' }).click();
 		await expect(band(page)).toHaveCount(0);
+	});
+
+	test('a press that adds hidden: a shelf it put its series on keeps its chip, at its place, once the run ends', async ({
+		page
+	}) => {
+		// ADDED HIDDEN on, reveal off, and an empty shelf: once the press's one series
+		// is on it, the library names it nowhere outside reveal (doc/LIBRARY.md).
+		const flag = async (on: boolean) => {
+			const r = await page.request.post(url(`/browse/${PAPER.id}/settings?/flag`), {
+				form: { flag: 'addedHidden', value: String(on) },
+				headers: { origin: world.base }
+			});
+			expect(r.ok(), `ADDED HIDDEN ${on}: ${r.status()}`).toBe(true);
+		};
+		const made = await page.request.post(url('/?/newShelf'), {
+			form: { name: 'Only Press' },
+			headers: { origin: world.base, accept: 'text/html' },
+			maxRedirects: 0
+		});
+		expect(made.status()).toBe(303);
+		const shelf = Number(/shelf=c:(\d+)/.exec(made.headers()['location'] ?? '')![1]);
+		await flag(true);
+		try {
+			// The press is held, so the chip is tapped while it runs, as a reader would.
+			let release!: () => void;
+			const held = new Promise<void>((r) => (release = r));
+			await page.route('**/api/browse/press', async (route) => {
+				await held;
+				await route.continue();
+			});
+			await page.goto(url(`/browse/${PAPER.id}`));
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await tick(page, TITLES['/a/3']).click();
+			await bulk(page)
+				.getByRole('button', { name: /ADD \+ FIRST 10 EACH/ })
+				.click();
+			const strip = band(page).getByRole('group', { name: 'Put on a shelf' });
+			const chip = () => strip.getByRole('button', { name: /^(✓ )?ONLY PRESS$/ });
+			const names = async () =>
+				(await strip.getByRole('button').allInnerTexts()).map((t) => t.replace(/^✓ /, ''));
+			await expect(band(page)).toContainText('ADDING 1 SERIES');
+			const order = await names();
+			await chip().click();
+			await expect(chip()).toHaveAttribute('aria-pressed', 'true');
+			// The run's end reads the page's loads again (`invalidateAll`): waited for below.
+			const reread = page.waitForResponse(
+				(r) => r.url().includes('__data.json') && r.url().includes('x-sveltekit-invalidated')
+			);
+			release();
+			await expect(band(page)).toContainText('ADDED 1 SERIES · 1 OF THEM HIDDEN');
+			await reread;
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+			await expect
+				.poll(
+					() =>
+						read<{ n: number }>(
+							`SELECT COUNT(*) AS n FROM collection_series WHERE collection_id = ?`,
+							shelf
+						).n
+				)
+				.toBe(1);
+			// The layout read again no longer names the shelf: the band still draws
+			// it, pressed, where it was, and says so.
+			const outside = await (await page.request.get(url('/'))).text();
+			expect(outside).not.toMatch(new RegExp(`c:${shelf}\\b`));
+			await expect(chip()).toHaveAttribute('aria-pressed', 'true');
+			await expect(strip).toContainText('ON ONLY PRESS');
+			expect(await names()).toEqual(order);
+			// A second tap takes it off, and the chip stays: the shelf is empty, named again.
+			await chip().click();
+			await expect(chip()).toHaveAttribute('aria-pressed', 'false');
+			await expect
+				.poll(
+					() =>
+						read<{ n: number }>(
+							`SELECT COUNT(*) AS n FROM collection_series WHERE collection_id = ?`,
+							shelf
+						).n
+				)
+				.toBe(0);
+			expect(await names()).toEqual(order);
+		} finally {
+			await flag(false);
+		}
+	});
+
+	test('a press that adds hidden, inside reveal: a shelf another hidden series is on is not named once reveal is off', async ({
+		page,
+		context
+	}) => {
+		// Two presses, reveal on, then off through the library and back.
+		test.setTimeout(120_000);
+		const flag = async (source: string, on: boolean) => {
+			const r = await page.request.post(url(`/browse/${source}/settings?/flag`), {
+				form: { flag: 'addedHidden', value: String(on) },
+				headers: { origin: world.base }
+			});
+			expect(r.ok(), `ADDED HIDDEN ${on}: ${r.status()}`).toBe(true);
+		};
+		const made = await page.request.post(url('/?/newShelf'), {
+			form: { name: 'Twin Secret' },
+			headers: { origin: world.base, accept: 'text/html' },
+			maxRedirects: 0
+		});
+		expect(made.status()).toBe(303);
+		const shelf = Number(/shelf=c:(\d+)/.exec(made.headers()['location'] ?? '')![1]);
+		const onIt = () =>
+			read<{ n: number }>(
+				`SELECT COUNT(*) AS n FROM collection_series WHERE collection_id = ?`,
+				shelf
+			).n;
+		const strip = band(page).getByRole('group', { name: 'Put on a shelf' });
+		const chip = () => strip.getByRole('button', { name: /^(✓ )?TWIN SECRET$/ });
+		/** SELECT, one tick, ADD + FIRST 10 EACH, then the shelf's chip. */
+		const pressAndShelve = async (source: string, title: string) => {
+			await page.goto(url(`/browse/${source}`));
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await expect(bar(page)).toContainText('0 SELECTED');
+			await tick(page, title).click();
+			await expect(tick(page, title)).toHaveAttribute('aria-pressed', 'true');
+			await bulk(page)
+				.getByRole('button', { name: /ADD \+ FIRST 10 EACH/ })
+				.click();
+			await expect(band(page)).toContainText('ADDED 1 SERIES');
+			await chip().click();
+			await expect(chip()).toHaveAttribute('aria-pressed', 'true');
+		};
+		await flag(SECOND.id, true);
+		await flag(PAPER.id, true);
+		try {
+			// Another press, outside reveal, leaves a hidden series of its own on the shelf:
+			// from then on the shelf's name is that series', named nowhere outside reveal.
+			await pressAndShelve(SECOND.id, 'Second One');
+			await expect.poll(onIt).toBe(1);
+			await band(page).getByRole('button', { name: 'Close' }).click();
+			await expect(band(page)).toHaveCount(0);
+
+			// This press, inside reveal, where the shelf is the library's like any other.
+			await revealOn(context, world.base);
+			await pressAndShelve(PAPER.id, TITLES['/a/3']);
+			await expect.poll(onIt).toBe(2);
+
+			// Reveal off through the banner's own HIDE, which reads every load again and
+			// lands on the library; back on the source's page the run's band is still up.
+			await page.getByRole('button', { name: 'HIDE AGAIN', exact: true }).click();
+			await expect(page).toHaveURL(url('/'));
+			await page.goBack();
+			await expect(page).toHaveURL((u) => u.pathname === `/browse/${PAPER.id}`);
+			await expect(band(page)).toContainText('ADDED 1 SERIES');
+			await expect(strip).toBeVisible();
+			// The layout was read again: its reveal banner is gone.
+			await expect(page.getByRole('button', { name: 'HIDE AGAIN', exact: true })).toHaveCount(0);
+			// The shelf is the other series' outside reveal: no chip, and the line does not name it.
+			await expect(chip()).toHaveCount(0);
+			await expect(strip).not.toContainText('TWIN SECRET');
+		} finally {
+			await context.clearCookies({ name: 'tsundoku_reveal' });
+			await flag(PAPER.id, false);
+			await flag(SECOND.id, false);
+		}
 	});
 
 	test('the press band’s ✕ starts the double tap’s wait: a second press does not take the band that moves up', async ({
