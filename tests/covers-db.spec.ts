@@ -632,6 +632,43 @@ describe('a new series whose cover fails at ADD', () => {
 		expect(row(id).cover_key).toBe(`chosen:${entry}:0`);
 	});
 
+	it('goes on over a first page a try makes, until the site’s own cover comes', async () => {
+		mkdirSync(join(work, 'Downloaded Later'), { recursive: true });
+		const id = series({
+			title: 'downloaded-later',
+			path: join(work, 'Downloaded Later'),
+			file: 'Chapter 1.cbz',
+			available: false,
+			coverUrl: 'https://ladder.example/covers/downloaded-later.jpg'
+		});
+		let answers = false;
+		const fetch = vi.fn(async () => (answers ? picture() : busy()));
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'downloaded-later') === 1 && waiting());
+		// Chapter 1 downloaded before the first try: a download makes no cover.
+		writeFileSync(
+			join(work, 'Downloaded Later', 'Chapter 1.cbz'),
+			zip([{ name: '001.png', data: png }])
+		);
+		db.prepare(`UPDATE entries SET available = 1 WHERE series_id = ?`).run(id);
+		await vi.advanceTimersByTimeAsync(MIN);
+		await until(() => asks(fetch, 'downloaded-later') === 2 && row(id).cover_key !== '');
+		// The site failed again, and its try made the first page as the stand-in.
+		expect(row(id).cover_key).toMatch(/^page:/);
+		await until(waiting);
+		answers = true;
+		await vi.advanceTimersByTimeAsync(10 * MIN);
+		await until(() => row(id).cover_key.startsWith('url:'));
+		expect(asks(fetch, 'downloaded-later')).toBe(3);
+		expect(row(id).cover_key).toBe('url:https://ladder.example/covers/downloaded-later.jpg');
+		expect(row(id).cover_failed_at).toBeNull();
+		await turns();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(24 * 60 * MIN);
+		expect(asks(fetch, 'downloaded-later')).toBe(3);
+	});
+
 	it('runs one ladder for a series added twice', async () => {
 		const id = site('twice');
 		const fetch = vi.fn(async () => busy());

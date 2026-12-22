@@ -151,17 +151,23 @@ otherwise. When a slow site takes longer they show the stripes and load again un
 the fetch ends (`lookAgain`, `src/lib/look-again.svelte.ts`).
 
 **A site that fails then is asked again that day.** One bad answer at ADD would
-otherwise cost the series a week. So when ADD's pass counts a failure,
-`fetchNewCover` asks again a minute after it ends, then ten minutes after that
+otherwise cost the series a week. So while the site's own cover hasn't been
+made, `fetchNewCover` asks again a minute after it ends, then ten minutes after that
 try, then an hour after that: four asks in about 71 minutes. These tries alone
 pass the week (`refreshCovers({ pastTheWeek: true })`), so START SCAN in between
 still leaves the site alone. After the last one fails, the week begins from it,
 as a pass's would. A site that keeps refusing is asked four times, not every
 scan.
 
-- The tries stop when there is nothing left to ask for: a series gone (UNDO),
-  or a cover made or chosen meanwhile. A first page that is already the
-  stand-in does not stop them: the site's cover is the one wanted.
+- The tries follow the site's own outcome, read from the row after each one
+  (`siteStillWanted`), not the counts a pass returns. They stop when there is
+  nothing left to ask the site for: a series gone (UNDO), a cover the reader
+  chose, a book's or the files' own cover (those come before the site's, and a
+  pass makes them without asking), or a thumbnail that is the site's. A first
+  page or a link's cover does not stop them, whether it was there before or a
+  try made it as the stand-in after the site failed again (a chapter
+  downloaded since ADD makes no cover until a pass does): the site's cover is
+  the one wanted.
 - ADD again (UNDO, then ADD) starts the tries over, and the old wait is dropped.
   There is one set of tries per series. ADD's own first pass still keeps a week
   set earlier; only the tries pass it.

@@ -871,10 +871,10 @@ export function fetchNewCover(seriesId: number): void {
 	ladders.set(seriesId, ladder);
 	const pass: Promise<void> = refreshCovers({ ids: [seriesId], remote: true })
 		.then(
-			(counts) => climb(seriesId, ladder, counts, 0),
+			() => climb(seriesId, ladder, 0),
 			(e: unknown) => {
 				console.error('covers: a new series’ cover failed', e);
-				climb(seriesId, ladder, null, 0);
+				climb(seriesId, ladder, 0);
 			}
 		)
 		.finally(() => {
@@ -884,31 +884,42 @@ export function fetchNewCover(seriesId: number): void {
 }
 
 /**
- * After a new series' try: the next one when its site failed and a rung is
- * left, else the end of its ladder. A series gone (UNDO) counts `none`, and one
- * a pass or a choice covered meanwhile `made` or `kept`: neither asks again.
- * `counts` is null for a try that threw, which is asked again as a failure is.
+ * Whether a new series' tries still have the site's cover to ask for, read
+ * afresh: not for a series gone (UNDO), nor for one whose own source comes
+ * before the site's (a choice, a book's or the files' cover, which a pass
+ * makes without asking), nor once the thumbnail is the site's. A first page or
+ * a link's cover made meanwhile is a stand-in, not the cover wanted, so the
+ * tries go on over it; the counts a pass returns can't tell, since a try that
+ * makes the stand-in counts `made`.
  */
+function siteStillWanted(seriesId: number): boolean {
+	const s = seriesRow(seriesId);
+	if (!s) return false;
+	if (chosenSource(s) || editionSource(s) || firstBookSource(s) || ownSource(s)) return false;
+	const site = remoteSource(s);
+	return site !== null && s.cover_key !== site.key;
+}
+
+/** After a new series' try: the next one while its site's cover is still wanted and a rung is left. */
 function climb(
 	seriesId: number,
 	ladder: { timer?: ReturnType<typeof setTimeout> },
-	counts: Record<CoverResult, number> | null,
 	rung: number
 ): void {
 	// A later ADD of the same series took over.
 	if (ladders.get(seriesId) !== ladder) return;
 	const wait = NEW_COVER_RETRIES_MS[rung];
-	if ((counts && !counts.failed) || wait === undefined) {
+	if (wait === undefined || !siteStillWanted(seriesId)) {
 		ladders.delete(seriesId);
 		return;
 	}
 	ladder.timer = setTimeout(() => {
 		if (ladders.get(seriesId) !== ladder) return;
 		refreshCovers({ ids: [seriesId], remote: true, pastTheWeek: true }).then(
-			(again) => climb(seriesId, ladder, again, rung + 1),
+			() => climb(seriesId, ladder, rung + 1),
 			(e: unknown) => {
 				console.error('covers: a new series’ cover failed again', e);
-				climb(seriesId, ladder, null, rung + 1);
+				climb(seriesId, ladder, rung + 1);
 			}
 		);
 	}, wait);
