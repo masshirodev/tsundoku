@@ -14,12 +14,14 @@
 		matchTitles,
 		parsePasted
 	} from '$lib/library/catalogue';
-	import { langName, parseRanobeUrl } from '$lib/library/ranobe';
+	import { langWord, parseRanobeUrl } from '$lib/library/ranobe';
 	import { parseTmdbUrl } from '$lib/library/tmdb';
 	import { catalogueType } from '$lib/library/catalogues';
 	import { seasonTag } from '$lib/library/anime';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 	import { dismissed, mayDismiss } from '$lib/components/chrome/Band.svelte';
 	import { offline } from '$lib/offline.svelte';
 	import type { QueuedFrom, ReviewCandidate } from '$lib/server/catalogue';
@@ -85,7 +87,8 @@
 	const qk = (i: { service: Service; seriesId: number; season?: number }) =>
 		`${i.service}:${i.seriesId}${i.season !== undefined ? `:${i.season}` : ''}`;
 	/** "SEASON 2 · ", for a band about a decision on one season of an anime; '' otherwise. */
-	const seasonWord = (on: { no: number } | null) => (on ? `SEASON ${on.no} · ` : '');
+	const seasonWord = (on: { no: number } | null) =>
+		on ? `${m.links_season({ no: on.no })} · ` : '';
 	const keyOf = (c: Cand) => ('key' in c ? c.key : String(c.anilistId));
 	const hrefOf = (c: Cand) =>
 		'href' in c
@@ -179,7 +182,7 @@
 	let fromEp = $state(String(data.season?.second?.from ?? ''));
 	const fromWhy = $derived(
 		second && Number(fromEp.trim()) !== second.from
-			? `PART 2 STARTS WHERE PART 1’S ${second.after} EPISODES END · FROM EP. ${second.from}`
+			? m.links_from_why({ after: num(second.after), from: num(second.from) })
 			: null
 	);
 	/** `+ A SECOND PART`: under a linked season whose part 1 leaves episodes over. */
@@ -276,15 +279,15 @@
 		}
 	}
 	/** Why a decision didn't happen: the catalogue unreachable, refusing, or no answer at all. */
-	const failText = (r: Response | null, service: Service, what = 'NOTHING CHANGED') =>
+	const failText = (r: Response | null, service: Service, what = m.links_nothing_changed()) =>
 		r?.status === 503
-			? `${SERVICE_NAME[service]} DID NOT ANSWER · ${what}`
+			? m.links_fail_no_answer({ service: SERVICE_NAME[service], what })
 			: r?.status === 422
-				? `${SERVICE_NAME[service]} REFUSED IT · ${what}`
+				? m.links_fail_refused({ service: SERVICE_NAME[service], what })
 				: r?.status === 409
 					? // Not this season's to take: another season of the show holds the
 						// entry, or it is no longer among the candidates.
-						`NOT OFFERED FOR THIS ONE · ${what}`
+						m.links_fail_not_offered({ what })
 					: noChange(editionHere());
 
 	/**
@@ -378,7 +381,7 @@
 			const why = r
 				? ((await r.json().catch(() => ({}))) as { message?: string }).message
 				: undefined;
-			failed = why ? `${why} · NOTHING UNDONE` : noChange(editionHere());
+			failed = why ? `${why} · ${m.links_nothing_undone()}` : noChange(editionHere());
 			// `undoSeasonLinks`' refusal when every part already stands as the
 			// facts read it before the post: another tab's UNDO did this one's
 			// work. The page ends as its own press would have, and the reason
@@ -480,9 +483,9 @@
 			undo = {
 				// Season 0 (a flat part of a longer list) names no season.
 				title: named
-					? `LINKED · SEASON ${named.no} TO ${c.title.toUpperCase()}`
-					: `LINKED · ${c.title.toUpperCase()}`,
-				detail: `${c.ids} · ITS SEND STARTS WITH THE NEXT EPISODE WATCHED`,
+					? m.links_linked_season({ no: named.no, title: c.title.toUpperCase() })
+					: m.links_linked({ title: c.title.toUpperCase() }),
+				detail: `${c.ids} · ${m.links_send_starts()}`,
 				undo: {
 					kind: 'link',
 					service: it.service,
@@ -497,8 +500,8 @@
 		if ('tmdbId' in c) {
 			decide(
 				{ link: c.tmdbId, pasted: !!pasted },
-				`LINKED · ${c.title.toUpperCase()}`,
-				`${c.ids} · ITS YEAR AND ${catalogueType(it.kind) === 'movie' ? 'RUNTIME' : 'SEASONS'} COME FROM TMDB`,
+				m.links_linked({ title: c.title.toUpperCase() }),
+				`${c.ids} · ${catalogueType(it.kind) === 'movie' ? m.links_tmdb_runtime() : m.links_tmdb_seasons()}`,
 				'link'
 			);
 			return;
@@ -507,17 +510,19 @@
 			decide(
 				{ link: c.anilistId, pasted: !!pasted },
 				// The queue's item names its season, and so does the band.
-				`LINKED · ${seasonWord(named)}${c.title.toUpperCase()}`,
-				`${c.ids} · ${it.hasCover ? 'COVER STAYS AS IT IS' : 'ITS COVER COMES FROM THE LINK'}`,
+				m.links_linked({ title: `${seasonWord(named)}${c.title.toUpperCase()}` }),
+				`${c.ids} · ${it.hasCover ? m.links_cover_stays() : m.links_cover_from_link()}`,
 				'link'
 			);
 			return;
 		}
-		const unit = c.ids.endsWith('WEB NOVEL') ? 'CHAPTERS' : 'VOLUMES';
+		const mapped = c.ids.endsWith('WEB NOVEL')
+			? m.links_chapters_mapped()
+			: m.links_volumes_mapped();
 		const answer = await decide(
 			{ link: c.work, pasted: !!pasted },
-			`LINKED · ${c.title.toUpperCase()}`,
-			`RANOBE ${c.work.toUpperCase()} · ${unit} MAPPED IN THE NEXT PASS`,
+			m.links_linked({ title: c.title.toUpperCase() }),
+			`RANOBE ${c.work.toUpperCase()} · ${mapped}`,
 			'link'
 		);
 		const rows = (answer?.siblings as Sibling[] | undefined) ?? [];
@@ -560,7 +565,7 @@
 		const refused = a.refused ?? [];
 		if (!r?.ok) {
 			failed = refused.length
-				? `NOTHING LINKED · ${refusedLine(refused)}`
+				? `${m.links_nothing_linked()} · ${refusedLine(refused)}`
 				: failText(r, it.service);
 			return;
 		}
@@ -586,10 +591,12 @@
 		}
 		const of = a.of ?? n;
 		undo = {
-			title: `LINKED ${refused.length ? `${n} OF ${of}` : n} SEASON${of === 1 ? '' : 'S'} · ${it.title.toUpperCase()}`,
-			detail: refused.length
-				? refusedLine(refused)
-				: 'EACH SENDS ITS OWN EPISODES FROM THE NEXT ONE WATCHED',
+			// The noun agrees with the seasons offered (`of`), as it always has.
+			title: `${m.links_linked_seasons({
+				count: of,
+				n: refused.length ? m.links_n_of({ n: num(n), of: num(of) }) : num(n)
+			})} · ${it.title.toUpperCase()}`,
+			detail: refused.length ? refusedLine(refused) : m.links_each_sends(),
 			// The band takes back every season the post wrote, and only those.
 			undo: a.facts
 				? { kind: 'seasons', service: it.service, series: it.seriesId, facts: a.facts }
@@ -665,8 +672,8 @@
 		done += linked.length;
 		sibs = null;
 		undo = {
-			title: `LINKED ${linked.length + 1} SERIES · ${s.title.toUpperCase()}`,
-			detail: `RANOBE ${s.work.toUpperCase()} · VOLUMES MAPPED IN THE NEXT PASS`,
+			title: `${m.links_linked_series({ count: linked.length + 1, n: num(linked.length + 1) })} · ${s.title.toUpperCase()}`,
+			detail: `RANOBE ${s.work.toUpperCase()} · ${m.links_volumes_mapped()}`,
 			undo: { kind: 'many', service: 'ranobe', series: s.series, many: linked },
 			before,
 			restoreMany
@@ -720,12 +727,10 @@
 			queue = queue.slice(1);
 			done += 1;
 			undo = {
-				title: `QUEUED · “${q}”`,
+				title: m.links_queued({ query: q }),
 				// AniList's search runs in the cover pass; Ranobe's in its own.
 				detail:
-					it.service === 'ranobe'
-						? 'RANOBE UNREACHABLE · SEARCHED IN THE NEXT PASS'
-						: 'ANILIST UNREACHABLE · SEARCHED IN THE NEXT COVER PASS',
+					it.service === 'ranobe' ? m.links_ranobe_unreachable() : m.links_anilist_unreachable(),
 				undo: back,
 				before: beforeQ,
 				restore: it
@@ -736,12 +741,12 @@
 		// Drawn afresh: the new candidates, nothing chosen, the panels shut.
 		shown = null;
 		undo = {
-			title: `SEARCHED · “${q}” · ${a.found ?? 0} FOUND`,
+			title: `${m.links_searched_q({ query: q })} · ${found(a.found ?? 0)}`,
 			detail: a.found
 				? it.service === 'ranobe'
-					? 'TAP ONE TO LINK'
-					: 'NOTHING IS LINKED BY A SEARCH · TAP ONE TO LINK'
-				: 'NOTHING UNDER THIS TITLE EITHER',
+					? m.links_tap_one_to_link()
+					: `${m.links_search_links_nothing()} · ${m.links_tap_one_to_link()}`
+				: m.links_nothing_under_title(),
 			undo: back,
 			before: beforeQ,
 			restore: it
@@ -763,7 +768,7 @@
 		busy = false;
 		if (!r?.ok) {
 			if (r?.status === 503) nonet = 'ranobe';
-			failed = failText(r, 'ranobe', 'NOTHING SENT');
+			failed = failText(r, 'ranobe', m.links_nothing_sent());
 			return;
 		}
 		const a = (await r.json()) as {
@@ -776,8 +781,8 @@
 			if (a.item) byKey.set(qk(a.item), a.item);
 			shown = null;
 			undo = {
-				title: `RANOBE HAS IT NOW · ${a.found} FOUND`,
-				detail: 'NOTHING SUGGESTED · TAP ONE TO LINK',
+				title: `${m.links_ranobe_has_it()} · ${found(a.found ?? 0)}`,
+				detail: `${m.links_nothing_suggested()} · ${m.links_tap_one_to_link()}`,
 				undo: null,
 				before
 			};
@@ -790,8 +795,8 @@
 		queue = queue.slice(1);
 		done += 1;
 		undo = {
-			title: 'SUGGESTED TO RANOBE · WAITS FOR YOUR REVIEW THERE',
-			detail: `BUNDLE ${a.bundle} · LINKED IN THE PASS AFTER YOU APPROVE IT`,
+			title: `${m.links_suggested_to_ranobe()} · ${m.links_waits_review_there()}`,
+			detail: `${m.links_bundle({ bundle: String(a.bundle) })} · ${m.links_linked_after_approve()}`,
 			undo: { kind: 'suggest', service: 'ranobe', series: it.seriesId },
 			before
 		};
@@ -824,19 +829,19 @@
 			pasted = null;
 			pasteNote = text.trim()
 				? r1
-					? 'NOT A RANOBE WORK LINK'
+					? m.links_not_ranobe_link()
 					: t1
 						? catalogueType(it.kind) === 'movie'
-							? 'NOT A TMDB FILM LINK'
-							: 'NOT A TMDB SHOW LINK'
+							? m.links_not_tmdb_film_link()
+							: m.links_not_tmdb_show_link()
 						: isAnime(it.kind)
-							? 'NOT AN ANILIST OR MAL ANIME LINK'
-							: 'NOT AN ANILIST OR MAL MANGA LINK'
+							? m.links_not_anime_link()
+							: m.links_not_manga_link()
 				: null;
 			return;
 		}
 		const mine = ++reading;
-		pasteNote = 'READING…';
+		pasteNote = m.links_reading();
 		const r = await post(it.service, {
 			series: it.seriesId,
 			...(at ? { season: at.no, part: at.part } : {}),
@@ -851,22 +856,22 @@
 		}
 		if (r.status === 503) {
 			nonet = it.service;
-			pasteNote = `${SERVICE_NAME[it.service]} DID NOT ANSWER · TRY AGAIN WHEN IT’S BACK`;
+			pasteNote = m.links_paste_no_answer({ service: SERVICE_NAME[it.service] });
 			return;
 		}
 		if (!r.ok) {
 			pasted = null;
 			pasteNote = r1
-				? 'NO SUCH WORK ON RANOBE'
+				? m.links_no_ranobe_work()
 				: t1
 					? r.status === 422
 						? catalogueType(it.kind) === 'movie'
-							? 'THAT LINK IS A SHOW · THIS IS A FILM'
-							: 'THAT LINK IS A FILM · THIS IS A SHOW'
-						: 'NO SUCH ENTRY ON TMDB'
+							? m.links_link_is_show()
+							: m.links_link_is_film()
+						: m.links_no_tmdb_entry()
 					: parsePasted(text, it.kind)?.service === 'mal'
-						? 'ANILIST HAS NO ENTRY FOR THAT MAL ID'
-						: 'NO SUCH ANILIST ENTRY';
+						? m.links_no_mal_entry()
+						: m.links_no_anilist_entry();
 			return;
 		}
 		const { candidate, held } = (await r.json()) as { candidate: Cand; held?: string | null };
@@ -876,11 +881,13 @@
 		pastedHeld = held ?? null;
 		pasteNote =
 			'tmdbId' in candidate
-				? `READ AS TMDB ${candidate.tmdbId} · ONLY THE ID WAS SENT, NEVER THE TITLE`
+				? m.links_read_as({ what: `TMDB ${candidate.tmdbId}` })
 				: 'work' in candidate
-					? `READ AS RANOBE ${candidate.work.toUpperCase()} · ITS ${langName('en')} EDITION IS TAKEN, OR SUGGESTED, IN THE NEXT PASS`
-					: (pastedHeld ??
-						`READ AS ANILIST ${candidate.anilistId} · ONLY THE ID WAS SENT, NEVER THE TITLE`);
+					? m.links_read_as_ranobe({
+							work: candidate.work.toUpperCase(),
+							lang: langWord('en')
+						})
+					: (pastedHeld ?? m.links_read_as({ what: `ANILIST ${candidate.anilistId}` }));
 	}
 	function cancelPaste() {
 		pasting = false;
@@ -892,7 +899,8 @@
 	}
 
 	// ---- actions -----------------------------------------------------------------------------
-	type Act = { label: string; run: () => void; strong?: boolean; dim?: boolean };
+	/** `what` names the action in no language: the keyed eaches below key by it, not by the word. */
+	type Act = { what: string; label: string; run: () => void; strong?: boolean; dim?: boolean };
 	const netDim = $derived(off || (item !== null && nonet === item.service));
 	const openSearch = () => ((searching = !searching), (pasting = false));
 	/** The search field, to put the caret back in when SEARCH AGAIN is pressed while open. */
@@ -909,16 +917,16 @@
 	const notOn = () =>
 		decide(
 			{ none: true },
-			'NOT ON RANOBE · WON’T ASK AGAIN',
-			'NOTHING SENT · ITS TRACKING ROW SAYS NOT ON RANOBE',
+			`${m.links_not_on_ranobe()} · ${m.links_wont_ask_again()}`,
+			`${m.links_nothing_sent()} · ${m.links_tracking_says_not_on()}`,
 			'none'
 		);
-	const skipIt = () => decide({ skip: true }, 'SKIPPED', 'COMES UP AGAIN LATER', 'skip');
+	const skipIt = () => decide({ skip: true }, m.links_skipped(), m.links_comes_up_later(), 'skip');
 	const tools = $derived.by((): Act[] => {
 		if (!item || pasted || !item.candidates.length) return [];
 		return [
-			{ label: 'SEARCH AGAIN', run: openSearch, dim: netDim || noSearch },
-			{ label: 'PASTE A LINK', run: openPaste, dim: netDim },
+			{ what: 'search', label: m.links_search_again(), run: openSearch, dim: netDim || noSearch },
+			{ what: 'paste', label: m.links_paste_a_link(), run: openPaste, dim: netDim },
 			// A linked season's own UNLINK: gone, and no pass searches it again.
 			// The series screen's EDIT on the season line comes here.
 			...unlinkAct
@@ -930,7 +938,9 @@
 	 * none (a season linked by a pasted link was never searched).
 	 */
 	const unlinkAct = $derived<Act[]>(
-		season && single?.linked ? [{ label: 'UNLINK', run: unlinkSeason, dim: netDim }] : []
+		season && single?.linked
+			? [{ what: 'unlink', label: m.links_unlink(), run: unlinkSeason, dim: netDim }]
+			: []
 	);
 
 	/**
@@ -960,7 +970,7 @@
 					: null;
 			failed =
 				why && why !== 'not a candidate' && why !== 'another season holds that entry'
-					? `NOT LINKED · ${why}`
+					? m.links_not_linked_why({ why })
 					: failText(r, 'anilist');
 			return;
 		}
@@ -991,35 +1001,47 @@
 		if (!item) return [];
 		const link: Act = selected
 			? {
+					what: 'link',
 					// The season the LINK writes: the page's, or the queue item's own.
 					label: second
 						? named
-							? `LINK ${selectedLetter} TO SEASON ${named.no} PART 2`
-							: `LINK ${selectedLetter} TO PART 2`
+							? m.links_link_letter_season_part({ letter: selectedLetter, no: named.no })
+							: m.links_link_letter_part({ letter: selectedLetter })
 						: named
-							? `LINK ${selectedLetter} TO SEASON ${named.no}`
-							: `LINK ${selectedLetter}`,
+							? m.links_link_letter_season({ letter: selectedLetter, no: named.no })
+							: m.links_link_letter({ letter: selectedLetter }),
 					run: linkChosen,
 					strong: true,
 					dim: off || (!!pasted && !!pastedHeld) || !!fromWhy
 				}
-			: { label: 'TAP ONE TO LINK', run: () => {}, dim: true };
-		if (pasted) return [{ label: 'CANCEL', run: cancelPaste, dim: off }, link];
+			: { what: 'link', label: m.links_tap_one_to_link(), run: () => {}, dim: true };
+		if (pasted)
+			return [{ what: 'cancel', label: m.chrome_cancel(), run: cancelPaste, dim: off }, link];
 		// SEARCH AGAIN only opens the form, and a press while it is open only
 		// puts the caret in its field: the search is the form's own SEARCH, below
 		// it. Once this cell ran the search when open, so the second tap of a
 		// double tap, or the press that opened it on a slow render, searched the
 		// shown title nobody typed.
 		const search: Act = {
-			label: 'SEARCH AGAIN',
+			what: 'search',
+			label: m.links_search_again(),
 			run: showSearch,
 			strong: searching,
 			dim: netDim || noSearch
 		};
-		const paste: Act = { label: 'PASTE A LINK', run: openPaste, dim: netDim };
+		const paste: Act = {
+			what: 'paste',
+			label: m.links_paste_a_link(),
+			run: openPaste,
+			dim: netDim
+		};
 		// Ranobe with nothing found: NOT ON RANOBE settles it.
 		if (!item.candidates.length && ranobe)
-			return [...(single ? [] : [{ label: 'NOT ON RANOBE', run: notOn, dim: off }]), search, paste];
+			return [
+				...(single ? [] : [{ what: 'none', label: m.links_not_on_ranobe(), run: notOn, dim: off }]),
+				search,
+				paste
+			];
 		// SKIP too with nothing found, so a series with no answer yet doesn't
 		// block the queue.
 		if (!item.candidates.length)
@@ -1027,29 +1049,35 @@
 				search,
 				paste,
 				...unlinkAct,
-				...(single ? [] : [{ label: 'SKIP', run: skipIt, dim: off }])
+				...(single ? [] : [{ what: 'skip', label: m.links_skip(), run: skipIt, dim: off }])
 			];
 		// A second part settles nothing of the season: NOT NOW goes back to it.
 		if (second)
 			return [
-				{ label: 'NOT NOW', run: () => item && backToSeries(item.seriesId), dim: false },
+				{
+					what: 'not-now',
+					label: m.links_not_now(),
+					run: () => item && backToSeries(item.seriesId),
+					dim: false
+				},
 				link
 			];
 		return [
 			{
-				label: 'NONE OF THESE',
+				what: 'none',
+				label: m.links_none_of_these(),
 				run: ranobe
 					? notOn
 					: () =>
 							decide(
 								{ none: true },
-								`NONE OF THESE · ${seasonWord(named)}WON’T ASK AGAIN`,
-								'FIND AND PASTE A LINK STILL WORK ON ITS SERIES SCREEN',
+								`${m.links_none_of_these()} · ${seasonWord(named)}${m.links_wont_ask_again()}`,
+								m.links_find_still_works(),
 								'none'
 							),
 				dim: off
 			},
-			...(single ? [] : [{ label: 'SKIP', run: skipIt, dim: off }]),
+			...(single ? [] : [{ what: 'skip', label: m.links_skip(), run: skipIt, dim: off }]),
 			link
 		];
 	});
@@ -1064,12 +1092,20 @@
 	);
 
 	const counter = $derived(
-		item ? `${String(done + 1).padStart(2, '0')} OF ${String(total).padStart(2, '0')}` : '00'
+		item
+			? m.links_counter({
+					at: String(done + 1).padStart(2, '0'),
+					total: String(total).padStart(2, '0')
+				})
+			: '00'
 	);
 	const back = $derived(
 		single && item
-			? { href: resolve('/series/[id]', { id: String(item.seriesId) }), label: 'SERIES' }
-			: { href: resolve('/'), label: 'LIBRARY' }
+			? {
+					href: resolve('/series/[id]', { id: String(item.seriesId) }),
+					label: m.links_back_series()
+				}
+			: { href: resolve('/'), label: m.name_library() }
 	);
 	/**
 	 * A search the user has just run says "JUST NOW"; anything older is
@@ -1077,25 +1113,23 @@
 	 * cannot say who searched, and the band must not claim the pass ran it.
 	 */
 	const when = (at: number | null, now: number) =>
-		at !== null && now - at < 120_000 ? 'JUST NOW' : 'EARLIER';
+		at !== null && now - at < 120_000 ? m.links_when_just_now() : m.links_when_earlier();
+	/** "3 FOUND", the count in the reader's language. */
+	const found = (n: number) => m.links_found({ count: n, n: num(n) });
 	const searched = $derived(
 		!item
 			? ''
 			: noSearch
-				? 'HIDDEN SERIES ARE NEVER SEARCHED · ONLY A PASTED LINK, WHICH SENDS NOTHING BUT ITS ID'
+				? m.links_hidden_never_searched()
 				: 'searchedLine' in item
 					? item.searchedLine
 					: single?.queued
-						? `A SEARCH FOR “${item.query}” WAITS FOR THE NEXT COVER PASS`
+						? m.links_search_waits_cover_pass({ query: item.query })
 						: !item.searched
-							? 'NOT SEARCHED YET · SEARCH AGAIN ASKS ANILIST NOW'
-							: `SEARCHED ANILIST FOR “${item.query}” ${when(item.searchedAt, Date.now())} · ${item.found} FOUND${item.found ? ' · TAP ONE TO LINK' : ''}`
+							? m.links_not_searched_yet({ service: 'ANILIST' })
+							: `${m.links_searched_anilist({ query: item.query, when: when(item.searchedAt, Date.now()) })} · ${found(item.found)}${item.found ? ` · ${m.links_tap_one_to_link()}` : ''}`
 	);
-	const hint = $derived(
-		item?.cutShort
-			? 'THE TITLE ENDS IN “...”, SO MIHON PROBABLY CUT IT SHORT. SEARCH AGAIN WITH THE END TRIMMED OR COMPLETED, OR PASTE THE ENTRY’S LINK.'
-			: 'SEARCH AGAIN UNDER ANOTHER TITLE, OR PASTE THE ENTRY’S LINK.'
-	);
+	const hint = $derived(item?.cutShort ? m.links_hint_cut() : m.links_hint());
 	/** THIS SERIES' rows: Ranobe's four, or AniList's. */
 	const seriesRows = $derived.by((): { label: string; value: string }[] => {
 		if (!item) return [];
@@ -1104,11 +1138,17 @@
 			// An Aniyomi source is the series' own; a manga's second name is the
 			// site its files came from. One name when they are the same.
 			{
-				label: 'SOURCE',
+				label: m.links_row_source(),
 				value: [...new Set([item.sourceKind, item.source].filter(Boolean))].join(' · ')
 			},
-			{ label: isAnime(item.kind) ? 'EPISODES' : 'CHAPTERS', value: String(item.chapters) },
-			{ label: 'COVER', value: [item.cover.a, item.cover.b].filter(Boolean).join(' · ') }
+			{
+				label: isAnime(item.kind) ? m.links_row_episodes() : m.links_row_chapters(),
+				value: num(item.chapters)
+			},
+			{
+				label: m.links_row_cover(),
+				value: [item.cover.a, item.cover.b].filter(Boolean).join(' · ')
+			}
 		];
 	});
 	const candCount = $derived(
@@ -1118,11 +1158,18 @@
 				: pasted.ids
 			: cands.length
 				? ranobe
-					? `${cands.length} FOUND · A WORK, NOT AN EDITION`
-					: `${cands.length}${item && item.found > cands.length ? ` OF ${item.found}` : ''} FOUND · TAP ONE`
+					? `${found(cands.length)} · ${m.links_a_work_not_edition()}`
+					: `${
+							item && item.found > cands.length
+								? m.links_found({
+										count: item.found,
+										n: m.links_n_of({ n: num(cands.length), of: num(item.found) })
+									})
+								: found(cands.length)
+						} · ${m.links_tap_one()}`
 				: ranobe
-					? 'NOVELS · 0 FOUND'
-					: '0 FOUND'
+					? `${m.links_novels()} · ${found(0)}`
+					: found(0)
 	);
 
 	// The next series' candidate covers, fetched while this one is decided.
@@ -1133,7 +1180,7 @@
 	});
 </script>
 
-<svelte:head><title>Links · tsundoku</title></svelte:head>
+<svelte:head><title>{m.links_page_title()}</title></svelte:head>
 
 <div class="review">
 	<header class="head">
@@ -1142,13 +1189,15 @@
 		>
 		<div class="heading">
 			{#if named && second}
-				<span class="long">LINK · SEASON {named.no} · PART 2</span><span class="short"
-					>S{named.no} P2</span
+				<span class="long">{m.links_heading_part({ no: named.no })}</span><span class="short"
+					>{m.links_heading_part_short({ no: named.no })}</span
 				>
 			{:else if named}
-				<span class="long">LINK · SEASON {named.no}</span><span class="short">S{named.no}</span>
+				<span class="long">{m.links_heading_season({ no: named.no })}</span><span class="short"
+					>{m.links_heading_season_short({ no: named.no })}</span
+				>
 			{:else}
-				<span class="long">SERIES TO LINK</span><span class="short">TO LINK</span>
+				<span class="long">{m.links_heading()}</span><span class="short">{m.name_to_link()}</span>
 			{/if}
 		</div>
 		<div class="counter">{counter}</div>
@@ -1160,16 +1209,18 @@
 		<div class="seasonbar">
 			<div class="sb-a">{item.title.toUpperCase()}</div>
 			<div class="sb-b">
-				{named ? `SEASON ${named.no} OF ${season.of} · ` : ''}{season.aired} EPISODES HERE{season.count >
+				{named
+					? `${m.links_season_of({ no: named.no, of: season.of })} · `
+					: ''}{m.links_episodes_here({ count: season.aired, n: num(season.aired) })}{season.count >
 				season.aired
-					? ` AND ${season.count - season.aired} RECAP`
+					? ` ${m.links_and_recap({ n: num(season.count - season.aired) })}`
 					: ''}{second
-					? ` · PART 2 FROM EP. ${second.from}`
+					? ` · ${m.links_part2_from({ from: num(second.from) })}`
 					: season.parts.length > 1
-						? ` · ${season.parts.length} PARTS`
+						? ` · ${m.links_parts({ n: num(season.parts.length) })}`
 						: ''}
 			</div>
-			<div class="sb-c">ASKED AS {season.title.toUpperCase()}</div>
+			<div class="sb-c">{m.links_asked_as({ title: season.title.toUpperCase() })}</div>
 		</div>
 	{/if}
 
@@ -1177,15 +1228,13 @@
 		<div class="band two" role="status">
 			<div class="bt">
 				<div class="line">{SERVER_OUT.linking}</div>
-				<div class="line dim">
-					AS FOUND IN THE LAST COVER PASS · NOTHING CAN BE DECIDED UNTIL IT ANSWERS
-				</div>
+				<div class="line dim">{m.links_off_detail()}</div>
 			</div>
 		</div>
 	{:else if nonet}
 		<div class="band two" role="status">
 			<div class="bt">
-				<div class="line">○ {SERVICE_NAME[nonet]} UNREACHABLE · LINK STILL WORKS</div>
+				<div class="line">{m.links_nonet({ service: SERVICE_NAME[nonet] })}</div>
 				<div class="line dim">
 					{catalogueOut(editionHere())}
 				</div>
@@ -1203,7 +1252,9 @@
 				<div class="line">{undo.title}</div>
 				<div class="line dim">{undo.detail}</div>
 			</div>
-			{#if undo.undo}<button type="button" class="undo" onclick={undoLast}>UNDO</button>{/if}
+			{#if undo.undo}<button type="button" class="undo" onclick={undoLast}
+					>{m.settings_undo()}</button
+				>{/if}
 			<!-- ✕ clears the band, and its UNDO goes with it: the decision stays (doc/BANDS.md). -->
 			<button
 				type="button"
@@ -1221,22 +1272,18 @@
 	{#if sibs}
 		<div class="sibs">
 			<div class="sibhead">
-				<div class="sibq">THE SAME WORK FOR THESE?</div>
+				<div class="sibq">{m.links_same_work_q()}</div>
 				<div class="siblead">{sibs.title}</div>
 				<div class="sibwhy">
-					{sibs.rows.length}
-					{sibs.rows.length === 1
-						? 'MORE SERIES WAITING ON RANOBE HAS'
-						: 'MORE SERIES WAITING ON RANOBE HAVE'}
-					THIS TITLE BEFORE A VOLUME NUMBER.
+					{m.links_sib_why({ count: sibs.rows.length, n: num(sibs.rows.length) })}
 				</div>
 			</div>
 			<div class="ch">
-				<div>01 — SERIES</div>
+				<div>{m.links_sib_head()}</div>
 				<div>
 					{sibs.picked.length
-						? `${sibs.picked.length} OF ${sibs.rows.length} TAPPED`
-						: `${sibs.rows.length} · TAP THE ONES THAT ARE`}
+						? m.links_tapped({ picked: num(sibs.picked.length), n: num(sibs.rows.length) })
+						: `${num(sibs.rows.length)} · ${m.links_tap_the_ones()}`}
 				</div>
 			</div>
 			<div class="siblist">
@@ -1259,40 +1306,40 @@
 				{/each}
 			</div>
 			<div class="sibnotes">
-				<div>ONLY SERIES STILL WAITING ON RANOBE ARE LISTED. NOTHING IS PRESELECTED.</div>
-				<div>
-					EACH ONE MAPS ONTO ITS OWN VOLUMES OF THE EDITION. TWO COPIES OF ONE VOLUME COUNT ONCE.
-				</div>
-				<div>ONE LEFT OUT STAYS IN THE QUEUE, WITH THIS WORK AS ITS FIRST CANDIDATE.</div>
+				<div>{m.links_sib_note_1()}</div>
+				<div>{m.links_sib_note_2()}</div>
+				<div>{m.links_sib_note_3()}</div>
 			</div>
 		</div>
 		<div class="actions" style:grid-template-columns="1fr 1fr 1.4fr">
-			<button type="button" class="first" disabled={busy} onclick={notThese}>NOT THESE</button>
+			<button type="button" class="first" disabled={busy} onclick={notThese}
+				>{m.links_not_these()}</button
+			>
 			<button
 				type="button"
 				disabled={busy}
 				onclick={() => sibs && (sibs.picked = sibAll ? [] : sibs.rows.map((r) => r.seriesId))}
-				>{sibAll ? 'CLEAR' : `TAP ALL ${sibs.rows.length}`}</button
+				>{sibAll ? m.links_clear() : m.links_tap_all({ n: num(sibs.rows.length) })}</button
 			>
 			{#if sibs.picked.length}
 				<button type="button" class="strong" disabled={busy || off} onclick={linkMore}
-					>LINK {sibs.picked.length} MORE</button
+					>{m.links_link_more({ n: num(sibs.picked.length) })}</button
 				>
 			{:else}
-				<button type="button" class="dim" disabled>TAP THE ONES THAT ARE</button>
+				<button type="button" class="dim" disabled>{m.links_tap_the_ones()}</button>
 			{/if}
 		</div>
 	{:else if !item}
 		<section class="empty">
-			<div class="label">00 — NOTHING TO LINK</div>
-			<p>Every series found has been settled. New ones are searched in the next pass.</p>
-			<a class="home" href={resolve('/')}>BACK TO LIBRARY</a>
+			<div class="label">{m.links_empty_label()}</div>
+			<p>{m.links_empty_body()}</p>
+			<a class="home" href={resolve('/')}>{m.links_back_to_library()}</a>
 		</section>
 	{:else}
 		{#key qk(item)}
 			<div class="body">
-				<section class="series" aria-label="This series">
-					<div class="sl">THIS SERIES</div>
+				<section class="series" aria-label={m.links_this_series_label()}>
+					<div class="sl">{m.links_this_series()}</div>
 					<div class="who">
 						<div
 							class="cover"
@@ -1302,47 +1349,47 @@
 							{#if item.hasCover}
 								<img src={coverSrc(item.seriesId, item.coverAt)} alt="" />
 							{:else}
-								<span class="nc">NO COVER</span>
+								<span class="nc">{m.links_no_cover()}</span>
 							{/if}
 						</div>
 						<div class="id">
-							<div class="meta">{item.kind.toUpperCase()} · {item.sourceKind}</div>
+							<div class="meta">{kindName(item.kind)} · {item.sourceKind}</div>
 							<div class="title">{item.title}</div>
 							{#each item.alts as al (al)}<div class="alt">{al}</div>{/each}
 						</div>
 					</div>
 					<div class="rows">
-						{#each seriesRows as row (row.label)}
+						{#each seriesRows as row, i (i)}
 							<div class="r"><span class="rl">{row.label}</span><span>{row.value}</span></div>
 						{/each}
 						{#if second}
 							<!-- The season's second part by hand: part 1 as it stands,
 							     and where part 2 starts, filled from part 1's count. -->
 							<div class="r">
-								<span class="rl">PART 1</span>
+								<span class="rl">{m.links_part_1()}</span>
 								<span>{second.part1} · EP. 1 – {second.after}</span>
 							</div>
 							<div class="r from">
-								<span class="rl">FROM EP.</span>
+								<span class="rl">{m.links_from_ep()}</span>
 								<span class="fromcell">
 									<input
 										type="text"
 										inputmode="numeric"
 										class="fromep"
 										bind:value={fromEp}
-										aria-label="Part 2 starts at the season’s episode"
+										aria-label={m.links_from_ep_label()}
 										autocomplete="off"
 									/>
 									<span class="fromnote"
-										>{fromWhy ?? `PART 2’S EP. 1 IS THE SEASON’S EP. ${second.from}`}</span
+										>{fromWhy ?? m.links_from_note({ from: num(second.from) })}</span
 									>
 								</span>
 							</div>
 						{/if}
 						{#if single?.linked}
 							<div class="r">
-								<span class="rl">{second ? 'PART 2' : 'LINKED'}</span>
-								<span>{single.linked} · A NEW LINK REPLACES IT</span>
+								<span class="rl">{second ? m.links_part_2() : m.links_linked_row()}</span>
+								<span>{single.linked} · {m.links_new_link_replaces()}</span>
 							</div>
 						{/if}
 						{#if addSecond}
@@ -1350,35 +1397,40 @@
 							     episode its relations do not show. A full load, so the page
 							     opens on part 2's own search. -->
 							<div class="r">
-								<span class="rl">PART 2</span>
+								<span class="rl">{m.links_part_2()}</span>
 								<span
-									>AFTER PART 1’S {season?.second?.after} EPISODES ·
+									>{m.links_after_part_1({ after: num(season?.second?.after ?? 0) })}
 									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- secondHref is resolve('/links') with its query -->
-									<a class="relink" href={secondHref} data-sveltekit-reload>+ A SECOND PART</a
+									<a class="relink" href={secondHref} data-sveltekit-reload
+										>{m.links_add_second()}</a
 									></span
 								>
 							</div>
 						{/if}
 						{#if toSecond}
 							<div class="r">
-								<span class="rl">PART 2</span>
+								<span class="rl">{m.links_part_2()}</span>
 								<span
-									>{season?.second?.name || 'LINKED'} · FROM EP. {season?.second?.from} ·
+									>{season?.second?.name || m.links_linked_row()} · {m.links_from_ep_n({
+										from: num(season?.second?.from ?? 0)
+									})} ·
 									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- secondHref is resolve('/links') with its query -->
-									<a class="relink" href={secondHref} data-sveltekit-reload>GO TO PART 2 →</a></span
+									<a class="relink" href={secondHref} data-sveltekit-reload
+										>{m.links_go_to_part_2()}</a
+									></span
 								>
 							</div>
 						{/if}
 						{#if single?.wrongKind}
 							<div class="r">
-								<span class="rl">WRONG KIND</span>
+								<span class="rl">{m.links_wrong_kind()}</span>
 								<span
-									>LINKED TO THE WRONG KIND · NOT UNLINKED, SO UNDO STILL TAKES IT BACK ·
+									>{m.links_wrong_kind_line()}
 									<button
 										type="button"
 										class="relink"
 										onclick={openSearch}
-										disabled={netDim || noSearch}>RELINK</button
+										disabled={netDim || noSearch}>{m.links_relink()}</button
 									></span
 								>
 							</div>
@@ -1390,7 +1442,11 @@
 				<div class="cands">
 					<div class="ch">
 						<div>
-							{pasted ? '01 — FROM YOUR LINK' : ranobe ? '01 — ON RANOBE' : '01 — CANDIDATES'}
+							{pasted
+								? m.links_from_your_link()
+								: ranobe
+									? m.links_on_ranobe()
+									: m.links_candidates()}
 						</div>
 						<div>{candCount}</div>
 					</div>
@@ -1424,14 +1480,14 @@
 									<div class="strip">
 										<div class="letter">{letter(i)}</div>
 										<div class="ids">{c.ids}</div>
-										{#if exactTitle}<div class="chip exact">EXACT TITLE</div>{/if}
-										{#if on}<div class="chip">✓ LINK THIS</div>{/if}
+										{#if exactTitle}<div class="chip exact">{m.links_exact_title()}</div>{/if}
+										{#if on}<div class="chip">{m.links_link_this()}</div>{/if}
 										<a
 											class="open"
 											href={hrefOf(c)}
 											target="_blank"
 											rel="noopener noreferrer external"
-											onclick={(e) => e.stopPropagation()}>OPEN ↗</a
+											onclick={(e) => e.stopPropagation()}>{m.links_open()}</a
 										>
 									</div>
 									<div class="cb">
@@ -1452,7 +1508,7 @@
 											{/if}
 											<div class="why">{c.why}</div>
 											<div class="rows">
-												{#each c.rows as row (row.label)}
+												{#each c.rows as row, ri (ri)}
 													<div class="r tight">
 														<span class="rl">{row.label}</span>
 														<span class:agree={row.agree}>{row.value}</span>
@@ -1466,48 +1522,41 @@
 						</div>
 					{:else if ranobe}
 						<div class="nothing">
-							<p>Ranobe doesn’t have this novel.</p>
-							<div class="hint">
-								NOT ON RANOBE DOES NOTHING ELSE, FOR NOW: THE SERIES STAYS UNLINKED, ITS READS STAY
-								HERE, AND IT ISN’T ASKED ABOUT AGAIN. ITS AUTHOR AND TITLE ARE NEVER SENT.
-							</div>
+							<p>{m.links_ranobe_lacks()}</p>
+							<div class="hint">{m.links_not_on_hint()}</div>
 						</div>
 						{#if data.canSuggest && !noSearch}
 							<div class="suggest live">
 								<div class="st">
-									<div class="sn">SUGGEST TO RANOBE</div>
-									<div class="sd">
-										FROM THE EPUB’S OWN TITLE AND AUTHOR · WAITS FOR YOUR REVIEW ON RANOBE
-									</div>
+									<div class="sn">{m.links_suggest_to_ranobe()}</div>
+									<div class="sd">{m.links_suggest_from()}</div>
 								</div>
 								<button type="button" class="sy" disabled={busy || netDim} onclick={suggestIt}
-									>SUGGEST</button
+									>{m.links_suggest()}</button
 								>
 							</div>
 						{:else}
 							<div class="suggest" aria-disabled="true">
 								<div class="st">
-									<div class="sn">SUGGEST TO RANOBE</div>
+									<div class="sn">{m.links_suggest_to_ranobe()}</div>
 									<div class="sd">
-										{noSearch
-											? 'HIDDEN SERIES ARE NEVER SUGGESTED'
-											: 'NEEDS RANOBE_SUGGEST_TOKEN, THE APP ACCOUNT’S · DOC/RANOBE.MD'}
+										{noSearch ? m.links_hidden_never_suggested() : m.links_needs_token()}
 									</div>
 								</div>
-								<div class="sy">NOT YET</div>
+								<div class="sy">{m.links_not_yet()}</div>
 							</div>
 						{/if}
 					{:else}
 						<div class="nothing">
-							<p>{tmdb ? 'TMDB' : 'AniList'} found nothing under this title.</p>
+							<p>{m.links_found_nothing({ service: tmdb ? 'TMDB' : 'AniList' })}</p>
 							<div class="hint">{hint}</div>
 						</div>
 					{/if}
 
 					{#if searching && !noSearch}
 						<div class="ch">
-							<div>02 — SEARCH AGAIN</div>
-							<div>{name} · TITLE</div>
+							<div>{m.links_search_head()}</div>
+							<div>{m.links_service_title({ service: name })}</div>
 						</div>
 						<form
 							class="field"
@@ -1521,27 +1570,31 @@
 								type="text"
 								bind:this={searchField}
 								bind:value={query}
-								aria-label={`Title to search on ${ranobe ? 'Ranobe' : tmdb ? 'TMDB' : 'AniList'}`}
+								aria-label={m.links_search_label({
+									service: ranobe ? 'Ranobe' : tmdb ? 'TMDB' : 'AniList'
+								})}
 								autocomplete="off"
 								autofocus
 							/>
 							<button type="submit" class="go" disabled={netDim || busy}
-								>{searchingNow ? 'SEARCHING…' : 'SEARCH'}</button
+								>{searchingNow ? m.links_searching() : m.links_search()}</button
 							>
 						</form>
 						<div class="fnote">
 							{ranobe
-								? 'RANOBE IS ASKED NOW, WITH THIS TITLE ONLY, NOVELS ONLY. NOTHING IS LINKED: WHAT IT FINDS COMES BACK HERE TO CHOOSE FROM.'
+								? m.links_note_ranobe()
 								: tmdb
-									? `TMDB IS ASKED NOW, WITH THIS TITLE ONLY, ${!!item && catalogueType(item.kind) === 'movie' ? 'FILMS' : 'SHOWS'} ONLY. A YEAR IN BRACKETS NARROWS IT. NOTHING IS LINKED: WHAT IT FINDS COMES BACK HERE TO CHOOSE FROM.`
-									: 'ANILIST IS ASKED NOW, WITH THIS TITLE ONLY, IN THIS SERIES’ OWN KIND. NOTHING IS LINKED: WHAT IT FINDS COMES BACK HERE TO CHOOSE FROM.'}
+									? !!item && catalogueType(item.kind) === 'movie'
+										? m.links_note_tmdb_films()
+										: m.links_note_tmdb_shows()
+									: m.links_note_anilist()}
 						</div>
 					{/if}
 
 					{#if pasting}
 						<div class="ch">
-							<div>02 — PASTE A LINK</div>
-							<div>{ranobe ? 'RANOBE' : tmdb ? 'TMDB' : 'ANILIST OR MAL'}</div>
+							<div>{m.links_paste_head()}</div>
+							<div>{ranobe ? 'RANOBE' : tmdb ? 'TMDB' : m.links_anilist_or_mal()}</div>
 						</div>
 						<div class="field">
 							<!-- svelte-ignore a11y_autofocus -->
@@ -1555,19 +1608,20 @@
 									: tmdb
 										? `themoviedb.org/${!!item && catalogueType(item.kind) === 'movie' ? 'movie' : 'tv'}/…`
 										: item && isAnime(item.kind)
-											? 'anilist.co/anime/… or myanimelist.net/anime/…'
-											: 'anilist.co/manga/… or myanimelist.net/manga/…'}
-								aria-label={ranobe ? 'Ranobe link' : tmdb ? 'TMDB link' : 'AniList or MAL link'}
+											? m.links_paste_anime()
+											: m.links_paste_manga()}
+								aria-label={ranobe
+									? m.links_ranobe_link_label()
+									: tmdb
+										? m.links_tmdb_link_label()
+										: m.links_anilist_link_label()}
 								autocomplete="off"
 								autofocus
 								disabled={off}
 							/>
 						</div>
 						<div class="fnote last">
-							{pasteNote ??
-								(ranobe
-									? 'ONLY THE ID IN THE LINK IS READ'
-									: 'ONLY THE ID IN THE LINK IS SENT, NEVER THE TITLE')}
+							{pasteNote ?? (ranobe ? m.links_only_id_read() : m.links_only_id_sent())}
 						</div>
 					{/if}
 				</div>
@@ -1580,23 +1634,20 @@
 			     entry's own prequel and sequel chain, then checked by episode count;
 			     ticked where it agrees, and a pair that adds up is one season in two
 			     parts. A movie or a special is outside the numbering and never ticked. -->
-			<section class="rels" aria-label="The other seasons">
+			<section class="rels" aria-label={m.links_others_label()}>
 				<div class="ch">
-					<div>02 — THE REST OF THE SERIES ON ANILIST</div>
+					<div>{m.links_rest_head()}</div>
 					<div>
-						{pickedSeasons.length} OF {new Set(
-							relations.filter((o) => !o.outside).map((o) => o.season)
-						).size} TICKED
+						{m.links_ticked({
+							picked: num(pickedSeasons.length),
+							n: num(new Set(relations.filter((o) => !o.outside).map((o) => o.season)).size)
+						})}
 					</div>
 				</div>
 				<div class="relnotes">
-					<div>
-						A SEASON IS MATCHED BY ORDER ALONG THE CHAIN, THEN CHECKED BY ITS EPISODE COUNT.
-					</div>
-					<div>
-						A SEASON ALREADY LINKED TO SOMETHING ELSE SAYS “REPLACES …” AND IS NEVER TICKED.
-					</div>
-					<div>AN ENTRY ANOTHER SEASON HOLDS SAYS WHICH, AND IS NEVER TICKED.</div>
+					<div>{m.links_rel_note_1()}</div>
+					<div>{m.links_rel_note_2()}</div>
+					<div>{m.links_rel_note_3()}</div>
 				</div>
 				<div class="rellist">
 					{#each relations as o (`${o.season}:${o.part}:${o.anilistId}`)}
@@ -1615,7 +1666,11 @@
 							>
 								<span class="tickcell"><span class="tick">{on ? '✓' : ''}</span></span>
 								<span class="rno"
-									>{o.outside ? '–' : o.part > 1 ? `PART ${o.part}` : seasonTag(o.season)}</span
+									>{o.outside
+										? '–'
+										: o.part > 1
+											? m.links_part_n({ n: num(o.part) })
+											: seasonTag(o.season)}</span
 								>
 								<span class="rtext">
 									<span class="rtitle">{o.title}</span>
@@ -1630,7 +1685,9 @@
 											.join(' · ')}
 									</span>
 									<span class="rwhy" class:ink={o.ticked || o.outside}>
-										{o.why}{o.replaces ? ` · REPLACES ${o.replaces.toUpperCase()}` : ''}
+										{o.why}{o.replaces
+											? ` · ${m.links_replaces({ title: o.replaces.toUpperCase() })}`
+											: ''}
 									</span>
 								</span>
 							</button>
@@ -1638,20 +1695,25 @@
 					{/each}
 				</div>
 				<div class="relacts">
-					<button type="button" class="first" disabled={busy} onclick={notNow}>NOT NOW</button>
+					<button type="button" class="first" disabled={busy} onclick={notNow}
+						>{m.links_not_now()}</button
+					>
 					{#if pickedSeasons.length}
 						<button type="button" class="strong" disabled={busy} onclick={linkSeasonsNow}
-							>LINK {pickedSeasons.length} SEASON{pickedSeasons.length === 1 ? '' : 'S'}</button
+							>{m.links_link_seasons({
+								count: pickedSeasons.length,
+								n: num(pickedSeasons.length)
+							})}</button
 						>
 					{:else}
-						<button type="button" class="dim" disabled>TAP A SEASON TO LINK IT</button>
+						<button type="button" class="dim" disabled>{m.links_tap_a_season()}</button>
 					{/if}
 				</div>
 			</section>
 		{:else}
 			{#if tools.length}
 				<div class="tools">
-					{#each tools as t, i (t.label)}
+					{#each tools as t, i (t.what)}
 						<button
 							type="button"
 							class:first={i === 0}
@@ -1663,7 +1725,7 @@
 				</div>
 			{/if}
 			<div class="actions" style:grid-template-columns={actionCols}>
-				{#each actions as act, i (act.label)}
+				{#each actions as act, i (act.what)}
 					<button
 						type="button"
 						class:strong={act.strong}

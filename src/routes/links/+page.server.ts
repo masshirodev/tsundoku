@@ -15,6 +15,7 @@ import { account } from '$lib/server/tracking';
 import { seasonNamed } from '$lib/library/catalogue';
 import { catalogueConfigured } from '$lib/server/catalogues';
 import { tmdbLinkState, tmdbQueue, tmdbReviewItem } from '$lib/server/tmdb-links';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * The link review (Link Review, Ranobe Review; doc/LINKS.md, doc/RANOBE.md):
@@ -61,7 +62,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		// A film or a show is TMDB's: one item, the whole series, no seasons.
 		const film = tmdbReviewItem(id);
 		if (film) {
-			if (!catalogueConfigured('tmdb')) error(404, 'TMDB needs a key');
+			if (!catalogueConfigured('tmdb')) error(404, m.links_tmdb_needs_key());
 			const state = tmdbLinkState(id);
 			return {
 				items: [film],

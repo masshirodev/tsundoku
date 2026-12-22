@@ -27,7 +27,7 @@ import {
 	byWork,
 	coverNote,
 	halfRead,
-	langName,
+	langWord,
 	ranobeIds,
 	ranobeRows,
 	ranobeUrl,
@@ -39,6 +39,8 @@ import {
 } from '../library/ranobe.ts';
 import type { Kind } from '../library/types.ts';
 import { ranobeTokenRow, type TokenRow } from './service-tokens.ts';
+import { m } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
 
 /**
  * Choosing a Ranobe work (Ranobe Review; doc/RANOBE.md, "The review"), and
@@ -130,27 +132,28 @@ const titlesOf = (r: Pick<Row, 'title' | 'alt_titles'>) => [
 
 function anilistRow(r: Row): string {
 	if (r.anilist_id && coverOnly(r.kind, r.format ?? ''))
-		return `COVER ONLY · ${r.anilist_id}, THE COMIC’S`;
+		return m.links_cover_only({ id: String(r.anilist_id) });
 	if (r.anilist_id) return `ANILIST ${r.anilist_id}`;
 	if (r.mal_id) return `MAL ${r.mal_id}`;
-	return r.in_anilist_review ? 'NOT LINKED · ITS OWN REVIEW' : 'NOT LINKED';
+	return r.in_anilist_review ? m.links_not_linked_own_review() : m.links_not_linked();
 }
 
 function searchedLine(r: Row): string {
 	const found = r.found ?? 0;
 	if (r.searched_at === null)
 		return r.query
-			? `A SEARCH FOR “${r.query}” WAITS FOR THE NEXT PASS`
-			: 'NOT SEARCHED YET · SEARCH AGAIN ASKS RANOBE NOW';
+			? m.links_search_waits_pass({ query: r.query })
+			: m.links_not_searched_yet({ service: 'RANOBE' });
 	const why =
 		r.anilist_id && coverOnly(r.kind, r.format ?? '')
-			? 'ITS ANILIST LINK IS THE COMIC’S, SO IT WASN’T ASKED'
+			? m.links_why_comics()
 			: r.anilist_id || r.mal_id
-				? 'RANOBE KNEW NONE OF ITS IDS'
-				: 'NO ANILIST OR MAL ID TO SAY WHICH';
+				? m.links_why_no_ids_known()
+				: m.links_why_no_ids();
+	const count = m.links_found({ count: found, n: num(found) });
 	return found
-		? `${why} · SEARCHED RANOBE, NOVELS ONLY · ${found} FOUND`
-		: `SEARCHED RANOBE FOR “${r.query}”, NOVELS ONLY · 0 FOUND`;
+		? `${why} · ${m.links_searched_ranobe_novels()} · ${count}`
+		: `${m.links_searched_ranobe_for({ query: String(r.query) })} · ${count}`;
 }
 
 function candidatesOf(seriesId: number): RanobeCandidate[] {
@@ -205,9 +208,9 @@ function itemOf(r: Row): RanobeReviewItem {
 		queued: r.searched_at === null && r.query !== null,
 		cutShort: isCutShort(r.title),
 		rows: [
-			{ label: 'SOURCE', value: r.source.toUpperCase() },
-			{ label: 'ENTRIES', value: r.chapters.toLocaleString('en') },
-			{ label: 'LANGUAGE', value: langName(r.lang ?? 'en') },
+			{ label: m.links_row_source(), value: r.source.toUpperCase() },
+			{ label: m.links_row_entries(), value: num(r.chapters) },
+			{ label: m.links_row_language(), value: langWord(r.lang ?? 'en') },
 			{ label: 'ANILIST', value: anilistRow(r) }
 		],
 		searchedLine: searchedLine(r),
@@ -315,9 +318,9 @@ export function siblingsOf(seriesId: number): Sibling[] {
 			title: r.title,
 			meta: [
 				r.source.toUpperCase(),
-				`${r.n} CHAPTERS`,
+				m.links_sib_chapters({ count: r.n, n: num(r.n) }),
 				vol ? `VOL. ${vol}` : '',
-				copies ? 'A SECOND COPY' : ''
+				copies ? m.links_second_copy() : ''
 			]
 				.filter(Boolean)
 				.join(' · ')
@@ -641,20 +644,20 @@ export function ranobeSeries(seriesId: number): RanobeSeries | null {
 		)
 		.get(seriesId) as { bundle: number } | undefined;
 	const unlinkedMeta = s.hidden
-		? 'HIDDEN SERIES ARE NEVER LOOKED UP ON RANOBE'
+		? m.links_hidden_never_looked_up()
 		: suggested
-			? `SUGGESTED TO RANOBE · BUNDLE ${suggested.bundle} · WAITS FOR YOUR REVIEW THERE`
+			? `${m.links_suggested_to_ranobe()} · ${m.links_bundle({ bundle: String(suggested.bundle) })} · ${m.links_waits_review_there()}`
 			: decision === 'none'
-				? 'NOT ON RANOBE · SETTLED IN THE REVIEW · NOTHING SENT'
+				? `${m.links_not_on_ranobe()} · ${m.links_settled_in_review()} · ${m.links_nothing_sent()}`
 				: decision === 'unlinked'
-					? 'UNLINKED · A PASS WON’T LINK IT AGAIN'
+					? m.links_unlinked_no_pass()
 					: search?.searched_at && search.found
-						? `${search.found} CANDIDATE${search.found === 1 ? '' : 'S'} FROM THE LAST PASS · NONE CHOSEN`
+						? m.links_candidates_last_pass({ count: search.found, n: num(search.found) })
 						: [
-								anilist ? `${anilist} · COVER AND DETAILS` : '',
+								anilist ? `${anilist} · ${m.links_cover_and_details()}` : '',
 								search?.searched_at
-									? 'RANOBE FOUND NOTHING BY ITS IDS OR ITS TITLE'
-									: 'NOT SEARCHED ON RANOBE YET'
+									? m.links_ranobe_found_nothing()
+									: m.links_not_searched_on_ranobe()
 							]
 								.filter(Boolean)
 								.join(' · ');
@@ -671,17 +674,25 @@ export function ranobeSeries(seriesId: number): RanobeSeries | null {
 						`RANOBE ${s.work.toUpperCase()}`,
 						comic
 							? !counted
-								? `NO ${isAnime(s.kind) ? 'EPISODE' : 'CHAPTER'} COUNT ON RANOBE YET`
+								? isAnime(s.kind)
+									? m.links_no_episode_count()
+									: m.links_no_chapter_count()
 								: counted.open
 									? counted.count
-										? `${counted.count.toLocaleString('en')} ${isAnime(s.kind) ? 'EPISODES' : 'CHAPTERS'} SO FAR ON RANOBE`
-										: 'STILL RUNNING ON RANOBE'
-									: `${(counted.count ?? 0).toLocaleString('en')} ${isAnime(s.kind) ? 'EPISODES' : 'CHAPTERS'} ON RANOBE`
+										? (isAnime(s.kind) ? m.links_episodes_so_far : m.links_chapters_so_far)({
+												count: counted.count,
+												n: num(counted.count)
+											})
+										: m.links_still_running()
+									: (isAnime(s.kind) ? m.links_episodes_on_ranobe : m.links_chapters_on_ranobe)({
+											count: counted.count ?? 0,
+											n: num(counted.count ?? 0)
+										})
 							: s.edition
-								? `${langName(lang)} EDITION`
-								: `NO ${langName(lang)} EDITION YET`,
-						byChapter && !comic ? 'BY CHAPTER' : '',
-						shares > 1 ? `${shares} SERIES SHARE IT` : '',
+								? m.links_lang_edition({ lang: langWord(lang) })
+								: m.links_no_lang_edition({ lang: langWord(lang) }),
+						byChapter && !comic ? m.links_by_chapter() : '',
+						shares > 1 ? m.links_series_share({ n: num(shares) }) : '',
 						anilist
 					]
 						.filter(Boolean)

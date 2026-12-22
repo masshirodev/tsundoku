@@ -4090,6 +4090,320 @@
 	"settings_back_default_aria": "Voltar ao padrão",
 	"settings_puts_one_back": "✕ VOLTA UM ITEM AO PADRÃO",
 	"settings_clear_all": "LIMPAR TUDO · {n}",
+	"links_page_title": "Vínculos · tsundoku",
+	"links_back_series": "SÉRIE",
+	"links_heading": "SÉRIES A VINCULAR",
+	"links_heading_season": "VINCULAR · TEMPORADA {no}",
+	"links_heading_season_short": "T{no}",
+	"links_heading_part": "VINCULAR · TEMPORADA {no} · PARTE 2",
+	"links_heading_part_short": "T{no} P2",
+	"links_counter": "{at} DE {total}",
+	"links_n_of": "{n} DE {of}",
+	"links_season": "TEMPORADA {no}",
+	"links_season_of": "TEMPORADA {no} DE {of}",
+	"links_episodes_here": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISÓDIO AQUI",
+				"countPlural=*": "{n} EPISÓDIOS AQUI"
+			}
+		}
+	],
+	"links_and_recap": "E {n} RECAP",
+	"links_part2_from": "PARTE 2 DO EP. {from}",
+	"links_parts": "{n} PARTES",
+	"links_asked_as": "BUSCADO COMO {title}",
+	"links_off_detail": "COMO ENCONTRADO NA ÚLTIMA RODADA DE CAPAS · NADA PODE SER DECIDIDO ATÉ ELE RESPONDER",
+	"links_nonet": "○ {service} FORA DE ALCANCE · VINCULAR AINDA FUNCIONA",
+	"links_from_why": "A PARTE 2 COMEÇA ONDE TERMINAM OS {after} EPISÓDIOS DA PARTE 1 · DO EP. {from}",
+	"links_nothing_changed": "NADA MUDOU",
+	"links_nothing_sent": "NADA ENVIADO",
+	"links_nothing_undone": "NADA DESFEITO",
+	"links_fail_no_answer": "{service} NÃO RESPONDEU · {what}",
+	"links_fail_refused": "{service} RECUSOU · {what}",
+	"links_fail_not_offered": "NÃO OFERECIDO PARA ESTE · {what}",
+	"links_linked": "VINCULADO · {title}",
+	"links_linked_season": "VINCULADO · TEMPORADA {no} A {title}",
+	"links_send_starts": "O ENVIO COMEÇA NO PRÓXIMO EPISÓDIO VISTO",
+	"links_tmdb_runtime": "O ANO E A DURAÇÃO VÊM DO TMDB",
+	"links_tmdb_seasons": "O ANO E AS TEMPORADAS VÊM DO TMDB",
+	"links_cover_stays": "A CAPA FICA COMO ESTÁ",
+	"links_cover_from_link": "A CAPA VEM DO VÍNCULO",
+	"links_chapters_mapped": "CAPÍTULOS MAPEADOS NA PRÓXIMA RODADA",
+	"links_volumes_mapped": "VOLUMES MAPEADOS NA PRÓXIMA RODADA",
+	"links_nothing_linked": "NADA VINCULADO",
+	"links_linked_seasons": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} TEMPORADA VINCULADA",
+				"countPlural=*": "{n} TEMPORADAS VINCULADAS"
+			}
+		}
+	],
+	"links_each_sends": "CADA UMA ENVIA OS PRÓPRIOS EPISÓDIOS A PARTIR DO PRÓXIMO VISTO",
+	"links_linked_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE VINCULADA",
+				"countPlural=*": "{n} SÉRIES VINCULADAS"
+			}
+		}
+	],
+	"links_queued": "NA FILA · “{query}”",
+	"links_ranobe_unreachable": "RANOBE FORA DE ALCANCE · BUSCADO NA PRÓXIMA RODADA",
+	"links_anilist_unreachable": "ANILIST FORA DE ALCANCE · BUSCADO NA PRÓXIMA RODADA DE CAPAS",
+	"links_searched_q": "BUSCA · “{query}”",
+	"links_found": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ENCONTRADO",
+				"countPlural=*": "{n} ENCONTRADOS"
+			}
+		}
+	],
+	"links_tap_one_to_link": "TOQUE EM UM PARA VINCULAR",
+	"links_search_links_nothing": "UMA BUSCA NÃO VINCULA NADA",
+	"links_nothing_under_title": "NADA COM ESTE TÍTULO TAMBÉM",
+	"links_ranobe_has_it": "O RANOBE JÁ TEM",
+	"links_nothing_suggested": "NADA SUGERIDO",
+	"links_suggested_to_ranobe": "SUGERIDO AO RANOBE",
+	"links_waits_review_there": "ESPERA SUA REVISÃO LÁ",
+	"links_bundle": "PACOTE {bundle}",
+	"links_linked_after_approve": "VINCULADO NA RODADA DEPOIS QUE VOCÊ APROVAR",
+	"links_not_ranobe_link": "NÃO É UM LINK DE OBRA DO RANOBE",
+	"links_not_tmdb_film_link": "NÃO É UM LINK DE FILME DO TMDB",
+	"links_not_tmdb_show_link": "NÃO É UM LINK DE SÉRIE DO TMDB",
+	"links_not_anime_link": "NÃO É UM LINK DE ANIME DO ANILIST OU DO MAL",
+	"links_not_manga_link": "NÃO É UM LINK DE MANGÁ DO ANILIST OU DO MAL",
+	"links_reading": "LENDO…",
+	"links_paste_no_answer": "{service} NÃO RESPONDEU · TENTE DE NOVO QUANDO ELE VOLTAR",
+	"links_no_ranobe_work": "ESSA OBRA NÃO EXISTE NO RANOBE",
+	"links_link_is_show": "ESSE LINK É DE UMA SÉRIE · ESTE É UM FILME",
+	"links_link_is_film": "ESSE LINK É DE UM FILME · ESTA É UMA SÉRIE",
+	"links_no_tmdb_entry": "ESSA FICHA NÃO EXISTE NO TMDB",
+	"links_no_mal_entry": "O ANILIST NÃO TEM FICHA PARA ESSE ID DO MAL",
+	"links_no_anilist_entry": "ESSA FICHA NÃO EXISTE NO ANILIST",
+	"links_read_as": "LIDO COMO {what} · SÓ O ID FOI ENVIADO, NUNCA O TÍTULO",
+	"links_read_as_ranobe": "LIDO COMO RANOBE {work} · A EDIÇÃO EM {lang} É USADA, OU SUGERIDA, NA PRÓXIMA RODADA",
+	"links_not_on_ranobe": "NÃO ESTÁ NO RANOBE",
+	"links_wont_ask_again": "NÃO VAI PERGUNTAR DE NOVO",
+	"links_tracking_says_not_on": "A LINHA DE ACOMPANHAMENTO DIZ NÃO ESTÁ NO RANOBE",
+	"links_skipped": "PULADA",
+	"links_comes_up_later": "VOLTA A APARECER DEPOIS",
+	"links_search_again": "BUSCAR DE NOVO",
+	"links_paste_a_link": "COLAR UM LINK",
+	"links_unlink": "DESVINCULAR",
+	"links_not_linked_why": "NÃO VINCULADO · {why}",
+	"links_link_letter": "VINCULAR {letter}",
+	"links_link_letter_season": "VINCULAR {letter} À TEMPORADA {no}",
+	"links_link_letter_part": "VINCULAR {letter} À PARTE 2",
+	"links_link_letter_season_part": "VINCULAR {letter} À TEMPORADA {no} PARTE 2",
+	"links_skip": "PULAR",
+	"links_not_now": "AGORA NÃO",
+	"links_none_of_these": "NENHUM DESTES",
+	"links_find_still_works": "BUSCAR E COLAR UM LINK AINDA FUNCIONAM NA TELA DA SÉRIE",
+	"links_hidden_never_searched": "SÉRIES OCULTAS NUNCA SÃO BUSCADAS · SÓ UM LINK COLADO, QUE NÃO ENVIA NADA ALÉM DO ID",
+	"links_search_waits_cover_pass": "UMA BUSCA POR “{query}” ESPERA A PRÓXIMA RODADA DE CAPAS",
+	"links_search_waits_pass": "UMA BUSCA POR “{query}” ESPERA A PRÓXIMA RODADA",
+	"links_not_searched_yet": "AINDA NÃO BUSCADA · BUSCAR DE NOVO PERGUNTA AO {service} AGORA",
+	"links_searched_anilist": "BUSCA NO ANILIST POR “{query}” {when}",
+	"links_when_just_now": "AGORA MESMO",
+	"links_when_earlier": "ANTES",
+	"links_hint_cut": "O TÍTULO TERMINA EM “...”, ENTÃO O MIHON PROVAVELMENTE O CORTOU. BUSQUE DE NOVO COM O FIM APARADO OU COMPLETADO, OU COLE O LINK DA FICHA.",
+	"links_hint": "BUSQUE DE NOVO COM OUTRO TÍTULO, OU COLE O LINK DA FICHA.",
+	"links_row_source": "FONTE",
+	"links_row_episodes": "EPISÓDIOS",
+	"links_row_chapters": "CAPÍTULOS",
+	"links_row_cover": "CAPA",
+	"links_row_entries": "ENTRADAS",
+	"links_row_language": "IDIOMA",
+	"links_a_work_not_edition": "UMA OBRA, NÃO UMA EDIÇÃO",
+	"links_tap_one": "TOQUE EM UM",
+	"links_novels": "NOVELS",
+	"links_same_work_q": "A MESMA OBRA PARA ESTAS?",
+	"links_sib_why": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "MAIS {n} SÉRIE À ESPERA DO RANOBE TEM ESTE TÍTULO ANTES DE UM NÚMERO DE VOLUME.",
+				"countPlural=*": "MAIS {n} SÉRIES À ESPERA DO RANOBE TÊM ESTE TÍTULO ANTES DE UM NÚMERO DE VOLUME."
+			}
+		}
+	],
+	"links_sib_head": "01 — SÉRIES",
+	"links_tapped": "{picked} DE {n} MARCADAS",
+	"links_tap_the_ones": "TOQUE NAS QUE SÃO",
+	"links_sib_note_1": "SÓ AS SÉRIES AINDA À ESPERA DO RANOBE SÃO LISTADAS. NADA VEM MARCADO.",
+	"links_sib_note_2": "CADA UMA CORRESPONDE AOS PRÓPRIOS VOLUMES DA EDIÇÃO. DUAS CÓPIAS DE UM VOLUME CONTAM UMA VEZ.",
+	"links_sib_note_3": "UMA QUE FICAR DE FORA CONTINUA NA FILA, COM ESTA OBRA COMO PRIMEIRA CANDIDATA.",
+	"links_not_these": "ESTAS NÃO",
+	"links_clear": "LIMPAR",
+	"links_tap_all": "MARCAR AS {n}",
+	"links_link_more": "VINCULAR MAIS {n}",
+	"links_empty_label": "00 — NADA A VINCULAR",
+	"links_empty_body": "Todas as séries encontradas foram resolvidas. As novas são buscadas na próxima rodada.",
+	"links_back_to_library": "VOLTAR À BIBLIOTECA",
+	"links_this_series_label": "Esta série",
+	"links_this_series": "ESTA SÉRIE",
+	"links_no_cover": "SEM CAPA",
+	"links_part_1": "PARTE 1",
+	"links_part_2": "PARTE 2",
+	"links_part_n": "PARTE {n}",
+	"links_from_ep": "DO EP.",
+	"links_from_ep_label": "A parte 2 começa no episódio da temporada",
+	"links_from_note": "O EP. 1 DA PARTE 2 É O EP. {from} DA TEMPORADA",
+	"links_linked_row": "VINCULADO",
+	"links_new_link_replaces": "UM NOVO VÍNCULO O SUBSTITUI",
+	"links_after_part_1": "DEPOIS DOS {after} EPISÓDIOS DA PARTE 1 ·",
+	"links_add_second": "+ UMA SEGUNDA PARTE",
+	"links_from_ep_n": "DO EP. {from}",
+	"links_go_to_part_2": "IR PARA A PARTE 2 →",
+	"links_wrong_kind": "TIPO ERRADO",
+	"links_wrong_kind_line": "VINCULADO AO TIPO ERRADO · NÃO DESVINCULADO, ENTÃO DESFAZER AINDA O DESFAZ ·",
+	"links_relink": "REVINCULAR",
+	"links_from_your_link": "01 — DO SEU LINK",
+	"links_on_ranobe": "01 — NO RANOBE",
+	"links_candidates": "01 — CANDIDATOS",
+	"links_exact_title": "TÍTULO EXATO",
+	"links_link_this": "✓ VINCULAR ESTE",
+	"links_open": "ABRIR ↗",
+	"links_ranobe_lacks": "O Ranobe não tem esta novel.",
+	"links_not_on_hint": "NÃO ESTÁ NO RANOBE NÃO FAZ MAIS NADA, POR ENQUANTO: A SÉRIE FICA SEM VÍNCULO, SUAS LEITURAS FICAM AQUI, E NÃO SE PERGUNTA MAIS SOBRE ELA. O AUTOR E O TÍTULO NUNCA SÃO ENVIADOS.",
+	"links_suggest_to_ranobe": "SUGERIR AO RANOBE",
+	"links_suggest_from": "COM O TÍTULO E O AUTOR DO PRÓPRIO EPUB · ESPERA SUA REVISÃO NO RANOBE",
+	"links_suggest": "SUGERIR",
+	"links_hidden_never_suggested": "SÉRIES OCULTAS NUNCA SÃO SUGERIDAS",
+	"links_needs_token": "PRECISA DO RANOBE_SUGGEST_TOKEN, O DA CONTA DO APP · DOC/RANOBE.MD",
+	"links_not_yet": "AINDA NÃO",
+	"links_found_nothing": "O {service} não encontrou nada com este título.",
+	"links_search_head": "02 — BUSCAR DE NOVO",
+	"links_service_title": "{service} · TÍTULO",
+	"links_search_label": "Título a buscar no {service}",
+	"links_searching": "BUSCANDO…",
+	"links_search": "BUSCAR",
+	"links_note_ranobe": "O RANOBE É CONSULTADO AGORA, SÓ COM ESTE TÍTULO, SÓ NOVELS. NADA É VINCULADO: O QUE ELE ENCONTRAR VOLTA AQUI PARA VOCÊ ESCOLHER.",
+	"links_note_tmdb_films": "O TMDB É CONSULTADO AGORA, SÓ COM ESTE TÍTULO, SÓ FILMES. UM ANO ENTRE PARÊNTESES ESTREITA A BUSCA. NADA É VINCULADO: O QUE ELE ENCONTRAR VOLTA AQUI PARA VOCÊ ESCOLHER.",
+	"links_note_tmdb_shows": "O TMDB É CONSULTADO AGORA, SÓ COM ESTE TÍTULO, SÓ SÉRIES. UM ANO ENTRE PARÊNTESES ESTREITA A BUSCA. NADA É VINCULADO: O QUE ELE ENCONTRAR VOLTA AQUI PARA VOCÊ ESCOLHER.",
+	"links_note_anilist": "O ANILIST É CONSULTADO AGORA, SÓ COM ESTE TÍTULO, NO PRÓPRIO TIPO DESTA SÉRIE. NADA É VINCULADO: O QUE ELE ENCONTRAR VOLTA AQUI PARA VOCÊ ESCOLHER.",
+	"links_paste_head": "02 — COLAR UM LINK",
+	"links_anilist_or_mal": "ANILIST OU MAL",
+	"links_paste_anime": "anilist.co/anime/… ou myanimelist.net/anime/…",
+	"links_paste_manga": "anilist.co/manga/… ou myanimelist.net/manga/…",
+	"links_ranobe_link_label": "Link do Ranobe",
+	"links_tmdb_link_label": "Link do TMDB",
+	"links_anilist_link_label": "Link do AniList ou do MAL",
+	"links_only_id_read": "SÓ O ID DO LINK É LIDO",
+	"links_only_id_sent": "SÓ O ID DO LINK É ENVIADO, NUNCA O TÍTULO",
+	"links_others_label": "As outras temporadas",
+	"links_rest_head": "02 — O RESTO DA SÉRIE NO ANILIST",
+	"links_ticked": "{picked} DE {n} MARCADAS",
+	"links_rel_note_1": "UMA TEMPORADA É CASADA PELA ORDEM NA CADEIA, DEPOIS CONFERIDA PELO NÚMERO DE EPISÓDIOS.",
+	"links_rel_note_2": "UMA TEMPORADA JÁ VINCULADA A OUTRA COISA DIZ “SUBSTITUI …” E NUNCA VEM MARCADA.",
+	"links_rel_note_3": "UMA FICHA QUE OUTRA TEMPORADA JÁ TEM DIZ QUAL, E NUNCA VEM MARCADA.",
+	"links_replaces": "SUBSTITUI {title}",
+	"links_link_seasons": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "VINCULAR {n} TEMPORADA",
+				"countPlural=*": "VINCULAR {n} TEMPORADAS"
+			}
+		}
+	],
+	"links_tap_a_season": "TOQUE EM UMA TEMPORADA PARA VINCULAR",
+	"links_tmdb_needs_key": "O TMDB precisa de uma chave",
+	"links_cover_only": "SÓ A CAPA · {id}, A DO QUADRINHO",
+	"links_not_linked": "NÃO VINCULADO",
+	"links_not_linked_own_review": "NÃO VINCULADO · NA REVISÃO PRÓPRIA",
+	"links_why_comics": "O VÍNCULO DO ANILIST É DO QUADRINHO, ENTÃO NÃO FOI CONSULTADO",
+	"links_why_no_ids_known": "O RANOBE NÃO CONHECIA NENHUM DOS IDS",
+	"links_why_no_ids": "SEM ID DO ANILIST OU DO MAL PARA DIZER QUAL",
+	"links_searched_ranobe_novels": "BUSCA NO RANOBE, SÓ NOVELS",
+	"links_searched_ranobe_for": "BUSCA NO RANOBE POR “{query}”, SÓ NOVELS",
+	"links_sib_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO",
+				"countPlural=*": "{n} CAPÍTULOS"
+			}
+		}
+	],
+	"links_second_copy": "UMA SEGUNDA CÓPIA",
+	"links_hidden_never_looked_up": "SÉRIES OCULTAS NUNCA SÃO CONSULTADAS NO RANOBE",
+	"links_settled_in_review": "RESOLVIDO NA REVISÃO",
+	"links_unlinked_no_pass": "DESVINCULADO · NENHUMA RODADA VAI VINCULAR DE NOVO",
+	"links_candidates_last_pass": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CANDIDATO DA ÚLTIMA RODADA · NENHUM ESCOLHIDO",
+				"countPlural=*": "{n} CANDIDATOS DA ÚLTIMA RODADA · NENHUM ESCOLHIDO"
+			}
+		}
+	],
+	"links_cover_and_details": "CAPA E DETALHES",
+	"links_ranobe_found_nothing": "O RANOBE NÃO ENCONTROU NADA PELOS IDS NEM PELO TÍTULO",
+	"links_not_searched_on_ranobe": "AINDA NÃO BUSCADA NO RANOBE",
+	"links_no_episode_count": "AINDA SEM CONTAGEM DE EPISÓDIOS NO RANOBE",
+	"links_no_chapter_count": "AINDA SEM CONTAGEM DE CAPÍTULOS NO RANOBE",
+	"links_episodes_so_far": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISÓDIO ATÉ AGORA NO RANOBE",
+				"countPlural=*": "{n} EPISÓDIOS ATÉ AGORA NO RANOBE"
+			}
+		}
+	],
+	"links_chapters_so_far": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO ATÉ AGORA NO RANOBE",
+				"countPlural=*": "{n} CAPÍTULOS ATÉ AGORA NO RANOBE"
+			}
+		}
+	],
+	"links_still_running": "AINDA EM ANDAMENTO NO RANOBE",
+	"links_episodes_on_ranobe": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISÓDIO NO RANOBE",
+				"countPlural=*": "{n} EPISÓDIOS NO RANOBE"
+			}
+		}
+	],
+	"links_chapters_on_ranobe": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO NO RANOBE",
+				"countPlural=*": "{n} CAPÍTULOS NO RANOBE"
+			}
+		}
+	],
+	"links_lang_edition": "EDIÇÃO EM {lang}",
+	"links_no_lang_edition": "AINDA SEM EDIÇÃO EM {lang}",
+	"links_by_chapter": "POR CAPÍTULO",
+	"links_series_share": "{n} SÉRIES COMPARTILHAM ESTA OBRA",
 	"settings_import_last": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],

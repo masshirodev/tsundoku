@@ -1264,3 +1264,267 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 		});
 	});
 }
+
+{
+	// Before anything imports db.ts: getDb() reads this once and memoises.
+	process.env.DATABASE_PATH = ':memory:';
+	process.env.RANOBE_TOKEN = 'rb_test';
+	process.env.RANOBE_URL = 'https://ranobe.test/api/v1';
+
+	const { getDb } = await import('$lib/server/db');
+	const { seedSample } = await import('$lib/server/fixtures');
+	const rv = await import('$lib/server/ranobe-review');
+
+	const db = getDb();
+	const NOW = Date.UTC(2026, 8, 27, 14, 20);
+	seedSample(db, NOW);
+	const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+		.id;
+
+	function series(title: string, n = 3, kind = 'novel'): number {
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at) VALUES (?, ?, ?, 'epub', 230, ?, ?)`
+				)
+				.run(root, title, kind, NOW, NOW).lastInsertRowid
+		);
+		for (let i = 1; i <= n; i++)
+			db.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, file) VALUES (?, ?, ?, ?, ?)`
+			).run(id, i, `Chapter ${i}`, NOW, `${title}.epub`);
+		return id;
+	}
+	const searched = (id: number, query: string, at: number | null, found: number) =>
+		db
+			.prepare(
+				`INSERT INTO ranobe_searches (series_id, query, searched_at, found) VALUES (?, ?, ?, ?)`
+			)
+			.run(id, query, at, found);
+	const anilist = (id: number, anilistId: number, format: string) =>
+		db
+			.prepare(
+				`INSERT INTO series_links (series_id, anilist_id, via, linked_at, format) VALUES (?, ?, 'exact', ?, ?)`
+			)
+			.run(id, anilistId, NOW, format);
+
+	/** The same call in Portuguese, then in English. */
+	function both<T>(f: () => T): [T, T] {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return [pt, f()];
+	}
+	const rows = (id: number) => rv.ranobeItem(id)!.rows.map((r) => `${r.label}=${r.value}`);
+	const line = (id: number) => rv.ranobeItem(id)!.searchedLine;
+	const unlinked = (id: number) => rv.ranobeSeries(id)!.unlinkedMeta;
+	const meta = (id: number) => rv.ranobeSeries(id)!.link!.meta;
+
+	describe('links in Portuguese: the Ranobe review’s lines', () => {
+		it('THIS SERIES’ rows: the labels, the count in the language, the AniList row', () => {
+			const big = series('Quiet Harbor', 1234);
+			expect(both(() => rows(big))).toEqual([
+				['FONTE=EPUB', 'ENTRADAS=1.234', 'IDIOMA=INGLÊS', 'ANILIST=NÃO VINCULADO'],
+				['SOURCE=EPUB', 'ENTRIES=1,234', 'LANGUAGE=ENGLISH', 'ANILIST=NOT LINKED']
+			]);
+			const comic = series('Ironwood');
+			anilist(comic, 98436, 'MANGA');
+			expect(both(() => rows(comic)[3])).toEqual([
+				'ANILIST=SÓ A CAPA · 98436, A DO QUADRINHO',
+				'ANILIST=COVER ONLY · 98436, THE COMIC’S'
+			]);
+		});
+
+		it('the line under them: waiting, never searched, found, found nothing', () => {
+			const never = series('Never Searched');
+			expect(both(() => line(never))).toEqual([
+				'AINDA NÃO BUSCADA · BUSCAR DE NOVO PERGUNTA AO RANOBE AGORA',
+				'NOT SEARCHED YET · SEARCH AGAIN ASKS RANOBE NOW'
+			]);
+			const waits = series('Waits');
+			searched(waits, 'Waits', null, 0);
+			expect(both(() => line(waits))).toEqual([
+				'UMA BUSCA POR “Waits” ESPERA A PRÓXIMA RODADA',
+				'A SEARCH FOR “Waits” WAITS FOR THE NEXT PASS'
+			]);
+			const one = series('Found One');
+			searched(one, 'Found One', NOW, 1);
+			expect(both(() => line(one))).toEqual([
+				'SEM ID DO ANILIST OU DO MAL PARA DIZER QUAL · BUSCA NO RANOBE, SÓ NOVELS · 1 ENCONTRADO',
+				'NO ANILIST OR MAL ID TO SAY WHICH · SEARCHED RANOBE, NOVELS ONLY · 1 FOUND'
+			]);
+			const many = series('Found Many');
+			searched(many, 'Found Many', NOW, 3);
+			anilist(many, 1, 'NOVEL');
+			expect(both(() => line(many))).toEqual([
+				'O RANOBE NÃO CONHECIA NENHUM DOS IDS · BUSCA NO RANOBE, SÓ NOVELS · 3 ENCONTRADOS',
+				'RANOBE KNEW NONE OF ITS IDS · SEARCHED RANOBE, NOVELS ONLY · 3 FOUND'
+			]);
+			const comic = series('Comic Linked');
+			searched(comic, 'Comic Linked', NOW, 2);
+			anilist(comic, 2, 'MANGA');
+			expect(both(() => line(comic))).toEqual([
+				'O VÍNCULO DO ANILIST É DO QUADRINHO, ENTÃO NÃO FOI CONSULTADO · BUSCA NO RANOBE, SÓ NOVELS · 2 ENCONTRADOS',
+				'ITS ANILIST LINK IS THE COMIC’S, SO IT WASN’T ASKED · SEARCHED RANOBE, NOVELS ONLY · 2 FOUND'
+			]);
+			const none = series('Found None');
+			searched(none, 'Found None', NOW, 0);
+			expect(both(() => line(none))).toEqual([
+				'BUSCA NO RANOBE POR “Found None”, SÓ NOVELS · 0 ENCONTRADO',
+				'SEARCHED RANOBE FOR “Found None”, NOVELS ONLY · 0 FOUND'
+			]);
+		});
+
+		it('a sibling’s meta: its chapters, its volume, a second copy', () => {
+			const a = series('Twin Title, Vol. 1', 1);
+			series('Twin Title, Vol. 2', 12);
+			series('Twin Title Volume 2', 1);
+			expect(both(() => rv.siblingsOf(a).map((s) => s.meta))).toEqual([
+				['EPUB · 1 CAPÍTULO · VOL. 2', 'EPUB · 12 CAPÍTULOS · VOL. 2 · UMA SEGUNDA CÓPIA'],
+				['EPUB · 1 CHAPTERS · VOL. 2', 'EPUB · 12 CHAPTERS · VOL. 2 · A SECOND COPY']
+			]);
+		});
+	});
+
+	describe('links in Portuguese: the series screen’s Ranobe lines', () => {
+		it('not linked: hidden, suggested, settled, unlinked, candidates, nothing found', () => {
+			const hidden = series('Hidden One');
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(hidden);
+			expect(both(() => unlinked(hidden))).toEqual([
+				'SÉRIES OCULTAS NUNCA SÃO CONSULTADAS NO RANOBE',
+				'HIDDEN SERIES ARE NEVER LOOKED UP ON RANOBE'
+			]);
+			const sug = series('Suggested One');
+			db.prepare(
+				`INSERT INTO ranobe_work_suggestions (series_id, bundle, status, sent_at) VALUES (?, 42, 'pending', ?)`
+			).run(sug, NOW);
+			expect(both(() => unlinked(sug))).toEqual([
+				'SUGERIDO AO RANOBE · PACOTE 42 · ESPERA SUA REVISÃO LÁ',
+				'SUGGESTED TO RANOBE · BUNDLE 42 · WAITS FOR YOUR REVIEW THERE'
+			]);
+			const settled = series('Settled One');
+			rv.notOnRanobe(settled, NOW);
+			expect(both(() => unlinked(settled))).toEqual([
+				'NÃO ESTÁ NO RANOBE · RESOLVIDO NA REVISÃO · NADA ENVIADO',
+				'NOT ON RANOBE · SETTLED IN THE REVIEW · NOTHING SENT'
+			]);
+			const gone = series('Unlinked One');
+			db.prepare(
+				`INSERT INTO ranobe_decisions (series_id, decision, at) VALUES (?, 'unlinked', ?)`
+			).run(gone, NOW);
+			expect(both(() => unlinked(gone))).toEqual([
+				'DESVINCULADO · NENHUMA RODADA VAI VINCULAR DE NOVO',
+				'UNLINKED · A PASS WON’T LINK IT AGAIN'
+			]);
+			const one = series('One Candidate');
+			searched(one, 'One Candidate', NOW, 1);
+			const two = series('Two Candidates');
+			searched(two, 'Two Candidates', NOW, 2);
+			expect(both(() => [unlinked(one), unlinked(two)])).toEqual([
+				[
+					'1 CANDIDATO DA ÚLTIMA RODADA · NENHUM ESCOLHIDO',
+					'2 CANDIDATOS DA ÚLTIMA RODADA · NENHUM ESCOLHIDO'
+				],
+				[
+					'1 CANDIDATE FROM THE LAST PASS · NONE CHOSEN',
+					'2 CANDIDATES FROM THE LAST PASS · NONE CHOSEN'
+				]
+			]);
+			const nothing = series('Nothing Found');
+			searched(nothing, 'Nothing Found', NOW, 0);
+			anilist(nothing, 7, 'NOVEL');
+			const fresh = series('Not Searched');
+			expect(both(() => [unlinked(nothing), unlinked(fresh)])).toEqual([
+				[
+					'ANILIST 7 · CAPA E DETALHES · O RANOBE NÃO ENCONTROU NADA PELOS IDS NEM PELO TÍTULO',
+					'AINDA NÃO BUSCADA NO RANOBE'
+				],
+				[
+					'ANILIST 7 · COVER AND DETAILS · RANOBE FOUND NOTHING BY ITS IDS OR ITS TITLE',
+					'NOT SEARCHED ON RANOBE YET'
+				]
+			]);
+		});
+
+		it('linked: the edition, by chapter, the series that share it', () => {
+			const link = (id: number, work: string, edition: string | null) =>
+				db
+					.prepare(
+						`INSERT INTO ranobe_links (series_id, work, edition, lang, via, linked_at) VALUES (?, ?, ?, 'en', 'review', ?)`
+					)
+					.run(id, work, edition, NOW);
+			const a = series('Shared A');
+			const b = series('Shared B');
+			link(a, 'w1', 'e1');
+			link(b, 'w1', 'e1');
+			db.prepare(`UPDATE entries SET ranobe_unit = 'e1:chapter:1' WHERE series_id = ?`).run(a);
+			expect(both(() => meta(a))).toEqual([
+				'RANOBE W1 · EDIÇÃO EM INGLÊS · POR CAPÍTULO · 2 SÉRIES COMPARTILHAM ESTA OBRA',
+				'RANOBE W1 · ENGLISH EDITION · BY CHAPTER · 2 SERIES SHARE IT'
+			]);
+			const c = series('No Edition');
+			link(c, 'w2', null);
+			expect(both(() => meta(c))).toEqual([
+				'RANOBE W2 · AINDA SEM EDIÇÃO EM INGLÊS',
+				'RANOBE W2 · NO ENGLISH EDITION YET'
+			]);
+		});
+
+		it('a comic’s counts on Ranobe: none yet, so far, still running, all of them', () => {
+			const units = (work: string, count: number, open: boolean) =>
+				db
+					.prepare(
+						`INSERT INTO ranobe_work_units (work, type, count, open_run, checked_at) VALUES (?, 'chapter', ?, ?, ?)`
+					)
+					.run(work, count, open ? 1 : 0, NOW);
+			const link = (id: number, work: string) =>
+				db
+					.prepare(
+						`INSERT INTO ranobe_links (series_id, work, lang, via, linked_at) VALUES (?, ?, 'en', 'review', ?)`
+					)
+					.run(id, work, NOW);
+			const none = series('Comic None', 1, 'manga');
+			link(none, 'c0');
+			const anime = series('Anime None', 1, 'anime');
+			link(anime, 'a0');
+			expect(both(() => [meta(none), meta(anime)])).toEqual([
+				[
+					'RANOBE C0 · AINDA SEM CONTAGEM DE CAPÍTULOS NO RANOBE',
+					'RANOBE A0 · AINDA SEM CONTAGEM DE EPISÓDIOS NO RANOBE'
+				],
+				['RANOBE C0 · NO CHAPTER COUNT ON RANOBE YET', 'RANOBE A0 · NO EPISODE COUNT ON RANOBE YET']
+			]);
+			const far = series('Comic Far', 1, 'manga');
+			link(far, 'c1');
+			units('c1', 1200, true);
+			const one = series('Anime One', 1, 'anime');
+			link(one, 'a1');
+			units('a1', 1, true);
+			const running = series('Comic Running', 1, 'manga');
+			link(running, 'c2');
+			units('c2', 0, true);
+			const done = series('Anime Done', 1, 'anime');
+			link(done, 'a3');
+			units('a3', 24, false);
+			const doneOne = series('Comic One', 1, 'manga');
+			link(doneOne, 'c4');
+			units('c4', 1, false);
+			expect(both(() => [far, one, running, done, doneOne].map(meta))).toEqual([
+				[
+					'RANOBE C1 · 1.200 CAPÍTULOS ATÉ AGORA NO RANOBE',
+					'RANOBE A1 · 1 EPISÓDIO ATÉ AGORA NO RANOBE',
+					'RANOBE C2 · AINDA EM ANDAMENTO NO RANOBE',
+					'RANOBE A3 · 24 EPISÓDIOS NO RANOBE',
+					'RANOBE C4 · 1 CAPÍTULO NO RANOBE'
+				],
+				[
+					'RANOBE C1 · 1,200 CHAPTERS SO FAR ON RANOBE',
+					'RANOBE A1 · 1 EPISODES SO FAR ON RANOBE',
+					'RANOBE C2 · STILL RUNNING ON RANOBE',
+					'RANOBE A3 · 24 EPISODES ON RANOBE',
+					'RANOBE C4 · 1 CHAPTERS ON RANOBE'
+				]
+			]);
+		});
+	});
+}

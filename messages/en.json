@@ -4090,6 +4090,320 @@
 	"settings_back_default_aria": "Back to the default",
 	"settings_puts_one_back": "✕ PUTS ONE BACK ON THE DEFAULT",
 	"settings_clear_all": "CLEAR ALL {n}",
+	"links_page_title": "Links · tsundoku",
+	"links_back_series": "SERIES",
+	"links_heading": "SERIES TO LINK",
+	"links_heading_season": "LINK · SEASON {no}",
+	"links_heading_season_short": "S{no}",
+	"links_heading_part": "LINK · SEASON {no} · PART 2",
+	"links_heading_part_short": "S{no} P2",
+	"links_counter": "{at} OF {total}",
+	"links_n_of": "{n} OF {of}",
+	"links_season": "SEASON {no}",
+	"links_season_of": "SEASON {no} OF {of}",
+	"links_episodes_here": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISODES HERE",
+				"countPlural=*": "{n} EPISODES HERE"
+			}
+		}
+	],
+	"links_and_recap": "AND {n} RECAP",
+	"links_part2_from": "PART 2 FROM EP. {from}",
+	"links_parts": "{n} PARTS",
+	"links_asked_as": "ASKED AS {title}",
+	"links_off_detail": "AS FOUND IN THE LAST COVER PASS · NOTHING CAN BE DECIDED UNTIL IT ANSWERS",
+	"links_nonet": "○ {service} UNREACHABLE · LINK STILL WORKS",
+	"links_from_why": "PART 2 STARTS WHERE PART 1’S {after} EPISODES END · FROM EP. {from}",
+	"links_nothing_changed": "NOTHING CHANGED",
+	"links_nothing_sent": "NOTHING SENT",
+	"links_nothing_undone": "NOTHING UNDONE",
+	"links_fail_no_answer": "{service} DID NOT ANSWER · {what}",
+	"links_fail_refused": "{service} REFUSED IT · {what}",
+	"links_fail_not_offered": "NOT OFFERED FOR THIS ONE · {what}",
+	"links_linked": "LINKED · {title}",
+	"links_linked_season": "LINKED · SEASON {no} TO {title}",
+	"links_send_starts": "ITS SEND STARTS WITH THE NEXT EPISODE WATCHED",
+	"links_tmdb_runtime": "ITS YEAR AND RUNTIME COME FROM TMDB",
+	"links_tmdb_seasons": "ITS YEAR AND SEASONS COME FROM TMDB",
+	"links_cover_stays": "COVER STAYS AS IT IS",
+	"links_cover_from_link": "ITS COVER COMES FROM THE LINK",
+	"links_chapters_mapped": "CHAPTERS MAPPED IN THE NEXT PASS",
+	"links_volumes_mapped": "VOLUMES MAPPED IN THE NEXT PASS",
+	"links_nothing_linked": "NOTHING LINKED",
+	"links_linked_seasons": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LINKED {n} SEASON",
+				"countPlural=*": "LINKED {n} SEASONS"
+			}
+		}
+	],
+	"links_each_sends": "EACH SENDS ITS OWN EPISODES FROM THE NEXT ONE WATCHED",
+	"links_linked_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LINKED {n} SERIES",
+				"countPlural=*": "LINKED {n} SERIES"
+			}
+		}
+	],
+	"links_queued": "QUEUED · “{query}”",
+	"links_ranobe_unreachable": "RANOBE UNREACHABLE · SEARCHED IN THE NEXT PASS",
+	"links_anilist_unreachable": "ANILIST UNREACHABLE · SEARCHED IN THE NEXT COVER PASS",
+	"links_searched_q": "SEARCHED · “{query}”",
+	"links_found": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FOUND",
+				"countPlural=*": "{n} FOUND"
+			}
+		}
+	],
+	"links_tap_one_to_link": "TAP ONE TO LINK",
+	"links_search_links_nothing": "NOTHING IS LINKED BY A SEARCH",
+	"links_nothing_under_title": "NOTHING UNDER THIS TITLE EITHER",
+	"links_ranobe_has_it": "RANOBE HAS IT NOW",
+	"links_nothing_suggested": "NOTHING SUGGESTED",
+	"links_suggested_to_ranobe": "SUGGESTED TO RANOBE",
+	"links_waits_review_there": "WAITS FOR YOUR REVIEW THERE",
+	"links_bundle": "BUNDLE {bundle}",
+	"links_linked_after_approve": "LINKED IN THE PASS AFTER YOU APPROVE IT",
+	"links_not_ranobe_link": "NOT A RANOBE WORK LINK",
+	"links_not_tmdb_film_link": "NOT A TMDB FILM LINK",
+	"links_not_tmdb_show_link": "NOT A TMDB SHOW LINK",
+	"links_not_anime_link": "NOT AN ANILIST OR MAL ANIME LINK",
+	"links_not_manga_link": "NOT AN ANILIST OR MAL MANGA LINK",
+	"links_reading": "READING…",
+	"links_paste_no_answer": "{service} DID NOT ANSWER · TRY AGAIN WHEN IT’S BACK",
+	"links_no_ranobe_work": "NO SUCH WORK ON RANOBE",
+	"links_link_is_show": "THAT LINK IS A SHOW · THIS IS A FILM",
+	"links_link_is_film": "THAT LINK IS A FILM · THIS IS A SHOW",
+	"links_no_tmdb_entry": "NO SUCH ENTRY ON TMDB",
+	"links_no_mal_entry": "ANILIST HAS NO ENTRY FOR THAT MAL ID",
+	"links_no_anilist_entry": "NO SUCH ANILIST ENTRY",
+	"links_read_as": "READ AS {what} · ONLY THE ID WAS SENT, NEVER THE TITLE",
+	"links_read_as_ranobe": "READ AS RANOBE {work} · ITS {lang} EDITION IS TAKEN, OR SUGGESTED, IN THE NEXT PASS",
+	"links_not_on_ranobe": "NOT ON RANOBE",
+	"links_wont_ask_again": "WON’T ASK AGAIN",
+	"links_tracking_says_not_on": "ITS TRACKING ROW SAYS NOT ON RANOBE",
+	"links_skipped": "SKIPPED",
+	"links_comes_up_later": "COMES UP AGAIN LATER",
+	"links_search_again": "SEARCH AGAIN",
+	"links_paste_a_link": "PASTE A LINK",
+	"links_unlink": "UNLINK",
+	"links_not_linked_why": "NOT LINKED · {why}",
+	"links_link_letter": "LINK {letter}",
+	"links_link_letter_season": "LINK {letter} TO SEASON {no}",
+	"links_link_letter_part": "LINK {letter} TO PART 2",
+	"links_link_letter_season_part": "LINK {letter} TO SEASON {no} PART 2",
+	"links_skip": "SKIP",
+	"links_not_now": "NOT NOW",
+	"links_none_of_these": "NONE OF THESE",
+	"links_find_still_works": "FIND AND PASTE A LINK STILL WORK ON ITS SERIES SCREEN",
+	"links_hidden_never_searched": "HIDDEN SERIES ARE NEVER SEARCHED · ONLY A PASTED LINK, WHICH SENDS NOTHING BUT ITS ID",
+	"links_search_waits_cover_pass": "A SEARCH FOR “{query}” WAITS FOR THE NEXT COVER PASS",
+	"links_search_waits_pass": "A SEARCH FOR “{query}” WAITS FOR THE NEXT PASS",
+	"links_not_searched_yet": "NOT SEARCHED YET · SEARCH AGAIN ASKS {service} NOW",
+	"links_searched_anilist": "SEARCHED ANILIST FOR “{query}” {when}",
+	"links_when_just_now": "JUST NOW",
+	"links_when_earlier": "EARLIER",
+	"links_hint_cut": "THE TITLE ENDS IN “...”, SO MIHON PROBABLY CUT IT SHORT. SEARCH AGAIN WITH THE END TRIMMED OR COMPLETED, OR PASTE THE ENTRY’S LINK.",
+	"links_hint": "SEARCH AGAIN UNDER ANOTHER TITLE, OR PASTE THE ENTRY’S LINK.",
+	"links_row_source": "SOURCE",
+	"links_row_episodes": "EPISODES",
+	"links_row_chapters": "CHAPTERS",
+	"links_row_cover": "COVER",
+	"links_row_entries": "ENTRIES",
+	"links_row_language": "LANGUAGE",
+	"links_a_work_not_edition": "A WORK, NOT AN EDITION",
+	"links_tap_one": "TAP ONE",
+	"links_novels": "NOVELS",
+	"links_same_work_q": "THE SAME WORK FOR THESE?",
+	"links_sib_why": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} MORE SERIES WAITING ON RANOBE HAS THIS TITLE BEFORE A VOLUME NUMBER.",
+				"countPlural=*": "{n} MORE SERIES WAITING ON RANOBE HAVE THIS TITLE BEFORE A VOLUME NUMBER."
+			}
+		}
+	],
+	"links_sib_head": "01 — SERIES",
+	"links_tapped": "{picked} OF {n} TAPPED",
+	"links_tap_the_ones": "TAP THE ONES THAT ARE",
+	"links_sib_note_1": "ONLY SERIES STILL WAITING ON RANOBE ARE LISTED. NOTHING IS PRESELECTED.",
+	"links_sib_note_2": "EACH ONE MAPS ONTO ITS OWN VOLUMES OF THE EDITION. TWO COPIES OF ONE VOLUME COUNT ONCE.",
+	"links_sib_note_3": "ONE LEFT OUT STAYS IN THE QUEUE, WITH THIS WORK AS ITS FIRST CANDIDATE.",
+	"links_not_these": "NOT THESE",
+	"links_clear": "CLEAR",
+	"links_tap_all": "TAP ALL {n}",
+	"links_link_more": "LINK {n} MORE",
+	"links_empty_label": "00 — NOTHING TO LINK",
+	"links_empty_body": "Every series found has been settled. New ones are searched in the next pass.",
+	"links_back_to_library": "BACK TO LIBRARY",
+	"links_this_series_label": "This series",
+	"links_this_series": "THIS SERIES",
+	"links_no_cover": "NO COVER",
+	"links_part_1": "PART 1",
+	"links_part_2": "PART 2",
+	"links_part_n": "PART {n}",
+	"links_from_ep": "FROM EP.",
+	"links_from_ep_label": "Part 2 starts at the season’s episode",
+	"links_from_note": "PART 2’S EP. 1 IS THE SEASON’S EP. {from}",
+	"links_linked_row": "LINKED",
+	"links_new_link_replaces": "A NEW LINK REPLACES IT",
+	"links_after_part_1": "AFTER PART 1’S {after} EPISODES ·",
+	"links_add_second": "+ A SECOND PART",
+	"links_from_ep_n": "FROM EP. {from}",
+	"links_go_to_part_2": "GO TO PART 2 →",
+	"links_wrong_kind": "WRONG KIND",
+	"links_wrong_kind_line": "LINKED TO THE WRONG KIND · NOT UNLINKED, SO UNDO STILL TAKES IT BACK ·",
+	"links_relink": "RELINK",
+	"links_from_your_link": "01 — FROM YOUR LINK",
+	"links_on_ranobe": "01 — ON RANOBE",
+	"links_candidates": "01 — CANDIDATES",
+	"links_exact_title": "EXACT TITLE",
+	"links_link_this": "✓ LINK THIS",
+	"links_open": "OPEN ↗",
+	"links_ranobe_lacks": "Ranobe doesn’t have this novel.",
+	"links_not_on_hint": "NOT ON RANOBE DOES NOTHING ELSE, FOR NOW: THE SERIES STAYS UNLINKED, ITS READS STAY HERE, AND IT ISN’T ASKED ABOUT AGAIN. ITS AUTHOR AND TITLE ARE NEVER SENT.",
+	"links_suggest_to_ranobe": "SUGGEST TO RANOBE",
+	"links_suggest_from": "FROM THE EPUB’S OWN TITLE AND AUTHOR · WAITS FOR YOUR REVIEW ON RANOBE",
+	"links_suggest": "SUGGEST",
+	"links_hidden_never_suggested": "HIDDEN SERIES ARE NEVER SUGGESTED",
+	"links_needs_token": "NEEDS RANOBE_SUGGEST_TOKEN, THE APP ACCOUNT’S · DOC/RANOBE.MD",
+	"links_not_yet": "NOT YET",
+	"links_found_nothing": "{service} found nothing under this title.",
+	"links_search_head": "02 — SEARCH AGAIN",
+	"links_service_title": "{service} · TITLE",
+	"links_search_label": "Title to search on {service}",
+	"links_searching": "SEARCHING…",
+	"links_search": "SEARCH",
+	"links_note_ranobe": "RANOBE IS ASKED NOW, WITH THIS TITLE ONLY, NOVELS ONLY. NOTHING IS LINKED: WHAT IT FINDS COMES BACK HERE TO CHOOSE FROM.",
+	"links_note_tmdb_films": "TMDB IS ASKED NOW, WITH THIS TITLE ONLY, FILMS ONLY. A YEAR IN BRACKETS NARROWS IT. NOTHING IS LINKED: WHAT IT FINDS COMES BACK HERE TO CHOOSE FROM.",
+	"links_note_tmdb_shows": "TMDB IS ASKED NOW, WITH THIS TITLE ONLY, SHOWS ONLY. A YEAR IN BRACKETS NARROWS IT. NOTHING IS LINKED: WHAT IT FINDS COMES BACK HERE TO CHOOSE FROM.",
+	"links_note_anilist": "ANILIST IS ASKED NOW, WITH THIS TITLE ONLY, IN THIS SERIES’ OWN KIND. NOTHING IS LINKED: WHAT IT FINDS COMES BACK HERE TO CHOOSE FROM.",
+	"links_paste_head": "02 — PASTE A LINK",
+	"links_anilist_or_mal": "ANILIST OR MAL",
+	"links_paste_anime": "anilist.co/anime/… or myanimelist.net/anime/…",
+	"links_paste_manga": "anilist.co/manga/… or myanimelist.net/manga/…",
+	"links_ranobe_link_label": "Ranobe link",
+	"links_tmdb_link_label": "TMDB link",
+	"links_anilist_link_label": "AniList or MAL link",
+	"links_only_id_read": "ONLY THE ID IN THE LINK IS READ",
+	"links_only_id_sent": "ONLY THE ID IN THE LINK IS SENT, NEVER THE TITLE",
+	"links_others_label": "The other seasons",
+	"links_rest_head": "02 — THE REST OF THE SERIES ON ANILIST",
+	"links_ticked": "{picked} OF {n} TICKED",
+	"links_rel_note_1": "A SEASON IS MATCHED BY ORDER ALONG THE CHAIN, THEN CHECKED BY ITS EPISODE COUNT.",
+	"links_rel_note_2": "A SEASON ALREADY LINKED TO SOMETHING ELSE SAYS “REPLACES …” AND IS NEVER TICKED.",
+	"links_rel_note_3": "AN ENTRY ANOTHER SEASON HOLDS SAYS WHICH, AND IS NEVER TICKED.",
+	"links_replaces": "REPLACES {title}",
+	"links_link_seasons": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "LINK {n} SEASON",
+				"countPlural=*": "LINK {n} SEASONS"
+			}
+		}
+	],
+	"links_tap_a_season": "TAP A SEASON TO LINK IT",
+	"links_tmdb_needs_key": "TMDB needs a key",
+	"links_cover_only": "COVER ONLY · {id}, THE COMIC’S",
+	"links_not_linked": "NOT LINKED",
+	"links_not_linked_own_review": "NOT LINKED · ITS OWN REVIEW",
+	"links_why_comics": "ITS ANILIST LINK IS THE COMIC’S, SO IT WASN’T ASKED",
+	"links_why_no_ids_known": "RANOBE KNEW NONE OF ITS IDS",
+	"links_why_no_ids": "NO ANILIST OR MAL ID TO SAY WHICH",
+	"links_searched_ranobe_novels": "SEARCHED RANOBE, NOVELS ONLY",
+	"links_searched_ranobe_for": "SEARCHED RANOBE FOR “{query}”, NOVELS ONLY",
+	"links_sib_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CHAPTERS",
+				"countPlural=*": "{n} CHAPTERS"
+			}
+		}
+	],
+	"links_second_copy": "A SECOND COPY",
+	"links_hidden_never_looked_up": "HIDDEN SERIES ARE NEVER LOOKED UP ON RANOBE",
+	"links_settled_in_review": "SETTLED IN THE REVIEW",
+	"links_unlinked_no_pass": "UNLINKED · A PASS WON’T LINK IT AGAIN",
+	"links_candidates_last_pass": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CANDIDATE FROM THE LAST PASS · NONE CHOSEN",
+				"countPlural=*": "{n} CANDIDATES FROM THE LAST PASS · NONE CHOSEN"
+			}
+		}
+	],
+	"links_cover_and_details": "COVER AND DETAILS",
+	"links_ranobe_found_nothing": "RANOBE FOUND NOTHING BY ITS IDS OR ITS TITLE",
+	"links_not_searched_on_ranobe": "NOT SEARCHED ON RANOBE YET",
+	"links_no_episode_count": "NO EPISODE COUNT ON RANOBE YET",
+	"links_no_chapter_count": "NO CHAPTER COUNT ON RANOBE YET",
+	"links_episodes_so_far": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISODES SO FAR ON RANOBE",
+				"countPlural=*": "{n} EPISODES SO FAR ON RANOBE"
+			}
+		}
+	],
+	"links_chapters_so_far": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CHAPTERS SO FAR ON RANOBE",
+				"countPlural=*": "{n} CHAPTERS SO FAR ON RANOBE"
+			}
+		}
+	],
+	"links_still_running": "STILL RUNNING ON RANOBE",
+	"links_episodes_on_ranobe": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISODES ON RANOBE",
+				"countPlural=*": "{n} EPISODES ON RANOBE"
+			}
+		}
+	],
+	"links_chapters_on_ranobe": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CHAPTERS ON RANOBE",
+				"countPlural=*": "{n} CHAPTERS ON RANOBE"
+			}
+		}
+	],
+	"links_lang_edition": "{lang} EDITION",
+	"links_no_lang_edition": "NO {lang} EDITION YET",
+	"links_by_chapter": "BY CHAPTER",
+	"links_series_share": "{n} SERIES SHARE IT",
 	"settings_import_last": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
