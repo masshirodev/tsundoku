@@ -20,8 +20,10 @@ const keptReading = (page: Page) =>
 	page.evaluate(async () => {
 		const door = JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[];
 		const items = await new Promise<{ kind?: string; body: unknown }[]>((ok) => {
-			const r = indexedDB.open('tsundoku.highlights-queue', 1);
-			r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+			const r = indexedDB.open('tsundoku.highlights-queue', 2);
+			r.onupgradeneeded = () =>
+				r.result.objectStoreNames.contains('items') ||
+				r.result.createObjectStore('items', { keyPath: 'key' });
 			r.onerror = () => ok([]);
 			r.onsuccess = () => {
 				const q = r.result.transaction('items').objectStore('items').getAll();

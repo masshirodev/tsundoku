@@ -117,18 +117,37 @@ export const mayQueue: (f: PrivacyFacts) => boolean = mayLeave;
 
 /**
  * The database keeps the name it had when only highlights waited in it, and
- * so do the lock and the channel: a device updated with highlights waiting
- * finds them where they were, and a tab of the old build still open during an
- * update takes the same lock as the new one, so the two never send at once.
+ * so do the lock and the channel, so a device updated with highlights waiting
+ * finds them where they were. It is opened at version 2 because it holds more
+ * than highlights now: a build from before the outbox opens it at version 1
+ * and reads every item as a highlight, so it would post a reading event or a
+ * save in a highlight's shape, have it refused and wipe it. At version 2 that
+ * open fails (`VersionError`): an old build's tab (one left open through an
+ * update, or a screen kept under an older build) can't list or send anything
+ * here, never sees a reading event or a save, and its own highlight press
+ * fails as a store that won't open, which it already says. The upgrade keeps
+ * the store, and the highlights waiting in it.
  */
 export const DB = 'tsundoku.highlights-queue';
+const VERSION = 2;
 const STORE = 'items';
 
 function open(): Promise<IDBDatabase> {
 	return new Promise((ok, no) => {
-		const r = indexedDB.open(DB, 1);
-		r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'key' });
-		r.onsuccess = () => ok(r.result);
+		const r = indexedDB.open(DB, VERSION);
+		r.onupgradeneeded = () => {
+			// From version 1: the highlights' store, kept with what waits in it.
+			if (!r.result.objectStoreNames.contains(STORE))
+				r.result.createObjectStore(STORE, { keyPath: 'key' });
+		};
+		// An old tab's connection holds the upgrade only to the end of its
+		// transaction (it closes after each), so this one just waits for it.
+		r.onblocked = () => undefined;
+		r.onsuccess = () => {
+			// A later version asking: this connection steps aside at once.
+			r.result.onversionchange = () => r.result.close();
+			ok(r.result);
+		};
 		r.onerror = () => no(r.error);
 	});
 }

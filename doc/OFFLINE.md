@@ -344,7 +344,8 @@ http), and the workstation records an id it already has once
 (doc/READING-LOG.md). That is what makes a resend safe where the outbox's lock
 is missing (a plain-http address, a phone reading a computer's app) and when a
 tab of an older build, still open through an update, sends from the doorstep
-by its own lock. A repeat answers `saved` like any other, so the device lets go
+by its own lock. The doorstep is the one place such a tab still reaches: the
+outbox's store is closed to it (below). A repeat answers `saved` like any other, so the device lets go
 of it, with `repeat` so the outbox doesn't refresh the screen for it. Only an
 event the workstation took that it didn't have refreshes the screen
 (`flushPending`'s count).
@@ -392,10 +393,22 @@ and **body**, as the online write would have sent it, the moment it was made
 (`at`), and its tries. **One item per key**: two presses of one page are one
 item, a reading event is `reading:<its id>`. The store is this browser's
 IndexedDB (`tsundoku.highlights-queue`, store `items`). It keeps the name it
-had when only highlights waited in it: a device updated with highlights
-waiting finds them where they were, an item kept before items had kinds is a
-highlight, and a tab of the old build still open through an update takes the
-same lock as the new one (below), so the two never send at once.
+had when only highlights waited in it, so a device updated with highlights
+waiting finds them where they were, and an item kept before items had kinds is
+a highlight.
+
+**An older build can't open it.** The outbox opens the database at version 2;
+every build from before it opened version 1 and read every item as a
+highlight, so it would post a reading event or a save in a highlight's shape,
+have it refused, and wipe it. Once a new build has opened the outbox, an old
+build's `open(…, 1)` fails (`VersionError`). Its scripts still run on the
+device (a tab left open through an update, a screen or reader kept under an
+older build: "A screen kept under an older build", above), but they can't list
+or send anything there and never see a reading event or a save. A highlight
+pressed in such a tab can't be kept on the device, and it says so, as for any
+store that won't open. The upgrade keeps the store and every highlight
+waiting in it; an old tab's connection holds the upgrade only until its
+transaction ends.
 
 **Each kind lists only its own.** The readers and `/highlights` draw what
 `waitingHighlights` lists, and a reading event waiting beside a highlight is

@@ -131,13 +131,19 @@ async function readAt(page: Page, entry: number, p: number) {
 const cell = (page: Page) => page.locator('footer[aria-label="Reader controls"] .cell.hl');
 const band = (page: Page) => page.locator('.hl-band');
 
-/** The device's own queue, read from IndexedDB as the app wrote it. */
+/**
+ * The device's own queue, read from IndexedDB as the app wrote it, at whatever
+ * version the app left it: reading it never upgrades it, so the older-build
+ * case below sees the app's own version.
+ */
 const queued = (page: Page) =>
 	page.evaluate(
 		() =>
 			new Promise<{ key: string; refused: string | null }[]>((ok, no) => {
-				const r = indexedDB.open('tsundoku.highlights-queue', 1);
-				r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+				const r = indexedDB.open('tsundoku.highlights-queue');
+				r.onupgradeneeded = () =>
+					r.result.objectStoreNames.contains('items') ||
+					r.result.createObjectStore('items', { keyPath: 'key' });
 				r.onerror = () => no(r.error);
 				r.onsuccess = () => {
 					const q = r.result.transaction('items').objectStore('items').getAll();
@@ -204,6 +210,85 @@ test("DON'T SEND before it is sent: nothing is asked and nothing is kept", async
 	await expect(cell(page)).toHaveText('HIGHLIGHT');
 	expect(asks).toEqual([]);
 	expect(keptPages(entry)).not.toContain(7);
+});
+
+// ---- An older build's scripts and the outbox's store ---------------------------------------------
+//
+// A build from before the outbox opened this database at version 1 and read
+// every item as a highlight. The outbox opens it at version 2, so that open
+// fails, and the upgrade keeps the highlights an older build left waiting.
+
+/** A comic's first entry, by place in the seed (no title): pages past the other cases'. */
+const aComicEntry = () =>
+	sql<{ id: number }>(
+		`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind = 'manga'
+		ORDER BY s.id, e.position LIMIT 1`
+	)[0].id;
+
+test('an older build cannot open the outbox once this one has, and what waits is still sent', async ({
+	page,
+	context
+}) => {
+	const entry = aComicEntry();
+	await readAt(page, entry, 3);
+	await keepOffline(page, context);
+	await expect.poll(async () => (await queued(page)).length).toBe(1);
+	// The exact open of every build before the outbox.
+	const old = await page.evaluate(
+		() =>
+			new Promise<string | undefined>((ok) => {
+				const r = indexedDB.open('tsundoku.highlights-queue', 1);
+				r.onsuccess = () => {
+					r.result.close();
+					ok('opened');
+				};
+				r.onerror = () => ok(r.error?.name);
+			})
+	);
+	expect(old).toBe('VersionError');
+	await context.setOffline(false);
+	await expect.poll(() => keptPages(entry), { timeout: 15_000 }).toContain(2);
+	await expect.poll(() => queued(page)).toEqual([]);
+});
+
+test('highlights an older build left waiting survive the upgrade, and are sent', async ({
+	page,
+	context
+}) => {
+	const entry = aComicEntry();
+	// Written by version 1 before any script of this build runs, as an older
+	// build left it on the device.
+	await page.addInitScript((e) => {
+		const r = indexedDB.open('tsundoku.highlights-queue', 1);
+		// Once this build has upgraded it, the older open fails: nothing more to seed.
+		r.onerror = () => undefined;
+		r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+		r.onsuccess = () => {
+			const t = r.result.transaction('items', 'readwrite');
+			t.objectStore('items').put({
+				key: `${e}:6:`,
+				url: '/api/highlights/pages',
+				body: { entry: e, page: 6, pageEnd: null, rtl: false },
+				entry: e,
+				label: 'P. 7',
+				at: 1,
+				tries: 0,
+				refused: null
+			});
+			t.oncomplete = () => r.result.close();
+		};
+	}, entry);
+	// Held unanswered at first, so it can be seen waiting in the upgraded store.
+	await page.route(PAGES, (route) => route.abort());
+	await page.goto('/settings');
+	await expect.poll(async () => (await queued(page)).map((i) => i.key)).toEqual([`${entry}:6:`]);
+	expect(keptPages(entry)).not.toContain(6);
+	await page.unroute(PAGES);
+	await context.setOffline(true);
+	await context.setOffline(false);
+	await expect.poll(() => keptPages(entry), { timeout: 15_000 }).toContain(6);
+	await expect.poll(() => queued(page)).toEqual([]);
 });
 
 test('the app closed while it waits: the next open of any screen sends it', async ({
