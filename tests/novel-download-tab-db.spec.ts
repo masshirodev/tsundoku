@@ -3,9 +3,9 @@
  * PHONE (src/lib/server/novels/downloader.ts, `NovelWaits`; doc/DOWNLOADS.md,
  * "In a tab"): no network and no room are waits that spend no try, a refused
  * write leaves nothing half made, and the mark DOWNLOADS' band reads is not
- * taken off and put on by the two workers in turn. With no waits, a computer's,
- * the same failures count their tries. The fake host is a novel plugin's, as in
- * tests/novel-download-db.spec.ts; titles are invented.
+ * taken off and put on by the two workers in turn. With no network wait, a
+ * computer's, a source out of reach counts its tries. The fake host is a
+ * novel plugin's, as in tests/novel-download-db.spec.ts; titles are invented.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -25,7 +25,9 @@ afterAll(() => rmSync(work, { recursive: true, force: true }));
 const on = vi.hoisted(() => ({
 	edition: 'web' as Edition,
 	/** The error code a book's write is refused with, once half of it is down. */
-	refuse: ''
+	refuse: '',
+	/** What the disk says of itself, in bytes, where a case stands it in; else the real one's. */
+	disk: null as { used: number; free: number } | null
 }));
 vi.mock('$lib/server/edition', async (real) => ({
 	...(await real<typeof import('$lib/server/edition')>()),
@@ -38,7 +40,22 @@ vi.mock('node:fs', async (real) => {
 		fs.writeFileSync(a[0], 'half a book');
 		throw Object.assign(new Error('no room'), { code: on.refuse });
 	};
-	return { ...fs, writeFileSync, default: { ...fs, writeFileSync } };
+	const statfsSync = ((...a: Parameters<typeof fs.statfsSync>) => {
+		if (!on.disk) return fs.statfsSync(...a);
+		const bsize = 4096;
+		return {
+			...fs.statfsSync(...a),
+			bsize,
+			bavail: Math.floor(on.disk.free / bsize),
+			blocks: Math.floor((on.disk.used + on.disk.free) / bsize)
+		};
+	}) as typeof fs.statfsSync;
+	return {
+		...fs,
+		writeFileSync,
+		statfsSync,
+		default: { ...fs, writeFileSync, statfsSync }
+	};
 });
 
 const MB = 1024 * 1024;
@@ -102,7 +119,7 @@ for (const id of ['good', 'fine'])
 let now = 1_000_000;
 let written: string[] = [];
 let plate: () => Buffer | null = () => PLATE;
-const waits = { room: async () => room, online: () => online };
+const waits = { online: () => online };
 const computer = {
 	db,
 	library,
@@ -111,7 +128,7 @@ const computer = {
 	pause: async () => {},
 	arrived: (f: string) => void written.push(f)
 };
-const tab = { ...computer, waits };
+const tab = { ...computer, room: async () => room, waits };
 
 /** Each case its own novel, so its own book and its own rows. */
 let made = 0;
@@ -139,6 +156,7 @@ const marked = () =>
 beforeEach(async () => {
 	on.edition = 'web';
 	on.refuse = '';
+	on.disk = null;
 	online = true;
 	during = () => {};
 	plate = () => PLATE;
@@ -297,12 +315,9 @@ describe('with no room', () => {
 		queue.enqueue([n.entry(1)], now, db);
 		const leaving = {
 			...tab,
-			waits: {
-				...waits,
-				room: async () => {
-					queue.dequeue([n.entry(1)], db);
-					return room;
-				}
+			room: async () => {
+				queue.dequeue([n.entry(1)], db);
+				return room;
 			}
 		};
 		expect(await runNovelOnce(leaving)).toBe(0);
@@ -424,7 +439,9 @@ describe('beside the engine’s worker, NO ROOM LEFT does not come and go', () =
 		return id;
 	}
 	const mangaPass = () =>
-		worker.runOnce({ db, library, now: () => now, waits } as Parameters<typeof worker.runOnce>[0]);
+		worker.runOnce({ db, library, now: () => now, room: async () => room, waits } as Parameters<
+			typeof worker.runOnce
+		>[0]);
 
 	it('both waiting: each leaves the other’s mark, pass after pass', async () => {
 		const n = await novel();
@@ -472,8 +489,8 @@ describe('beside the engine’s worker, NO ROOM LEFT does not come and go', () =
 	});
 });
 
-describe('on a computer, with no waits, as it was', () => {
-	it('a source out of reach and a refused write both count their tries, and the browser is asked nothing', async () => {
+describe('on a computer, with no network to wait for', () => {
+	it('a source out of reach counts its tries; a write refused for room waits, and one the disk failed counts', async () => {
 		on.edition = 'self';
 		const n = await novel();
 		queue.enqueue([n.entry(1)], now, db);
@@ -485,12 +502,39 @@ describe('on a computer, with no waits, as it was', () => {
 		expect(row(n.entry(1))).toMatchObject({ state: 'failed', tries: 3, failure: 'source' });
 		online = true;
 		queue.retry([n.entry(1)], db);
+		// No room is no fault of the chapter's here either (tests/novel-download-db.spec.ts).
 		on.refuse = 'ENOSPC';
+		await runNovelOnce(computer);
+		expect(row(n.entry(1))).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+		// An I/O error on a computer is the disk failing, not a full one.
+		worker.roomMayHaveCome();
+		on.refuse = 'SQLITE_IOERR';
 		for (let i = 0; i < 3; i++) {
 			await runNovelOnce(computer);
 			now += 60 * 60_000;
 		}
 		expect(row(n.entry(1))).toMatchObject({ state: 'failed', tries: 3, failure: 'disk' });
+	});
+
+	it('the app’s own worker reads the disk’s room, and holds a batch on a full one', async () => {
+		on.edition = 'self';
+		const n = await novel();
+		queue.enqueue([n.entry(1)], Date.now(), db);
+		on.disk = { used: 999 * MB, free: MB };
+		vi.useFakeTimers();
+		let lane: ReturnType<typeof import('$lib/server/novels/downloader').startNovelWorker> | null =
+			null;
+		try {
+			vi.resetModules();
+			const fresh = await import('$lib/server/novels/downloader');
+			lane = fresh.startNovelWorker(library, () => {}, db);
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(asked).toEqual([]);
+			expect(row(n.entry(1))).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+		} finally {
+			await lane?.stop();
+			vi.useRealTimers();
+		}
 	});
 
 	it.each([

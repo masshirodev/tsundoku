@@ -31,9 +31,18 @@ import { wantSprite } from './sprites.ts';
 import { inTurn } from '../media/turn.ts';
 import { keptOf } from '../../settings/catalog.ts';
 import { EngineError, engineDownSince } from '../engine/client.ts';
-import { isPaused, nextUp, queueOf, queueRows, recover, roomCame } from '../engine/queue.ts';
-import { roomFor, settleTry, startLane, type Lane } from '../engine/lane.ts';
-import { edition, hasDisk, runsFfmpeg } from '../edition.ts';
+import { isPaused, nextUp, queueOf, queueRows, recover } from '../engine/queue.ts';
+import {
+	foundNoRoom,
+	laneHasRoom,
+	refuseRoom,
+	roomFor,
+	settleTry,
+	startLane,
+	type Lane,
+	type RoomReader
+} from '../engine/lane.ts';
+import { edition, runsFfmpeg } from '../edition.ts';
 import { fits } from '../../web/room.ts';
 import { parseAnimeKey, type DownloadState } from '../../library/downloads.ts';
 import {
@@ -87,15 +96,34 @@ export type AnimeDeps = {
 	wait?: (ms: number) => Promise<void>;
 	/** Each file written, as it lands: attached at once (engine/run.ts). */
 	arrived?: (file: string) => void;
+	/**
+	 * Where the room is read before an episode (engine/lane.ts' room rule): the
+	 * disk's on a computer, the browser's in a tab.
+	 */
+	room?: RoomReader;
 };
+
+/** The lane's name, in the log and in the room rule. */
+const LANE = 'episode downloader';
+
+/**
+ * What an episode is guessed to need on a computer, before this series has one
+ * here to go by. ffmpeg can't say before it writes, and a write that finds
+ * no room has filled the disk to its last byte first, which the library's
+ * database shares; so the guess errs large. An episode of 24 minutes at
+ * 1080p from a streaming host is 0.5 to 1 GB (3 to 5 Mb/s), a film more:
+ * a disk with less than this past its reserve holds the lane until a
+ * series' own episodes say less, or something is removed.
+ */
+export const UNKNOWN_EPISODE = 1024 * 1024 * 1024;
 
 /** A source that answered with no videos is asked again after these (doc/ANIME.md, "Downloading"). */
 export const REASK_MS = [10_000, 30_000];
 
 export class AnimeDownloadError extends Error {
 	/**
-	 * `full`: no room for it in a tab, a wait (doc/DOWNLOADS.md, "A full device
-	 * waits"); `not-yet`: a way of sending video a tab doesn't keep yet, final
+	 * `full`: no room for it, a wait (doc/DOWNLOADS.md, "A full device waits");
+	 * `not-yet`: a way of sending video a tab doesn't keep yet, final
 	 * at once, as no try changes it.
 	 */
 	readonly failure: 'source' | 'not-found' | 'down' | 'disk' | 'full' | 'not-yet';
@@ -279,6 +307,9 @@ export function streamsToTry(servers: StreamServer[], height: number) {
 	return out;
 }
 
+/** How ffmpeg says a write found no room: strerror(ENOSPC), the same on every libc it ships with. */
+const NO_SPACE = /No space left on device/i;
+
 async function run(cmd: string, args: string[], onLine?: (block: string) => void): Promise<string> {
 	return new Promise((ok, no) => {
 		const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -290,11 +321,17 @@ async function run(cmd: string, args: string[], onLine?: (block: string) => void
 		});
 		p.stderr.on('data', (b: Buffer) => (err += b.toString()));
 		p.on('error', (e) => no(new AnimeDownloadError(`${cmd} didn't start: ${e.message}`, 'disk')));
-		p.on('close', (code) =>
-			code === 0
-				? ok(out)
-				: no(new AnimeDownloadError(err.trim().split('\n').pop() || `${cmd} failed`, 'source'))
-		);
+		p.on('close', (code) => {
+			if (code === 0) return ok(out);
+			// A disk that filled is said mid-way, before a last line that names
+			// nothing ("Conversion failed!"): read the whole of what it said.
+			const full = err.split('\n').find((l) => NO_SPACE.test(l));
+			no(
+				full
+					? new AnimeDownloadError(full.trim(), 'full')
+					: new AnimeDownloadError(err.trim().split('\n').pop() || `${cmd} failed`, 'source')
+			);
+		});
 	});
 }
 
@@ -428,8 +465,9 @@ type EpisodeRow = {
 
 /**
  * Downloads one queued episode into its series' folder. Throws an
- * AnimeDownloadError (the queue counts the try, but for the engine's `down`); writes nothing half-done:
- * the MKV is written beside its place and renamed.
+ * AnimeDownloadError (the queue counts the try, but for the engine's `down`
+ * and no room, `full`); writes nothing half-done: the MKV is written beside
+ * its place and renamed.
  */
 export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<string> {
 	const e = d.db
@@ -523,6 +561,7 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 	if (!runsFfmpeg(edition())) {
 		got = await keepWithoutFfmpeg({
 			entryId,
+			room: d.room,
 			tries,
 			path,
 			dir,
@@ -573,6 +612,9 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 				break;
 			} catch (err) {
 				rmSync(partial, { force: true });
+				// No room is the disk's, whichever server sent it: the next would fit no better.
+				if (err instanceof AnimeDownloadError && err.failure === 'full') throw err;
+				if (foundNoRoom(err)) throw new AnimeDownloadError((err as Error).message, 'full');
 				// ffmpeg says only that its input failed: why is what the host answered,
 				// in the player's words. A disk that failed is the disk's.
 				const host = hostFailureAt(pick.quality.src, began) ?? probed;
@@ -592,7 +634,7 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 	} catch (err) {
 		throw new AnimeDownloadError(
 			`The series' files couldn't be written: ${(err as Error).message}`,
-			'disk'
+			foundNoRoom(err) ? 'full' : 'disk'
 		);
 	}
 	d.db
@@ -636,6 +678,7 @@ async function keepWithoutFfmpeg<
 	P extends { quality: { src: string }; server: { name: string } }
 >(o: {
 	entryId: number;
+	room: RoomReader | undefined;
 	tries: P[];
 	path: string;
 	dir: string;
@@ -665,7 +708,7 @@ async function keepWithoutFfmpeg<
 					ask: askRoute,
 					path: o.path,
 					fits: async (need) => {
-						const room = await roomFor(o.dir);
+						const room = o.room ? await o.room() : null;
 						return !room || fits(room, need);
 					},
 					progress: (done) => o.progress(Math.min(999, Math.round(done * 1000)))
@@ -716,27 +759,36 @@ const readdirOr = (dir: string): string[] => {
 	}
 };
 
-/**
- * In a tab the whole lane waits for room, not the episode alone (doc/DOWNLOADS.md,
- * "A full device waits"): while one waits, none starts until the room it asked
- * is there. True when it may go on.
- */
-async function roomForLane(d: AnimeDeps): Promise<boolean> {
-	const waiting = queueOf('anime', d.db).find((r) => r.state === 'queued' && r.failure === 'full');
-	if (!waiting) return true;
-	const need = roomAsked.get(waiting.entryId);
-	const room = need === undefined ? null : await roomFor(d.library);
-	if (need !== undefined && room && !fits(room, need)) return false;
-	roomCame(d.db);
-	return true;
+/** An episode's likely size on a computer: the average of this series' here, else the guess. */
+function likelyEpisode(seriesId: number, db: Database.Database): number {
+	const r = db
+		.prepare(`SELECT AVG(bytes) AS n FROM entries WHERE series_id = ? AND bytes > 0`)
+		.get(seriesId) as { n: number | null };
+	return r.n ?? UNKNOWN_EPISODE;
 }
 
 /** One pass: the next ready episode, if any. Returns how many arrived (0 or 1). */
 export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 	if (isPaused()) return 0;
-	if (!hasDisk(edition()) && !(await roomForLane(d))) return 0;
 	const [job] = nextUp(1, d.now(), d.db, 'anime');
 	if (!job) return 0;
+	// The whole lane waits for room, not the episode alone (doc/DOWNLOADS.md, "A
+	// full device waits"): while one waits, none starts until the room it asked
+	// is there. A tab's keep asks its exact need before a byte is written, and
+	// a refused one says it; ffmpeg can't, so a computer goes by a likely size.
+	const waiting = queueOf('anime', d.db).find((r) => r.state === 'queued' && r.failure === 'full');
+	const head = waiting ?? job;
+	const go = await laneHasRoom({
+		lane: LANE,
+		kind: 'anime',
+		read: d.room,
+		next: head,
+		need:
+			roomAsked.get(head.entryId) ??
+			(runsFfmpeg(edition()) ? likelyEpisode(head.seriesId, d.db) : 0),
+		db: d.db
+	});
+	if (!go) return 0;
 	d.db
 		.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`)
 		.run(job.entryId);
@@ -762,15 +814,11 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 		// mark set during this try counts: an older one may outlive it, since a
 		// list that times out or a source with no extension clears nothing
 		// (doc/ANIME.md, "Downloading").
-		const down = f === 'down' || (f === 'source' && (engineDownSince() ?? -Infinity) >= began);
-		settleTry(
-			job,
-			f,
-			(err as Error).message,
-			down ? 'down' : f === 'full' ? 'full' : null,
-			d.now(),
-			d.db
-		);
+		const full = f === 'full' || foundNoRoom(err);
+		const down =
+			!full && (f === 'down' || (f === 'source' && (engineDownSince() ?? -Infinity) >= began));
+		if (full) await refuseRoom(LANE, d.room, d.db);
+		settleTry(job, f, (err as Error).message, down ? 'down' : full ? 'full' : null, d.now(), d.db);
 		return 0;
 	}
 }
@@ -784,9 +832,9 @@ export function startAnimeWorker(
 	onArrived: (files: string[]) => void,
 	db: Database.Database = getDb()
 ): Lane {
-	const d: AnimeDeps = { db, library, now: Date.now };
+	const d: AnimeDeps = { db, library, now: Date.now, room: () => roomFor(library) };
 	return startLane({
-		name: 'episode downloader',
+		name: LANE,
 		recover: () => recover(db, 'anime'),
 		pass: async () => {
 			const written: string[] = [];

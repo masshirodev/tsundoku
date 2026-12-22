@@ -338,9 +338,21 @@ export const waitsForRoom = (db: Database.Database = getDb()): boolean =>
 	db.prepare(`SELECT 1 FROM download_queue WHERE state = 'queued' AND failure = 'full'`).get() !==
 	undefined;
 
-/** There is room again: no chapter waits for it any more. */
-export const roomCame = (db: Database.Database = getDb()): void =>
-	void db.prepare(`UPDATE download_queue SET failure = '' WHERE failure = 'full'`).run();
+/**
+ * There is room again: no row waits for it any more; with [kind], none of that
+ * lane's, since what fits one lane's write may not fit another's.
+ */
+export function roomCame(db: Database.Database = getDb(), kind?: QueueKind): void {
+	if (kind === undefined) {
+		db.prepare(`UPDATE download_queue SET failure = '' WHERE failure = 'full'`).run();
+		return;
+	}
+	if (!db.prepare(`SELECT 1 FROM download_queue WHERE failure = 'full'`).get()) return;
+	const clear = db.prepare(
+		`UPDATE download_queue SET failure = '' WHERE entry_id = ? AND failure = 'full'`
+	);
+	for (const r of queueOf(kind, db)) if (r.failure === 'full') clear.run(r.entryId);
+}
 
 /**
  * PAUSE and RESUME, the setting Suwayomi's backend keeps

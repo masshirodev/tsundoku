@@ -6,6 +6,13 @@ import type Database from 'better-sqlite3';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
+
+/** The edition the lanes run as: a computer's, but where a case says a tab. */
+const on = vi.hoisted(() => ({ edition: 'self' as 'self' | 'web' | 'local' }));
+vi.mock('$lib/server/edition', async (real) => ({
+	...(await real<typeof import('$lib/server/edition')>()),
+	edition: () => on.edition
+}));
 const library = mkdtempSync(join(tmpdir(), 'tsundoku-shell-lib-'));
 
 const { getDb } = await import('$lib/server/db');
@@ -342,5 +349,136 @@ describe('one reading of the room', () => {
 			expect(backup.isFull({ code })).toBe(false);
 		}
 		expect(backup.isFull({ code: 'EACCES' })).toBe(false);
+	});
+});
+
+describe('one room rule for every lane', () => {
+	const MB = 1024 * 1024;
+	let made = 0;
+	/** A row in the queue, of a series of [key]'s family. */
+	function queued(key: string): number {
+		const root = ensureRoot(db, 'Mihon', join(library, 'Mihon'), false);
+		const n = ++made;
+		const series = db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (?, 'A Room Series', 'manga', 1, ?)`
+			)
+			.run(root, `${key}${n}`).lastInsertRowid as number;
+		const id = db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, available, source_url) VALUES (?, 1, 'Ch. 1', 1, 0, ?)`
+			)
+			.run(series, `/room/${n}`).lastInsertRowid as number;
+		expect(queue.enqueue([id], 1, db)).toBe(1);
+		return id;
+	}
+	const row = (id: number) => queue.queueRows(db).find((r) => r.entryId === id);
+	/** A file here: what a REMOVE takes away. */
+	function aFile(): number {
+		const root = ensureRoot(db, 'Mihon', join(library, 'Mihon'), false);
+		const series = db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (?, 'A Kept Series', 'manga', 1, NULL)`
+			)
+			.run(root).lastInsertRowid as number;
+		return db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, available, file) VALUES (?, 1, 'Ch. 1', 1, 1, 'c1.cbz')`
+			)
+			.run(series).lastInsertRowid as number;
+	}
+	let room: { used: number; free: number } | null;
+	const read = async () => room;
+
+	beforeEach(() => {
+		vi.useRealTimers();
+		on.edition = 'self';
+		lane.roomMayHaveCome();
+		db.exec(`DELETE FROM download_queue`);
+		room = { used: 0, free: 1000 * MB };
+	});
+
+	it('lets a write go that fits past the reserve, and holds one that does not', async () => {
+		// A tenth of a gigabyte is kept back.
+		expect((await lane.askRoom('a', read, db))(900 * MB)).toBe(true);
+		expect((await lane.askRoom('a', read, db))(900 * MB + 1)).toBe(false);
+	});
+
+	it('a reader that won’t say, or none, is no full device', async () => {
+		room = null;
+		expect((await lane.askRoom('a', read, db))(10_000 * MB)).toBe(true);
+		expect((await lane.askRoom('a', undefined, db))(10_000 * MB)).toBe(true);
+	});
+
+	it('after a refused write, holds the lane on the same number, or none, until more than a megabyte more is free', async () => {
+		await lane.refuseRoom('a', read, db);
+		for (const r of [room, { used: 0, free: 1001 * MB }, null]) {
+			room = r;
+			expect((await lane.askRoom('a', read, db))(0)).toBe(false);
+		}
+		room = { used: 0, free: 1001 * MB + 1 };
+		expect((await lane.askRoom('a', read, db))(0)).toBe(true);
+		// Forgotten once let go: the same number is no refusal any more.
+		room = { used: 0, free: 1000 * MB };
+		expect((await lane.askRoom('a', read, db))(0)).toBe(true);
+	});
+
+	it('after a refused write, a file removed lets the lane go though the number has not moved', async () => {
+		const kept = aFile();
+		await lane.refuseRoom('a', read, db);
+		expect((await lane.askRoom('a', read, db))(0)).toBe(false);
+		// One attached since is no removal; the next removal is.
+		const more = aFile();
+		expect((await lane.askRoom('a', read, db))(0)).toBe(false);
+		db.prepare(`UPDATE entries SET available = 0 WHERE id = ?`).run(kept);
+		expect((await lane.askRoom('a', read, db))(0)).toBe(true);
+		db.prepare(`DELETE FROM entries WHERE id IN (?, ?)`).run(kept, more);
+	});
+
+	it('a refusal is its own lane’s; REMOVE and DELETE forget every lane’s', async () => {
+		await lane.refuseRoom('a', read, db);
+		await lane.refuseRoom('b', read, db);
+		expect((await lane.askRoom('c', read, db))(0)).toBe(true);
+		expect((await lane.askRoom('a', read, db))(0)).toBe(false);
+		lane.roomMayHaveCome();
+		expect((await lane.askRoom('a', read, db))(0)).toBe(true);
+		expect((await lane.askRoom('b', read, db))(0)).toBe(true);
+	});
+
+	it('holds a whole lane on one mark, and lets only its own kind’s rows go', async () => {
+		const first = queued('mihon:7303:/room-');
+		const second = queued('mihon:7303:/room-');
+		const episode = queued('aniyomi:7000:/room-');
+		queue.waitFor(episode, 'full', 0, db);
+		queue.waitFor(second, 'full', 0, db);
+		const ask = (need: number, next = row(first)!) =>
+			lane.laneHasRoom({ lane: 'a', kind: 'manga', read, next, need, db });
+		expect(await ask(2000 * MB)).toBe(false);
+		// The mark moves to the head of the lane: one for the lane, not one per row.
+		expect([row(first)?.failure, row(second)?.failure]).toEqual(['full', '']);
+		expect(row(first)).toMatchObject({ state: 'queued', tries: 0 });
+		expect(await ask(10 * MB)).toBe(true);
+		expect([row(first)?.failure, row(second)?.failure]).toEqual(['', '']);
+		// An episode that asked more than a chapter waits on.
+		expect(row(episode)?.failure).toBe('full');
+		expect(queue.waitsForRoom(db)).toBe(true);
+		queue.roomCame(db);
+		expect(queue.waitsForRoom(db)).toBe(false);
+	});
+
+	it('a full storage is said by ENOSPC and SQLITE_FULL everywhere, by an I/O error only where SQLite is the browser’s', () => {
+		const said = (code: string) => [
+			lane.foundNoRoom({ code }),
+			lane.foundNoRoom(new Error('wrapped', { cause: { code } }))
+		];
+		for (const e of ['self', 'web', 'local'] as const) {
+			on.edition = e;
+			expect([said('ENOSPC'), said('SQLITE_FULL')]).toEqual([
+				[true, true],
+				[true, true]
+			]);
+			expect(said('SQLITE_IOERR_WRITE')).toEqual(e === 'self' ? [false, false] : [true, true]);
+			expect(said('EACCES')).toEqual([false, false]);
+		}
 	});
 });
