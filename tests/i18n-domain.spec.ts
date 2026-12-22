@@ -19,8 +19,7 @@ import {
 	localeFromLanguages,
 	tabLocale
 } from '$lib/i18n/locale';
-import { dateWords, decimal, monthWord, num, upper } from '$lib/i18n/format';
-import { formatBytes } from '$lib/library/series';
+import { bytes, dateWords, decimal, monthWord, num, upper } from '$lib/i18n/format';
 import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
 import { dayWords } from '$lib/library/surroundings';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
@@ -2104,7 +2103,7 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 					title: 'BAIXAR 20 CAPÍTULOS?',
 					lines: [
 						'CAP. 11 – 30 · TODO CAPÍTULO NÃO LIDO SEM ARQUIVO',
-						'CERCA DE 800 MB EM /MNT/HDD2 · 40,0 MB POR CAPÍTULO NESTA SÉRIE',
+						'CERCA DE 800 MB EM /MNT/HDD2 · 40 MB POR CAPÍTULO NESTA SÉRIE',
 						'NA FILA ATRÁS DE 2.316 CAPÍTULOS DE OUTRAS SÉRIES'
 					]
 				},
@@ -2112,7 +2111,7 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 					title: 'DOWNLOAD 20 CHAPTERS?',
 					lines: [
 						'CH. 11 – 30 · EVERY UNREAD CHAPTER WITH NO FILE',
-						'ABOUT 800 MB ON /MNT/HDD2 · 40.0 MB A CHAPTER IN THIS SERIES',
+						'ABOUT 800 MB ON /MNT/HDD2 · 40 MB A CHAPTER IN THIS SERIES',
 						'QUEUED BEHIND 2,316 CHAPTERS OF OTHER SERIES'
 					]
 				}
@@ -2341,20 +2340,21 @@ describe('sizes and days in the reader’s language', () => {
 
 	it('a size keeps toFixed’s digits and writes the language’s decimal separator', () => {
 		const sizes = [0, 999, 1000, 1150, 1550, 15_000, 99_950, 100_000, 1_500_000, 2.34e9, 5e12];
-		const { pt, en } = both(() => sizes.map(formatBytes));
-		// The English, as formatBytes wrote it with toFixed before it was translated.
+		const { pt, en } = both(() => sizes.map((n) => bytes(n)));
+		// toFixed's digits, a round number said as one ("1 KB", never "1.0 KB"),
+		// and the unit chosen after rounding (99,950 B is "100 KB").
 		expect(en).toEqual([
 			'',
 			'999 B',
-			'1.0 KB',
+			'1 KB',
 			'1.1 KB',
 			'1.6 KB',
-			'15.0 KB',
-			'100.0 KB',
+			'15 KB',
+			'100 KB',
 			'100 KB',
 			'1.5 MB',
 			'2.3 GB',
-			'5.0 TB'
+			'5 TB'
 		]);
 		expect(pt).toEqual(en.map((s) => s.replace('.', ',')));
 		// toFixed's rounding, not Intl's: 1.15 is stored a little under it.

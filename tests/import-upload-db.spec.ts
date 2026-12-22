@@ -112,7 +112,7 @@ describe('the upload', () => {
 		expect(r).toEqual({
 			state: 'refused',
 			id: null,
-			reason: `HUGE.TACHIBK · 100.0 MB · OVER THE 100 MB A BACKUP MAY BE · NOTHING CHANGED`
+			reason: `HUGE.TACHIBK · 105 MB · OVER THE 100 MB A BACKUP MAY BE · NOTHING CHANGED`
 		});
 		expect(readdirSync(area).length).toBe(before);
 	});

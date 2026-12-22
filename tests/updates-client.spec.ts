@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	DONE_KEY,
 	SNOOZE_MS,
@@ -81,6 +82,16 @@ describe("the modal's words", () => {
 	it('counts a download, and the wait', () => {
 		expect(downloadLine({ bytes: 76_000_000, total: 182_000_000 })).toBe('76 OF 182 MB · 41%');
 		expect(downloadLine({ bytes: 0, total: 182_000_000 })).toBe('0 OF 182 MB · 0%');
+		// The part in the total's unit and the language's decimals: once "0.8 DE 1,5 GB".
+		expect(downloadLine({ bytes: 800_000_000, total: 1_500_000_000 })).toBe('0.8 OF 1.5 GB · 53%');
+		overwriteGetLocale(() => 'pt-BR');
+		try {
+			expect(downloadLine({ bytes: 800_000_000, total: 1_500_000_000 })).toBe(
+				'0,8 DE 1,5 GB · 53%'
+			);
+		} finally {
+			overwriteGetLocale(() => 'en');
+		}
 		expect(clock(24_900)).toBe('0:24');
 		expect(clock(125_000)).toBe('2:05');
 		expect(clock(-5)).toBe('0:00');

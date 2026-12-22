@@ -138,7 +138,7 @@ describe('formats', () => {
 		expect(sizeName(182_000_000)).toBe('182 MB');
 		expect(sizeName(4_100_000)).toBe('4.1 MB');
 		expect(sizeName(2_400_000_000)).toBe('2.4 GB');
-		expect(sizeName(12_400_000_000)).toBe('12 GB');
+		expect(sizeName(12_400_000_000)).toBe('12.4 GB');
 		expect(sizeName(40_000)).toBe('40 KB');
 	});
 });

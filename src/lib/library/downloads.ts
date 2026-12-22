@@ -1,8 +1,8 @@
-import { formatBytes, formatNumber, type SeriesEntry } from './series.ts';
+import { formatNumber, type SeriesEntry } from './series.ts';
 import { engineDownLine } from '../waiting.ts';
 import type { HostFailure } from './streams.ts';
 import { m } from '../paraglide/messages.js';
-import { num, upper } from '../i18n/format.ts';
+import { bytes, num, upper } from '../i18n/format.ts';
 import {
 	KEY_PREFIX,
 	SOURCE_FAMILIES,
@@ -263,9 +263,9 @@ export function confirmLines(
 			m.downloads_confirm_span({ span }),
 			avg > 0
 				? m.downloads_confirm_about({
-						total: formatBytes(avg * picked.length),
+						total: bytes(avg * picked.length),
 						place: place ?? m.downloads_place_hdd(),
-						each: formatBytes(avg)
+						each: bytes(avg)
 					})
 				: m.downloads_confirm_unknown({ place: place ?? m.downloads_place_disk() }),
 			queuedElsewhere > 0

@@ -14,9 +14,8 @@
 	import { coverSrc, seriesHref, withParam } from '$lib/library/links';
 	import { formatNumber } from '$lib/library/series';
 	import { count, offlineNeeds, tries } from '$lib/library/downloads';
-	import { formatBytes } from '$lib/library/series';
 	import { m } from '$lib/paraglide/messages';
-	import { num, upper } from '$lib/i18n/format';
+	import { bytes, num, upper } from '$lib/i18n/format';
 	import { readRoom, roomLeft, type Room } from '$lib/web/room';
 	import KeepAsk from '$lib/components/web/KeepAsk.svelte';
 	import { clock } from '$lib/library/tracking';
@@ -86,7 +85,7 @@
 		data.space === 'browser' ? room && { used: room.used, left: roomLeft(room) } : data.space
 	);
 	/** A size said even when it is nothing, which is what a full device has left. */
-	const size = (bytes: number) => formatBytes(bytes) || '0 MB';
+	const size = (n: number) => bytes(n, { zero: '0 MB' });
 	const spaceLine = $derived(
 		!space
 			? ''
@@ -99,7 +98,7 @@
 		if (!v?.waits) return '';
 		const n = count(v.queued);
 		if (v.waits.why === 'wifi') return m.keep_band_wifi({ n });
-		if (v.waits.why === 'limit') return m.keep_band_limit({ limit: formatBytes(v.waits.limit), n });
+		if (v.waits.why === 'limit') return m.keep_band_limit({ limit: bytes(v.waits.limit), n });
 		return m.keep_band_full({ n });
 	});
 	const chapterLabel = (n: number, name: string) =>

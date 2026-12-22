@@ -1,8 +1,6 @@
-import { dateWords, num, upper } from '$lib/i18n/format';
+import { bytes, dateWords, num, upper } from '$lib/i18n/format';
 import { m } from '$lib/paraglide/messages';
-import { getLocale } from '$lib/paraglide/runtime';
 import { isTablet } from '$lib/app/servers';
-import { formatBytes } from '$lib/library/series';
 import type { Edition } from '$lib/library/start';
 
 /**
@@ -10,10 +8,8 @@ import type { Edition } from '$lib/library/start';
  * (doc/LIBRARY-FILE.md, "The screen"). What names a place takes the edition.
  */
 
-/** 340 MB, never 340.0: a round number is said as one. */
-export const size = (bytes: number): string =>
-	(formatBytes(bytes) || '0 B').replace(/\.0 /, ' ').replace('.', decimal());
-const decimal = () => (1.5).toLocaleString(getLocale()).charAt(1);
+/** 340 MB, never 340.0: format.ts' `bytes`, with this screen's zero. */
+export const size = (n: number): string => bytes(n, { zero: '0 B' });
 
 /** 3 DEC, and with the time 3 DEC, 22:10: day first in every language, as the app writes it. */
 export function when(at: number, time = false): string {

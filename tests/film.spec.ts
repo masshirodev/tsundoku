@@ -91,19 +91,19 @@ describe('the DOWNLOAD row of one file', () => {
 	it('says where that file is, and nothing else', () => {
 		expect(filmDownloadRow({ state: 'none', bytes: 1.19e9, height: 1080 })).toEqual({
 			title: 'Not on this computer',
-			meta: '1 FILE · 1080P · 1.19 GB',
+			meta: '1 FILE · 1080P · 1.2 GB',
 			cell: 'DOWNLOAD'
 		});
 		expect(filmDownloadRow({ state: 'queued', ahead: 2, bytes: 1.19e9 })).toEqual({
 			title: 'Queued',
-			meta: '2 AHEAD OF IT · 1.19 GB',
+			meta: '2 AHEAD OF IT · 1.2 GB',
 			cell: 'CANCEL'
 		});
 		expect(
 			filmDownloadRow({ state: 'downloading', done: 0.35, bytes: 1.19e9, leftS: 360 })
 		).toEqual({
 			title: 'Downloading · 35%',
-			meta: '417 MB OF 1.19 GB · 6 MIN LEFT',
+			meta: '417 MB OF 1.2 GB · 6 MIN LEFT',
 			cell: 'CANCEL'
 		});
 		expect(filmDownloadRow({ state: 'failed', why: "The source's link had expired" })).toEqual({
@@ -113,7 +113,7 @@ describe('the DOWNLOAD row of one file', () => {
 		});
 		expect(filmDownloadRow({ state: 'here', bytes: 1.19e9, height: 1080 })).toEqual({
 			title: 'On this computer',
-			meta: '1 FILE · 1.19 GB',
+			meta: '1 FILE · 1.2 GB',
 			cell: null
 		});
 	});

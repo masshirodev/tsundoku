@@ -183,7 +183,7 @@ test.describe('the series screen', () => {
 			series: { [id]: { kept: 2, bytes: 40 * MB, queued: 2, done: 2, items } }
 		});
 		await series(page, id);
-		await expect(page.locator('[data-phone-text]')).toHaveText(/2 kept · 40\.0 MB/i);
+		await expect(page.locator('[data-phone-text]')).toHaveText(/2 kept · 40 MB/i);
 		await expect(page.locator('.keep-mark.kept')).toHaveCount(2);
 		await page.locator('[data-phone-act="remove-all"]').click();
 		await expect
@@ -200,7 +200,7 @@ test.describe('the series screen', () => {
 		await series(page, id);
 		await page.locator('[data-hide-kept]').first().click();
 		const sheet = page.getByRole('dialog');
-		await expect(sheet).toContainText('ITS 2 KEPT ON THIS PHONE (40.0 MB) ARE REMOVED');
+		await expect(sheet).toContainText('ITS 2 KEPT ON THIS PHONE (40 MB) ARE REMOVED');
 		// CANCEL hides nothing.
 		await sheet.locator('[data-keep-left]').click();
 		await expect(sheet).toBeHidden();
@@ -252,7 +252,7 @@ test.describe('SETTINGS › 09 — THIS PHONE', () => {
 		await expect(section).toBeVisible();
 		await expect(section.locator('h2')).toHaveText('09 — THIS PHONE');
 		await expect(section.locator('[data-row="phone-kept"]')).toContainText('6.4 GB · 1 series');
-		await expect(section.locator('[data-limit][aria-pressed="true"]')).toHaveText('16.0 GB');
+		await expect(section.locator('[data-limit][aria-pressed="true"]')).toHaveText('16 GB');
 		await section.locator('[data-limit="32000000000"]').click();
 		await section.locator('[data-data="chapters"]').click();
 		await expect
@@ -314,13 +314,13 @@ test.describe('ON THIS PHONE', () => {
 	test('the meter, COPYING, and every kept series largest first', async ({ page }) => {
 		await keeper(page, { kept: 2.03 * GB, list });
 		await hydrated(page, '/settings/phone');
-		await expect(page.locator('[data-phone-meter]')).toContainText('2.0 GB');
-		await expect(page.locator('[data-phone-meter]')).toContainText('KEPT · LIMIT 16.0 GB');
+		await expect(page.locator('[data-phone-meter]')).toContainText('2 GB');
+		await expect(page.locator('[data-phone-meter]')).toContainText('KEPT · LIMIT 16 GB');
 		await expect(page.locator('[data-phone-copying] li')).toHaveCount(1);
 		await expect(page.locator('[data-phone-copying] li')).toContainText('4 OF 10');
 		await expect(page.locator('[data-phone-kept] .t')).toHaveText(['Large one', 'Small one']);
 		await expect(page.locator('[data-phone-kept] li').first()).toContainText(
-			'ANIME · 2 EP. · 2.0 GB'
+			'ANIME · 2 EP. · 2 GB'
 		);
 		// The page asked the computers what they now hide, deeply.
 		await expect

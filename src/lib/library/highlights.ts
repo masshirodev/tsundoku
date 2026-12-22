@@ -2,6 +2,7 @@ import { KINDS, kindUnit, type Kind } from './kinds.ts';
 import { formatNumber } from './series.ts';
 import type { Edition } from './start.ts';
 import { copyPlace, keptPlace } from '../web/words.ts';
+import { bytes } from '../i18n/format.ts';
 
 /**
  * Highlights (doc/HIGHLIGHTS.md): the rules the
@@ -405,13 +406,8 @@ export function moveLine(follow: number, lose: number): string {
 export const lostLine = (n: number) =>
 	`${n} ${highlightsWord(n)} ${n === 1 ? 'LOST ITS' : 'LOST THEIR'} WAY BACK`;
 
-/** The disk line's sizes: 14 MB, 412 MB, 1.2 GB, 640 KB. */
-export function sizeWord(bytes: number): string {
-	if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-	if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
-	if (bytes > 0) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-	return '0 MB';
-}
+/** The disk line's sizes: format.ts' `bytes`, and 0 MB for nothing. */
+export const sizeWord = (n: number): string => bytes(n, { zero: '0 MB' });
 
 // ---- getting them out -----------------------------------------------------------------
 

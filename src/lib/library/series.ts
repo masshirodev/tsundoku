@@ -3,7 +3,7 @@ import type { Kind, Rating, SeriesCard } from './types.ts';
 import { kindFacts, kindLayout } from './kinds.ts';
 import { baseToEdition } from './editions.ts';
 import type { PageRow } from './dupes.ts';
-import { decimal } from '../i18n/format.ts';
+import { bytes as sizeOf } from '../i18n/format.ts';
 
 /**
  * The series screen's rules, as pure functions. Everything the screen derives
@@ -915,17 +915,5 @@ export function fileMeta(entries: SeriesEntry[], queue: string[] = []): string {
 	const keptFrom = [...new Set(kept.map((e) => e.originSource))];
 	const from = kept.length ? `${kept.length} FROM ${keptFrom.join(' AND ').toUpperCase()}` : '';
 	// What's queued and failed follows the count it will change (Index Series Download, FILE).
-	return [partial, from, ...queue, ...kinds, formatBytes(bytes)].filter(Boolean).join(' · ');
-}
-
-export function formatBytes(bytes: number): string {
-	if (bytes <= 0) return '';
-	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-	let v = bytes;
-	let u = 0;
-	while (v >= 1000 && u < units.length - 1) {
-		v /= 1000;
-		u++;
-	}
-	return `${v >= 100 || u === 0 ? Math.round(v) : decimal(v, 1)} ${units[u]}`;
+	return [partial, from, ...queue, ...kinds, sizeOf(bytes)].filter(Boolean).join(' · ');
 }

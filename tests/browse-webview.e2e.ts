@@ -296,7 +296,7 @@ test('SETTINGS: OFF, then REMOVE deletes the downloaded browser', async ({ page 
 	fake.status = { enabled: true, state: 'idle', dir: chromium() };
 	await page.goto(url('/settings?section=browse'));
 	const r = page.locator('.row.webview');
-	await expect(r).toContainText('2 MB');
+	await expect(r).toContainText('2.1 MB');
 	// On: no REMOVE, the engine would only download it again.
 	await expect(r.getByRole('button', { name: 'REMOVE' })).toHaveCount(0);
 

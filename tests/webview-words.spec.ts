@@ -189,8 +189,8 @@ describe('a call that failed for want of the browser', () => {
 
 describe('sizes', () => {
 	it('says Chromium’s folder in MB, and in GB past one', () => {
-		expect(sizeWords(359 * 1024 ** 2)).toBe('359 MB');
-		expect(sizeWords(10)).toBe('1 MB');
-		expect(sizeWords(1.5 * 1024 ** 3)).toBe('1.5 GB');
+		expect(sizeWords(359 * 1024 ** 2)).toBe('376 MB');
+		expect(sizeWords(10)).toBe('10 B');
+		expect(sizeWords(1.5 * 1024 ** 3)).toBe('1.6 GB');
 	});
 });

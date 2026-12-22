@@ -2,6 +2,7 @@ import type { Kind } from '../library/types.ts';
 import type { MihonBackup } from './mihon-backup.ts';
 import { categoryEffect, type MihonPlan } from './mihon-plan.ts';
 import type { PlannedSeries } from './plan.ts';
+import { bytes } from '../i18n/format.ts';
 
 /**
  * IMPORT A BACKUP's preview (doc/IMPORT-BACKUP.md): what a backup holds,
@@ -272,11 +273,8 @@ export function refusalLines(reason: string): { a: string; b: string } {
 	return { a: 'NOT A BACKUP TSUNDOKU READS', b: reason };
 }
 
-/** A file's size as the screens say it: 2.4 MB, 812 KB. */
-export function sizeWords(bytes: number): string {
-	if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-	return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
+/** A file's size as the screens say it: format.ts' `bytes`, and 0 B for nothing. */
+export const sizeWords = (n: number): string => bytes(n, { zero: '0 B' });
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 

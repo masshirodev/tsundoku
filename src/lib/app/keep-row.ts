@@ -9,8 +9,7 @@
  * ALL N opens its sheet first, SELECT opens the bar.
  */
 import { m } from '$lib/paraglide/messages';
-import { num } from '$lib/i18n/format';
-import { formatBytes } from '$lib/library/series';
+import { bytes, num } from '$lib/i18n/format';
 import {
 	sizeOf,
 	type KeepData,
@@ -83,12 +82,12 @@ export function phoneRow(o: {
 
 	// Copying: the series' progress, with PAUSE and STOP AND REMOVE.
 	if (kept && left > 0) {
-		const size = formatBytes(kept.qBytes);
+		const size = bytes(kept.qBytes);
 		const text = size
 			? m.keep_copying({
 					done: num(kept.done),
 					items: num(kept.queued),
-					doneSize: formatBytes(kept.qDone) || '0 B',
+					doneSize: bytes(kept.qDone, { zero: '0 B' }),
 					size
 				})
 			: m.keep_copying_bare({ done: num(kept.done), items: num(kept.queued) });
@@ -129,7 +128,7 @@ export function phoneRow(o: {
 		if (kept && kept.kept > 0)
 			return {
 				label,
-				text: m.keep_book_kept({ size: formatBytes(kept.bytes) || size }),
+				text: m.keep_book_kept({ size: bytes(kept.bytes) || size }),
 				meta: m.keep_book_kept_meta(),
 				bar: null,
 				cells: [cell('remove-all', m.keep_remove_book())]
@@ -145,7 +144,7 @@ export function phoneRow(o: {
 
 	// Kept: the count and the size, REMOVE READ and REMOVE ALL.
 	if (kept && kept.kept > 0) {
-		const size = formatBytes(kept.bytes);
+		const size = bytes(kept.bytes);
 		return {
 			label,
 			text: size

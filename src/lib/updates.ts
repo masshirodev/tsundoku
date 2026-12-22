@@ -1,7 +1,6 @@
-import { formatBytes } from './library/series.ts';
 import { m } from './paraglide/messages.js';
 import { getLocale } from './paraglide/runtime.js';
-import { upper } from './i18n/format.ts';
+import { bytes, bytesOf, upper } from './i18n/format.ts';
 import { send } from './net/send.ts';
 
 /**
@@ -82,7 +81,7 @@ export function releasedOn(date: string): string {
 /** The modal's meta line: "RELEASED 2 NOV · 182 MB · SIGNED BY TSUNDOKU'S RELEASE KEY". */
 export function offerMeta(v: Pick<UpdateView, 'available' | 'how' | 'platform'>): string {
 	if (!v.available) return '';
-	const size = v.available.size ? formatBytes(v.available.size) : '';
+	const size = bytes(v.available.size ?? 0);
 	const parts: string[] = [m.update_released({ date: releasedOn(v.available.date) })];
 	if (v.how === 'download' && v.platform !== 'other') parts.push(v.platform.toUpperCase());
 	if (size) parts.push(size);
@@ -101,12 +100,8 @@ export function downloadLine(i: { bytes: number; total: number }): string {
 
 /** "76 OF 182 MB", the part of downloadLine the library's band says too. */
 function amount(i: { bytes: number; total: number }): string {
-	const of = formatBytes(i.total);
-	const k = Math.max(0, ['B', 'KB', 'MB', 'GB', 'TB'].indexOf(of.split(' ')[1] ?? 'B'));
-	const inUnit = i.bytes / 1000 ** k;
-	const whole = /^\d+ /.test(of);
-	const got = whole ? String(Math.floor(inUnit)) : inUnit.toFixed(1);
-	return m.update_amount({ got, of });
+	const { part, total } = bytesOf(i.bytes, i.total);
+	return m.update_amount({ got: part, of: total });
 }
 
 export const percent = (i: { bytes: number; total: number }) =>

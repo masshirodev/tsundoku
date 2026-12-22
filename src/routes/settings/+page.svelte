@@ -13,7 +13,7 @@
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { appLine, type AppUpdate } from '$lib/app/update';
 	import { m } from '$lib/paraglide/messages';
-	import { dateWords, num } from '$lib/i18n/format';
+	import { bytes, dateWords, num } from '$lib/i18n/format';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -138,7 +138,6 @@
 		type KeepList
 	} from '$lib/app/keep';
 	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
-	import { formatBytes } from '$lib/library/series';
 
 	/**
 	 * SETTINGS, one page (doc/SETTINGS.md): every setting once, in eight
@@ -2467,11 +2466,11 @@
 			<div class="acct-body">
 				<div class="who">
 					<div class="name">
-						{m.keep_settings_kept_v({ size: formatBytes(k.kept) || '0 B', n: num(keptSeriesN) })}
+						{m.keep_settings_kept_v({ size: bytes(k.kept, { zero: '0 B' }), n: num(keptSeriesN) })}
 					</div>
 					{#if k.limit > 0}
 						<div class="meta">
-							{m.keep_settings_kept_meta({ left: formatBytes(room) || '0 B' })}
+							{m.keep_settings_kept_meta({ left: bytes(room, { zero: '0 B' }) })}
 						</div>
 					{/if}
 				</div>
@@ -2491,7 +2490,7 @@
 						aria-pressed={k.limit === l}
 						class:on={k.limit === l}
 						data-limit={l}
-						onclick={() => setLimit(l)}>{l ? formatBytes(l) : m.keep_settings_none()}</button
+						onclick={() => setLimit(l)}>{l ? bytes(l) : m.keep_settings_none()}</button
 					>
 				{/each}
 			</div>
@@ -2528,7 +2527,7 @@
 					data-phone-remove
 					disabled={k.kept === 0}
 					onclick={() => (removeAsk = true)}
-					>{m.keep_remove_all()}&#32;<span class="n">{formatBytes(k.kept)}</span></button
+					>{m.keep_remove_all()}&#32;<span class="n">{bytes(k.kept)}</span></button
 				>
 			</div>
 		</div>
@@ -2540,7 +2539,7 @@
 			{
 				t: m.keep_remove_everything_count({
 					n: num(keptSeriesN),
-					size: formatBytes(k.kept) || '0 B'
+					size: bytes(k.kept, { zero: '0 B' })
 				}),
 				strong: true
 			},

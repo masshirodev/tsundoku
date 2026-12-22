@@ -5,7 +5,7 @@
  * line is made.
  */
 import { m } from '../paraglide/messages.js';
-import { num } from '../i18n/format.ts';
+import { bytes, num } from '../i18n/format.ts';
 import type { NotRead, NotReadWhy } from '../import/folder-plan.ts';
 
 /** Where the picked folder appears in the web edition's fs (web/mount.js, the same). */
@@ -150,18 +150,8 @@ export function doneLine(f: FolderAnswer): string {
 	return n === 0 ? series : `${series} · ${m.folder_done_not_read({ count: n, n: num(n) })}`;
 }
 
-/** Bytes as the screens say a size: `6.2 GB`, `84 MB`. */
-export function size(bytes: number): string {
-	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-	let v = bytes;
-	let i = 0;
-	while (v >= 1000 && i < units.length - 1) {
-		v /= 1000;
-		i += 1;
-	}
-	const shown = i === 0 || v >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
-	return `${num(shown)} ${units[i]}`;
-}
+/** Bytes as the screens say a size: format.ts' `bytes`, and 0 B for nothing. */
+export const size = (n: number): string => bytes(n, { zero: '0 B' });
 
 /**
  * Whether COPY IN is offered (the owner's decision 1): only when the folder

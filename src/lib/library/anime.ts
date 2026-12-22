@@ -1,4 +1,5 @@
-import { currentEntry, formatBytes, formatNumber, type SeriesEntry } from './series.ts';
+import { currentEntry, formatNumber, type SeriesEntry } from './series.ts';
+import { bytes } from '../i18n/format.ts';
 
 /**
  * Anime, the pure part (doc/ANIME.md): an anime series is episodes, and an
@@ -84,7 +85,7 @@ export function episodeStatus(
 	if (e.readAt !== null) return 'WATCHED';
 	const left = current ? secondsLeft(e) : null;
 	if (left !== null) return `${clock(left)} LEFT`;
-	if (e.available) return formatBytes(e.bytes) || 'DOWNLOADED';
+	if (e.available) return bytes(e.bytes, { zero: 'DOWNLOADED' });
 	return 'NOT DOWNLOADED';
 }
 
@@ -539,9 +540,9 @@ export function animeConfirm(o: {
 		lines: [
 			`${span}${where} · EVERY EPISODE WITH NO FILE`,
 			o.each
-				? `ABOUT ${formatBytes(o.each)} AN EPISODE · ${formatBytes(o.each * n)} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT`
+				? `ABOUT ${bytes(o.each)} AN EPISODE · ${bytes(o.each * n)} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT`
 				: 'THE SIZE IS ASKED OF THE SOURCE…',
-			`TO ${o.folder.toUpperCase()}${o.free !== null ? ` · ${formatBytes(o.free)} FREE` : ''}`,
+			`TO ${o.folder.toUpperCase()}${o.free !== null ? ` · ${bytes(o.free)} FREE` : ''}`,
 			`AN EPISODE TAKES MINUTES${o.elsewhere ? ` · BEHIND ${o.elsewhere} OTHER${o.elsewhere === 1 ? '' : 'S'} IN THE QUEUE` : ''}`
 		]
 	};

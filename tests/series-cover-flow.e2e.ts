@@ -657,7 +657,9 @@ test('says why a file or an address is no cover, and keeps the pick there was', 
 	await choose(page, file((await png(400, 400, [RED])).subarray(0, 400), 'half.png'));
 	await says('HALF.PNG IS CUT SHORT, OR DAMAGED');
 	await choose(page, file(Buffer.alloc(20 * 1024 * 1024 + 1), 'big.png'));
-	await says('BIG.PNG IS 20 MB · A COVER IS READ TO 20 MB');
+	// The limit is 20 MiB, said as a round 20 MB; the file's own size is decimal,
+	// so a file past the limit always reads above it.
+	await says('BIG.PNG IS 21 MB · A COVER IS READ TO 20 MB');
 	await expect(use(page)).toBeDisabled();
 	// Past one request's size, which the release's server refuses whole.
 	const noise = Buffer.from(Array.from({ length: 1_200_000 }, (_, i) => (i * i * 31) % 251));

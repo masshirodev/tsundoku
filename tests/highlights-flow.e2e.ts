@@ -276,8 +276,8 @@ test('every highlight newest first, by day; the orphan says so; the disk line co
 	await expect(clip.locator('.tag')).toHaveText(/FROM A SERIES NO LONGER IN THE LIBRARY/);
 	await expect(clip).toContainText('CLIP · EP. 7 · 12:04–13:36');
 	await expect(clip.locator('.al')).toHaveText('1:32');
-	await expect(page.locator('[data-disk]')).toContainText('PAGES 3 MB');
-	await expect(page.locator('[data-disk]')).toContainText('CLIPS 38 MB');
+	await expect(page.locator('[data-disk]')).toContainText('PAGES 3.1 MB');
+	await expect(page.locator('[data-disk]')).toContainText('CLIPS 39.8 MB');
 	// The chips count what shows; NO WAY BACK only while there is one.
 	await expect(page.locator('.chips .chip')).toHaveText([
 		'ALL 4',

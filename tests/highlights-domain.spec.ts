@@ -450,9 +450,9 @@ describe('the lines other screens say', () => {
 
 	it('the disk line’s sizes', () => {
 		expect(sizeWord(0)).toBe('0 MB');
-		expect(sizeWord(200)).toBe('1 KB');
-		expect(sizeWord(640 * 1024)).toBe('640 KB');
-		expect(sizeWord(14 * 1024 ** 2)).toBe('14 MB');
+		expect(sizeWord(200)).toBe('200 B');
+		expect(sizeWord(640 * 1024)).toBe('655 KB');
+		expect(sizeWord(14 * 1024 ** 2)).toBe('14.7 MB');
 		expect(sizeWord(1.25 * 1024 ** 3)).toBe('1.3 GB');
 	});
 });
@@ -660,7 +660,7 @@ describe('the gutter rule and the page sheet', () => {
 		expect(pageSheetHead('Ch. 42', kp(1, 13, 14))).toBe('HIGHLIGHT · CH. 42 · P. 14–15');
 		expect(pageSheetHead('', kp(1, 0))).toBe('HIGHLIGHT · P. 1');
 		expect(pageSheetLine(kp(1, 0), Date.UTC(2026, 10, 7, 12))).toBe(
-			'MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB'
+			'MADE 4 NOV · A COPY ON THE WORKSTATION · 1.5 MB'
 		);
 	});
 });

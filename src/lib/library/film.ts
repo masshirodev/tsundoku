@@ -2,6 +2,7 @@ import type { SeriesEntry } from './series.ts';
 import { runtimeWords, type TmdbTitle } from './tmdb.ts';
 import { dayWords } from './surroundings.ts';
 import { dayKey } from './history.ts';
+import { bytes } from '../i18n/format.ts';
 
 /**
  * A film's screen, the pure part. A film is a series of one entry with no
@@ -112,11 +113,7 @@ export type FilmFile =
 	| { state: 'failed'; why: string }
 	| { state: 'here'; bytes: number; height: number | null };
 
-const size = (b: number | null) => {
-	if (!b || b <= 0) return '';
-	if (b >= 1e9) return `${(b / 1e9).toFixed(2)} GB`;
-	return `${Math.round(b / 1e6)} MB`;
-};
+const size = (b: number | null) => bytes(b ?? 0);
 
 /**
  * The DOWNLOAD row of a film: one file, so the row says

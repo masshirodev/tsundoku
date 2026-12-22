@@ -362,10 +362,10 @@ test('DOWNLOADS says what the app says, and REMOVE FILE is the app’s to do', a
 	app.waiting = 'limit';
 	await open(page, '/downloads');
 	const band = page.getByRole('status');
-	await expect(band.filter({ hasText: 'REACHED' })).toContainText('4.0 GB REACHED · 2 WAIT', {
+	await expect(band.filter({ hasText: 'REACHED' })).toContainText('4 GB REACHED · 2 WAIT', {
 		timeout: 60_000
 	});
-	await expect(band.filter({ hasText: 'REACHED' })).toContainText(/ABOUT .+ USED · 4\.0 GB LEFT/);
+	await expect(band.filter({ hasText: 'REACHED' })).toContainText(/ABOUT .+ USED · 4 GB LEFT/);
 	app.waiting = null;
 	await expect(band.filter({ hasText: 'REACHED' })).toHaveCount(0, { timeout: 60_000 });
 

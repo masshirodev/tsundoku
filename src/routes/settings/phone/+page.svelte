@@ -15,9 +15,8 @@
 		type KeepListRow
 	} from '$lib/app/keep';
 	import { kindName } from '$lib/i18n/kinds';
-	import { formatBytes } from '$lib/library/series';
 	import { KINDS, type Kind } from '$lib/library/kinds';
-	import { num } from '$lib/i18n/format';
+	import { bytes, num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { onMount } from 'svelte';
@@ -83,15 +82,15 @@
 	const kindWord = (k: string) =>
 		KINDS.includes(k as Kind) ? kindName(k as Kind) : k.toUpperCase();
 	const metaOf = (r: KeepListRow) =>
-		[kindWord(r.kind), unitCount(r.kept, r.unit), formatBytes(r.bytes)].filter(Boolean).join(' · ');
+		[kindWord(r.kind), unitCount(r.kept, r.unit), bytes(r.bytes)].filter(Boolean).join(' · ');
 	const copyLine = (r: KeepListRow) =>
 		r.paused
 			? m.keep_list_row_paused({ done: num(r.done), items: num(r.queued) })
 			: m.keep_list_row_copying({
 					done: num(r.done),
 					items: num(r.queued),
-					doneSize: formatBytes(r.qDone) || '0 B',
-					size: formatBytes(r.qBytes) || '0 B'
+					doneSize: bytes(r.qDone, { zero: '0 B' }),
+					size: bytes(r.qBytes, { zero: '0 B' })
 				});
 	/** A row opens its series where it is this computer's; another's is opened from SERVERS. */
 	const hrefOf = (r: KeepListRow) =>
@@ -167,10 +166,10 @@
 		{@const share = meter.limit > 0 ? Math.min(1, meter.kept / meter.limit) : 0}
 		<div class="meter" data-phone-meter>
 			<div class="big">
-				<span class="b">{formatBytes(meter.kept) || '0 B'}</span>
+				<span class="b">{bytes(meter.kept, { zero: '0 B' })}</span>
 				<span class="of"
 					>{meter.limit > 0
-						? m.keep_meter_of({ limit: formatBytes(meter.limit) })
+						? m.keep_meter_of({ limit: bytes(meter.limit) })
 						: m.keep_meter_of_none()}</span
 				>
 			</div>
@@ -180,8 +179,8 @@
 			{#if meter.free >= 0}
 				<div class="sub">
 					{tablet
-						? m.keep_meter_free_tablet({ free: formatBytes(meter.free) || '0 B' })
-						: m.keep_meter_free_phone({ free: formatBytes(meter.free) || '0 B' })}
+						? m.keep_meter_free_tablet({ free: bytes(meter.free, { zero: '0 B' }) })
+						: m.keep_meter_free_phone({ free: bytes(meter.free, { zero: '0 B' }) })}
 				</div>
 			{/if}
 			{#if meter.queue.waiting === 'limit'}
@@ -275,7 +274,7 @@
 							disabled={!pickedRows.length || busy}
 							onclick={removePicked}
 							>{m.keep_remove_n({ n: num(pickedRows.length) })}
-							<span class="n">{formatBytes(pickedBytes)}</span></button
+							<span class="n">{bytes(pickedBytes)}</span></button
 						>
 					</div>
 				{:else}
@@ -295,7 +294,7 @@
 							data-phone-remove-all
 							disabled={busy}
 							onclick={() => (askAll = true)}
-							>{m.keep_remove_all()} <span class="n">{formatBytes(meter.kept)}</span></button
+							>{m.keep_remove_all()} <span class="n">{bytes(meter.kept)}</span></button
 						>
 					</div>
 				{/if}
@@ -309,7 +308,7 @@
 				{
 					t: m.keep_remove_everything_count({
 						n: num(kept.length),
-						size: formatBytes(meter.kept) || '0 B'
+						size: bytes(meter.kept, { zero: '0 B' })
 					}),
 					strong: true
 				},
