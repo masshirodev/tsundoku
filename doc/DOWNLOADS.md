@@ -454,18 +454,22 @@ starts the fills and the keep lane all the same. What it leaves, the next start
 takes once it can.
 
 It walks the writers' folders only, never the library, which may be a NAS of a
-hundred thousand files, or OPFS, where a walk costs. The list, each with its
-writer, is `places()` in `partials.ts`: the downloads folder (chapters), the
-device's `autobackup` (its backup), `devices/tsundoku/Library/Novels` (novels),
-each episode series' and season's folder as `anime_series` and
-`series_season_facts` name them (episodes), `OPDS/` (a server's books), the
-covers folder and its `books`, `works`, `volumes`, `pages`, `episodes` (an
+hundred thousand files, or OPFS, where a walk costs, and in them it stats only
+a `.partial`, reading which names are folders off the folder's own listing. The
+list, each with its writer, is `places()` in `partials.ts`: the downloads
+folder (chapters), the device's `autobackup` (its backup),
+`devices/tsundoku/Library/Novels` (novels), the folders of each series with an
+episode in the download queue, its own and its seasons' as `anime_series` and
+`series_season_facts` name them (episodes: an episode's `.partial` lies only
+beside one the lane was downloading, which the queue keeps across a stop, so
+the rest of the library's anime is never walked), `OPDS/` (a server's books),
+the covers folder and its `books`, `works`, `volumes`, `pages`, `episodes` (an
 episode's picture and sprite), `seasons` and `comics` (an unpacked comic, a
-folder taken whole), `cover-pictures`, `backups` (snapshots), and the
-engine's store, its `icons` and the novel plugins'. A new writer is added
-there. Clips write `.part` and sweep their own (`sweepClips`, which never takes
-a clip `holdPart` holds), and a backup's mirror writes over its own `.partial`
-at its next run.
+folder taken whole), `cover-pictures`, `backups` (snapshots), and the engine's
+store, its `icons` and the novel plugins'. A new writer is added there. Clips
+write `.part` and sweep their own (`sweepClips`, which never takes a clip
+`holdPart` holds), and a backup's mirror writes over its own `.partial` at its
+next run.
 
 **The device's backup carries the library's own keys and URLs**, never the
 source's new ones, and a series' folder title is fixed at its first download

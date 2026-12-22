@@ -62,11 +62,14 @@ function put(path: string, ago: number, folder = false): string {
 
 beforeEach(() => {
 	for (const d of readdirSync(work)) rmSync(join(work, d), { recursive: true, force: true });
-	getDb().exec(`DELETE FROM anime_series; DELETE FROM series_season_facts; DELETE FROM series;`);
+	getDb().exec(
+		`DELETE FROM download_queue; DELETE FROM entries; DELETE FROM anime_series;
+		DELETE FROM series_season_facts; DELETE FROM series;`
+	);
 });
 
-/** An episode's series folder, as the episode lane records it. */
-function animeFolder(folder: string, season?: string): void {
+/** An episode's series folder, as the episode lane records it; answers the series. */
+function animeFolder(folder: string, season?: string): number {
 	const db = getDb();
 	const root = ensureRoot(db, 'Anime', join(lib, 'Anime'), false);
 	const id = db
@@ -80,6 +83,22 @@ function animeFolder(folder: string, season?: string): void {
 			id,
 			season
 		);
+	return id;
+}
+
+/** One episode of series [id] in the download queue, as the episode lane leaves it at a stop. */
+function queueEpisode(id: number): void {
+	const db = getDb();
+	const entry = db
+		.prepare(
+			`INSERT INTO entries (series_id, position, label, added_at, season, source_url)
+			VALUES (?, 1, 'E1', 1, 2, '/e1')`
+		)
+		.run(id).lastInsertRowid as number;
+	db.prepare(
+		`INSERT INTO download_queue (entry_id, series_id, position, state, queued_at)
+		VALUES (?, ?, 1, 'downloading', 1)`
+	).run(entry, id);
 }
 
 const sweep = (on: 'self' | 'web' | 'local' = 'self') =>
@@ -87,7 +106,7 @@ const sweep = (on: 'self' | 'web' | 'local' = 'self') =>
 
 describe('every writer’s folder and name', () => {
 	it('takes a stale one of each writer on a computer, and leaves what is whole', () => {
-		animeFolder('Anime/A Made Up Show', 'Anime/A Made Up Show S2');
+		queueEpisode(animeFolder('Anime/A Made Up Show', 'Anime/A Made Up Show S2'));
 		const dev = join(lib, 'devices', 'tsundoku');
 		const stale = [
 			join(dev, 'Mihon', 'downloads', 'Src (EN)', 'A Strip', 'Ch. 1.cbz.partial'),
@@ -158,6 +177,27 @@ describe('every writer’s folder and name', () => {
 		];
 		expect(sweep()).toEqual([]);
 		expect(left.every(existsSync)).toBe(true);
+	});
+
+	it('looks for an episode’s only in a series with one queued, never in the rest of the anime', () => {
+		queueEpisode(animeFolder('Anime/A Queued Show'));
+		animeFolder('Anime/A Kept Show', 'Anime/A Kept Show S2');
+		const taken = put(
+			join(lib, 'Anime', 'A Queued Show', 'Season 01', 'S01E01.mkv.partial'),
+			2 * HOUR
+		);
+		const left = [
+			put(join(lib, 'Anime', 'A Kept Show', 'Season 01', 'S01E01.mkv.partial'), 2 * HOUR),
+			put(join(lib, 'Anime', 'A Kept Show S2', 'Season 02', 'S02E01.mkv.partial'), 2 * HOUR)
+		];
+		expect(sweep()).toEqual([taken]);
+		expect(left.every(existsSync)).toBe(true);
+		// Not walked at all: no place holds the unqueued series' folders.
+		const unqueued = [join(lib, 'Anime', 'A Kept Show'), join(lib, 'Anime', 'A Kept Show S2')];
+		const into = partials
+			.places(getDb())
+			.filter((p) => unqueued.some((d) => d === p.dir || d.startsWith(`${p.dir}/`)));
+		expect(into).toEqual([]);
 	});
 
 	it('takes every one in a tab, the server being the only writer, but its downloads folder', () => {

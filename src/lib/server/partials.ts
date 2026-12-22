@@ -1,13 +1,15 @@
 import type Database from 'better-sqlite3';
-import { lstatSync, readdirSync, rmSync } from 'node:fs';
+import { lstatSync, readdirSync, rmSync, type Dirent } from 'node:fs';
 import { getDb } from './db.ts';
 import { dataPaths, coverPicturesArea } from './data-dirs.ts';
 import { downloadsFolder } from './downloaded.ts';
 import { edition, hasDisk } from './edition.ts';
 import { TSUNDOKU_DEVICE } from './engine/device.ts';
+import { queueOf } from './engine/queue.ts';
 import { join } from './fspath.ts';
 import { libraryRoot } from './import/index.ts';
 import type { Edition } from '../library/start.ts';
+import { SOURCE_KINDS } from '../library/kinds.ts';
 
 /**
  * The one sweep of what a stopped process was writing (doc/DOWNLOADS.md,
@@ -59,7 +61,7 @@ const downloadsPlace = (): Place => ({
 	downloads: true
 });
 
-/** Every writer's folder; [db] says where episodes went, which only the library's rows know. */
+/** Every writer's folder; [db] says where the queued episodes go, which only the library's rows know. */
 export function places(db: Database.Database = getDb()): Place[] {
 	const d = dataPaths();
 	const library = libraryRoot();
@@ -71,14 +73,21 @@ export function places(db: Database.Database = getDb()): Place[] {
 		deep,
 		pid
 	});
-	const episodes = (
-		db
-			.prepare(
-				`SELECT folder FROM anime_series WHERE folder != ''
-				UNION SELECT folder FROM series_season_facts WHERE COALESCE(folder, '') != ''`
-			)
-			.all() as { folder: string }[]
-	).map((r) => place('anime/download.ts: an episode', join(library, r.folder), true));
+	// An episode's `.partial` lies only beside one the lane was downloading, which
+	// the queue keeps across a stop (`recover`), so only those series' folders are
+	// looked in, and never the rest of the library's anime. The folders are every
+	// one `episodePlace` may answer for the series, read without its writes.
+	const queued = [...new Set(queueOf(SOURCE_KINDS.aniyomi, db).map((r) => r.seriesId))];
+	const folderOf = db.prepare(
+		`SELECT folder FROM anime_series WHERE series_id = ? AND folder != ''
+		UNION SELECT folder FROM series_season_facts
+		WHERE series_id = ? AND COALESCE(folder, '') != ''`
+	);
+	const episodes = [
+		...new Set(
+			queued.flatMap((id) => (folderOf.all(id, id) as { folder: string }[]).map((r) => r.folder))
+		)
+	].map((folder) => place('anime/download.ts: an episode', join(library, folder), true));
 	return [
 		downloadsPlace(),
 		place('engine/worker.ts: the device backup', join(device, 'Mihon', 'autobackup')),
@@ -145,25 +154,26 @@ function gone(name: string, at: number, place: Place, s: Sweep): boolean {
 export function sweepPlace(place: Place, s: Sweep): string[] {
 	const taken: string[] = [];
 	const walk = (dir: string) => {
-		let names: string[];
+		let entries: Dirent[];
 		try {
-			names = readdirSync(dir);
+			entries = readdirSync(dir, { withFileTypes: true });
 		} catch {
 			return; // Not made yet, or not a folder.
 		}
-		for (const name of names) {
+		// Only a `.partial` is stat'd: the folder's own listing says which are folders.
+		for (const entry of entries) {
+			const name = entry.name;
 			const path = join(dir, name);
 			// One file the process can't take (a read-only share, a file a container
 			// left as root, EBUSY on a share) costs itself only: a start never fails on it.
 			try {
-				const st = lstatSync(path, { throwIfNoEntry: false });
-				if (!st) continue;
 				if (isPartial(name)) {
-					if (gone(name, st.mtimeMs, place, s)) {
+					const st = lstatSync(path, { throwIfNoEntry: false });
+					if (st && gone(name, st.mtimeMs, place, s)) {
 						rmSync(path, { recursive: true, force: true });
 						taken.push(path);
 					}
-				} else if (place.deep && st.isDirectory()) walk(path);
+				} else if (place.deep && entry.isDirectory()) walk(path);
 			} catch (e) {
 				console.warn(
 					`[downloads] left ${path}, half-written by ${place.writer}: ${(e as Error).message}`
