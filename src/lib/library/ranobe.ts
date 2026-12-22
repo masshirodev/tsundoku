@@ -1,6 +1,7 @@
 import type { Kind } from './types.ts';
 import { kindFacts } from './kinds.ts';
 import { m as say } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
 
 /**
  * Ranobe, the reading tracker tsundoku sends progress to, the pure part
@@ -339,7 +340,7 @@ export function unitsLabel(units: Record<string, number>): string {
 			const ib = order.indexOf(b);
 			return (ia < 0 ? 9 : ia) - (ib < 0 ? 9 : ib);
 		})
-		.map(([t, n]) => `${n.toLocaleString('en')} ${t.toUpperCase()}${n === 1 ? '' : 'S'}`)
+		.map(([t, n]) => `${num(n)} ${t.toUpperCase()}${n === 1 ? '' : 'S'}`)
 		.join(' · ');
 }
 
@@ -464,9 +465,7 @@ export function unitLabel(u: string | { type: string; number: string }): string 
 export function remoteLine(r: NonNullable<RanobeFacts['remote']>): string {
 	return [
 		r.status ? r.status.replace(/_/g, ' ').toUpperCase() : '',
-		r.progress
-			? `${unitLabel(r.progress)}${r.progress.of ? ` OF ${r.progress.of.toLocaleString('en')}` : ''}`
-			: '',
+		r.progress ? `${unitLabel(r.progress)}${r.progress.of ? ` OF ${num(r.progress.of)}` : ''}` : '',
 		r.rating ? String(r.rating) : '',
 		r.favourite ? 'FAV' : ''
 	]

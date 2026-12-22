@@ -2,7 +2,7 @@ import type { Kind } from '../library/types.ts';
 import type { MihonBackup } from './mihon-backup.ts';
 import { categoryEffect, type MihonPlan } from './mihon-plan.ts';
 import type { PlannedSeries } from './plan.ts';
-import { bytes, clockWord, dateWords } from '../i18n/format.ts';
+import { bytes, clockWord, dateWords, num } from '../i18n/format.ts';
 
 /**
  * IMPORT A BACKUP's preview (doc/IMPORT-BACKUP.md): what a backup holds,
@@ -288,5 +288,5 @@ export function took(ms: number): string {
 	return s >= 60 ? `${Math.floor(s / 60)} MIN ${s % 60} S` : `${s} S`;
 }
 
-/** 1,234 */
-export const n = (v: number): string => v.toLocaleString('en-US');
+/** 1,234, and 1.234 in Portuguese: format.ts' `num`. */
+export const n = num;

@@ -20,6 +20,9 @@ import {
 	tabLocale
 } from '$lib/i18n/locale';
 import { bytes, dateWords, decimal, monthWord, num, upper } from '$lib/i18n/format';
+import { count as downloadsCount } from '$lib/library/downloads';
+import { n as previewN } from '$lib/import/backup-preview';
+import { remoteLine, unitsLabel } from '$lib/library/ranobe';
 import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
 import { dayWords } from '$lib/library/surroundings';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
@@ -2359,6 +2362,26 @@ describe('sizes and days in the reader’s language', () => {
 		expect(pt).toEqual(en.map((s) => s.replace('.', ',')));
 		// toFixed's rounding, not Intl's: 1.15 is stored a little under it.
 		expect(both(() => decimal(1.15, 1))).toEqual({ pt: '1,1', en: '1.1' });
+	});
+
+	it('a count is the language’s at every copy that made its own', () => {
+		expect(both(() => labelCount(1234))).toEqual({ pt: '1.234', en: '1,234' });
+		expect(both(() => downloadsCount(2316))).toEqual({ pt: '2.316', en: '2,316' });
+		expect(both(() => previewN(1234))).toEqual({ pt: '1.234', en: '1,234' });
+		expect(both(() => unitsLabel({ chapter: 1470, volume: 1 }))).toEqual({
+			pt: '1 VOLUME · 1.470 CHAPTERS',
+			en: '1 VOLUME · 1,470 CHAPTERS'
+		});
+		const remote = {
+			status: 'reading',
+			progress: { type: 'chapter', number: '12', of: 1200 },
+			rating: null,
+			favourite: false
+		};
+		expect(both(() => remoteLine(remote))).toEqual({
+			pt: 'READING · CH. 12 OF 1.200',
+			en: 'READING · CH. 12 OF 1,200'
+		});
 	});
 
 	it('a film’s day and the filters’ SINCE read their month in the language', () => {

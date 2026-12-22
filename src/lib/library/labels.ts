@@ -16,10 +16,8 @@ import { kindName, unitWords } from '../i18n/kinds.ts';
  */
 export const kindLabel = (kind: Kind) => kind.toUpperCase();
 
-/** 1,284 -- counts are grouped, never abbreviated; 1.284 in Portuguese. */
-export function count(n: number): string {
-	return num(n);
-}
+/** 1,284 -- counts are grouped, never abbreviated; 1.284 in Portuguese (format.ts' `num`). */
+export const count = num;
 
 export function progress(item: Pick<SeriesCard, 'entryCount' | 'readCount'>): number {
 	if (item.entryCount <= 0) return 0;

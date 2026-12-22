@@ -43,6 +43,7 @@ import * as queue from './queue.ts';
 import { resolveBook, resolveSeries } from './worker.ts';
 import { bookOrigins, entryOriginSql, seriesHolding } from '../season-facts.ts';
 import { keepOrPromote } from '../browsing.ts';
+import { num } from '../../i18n/format.ts';
 import type {
 	Queue,
 	QueueSummary,
@@ -477,7 +478,7 @@ export function asHits(
 			? {
 					kind: 'in-library',
 					seriesId: mine.id,
-					meta: `${mine.have.toLocaleString('en-US')} OF ${mine.total.toLocaleString('en-US')} DOWNLOADED`,
+					meta: `${num(mine.have)} OF ${num(mine.total)} DOWNLOADED`,
 					hidden: !!mine.hidden
 				}
 			: other && other !== sourceId

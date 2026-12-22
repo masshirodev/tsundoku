@@ -450,8 +450,8 @@ export function queueCounts(v: QueueView): { queued: number; failed: number; ser
 	return { queued: v.queued, failed: v.failures.length, series: v.groups.length };
 }
 
-/** "2,316", the cell's second line: 2.316 in Portuguese. */
-export const count = (n: number) => num(n);
+/** "2,316", the cell's second line: 2.316 in Portuguese (format.ts' `num`). */
+export const count = num;
 
 // ---- the series screen's DOWNLOAD row ---------------------------------------------------
 
