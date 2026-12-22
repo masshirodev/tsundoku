@@ -190,6 +190,38 @@ describe('one shell for every lane', () => {
 		l.wake();
 		await vi.advanceTimersByTimeAsync(0);
 		expect(passes).toBe(2);
+
+		// Woken during a pass: the next starts as it ends, not a tick later.
+		let finish = () => {};
+		let held = 0;
+		const h = lane.startLane({
+			name: 'woken while busy',
+			recover: () => {},
+			pass: () => {
+				held++;
+				return held === 1 ? new Promise<void>((r) => (finish = r)) : Promise.resolve();
+			}
+		});
+		stops.push(h.stop);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(held).toBe(1);
+		h.wake();
+		finish();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(held).toBe(2);
+	});
+
+	it('wake before the first tick brings the first pass forward', async () => {
+		let passes = 0;
+		const l = lane.startLane({
+			name: 'woken early',
+			recover: () => {},
+			pass: async () => void passes++
+		});
+		stops.push(l.stop);
+		l.wake();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(passes).toBe(1);
 	});
 });
 
