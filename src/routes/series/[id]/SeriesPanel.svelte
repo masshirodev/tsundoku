@@ -50,10 +50,11 @@
 	import { coverSrc, tagHref, readHref, seriesHref, withParam } from '$lib/library/links';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import { tagSearchHref } from '$lib/library/tag-search';
-	import { invalidateAll } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { postAction, saves, type FailedSave } from '$lib/saves.svelte';
-	import { seriesSaves } from '$lib/serial-saves';
+	import { formSave, saveAction, saves, type FailedSave } from '$lib/saves.svelte';
+	import { forget } from '$lib/cache/sweep';
+	import { seriesSaves, type Saved } from '$lib/serial-saves';
 	import type { Rating } from '$lib/library/types';
 	import type { BookEditions } from '$lib/server/editions';
 	import { baseToEdition, langName } from '$lib/library/editions';
@@ -405,9 +406,26 @@
 	const hid: SubmitFunction = () => {
 		// The same form UNHIDEs a hidden series, which must not take a name away.
 		const hiding = !series.hidden;
+		const id = series.id;
+		const entries = series.entries.map((e) => e.id);
+		// Taken now, as `rate`'s: the facts and the address are the tap's series.
+		const asked = facts();
+		const url = `${actionBase}?/hide`;
+		const settle = hiding ? formSave(`hide:${id}`) : null;
 		return async ({ result, update }) => {
+			const saved = settle ? await settle(result, url, { on: '1' }, asked) : false;
+			if (saved === 'queued') {
+				// Waits on the device (doc/OFFLINE.md, "Saves on it"), and the
+				// device takes the series off now: its kept copies go, and the
+				// screen leaves as a hidden series' does with reveal off.
+				await forget({ series: [id], entries });
+				saves.unname([id]);
+				onhidden?.();
+				await goto(resolve('/'));
+				return;
+			}
 			if (hiding && (result.type === 'success' || result.type === 'redirect')) {
-				saves.unname([series.id]);
+				saves.unname([id]);
 				onhidden?.();
 			}
 			await settleReplacing({ result, update });
@@ -742,8 +760,23 @@
 	const formerUntil = $derived(move?.former ? dateWords(move.former.until) : '');
 	let ratingNow = $state<Rating | null>(null);
 	let favNow = $state<boolean | null>(null);
-	const rating = $derived(ratingNow ?? series.rating);
-	const favourite = $derived(favNow ?? series.favourite);
+	/**
+	 * A value waiting on the device to be sent (doc/OFFLINE.md, "Saves on it"):
+	 * drawn, dashed, after a reload or in another tab too, where the local
+	 * values are gone.
+	 */
+	const ratingWaits = $derived(saves.waitingValue(`rating:${series.id}`));
+	const favWaits = $derived(saves.waitingValue(`fav:${series.id}`));
+	const rating = $derived(
+		ratingNow ?? (ratingWaits ? (Number(ratingWaits.rating) as Rating) : series.rating)
+	);
+	const favourite = $derived(favNow ?? (favWaits ? favWaits.on === '1' : series.favourite));
+	/** Who may leave a save waiting on this device: never a hidden series, reveal or incognito. */
+	const facts = () => ({
+		hidden: series.hidden,
+		reveal: page.data.reveal === true,
+		incognito: page.data.incognito === true
+	});
 	/**
 	 * FAV and the rating save one at a time per series, the last tap winning
 	 * (`serial-saves.ts`, doc/SERIES.md, "FAV and the rating"). The local
@@ -773,11 +806,19 @@
 	async function saveInTurn(
 		key: string,
 		id: number,
-		save: () => Promise<boolean>,
+		save: () => Promise<Saved>,
 		failed: () => Omit<FailedSave, 'key' | 'retry'>,
 		clear: () => void,
 		stored: () => boolean
 	) {
+		/** Its band while it waits on the device: RETRY sends now, and its end lets go of the value. */
+		const waiting = (): FailedSave => ({
+			...failed(),
+			key,
+			waits: true,
+			retry: () => saves.sendNow(key),
+			done: clear
+		});
 		saves.clear(key);
 		const turn = await turns.run(key, save);
 		if (!turn.latest) return;
@@ -792,15 +833,23 @@
 		// A newer tap came during the reload, or the screen is another series': theirs now.
 		// Not `pending()`: that is true of an older turn still reloading too.
 		if (turn.newer() || series.id !== id) return;
+		if (turn.ok) return clear();
+		// It waits on the device: the value stands, with its band, until it is sent.
+		if (turn.queued) return saves.fail(waiting());
 		// A failed save of the value already stored (FAV, then FAV again,
 		// both lost) leaves nothing unsaved and no band to show.
-		if (turn.ok || stored()) return clear();
+		if (stored()) return clear();
 		saves.fail({
 			...failed(),
 			key,
 			// RETRY (and the nudge) wait their turn too; a tap meanwhile clears the band.
 			retry: async () => {
 				const again = await turns.run(key, save);
+				if (again.queued && again.latest) {
+					turns.settle(key);
+					if (!again.newer() && series.id === id) saves.fail(waiting());
+					return false;
+				}
 				if (!again.latest) return again.ok;
 				try {
 					if (again.ok) await invalidateAll();
@@ -821,7 +870,7 @@
 		void saveInTurn(
 			key,
 			id,
-			() => postAction(url, { rating: String(n) }),
+			() => saveAction(key, url, { rating: String(n) }, facts()),
 			() => ({
 				what: `RATING ${n} NOT SAVED`,
 				putBackLabel: `PUT BACK ${series.rating}`,
@@ -840,7 +889,7 @@
 		void saveInTurn(
 			key,
 			id,
-			() => postAction(url, { on: on ? '1' : '0' }),
+			() => saveAction(key, url, { on: on ? '1' : '0' }, facts()),
 			() => ({
 				what: on ? 'FAV NOT SAVED' : 'UNFAV NOT SAVED',
 				putBackLabel: series.favourite ? 'PUT BACK · FAV' : 'PUT BACK · NOT FAV',

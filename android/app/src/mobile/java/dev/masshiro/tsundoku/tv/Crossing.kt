@@ -107,3 +107,89 @@ class OpenCalls : Closeable {
 		}
 	}
 }
+
+/**
+ * The engine's side of a hang-up ([OpenCalls] is the app's): the calls being
+ * served, each with the thread serving it and a way to see that whoever asked
+ * has gone. A thread of its own asks each, every [periodMs], and interrupts the
+ * thread of one whose caller has gone, so the call ends at its next step instead
+ * of running on to its end for nobody. An interrupt wakes a wait, a sleep or a
+ * future at once; a read of a site that is blocked still ends only at its
+ * client's own time limit.
+ *
+ * A call's thread is a pool's, and takes the next call once this one ends: a
+ * call is marked ended and interrupted under one lock, so the next one on the
+ * same thread is never interrupted for it. No Android here ([gone] is passed
+ * in), so CrossingTest runs all of it.
+ */
+class HungUpWatch(private val periodMs: Long) : Closeable {
+	private class Served(val thread: Thread, val gone: () -> Boolean) {
+		var told = false
+	}
+
+	private val served = HashSet<Served>()
+
+	@Volatile private var closed = false
+
+	private val looker =
+		Thread(
+			Runnable {
+				while (!closed) {
+					try {
+						Thread.sleep(periodMs)
+					} catch (_: InterruptedException) {
+						break
+					}
+					look()
+				}
+			},
+			NAME
+		).apply {
+			isDaemon = true
+			start()
+		}
+
+	/**
+	 * Runs [call] on this thread, which is interrupted if [gone] says so before
+	 * it ends. Begin it once the call's own words are read: before that, a caller
+	 * that has gone is already a read cut short.
+	 */
+	fun <T> during(gone: () -> Boolean, call: () -> T): T {
+		val one = Served(Thread.currentThread(), gone)
+		synchronized(served) { served += one }
+		try {
+			return call()
+		} finally {
+			synchronized(served) {
+				served -= one
+				// An interrupt meant for this call, not yet seen, must not reach the next.
+				Thread.interrupted()
+			}
+		}
+	}
+
+	private fun look() {
+		val now = synchronized(served) { served.filter { !it.told } }
+		for (one in now) {
+			// Asked outside the lock: a poll of a socket is quick, but not free.
+			if (!runCatching { one.gone() }.getOrDefault(false)) continue
+			synchronized(served) {
+				if (one in served) {
+					one.told = true
+					one.thread.interrupt()
+				}
+			}
+		}
+	}
+
+	/** Stops looking, and waits for the thread that looked. */
+	override fun close() {
+		closed = true
+		looker.interrupt()
+		looker.join()
+	}
+
+	companion object {
+		const val NAME = "tsundoku-hung-up-calls"
+	}
+}

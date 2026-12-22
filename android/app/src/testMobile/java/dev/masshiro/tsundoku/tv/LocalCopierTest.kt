@@ -12,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Base64
 import java.util.zip.ZipFile
 
@@ -29,6 +30,10 @@ class LocalCopierTest {
 	private var list: () -> String = { listed("http://engine.tsundoku.invalid/image/a", "http://127.0.0.1:8080/image/b") }
 	private var page: (String) -> String = { frame(200, jpeg(it.last())) }
 	private var site: (String) -> String = { frame(200, jpeg('s')) }
+
+	/** What the copier does to put the chapter on the disk: the real sync, unless a case says otherwise. */
+	private var synced: (FileOutputStream) -> Unit = { it.fd.sync() }
+	private var syncs = 0
 	private lateinit var part: File
 
 	private fun jpeg(n: Char) = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xe0.toByte()) + ByteArray(3000) { n.code.toByte() }
@@ -49,6 +54,10 @@ class LocalCopierTest {
 			site = { head, _ ->
 				outside += head
 				site(head)
+			},
+			sync = {
+				syncs++
+				synced(it)
 			}
 		)
 	private val fetch =
@@ -174,5 +183,39 @@ class LocalCopierTest {
 		assertEquals("jxl", LocalCopier.imageType(bytes(0xff, 0x0a)))
 		assertEquals(null, LocalCopier.imageType("....ftypisom....".toByteArray()))
 		assertEquals(null, LocalCopier.imageType(ByteArray(0)))
+	}
+	@Test
+	fun `the chapter is whole on the disk when it is synced, before it is closed`() {
+		var onDisk: List<String>? = null
+		var info: String? = null
+		var stillOpen = false
+		synced = { out ->
+			stillOpen = out.fd.valid()
+			out.fd.sync()
+			// What a power cut right now would leave: read back from the file, not the stream.
+			ZipFile(part).use { zip ->
+				onDisk = zip.entries().asSequence().map { it.name }.toList()
+				info = String(zip.getInputStream(zip.getEntry("ComicInfo.xml")).readBytes())
+			}
+		}
+		assertTrue(copy() is Result.Done)
+		assertEquals(1, syncs)
+		assertTrue("synced before it was closed", stillOpen)
+		assertEquals(listOf("001.jpg", "002.jpg", "ComicInfo.xml"), onDisk)
+		assertEquals(fetch.info, info)
+	}
+
+	@Test
+	fun `a chapter cancelled or failed is never synced`() {
+		assertEquals(Result.Cancelled, copy { asked.size >= 2 })
+		page = { frame(200, "<!DOCTYPE html>".toByteArray()) }
+		assertEquals(Result.Failed(KeepQueue.REASON_ERROR), copy())
+		assertEquals(0, syncs)
+	}
+
+	@Test
+	fun `a sync the disk refuses is a failed try, not a chapter`() {
+		synced = { throw java.io.SyncFailedException("sync failed") }
+		assertEquals(Result.Failed(KeepQueue.REASON_ERROR), copy())
 	}
 }

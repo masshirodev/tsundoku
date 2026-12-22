@@ -350,7 +350,14 @@ test('a FINISH the last visit kept is not logged again when the episode is watch
 		const event = (await opened).postDataJSON() as { entryId: number };
 		// As a tab closed on the episode's last second leaves it (src/lib/cache/pending.ts).
 		await page.evaluate((e) => {
-			const body = JSON.stringify({ ...e, kind: 'finish', page: 59, at: Date.now() });
+			const body = JSON.stringify({
+				...e,
+				// An id of its own: the open's id again is a repeat the workstation records once.
+				id: 'kept-finish',
+				kind: 'finish',
+				page: 59,
+				at: Date.now()
+			});
 			localStorage.setItem('tsundoku.pending', JSON.stringify([body]));
 		}, event);
 		await page.reload();

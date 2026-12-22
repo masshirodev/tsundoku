@@ -18,6 +18,7 @@ vi.mock('$app/state', () => state);
 
 const { pollWhileVisible, refreshInBackground, refreshUnlessLeaving } =
 	await import('$lib/refresh');
+const { poll } = await import('$lib/net/poll');
 
 beforeEach(() => {
 	nav.invalidate.mockClear();
@@ -153,6 +154,62 @@ describe('pollWhileVisible', () => {
 		await vi.advanceTimersByTimeAsync(3000);
 		expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
 		stop();
+	});
+
+	it('poll: past maxMs it asks nothing more and says so once', async () => {
+		const ask = vi.fn(async () => {});
+		const onEnd = vi.fn();
+		poll(ask, { everyMs: 1000, maxMs: 3500, onEnd });
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(ask).toHaveBeenCalledTimes(3);
+		expect(onEnd).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(ask).toHaveBeenCalledTimes(3);
+		expect(onEnd).toHaveBeenCalledOnce();
+		// Ended: a tab shown again asks nothing, and no listener is left behind.
+		show('visible');
+		expect(ask).toHaveBeenCalledTimes(3);
+		expect(doc.listeners.size).toBe(0);
+	});
+
+	it('poll: a wait whose time ran out while hidden ends when shown, without asking', async () => {
+		const ask = vi.fn(async () => {});
+		const onEnd = vi.fn();
+		poll(ask, { everyMs: 1000, maxMs: 2500, onEnd });
+		show('hidden');
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(ask).not.toHaveBeenCalled();
+		show('visible');
+		expect(ask).not.toHaveBeenCalled();
+		expect(onEnd).toHaveBeenCalledOnce();
+	});
+
+	it('poll: with pauseHidden off it asks from a hidden tab too, and listens to nothing', async () => {
+		const ask = vi.fn(async () => {});
+		const stop = poll(ask, { everyMs: 1000, pauseHidden: false });
+		expect(doc.listeners.size).toBe(0);
+		show('hidden');
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(ask).toHaveBeenCalledTimes(3);
+		stop();
+		await vi.advanceTimersByTimeAsync(3000);
+		expect(ask).toHaveBeenCalledTimes(3);
+	});
+
+	it('poll: atOnce asks as it starts, and refresh runs after each answer', async () => {
+		const order: string[] = [];
+		const stop = poll(
+			async () => {
+				order.push('ask');
+			},
+			{ everyMs: 1000, atOnce: true, refresh: 'background' }
+		);
+		nav.invalidateAll.mockImplementation(async () => void order.push('refresh'));
+		expect(order).toEqual(['ask']);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(order).toEqual(['ask', 'refresh', 'ask', 'refresh']);
+		stop();
+		nav.invalidateAll.mockImplementation(async () => {});
 	});
 });
 

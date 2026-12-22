@@ -869,8 +869,10 @@ const queued = (page: Page) =>
 					covers?: { key: string; body: Record<string, unknown> }[];
 				}[]
 			>((ok) => {
-				const r = indexedDB.open('tsundoku.highlights-queue', 1);
-				r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'key' });
+				const r = indexedDB.open('tsundoku.highlights-queue', 2);
+				r.onupgradeneeded = () =>
+					r.result.objectStoreNames.contains('items') ||
+					r.result.createObjectStore('items', { keyPath: 'key' });
 				r.onsuccess = () => {
 					const q = r.result.transaction('items').objectStore('items').getAll();
 					q.onsuccess = () => {

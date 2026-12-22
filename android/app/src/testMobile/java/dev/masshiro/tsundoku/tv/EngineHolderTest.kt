@@ -2,12 +2,15 @@ package dev.masshiro.tsundoku.tv
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -195,5 +198,157 @@ class EngineHolderTest {
 		assertEquals(listOf(EngineHolder.LEFT), said)
 		go.countDown()
 		assertEquals("200 by 0", stays.get(5, TimeUnit.SECONDS))
+	}
+	// ---- the engine's own start, in the process it runs in (StartOnce) ------------------------------
+
+	private val good = "{\"ok\":true,\"ms\":12}"
+
+	/** A start on a thread of its own, as EngineHere's, counting how often it ran. */
+	private fun once(starts: AtomicInteger, answer: (Int) -> String) =
+		StartOnce({ threads.execute(it) }, { answer(starts.getAndIncrement()) }, ::startedWell)
+
+	@Test
+	fun `a start that answered an error is forgotten, and the next call starts it again`() {
+		val starts = AtomicInteger()
+		val once = once(starts) { if (it == 0) "{\"error\":\"java.io.IOException: No space left on device\"}" else good }
+		assertEquals(EngineHolder.ABSENT, once.await())
+		assertNull(once.await())
+		assertEquals(2, starts.get())
+	}
+
+	@Test
+	fun `a start that threw is forgotten too, and the next call starts it again`() {
+		val starts = AtomicInteger()
+		val once = once(starts) { if (it == 0) throw IllegalStateException("half an import") else good }
+		assertEquals(EngineHolder.ABSENT, once.await())
+		assertNull(once.await())
+		assertEquals(2, starts.get())
+	}
+
+	@Test
+	fun `a start that answered well is never run again`() {
+		val starts = AtomicInteger()
+		val once = once(starts) { good }
+		repeat(5) { assertNull(once.await()) }
+		assertEquals(1, starts.get())
+	}
+
+	@Test
+	fun `twenty calls during one start run one start`() {
+		val starts = AtomicInteger()
+		val go = CountDownLatch(1)
+		val once =
+			once(starts) {
+				go.await()
+				good
+			}
+		val calls = (1..20).map { threads.submit<String?> { once.await() } }
+		Thread.sleep(100)
+		go.countDown()
+		for (c in calls) assertNull(c.get(5, TimeUnit.SECONDS))
+		assertEquals(1, starts.get())
+	}
+
+	@Test
+	fun `a caller interrupted while it waits answers LEFT, keeps its interrupt, and the start goes on for the rest`() {
+		val starts = AtomicInteger()
+		val go = CountDownLatch(1)
+		val once =
+			once(starts) {
+				go.await()
+				good
+			}
+		val said = CopyOnWriteArrayList<String?>()
+		var stillInterrupted = false
+		val leaves =
+			Thread {
+				said += once.await()
+				stillInterrupted = Thread.currentThread().isInterrupted
+			}
+		leaves.start()
+		while (starts.get() == 0) Thread.sleep(5)
+		val stays = threads.submit<String?> { once.await() }
+		leaves.interrupt()
+		leaves.join(5_000)
+		assertEquals(listOf(EngineHolder.LEFT), said)
+		assertTrue("its interrupt is its caller's to see", stillInterrupted)
+		go.countDown()
+		assertNull("the start was not cut by it", stays.get(5, TimeUnit.SECONDS))
+		assertNull(once.await())
+		assertEquals(1, starts.get())
+	}
+
+	@Test
+	fun `a slow caller of a failed start does not forget the good one started after it`() {
+		val starts = AtomicInteger()
+		val slow = CountDownLatch(1)
+		var slowThread: Thread? = null
+		val once =
+			StartOnce({ threads.execute(it) }, { if (starts.getAndIncrement() == 0) "{\"error\":\"full\"}" else good }) { answer ->
+				// The slow caller judges the failed start late, after a good one has replaced it.
+				if (Thread.currentThread() === slowThread) slow.await()
+				startedWell(answer)
+			}
+		val lateSaid = CopyOnWriteArrayList<String?>()
+		val late =
+			Thread { lateSaid += once.await() }.also {
+				slowThread = it
+				it.start()
+			}
+		while (starts.get() == 0) Thread.sleep(5)
+		assertEquals(EngineHolder.ABSENT, once.await())
+		assertNull(once.await())
+		slow.countDown()
+		late.join(5_000)
+		assertEquals(listOf(EngineHolder.ABSENT), lateSaid)
+		assertNull(once.await())
+		assertEquals("the good start is still the one", 2, starts.get())
+	}
+
+	@Test
+	fun `a start that could not be begun is an engine that did not start, and the next call begins it again`() {
+		var refuse = true
+		val starts = AtomicInteger()
+		val once =
+			StartOnce(
+				{ if (refuse) throw RejectedExecutionException("shut down") else threads.execute(it) },
+				{
+					starts.incrementAndGet()
+					good
+				},
+				::startedWell
+			)
+		// Asked on a thread of the test's, so a start nobody runs is a red, not a wait for ever.
+		assertEquals(EngineHolder.ABSENT, threads.submit<String?> { once.await() }.get(5, TimeUnit.SECONDS))
+		refuse = false
+		assertNull(threads.submit<String?> { once.await() }.get(5, TimeUnit.SECONDS))
+		assertEquals(1, starts.get())
+	}
+
+	@Test
+	fun `a start answered well is an object saying ok, and anything else is not`() {
+		assertTrue(startedWell(good))
+		assertTrue(startedWell("{\"ok\":true}"))
+		for (said in listOf("{\"error\":\"x\"}", "{\"ok\":false}", "{\"ok\":\"true\"}", "{\"ok\":1}", "", "ok", "[true]", "null", "{\"ms\":3}"))
+			assertFalse(said, startedWell(said))
+	}
+
+	@Test
+	fun `a caller interrupted while the engine's process is awaited keeps its interrupt too`() {
+		onBind = { _, _ -> true }
+		val holder = holder()
+		var said: String? = null
+		var stillInterrupted = false
+		val leaves =
+			Thread {
+				said = holder.call(::ask)
+				stillInterrupted = Thread.currentThread().isInterrupted
+			}
+		leaves.start()
+		while (attempts.isEmpty()) Thread.sleep(5)
+		leaves.interrupt()
+		leaves.join(5_000)
+		assertEquals(EngineHolder.LEFT, said)
+		assertTrue(stillInterrupted)
 	}
 }

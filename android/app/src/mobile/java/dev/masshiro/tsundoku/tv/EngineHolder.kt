@@ -1,8 +1,11 @@
 package dev.masshiro.tsundoku.tv
 
+import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -71,6 +74,8 @@ class EngineHolder<L : Any>(
 				} catch (_: ExecutionException) {
 					return LATE
 				} catch (_: InterruptedException) {
+					// Whoever interrupted this thread is told so too: it was not this wait's to swallow.
+					Thread.currentThread().interrupt()
 					return LEFT
 				}
 			if (line != null)
@@ -113,3 +118,74 @@ class EngineHolder<L : Any>(
 		const val LEFT = "ERR nobody waits for this call"
 	}
 }
+
+/**
+ * The engine's own start, in the process it runs in ([EngineHere]): made by the
+ * first call, waited for by the rest, and kept only once it answered well. A
+ * start that answered anything else, or threw, is forgotten, so the next call
+ * starts it again: the engine's process can outlive the app, and a start that
+ * failed once (a full disk) would otherwise fail every call until that process
+ * ended (doc/ANDROID-EDITION.md, "Trust").
+ *
+ * [begin] runs the start on a thread of its own, never a caller's: a caller can
+ * be interrupted (its page closed, or whoever asked hung up), and an interrupt
+ * that reached a start midway could fail it for everybody. [start] answers the
+ * engine's start, and [ok] judges that answer ([startedWell]). No Android here,
+ * so EngineHolderTest runs all of it.
+ */
+class StartOnce(
+	private val begin: (Runnable) -> Unit,
+	private val start: () -> String,
+	private val ok: (String) -> Boolean
+) {
+	private var one: FutureTask<String>? = null
+
+	/**
+	 * Waits for the engine to have started, starting it when nobody is: null once
+	 * it has, else the `ERR` the call answers. Nothing is thrown.
+	 */
+	fun await(): String? {
+		var made = false
+		val task =
+			synchronized(this) {
+				one ?: FutureTask<String> { start() }.also {
+					one = it
+					made = true
+				}
+			}
+		if (made)
+			try {
+				begin(task)
+			} catch (_: Exception) {
+				// Never to run: everybody waiting on it hears so now, not never.
+				task.cancel(false)
+			}
+		val answer =
+			try {
+				task.get()
+			} catch (_: InterruptedException) {
+				// This caller stops waiting; the start goes on for the rest.
+				Thread.currentThread().interrupt()
+				return EngineHolder.LEFT
+			} catch (_: ExecutionException) {
+				null
+			} catch (_: CancellationException) {
+				null
+			}
+		if (answer != null && runCatching { ok(answer) }.getOrDefault(false)) return null
+		forget(task)
+		return EngineHolder.ABSENT
+	}
+
+	/** Only the start this caller saw fail: a slow failing one never clears the good one after it. */
+	private fun forget(task: FutureTask<String>) {
+		synchronized(this) { if (one === task) one = null }
+	}
+}
+
+/**
+ * Whether the engine's start answered that it started: an object with `"ok": true`
+ * and nothing else (`AndroidEngine.start`). An error is not looked for by its
+ * wording, which the engine may change.
+ */
+fun startedWell(answer: String): Boolean = runCatching { JSONObject(answer).opt("ok") == true }.getOrDefault(false)

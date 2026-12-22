@@ -25,10 +25,17 @@ export const noAnswer = (on: Edition): string =>
 export const pageNoAnswer = (on: Edition): string =>
 	on === 'self' ? 'WORKSTATION DID NOT ANSWER' : m.words_no_answer();
 
-/** A band's reason under a value not saved: it is sent again by itself. */
-export const saveNoAnswer = (on: Edition): string =>
+/**
+ * A band's reason under a value not saved: it is sent again by itself. [waits]:
+ * it waits on this device, on the outbox, which sends it when the workstation
+ * answers (doc/OFFLINE.md, "Saves on it"). Only the self-hosted app's saves
+ * wait: a tab's server is never out of reach.
+ */
+export const saveNoAnswer = (on: Edition, waits = false): string =>
 	on === 'self'
-		? 'WORKSTATION DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST'
+		? waits
+			? 'WAITS ON THIS DEVICE · SENT WHEN THE WORKSTATION ANSWERS'
+			: 'WORKSTATION DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST'
 		: m.words_tries_again();
 
 /** A search or a comparison that got nothing back, inside a longer line. */

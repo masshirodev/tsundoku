@@ -86,7 +86,8 @@ they use the same `favourite` and `rate` actions as the sheet. A write that
 fails keeps the tapped value, drawn dashed, with the app's failure band
 offering PUT BACK and RETRY (below, and [`WAITING.md`](WAITING.md), "Writes
 that fail"). They're gone while selecting (every tap is a pick then) and while
-offline (writes need the server). `CoverTile` takes them as `onfavourite` and
+the device knows the workstation is out of reach (`offline.serverOut`); a tap
+whose save then gets no answer waits on the device (below). `CoverTile` takes them as `onfavourite` and
 `onrate`; without those it draws the plain badge and bars, and a value a failed
 tap left behind wears the same dashed mark there: the FAV corner (with the
 ghost ☆ for a failed UNFAV, which has no badge to carry it) and the bars. The
@@ -113,6 +114,15 @@ value, not the old tap (`favNow` dies with the page and `saves` does not), so it
 is not marked: the value it draws is what the server has, and its band still
 offers the way back. The props default to false, so a user of the tile that
 passes neither draws a stored value.
+
+**A save that got no answer waits on the device** (the self-hosted app only:
+[`OFFLINE.md`](OFFLINE.md), "Saves on it"). Its value keeps the dashed mark,
+since it is still not stored, and the mark is read from what waits on the
+device as well as from the page's tap (`saves.waiting`, through `unsaved()`
+and the drawn `favShown`/`ratingShown`), so it holds after a reload and in
+another tab, until the outbox says it went. Its band says it waits on this
+device, RETRY sends it now and PUT BACK takes it off the device; a band
+rebuilt after a reload names the field, not the tile.
 
 **Two quick taps take turns.** The tile's saves are on the series screen's own
 queue (`seriesSaves`, `src/lib/serial-saves.ts`) under the same `fav:<id>` and

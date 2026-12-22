@@ -27,6 +27,35 @@ import { ANIME_SOURCE, ENGINE_PORT } from './browse-world';
 
 const TITLE = 'Watching Clock';
 
+/**
+ * The reading events waiting on the device, as the app keeps them
+ * (src/lib/cache/pending.ts): on the doorstep (`tsundoku.pending`), where every
+ * event goes first, and in the outbox's store, which a pass takes them into.
+ */
+const keptReading = (page: Page) =>
+	page.evaluate(async () => {
+		const door = JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[];
+		const items = await new Promise<{ kind?: string; body: unknown }[]>((ok) => {
+			const r = indexedDB.open('tsundoku.highlights-queue', 2);
+			r.onupgradeneeded = () =>
+				r.result.objectStoreNames.contains('items') ||
+				r.result.createObjectStore('items', { keyPath: 'key' });
+			r.onerror = () => ok([]);
+			r.onsuccess = () => {
+				const q = r.result.transaction('items').objectStore('items').getAll();
+				q.onsuccess = () => {
+					r.result.close();
+					ok(q.result);
+				};
+				q.onerror = () => {
+					r.result.close();
+					ok([]);
+				};
+			};
+		});
+		return [...door, ...items.filter((i) => i.kind === 'reading').map((i) => String(i.body))];
+	});
+
 function freePort(): Promise<number> {
 	return new Promise((ok, fail) => {
 		const s = createServer();
@@ -274,12 +303,8 @@ test('a FINISH that found no workstation is kept, and sent when it answers again
 	await play(page);
 	await finish;
 	expect(logged(episodes[2])).toEqual({ readAt: null, ms: 0, finishes: 0 });
-	const kept = () =>
-		page.evaluate(() =>
-			(JSON.parse(localStorage.getItem('tsundoku.pending') ?? '[]') as string[]).map(
-				(b) => (JSON.parse(b) as { kind: string }).kind
-			)
-		);
+	const kept = async () =>
+		(await keptReading(page)).map((b) => (JSON.parse(b) as { kind: string }).kind);
 	await expect.poll(kept).toContain('finish');
 	down = false;
 	await expect.poll(() => logged(episodes[2]).readAt, { timeout: 40_000 }).not.toBeNull();

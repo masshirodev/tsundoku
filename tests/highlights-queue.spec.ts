@@ -135,6 +135,68 @@ describe('what an answer means', () => {
 });
 
 describe('the queue', () => {
+	it('lists highlights only: a reading event or a save waiting on the same outbox is no page', async () => {
+		await queueHighlight(page(1), 10);
+		for (const [key, kind] of [
+			['reading:a1', 'reading'],
+			['rating:4', 'save']
+		] as const)
+			store.items.set(key, {
+				key,
+				kind,
+				url: '/api/x',
+				body: '{}',
+				at: 5,
+				tries: 0,
+				refused: null
+			} as unknown as QueuedHighlight);
+		expect((await waitingHighlights()).map((i) => i.key)).toEqual(['7:1:']);
+		store.items.set('rating:5', {
+			...store.items.get('rating:4')!,
+			key: 'rating:5',
+			refused: 'gone'
+		});
+		expect(await refusedHighlights()).toEqual([]);
+	});
+
+	it('a rating, FAV, a shelf and HIDE wait beside the highlights, and all go oldest first', async () => {
+		const { queueSave } = await import('$lib/cache/pending-saves');
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(100);
+			await queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+			await queueHighlight(page(1), 150);
+			vi.setSystemTime(200);
+			await queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+			vi.setSystemTime(300);
+			await queueSave('shelf:5:3', '/series/5?/shelf', { form: { collection: '3', on: '1' } }, {});
+			await queueHighlight(page(2), 350);
+			vi.setSystemTime(400);
+			await queueSave('hide:5', '/series/5?/hide', { form: {} }, {});
+		} finally {
+			vi.useRealTimers();
+		}
+		const order: string[] = [];
+		fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+			if (url.startsWith('/api/highlights')) {
+				order.push(`page ${(JSON.parse(String(init.body)) as { page: number }).page}`);
+				return answer(201);
+			}
+			order.push(url);
+			return new Response(JSON.stringify({ type: url.endsWith('hide') ? 'redirect' : 'success' }));
+		});
+		await flushHighlights();
+		expect(order).toEqual([
+			'/series/5?/rate',
+			'page 1',
+			'/series/5?/favourite',
+			'/series/5?/shelf',
+			'page 2',
+			'/series/5?/hide'
+		]);
+		expect(store.items.size).toBe(0);
+	});
+
 	it('two presses are one item, and ask nothing of the workstation', async () => {
 		await queueHighlight(page(1), 10);
 		await queueHighlight(page(1), 20);
@@ -432,21 +494,20 @@ describe('keeping on trying while anything waits', () => {
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(store.items.size).toBe(1);
 		await vi.advanceTimersByTimeAsync(1);
-		// Given up, and asked again: the press's own retry came due meanwhile,
-		// so a second pass starts at once and meets the same silence.
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		// Given up. The press's own retry came due meanwhile, and leaves it to this
+		// pass, which starts it again as it ends: no second pass behind a silent one.
+		await pass;
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 		expect(store.items.size).toBe(1);
 		expect(sent).toEqual([]);
 
-		// The workstation answers again: the pass out gives up in its turn, and
-		// the next one sends the item, once.
+		// The workstation answers again: the next pass sends the item, once.
 		fetchMock.mockImplementation(async () => answer(201));
-		await vi.advanceTimersByTimeAsync(ANSWER_MS + RETRY_MS);
-		await pass;
+		await vi.advanceTimersByTimeAsync(RETRY_MS);
 		off();
 		expect(sent).toEqual(['7:1:']);
 		expect(store.items.size).toBe(0);
-		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
 		// Nothing left behind: no answer's timer, no retry.
 		expect(vi.getTimerCount()).toBe(0);
 	});

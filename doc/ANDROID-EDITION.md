@@ -221,7 +221,13 @@ lets it, and its answer is the site's own cookies, never one of tsundoku's
 could not have a WebView folder of its own: it would share the app's, cookies and
 all. So the engine stays in the app's process (`engineApart`), and an extension's
 WebView still shares the app's cookie jar. Nobody has seen that path run: only an
-Android 14 image is installed here.
+Android 14 image is installed here. On it, `LocalEngine.warm` and every call
+answer and never throw: a start that failed, or a page closed while the engine
+starts, is an `ERR` the page reads as an engine that is down, where before either
+would have ended the app. That fix and its JVM tests are written and not yet
+compiled or run (they wait on the workstation's Gradle run), and not seen on a
+device; [`ANDROID.md`](ANDROID.md)'s Device checks have the walk, "THIS PHONE on
+Android 8", not walked.
 
 **Calls.** Each is a socket pair of its own (`Crossing`), because Android's binder
 has about 1 MB for all of a process's calls and an APK or a slice of video is
@@ -236,7 +242,14 @@ starts another (`EngineHolder`), which loads its extensions from the APKs it kep
 What went with the old one: the clearances of passed checks, and the addresses of
 pages and video it had handed out, which are asked for again. The app ending leaves
 the engine's process for a while, and the app's next start finds it and goes on with
-it.
+it. So a start that failed inside that process (a full disk) is not kept for its
+life: the call that met it answers `ERR the engine did not start`, and the next call
+starts the engine again (`StartOnce`, on a thread of its own, so an interrupted
+caller never cuts it). A call nobody waits for any more (LOCAL's page closed, or the
+app ended) is interrupted in the engine's process and ends at its next step: a wait
+at once, a read of a site blocked on its socket only at OkHttp's two-minute limit.
+Both, and their JVM tests, are written and not yet compiled or run (they wait on
+the workstation's Gradle run), and neither is seen on a device.
 
 **What it costs**, on an emulator (Android 14, 4 cores, a debug build, the computer
 busy): the same calls from LOCAL's page, over the bridge both times, the two APKs

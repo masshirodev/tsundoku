@@ -12,9 +12,10 @@
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import { longpress } from '$lib/actions/longpress';
 	import { offline } from '$lib/offline.svelte';
-	import { saves } from '$lib/saves.svelte';
+	import { saveRequest, saves, type FailedSave } from '$lib/saves.svelte';
 	import { lockPage } from '$lib/scroll-lock';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import PageMenu from '$lib/components/content/PageMenu.svelte';
@@ -188,18 +189,62 @@
 				})
 			: []
 	);
-	/** What was there, which puts it back; null when it wasn't saved. */
-	async function post(b: CoverBody): Promise<CoverWas | null> {
-		try {
-			const r = await fetch(resolve('/api/covers'), {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(b)
-			});
-			return r.ok ? ((await r.json()) as { was: CoverWas }).was : null;
-		} catch {
-			return null;
-		}
+	/**
+	 * What was there, which puts it back; null when it wasn't saved. `queued`:
+	 * it got no answer and waits on this device, to be sent when the
+	 * workstation answers (doc/OFFLINE.md, "Saves on it").
+	 */
+	async function post(b: CoverBody): Promise<{ was: CoverWas | null; queued: boolean }> {
+		const r = await saveRequest(
+			coverSaveKey(b),
+			resolve('/api/covers'),
+			{ json: b },
+			{
+				hidden: series.hidden,
+				reveal: page.data.reveal === true,
+				incognito: page.data.incognito === true
+			}
+		);
+		const was = r.saved === true ? ((r.body as { was?: CoverWas } | null)?.was ?? null) : null;
+		return { was, queued: r.saved === 'queued' };
+	}
+	/**
+	 * A cover save's band: RETRY and PUT BACK while it is not stored, or, once
+	 * it waits on the device, RETRY sending now and its end letting go of the
+	 * choice drawn here.
+	 */
+	function coverBand(
+		b: CoverBody,
+		words: Pick<FailedSave, 'what' | 'putBackLabel'>,
+		takeBack: () => void,
+		queued: boolean
+	): FailedSave {
+		const key = coverSaveKey(b);
+		if (queued)
+			return {
+				...words,
+				key,
+				waits: true,
+				retry: () => saves.sendNow(key),
+				putBack: takeBack,
+				done: takeBack
+			};
+		return {
+			...words,
+			key,
+			retry: async () => {
+				const again = await post(b);
+				if (again.queued) {
+					saves.fail(coverBand(b, words, takeBack, true));
+					return false;
+				}
+				if (!again.was) return false;
+				await invalidateAll();
+				takeBack();
+				return true;
+			},
+			putBack: takeBack
+		};
 	}
 	async function choose(row: MenuRow) {
 		const m = menu;
@@ -210,20 +255,25 @@
 		const text = bandFor(row, m.page, only ? book.title || book.label : series.title);
 		menu = null;
 		const takeBack = applyLocal(b);
-		const was = await post(b);
+		const { was, queued } = await post(b);
 		if (was) {
 			band = { ...text, undo: { entryId: b.entryId, ...was } };
 			await invalidateAll();
 			takeBack();
 		} else
-			// Not stored: the choice stays drawn, with RETRY and PUT BACK (doc/WAITING.md).
-			saves.fail({
-				what: `${row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER'} NOT SAVED`,
-				putBackLabel: 'PUT BACK',
-				key: coverSaveKey(b),
-				retry: async () => !!(await post(b)) && (await invalidateAll(), takeBack(), true),
-				putBack: takeBack
-			});
+			// Not stored, or waiting on the device: the choice stays drawn, with
+			// RETRY and PUT BACK (doc/WAITING.md).
+			saves.fail(
+				coverBand(
+					b,
+					{
+						what: `${row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER'} NOT SAVED`,
+						putBackLabel: 'PUT BACK'
+					},
+					takeBack,
+					queued
+				)
+			);
 	}
 	/**
 	 * A hand-made extra beside the book: its pages are not this book's,
@@ -241,18 +291,15 @@
 		band = null;
 		if (!u) return;
 		const takeBack = applyLocal(u);
-		if (await post(u)) {
+		const { was, queued } = await post(u);
+		if (was) {
 			await invalidateAll();
 			takeBack();
 			return;
 		}
-		saves.fail({
-			what: 'COVER NOT PUT BACK',
-			putBackLabel: 'LEAVE IT',
-			key: coverSaveKey(u),
-			retry: async () => !!(await post(u)) && (await invalidateAll(), takeBack(), true),
-			putBack: takeBack
-		});
+		saves.fail(
+			coverBand(u, { what: 'COVER NOT PUT BACK', putBackLabel: 'LEAVE IT' }, takeBack, queued)
+		);
 	}
 </script>
 

@@ -144,21 +144,24 @@ the place in line of the pack that reads it, or, with none, of the pack that
 would (the registry's first): `NOT DETECTED AS JAPANESE` names that pack's
 language, and **OCR** switches that pack on for the series.
 
-**A copy kept before migration 83 says `japanese`.** A device keeps a
+**A copy kept before migration 83 said `japanese`.** A device keeps a
 chapter's reader page and data ([`OFFLINE.md`](OFFLINE.md), "How an entry is
-cached") and the service worker keeps the last series screen it saw, and both
-copies made before the migration carry the old shape: the reader's
-`ocr: { japanese, done, total }` with no `pack`, the series screen's place
-with `japanese` for `reads` and no `language`. Both are read through
-`src/lib/ocr/place.ts`: `readerPackId` takes `japanese` as `ja`, and
-`ocrPlaceOf` (under `ocrLines`) takes it as `reads`, with Japanese's language,
-the only one the old shape ever meant. Without the second, such a series
-screen offline would offer OCR for a series that reads, and fail outright for
-one that doesn't (no language to name). A keep pass replaces the reader's
-copy whenever the chapter's series is read online; the fallbacks stay until a
-sweep has refreshed every kept copy (OFFLINE.md, where the sweep and its cost
-are written). Tested in `tests/language-packs.spec.ts` and
-`tests/offline-flow.e2e.ts`.
+cached"), and a copy made before the migration carried the reader's
+`ocr: { japanese, done, total }` with no `pack`. Nothing reads that shape any
+more: `readerPackId` (`src/lib/ocr/place.ts`) reads `pack` only. That is safe
+because the sweep brings every kept copy to today's shape once per build, or
+lets go of one the workstation won't give again (`refreshOldReaders`;
+OFFLINE.md, "A copy kept before a release is brought up to date once per
+build"). A chapter opened offline therefore has a copy of today's shape or
+none.
+
+The series screen never had a copy to read. The service worker keeps no
+`__data.json` (SvelteKit sends each `no-store`), and a kept series document
+runs its own build's scripts. So `ocrLines` takes today's place only. The
+Japanese pack's own `japanese` (`src/lib/languages/ja/ocr.ts`, below) is its
+API's word for `reads`, not a fallback. Tested in
+`tests/language-packs.spec.ts`, `tests/device-cache.spec.ts`,
+`tests/cache-sweep.spec.ts` and `tests/offline-flow.e2e.ts`.
 
 ## The Japanese pack
 

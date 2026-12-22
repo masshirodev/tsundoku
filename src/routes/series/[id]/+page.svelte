@@ -4,6 +4,7 @@
 	import { takenOver } from '$lib/web/takeover';
 	import { animeConfirm, animeContinue } from '$lib/library/anime';
 	import { resolve } from '$app/paths';
+	import { formSave, saves } from '$lib/saves.svelte';
 	import EpisodeList from './EpisodeList.svelte';
 	import FilmStage from './FilmStage.svelte';
 	import KindSheet from './KindSheet.svelte';
@@ -592,7 +593,11 @@
 	async function cacheSelection() {
 		caching = true;
 		try {
-			await cacheMany(series.id, toCache, kindFacts(series.kind).medium === 'video');
+			await cacheMany(series.id, toCache, kindFacts(series.kind).medium === 'video', {
+				hidden: series.hidden,
+				reveal: data.reveal,
+				incognito: data.incognito
+			});
 		} finally {
 			caching = false;
 		}
@@ -1007,7 +1012,19 @@
 			lastAdded = null;
 		}
 	});
-	const addedOn = $derived(new Set<number>(series.collections));
+	const shelfKey = (seriesId: number, shelf: number | string) => `shelf:${seriesId}:${shelf}`;
+	/** A chip's state: the stored one, or the one waiting on the device to be sent. */
+	const addedOn = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built whole each time, never changed after
+		const on = new Set<number>(series.collections);
+		for (const [key, f] of saves.waiting) {
+			const [field, sid, shelf] = key.split(':');
+			if (field !== 'shelf' || Number(sid) !== series.id) continue;
+			if (f.on === '1') on.add(Number(shelf));
+			else on.delete(Number(shelf));
+		}
+		return on;
+	});
 	const addedChips = $derived(
 		bandChips(bandOrder(collectionShelves(data.shelves), lastAdded), addedOn, BAND_SHELVES)
 	);
@@ -1043,7 +1060,15 @@
 		const putOn = formData.get('on') === '1';
 		shelfRefused = '';
 		shelfUnsure = '';
+		// Only a chip waits: it names a shelf that exists, and sets it on or off,
+		// so sent twice it stores the same. + NEW SHELF creates one, and is
+		// never posted here (doc/OFFLINE.md, "Saves on it").
+		const fields = { collection: id, on: putOn ? '1' : '0' };
+		const url = `${resolve('/series/[id]', { id: String(series.id) })}?/shelf`;
+		const asked = { hidden: series.hidden, reveal: data.reveal, incognito: data.incognito };
+		const settle = id ? formSave(shelfKey(series.id, id)) : null;
 		return async ({ result, update }) => {
+			if (settle && (await settle(result, url, fields, asked)) === 'queued') return;
 			if (result.type === 'failure' && takenOver(result.data)) {
 				// Lost with the tab that ran the server: the shelf may have changed.
 				shelfUnsure = notDone(editionHere(), 'change');
@@ -1274,6 +1299,7 @@
 						type="submit"
 						class="chip"
 						class:on={addedOn.has(c.id)}
+						class:waits={saves.waiting.has(shelfKey(series.id, c.id))}
 						aria-pressed={addedOn.has(c.id)}
 						>{addedOn.has(c.id) ? '✓ ' : ''}{c.name.toUpperCase()}</button
 					>
@@ -2091,6 +2117,10 @@
 	   and ← walks the chips (doc/FOCUS.md: a stop overlapping across the way wins). */
 	.added-shelves .chip.new {
 		margin-left: auto;
+	}
+	/* Waiting on the device to be sent: Index's "not stored yet", dashed. */
+	.added-shelves .chip.waits {
+		border-style: dashed;
 	}
 	.added-shelves .chip.on {
 		background: var(--surface-inverse);

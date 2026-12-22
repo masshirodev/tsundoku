@@ -6950,6 +6950,23 @@
 	"library_put_back_not_fav": "PUT BACK · NOT FAV",
 	"library_rating_not_saved": "RATING {rating} NOT SAVED",
 	"library_put_back_rating": "PUT BACK {rating}",
+	"save_put_back": "PUT BACK",
+	"save_change_not_saved": "A CHANGE NOT SAVED",
+	"save_cover_not_saved": "COVER NOT SAVED",
+	"save_shelf_on_not_saved": "ON A SHELF · NOT SAVED",
+	"save_shelf_off_not_saved": "OFF A SHELF · NOT SAVED",
+	"save_hide_not_saved": "HIDE NOT SAVED",
+	"save_refused": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN",
+				"countPlural=*": "{count} CHANGES NOT SAVED · THE SERIES IS GONE OR HIDDEN"
+			}
+		}
+	],
+	"save_refused_ok": "OK",
 	"library_importing": "IMPORTING · {what}",
 	"library_import_of": "{n} OF {total} SERIES",
 	"library_import_so_far_new": "{n} SO FAR ON NEW",

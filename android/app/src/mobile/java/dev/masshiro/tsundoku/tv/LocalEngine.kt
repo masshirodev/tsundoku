@@ -10,7 +10,7 @@ import android.os.IBinder
 import android.util.Log
 import tsundoku.android.AndroidEngine
 import java.io.File
-import java.util.concurrent.FutureTask
+import java.util.concurrent.Executors
 
 /**
  * Whether the engine and its extensions run in a process of their own
@@ -42,7 +42,7 @@ object LocalEngine {
 			holder ?: EngineHolder<IBinder>(WAIT_MS, { bind(app, it) }, { unbind(app, it) }).also { holder = it }
 		}
 
-	/** Starts it if it has not been, and waits. Off the main thread. */
+	/** Starts it if it has not been, and waits. Off the main thread. Never throws: [handle] doesn't. */
 	fun warm(app: Application) {
 		handle(app, "", "")
 	}
@@ -50,12 +50,30 @@ object LocalEngine {
 	/**
 	 * One call, in the engine's frame, once it has started. Off the main thread:
 	 * it can wait on a site. [calls] lets whoever asked stop waiting.
+	 *
+	 * Never throws, on either path: LOCAL's page and [warm] call it on an
+	 * executor's thread, where a throw reaches Android's default handler and
+	 * ends the app. A caller interrupted while it waits (its page closed) is
+	 * answered [EngineHolder.LEFT]; anything else that went wrong is an engine
+	 * that is down ([EngineHolder.ABSENT]). An `Error` is not caught.
 	 */
 	fun handle(app: Application, head: String, body: String, calls: OpenCalls? = null): String {
 		val said = withoutUserAgent(head)
-		if (engineApart(Build.VERSION.SDK_INT)) return holderOf(app).call { callEngine(it, app, said, body, calls) }
-		SourceChecks.ask = DeskHere(app)
-		return EngineHere.handle(app, said, body)
+		return try {
+			if (engineApart(Build.VERSION.SDK_INT)) {
+				holderOf(app).call { callEngine(it, app, said, body, calls) }
+			} else {
+				SourceChecks.ask = DeskHere(app)
+				EngineHere.handle(app, said, body)
+			}
+		} catch (_: InterruptedException) {
+			Thread.currentThread().interrupt()
+			EngineHolder.LEFT
+		} catch (e: Exception) {
+			// Its class alone: a message could carry a call's words.
+			Log.w(LOG, "the engine could not be asked: ${e.javaClass.simpleName}")
+			EngineHolder.ABSENT
+		}
 	}
 
 	private fun bind(app: Application, attempt: EngineHolder.Attempt<IBinder>): Boolean {
@@ -97,23 +115,38 @@ object LocalEngine {
 }
 
 /**
- * The engine itself, started once in the process this runs in: its own, or
- * the app's where [engineApart] says so. Started by whichever call is first, on
- * its thread, and the rest wait for it.
+ * The engine itself, in the process this runs in: its own, or the app's where
+ * [engineApart] says so. Started by the first call on a thread of its own, the
+ * rest waiting for it, and started again by the next call when it failed
+ * ([StartOnce]).
  */
 object EngineHere {
-	@Volatile private var started: FutureTask<String>? = null
+	/** The start's own thread: a caller's can be interrupted, and a start cut midway would fail for everybody. */
+	private val starter = Executors.newSingleThreadExecutor()
 
-	private fun startOf(app: Application): FutureTask<String> =
-		started ?: synchronized(this) {
-			started ?: FutureTask {
-				AndroidEngine.start(app, File(app.filesDir, "engine"), LocalCopier.ENGINE_ORIGIN).also { Log.i(LocalEngine.LOG, "engine $it") }
-			}.also { started = it }
+	@Volatile private var once: StartOnce? = null
+
+	private fun onceOf(app: Application): StartOnce =
+		once ?: synchronized(this) {
+			once ?: StartOnce({ starter.execute(it) }, { start(app) }, ::startedWell).also { once = it }
 		}
 
-	/** One call; one with no head only starts the engine. */
+	/** The engine's answer, said in the log: a failure's is its stack trace, never a call's words. */
+	private fun start(app: Application): String {
+		val said =
+			try {
+				AndroidEngine.start(app, File(app.filesDir, "engine"), LocalCopier.ENGINE_ORIGIN)
+			} catch (e: Throwable) {
+				Log.w(LocalEngine.LOG, "the engine did not start: ${e.javaClass.simpleName}")
+				throw e
+			}
+		if (startedWell(said)) Log.i(LocalEngine.LOG, "engine $said") else Log.w(LocalEngine.LOG, "the engine did not start: $said")
+		return said
+	}
+
+	/** One call; one with no head only starts the engine. `ERR` when the engine did not start, or the caller stopped waiting. */
 	fun handle(app: Application, head: String, body: String): String {
-		startOf(app).apply { run() }.get()
+		onceOf(app).await()?.let { return it }
 		return if (head.isEmpty()) "" else AndroidEngine.handle(head, body)
 	}
 }

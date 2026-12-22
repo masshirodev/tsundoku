@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { SERVER_OUT, noAnswer, nobodyAnswered, refusedIt, unsure } from '$lib/web/words';
+	import { SERVER_OUT, noAnswer, refusedIt, unsure } from '$lib/web/words';
+	import { send as sendRequest } from '$lib/net/send';
 	import { END_PAGE_CONTROLS, endSheetOpen, holdWheelForEndSheet } from '$lib/reader/library-row';
 	import { kindFacts } from '$lib/library/kinds';
 	import { leave } from '$lib/motion';
@@ -54,7 +55,6 @@
 		isQuoteKey,
 		onQueueChange,
 		queueHighlight,
-		answerTimeout,
 		refusedDetail,
 		refusedHighlights,
 		takeBackHighlight,
@@ -88,7 +88,7 @@
 		type MenuRow
 	} from '$lib/library/cover-menu';
 	import { isChosen, type CoverChoice } from '$lib/library/cover-pick';
-	import { saves } from '$lib/saves.svelte';
+	import { saveRequest, saves, type FailedSave } from '$lib/saves.svelte';
 	import {
 		ProgressClock,
 		metaLine,
@@ -626,10 +626,13 @@
 		favourite = data.series.books ? data.entry.favourite : data.series.favourite;
 		clock.resume(Date.now());
 		void send('open', at);
-		// Keep this chapter and the next ones on the tablet -- never for a
-		// hidden series, while revealed, or incognito: those leave nothing.
-		if (!data.series.hidden && !data.reveal && !data.incognito)
-			void keepAhead(data.series.id, data.series.entries, id);
+		// Keep this chapter and the next ones on the tablet. The cache refuses
+		// a hidden series, reveal and incognito itself: those leave nothing.
+		void keepAhead(data.series.id, data.series.entries, id, {
+			hidden: data.series.hidden,
+			reveal: data.reveal,
+			incognito: data.incognito
+		});
 	});
 
 	const group = $derived(groups[spreadOf(groups, at)] ?? [at]);
@@ -1753,21 +1756,49 @@
 	}
 	/** What was there, as the last save answered: what UNDO posts back, whatever this page thought was there. */
 	let answered: Promise<CoverWas | null> = Promise.resolve(null);
-	const postCover = (b: CoverBody): Promise<boolean> => {
-		answered = sendCover(b);
-		return answered.then((was) => was !== null);
+	/**
+	 * Stored, not stored, or (no answer) waiting on this device to be sent
+	 * when the workstation answers (doc/OFFLINE.md, "Saves on it").
+	 */
+	const postCover = (b: CoverBody): Promise<boolean | 'queued'> => {
+		const sent = sendCover(b);
+		answered = sent.then((r) => r.was);
+		return sent.then((r) => (r.queued ? 'queued' : r.was !== null));
 	};
-	async function sendCover(b: CoverBody): Promise<CoverWas | null> {
-		try {
-			const r = await fetch(resolve('/api/covers'), {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(b)
-			});
-			return r.ok ? ((await r.json()) as { was: CoverWas }).was : null;
-		} catch {
-			return null;
-		}
+	async function sendCover(b: CoverBody): Promise<{ was: CoverWas | null; queued: boolean }> {
+		const r = await saveRequest(
+			coverSaveKey(b),
+			resolve('/api/covers'),
+			{ json: b },
+			{
+				hidden: data.series.hidden,
+				reveal: data.reveal === true,
+				incognito: data.incognito === true
+			}
+		);
+		const was = r.saved === true ? ((r.body as { was?: CoverWas } | null)?.was ?? null) : null;
+		return { was, queued: r.saved === 'queued' };
+	}
+	/**
+	 * A cover save's band: RETRY and PUT BACK while it is not stored, or, once
+	 * it waits on the device, RETRY sending now.
+	 */
+	function coverBandOf(
+		b: CoverBody,
+		words: Pick<FailedSave, 'what' | 'putBackLabel' | 'putBack'>,
+		queued: boolean
+	): FailedSave {
+		const key = coverSaveKey(b);
+		if (queued) return { ...words, key, waits: true, retry: () => saves.sendNow(key) };
+		return {
+			...words,
+			key,
+			retry: async () => {
+				const again = await postCover(b);
+				if (again === 'queued') saves.fail(coverBandOf(b, words, true));
+				return again === true;
+			}
+		};
 	}
 	function showBand(b: { title: string; detail: string; undo: CoverBody }) {
 		coverBand = b;
@@ -1787,18 +1818,20 @@
 		menu = null;
 		applyLocal(b);
 		showBand({ ...band, undo });
-		if (await postCover(b)) return;
-		// Not stored: the choice stays, dashed, with RETRY and PUT BACK (doc/WAITING.md).
+		const saved = await postCover(b);
+		if (saved === true) return;
+		// Not stored, or waiting on the device: the choice stays, dashed, with
+		// RETRY and PUT BACK (doc/WAITING.md).
 		coverBand = null;
 		const what =
 			row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER';
-		saves.fail({
-			what: `${what} NOT SAVED`,
-			putBackLabel: 'PUT BACK',
-			key: coverSaveKey(b),
-			retry: () => postCover(b),
-			putBack: () => applyLocal(undo)
-		});
+		saves.fail(
+			coverBandOf(
+				b,
+				{ what: `${what} NOT SAVED`, putBackLabel: 'PUT BACK', putBack: () => applyLocal(undo) },
+				saved === 'queued'
+			)
+		);
 	}
 	async function undoCover() {
 		const band = coverBand;
@@ -1808,14 +1841,15 @@
 		const was = await answered;
 		const undo: CoverBody = was ? { entryId: band.undo.entryId, ...was } : band.undo;
 		applyLocal(undo);
-		if (!(await postCover(undo)))
-			saves.fail({
-				what: 'COVER NOT PUT BACK',
-				putBackLabel: 'LEAVE IT',
-				key: coverSaveKey(undo),
-				retry: () => postCover(undo),
-				putBack: () => undefined
-			});
+		const saved = await postCover(undo);
+		if (saved !== true)
+			saves.fail(
+				coverBandOf(
+					undo,
+					{ what: 'COVER NOT PUT BACK', putBackLabel: 'LEAVE IT', putBack: () => undefined },
+					saved === 'queued'
+				)
+			);
 	}
 	// ---- a page kept (doc/HIGHLIGHTS.md, "Pages") ----------
 	// HIGHLIGHT keeps the page on screen (paged), or the one under the middle
@@ -1943,33 +1977,28 @@
 		if (keeping.includes(key)) return;
 		keeping = [...keeping, key];
 		hlBand = null;
-		let answer: Response | null;
 		// A workstation that never answers must not hold KEEPING… for good: past
-		// ANSWER_MS it is no answer, and the press waits on the device below.
-		const timer = answerTimeout();
-		let made: KeptPage | null = null;
-		try {
-			answer = await fetch(resolve('/api/highlights/pages'), {
-				method: 'POST',
-				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' }),
-				signal: timer.signal
-			});
-			if (answer.ok) made = ((await answer.json()) as { highlight: KeptPage }).highlight;
-		} catch {
-			answer = null;
-		} finally {
-			timer.clear();
-			keeping = keeping.filter((k) => k !== key);
-		}
-		if (answer?.ok && made) {
+		// `sendRequest`'s limit it is no answer, and the press waits on the device below.
+		const sent = await sendRequest(resolve('/api/highlights/pages'), {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ entry, page, pageEnd, rtl: mode === 'rtl' }),
+			on: thisEdition
+		});
+		keeping = keeping.filter((k) => k !== key);
+		const made = sent.ok
+			? ((sent.body as { highlight?: KeptPage } | null)?.highlight ?? null)
+			: null;
+		if (made) {
 			addKept(entry, made);
 			// Refused on arrival earlier and kept now: no reader should say NOT KEPT.
 			void dismissRefused([key]);
 			return;
 		}
-		// No answer at all is the workstation out of reach, whatever the device reports.
-		if (nobodyAnswered(thisEdition, answer)) answer = null;
+		// No answer at all is the workstation out of reach, whatever the device reports;
+		// so is a page served in the answer's place (the sign-in's redirect, a 2xx
+		// that is not the highlight).
+		const answer = sent.lost || sent.redirected || sent.ok ? null : sent;
 		if (answer === null && (await waitOnDevice(key, entry, page, pageEnd))) return;
 		const p = pageName(page, pageEnd);
 		const lost = !answer;

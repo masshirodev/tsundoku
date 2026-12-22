@@ -88,4 +88,33 @@ class EngineProcessTest {
 		assertTrue(talk.indexOf("far.use {") in 0 until talk.indexOf("Crossing.read("))
 		assertTrue(talk.indexOf("transact(") in 0 until talk.indexOf("Crossing.write("))
 	}
+	@Test
+	fun `the engine's door gives each call the test of whether its caller has gone, and the watcher has it`() {
+		val door = service.substring(service.indexOf("private class EngineDoor(")).substringBefore("\n}")
+		val served = door.lines().single { it.contains("serve(end)") }
+		assertFalse(served, served.contains("_ ->"))
+		assertTrue(served, served.contains("{ head, body, gone -> EngineProcess.hangUps.during(gone) { EngineHere.handle("))
+		// And the watcher is the engine's process's alone: the app's side never starts its thread.
+		assertTrue(service.indexOf("val hangUps = HungUpWatch(") in service.indexOf("private object EngineProcess") until service.indexOf("private const val CALL"))
+	}
+
+	@Test
+	fun `warm goes through handle, and handle's two paths are inside its catch`() {
+		val local = code(mobile.resolve("LocalEngine.kt"))
+		fun body(of: String) = local.substring(local.indexOf(of)).substringAfter("{").substringBefore("\n\t}")
+		assertEquals("handle(app, \"\", \"\")", body("fun warm(app: Application)").trim())
+		val handle = body("fun handle(app: Application, head: String, body: String, calls: OpenCalls? = null)")
+		val inside = handle.substringAfter("return try {").substringBefore("} catch (_: InterruptedException)")
+		assertTrue(handle, inside.contains("holderOf(app).call {") && inside.contains("EngineHere.handle(app, said, body)"))
+		assertTrue(handle, handle.contains("catch (e: Exception)"))
+		assertFalse("an Error is not an engine that is down", handle.contains("Throwable"))
+		assertEquals("one way to the engine in it", 1, Regex("EngineHere\\.handle\\(").findAll(handle).count())
+	}
+
+	@Test
+	fun `a download's call to the engine passes no OpenCalls, so only the app's process ending hangs it up`() {
+		val keeper = code(mobile.resolve("PhoneKeeper.kt"))
+		val calls = Regex("LocalEngine\\.handle\\(([^)]*)\\)").findAll(keeper).map { it.groupValues[1] }.toList()
+		assertEquals(listOf("context as Application, head, body"), calls)
+	}
 }
