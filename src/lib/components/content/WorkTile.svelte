@@ -2,6 +2,8 @@
 	import Cover from './Cover.svelte';
 	import Badge from './Badge.svelte';
 	import { coverSrc, workCoverSrc } from '$lib/library/links';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 	import {
 		continuePart,
 		inOrder,
@@ -84,17 +86,18 @@
 				ring={selected}
 				stripeTitle={tile.name}
 			>
-				{#if hidden}<Badge tone="reveal" corner="bottom-left">HIDDEN</Badge>{/if}
-				<span class="bdg wb">WORK · {parts.length}</span>
-				{#if tile.parts.some((p) => p.favourite)}<Badge tone="accent" corner="top-right">FAV</Badge
+				{#if hidden}<Badge tone="reveal" corner="bottom-left">{m.browse_hidden()}</Badge>{/if}
+				<span class="bdg wb">{m.parts_work_n({ n: num(parts.length) })}</span>
+				{#if tile.parts.some((p) => p.favourite)}<Badge tone="accent" corner="top-right"
+						>{m.dupes_fav()}</Badge
 					>{/if}
 				{#if tile.newCount > 0 && !hidden}
-					<Badge corner="bottom-left">+{tile.newCount}</Badge>
+					<Badge corner="bottom-left">+{num(tile.newCount)}</Badge>
 				{/if}
 				{#if kept != null && kept > 0}
-					<Badge tone="accent" corner="bottom-right">↓ {kept}</Badge>
+					<Badge tone="accent" corner="bottom-right">↓ {num(kept)}</Badge>
 				{:else if cached != null && cached > 0}
-					<Badge tone="inverse" corner="bottom-right">↓ {cached}</Badge>
+					<Badge tone="inverse" corner="bottom-right">↓ {num(cached)}</Badge>
 				{/if}
 				{#if selectable}
 					<span class="check" class:on={selected} aria-hidden="true">{selected ? '✓' : ''}</span>
@@ -109,9 +112,11 @@
 				</span>
 				<span class="long">
 					{#if foot.upNext}
-						<span class="ink">UP NEXT</span> · PART {place}
+						<span class="ink">{m.parts_up_next()}</span> · {m.links_part_n({ n: num(place) })}
 					{:else}
-						<span class="ink">PART {place}</span>{tile.partial ? '' : ` OF ${parts.length}`}
+						<span class="ink">{m.links_part_n({ n: num(place) })}</span>{tile.partial
+							? ''
+							: ` ${m.parts_of_n({ n: num(parts.length) })}`}
 					{/if}
 				</span>
 				<span class="short">{word}</span>

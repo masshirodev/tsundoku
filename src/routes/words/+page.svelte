@@ -5,6 +5,9 @@
 	import { page } from '$app/state';
 	import { SvelteMap } from 'svelte/reactivity';
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
+	import { num } from '$lib/i18n/format';
+	// `m` is a mark here, so the messages are `say`.
+	import { m as say } from '$lib/paraglide/messages';
 
 	/**
 	 * Words: every word looked up while reading Japanese waits here, newest
@@ -57,22 +60,26 @@
 
 	const sendLabel = $derived(
 		retrying
-			? 'RETRY SEND →'
+			? say.words_retry_send()
 			: approved.length
-				? `SEND ${approved.length} TO KUMIKO →`
+				? say.words_send_n({ count: approved.length, n: num(approved.length) })
 				: rejected.length
-					? `REJECT ${rejected.length} →`
-					: 'SEND TO KUMIKO →'
+					? say.words_reject_n({ count: rejected.length, n: num(rejected.length) })
+					: say.words_send()
 	);
 	const sendNote = $derived(
 		approved.length || rejected.length
 			? [
-					approved.length ? `${approved.length} APPROVED` : '',
-					rejected.length ? `${rejected.length} REJECTED` : ''
+					approved.length
+						? say.words_approved({ count: approved.length, n: num(approved.length) })
+						: '',
+					rejected.length
+						? say.words_rejected({ count: rejected.length, n: num(rejected.length) })
+						: ''
 				]
 					.filter(Boolean)
 					.join(' · ')
-			: 'NOTHING APPROVED'
+			: say.words_nothing_approved()
 	);
 	const nothing = $derived(approved.length === 0 && rejected.length === 0);
 
@@ -80,13 +87,13 @@
 	const result = $derived(form && 'sent' in form ? form : null);
 </script>
 
-<svelte:head><title>Words · tsundoku</title></svelte:head>
+<svelte:head><title>{say.words_doc_title()}</title></svelte:head>
 
 <div class="words">
-	<TopBar label="Words">
+	<TopBar label={say.words_label()}>
 		{#snippet left()}
-			<a class="back" href={resolve('/')} use:backLink
-				><span class="arrow">←</span><span data-back-word>LIBRARY</span></a
+			<a class="back" href={resolve('/')} use:backLink={{ back: say.name_back() }}
+				><span class="arrow">←</span><span data-back-word>{say.name_library()}</span></a
 			>
 		{/snippet}
 	</TopBar>
@@ -94,37 +101,40 @@
 	{#if !data.setUp && kept.length > 0}
 		<!-- Its token and deck are typed on SETTINGS' KUMIKO row, in every edition. -->
 		<div class="band">
-			<span>KUMIKO ISN'T SET UP</span><span class="dim"
-				>{kept.length} APPROVED ARE KEPT ·
-				<a class="setup" href="{resolve('/settings')}?section=catalogues#kumiko">SET IT UP →</a
+			<span>{say.words_not_set_up()}</span><span class="dim"
+				>{say.words_kept({ count: kept.length, n: num(kept.length) })} ·
+				<a class="setup" href="{resolve('/settings')}?section=catalogues#kumiko"
+					>{say.words_set_up()}</a
 				></span
 			>
 		</div>
 	{:else if kept.length > 0 || (result && result.failed > 0)}
 		<div class="band">
-			<span>KUMIKO DID NOT ANSWER</span><span class="dim">{kept.length} APPROVED ARE KEPT</span>
+			<span>{say.words_no_answer_kumiko()}</span><span class="dim"
+				>{say.words_kept({ count: kept.length, n: num(kept.length) })}</span
+			>
 		</div>
 	{:else if result && result.sent > 0}
 		<div class="band">
-			<span>✓ {result.sent} SENT TO KUMIKO</span><span class="dim">YOMU DECK · TAGGED TSUNDOKU</span
+			<span>{say.words_sent({ count: result.sent, n: num(result.sent) })}</span><span class="dim"
+				>{say.words_sent_where()}</span
 			>
 		</div>
 	{/if}
 
 	{#if data.words.length === 0}
-		<div class="label"><span>00 — NO WORDS WAITING</span></div>
+		<div class="label"><span>{say.words_empty_label()}</span></div>
 		<section class="empty">
-			<p>
-				Words looked up while reading raw Japanese wait here until you approve them. Approved words
-				go to your deck in Kumiko.
-			</p>
-			<div class="note">{data.sent} SENT SO FAR · NOTHING WAITING</div>
+			<p>{say.words_empty_p()}</p>
+			<div class="note">{say.words_sent_so_far({ count: data.sent, n: num(data.sent) })}</div>
 		</section>
 	{:else}
 		<div class="label">
-			<span>01 — WORDS TO REVIEW</span><span>{shown.length} · NEWEST FIRST</span>
+			<span>{say.words_to_review()}</span><span
+				>{say.words_newest_first({ n: num(shown.length) })}</span
+			>
 		</div>
-		<div class="tabs" role="tablist" aria-label="Series">
+		<div class="tabs" role="tablist" aria-label={say.words_series_label()}>
 			<button
 				type="button"
 				role="tab"
@@ -133,7 +143,7 @@
 				aria-selected={current === null}
 				onclick={() => (tab = null)}
 			>
-				<span class="tt">All</span><span class="tn">{data.words.length}</span>
+				<span class="tt">{say.words_all()}</span><span class="tn">{num(data.words.length)}</span>
 			</button>
 			{#each tabs as t (t.id)}
 				<button
@@ -144,7 +154,7 @@
 					aria-selected={current === t.id}
 					onclick={() => (tab = t.id)}
 				>
-					<span class="tt">{t.title}</span><span class="tn">{t.n}</span>
+					<span class="tt">{t.title}</span><span class="tn">{num(t.n)}</span>
 				</button>
 			{/each}
 		</div>
@@ -164,9 +174,11 @@
 							{w.before}{#if w.word}<mark>{w.word}</mark>{/if}{w.after}
 						</div>
 						<div class="src">
-							{#if w.series.hidden}<span class="hidden">HIDDEN</span>{/if}
+							{#if w.series.hidden}<span class="hidden">{say.words_hidden()}</span>{/if}
 							<span class="where"
-								>{w.series.title.toUpperCase()}{w.where ? ` · ${w.where}` : ''} · ×{w.lookups}</span
+								>{w.series.title.toUpperCase()}{w.where ? ` · ${w.where}` : ''} · ×{num(
+									w.lookups
+								)}</span
 							>
 						</div>
 					</div>
@@ -175,7 +187,7 @@
 						class="mark x"
 						class:on={m === 'reject'}
 						aria-pressed={m === 'reject'}
-						aria-label="Reject {w.lemma}"
+						aria-label={say.words_reject_word({ word: w.lemma })}
 						onclick={() => toggle(w.lemma, 'reject')}>✕</button
 					>
 					<button
@@ -183,7 +195,7 @@
 						class="mark v"
 						class:on={m === 'approve'}
 						aria-pressed={m === 'approve'}
-						aria-label="Approve {w.lemma}"
+						aria-label={say.words_approve_word({ word: w.lemma })}
 						onclick={() => toggle(w.lemma, 'approve')}>✓</button
 					>
 				</li>
@@ -203,10 +215,10 @@
 			<input type="hidden" name="approve" value={fresh.map((w) => w.lemma).join('\n')} />
 			<input type="hidden" name="reject" value={rejected.map((w) => w.lemma).join('\n')} />
 			<button type="button" class="bulk" onclick={() => all('reject')}>
-				<span class="bt">REJECT ALL</span><span class="bn">{shown.length}</span>
+				<span class="bt">{say.words_reject_all()}</span><span class="bn">{num(shown.length)}</span>
 			</button>
 			<button type="button" class="bulk" onclick={() => all('approve')}>
-				<span class="bt">APPROVE ALL</span><span class="bn">{shown.length}</span>
+				<span class="bt">{say.words_approve_all()}</span><span class="bn">{num(shown.length)}</span>
 			</button>
 			<button type="submit" class="send" disabled={nothing}>
 				<span class="bt">{sendLabel}</span><span class="bn">{sendNote}</span>

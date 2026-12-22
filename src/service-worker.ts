@@ -96,8 +96,19 @@ async function precache(): Promise<void> {
 	const own: string[] = __WEB_EDITION__
 		? await fetch('/server/files.json').then((r) => r.json() as Promise<string[]>)
 		: [];
-	await (await caches.open(SHELL)).addAll([...ASSETS, ...own]);
+	// Only what this build's cache lacks, a batch at a time. A build's files
+	// never change under its name, and the web edition asks again at every
+	// start: copying them all each time is a burst Chromium fails the tab's
+	// own requests in (past some thousand files), and a rewrite that moves
+	// what the browser counts as used while downloads are measured against it.
+	const cache = await caches.open(SHELL);
+	const have = new Set((await cache.keys()).map((r) => r.url));
+	const want = [...ASSETS, ...own].filter((f) => !have.has(new URL(f, sw.location.href).href));
+	for (let i = 0; i < want.length; i += PRECACHE_BATCH)
+		await cache.addAll(want.slice(i, i + PRECACHE_BATCH));
 }
+/** How many files the shell is kept by at once (precache). */
+const PRECACHE_BATCH = 100;
 
 sw.addEventListener('install', (event) => {
 	// The web edition's tab cannot start until this worker controls it, and

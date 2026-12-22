@@ -26,7 +26,7 @@ import {
 	SETTINGS_OUT,
 	settingFits
 } from '../src/lib/library-file/settings.ts';
-import { LIBRARY_KEYS, SECTIONS, VALUES } from '../src/lib/settings/catalog.ts';
+import { LIBRARY_KEYS, VALUES, sections } from '../src/lib/settings/catalog.ts';
 
 const ROUNDS = 1_000;
 const lock = (password: string): Lock => ({ password, rounds: ROUNDS });
@@ -861,7 +861,7 @@ describe('settings', () => {
 		expect(LIBRARY_KEYS.filter((k) => !SETTINGS_IN.includes(k))).toEqual([]);
 		for (const k of SETTINGS_IN) expect(Object.hasOwn(SETTINGS_OUT, k)).toBe(false);
 		let asked = 0;
-		for (const s of SECTIONS)
+		for (const s of sections())
 			for (const r of s.rows)
 				if (r.control.type === 'seg')
 					for (const g of r.control.groups) {

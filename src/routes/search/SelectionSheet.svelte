@@ -3,6 +3,7 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { count } from '$lib/library/labels';
 	import { coverSrc } from '$lib/library/links';
+	import { num, upper } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import { goneCount, pickedInOrder, type Picked, type UnseenFacts } from '$lib/library/selection';
 
@@ -38,12 +39,12 @@
 	const gone = $derived(goneCount(ids, unseen.gone, selected, facts));
 </script>
 
-<Sheet {open} {onclose} label="The selection">
+<Sheet {open} {onclose} label={m.browse_the_selection()}>
 	<div class="show-head">
 		<div class="show-title">
-			THE SELECTION · {selected.size} SERIES
+			{m.library_show_title({ count: selected.size, n: num(selected.size) })}
 		</div>
-		<button type="button" class="show-done" onclick={onclose}>DONE</button>
+		<button type="button" class="show-done" onclick={onclose}>{m.browse_done()}</button>
 	</div>
 	<ul class="show-rows">
 		{#each pickedInOrder(ids, facts) as p (p.id)}
@@ -54,7 +55,7 @@
 					class="show-tick"
 					role="checkbox"
 					aria-checked={on}
-					aria-label="Keep {p.title}"
+					aria-label={m.library_show_keep({ title: p.title })}
 					onclick={() => ontoggle(p.id)}><span class="box" class:on>{on ? '✓' : ''}</span></button
 				>
 				<span class="show-cov"
@@ -62,7 +63,11 @@
 				>
 				<span class="show-t">
 					<span class="a">{p.title}</span>
-					<span class="b">{p.meta}{p.work ? ` · IN ${p.work.name.toUpperCase()}` : ''}</span>
+					<span class="b"
+						>{p.meta}{p.work
+							? ` · ${m.library_show_in_work({ name: upper(p.work.name) })}`
+							: ''}</span
+					>
 				</span>
 			</li>
 		{/each}
@@ -75,7 +80,7 @@
 		<!-- Not asked: offline, or the read was refused. They are selected all the
 		     same, and the bulk bar acts on them. -->
 		<div class="show-unseen">
-			{count(waiting.length - asking)} MORE FROM SELECT ALL · NOT LOADED, SO NOT LISTED
+			{m.library_show_not_loaded({ n: count(waiting.length - asking) })}
 		</div>
 	{/if}
 	{#if gone > 0}

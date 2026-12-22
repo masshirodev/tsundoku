@@ -1,5 +1,6 @@
 import { runtimeWords, type TmdbCollection, type TmdbShowFacts } from './tmdb.ts';
 import type { AroundHead, SeasonsAround } from './seasons-around.ts';
+import { dateWords } from '../i18n/format.ts';
 
 /**
  * What surrounds a film or a show (doc/LINKS.md, "What surrounds it"). Pure:
@@ -32,14 +33,13 @@ export function titleSeason(title: string): number | null {
 	return n > 0 ? n : null;
 }
 
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-
 /** `2026-11-03` as the screens say a day: `3 NOV`, with the year only when it is not this one's. */
 export function dayWords(date: string | null, now: number): string {
 	if (!date) return '';
 	const [y, m, d] = date.split('-').map(Number);
 	const year = new Date(now).getUTCFullYear();
-	return `${d} ${MONTHS[m - 1]}${y !== year ? ` ${y}` : ''}`;
+	// A local date of the same day, month and year: dateWords reads it back as written.
+	return dateWords(new Date(y, m - 1, d), { year: y !== year });
 }
 
 /** Whether a day has come, read in UTC as TMDB's dates are. */

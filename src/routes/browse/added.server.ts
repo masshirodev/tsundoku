@@ -5,6 +5,7 @@ import { addedHere } from '$lib/server/engine/source-flags';
 import { seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
 import { kindFacts } from '$lib/library/kinds';
 import { keepOrigin } from '$lib/library/tag-search';
+import { m } from '$lib/paraglide/messages';
 import {
 	collectionExists,
 	createCollection,
@@ -155,15 +156,22 @@ export async function addedBand(
 export const bandShelves = (band: AddedBand | null): number[] =>
 	band ? (seriesDetail(band.seriesId, true)?.collections ?? []) : [];
 
-/** A chip tapped on a band whose series has gone (UNDO, another tab): the words the band shows. */
+/** shelveGone()'s English, as the specs compare it. */
 export const SHELVE_GONE = 'the series is not in the library now';
+/**
+ * A chip tapped on a band whose series has gone (UNDO, another tab): the words
+ * the band shows, in the request's language, so made per call.
+ */
+export const shelveGone = () => m.browse_shelve_gone();
 
+/** bandUnknown()'s English, as the specs compare it. */
+export const BAND_UNKNOWN = 'this page could not say which series · use a shelf above';
 /**
  * + NEW SHELF posted with no band to read (no `band` field and no usable
  * Referer: an old page under a no-referrer policy): nothing is known about the
  * series, so the words say so and send the reader to the chips.
  */
-export const BAND_UNKNOWN = 'this page could not say which series · use a shelf above';
+export const bandUnknown = () => m.browse_band_unknown();
 
 /**
  * PUT ON A SHELF from the ADDED band (doc/BROWSE.md, "Shelves in
@@ -184,10 +192,10 @@ export async function shelveAdded(
 		String(form.get('series') ?? ''),
 		String(form.get('preview') ?? '')
 	);
-	if (!s) return { status: 409, message: SHELVE_GONE };
+	if (!s) return { status: 409, message: shelveGone() };
 	const collection = Number(form.get('collection'));
 	if (!Number.isInteger(collection) || !collectionExists(collection))
-		return { status: 400, message: 'no such shelf' };
+		return { status: 400, message: m.browse_no_such_shelf() };
 	const on = form.get('on') !== '0';
 	setInCollection([s.seriesId], collection, on);
 	return { collection, on };
@@ -212,20 +220,20 @@ export async function newShelfAdded(
 	sourceId: string | null
 ): Promise<{ to: string; collection: number } | { status: 400 | 409; message: string }> {
 	const name = String(form.get('name') ?? '').trim();
-	if (name === '') return { status: 400, message: 'a shelf needs a name' };
+	if (name === '') return { status: 400, message: m.browse_shelf_needs_name() };
 	const band = String(form.get('band') ?? '');
 	let from: URL;
 	try {
 		from = band ? new URL(band, here.origin) : new URL(referer ?? '');
 	} catch {
-		return { status: 409, message: BAND_UNKNOWN };
+		return { status: 409, message: bandUnknown() };
 	}
 	if (from.origin !== here.origin || from.pathname !== here.pathname)
-		return { status: 409, message: BAND_UNKNOWN };
+		return { status: 409, message: bandUnknown() };
 	const p = from.searchParams;
-	if (p.get('added') !== 'hidden') return { status: 409, message: BAND_UNKNOWN };
+	if (p.get('added') !== 'hidden') return { status: 409, message: bandUnknown() };
 	const s = await bandSeries(sourceId, p.get('series'), p.get('preview'));
-	if (!s) return { status: 409, message: SHELVE_GONE };
+	if (!s) return { status: 409, message: shelveGone() };
 	const collection = createCollection(name);
 	setInCollection([s.seriesId], collection, true);
 	p.delete('new');
@@ -271,8 +279,10 @@ export function afterUndo(
 	return keepOrigin(`/downloads/source/${preview}`, back);
 }
 
-/** The refusal words the band shows, and the e2e reads. */
+/** undoRefused()'s English, as the specs compare it. */
 export const UNDO_REFUSED = 'something of it is downloaded or read now';
+/** The refusal words the band shows, and the e2e reads; per call, in the request's language. */
+export const undoRefused = () => m.browse_undo_refused();
 
 /**
  * Where a refused UNDO lands when the page that drew the band can no longer
@@ -299,7 +309,7 @@ export function refusedLanding(form: FormData, queued: string | null): string {
 
 /** A `refused` code in BROWSE's URL as the band's words, or null when there is none. */
 export function refusedWords(code: string | null): string | null {
-	return code === '409' ? UNDO_REFUSED : null;
+	return code === '409' ? undoRefused() : null;
 }
 
 /**
@@ -330,7 +340,7 @@ export async function undoAdded(
 ): Promise<{ to: string } | { status: 409; message: string }> {
 	const preview = String(form.get('preview') ?? '');
 	const s = await bandSeries(sourceId, String(form.get('series') ?? ''), preview);
-	if (s && !(await undoAdd(s.seriesId))) return { status: 409, message: UNDO_REFUSED };
+	if (s && !(await undoAdd(s.seriesId))) return { status: 409, message: undoRefused() };
 	if (isSourceMangaId(preview))
 		return { to: afterUndo(preview, reveal, origin, String(form.get('catalog') ?? '')) };
 	return { to: sourceId ? `/browse/${sourceId}` : '/browse' };

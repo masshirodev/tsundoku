@@ -1,4 +1,6 @@
 import { fail } from '@sveltejs/kit';
+import { m } from '$lib/paraglide/messages';
+import { num } from '$lib/i18n/format';
 import { removeTmdbKey, saveTmdbKey, tmdbKeyRow, waitingForAKey } from '$lib/server/tmdb-key';
 import type { Actions, PageServerLoad } from './$types';
 import { getDb } from '$lib/server/db';
@@ -359,42 +361,45 @@ export const actions: Actions = {
 	 */
 	password: async ({ request, cookies, url }) => {
 		const login = currentLogin();
-		if (!friendLogin() || !login) return fail(404, { password: 'no password here' });
+		if (!friendLogin() || !login) return fail(404, { password: m.settings_password_none_here() });
 		const form = await request.formData();
 		if (
 			login.kind === 'password' &&
 			!verifyPassword(String(form.get('current') ?? ''), login.hash)
 		) {
 			await slowDown();
-			return fail(401, { password: 'the current password is not right' });
+			return fail(401, { password: m.settings_password_wrong() });
 		}
 		const next = String(form.get('password') ?? '');
 		if (next.length < MIN_PASSWORD)
-			return fail(400, { password: `at least ${MIN_PASSWORD} characters` });
+			return fail(400, { password: m.setup_error_short({ min: num(MIN_PASSWORD) }) });
 		if (next !== String(form.get('again') ?? ''))
-			return fail(400, { password: 'the two passwords are different' });
+			return fail(400, { password: m.setup_error_different() });
 		const made = makeLogin(next);
 		writeLogin(dataPaths().home, made);
 		setSession(cookies, sessionFor(made), url);
-		return { passwordDone: login.kind === 'password' ? 'PASSWORD CHANGED' : 'PASSWORD SET' };
+		return {
+			passwordDone:
+				login.kind === 'password' ? m.settings_password_changed() : m.settings_password_set()
+		};
 	},
 	/** Remove it: only while tsundoku answers this computer alone, and only once they're sure. */
 	noPassword: async ({ request }) => {
 		const login = currentLogin();
 		if (!friendLogin() || login?.kind !== 'password')
-			return fail(404, { password: 'no password here' });
+			return fail(404, { password: m.settings_password_none_here() });
 		if (!localOnly())
 			return fail(400, {
-				password: 'not while tsundoku is on Tailscale: anyone there could open it'
+				password: m.settings_password_tailscale()
 			});
 		const form = await request.formData();
 		if (!verifyPassword(String(form.get('current') ?? ''), login.hash)) {
 			await slowDown();
-			return fail(401, { password: 'the current password is not right' });
+			return fail(401, { password: m.settings_password_wrong() });
 		}
-		if (form.get('sure') !== 'yes') return fail(400, { password: 'confirm it first' });
+		if (form.get('sure') !== 'yes') return fail(400, { password: m.setup_error_confirm() });
 		writeLogin(dataPaths().home, makeLogin(null));
-		return { passwordDone: 'PASSWORD REMOVED' };
+		return { passwordDone: m.settings_password_removed() };
 	},
 	/**
 	 * A library value set or reset (a row's control, RESET, RESET SECTION, UNDO).
@@ -484,16 +489,15 @@ export const actions: Actions = {
 	 * computer, never from a phone over Wi-Fi, as WI-FI is.
 	 */
 	webview: async ({ request, locals }) => {
-		if (locals.via === 'lan') return fail(403, { webview: 'set on the computer only' });
+		if (locals.via === 'lan') return fail(403, { webview: m.settings_webview_computer_only() });
 		const v = String((await request.formData()).get('on') ?? '');
-		if (v !== 'on' && v !== 'off') return fail(400, { webview: 'on or off' });
-		if (!setWebView(v === 'on'))
-			return fail(409, { webview: "this engine isn't started by tsundoku's launcher" });
+		if (v !== 'on' && v !== 'off') return fail(400, { webview: m.settings_webview_on_or_off() });
+		if (!setWebView(v === 'on')) return fail(409, { webview: m.settings_webview_not_launcher() });
 		return { ok: true };
 	},
 	/** WEBVIEW's REMOVE: the downloaded Chromium, with the switch off (`removeChromium`). */
 	removeChromium: async ({ locals }) => {
-		if (locals.via === 'lan') return fail(403, { webview: 'set on the computer only' });
+		if (locals.via === 'lan') return fail(403, { webview: m.settings_webview_computer_only() });
 		const refused = await removeChromium();
 		if (refused) return fail(409, { webview: refused });
 		return { ok: true };

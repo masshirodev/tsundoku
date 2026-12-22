@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { leave } from '$lib/motion';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * BACK TO TOP: a corner cell once a long list is about a screen down, gone
@@ -34,7 +35,7 @@
 
 {#if h > 0 && y > h}
 	<button type="button" class="to-top appear" data-focus-mark="in" onclick={toTop} out:leave
-		>BACK TO TOP ↑</button
+		>{m.parts_back_to_top()}</button
 	>
 	{#if room}<div class="room"></div>{/if}
 {/if}

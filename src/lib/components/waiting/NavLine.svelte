@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { waiting } from '$lib/waiting.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * The header's bottom rule while a screen is on its way (Loading States
@@ -16,7 +17,7 @@
 	<div
 		class="navline"
 		role="progressbar"
-		aria-label="Loading"
+		aria-label={m.parts_loading_label()}
 		aria-valuemin={0}
 		aria-valuemax={100}
 		aria-valuenow={Math.round(waiting.fill * 100)}

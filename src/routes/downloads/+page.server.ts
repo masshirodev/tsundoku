@@ -20,6 +20,7 @@ import { phoneAnswered, phoneQueue } from '$lib/server/engine/worker';
 import { keyFamily, queueView, type QueueView } from '$lib/library/downloads';
 import { SOURCE_FAMILIES } from '$lib/library/kinds';
 import { hostLineIn } from '$lib/library/player';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * The download queue (Index Downloads 8–9, 12; doc/DOWNLOADS.md): what's
@@ -172,7 +173,7 @@ async function guarded<T>(fn: () => Promise<T>) {
 	try {
 		return await fn();
 	} catch (e) {
-		if (isDownloadsError(e)) return fail(503, { message: 'Downloading is not answering' });
+		if (isDownloadsError(e)) return fail(503, { message: m.downloads_not_answering() });
 		throw e;
 	}
 }
@@ -206,7 +207,7 @@ export const actions: Actions = {
 		guarded(async () => {
 			const manga = Number((await request.formData()).get('manga'));
 			const g = (await visible(cookies)).groups.find((x) => x.mangaId === manga);
-			if (!g) return fail(404, { message: 'that series is not in the queue' });
+			if (!g) return fail(404, { message: m.downloads_not_in_queue() });
 			await dequeue(g.chapters.map((c) => c.chapterId));
 			return { ok: true };
 		}),
@@ -216,7 +217,7 @@ export const actions: Actions = {
 		guarded(async () => {
 			const manga = Number((await request.formData()).get('manga'));
 			const g = (await visible(cookies)).groups.find((x) => x.mangaId === manga);
-			if (!g) return fail(404, { message: 'that series is not in the queue' });
+			if (!g) return fail(404, { message: m.downloads_not_in_queue() });
 			await toTheTop(g.chapters.map((c) => c.chapterId));
 			return { ok: true };
 		})

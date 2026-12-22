@@ -223,6 +223,14 @@
 	let held = $state.raw({ n: 0, series: 0 });
 	/** DELETE THEM TOO: off every time the sheet opens, never carried over. */
 	let deleteHeldToo = $state(false);
+	/** The one Work HIDE's sheet names, when the selection touches one. */
+	const hidingWork = $derived(
+		selectedWorks.length === 1 ? existingWorks.find((w) => w.id === selectedWorks[0]) : undefined
+	);
+	/** DELETE's question, the sheet's name and its title alike. */
+	const deleteTitle = $derived(
+		m.library_delete_title({ count: selected.size, n: num(selected.size) })
+	);
 	/** The first few titles, so the question names what it's about. */
 	const deletingTitles = $derived(titlesLine(selected, facts));
 	/** The last tap still waiting on the reads: only it opens its sheet. */
@@ -303,7 +311,11 @@
 			if (!inTime || n > 0) {
 				// Not a guess at what the unread series are: a Work among them
 				// would be hidden or shown whole without the question.
-				notRead = `${plainHide ? 'NOT HIDDEN' : 'NOT SHOWN'} · ${n > 0 ? `${n} SERIES NOT READ YET` : 'SELECT ALL IS STILL READING'} · TRY AGAIN`;
+				notRead = [
+					plainHide ? m.library_bar_not_hidden() : m.library_bar_not_shown(),
+					n > 0 ? m.library_bar_unread({ count: n, n: num(n) }) : m.library_bar_still_reading(),
+					m.save_try_again()
+				].join(' · ');
 				cancel();
 				return;
 			}
@@ -319,7 +331,12 @@
 				if (showAll && formEl) formEl.requestSubmit(showAll);
 				// Read whole, the selection is no longer all hidden: the cell is
 				// HIDE now, and an UNHIDE of part of it is not what was pressed.
-				else notRead = 'NOT SHOWN · NOT EVERY SERIES SELECTED IS HIDDEN · TRY AGAIN';
+				else
+					notRead = [
+						m.library_bar_not_shown(),
+						m.library_bar_not_every_hidden(),
+						m.save_try_again()
+					].join(' · ');
 				return;
 			}
 		}
@@ -338,7 +355,11 @@
 	function openGroup(): void {
 		const n = unread();
 		if (n > 0) {
-			notRead = `GROUP NEEDS EVERY SERIES READ · ${n} NOT READ · TRY AGAIN`;
+			notRead = [
+				m.library_bar_group_needs(),
+				m.library_bar_group_unread({ count: n, n: num(n) }),
+				m.save_try_again()
+			].join(' · ');
 			return;
 		}
 		notRead = '';
@@ -455,7 +476,9 @@
 		{/if}
 		<BulkBar columns={7}>
 			{#snippet actions()}
-				<button type="submit" name="do" value="fav" disabled={selected.size === 0}>FAV</button>
+				<button type="submit" name="do" value="fav" disabled={selected.size === 0}
+					>{m.dupes_fav()}</button
+				>
 				<button
 					type="button"
 					disabled={selected.size === 0}
@@ -463,16 +486,16 @@
 						// The picker posts the selection at its own press, so it opens
 						// once SELECT ALL's reads have landed, and a GROUP or DELETE
 						// still waiting on them is dropped by this later tap.
-						void openWhenFilled(() => (pickerOpen = true))}>+ SHELF</button
+						void openWhenFilled(() => (pickerOpen = true))}>{m.library_bar_shelf()}</button
 				>
 				<!-- No tag editor is designed yet; see doc/LIBRARY.md. -->
-				<button type="button" disabled>TAG</button>
+				<button type="button" disabled>{m.library_bar_tag()}</button>
 				{#if foldCodes}
 					<!-- Editions 1f: books in different languages fold, rather than group. -->
 					<button type="submit" class="fold" formaction="/?/fold"
-						><span class="long">FOLD AS LANGUAGES</span><span class="short">FOLD</span><span
-							class="sub">{foldCodes.join(' · ')}</span
-						></button
+						><span class="long">{m.library_bar_fold_long()}</span><span class="short"
+							>{m.library_bar_fold()}</span
+						><span class="sub">{foldCodes.join(' · ')}</span></button
 					>
 				{:else}
 					<!-- GROUP, and W4's AS sheet asks what they become. -->
@@ -480,7 +503,7 @@
 						type="button"
 						class="group"
 						disabled={selected.size === 0}
-						onclick={() => void openWhenFilled(openGroup)}>GROUP</button
+						onclick={() => void openWhenFilled(openGroup)}>{m.library_bar_group()}</button
 					>
 				{/if}
 				<!-- REFRESH: asks each selected series' source once, and downloads nothing. -->
@@ -495,25 +518,27 @@
 				{#if allHidden}
 					{#if selectedWorks.length > 0}
 						<button type="submit" formaction="/?/showAll" disabled={selected.size === 0}
-							>UNHIDE</button
+							>{m.library_bar_unhide()}</button
 						>
 					{:else}
 						<button type="submit" name="do" value="unhide" disabled={selected.size === 0}
-							>UNHIDE</button
+							>{m.library_bar_unhide()}</button
 						>
 					{/if}
 				{:else if selectedWorks.length > 0}
 					<button
 						type="button"
 						disabled={selected.size === 0}
-						onclick={() => void openWhenFilled(() => (hiding = true))}>HIDE</button
+						onclick={() => void openWhenFilled(() => (hiding = true))}>{m.ext_hide()}</button
 					>
 				{:else}
-					<button type="submit" name="do" value="hide" disabled={selected.size === 0}>HIDE</button>
+					<button type="submit" name="do" value="hide" disabled={selected.size === 0}
+						>{m.ext_hide()}</button
+					>
 				{/if}
 				<!-- Asks first (doc/DELETING.md): duplicates are cleared in bulk. -->
 				<button type="button" disabled={selected.size === 0} onclick={() => void askDelete()}
-					>DELETE</button
+					>{m.library_bar_delete()}</button
 				>
 			{/snippet}
 		</BulkBar>
@@ -562,10 +587,15 @@
 {#if hiding}
 	<HideSheet
 		open
-		title="HIDE {selected.size} {selected.size === 1 ? 'SERIES' : 'SERIES'}?"
+		title={m.library_hide_title({ count: selected.size, n: num(selected.size) })}
 		detail={selectedWorks.length === 1
-			? `PART OF ${existingWorks.find((w) => w.id === selectedWorks[0])?.name.toUpperCase() ?? 'A WORK'}`
-			: `PART OF ${selectedWorks.length} WORKS`}
+			? m.library_hide_part_of({
+					name: hidingWork ? upper(hidingWork.name) : m.library_hide_a_work()
+				})
+			: m.library_hide_part_of_works({
+					count: selectedWorks.length,
+					n: num(selectedWorks.length)
+				})}
 		ids={[...selected].map(String)}
 		works={selectedWorks.length}
 		alone={selectedAlone}
@@ -579,9 +609,9 @@
 
 <!-- A copy of the shared ConfirmSheet, with the row highlights add between the
      lines and the actions, where that sheet has no place for it. -->
-<Sheet open={deleting} onclose={() => (deleting = false)} label="DELETE {selected.size} SERIES?">
+<Sheet open={deleting} onclose={() => (deleting = false)} label={deleteTitle}>
 	<div class="del-head">
-		<span class="del-title">DELETE {selected.size} SERIES?</span>
+		<span class="del-title">{deleteTitle}</span>
 		<button
 			type="button"
 			class="del-x"
@@ -590,7 +620,7 @@
 		>
 	</div>
 	<div class="del-body">
-		{#each [`${selected.size} SELECTED${deletingTitles ? ` · ${deletingTitles}` : ''}`, filesOf(editionHere(), false), 'THEIR READING HISTORY GOES WITH THEM.', 'A SCAN OR A SYNC WON’T BRING THEM BACK.'] as line (line)}<p
+		{#each [`${m.library_selected({ count: selected.size, n: num(selected.size) })}${deletingTitles ? ` · ${deletingTitles}` : ''}`, filesOf(editionHere(), false), m.library_delete_history(), m.library_delete_no_return()] as line, i (i)}<p
 			>
 				{line}
 			</p>{/each}
@@ -599,13 +629,10 @@
 		<div class="del-kept" data-highlights-kept>
 			<div class="del-row del-col">
 				<span class="del-lbl">{keptAcrossLine(held.n, held.series)}</span>
-				<span class="del-why"
-					>THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A SERIES NO LONGER IN
-					THE LIBRARY.</span
-				>
+				<span class="del-why">{m.library_delete_highlights_stay()}</span>
 			</div>
 			<div class="del-row">
-				<span class="del-lbl del-too">DELETE THEM TOO</span>
+				<span class="del-lbl del-too">{m.library_delete_them_too()}</span>
 				<Switch checked={deleteHeldToo} onchange={(v) => (deleteHeldToo = v)} />
 			</div>
 		</div>
@@ -645,7 +672,7 @@
 				? m.chrome_working()
 				: deleteHeldToo && held.n > 0
 					? deleteWithLine(held.n)
-					: `DELETE ${selected.size}`}</button
+					: m.library_delete_n({ n: num(selected.size) })}</button
 		>
 	</form>
 </Sheet>

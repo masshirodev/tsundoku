@@ -18,6 +18,8 @@ import { ENDONYMS, LOCALES } from '../i18n/locale.ts';
 import { lookSummary, readLook, TODAYS_LOOK } from '../library/player.ts';
 import type { Edition } from '../library/start.ts';
 import { defaultScope } from '../web/words.ts';
+import { kindName } from '../i18n/kinds.ts';
+import { m } from '../paraglide/messages.js';
 
 export type Json = string | number | boolean | null | Json[] | { [k: string]: Json };
 
@@ -40,7 +42,7 @@ export type ValueDef = {
 };
 
 const pct = (v: Json) => `${Math.round(Number(v) * 100)}%`;
-const onOff = (v: Json) => (v ? 'ON' : 'OFF');
+const onOff = (v: Json) => (v ? m.settings_on() : m.settings_off());
 
 /** Every value a row sets, by id. */
 export const VALUES = {
@@ -109,7 +111,7 @@ export const VALUES = {
 		key: 'tsundoku.text.settings',
 		field: 'size',
 		def: null,
-		label: (v) => (v === null ? "THE DEVICE'S" : `${v} PX`)
+		label: (v) => (v === null ? m.settings_value_devices() : m.settings_value_px({ n: String(v) }))
 	},
 	'text.margins': {
 		where: 'device',
@@ -175,7 +177,8 @@ export const VALUES = {
 		where: 'library',
 		key: 'anime_download_audio',
 		def: '',
-		label: (v) => (!v ? 'ALL' : v === 'ORIGINAL' ? 'THE ORIGINAL' : String(v))
+		label: (v) =>
+			!v ? m.settings_value_all() : v === 'ORIGINAL' ? m.settings_value_original() : String(v)
 	},
 	'dl.subs': { where: 'library', key: 'anime_download_subs', def: 'all' },
 	// 05 — library
@@ -268,17 +271,24 @@ export type SectionDef = {
 	short?: string;
 	/** What `/settings <word>` lands on. */
 	words: string[];
+	/**
+	 * Portuguese words that land here too, in every language: a reader who
+	 * switches language keeps every word that worked. Matched after `words`
+	 * when only the start is typed, so no alias takes a prefix an English
+	 * word already answered (`l` is still LIBRARY's, not LEITURA's).
+	 */
+	aliases: string[];
 	rows: RowDef[];
 };
 
-const MODES: Opt[] = [
-	{ value: 'rtl', label: 'R→L' },
-	{ value: 'ltr', label: 'L→R' },
-	{ value: 'vertical', label: 'VERT.' }
+const modes = (): Opt[] => [
+	{ value: 'rtl', label: m.settings_opt_rtl() },
+	{ value: 'ltr', label: m.settings_opt_ltr() },
+	{ value: 'vertical', label: m.settings_opt_vertical() }
 ];
-const OFF_ON: Opt[] = [
-	{ value: false, label: 'OFF' },
-	{ value: true, label: 'ON' }
+const offOn = (): Opt[] => [
+	{ value: false, label: m.settings_off() },
+	{ value: true, label: m.settings_on() }
 ];
 
 /** The languages a track can be, as the player names them. */
@@ -305,670 +315,723 @@ export function parseKept(v: string): string[] {
 		.filter((l) => (TRACK_LANGS as readonly string[]).includes(l));
 }
 
-export const SECTIONS: SectionDef[] = [
-	{
-		id: 'images',
-		n: '01',
-		title: 'READING · MANGA AND MANHWA',
-		short: 'READING · IMAGES',
-		words: ['reading', 'images', 'manga', 'manhwa', 'reader'],
-		rows: [
-			{
-				id: 'mode',
-				label: 'MODE',
-				where: 'default',
-				overrides: 'mode',
-				control: {
-					type: 'seg',
-					groups: [
-						{ k: 'MANGA', value: 'mode.manga', opts: MODES },
-						{ k: 'MANHWA', value: 'mode.manhwa', opts: MODES },
-						{ k: 'DOUJIN', value: 'mode.doujin', opts: MODES }
-					]
+/**
+ * Every section and its rows, built per call: the words are the reader's
+ * language, which is per request on the server (doc/I18N.md), so a list made
+ * at import would be English for everyone. Everything that is not a word
+ * (`id`, `n`, `where`, the controls' values, `words`) is the same on every call.
+ */
+export function sections(): SectionDef[] {
+	return [
+		{
+			id: 'images',
+			n: '01',
+			title: m.settings_s_images(),
+			short: m.settings_s_images_short(),
+			words: ['reading', 'images', 'manga', 'manhwa', 'reader'],
+			aliases: ['leitura', 'imagens', 'mangá', 'leitor'],
+			rows: [
+				{
+					id: 'mode',
+					label: m.settings_row_mode(),
+					where: 'default',
+					overrides: 'mode',
+					control: {
+						type: 'seg',
+						groups: [
+							{ k: kindName('manga'), value: 'mode.manga', opts: modes() },
+							{ k: kindName('manhwa'), value: 'mode.manhwa', opts: modes() },
+							{ k: kindName('doujin'), value: 'mode.doujin', opts: modes() }
+						]
+					},
+					meta: m.settings_meta_mode()
 				},
-				meta: 'WHERE A SERIES OF THE KIND STARTS · REMEMBER IN THE READER MAKES A SERIES DIFFER'
-			},
-			{
-				id: 'fit',
-				label: 'FIT',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'reader.fit',
-							opts: [
-								{ value: 'width', label: 'WIDTH' },
-								{ value: 'height', label: 'HEIGHT' },
-								{ value: 'screen', label: 'SCREEN' }
-							]
-						}
-					]
+				{
+					id: 'fit',
+					label: m.settings_row_fit(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'reader.fit',
+								opts: [
+									{ value: 'width', label: m.settings_opt_width() },
+									{ value: 'height', label: m.settings_opt_height() },
+									{ value: 'screen', label: m.settings_opt_screen() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_fit()
 				},
-				meta: 'PAGED ONLY · VERTICAL FITS WIDTH'
-			},
-			{
-				id: 'zoom',
-				label: 'ZOOM',
-				where: 'device',
-				control: {
-					type: 'zoom',
-					cells: [
-						{ h: 'PAGED · PHONE', value: 'zoom.paged.phone' },
-						{ h: 'PAGED · WIDER', value: 'zoom.paged.wide' },
-						{ h: 'DOUBLE PAGE · PHONE', value: 'zoom.double.phone' },
-						{ h: 'DOUBLE PAGE · WIDER', value: 'zoom.double.wide' },
-						{ h: 'VERTICAL · PHONE', value: 'zoom.vertical.phone' },
-						{ h: 'VERTICAL · WIDER', value: 'zoom.vertical.wide' }
-					]
+				{
+					id: 'zoom',
+					label: m.settings_row_zoom(),
+					where: 'device',
+					control: {
+						type: 'zoom',
+						cells: [
+							{ h: m.settings_zoom_paged_phone(), value: 'zoom.paged.phone' },
+							{ h: m.settings_zoom_paged_wide(), value: 'zoom.paged.wide' },
+							{ h: m.settings_zoom_double_phone(), value: 'zoom.double.phone' },
+							{ h: m.settings_zoom_double_wide(), value: 'zoom.double.wide' },
+							{ h: m.settings_zoom_vertical_phone(), value: 'zoom.vertical.phone' },
+							{ h: m.settings_zoom_vertical_wide(), value: 'zoom.vertical.wide' }
+						]
+					},
+					meta: m.settings_meta_zoom(),
+					reset: m.settings_reset_zoom()
 				},
-				meta: 'WHERE EVERY SERIES IN THE MODE STARTS · PHONE IS UNDER 600PX, SO A NARROW WINDOW USES IT',
-				reset: 'RESET TO 100%'
-			},
-			{
-				id: 'spreads',
-				label: 'SPREADS',
-				where: 'device',
-				control: { type: 'seg', groups: [{ value: 'reader.spreads', opts: OFF_ON }] },
-				meta: 'LANDSCAPE · PAGED'
-			},
-			{
-				id: 'crop',
-				label: 'CROP BORDERS',
-				where: 'device',
-				control: { type: 'seg', groups: [{ value: 'reader.crop', opts: OFF_ON }] },
-				meta: 'WHITE OR BLACK MARGINS · PAGED ONLY'
-			},
-			{
-				id: 'wide',
-				label: 'WIDE PAGES',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'reader.wide',
-							opts: [
-								{ value: 'fit', label: 'WHOLE' },
-								{ value: 'split', label: 'SPLIT' },
-								{ value: 'rotate', label: 'ROTATE' }
-							]
-						}
-					]
+				{
+					id: 'spreads',
+					label: m.settings_row_spreads(),
+					where: 'device',
+					control: { type: 'seg', groups: [{ value: 'reader.spreads', opts: offOn() }] },
+					meta: m.settings_meta_landscape_paged()
+				},
+				{
+					id: 'crop',
+					label: m.settings_row_crop(),
+					where: 'device',
+					control: { type: 'seg', groups: [{ value: 'reader.crop', opts: offOn() }] },
+					meta: m.settings_meta_crop()
+				},
+				{
+					id: 'wide',
+					label: m.settings_row_wide(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'reader.wide',
+								opts: [
+									{ value: 'fit', label: m.settings_opt_whole() },
+									{ value: 'split', label: m.settings_opt_split() },
+									{ value: 'rotate', label: m.settings_opt_rotate() }
+								]
+							}
+						]
+					}
+				},
+				{
+					id: 'sides',
+					label: m.settings_row_sides(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'reader.sides',
+								opts: [
+									{ value: 0, label: m.settings_opt_none() },
+									{ value: 10, label: '10%' },
+									{ value: 20, label: '20%' },
+									{ value: 30, label: '30%' }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_vertical_only()
+				},
+				{
+					id: 'chapters',
+					label: m.settings_row_chapters(),
+					short: m.settings_row_chapters_short(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'reader.chapters',
+								opts: [
+									{ value: 'run', label: m.settings_opt_run_on() },
+									{
+										value: 'stop',
+										label: m.settings_opt_stop(),
+										short: m.settings_opt_stop_short()
+									}
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_chapters()
+				},
+				{
+					id: 'top',
+					label: m.settings_row_top(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'reader.top',
+								opts: [
+									{ value: false, label: m.settings_off() },
+									{ value: true, label: m.settings_on() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_top()
+				},
+				{
+					id: 'zones',
+					label: m.settings_row_zones(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'reader.zones',
+								opts: [
+									{ value: false, label: m.settings_off() },
+									{ value: true, label: m.settings_on() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_zones()
+				},
+				{
+					id: 'blocks',
+					label: m.settings_row_blocks(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'reader.blocks',
+								opts: [
+									{
+										value: 'controls',
+										label: m.settings_opt_with_controls(),
+										short: m.settings_opt_controls_short()
+									},
+									{ value: 'always', label: m.settings_opt_always() },
+									{ value: 'never', label: m.settings_opt_never() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_blocks()
+				},
+				{
+					id: 'cursor',
+					label: m.settings_row_cursor(),
+					where: 'device',
+					control: { type: 'seg', groups: [{ value: 'reader.cursor', opts: offOn() }] },
+					meta: m.settings_meta_cursor()
+				},
+				{
+					id: 'dim',
+					label: m.settings_row_dim(),
+					where: 'device',
+					control: { type: 'info', value: 'reader.dim' },
+					meta: m.settings_meta_dim()
 				}
-			},
-			{
-				id: 'sides',
-				label: 'SIDES',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'reader.sides',
-							opts: [
-								{ value: 0, label: 'NONE' },
-								{ value: 10, label: '10%' },
-								{ value: 20, label: '20%' },
-								{ value: 30, label: '30%' }
-							]
-						}
-					]
+			]
+		},
+		{
+			id: 'novels',
+			n: '02',
+			title: m.settings_s_novels(),
+			words: ['novels', 'novel', 'text', 'books'],
+			aliases: ['texto', 'livros'],
+			rows: [
+				{
+					id: 'layout',
+					label: m.settings_row_layout(),
+					where: 'default',
+					overrides: 'mode',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'layout.novel',
+								opts: [
+									{ value: 'paged', label: m.settings_opt_paged() },
+									{ value: 'scroll', label: m.settings_opt_scroll() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_layout()
 				},
-				meta: 'VERTICAL ONLY'
-			},
-			{
-				id: 'chapters',
-				label: 'CHAPTERS',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'reader.chapters',
-							opts: [
-								{ value: 'run', label: 'RUN ON' },
-								{ value: 'stop', label: 'STOP AT THE END', short: 'STOP' }
-							]
-						}
-					]
+				{
+					id: 'page',
+					label: m.settings_row_page(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'text.theme',
+								opts: [
+									{ value: 'dark', label: m.settings_opt_dark() },
+									{ value: 'paper', label: m.settings_opt_paper() }
+								]
+							}
+						]
+					}
 				},
-				meta: 'VERTICAL ONLY · STOPPED, A BUTTON AT THE END GOES ON'
-			},
-			{
-				id: 'top',
-				label: 'TO THE TOP',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'reader.top',
-							opts: [
-								{ value: false, label: 'OFF' },
-								{ value: true, label: 'ON' }
-							]
-						}
-					]
+				{
+					id: 'typeface',
+					label: m.settings_row_typeface(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'text.font',
+								opts: [
+									{ value: 'serif', label: 'PLEX SERIF' },
+									{ value: 'sans', label: 'PLEX SANS' },
+									// The text reader's TEXT_FONTS, in its order.
+									{ value: 'opendyslexic', label: 'OPENDYSLEXIC' }
+								]
+							}
+						]
+					}
 				},
-				meta: "VERTICAL ONLY · A ↑ BACK TO THE CHAPTER'S FIRST PAGE"
-			},
-			{
-				id: 'zones',
-				label: 'TAP ZONES',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'reader.zones',
-							opts: [
-								{ value: false, label: 'OFF' },
-								{ value: true, label: 'ON' }
-							]
-						}
-					]
+				{
+					id: 'size',
+					label: m.settings_row_size(),
+					where: 'device',
+					control: { type: 'step', value: 'text.size' },
+					meta: m.settings_meta_size(),
+					reset: m.settings_reset_size()
 				},
-				meta: 'PAGED, BY FINGER · WHERE A TAP TURNS, SHOWN AS A CHAPTER OPENS'
-			},
-			{
-				id: 'blocks',
-				label: 'BLOCKS',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'reader.blocks',
-							opts: [
-								{ value: 'controls', label: 'WITH CONTROLS', short: 'CONTROLS' },
-								{ value: 'always', label: 'ALWAYS' },
-								{ value: 'never', label: 'NEVER' }
-							]
-						}
-					]
+				{
+					id: 'margins',
+					label: m.settings_row_margins(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'text.margins',
+								opts: [
+									{ value: 'narrow', label: m.settings_opt_narrow() },
+									{ value: 'normal', label: m.settings_opt_normal() },
+									{ value: 'wide', label: m.settings_opt_wide() }
+								]
+							}
+						]
+					}
 				},
-				meta: "OUTLINES OCR'D TEXT IN RAW JAPANESE"
-			},
-			{
-				id: 'cursor',
-				label: 'CURSOR',
-				where: 'device',
-				control: { type: 'seg', groups: [{ value: 'reader.cursor', opts: OFF_ON }] },
-				meta: 'WITH A MOUSE · ON HIDES IT AFTER 3 S STILL · BOTH READERS'
-			},
-			{
-				id: 'dim',
-				label: 'DIM',
-				where: 'device',
-				control: { type: 'info', value: 'reader.dim' },
-				meta: 'SET IN THE READER, WHERE YOU CAN SEE THE PAGE'
-			}
-		]
-	},
-	{
-		id: 'novels',
-		n: '02',
-		title: 'READING · NOVELS',
-		words: ['novels', 'novel', 'text', 'books'],
-		rows: [
-			{
-				id: 'layout',
-				label: 'LAYOUT',
-				where: 'default',
-				overrides: 'mode',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'layout.novel',
-							opts: [
-								{ value: 'paged', label: 'PAGED' },
-								{ value: 'scroll', label: 'SCROLL' }
-							]
-						}
-					]
+				{
+					id: 'columns',
+					label: m.settings_row_columns(),
+					where: 'device',
+					control: { type: 'seg', groups: [{ value: 'text.columns', opts: offOn() }] },
+					meta: m.settings_meta_landscape_paged()
 				},
-				meta: 'WHERE A NOVEL STARTS · REMEMBER IN THE READER MAKES ONE DIFFER'
-			},
-			{
-				id: 'page',
-				label: 'PAGE',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'text.theme',
-							opts: [
-								{ value: 'dark', label: 'DARK' },
-								{ value: 'paper', label: 'PAPER' }
-							]
-						}
-					]
+				{
+					id: 'justify',
+					label: m.settings_row_justify(),
+					short: m.settings_row_justify_short(),
+					where: 'device',
+					control: { type: 'seg', groups: [{ value: 'text.justify', opts: offOn() }] },
+					meta: m.settings_meta_justify()
+				},
+				{
+					id: 'furigana',
+					label: m.settings_row_furigana(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'text.furigana',
+								opts: [
+									{ value: 'all', label: m.settings_opt_all() },
+									{
+										value: 'unknown',
+										label: m.settings_opt_unknown(),
+										short: m.settings_opt_unknown_short()
+									},
+									{ value: 'none', label: m.settings_opt_none() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_furigana()
 				}
-			},
-			{
-				id: 'typeface',
-				label: 'TYPEFACE',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'text.font',
-							opts: [
-								{ value: 'serif', label: 'PLEX SERIF' },
-								{ value: 'sans', label: 'PLEX SANS' },
-								// The text reader's TEXT_FONTS, in its order.
-								{ value: 'opendyslexic', label: 'OPENDYSLEXIC' }
-							]
-						}
-					]
+			]
+		},
+		{
+			id: 'watching',
+			n: '03',
+			title: m.settings_s_watching(),
+			words: ['watching', 'anime', 'player', 'video'],
+			aliases: ['assistir', 'vídeo', 'legendas'],
+			rows: [
+				{
+					id: 'audio',
+					label: m.settings_row_audio(),
+					where: 'default',
+					overrides: 'audio',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'anime.audio',
+								opts: [
+									{
+										value: '',
+										label: m.settings_opt_follow(),
+										short: m.settings_opt_follow_short()
+									},
+									{ value: 'JA', label: 'JA' },
+									{ value: 'EN', label: 'EN' },
+									{ value: 'ES', label: 'ES' }
+								]
+							}
+						]
+					},
+					reset: m.settings_reset_follow()
+				},
+				{
+					id: 'subtitles',
+					label: m.settings_row_subtitles(),
+					short: m.settings_row_subtitles_short(),
+					where: 'default',
+					overrides: 'subs',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								k: m.settings_group_track(),
+								value: 'anime.subs',
+								opts: [
+									{
+										value: '',
+										label: m.settings_opt_follow(),
+										short: m.settings_opt_follow_short()
+									},
+									{ value: 'off', label: m.settings_off() },
+									{ value: 'EN', label: 'EN' },
+									{ value: 'JA', label: 'JA' }
+								]
+							}
+						]
+					},
+					reset: m.settings_reset_follow()
+				},
+				{
+					id: 'look',
+					label: m.settings_row_look(),
+					where: 'all',
+					control: { type: 'look', value: 'anime.look' },
+					meta: m.settings_meta_look(),
+					reset: m.settings_reset_look()
+				},
+				{
+					id: 'quality',
+					label: m.settings_row_quality(),
+					short: m.settings_row_quality_short(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'anime.quality',
+								opts: [
+									{ value: null, label: m.settings_opt_highest() },
+									{ value: 1080, label: '1080P' },
+									{ value: 720, label: '720P' },
+									{ value: 360, label: '360P' }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_quality()
+				},
+				{
+					id: 'keep-quality',
+					label: m.settings_row_never_lower(),
+					where: 'device',
+					control: { type: 'seg', groups: [{ value: 'anime.keep', opts: offOn() }] },
+					meta: m.settings_meta_never_lower()
+				},
+				{
+					id: 'speed',
+					label: m.settings_row_speed(),
+					short: m.settings_row_speed_short(),
+					where: 'episode',
+					control: { type: 'info', value: 'speed' },
+					meta: m.settings_meta_speed()
+				},
+				{
+					id: 'player-dim',
+					label: m.settings_row_dim(),
+					where: 'device',
+					control: { type: 'info', value: 'anime.dim' },
+					meta: m.settings_meta_player_dim()
+				},
+				{
+					id: 'player-volume',
+					label: m.settings_row_volume(),
+					where: 'device',
+					control: { type: 'info', value: 'anime.volume' },
+					meta: m.settings_meta_volume()
+				},
+				{
+					id: 'player-cursor',
+					label: m.settings_row_cursor(),
+					where: 'device',
+					control: { type: 'seg', groups: [{ value: 'anime.cursor', opts: offOn() }] },
+					meta: m.settings_meta_player_cursor()
 				}
-			},
-			{
-				id: 'size',
-				label: 'SIZE',
-				where: 'device',
-				control: { type: 'step', value: 'text.size' },
-				meta: "THE DEVICE'S OWN UNTIL CHANGED",
-				reset: "RESET · DEVICE'S"
-			},
-			{
-				id: 'margins',
-				label: 'MARGINS',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'text.margins',
-							opts: [
-								{ value: 'narrow', label: 'NARROW' },
-								{ value: 'normal', label: 'NORMAL' },
-								{ value: 'wide', label: 'WIDE' }
-							]
-						}
-					]
+			]
+		},
+		{
+			id: 'downloading',
+			n: '04',
+			title: m.settings_s_downloading(),
+			words: ['downloading', 'downloads', 'download'],
+			aliases: ['baixados'],
+			rows: [
+				{
+					id: 'episodes-at',
+					label: m.settings_row_episodes_at(),
+					short: m.settings_row_episodes_at_short(),
+					where: 'all',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'dl.quality',
+								opts: [
+									{ value: '1080', label: '1080P' },
+									{ value: '720', label: '720P' },
+									{ value: '360', label: '360P' }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_episodes_at()
+				},
+				{
+					id: 'audio-kept',
+					label: m.settings_row_audio_kept(),
+					where: 'all',
+					control: { type: 'chips', value: 'dl.audio' },
+					meta: m.settings_meta_audio_kept(),
+					reset: m.settings_reset_all_kept()
+				},
+				{
+					id: 'subs-kept',
+					label: m.settings_row_subs_kept(),
+					short: m.settings_row_subs_kept_short(),
+					where: 'all',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'dl.subs',
+								opts: [
+									{ value: 'all', label: m.settings_opt_all() },
+									{ value: 'audio', label: m.settings_opt_as_audio() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_subs_kept()
 				}
-			},
-			{
-				id: 'columns',
-				label: 'COLUMNS',
-				where: 'device',
-				control: { type: 'seg', groups: [{ value: 'text.columns', opts: OFF_ON }] },
-				meta: 'LANDSCAPE · PAGED'
-			},
-			{
-				id: 'justify',
-				label: 'JUSTIFY',
-				where: 'device',
-				control: { type: 'seg', groups: [{ value: 'text.justify', opts: OFF_ON }] },
-				meta: 'HYPHENATES'
-			},
-			{
-				id: 'furigana',
-				label: 'FURIGANA',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'text.furigana',
-							opts: [
-								{ value: 'all', label: 'ALL' },
-								{ value: 'unknown', label: 'UNKNOWN' },
-								{ value: 'none', label: 'NONE' }
-							]
-						}
-					]
+			]
+		},
+		{
+			id: 'library',
+			n: '05',
+			title: m.name_library(),
+			words: [
+				'library',
+				'editions',
+				'languages',
+				'report',
+				'logs',
+				'log',
+				'bug',
+				'import',
+				'backup',
+				'mihon',
+				'save',
+				'open',
+				'file'
+			],
+			aliases: [
+				'biblioteca',
+				'edições',
+				'edicoes',
+				'relatório',
+				'relatorio',
+				'importar',
+				'arquivo',
+				'salvar'
+			],
+			rows: [
+				{
+					id: 'books-open-in',
+					label: m.settings_row_books_open_in(),
+					where: 'default',
+					overrides: 'edition',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'edition.language',
+								opts: [
+									{ value: 'english', label: m.settings_opt_english(), short: 'EN' },
+									{ value: 'japanese', label: m.settings_opt_japanese(), short: 'JA' },
+									{ value: 'chinese', label: m.settings_opt_chinese(), short: 'ZH' },
+									{ value: 'korean', label: m.settings_opt_korean(), short: 'KO' }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_books_open_in()
 				},
-				meta: 'JAPANESE BOOKS ONLY · UNKNOWN: OVER WORDS NOT YET LEARNED'
-			}
-		]
-	},
-	{
-		id: 'watching',
-		n: '03',
-		title: 'WATCHING',
-		words: ['watching', 'anime', 'player', 'video'],
-		rows: [
-			{
-				id: 'audio',
-				label: 'AUDIO',
-				where: 'default',
-				overrides: 'audio',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'anime.audio',
-							opts: [
-								{ value: '', label: 'FOLLOW THE PLAYER', short: 'PLAYER' },
-								{ value: 'JA', label: 'JA' },
-								{ value: 'EN', label: 'EN' },
-								{ value: 'ES', label: 'ES' }
-							]
-						}
-					]
+				// This library to a file (doc/LIBRARY-FILE.md, "The rows"); on a TV, no button.
+				{
+					id: 'save',
+					label: m.settings_row_save(),
+					where: 'all',
+					control: { type: 'account', id: 'save' }
 				},
-				reset: 'RESET · FOLLOW'
-			},
-			{
-				id: 'subtitles',
-				label: 'SUBTITLES',
-				short: 'SUBS',
-				where: 'default',
-				overrides: 'subs',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							k: 'TRACK',
-							value: 'anime.subs',
-							opts: [
-								{ value: '', label: 'FOLLOW THE PLAYER', short: 'PLAYER' },
-								{ value: 'off', label: 'OFF' },
-								{ value: 'EN', label: 'EN' },
-								{ value: 'JA', label: 'JA' }
-							]
-						}
-					]
+				// A library file, or a phone app's backup, with when the last came in; on
+				// a TV, no button (the TV never imports). The page draws its words.
+				{
+					id: 'import',
+					label: m.settings_row_import(),
+					where: 'all',
+					control: { type: 'account', id: 'import' }
+				}
+			]
+		},
+		{
+			id: 'catalogues',
+			n: '06',
+			title: m.settings_s_catalogues(),
+			words: [
+				'catalogues',
+				'anilist',
+				'mal',
+				'ranobe',
+				'tracking',
+				'tmdb',
+				'key',
+				'films',
+				'shows',
+				'kumiko',
+				'words'
+			],
+			aliases: ['catálogos', 'catalogos'],
+			rows: [
+				// TMDB first: films and shows, a key and no sign-in.
+				{ id: 'tmdb', label: 'TMDB', where: 'all', control: { type: 'account', id: 'tmdb' } },
+				{
+					id: 'anilist',
+					label: 'ANILIST',
+					where: 'all',
+					control: { type: 'account', id: 'anilist' }
 				},
-				reset: 'RESET · FOLLOW'
-			},
-			{
-				id: 'look',
-				label: 'LOOK',
-				where: 'all',
-				control: { type: 'look', value: 'anime.look' },
-				meta: "ONE LOOK FOR THE WHOLE LIBRARY, THE TV TOO · NOT THIS DEVICE'S OWN, AND NOT A SERIES' · THE PLAYER'S SUBTITLES › LOOK SETS THIS SAME VALUE",
-				reset: "RESET · TODAY'S LOOK"
-			},
-			{
-				id: 'quality',
-				label: 'QUALITY',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'anime.quality',
-							opts: [
-								{ value: null, label: 'HIGHEST' },
-								{ value: 1080, label: '1080P' },
-								{ value: 720, label: '720P' },
-								{ value: 360, label: '360P' }
-							]
-						}
-					]
+				{ id: 'mal', label: 'MAL', where: 'all', control: { type: 'account', id: 'mal' } },
+				{ id: 'ranobe', label: 'RANOBE', where: 'all', control: { type: 'account', id: 'ranobe' } },
+				// Where WORDS sends mined words: a token and a deck, no sign-in.
+				{ id: 'kumiko', label: 'KUMIKO', where: 'all', control: { type: 'account', id: 'kumiko' } }
+			]
+		},
+		{
+			id: 'browse',
+			n: '07',
+			title: m.name_browse(),
+			words: ['browse', 'sources', 'extensions', 'extensoes', 'extensões'],
+			aliases: ['explorar', 'fontes'],
+			rows: [
+				{
+					id: 'languages',
+					label: m.settings_row_languages(),
+					short: m.settings_row_languages_short(),
+					where: 'all',
+					control: { type: 'chips', value: 'browse.languages' },
+					meta: m.settings_meta_languages()
+				}
+			]
+		},
+		{
+			id: 'devices',
+			n: '08',
+			title: m.settings_s_devices(),
+			words: ['devices', 'device', 'theme', 'language', 'idioma', 'wifi', 'wi-fi', 'phone', 'pair'],
+			aliases: ['dispositivos', 'dispositivo', 'tema', 'celular', 'parear'],
+			rows: [
+				{
+					id: 'theme',
+					label: m.settings_row_theme(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'theme',
+								opts: [
+									{ value: 'dark', label: m.settings_opt_dark() },
+									{ value: 'light', label: m.settings_opt_light() }
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_theme()
 				},
-				meta: "WHAT A STREAM STARTS AT · THE PLAYER'S SHEET CHANGES ONE EPISODE"
-			},
-			{
-				id: 'keep-quality',
-				label: 'NEVER LOWER',
-				where: 'device',
-				control: { type: 'seg', groups: [{ value: 'anime.keep', opts: OFF_ON }] },
-				meta: 'A STALL WAITS RATHER THAN DROP · IT MOVES ONLY TO A SERVER THAT PLAYS THE CHOSEN QUALITY OR BETTER HERE'
-			},
-			{
-				id: 'speed',
-				label: 'SPEED',
-				where: 'episode',
-				control: { type: 'info', value: 'speed' },
-				meta: 'EVERY EPISODE STARTS AT 1× · CHANGED IN THE PLAYER ONLY'
-			},
-			{
-				id: 'player-dim',
-				label: 'DIM',
-				where: 'device',
-				control: { type: 'info', value: 'anime.dim' },
-				meta: 'SET IN THE PLAYER'
-			},
-			{
-				id: 'player-volume',
-				label: 'VOLUME',
-				where: 'device',
-				control: { type: 'info', value: 'anime.volume' },
-				meta: 'SET IN THE PLAYER · MUTE IS NOT KEPT'
-			},
-			{
-				id: 'player-cursor',
-				label: 'CURSOR',
-				where: 'device',
-				control: { type: 'seg', groups: [{ value: 'anime.cursor', opts: OFF_ON }] },
-				meta: 'WITH A MOUSE · ON HIDES IT WITH THE CONTROLS'
-			}
-		]
-	},
-	{
-		id: 'downloading',
-		n: '04',
-		title: 'DOWNLOADING',
-		words: ['downloading', 'downloads', 'download'],
-		rows: [
-			{
-				id: 'episodes-at',
-				label: 'EPISODES AT',
-				where: 'all',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'dl.quality',
-							opts: [
-								{ value: '1080', label: '1080P' },
-								{ value: '720', label: '720P' },
-								{ value: '360', label: '360P' }
-							]
-						}
-					]
-				},
-				meta: 'EVERY ALL ASKS AGAIN, WITH THE SIZE'
-			},
-			{
-				id: 'audio-kept',
-				label: 'AUDIO KEPT',
-				where: 'all',
-				control: { type: 'chips', value: 'dl.audio' },
-				meta: 'A DOWNLOAD KEEPS THE ORIGINAL AND THESE · NEW DOWNLOADS ONLY',
-				reset: 'RESET · ALL KEPT'
-			},
-			{
-				id: 'subs-kept',
-				label: 'SUBTITLES KEPT',
-				short: 'SUBS KEPT',
-				where: 'all',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'dl.subs',
-							opts: [
-								{ value: 'all', label: 'ALL' },
-								{ value: 'audio', label: 'AS AUDIO' }
-							]
-						}
-					]
-				},
-				meta: 'SUBTITLES ARE SMALL, SO ALL ARE KEPT'
-			}
-		]
-	},
-	{
-		id: 'library',
-		n: '05',
-		title: 'LIBRARY',
-		words: [
-			'library',
-			'editions',
-			'languages',
-			'report',
-			'logs',
-			'log',
-			'bug',
-			'import',
-			'backup',
-			'mihon',
-			'save',
-			'open',
-			'file'
-		],
-		rows: [
-			{
-				id: 'books-open-in',
-				label: 'BOOKS OPEN IN',
-				where: 'default',
-				overrides: 'edition',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'edition.language',
-							opts: [
-								{ value: 'english', label: 'ENGLISH', short: 'EN' },
-								{ value: 'japanese', label: 'JAPANESE', short: 'JA' },
-								{ value: 'chinese', label: 'CHINESE', short: 'ZH' },
-								{ value: 'korean', label: 'KOREAN', short: 'KO' }
-							]
-						}
-					]
-				},
-				meta: 'A FOLDED BOOK OPENS IN THIS LANGUAGE · WITHOUT IT, IN THE ONE LAST READ'
-			},
-			// This library to a file (doc/LIBRARY-FILE.md, "The rows"); on a TV, no button.
-			{
-				id: 'save',
-				label: 'SAVE',
-				where: 'all',
-				control: { type: 'account', id: 'save' }
-			},
-			// A library file, or a phone app's backup, with when the last came in; on
-			// a TV, no button (the TV never imports). The page draws its words.
-			{
-				id: 'import',
-				label: 'OPEN A FILE',
-				where: 'all',
-				control: { type: 'account', id: 'import' }
-			}
-		]
-	},
-	{
-		id: 'catalogues',
-		n: '06',
-		title: 'CATALOGUES',
-		words: [
-			'catalogues',
-			'anilist',
-			'mal',
-			'ranobe',
-			'tracking',
-			'tmdb',
-			'key',
-			'films',
-			'shows',
-			'kumiko',
-			'words'
-		],
-		rows: [
-			// TMDB first: films and shows, a key and no sign-in.
-			{ id: 'tmdb', label: 'TMDB', where: 'all', control: { type: 'account', id: 'tmdb' } },
-			{
-				id: 'anilist',
-				label: 'ANILIST',
-				where: 'all',
-				control: { type: 'account', id: 'anilist' }
-			},
-			{ id: 'mal', label: 'MAL', where: 'all', control: { type: 'account', id: 'mal' } },
-			{ id: 'ranobe', label: 'RANOBE', where: 'all', control: { type: 'account', id: 'ranobe' } },
-			// Where WORDS sends mined words: a token and a deck, no sign-in.
-			{ id: 'kumiko', label: 'KUMIKO', where: 'all', control: { type: 'account', id: 'kumiko' } }
-		]
-	},
-	{
-		id: 'browse',
-		n: '07',
-		title: 'BROWSE',
-		words: ['browse', 'sources', 'extensions', 'extensoes', 'extensões'],
-		rows: [
-			{
-				id: 'languages',
-				label: 'LANGUAGES',
-				short: 'LANGS',
-				where: 'all',
-				control: { type: 'chips', value: 'browse.languages' },
-				meta: 'BROWSE LISTS SOURCES IN THESE, AND ANY THE LIBRARY READS FROM'
-			}
-		]
-	},
-	{
-		id: 'devices',
-		n: '08',
-		title: 'DEVICES',
-		words: ['devices', 'device', 'theme', 'language', 'idioma', 'wifi', 'wi-fi', 'phone', 'pair'],
-		rows: [
-			{
-				id: 'theme',
-				label: 'THEME',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'theme',
-							opts: [
-								{ value: 'dark', label: 'DARK' },
-								{ value: 'light', label: 'LIGHT' }
-							]
-						}
-					]
-				},
-				meta: 'ALSO /DARK AND /LIGHT IN SEARCH'
-			},
-			{
-				id: 'lang',
-				// Not LANGUAGE: 05 — LIBRARY has that row, the language folded books open in.
-				label: 'APP LANGUAGE',
-				where: 'device',
-				control: {
-					type: 'seg',
-					groups: [
-						{
-							value: 'lang',
-							// Each language in its own words, so it's found by someone who can't read this page's.
-							opts: [
-								{ value: 'auto', label: 'AUTO' },
-								...LOCALES.map((l) => ({ value: l, label: ENDONYMS[l] }))
-							]
-						}
-					]
-				},
-				meta: "AUTO FOLLOWS THE BROWSER'S LANGUAGE"
-			}
-		]
-	},
-	{
-		// The phone app's own: what it keeps of a computer's series. No rows
-		// of the catalogue's, as nothing here is a stamped value: the app
-		// holds the limit and the data choice, and the page draws the section
-		// only where the app answers (doc/OFFLINE.md, "Kept on the phone").
-		id: 'phone',
-		n: '09',
-		title: 'THIS PHONE',
-		words: ['kept', 'keep', 'limit', 'tablet'],
-		rows: []
-	}
-];
+				{
+					id: 'lang',
+					// Not LANGUAGE: 05 — LIBRARY has that row, the language folded books open in.
+					label: m.settings_row_lang(),
+					where: 'device',
+					control: {
+						type: 'seg',
+						groups: [
+							{
+								value: 'lang',
+								// Each language in its own words, so it's found by someone who can't read this page's.
+								opts: [
+									{ value: 'auto', label: m.settings_opt_auto() },
+									...LOCALES.map((l) => ({ value: l, label: ENDONYMS[l] }))
+								]
+							}
+						]
+					},
+					meta: m.settings_meta_lang()
+				}
+			]
+		},
+		{
+			// The phone app's own: what it keeps of a computer's series. No rows
+			// of the catalogue's, as nothing here is a stamped value: the app
+			// holds the limit and the data choice, and the page draws the section
+			// only where the app answers (doc/OFFLINE.md, "Kept on the phone").
+			id: 'phone',
+			n: '09',
+			title: m.settings_s_phone(),
+			words: ['kept', 'keep', 'limit', 'tablet'],
+			aliases: ['guardados', 'limite'],
+			rows: []
+		}
+	];
+}
 
 /** `/settings watching`: the section a word names, else none (the top of the page). */
 export function sectionFor(word: string): SectionId | null {
 	const w = word.trim().toLowerCase();
 	if (!w) return null;
+	const all = sections();
 	return (
-		SECTIONS.find((s) => s.words.includes(w))?.id ??
-		SECTIONS.find((s) => s.words.some((x) => x.startsWith(w)))?.id ??
+		all.find((s) => s.words.includes(w) || s.aliases.includes(w))?.id ??
+		all.find((s) => s.words.some((x) => x.startsWith(w)))?.id ??
+		all.find((s) => s.aliases.some((x) => x.startsWith(w)))?.id ??
 		null
 	);
 }
@@ -996,7 +1059,7 @@ export const sectionChanged = (s: SectionDef, values: Values) =>
 /** How a value reads in RESET's band: its option's label, else the row's own way. */
 export function valueLabel(id: ValueId, v: Json | undefined): string {
 	const val = v === undefined ? valueDef(id).def : v;
-	for (const s of SECTIONS)
+	for (const s of sections())
 		for (const r of s.rows)
 			if (r.control.type === 'seg')
 				for (const g of r.control.groups)
@@ -1006,8 +1069,8 @@ export function valueLabel(id: ValueId, v: Json | undefined): string {
 					}
 	const def = valueDef(id);
 	if (def.label) return def.label(val);
-	if (Array.isArray(val)) return val.length ? val.join(', ') : 'ALL';
-	return val === '' || val === null ? 'NONE' : String(val).toUpperCase();
+	if (Array.isArray(val)) return val.length ? val.join(', ') : m.settings_value_all();
+	return val === '' || val === null ? m.settings_value_none() : String(val).toUpperCase();
 }
 
 export type Move = { id: ValueId; label: string; from: string; to: string };
@@ -1037,7 +1100,7 @@ function groupLabel(r: RowDef, id: ValueId): string {
 }
 
 export const movesLine = (moves: Move[]) =>
-	moves.map((m) => `${m.label} ${m.from} → ${m.to}`).join(' · ');
+	moves.map((mv) => `${mv.label} ${mv.from} → ${mv.to}`).join(' · ');
 
 // ---- where it applies ----------------------------------------------------------------------
 
@@ -1047,15 +1110,34 @@ export type DeviceKind = 'phone' | 'tablet' | 'desktop' | 'tv';
 export const DEVICE_KINDS: readonly DeviceKind[] = ['phone', 'tablet', 'desktop', 'tv'];
 
 /** THIS TABLET, or THE DESKTOP when the page shows another device's. */
-export const deviceName = (kind: DeviceKind, own: boolean) =>
-	`${own ? 'THIS' : 'THE'} ${kind.toUpperCase()}`;
+export const deviceName = (kind: DeviceKind, own: boolean) => (own ? THIS : THE)[kind]();
+
+/** Each kind's own message: Portuguese says ESTE CELULAR but ESTA TV, O CELULAR but A TV. */
+const THIS: Record<DeviceKind, () => string> = {
+	phone: m.settings_this_phone,
+	tablet: m.settings_this_tablet,
+	desktop: m.settings_this_desktop,
+	tv: m.settings_this_tv
+};
+const THE: Record<DeviceKind, () => string> = {
+	phone: m.settings_the_phone,
+	tablet: m.settings_the_tablet,
+	desktop: m.settings_the_desktop,
+	tv: m.settings_the_tv
+};
+const KIND_WORD: Record<DeviceKind, () => string> = {
+	phone: m.settings_kind_phone,
+	tablet: m.settings_kind_tablet,
+	desktop: m.settings_kind_desktop,
+	tv: m.settings_kind_tv
+};
 
 /** The scope cell's first words; `on`, the edition, says what a default is the default of. */
 export function scopeLabel(row: RowDef, device: string, on: Edition = 'self'): string {
-	if (row.where === 'all') return 'ALL DEVICES';
+	if (row.where === 'all') return m.settings_scope_all();
 	if (row.where === 'default') return defaultScope(on);
-	if (row.where === 'episode') return 'EACH EPISODE';
-	return row.control.type === 'zoom' ? `${device} · PER SCREEN` : device;
+	if (row.where === 'episode') return m.settings_scope_episode();
+	return row.control.type === 'zoom' ? m.settings_scope_per_screen({ device }) : device;
 }
 
 /**
@@ -1100,7 +1182,7 @@ export const isAppLabel = (label: string) => / · app(?: |$)/.test(label);
 
 /** A DEVICES row's label cell: the kind, plus · APP for the app's (PHONE · APP, TV · APP). */
 export const deviceWord = (kind: DeviceKind, label: string) =>
-	isAppLabel(label) ? `${kind.toUpperCase()} · APP` : kind.toUpperCase();
+	isAppLabel(label) ? m.settings_kind_app({ kind: KIND_WORD[kind]() }) : KIND_WORD[kind]();
 
 /**
  * The kind of device a browser is: what its row in DEVICES is called. The
@@ -1151,5 +1233,6 @@ export function deviceLabel(ua: string, kind: DeviceKind): string {
 
 /** How many of a device's own rows are off their defaults: "4 CHANGED HERE", a DEVICES row's count. */
 export const deviceChanged = (values: Values) =>
-	SECTIONS.flatMap((s) => s.rows).filter((r) => r.where === 'device' && rowChanged(r, values))
-		.length;
+	sections()
+		.flatMap((s) => s.rows)
+		.filter((r) => r.where === 'device' && rowChanged(r, values)).length;

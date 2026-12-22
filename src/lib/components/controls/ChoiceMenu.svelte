@@ -2,6 +2,7 @@
 	import { focusScope } from '$lib/focus';
 	import { leave } from '$lib/motion';
 	import { lockPage } from '$lib/scroll-lock';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * One choice out of a few, the house's way (doc/LIBRARY.md, "Sort and
@@ -84,7 +85,7 @@
 			type="button"
 			class="scrim"
 			tabindex="-1"
-			aria-label="Close the menu"
+			aria-label={m.parts_close_menu()}
 			data-press="off"
 			onclick={() => (open = false)}
 			out:leave

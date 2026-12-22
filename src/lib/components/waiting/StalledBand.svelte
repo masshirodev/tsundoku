@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { askedLine, stalledLine } from '$lib/waiting';
 	import { waiting } from '$lib/waiting.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * Ten seconds and up (Loading States 1l): the workstation isn't answering.
@@ -16,7 +17,7 @@
 			<div class="what">{stalledLine(__WEB_EDITION__)}</div>
 			<div class="when">{askedLine(waiting.elapsed ?? 0)}</div>
 		</div>
-		<button type="button" onclick={onback}>← BACK</button>
+		<button type="button" onclick={onback}>{m.parts_back()}</button>
 	</div>
 {/if}
 

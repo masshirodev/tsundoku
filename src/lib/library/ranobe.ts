@@ -1,5 +1,6 @@
 import type { Kind } from './types.ts';
 import { kindFacts } from './kinds.ts';
+import { m as say } from '../paraglide/messages.js';
 
 /**
  * Ranobe, the reading tracker tsundoku sends progress to, the pure part
@@ -436,7 +437,20 @@ export type RanobeFacts = {
 export type TrackLineOut = { l: string; r: string; strong: boolean; rStrong: boolean };
 
 const LANG_NAME: Record<string, string> = { en: 'ENGLISH', ja: 'JAPANESE', pt: 'PORTUGUESE' };
+/** A Ranobe language in English, as the server's lines and sentences say it; `langWord` is the reader's. */
 export const langName = (lang: string) => LANG_NAME[lang.split('-')[0]] ?? lang.toUpperCase();
+
+/** The languages Ranobe names, in the reader's language (the track table's words, in capitals). */
+const LANG_WORD: Record<string, () => string> = {
+	en: say.lang_en,
+	ja: say.lang_ja,
+	pt: say.lang_pt
+};
+/** `langName` in the reader's language, where a page draws it: JAPONÊS. Any other is its code. */
+export const langWord = (lang: string) => {
+	const base = lang.split('-')[0];
+	return Object.hasOwn(LANG_WORD, base) ? LANG_WORD[base]().toUpperCase() : lang.toUpperCase();
+};
 
 /** "VOL. 5", "CH. 254", from a unit ref or a type and number. */
 export function unitLabel(u: string | { type: string; number: string }): string {

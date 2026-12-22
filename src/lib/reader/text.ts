@@ -1,4 +1,5 @@
 import type { Mode } from './reader';
+import { num } from '../i18n/format';
 
 /**
  * The text reader's rules (Index Text Reader; doc/TEXT-READER.md), pure so
@@ -353,11 +354,11 @@ export function textMetaLine(o: {
 	// into volumes does not make it a short one.
 	const kind = o.chapters >= 100 ? 'WEB NOVEL' : 'NOVEL';
 	const of = o.volume ? o.volume.chapters : o.chapters;
-	const vol = o.volume ? `VOL. ${o.volume.n.toLocaleString('en-US')} · ` : '';
+	const vol = o.volume ? `VOL. ${num(o.volume.n)} · ` : '';
 	const where =
 		o.chapter === null
 			? `${vol}${o.label.toUpperCase()}`
-			: `${vol}CH. ${o.chapter.toLocaleString('en-US')} OF ${of.toLocaleString('en-US')}`;
+			: `${vol}CH. ${num(o.chapter)} OF ${num(of)}`;
 	const line = `${kind} · ${where} · ${pct(o.bookFraction)} OF BOOK`;
 	return o.incognito ? `${line} · NOT SAVED` : line;
 }

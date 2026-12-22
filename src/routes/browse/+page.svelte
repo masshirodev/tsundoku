@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages';
 	import { backLink } from '$lib/back';
+	import { markWord } from '$lib/webview';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { resolve } from '$app/paths';
 	import BackToTop from '$lib/components/chrome/BackToTop.svelte';
@@ -10,15 +11,15 @@
 	import AddedBand from './AddedBand.svelte';
 	import OwnNetwork from '$lib/components/web/OwnNetwork.svelte';
 	import { ownNetwork } from '$lib/web/own-network.svelte';
-	import { agoLine } from '$lib/library/tracking';
-	import { count } from '$lib/library/downloads';
+	import { ago } from '$lib/library/tracking';
+	import { num, upper } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 	import {
 		FOLDED,
 		PREPAINT_ATTR,
 		PREPAINT_TAG,
 		RECENT_KEY,
-		recentFolded,
-		recentRight
+		recentFolded
 	} from '$lib/library/browse-recent';
 	import { beforeNavigate } from '$app/navigation';
 	import SelectBar from './SelectBar.svelte';
@@ -27,7 +28,6 @@
 	import TickSheet from './TickSheet.svelte';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
 	import { tickedHere } from '$lib/library/browse-select';
-	import { KIND_TAB } from '../downloads/search/source-kinds';
 	import type { Kind } from '$lib/library/kinds';
 	import ServerRows from './server/ServerRows.svelte';
 
@@ -46,33 +46,48 @@
 	type Row = (typeof data.list.manga)[number];
 	const here = (r: Row) => {
 		if (r.series === 0) return '';
-		const n = `${count(r.series)} SERIES HERE`;
+		const n = m.browse_series_here({ count: r.series, n: num(r.series) });
 		if (r.hidden === 0) return n;
-		return r.hidden === r.series ? `${n}, ALL HIDDEN` : `${n}, ${count(r.hidden)} HIDDEN`;
+		return r.hidden === r.series
+			? `${n}, ${m.browse_all_hidden({ count: r.series, n: num(r.series) })}`
+			: `${n}, ${m.browse_n_hidden({ count: r.hidden, n: num(r.hidden) })}`;
 	};
 	// NEEDS A WEBVIEW (doc/BROWSE.md, "Extensions that need a WebView"): a quiet
 	// fact beside the language, said in words where this install can't give one.
-	const needs = (r: Row) => r.webview && data.webviewMark;
+	const needs = (r: Row) => r.webview && markWord(data.webviewMark);
 	const meta = (r: Row) =>
-		[r.lang.toUpperCase(), needs(r), here(r), r.check && "FIRST VISIT WAITS FOR THE SITE'S CHECK"]
+		[r.lang.toUpperCase(), needs(r), here(r), r.check && m.browse_first_visit_check()]
 			.filter(Boolean)
 			.join(' · ');
+	/** BROWSED 3 H AGO: `ago` is the amount alone, the message says AGO (or HÁ). */
+	const browsed = (at: number) => {
+		const a = ago(at, data.now);
+		return a ? m.browse_browsed({ when: a }) : m.browse_browsed_now();
+	};
 	const recentMeta = (r: Row) =>
-		[
-			r.kind.toUpperCase(),
-			r.lang.toUpperCase(),
-			needs(r),
-			r.browsedAt && agoLine('BROWSED', r.browsedAt, data.now)
-		]
+		[kindName(r.kind), r.lang.toUpperCase(), needs(r), r.browsedAt && browsed(r.browsedAt)]
 			.filter(Boolean)
 			.join(' · ');
 
-	const plural = (n: number, w: string) => `${count(n)} ${w}${n === 1 ? '' : 'S'}`;
+	/**
+	 * The KIND band's and the sections' words, as the library's band says them
+	 * (`nav_shelf_*`), keyed by the kind so no word is an identity.
+	 */
+	const KIND_WORD = {
+		manga: m.nav_shelf_manga,
+		manhwa: m.nav_shelf_manhwa,
+		doujin: m.nav_shelf_doujin,
+		novel: m.nav_shelf_novel,
+		anime: m.nav_shelf_anime,
+		movie: m.nav_shelf_movie,
+		show: m.nav_shelf_show
+	} satisfies Record<Kind, () => string>;
+	const kindWord = (k: Kind) => upper(KIND_WORD[k]());
 	const sections = $derived(
 		[
-			{ title: 'MANGA', rows: list.manga },
-			{ title: 'ANIME', rows: list.anime },
-			{ title: 'NOVELS', rows: list.novels }
+			{ what: 'manga', title: kindWord('manga'), rows: list.manga },
+			{ what: 'anime', title: kindWord('anime'), rows: list.anime },
+			{ what: 'novels', title: kindWord('novel'), rows: list.novels }
 		]
 			.filter((s) => s.rows.length > 0)
 			.map((s) => {
@@ -80,8 +95,8 @@
 				// "8 SOURCES · 7 EXTENSIONS" where they differ; one number where they don't.
 				const right =
 					ext === s.rows.length
-						? count(s.rows.length)
-						: `${plural(s.rows.length, 'SOURCE')} · ${plural(ext, 'EXTENSION')}`;
+						? num(s.rows.length)
+						: `${m.browse_n_sources({ count: s.rows.length, n: num(s.rows.length) })} · ${m.browse_n_extensions({ count: ext, n: num(ext) })}`;
 				return { ...s, right };
 			})
 	);
@@ -152,12 +167,19 @@
 		sel.end();
 	}
 
-	const recentOpen = $derived(recentRight(false, list.recent.length));
-	const recentClosed = $derived(recentRight(true, list.recent.length));
+	/**
+	 * RECENT's label row, open and folded, in the reader's language: the words
+	 * `recentRight` (browse-recent.ts) says in English.
+	 */
+	const recentOpen = $derived({ text: m.browse_last_browsed(), toggle: m.browse_recent_hide() });
+	const recentClosed = $derived({
+		text: m.browse_n_recent({ count: list.recent.length, n: num(list.recent.length) }),
+		toggle: m.browse_recent_show()
+	});
 </script>
 
 <svelte:head>
-	<title>browse · tsundoku</title>
+	<title>{m.browse_doc_title()}</title>
 	<!-- RECENT's fold, before the body paints (browse-recent.ts, PREPAINT). -->
 	<!-- eslint-disable-next-line svelte/no-at-html-tags -- a constant of our own, no input in it -->
 	{@html PREPAINT_TAG}
@@ -177,30 +199,32 @@
 	{#if selecting}
 		<SelectBar onshow={() => (showing = true)} />
 	{:else}
-		<TopBar label="BROWSE">
+		<TopBar label={m.name_browse()}>
 			{#snippet middle()}
-				<a class="cell back" href={resolve('/')} aria-label="Back to the library" use:backLink>←</a>
-				<span class="cell title">BROWSE</span>
+				<a class="cell back" href={resolve('/')} aria-label={m.browse_back_library()} use:backLink
+					>←</a
+				>
+				<span class="cell title">{m.name_browse()}</span>
 				<!-- What a search will ask (c1142): the pinned when any are. -->
 				<a class="cell hint" href={resolve('/downloads/search')}
-					>/ search {data.pins
-						? `the ${data.pins} pinned source${data.pins === 1 ? '' : 's'}`
-						: 'every source'}</a
+					>/ {data.pins
+						? m.browse_hint_pinned({ count: data.pins, n: num(data.pins) })
+						: m.browse_hint_every()}</a
 				>
 				<a class="cell ext" href={extensionsHref}>
-					<span class="top">EXTENSIONS</span>
+					<span class="top">{m.name_extensions()}</span>
 					<span
 						>{list.updates
-							? `${count(list.updates)} UPDATE${list.updates === 1 ? '' : 'S'}`
-							: 'MANAGE'}</span
+							? m.browse_updates({ count: list.updates, n: num(list.updates) })
+							: m.browse_manage()}</span
 					>
 				</a>
 			{/snippet}
 		</TopBar>
 	{/if}
 	{#if band}
-		<nav class="kinds" aria-label="Kinds">
-			<div class="klabel">KIND</div>
+		<nav class="kinds" aria-label={m.browse_kinds_label()}>
+			<div class="klabel">{upper(m.nav_kind_band())}</div>
 			<div class="kscroll">
 				<!-- eslint-disable svelte/no-navigation-without-resolve -- kindHref resolves -->
 				<a
@@ -208,7 +232,7 @@
 					class:on={band.kind === null}
 					href={kindHref(null)}
 					aria-current={band.kind === null ? 'true' : undefined}
-					><span>ALL</span><span class="n">{count(band.all)}</span></a
+					><span>{upper(m.nav_shelf_all())}</span><span class="n">{num(band.all)}</span></a
 				>
 				{#each band.cells as c (c.kind)}
 					<a
@@ -216,7 +240,7 @@
 						class:on={band.kind === c.kind}
 						href={kindHref(c.kind)}
 						aria-current={band.kind === c.kind ? 'true' : undefined}
-						><span>{KIND_TAB[c.kind]}</span><span class="n">{count(c.n)}</span></a
+						><span>{kindWord(c.kind)}</span><span class="n">{num(c.n)}</span></a
 					>
 				{/each}
 				<!-- eslint-enable svelte/no-navigation-without-resolve -->
@@ -301,10 +325,10 @@
 			<!-- 01 — PINNED (c1142): what a search asks by default. Pinned sources
 			     also stay in their kind's section, marked, so a kind's list is whole. -->
 			<div class="label">
-				<span>02 — PINNED</span>
+				<span>02 — {m.browse_pinned_section()}</span>
 				<span
-					>A SEARCH ASKS THESE · {list.pinned.length}{list.pinned.length > 12
-						? ' · A SEARCH ASKS THEM ALL'
+					>{m.browse_pinned_asks({ n: num(list.pinned.length) })}{list.pinned.length > 12
+						? ` · ${m.browse_pinned_asks_all()}`
 						: ''}</span
 				>
 			</div>
@@ -330,7 +354,7 @@
 				aria-controls="browse-recent"
 				onclick={toggleRecent}
 			>
-				<span>{pad(lead + 1)} — RECENT</span>
+				<span>{pad(lead + 1)} — {m.browse_recent()}</span>
 				<span class="right">
 					<span class="when-open">{recentOpen.text}</span><span class="when-shut"
 						>{recentClosed.text}</span
@@ -350,7 +374,7 @@
 					/>{/each}
 			</div>
 		{/if}
-		{#each sections as s, i (s.title)}
+		{#each sections as s, i (s.what)}
 			<div class="label">
 				<span>{pad(i + 1 + lead + (list.recent.length ? 1 : 0))} — {s.title}</span>
 				<span>{s.right}</span>

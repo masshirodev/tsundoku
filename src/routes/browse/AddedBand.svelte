@@ -19,6 +19,8 @@
 	import ShelfPicker from '../ShelfPicker.svelte';
 	import NewShelfSheet from '../NewShelfSheet.svelte';
 	import type { AddedBand } from './added.server';
+	import { m } from '$lib/paraglide/messages';
+	import { upper } from '$lib/i18n/format';
 
 	/**
 	 * The ADDED band (doc/BROWSE.md, "Added hidden"): a
@@ -132,17 +134,15 @@
 		};
 	};
 
-	const refused = $derived(
-		refusal ?? (band.touched ? 'something of it is downloaded or read now' : '')
-	);
+	const refused = $derived(refusal ?? (band.touched ? m.browse_undo_refused() : ''));
 	const tail = $derived(
 		refused
-			? ` · NO UNDO: ${refused.toUpperCase()}`
+			? ` · ${m.browse_no_undo({ why: upper(refused) })}`
 			: reveal
 				? ''
 				: name || !band.sourceHidden
-					? ' · REVEAL SHOWS IT'
-					: ' · THE SOURCE IS HIDDEN WITH IT · REVEAL SHOWS BOTH'
+					? ` · ${m.browse_reveal_shows_it()}`
+					: ` · ${m.browse_source_hidden_with_it()}`
 	);
 	/**
 	 * UNDO without script posts to `?/undoAdd`, which is the band's own URL with
@@ -158,12 +158,12 @@
 </script>
 
 <Band
-	title="ADDED TO THE LIBRARY, AND HIDDEN"
-	detail="{name ? name.toUpperCase() : 'ITS SOURCE'} ADDS ITS SERIES HIDDEN · {addedDetail(
-		band.entries,
-		band.queued,
-		band.video
-	)}{tail}"
+	title={m.browse_added_hidden_title()}
+	detail="{m.browse_adds_hidden({
+		count: 1,
+		n: '1',
+		names: name ? name.toUpperCase() : m.browse_its_source()
+	})} · {addedDetail(band.entries, band.queued, band.video)}{tail}"
 	ondismiss={() =>
 		clearBandUrl(['added', 'series', 'preview', 'queued', 'catalog', 'new', 'refused'])}
 >
@@ -174,7 +174,7 @@
 				<input type="hidden" name="series" value={band.seriesId} />
 				<input type="hidden" name="preview" value={band.preview} />
 				{#if catalog}<input type="hidden" name="catalog" value={catalog} />{/if}
-				<button type="submit">UNDO</button>
+				<button type="submit">{m.settings_undo()}</button>
 			</form>
 		{/if}
 	{/snippet}
@@ -183,7 +183,7 @@
 	<!-- PUT ON A SHELF: the band's second line, chips one tap each.
 	     Its names are the shelves' own and + NEW SHELF; nothing here is named
 	     UNDO, HIDE, SHOW, MORE or ALL. -->
-	<div class="shelves" role="group" aria-label="Put on a shelf">
+	<div class="shelves" role="group" aria-label={m.browse_put_on_shelf()}>
 		<span class="ask" class:on={on.size > 0}>{shelfLine(offered.chips, on)}</span>
 		{#each offered.chips as c (c.id)}
 			<form method="POST" action={shelveSubmit} use:enhance={chosen}>
@@ -202,8 +202,10 @@
 			>
 		{/if}
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own address -->
-		<a class="chip new" href={withNew(true)} data-sveltekit-noscroll>+ NEW SHELF</a>
-		{#if shelfRefusal}<span class="refused">NOT SHELVED: {shelfRefusal.toUpperCase()}</span>{/if}
+		<a class="chip new" href={withNew(true)} data-sveltekit-noscroll>{m.nav_new_shelf()}</a>
+		{#if shelfRefusal}<span class="refused"
+				>{m.browse_not_shelved({ why: upper(shelfRefusal) })}</span
+			>{/if}
 	</div>
 	<ShelfPicker open={picking} ids={[band.seriesId]} {shelves} onclose={() => (picking = false)} />
 	{#if naming}<NewShelfSheet closeHref={withNew(false)} band={withNew(false)} />{/if}

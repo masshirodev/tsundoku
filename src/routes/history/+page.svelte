@@ -50,10 +50,12 @@
 
 	/** "CH. 22 STAYS": what the pressed row promises to keep. */
 	function stays(r: HistoryRow): string {
-		if (r.entryCount <= 1) return 'PROGRESS STAYS';
+		if (r.entryCount <= 1) return m.history_progress_stays();
 		const where =
-			kindFacts(r.kind).grouping === 'books' ? `BOOK ${r.last.rank}` : r.last.label.toUpperCase();
-		return `${where} STAYS`;
+			kindFacts(r.kind).grouping === 'books'
+				? m.history_book({ n: r.last.rank })
+				: r.last.label.toUpperCase();
+		return m.history_stays({ where });
 	}
 
 	// A long press puts a row's REMOVE up in the row itself: BACK takes it back
@@ -73,27 +75,27 @@
 	);
 </script>
 
-<svelte:head><title>History · tsundoku</title></svelte:head>
+<svelte:head><title>{m.history_doc_title()}</title></svelte:head>
 
 <div class="history">
-	<TopBar label="History">
+	<TopBar label={m.history_label()}>
 		{#snippet left()}
-			<a class="back" href={resolve('/')} use:backLink
-				><span class="arrow">←</span><span data-back-word>LIBRARY</span></a
+			<a class="back" href={resolve('/')} use:backLink={{ back: m.name_back() }}
+				><span class="arrow">←</span><span data-back-word>{m.name_library()}</span></a
 			>
 		{/snippet}
 		{#snippet middle()}
-			<h1 class="title">HISTORY</h1>
+			<h1 class="title">{m.name_history()}</h1>
 		{/snippet}
 	</TopBar>
 
 	{#if removed}
-		<Band title="REMOVED · PROGRESS KEPT" ondismiss={dropAnswer}>
+		<Band title={m.history_removed()} ondismiss={dropAnswer}>
 			{#snippet action()}
 				<form method="POST" action="?/undo" use:enhance>
 					<input type="hidden" name="series" value={removed.series} />
 					<input type="hidden" name="day" value={removed.day} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.settings_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -101,13 +103,13 @@
 
 	{#if added}
 		<Band
-			title="ADDED · PROGRESS KEPT"
-			detail="ITS READING COUNTS FROM ITS FIRST DAY"
+			title={m.history_added()}
+			detail={m.history_added_detail()}
 			ondismiss={() => (added = null)}
 		>
 			{#snippet action()}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- seriesHref() resolves -->
-				<a href={seriesHref(added!.seriesId)}>OPEN →</a>
+				<a href={seriesHref(added!.seriesId)}>{m.cloud_open()}</a>
 			{/snippet}
 		</Band>
 	{/if}
@@ -122,9 +124,11 @@
 	{:else}
 		{#if data.total}
 			<!-- Time read: the reading log's, for everything shown here. -->
-			<section class="total" aria-label="Time read">
+			<section class="total" aria-label={m.history_time_read_label()}>
 				<div class="total-line">
-					<span>READ {data.total.time}</span><span>{data.total.since}</span>
+					<span>{m.history_read_total({ time: data.total.time })}</span><span
+						>{data.total.since}</span
+					>
 				</div>
 				<ul class="kinds">
 					{#each data.total.kinds as k (k.kind)}
@@ -168,7 +172,7 @@
 								<span class="text">
 									<span class="t">{r.title}</span>
 									{#if isPressed}
-										<span class="m">REMOVES THIS ROW · {stays(r)}</span>
+										<span class="m">{m.history_removes_row({ stays: stays(r) })}</span>
 									{:else}
 										<span class="m long">{r.meta}</span>
 										<span class="m short">{r.metaShort}</span>
@@ -187,11 +191,11 @@
 									use:enhance={addForm(r)}
 									class="act-form wide"
 								>
-									<button type="submit" class="act cell">+ ADD</button>
+									<button type="submit" class="act cell">{m.history_add()}</button>
 								</form>
 							{:else if !isPressed && r.pruned}
 								<!-- Its place went with it: FIND searches the sources for a fresh one. -->
-								<a class="act cell wide" href={findHref(r.title)}>FIND →</a>
+								<a class="act cell wide" href={findHref(r.title)}>{m.history_find()}</a>
 							{/if}
 							<!-- eslint-enable svelte/no-navigation-without-resolve -->
 							{#if isPressed && record && r.preview}
@@ -202,7 +206,7 @@
 									use:enhance={addForm(r)}
 									class="act-form"
 								>
-									<button type="submit" class="act add">+ ADD</button>
+									<button type="submit" class="act add">{m.history_add()}</button>
 								</form>
 							{/if}
 							{#if isPressed}
@@ -218,12 +222,12 @@
 								>
 									<input type="hidden" name="series" value={r.seriesId} />
 									<input type="hidden" name="day" value={r.day} />
-									<button type="submit" class="act">REMOVE</button>
+									<button type="submit" class="act">{m.opds_remove()}</button>
 								</form>
 								<button
 									type="button"
 									class="act x"
-									aria-label="Keep this row"
+									aria-label={m.history_keep_row()}
 									onclick={() => (pressed = null)}>✕</button
 								>
 							{/if}
@@ -233,7 +237,8 @@
 			{/each}
 			{#if olderHref}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- olderHref is built from resolve() -->
-				<a class="older" href={olderHref}>EARLIER <span aria-hidden="true">→</span></a>
+				<a class="older" href={olderHref}>{m.history_earlier()} <span aria-hidden="true">→</span></a
+				>
 			{/if}
 		</div>
 	{/if}

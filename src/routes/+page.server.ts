@@ -1,4 +1,5 @@
 import { error, fail, redirect } from '@sveltejs/kit';
+import { m } from '$lib/paraglide/messages';
 import { kindFacts, type Kind } from '$lib/library/kinds';
 import type { Actions, PageServerLoad } from './$types';
 import { applyPending, offerFold, reviewQueue } from '$lib/server/dupes';
@@ -334,7 +335,7 @@ export const actions: Actions = {
 	rate: async ({ request }) => {
 		const form = await request.formData();
 		const rating = parseRating(form.get('rating'));
-		if (rating === undefined) return fail(400, { message: 'rating must be 0-10' });
+		if (rating === undefined) return fail(400, { message: m.library_rating_range() });
 		setRating(ids(form), rating);
 		return { ok: true };
 	},
@@ -374,7 +375,7 @@ export const actions: Actions = {
 	 */
 	hideAll: async ({ request }) => {
 		const target = ids(await request.formData());
-		if (target.length === 0) return fail(400, { message: 'nothing selected' });
+		if (target.length === 0) return fail(400, { message: m.library_nothing_selected() });
 		const facts = setHiddenWhole(target, true);
 		if (facts.ids.length === 0) return { ok: true };
 		return { hideFacts: { hidden: facts.ids, out: [], whole: facts.whole, works: facts.works } };
@@ -387,7 +388,7 @@ export const actions: Actions = {
 	 */
 	hideParts: async ({ request }) => {
 		const target = ids(await request.formData());
-		if (target.length === 0) return fail(400, { message: 'nothing selected' });
+		if (target.length === 0) return fail(400, { message: m.library_nothing_selected() });
 		const { out, facts } = takeOutAndHide(target);
 		return { hideFacts: { hidden: facts.ids, out, whole: facts.whole, works: facts.works } };
 	},
@@ -403,7 +404,7 @@ export const actions: Actions = {
 	 */
 	showAll: async ({ request }) => {
 		const target = ids(await request.formData());
-		if (target.length === 0) return fail(400, { message: 'nothing selected' });
+		if (target.length === 0) return fail(400, { message: m.library_nothing_selected() });
 		return wholeAnswer(setHiddenWhole(target, false), false);
 	},
 
@@ -447,7 +448,7 @@ export const actions: Actions = {
 		let collection = Number(form.get('collection'));
 		if (name !== '') collection = createCollection(name);
 		if (!Number.isInteger(collection) || !collectionExists(collection)) {
-			return fail(400, { message: 'no such shelf' });
+			return fail(400, { message: m.browse_no_such_shelf() });
 		}
 		setInCollection(target, collection, form.get('on') !== '0');
 		return { ok: true };
@@ -459,7 +460,7 @@ export const actions: Actions = {
 	 */
 	newShelf: async ({ request }) => {
 		const name = String((await request.formData()).get('name') ?? '').trim();
-		if (name === '') return fail(400, { message: 'a shelf needs a name' });
+		if (name === '') return fail(400, { message: m.browse_shelf_needs_name() });
 		redirect(303, `/?shelf=c:${createCollection(name)}`);
 	},
 
@@ -467,10 +468,10 @@ export const actions: Actions = {
 	bulk: async ({ request }) => {
 		const form = await request.formData();
 		const target = ids(form);
-		if (target.length === 0) return fail(400, { message: 'nothing selected' });
+		if (target.length === 0) return fail(400, { message: m.library_nothing_selected() });
 		if (form.has('rating')) {
 			const rating = parseRating(form.get('rating'));
-			if (rating === undefined) return fail(400, { message: 'rating must be 0-10' });
+			if (rating === undefined) return fail(400, { message: m.library_rating_range() });
 			setRating(target, rating);
 		} else if (form.get('do') === 'fav') {
 			setFavourite(target, true);
@@ -512,7 +513,7 @@ export const actions: Actions = {
 	fold: async ({ request }) => {
 		const target = ids(await request.formData());
 		if (target.length < 2 || target.length > 3)
-			return fail(400, { foldMessage: 'FOLD TWO OR THREE BOOKS' });
+			return fail(400, { foldMessage: m.library_fold_two_three() });
 		const rows = getDb()
 			.prepare(
 				`SELECT s.id, s.kind, (SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND ${isBookSql('e')}) AS n,
@@ -525,11 +526,10 @@ export const actions: Actions = {
 			rows.length !== target.length ||
 			rows.some((r) => kindFacts(r.kind as Kind).grouping !== 'books' || r.n !== 1)
 		)
-			return fail(400, { foldMessage: 'ONLY SINGLE BOOKS FOLD' });
-		if (rows.some((r) => r.whole !== 1))
-			return fail(400, { foldMessage: 'A BOOK WITH AN EXTRA OR A DUPLICATE BESIDE IT CAN’T FOLD' });
+			return fail(400, { foldMessage: m.library_fold_singles() });
+		if (rows.some((r) => r.whole !== 1)) return fail(400, { foldMessage: m.library_fold_extra() });
 		const key = await offerFold(target.map((id) => rows.find((r) => r.id === id)!.entry));
-		if (!key) return fail(400, { foldMessage: 'THEIR PAGES DON’T MATCH · NOT ONE BOOK' });
+		if (!key) return fail(400, { foldMessage: m.library_fold_pages() });
 		redirect(303, `/duplicates?pair=${encodeURIComponent(key)}`);
 	},
 
@@ -554,7 +554,7 @@ export const actions: Actions = {
 			.getAll('series')
 			.map(Number)
 			.filter((n) => Number.isInteger(n) && n > 0);
-		if (seriesIds.length < 2) return fail(400, { workMessage: 'A WORK NEEDS TWO SERIES' });
+		if (seriesIds.length < 2) return fail(400, { workMessage: m.library_work_two() });
 		const sheet = form.get('sheet') === '1';
 		const involved = getDb()
 			.prepare(
@@ -564,11 +564,11 @@ export const actions: Actions = {
 			.all(...seriesIds) as { id: number }[];
 		if (!sheet && involved.length > 0)
 			return fail(400, {
-				workMessage: 'A WORK KEEPS ITS PARTS · MOVE ONE FROM ITS OWN SCREEN'
+				workMessage: m.library_work_keeps()
 			});
 		if (involved.length > 1)
 			return fail(400, {
-				workMessage: 'A WORK KEEPS ITS PARTS · MOVE ONE FROM ITS OWN SCREEN'
+				workMessage: m.library_work_keeps()
 			});
 		const titles = seriesIds.map(
 			(id) =>
@@ -576,7 +576,7 @@ export const actions: Actions = {
 					.title
 		);
 		const name = String(form.get('name') ?? '').trim() || defaultWorkName(titles);
-		if (name === '') return fail(400, { workMessage: 'A WORK NEEDS A NAME' });
+		if (name === '') return fail(400, { workMessage: m.library_work_name() });
 		let made: CreateFacts;
 		try {
 			// The sheet's rows are already in the reader's order: BY HAND is what
@@ -601,7 +601,8 @@ export const actions: Actions = {
 	addToWork: async ({ request }) => {
 		const form = await request.formData();
 		const workId = Number(form.get('work'));
-		if (!Number.isInteger(workId) || workId <= 0) return fail(400, { workMessage: 'PICK A WORK' });
+		if (!Number.isInteger(workId) || workId <= 0)
+			return fail(400, { workMessage: m.library_pick_work() });
 		const posted = Number(form.get('made'));
 		const made = Number.isSafeInteger(posted) && posted > 0 ? posted : -1;
 		const seriesIds = form
@@ -618,7 +619,7 @@ export const actions: Actions = {
 				break;
 			}
 		}
-		if (facts.length === 0) return fail(400, { workMessage: 'NOTHING WAS ADDED' });
+		if (facts.length === 0) return fail(400, { workMessage: m.library_nothing_added() });
 		return { addedWork: { workId, name: workRecords([workId])[0]?.name ?? '', facts } };
 	},
 
@@ -676,7 +677,7 @@ export const actions: Actions = {
 				form.get('on') === '1'
 			);
 		} catch {
-			return fail(400, { message: 'only artists, circles and authors can be favourited' });
+			return fail(400, { message: m.library_person_fav_only() });
 		}
 		return { ok: true };
 	},
@@ -707,7 +708,7 @@ export const actions: Actions = {
 	command: async ({ request, cookies, url }) => {
 		const form = await request.formData();
 		if (!runCommand(cookies, String(form.get('command')), url, { gated: isGated() })) {
-			return fail(400, { message: 'unknown command' });
+			return fail(400, { message: m.library_unknown_command() });
 		}
 		redirect(303, '/');
 	},

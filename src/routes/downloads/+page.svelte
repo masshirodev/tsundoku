@@ -13,9 +13,10 @@
 	import { backLink } from '$lib/back';
 	import { coverSrc, seriesHref, withParam } from '$lib/library/links';
 	import { formatNumber } from '$lib/library/series';
-	import { count, offlineNeeds } from '$lib/library/downloads';
+	import { count, offlineNeeds, tries } from '$lib/library/downloads';
 	import { formatBytes } from '$lib/library/series';
 	import { m } from '$lib/paraglide/messages';
+	import { num, upper } from '$lib/i18n/format';
 	import { readRoom, roomLeft, type Room } from '$lib/web/room';
 	import KeepAsk from '$lib/components/web/KeepAsk.svelte';
 	import { clock } from '$lib/library/tracking';
@@ -102,25 +103,26 @@
 		return m.keep_band_full({ n });
 	});
 	const chapterLabel = (n: number, name: string) =>
-		n >= 0 ? `Chapter ${formatNumber(n)}` : name || 'Chapter';
+		n >= 0 ? m.downloads_chapter_n({ n: formatNumber(n) }) : name || m.downloads_chapter();
+	const seriesCount = (n: number) => m.downloads_n_series({ count: n, n: num(n) });
 </script>
 
-<svelte:head><title>Downloads · tsundoku</title></svelte:head>
+<svelte:head><title>{m.downloads_head()}</title></svelte:head>
 
 <div class="downloads">
-	<TopBar label="Downloads">
+	<TopBar label={m.downloads_bar_label()}>
 		{#snippet left()}
-			<a class="cell" href={resolve('/')} aria-label="Back to library" use:backLink>←</a>
+			<a class="cell" href={resolve('/')} aria-label={m.downloads_back_library()} use:backLink>←</a>
 		{/snippet}
 		{#snippet middle()}
-			<h1 class="title">DOWNLOADS</h1>
+			<h1 class="title">{m.name_downloads()}</h1>
 		{/snippet}
 		{#snippet right()}
 			{#if v && (v.queued > 0 || paused)}
 				<!-- RESUME is the cell in accent while paused. -->
 				<form method="POST" action={paused ? '?/resume' : '?/pause'} use:enhance class="cell-form">
 					<button type="submit" class="cell" class:acc={paused} disabled={!offline.online}
-						>{paused ? 'RESUME' : 'PAUSE'}</button
+						>{paused ? m.keep_resume() : m.keep_pause()}</button
 					>
 				</form>
 			{/if}
@@ -130,7 +132,7 @@
 	<StartTrail start={data.start} />
 
 	{#if refusal}
-		<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />
+		<Band title={refusal} detail={m.refused_nothing()} ondismiss={dropAnswer} />
 	{/if}
 
 	{#if __WEB_EDITION__ && v && v.queued > 0}
@@ -149,7 +151,7 @@
 	{/if}
 
 	{#if !offline.online}
-		<Banner kind="info" title="○ OFFLINE" detail={offlineNeeds(__WEB_EDITION__)} />
+		<Banner kind="info" title={m.downloads_offline()} detail={offlineNeeds(__WEB_EDITION__)} />
 	{/if}
 
 	{#if data.down}
@@ -157,7 +159,7 @@
 		<Banner
 			kind="info"
 			title={engineDownLine(__WEB_EDITION__)}
-			detail="SINCE {clock(data.down.since)}"
+			detail={m.downloads_since({ at: clock(data.down.since) })}
 		/>
 	{:else if v && v.waits && !paused}
 		<!-- Out of room, or on mobile data: everything waits, and goes on by itself when that ends. -->
@@ -170,32 +172,36 @@
 		<div class="long">
 			<Banner
 				kind="progress"
-				title="DOWNLOADING · {d.title.toUpperCase()}"
-				detail="CH. {formatNumber(d.number)}{pages}"
+				title={m.downloads_downloading_title({ title: upper(d.title) })}
+				detail="{m.downloads_ch({ n: formatNumber(d.number) })}{pages}"
 				progress={p.fraction}
-				meta="{count(v.queued)} QUEUED · {v.series} SERIES{spaceLine && ` · ${spaceLine}`}"
-				metaRight="{count(data.recent.hour)} DOWNLOADED IN THE LAST HOUR"
-				cell="NEW →"
+				meta="{m.downloads_n_queued({ n: count(v.queued) })} · {seriesCount(v.series)}{spaceLine &&
+					` · ${spaceLine}`}"
+				metaRight={m.downloads_last_hour({
+					count: data.recent.hour,
+					n: count(data.recent.hour)
+				})}
+				cell={m.downloads_new_cell()}
 				cellHref={newHref}
 			/>
 		</div>
 		<div class="short">
 			<Banner
 				kind="progress"
-				title="DOWNLOADING · {d.title.toUpperCase()}"
-				detail="CH. {formatNumber(d.number)}"
+				title={m.downloads_downloading_title({ title: upper(d.title) })}
+				detail={m.downloads_ch({ n: formatNumber(d.number) })}
 				progress={p.fraction}
-				meta="{count(v.queued)} QUEUED"
-				metaRight="{count(data.recent.hour)} IN 1 H"
-				cell="NEW →"
+				meta={m.downloads_n_queued({ n: count(v.queued) })}
+				metaRight={m.downloads_in_hour_short({ n: count(data.recent.hour) })}
+				cell={m.downloads_new_cell()}
 				cellHref={newHref}
 			/>
 		</div>
 	{:else if v && paused && v.queued > 0}
 		<Banner
 			kind="info"
-			title="PAUSED · {count(v.queued)} QUEUED"
-			detail={v.pausedAt ? `SINCE ${clock(v.pausedAt)}` : undefined}
+			title={m.downloads_paused({ n: count(v.queued) })}
+			detail={v.pausedAt ? m.downloads_since({ at: clock(v.pausedAt) }) : undefined}
 		/>
 	{/if}
 	{#if v && v.downloadingEpisode && !paused && !data.down}
@@ -203,23 +209,27 @@
 		<!-- The episode lane: minutes an episode, so its share. -->
 		<Banner
 			kind="progress"
-			title="DOWNLOADING · {d.title.toUpperCase()} · EP. {formatNumber(d.number)}"
+			title="{m.downloads_downloading_title({ title: upper(d.title) })} · {m.downloads_ep({
+				n: formatNumber(d.number)
+			})}"
 			detail="{Math.round(d.progress * 100)}%"
 			progress={d.progress}
-			meta="{count(v.queued)} QUEUED · {v.series} SERIES"
-			metaRight="{count(data.recent.hour)} IN THE LAST HOUR"
-			cell="NEW →"
+			meta="{m.downloads_n_queued({ n: count(v.queued) })} · {seriesCount(v.series)}"
+			metaRight={m.downloads_in_last_hour({ n: count(data.recent.hour) })}
+			cell={m.downloads_new_cell()}
 			cellHref={newHref}
 		/>
 	{/if}
 
 	{#if v && v.failures.length > 0}
-		<SectionLabel index={1} text="Failed" top={18}>
+		<SectionLabel index={1} text={m.downloads_section_failed()} top={18}>
 			{#snippet right()}
 				<form method="POST" action="?/retry" use:enhance class="inline-form">
 					<input type="hidden" name="all" value="1" />
 					<span>{v.failures.length} ·</span>
-					<button type="submit" class="link" disabled={!offline.online}>RETRY ALL</button>
+					<button type="submit" class="link" disabled={!offline.online}
+						>{m.downloads_retry_all()}</button
+					>
 				</form>
 			{/snippet}
 		</SectionLabel>
@@ -231,20 +241,22 @@
 						<!-- How it failed, in a word, and how often it tried; why, for an
 						     episode whose host said, which may take a second line. -->
 						<div class="f-m" class:said={f.why}>
-							<span class="f-why">FAILED</span>{f.why ? ` · ${f.why}` : ''} ·
-							<span class="f-n">{f.tries} {f.tries === 1 ? 'TRY' : 'TRIES'}</span>
+							<span class="f-why">{m.downloads_status_failed()}</span>{f.why ? ` · ${f.why}` : ''} ·
+							<span class="f-n">{tries(f.tries)}</span>
 						</div>
 					</div>
 					<form method="POST" action="?/retry" use:enhance class="cell-form">
 						<input type="hidden" name="chapter" value={f.chapterId} />
-						<button type="submit" class="f-act" disabled={!offline.online}>RETRY</button>
+						<button type="submit" class="f-act" disabled={!offline.online}
+							>{m.downloads_retry()}</button
+						>
 					</form>
 					<form method="POST" action="?/drop" use:enhance class="cell-form">
 						<input type="hidden" name="chapter" value={f.chapterId} />
 						<button
 							type="submit"
 							class="f-act x"
-							aria-label="Take it out of the queue"
+							aria-label={m.downloads_drop_label()}
 							disabled={!offline.online}>✕</button
 						>
 					</form>
@@ -259,8 +271,13 @@
 		{@const first = v.failures.length > 0 ? 2 : 1}
 		<!-- Episodes and chapters share the screen, each its own lane (doc/ANIME.md, "Downloading"). -->
 		{#if episodes.length}
-			<SectionLabel index={first} text="Episodes" top={v.failures.length > 0 ? 24 : 18}>
-				{#snippet right()}<span>IN ORDER · {count(episodes.reduce((n, g) => n + g.count, 0))}</span
+			<SectionLabel
+				index={first}
+				text={m.downloads_section_episodes()}
+				top={v.failures.length > 0 ? 24 : 18}
+			>
+				{#snippet right()}<span
+						>{m.downloads_in_order({ n: count(episodes.reduce((n, g) => n + g.count, 0)) })}</span
 					>{/snippet}
 			</SectionLabel>
 			{@render groupList(episodes)}
@@ -268,13 +285,13 @@
 		{#if chapters.length}
 			<SectionLabel
 				index={episodes.length ? first + 1 : first}
-				text={episodes.length ? 'Chapters' : 'Queue'}
+				text={episodes.length ? m.downloads_section_chapters() : m.downloads_section_queue()}
 				top={episodes.length || v.failures.length > 0 ? 24 : 18}
 			>
 				{#snippet right()}<span
-						>IN ORDER · {count(
-							episodes.length ? chapters.reduce((n, g) => n + g.count, 0) : v.queued
-						)}</span
+						>{m.downloads_in_order({
+							n: count(episodes.length ? chapters.reduce((n, g) => n + g.count, 0) : v.queued)
+						})}</span
 					>{/snippet}
 			</SectionLabel>
 			{@render groupList(chapters)}
@@ -282,7 +299,7 @@
 		{#if v.more > 0}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- withParam() keeps the current, resolved path -->
 			<a class="more-series" href={withParam(page.url, 'more', '1')} data-sveltekit-noscroll
-				>+ {v.more} MORE SERIES</a
+				>{m.downloads_more_series({ count: v.more, n: count(v.more) })}</a
 			>
 		{/if}
 	{/if}
@@ -293,15 +310,20 @@
 				<li class="group" class:open={g.open}>
 					<div class="g-row">
 						{#if g.series}
-							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- seriesHref() resolves -->
-							<a class="g-cov" href={seriesHref(g.series.id)} aria-label="Open {g.title}">
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- seriesHref() resolves -->
+							<a
+								class="g-cov"
+								href={seriesHref(g.series.id)}
+								aria-label={m.downloads_open_series({ title: g.title })}
+							>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
 								<Cover
 									src={coverSrc(g.series.id, g.series.cover)}
 									hue={g.series.hue}
 									width={44}
 									height={62}
 								>
-									{#if g.series.hidden}<span class="hidden-badge">HIDDEN</span>{/if}
+									{#if g.series.hidden}<span class="hidden-badge">{m.downloads_hidden()}</span>{/if}
 								</Cover>
 							</a>
 						{:else}
@@ -310,9 +332,10 @@
 						<div class="g-text">
 							<div class="g-t">{g.title}</div>
 							<div class="g-m">
-								{#if g.active && !paused}<span class="now long">DOWNLOADING ·&nbsp;</span>{/if}<span
-									>{count(g.count)} QUEUED</span
-								><span class="long">{g.span ? ` · ${g.span}` : ''}</span>
+								{#if g.active && !paused}<span class="now long">{m.downloads_now()}&nbsp;</span
+									>{/if}<span>{m.downloads_n_queued({ n: count(g.count) })}</span><span class="long"
+									>{g.span ? ` · ${g.span}` : ''}</span
+								>
 							</div>
 						</div>
 						<!-- eslint-disable svelte/no-navigation-without-resolve -- withParam() keeps the current, resolved path -->
@@ -322,7 +345,7 @@
 								? withParam(page.url, 'open', null)
 								: withParam(page.url, 'open', String(g.mangaId))}
 							data-sveltekit-noscroll
-							data-sveltekit-replacestate>{g.open ? 'LESS ↑' : 'MORE ↓'}</a
+							data-sveltekit-replacestate>{g.open ? m.downloads_less() : m.cover_more()}</a
 						>
 						<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					</div>
@@ -330,11 +353,13 @@
 						<div class="g-acts">
 							<form method="POST" action="?/top" use:enhance class="cell-form">
 								<input type="hidden" name="manga" value={g.mangaId} />
-								<button type="submit" disabled={!offline.online}>↑ TO THE TOP</button>
+								<button type="submit" disabled={!offline.online}>{m.downloads_to_top()}</button>
 							</form>
 							<form method="POST" action="?/cancel" use:enhance class="cell-form">
 								<input type="hidden" name="manga" value={g.mangaId} />
-								<button type="submit" disabled={!offline.online}>CANCEL {count(g.count)}</button>
+								<button type="submit" disabled={!offline.online}
+									>{m.downloads_cancel_n({ n: count(g.count) })}</button
+								>
 							</form>
 						</div>
 						{#each g.chapters as c, i (i)}
@@ -343,14 +368,16 @@
 								<span class="c-t"
 									>{c.name ||
 										(g.episodes
-											? `Episode ${formatNumber(c.number)}`
+											? m.downloads_episode_n({ n: formatNumber(c.number) })
 											: chapterLabel(c.number, c.name))}</span
 								>
-								<span class="c-s">QUEUED</span>
+								<span class="c-s">{m.downloads_status_queued()}</span>
 							</div>
 						{/each}
 						{#if g.count > g.chapters.length}
-							<div class="g-rest">+ {count(g.count - g.chapters.length)} MORE · IN ORDER</div>
+							<div class="g-rest">
+								{m.downloads_rest_in_order({ n: count(g.count - g.chapters.length) })}
+							</div>
 						{/if}
 					{/if}
 				</li>

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 	import SheetRow from '$lib/components/chrome/SheetRow.svelte';
 	import type { Shelf } from '$lib/library/types';
 	import type { SubmitFunction } from '@sveltejs/kit';
@@ -28,8 +30,8 @@
 		};
 </script>
 
-<Sheet {open} {onclose} label="Add to shelf">
-	<SheetRow label="Add {ids.length} to">
+<Sheet {open} {onclose} label={m.library_shelf_pick_label()}>
+	<SheetRow label={m.library_shelf_pick_row({ n: num(ids.length) })}>
 		{#each collections as c (c.key)}
 			<form method="POST" action="/?/shelf" use:enhance={done}>
 				{#each ids as id (id)}<input type="hidden" name="id" value={id} />{/each}

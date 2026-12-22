@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ratingBars } from '$lib/library/rating';
 	import type { Rating } from '$lib/library/types';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * Five flat bars. A half is the left half of a bar, on its track
@@ -16,7 +17,7 @@
 <div
 	class="bars"
 	role="img"
-	aria-label={value === 0 ? 'Unrated' : `Rated ${value} of 10`}
+	aria-label={value === 0 ? m.parts_unrated_label() : m.parts_rated({ n: String(value) })}
 	style:height="{height}px"
 	style:gap="{gap}px"
 >

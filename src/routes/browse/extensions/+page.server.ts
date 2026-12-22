@@ -48,9 +48,11 @@ import {
 } from '$lib/server/novels/plugins';
 import { isNovelRepoAddress, NovelRepoError } from '$lib/library/lnreader-index';
 import { holdPost } from '../test-hold.server';
+import { m } from '$lib/paraglide/messages';
 import { getDb } from '$lib/server/db';
 import { seedBrowseLanguages } from '$lib/server/settings';
 import { browserLanguages, chosenLocale, LANG_COOKIE } from '$lib/i18n/locale';
+import { num } from '$lib/i18n/format';
 import {
 	SOURCE_FLAGS,
 	isSourceFlag,
@@ -95,7 +97,7 @@ function guard() {
 /** An extension's package, or an LNReader plugin as `ln:<id>` (doc/NOVELS.md). */
 const pkgOf = (form: FormData) => {
 	const pkg = String(form.get('pkg') ?? '');
-	if (!/^(ln:)?[A-Za-z0-9._-]{1,200}$/.test(pkg)) error(400, 'no such extension');
+	if (!/^(ln:)?[A-Za-z0-9._-]{1,200}$/.test(pkg)) error(400, m.ext_r_no_such_extension());
 	return pkg;
 };
 
@@ -145,10 +147,9 @@ function refusal(e: unknown, pkg = '', subject = pkg) {
  */
 function notUpdated(failed: string[], untrusted: string[], held: string[]): string {
 	const parts: string[] = [];
-	if (held.length) parts.push(`${held.join(', ')} did not update`);
-	if (failed.length) parts.push(`${failed.join(', ')} did not update`);
-	if (untrusted.length)
-		parts.push(`${untrusted.join(', ')} (signed with another key than its repository)`);
+	if (held.length) parts.push(m.ext_r_did_not_update({ names: held.join(', ') }));
+	if (failed.length) parts.push(m.ext_r_did_not_update({ names: failed.join(', ') }));
+	if (untrusted.length) parts.push(m.ext_r_other_key({ names: untrusted.join(', ') }));
 	return parts.join(' · ');
 }
 
@@ -242,7 +243,7 @@ function removeQuestion(
 	iv: ReturnType<typeof installedView>,
 	pv: ReturnType<typeof pluginView>
 ): { sheet: RemoveSheet } | { refusal: string } {
-	if (!ticked.length) return { refusal: 'NOTHING TICKED' };
+	if (!ticked.length) return { refusal: m.ext_r_nothing_ticked() };
 	const rows = new Map([...iv.needsHand, ...iv.updates, ...iv.current].map((r) => [r.pkg, r]));
 	const prow = new Map(
 		[...pv.needsHand, ...pv.updates, ...pv.current].map((p) => [`ln:${p.id}`, p])
@@ -280,11 +281,14 @@ function removeQuestion(
  * the sheet would have listed them.
  */
 function nothingMayGo(stayedNames: string[]): string {
-	if (!stayedNames.length) return 'NOTHING TICKED MAY GO';
+	if (!stayedNames.length) return m.ext_r_nothing_may_go();
 	const names = stayedNames.map((n) => n.toUpperCase());
-	const shown = names.length > 3 ? [...names.slice(0, 3), `${names.length - 3} MORE`] : names;
-	const one = names.length === 1;
-	return `NOTHING TICKED MAY GO · ${shown.join(', ')} ${one ? 'IS' : 'ARE'} OBSOLETE AND STAY${one ? 'S' : ''}`;
+	const shown =
+		names.length > 3 ? [...names.slice(0, 3), m.ext_r_n_more({ n: num(names.length - 3) })] : names;
+	return m.ext_r_nothing_may_go_names({
+		names: shown.join(', '),
+		rest: m.ext_r_obsolete_stay({ count: names.length, n: num(names.length) })
+	});
 }
 
 export const load: PageServerLoad = async ({ url, cookies, request }) => {
@@ -388,10 +392,7 @@ export const load: PageServerLoad = async ({ url, cookies, request }) => {
 			}
 		} catch (e) {
 			preview = {
-				error:
-					e instanceof UntrustedError
-						? 'its index is signed by another key than the repository'
-						: (e as Error).message
+				error: e instanceof UntrustedError ? m.ext_r_index_other_key() : (e as Error).message
 			};
 		}
 	}
@@ -575,7 +576,7 @@ export const actions: Actions = {
 		const pkg = pkgOf(await request.formData());
 		const plugin = pluginOf(pkg);
 		if (!(plugin ? backPlugin(plugin) : back(pkg)))
-			return fail(409, { pkg, message: 'The previous version is no longer kept' });
+			return fail(409, { pkg, message: m.ext_r_not_kept() });
 		forgetPackage(pkg);
 		return { done: pkg };
 	},
@@ -585,7 +586,7 @@ export const actions: Actions = {
 		const plugin = pluginOf(pkg);
 		try {
 			if (!(await (plugin ? reloadPlugin(plugin) : loadAgain(pkg))))
-				return fail(502, { pkg, message: 'It still does not load' });
+				return fail(502, { pkg, message: m.ext_r_still_not_loading() });
 		} catch (e) {
 			// It loaded, and another installed extension has its sources: the band names it.
 			if (e instanceof SourceHeldError) return refusal(e, pkg);
@@ -613,8 +614,8 @@ export const actions: Actions = {
 		// so one form posts all six (Main 05): the action's URL says which.
 		const flag = String(form.get('flag') ?? url.searchParams.get('flag') ?? '');
 		const value = String(form.get('value') ?? url.searchParams.get('value') ?? '');
-		if (!isSourceFlag(flag)) return fail(400, { message: 'No such switch' });
-		if (value !== 'true' && value !== 'false') return fail(400, { message: 'Not on or off' });
+		if (!isSourceFlag(flag)) return fail(400, { message: m.ext_r_no_switch() });
+		if (value !== 'true' && value !== 'false') return fail(400, { message: m.ext_r_not_on_off() });
 		// The browse world's hold (tests/browse-setup.ts): off in any build
 		// the user runs, and only the post that asks for it waits.
 		await holdPost('flag', request);
@@ -633,7 +634,7 @@ export const actions: Actions = {
 		// that named only hidden packages is not empty — it is filtered below
 		// and answers what every other filtered press does.
 		const ticked = tickedPackages(form);
-		if (!ticked.length) return fail(409, { message: 'NOTHING TICKED', selected: [] });
+		if (!ticked.length) return fail(409, { message: m.ext_r_nothing_ticked(), selected: [] });
 		const pkgs = ticked.filter((pkg) => drawn.has(pkg) || !installedNow.has(pkg));
 		let plan: ReturnType<typeof planFlag>;
 		try {
@@ -641,7 +642,7 @@ export const actions: Actions = {
 		} catch (e) {
 			// Only the size guard is the bar's own refusal; anything else surfaces.
 			if (e instanceof TooManySourcesError)
-				return fail(409, { message: 'TOO MANY SOURCES TO CHANGE AT ONCE', selected: pkgs });
+				return fail(409, { message: m.ext_r_too_many(), selected: pkgs });
 			throw e;
 		}
 		const q = bandQuery('flags', {
@@ -669,7 +670,7 @@ export const actions: Actions = {
 		// refusal answers with those ticks: without script the page is a fresh
 		// mount on an action URL that carries none of them.
 		if (!pressFits(`${PAGE}?${selectQuery(shownSelection(pkgs, reveal), q)}`))
-			return fail(409, { message: 'TOO MANY SOURCES TO CHANGE AT ONCE', selected: pkgs });
+			return fail(409, { message: m.ext_r_too_many(), selected: pkgs });
 		applyFlag(plan);
 		const still = shownSelection(pkgs, reveal);
 		redirect(303, `${PAGE}?${selectQuery(still, q)}`);
@@ -679,10 +680,10 @@ export const actions: Actions = {
 		guard();
 		const form = await request.formData();
 		const flag = String(form.get('flag') ?? '');
-		if (!isSourceFlag(flag)) return fail(400, { message: 'No such switch' });
+		if (!isSourceFlag(flag)) return fail(400, { message: m.ext_r_no_switch() });
 		const to = String(form.get('to') ?? '') === '1';
 		const facts = decodeFacts(String(form.get('from') ?? ''));
-		if (!facts.length) return fail(400, { message: 'Nothing to undo' });
+		if (!facts.length) return fail(400, { message: m.ext_r_nothing_to_undo() });
 		const refused = undoRefusal(flag, to, facts, isRevealed(cookies));
 		if (refused) return fail(409, { message: refused });
 		undoFlagPress(flag, facts);
@@ -713,8 +714,7 @@ export const actions: Actions = {
 			...pv.updates.map((p) => `ln:${p.id}`)
 		]);
 		const asked = pkgs.filter((pkg) => updatable.has(pkg));
-		if (asked.length === 0)
-			return fail(409, { message: 'NOTHING TICKED HAS AN UPDATE', selected: pkgs });
+		if (asked.length === 0) return fail(409, { message: m.ext_r_no_update(), selected: pkgs });
 		// Refuse before the first install, as the flags press does: every asked
 		// package will be one band row. `done` is the longest path (it carries the
 		// `pkg` and, since UPDATE's UNDO checks the version, the `ver` too), so
@@ -737,7 +737,7 @@ export const actions: Actions = {
 				})}`
 			)
 		)
-			return fail(409, { message: 'TOO MANY SOURCES TO CHANGE AT ONCE', selected: pkgs });
+			return fail(409, { message: m.ext_r_too_many(), selected: pkgs });
 		const done: string[] = [];
 		/** A repository that did not answer, and a signature that did not match, said apart. */
 		const failed: string[] = [];
@@ -809,9 +809,7 @@ export const actions: Actions = {
 		for (const p of installedPlugins()) current.set(`ln:${p.id}`, p.version);
 		const changed = pkgs.findIndex((pkg, i) => !vers[i] || current.get(pkg) !== vers[i]);
 		if (!pkgs.length || vers.length !== pkgs.length || changed !== -1)
-			return fail(409, {
-				message: 'UNDO REFUSED · A ROW CHANGED SINCE THE UPDATE · NOTHING CHANGED'
-			});
+			return fail(409, { message: m.ext_r_undo_row_changed() });
 		const iv = installedView(reveal);
 		const pv = pluginsShown(pluginView(reveal), reveal);
 		const backable = new Set([
@@ -821,7 +819,7 @@ export const actions: Actions = {
 				.map((p) => `ln:${p.id}`)
 		]);
 		if (pkgs.some((pkg) => !backable.has(pkg)))
-			return fail(409, { message: 'THE VERSION BEFORE IS NO LONGER KEPT · NOTHING CHANGED' });
+			return fail(409, { message: m.ext_r_undo_not_kept() });
 		// Count only what BACK TO actually took: a row can lose its kept version
 		// between the check above and the write.
 		const done: string[] = [];
@@ -848,13 +846,13 @@ export const actions: Actions = {
 		guard();
 		const reveal = isRevealed(cookies);
 		const asked = tickedPackages(await request.formData());
-		if (!asked.length) return fail(409, { message: 'NOTHING TICKED', selected: [] });
+		if (!asked.length) return fail(409, { message: m.ext_r_nothing_ticked(), selected: [] });
 		if (
 			!pressFits(
 				`${PAGE}?${bandQuery('remove', { stayed: asked, series: 0, queued: 0, followed: 0 })}`
 			)
 		)
-			return fail(409, { message: 'TOO MANY SOURCES TO CHANGE AT ONCE', selected: asked });
+			return fail(409, { message: m.ext_r_too_many(), selected: asked });
 		const iv = installedView(reveal);
 		const pv = pluginsShown(pluginView(reveal), reveal);
 		const drawn = drawnPackages(iv, pv);
@@ -877,7 +875,7 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const reveal = isRevealed(cookies);
 		const asked = tickedPackages(form);
-		if (!asked.length) return fail(409, { message: 'NOTHING TICKED', selected: [] });
+		if (!asked.length) return fail(409, { message: m.ext_r_nothing_ticked(), selected: [] });
 		// Refuse before the first removal, as the flags press does: every asked
 		// package will be one band row, and `stayed` is the longer of its two
 		// list keys, so it is the upper bound on what the redirect sends.
@@ -886,7 +884,7 @@ export const actions: Actions = {
 				`${PAGE}?${bandQuery('remove', { stayed: asked, series: 0, queued: 0, followed: 0 })}`
 			)
 		)
-			return fail(409, { message: 'TOO MANY SOURCES TO CHANGE AT ONCE', selected: asked });
+			return fail(409, { message: m.ext_r_too_many(), selected: asked });
 		const iv = installedView(reveal);
 		const pv = pluginsShown(pluginView(reveal), reveal);
 		const known = new Set([

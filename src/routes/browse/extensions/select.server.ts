@@ -1,4 +1,5 @@
 import { getDb } from '$lib/server/db';
+import { m } from '$lib/paraglide/messages';
 import { browseSources } from '$lib/server/engine/browse';
 import { installed } from '$lib/server/engine/extensions';
 import { installedPlugins } from '$lib/server/novels/plugins';
@@ -212,7 +213,7 @@ export function undoRefusal(
 	const name = (reveal ? browseSources(true) : browseSources(false)).find(
 		(s) => s.id === changed.sourceId
 	)?.name;
-	return `UNDO REFUSED · ${(name ?? 'A SOURCE').toUpperCase()} WAS CHANGED SINCE`;
+	return m.ext_r_undo_changed({ name: (name ?? m.ext_r_a_source()).toUpperCase() });
 }
 
 /** UNDO: each source back to its value before the press, in one transaction. */

@@ -414,7 +414,7 @@
 				class="row select-row"
 				data-focus-mark="in"
 				data-more-select
-				onclick={onselect}><span>SELECT</span><span class="n"></span></button
+				onclick={onselect}><span>{m.search_select()}</span><span class="n"></span></button
 			>
 		{/if}
 		{#if start}

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { lockPageWhileShown } from '$lib/scroll-lock';
+	import { m } from '$lib/paraglide/messages';
 	import {
 		NO_EXT_FILTERS,
 		activeExtFilters,
@@ -66,16 +67,24 @@
 		...mine.filter((l) => languages.includes(l)),
 		...languages.filter((l) => !mine.includes(l))
 	]);
-	type Choice = { label: string; on: boolean; to: ExtFilters };
+	/** `id` keys the choice: a label is a word, and two can read the same. */
+	type Choice = { id: string; label: string; on: boolean; to: ExtFilters };
+	const ADULT = { any: m.ext_f_any, only: m.ext_f_only, none: m.ext_f_none };
 	const rows = $derived.by(() => {
 		const out: { key: string; label: string; choices: Choice[] }[] = [];
 		if (langChoices.length > 1)
 			out.push({
 				key: 'lang',
-				label: 'LANGUAGE',
+				label: m.edit_language(),
 				choices: [
-					{ label: 'MINE', on: filters.langs === null, to: { ...filters, langs: null } },
+					{
+						id: 'mine',
+						label: m.ext_f_mine(),
+						on: filters.langs === null,
+						to: { ...filters, langs: null }
+					},
 					...langChoices.map((l) => ({
+						id: `lang:${l}`,
 						label: l.toUpperCase(),
 						on: asked.length > 0 && asked.includes(l),
 						to: toggleLang(filters, mine, l)
@@ -84,9 +93,15 @@
 			});
 		out.push({
 			key: 'installed',
-			label: 'INSTALLED',
+			label: m.ext_f_installed_row(),
 			choices: (['any', 'yes', 'no'] as const).map((v) => ({
-				label: v === 'any' ? 'ANY' : v === 'yes' ? 'INSTALLED' : 'NOT INSTALLED',
+				id: v,
+				label:
+					v === 'any'
+						? m.ext_f_any()
+						: v === 'yes'
+							? m.ext_f_installed_row()
+							: m.ext_not_installed(),
 				on: filters.installed === v,
 				to: { ...filters, installed: v }
 			}))
@@ -94,10 +109,11 @@
 		if (repos.length > 1)
 			out.push({
 				key: 'repo',
-				label: 'REPOSITORY',
+				label: m.ext_f_repository(),
 				choices: [
-					{ label: 'ANY', on: !filters.repo, to: { ...filters, repo: null } },
+					{ id: 'any', label: m.ext_f_any(), on: !filters.repo, to: { ...filters, repo: null } },
 					...repos.map((r) => ({
+						id: `repo:${r.key}`,
 						label: r.name.toUpperCase(),
 						on: filters.repo === r.key,
 						to: { ...filters, repo: r.key }
@@ -109,17 +125,28 @@
 				key: 'adult',
 				label: '18+',
 				choices: (['any', 'only', 'none'] as const).map((v) => ({
-					label: v.toUpperCase(),
+					id: v,
+					label: ADULT[v](),
 					on: filters.adult === v,
 					to: { ...filters, adult: v }
 				}))
 			});
 		out.push({
 			key: 'library',
-			label: 'IN LIBRARY',
+			label: m.opds_in_library(),
 			choices: [
-				{ label: 'ANY', on: !filters.library, to: { ...filters, library: false } },
-				{ label: 'HAS SERIES HERE', on: filters.library, to: { ...filters, library: true } }
+				{
+					id: 'any',
+					label: m.ext_f_any(),
+					on: !filters.library,
+					to: { ...filters, library: false }
+				},
+				{
+					id: 'has',
+					label: m.ext_f_has_series(),
+					on: filters.library,
+					to: { ...filters, library: true }
+				}
 			]
 		});
 		return out;
@@ -127,19 +154,19 @@
 </script>
 
 <details class="filter" bind:this={details} ontoggle={(e) => (open = e.currentTarget.open)}>
-	<summary class="cell" aria-label={n ? `Filter, ${n} on` : 'Filter'}>
-		<span>FILTER</span>
+	<summary class="cell" aria-label={n ? m.ext_f_label_on({ n: String(n) }) : m.ext_f_label()}>
+		<span>{m.ext_f_filter()}</span>
 		{#if n}<span class="badge">{n}</span>{/if}
 		<span aria-hidden="true">{open ? '▴' : '▾'}</span>
 	</summary>
-	<button type="button" class="scrim" aria-label="Close filters" onclick={close}></button>
-	<div class="panel" role="group" aria-label="Filters" bind:this={panel}>
-		<div class="head"><span>FILTER {title}</span><span class="count">{count}</span></div>
+	<button type="button" class="scrim" aria-label={m.ext_f_close()} onclick={close}></button>
+	<div class="panel" role="group" aria-label={m.ext_f_group()} bind:this={panel}>
+		<div class="head"><span>{m.ext_f_head({ title })}</span><span class="count">{count}</span></div>
 		{#each rows as row (row.key)}
 			<div class="row">
 				<div class="label">{row.label}</div>
 				<div class="opts" class:wrap={row.key === 'lang' || row.key === 'repo'}>
-					{#each row.choices as c (c.label)}
+					{#each row.choices as c (c.id)}
 						<!-- eslint-disable svelte/no-navigation-without-resolve -- the caller's href resolves -->
 						<a
 							class="opt"
@@ -157,9 +184,9 @@
 		<div class="foot">
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller's href resolves -->
 			<a class="clear" class:none={n === 0} href={href(NO_EXT_FILTERS)} data-sveltekit-noscroll
-				>✕ CLEAR ALL</a
+				>✕ {m.ext_f_clear_all()}</a
 			>
-			<button type="button" class="done" onclick={close}>DONE</button>
+			<button type="button" class="done" onclick={close}>{m.ext_f_done()}</button>
 		</div>
 	</div>
 </details>

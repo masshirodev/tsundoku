@@ -6,6 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 	import { dismissed, mayDismiss } from '$lib/components/chrome/Band.svelte';
 	import { bookCoverSrc, pageThumbSrc } from '$lib/library/links';
 	import { RULES, carryOver, type Copy } from '$lib/library/dupes';
@@ -83,18 +84,33 @@
 	// ---- the fields, and which differ ------------------------------------------------------
 	// The reader's own day, as HISTORY's: a book added in the evening is not tomorrow's.
 	const day = (at: number) => dayKey(new Date(at));
-	const FIELDS: [string, (c: Copy) => string][] = [
-		['SITE', (c) => (c.site || '—').toUpperCase()],
-		['LANGUAGE', (c) => (c.language || '—').toUpperCase()],
-		['PAGES', (c) => String(c.pages)],
-		['PAGE SIZE', (c) => (c.width ? `${c.width} × ${c.height}` : '—')],
-		['ADDED', (c) => day(c.addedAt)],
-		['RATING', (c) => ratingText(c.rating as Rating)],
-		['FAV', (c) => (c.favourite ? 'FAV' : '—')],
-		['READ', (c) => (c.read === 'read' ? 'READ' : c.read ? `P ${c.read} OF ${c.pages}` : 'UNREAD')],
-		['SHELVES', (c) => (c.shelves.length ? c.shelves.join(', ').toUpperCase() : '—')],
+	// Keyed by the field, never by its label: the label is a word in the reader's language.
+	const FIELDS: [string, () => string, (c: Copy) => string][] = [
+		['site', m.dupes_f_site, (c) => (c.site || '—').toUpperCase()],
+		['language', m.dupes_f_language, (c) => (c.language || '—').toUpperCase()],
+		['pages', m.dupes_f_pages, (c) => String(c.pages)],
+		['size', m.dupes_f_page_size, (c) => (c.width ? `${c.width} × ${c.height}` : '—')],
+		['added', m.dupes_f_added, (c) => day(c.addedAt)],
+		['rating', m.dupes_f_rating, (c) => ratingText(c.rating as Rating)],
+		['fav', m.dupes_fav, (c) => (c.favourite ? m.dupes_fav() : '—')],
 		[
-			'SERIES',
+			'read',
+			m.dupes_read,
+			(c) =>
+				c.read === 'read'
+					? m.dupes_read()
+					: c.read
+						? m.dupes_read_to({ page: c.read, pages: c.pages })
+						: m.dupes_unread()
+		],
+		[
+			'shelves',
+			m.dupes_f_shelves,
+			(c) => (c.shelves.length ? c.shelves.join(', ').toUpperCase() : '—')
+		],
+		[
+			'series',
+			m.dupes_f_series,
 			(c) =>
 				c.series
 					? `${c.series.title.toUpperCase()} · ${String(c.series.position).padStart(2, '0')}`
@@ -102,33 +118,55 @@
 		]
 	];
 	const rowsOf = (c: Copy, o: Copy) =>
-		FIELDS.map(([label, show]) => ({ label, value: show(c), differ: show(c) !== show(o) }));
+		FIELDS.map(([id, label, show]) => ({
+			id,
+			label: label(),
+			value: show(c),
+			differ: show(c) !== show(o)
+		}));
 
 	const lang2 = (c: Copy) => (c.language ? langCode(c.language) : '??');
 	function tagOf(k: 'a' | 'b'): string {
 		if (!pair) return '';
-		if (pair.folded?.side === k) return `FOLDED · ${pair.folded.codes.join(' · ')}`;
-		if (fold) return `EDITION · ${lang2(pair[k])}`;
+		if (pair.folded?.side === k)
+			return m.dupes_tag_folded({ codes: pair.folded.codes.join(' · ') });
+		if (fold) return m.dupes_tag_edition({ code: lang2(pair[k]) });
 		if (sel !== k) return toTrash(editionHere());
-		return sel === pair.pick!.keep ? 'KEEP · PICK' : 'KEEP · YOURS';
+		return sel === pair.pick!.keep ? m.dupes_tag_keep_pick() : m.dupes_tag_keep_yours();
 	}
 	const L = $derived(sel?.toUpperCase() ?? '');
 	const reason = $derived(
 		!pair
 			? ''
 			: third
-				? `${pair.folded!.side.toUpperCase()} IS ONE BOOK IN ${pair.folded!.codes.length} LANGUAGES · ${pair.folded!.side === 'a' ? 'B' : 'A'} WOULD BE ITS ${pair.folded!.codes.length === 2 ? 'THIRD' : 'NEXT'} · NOTHING IS DELETED`
+				? (pair.folded!.codes.length === 2 ? m.dupes_reason_third : m.dupes_reason_next)({
+						book: pair.folded!.side.toUpperCase(),
+						n: pair.folded!.codes.length,
+						other: pair.folded!.side === 'a' ? 'B' : 'A'
+					})
 				: part && partWhere
-					? `${partWhere.short} IS ONE STORY INSIDE ${partWhere.long}’S COLLECTION, AT ${partWhere.long} P ${partWhere.from}–${partWhere.to} · A PART DOESN’T FOLD`
+					? m.dupes_reason_part({
+							short: partWhere.short,
+							long: partWhere.long,
+							from: partWhere.from,
+							to: partWhere.to
+						})
 					: fold
-						? 'TWO EDITIONS OF ONE BOOK · NOTHING IS OFFERED FOR DELETION'
+						? m.dupes_reason_fold()
 						: against
-							? `YOUR PICK · ${L} · TSUNDOKU PICKED ${pair.pick!.keep.toUpperCase()}: ${pair.pick!.why}`
-							: `PICK · ${L} · ${pair.pick!.why}`
+							? m.dupes_reason_against({
+									letter: L,
+									picked: pair.pick!.keep.toUpperCase(),
+									why: pair.pick!.why
+								})
+							: m.dupes_reason_pick({ letter: L, why: pair.pick!.why })
 	);
 	const langs = $derived(
 		pair
-			? `${(pair.a.language || '?').toUpperCase()} AND ${(pair.b.language || '?').toUpperCase()}`
+			? m.dupes_langs({
+					a: (pair.a.language || '?').toUpperCase(),
+					b: (pair.b.language || '?').toUpperCase()
+				})
 			: ''
 	);
 
@@ -142,10 +180,10 @@
 	 * says so. The words are the fold's -- "something sits beside it" -- and a
 	 * KEEP or GROUP has its own, since neither refuses for that reason.
 	 */
-	const REFUSED: Record<string, string> = {
-		fold: 'A BOOK CAN’T FOLD · SOMETHING SITS BESIDE IT',
-		group: 'TWO BOOKS CAN’T JOIN · THE PAIR ISN’T WHAT IT WAS',
-		keep: keepRefused(editionHere())
+	const REFUSED: Record<string, () => string> = {
+		fold: m.dupes_refused_fold,
+		group: m.dupes_refused_group,
+		keep: () => keepRefused(editionHere())
 	};
 	let refused = $state<Refusal[]>([]);
 	let stuck = $state<Stuck[]>([]);
@@ -251,7 +289,7 @@
 		if (!answer.undone) {
 			undo = null;
 			chosen = null;
-			failed = 'THE DECISION WAS ALREADY CARRIED OUT · NOTHING CHANGED';
+			failed = m.dupes_already_done();
 			return;
 		}
 		queue = u.before.queue;
@@ -283,16 +321,22 @@
 			}).catch(() => undefined);
 	});
 
-	type Act = { label: string; run: () => void; strong?: boolean };
+	/** `id` keys the row: the label is a word in the reader's language. */
+	type Act = { id: string; label: string; run: () => void; strong?: boolean };
 	const actions = $derived.by((): Act[] => {
 		if (!pair) return [];
 		const a = pair.a;
 		const apart: Act[] = [
 			{
-				label: 'KEEP APART',
-				run: () => decide('apart', 'KEPT APART · WON’T ASK AGAIN', 'TWO BOOKS, AS BEFORE')
+				id: 'apart',
+				label: m.dupes_keep_apart(),
+				run: () => decide('apart', m.dupes_kept_apart(), m.dupes_kept_apart_detail())
 			},
-			{ label: 'SKIP', run: () => decide('skip', 'SKIPPED', 'COMES UP AGAIN LATER') }
+			{
+				id: 'skip',
+				label: m.start_skip(),
+				run: () => decide('skip', m.dupes_skipped(), m.dupes_skipped_detail())
+			}
 		];
 		if (part) return apart;
 		if (third) {
@@ -303,11 +347,12 @@
 			return [
 				...apart,
 				{
-					label: `ADD AS A ${codes.length === 3 ? 'THIRD' : 'NEW'} LANGUAGE`,
+					id: 'fold',
+					label: codes.length === 3 ? m.dupes_add_third() : m.dupes_add_new(),
 					run: () =>
 						decide(
 							'fold',
-							`ADDED · ${book.title.toUpperCase()} IN ${codes.length} LANGUAGES`,
+							m.dupes_added_langs({ title: book.title.toUpperCase(), n: codes.length }),
 							codes.join(' · '),
 							book.seriesId
 						),
@@ -317,18 +362,15 @@
 		}
 		if (fold)
 			return [
+				...apart,
 				{
-					label: 'KEEP APART',
-					run: () => decide('apart', 'KEPT APART · WON’T ASK AGAIN', 'TWO BOOKS, AS BEFORE')
-				},
-				{ label: 'SKIP', run: () => decide('skip', 'SKIPPED', 'COMES UP AGAIN LATER') },
-				{
-					label: 'FOLD INTO ONE BOOK',
+					id: 'fold',
+					label: m.dupes_fold(),
 					run: () =>
 						decide(
 							'fold',
-							'FOLDED · ONE BOOK IN 2 LANGUAGES',
-							`${lang2(pair.a)} · ${lang2(pair.b)} · NOTHING DELETED`,
+							m.dupes_folded(),
+							m.dupes_folded_detail({ a: lang2(pair.a), b: lang2(pair.b) }),
 							pair.a.seriesId
 						),
 					strong: true
@@ -337,30 +379,36 @@
 		const O = sel ? other(sel).toUpperCase() : '';
 		const out: Act[] = [
 			{
-				label: 'KEEP BOTH',
-				run: () => decide('both', 'KEPT BOTH · WON’T ASK AGAIN', 'BOTH STAY AS THEY ARE')
+				id: 'both',
+				label: m.dupes_keep_both(),
+				run: () => decide('both', m.dupes_kept_both(), m.dupes_kept_both_detail())
 			}
 		];
 		// Two books each already in a series of books can't become one series.
 		if (!(pair.a.series && pair.b.series))
 			out.push({
-				label: 'GROUP AS A SERIES',
-				run: () =>
-					decide('group', 'GROUPED AS A SERIES · 2 BOOKS', `${a.title.toUpperCase()} FIRST`)
-			});
-		out.push(
-			{ label: 'SKIP', run: () => decide('skip', 'SKIPPED', 'COMES UP AGAIN LATER') },
-			{
-				label: `KEEP ${L}`,
+				id: 'group',
+				label: m.dupes_group(),
 				run: () =>
 					decide(
-						'keep',
-						keptOne(editionHere(), L, O),
-						carry.length ? `${carry.join(', ')} MOVED TO ${L}` : 'NOTHING TO CARRY OVER'
-					),
-				strong: true
-			}
-		);
+						'group',
+						m.dupes_grouped(),
+						m.dupes_grouped_detail({ title: a.title.toUpperCase() })
+					)
+			});
+		out.push(apart[1], {
+			id: 'keep',
+			label: m.dupes_keep_letter({ letter: L }),
+			run: () =>
+				decide(
+					'keep',
+					keptOne(editionHere(), L, O),
+					carry.length
+						? m.dupes_moved_to({ carried: carry.join(', '), letter: L })
+						: m.dupes_nothing_to_carry()
+				),
+			strong: true
+		});
 		return out;
 	});
 	// The next pair's covers and first pages, fetched while this one is decided.
@@ -412,18 +460,33 @@
 		undo = null;
 		await goto(resolve('/series/[id]', { id: String(seriesId) }));
 	}
+	/** "24 MATCH · 1 ALONE": two counts, each its own plural. */
+	const pagesLine = $derived.by(() => {
+		if (!pair) return '';
+		const alone = pair.rows.length - matched;
+		return `${m.dupes_pages_match({ count: matched, n: num(matched) })} · ${m.dupes_pages_alone({ count: alone, n: num(alone) })}`;
+	});
 	const counter = $derived(
-		pair ? `${String(done + 1).padStart(2, '0')} OF ${String(total).padStart(2, '0')}` : '00'
+		pair
+			? m.dupes_counter({
+					at: String(done + 1).padStart(2, '0'),
+					total: String(total).padStart(2, '0')
+				})
+			: '00'
 	);
 </script>
 
-<svelte:head><title>Duplicates · tsundoku</title></svelte:head>
+<svelte:head><title>{m.dupes_doc_title()}</title></svelte:head>
 
 <div class="review">
 	<header class="head">
-		<a class="back" href={resolve('/')} use:backLink>← <span data-back-word>LIBRARY</span></a>
+		<a class="back" href={resolve('/')} use:backLink={{ back: m.name_back() }}
+			>← <span data-back-word>{m.name_library()}</span></a
+		>
 		<div class="heading">
-			<span class="long">POSSIBLE DUPLICATES</span><span class="short">DUPLICATES</span>
+			<span class="long">{m.dupes_heading()}</span><span class="short"
+				>{m.dupes_heading_short()}</span
+			>
 		</div>
 		<div class="counter">{counter}</div>
 	</header>
@@ -439,10 +502,14 @@
 				<div class="line">{undo.title}</div>
 				<div class="line dim">{undo.detail}</div>
 			</div>
-			{#if undo.pair}<button type="button" class="undo" onclick={undoLast}>UNDO</button>{/if}
+			{#if undo.pair}<button type="button" class="undo" onclick={undoLast}
+					>{m.settings_undo()}</button
+				>{/if}
 			{#if undo.open}
 				{@const open = undo.open}
-				<button type="button" class="undo open" onclick={() => openFolded(open)}>OPEN →</button>
+				<button type="button" class="undo open" onclick={() => openFolded(open)}
+					>{m.cloud_open()}</button
+				>
 			{/if}
 			<button type="button" class="undo x" aria-label={m.band_dismiss()} onclick={dismissBand}
 				>✕</button
@@ -452,8 +519,8 @@
 	{#each refused as r (r.pair)}
 		<div class="band refused" role="alert">
 			<div class="bt">
-				<div class="line">{REFUSED[r.decision] ?? couldNot(editionHere())}</div>
-				<div class="line dim">{r.reason.toUpperCase()} · IT COMES BACK TO THE REVIEW</div>
+				<div class="line">{REFUSED[r.decision]?.() ?? couldNot(editionHere())}</div>
+				<div class="line dim">{m.dupes_comes_back({ reason: r.reason.toUpperCase() })}</div>
 			</div>
 		</div>
 	{/each}
@@ -463,17 +530,17 @@
 		<div class="band failed" role="alert">
 			<div class="bt">
 				<div class="line">{couldNot(editionHere())}</div>
-				<div class="line dim">{f.error.toUpperCase()} · IT STAYS WAITING</div>
+				<div class="line dim">{m.dupes_stays_waiting({ error: f.error.toUpperCase() })}</div>
 			</div>
 		</div>
 	{/each}
 
 	{#if !pair}
 		<section class="empty">
-			<div class="label">00 — NO DUPLICATES</div>
-			<p>Every pair has been settled. New books are compared as they arrive.</p>
-			<div class="note">THE LIBRARY BAND IS GONE UNTIL THERE'S ANOTHER PAIR.</div>
-			<a class="home" href={resolve('/')}>BACK TO LIBRARY</a>
+			<div class="label">{m.dupes_empty_label()}</div>
+			<p>{m.dupes_empty_p()}</p>
+			<div class="note">{m.dupes_empty_note()}</div>
+			<a class="home" href={resolve('/')}>{m.dupes_back_to_library()}</a>
 		</section>
 	{:else}
 		<!-- A new pair is drawn afresh: reused images would show the last pair's pages under this one's text. -->
@@ -483,31 +550,43 @@
 					<div class="s1">
 						<span class="conf {pair.conf}" class:third class:outline={part}
 							>{third
-								? `SAME BOOK · A ${pair.folded!.codes.length === 2 ? 'THIRD' : 'NEW'} LANGUAGE`
+								? pair.folded!.codes.length === 2
+									? m.dupes_conf_third()
+									: m.dupes_conf_new()
 								: part
-									? 'PART OF A BIGGER BOOK'
+									? m.dupes_conf_part()
 									: pair.conf === 'likely'
-										? 'LIKELY SAME'
+										? m.dupes_conf_likely()
 										: pair.conf === 'maybe'
-											? 'MAYBE'
-											: `SAME BOOK · ${langs}`}</span
+											? m.dupes_conf_maybe()
+											: m.dupes_conf_lang({ langs })}</span
 						>
 						<span
 							>{part && partWhere
-								? `${partWhere.short}’S PAGES FOUND INSIDE ${partWhere.long} · ${partWhere.matched} OF ${partWhere.pages} MATCH`
-								: `COVER ALIKE · ${matched} OF ${most} PAGES MATCH`}</span
+								? m.dupes_part_found({
+										short: partWhere.short,
+										long: partWhere.long,
+										count: partWhere.matched,
+										n: num(partWhere.matched),
+										pages: num(partWhere.pages)
+									})
+								: m.dupes_cover_alike({ count: matched, n: num(matched), most: num(most) })}</span
 						>
 					</div>
 					<div class="s2">
 						<span class:against>{reason}</span>
 						<span
 							>{part
-								? 'KEEP APART OR SKIP'
+								? m.dupes_choices_part()
 								: third
-									? 'ADD, KEEP APART, OR SKIP'
+									? m.dupes_choices_third()
 									: fold
-										? 'FOLD, KEEP APART, OR SKIP'
-										: `RULE ${pair.pick!.rule} OF ${RULES.length} · ${pair.pick!.ruleName}`}</span
+										? m.dupes_choices_fold()
+										: m.dupes_rule_of({
+												rule: pair.pick!.rule,
+												of: RULES.length,
+												name: pair.pick!.ruleName
+											})}</span
 						>
 					</div>
 				</div>
@@ -537,7 +616,7 @@
 								<div class="letter">{k.toUpperCase()}</div>
 								<div class="source">
 									{(c.site || '—').toUpperCase()} · {(c.language || '—').toUpperCase()}{c.hidden
-										? ' · HIDDEN ROOT'
+										? ` · ${m.dupes_hidden_root()}`
 										: ''}
 								</div>
 								<div class="tag" class:on={kept}>{tagOf(k)}</div>
@@ -549,13 +628,13 @@
 										alt=""
 										loading="lazy"
 									/>
-									{#if c.favourite}<span class="fav">FAV</span>{/if}
-									{#if c.hidden}<span class="hid">HIDDEN</span>{/if}
+									{#if c.favourite}<span class="fav">{m.dupes_fav()}</span>{/if}
+									{#if c.hidden}<span class="hid">{m.dupes_hidden()}</span>{/if}
 								</div>
 								<div class="info">
 									<div class="title" class:quiet={!fold && !kept}>{c.title}</div>
 									<div class="rows">
-										{#each rowsOf(c, pair[other(k)]) as row (row.label)}
+										{#each rowsOf(c, pair[other(k)]) as row (row.id)}
 											<div class="row" class:differ={row.differ}>
 												<span class="rl"
 													>{#if row.differ}<i></i>{/if}{row.label}</span
@@ -566,7 +645,10 @@
 									</div>
 									{#if kept && carry.length}
 										<div class="carry">
-											TAKES OVER FROM {other(k).toUpperCase()} · {carry.join(' · ')}
+											{m.dupes_takes_over({
+												letter: other(k).toUpperCase(),
+												carried: carry.join(' · ')
+											})}
 										</div>
 									{/if}
 								</div>
@@ -576,8 +658,8 @@
 				</div>
 
 				<div class="plabel">
-					<div>02 — PAGES</div>
-					<div>{matched} MATCH · {pair.rows.length - matched} ALONE</div>
+					<div>{m.dupes_pages_label()}</div>
+					<div>{pagesLine}</div>
 				</div>
 				<div class="pages">
 					{#each pair.rows as r, n (n)}
@@ -590,18 +672,16 @@
 											<img src={pageThumbSrc(pair.art[k], p - 1)} alt="" loading="lazy" />
 										{/if}
 										<span class="pl" class:dim={p === null}
-											>{p === null ? 'NONE' : `${k.toUpperCase()} ${p}`}</span
+											>{p === null ? m.dupes_none() : `${k.toUpperCase()} ${p}`}</span
 										>
 									</div>
 								{/each}
 							</div>
 							<div class="note" class:acc={alone}>
 								{alone
-									? r.a === null
-										? 'ONLY IN B'
-										: 'ONLY IN A'
+									? m.dupes_only_in({ letter: r.a === null ? 'B' : 'A' })
 									: r.a === r.b
-										? `SAME · P ${r.a}`
+										? m.dupes_same_page({ page: r.a! })
 										: `P ${r.a} = P ${r.b}`}
 							</div>
 						</div>
@@ -611,7 +691,7 @@
 		{/key}
 
 		<div class="actions" style:grid-template-columns={actionCols}>
-			{#each actions as act, i (act.label)}
+			{#each actions as act, i (act.id)}
 				<button
 					type="button"
 					class:strong={act.strong}

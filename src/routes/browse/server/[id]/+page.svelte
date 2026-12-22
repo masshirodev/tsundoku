@@ -48,7 +48,8 @@
 	const loaded = $derived(p ? p.tiles.length + p.rows.length : 0);
 </script>
 
-<svelte:head><title>{s.name.toLowerCase()} · browse · tsundoku</title></svelte:head>
+<svelte:head><title>{m.browse_source_doc_title({ name: s.name.toLowerCase() })}</title></svelte:head
+>
 
 <div class="screen">
 	<ServerTop

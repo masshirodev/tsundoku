@@ -3,6 +3,7 @@
 	import { lockPage } from '$lib/scroll-lock';
 	import { goto } from '$app/navigation';
 	import { enhance } from '$app/forms';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * + NEW, the last tab on the phone and tablet (Library Filters 3g): one
@@ -40,11 +41,23 @@
 
 <div class="new-shelf">
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- the caller's href resolves -->
-	<a class="scrim appear" out:leave href={closeHref} aria-label="Close" data-sveltekit-noscroll></a>
-	<div class="sheet rise" out:leave={'down'} role="dialog" aria-modal="true" aria-label="New shelf">
+	<a
+		class="scrim appear"
+		out:leave
+		href={closeHref}
+		aria-label={m.chrome_close()}
+		data-sveltekit-noscroll
+	></a>
+	<div
+		class="sheet rise"
+		out:leave={'down'}
+		role="dialog"
+		aria-modal="true"
+		aria-label={m.library_new_shelf_label()}
+	>
 		<div class="head">
-			<span>NEW SHELF</span>
-			<a class="x" href={closeHref} aria-label="Close" data-sveltekit-noscroll>✕</a>
+			<span>{m.library_new_shelf()}</span>
+			<a class="x" href={closeHref} aria-label={m.chrome_close()} data-sveltekit-noscroll>✕</a>
 		</div>
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		<form method="POST" action="?/newShelf" use:enhance>
@@ -55,15 +68,15 @@
 				<input
 					name="name"
 					bind:value={name}
-					aria-label="Shelf name"
+					aria-label={m.library_new_shelf_name()}
 					autocomplete="off"
 					required
 					autofocus
 				/>
 			</div>
-			<div class="note">EMPTY UNTIL YOU ADD TO IT</div>
+			<div class="note">{m.library_new_shelf_empty()}</div>
 			<button type="submit" class="create" disabled={name.trim() === ''}
-				>CREATE {name.trim().toUpperCase()}</button
+				>{m.library_new_shelf_create({ name: name.trim().toUpperCase() })}</button
 			>
 		</form>
 	</div>

@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { coverPlaceholder } from '$lib/library/cover';
 	import { onScreen } from '$lib/on-screen';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * One row of EXTENSIONS: icon, name (18+ inside reveal),
@@ -78,7 +79,7 @@
 					? `center / cover no-repeat url(${icon}), ${coverPlaceholder(hue)}`
 					: coverPlaceholder(hue)}
 		>
-			{#if hidden}<span class="hid">HIDDEN</span>{/if}
+			{#if hidden}<span class="hid">{m.ext_flag_hidden()}</span>{/if}
 		</span>
 		<span class="text">
 			<span class="top"

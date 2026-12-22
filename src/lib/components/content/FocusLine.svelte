@@ -1,6 +1,7 @@
 <script lang="ts">
 	import RatingBars from './RatingBars.svelte';
 	import type { Rating } from '$lib/library/types';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * The TV's focus line (doc/TV.md). Under the pinned KIND band, a 64px bar
@@ -55,8 +56,8 @@
 		</div>
 		<div class="rating"><RatingBars value={line.rating} height={6} gap={3} /></div>
 		<div class="hints">
-			<span><span class="key">OK</span>OPEN</span>
-			<span><span class="key">HOLD OK</span>OPTIONS</span>
+			<span><span class="key">OK</span>{m.tv_servers_hint_open()}</span>
+			<span><span class="key">{m.parts_hold_ok()}</span>{m.tv_servers_hint_options()}</span>
 		</div>
 	</div>
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '$lib/paraglide/messages';
 	/** A square switch. The only animated thing in the system: 120ms on the knob. */
 	let {
 		checked = false,
@@ -26,7 +27,7 @@
 	onclick={() => onchange?.(!checked)}
 >
 	<span class="track" class:on={checked}><span class="knob"></span></span>
-	{label ?? (checked ? 'ON' : 'OFF')}
+	{label ?? (checked ? m.settings_on() : m.settings_off())}
 </button>
 
 <style>

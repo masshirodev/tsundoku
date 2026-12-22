@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
-	import { count } from '$lib/library/labels';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 	import { lanesLine, runningTitle } from '$lib/library/browse-press';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
 	import {
@@ -87,7 +88,7 @@
 </script>
 
 {#if run && lines}
-	<div class="band" role="status" aria-label="The press">
+	<div class="band" role="status" aria-label={m.browse_press_band()}>
 		<div class="row">
 			<div class="bx">
 				{#if lines.kind === 'running'}
@@ -117,7 +118,7 @@
 			{#if lines.kind === 'result'}
 				{#if lines.failed.length > 0}
 					<button type="button" class="c" onclick={() => run.retry()}
-						>RETRY {count(lines.failed.length)}</button
+						>{m.browse_retry_n({ n: num(lines.failed.length) })}</button
 					>
 				{/if}
 				{#if lines.added.length > 0 && lines.undo.cell}
@@ -130,11 +131,11 @@
 				{/if}
 			{/if}
 			{#if lines.kind !== 'running'}
-				<button type="button" class="c x" aria-label="Close" onclick={close}>✕</button>
+				<button type="button" class="c x" aria-label={m.chrome_close()} onclick={close}>✕</button>
 			{/if}
 		</div>
 		{#if lines.kind !== 'undone' && offered.chips.length > 0}
-			<div class="shelfline" role="group" aria-label="Put on a shelf">
+			<div class="shelfline" role="group" aria-label={m.browse_put_on_shelf()}>
 				<span class="ask" class:on={on.size > 0}>{shelfLine(offered.chips, on)}</span>
 				{#each offered.chips as c (c.id)}
 					<button

@@ -6,7 +6,7 @@
 	import Band from '$lib/components/chrome/Band.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { sizeName, formatName } from '$lib/opds/formats';
-	import { num } from '$lib/i18n/format';
+	import { num, upper } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import ServerTop from '../../ServerTop.svelte';
 	import type { BookRow } from '$lib/server/opds/views';
@@ -54,7 +54,10 @@
 	}
 </script>
 
-<svelte:head><title>{(v?.title ?? s.name).toLowerCase()} · browse · tsundoku</title></svelte:head>
+<svelte:head
+	><title>{m.browse_source_doc_title({ name: (v?.title ?? s.name).toLowerCase() })}</title
+	></svelte:head
+>
 
 <div class="screen">
 	<ServerTop server={s} back={serverHref} />
@@ -70,7 +73,7 @@
 		</Band>
 	{/if}
 	{#if form && 'refused' in form && form.refused}
-		<Band title={m.opds_refused_band()} detail={String(form.refused).toUpperCase()} />
+		<Band title={m.opds_refused_band()} detail={upper(String(form.refused))} />
 	{/if}
 
 	{#if data.trouble || (form && 'trouble' in form)}

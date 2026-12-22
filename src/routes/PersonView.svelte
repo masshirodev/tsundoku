@@ -7,7 +7,9 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import Badge from '$lib/components/content/Badge.svelte';
 	import { hueFor } from '$lib/library/cover';
-	import { count } from '$lib/library/labels';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
+	import { kindName, unitWord } from '$lib/i18n/kinds';
 	import { bookCoverSrc, coverSrc, seriesHref, tagHref } from '$lib/library/links';
 	import type { TagItem } from '$lib/library/books';
 	import type { ShownPage } from '$lib/server/people';
@@ -101,32 +103,46 @@
 		return sorted;
 	});
 
-	const SORT_LABEL: Record<Sort, string> = {
-		added: 'DATE ADDED ↓',
-		title: 'A–Z ↓',
-		rating: 'RATING ↓'
+	// Functions, called where drawn: the language is the request's.
+	const SORT_LABEL: Record<Sort, () => string> = {
+		added: m.library_person_sort_added,
+		title: m.library_person_sort_title,
+		rating: m.library_person_sort_rating
 	};
+	const TABS: [Filter, () => string][] = [
+		['all', m.library_person_all],
+		['unread', m.library_person_unread]
+	];
 	const nextSort: Record<Sort, Sort> = { added: 'title', title: 'rating', rating: 'added' };
 
 	function meta(i: TagItem): { text: string; accent: boolean; progress?: number } {
 		// Finding shows the series; its foot says where in the run it sits, and
 		// a book keeps its own place in its series.
 		const work = i.entryId === null ? workFeet[String(i.seriesId)] : undefined;
-		if (work) return { text: `PART ${work.part} · ${work.name.toUpperCase()}`, accent: false };
+		if (work)
+			return {
+				text: m.library_person_part({ part: work.part, name: work.name.toUpperCase() }),
+				accent: false
+			};
 		if (i.entryId !== null && i.seriesTitle) {
-			const series = bySeries ? `${i.total} BOOKS` : `${i.position}/${i.total}`;
-			return { text: `${i.seriesTitle.toUpperCase()} · ${series}`, accent: false };
+			const title = i.seriesTitle.toUpperCase();
+			// A book always has its series' count; null is the type's, not the page's.
+			const total = i.total ?? 0;
+			const text = bySeries
+				? m.library_person_in_series({ series: title, count: total, n: num(total) })
+				: `${title} · ${i.position}/${i.total}`;
+			return { text, accent: false };
 		}
 		if (kindFacts(i.kind).grouping !== 'books') {
 			const unit = kindFacts(i.kind).medium === 'text' ? 'VOL' : 'CH';
 			return {
 				text: i.read
-					? `${i.kind.toUpperCase()} · READ`
-					: `${i.kind.toUpperCase()} · ${i.entries} ${unit}`,
+					? m.library_person_kind_read({ kind: kindName(i.kind) })
+					: `${kindName(i.kind)} · ${num(i.entries)} ${unitWord(unit)}`,
 				accent: false
 			};
 		}
-		if (i.read) return { text: `${i.pages} P · READ`, accent: false };
+		if (i.read) return { text: m.library_person_pages_read({ n: num(i.pages) }), accent: false };
 		if (i.progress !== null) {
 			return {
 				text: `P. ${Math.round(i.progress * i.pages)} / ${i.pages}`,
@@ -147,31 +163,39 @@
 		void goto(seriesHref(i.seriesId, `tag:${tagKey}`, extra));
 	}
 
-	const label = $derived(page.namespace ? page.namespace.toUpperCase() : 'TAG');
+	const label = $derived(page.namespace ? page.namespace.toUpperCase() : m.library_person_tag());
 </script>
 
 <div class="person">
-	<div class="label"><span>01 — {label}</span><span>{page.person ? 'PERSON' : 'TAG'}</span></div>
+	<div class="label">
+		<span>01 — {label}</span><span
+			>{page.person ? m.library_person_person() : m.library_person_tag()}</span
+		>
+	</div>
 	<h1 class="name">{page.value}</h1>
 
 	<div class="counts">
 		{#if page.person}
-			<div class="c"><b>{count(page.counts.books)}</b><span>BOOKS</span></div>
-			<div class="c"><b>{count(page.counts.series)}</b><span>SERIES</span></div>
-			<div class="c wide-only"><b>{count(page.counts.single)}</b><span>SINGLE</span></div>
-			<div class="c"><b>{count(page.counts.read)}</b><span>READ</span></div>
+			<div class="c"><b>{num(page.counts.books)}</b><span>{m.library_person_books()}</span></div>
+			<div class="c"><b>{num(page.counts.series)}</b><span>{m.library_person_series()}</span></div>
+			<div class="c wide-only">
+				<b>{num(page.counts.single)}</b><span>{m.library_person_single()}</span>
+			</div>
+			<div class="c"><b>{num(page.counts.read)}</b><span>{m.library_person_read()}</span></div>
 			<form method="POST" action="?/personFavourite" use:enhance class="fav-form">
 				<input type="hidden" name="namespace" value={page.namespace} />
 				<input type="hidden" name="value" value={page.value} />
 				<input type="hidden" name="on" value={page.favourite ? '0' : '1'} />
 				<button type="submit" class="fav" class:on={page.favourite} aria-pressed={page.favourite}>
-					{page.favourite ? 'FAV ✓' : 'FAV'}
+					{page.favourite ? m.library_person_fav_on() : m.library_person_fav()}
 				</button>
 			</form>
 		{:else}
-			<div class="c"><b>{count(page.counts.series)}</b><span>SERIES</span></div>
-			<div class="c"><b>{count(page.counts.read)}</b><span>READ</span></div>
-			<div class="c"><b>{count(page.counts.favourite)}</b><span>FAVOURITE</span></div>
+			<div class="c"><b>{num(page.counts.series)}</b><span>{m.library_person_series()}</span></div>
+			<div class="c"><b>{num(page.counts.read)}</b><span>{m.library_person_read()}</span></div>
+			<div class="c">
+				<b>{num(page.counts.favourite)}</b><span>{m.library_person_favourite()}</span>
+			</div>
 		{/if}
 	</div>
 
@@ -182,15 +206,16 @@
 			{#each works as w (w.id)}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() builds the Work's own URL -->
 				<a class="work-row" href={resolve('/work/[id]', { id: String(w.id) })}>
-					<span class="w-label">WORK</span>
+					<span class="w-label">{m.library_person_work()}</span>
 					<span class="w-lk">
 						<span class="w-a">{w.name}</span>
 						<span class="w-b"
-							>{w.here} OF {w.of} HERE{#if w.upNext}
-								· UP NEXT: <span class="ink">{w.upNext.toUpperCase()}</span>{/if}</span
+							>{m.library_person_work_here({ here: num(w.here), of: num(w.of) })}{#if w.upNext}
+								· {m.library_person_up_next()}
+								<span class="ink">{w.upNext.toUpperCase()}</span>{/if}</span
 						>
 					</span>
-					<span class="w-open">OPEN →</span>
+					<span class="w-open">{m.start_open_go()}</span>
 				</a>
 			{/each}
 		</div>
@@ -198,11 +223,13 @@
 
 	{#if page.members.length > 0}
 		<div class="members">
-			<div class="m-label">ARTISTS</div>
+			<div class="m-label">{m.library_person_artists()}</div>
 			<div class="m-chips">
-				{#each page.members as m (m.value)}
+				{#each page.members as member (member.value)}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- tagHref() resolves -->
-					<a class="chip" href={tagHref(`artist:${m.value}`)}>{m.value}<span>{m.count}</span></a>
+					<a class="chip" href={tagHref(`artist:${member.value}`)}
+						>{member.value}<span>{member.count}</span></a
+					>
 				{/each}
 			</div>
 		</div>
@@ -210,18 +237,25 @@
 
 	{#if page.series.length > 0}
 		<div class="label section">
-			<span>02 — SERIES</span><span>{page.series.length} · BY RECENT</span>
+			<span>02 — {m.library_person_series()}</span><span
+				>{m.library_person_by_recent({ n: num(page.series.length) })}</span
+			>
 		</div>
 		<div class="strip">
 			{#each page.series as s (s.id)}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- seriesHref() resolves -->
 				<a class="strip-tile" href={seriesHref(s.id, `tag:${tagKey}`)}>
 					<Cover src={coverSrc(s.id, s.cover)} hue={hueFor(s.title)}>
-						{#if s.favourite}<Badge tone="accent" corner="top-right">FAV</Badge>{/if}
-						<Badge corner="bottom-left">{s.books} BOOKS</Badge>
+						{#if s.favourite}<Badge tone="accent" corner="top-right">{m.library_person_fav()}</Badge
+							>{/if}
+						<Badge corner="bottom-left"
+							>{m.library_person_n_books({ count: s.books, n: num(s.books) })}</Badge
+						>
 					</Cover>
 					<span class="s-title">{s.title}</span>
-					<span class="s-meta">{s.read} OF {s.books} READ</span>
+					<span class="s-meta"
+						>{m.library_person_read_of({ read: num(s.read), books: num(s.books) })}</span
+					>
 				</a>
 			{/each}
 			{#if !phone.current}
@@ -234,29 +268,31 @@
 	<div class="label section">
 		<span
 			>{page.series.length > 0 ? '03' : '02'} — {page.person
-				? 'BOOKS'
-				: 'SERIES'}{#if nFilters}<span class="extra"
+				? m.library_person_books()
+				: m.library_person_series()}{#if nFilters}<span class="extra"
 					>{` · ${filterWords(filters).join(' · ')}`}</span
 				>{/if}</span
 		>
-		<button type="button" onclick={() => (sort = nextSort[sort])} aria-label="Change sort"
-			>{SORT_LABEL[sort]}</button
+		<button
+			type="button"
+			onclick={() => (sort = nextSort[sort])}
+			aria-label={m.library_person_change_sort()}>{SORT_LABEL[sort]()}</button
 		>
 	</div>
 	<div class="bar">
-		<div class="tabs" role="tablist" aria-label="Filter">
-			{#each [['all', 'ALL'], ['unread', 'UNREAD']] as [key, name] (key)}
+		<div class="tabs" role="tablist" aria-label={m.library_person_filter()}>
+			{#each TABS as [key, name] (key)}
 				<button
 					type="button"
 					role="tab"
 					aria-selected={filter === key}
 					class:on={filter === key}
-					onclick={() => (filter = key as Filter)}
-					>{name}
+					onclick={() => (filter = key)}
+					>{name()}
 					<span class="n"
 						>{filter === key && nFilters
-							? `${count(shown.length)} OF ${count(onTab.length)}`
-							: count(counts[key as Filter])}</span
+							? m.library_person_of({ shown: num(shown.length), total: num(onTab.length) })
+							: num(counts[key])}</span
 					></button
 				>
 			{/each}
@@ -267,7 +303,7 @@
 					class="by-series"
 					class:on={bySeries}
 					aria-pressed={bySeries}
-					onclick={() => (bySeries = !bySeries)}>BY SERIES</button
+					onclick={() => (bySeries = !bySeries)}>{m.library_person_by_series()}</button
 				>
 			{/if}
 		</div>
@@ -276,8 +312,10 @@
 			{languages}
 			{kinds}
 			{reveal}
-			title={page.person ? 'BOOKS' : 'SERIES'}
-			count={nFilters ? `${count(shown.length)} OF ${count(onTab.length)}` : count(onTab.length)}
+			title={page.person ? m.library_person_books() : m.library_person_series()}
+			count={nFilters
+				? m.library_person_of({ shown: num(shown.length), total: num(onTab.length) })
+				: num(onTab.length)}
 			reading={false}
 			onchange={(f) => (filters = f)}
 		/>
@@ -285,17 +323,17 @@
 
 	{#if shown.length === 0 && nFilters > 0}
 		<div class="empty-result">
-			<p class="empty-title">Nothing on this page matches these filters.</p>
-			<p class="empty-sub">It holds {count(onTab.length)}.</p>
+			<p class="empty-title">{m.library_person_none()}</p>
+			<p class="empty-sub">{m.library_person_holds({ n: num(onTab.length) })}</p>
 			<button type="button" class="empty-clear" onclick={() => (filters = NO_FILTERS)}
-				>✕ CLEAR · SHOW {count(onTab.length)}</button
+				>{m.library_person_clear({ n: num(onTab.length) })}</button
 			>
 		</div>
 	{/if}
 
 	<ol class="grid">
 		{#each shown as i (i.key)}
-			{@const m = meta(i)}
+			{@const foot = meta(i)}
 			<li class:unselectable={selecting && i.entryId !== null}>
 				<BookTile
 					title={i.title}
@@ -305,9 +343,9 @@
 					hue={hueFor(i.title)}
 					rating={i.rating}
 					favourite={i.favourite}
-					meta={m.text}
-					metaTone={m.accent ? 'accent' : 'muted'}
-					progress={m.progress}
+					meta={foot.text}
+					metaTone={foot.accent ? 'accent' : 'muted'}
+					progress={foot.progress}
 					read={i.read}
 					selectable={selecting && i.entryId === null}
 					selected={selected.has(i.seriesId) && i.entryId === null}

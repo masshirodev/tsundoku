@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { num } from '$lib/i18n/format';
 	import { editionHere } from '$lib/web/room';
 	import { bookNoAnswer, fileGone } from '$lib/web/words';
 	import { backLink } from '$lib/back';
@@ -54,7 +55,7 @@
 
 {#if props.kind === 'loading'}
 	<div class="loading" role="status">
-		<div class="what">OPENING · READING {props.chapters.toLocaleString('en-US')} CHAPTERS</div>
+		<div class="what">OPENING · READING {num(props.chapters)} CHAPTERS</div>
 		<div class="bar"><div style:width="{Math.round(props.progress * 100)}%"></div></div>
 		<div class="size">1 EPUB{props.bytes ? ` · ${formatBytes(props.bytes)}` : ''}</div>
 	</div>

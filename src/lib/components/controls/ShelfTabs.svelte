@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { count } from '$lib/library/labels';
 	import type { Shelf } from '$lib/library/types';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * Shelves as a row of cells (tablet, phone) or a column (the desktop
@@ -42,7 +43,7 @@
 	});
 </script>
 
-<nav class="tabs" class:vertical class:bare aria-label="Shelves" bind:this={nav}>
+<nav class="tabs" class:vertical class:bare aria-label={m.nav_shelves_label()} bind:this={nav}>
 	{#each shelves as shelf (shelf.key)}
 		<!-- Callers build `href` with resolve() (src/lib/library/links.ts). -->
 		<!-- eslint-disable svelte/no-navigation-without-resolve -->
@@ -62,7 +63,9 @@
 	{/each}
 	{#if newHref}
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller's href resolves -->
-		<a class="tab new" href={newHref} data-sveltekit-noscroll data-focus-mark="in">+ NEW</a>
+		<a class="tab new" href={newHref} data-sveltekit-noscroll data-focus-mark="in"
+			>{m.parts_new_shelf()}</a
+		>
 	{/if}
 </nav>
 

@@ -1,3 +1,4 @@
+import { num } from '$lib/i18n/format';
 import { m } from '$lib/paraglide/messages';
 
 /**
@@ -42,13 +43,19 @@ export function workBand(a: WorkAnswer): {
 	if ('made' in a)
 		return {
 			title: m.offer_work_made({ name: a.made.work.name.toUpperCase() }),
-			detail: `${a.made.members.length} SERIES · EACH KEEPS ITS OWN`,
+			detail: m.library_work_made_detail({
+				count: a.made.members.length,
+				n: num(a.made.members.length)
+			}),
 			kind: 'create',
 			facts: JSON.stringify(a.made)
 		};
 	return {
 		title: m.offer_added_to({ name: a.addedWork.name.toUpperCase() }),
-		detail: `${a.addedWork.facts.length} SERIES · AT THE END OF THE RUN`,
+		detail: m.library_work_added_detail({
+			count: a.addedWork.facts.length,
+			n: num(a.addedWork.facts.length)
+		}),
 		kind: 'add',
 		facts: JSON.stringify(a.addedWork.facts)
 	};

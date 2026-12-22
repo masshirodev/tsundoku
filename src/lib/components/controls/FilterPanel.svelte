@@ -12,6 +12,8 @@
 	} from '$lib/library/filters';
 	import { onMount } from 'svelte';
 	import { lockPageWhileShown } from '$lib/scroll-lock';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * FILTER (doc/FILTERS.md): a cell that
@@ -158,15 +160,19 @@
 >
 	<!-- A cell of a ruled row (the KIND band, the top bar): the focus mark
 	     sits inside it, as on the cells beside it (doc/FOCUS.md). -->
-	<summary class="cell" aria-label={n ? `Filter, ${n} on` : 'Filter'} data-focus-mark="in">
-		<span>FILTER</span>
+	<summary
+		class="cell"
+		aria-label={n ? m.ext_f_label_on({ n: num(n) }) : m.ext_f_label()}
+		data-focus-mark="in"
+	>
+		<span>{m.ext_f_filter()}</span>
 		{#if n}<span class="badge">{n}</span>{/if}
 		<span aria-hidden="true">{open ? '▴' : '▾'}</span>
 	</summary>
 	<!-- A tap outside closes it, as a sheet's scrim does. -->
-	<button type="button" class="scrim" aria-label="Close filters" onclick={close}></button>
-	<div class="panel" role="group" aria-label="Filters" bind:this={panel}>
-		<div class="head"><span>FILTER {title}</span><span class="count">{count}</span></div>
+	<button type="button" class="scrim" aria-label={m.ext_f_close()} onclick={close}></button>
+	<div class="panel" role="group" aria-label={m.ext_f_group()} bind:this={panel}>
+		<div class="head"><span>{m.ext_f_head({ title })}</span><span class="count">{count}</span></div>
 		{#each rows as row (row.key)}
 			<div class="row" class:hid={row.key === 'hidden'}>
 				<div class="label">{row.label}</div>
@@ -222,9 +228,9 @@
 								borderBottom={false}
 								href={onchange || !href
 									? undefined
-									: (m) => href({ ...filters, min: m, unrated: false })}
+									: (min) => href({ ...filters, min, unrated: false })}
 								onchange={onchange
-									? (m) => choose({ ...filters, min: m, unrated: false })
+									? (min) => choose({ ...filters, min, unrated: false })
 									: undefined}
 							/>
 						</div>
@@ -232,14 +238,14 @@
 						<form class="since" class:on={filters.added} method="GET" action={formAction}>
 							{#each keep as [k, v] (k)}<input type="hidden" name={k} value={v} />{/each}
 							<label
-								><span>SINCE</span><input
+								><span>{m.parts_since()}</span><input
 									type="date"
 									name="added"
 									value={filters.added ?? ''}
 									onchange={setDay}
 								/></label
 							>
-							{#if !hydrated}<button type="submit" class="set">SET</button>{/if}
+							{#if !hydrated}<button type="submit" class="set">{m.settings_set()}</button>{/if}
 						</form>
 					{/if}
 				</div>
@@ -253,15 +259,15 @@
 					class:none={n === 0}
 					href={href(cleared)}
 					data-sveltekit-noscroll
-					onclick={(e) => onchoose?.(e)}>✕ CLEAR ALL</a
+					onclick={(e) => onchoose?.(e)}>✕ {m.ext_f_clear_all()}</a
 				>
 				<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			{:else}
 				<button type="button" class="clear" class:none={n === 0} onclick={() => choose(cleared)}
-					>✕ CLEAR ALL</button
+					>✕ {m.ext_f_clear_all()}</button
 				>
 			{/if}
-			<button type="button" class="done" onclick={close}>DONE</button>
+			<button type="button" class="done" onclick={close}>{m.ext_f_done()}</button>
 		</div>
 	</div>
 </details>

@@ -2,6 +2,7 @@
 	import { editionHere } from '$lib/web/room';
 	import { saveNoAnswer } from '$lib/web/words';
 	import { saves, type FailedSave } from '$lib/saves.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/** Writes that didn't go through (Loading States 1o), pinned to the bottom, one band each. */
 
@@ -62,7 +63,9 @@
 				<button type="button" class="put" onclick={() => saves.putBack(f.key)}
 					>{f.putBackLabel}</button
 				>
-				<button type="button" class="retry" onclick={() => saves.retry(f.key)}>RETRY</button>
+				<button type="button" class="retry" onclick={() => saves.retry(f.key)}
+					>{m.downloads_retry()}</button
+				>
 			</div>
 		{/each}
 	</div>

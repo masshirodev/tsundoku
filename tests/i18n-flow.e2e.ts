@@ -9,8 +9,8 @@ import { revealOn } from './helpers/reveal';
  * on the first byte, and AUTO hands it back to the browser.
  */
 
-const languageRow = (page: Page) =>
-	page.locator('.row', { has: page.locator('.label', { hasText: /^APP LANGUAGE$/ }) });
+// By the row's id, not its label: the label is IDIOMA DO APP on a Portuguese page.
+const languageRow = (page: Page) => page.locator('.row[data-row="lang"]');
 
 /** A library tile by its exact title: some titles are prefixes of others. */
 const tileByTitle = (page: Page, title: string) =>
@@ -144,28 +144,28 @@ test.describe('a browser that speaks Portuguese', () => {
 			await page.goto('/');
 			// GROUP AS A WORK: two singles, a name, and the library's band.
 			const select = async (...titles: string[]) => {
-				await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+				await page.getByRole('button', { name: 'SELECIONAR', exact: true }).click();
 				for (const title of titles) await tileByTitle(page, title).locator('.open').click();
-				await page.getByRole('button', { name: 'GROUP', exact: true }).click();
+				await page.getByRole('button', { name: 'AGRUPAR', exact: true }).click();
 			};
 			await select('Sakura no Uta', 'Sakura no Uta Zero');
-			const sheet = page.getByRole('dialog', { name: 'Group into a series' });
-			await sheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
-			await sheet.getByRole('textbox', { name: 'Work name' }).fill('Sakura');
-			await sheet.getByRole('button', { name: /CREATE WORK · 2 SERIES/ }).click();
+			const sheet = page.getByRole('dialog', { name: 'Agrupar em uma série' });
+			await sheet.getByRole('radio', { name: /UMA OBRA · SÉRIES/ }).click();
+			await sheet.getByRole('textbox', { name: 'Nome da obra' }).fill('Sakura');
+			await sheet.getByRole('button', { name: /CRIAR OBRA · 2 SÉRIES/ }).click();
 			await expect(page.locator('.band', { hasText: 'SAKURA É UMA OBRA' })).toBeVisible();
 
 			// ADD TO A WORK: the third joins the same Work, and its band.
 			await select('Sakura no Uta Zoku');
-			const addSheet = page.getByRole('dialog', { name: 'Group into a series' });
+			const addSheet = page.getByRole('dialog', { name: 'Agrupar em uma série' });
 			// A doujin single opens on ONE SERIES · BOOKS; the Work is chosen.
-			await addSheet.getByRole('radio', { name: /A WORK · SERIES/ }).click();
+			await addSheet.getByRole('radio', { name: /UMA OBRA · SÉRIES/ }).click();
 			// One: a hidden single can join only a hidden Work, so the sheet offers
 			// the Sakura it just made and not the seed's visible Work beside it
 			// (GroupSheet.svelte, the Works a selection can join).
-			await addSheet.getByRole('radio', { name: 'ADD TO A WORK · 1', exact: true }).click();
+			await addSheet.getByRole('radio', { name: 'ADICIONAR A UMA OBRA · 1', exact: true }).click();
 			await addSheet.getByText('Sakura', { exact: true }).click();
-			await addSheet.getByRole('button', { name: /ADD 1 TO THE WORK/ }).click();
+			await addSheet.getByRole('button', { name: /ADICIONAR 1 À OBRA/ }).click();
 			await expect(page.locator('.band', { hasText: 'ADICIONADO A SAKURA' })).toBeVisible();
 		} catch (e) {
 			failed = e;
@@ -220,4 +220,207 @@ test('an English browser can choose Portuguese', async ({ page }) => {
 	await expect(page.getByText('00 — PRIMEIROS PASSOS')).toBeVisible();
 	// Paraglide's own cookie is never written: AUTO must stay AUTO (doc/I18N.md).
 	expect((await page.context().cookies()).some((c) => c.name === 'PARAGLIDE_LOCALE')).toBe(false);
+});
+
+/**
+ * The words a screen draws in one language. The shelves in the sidebar are
+ * the reader's own names, and `hide` names a screen's other data (titles):
+ * neither is a word of the app's, so neither is read.
+ */
+async function drawnWords(
+	page: Page,
+	baseURL: string,
+	lang: 'en' | 'pt-BR',
+	path: string,
+	hide: string[],
+	known: Record<string, string>
+): Promise<Set<string>> {
+	await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL }]);
+	await page.goto(path);
+	await expect(page.locator('html')).toHaveAttribute('lang', lang);
+	await page.waitForLoadState('networkidle');
+	await page.addStyleTag({
+		content: `${['.shelf-scroll', ...hide].join(', ')} { display: none !important; }`
+	});
+	let text = await page.locator('body').innerText();
+	for (const phrase of Object.keys(known)) text = text.replaceAll(phrase, ' ');
+	// A run of four letters or more: shorter ones are codes and glyph words (EN, ON, ←).
+	return new Set(text.match(/\p{L}{4,}/gu) ?? []);
+}
+
+/**
+ * The words a screen draws the same in English and in Portuguese, but the
+ * ones `allow` names (a brand, a code, a word both languages share), each
+ * with its reason. A word the same in both is an English literal no message
+ * holds: the check `start-locale.e2e.ts` makes from `messages/` cannot see
+ * those, since it knows only the words that are messages. `known` names
+ * whole phrases still English on purpose (another module's words, listed in
+ * doc/I18N.md's Limits), taken out before the words are read, so a word of
+ * theirs (NEVER, THIS) is still caught anywhere else.
+ */
+async function leftovers(
+	page: Page,
+	baseURL: string,
+	path: string,
+	allow: Record<string, string>,
+	o: { hide?: string[]; known?: Record<string, string> } = {}
+): Promise<string[]> {
+	const en = await drawnWords(page, baseURL, 'en', path, o.hide ?? [], o.known ?? {});
+	const pt = await drawnWords(page, baseURL, 'pt-BR', path, o.hide ?? [], o.known ?? {});
+	expect(pt.size, `${path} drew no words`).toBeGreaterThan(0);
+	return [...pt].filter((w) => en.has(w) && !Object.hasOwn(allow, w)).sort();
+}
+
+/** Words the same in both languages on every screen, each with its reason. */
+const SHARED: Record<string, string> = {
+	tsundoku: 'the product',
+	ANILIST: 'a service',
+	AniList: 'a service',
+	TMDB: 'a service',
+	RANOBE: 'a service',
+	Ranobe: 'a service',
+	KUMIKO: 'a service',
+	Kumiko: 'a service',
+	Mihon: 'an app',
+	MIHON: 'an app',
+	Aniyomi: 'an app',
+	LNReader: 'an app',
+	MANHWA: 'a kind, the same word',
+	DOUJIN: 'a kind, the same word',
+	NOVEL: 'a kind, the same word',
+	NOVELS: 'a kind, the same word',
+	ANIME: 'a kind, the same word'
+};
+
+test.describe('no English word is left on a Portuguese screen', () => {
+	test('SETTINGS', async ({ page, baseURL }) => {
+		const allow = {
+			...SHARED,
+			// a word Portuguese shares
+			ZOOM: 'the same word',
+			CURSOR: 'the same word',
+			LAYOUT: 'the same word',
+			FURIGANA: 'the same word',
+			VOLUME: 'the same word',
+			NORMAL: 'the same word',
+			AUTO: 'the same word',
+			PLAYER: 'the same word',
+			TABLET: 'the same word',
+			DESKTOP: 'the same word',
+			TOKEN: 'the same word',
+			DECK: 'the same word',
+			WEBVIEW: 'a component’s name',
+			// names
+			PLEX: 'a typeface',
+			SERIF: 'a typeface',
+			SANS: 'a typeface',
+			OPENDYSLEXIC: 'a typeface',
+			ENGLISH: 'the picker names each language in itself',
+			PORTUGUÊS: 'the picker names each language in itself',
+			BRASIL: 'the picker names each language in itself',
+			CHEERPJ: 'a product',
+			CHROMIUM: 'a product',
+			'1080P': 'a quality',
+			VERT: 'VERT., the same abbreviation',
+			VERTICAL: 'the same word',
+			ORIGINAL: 'the same word',
+			MOUSE: 'the same word',
+			STREAM: 'the same word',
+			token: 'the same word',
+			backup: 'the same word',
+			LOGS: 'the same word',
+			DARK: '/dark, a command',
+			LIGHT: '/light, a command',
+			KOMGA: 'a product',
+			KAVITA: 'a product',
+			CALIBRE: 'a product',
+			OPDS: 'a protocol',
+			DOWNLOAD: 'a name in both (doc/I18N.md, the glossary)',
+			http: 'the address',
+			localhost: 'the address'
+		};
+		// Still English: src/lib/web/words.ts' self-hosted words and
+		// src/lib/library/tracking.ts' lines, neither this screen's (doc/I18N.md, "Limits").
+		const known = {
+			'DEFAULT · EVERY DEVICE': 'words.ts defaultScope',
+			'KEPT ON THE WORKSTATION · ONE VALUE EVERYWHERE': 'words.ts',
+			'KEPT ON THE WORKSTATION': 'words.ts keptPlace',
+			"THIS COMPUTER'S LOGS": 'words.ts logsPlace',
+			'THE APP ISN’T REGISTERED · SEE DOC/SECRETS.MD': 'tracking.ts unregisteredLine',
+			'COMICS AND ANIME · NEVER FILMS OR SHOWS': 'tracking.ts takesWords',
+			'COMICS AND ANIME': 'tracking.ts takesWords',
+			'Android tablet · Chrome': 'a device’s stored label, data'
+		};
+		expect(await leftovers(page, baseURL!, '/settings', allow, { known })).toEqual([]);
+	});
+
+	test('HISTORY and DUPLICATES', async ({ page, baseURL }) => {
+		// Titles are the library's data: HISTORY's rows (.t), DUPLICATES' books.
+		for (const path of ['/history', '/duplicates'])
+			expect(
+				await leftovers(page, baseURL!, path, SHARED, { hide: ['.t', '.title', '.line'] }),
+				path
+			).toEqual([]);
+	});
+
+	test('LINKS', async ({ page, baseURL }) => {
+		// A candidate's title, names, reason and rows are the catalogue's
+		// (src/lib/server/catalogue.ts: FORMAT, STATUS, RELEASING, SHARES…),
+		// English and listed in doc/I18N.md's Limits. The series' title is data,
+		// and a line quotes it too, so it is read off the page and taken out.
+		await page.goto('/links');
+		const title = (await page.locator('.series .title').first().innerText()).trim();
+		expect(title).not.toBe('');
+		const known = {
+			[title]: 'the series’ title, data',
+			NONE: 'catalogue.ts’ cover line, English (Limits)'
+		};
+		expect(
+			await leftovers(
+				page,
+				baseURL!,
+				'/links',
+				{ ...SHARED, LINK: 'COLAR UM LINK, the same word' },
+				{ hide: ['.ctitle', '.calts', '.cand .why', '.cand .rows'], known }
+			)
+		).toEqual([]);
+	});
+
+	test('the LIBRARY and its search', async ({ page, baseURL }) => {
+		// A tile's title, a Work's part (.meta .ink) and the reader's shelves
+		// (the tabs but + NEW) are the library's data; so is an entry's stored
+		// label (CH. 6), too short to be read here anyway.
+		const allow = {
+			...SHARED,
+			TSUNDOKU: 'the wordmark, the product',
+			DOUJINS: 'a kind, the same word'
+		};
+		const hide = ['.t', '.title', '.meta .ink', '.tabs .tab:not(.new)'];
+		expect(await leftovers(page, baseURL!, '/', allow, { hide })).toEqual([]);
+
+		// The search's rows say what matched (an alternative title, a tag) and
+		// which Work a title is part of: data, read here so the rest is checked.
+		await page.goto(`${baseURL}/search?q=a`);
+		const works = await page.locator('.hit.work .title').allInnerTexts();
+		const known = Object.fromEntries(
+			works.map((w) => [w.trim().toUpperCase(), 'a Work’s name, data'])
+		);
+		expect(
+			await leftovers(
+				page,
+				baseURL!,
+				'/search?q=a',
+				{
+					...allow,
+					TAGS: 'TAGS E ESTANTES, the same word',
+					artist: 'a tag’s namespace, data',
+					genre: 'a tag’s namespace, data'
+				},
+				{
+					hide: [...hide, '.found', '.chip span:not(.dim)'],
+					known
+				}
+			)
+		).toEqual([]);
+	});
 });

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	extractLocaleFromHeader,
 	getLocale,
@@ -19,8 +19,98 @@ import {
 	localeFromLanguages,
 	tabLocale
 } from '$lib/i18n/locale';
-import { dateWords, monthWord, num, upper } from '$lib/i18n/format';
+import { dateWords, decimal, monthWord, num, upper } from '$lib/i18n/format';
+import { formatBytes } from '$lib/library/series';
+import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
+import { dayWords } from '$lib/library/surroundings';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
+import {
+	deviceLabel,
+	deviceName,
+	deviceWord,
+	movesLine,
+	resetMoves,
+	scopeLabel,
+	sectionFor,
+	sections,
+	valueLabel,
+	type RowDef
+} from '$lib/settings/catalog';
+import { LANGS, langName, langWord } from '$lib/library/streams';
+import { langName as ranobeLangName, langWord as ranobeLangWord } from '$lib/library/ranobe';
+import { lookSummary, TODAYS_LOOK } from '$lib/library/player';
+import { audioLine, overrideLine, subsLine } from '$lib/settings/lines';
+import {
+	NEEDS,
+	firstUseLine,
+	needsWord,
+	stateLine,
+	webviewFailure,
+	webviewMark,
+	type WebViewStatus
+} from '$lib/webview';
+import { modeLine } from '../src/routes/settings/mode-line';
+import { carryOver, pick, RULES, type Copy } from '$lib/library/dupes';
+import { parseBar, parseSearch } from '$lib/library/search';
+import { dayLabel, dayName, historyMeta, sinceDay, type HistoryDay } from '$lib/library/history';
+import { historyTotal } from '../src/routes/history/total';
+import type { Tick, TickSource } from '$lib/library/browse-select';
+import {
+	FAIL_WORDS,
+	lanesLine,
+	resultLines,
+	runningTitle,
+	undoBefore,
+	undoneLines,
+	type PressAnswer,
+	type PressItem
+} from '$lib/library/browse-press';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { KINDS } from '$lib/library/kinds';
+import { KIND_TAB, kindTab } from '../src/routes/downloads/search/source-kinds';
+import {
+	EPISODES,
+	addedDetail,
+	chapterStates,
+	confirmLines,
+	count,
+	downloadCounts,
+	downloadRow,
+	downloadStatus,
+	fileQueueMeta,
+	previewConfirm,
+	previewDownload,
+	queueView,
+	tries,
+	underWay,
+	type DownloadState,
+	type QueueItem
+} from '$lib/library/downloads';
+import { workBand } from '../src/routes/search/bar-answers';
+import {
+	continueSub,
+	count as labelCount,
+	percent,
+	sheetMeta,
+	sortName,
+	SORTS
+} from '$lib/library/labels';
+import type { ContinueItem, SeriesCard } from '$lib/library/types';
+
+/**
+ * EXTENSIONS' refusals below: vi.mock is hoisted over the whole file whatever
+ * block it sits in, so it sits here, where it is seen to.
+ */
+vi.mock('$lib/server/engine/extensions', async (original) => {
+	const mod = await original<typeof import('../src/lib/server/engine/extensions')>();
+	return {
+		...mod,
+		install: async () => {
+			throw new Error('its repository did not answer');
+		}
+	};
+});
 
 /** The languages (doc/I18N.md): two files that agree, and who decides. */
 
@@ -333,3 +423,2182 @@ describe('in Portuguese', () => {
 		expect(readWhen(0, 3_600_000)).toBe('LIDA HÁ 1 HORA');
 	});
 });
+
+describe('SETTINGS’ catalog in Portuguese', () => {
+	const all = (lang: 'en' | 'pt-BR') => {
+		overwriteGetLocale(() => lang);
+		return sections();
+	};
+	const row = (lang: 'en' | 'pt-BR', id: string) =>
+		all(lang)
+			.flatMap((s) => s.rows)
+			.find((r) => r.id === id)!;
+	const optLabels = (r: RowDef) =>
+		r.control.type === 'seg' ? r.control.groups.flatMap((g) => g.opts.map((o) => o.label)) : [];
+
+	it('builds its words per call: the same catalog, in the language asked for', () => {
+		const en = all('en');
+		const pt = all('pt-BR');
+		// Nothing that is not a word moves between languages.
+		const shape = (ss: typeof en) =>
+			JSON.stringify(
+				ss.map((s) => [
+					s.id,
+					s.n,
+					s.words,
+					s.aliases,
+					s.rows.map((r) => [r.id, r.where, r.control.type, r.overrides])
+				])
+			);
+		expect(shape(pt)).toBe(shape(en));
+		expect(en.map((s) => s.title)).toEqual([
+			'READING · MANGA AND MANHWA',
+			'READING · NOVELS',
+			'WATCHING',
+			'DOWNLOADING',
+			'LIBRARY',
+			'CATALOGUES',
+			'BROWSE',
+			'DEVICES',
+			'THIS PHONE'
+		]);
+		expect(pt.map((s) => s.title)).toEqual([
+			'LEITURA · MANGÁ E MANHWA',
+			'LEITURA · NOVELS',
+			'ASSISTIR',
+			'DOWNLOADS',
+			'BIBLIOTECA',
+			'CATÁLOGOS',
+			'EXPLORAR',
+			'DISPOSITIVOS',
+			'ESTE CELULAR'
+		]);
+		expect(row('en', 'mode').meta).toBe(
+			'WHERE A SERIES OF THE KIND STARTS · REMEMBER IN THE READER MAKES A SERIES DIFFER'
+		);
+		expect(row('pt-BR', 'mode').meta).toBe(
+			'COMO UMA SÉRIE DO TIPO COMEÇA · LEMBRAR NO LEITOR FAZ A SÉRIE DIFERIR'
+		);
+		const mode = row('pt-BR', 'mode').control as { groups: { k?: string }[] };
+		expect(mode.groups.map((g) => g.k)).toEqual(['MANGÁ', 'MANHWA', 'DOUJIN']);
+		expect(optLabels(row('en', 'fit'))).toEqual(['WIDTH', 'HEIGHT', 'SCREEN']);
+		expect(optLabels(row('pt-BR', 'fit'))).toEqual(['LARGURA', 'ALTURA', 'TELA']);
+		expect(optLabels(row('pt-BR', 'spreads'))).toEqual(['DESLIGADO', 'LIGADO']);
+	});
+
+	it('leaves no English word on a row, but names, codes and sizes', () => {
+		// A row's label, meta, RESET, group names and options: each is a message,
+		// so in Portuguese it differs from its English, unless it is one of these.
+		const same = new Set([
+			// names: a service, a typeface, a code, a quality, a percentage
+			'TMDB',
+			'ANILIST',
+			'MAL',
+			'RANOBE',
+			'KUMIKO',
+			'PLEX SERIF',
+			'PLEX SANS',
+			'OPENDYSLEXIC',
+			'JA',
+			'EN',
+			'ES',
+			'ZH',
+			'KO',
+			'1080P',
+			'720P',
+			'360P',
+			'10%',
+			'20%',
+			'30%',
+			// the same word in both languages
+			'ZOOM',
+			'CURSOR',
+			'LAYOUT',
+			'FURIGANA',
+			'VOLUME',
+			'MANHWA',
+			'DOUJIN',
+			'NORMAL',
+			'AUTO',
+			'VERT.',
+			'PLAYER',
+			'ENGLISH',
+			'PORTUGUÊS (BRASIL)'
+		]);
+		const words = (lang: 'en' | 'pt-BR') =>
+			all(lang).flatMap((s) =>
+				s.rows.flatMap((r) => [
+					r.label,
+					r.short,
+					r.meta,
+					r.reset,
+					...(r.control.type === 'seg'
+						? r.control.groups.flatMap((g) => [g.k, ...g.opts.flatMap((o) => [o.label, o.short])])
+						: []),
+					...(r.control.type === 'zoom' ? r.control.cells.map((c) => c.h) : [])
+				])
+			);
+		const en = words('en');
+		const pt = words('pt-BR');
+		expect(pt.length).toBe(en.length);
+		const left = en.filter((w, i) => w !== undefined && w === pt[i] && !same.has(w));
+		expect(left).toEqual([]);
+	});
+
+	it('a Portuguese label with a word of nine letters or more carries a short one that fits', () => {
+		const fits = (label: string) => label.split(/\s+/).every((w) => [...w].length <= 8);
+		for (const s of all('pt-BR'))
+			for (const r of s.rows)
+				if (!fits(r.label)) {
+					expect(r.short, `${r.label} has no short label`).toBeDefined();
+					expect(fits(r.short!), `${r.short} is still too long`).toBe(true);
+				}
+	});
+
+	it('names a device, its kind and where a row applies', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(deviceName('phone', true)).toBe('ESTE CELULAR');
+		expect(deviceName('tv', true)).toBe('ESTA TV');
+		expect(deviceName('desktop', false)).toBe('O DESKTOP');
+		expect(deviceName('tv', false)).toBe('A TV');
+		expect(deviceWord('phone', 'Android phone · app 2026.11.05')).toBe('CELULAR · APP');
+		expect(deviceWord('desktop', 'Linux desktop · Firefox')).toBe('DESKTOP');
+		const rows = Object.fromEntries(sections().flatMap((s) => s.rows.map((r) => [r.id, r])));
+		expect(scopeLabel(rows['episodes-at'], 'ESTE TABLET')).toBe('TODOS OS DISPOSITIVOS');
+		expect(scopeLabel(rows['speed'], 'ESTE TABLET')).toBe('CADA EPISÓDIO');
+		expect(scopeLabel(rows['zoom'], 'O DESKTOP')).toBe('O DESKTOP · POR TELA');
+		// The stored label stays the server's English: it is data, read back by isAppLabel.
+		expect(deviceLabel('Mozilla/5.0 (Linux; Android 14) TsundokuApp/2026.11.05', 'phone')).toBe(
+			'Android phone · app 2026.11.05'
+		);
+		overwriteGetLocale(() => 'en');
+		expect(deviceName('tv', true)).toBe('THIS TV');
+		expect(deviceWord('phone', 'Android phone · app 2026.11.05')).toBe('PHONE · APP');
+	});
+
+	it('says a value and a RESET in the language', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(valueLabel('anime.audio', '')).toBe('SEGUIR O PLAYER');
+		expect(valueLabel('text.size', undefined)).toBe('O DO DISPOSITIVO');
+		expect(valueLabel('dl.audio', '')).toBe('TODOS');
+		const images = sections().find((s) => s.id === 'images')!;
+		expect(movesLine(resetMoves(images.rows, { 'reader.crop': true, 'mode.manhwa': 'rtl' }))).toBe(
+			'MODO MANHWA D→E → VERT. · CORTAR BORDAS LIGADO → DESLIGADO'
+		);
+	});
+
+	it('/settings takes Portuguese words beside the English, and no English start is taken', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(sectionFor('leitura')).toBe('images');
+		expect(sectionFor('dispositivos')).toBe('devices');
+		expect(sectionFor('explorar')).toBe('browse');
+		expect(sectionFor('legendas')).toBe('watching');
+		expect(sectionFor('dispo')).toBe('devices');
+		// Starts an English word answered before an alias began with them.
+		expect(sectionFor('l')).toBe('library');
+		expect(sectionFor('li')).toBe('library');
+		expect(sectionFor('ba')).toBe('library');
+		overwriteGetLocale(() => 'en');
+		expect(sectionFor('leitura')).toBe('images');
+		expect(sectionFor('watching')).toBe('watching');
+	});
+});
+
+{
+	const pt = () => overwriteGetLocale(() => 'pt-BR');
+	const en = () => overwriteGetLocale(() => 'en');
+
+	/** Every language the track table knows, in Portuguese. */
+	const PT: Record<string, string> = {
+		af: 'Africâner',
+		am: 'Amárico',
+		ar: 'Árabe',
+		az: 'Azerbaijano',
+		be: 'Bielorrusso',
+		bg: 'Búlgaro',
+		bn: 'Bengali',
+		bs: 'Bósnio',
+		ca: 'Catalão',
+		cs: 'Tcheco',
+		cy: 'Galês',
+		da: 'Dinamarquês',
+		de: 'Alemão',
+		el: 'Grego',
+		en: 'Inglês',
+		es: 'Espanhol',
+		et: 'Estoniano',
+		eu: 'Basco',
+		fa: 'Persa',
+		fi: 'Finlandês',
+		fil: 'Filipino',
+		fr: 'Francês',
+		ga: 'Irlandês',
+		gl: 'Galego',
+		gu: 'Guzerate',
+		he: 'Hebraico',
+		hi: 'Híndi',
+		hr: 'Croata',
+		hu: 'Húngaro',
+		hy: 'Armênio',
+		id: 'Indonésio',
+		is: 'Islandês',
+		it: 'Italiano',
+		ja: 'Japonês',
+		ka: 'Georgiano',
+		kk: 'Cazaque',
+		km: 'Khmer',
+		kn: 'Canarês',
+		ko: 'Coreano',
+		lo: 'Laosiano',
+		lt: 'Lituano',
+		lv: 'Letão',
+		mk: 'Macedônio',
+		ml: 'Malaiala',
+		mn: 'Mongol',
+		mr: 'Marati',
+		ms: 'Malaio',
+		my: 'Birmanês',
+		nb: 'Norueguês bokmål',
+		ne: 'Nepalês',
+		nl: 'Holandês',
+		nn: 'Norueguês nynorsk',
+		no: 'Norueguês',
+		pa: 'Panjabi',
+		pl: 'Polonês',
+		pt: 'Português',
+		ro: 'Romeno',
+		ru: 'Russo',
+		si: 'Cingalês',
+		sk: 'Eslovaco',
+		sl: 'Esloveno',
+		sq: 'Albanês',
+		sr: 'Sérvio',
+		sv: 'Sueco',
+		sw: 'Suaíli',
+		ta: 'Tâmil',
+		te: 'Télugo',
+		th: 'Tailandês',
+		tr: 'Turco',
+		uk: 'Ucraniano',
+		und: 'Desconhecido',
+		ur: 'Urdu',
+		uz: 'Uzbeque',
+		vi: 'Vietnamita',
+		yue: 'Cantonês',
+		zh: 'Chinês',
+		zu: 'Zulu'
+	};
+
+	const NOW = new Date('2026-10-14T15:00:00').getTime();
+	const H = 3600_000;
+
+	const status = (over: Partial<WebViewStatus> = {}): WebViewStatus => ({
+		state: 'idle',
+		phase: null,
+		percent: null,
+		error: null,
+		openPages: 0,
+		waitingPages: 0,
+		dir: null,
+		...over
+	});
+
+	describe('settings-parts in Portuguese', () => {
+		it('draws every language the track table knows; langName stays the table’s English', () => {
+			for (const [code, name] of LANGS) {
+				pt();
+				expect(langWord(code), code).toBe(PT[code]);
+				expect(langName(code), code).toBe(name);
+				en();
+				expect(langWord(code), code).toBe(name);
+				expect(langName(code), code).toBe(name);
+			}
+			expect(Object.keys(PT).sort()).toEqual(LANGS.map(([c]) => c).sort());
+		});
+
+		it('names a variant, a blank label and an unknown one', () => {
+			const cases: [string, string, string][] = [
+				['pt-BR', 'Português (Brasil)', 'Portuguese (Brazil)'],
+				['Latin American Spanish', 'Espanhol (América Latina)', 'Spanish (Latin America)'],
+				['Chinese (Traditional)', 'Chinês (Tradicional)', 'Chinese (Traditional)'],
+				['zh-Hans', 'Chinês (Simplificado)', 'Chinese (Simplified)'],
+				['fr-CA', 'Francês (Canadá)', 'French (Canada)'],
+				['Norwegian (nob)', 'Norueguês bokmål', 'Norwegian Bokmål'],
+				['  ', 'Desconhecido', 'Unknown'],
+				['Klingon', 'Klingon', 'Klingon']
+			];
+			for (const [label, p, e] of cases) {
+				pt();
+				expect(langWord(label)).toBe(p);
+				expect(langName(label)).toBe(e);
+				en();
+				expect(langWord(label)).toBe(e);
+				expect(langName(label)).toBe(e);
+			}
+		});
+
+		it('names Ranobe’s languages, and any other by its code', () => {
+			const cases: [string, string, string][] = [
+				['en', 'INGLÊS', 'ENGLISH'],
+				['ja', 'JAPONÊS', 'JAPANESE'],
+				['pt', 'PORTUGUÊS', 'PORTUGUESE'],
+				['pt-BR', 'PORTUGUÊS', 'PORTUGUESE'],
+				['en-US', 'INGLÊS', 'ENGLISH'],
+				['ko', 'KO', 'KO'],
+				['zh-hant', 'ZH-HANT', 'ZH-HANT']
+			];
+			for (const [lang, p, e] of cases) {
+				pt();
+				expect(ranobeLangWord(lang)).toBe(p);
+				expect(ranobeLangName(lang)).toBe(e);
+				en();
+				expect(ranobeLangWord(lang)).toBe(e);
+				expect(ranobeLangName(lang)).toBe(e);
+			}
+		});
+
+		it('says AUDIO’s line', () => {
+			pt();
+			expect(audioLine('JA', null, NOW)).toBe(
+				'TODO ANIME COMEÇA EM JAPONÊS, A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE'
+			);
+			expect(audioLine('PT-BR', null, NOW)).toBe(
+				'TODO ANIME COMEÇA EM PORTUGUÊS (BRASIL), A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE'
+			);
+			expect(audioLine(undefined, null, NOW)).toBe(
+				'NADA DEFINIDO · O ORIGINAL DA FONTE TOCA PRIMEIRO'
+			);
+			expect(
+				audioLine(undefined, { v: 'JA', title: "Hollin's Ferry", at: NOW - 20 * H }, NOW)
+			).toBe(
+				"NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: JA, EM HOLLIN'S FERRY ONTEM · ANTES DE QUALQUER ESCOLHA, O ORIGINAL DA FONTE"
+			);
+			expect(audioLine(undefined, { v: 'JA', title: null, at: NOW - 2 * H }, NOW)).toBe(
+				'NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: JA HÁ 2 H · ANTES DE QUALQUER ESCOLHA, O ORIGINAL DA FONTE'
+			);
+			en();
+			expect(audioLine('JA', null, NOW)).toBe(
+				'EVERY ANIME STARTS IN JAPANESE, UNLESS A SERIES DIFFERS'
+			);
+			expect(audioLine(undefined, null, NOW)).toBe("NONE SET · THE SOURCE'S ORIGINAL PLAYS FIRST");
+			expect(
+				audioLine(undefined, { v: 'JA', title: "Hollin's Ferry", at: NOW - 20 * H }, NOW)
+			).toBe(
+				"NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: JA, ON HOLLIN'S FERRY YESTERDAY · BEFORE ANY CHOICE, THE SOURCE'S ORIGINAL"
+			);
+			expect(audioLine(undefined, { v: 'JA', title: null, at: NOW - 2 * H }, NOW)).toBe(
+				"NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: JA 2 H AGO · BEFORE ANY CHOICE, THE SOURCE'S ORIGINAL"
+			);
+		});
+
+		it('says SUBTITLES’ line', () => {
+			const last = { subs: { v: 'EN', title: null, at: 0 } };
+			const off = { subs: { v: null, title: null, at: 0 } };
+			pt();
+			const qual = (l: string) => `SÓ A FAIXA · ${l} · O ESTILO É A PRÓXIMA LINHA`;
+			expect(subsLine({ subs: 'EN' }, last)).toBe(
+				qual('INGLÊS, A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE')
+			);
+			expect(subsLine({ subs: null }, last)).toBe(
+				qual('SEM LEGENDAS, A NÃO SER QUE UMA SÉRIE SEJA DIFERENTE')
+			);
+			expect(subsLine({}, last)).toBe(qual('NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: EN'));
+			expect(subsLine({}, off)).toBe(
+				qual('NADA DEFINIDO · VALE A ÚLTIMA ESCOLHA DO PLAYER: DESLIGADO')
+			);
+			expect(subsLine({}, { subs: null })).toBe(
+				qual('NADA DEFINIDO · O IDIOMA DO DISPOSITIVO, ONDE A FONTE O TIVER')
+			);
+			en();
+			const which = (l: string) => `WHICH TRACK, ONLY · ${l} · HOW IT LOOKS IS THE NEXT ROW`;
+			expect(subsLine({ subs: 'ZH-HANT' }, last)).toBe(
+				which('CHINESE (TRADITIONAL), UNLESS A SERIES DIFFERS')
+			);
+			expect(subsLine({ subs: null }, last)).toBe(which('NO SUBTITLES, UNLESS A SERIES DIFFERS'));
+			expect(subsLine({}, off)).toBe(which("NONE SET · THE PLAYER'S LAST CHOICE STANDS IN: OFF"));
+			expect(subsLine({}, { subs: null })).toBe(
+				which("NONE SET · THE DEVICE'S LANGUAGE, WHERE THE SOURCE HAS IT")
+			);
+		});
+
+		it('says an override’s line', () => {
+			const at = new Date('2026-10-12T10:00:00').getTime();
+			pt();
+			expect(overrideLine('audio', 'EN', at, NOW)).toBe('ÁUDIO EN · ESCOLHIDO NO PLAYER, 12 OUT');
+			expect(overrideLine('subs', null, at, NOW)).toBe(
+				'LEGENDAS DESLIGADAS · ESCOLHIDO NO PLAYER, 12 OUT'
+			);
+			expect(overrideLine('subs', 'JA', NOW - 2 * H, NOW)).toBe(
+				'LEGENDAS JA · ESCOLHIDO NO PLAYER, HÁ 2 H'
+			);
+			en();
+			expect(overrideLine('audio', 'EN', at, NOW)).toBe('EN AUDIO · CHOSEN IN THE PLAYER, 12 OCT');
+			expect(overrideLine('subs', null, at, NOW)).toBe(
+				'SUBTITLES OFF · CHOSEN IN THE PLAYER, 12 OCT'
+			);
+			expect(overrideLine('subs', 'JA', NOW - 2 * H, NOW)).toBe(
+				'JA SUBTITLES · CHOSEN IN THE PLAYER, 2 H AGO'
+			);
+		});
+
+		it('says MODE’s and LAYOUT’s list line', () => {
+			pt();
+			expect(modeLine({ kind: 'manga', direction: 'ltr', rtl: false })).toBe(
+				'E→D · MANGÁ · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'novel', direction: 'paged', rtl: true })).toBe(
+				'PAGINADO · D→E · NOVEL · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'manga', direction: 'vertical', rtl: false })).toBe(
+				'VERTICAL · MANGÁ · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'novel', direction: 'scroll', rtl: false })).toBe(
+				'ROLAGEM · NOVEL · ESCOLHIDO NO LEITOR'
+			);
+			expect(modeLine({ kind: 'webtoon', direction: 'sideways', rtl: false })).toBe(
+				'SIDEWAYS · WEBTOON · ESCOLHIDO NO LEITOR'
+			);
+			en();
+			expect(modeLine({ kind: 'novel', direction: 'paged', rtl: true })).toBe(
+				'PAGED · R→L · NOVEL · CHOSEN IN THE READER'
+			);
+			expect(modeLine({ kind: 'manga', direction: 'vertical', rtl: false })).toBe(
+				'VERTICAL · MANGA · CHOSEN IN THE READER'
+			);
+			expect(modeLine({ kind: 'webtoon', direction: 'toString', rtl: false })).toBe(
+				'TOSTRING · WEBTOON · CHOSEN IN THE READER'
+			);
+		});
+
+		it('says the subtitle look in a line', () => {
+			pt();
+			expect(lookSummary(TODAYS_LOOK)).toBe('100% · BRANCO · FUNDO 60%');
+			expect(
+				lookSummary({ size: 125, color: 'cyan', bg: 100, outline: 'thin', pos: 'raised' })
+			).toBe('125% · CIANO · FUNDO SÓLIDO · FINO · ELEVADA');
+			expect(
+				lookSummary({ size: 70, color: 'soft', bg: 'none', outline: 'thick', pos: 'top' })
+			).toBe('70% · SUAVE · SEM FUNDO · GROSSO · TOPO');
+			expect(
+				lookSummary({ size: 80, color: 'yellow', bg: 80, outline: 'shadow', pos: 'bottom' })
+			).toBe('80% · AMARELO · FUNDO 80% · SOMBRA');
+			en();
+			expect(lookSummary(TODAYS_LOOK)).toBe('100% · WHITE · BOX 60%');
+			expect(
+				lookSummary({ size: 80, color: 'yellow', bg: 80, outline: 'shadow', pos: 'bottom' })
+			).toBe('80% · YELLOW · BOX 80% · SHADOW');
+		});
+
+		it('says NEEDS A WEBVIEW where drawn, and keeps NEEDS and the mark it stands for in English', () => {
+			pt();
+			expect(needsWord()).toBe('PRECISA DE UM WEBVIEW');
+			expect(NEEDS).toBe('NEEDS A WEBVIEW');
+			expect(webviewMark('on')).toBe(NEEDS);
+			expect(webviewMark('unknown')).toBe(NEEDS);
+			expect(webviewMark('off')).toBe('PRECISA DE UM WEBVIEW, QUE ESTA INSTALAÇÃO DESLIGOU');
+			expect(webviewMark('unsupported')).toBe('PRECISA DE UM WEBVIEW, QUE ESTE MOTOR NÃO RODA');
+			en();
+			expect(needsWord()).toBe(NEEDS);
+		});
+
+		it('says the WebView’s state line and its phases', () => {
+			pt();
+			expect(stateLine(null, 'unsupported')).toBe(
+				'ESTE MOTOR NÃO RODA UM · UM TSUNDOKU MAIS NOVO TRAZ UM'
+			);
+			expect(stateLine(null, 'on')).toBe('O MOTOR NÃO ESTÁ RESPONDENDO');
+			expect(stateLine(null, 'off')).toBe('DESLIGADO');
+			expect(stateLine(status({ state: 'off' }), 'off')).toBe('DESLIGADO');
+			expect(stateLine(status({ state: 'idle' }), 'on')).toBe('AINDA NÃO FOI PRECISO');
+			expect(
+				stateLine(status({ state: 'starting', phase: 'downloading', percent: 40 }), 'on')
+			).toBe('BAIXANDO 40 %');
+			const phases: [string | null, string][] = [
+				['locating', 'PROCURANDO'],
+				['downloading', 'BAIXANDO'],
+				['extracting', 'DESCOMPACTANDO'],
+				['installing', 'INSTALANDO'],
+				['initializing', 'INICIANDO'],
+				[null, 'INICIANDO']
+			];
+			for (const [phase, word] of phases)
+				expect(stateLine(status({ state: 'starting', phase }), 'on')).toBe(word);
+			expect(stateLine(status({ state: 'ready', openPages: 1 }), 'on')).toBe(
+				'PRONTO · 1 PÁGINA ABERTA'
+			);
+			expect(stateLine(status({ state: 'ready', openPages: 2, waitingPages: 3 }), 'on')).toBe(
+				'PRONTO · 2 PÁGINAS ABERTAS · 3 EM ESPERA'
+			);
+			expect(stateLine(status({ state: 'failed', error: 'no display' }), 'on')).toBe(
+				'FALHOU: no display'
+			);
+			expect(stateLine(status({ state: 'failed' }), 'on')).toBe('FALHOU: o motor não deu motivo');
+			en();
+			expect(stateLine(status({ state: 'starting', phase: 'locating' }), 'on')).toBe(
+				'LOOKING FOR IT'
+			);
+			expect(stateLine(status({ state: 'starting', phase: 'installing' }), 'on')).toBe(
+				'INSTALLING'
+			);
+			expect(stateLine(status({ state: 'starting', phase: 'downloading' }), 'on')).toBe(
+				'DOWNLOADING'
+			);
+			expect(stateLine(status({ state: 'ready', openPages: 0 }), 'on')).toBe(
+				'READY · 0 PAGES OPEN'
+			);
+			expect(stateLine(status({ state: 'failed' }), 'on')).toBe(
+				'FAILED: the engine gave no reason'
+			);
+		});
+
+		it('says the first-use line and a failure’s', () => {
+			pt();
+			const lead = 'OBTENDO O NAVEGADOR DE QUE ESTA FONTE PRECISA';
+			expect(firstUseLine(status({ state: 'starting', phase: 'downloading', percent: 40 }))).toBe(
+				`${lead} · 40 % DE CERCA DE 180 MB`
+			);
+			expect(firstUseLine(status({ state: 'starting', phase: 'locating' }))).toBe(
+				`${lead} · CERCA DE 180 MB`
+			);
+			expect(firstUseLine(status({ state: 'starting', phase: 'installing' }))).toBe(
+				`${lead} · INSTALANDO`
+			);
+			expect(firstUseLine(status({ state: 'failed' }))).toBe(
+				'O navegador de que esta fonte precisa falhou.'
+			);
+			// A failure's line is thrown and may be kept: English in every language.
+			expect(webviewFailure(status({ state: 'off' }))).toEqual({
+				line: 'NEEDS A WEBVIEW, WHICH THIS INSTALL HAS TURNED OFF',
+				state: 'off'
+			});
+			expect(webviewFailure(status({ state: 'starting', phase: 'installing' }))).toEqual({
+				line: 'GETTING THE BROWSER THIS SOURCE NEEDS · INSTALLING',
+				state: 'starting'
+			});
+			expect(
+				webviewFailure(status({ state: 'starting', phase: 'downloading', percent: 5 }))
+			).toEqual({
+				line: 'GETTING THE BROWSER THIS SOURCE NEEDS · 5 % OF ABOUT 180 MB',
+				state: 'starting'
+			});
+			expect(webviewFailure(status({ state: 'failed' }))).toEqual({
+				line: 'The browser this source needs failed.',
+				state: 'failed'
+			});
+			en();
+			expect(firstUseLine(status({ state: 'starting', phase: 'installing' }))).toBe(
+				'GETTING THE BROWSER THIS SOURCE NEEDS · INSTALLING'
+			);
+			expect(firstUseLine(status({ state: 'failed' }))).toBe(
+				'The browser this source needs failed.'
+			);
+		});
+	});
+}
+
+{
+	/** Both languages' answers to one call: Portuguese first, then the English, unchanged. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+	const copy = (o: Partial<Copy>): Copy => ({
+		entryId: 1,
+		seriesId: 1,
+		title: 'Summer Rain, Afterwards',
+		site: 'nhentai',
+		language: 'english',
+		pages: 24,
+		width: 1280,
+		height: 1810,
+		addedAt: Date.UTC(2023, 5, 11),
+		rating: 0,
+		favourite: false,
+		read: null,
+		shelves: [],
+		series: null,
+		hidden: false,
+		...o
+	});
+
+	describe('dupes in Portuguese', () => {
+		const same = (n: number) => Array.from({ length: n }, (_, i) => ({ a: i + 1, b: i + 1 }));
+		const credits = [{ a: null, b: 1 }, ...same(24).map((r) => ({ a: r.a, b: r.b + 1 }))];
+		const reason = (p: ReturnType<typeof pick>) => [p.ruleName, p.why];
+
+		it('the rules are named in order, in the language read', () => {
+			expect(RULES).toHaveLength(5);
+			expect(both(() => RULES.map((r) => r()))).toEqual({
+				pt: [
+					'COMPLETA ANTES DA PARCIAL',
+					'MAIS NÍTIDA',
+					'MAIS PÁGINAS',
+					'O QUE VOCÊ ESCOLHEU',
+					'MAIS ANTIGA'
+				],
+				en: ['COMPLETE OVER PARTIAL', 'SHARPER', 'MORE PAGES', 'WHAT YOU CHOSE', 'OLDER']
+			});
+		});
+
+		it('each rule says why', () => {
+			const far = [...same(30), ...Array.from({ length: 66 }, (_, i) => ({ a: null, b: 31 + i }))];
+			expect(both(() => reason(pick(copy({ pages: 30 }), copy({ pages: 96 }), far)))).toEqual({
+				pt: ['COMPLETA ANTES DA PARCIAL', 'MAIS PÁGINAS · FALTA P 31–96 EM A'],
+				en: ['COMPLETE OVER PARTIAL', 'MORE PAGES · A IS MISSING P 31–96']
+			});
+			expect(
+				both(() => reason(pick(copy({ width: 1600, height: 2263 }), copy({ pages: 25 }), credits)))
+			).toEqual({
+				pt: ['MAIS NÍTIDA', 'MAIS NÍTIDA · A TEM 1600 × 2263, B TEM 1280 × 1810'],
+				en: ['SHARPER', 'SHARPER · A IS 1600 × 2263, B IS 1280 × 1810']
+			});
+			const few = [...same(11), { a: 12, b: null }, { a: 13, b: null }, { a: null, b: 12 }];
+			expect(both(() => reason(pick(copy({}), copy({ pages: 23 }), few)))).toEqual({
+				pt: ['MAIS PÁGINAS', 'MAIS PÁGINAS · FALTA P 12–13 EM B'],
+				en: ['MORE PAGES', 'MORE PAGES · B IS MISSING P 12–13']
+			});
+			expect(both(() => reason(pick(copy({}), copy({ rating: 3 }), same(24))))).toEqual({
+				pt: ['O QUE VOCÊ ESCOLHEU', 'VOCÊ LEU, DEU NOTA OU PÔS B NUMA ESTANTE'],
+				en: ['WHAT YOU CHOSE', 'YOU READ, RATED OR SHELVED B']
+			});
+			expect(
+				both(() =>
+					reason(
+						pick(
+							copy({ addedAt: Date.UTC(2024, 1, 3) }),
+							copy({ addedAt: Date.UTC(2023, 5, 11) }),
+							same(24)
+						)
+					)
+				)
+			).toEqual({
+				pt: ['MAIS ANTIGA', 'BAIXADA PRIMEIRO · 2023-06-11'],
+				en: ['OLDER', 'DOWNLOADED FIRST · 2023-06-11']
+			});
+		});
+
+		it('what the kept copy takes over', () => {
+			const lose = copy({
+				rating: 3,
+				favourite: true,
+				read: 'read',
+				shelves: ['Weekend'],
+				series: { id: 9, title: 'Night Shift', position: 1 }
+			});
+			expect(both(() => carryOver(copy({}), lose))).toEqual({
+				pt: ['NOTA 3', 'FAV', 'LIDO', 'ESTANTE WEEKEND', 'LUGAR EM NIGHT SHIFT'],
+				en: ['RATING 3', 'FAV', 'READ', 'SHELF WEEKEND', 'PLACE IN NIGHT SHIFT']
+			});
+			expect(both(() => carryOver(copy({ read: 4 }), copy({ read: 18 })))).toEqual({
+				pt: ['LIDO ATÉ P 18'],
+				en: ['READ TO P 18']
+			});
+		});
+	});
+}
+
+{
+	/** Both languages' answers to one call: Portuguese first, then the English, unchanged. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+	describe('search commands in Portuguese', () => {
+		const page = (q: string) => {
+			const p = parseSearch(q);
+			return p.type === 'page' ? { label: p.label, href: p.href } : p;
+		};
+
+		it('/ajuda, /configuracoes, /configurações and /destaques work in both languages', () => {
+			for (const locale of ['en', 'pt-BR'] as const) {
+				overwriteGetLocale(() => locale);
+				expect(page('/ajuda')).toMatchObject({ href: '/help' });
+				expect(page('/configuracoes')).toMatchObject({ href: '/settings' });
+				expect(page('/configurações')).toMatchObject({ href: '/settings' });
+				expect(page('/CONFIGURAÇÕES')).toMatchObject({ href: '/settings' });
+				expect(page('/destaques')).toMatchObject({ href: '/highlights' });
+				expect(page('/configurações leitura')).toMatchObject({
+					href: '/settings?section=leitura'
+				});
+				expect(page('/destaques lampião')).toMatchObject({
+					href: `/highlights?q=${encodeURIComponent('lampião')}`
+				});
+				expect(parseBar('/ajuda').type).toBe('page');
+			}
+		});
+
+		it('the English commands still work in Portuguese, and the labels follow the language', () => {
+			expect(both(() => page('/settings'))).toEqual({
+				pt: { label: 'CONFIGURAÇÕES', href: '/settings' },
+				en: { label: 'SETTINGS', href: '/settings' }
+			});
+			expect(both(() => page('/settings watching'))).toEqual({
+				pt: { label: 'CONFIGURAÇÕES · WATCHING', href: '/settings?section=watching' },
+				en: { label: 'SETTINGS · WATCHING', href: '/settings?section=watching' }
+			});
+			expect(both(() => page('/help'))).toEqual({
+				pt: { label: 'AJUDA', href: '/help' },
+				en: { label: 'HELP', href: '/help' }
+			});
+			expect(both(() => page('/highlights lamp'))).toEqual({
+				pt: { label: 'DESTAQUES · LAMP', href: '/highlights?q=lamp' },
+				en: { label: 'HIGHLIGHTS · LAMP', href: '/highlights?q=lamp' }
+			});
+			expect(both(() => page('/ajuda'))).toEqual({
+				pt: { label: 'AJUDA', href: '/help' },
+				en: { label: 'HELP', href: '/help' }
+			});
+			overwriteGetLocale(() => 'pt-BR');
+			for (const [q, command] of [
+				['/reveal', 'reveal'],
+				['/hide', 'hide'],
+				['/lock', 'lock'],
+				['/words', 'words']
+			] as const)
+				expect(parseSearch(q)).toEqual({ type: 'command', command });
+		});
+
+		it('a topic is named by its title in the language read', () => {
+			const label = both(() => (parseSearch('/help phone') as { label: string }).label);
+			expect(label.en).toMatch(/^HELP · /);
+			expect(label.pt).toMatch(/^AJUDA · /);
+			expect(label.pt).toBe(label.pt.toLocaleUpperCase('pt-BR'));
+		});
+
+		it('reveal, hide and lock have no Portuguese word: those stay a query, or unknown in a bar', () => {
+			for (const locale of ['en', 'pt-BR'] as const) {
+				overwriteGetLocale(() => locale);
+				for (const q of ['/revelar', '/ocultar', '/esconder', '/bloquear', '/trancar']) {
+					expect(parseSearch(q)).toEqual({ type: 'query', text: q });
+					expect(parseBar(q)).toEqual({ type: 'unknown', text: q });
+				}
+				// Nor is a near miss of a page's word a page.
+				expect(parseSearch('/configuracao').type).toBe('query');
+				expect(parseSearch('ajuda').type).toBe('query');
+			}
+		});
+	});
+}
+
+{
+	/** Both languages' answers to one call: Portuguese first, then the English, unchanged. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+
+	const day = (
+		over: Partial<Omit<HistoryDay, 'last'>> & { last?: Partial<HistoryDay['last']> } = {}
+	): HistoryDay => {
+		const { last, ...rest } = over;
+		return {
+			seriesId: 1,
+			title: 'T',
+			kind: 'manhwa',
+			hue: 0,
+			cover: null,
+			day: '2026-09-23',
+			lastAt: 0,
+			entryCount: 400,
+			status: 'ongoing',
+			first: { label: 'Ch. 380', rank: 380 },
+			...rest,
+			last: { label: 'Ch. 388', rank: 388, page: 11, pageCount: 54, finished: false, ...last }
+		};
+	};
+
+	describe('history in Portuguese', () => {
+		it('a forgotten record, a pruned one and a browsing record', () => {
+			expect(both(() => historyMeta(day({ kind: 'anime', pruned: 'unopened' })))).toEqual({
+				pt: 'ANIME · NÃO GUARDADO · SEM ABRIR HÁ 30 DIAS',
+				en: 'ANIME · NOT KEPT · NOT OPENED IN 30 DAYS'
+			});
+			expect(both(() => historyMeta(day({ kind: 'manga', pruned: 'forgotten' })))).toEqual({
+				pt: 'MANGÁ · NÃO GUARDADO · ESQUECIDO',
+				en: 'MANGA · NOT KEPT · FORGOTTEN'
+			});
+			const record = day({ inLibrary: false, first: { label: 'Ch. 388', rank: 388 } });
+			expect(both(() => historyMeta(record))).toEqual({
+				pt: 'MANHWA · FORA DA BIBLIOTECA · CH. 388 · P. 12 DE 54',
+				en: 'MANHWA · NOT IN LIBRARY · CH. 388 · P. 12 OF 54'
+			});
+			expect(both(() => historyMeta(record, true))).toEqual({
+				pt: 'MANHWA · FORA DA BIB · CH. 388 · P. 12 DE 54',
+				en: 'MANHWA · NOT IN LIB · CH. 388 · P. 12 OF 54'
+			});
+		});
+
+		it('books, the end of a series and a single book', () => {
+			const books = (first: number, last: number, more: Partial<HistoryDay['last']> = {}) =>
+				day({
+					kind: 'doujin',
+					entryCount: 20,
+					first: { label: `Vol. ${first}`, rank: first },
+					last: { label: `Vol. ${last}`, rank: last, page: null, ...more }
+				});
+			expect(both(() => historyMeta(books(3, 5)))).toEqual({
+				pt: 'DOUJIN · LIVRO 3 → 5',
+				en: 'DOUJIN · BOOK 3 → 5'
+			});
+			expect(both(() => historyMeta(books(5, 5)))).toEqual({
+				pt: 'DOUJIN · LIVRO 5',
+				en: 'DOUJIN · BOOK 5'
+			});
+			expect(both(() => historyMeta(books(18, 20, { finished: true })))).toEqual({
+				pt: 'DOUJIN · LIVRO 18 → 20 · EM DIA',
+				en: 'DOUJIN · BOOK 18 → 20 · UP TO DATE'
+			});
+			expect(
+				both(() => historyMeta(books(18, 20, { finished: true }), true)),
+				'the phone drops UP TO DATE from a range'
+			).toEqual({ pt: 'DOUJIN · LIVRO 18 → 20', en: 'DOUJIN · BOOK 18 → 20' });
+			const single = day({
+				kind: 'doujin',
+				entryCount: 1,
+				first: { label: 'Book', rank: 1 },
+				last: { label: 'Book', rank: 1, page: 29, pageCount: 30, finished: true }
+			});
+			expect(both(() => historyMeta(single))).toEqual({
+				pt: 'DOUJIN · CONCLUÍDO',
+				en: 'DOUJIN · FINISHED'
+			});
+		});
+
+		it('a day: today, yesterday, then its weekday and month', () => {
+			expect(both(() => dayLabel('2026-09-23', 1, '2026-09-23', null))).toEqual({
+				pt: { left: '01 — HOJE', right: 'QUA 23 SET' },
+				en: { left: '01 — TODAY', right: 'WED 23 SEP' }
+			});
+			expect(both(() => dayLabel('2026-09-22', 2, '2026-09-23', null).left)).toEqual({
+				pt: '02 — ONTEM',
+				en: '02 — YESTERDAY'
+			});
+			expect(both(() => dayLabel('2026-02-21', 3, '2026-09-23', null).left)).toEqual({
+				pt: '03 — SÁB 21 FEV',
+				en: '03 — SAT 21 FEB'
+			});
+		});
+
+		it('every weekday and month says in English what the old tables said', () => {
+			const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+			const MONTHS = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
+			const pad = (n: number) => String(n).padStart(2, '0');
+			// Fourteen days in each month walks every weekday twice, in all twelve months.
+			for (let month = 0; month < 12; month++)
+				for (let date = 1; date <= 14; date++) {
+					const d = new Date(2026, month, date);
+					const key = `2026-${pad(month + 1)}-${pad(date)}`;
+					expect(dayName(key)).toBe(`${DAYS[d.getDay()]} ${date} ${MONTHS[month]}`);
+					expect(sinceDay(key)).toBe(`SINCE ${date} ${MONTHS[month]} 2026`);
+				}
+		});
+
+		it('SINCE, and the totals by kind', () => {
+			expect(both(() => sinceDay('2023-05-12'))).toEqual({
+				pt: 'DESDE 12 MAI 2023',
+				en: 'SINCE 12 MAY 2023'
+			});
+			const total = () =>
+				historyTotal({
+					ms: 3 * 3600e3,
+					since: '2023-05-12',
+					kinds: [
+						{ kind: 'manga', ms: 2 * 3600e3, since: '2023-05-12' },
+						{ kind: 'movie', ms: 3600e3, since: '2024-09-01' }
+					]
+				})!;
+			expect(both(() => total().since)).toEqual({
+				pt: 'DESDE 12 MAI 2023',
+				en: 'SINCE 12 MAY 2023'
+			});
+			expect(both(() => total().kinds.map((k) => k.label))).toEqual({
+				pt: ['MANGÁ 2 H 00', 'FILME 1 H 00 · DESDE 1 SET 2024'],
+				en: ['MANGA 2 H 00', 'MOVIE 1 H 00 · SINCE 1 SEP 2024']
+			});
+		});
+	});
+}
+
+{
+	// Before anything imports db.ts: getDb() reads this once and memoises.
+	process.env.DATABASE_PATH = ':memory:';
+	process.env.RANOBE_TOKEN = 'rb_test';
+	process.env.RANOBE_URL = 'https://ranobe.test/api/v1';
+
+	const { getDb } = await import('$lib/server/db');
+	const { seedSample } = await import('$lib/server/fixtures');
+	const rv = await import('$lib/server/ranobe-review');
+
+	const db = getDb();
+	const NOW = Date.UTC(2026, 8, 27, 14, 20);
+	seedSample(db, NOW);
+	const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+		.id;
+
+	function series(title: string, n = 3, kind = 'novel'): number {
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at) VALUES (?, ?, ?, 'epub', 230, ?, ?)`
+				)
+				.run(root, title, kind, NOW, NOW).lastInsertRowid
+		);
+		for (let i = 1; i <= n; i++)
+			db.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, file) VALUES (?, ?, ?, ?, ?)`
+			).run(id, i, `Chapter ${i}`, NOW, `${title}.epub`);
+		return id;
+	}
+	const searched = (id: number, query: string, at: number | null, found: number) =>
+		db
+			.prepare(
+				`INSERT INTO ranobe_searches (series_id, query, searched_at, found) VALUES (?, ?, ?, ?)`
+			)
+			.run(id, query, at, found);
+	const anilist = (id: number, anilistId: number, format: string) =>
+		db
+			.prepare(
+				`INSERT INTO series_links (series_id, anilist_id, via, linked_at, format) VALUES (?, ?, 'exact', ?, ?)`
+			)
+			.run(id, anilistId, NOW, format);
+
+	/** The same call in Portuguese, then in English. */
+	function both<T>(f: () => T): [T, T] {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return [pt, f()];
+	}
+	const rows = (id: number) => rv.ranobeItem(id)!.rows.map((r) => `${r.label}=${r.value}`);
+	const line = (id: number) => rv.ranobeItem(id)!.searchedLine;
+	const unlinked = (id: number) => rv.ranobeSeries(id)!.unlinkedMeta;
+	const meta = (id: number) => rv.ranobeSeries(id)!.link!.meta;
+
+	describe('links in Portuguese: the Ranobe review’s lines', () => {
+		it('THIS SERIES’ rows: the labels, the count in the language, the AniList row', () => {
+			const big = series('Quiet Harbor', 1234);
+			expect(both(() => rows(big))).toEqual([
+				['FONTE=EPUB', 'ENTRADAS=1.234', 'IDIOMA=INGLÊS', 'ANILIST=NÃO VINCULADO'],
+				['SOURCE=EPUB', 'ENTRIES=1,234', 'LANGUAGE=ENGLISH', 'ANILIST=NOT LINKED']
+			]);
+			const comic = series('Ironwood');
+			anilist(comic, 98436, 'MANGA');
+			expect(both(() => rows(comic)[3])).toEqual([
+				'ANILIST=SÓ A CAPA · 98436, A DO QUADRINHO',
+				'ANILIST=COVER ONLY · 98436, THE COMIC’S'
+			]);
+		});
+
+		it('the line under them: waiting, never searched, found, found nothing', () => {
+			const never = series('Never Searched');
+			expect(both(() => line(never))).toEqual([
+				'AINDA NÃO BUSCADA · BUSCAR DE NOVO PERGUNTA AO RANOBE AGORA',
+				'NOT SEARCHED YET · SEARCH AGAIN ASKS RANOBE NOW'
+			]);
+			const waits = series('Waits');
+			searched(waits, 'Waits', null, 0);
+			expect(both(() => line(waits))).toEqual([
+				'UMA BUSCA POR “Waits” ESPERA A PRÓXIMA RODADA',
+				'A SEARCH FOR “Waits” WAITS FOR THE NEXT PASS'
+			]);
+			const one = series('Found One');
+			searched(one, 'Found One', NOW, 1);
+			expect(both(() => line(one))).toEqual([
+				'SEM ID DO ANILIST OU DO MAL PARA DIZER QUAL · BUSCA NO RANOBE, SÓ NOVELS · 1 ENCONTRADO',
+				'NO ANILIST OR MAL ID TO SAY WHICH · SEARCHED RANOBE, NOVELS ONLY · 1 FOUND'
+			]);
+			const many = series('Found Many');
+			searched(many, 'Found Many', NOW, 3);
+			anilist(many, 1, 'NOVEL');
+			expect(both(() => line(many))).toEqual([
+				'O RANOBE NÃO CONHECIA NENHUM DOS IDS · BUSCA NO RANOBE, SÓ NOVELS · 3 ENCONTRADOS',
+				'RANOBE KNEW NONE OF ITS IDS · SEARCHED RANOBE, NOVELS ONLY · 3 FOUND'
+			]);
+			const comic = series('Comic Linked');
+			searched(comic, 'Comic Linked', NOW, 2);
+			anilist(comic, 2, 'MANGA');
+			expect(both(() => line(comic))).toEqual([
+				'O VÍNCULO DO ANILIST É DO QUADRINHO, ENTÃO NÃO FOI CONSULTADO · BUSCA NO RANOBE, SÓ NOVELS · 2 ENCONTRADOS',
+				'ITS ANILIST LINK IS THE COMIC’S, SO IT WASN’T ASKED · SEARCHED RANOBE, NOVELS ONLY · 2 FOUND'
+			]);
+			const none = series('Found None');
+			searched(none, 'Found None', NOW, 0);
+			expect(both(() => line(none))).toEqual([
+				'BUSCA NO RANOBE POR “Found None”, SÓ NOVELS · 0 ENCONTRADO',
+				'SEARCHED RANOBE FOR “Found None”, NOVELS ONLY · 0 FOUND'
+			]);
+		});
+
+		it('a sibling’s meta: its chapters, its volume, a second copy', () => {
+			const a = series('Twin Title, Vol. 1', 1);
+			series('Twin Title, Vol. 2', 12);
+			series('Twin Title Volume 2', 1);
+			expect(both(() => rv.siblingsOf(a).map((s) => s.meta))).toEqual([
+				['EPUB · 1 CAPÍTULO · VOL. 2', 'EPUB · 12 CAPÍTULOS · VOL. 2 · UMA SEGUNDA CÓPIA'],
+				['EPUB · 1 CHAPTERS · VOL. 2', 'EPUB · 12 CHAPTERS · VOL. 2 · A SECOND COPY']
+			]);
+		});
+	});
+
+	describe('links in Portuguese: the series screen’s Ranobe lines', () => {
+		it('not linked: hidden, suggested, settled, unlinked, candidates, nothing found', () => {
+			const hidden = series('Hidden One');
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(hidden);
+			expect(both(() => unlinked(hidden))).toEqual([
+				'SÉRIES OCULTAS NUNCA SÃO CONSULTADAS NO RANOBE',
+				'HIDDEN SERIES ARE NEVER LOOKED UP ON RANOBE'
+			]);
+			const sug = series('Suggested One');
+			db.prepare(
+				`INSERT INTO ranobe_work_suggestions (series_id, bundle, status, sent_at) VALUES (?, 42, 'pending', ?)`
+			).run(sug, NOW);
+			expect(both(() => unlinked(sug))).toEqual([
+				'SUGERIDO AO RANOBE · PACOTE 42 · ESPERA SUA REVISÃO LÁ',
+				'SUGGESTED TO RANOBE · BUNDLE 42 · WAITS FOR YOUR REVIEW THERE'
+			]);
+			const settled = series('Settled One');
+			rv.notOnRanobe(settled, NOW);
+			expect(both(() => unlinked(settled))).toEqual([
+				'NÃO ESTÁ NO RANOBE · RESOLVIDO NA REVISÃO · NADA ENVIADO',
+				'NOT ON RANOBE · SETTLED IN THE REVIEW · NOTHING SENT'
+			]);
+			const gone = series('Unlinked One');
+			db.prepare(
+				`INSERT INTO ranobe_decisions (series_id, decision, at) VALUES (?, 'unlinked', ?)`
+			).run(gone, NOW);
+			expect(both(() => unlinked(gone))).toEqual([
+				'DESVINCULADO · NENHUMA RODADA VAI VINCULAR DE NOVO',
+				'UNLINKED · A PASS WON’T LINK IT AGAIN'
+			]);
+			const one = series('One Candidate');
+			searched(one, 'One Candidate', NOW, 1);
+			const two = series('Two Candidates');
+			searched(two, 'Two Candidates', NOW, 2);
+			expect(both(() => [unlinked(one), unlinked(two)])).toEqual([
+				[
+					'1 CANDIDATO DA ÚLTIMA RODADA · NENHUM ESCOLHIDO',
+					'2 CANDIDATOS DA ÚLTIMA RODADA · NENHUM ESCOLHIDO'
+				],
+				[
+					'1 CANDIDATE FROM THE LAST PASS · NONE CHOSEN',
+					'2 CANDIDATES FROM THE LAST PASS · NONE CHOSEN'
+				]
+			]);
+			const nothing = series('Nothing Found');
+			searched(nothing, 'Nothing Found', NOW, 0);
+			anilist(nothing, 7, 'NOVEL');
+			const fresh = series('Not Searched');
+			expect(both(() => [unlinked(nothing), unlinked(fresh)])).toEqual([
+				[
+					'ANILIST 7 · CAPA E DETALHES · O RANOBE NÃO ENCONTROU NADA PELOS IDS NEM PELO TÍTULO',
+					'AINDA NÃO BUSCADA NO RANOBE'
+				],
+				[
+					'ANILIST 7 · COVER AND DETAILS · RANOBE FOUND NOTHING BY ITS IDS OR ITS TITLE',
+					'NOT SEARCHED ON RANOBE YET'
+				]
+			]);
+		});
+
+		it('linked: the edition, by chapter, the series that share it', () => {
+			const link = (id: number, work: string, edition: string | null) =>
+				db
+					.prepare(
+						`INSERT INTO ranobe_links (series_id, work, edition, lang, via, linked_at) VALUES (?, ?, ?, 'en', 'review', ?)`
+					)
+					.run(id, work, edition, NOW);
+			const a = series('Shared A');
+			const b = series('Shared B');
+			link(a, 'w1', 'e1');
+			link(b, 'w1', 'e1');
+			db.prepare(`UPDATE entries SET ranobe_unit = 'e1:chapter:1' WHERE series_id = ?`).run(a);
+			expect(both(() => meta(a))).toEqual([
+				'RANOBE W1 · EDIÇÃO EM INGLÊS · POR CAPÍTULO · 2 SÉRIES COMPARTILHAM ESTA OBRA',
+				'RANOBE W1 · ENGLISH EDITION · BY CHAPTER · 2 SERIES SHARE IT'
+			]);
+			const c = series('No Edition');
+			link(c, 'w2', null);
+			expect(both(() => meta(c))).toEqual([
+				'RANOBE W2 · AINDA SEM EDIÇÃO EM INGLÊS',
+				'RANOBE W2 · NO ENGLISH EDITION YET'
+			]);
+		});
+
+		it('a comic’s counts on Ranobe: none yet, so far, still running, all of them', () => {
+			const units = (work: string, count: number, open: boolean) =>
+				db
+					.prepare(
+						`INSERT INTO ranobe_work_units (work, type, count, open_run, checked_at) VALUES (?, 'chapter', ?, ?, ?)`
+					)
+					.run(work, count, open ? 1 : 0, NOW);
+			const link = (id: number, work: string) =>
+				db
+					.prepare(
+						`INSERT INTO ranobe_links (series_id, work, lang, via, linked_at) VALUES (?, ?, 'en', 'review', ?)`
+					)
+					.run(id, work, NOW);
+			const none = series('Comic None', 1, 'manga');
+			link(none, 'c0');
+			const anime = series('Anime None', 1, 'anime');
+			link(anime, 'a0');
+			expect(both(() => [meta(none), meta(anime)])).toEqual([
+				[
+					'RANOBE C0 · AINDA SEM CONTAGEM DE CAPÍTULOS NO RANOBE',
+					'RANOBE A0 · AINDA SEM CONTAGEM DE EPISÓDIOS NO RANOBE'
+				],
+				['RANOBE C0 · NO CHAPTER COUNT ON RANOBE YET', 'RANOBE A0 · NO EPISODE COUNT ON RANOBE YET']
+			]);
+			const far = series('Comic Far', 1, 'manga');
+			link(far, 'c1');
+			units('c1', 1200, true);
+			const one = series('Anime One', 1, 'anime');
+			link(one, 'a1');
+			units('a1', 1, true);
+			const running = series('Comic Running', 1, 'manga');
+			link(running, 'c2');
+			units('c2', 0, true);
+			const done = series('Anime Done', 1, 'anime');
+			link(done, 'a3');
+			units('a3', 24, false);
+			const doneOne = series('Comic One', 1, 'manga');
+			link(doneOne, 'c4');
+			units('c4', 1, false);
+			expect(both(() => [far, one, running, done, doneOne].map(meta))).toEqual([
+				[
+					'RANOBE C1 · 1.200 CAPÍTULOS ATÉ AGORA NO RANOBE',
+					'RANOBE A1 · 1 EPISÓDIO ATÉ AGORA NO RANOBE',
+					'RANOBE C2 · AINDA EM ANDAMENTO NO RANOBE',
+					'RANOBE A3 · 24 EPISÓDIOS NO RANOBE',
+					'RANOBE C4 · 1 CAPÍTULO NO RANOBE'
+				],
+				[
+					'RANOBE C1 · 1,200 CHAPTERS SO FAR ON RANOBE',
+					'RANOBE A1 · 1 EPISODES SO FAR ON RANOBE',
+					'RANOBE C2 · STILL RUNNING ON RANOBE',
+					'RANOBE A3 · 24 EPISODES ON RANOBE',
+					'RANOBE C4 · 1 CHAPTERS ON RANOBE'
+				]
+			]);
+		});
+	});
+}
+
+{
+	// The Ranobe block above set this first; said again so the block stands alone.
+	process.env.DATABASE_PATH = ':memory:';
+
+	const added = await import('../src/routes/browse/added.server');
+	const concealing = await import('../src/routes/browse/conceal.server');
+
+	const MD: TickSource = {
+		id: '1',
+		name: 'MangaDex',
+		family: 'mihon',
+		addsHidden: false,
+		hidden: false
+	};
+	const AS: TickSource = { ...MD, id: '2', name: 'Asura Scans' };
+	const WC: TickSource = { ...MD, id: '3', name: 'Weeb Central', addsHidden: true };
+	const KA: TickSource = { ...MD, id: '4', name: 'KickAssAnime', family: 'aniyomi' };
+
+	let n = 0;
+	const tick = (source: TickSource, over: Partial<Tick> = {}): Tick => {
+		n++;
+		return {
+			id: `${source.id}~m${n}`,
+			title: `Series ${n}`,
+			cover: '',
+			hue: 0,
+			meta: '',
+			source,
+			twin: false,
+			where: 'POPULAR',
+			list: 'popular',
+			...over
+		};
+	};
+	const ok = (seriesId: number, over: Partial<Extract<PressAnswer, { status: 'added' }>> = {}) =>
+		({
+			status: 'added',
+			seriesId,
+			hidden: false,
+			sourceHidden: false,
+			queued: 10,
+			...over
+		}) as PressAnswer;
+
+	/** The same call in Portuguese, then in English. */
+	function both<T>(f: () => T): { pt: T; en: T } {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = f();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: f() };
+	}
+
+	describe('BROWSE in Portuguese', () => {
+		it('says a press as it runs', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1) },
+				{ tick: tick(MD), answer: null },
+				{ tick: tick(AS), answer: null }
+			];
+			expect(both(() => runningTitle(items).title)).toEqual({
+				pt: 'ADICIONANDO 3 SÉRIES',
+				en: 'ADDING 3 SERIES'
+			});
+			expect(both(() => runningTitle(items.slice(0, 1)).title)).toEqual({
+				pt: 'ADICIONANDO 1 SÉRIE',
+				en: 'ADDING 1 SERIES'
+			});
+			expect(both(() => lanesLine(items))).toEqual({
+				pt: 'MANGADEX 1 DE 2 · ASURA SCANS 0 DE 1',
+				en: 'MANGADEX 1 OF 2 · ASURA SCANS 0 OF 1'
+			});
+		});
+
+		it('says a result, all added, and its numbers in the language', () => {
+			const items: PressItem[] = Array.from({ length: 1200 }, (_, i) => ({
+				tick: tick(i < 700 ? MD : AS),
+				answer: ok(i + 1)
+			}));
+			const r = both(() =>
+				resultLines(items, { reveal: false, which: 'first', shelves: ['Later'] })!
+			);
+			expect(r.pt.title).toBe('1.200 SÉRIES ADICIONADAS · 12.000 CAPÍTULOS NA FILA');
+			expect(r.en.title).toBe('ADDED 1,200 SERIES · 12,000 CHAPTERS QUEUED');
+			expect(r.pt.detail).toBe('MANGADEX 700 · ASURA SCANS 500 · EM LATER');
+			expect(r.en.detail).toBe('MANGADEX 700 · ASURA SCANS 500 · ON LATER');
+			const one = both(
+				() =>
+					resultLines([{ tick: tick(MD), answer: ok(1, { queued: 1 }) }], {
+						reveal: false,
+						which: 'first',
+						shelves: []
+					})!.title
+			);
+			expect(one).toEqual({
+				pt: '1 SÉRIE ADICIONADA · 1 CAPÍTULO NA FILA',
+				en: 'ADDED 1 SERIES · 1 CHAPTER QUEUED'
+			});
+		});
+
+		it('says what failed and what was stale', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1) },
+				{ tick: tick(AS), answer: { status: 'failed', reason: 'refused' } },
+				{ tick: tick(AS), answer: { status: 'failed', reason: 'refused' } },
+				{
+					tick: tick(MD, { title: 'Ashfall' }),
+					answer: { status: 'failed', reason: 'no-answer' }
+				},
+				{ tick: tick(MD, { title: 'Gone' }), answer: { status: 'failed', reason: 'gone' } },
+				{ tick: tick(MD), answer: { status: 'skipped', reason: 'in-library' } },
+				{ tick: tick(MD), answer: { status: 'skipped', reason: 'in-library' } },
+				{ tick: tick(MD), answer: { status: 'skipped', reason: 'adding' } }
+			];
+			const r = both(() => resultLines(items, { reveal: false, which: 'first', shelves: [] })!);
+			expect(r.pt.title).toBe('1 DE 8 ADICIONADA · 10 CAPÍTULOS NA FILA');
+			expect(r.en.title).toBe('ADDED 1 OF 8 · 10 CHAPTERS QUEUED');
+			expect(r.pt.detail).toBe(
+				'4 NÃO ADICIONADAS · ASURA SCANS RECUSOU 2 · ASHFALL NÃO RESPONDEU · GONE NÃO ESTÁ MAIS NA FONTE · 3 PULADAS · 2 JÁ ESTAVAM NA BIBLIOTECA · 1 JÁ ESTAVA SENDO ADICIONADA'
+			);
+			expect(r.en.detail).toBe(
+				'4 NOT ADDED · ASURA SCANS REFUSED 2 · ASHFALL DID NOT ANSWER · GONE IS NOT AT ITS SOURCE · 3 SKIPPED · 2 WAS IN THE LIBRARY BY THEN · 1 WAS ALREADY BEING ADDED'
+			);
+			expect(both(() => FAIL_WORDS.failed())).toEqual({ pt: 'FALHOU', en: 'FAILED' });
+		});
+
+		it('says what was added hidden, named and not', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1) },
+				{ tick: tick(WC), answer: ok(2, { hidden: true }) },
+				{ tick: tick(WC), answer: ok(3, { hidden: true }) }
+			];
+			const r = both(() => resultLines(items, { reveal: false, which: 'first', shelves: [] })!);
+			expect(r.pt.title).toBe('3 SÉRIES ADICIONADAS · 2 DELAS OCULTAS');
+			expect(r.pt.detail).toBe(
+				'WEEB CENTRAL ADICIONA SUAS SÉRIES OCULTAS · 30 CAPÍTULOS NA FILA · REVELAR AS MOSTRA'
+			);
+			expect(r.en.detail).toBe(
+				'WEEB CENTRAL ADDS ITS SERIES HIDDEN · 30 CHAPTERS QUEUED · REVEAL SHOWS THEM'
+			);
+			const two = [
+				...items,
+				{ tick: tick({ ...WC, id: '9', name: 'Toonily' }), answer: ok(4, { hidden: true }) }
+			];
+			const named = both(
+				() => resultLines(two, { reveal: true, which: 'none', shelves: [] })!.detail
+			);
+			expect(named).toEqual({
+				pt: 'WEEB CENTRAL, TOONILY ADICIONAM SUAS SÉRIES OCULTAS',
+				en: 'WEEB CENTRAL, TOONILY ADD ITS SERIES HIDDEN'
+			});
+			items[2] = { tick: items[2].tick, answer: ok(3, { hidden: true, sourceHidden: true }) };
+			expect(
+				both(() => resultLines(items, { reveal: false, which: 'none', shelves: [] })!.detail)
+			).toEqual({
+				pt: '2 DELAS OCULTAS PELA FONTE · A FONTE ESTÁ OCULTA COM ELAS · REVELAR MOSTRA AS DUAS',
+				en: '2 OF THEM HIDDEN BY THEIR SOURCE · THE SOURCE IS HIDDEN WITH THEM · REVEAL SHOWS BOTH'
+			});
+		});
+
+		it('counts episodes apart, and says a queue that did not answer', () => {
+			const items: PressItem[] = [
+				{ tick: tick(MD), answer: ok(1, { queued: 2 }) },
+				{ tick: tick(KA), answer: ok(2, { queued: 1 }) },
+				{ tick: tick(KA), answer: ok(3, { queued: 'down' }) }
+			];
+			const r = both(() => resultLines(items, { reveal: false, which: 'all', shelves: [] })!);
+			expect(r.pt.title).toBe('3 SÉRIES ADICIONADAS · 2 CAPÍTULOS · 1 EPISÓDIO NA FILA');
+			expect(r.en.title).toBe('ADDED 3 SERIES · 2 CHAPTERS · 1 EPISODE QUEUED');
+			expect(r.pt.detail).toBe(
+				'ALGUMAS FORA DA FILA · OS DOWNLOADS NÃO ESTÃO RESPONDENDO · MANGADEX 1 · KICKASSANIME 2'
+			);
+		});
+
+		it('says what UNDO leaves, before and after', () => {
+			const list = Array.from({ length: 14 }, (_, i) => ({ seriesId: i + 1 }));
+			expect(both(() => undoBefore(list, []))).toEqual({
+				pt: { cell: 'DESFAZER', detail: '', out: 14 },
+				en: { cell: 'UNDO', detail: '', out: 14 }
+			});
+			expect(both(() => undoBefore(list, [1, 2]))).toEqual({
+				pt: {
+					cell: 'DESFAZER 12',
+					detail: '2 TÊM UM CAPÍTULO BAIXADO AGORA · DESFAZER DEIXA ESSAS 2',
+					out: 12
+				},
+				en: {
+					cell: 'UNDO 12',
+					detail: '2 HAVE A CHAPTER DOWNLOADED NOW · UNDO LEAVES THOSE 2',
+					out: 12
+				}
+			});
+			expect(both(() => undoBefore(list.slice(0, 2), [1]).detail)).toEqual({
+				pt: '1 TEM UM CAPÍTULO BAIXADO AGORA · DESFAZER A DEIXA',
+				en: '1 HAS A CHAPTER DOWNLOADED NOW · UNDO LEAVES IT'
+			});
+			expect(both(() => undoBefore(list.slice(0, 1), [1]).detail)).toEqual({
+				pt: 'SEM DESFAZER: TODAS TÊM ALGO BAIXADO OU LIDO',
+				en: 'NO UNDO: EVERY ONE HAS SOMETHING DOWNLOADED OR READ'
+			});
+			const manga: PressItem[] = [{ tick: tick(MD), answer: ok(1) }];
+			expect(
+				both(() => undoneLines({ out: 12, stayed: 2, gone: 0, queuedOut: 120 }, manga))
+			).toEqual({
+				pt: {
+					title: 'DESFEITO · 12 RETIRADAS, COM SEUS 120 CAPÍTULOS NA FILA',
+					detail: '2 FICAM: ALGO DELAS FOI BAIXADO OU LIDO · O EXCLUIR DA BIBLIOTECA AS RETIRA'
+				},
+				en: {
+					title: 'UNDONE · 12 TAKEN OUT, WITH THEIR 120 QUEUED CHAPTERS',
+					detail:
+						"2 STAY: SOMETHING OF THEM IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES THEM OUT"
+				}
+			});
+			expect(both(() => undoneLines({ out: 1, stayed: 1, gone: 0, queuedOut: 0 }))).toEqual({
+				pt: {
+					title: 'DESFEITO · 1 RETIRADA',
+					detail: '1 FICA: ALGO DELA FOI BAIXADO OU LIDO · O EXCLUIR DA BIBLIOTECA A RETIRA'
+				},
+				en: {
+					title: 'UNDONE · 1 TAKEN OUT',
+					detail:
+						"1 STAYS: SOMETHING OF IT IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES IT OUT"
+				}
+			});
+			const anime: PressItem[] = [{ tick: tick(KA), answer: ok(2) }];
+			const mixed = [...manga, ...anime];
+			expect(
+				both(() => undoneLines({ out: 2, stayed: 0, gone: 0, queuedOut: 3 }, anime).title)
+			).toEqual({
+				pt: 'DESFEITO · 2 RETIRADAS, COM SEUS 3 EPISÓDIOS NA FILA',
+				en: 'UNDONE · 2 TAKEN OUT, WITH THEIR 3 QUEUED EPISODES'
+			});
+			expect(
+				both(() => undoneLines({ out: 2, stayed: 0, gone: 0, queuedOut: 3 }, mixed).title)
+			).toEqual({
+				pt: 'DESFEITO · 2 RETIRADAS, COM OS 3 DELAS NA FILA',
+				en: 'UNDONE · 2 TAKEN OUT, WITH THEIR 3 QUEUED'
+			});
+		});
+
+		it("says the ADDED band's refusals in the request's language", async () => {
+			expect(both(() => added.refusedWords('409'))).toEqual({
+				pt: 'algo dela já foi baixado ou lido',
+				en: 'something of it is downloaded or read now'
+			});
+			expect(both(() => added.shelveGone())).toEqual({
+				pt: 'a série não está mais na biblioteca',
+				en: 'the series is not in the library now'
+			});
+			const here = new URL('http://localhost/browse');
+			const form = (name: string) => {
+				const f = new FormData();
+				f.set('name', name);
+				return f;
+			};
+			overwriteGetLocale(() => 'pt-BR');
+			expect(await added.newShelfAdded(form(' '), null, here, null)).toEqual({
+				status: 400,
+				message: 'uma estante precisa de um nome'
+			});
+			expect(await added.newShelfAdded(form('Later'), null, here, null)).toEqual({
+				status: 409,
+				message: 'esta página não soube dizer qual série · use uma estante acima'
+			});
+			overwriteGetLocale(() => 'en');
+			expect(await added.newShelfAdded(form(' '), null, here, null)).toEqual({
+				status: 400,
+				message: 'a shelf needs a name'
+			});
+			expect(await added.newShelfAdded(form('Later'), null, here, null)).toEqual({
+				status: 409,
+				message: 'this page could not say which series · use a shelf above'
+			});
+		});
+
+		it("says CONCEAL's refusal in the request's language", () => {
+			expect(both(() => concealing.conceal('no-such-source'))).toEqual({
+				pt: { ok: false, message: 'nada dela está à mostra' },
+				en: { ok: false, message: 'nothing from it is shown' }
+			});
+		});
+	});
+}
+
+{
+	// The Ranobe block above set this first; said again so the block stands alone.
+	process.env.DATABASE_PATH = ':memory:';
+	process.env.ENGINE_URL = 'http://127.0.0.1:1';
+	process.env.ENGINE_TOKEN = 'i18n-domain';
+	process.env.ENGINE_STORE = join(process.cwd(), 'temp', 'i18n-domain-store');
+	mkdirSync(process.env.ENGINE_STORE, { recursive: true });
+
+	const { getDb } = await import('$lib/server/db');
+	const band = await import('../src/routes/browse/extensions/select.server');
+	const extensionsPage = await import('../src/routes/browse/extensions/+page.server');
+	const { revealValue } = await import('$lib/server/prefs');
+
+	const db = getDb();
+	db.exec(
+		`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://r/', 'Repo', 'f', 0);`
+	);
+	const extension = (pkg: string, sourceId: string, versionCode = 1) => {
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
+		VALUES (?, 1, ?, 'manga', ?, '1.0', '1.4', ?, 0, 0, '')`
+		).run(pkg, pkg, versionCode, pkg.padEnd(64, '0'));
+		db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, ?, ?, 'en', 'https://example.org')`
+		).run(sourceId, pkg, pkg);
+	};
+	/** What the repository lists for [pkg]: a listing makes it not obsolete, a higher version an update. */
+	const listAt = (pkg: string, versionCode: number) =>
+		db.prepare(`INSERT INTO engine_listings (repo_id, pkg, listing) VALUES (1, ?, ?)`).run(
+			pkg,
+			JSON.stringify({
+				pkg,
+				name: pkg,
+				kind: 'manga',
+				versionCode,
+				versionName: `${versionCode}.0`,
+				lib: '1.4',
+				adult: false,
+				apkUrl: '',
+				jarUrl: null,
+				iconUrl: null,
+				sources: [{ id: `s-${pkg}`, name: pkg, lang: 'en', baseUrl: '' }]
+			})
+		);
+	// Obsolete: installed, listed by no repository. Updatable: listed at a newer version.
+	extension('x.obs', '9001');
+	extension('x.upd', '9002');
+	listAt('x.upd', 2);
+
+	const cookies = (reveal: boolean) => ({
+		get: (n: string) => (reveal && n === 'tsundoku_reveal' ? revealValue(undefined) : undefined)
+	});
+
+	async function act(
+		name: 'flags' | 'undoFlags' | 'updateSome' | 'back',
+		fields: Record<string, string | string[]>
+	): Promise<string> {
+		const form = new FormData();
+		for (const [key, value] of Object.entries(fields))
+			for (const v of Array.isArray(value) ? value : [value]) form.append(key, v);
+		const answer = (await extensionsPage.actions[name]({
+			request: new Request('http://localhost/browse/extensions', { method: 'POST', body: form }),
+			cookies: cookies(false)
+		} as never)) as { data?: { message?: string } };
+		return String(answer.data?.message);
+	}
+
+	async function removeRefusal(location: string): Promise<string | null> {
+		const out = (await extensionsPage.load({
+			url: new URL(location, 'http://localhost'),
+			request: new Request('http://localhost/browse/extensions'),
+			cookies: cookies(false)
+		} as never)) as unknown as { removeRefusal: string | null };
+		return out.removeRefusal;
+	}
+
+	/** Each language, in turn: what the server answers in it. */
+	async function both<T>(run: () => Promise<T> | T): Promise<{ pt: T; en: T }> {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = await run();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: await run() };
+	}
+
+	describe('EXTENSIONS in Portuguese', () => {
+		it('UNDO’s refusal, naming a source or not', async () => {
+			const unknown = () =>
+				band.undoRefusal('offHistory', true, [{ sourceId: 'nowhere', previous: false }], false);
+			expect(await both(unknown)).toEqual({
+				pt: 'DESFAZER RECUSADO · UMA FONTE MUDOU DESDE ENTÃO',
+				en: 'UNDO REFUSED · A SOURCE WAS CHANGED SINCE'
+			});
+			const named = () =>
+				band.undoRefusal('offHistory', true, [{ sourceId: '9001', previous: false }], true);
+			expect(await both(named)).toEqual({
+				pt: 'DESFAZER RECUSADO · X.OBS MUDOU DESDE ENTÃO',
+				en: 'UNDO REFUSED · X.OBS WAS CHANGED SINCE'
+			});
+		});
+
+		it('the bar’s refusals', async () => {
+			expect(await both(() => act('flags', { flag: 'neverTracked', value: 'true' }))).toEqual({
+				pt: 'NADA MARCADO',
+				en: 'NOTHING TICKED'
+			});
+			expect(await both(() => act('flags', { flag: 'nope', value: 'true' }))).toEqual({
+				pt: 'Essa opção não existe',
+				en: 'No such switch'
+			});
+			expect(await both(() => act('flags', { flag: 'hidden', value: 'maybe' }))).toEqual({
+				pt: 'Nem ligado nem desligado',
+				en: 'Not on or off'
+			});
+			expect(await both(() => act('undoFlags', { flag: 'hidden', to: '1', from: '' }))).toEqual({
+				pt: 'Nada a desfazer',
+				en: 'Nothing to undo'
+			});
+			expect(await both(() => act('updateSome', { pkg: 'x.obs' }))).toEqual({
+				pt: 'NADA MARCADO TEM ATUALIZAÇÃO',
+				en: 'NOTHING TICKED HAS AN UPDATE'
+			});
+			expect(await both(() => act('back', { pkg: 'x.obs' }))).toEqual({
+				pt: 'A versão anterior não está mais guardada',
+				en: 'The previous version is no longer kept'
+			});
+		});
+
+		it('an update that took nothing names what did not update', async () => {
+			expect(await both(() => act('updateSome', { pkg: 'x.upd' }))).toEqual({
+				pt: 'x.upd: a atualização falhou',
+				en: 'x.upd did not update'
+			});
+		});
+
+		it('REMOVE’s question when nothing ticked may go, at one and at many', async () => {
+			expect(await both(() => removeRefusal('/browse/extensions?select=1&removeSel=1'))).toEqual({
+				pt: 'NADA MARCADO',
+				en: 'NOTHING TICKED'
+			});
+			expect(
+				await both(() => removeRefusal('/browse/extensions?select=1&removeSel=1&pkg=x.obs'))
+			).toEqual({
+				pt: 'NADA MARCADO PODE SAIR · X.OBS ESTÁ OBSOLETA E FICA',
+				en: 'NOTHING TICKED MAY GO · X.OBS IS OBSOLETE AND STAYS'
+			});
+			for (const pkg of ['x.ob2', 'x.ob3', 'x.ob4', 'x.ob5']) extension(pkg, `s-${pkg}`);
+			const many =
+				'/browse/extensions?select=1&removeSel=1&pkg=x.obs&pkg=x.ob2&pkg=x.ob3&pkg=x.ob4';
+			expect(await both(() => removeRefusal(many))).toEqual({
+				pt: 'NADA MARCADO PODE SAIR · X.OBS, X.OB2, X.OB3, MAIS 1 ESTÃO OBSOLETAS E FICAM',
+				en: 'NOTHING TICKED MAY GO · X.OBS, X.OB2, X.OB3, 1 MORE ARE OBSOLETE AND STAY'
+			});
+		});
+	});
+}
+
+{
+	/** Says `fn` in Portuguese, then in English, so each case pins both. */
+	const both = <T>(fn: () => T): [T, T] => {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = fn();
+		overwriteGetLocale(() => 'en');
+		return [pt, fn()];
+	};
+
+	/** Chapters 1–30: 1–10 on disk at 40 MB each, 1–5 read. */
+	const entries = Array.from({ length: 30 }, (_, i) => ({
+		id: i + 1,
+		number: i + 1,
+		readAt: i < 5 ? 1 : null,
+		available: i < 10,
+		bytes: i < 10 ? 40_000_000 : 0,
+		matter: '' as const
+	}));
+	const urls = new Map(entries.map((e) => [e.id, `/c/${e.number}`]));
+	const chapters = entries.map((e) => ({
+		id: 1000 + e.number,
+		url: `/c/${e.number}`,
+		downloaded: false
+	}));
+	const item = (
+		n: number,
+		state: QueueItem['state'],
+		extra: Partial<QueueItem> = {}
+	): QueueItem => ({
+		chapterId: 1000 + n,
+		state,
+		progress: 0,
+		tries: 0,
+		pageCount: 20,
+		number: n,
+		name: `Chapter ${n}`,
+		key: 'mihon:1:/m',
+		mangaId: 7,
+		mangaTitle: 'Lantern Street',
+		...extra
+	});
+	const clock = () => '14:02';
+
+	describe('DOWNLOADS in Portuguese', () => {
+		it('a row’s state, and its tries at one and many', () => {
+			const at = (s: DownloadState) => both(() => downloadStatus(s));
+			expect(at({ kind: 'importing' })).toEqual(['IMPORTANDO', 'IMPORTING']);
+			expect(at({ kind: 'queued', chapterId: 1 })).toEqual(['NA FILA', 'QUEUED']);
+			expect(at({ kind: 'downloading', chapterId: 1, page: 10, pages: 20, fraction: 0.5 })).toEqual(
+				['BAIXANDO · 10 / 20', 'DOWNLOADING · 10 / 20']
+			);
+			expect(at({ kind: 'failed', chapterId: 1, tries: 1 })).toEqual([
+				'FALHOU · 1 TENTATIVA',
+				'FAILED · 1 TRY'
+			]);
+			expect(at({ kind: 'failed', chapterId: 1, tries: 3 })).toEqual([
+				'FALHOU · 3 TENTATIVAS',
+				'FAILED · 3 TRIES'
+			]);
+			expect(both(() => downloadStatus({ kind: 'failed', chapterId: 1, tries: 3 }, true))).toEqual([
+				'FALHOU',
+				'FAILED'
+			]);
+			expect(both(() => tries(1))).toEqual(['1 TENTATIVA', '1 TRY']);
+		});
+
+		it('ALL’s confirmation, its count, place and queue', () => {
+			const states = chapterStates(entries, urls, chapters, []);
+			const ids = entries.filter((e) => e.readAt === null && !e.available).map((e) => e.id);
+			expect(both(() => confirmLines(entries, ids, 2316))).toEqual([
+				{
+					title: 'BAIXAR 20 CAPÍTULOS?',
+					lines: [
+						'CAP. 11 – 30 · TODO CAPÍTULO NÃO LIDO SEM ARQUIVO',
+						'CERCA DE 800 MB EM /MNT/HDD2 · 40,0 MB POR CAPÍTULO NESTA SÉRIE',
+						'NA FILA ATRÁS DE 2.316 CAPÍTULOS DE OUTRAS SÉRIES'
+					]
+				},
+				{
+					title: 'DOWNLOAD 20 CHAPTERS?',
+					lines: [
+						'CH. 11 – 30 · EVERY UNREAD CHAPTER WITH NO FILE',
+						'ABOUT 800 MB ON /MNT/HDD2 · 40.0 MB A CHAPTER IN THIS SERIES',
+						'QUEUED BEHIND 2,316 CHAPTERS OF OTHER SERIES'
+					]
+				}
+			]);
+			expect(both(() => confirmLines(entries, [11], 0).title)).toEqual([
+				'BAIXAR 1 CAPÍTULO?',
+				'DOWNLOAD 1 CHAPTER?'
+			]);
+			expect(both(() => confirmLines(entries, [11], 0).lines[0])).toEqual([
+				'CAP. 11 · TODO CAPÍTULO NÃO LIDO SEM ARQUIVO',
+				'CH. 11 · EVERY UNREAD CHAPTER WITH NO FILE'
+			]);
+			const none = [{ ...entries[20] }];
+			expect(both(() => confirmLines(none, [21], 0).lines.slice(1))).toEqual([
+				['TAMANHO DESCONHECIDO · NADA DESTA SÉRIE ESTÁ NO DISCO AINDA', 'NADA MAIS ESTÁ NA FILA'],
+				['SIZE UNKNOWN · NOTHING OF THIS SERIES IS ON DISK YET', 'NOTHING ELSE IS QUEUED']
+			]);
+			const read = entries.map((e) => (e.id === 20 ? { ...e, readAt: 1 } : e));
+			expect(both(() => confirmLines(read, [21], 0).lines.at(-1))).toEqual([
+				'CAPÍTULOS LIDOS SEM ARQUIVO FICAM DE FORA',
+				'READ CHAPTERS WITH NO FILE ARE LEFT OUT'
+			]);
+			expect(states.size).toBe(30);
+		});
+
+		it('what is under way, at one and many', () => {
+			const one = chapterStates(entries, urls, chapters, [
+				item(12, 'QUEUED'),
+				item(13, 'DOWNLOADING'),
+				item(14, 'ERROR')
+			]);
+			expect(both(() => underWay(downloadCounts(entries, one)))).toEqual([
+				'1 BAIXANDO · 1 NA FILA · 1 FALHOU · CAP. 14 FALHOU',
+				'1 DOWNLOADING · 1 QUEUED · 1 FAILED · CH. 14 FAILED'
+			]);
+			const many = chapterStates(entries, urls, chapters, [item(14, 'ERROR'), item(15, 'ERROR')]);
+			expect(both(() => fileQueueMeta(downloadCounts(entries, many)))).toEqual([
+				['2 FALHARAM'],
+				['2 FAILED']
+			]);
+			const nothing = chapterStates(entries, urls, chapters, []);
+			expect(both(() => underWay(downloadCounts(entries, nothing)))).toEqual([
+				'NADA NA FILA',
+				'NOTHING QUEUED'
+			]);
+		});
+
+		it('the queue’s spans, chapters and episodes', () => {
+			const spans = () =>
+				queueView(
+					[
+						item(1, 'QUEUED'),
+						item(1200, 'QUEUED'),
+						item(3, 'QUEUED', { key: 'aniyomi:2:/a', mangaId: 9 })
+					],
+					() => ({ id: 1, title: 't', hidden: false, cover: null, hue: 0 }),
+					true
+				).groups.map((g) => g.span);
+			expect(both(spans)).toEqual([
+				['CAP. 1 – 1200', 'EP. 3'],
+				['CH. 1 – 1200', 'EP. 3']
+			]);
+			expect(both(() => count(2316))).toEqual(['2.316', '2,316']);
+		});
+
+		it('the ADDED band, at one and many', () => {
+			expect(both(() => addedDetail(1, null))).toEqual([
+				'1 CAPÍTULO · NENHUM BAIXADO',
+				'1 CHAPTER · NONE DOWNLOADED'
+			]);
+			expect(both(() => addedDetail(1200, '10'))).toEqual([
+				'1.200 CAPÍTULOS · 10 BAIXANDO',
+				'1,200 CHAPTERS · 10 DOWNLOADING'
+			]);
+			expect(both(() => addedDetail(2, 'down', true))).toEqual([
+				'2 EPISÓDIOS · FORA DA FILA · O DOWNLOAD NÃO RESPONDE',
+				'2 EPISODES · NOT QUEUED · DOWNLOADING ISN’T ANSWERING'
+			]);
+		});
+
+		it('a preview’s DOWNLOAD row and its question', () => {
+			expect(both(() => previewDownload(143))).toEqual([
+				{
+					a: '143 capítulos não lidos, não baixados',
+					b: 'ADICIONA À SUA BIBLIOTECA ANTES · PERGUNTA',
+					cells: [
+						{ label: 'PRIMEIROS 10', which: 'next', acc: true },
+						{ label: 'TODOS 143', which: 'all', acc: false }
+					]
+				},
+				{
+					a: '143 unread chapters not downloaded',
+					b: 'ADDS IT TO YOUR LIBRARY FIRST · IT ASKS',
+					cells: [
+						{ label: 'FIRST 10', which: 'next', acc: true },
+						{ label: 'ALL 143', which: 'all', acc: false }
+					]
+				}
+			]);
+			expect(both(() => previewDownload(1, true).a)).toEqual([
+				'1 episódio não visto, não baixado',
+				'1 unwatched episode not downloaded'
+			]);
+			expect(both(() => previewDownload(1).cells[0].label)).toEqual(['PRIMEIRO 1', 'FIRST 1']);
+			expect(both(() => previewDownload(0, true).a)).toEqual([
+				'Nada não visto para baixar',
+				'Nothing unwatched to download'
+			]);
+			expect(both(() => previewDownload(3, false, false, true).b)).toEqual([
+				'○ OFFLINE · BAIXAR PRECISA DA INTERNET',
+				'○ OFFLINE · DOWNLOADING NEEDS THE INTERNET'
+			]);
+			expect(both(() => previewConfirm('Lone Ascent', 143, 'next'))).toEqual([
+				{
+					title: 'BAIXAR ADICIONA À SUA BIBLIOTECA',
+					lines: [
+						'LONE ASCENT VAI PARA A SUA BIBLIOTECA, ONDE OS DOWNLOADS FICAM.',
+						'DEPOIS, OS PRIMEIROS 10 CAPÍTULOS NÃO LIDOS SÃO BAIXADOS.',
+						'DESFAZER, NA PÁGINA DELA, A TIRA DE NOVO, ATÉ UM SER BAIXADO.'
+					],
+					confirm: 'ADICIONAR E BAIXAR'
+				},
+				{
+					title: 'DOWNLOADING ADDS IT TO YOUR LIBRARY',
+					lines: [
+						'LONE ASCENT GOES INTO YOUR LIBRARY, WHERE DOWNLOADS ARE KEPT.',
+						'THEN ITS FIRST 10 UNREAD CHAPTERS DOWNLOAD.',
+						'UNDO ON ITS PAGE TAKES IT OUT AGAIN, UNTIL ONE HAS DOWNLOADED.'
+					],
+					confirm: 'ADD AND DOWNLOAD'
+				}
+			]);
+			expect(both(() => previewConfirm('x', 1, 'next', true).lines[1])).toEqual([
+				'DEPOIS, 1 EPISÓDIO NÃO VISTO É BAIXADO.',
+				'THEN ITS FIRST 1 UNWATCHED EPISODE DOWNLOAD.'
+			]);
+			expect(both(() => previewConfirm('x', 1200, 'all', true).lines[1])).toEqual([
+				'DEPOIS, TODOS OS 1.200 EPISÓDIOS NÃO VISTOS SÃO BAIXADOS.',
+				'THEN ALL 1,200 UNWATCHED EPISODES DOWNLOAD.'
+			]);
+		});
+
+		it('the series’ DOWNLOAD row: counts, cells, FOLLOW and the engine down', () => {
+			const states = chapterStates(entries, urls, chapters, [item(14, 'ERROR')]);
+			expect(both(() => downloadRow(entries, { kind: 'ok', states }, true, clock))).toEqual([
+				{
+					a: '20 capítulos não lidos, não baixados',
+					b: '1 FALHOU · CAP. 14 FALHOU',
+					cells: [
+						{ label: 'PRÓXIMOS 10', which: 'next', acc: true, dim: false },
+						{ label: 'TODOS 19', which: 'all', acc: false, dim: false }
+					]
+				},
+				{
+					a: '20 unread chapters not downloaded',
+					b: '1 FAILED · CH. 14 FAILED',
+					cells: [
+						{ label: 'NEXT 10', which: 'next', acc: true, dim: false },
+						{ label: 'ALL 19', which: 'all', acc: false, dim: false }
+					]
+				}
+			]);
+			const all = entries.map((e) => ({ ...e, available: true }));
+			const done = chapterStates(all, urls, chapters, []);
+			const follow = { on: true, checked: 1 };
+			expect(
+				both(() =>
+					downloadRow(all, { kind: 'ok', states: done }, true, clock, follow, () => '2 H', EPISODES)
+				)
+			).toEqual([
+				{
+					a: 'Todo episódio não visto baixado ou a caminho',
+					b: 'SEGUINDO · EPISÓDIOS NOVOS SÃO BAIXADOS ASSIM QUE SAEM · VERIFICADO 2 H',
+					cells: [{ label: 'SEGUINDO ✓', which: 'unfollow', acc: true, dim: false }]
+				},
+				{
+					a: 'Every unwatched episode downloaded or on its way',
+					b: 'FOLLOWING · NEW EPISODES DOWNLOAD AS THEY APPEAR · CHECKED 2 H',
+					cells: [{ label: 'FOLLOWING ✓', which: 'unfollow', acc: true, dim: false }]
+				}
+			]);
+			expect(
+				both(
+					() =>
+						downloadRow(entries, { kind: 'ok', states }, true, clock, {
+							on: false,
+							checked: null
+						}).cells.at(-1)?.label
+				)
+			).toEqual(['SEGUIR', 'FOLLOW']);
+			expect(both(() => downloadRow(all, { kind: 'down', since: 0 }, true, clock).a)).toEqual([
+				'Todo capítulo não lido baixado',
+				'Every unread chapter downloaded'
+			]);
+			const [pt, en] = both(() => downloadRow(entries, { kind: 'down', since: 0 }, true, clock).b);
+			expect(pt).toMatch(/ · DESDE 14:02$/);
+			expect(en).toMatch(/ · SINCE 14:02$/);
+			expect(
+				both(() =>
+					downloadRow(entries.slice(25), { kind: 'down', since: 0 }, true, clock).cells.map(
+						(c) => c.label
+					)
+				)
+			).toEqual([['PRÓXIMOS 5'], ['NEXT 5']]);
+		});
+
+		it('the search’s KIND band names every kind, read per call', () => {
+			expect(both(() => KINDS.map(kindTab))).toEqual([
+				['MANGÁ', 'MANHWA', 'DOUJINS', 'NOVELS', 'ANIME', 'FILMES', 'SÉRIES DE TV'],
+				['MANGA', 'MANHWA', 'DOUJINS', 'NOVELS', 'ANIME', 'MOVIES', 'SHOWS']
+			]);
+			expect(both(() => KIND_TAB.movie)).toEqual(['FILMES', 'MOVIES']);
+			expect(both(() => ({ ...KIND_TAB }).show)).toEqual(['SÉRIES DE TV', 'SHOWS']);
+		});
+	});
+}
+
+describe('sizes and days in the reader’s language', () => {
+	/** Says `fn` in Portuguese, then in English. */
+	const both = <T>(fn: () => T): { pt: T; en: T } => {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = fn();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: fn() };
+	};
+
+	it('a size keeps toFixed’s digits and writes the language’s decimal separator', () => {
+		const sizes = [0, 999, 1000, 1150, 1550, 15_000, 99_950, 100_000, 1_500_000, 2.34e9, 5e12];
+		const { pt, en } = both(() => sizes.map(formatBytes));
+		// The English, as formatBytes wrote it with toFixed before it was translated.
+		expect(en).toEqual([
+			'',
+			'999 B',
+			'1.0 KB',
+			'1.1 KB',
+			'1.6 KB',
+			'15.0 KB',
+			'100.0 KB',
+			'100 KB',
+			'1.5 MB',
+			'2.3 GB',
+			'5.0 TB'
+		]);
+		expect(pt).toEqual(en.map((s) => s.replace('.', ',')));
+		// toFixed's rounding, not Intl's: 1.15 is stored a little under it.
+		expect(both(() => decimal(1.15, 1))).toEqual({ pt: '1,1', en: '1.1' });
+	});
+
+	it('a film’s day and the filters’ SINCE read their month in the language', () => {
+		const now = Date.UTC(2026, 5, 1);
+		expect(both(() => dayWords('2026-09-03', now))).toEqual({ pt: '3 SET', en: '3 SEP' });
+		expect(both(() => dayWords('2025-12-31', now))).toEqual({
+			pt: '31 DEZ 2025',
+			en: '31 DEC 2025'
+		});
+		expect(both(() => dayWords('2026-02-28', now))).toEqual({ pt: '28 FEV', en: '28 FEB' });
+		const since = (added: string) => filterWords({ ...NO_FILTERS, added }).at(-1);
+		expect(both(() => since('2026-09-03'))).toEqual({ pt: 'DESDE 3 SET', en: 'SINCE 3 SEP' });
+	});
+});
+
+{
+	describe('SEARCH in Portuguese', () => {
+		const made = (members: number) => ({
+			made: { work: { name: 'Lantern Street' }, members: Array.from({ length: members }) }
+		});
+		const added = (facts: number) => ({
+			addedWork: { workId: 7, name: 'Lantern Street', facts: Array.from({ length: facts }) }
+		});
+
+		it('GROUP into a Work’s band, made: one and many', () => {
+			overwriteGetLocale(() => 'pt-BR');
+			expect(workBand(made(1))).toMatchObject({
+				title: 'LANTERN STREET É UMA OBRA',
+				detail: '1 SÉRIE · CADA UMA FICA COMO ESTÁ',
+				kind: 'create'
+			});
+			expect(workBand(made(3)).detail).toBe('3 SÉRIES · CADA UMA FICA COMO ESTÁ');
+			overwriteGetLocale(() => 'en');
+			expect(workBand(made(1))).toMatchObject({
+				title: 'LANTERN STREET IS A WORK',
+				detail: '1 SERIES · EACH KEEPS ITS OWN',
+				kind: 'create'
+			});
+			expect(workBand(made(3)).detail).toBe('3 SERIES · EACH KEEPS ITS OWN');
+		});
+
+		it('GROUP into a Work’s band, added to: one and many', () => {
+			overwriteGetLocale(() => 'pt-BR');
+			expect(workBand(added(1))).toMatchObject({
+				title: 'ADICIONADO A LANTERN STREET',
+				detail: '1 SÉRIE · NO FIM DA SEQUÊNCIA',
+				kind: 'add'
+			});
+			expect(workBand(added(2)).detail).toBe('2 SÉRIES · NO FIM DA SEQUÊNCIA');
+			overwriteGetLocale(() => 'en');
+			expect(workBand(added(1))).toMatchObject({
+				title: 'ADDED TO LANTERN STREET',
+				detail: '1 SERIES · AT THE END OF THE RUN',
+				kind: 'add'
+			});
+			expect(workBand(added(2)).detail).toBe('2 SERIES · AT THE END OF THE RUN');
+		});
+
+		it('a count past a thousand is the language’s own number', () => {
+			overwriteGetLocale(() => 'pt-BR');
+			expect(workBand(added(1200)).detail).toBe('1.200 SÉRIES · NO FIM DA SEQUÊNCIA');
+			overwriteGetLocale(() => 'en');
+			expect(workBand(added(1200)).detail).toBe('1,200 SERIES · AT THE END OF THE RUN');
+		});
+	});
+}
+
+{
+	/** The same call in Portuguese, then in English. */
+	const both = <T>(fn: () => T): { pt: T; en: T } => {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = fn();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: fn() };
+	};
+
+	const card = (over: Partial<SeriesCard> = {}): SeriesCard => ({
+		cover: null,
+		id: 1,
+		title: 'Lantern Street',
+		kind: 'manga',
+		rating: 0,
+		favourite: false,
+		hidden: false,
+		newCount: 3,
+		entryCount: 58,
+		readCount: 41,
+		hue: 30,
+		indexed: true,
+		addedAt: 0,
+		...over
+	});
+	const item = (over: Partial<SeriesCard> = {}, entryLabel = 'Ch. 214'): ContinueItem => ({
+		...card(over),
+		entryLabel,
+		lastReadAt: 0,
+		resumeId: null
+	});
+	const f = (patch: Partial<Filters>): Filters => ({ ...NO_FILTERS, ...patch });
+
+	describe('LIBRARY in Portuguese', () => {
+		it('groups a count and a percent the language’s way', () => {
+			expect(both(() => labelCount(1284))).toEqual({ pt: '1.284', en: '1,284' });
+			expect(both(() => percent(0.71))).toEqual({ pt: '71%', en: '71%' });
+		});
+
+		it('says a CONTINUE row’s kind, place and cache', () => {
+			const row = item({ kind: 'manga', entryCount: 1243 });
+			expect(both(() => continueSub(row))).toEqual({
+				pt: 'MANGÁ · Ch. 214 de 1.243',
+				en: 'MANGA · Ch. 214 of 1,243'
+			});
+			expect(both(() => continueSub(row, { cached: true }))).toEqual({
+				pt: 'MANGÁ · Ch. 214 de 1.243 · EM CACHE',
+				en: 'MANGA · Ch. 214 of 1,243 · CACHED'
+			});
+			expect(both(() => continueSub(row, { cached: false }))).toEqual({
+				pt: 'MANGÁ · FORA DO CACHE',
+				en: 'MANGA · NOT CACHED'
+			});
+		});
+
+		it('says the sheet’s meta line, +1 NEW and +3 NEW', () => {
+			expect(both(() => sheetMeta(card()))).toEqual({
+				pt: 'MANGÁ · 58 CAP · 41 LIDOS · +3 NOVOS',
+				en: 'MANGA · 58 CH · 41 READ · +3 NEW'
+			});
+			expect(both(() => sheetMeta(card({ newCount: 1 })))).toEqual({
+				pt: 'MANGÁ · 58 CAP · 41 LIDOS · +1 NOVO',
+				en: 'MANGA · 58 CH · 41 READ · +1 NEW'
+			});
+			expect(both(() => sheetMeta(card({ kind: 'anime', newCount: 0 })))).toEqual({
+				pt: 'ANIME · 58 EP · 41 VISTOS',
+				en: 'ANIME · 58 EP · 41 WATCHED'
+			});
+		});
+
+		it('names every sort', () => {
+			expect(both(() => SORTS.map(sortName))).toEqual({
+				pt: [
+					'ÚLTIMAS LIDAS',
+					'ÚLTIMAS ADICIONADAS',
+					'PROGRESSO',
+					'TÍTULO',
+					'NOTA',
+					'NOTA PÚBLICA',
+					'ALEATÓRIO'
+				],
+				en: [
+					'RECENTLY READ',
+					'RECENTLY ADDED',
+					'PROGRESS',
+					'TITLE',
+					'RATING',
+					'PUBLIC SCORE',
+					'RANDOM'
+				]
+			});
+		});
+
+		it('says the filters in words for the section label', () => {
+			const all = f({
+				kind: 'movie',
+				min: 8,
+				fav: 0,
+				form: 'oneoff',
+				lang: 'ja',
+				added: '2026-08-01',
+				dl: 0,
+				followed: true,
+				progress: 'unread',
+				hidden: true
+			});
+			expect(both(() => filterWords(all))).toEqual({
+				pt: [
+					'FILMES',
+					'NOTA 4+',
+					'NÃO FAV',
+					'AVULSOS',
+					'JA',
+					'DESDE 1 AGO',
+					'NÃO BAIXADAS',
+					'SEGUIDAS',
+					'NÃO LIDAS',
+					'OCULTAS'
+				],
+				en: [
+					'MOVIES',
+					'RATED 4+',
+					'NOT FAV',
+					'ONE-OFF',
+					'JA',
+					'SINCE 1 AUG',
+					'NOT DOWNLOADED',
+					'FOLLOWED',
+					'UNREAD',
+					'HIDDEN'
+				]
+			});
+			expect(
+				both(() =>
+					filterWords(f({ unrated: true, fav: 1, form: 'series', dl: 1, progress: 'read' }))
+				)
+			).toEqual({
+				pt: ['SEM NOTA', 'FAV', 'SÉRIES', 'BAIXADAS', 'LIDAS'],
+				en: ['UNRATED', 'FAV', 'SERIES', 'DOWNLOADED', 'READ']
+			});
+		});
+
+		it('draws the FILTER panel’s rows and choices', () => {
+			const rows = () =>
+				filterRows(NO_FILTERS, ['ja'], true, true, true, ['manga', 'show'], {
+					kind: true,
+					form: true
+				}).map((r) => [r.label, ...r.choices.map((c) => c.label)]);
+			expect(both(rows)).toEqual({
+				pt: [
+					['NOTA', 'QUALQUER', 'SEM NOTA', 'NO MÍNIMO'],
+					['FAV', 'QUALQUER', 'FAV', 'NÃO FAV'],
+					['FORMATO', 'QUALQUER', 'SÉRIES', 'AVULSOS'],
+					['TIPO', 'QUALQUER', 'MANGÁ', 'SÉRIES'],
+					['IDIOMA', 'QUALQUER', 'JA'],
+					['DATA DE ENTRADA', 'QUALQUER'],
+					['BAIXADAS', 'QUALQUER', 'SIM', 'NÃO'],
+					['SEGUIDAS', 'QUALQUER', 'SÓ'],
+					['LEITURA', 'QUALQUER', 'NÃO LIDAS', 'LIDAS'],
+					['● OCULTAS', 'QUALQUER', 'SÓ']
+				],
+				en: [
+					['RATING', 'ANY', 'UNRATED', 'AT LEAST'],
+					['FAV', 'ANY', 'FAV', 'NOT FAV'],
+					['FORM', 'ANY', 'SERIES', 'ONE-OFF'],
+					['KIND', 'ANY', 'MANGA', 'SHOWS'],
+					['LANGUAGE', 'ANY', 'JA'],
+					['DATE ADDED', 'ANY'],
+					['DOWNLOADED', 'ANY', 'YES', 'NO'],
+					['FOLLOWED', 'ANY', 'ONLY'],
+					['READING', 'ANY', 'UNREAD', 'READ'],
+					['● HIDDEN', 'ANY', 'ONLY']
+				]
+			});
+		});
+	});
+}

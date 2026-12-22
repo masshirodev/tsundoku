@@ -39,7 +39,6 @@
 	import type { AccountView } from '$lib/server/tracking';
 	import {
 		DEVICE_KEYS,
-		SECTIONS,
 		VALUES,
 		deviceChanged,
 		deviceName,
@@ -54,6 +53,7 @@
 		scopeLabel,
 		sectionChanged,
 		sectionFor,
+		sections as catalogSections,
 		valueDef,
 		valueLabel,
 		type DeviceKind,
@@ -90,7 +90,10 @@
 		sameLook,
 		stepLook,
 		subtitlePx,
-		type SubLook
+		type SubColor,
+		type SubLook,
+		type SubOutline,
+		type SubPosition
 	} from '$lib/library/player';
 	import { SIZE_MAX, SIZE_MIN, baseFontSize, deviceOf } from '$lib/reader/text';
 	import { WebViewWatch } from '$lib/webview-watch.svelte';
@@ -335,25 +338,24 @@
 	});
 
 	const wifiMeta = (w: Wifi) => {
-		if (w.reach === 'public')
-			return `CAN'T BE SWITCHED ON HERE · THIS COMPUTER'S ONLY ADDRESS IS PUBLIC (${w.address}): IT SEEMS PLUGGED STRAIGHT INTO THE MODEM, SO THE SIGN-IN PAGE WOULD FACE THE INTERNET · CONNECT IT THROUGH THE ROUTER, BY WI-FI OR CABLE, AND THIS COMES BACK`;
-		if (!w.on)
-			return "LETS A PHONE OR TABLET ON THIS WI-FI OPEN TSUNDOKU, BY SCANNING A CODE · ANYONE ON THE SAME WI-FI REACHES THE SIGN-IN PAGE: FINE AT HOME, NOT ON A CAFÉ'S OR A DORM'S";
-		if (wifiBusy && !w.listening)
-			return 'TURNING ON · TSUNDOKU STARTS LISTENING ON THE WI-FI, WHICH TAKES A FEW SECONDS';
-		return "ON · ANYONE ON THIS WI-FI REACHES THE SIGN-IN PAGE · SWITCH IT OFF ON A CAFÉ'S OR A DORM'S · THIS COMPUTER KEEPS USING LOCALHOST";
+		if (w.reach === 'public') return m.settings_wifi_public({ address: String(w.address) });
+		if (!w.on) return m.settings_wifi_off_meta();
+		if (wifiBusy && !w.listening) return m.settings_wifi_turning_on();
+		return m.settings_wifi_on_meta();
 	};
 	/** A paired phone's line in DEVICES. */
 	const pairedMeta = (p: { address: string; pairedAt: number }, mine: boolean, n: number) => {
 		const w = wf;
 		if (w?.changed && p.address.startsWith(`${w.changed.from}:`))
-			return `PAIRED AT ${w.changed.from} · SCAN AGAIN`;
-		if (w && !w.on) return "OVER WI-FI · CAN'T REACH IT WHILE WI-FI IS OFF · STAYS SIGNED IN";
-		if (w && !w.listening) return "OVER WI-FI · CAN'T REACH IT UNTIL THERE'S AN ADDRESS";
+			return m.settings_paired_at_scan({ address: w.changed.from });
+		if (w && !w.on) return m.settings_paired_wifi_off();
+		if (w && !w.listening) return m.settings_paired_no_address();
 		// No WI-FI panel means it paired on the tailnet: the row says so.
-		const door = w ? 'OVER WI-FI' : 'OVER TAILSCALE';
-		if (Date.now() - p.pairedAt < 60_000) return `${door} · JUST PAIRED · ${changedWord(n)}`;
-		return `${door} · PAIRED ${when(p.pairedAt)}${mine ? ' · OPEN NOW' : ''}`;
+		const door = w ? m.settings_over_wifi() : m.settings_over_tailscale();
+		if (Date.now() - p.pairedAt < 60_000)
+			return m.settings_paired_just({ door, changed: changedWord(n) });
+		const line = m.settings_paired_when({ door, when: when(p.pairedAt) });
+		return mine ? `${line} · ${m.settings_open_now()}` : line;
 	};
 
 	/** A "?"'s sheet, open on a topic's part (doc/HELP.md). */
@@ -405,12 +407,18 @@
 	const updateLine = (u: Updates) => {
 		const i = u.install;
 		if (i?.phase === 'downloading')
-			return `DOWNLOADING ${i.total ? Math.floor((i.bytes / i.total) * 100) : 0}%`;
-		if (i?.phase === 'installing') return 'INSTALLING · TSUNDOKU WILL REOPEN BY ITSELF';
-		if (i?.phase === 'failed') return `UPDATE FAILED · ${i.error.toUpperCase()}`;
-		if (u.available) return `${u.available.version} IS OUT · ${u.available.date}`;
-		if (u.error) return `COULDN'T CHECK · ${u.error.toUpperCase()}`;
-		return u.checkedAt ? `UP TO DATE · CHECKED ${when(u.checkedAt)}` : 'NOT CHECKED YET';
+			return m.update_app_downloading({
+				pct: String(i.total ? Math.floor((i.bytes / i.total) * 100) : 0)
+			});
+		if (i?.phase === 'installing')
+			return `${m.update_app_installing()} · ${m.update_band_reopen()}`;
+		if (i?.phase === 'failed') return m.settings_update_failed({ error: i.error.toUpperCase() });
+		if (u.available)
+			return m.update_app_out({ version: u.available.version, date: u.available.date });
+		if (u.error) return m.settings_update_couldnt({ error: u.error.toUpperCase() });
+		return u.checkedAt
+			? m.update_app_current({ when: when(u.checkedAt) })
+			: m.update_app_not_checked();
 	};
 
 	// ---- where the page is drawn -------------------------------------------------------------
@@ -455,20 +463,12 @@
 	});
 	const signOutBand = $derived.by(() => {
 		if (!form || !('signedOut' in form) || !form.ends || signOutBandGone) return null;
-		const title = `SIGNED OUT · ${(form.signedOut || 'THAT DEVICE').toUpperCase()}`;
+		const title = m.settings_signed_out({
+			device: (form.signedOut || m.settings_that_device()).toUpperCase()
+		});
 		return form.ends === 'password'
-			? {
-					title,
-					detail:
-						'A BROWSER SIGNED IN WITH THE PASSWORD STAYS IN · CHANGING THE PASSWORD SIGNS OUT EVERY ONE BUT THIS',
-					change: true
-				}
-			: {
-					title,
-					detail:
-						'A BROWSER SIGNED IN WITH THE TOKEN STAYS IN UNTIL TSUNDOKU_TOKEN CHANGES · DOC/SIGN-IN.MD',
-					change: false
-				};
+			? { title, detail: m.settings_signed_out_password(), change: true }
+			: { title, detail: m.settings_signed_out_token(), change: false };
 	});
 	/** The band's CHANGE PASSWORD: the PASSWORD row's own form, which asks for the current one. */
 	async function changePassword() {
@@ -610,7 +610,8 @@
 		await scanFolder();
 		await refreshFolder();
 	}
-	const kindWord = (k: DeviceKind) => k.toUpperCase();
+	// The kind alone, as DEVICES' label cell names it: PHONE, CELULAR.
+	const kindWord = (k: DeviceKind) => deviceWord(k, '');
 
 	// ---- setting ----------------------------------------------------------------------------
 	async function act(name: string, fields: [string, string][]): Promise<boolean> {
@@ -747,13 +748,12 @@
 		}
 		if (row.id === 'audio-kept')
 			return values['dl.audio'] === ORIGINAL_ONLY
-				? 'A DOWNLOAD KEEPS THE ORIGINAL ALONE · NEW DOWNLOADS ONLY'
+				? m.settings_meta_audio_original()
 				: values['dl.audio']
-					? 'A DOWNLOAD KEEPS THE ORIGINAL AND THESE · NEW DOWNLOADS ONLY'
-					: 'A DOWNLOAD KEEPS EVERY TRACK THE SOURCE HAS · CHOOSE TO KEEP THE ORIGINAL AND A FEW';
+					? m.settings_meta_audio_kept()
+					: m.settings_meta_audio_every();
 		if (phone.current && row.id === 'mode') return '';
-		if (phone.current && row.id === 'look')
-			return "ONE LOOK FOR THE LIBRARY, THE TV TOO · NOT THIS PHONE'S";
+		if (phone.current && row.id === 'look') return m.settings_meta_look_phone();
 		return row.meta ?? '';
 	}
 	/** The value a segment shows pressed: the set one, else what stands in for an unset default. */
@@ -806,19 +806,54 @@
 	);
 	const lookPx = $derived(
 		sizeDevice === 'phone'
-			? `${subtitlePx(look.size, 20)} PX TURNED · ${subtitlePx(look.size, 14)} UPRIGHT`
-			: sizeDevice === 'tablet'
-				? `${subtitlePx(look.size, 30)} PX ON THIS TABLET · ${subtitlePx(look.size, 26)} ON THE TV`
-				: `${subtitlePx(look.size, 30)} PX ON A TABLET · ${subtitlePx(look.size, 26)} ON THE TV`
+			? m.settings_look_px_phone({
+					a: String(subtitlePx(look.size, 20)),
+					b: String(subtitlePx(look.size, 14))
+				})
+			: (sizeDevice === 'tablet' ? m.settings_look_px_tablet : m.settings_look_px_other)({
+					a: String(subtitlePx(look.size, 30)),
+					b: String(subtitlePx(look.size, 26))
+				})
 	);
+	/** Each value's word, called where drawn so it follows the reader's language. */
+	const OUTLINE_WORD: Record<SubOutline, () => string> = {
+		none: m.settings_look_none,
+		shadow: m.settings_look_shadow,
+		thin: m.settings_look_thin,
+		thick: m.settings_look_thick
+	};
+	const POSITION_WORD: Record<SubPosition, () => string> = {
+		bottom: m.settings_look_bottom,
+		raised: m.settings_look_raised,
+		top: m.settings_look_top
+	};
+	const COLOR_WORD: Record<SubColor, () => string> = {
+		white: m.settings_look_white,
+		soft: m.settings_look_soft,
+		yellow: m.settings_look_yellow,
+		cyan: m.settings_look_cyan
+	};
+	// Keyed by `field`, never by the label: the label is a word in the reader's language.
 	const LOOK_GROUPS = [
 		{
-			k: 'BACKGROUND',
+			k: m.settings_look_background,
 			field: 'bg',
-			opts: SUB_BGS.map((v) => ({ v, t: v === 'none' ? 'NONE' : v === 100 ? 'SOLID' : `${v}%` }))
+			opts: SUB_BGS.map((v) => ({
+				v,
+				t: () =>
+					v === 'none' ? m.settings_look_none() : v === 100 ? m.settings_look_solid() : `${v}%`
+			}))
 		},
-		{ k: 'OUTLINE', field: 'outline', opts: SUB_OUTLINES.map((v) => ({ v, t: v.toUpperCase() })) },
-		{ k: 'POSITION', field: 'pos', opts: SUB_POSITIONS.map((v) => ({ v, t: v.toUpperCase() })) }
+		{
+			k: m.settings_look_outline,
+			field: 'outline',
+			opts: SUB_OUTLINES.map((v) => ({ v, t: OUTLINE_WORD[v] }))
+		},
+		{
+			k: m.settings_look_position,
+			field: 'pos',
+			opts: SUB_POSITIONS.map((v) => ({ v, t: POSITION_WORD[v] }))
+		}
 	] as const;
 	/**
 	 * A press on the row: the look with one field changed, through the
@@ -831,8 +866,8 @@
 		if (r.moved)
 			band = {
 				at: 'look',
-				a: `OUTLINE ${look.outline.toUpperCase()} → THIN`,
-				b: 'A LINE WITH NO BOX NEEDS AN OUTLINE',
+				a: m.settings_look_moved({ from: OUTLINE_WORD[look.outline]() }),
+				b: m.settings_look_moved_why(),
 				undo: [{ id: 'anime.look', v: { ...look } as Json }]
 			};
 		else if (band?.at === 'look') band = null;
@@ -869,7 +904,7 @@
 			},
 			{ rootMargin: '-20% 0px -70% 0px' }
 		);
-		for (const s of SECTIONS) {
+		for (const s of catalogSections()) {
 			const el = document.getElementById(`s-${s.id}`);
 			if (el) io!.observe(el);
 		}
@@ -907,14 +942,14 @@
 	});
 
 	const sections = $derived(
-		SECTIONS.filter(
+		catalogSections().filter(
 			(s) => (s.id !== 'browse' || data.browse) && (s.id !== 'phone' || keeping.state !== null)
 		)
 	);
 	const titleOf = (s: SectionDef) =>
 		s.id === 'phone'
 			? keeping.tablet
-				? 'THIS TABLET'
+				? deviceName('tablet', true)
 				: s.title
 			: phone.current && s.short
 				? s.short
@@ -965,56 +1000,72 @@
 	}
 
 	// ---- CATALOGUES (doc/TRACKING.md) -----------------------------------
-	const count = (n: number) => n.toLocaleString('en-US');
+	const count = (n: number) => num(n);
 	const DAY = 24 * 3600_000;
 	function accountMeta(a: AccountView): { text: string; alert: boolean } {
 		if (!a.configured) return { text: unregisteredLine(data.edition), alert: false };
 		if (!a.userName)
-			return { text: `${count(a.linked)} LINKED · SHOWN, BUT NOTHING SENT`, alert: false };
-		const head = a.service === 'anilist' ? 'MAIN LIST · READ AND WRITTEN' : 'READ AND WRITTEN';
+			return {
+				text: m.settings_acct_shown({ count: a.linked, n: count(a.linked) }),
+				alert: false
+			};
+		const head =
+			a.service === 'anilist'
+				? `${m.settings_main_list()} · ${m.settings_read_written()}`
+				: m.settings_read_written();
 		if (a.failed.count)
 			return {
-				text: `${a.failed.count} SERIES NOT SENT · ${a.failed.error ?? 'DID NOT ANSWER'}${a.failed.at ? ` · ${clock(a.failed.at)}` : ''}`,
+				text: `${m.settings_acct_not_sent({ count: a.failed.count, n: count(a.failed.count) })} · ${a.failed.error ?? m.settings_did_not_answer()}${a.failed.at ? ` · ${clock(a.failed.at)}` : ''}`,
 				alert: true
 			};
 		// AniList's token lasts a year, with no refresh: say so a month ahead.
 		if (a.service === 'anilist' && a.expiresAt && a.expiresAt - Date.now() < 30 * DAY)
 			return {
-				text: `${head} · SIGN-IN RUNS OUT ${dateWords(a.expiresAt)}`,
+				text: `${head} · ${m.settings_signin_runs_out({ date: dateWords(a.expiresAt) })}`,
 				alert: true
 			};
-		if (a.waiting) return { text: `${head} · ${a.waiting} WAITING`, alert: false };
+		if (a.waiting)
+			return {
+				text: `${head} · ${m.settings_acct_waiting({ n: count(a.waiting) })}`,
+				alert: false
+			};
 		return {
-			text: `${head} · ${a.listReadAt ? `LIST READ ${clock(a.listReadAt)}` : 'ALL SENT'}`,
+			text: `${head} · ${a.listReadAt ? m.settings_list_read({ time: clock(a.listReadAt) }) : m.settings_all_sent()}`,
 			alert: false
 		};
 	}
 	const rb = $derived(data.catalogues.ranobe);
+	/** A TV's line for a token or key it can't type: where to add one. */
+	const addElsewhere = () =>
+		m.settings_add_elsewhere({
+			settings: m.name_settings(),
+			catalogues: m.settings_s_catalogues()
+		});
 	const rbSend = $derived.by((): { text: string; alert: boolean } => {
 		if (rb.failed.count)
 			return {
-				text: `${rb.failed.count} UNIT${rb.failed.count === 1 ? '' : 'S'} NOT SENT · ${rb.failed.error ?? 'RANOBE DID NOT ANSWER'}${rb.failed.at ? ` · ${clock(rb.failed.at)}` : ''}`,
+				text: `${m.settings_rb_not_sent({ count: rb.failed.count, n: count(rb.failed.count) })} · ${rb.failed.error ?? m.settings_rb_did_not_answer()}${rb.failed.at ? ` · ${clock(rb.failed.at)}` : ''}`,
 				alert: true
 			};
 		return {
-			text: `NOVELS · READ AND WRITTEN · ${rb.lastSent ? `LAST SENT ${clock(rb.lastSent)}` : 'NOTHING SENT YET'}`,
+			text: `${m.settings_rb_novels()} · ${m.settings_read_written()} · ${rb.lastSent ? m.settings_last_sent({ time: clock(rb.lastSent) }) : m.settings_nothing_sent_yet()}`,
 			alert: false
 		};
 	});
 	const rbPassHead = $derived(
-		`${rb.passAt ? `LAST PASS ${clock(rb.passAt)}` : 'NO PASS YET'} · ${count(rb.linked)} LINKED`
+		`${rb.passAt ? m.settings_last_pass({ time: clock(rb.passAt) }) : m.settings_no_pass_yet()} · ${m.settings_n_linked({ count: rb.linked, n: count(rb.linked) })}`
 	);
 	const signinBand = $derived.by(() => {
 		const s = data.signin;
 		if (!s) return null;
 		const name = SERVICE_NAME[s.service as Service] ?? s.service.toUpperCase();
 		if (s.outcome === 'ok')
-			return { title: `SIGNED IN TO ${name}`, detail: 'ITS LIST IS BEING READ' };
+			return { title: m.settings_signed_in_to({ name }), detail: m.settings_list_being_read() };
 		if (s.outcome === 'refused')
-			return { title: `${name} SIGN-IN CANCELLED`, detail: 'NOTHING CHANGED' };
+			return { title: m.settings_signin_cancelled({ name }), detail: m.save_nothing_changed() };
 		if (s.outcome === 'unconfigured')
-			return { title: `${name} ISN’T SET UP`, detail: unconfiguredDetail(data.edition) };
-		return { title: `${name} SIGN-IN FAILED`, detail: 'NOTHING CHANGED · TRY AGAIN' };
+			return { title: m.settings_not_set_up({ name }), detail: unconfiguredDetail(data.edition) };
+		return { title: m.settings_signin_failed({ name }), detail: m.settings_nothing_changed_try() };
 	});
 
 	// ---- DEVICES ---------------------------------------------------------------------------------
@@ -1040,7 +1091,7 @@
 	}
 </script>
 
-<svelte:head><title>Settings · tsundoku</title></svelte:head>
+<svelte:head><title>{m.settings_doc_title()}</title></svelte:head>
 <!-- The DEVICES row's TV code, asked again when the user comes back. -->
 <svelte:window onfocus={tvBack} />
 <svelte:document onvisibilitychange={tvBack} />
@@ -1076,10 +1127,11 @@
 		<!-- What the new key will look up; matches are only ever offered. -->
 		{@const w = form.waiting}
 		<Band
-			title="TMDB KEY SAVED"
-			detail="{w.films} FILM{w.films === 1 ? '' : 'S'} AND {w.shows} SHOW{w.shows === 1
-				? ''
-				: 'S'} ARE LOOKED UP IN THE NEXT PASS · MATCHES WAIT IN THE LINK REVIEW"
+			title={m.settings_tmdb_saved()}
+			detail={m.settings_tmdb_saved_detail({
+				films: m.settings_tmdb_films({ count: w.films, n: num(w.films) }),
+				shows: m.settings_tmdb_shows({ count: w.shows, n: num(w.shows) })
+			})}
 			ondismiss={() => (keyBandGone = true)}
 		/>
 	{/if}
@@ -1109,7 +1161,11 @@
 
 	<div class="body">
 		{#if wide.current}
-			<nav class="index" aria-label="Sections" style:top={other ? `${bandH}px` : null}>
+			<nav
+				class="index"
+				aria-label={m.settings_sections_aria()}
+				style:top={other ? `${bandH}px` : null}
+			>
 				{#each sections as s (s.id)}
 					{@const n = sectionChanged(s, values)}
 					<a
@@ -1272,7 +1328,8 @@
 	</div>
 </div>
 
-{#snippet changeCell()}<button type="button" onclick={changePassword}>CHANGE PASSWORD</button
+{#snippet changeCell()}<button type="button" onclick={changePassword}
+		>{m.settings_change_password()}</button
 	>{/snippet}
 
 {#snippet resetBand()}
@@ -1348,7 +1405,7 @@
 			{:else if c.type === 'chips'}
 				<div class="chips">
 					<button type="button" class="on locked" aria-pressed="true" disabled
-						>✓ ORIGINAL · ALWAYS</button
+						>{m.settings_chip_original()}</button
 					>
 					{#each KEPT_CHIPS as l (l)}
 						{@const on = kept.includes(l)}
@@ -1368,19 +1425,19 @@
 						<div class="zoom" class:changed={isChanged(z.value, values[z.value])}>
 							<div class="zh">
 								<span>{z.h}</span><span class="flag"
-									>{!other && inUse(z.h, phone.current) ? 'IN USE' : ''}</span
+									>{!other && inUse(z.value, phone.current) ? m.settings_in_use() : ''}</span
 								>
 							</div>
 							<div class="zb">
 								<button
 									type="button"
-									aria-label="Smaller"
+									aria-label={m.settings_smaller()}
 									onclick={() => set(z.value, clampZoom(stepZoom(v, -1)))}>−</button
 								>
 								<div class="zv">{zoomLabel(v)}</div>
 								<button
 									type="button"
-									aria-label="Larger"
+									aria-label={m.settings_larger()}
 									onclick={() => set(z.value, clampZoom(stepZoom(v, 1)))}>+</button
 								>
 							</div>
@@ -1394,7 +1451,8 @@
 					<button
 						type="button"
 						class:on={values['text.size'] !== undefined}
-						aria-pressed={values['text.size'] !== undefined}>{size} PX</button
+						aria-pressed={values['text.size'] !== undefined}
+						>{m.settings_value_px({ n: String(size) })}</button
 					>
 					<button type="button" disabled={size >= SIZE_MAX} onclick={() => stepSize(1)}>A +</button>
 				</div>
@@ -1414,14 +1472,13 @@
 							<a href={it.href}><span class="it-t">{it.t}</span><span class="it-v">{it.v}</span></a>
 							<button
 								type="button"
-								aria-label="Back to the default"
+								aria-label={m.settings_back_default_aria()}
 								onclick={() => clear(list.what, it.ids)}>✕</button
 							>
 						</div>
 					{/each}
 					<div class="list-foot">
-						<span
-							>{differ(list.items.length).replace(' →', '')} · ✕ PUTS ONE BACK ON THE DEFAULT</span
+						<span>{differ(list.items.length).replace(' →', '')} · {m.settings_puts_one_back()}</span
 						>
 						<button
 							type="button"
@@ -1430,7 +1487,7 @@
 								clear(
 									list.what,
 									list.items.flatMap((i) => i.ids)
-								)}>CLEAR ALL {list.items.length}</button
+								)}>{m.settings_clear_all({ n: num(list.items.length) })}</button
 						>
 					</div>
 				</div>
@@ -1454,7 +1511,9 @@
 	<div class="lprev" aria-hidden="true">
 		{#each ['bright', 'dark'] as scene (scene)}
 			<div class="lframe {scene}">
-				<span class="ltag">{scene.toUpperCase()}</span>
+				<span class="ltag"
+					>{scene === 'bright' ? m.settings_look_bright() : m.settings_look_dark()}</span
+				>
 				<div
 					class="lline"
 					data-look-preview={scene}
@@ -1463,32 +1522,32 @@
 					style:background={lookBackground(look.bg)}
 					style:text-shadow={lookShadow(look.outline)}
 				>
-					We cross the river.
+					{m.settings_look_sample()}
 				</div>
 			</div>
 		{/each}
 	</div>
 	<div class="lgrp">
-		<div class="k">SIZE</div>
-		<div class="seg lsize" role="group" aria-label="Size">
+		<div class="k">{m.settings_row_size()}</div>
+		<div class="seg lsize" role="group" aria-label={m.settings_look_size_aria()}>
 			<button
 				type="button"
-				aria-label="Smaller"
+				aria-label={m.settings_smaller()}
 				disabled={dim || look.size === SUB_STEPS[0]}
 				onclick={() => stepLookRow(-1)}>−</button
 			>
 			<div class="lnow"><span>{look.size}%</span><span class="px">{lookPx}</span></div>
 			<button
 				type="button"
-				aria-label="Larger"
+				aria-label={m.settings_larger()}
 				disabled={dim || look.size === SUB_STEPS[SUB_STEPS.length - 1]}
 				onclick={() => stepLookRow(1)}>+</button
 			>
 		</div>
 	</div>
 	<div class="lgrp">
-		<div class="k">COLOUR</div>
-		<div class="seg" role="group" aria-label="Colour">
+		<div class="k">{m.settings_look_colour()}</div>
+		<div class="seg" role="group" aria-label={m.settings_look_colour_aria()}>
 			{#each Object.entries(SUB_COLORS) as [c, hex] (c)}
 				{@const on = look.color === c}
 				<button
@@ -1498,15 +1557,15 @@
 					aria-pressed={on}
 					disabled={dim}
 					onclick={() => pressLookRow('color', c as SubLook['color'])}
-					><i style:background={hex} aria-hidden="true"></i>{c.toUpperCase()}</button
+					><i style:background={hex} aria-hidden="true"></i>{COLOR_WORD[c as SubColor]()}</button
 				>
 			{/each}
 		</div>
 	</div>
-	{#each LOOK_GROUPS as g (g.k)}
+	{#each LOOK_GROUPS as g (g.field)}
 		<div class="lgrp">
-			<div class="k">{g.k}</div>
-			<div class="seg" role="group" aria-label={g.k}>
+			<div class="k">{g.k()}</div>
+			<div class="seg" role="group" aria-label={g.k()}>
 				{#each g.opts as o (o.v)}
 					{@const on = look[g.field] === o.v}
 					<button
@@ -1515,7 +1574,7 @@
 						aria-pressed={on}
 						disabled={dim ||
 							(g.field === 'outline' && !outlineAllowed(look.bg, o.v as SubLook['outline']))}
-						onclick={() => pressLookRow(g.field, o.v as never)}>{o.t}</button
+						onclick={() => pressLookRow(g.field, o.v as never)}>{o.t()}</button
 					>
 				{/each}
 			</div>
@@ -1527,8 +1586,16 @@
 	{#if row.id === 'import'}
 		{@const last = data.lastImport}
 		{@const lastLine = last
-			? `LAST: ${last.app === 'tsundoku' ? FILE_LABEL : `${last.app.toUpperCase()} BACKUP`} · ${dateWords(last.at)} · ${count(last.series)} SERIES`
-			: 'NO IMPORT YET'}
+			? m.settings_import_last({
+					what:
+						last.app === 'tsundoku'
+							? FILE_LABEL
+							: m.settings_import_backup({ app: last.app.toUpperCase() }),
+					date: dateWords(last.at),
+					count: last.series,
+					n: count(last.series)
+				})
+			: m.settings_no_import_yet()}
 		<!-- On a TV: no button, and nothing to focus. -->
 		<div class="row acct import" class:dim={off}>
 			<div class="label">{m.open_bar()}</div>
@@ -1547,9 +1614,9 @@
 				<div class="meta not-tv">{m.open_row_note()}</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">ALL DEVICES</span><a
+					<span class="sa quiet">{m.settings_scope_all()}</span><a
 						class="sa not-tv"
-						href={resolve('/import/log')}>IMPORT LOG →</a
+						href={resolve('/import/log')}>{m.start_done_link_import()}</a
 					>
 				</div>{/if}
 		</div>
@@ -1566,36 +1633,36 @@
 					<div class="who">
 						<div class="name" class:muted={!k.source && !keyRemoving}>
 							{keyRemoving
-								? 'Remove the key?'
+								? m.settings_key_remove_ask()
 								: k.source === 'env'
-									? `Key set · ends in ${k.endsIn}`
+									? m.settings_key_env({ end: k.endsIn })
 									: k.source
-										? `Key saved · ends in ${k.endsIn}`
-										: 'No key'}
+										? m.settings_key_saved({ end: k.endsIn })
+										: m.settings_no_key()}
 						</div>
 						<div class="meta" class:alert={!!k.refusedAt && !keyRemoving}>
 							{#if keyRemoving}
-								LINKS ALREADY MADE STAY · NOTHING NEW IS LOOKED UP · OVERVIEWS STAY AS THEY ARE
+								{m.settings_key_removing()}
 							{:else if keyChecking}
-								CHECKING THE KEY WITH TMDB
+								{m.settings_key_checking()}
 							{:else if k.refusedAt}
-								TMDB REFUSED THE KEY AT {hm(k.refusedAt)} · NOTHING LOOKED UP SINCE
+								{m.settings_key_refused_at({ time: hm(k.refusedAt) })}
 							{:else if k.source === 'env'}
-								FILMS AND SHOWS · SET IN THE ENVIRONMENT
+								{m.settings_films_shows_env()}
 							{:else if k.source}
-								FILMS AND SHOWS{k.checkedAt ? ` · CHECKED ${hm(k.checkedAt)}` : ''}
+								{m.settings_films_shows()}{k.checkedAt
+									? ` · ${m.settings_checked_at({ time: hm(k.checkedAt) })}`
+									: ''}
 							{:else}
-								<span class="not-tv"
-									>FILMS AND SHOWS · A FREE KEY ADDS OVERVIEWS, RUNTIMES AND SEASONS</span
-								><span class="tv-only"
-									>ADD ONE FROM A PHONE OR COMPUTER · SETTINGS › CATALOGUES</span
+								<span class="not-tv">{m.settings_films_shows_free()}</span><span class="tv-only"
+									>{addElsewhere()}</span
 								>
 							{/if}
 						</div>
 					</div>
 					{#if keyRemoving}
 						<button type="button" class="cell not-tv" onclick={() => (keyRemoving = false)}
-							>KEEP</button
+							>{m.settings_keep()}</button
 						>
 						<form
 							method="POST"
@@ -1607,7 +1674,7 @@
 									await update();
 								}}
 						>
-							<button type="submit" class="cell">REMOVE KEY</button>
+							<button type="submit" class="cell">{m.settings_remove_key()}</button>
 						</form>
 					{:else if k.source === 'saved'}
 						<button
@@ -1615,12 +1682,13 @@
 							class="cell not-tv"
 							class:acc={keyOpen || !!k.refusedAt}
 							aria-expanded={keyOpen}
-							onclick={() => (keyOpen = !keyOpen)}>REPLACE</button
+							onclick={() => (keyOpen = !keyOpen)}>{m.settings_replace()}</button
 						>
 						<button
 							type="button"
 							class="cell not-tv"
-							onclick={() => ((keyRemoving = true), (keyOpen = false))}>REMOVE</button
+							onclick={() => ((keyRemoving = true), (keyOpen = false))}
+							>{m.settings_remove()}</button
 						>
 					{:else if !k.source}
 						<button
@@ -1628,12 +1696,14 @@
 							class="cell not-tv"
 							class:acc={keyOpen}
 							aria-expanded={keyOpen}
-							onclick={() => (keyOpen = !keyOpen)}>ADD KEY</button
+							onclick={() => (keyOpen = !keyOpen)}>{m.settings_add_key()}</button
 						>
 					{/if}
 				</div>
 			</div>
-			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+			{#if !phone.current}<div class="scope">
+					<span class="sa quiet">{m.settings_scope_all()}</span>
+				</div>{/if}
 		</div>
 		{#if keyOpen}
 			<form
@@ -1652,7 +1722,7 @@
 					};
 				}}
 			>
-				<label class="pw-l" for="tmdb-key">YOUR TMDB KEY</label>
+				<label class="pw-l" for="tmdb-key">{m.settings_your_tmdb_key()}</label>
 				<span class="key-field" class:wrong={form?.tmdbKey === 'refused'}>
 					<input
 						id="tmdb-key"
@@ -1668,20 +1738,18 @@
 						type="button"
 						class="key-show"
 						onmousedown={(e) => e.preventDefault()}
-						onclick={() => (keyShown = !keyShown)}>SHOW</button
+						onclick={() => (keyShown = !keyShown)}>{m.settings_show_typed()}</button
 					>
 				</span>
 				<p class="pw-p" class:alert={!!form?.tmdbKey && form.tmdbKey !== 'saved'}>
 					{#if netOff}
-						OFFLINE · A KEY IS CHECKED BEFORE IT'S KEPT, SO SAVE WAITS FOR THE CONNECTION
+						{m.settings_key_offline()}
 					{:else if form?.tmdbKey === 'refused'}
-						TMDB DIDN'T TAKE THAT KEY · NOTHING SAVED<br />CHECK IT'S THE WHOLE KEY, WITH NOTHING
-						BEFORE OR AFTER IT
+						{m.settings_key_refused()}<br />{m.settings_key_whole()}
 					{:else if form?.tmdbKey === 'offline'}
-						TMDB DIDN'T ANSWER · NOTHING SAVED · TRY AGAIN WHEN IT'S BACK
+						{m.settings_key_no_answer()}
 					{:else}
-						Either of the two keys TMDB gives you works. tsundoku checks it with TMDB before keeping
-						it, and never shows it again.
+						{m.settings_key_note()}
 					{/if}
 				</p>
 				<div class="key-acts">
@@ -1690,12 +1758,12 @@
 						class="pw-go"
 						class:waiting={keyChecking}
 						disabled={netOff || keyChecking || !keyValue.trim()}
-						>{keyChecking ? 'CHECKING WITH TMDB' : 'SAVE'}</button
+						>{keyChecking ? m.settings_checking_tmdb() : m.settings_save()}</button
 					>
 					<button
 						type="button"
 						class="pw-go plain"
-						onclick={() => ((keyOpen = false), (keyValue = ''))}>CANCEL</button
+						onclick={() => ((keyOpen = false), (keyValue = ''))}>{m.chrome_cancel()}</button
 					>
 				</div>
 			</form>
@@ -1710,31 +1778,33 @@
 				<div class="acct-body">
 					<div class="who">
 						{#if rbRemoving}
-							<div class="name">Remove the token?</div>
-							<div class="meta">LINKS AND WHAT WAS SENT STAY · NOTHING MORE IS SENT</div>
+							<div class="name">{m.settings_token_remove_ask()}</div>
+							<div class="meta">{m.settings_rb_removing()}</div>
 						{:else if rb.configured}
 							<!-- Ranobe has no endpoint naming a token's account, so the account's name can't be shown (doc/RANOBE.md). -->
 							<div class="name">
 								{t.source === 'env'
-									? `Token set · ends in ${t.endsIn}`
-									: `Token saved · ends in ${t.endsIn}`}
+									? m.settings_token_env({ end: t.endsIn })
+									: m.settings_token_saved({ end: t.endsIn })}
 							</div>
 							<div class="meta" class:alert={rbSend.alert}>{rbSend.text}</div>
 							<div class="meta">
 								{rbPassHead}{#if rb.toChoose}
-									· <a class="choose" href={resolve('/links')}>{rb.toChoose} TO CHOOSE</a>{/if}
-								· {count(rb.notOn)} NOT ON RANOBE{rb.suggested
-									? ` · ${rb.suggested} SUGGESTED`
+									· <a class="choose" href={resolve('/links')}
+										>{m.settings_rb_to_choose({ n: count(rb.toChoose) })}</a
+									>{/if}
+								· {m.settings_rb_not_on({ n: count(rb.notOn) })}{rb.suggested
+									? ` · ${m.settings_rb_suggested({ count: rb.suggested, n: count(rb.suggested) })}`
 									: ''}
 							</div>
 						{:else}
-							<div class="name muted">No token</div>
+							<div class="name muted">{m.settings_no_token()}</div>
 							<div class="meta">
 								{#if rbChecking}
-									CHECKING THE TOKEN WITH RANOBE
+									{m.settings_rb_checking()}
 								{:else}
-									<span class="not-tv">NOVELS · A TOKEN OF YOURS SENDS WHAT YOU READ</span><span
-										class="tv-only">ADD ONE FROM A PHONE OR COMPUTER · SETTINGS › CATALOGUES</span
+									<span class="not-tv">{m.settings_rb_none()}</span><span class="tv-only"
+										>{addElsewhere()}</span
 									>
 								{/if}
 							</div>
@@ -1742,7 +1812,7 @@
 					</div>
 					{#if rbRemoving}
 						<button type="button" class="cell not-tv" onclick={() => (rbRemoving = false)}
-							>KEEP</button
+							>{m.settings_keep()}</button
 						>
 						<form
 							method="POST"
@@ -1754,12 +1824,12 @@
 									await update();
 								}}
 						>
-							<button type="submit" class="cell">REMOVE TOKEN</button>
+							<button type="submit" class="cell">{m.settings_remove_token()}</button>
 						</form>
 					{:else}
 						{#if rb.configured && rb.failed.count}
 							<form method="POST" action="?/retryRanobe" use:enhance class="cell-form">
-								<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
+								<button type="submit" class="cell" disabled={netOff}>{m.update_try_again()}</button>
 							</form>
 						{/if}
 						{#if t.source === 'saved'}
@@ -1768,12 +1838,13 @@
 								class="cell not-tv"
 								class:acc={rbOpen}
 								aria-expanded={rbOpen}
-								onclick={() => (rbOpen = !rbOpen)}>REPLACE</button
+								onclick={() => (rbOpen = !rbOpen)}>{m.settings_replace()}</button
 							>
 							<button
 								type="button"
 								class="cell not-tv"
-								onclick={() => ((rbRemoving = true), (rbOpen = false))}>REMOVE</button
+								onclick={() => ((rbRemoving = true), (rbOpen = false))}
+								>{m.settings_remove()}</button
 							>
 						{:else if !t.source}
 							<button
@@ -1781,13 +1852,15 @@
 								class="cell not-tv"
 								class:acc={rbOpen}
 								aria-expanded={rbOpen}
-								onclick={() => (rbOpen = !rbOpen)}>ADD TOKEN</button
+								onclick={() => (rbOpen = !rbOpen)}>{m.settings_add_token()}</button
 							>
 						{/if}
 					{/if}
 				</div>
 			</div>
-			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+			{#if !phone.current}<div class="scope">
+					<span class="sa quiet">{m.settings_scope_all()}</span>
+				</div>{/if}
 		</div>
 		{#if rbOpen}
 			<form
@@ -1806,7 +1879,7 @@
 					};
 				}}
 			>
-				<label class="pw-l" for="ranobe-token">YOUR RANOBE TOKEN</label>
+				<label class="pw-l" for="ranobe-token">{m.settings_your_ranobe_token()}</label>
 				<span class="key-field" class:wrong={form?.ranobeToken === 'refused'}>
 					<input
 						id="ranobe-token"
@@ -1822,7 +1895,7 @@
 						type="button"
 						class="key-show"
 						onmousedown={(e) => e.preventDefault()}
-						onclick={() => (rbShown = !rbShown)}>SHOW</button
+						onclick={() => (rbShown = !rbShown)}>{m.settings_show_typed()}</button
 					>
 				</span>
 				<p
@@ -1832,15 +1905,13 @@
 						form.ranobeToken !== 'removed'}
 				>
 					{#if netOff}
-						OFFLINE · A TOKEN IS CHECKED BEFORE IT'S KEPT, SO SAVE WAITS FOR THE CONNECTION
+						{m.settings_token_offline()}
 					{:else if form?.ranobeToken === 'refused'}
-						RANOBE DIDN'T TAKE THAT TOKEN · NOTHING SAVED<br />CHECK IT'S THE WHOLE TOKEN, WITH
-						NOTHING BEFORE OR AFTER IT
+						{m.settings_rb_refused()}<br />{m.settings_token_whole()}
 					{:else if form?.ranobeToken === 'offline'}
-						RANOBE DIDN'T ANSWER · NOTHING SAVED · TRY AGAIN WHEN IT'S BACK
+						{m.settings_rb_no_answer()}
 					{:else}
-						A token from your Ranobe account. tsundoku checks it with Ranobe before keeping it,
-						keeps it on this install, and never shows it again.
+						{m.settings_rb_note()}
 					{/if}
 				</p>
 				<div class="key-acts">
@@ -1849,12 +1920,12 @@
 						class="pw-go"
 						class:waiting={rbChecking}
 						disabled={netOff || rbChecking || !rbValue.trim()}
-						>{rbChecking ? 'CHECKING WITH RANOBE' : 'SAVE'}</button
+						>{rbChecking ? m.settings_checking_ranobe() : m.settings_save()}</button
 					>
 					<button
 						type="button"
 						class="pw-go plain"
-						onclick={() => ((rbOpen = false), (rbValue = ''))}>CANCEL</button
+						onclick={() => ((rbOpen = false), (rbValue = ''))}>{m.chrome_cancel()}</button
 					>
 				</div>
 			</form>
@@ -1870,32 +1941,31 @@
 				<div class="acct-body">
 					<div class="who">
 						{#if kmRemoving}
-							<div class="name">Remove the token?</div>
-							<div class="meta">THE WORDS AND WHAT WAS SENT STAY · NOTHING MORE IS SENT</div>
+							<div class="name">{m.settings_token_remove_ask()}</div>
+							<div class="meta">{m.settings_km_removing()}</div>
 						{:else if km.source}
 							<div class="name">
 								{km.source === 'env'
-									? `Token set · ends in ${km.endsIn}`
-									: `Token saved · ends in ${km.endsIn}`}
+									? m.settings_token_env({ end: km.endsIn })
+									: m.settings_token_saved({ end: km.endsIn })}
 							</div>
 							<div class="meta">
 								{km.deck
-									? `WORDS GO TO DECK ${km.deck.toUpperCase()}${km.source === 'env' ? ' · SET IN THE ENVIRONMENT' : ''}`
-									: 'NO DECK · KUMIKO_DECK IN THE ENVIRONMENT'}
+									? `${m.settings_km_deck({ deck: km.deck.toUpperCase() })}${km.source === 'env' ? ` · ${m.settings_set_in_env()}` : ''}`
+									: m.settings_km_no_deck()}
 							</div>
 						{:else}
-							<div class="name muted">No token</div>
+							<div class="name muted">{m.settings_no_token()}</div>
 							<div class="meta">
-								<span class="not-tv">WORDS · A TOKEN AND A DECK SEND THE WORDS YOU APPROVE</span
-								><span class="tv-only"
-									>ADD ONE FROM A PHONE OR COMPUTER · SETTINGS › CATALOGUES</span
+								<span class="not-tv">{m.settings_km_none()}</span><span class="tv-only"
+									>{addElsewhere()}</span
 								>
 							</div>
 						{/if}
 					</div>
 					{#if kmRemoving}
 						<button type="button" class="cell not-tv" onclick={() => (kmRemoving = false)}
-							>KEEP</button
+							>{m.settings_keep()}</button
 						>
 						<form
 							method="POST"
@@ -1907,7 +1977,7 @@
 									await update();
 								}}
 						>
-							<button type="submit" class="cell">REMOVE TOKEN</button>
+							<button type="submit" class="cell">{m.settings_remove_token()}</button>
 						</form>
 					{:else if km.source === 'saved'}
 						<button
@@ -1915,12 +1985,13 @@
 							class="cell not-tv"
 							class:acc={kmOpen}
 							aria-expanded={kmOpen}
-							onclick={() => ((kmOpen = !kmOpen), (kmDeck = km.deck))}>REPLACE</button
+							onclick={() => ((kmOpen = !kmOpen), (kmDeck = km.deck))}
+							>{m.settings_replace()}</button
 						>
 						<button
 							type="button"
 							class="cell not-tv"
-							onclick={() => ((kmRemoving = true), (kmOpen = false))}>REMOVE</button
+							onclick={() => ((kmRemoving = true), (kmOpen = false))}>{m.settings_remove()}</button
 						>
 					{:else if !km.source}
 						<button
@@ -1928,12 +1999,14 @@
 							class="cell not-tv"
 							class:acc={kmOpen}
 							aria-expanded={kmOpen}
-							onclick={() => (kmOpen = !kmOpen)}>ADD TOKEN</button
+							onclick={() => (kmOpen = !kmOpen)}>{m.settings_add_token()}</button
 						>
 					{/if}
 				</div>
 			</div>
-			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+			{#if !phone.current}<div class="scope">
+					<span class="sa quiet">{m.settings_scope_all()}</span>
+				</div>{/if}
 		</div>
 		{#if kmOpen}
 			<form
@@ -1950,7 +2023,7 @@
 						}
 					}}
 			>
-				<label class="pw-l" for="kumiko-token">YOUR KUMIKO TOKEN</label>
+				<label class="pw-l" for="kumiko-token">{m.settings_your_kumiko_token()}</label>
 				<span class="key-field">
 					<input
 						id="kumiko-token"
@@ -1965,10 +2038,10 @@
 						type="button"
 						class="key-show"
 						onmousedown={(e) => e.preventDefault()}
-						onclick={() => (kmShown = !kmShown)}>SHOW</button
+						onclick={() => (kmShown = !kmShown)}>{m.settings_show_typed()}</button
 					>
 				</span>
-				<label class="pw-l" for="kumiko-deck">DECK</label>
+				<label class="pw-l" for="kumiko-deck">{m.settings_deck()}</label>
 				<input
 					id="kumiko-deck"
 					name="deck"
@@ -1978,21 +2051,20 @@
 				/>
 				<p class="pw-p" class:alert={form?.kumiko === 'empty'}>
 					{#if form?.kumiko === 'empty'}
-						A TOKEN AND A DECK ARE BOTH NEEDED · NOTHING SAVED
+						{m.settings_km_empty()}
 					{:else}
-						A token from your Kumiko account, and the id of the deck the words go to. Nothing checks
-						them until the first SEND. tsundoku keeps the token on this install, and never shows it
-						again.
+						{m.settings_km_note()}
 					{/if}
 				</p>
 				<div class="key-acts">
 					<button type="submit" class="pw-go" disabled={off || !kmToken.trim() || !kmDeck.trim()}
-						>SAVE</button
+						>{m.settings_save()}</button
 					>
 					<button
 						type="button"
 						class="pw-go plain"
-						onclick={() => ((kmOpen = false), (kmToken = ''), (kmDeck = ''))}>CANCEL</button
+						onclick={() => ((kmOpen = false), (kmToken = ''), (kmDeck = ''))}
+						>{m.chrome_cancel()}</button
 					>
 				</div>
 			</form>
@@ -2000,16 +2072,18 @@
 	{:else}
 		{@const a = data.catalogues.accounts.find((x) => x.service === row.id)}
 		{#if a}
-			{@const m = accountMeta(a)}
+			{@const am = accountMeta(a)}
 			<div class="row acct" class:dim={netOff}>
 				<div class="label">{SERVICE_NAME[a.service]}</div>
 				<div class="ctl">
 					<div class="acct-body">
 						<div class="who">
 							<div class="name" class:muted={!a.userName}>
-								{a.userName ? `Signed in as ${a.userName}` : 'Not signed in'}
+								{a.userName
+									? m.settings_signed_in_as({ name: a.userName })
+									: m.settings_not_signed_in()}
 							</div>
-							<div class="meta" class:alert={m.alert}>{m.text}</div>
+							<div class="meta" class:alert={am.alert}>{am.text}</div>
 							<!-- What it takes, once, so MAL is never looked for on a film (doc/TRACKING.md). -->
 							<div class="takes">{TRACKERS[a.service].takesWords}</div>
 						</div>
@@ -2017,16 +2091,18 @@
 							{#if a.failed.count}
 								<form method="POST" action="?/retry" use:enhance class="cell-form">
 									<input type="hidden" name="service" value={a.service} />
-									<button type="submit" class="cell" disabled={netOff}>TRY AGAIN</button>
+									<button type="submit" class="cell" disabled={netOff}
+										>{m.update_try_again()}</button
+									>
 								</form>
 							{/if}
 							<form method="POST" action="?/signOut" use:enhance class="cell-form">
 								<input type="hidden" name="service" value={a.service} />
-								<button type="submit" class="cell" disabled={off}>SIGN OUT</button>
+								<button type="submit" class="cell" disabled={off}>{m.settings_sign_out()}</button>
 							</form>
 						{:else if a.configured}
 							{#if netOff}
-								<span class="cell acc dim" aria-disabled="true">SIGN IN →</span>
+								<span class="cell acc dim" aria-disabled="true">{m.cloud_sign_in()}</span>
 							{:else if a.signIn === 'public'}
 								<!-- The build's public app (doc/TRACKING.md, "In the web edition"): a page
 								     sends the reader off and reads the answer when they're back. Never
@@ -2036,20 +2112,22 @@
 									href="{resolve('/settings/catalogues/[service]/return', {
 										service: a.service
 									})}?start"
-									data-sveltekit-preload-data="off">SIGN IN →</a
+									data-sveltekit-preload-data="off">{m.cloud_sign_in()}</a
 								>
 							{:else}
 								<!-- A full navigation: off to the catalogue and back (doc/TRACKING.md). -->
 								<a
 									class="cell acc"
 									href={resolve('/settings/catalogues/[service]', { service: a.service })}
-									data-sveltekit-reload>SIGN IN →</a
+									data-sveltekit-reload>{m.cloud_sign_in()}</a
 								>
 							{/if}
 						{/if}
 					</div>
 				</div>
-				{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+				{#if !phone.current}<div class="scope">
+						<span class="sa quiet">{m.settings_scope_all()}</span>
+					</div>{/if}
 			</div>
 		{/if}
 	{/if}
@@ -2070,10 +2148,12 @@
 				</form>
 				<div class="meta">{row.meta}</div>
 				{#if phone.current}<div class="scope inline">
-						<span class="sa quiet">ALL DEVICES</span>
+						<span class="sa quiet">{m.settings_scope_all()}</span>
 					</div>{/if}
 			</div>
-			{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+			{#if !phone.current}<div class="scope">
+					<span class="sa quiet">{m.settings_scope_all()}</span>
+				</div>{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -2105,7 +2185,9 @@
 				<span class="cell acc">{m.name_extensions()} →</span>
 			</a>
 		</div>
-		{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+		{#if !phone.current}<div class="scope">
+				<span class="sa quiet">{m.settings_scope_all()}</span>
+			</div>{/if}
 	</div>
 {/snippet}
 
@@ -2126,7 +2208,9 @@
 				<span class="cell acc">CHEERPJ ↗</span>
 			</a>
 		</div>
-		{#if !phone.current}<div class="scope"><span class="sa quiet">ALL DEVICES</span></div>{/if}
+		{#if !phone.current}<div class="scope">
+				<span class="sa quiet">{m.settings_scope_all()}</span>
+			</div>{/if}
 	</div>
 {/snippet}
 
@@ -2148,7 +2232,7 @@
 					use:enhance={webviewPost}
 					class="wifi-seg"
 					role="group"
-					aria-label="The engine's WebView"
+					aria-label={m.settings_webview_aria()}
 				>
 					<button name="on" value="off" aria-pressed={!on} disabled={webviewBusy || lan || off}
 						>{!on && v.restarting ? m.settings_off_restarting() : m.settings_off()}</button
@@ -2171,9 +2255,7 @@
 			     to give, and THIS PHONE lends its own. -->
 			{#if data.edition === 'self'}
 				<div class="wifi-meta">
-					FOR THE FEW EXTENSIONS THAT NEED A BROWSER · CHROMIUM 111, ABOUT {CHROMIUM_MB} MB, DOWNLOADED
-					THE FIRST TIME ONE DOES · IT RUNS THEIR SITES' SCRIPTS WITHOUT A SANDBOX, SO IT STAYS OFF UNLESS
-					TURNED ON HERE
+					{m.settings_chromium_meta({ mb: String(CHROMIUM_MB) })}
 				</div>
 				<div class="wifi-strip">
 					<div>
@@ -2182,14 +2264,18 @@
 					</div>
 					<div class="wv-size">
 						<div class="wv-size-text">
-							<div class="sk">ON DISK</div>
+							<div class="sk">{m.settings_on_disk()}</div>
 							<div class="sv">
-								{v.chromium.bytes === null ? 'NOT DOWNLOADED' : sizeWords(v.chromium.bytes)}
+								{v.chromium.bytes === null
+									? m.settings_not_downloaded()
+									: sizeWords(v.chromium.bytes)}
 							</div>
 						</div>
 						{#if removable}
 							<form method="POST" action="?/removeChromium" use:enhance={webviewPost}>
-								<button class="cell" disabled={webviewBusy || lan || off}>REMOVE</button>
+								<button class="cell" disabled={webviewBusy || lan || off}
+									>{m.settings_remove()}</button
+								>
 							</form>
 						{/if}
 					</div>
@@ -2200,8 +2286,8 @@
 			{/if}
 		</div>
 		{#if !phone.current && data.edition === 'self'}<div class="scope wifi-scope">
-				<span class="sa">THIS COMPUTER</span>
-				<span class="sb2">OFF UNTIL TURNED ON HERE</span>
+				<span class="sa">{m.settings_this_computer()}</span>
+				<span class="sb2">{m.settings_off_until_on()}</span>
 			</div>{/if}
 	</div>
 {/snippet}
@@ -2212,9 +2298,10 @@
 		<button
 			type="button"
 			class="label ask"
-			aria-label="Help: updates"
+			aria-label={m.settings_help_updates_aria()}
 			aria-expanded={helpAt?.part === 'shows'}
-			onclick={() => (helpAt = { topic: 'updates', part: 'shows' })}>UPDATES<HelpMark /></button
+			onclick={() => (helpAt = { topic: 'updates', part: 'shows' })}
+			>{m.name_updates_section()}<HelpMark /></button
 		>
 		<div class="ctl">
 			<div class="acct-body">
@@ -2225,36 +2312,30 @@
 					</div>
 				</div>
 				<button type="button" class="cell" disabled={checkingUpdates || busy} onclick={checkUpdates}
-					>{checkingUpdates ? 'CHECKING' : 'CHECK'}</button
+					>{checkingUpdates ? m.update_app_checking() : m.settings_check()}</button
 				>
 				{#if u.available && u.how === 'install'}
 					<button type="button" class="cell acc" disabled={busy} onclick={installUpdate}
-						>UPDATE</button
+						>{m.settings_update()}</button
 					>
 				{:else if u.available && u.download}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the release host, not a route -->
-					<a class="cell acc" href={u.download}>DOWNLOAD</a>
+					<a class="cell acc" href={u.download}>{m.settings_download()}</a>
 				{/if}
 			</div>
 		</div>
 		{#if !phone.current}<div class="scope">
-				<span class="sa">FROM TSUNDOKU'S RELEASES</span>
+				<span class="sa">{m.settings_from_releases()}</span>
 			</div>{/if}
 	</div>
 	{#if u.available}
 		<div class="pw-form">
-			<div class="pw-l">WHAT'S NEW IN {u.available.version}</div>
+			<div class="pw-l">{m.settings_whats_new_in({ version: u.available.version })}</div>
 			<p class="pw-p notes">{u.available.notes}</p>
 			{#if u.how === 'install'}
-				<p class="pw-p">
-					UPDATE downloads it, checks it was signed by tsundoku's release key, and installs it:
-					tsundoku closes for a minute and opens again. Your library stays as it is.
-				</p>
+				<p class="pw-p">{m.settings_update_install_say()}</p>
 			{:else}
-				<p class="pw-p">
-					DOWNLOAD it, unpack it beside this one, and start tsundoku from the new folder. Your
-					library stays where it is; delete the old folder once the new one runs.
-				</p>
+				<p class="pw-p">{m.settings_update_download_say()}</p>
 			{/if}
 		</div>
 	{/if}
@@ -2274,11 +2355,11 @@
 					<div class="meta" class:alert={offer || a.phase === 'error'}>{appLine(a, when)}</div>
 				</div>
 				<button type="button" class="cell" disabled={busy} onclick={() => appUpdater.check()}
-					>{a.phase === 'checking' ? 'CHECKING' : 'CHECK'}</button
+					>{a.phase === 'checking' ? m.update_app_checking() : m.settings_check()}</button
 				>
 				{#if offer || retry}
 					<button type="button" class="cell acc" onclick={() => appUpdater.start()}
-						>{retry ? 'TRY AGAIN' : 'UPDATE'}</button
+						>{retry ? m.update_try_again() : m.settings_update()}</button
 					>
 				{/if}
 			</div>
@@ -2286,7 +2367,7 @@
 	</div>
 	{#if offer}
 		<div class="pw-form">
-			<div class="pw-l">WHAT'S NEW IN {a.version}</div>
+			<div class="pw-l">{m.settings_whats_new_in({ version: a.version ?? '' })}</div>
 			<p class="pw-p notes">{a.notes}</p>
 			<p class="pw-p">{m.update_app_say()}</p>
 		</div>
@@ -2296,17 +2377,17 @@
 {#snippet signIn(si: { kind: 'password' | 'none'; local: boolean; min: number })}
 	<!-- A friend's sign-in (doc/SIGN-IN.md): the workstation signs in with its token and has no row. -->
 	<div class="row device">
-		<div class="label">PASSWORD</div>
+		<div class="label">{m.settings_password()}</div>
 		<div class="ctl">
 			<div class="acct-body">
 				<div class="who">
-					<div class="name">{si.kind === 'password' ? 'SET' : 'NONE'}</div>
+					<div class="name">
+						{si.kind === 'password' ? m.settings_pw_state_set() : m.settings_pw_state_none()}
+					</div>
 					<div class="meta" class:alert={!!form?.password}>
 						{form?.password?.toUpperCase() ??
 							form?.passwordDone ??
-							(si.kind === 'password'
-								? 'NEEDED TO SIGN IN, ON THIS COMPUTER AND ANY OTHER'
-								: 'ANYONE AT THIS COMPUTER OPENS TSUNDOKU · OVER WI-FI, ONLY A CODE SIGNS IN')}
+							(si.kind === 'password' ? m.settings_password_needed() : m.settings_password_open())}
 					</div>
 				</div>
 				<button
@@ -2315,7 +2396,7 @@
 					class:acc={pw === 'set'}
 					aria-expanded={pw === 'set'}
 					onclick={() => (pw = pw === 'set' ? null : 'set')}
-					>{si.kind === 'password' ? 'CHANGE' : 'SET'}</button
+					>{si.kind === 'password' ? m.settings_change() : m.settings_set()}</button
 				>
 				{#if si.kind === 'password' && si.local}
 					<button
@@ -2323,13 +2404,13 @@
 						class="cell"
 						class:acc={pw === 'remove'}
 						aria-expanded={pw === 'remove'}
-						onclick={() => (pw = pw === 'remove' ? null : 'remove')}>REMOVE</button
+						onclick={() => (pw = pw === 'remove' ? null : 'remove')}>{m.settings_remove()}</button
 					>
 				{/if}
 			</div>
 		</div>
 		{#if !phone.current}<div class="scope">
-				<span class="sa">KEPT ON THIS COMPUTER</span>
+				<span class="sa">{m.settings_kept_here()}</span>
 			</div>{/if}
 	</div>
 	{#if pw}
@@ -2344,7 +2425,7 @@
 				}}
 		>
 			{#if si.kind === 'password'}
-				<label class="pw-l" for="pw-current">CURRENT PASSWORD</label>
+				<label class="pw-l" for="pw-current">{m.settings_current_password()}</label>
 				<input
 					id="pw-current"
 					name="current"
@@ -2354,7 +2435,7 @@
 				/>
 			{/if}
 			{#if pw === 'set'}
-				<label class="pw-l" for="pw-new">NEW PASSWORD</label>
+				<label class="pw-l" for="pw-new">{m.settings_new_password()}</label>
 				<input
 					id="pw-new"
 					name="password"
@@ -2363,19 +2444,16 @@
 					minlength={si.min}
 					required
 				/>
-				<label class="pw-l" for="pw-again">AGAIN</label>
+				<label class="pw-l" for="pw-again">{m.setup_again_label()}</label>
 				<input id="pw-again" name="again" type="password" autocomplete="new-password" required />
-				<p class="pw-p">Every other browser signed in to tsundoku will have to sign in again.</p>
+				<p class="pw-p">{m.settings_password_others()}</p>
 				<button type="submit" class="pw-go"
-					>{si.kind === 'password' ? 'CHANGE PASSWORD' : 'SET PASSWORD'}</button
+					>{si.kind === 'password' ? m.settings_change_password() : m.setup_set_password()}</button
 				>
 			{:else}
-				<p class="pw-p">
-					Anyone who uses this computer will open tsundoku, and everything in it, without signing
-					in. Nothing else can reach it while there's no password.
-				</p>
+				<p class="pw-p">{m.settings_password_remove_say()}</p>
 				<input type="hidden" name="sure" value="yes" />
-				<button type="submit" class="pw-go">YES, REMOVE THE PASSWORD</button>
+				<button type="submit" class="pw-go">{m.settings_password_remove_go()}</button>
 			{/if}
 		</form>
 	{/if}
@@ -2745,21 +2823,19 @@
 		<button
 			type="button"
 			class="label ask"
-			aria-label="Help: a report"
+			aria-label={m.settings_help_report_aria()}
 			aria-expanded={helpAt?.part === 'save'}
-			onclick={() => (helpAt = { topic: 'report', part: 'save' })}>REPORT<HelpMark /></button
+			onclick={() => (helpAt = { topic: 'report', part: 'save' })}
+			>{m.settings_report()}<HelpMark /></button
 		>
 		<div class="ctl">
 			<div class="acct-body">
 				<div class="who">
-					<div class="name">For when something breaks</div>
-					<div class="meta">
-						LOGS AND VERSIONS IN ONE FILE TO SEND · NOTHING YOU'VE HIDDEN, NO PASSWORDS OR TOKENS ·
-						NEVER SENT BY ITSELF
-					</div>
+					<div class="name">{m.settings_report_name()}</div>
+					<div class="meta">{m.settings_report_meta()}</div>
 				</div>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a download, not a route -->
-				<a class="cell" href="/api/report" download>SAVE</a>
+				<a class="cell" href="/api/report" download>{m.settings_save()}</a>
 			</div>
 		</div>
 		{#if !phone.current}<div class="scope">
@@ -2775,19 +2851,16 @@
 			<button
 				type="button"
 				class="label top ask"
-				aria-label="Help: Wi-Fi"
+				aria-label={m.settings_help_wifi_aria()}
 				aria-expanded={helpAt?.part === 'wifi'}
 				onclick={() => (helpAt = { topic: 'phone', part: 'wifi' })}>WI-FI<HelpMark /></button
 			>
 			<div class="ctl col">
-				<div class="wifi-value">{w.on ? 'ON' : 'OFF'}</div>
-				<div class="wifi-meta">
-					SWITCHED ON THE COMPUTER, WHERE ITS CODE IS SHOWN · OVER WI-FI THIS PHONE CAN'T INSTALL
-					THE APP, KEEP CHAPTERS, KEEP THE SCREEN AWAKE OR CHECK A FINGERPRINT
-				</div>
+				<div class="wifi-value">{w.on ? m.settings_on() : m.settings_off()}</div>
+				<div class="wifi-meta">{m.settings_wifi_lan_meta()}</div>
 			</div>
 			{#if !phone.current}<div class="scope wifi-scope">
-					<span class="sa">SET ON THE COMPUTER ONLY</span>
+					<span class="sa">{m.settings_set_on_computer()}</span>
 				</div>{/if}
 		</div>
 	{:else}
@@ -2797,46 +2870,43 @@
 			<button
 				type="button"
 				class="label top ask"
-				aria-label="Help: Wi-Fi"
+				aria-label={m.settings_help_wifi_aria()}
 				aria-expanded={helpAt?.part === 'wifi'}
 				onclick={() => (helpAt = { topic: 'phone', part: 'wifi' })}>WI-FI<HelpMark /></button
 			>
 			<div class="ctl col">
-				<div class="wifi-seg" role="group" aria-label="Other devices on this Wi-Fi">
+				<div class="wifi-seg" role="group" aria-label={m.settings_wifi_aria()}>
 					<button
 						type="button"
 						aria-pressed={!on}
 						disabled={wifiBusy}
-						onclick={() => w.on && wifiPost('off')}>OFF</button
+						onclick={() => w.on && wifiPost('off')}>{m.settings_off()}</button
 					>
 					<button
 						type="button"
 						aria-pressed={on}
 						disabled={wifiBusy || w.reach === 'public'}
 						onclick={() => !w.on && wifiPost('on')}
-						>{starting || (wifiBusy && !w.on) ? 'ON · STARTING…' : 'ON'}</button
+						>{starting || (wifiBusy && !w.on) ? m.settings_on_starting() : m.settings_on()}</button
 					>
 				</div>
 				<div class="wifi-meta" class:loud={w.reach === 'public'}>{wifiMeta(w)}</div>
 				{#if w.reach !== 'public'}
 					<div class="wifi-strip">
 						<div>
-							<div class="sk">ON THE PHONE</div>
-							<div class="sv">READING · BROWSING · SEARCH · DOWNLOADS · EVERY SETTING</div>
+							<div class="sk">{m.settings_on_the_phone()}</div>
+							<div class="sv">{m.settings_on_the_phone_v()}</div>
 						</div>
 						<div>
-							<div class="sk">NOT OVER WI-FI</div>
-							<div class="sv">
-								INSTALLING AS AN APP · OFFLINE CHAPTERS · SCREEN KEPT AWAKE · FINGERPRINT CHECKS ·
-								TAILSCALE GIVES ALL OF IT: SEE THE README
-							</div>
+							<div class="sk">{m.settings_not_over_wifi()}</div>
+							<div class="sv">{m.settings_not_over_wifi_v()}</div>
 						</div>
 					</div>
 				{/if}
 			</div>
 			{#if !phone.current}<div class="scope wifi-scope">
-					<span class="sa">THIS COMPUTER</span>
-					<span class="sb2">SET HERE ONLY, NEVER FROM A PHONE</span>
+					<span class="sa">{m.settings_this_computer()}</span>
+					<span class="sb2">{m.settings_set_here_only()}</span>
 				</div>{/if}
 		</div>
 		{#if on}
@@ -2855,12 +2925,12 @@
 	{@const live = !!t && tvLive(t)}
 	{@const mins = t ? tvMinutes(t) : 0}
 	<div class="row wifi">
-		<div class="label top">THE APP</div>
+		<div class="label top">{m.settings_the_app()}</div>
 		<div class="ctl col">
 			<div class="pair-tv">
-				<div class="pk ink">FOR THE APP · SIX DIGITS</div>
+				<div class="pk ink">{m.settings_for_the_app()}</div>
 				{#if t && live}
-					<div class="tvcode" aria-label="Pairing code for the app">
+					<div class="tvcode" aria-label={m.settings_app_code_aria()}>
 						<span>{t.code.slice(0, 3)}</span><span>{t.code.slice(3)}</span>
 					</div>
 				{:else if !t}
@@ -2869,45 +2939,47 @@
 					<!-- Used, burned (the refresh reads the code as it is), or
 					     past its time by the server or by this page's own clock. -->
 					<div class="tvcode dim">
-						{t.state === 'used' ? '✓ USED' : t.state === 'burned' ? 'BURNED' : 'EXPIRED'}
+						{t.state === 'used'
+							? m.settings_code_used()
+							: t.state === 'burned'
+								? m.settings_code_burned()
+								: m.settings_code_expired()}
 					</div>
 				{/if}
-				<div class="pnote">
-					TYPE THE WHOLE ADDRESS IN THE APP ON A TV, PHONE OR TABLET, THEN THESE SIX
-				</div>
+				<div class="pnote">{m.settings_tv_note()}</div>
 				{#if data.appOrigin}
 					<div class="whole">
-						<span class="pk">THE WHOLE ADDRESS</span><span class="wa">{data.appOrigin}</span>
+						<span class="pk">{m.settings_whole_address()}</span><span class="wa"
+							>{data.appOrigin}</span
+						>
 					</div>
 				{/if}
 				{#if live}
 					<div class="tvline ink">
-						{mins > 0
-							? `GOOD FOR ${mins} MIN · ONE DEVICE, ONCE`
-							: 'UNDER A MINUTE LEFT · ONE DEVICE, ONCE'}
+						{`${mins > 0 ? m.settings_good_for({ n: String(mins) }) : m.settings_under_a_minute()} · ${m.settings_one_device_once()}`}
 					</div>
 				{:else if t?.state === 'used'}
-					<div class="tvline">✓ USED · ONE DEVICE, ONCE</div>
+					<div class="tvline">{m.settings_code_used()} · {m.settings_one_device_once()}</div>
 				{:else if t?.state === 'burned'}
-					<div class="tvline">NO TRIES LEFT · MAKE A NEW CODE</div>
+					<div class="tvline">{m.settings_no_tries_left()} · {m.settings_make_new_code()}</div>
 				{:else if !t}
 					<!-- No code at all, which is not an expired one: the server's
 					     memory after a restart, until a visit, NEW CODE or a TV makes one. -->
-					<div class="tvline">NO CODE YET · MAKE A NEW CODE</div>
+					<div class="tvline">{m.settings_no_code_yet()} · {m.settings_make_new_code()}</div>
 				{:else}
-					<div class="tvline">EXPIRED · MAKE A NEW CODE</div>
+					<div class="tvline">{m.settings_code_expired()} · {m.settings_make_new_code()}</div>
 				{/if}
 			</div>
 			<div class="pair-foot">
-				<div class="pf" class:ink={live}>FIVE WRONG TRIES BURN IT</div>
+				<div class="pf" class:ink={live}>{m.settings_burn_it()}</div>
 				<button type="button" class="new" class:acc={!live} disabled={tvBusy} onclick={newTvCode}
-					>NEW CODE</button
+					>{m.settings_new_code()}</button
 				>
 			</div>
 		</div>
 		{#if !phone.current}<div class="scope wifi-scope">
-				<span class="sa">THIS COMPUTER</span>
-				<span class="sb2">SET HERE ONLY, NEVER FROM A PHONE</span>
+				<span class="sa">{m.settings_this_computer()}</span>
+				<span class="sb2">{m.settings_set_here_only()}</span>
 			</div>{/if}
 	</div>
 {/snippet}
@@ -2920,21 +2992,20 @@
 	{@const c = w.code}
 	{@const noAddr = !starting && w.reach === 'none'}
 	{@const ready = !starting && !noAddr}
-	<div class="pair" aria-label="Pairing">
+	<div class="pair" aria-label={m.settings_pairing_aria()}>
 		{#if w.changed}
 			<div class="pair-band" role="status">
-				<div class="pa">THE ADDRESS CHANGED · {w.changed.from} → {w.changed.to}</div>
-				<div class="pb">
-					THE ROUTER GAVE THIS COMPUTER A NEW ONE · DEVICES PAIRED AT THE OLD ONE FIND NOTHING
-					THERE: PAIR THEM AGAIN
+				<div class="pa">
+					{m.settings_address_changed({ from: w.changed.from, to: w.changed.to })}
 				</div>
+				<div class="pb">{m.settings_address_changed_b()}</div>
 			</div>
 		{/if}
 		{#if w.phone && ready}
 			<div class="pair-addr">
-				<div class="pk">THIS COMPUTER'S ADDRESS</div>
+				<div class="pk">{m.settings_computer_address()}</div>
 				<div class="paddr">{w.phone.replace(/^https?:\/\//, '')}</div>
-				<div class="pnote">THE APP TAKES ITS LAST NUMBER · A BROWSER TAKES ALL OF IT</div>
+				<div class="pnote">{m.settings_address_note()}</div>
 			</div>
 		{/if}
 		<div class="pair-main" class:one={!(w.tv && ready)}>
@@ -2942,97 +3013,96 @@
 				<!-- The digits typed in tsundoku's own app, on a TV, a phone or a
 				     tablet (doc/TV.md, doc/ANDROID.md). -->
 				<div class="pair-tv">
-					<div class="pk ink">FOR THE APP · SIX DIGITS</div>
+					<div class="pk ink">{m.settings_for_the_app()}</div>
 					{#if w.tv.state === 'live'}
-						<div class="tvcode" aria-label="Pairing code for the app">
+						<div class="tvcode" aria-label={m.settings_app_code_aria()}>
 							<span>{w.tv.code.slice(0, 3)}</span><span>{w.tv.code.slice(3)}</span>
 						</div>
 					{:else}
 						<!-- The poll reads the code as it is: a burned one stays
 						     BURNED until NEW CODES, as on the DEVICES row. -->
 						<div class="tvcode dim">
-							{w.tv.state === 'used' ? '✓ USED' : w.tv.state === 'burned' ? 'BURNED' : 'EXPIRED'}
+							{w.tv.state === 'used'
+								? m.settings_code_used()
+								: w.tv.state === 'burned'
+									? m.settings_code_burned()
+									: m.settings_code_expired()}
 						</div>
 					{/if}
-					<div class="ph">Typed in tsundoku's own app, on a TV, a phone or a tablet</div>
-					<div class="pnote">
-						THE ADDRESS'S LAST NUMBER, THEN THESE SIX · FIVE WRONG TRIES BURN THEM
-					</div>
+					<div class="ph">{m.settings_typed_in_app()}</div>
+					<div class="pnote">{m.settings_app_digits_note()}</div>
 					{#if w.tv.state === 'live'}
-						<div class="tvline ink">GOOD FOR {w.tv.minutes} MIN · ONE DEVICE, ONCE</div>
+						<div class="tvline ink">
+							{m.settings_good_for({ n: String(w.tv.minutes) })} · {m.settings_one_device_once()}
+						</div>
 					{:else if w.tv.state === 'used'}
-						<div class="tvline ink">✓ USED · ONE DEVICE, ONCE</div>
+						<div class="tvline ink">
+							{m.settings_code_used()} · {m.settings_one_device_once()}
+						</div>
 					{:else if w.tv.state === 'burned'}
-						<div class="tvline">NO TRIES LEFT · MAKE A NEW CODE</div>
+						<div class="tvline">{m.settings_no_tries_left()} · {m.settings_make_new_code()}</div>
 					{:else}
-						<div class="tvline">EXPIRED · MAKE A NEW CODE</div>
+						<div class="tvline">{m.settings_code_expired()} · {m.settings_make_new_code()}</div>
 					{/if}
 				</div>
 			{/if}
 			<div class="pair-code">
 				{#if c && c.state === 'live' && ready}
 					<div class="qr">
-						<QrCode text={c.url} size={150} label="Pairing code for a phone's browser" />
+						<QrCode text={c.url} size={150} label={m.settings_browser_code_aria()} />
 					</div>
 				{:else}
 					<div class="qr-empty">
 						<div class="ql">
 							{starting
-								? 'STARTING…'
+								? m.settings_starting_dots()
 								: noAddr
-									? 'NO ADDRESS'
+									? m.settings_no_address()
 									: c?.state === 'used'
-										? '✓ USED'
-										: 'EXPIRED'}
+										? m.settings_code_used()
+										: m.settings_code_expired()}
 						</div>
 						<div class="qs">
 							{starting
-								? 'THE CODE APPEARS HERE'
+								? m.settings_code_appears()
 								: noAddr
-									? 'STILL LOOKING'
+									? m.settings_still_looking()
 									: c?.state === 'used'
-										? 'ONE PHONE, ONCE'
-										: 'NOT SCANNED IN 10 MIN'}
+										? m.settings_one_phone_once()
+										: m.settings_not_scanned()}
 						</div>
 					</div>
 				{/if}
 				<div class="pair-text">
 					{#if starting && w.firstTime}
-						<div class="pk">WINDOWS WILL ASK, ONCE</div>
-						<div class="ph">A Windows window opens outside the browser</div>
-						<div class="pbody">
-							It may open behind this one: “Windows Defender Firewall has blocked some features of
-							this app”. Leave Private networks ticked and choose Allow access. It won't ask again.
-						</div>
+						<div class="pk">{m.settings_windows_asks()}</div>
+						<div class="ph">{m.settings_windows_window()}</div>
+						<div class="pbody">{m.settings_windows_body()}</div>
 					{:else if starting}
-						<div class="pk">STARTING</div>
-						<div class="ph">tsundoku starts listening on the Wi-Fi</div>
-						<div class="pbody">The codes appear here in a few seconds.</div>
+						<div class="pk">{m.settings_starting()}</div>
+						<div class="ph">{m.settings_starts_listening()}</div>
+						<div class="pbody">{m.settings_codes_soon()}</div>
 					{:else if noAddr}
-						<div class="pk">NO HOME-NETWORK ADDRESS</div>
-						<div class="ph">This computer isn't on a Wi-Fi right now</div>
-						<div class="pbody">
-							Connect it to the Wi-Fi the phone uses, or by cable to the router. It keeps looking,
-							and the codes appear here by themselves.
-						</div>
+						<div class="pk">{m.settings_no_home_address()}</div>
+						<div class="ph">{m.settings_not_on_wifi()}</div>
+						<div class="pbody">{m.settings_not_on_wifi_body()}</div>
 					{:else if c?.state === 'used'}
-						<div class="pk ink">✓ SIGNED IN · {when(c.usedAt ?? Date.now())}</div>
-						<div class="ph">{c.usedBy}</div>
-						<div class="pbody">
-							It's in the list below. For another phone's browser, make new codes.
+						<div class="pk ink">
+							{m.settings_signed_in_when({ when: when(c.usedAt ?? Date.now()) })}
 						</div>
+						<div class="ph">{c.usedBy}</div>
+						<div class="pbody">{m.settings_in_list_below()}</div>
 					{:else if c?.state === 'expired'}
-						<div class="pk">EXPIRED</div>
-						<div class="ph">This code went unscanned for 10 minutes</div>
-						<div class="pbody">Make new ones, then scan it with the phone within 10 minutes.</div>
+						<div class="pk">{m.settings_code_expired()}</div>
+						<div class="ph">{m.settings_code_unscanned()}</div>
+						<div class="pbody">{m.settings_make_new_ones()}</div>
 					{:else}
-						<div class="pk">FOR A BROWSER · THE PHONE'S CAMERA</div>
-						<div class="ph">Opens tsundoku in the phone's browser, signed in</div>
+						<div class="pk">{m.settings_for_a_browser()}</div>
+						<div class="ph">{m.settings_opens_signed_in()}</div>
 						<div class="pbody">
-							For a phone without the app. Typing the address in its browser opens the sign-in page
-							instead{data.signIn?.kind === 'password'
-								? ', where your password signs in, as here'
-								: ''}.
+							{data.signIn?.kind === 'password'
+								? m.settings_browser_body_password()
+								: m.settings_browser_body()}
 						</div>
 					{/if}
 				</div>
@@ -3041,19 +3111,21 @@
 		<div class="pair-foot">
 			<div class="pf" class:ink={ready && c?.state === 'live' && (!w.tv || w.tv.state === 'live')}>
 				{starting
-					? 'A FEW SECONDS'
+					? m.settings_a_few_seconds()
 					: noAddr
-						? 'LOOKING · CHECKED JUST NOW'
+						? m.settings_looking_now()
 						: w.tv && w.tv.state !== 'live'
-							? "THE APP'S DIGITS ARE " +
-								(w.tv.state === 'used' ? 'USED' : w.tv.state === 'burned' ? 'BURNED' : 'EXPIRED') +
-								' · NEW CODES MAKES BOTH AGAIN'
+							? w.tv.state === 'used'
+								? m.settings_app_digits_used()
+								: w.tv.state === 'burned'
+									? m.settings_app_digits_burned()
+									: m.settings_app_digits_expired()
 							: c?.state === 'used'
-								? "THE BROWSER'S CODE IS USED · NEW CODES MAKES BOTH AGAIN"
+								? m.settings_browser_code_used()
 								: c?.state === 'expired'
-									? 'CODES LAST 10 MIN'
+									? m.settings_codes_last()
 									: c
-										? `${c.minutes > 0 ? `GOOD FOR ${c.minutes} MIN` : 'UNDER A MINUTE LEFT'} · EACH SIGNS IN ONE DEVICE, ONCE`
+										? `${c.minutes > 0 ? m.settings_good_for({ n: String(c.minutes) }) : m.settings_under_a_minute()} · ${m.settings_each_signs_in()}`
 										: ''}
 			</div>
 			{#if ready}
@@ -3062,7 +3134,7 @@
 					class="new"
 					class:acc={c?.state !== 'live' || (!!w.tv && w.tv.state !== 'live')}
 					disabled={wifiBusy}
-					onclick={() => wifiPost('code')}>NEW CODES</button
+					onclick={() => wifiPost('code')}>{m.settings_new_codes()}</button
 				>
 			{/if}
 		</div>
