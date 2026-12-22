@@ -46,9 +46,9 @@ pairs, **98 the same book** (69 likely, 24 maybe, 5 in two languages). Page
 distances split cleanly: the same page lands at 0–12 bits, a different one at
 23 and up.
 
-**Our covers' line, 10 bits, was measured on made-up covers**, since no real
-library was at hand: 300 drawn ones, each made smaller, re-encoded as JPEG and
-WebP, brightened, scanned grey and cropped.
+**Our covers' line, 10 bits, was first measured on made-up covers**: 300 drawn
+ones, each made smaller, re-encoded as JPEG and WebP, brightened, scanned grey
+and cropped.
 
 | What the other copy is   | 8 bits or fewer | 10 or fewer | 12 or fewer |
 | ------------------------ | --------------- | ----------- | ----------- |
@@ -57,6 +57,18 @@ WebP, brightened, scanned grey and cropped.
 | cropped 2%               | 93%             | 98%         | 100%        |
 | cropped 5%               | 35%             | 57%         | 76%         |
 | another cover (44,850)   | none            | none        | 1 pair      |
+
+On a real library of 6,942 books, the pairs already decided left out, that line
+gives 780 pairs, and Hentoid's own hash 16 more, none of them the same book. Every pair's pages were lined up:
+**671 are the same book**, 1,192 books in 565 groups, nearly all of two.
+
+| Bits between the covers | Pairs | The same book |
+| ----------------------- | ----- | ------------- |
+| 0–3                     | 587   | 559 (95%)     |
+| 4–7                     | 112   | 82 (73%)      |
+| 8–10                    | 81    | 30 (37%)      |
+
+Past it the pairs climb fast (84 at 11 bits, 164 at 12, 421 at 13).
 
 A line too loose costs time and never a wrong pair: the pages still settle it
 (`sameBook`).
@@ -81,6 +93,32 @@ time**, once a scan: no hash is stored for it, because its file may be whole or
 its folder allowed by then. (It was stored as an empty hash and never tried
 again; an empty one still in `page_hashes` counts as none.) Lining them up again is cheap and follows any change in how pages
 are matched. It logs counts, never titles.
+
+### A book with no language
+
+A pair is offered as a fold, never a delete, only when both books say their
+language. One that says none reads as a copy, so before the pairs are looked
+for, `fillLanguages` (`src/lib/server/gallery-language.ts`; the rule is pure, in
+`src/lib/library/gallery-language.ts`) gives it the language of **another copy of
+the same gallery**:
+
+- the gallery's number is the same: from Hentoid's address, an extension's
+  `/g/1002/`, or the `[1002]` ending a downloaded folder's name;
+- the title agrees too (one holds the other, brackets aside) and the page count
+  within two, because a folder doesn't name its site and two sites can use one
+  number;
+- the copies that match all say one language. Two that disagree settle nothing.
+
+**Never from a book that only looks alike**: a translation has the same drawings.
+A book no copy speaks for stays without a language, since a wrong one is worse
+than none.
+
+It is written as a `language:` tag, as Hentoid's books have, and noted in
+`language_found` (migration 101) with the gallery's number. A book is filled
+once, so a tag the reader takes off doesn't come back, and a language found this
+way is never evidence for another book. The note goes in a library file with its
+book ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)), so both still hold in another library. A book in a series of books is left
+alone: its tag is on the series too, where it would speak for the others.
 
 ### In the web edition
 
@@ -263,6 +301,9 @@ reveal off, a pair with a hidden book isn't in any list or count.
   same ones comparing each with every other finds),
   pages lined up, the rules of the pick, fold and confidence, carry-over, same
   book or alike covers.
+- `tests/gallery-language.spec.ts` and `tests/gallery-language-db.spec.ts`: the
+  gallery's number in each shape, what must agree, and that a pair turns into a
+  fold, a tag taken off stays off, and a series of books is left alone.
 - `tests/dupes-script-db.spec.ts`: `yarn run dupes`, run as its own process over
   more covers than an import's pass, leaves none unhashed.
 - `tests/dupes-db.spec.ts`: hidden pairs hidden, finding again from the

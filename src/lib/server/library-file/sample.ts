@@ -374,6 +374,13 @@ export function sampleLibrary(db: Database.Database, { hidden, area, covers }: O
 		});
 		insert('entry_tags', { entry_id: twin, tag_id: tagId('', 'raw') });
 		insert('entry_former_urls', { entry_id: h1, former_url: '/old/1', left_at: T0 });
+		insert('language_found', {
+			entry_id: h1,
+			language: 'english',
+			how: 'copy',
+			gallery: '1002',
+			at: T0
+		});
 		db.prepare(`UPDATE series SET cover_entry = ? WHERE id = ?`).run(h1, harbour);
 		insert('series_links', {
 			series_id: harbour,

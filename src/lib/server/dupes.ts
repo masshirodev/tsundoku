@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import type { ReadStream } from 'node:fs';
 import { getDb } from './db.ts';
+import { fillLanguages } from './gallery-language.ts';
 import { VISIBLE_SQL } from './visibility.ts';
 import { manifest, readPage } from './pages/index.ts';
 import { EngineError } from './engine/client.ts';
@@ -267,6 +268,9 @@ export async function findDuplicates(
 ): Promise<{ pairs: number; hashed: number }> {
 	const db = getDb();
 	const log = o.log ?? (() => {});
+	// Before the pairs: two languages are a fold, and a book that says none reads as a copy.
+	const filled = fillLanguages(o.now);
+	if (filled) log(`dupes: ${filled} books given their gallery's language`);
 	const left = await hashCovers(o.covers ?? COVERS_PER_PASS);
 	if (left) log(`dupes: ${left} covers not hashed yet`);
 	const hashesOf = (hash: string, join = '') =>

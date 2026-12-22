@@ -1016,7 +1016,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(100);
+		expect(db.pragma('user_version', { simple: true })).toBe(101);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1498,7 +1498,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(100);
+		expect(conn.pragma('user_version', { simple: true })).toBe(101);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1679,7 +1679,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(100);
+		expect(conn.pragma('user_version', { simple: true })).toBe(101);
 	});
 });
 
@@ -1805,7 +1805,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(100);
+		expect(conn.pragma('user_version', { simple: true })).toBe(101);
 	});
 });
 
@@ -1918,7 +1918,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(100);
+		expect(conn.pragma('user_version', { simple: true })).toBe(101);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2081,11 +2081,27 @@ describe('migration 100: the id a device gives a reading event', () => {
 				.all('reading_events_client')
 		).toEqual(['reading_events_client']);
 	});
+});
 
+describe('migration 101: a language no importer gave a book', () => {
 	// The top migration's own block says it is the top; the next one moves this line.
 	it('is the top of a fresh database', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(100);
+		expect(conn.pragma('user_version', { simple: true })).toBe(101);
+	});
+
+	it('goes with its book', () => {
+		const conn = new Database(':memory:');
+		conn.pragma('foreign_keys = ON');
+		climb(conn);
+		conn.exec(`
+			INSERT INTO roots (id, name, path) VALUES (1, 'Books', '/books');
+			INSERT INTO series (id, root_id, title, kind, added_at) VALUES (1, 1, 'Paper Comet', 'doujin', 0);
+			INSERT INTO entries (id, series_id, position, label, added_at) VALUES (1, 1, 1, 'Book', 0);
+			INSERT INTO language_found (entry_id, language, how, gallery, at) VALUES (1, 'english', 'copy', '1002', 0);
+			DELETE FROM series;
+		`);
+		expect(conn.prepare(`SELECT COUNT(*) FROM language_found`).pluck().get()).toBe(0);
 	});
 });

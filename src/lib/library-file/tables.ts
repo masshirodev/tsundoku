@@ -351,6 +351,10 @@ export const TABLES = {
 		cols: { former_url: ref, left_at: time },
 		by: { entry_id: 'its entry’s record' }
 	},
+	language_found: {
+		cols: { language: text(200), how: oneOf(['copy'], 'copy'), gallery: text(200), at: time },
+		by: { entry_id: 'its entry’s record' }
+	},
 	opds_books: {
 		cols: {
 			stream: oneOf(['', 'pse', 'manifest'], ''),

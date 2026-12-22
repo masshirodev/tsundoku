@@ -88,7 +88,8 @@ export const SERIES_CHILDREN: readonly Child[] = [
 export const ENTRY_CHILDREN: readonly Child[] = [
 	{ as: 'origin', table: 'entry_origins' },
 	{ as: 'formerUrls', table: 'entry_former_urls', unique: ['former_url'], most: 5_000 },
-	{ as: 'opds', table: 'opds_books' }
+	{ as: 'opds', table: 'opds_books' },
+	{ as: 'languageFound', table: 'language_found' }
 ];
 
 const childShape = (children: readonly Child[]): Shape =>
