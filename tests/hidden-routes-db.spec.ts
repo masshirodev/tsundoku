@@ -43,6 +43,8 @@ const keepApi = await import('../src/routes/api/keep/series/[id]/+server');
 const workScreen = await import('../src/routes/work/[id]/+page.server');
 const addable = await import('../src/routes/work/[id]/addable/+server');
 const works = await import('$lib/server/works');
+const manage = await import('$lib/server/engine/manage');
+const plugins = await import('$lib/server/novels/plugins');
 
 type Found = Extract<Awaited<ReturnType<typeof checkServer>>, { kind: 'found' }>;
 const BASIC = { kind: 'basic' as const, user: OPDS_USER, password: OPDS_PASSWORD };
@@ -413,5 +415,65 @@ describe('the route guards', () => {
 			})
 		);
 		expect(page.value).toMatchObject({ parts: [{ seriesId: b.id }] });
+	});
+});
+
+describe('what reveal hides, asked in SQL', () => {
+	/** A Mihon series from source `src`, one chapter queued, hidden or not. */
+	function sourceSeries(key: string, url: string, hidden: boolean): number {
+		const db = getDb();
+		const root = db.prepare(`SELECT id FROM roots ORDER BY id LIMIT 1`).pluck().get() as number;
+		const id = db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, hidden, origin_key, path, added_at)
+				VALUES (?, ?, 'manga', ?, ?, '', 0) RETURNING id`
+			)
+			.pluck()
+			.get(root, url, hidden ? 1 : 0, key) as number;
+		const entry = db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, source_url, added_at)
+				VALUES (?, 1, 'Ch. 1', ?, 0) RETURNING id`
+			)
+			.pluck()
+			.get(id, `${url}/1`) as number;
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, queued_at) VALUES (?, ?, 1, 0)`
+		).run(entry, id);
+		return id;
+	}
+
+	it("counts an extension's series and queued chapters for REMOVE only as reveal shows them", async () => {
+		const db = getDb();
+		db.exec(
+			`DELETE FROM download_queue; DELETE FROM engine_sources; DELETE FROM engine_extensions;`
+		);
+		db.prepare(
+			`INSERT OR IGNORE INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://r/', 'Repo', 'f', 0)`
+		).run();
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
+			VALUES ('x.pkg', 1, 'Ext', 'manga', 1, '1.0', '1.4', ?, 0, 0, '')`
+		).run('x'.padEnd(64, '0'));
+		db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('901', 'x.pkg', 'Ext', 'en', '')`
+		).run();
+		sourceSeries('mihon:901:/seen', '/seen', false);
+		sourceSeries('mihon:901:/hidden', '/hidden', true);
+		expect(manage.removal('x.pkg', false)).toMatchObject({ series: 1, queued: 1 });
+		expect(manage.removal('x.pkg', true)).toMatchObject({ series: 2, queued: 2 });
+	});
+
+	it("counts a novel plugin's series for REMOVE only as reveal shows them", () => {
+		const db = getDb();
+		db.exec(`DELETE FROM novel_plugins;`);
+		db.prepare(
+			`INSERT INTO novel_plugins (id, name, site, lang, version, hash, installed_at, updated_at, failed)
+			VALUES ('plug', 'Plug', 'https://p/', 'en', '1.0.0', ?, 0, 0, '')`
+		).run('p'.repeat(64));
+		sourceSeries('lnreader:plug:/seen', '/seen', false);
+		sourceSeries('lnreader:plug:/hidden', '/hidden', true);
+		expect(plugins.pluginRemoval('plug', false)).toMatchObject({ series: 1 });
+		expect(plugins.pluginRemoval('plug', true)).toMatchObject({ series: 2 });
 	});
 });

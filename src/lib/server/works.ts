@@ -299,17 +299,16 @@ function factsOf(db: Database.Database, id: number): FactsRow | undefined {
 export type WorkVisibility = 'hidden' | 'visible' | 'mixed';
 
 function workVisibility(db: Database.Database, workId: number): WorkVisibility | null {
-	const rows = db
+	const { parts, hidden } = db
 		.prepare(
-			`SELECT ${HIDDEN_SQL} AS hidden
+			`SELECT COUNT(*) AS parts, COALESCE(SUM(${HIDDEN_SQL}), 0) AS hidden
 			FROM work_series ws JOIN series s ON s.id = ws.series_id JOIN roots r ON r.id = s.root_id
 			WHERE ws.work_id = ?`
 		)
-		.all(workId) as { hidden: number }[];
-	if (rows.length === 0) return null;
-	const hidden = rows.filter((r) => r.hidden !== 0).length;
+		.get(workId) as { parts: number; hidden: number };
+	if (parts === 0) return null;
 	if (hidden === 0) return 'visible';
-	return hidden === rows.length ? 'hidden' : 'mixed';
+	return hidden === parts ? 'hidden' : 'mixed';
 }
 
 /**
