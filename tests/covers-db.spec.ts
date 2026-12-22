@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // A cover's site is asked only when it's on the internet (net-guard.ts): the
 // test's sites are, and one host stands for a site aimed at the workstation.
@@ -33,7 +33,8 @@ const {
 	readCover,
 	readPageThumb,
 	refreshCovers,
-	refreshSeriesCover
+	refreshSeriesCover,
+	stopNewCoverTries
 } = await import('$lib/server/covers');
 const { samplePage } = await import('$lib/server/pages/sample');
 const { zip } = await import('./helpers/zip-writer');
@@ -102,6 +103,8 @@ const online = series({
 const bare = series({ title: 'Nothing', available: false });
 
 afterEach(() => {
+	// A new series whose site refused is asked again for an hour: not into the next case.
+	stopNewCoverTries();
 	vi.unstubAllGlobals();
 	on.edition = 'self';
 });
@@ -461,5 +464,330 @@ describe('covers the user chose, and a series of books’ first book', () => {
 		).run(a, id);
 		await refreshSeriesCover(id);
 		expect(key(id)).toBe(`book:${b}:p0`);
+	});
+});
+
+// Last in the file: its whole-library pass stamps every site's failure with
+// the fake clock's time, which the cases above, on their own `now`, would
+// read as a week not yet over.
+describe('a new series whose cover fails at ADD', () => {
+	const MIN = 60_000;
+	const site = (title: string) =>
+		series({ title, available: false, coverUrl: `https://ladder.example/covers/${title}.jpg` });
+	/** How often a fetch asked for one series' cover. */
+	const asks = (fetch: ReturnType<typeof vi.fn>, title: string) =>
+		fetch.mock.calls.filter((c) => String(c[0]).includes(`/${title}.jpg`)).length;
+	/** Its next try is waiting: the ladder's timer is the only one a finished try leaves. */
+	const waiting = () => vi.getTimerCount() === 1;
+	/** Real turns of the event loop until `done` holds: the fake timers stop only the clock. */
+	const until = async (done: () => boolean) => {
+		const end = performance.now() + 10_000;
+		while (!done()) {
+			if (performance.now() > end) throw new Error('it never happened');
+			await new Promise((turn) => setImmediate(turn));
+		}
+	};
+	/** A few real turns, for a "nothing more happens" to have had its chance. */
+	const turns = async (n = 50) => {
+		for (let i = 0; i < n; i++) await new Promise((turn) => setImmediate(turn));
+	};
+	const busy = () => new Response('busy', { status: 503 });
+	const picture = () =>
+		new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } });
+
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+	});
+	afterEach(() => {
+		stopNewCoverTries();
+		vi.useRealTimers();
+	});
+
+	for (const edition of ['self', 'web'] as const) {
+		it(`is asked again a minute later, and made, without the screen waiting (${edition})`, async () => {
+			on.edition = edition;
+			const title = `again-${edition}`;
+			const id = site(title);
+			let answers = false;
+			const fetch = vi.fn(async () => {
+				if (answers) return picture();
+				// A tab's own refusal throws; a server's site answers.
+				if (edition === 'web')
+					throw new TypeError('NetworkError when attempting to fetch resource.');
+				return busy();
+			});
+			vi.stubGlobal('fetch', fetch);
+			fetchNewCover(id);
+			await until(() => asks(fetch, title) === 1 && waiting());
+			// A tab's refusal costs the site nothing; a server's costs its week, for now.
+			expect(row(id).cover_failed_at === null).toBe(edition === 'web');
+			// The first pass is over: the screen doesn't wait for the tries.
+			expect(await coverComing(id)).toBe(false);
+			expect(await coverComing()).toBe(false);
+			answers = true;
+			await vi.advanceTimersByTimeAsync(MIN - 1);
+			expect(asks(fetch, title)).toBe(1);
+			await vi.advanceTimersByTimeAsync(1);
+			await until(() => row(id).cover_at !== null);
+			expect(asks(fetch, title)).toBe(2);
+			expect(row(id).cover_key).toBe(`url:https://ladder.example/covers/${title}.jpg`);
+			expect(row(id).cover_failed_at).toBeNull();
+			// Made: nothing more is asked.
+			await turns();
+			expect(vi.getTimerCount()).toBe(0);
+			await vi.advanceTimersByTimeAsync(24 * 60 * MIN);
+			expect(asks(fetch, title)).toBe(2);
+		});
+	}
+
+	it('asks a site that keeps failing four times in about 71 minutes, then leaves it for its week', async () => {
+		const id = site('refusing');
+		const fetch = vi.fn(async () => busy());
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'refusing') === 1 && waiting());
+		let last = 0;
+		for (const [wait, n] of [
+			[MIN, 2],
+			[10 * MIN, 3],
+			[60 * MIN, 4]
+		]) {
+			await vi.advanceTimersByTimeAsync(wait - 1);
+			expect(asks(fetch, 'refusing')).toBe(n - 1);
+			await vi.advanceTimersByTimeAsync(1);
+			last = Date.now();
+			await until(() => asks(fetch, 'refusing') === n && row(id).cover_failed_at === last);
+			if (n < 4) await until(waiting);
+		}
+		await turns();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(24 * 60 * MIN);
+		await refreshCovers({ ids: [id], remote: true });
+		expect(asks(fetch, 'refusing')).toBe(4);
+		// The week starts at the last try.
+		expect(row(id).cover_failed_at).toBe(last);
+	});
+
+	it('keeps the week for every pass but its own: START SCAN five minutes in asks nothing', async () => {
+		const id = site('scanned');
+		const other = site('scanned-other');
+		const fetch = vi.fn(async () => busy());
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'scanned') === 1 && waiting());
+		await vi.advanceTimersByTimeAsync(MIN);
+		await until(() => asks(fetch, 'scanned') === 2 && waiting());
+		await vi.advanceTimersByTimeAsync(4 * MIN);
+		await refreshCovers();
+		// The pass asked a site it had never asked, and not the one inside its week.
+		expect(asks(fetch, 'scanned-other')).toBe(1);
+		expect(asks(fetch, 'scanned')).toBe(2);
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(other);
+	});
+
+	it('asks nothing more once the series is gone (UNDO)', async () => {
+		const id = site('undone-later');
+		const fetch = vi.fn(async () => busy());
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'undone-later') === 1 && waiting());
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+		await vi.advanceTimersByTimeAsync(MIN);
+		await turns();
+		expect(asks(fetch, 'undone-later')).toBe(1);
+		// The try ran and scheduled no other.
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it('stops once a cover is chosen meanwhile', async () => {
+		mkdirSync(join(work, 'Chosen Later'), { recursive: true });
+		const id = series({
+			title: 'chosen-later',
+			path: join(work, 'Chosen Later'),
+			file: 'Chapter 1.cbz',
+			available: false,
+			coverUrl: 'https://ladder.example/covers/chosen-later.jpg'
+		});
+		const fetch = vi.fn(async () => busy());
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'chosen-later') === 1 && waiting());
+		// The chapter downloaded, and its first page chosen.
+		writeFileSync(
+			join(work, 'Chosen Later', 'Chapter 1.cbz'),
+			zip([{ name: '001.png', data: png }])
+		);
+		const entry = (
+			db.prepare(`SELECT id FROM entries WHERE series_id = ?`).get(id) as { id: number }
+		).id;
+		db.prepare(`UPDATE entries SET available = 1 WHERE id = ?`).run(entry);
+		db.prepare(`UPDATE series SET cover_entry = ?, cover_page = 0 WHERE id = ?`).run(entry, id);
+		await refreshSeriesCover(id);
+		expect(row(id).cover_key).toBe(`chosen:${entry}:0`);
+		await vi.advanceTimersByTimeAsync(MIN);
+		await turns();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(2 * 60 * MIN);
+		expect(asks(fetch, 'chosen-later')).toBe(1);
+		expect(row(id).cover_key).toBe(`chosen:${entry}:0`);
+	});
+
+	it('goes on over a first page a try makes, until the site’s own cover comes', async () => {
+		mkdirSync(join(work, 'Downloaded Later'), { recursive: true });
+		const id = series({
+			title: 'downloaded-later',
+			path: join(work, 'Downloaded Later'),
+			file: 'Chapter 1.cbz',
+			available: false,
+			coverUrl: 'https://ladder.example/covers/downloaded-later.jpg'
+		});
+		let answers = false;
+		const fetch = vi.fn(async () => (answers ? picture() : busy()));
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'downloaded-later') === 1 && waiting());
+		// Chapter 1 downloaded before the first try: a download makes no cover.
+		writeFileSync(
+			join(work, 'Downloaded Later', 'Chapter 1.cbz'),
+			zip([{ name: '001.png', data: png }])
+		);
+		db.prepare(`UPDATE entries SET available = 1 WHERE series_id = ?`).run(id);
+		await vi.advanceTimersByTimeAsync(MIN);
+		await until(() => asks(fetch, 'downloaded-later') === 2 && row(id).cover_key !== '');
+		// The site failed again, and its try made the first page as the stand-in.
+		expect(row(id).cover_key).toMatch(/^page:/);
+		await until(waiting);
+		answers = true;
+		await vi.advanceTimersByTimeAsync(10 * MIN);
+		await until(() => row(id).cover_key.startsWith('url:'));
+		expect(asks(fetch, 'downloaded-later')).toBe(3);
+		expect(row(id).cover_key).toBe('url:https://ladder.example/covers/downloaded-later.jpg');
+		expect(row(id).cover_failed_at).toBeNull();
+		await turns();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(24 * 60 * MIN);
+		expect(asks(fetch, 'downloaded-later')).toBe(3);
+	});
+
+	it('runs one ladder for a series added twice', async () => {
+		const id = site('twice');
+		const fetch = vi.fn(async () => busy());
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'twice') === 2 && waiting());
+		await vi.advanceTimersByTimeAsync(MIN);
+		await until(() => asks(fetch, 'twice') === 3 && waiting());
+		await vi.advanceTimersByTimeAsync(10 * MIN);
+		await until(() => asks(fetch, 'twice') === 4 && waiting());
+		await vi.advanceTimersByTimeAsync(60 * MIN);
+		await until(() => asks(fetch, 'twice') === 5);
+		await turns();
+		await vi.advanceTimersByTimeAsync(24 * 60 * MIN);
+		expect(asks(fetch, 'twice')).toBe(5);
+	});
+
+	it('starts again from the first rung when the series is added again while a try waits', async () => {
+		const id = site('readded');
+		const fetch = vi.fn(async () => busy());
+		vi.stubGlobal('fetch', fetch);
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'readded') === 1 && waiting());
+		await vi.advanceTimersByTimeAsync(MIN);
+		await until(() => asks(fetch, 'readded') === 2 && waiting());
+		// Five minutes into the ten-minute wait, ADD again.
+		await vi.advanceTimersByTimeAsync(5 * MIN);
+		fetchNewCover(id);
+		// ADD's own pass keeps the week, as every pass does; its tries don't.
+		expect(await coverComing(id, 10 * MIN)).toBe(false);
+		expect(asks(fetch, 'readded')).toBe(2);
+		await until(waiting);
+		// The old wait is gone, not left to run out beside the new one.
+		expect(vi.getTimerCount()).toBe(1);
+		await vi.advanceTimersByTimeAsync(MIN);
+		await until(() => asks(fetch, 'readded') === 3 && waiting());
+		await vi.advanceTimersByTimeAsync(10 * MIN);
+		await until(() => asks(fetch, 'readded') === 4 && waiting());
+		await vi.advanceTimersByTimeAsync(60 * MIN);
+		await until(() => asks(fetch, 'readded') === 5);
+		await turns();
+		await vi.advanceTimersByTimeAsync(24 * 60 * MIN);
+		expect(asks(fetch, 'readded')).toBe(5);
+	});
+});
+
+describe('how long a cover is waited for', () => {
+	const engine = { url: process.env.ENGINE_URL, token: process.env.ENGINE_TOKEN };
+	beforeEach(() => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		process.env.ENGINE_URL = 'http://127.0.0.1:4567';
+		process.env.ENGINE_TOKEN = 'engine-token';
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		for (const [name, value] of [
+			['ENGINE_URL', engine.url],
+			['ENGINE_TOKEN', engine.token]
+		] as const)
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+	});
+
+	it('gives the engine’s proxy the minute its route gives, and a site 15 s', async () => {
+		const poster = series({
+			title: 'poster',
+			available: false,
+			coverUrl: 'http://127.0.0.1:4567/image/secret-token-1'
+		});
+		const plain = series({
+			title: 'plain-slow',
+			available: false,
+			coverUrl: 'https://ladder.example/covers/plain-slow.jpg'
+		});
+		// Answers after 20 s, as a poster behind a cold solve does, unless the asker gives up first.
+		const fetch = vi.fn(
+			(_url: string | URL, init?: RequestInit) =>
+				new Promise<Response>((answer, fail) => {
+					const t = setTimeout(
+						() => answer(new Response(new Uint8Array(png), { status: 200 })),
+						20_000
+					);
+					init?.signal?.addEventListener('abort', () => {
+						clearTimeout(t);
+						fail(init.signal?.reason);
+					});
+				})
+		);
+		vi.stubGlobal('fetch', fetch);
+		const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+		const pass = refreshCovers({ ids: [poster, plain], remote: true });
+		await vi.advanceTimersByTimeAsync(20_000);
+		const counts = await pass;
+		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(counts).toMatchObject({ made: 1, failed: 1 });
+		expect(row(poster).cover_key).toBe('url:http://127.0.0.1:4567/image/secret-token-1');
+		expect(row(poster).cover_failed_at).toBeNull();
+		expect(row(plain).cover_at).toBeNull();
+		expect(row(plain).cover_failed_at).not.toBeNull();
+		expect(said).toHaveBeenCalledWith(
+			`covers: series ${plain}: ladder.example failed: TimeoutError`
+		);
+	});
+
+	it('says what a site answered, naming the engine by its host and never its token', async () => {
+		const forgotten = series({
+			title: 'forgotten',
+			available: false,
+			coverUrl: 'http://127.0.0.1:4567/image/secret-token-2'
+		});
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => new Response('Image not found', { status: 404 }))
+		);
+		const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+		await refreshCovers({ ids: [forgotten], remote: true });
+		expect(said).toHaveBeenCalledWith(`covers: series ${forgotten}: 127.0.0.1:4567 answered 404`);
+		expect(said.mock.calls.flat().join(' ')).not.toContain('secret-token');
 	});
 });
