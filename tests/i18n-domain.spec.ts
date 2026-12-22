@@ -64,6 +64,26 @@ import {
 } from '$lib/library/browse-press';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { KINDS } from '$lib/library/kinds';
+import { KIND_TAB, kindTab } from '../src/routes/downloads/search/source-kinds';
+import {
+	EPISODES,
+	addedDetail,
+	chapterStates,
+	confirmLines,
+	count,
+	downloadCounts,
+	downloadRow,
+	downloadStatus,
+	fileQueueMeta,
+	previewConfirm,
+	previewDownload,
+	queueView,
+	tries,
+	underWay,
+	type DownloadState,
+	type QueueItem
+} from '$lib/library/downloads';
 
 /**
  * EXTENSIONS' refusals below: vi.mock is hoisted over the whole file whatever
@@ -1992,6 +2012,306 @@ describe('SETTINGS’ catalog in Portuguese', () => {
 				pt: 'NADA MARCADO PODE SAIR · X.OBS, X.OB2, X.OB3, MAIS 1 ESTÃO OBSOLETAS E FICAM',
 				en: 'NOTHING TICKED MAY GO · X.OBS, X.OB2, X.OB3, 1 MORE ARE OBSOLETE AND STAY'
 			});
+		});
+	});
+}
+
+{
+	/** Says `fn` in Portuguese, then in English, so each case pins both. */
+	const both = <T>(fn: () => T): [T, T] => {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = fn();
+		overwriteGetLocale(() => 'en');
+		return [pt, fn()];
+	};
+
+	/** Chapters 1–30: 1–10 on disk at 40 MB each, 1–5 read. */
+	const entries = Array.from({ length: 30 }, (_, i) => ({
+		id: i + 1,
+		number: i + 1,
+		readAt: i < 5 ? 1 : null,
+		available: i < 10,
+		bytes: i < 10 ? 40_000_000 : 0,
+		matter: '' as const
+	}));
+	const urls = new Map(entries.map((e) => [e.id, `/c/${e.number}`]));
+	const chapters = entries.map((e) => ({
+		id: 1000 + e.number,
+		url: `/c/${e.number}`,
+		downloaded: false
+	}));
+	const item = (
+		n: number,
+		state: QueueItem['state'],
+		extra: Partial<QueueItem> = {}
+	): QueueItem => ({
+		chapterId: 1000 + n,
+		state,
+		progress: 0,
+		tries: 0,
+		pageCount: 20,
+		number: n,
+		name: `Chapter ${n}`,
+		key: 'mihon:1:/m',
+		mangaId: 7,
+		mangaTitle: 'Lantern Street',
+		...extra
+	});
+	const clock = () => '14:02';
+
+	describe('DOWNLOADS in Portuguese', () => {
+		it('a row’s state, and its tries at one and many', () => {
+			const at = (s: DownloadState) => both(() => downloadStatus(s));
+			expect(at({ kind: 'importing' })).toEqual(['IMPORTANDO', 'IMPORTING']);
+			expect(at({ kind: 'queued', chapterId: 1 })).toEqual(['NA FILA', 'QUEUED']);
+			expect(at({ kind: 'downloading', chapterId: 1, page: 10, pages: 20, fraction: 0.5 })).toEqual(
+				['BAIXANDO · 10 / 20', 'DOWNLOADING · 10 / 20']
+			);
+			expect(at({ kind: 'failed', chapterId: 1, tries: 1 })).toEqual([
+				'FALHOU · 1 TENTATIVA',
+				'FAILED · 1 TRY'
+			]);
+			expect(at({ kind: 'failed', chapterId: 1, tries: 3 })).toEqual([
+				'FALHOU · 3 TENTATIVAS',
+				'FAILED · 3 TRIES'
+			]);
+			expect(both(() => downloadStatus({ kind: 'failed', chapterId: 1, tries: 3 }, true))).toEqual([
+				'FALHOU',
+				'FAILED'
+			]);
+			expect(both(() => tries(1))).toEqual(['1 TENTATIVA', '1 TRY']);
+		});
+
+		it('ALL’s confirmation, its count, place and queue', () => {
+			const states = chapterStates(entries, urls, chapters, []);
+			const ids = entries.filter((e) => e.readAt === null && !e.available).map((e) => e.id);
+			expect(both(() => confirmLines(entries, ids, 2316))).toEqual([
+				{
+					title: 'BAIXAR 20 CAPÍTULOS?',
+					lines: [
+						'CAP. 11 – 30 · TODO CAPÍTULO NÃO LIDO SEM ARQUIVO',
+						'CERCA DE 800 MB EM /MNT/HDD2 · 40.0 MB POR CAPÍTULO NESTA SÉRIE',
+						'NA FILA ATRÁS DE 2.316 CAPÍTULOS DE OUTRAS SÉRIES'
+					]
+				},
+				{
+					title: 'DOWNLOAD 20 CHAPTERS?',
+					lines: [
+						'CH. 11 – 30 · EVERY UNREAD CHAPTER WITH NO FILE',
+						'ABOUT 800 MB ON /MNT/HDD2 · 40.0 MB A CHAPTER IN THIS SERIES',
+						'QUEUED BEHIND 2,316 CHAPTERS OF OTHER SERIES'
+					]
+				}
+			]);
+			expect(both(() => confirmLines(entries, [11], 0).title)).toEqual([
+				'BAIXAR 1 CAPÍTULO?',
+				'DOWNLOAD 1 CHAPTER?'
+			]);
+			expect(both(() => confirmLines(entries, [11], 0).lines[0])).toEqual([
+				'CAP. 11 · TODO CAPÍTULO NÃO LIDO SEM ARQUIVO',
+				'CH. 11 · EVERY UNREAD CHAPTER WITH NO FILE'
+			]);
+			const none = [{ ...entries[20] }];
+			expect(both(() => confirmLines(none, [21], 0).lines.slice(1))).toEqual([
+				['TAMANHO DESCONHECIDO · NADA DESTA SÉRIE ESTÁ NO DISCO AINDA', 'NADA MAIS ESTÁ NA FILA'],
+				['SIZE UNKNOWN · NOTHING OF THIS SERIES IS ON DISK YET', 'NOTHING ELSE IS QUEUED']
+			]);
+			const read = entries.map((e) => (e.id === 20 ? { ...e, readAt: 1 } : e));
+			expect(both(() => confirmLines(read, [21], 0).lines.at(-1))).toEqual([
+				'CAPÍTULOS LIDOS SEM ARQUIVO FICAM DE FORA',
+				'READ CHAPTERS WITH NO FILE ARE LEFT OUT'
+			]);
+			expect(states.size).toBe(30);
+		});
+
+		it('what is under way, at one and many', () => {
+			const one = chapterStates(entries, urls, chapters, [
+				item(12, 'QUEUED'),
+				item(13, 'DOWNLOADING'),
+				item(14, 'ERROR')
+			]);
+			expect(both(() => underWay(downloadCounts(entries, one)))).toEqual([
+				'1 BAIXANDO · 1 NA FILA · 1 FALHOU · CAP. 14 FALHOU',
+				'1 DOWNLOADING · 1 QUEUED · 1 FAILED · CH. 14 FAILED'
+			]);
+			const many = chapterStates(entries, urls, chapters, [item(14, 'ERROR'), item(15, 'ERROR')]);
+			expect(both(() => fileQueueMeta(downloadCounts(entries, many)))).toEqual([
+				['2 FALHARAM'],
+				['2 FAILED']
+			]);
+			const nothing = chapterStates(entries, urls, chapters, []);
+			expect(both(() => underWay(downloadCounts(entries, nothing)))).toEqual([
+				'NADA NA FILA',
+				'NOTHING QUEUED'
+			]);
+		});
+
+		it('the queue’s spans, chapters and episodes', () => {
+			const spans = () =>
+				queueView(
+					[
+						item(1, 'QUEUED'),
+						item(1200, 'QUEUED'),
+						item(3, 'QUEUED', { key: 'aniyomi:2:/a', mangaId: 9 })
+					],
+					() => ({ id: 1, title: 't', hidden: false, cover: null, hue: 0 }),
+					true
+				).groups.map((g) => g.span);
+			expect(both(spans)).toEqual([
+				['CAP. 1 – 1200', 'EP. 3'],
+				['CH. 1 – 1200', 'EP. 3']
+			]);
+			expect(both(() => count(2316))).toEqual(['2.316', '2,316']);
+		});
+
+		it('the ADDED band, at one and many', () => {
+			expect(both(() => addedDetail(1, null))).toEqual([
+				'1 CAPÍTULO · NENHUM BAIXADO',
+				'1 CHAPTER · NONE DOWNLOADED'
+			]);
+			expect(both(() => addedDetail(1200, '10'))).toEqual([
+				'1.200 CAPÍTULOS · 10 BAIXANDO',
+				'1,200 CHAPTERS · 10 DOWNLOADING'
+			]);
+			expect(both(() => addedDetail(2, 'down', true))).toEqual([
+				'2 EPISÓDIOS · FORA DA FILA · O DOWNLOAD NÃO RESPONDE',
+				'2 EPISODES · NOT QUEUED · DOWNLOADING ISN’T ANSWERING'
+			]);
+		});
+
+		it('a preview’s DOWNLOAD row and its question', () => {
+			expect(both(() => previewDownload(143))).toEqual([
+				{
+					a: '143 capítulos não lidos, não baixados',
+					b: 'ADICIONA À SUA BIBLIOTECA ANTES · PERGUNTA',
+					cells: [
+						{ label: 'PRIMEIROS 10', which: 'next', acc: true },
+						{ label: 'TODOS 143', which: 'all', acc: false }
+					]
+				},
+				{
+					a: '143 unread chapters not downloaded',
+					b: 'ADDS IT TO YOUR LIBRARY FIRST · IT ASKS',
+					cells: [
+						{ label: 'FIRST 10', which: 'next', acc: true },
+						{ label: 'ALL 143', which: 'all', acc: false }
+					]
+				}
+			]);
+			expect(both(() => previewDownload(1, true).a)).toEqual([
+				'1 episódio não visto, não baixado',
+				'1 unwatched episode not downloaded'
+			]);
+			expect(both(() => previewDownload(1).cells[0].label)).toEqual(['PRIMEIRO 1', 'FIRST 1']);
+			expect(both(() => previewDownload(0, true).a)).toEqual([
+				'Nada não visto para baixar',
+				'Nothing unwatched to download'
+			]);
+			expect(both(() => previewDownload(3, false, false, true).b)).toEqual([
+				'○ OFFLINE · BAIXAR PRECISA DA INTERNET',
+				'○ OFFLINE · DOWNLOADING NEEDS THE INTERNET'
+			]);
+			expect(both(() => previewConfirm('Lone Ascent', 143, 'next'))).toEqual([
+				{
+					title: 'BAIXAR ADICIONA À SUA BIBLIOTECA',
+					lines: [
+						'LONE ASCENT VAI PARA A SUA BIBLIOTECA, ONDE OS DOWNLOADS FICAM.',
+						'DEPOIS, OS PRIMEIROS 10 CAPÍTULOS NÃO LIDOS SÃO BAIXADOS.',
+						'DESFAZER, NA PÁGINA DELA, A TIRA DE NOVO, ATÉ UM SER BAIXADO.'
+					],
+					confirm: 'ADICIONAR E BAIXAR'
+				},
+				{
+					title: 'DOWNLOADING ADDS IT TO YOUR LIBRARY',
+					lines: [
+						'LONE ASCENT GOES INTO YOUR LIBRARY, WHERE DOWNLOADS ARE KEPT.',
+						'THEN ITS FIRST 10 UNREAD CHAPTERS DOWNLOAD.',
+						'UNDO ON ITS PAGE TAKES IT OUT AGAIN, UNTIL ONE HAS DOWNLOADED.'
+					],
+					confirm: 'ADD AND DOWNLOAD'
+				}
+			]);
+			expect(both(() => previewConfirm('x', 1, 'next', true).lines[1])).toEqual([
+				'DEPOIS, 1 EPISÓDIO NÃO VISTO É BAIXADO.',
+				'THEN ITS FIRST 1 UNWATCHED EPISODE DOWNLOAD.'
+			]);
+			expect(both(() => previewConfirm('x', 1200, 'all', true).lines[1])).toEqual([
+				'DEPOIS, TODOS OS 1.200 EPISÓDIOS NÃO VISTOS SÃO BAIXADOS.',
+				'THEN ALL 1,200 UNWATCHED EPISODES DOWNLOAD.'
+			]);
+		});
+
+		it('the series’ DOWNLOAD row: counts, cells, FOLLOW and the engine down', () => {
+			const states = chapterStates(entries, urls, chapters, [item(14, 'ERROR')]);
+			expect(both(() => downloadRow(entries, { kind: 'ok', states }, true, clock))).toEqual([
+				{
+					a: '20 capítulos não lidos, não baixados',
+					b: '1 FALHOU · CAP. 14 FALHOU',
+					cells: [
+						{ label: 'PRÓXIMOS 10', which: 'next', acc: true, dim: false },
+						{ label: 'TODOS 19', which: 'all', acc: false, dim: false }
+					]
+				},
+				{
+					a: '20 unread chapters not downloaded',
+					b: '1 FAILED · CH. 14 FAILED',
+					cells: [
+						{ label: 'NEXT 10', which: 'next', acc: true, dim: false },
+						{ label: 'ALL 19', which: 'all', acc: false, dim: false }
+					]
+				}
+			]);
+			const all = entries.map((e) => ({ ...e, available: true }));
+			const done = chapterStates(all, urls, chapters, []);
+			const follow = { on: true, checked: 1 };
+			expect(
+				both(() =>
+					downloadRow(all, { kind: 'ok', states: done }, true, clock, follow, () => '2 H', EPISODES)
+				)
+			).toEqual([
+				{
+					a: 'Todo episódio não visto baixado ou a caminho',
+					b: 'SEGUINDO · EPISÓDIOS NOVOS SÃO BAIXADOS ASSIM QUE SAEM · VERIFICADO 2 H',
+					cells: [{ label: 'SEGUINDO ✓', which: 'unfollow', acc: true, dim: false }]
+				},
+				{
+					a: 'Every unwatched episode downloaded or on its way',
+					b: 'FOLLOWING · NEW EPISODES DOWNLOAD AS THEY APPEAR · CHECKED 2 H',
+					cells: [{ label: 'FOLLOWING ✓', which: 'unfollow', acc: true, dim: false }]
+				}
+			]);
+			expect(
+				both(
+					() =>
+						downloadRow(entries, { kind: 'ok', states }, true, clock, {
+							on: false,
+							checked: null
+						}).cells.at(-1)?.label
+				)
+			).toEqual(['SEGUIR', 'FOLLOW']);
+			expect(both(() => downloadRow(all, { kind: 'down', since: 0 }, true, clock).a)).toEqual([
+				'Todo capítulo não lido baixado',
+				'Every unread chapter downloaded'
+			]);
+			const [pt, en] = both(() => downloadRow(entries, { kind: 'down', since: 0 }, true, clock).b);
+			expect(pt).toMatch(/ · DESDE 14:02$/);
+			expect(en).toMatch(/ · SINCE 14:02$/);
+			expect(
+				both(() =>
+					downloadRow(entries.slice(25), { kind: 'down', since: 0 }, true, clock).cells.map(
+						(c) => c.label
+					)
+				)
+			).toEqual([['PRÓXIMOS 5'], ['NEXT 5']]);
+		});
+
+		it('the search’s KIND band names every kind, read per call', () => {
+			expect(both(() => KINDS.map(kindTab))).toEqual([
+				['MANGÁ', 'MANHWA', 'DOUJINS', 'NOVELS', 'ANIME', 'FILMES', 'SÉRIES DE TV'],
+				['MANGA', 'MANHWA', 'DOUJINS', 'NOVELS', 'ANIME', 'MOVIES', 'SHOWS']
+			]);
+			expect(both(() => KIND_TAB.movie)).toEqual(['FILMES', 'MOVIES']);
+			expect(both(() => ({ ...KIND_TAB }).show)).toEqual(['SÉRIES DE TV', 'SHOWS']);
 		});
 	});
 }

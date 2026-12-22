@@ -24,6 +24,7 @@ import { addWatchingHidden } from '$lib/server/engine/source-flags';
 import { searchOrigin, seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
 // Where ADD lands and the band it leaves: BROWSE's, since the band is drawn there.
 import { addedLanding, type Added } from '../../../browse/added.server';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * A search result's preview: the series
@@ -56,8 +57,7 @@ async function add(id: string, reveal: boolean): Promise<Added> {
  * turned the source away for a moment (doc/ANIME.md), so they are the
  * source's claim, said as its claim, with a way to try again.
  */
-const ZIP_ONLY =
-	'THE SOURCE SAYS IT HAS ONLY A SEASON ZIP · NOTHING CHANGED · TRY AGAIN LATER, OR ANOTHER SOURCE';
+const zipOnly = () => m.downloads_preview_zip_only();
 
 /**
  * A refused ▶, ADD or DOWNLOAD: the refusal's own words, except an
@@ -67,7 +67,7 @@ const ZIP_ONLY =
 function refused(e: unknown) {
 	const said = (e as Error).message;
 	return /only zip pack/i.test(said)
-		? fail(409, { message: ZIP_ONLY, detail: said })
+		? fail(409, { message: zipOnly(), detail: said })
 		: fail(409, { message: said });
 }
 
@@ -77,7 +77,7 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	try {
 		key = await mangaKey(id);
 	} catch {
-		error(503, 'Downloading is not answering');
+		error(503, m.downloads_not_answering());
 	}
 	if (!key) error(404, 'not found');
 	// Back to where it was found: a source's BROWSE page, or the search. The
@@ -104,16 +104,16 @@ export const load: PageServerLoad = async ({ params, cookies, url }) => {
 	// A browsing record of it (doc/READING-ONLINE.md): what was watched, where it
 	// stopped, and when it goes. Rows are matched by their address at the source.
 	const record = recordView(key);
-	const asked = sourceManga(id).then((m) => {
-		if (m) keep?.(m.title);
-		return m && record
+	const asked = sourceManga(id).then((found) => {
+		if (found) keep?.(found.title);
+		return found && record
 			? {
-					...m,
+					...found,
 					states: Object.fromEntries(
-						m.chapters.map((c) => [c.id, record.entries[entryKey(c.url)] ?? null])
+						found.chapters.map((c) => [c.id, record.entries[entryKey(c.url)] ?? null])
 					)
 				}
-			: m;
+			: found;
 	});
 	asked.catch(() => {});
 	// Where the server runs in the browser, a refusal can reach the page before
@@ -161,7 +161,7 @@ export const actions: Actions = {
 	open: async ({ params, request }) => {
 		const id = mangaId(params.id);
 		const ep = String((await request.formData()).get('ep') ?? '');
-		if (!ep) return fail(400, { message: 'no episode' });
+		if (!ep) return fail(400, { message: m.downloads_preview_no_episode() });
 		let entryId: number | null;
 		try {
 			entryId = await openFromSource(id, ep);
@@ -169,7 +169,7 @@ export const actions: Actions = {
 			if (isAddError(e)) return refused(e);
 			throw e;
 		}
-		if (entryId === null) return fail(409, { message: 'that can’t open without adding yet' });
+		if (entryId === null) return fail(409, { message: m.downloads_preview_cant_open() });
 		redirect(303, `/read/${entryId}`);
 	},
 	/** + ADD TO LIBRARY: into both libraries, then the new series, with a band to UNDO. */

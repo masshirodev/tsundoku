@@ -21,6 +21,7 @@
 	import { continueCell, KEEP_DAYS, keptLine, recordLine, rowLook } from '$lib/library/browsing';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { browseSelection } from '$lib/library/browse-selection.svelte';
+	import { num, upper } from '$lib/i18n/format';
 
 	/**
 	 * A search result's preview: the series screen's layout with what the
@@ -120,19 +121,23 @@
 	 * What the band says under a refusal: the source's own words where the
 	 * answer carries them (an extension's zip-only answer), else that nothing changed.
 	 */
-	const refusalDetail = $derived(
-		latest && 'detail' in latest && typeof latest.detail === 'string' && latest.detail
-			? `THE SOURCE SAID: ${latest.detail}`
-			: 'NOTHING CHANGED'
+	const sourceSaid = $derived(
+		latest && 'detail' in latest && typeof latest.detail === 'string' ? latest.detail : ''
 	);
-	const STATUS: Record<string, string> = {
-		ONGOING: 'ONGOING',
-		COMPLETED: 'COMPLETED',
-		LICENSED: 'LICENSED',
-		PUBLISHING_FINISHED: 'COMPLETED',
-		CANCELLED: 'CANCELLED',
-		ON_HIATUS: 'ON HIATUS'
+	const refusalDetail = $derived(
+		sourceSaid ? say.downloads_preview_source_said({ detail: sourceSaid }) : say.refused_nothing()
+	);
+	/** The source's status, by its code: each word asked where it is drawn. */
+	const STATUS: Record<string, () => string> = {
+		ONGOING: say.edit_ongoing,
+		COMPLETED: say.downloads_preview_completed,
+		LICENSED: say.downloads_preview_licensed,
+		PUBLISHING_FINISHED: say.downloads_preview_completed,
+		CANCELLED: say.edit_cancelled,
+		ON_HIATUS: say.edit_hiatus
 	};
+	const statusWord = (code: string) => STATUS[code]?.() ?? '';
+	const backWord = $derived(data.from ? say.name_browse() : say.downloads_preview_sources());
 	const host = (u: string) => {
 		try {
 			return new URL(u).hostname.replace(/^www\./, '').toUpperCase();
@@ -142,14 +147,14 @@
 	};
 </script>
 
-<svelte:head><title>preview · tsundoku</title></svelte:head>
+<svelte:head><title>{say.downloads_preview_head()}</title></svelte:head>
 <svelte:window onpageshow={() => (tagWaiting = null)} />
 
 <div class="preview">
 	<header class="bar">
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an in-app path, checked by sourceOrigin -->
-		<a class="back" href={back} use:backLink={{ word: data.from ? 'BROWSE' : 'SOURCES' }}
-			><span class="arrow">←</span><span data-back-word>{data.from ? 'BROWSE' : 'SOURCES'}</span></a
+		<a class="back" href={back} use:backLink={{ word: backWord }}
+			><span class="arrow">←</span><span data-back-word>{backWord}</span></a
 		>
 	</header>
 	<!-- The way back to GET STARTED, while FIRST READ's trip lasts (doc/ONBOARDING.md). -->
@@ -158,7 +163,7 @@
 	{#if refusal}<Band
 			title={refusal}
 			detail={refusalDetail}
-			wrap={refusalDetail !== 'NOTHING CHANGED'}
+			wrap={!!sourceSaid}
 			ondismiss={dropAnswer}
 		/>{/if}
 
@@ -169,11 +174,13 @@
 	{@const video = data.medium === 'video'}
 	<EngineStarting {wait} />
 	<div class="body">
-		<section class="panel" aria-label="About this series">
+		<section class="panel" aria-label={say.downloads_preview_about_label()}>
 			<div class="identity">
 				<span class="cover" style:background={coverPlaceholder(160)}></span>
 				<div class="names">
-					<div class="meta">{data.sourceName.toUpperCase()} · NOT IN LIBRARY</div>
+					<div class="meta">
+						{upper(data.sourceName)} · {say.downloads_preview_not_in_library()}
+					</div>
 					{#if data.keptTitle}<h1>{data.keptTitle}</h1>{:else}<span
 							class="bar-title"
 							aria-hidden="true"
@@ -184,17 +191,22 @@
 			<div class="cta-bar" aria-hidden="true">
 				<span class="cta dim">{continueCell(data.record?.next ?? null, video).label}</span>
 				<span class="add dim"
-					><span class="long">+ ADD TO LIBRARY</span><span class="short">+ ADD</span></span
+					><span class="long">{say.opds_add_to_library()}</span><span class="short"
+						>{say.help_downloading_download_add()}</span
+					></span
 				>
 			</div>
 		</section>
-		<section class="list waits" aria-label={video ? 'Episodes' : 'Chapters'}>
+		<section
+			class="list waits"
+			aria-label={video ? say.downloads_section_episodes() : say.downloads_section_chapters()}
+		>
 			<div class="head">
-				<span>{video ? 'EPISODES' : 'CHAPTERS'}</span>
+				<span>{video ? say.downloads_preview_episodes() : say.keep_data_chapters()}</span>
 				<span class="n wait-n"
-					>{#if data.keptTitle}<span class="wide"
-							>WAITING FOR THE ENGINE · THE TITLE IS FROM YOUR LAST VISIT</span
-						><span class="narrow">LAST VISIT'S TITLE</span>{:else}WAITING FOR THE ENGINE{/if}</span
+					>{#if data.keptTitle}<span class="wide">{say.downloads_preview_waiting_kept()}</span><span
+							class="narrow">{say.downloads_preview_kept_short()}</span
+						>{:else}{say.downloads_waiting_engine()}{/if}</span
 				>
 			</div>
 			<div aria-hidden="true">
@@ -209,27 +221,32 @@
 		{#if engineWait.on}
 			{@render starting(engineWait.on)}
 		{:else}
-			<div class="asking">ASKING THE SOURCE…</div>
+			<div class="asking">{say.downloads_preview_asking()}</div>
 		{/if}
 	{:then m}
 		{#if m && 'failed' in m}
 			<!-- The web edition's failure is an answer (+page.server.ts); the self-hosted app's is caught below. -->
 			{@render unanswered()}
 		{:else if !m}
-			<div class="asking">THE SOURCE NO LONGER HAS IT</div>
+			<div class="asking">{say.downloads_preview_gone()}</div>
 		{:else}
 			<!-- Episodes, or chapters: the preview's medium. Only an Aniyomi preview names its kind. -->
 			{@const anime = !!m.kind && kindFacts(m.kind).medium === 'video'}
 			{@const cell = continueCell(data.record?.next ?? null, anime)}
-			{@const meta = [m.source.toUpperCase(), STATUS[m.status], data.record ? 'NOT IN LIBRARY' : '']
+			{@const meta = [
+				upper(m.source),
+				statusWord(m.status),
+				data.record ? say.downloads_preview_not_in_library() : ''
+			]
 				.filter(Boolean)
 				.join(' · ')}
 			<!-- What DOWNLOAD counts: the source's list less what a record has read. -->
 			{@const unread = m.chapters.filter((c) => !('states' in m) || !m.states[c.id]?.read).length}
 			{@const dl = previewDownload(unread, anime, offline.online, __WEB_EDITION__)}
 			{@const ask = previewConfirm(m.title, unread, asking ?? 'next', anime)}
+			{@const read = data.record?.read ?? 0}
 			<div class="body">
-				<section class="panel" aria-label="About this series">
+				<section class="panel" aria-label={say.downloads_preview_about_label()}>
 					<div class="identity">
 						<span
 							class="cover"
@@ -277,8 +294,10 @@
 								class:ring={ring === 'add'}
 								disabled={adding || !offline.online}
 							>
-								<span class="long">{adding ? 'ADDING…' : '+ ADD TO LIBRARY'}</span>
-								<span class="short">{adding ? '…' : '+ ADD'}</span>
+								<span class="long"
+									>{adding ? say.downloads_preview_adding() : say.opds_add_to_library()}</span
+								>
+								<span class="short">{adding ? '…' : say.help_downloading_download_add()}</span>
 							</button>
 						</form>
 					</div>
@@ -311,7 +330,7 @@
 							class:solo={dl.cells.length === 0}
 							class:ring={ring === 'download'}
 						>
-							<div class="label">DOWNLOAD</div>
+							<div class="label">{say.start_mini_download()}</div>
 							<div class="lk">
 								<div class="lk-a">{dl.a}</div>
 								<div class="lk-b">{dl.b}</div>
@@ -336,7 +355,7 @@
 
 					{#if data.record}
 						<div class="row record">
-							<div class="label">RECORD</div>
+							<div class="label">{say.downloads_preview_record()}</div>
 							<div class="lk">
 								<div class="lk-a">
 									<span class="long">{recordLine(data.record, anime)}</span>
@@ -348,26 +367,26 @@
 								</div>
 							</div>
 							<form method="POST" action="?/forget" class="lc-form" use:enhance>
-								<button type="submit" class="lc">FORGET</button>
+								<button type="submit" class="lc">{say.tv_servers_forget()}</button>
 							</form>
 						</div>
 					{/if}
 
 					<div class="row link-row">
-						<div class="label">SOURCE</div>
+						<div class="label">{say.edit_source()}</div>
 						<div class="lk">
 							<div class="lk-a">{m.source}{m.lang ? ` · ${m.lang}` : ''}</div>
 							{#if m.realUrl}<div class="lk-b">{host(m.realUrl)}</div>{/if}
 						</div>
 						{#if m.realUrl}
 							<a class="lc" href={m.realUrl} target="_blank" rel="noopener noreferrer external"
-								>OPEN ↗</a
+								>{say.downloads_preview_open_site()}</a
 							>
 						{/if}
 					</div>
 
 					<div class="row top">
-						<div class="label">TAGS</div>
+						<div class="label">{say.downloads_preview_tags()}</div>
 						<!-- `onclickcapture` reroutes the links inside while selecting; they stay the controls. -->
 						<div class="tags" data-sveltekit-reload onclickcapture={tagWhileSelecting}>
 							<!-- eslint-disable svelte/no-navigation-without-resolve -- searchTag() builds on resolve() -->
@@ -402,10 +421,10 @@
 									>
 								</div>{/if}
 							<!-- eslint-enable svelte/no-navigation-without-resolve -->
-							<div class="more">FROM THE SOURCE</div>
+							<div class="more">{say.downloads_preview_from_source()}</div>
 							{#if tagWaiting}
 								<div class="tag-wait" role="status">
-									FINDING {m.source.toUpperCase()}'S FILTERS… · A FIRST CALL TAKES UP TO 20 S
+									{say.downloads_preview_finding_filters({ source: upper(m.source) })}
 								</div>
 							{/if}
 						</div>
@@ -413,22 +432,26 @@
 
 					{#if m.description}
 						<div class="row top">
-							<div class="label">ABOUT</div>
+							<div class="label">{say.downloads_preview_about()}</div>
 							<div class="about">{m.description}</div>
 						</div>
 					{/if}
 				</section>
 
-				<section class="list" aria-label={anime ? 'Episodes' : 'Chapters'}>
+				<section
+					class="list"
+					aria-label={anime ? say.downloads_section_episodes() : say.downloads_section_chapters()}
+				>
 					<div class="head">
-						<span>01 — {anime ? 'EPISODES' : 'CHAPTERS'}</span><span class="n"
+						<span>01 — {anime ? say.downloads_preview_episodes() : say.keep_data_chapters()}</span
+						><span class="n"
 							>{count(m.chapters.length)}{anime
 								? data.record
-									? ` · ${data.record.read} WATCHED`
-									: ' · EVERY ONE STREAMS'
+									? ` · ${say.downloads_preview_watched({ count: read, n: num(read) })}`
+									: ` · ${say.downloads_preview_streams()}`
 								: data.record
-									? ` · ${data.record.read} READ · ALL ONLINE`
-									: ' · ALL ONLINE'}</span
+									? ` · ${say.downloads_preview_read({ count: read, n: num(read) })} · ${say.downloads_preview_all_online()}`
+									: ` · ${say.downloads_preview_all_online()}`}</span
 						>
 					</div>
 					<!-- Every row opens without ADD (doc/READING-ONLINE.md): one form, a
@@ -443,7 +466,11 @@
 										name="ep"
 										value={c.url}
 										disabled={!offline.online}
-										aria-label={`${anime ? 'Play' : 'Read'} ${c.name}`}
+										aria-label={(anime
+											? say.downloads_preview_play
+											: say.downloads_preview_read_one)({
+											name: c.name
+										})}
 									>
 										<span class="num">{c.number >= 0 ? formatNumber(c.number) : ''}</span>
 										<span class="t">{c.name}</span>
@@ -464,7 +491,7 @@
 {/snippet}
 
 {#snippet unanswered()}
-	<div class="asking">○ THE SOURCE DID NOT ANSWER · TRY AGAIN FROM THE SEARCH</div>
+	<div class="asking">{say.downloads_preview_unanswered()}</div>
 {/snippet}
 
 <style>

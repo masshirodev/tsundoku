@@ -2,6 +2,7 @@ import { formatBytes, formatNumber, type SeriesEntry } from './series.ts';
 import { engineDownLine } from '../waiting.ts';
 import type { HostFailure } from './streams.ts';
 import { m } from '../paraglide/messages.js';
+import { num, upper } from '../i18n/format.ts';
 import {
 	KEY_PREFIX,
 	SOURCE_FAMILIES,
@@ -177,18 +178,32 @@ export function chapterStates(
 export function downloadStatus(s: DownloadState | undefined, short = false): string | null {
 	switch (s?.kind) {
 		case 'importing':
-			return 'IMPORTING';
+			return m.downloads_status_importing();
 		case 'queued':
-			return 'QUEUED';
+			return m.downloads_status_queued();
 		case 'downloading': {
 			const n = s.pages > 0 ? `${s.page} / ${s.pages}` : `${Math.round(s.fraction * 100)}%`;
-			return short ? n : `DOWNLOADING · ${n}`;
+			return short ? n : m.downloads_status_downloading({ n });
 		}
 		case 'failed':
-			return short ? 'FAILED' : `FAILED · ${s.tries} ${s.tries === 1 ? 'TRY' : 'TRIES'}`;
+			return short
+				? m.downloads_status_failed()
+				: `${m.downloads_status_failed()} · ${tries(s.tries)}`;
 		default:
 			return null;
 	}
+}
+
+/** "3 TRIES": how often a failed download was tried. */
+export const tries = (n: number) => m.downloads_tries({ count: n, n: num(n) });
+
+/** "CH. 712", or "CH. 712 – 1,441" for a span; "EP." for episodes. */
+function unitSpan(lo: number, hi: number, episodes = false): string {
+	if (lo === hi) return (episodes ? m.downloads_ep : m.downloads_ch)({ n: formatNumber(lo) });
+	return (episodes ? m.downloads_ep_span : m.downloads_ch_span)({
+		from: formatNumber(lo),
+		to: formatNumber(hi)
+	});
 }
 
 /** A tap on a row with no file: queue it, retry it, or nothing. */
@@ -232,32 +247,31 @@ export function confirmLines(
 	entries: Entry[],
 	ids: number[],
 	queuedElsewhere: number,
-	/** Where the files go, as the reader knows it. */
-	place = 'ON /MNT/HDD2'
+	/** Where the files go, as the reader knows it; left out, the workstation's disk. */
+	place?: string
 ): { title: string; lines: string[] } {
 	const picked = entries.filter((e) => ids.includes(e.id));
 	const have = entries.filter((e) => e.available && e.bytes > 0);
 	const avg = have.length ? have.reduce((a, e) => a + e.bytes, 0) / have.length : 0;
 	const first = picked[0]?.number;
 	const last = picked[picked.length - 1]?.number;
-	const span =
-		first === undefined
-			? ''
-			: first === last
-				? `CH. ${formatNumber(first)}`
-				: `CH. ${formatNumber(first)} – ${formatNumber(last!)}`;
+	const span = first === undefined ? '' : unitSpan(first, last!);
 	const readMissing = entries.some((e) => e.readAt !== null && !e.available);
 	return {
-		title: `DOWNLOAD ${picked.length} CHAPTER${picked.length === 1 ? '' : 'S'}?`,
+		title: m.downloads_confirm_title({ count: picked.length, n: num(picked.length) }),
 		lines: [
-			`${span} · EVERY UNREAD CHAPTER WITH NO FILE`,
+			m.downloads_confirm_span({ span }),
 			avg > 0
-				? `ABOUT ${formatBytes(avg * picked.length)} ${place} · ${formatBytes(avg)} A CHAPTER IN THIS SERIES`
-				: `SIZE UNKNOWN · NOTHING OF THIS SERIES IS ${place === 'ON /MNT/HDD2' ? 'ON DISK' : place} YET`,
+				? m.downloads_confirm_about({
+						total: formatBytes(avg * picked.length),
+						place: place ?? m.downloads_place_hdd(),
+						each: formatBytes(avg)
+					})
+				: m.downloads_confirm_unknown({ place: place ?? m.downloads_place_disk() }),
 			queuedElsewhere > 0
-				? `QUEUED BEHIND ${queuedElsewhere.toLocaleString('en-US')} CHAPTERS OF OTHER SERIES`
-				: 'NOTHING ELSE IS QUEUED',
-			...(readMissing ? ['READ CHAPTERS WITH NO FILE ARE LEFT OUT'] : [])
+				? m.downloads_confirm_behind({ n: num(queuedElsewhere) })
+				: m.downloads_confirm_nothing_else(),
+			...(readMissing ? [m.downloads_confirm_read_left_out()] : [])
 		]
 	};
 }
@@ -307,18 +321,23 @@ export function downloadCounts(
 /** "4 QUEUED · 1 FAILED · CH. 395 FAILED", or "NOTHING QUEUED". */
 export function underWay(c: DownloadCounts): string {
 	const parts = [
-		c.downloading ? `${c.downloading} DOWNLOADING` : '',
-		c.queued ? `${c.queued} QUEUED` : '',
-		c.failed ? `${c.failed} FAILED` : '',
-		c.firstFailed ? `CH. ${formatNumber(c.firstFailed.number)} FAILED` : ''
+		c.downloading ? m.downloads_n_downloading({ n: num(c.downloading) }) : '',
+		c.queued ? m.downloads_n_queued({ n: num(c.queued) }) : '',
+		c.failed ? failedCount(c.failed) : '',
+		c.firstFailed ? m.downloads_ch_failed({ n: formatNumber(c.firstFailed.number) }) : ''
 	].filter(Boolean);
-	return parts.length ? parts.join(' · ') : 'NOTHING QUEUED';
+	return parts.length ? parts.join(' · ') : m.downloads_nothing_queued();
 }
+
+const failedCount = (n: number) => m.downloads_n_failed({ count: n, n: num(n) });
 
 /** The FILE line's addition: ["4 QUEUED", "1 FAILED"]. */
 export function fileQueueMeta(c: DownloadCounts): string[] {
 	const q = c.queued + c.downloading;
-	return [q ? `${q} QUEUED` : '', c.failed ? `${c.failed} FAILED` : ''].filter(Boolean);
+	return [
+		q ? m.downloads_n_queued({ n: num(q) }) : '',
+		c.failed ? failedCount(c.failed) : ''
+	].filter(Boolean);
 }
 
 // ---- the queue ----------------------------------------------------------------------
@@ -421,12 +440,7 @@ export function queueView(
 		const nums = g.chapters.map((c) => c.number).filter((n) => n >= 0);
 		const lo = Math.min(...nums);
 		const hi = Math.max(...nums);
-		const unit = g.episodes ? 'EP.' : 'CH.';
-		g.span = !nums.length
-			? ''
-			: lo === hi
-				? `${unit} ${formatNumber(lo)}`
-				: `${unit} ${formatNumber(lo)} – ${formatNumber(hi)}`;
+		g.span = !nums.length ? '' : unitSpan(lo, hi, g.episodes);
 	}
 	return { downloading, downloadingEpisode, failures, groups: [...groups.values()], queued };
 }
@@ -436,8 +450,8 @@ export function queueCounts(v: QueueView): { queued: number; failed: number; ser
 	return { queued: v.queued, failed: v.failures.length, series: v.groups.length };
 }
 
-/** "2,316", the cell's second line. */
-export const count = (n: number) => n.toLocaleString('en-US');
+/** "2,316", the cell's second line: 2.316 in Portuguese. */
+export const count = (n: number) => num(n);
 
 // ---- the series screen's DOWNLOAD row ---------------------------------------------------
 
@@ -467,13 +481,24 @@ export type FollowFacts = {
 	askable?: boolean;
 };
 
-/** What the row counts: chapters unread, or an anime's episodes unwatched (doc/ANIME.md). */
-export type RowNoun = { one: string; many: string; every: string; arriving: string };
+/**
+ * What the row counts: chapters unread, or an anime's episodes unwatched
+ * (doc/ANIME.md). Each line is a function, so it is said in the language of
+ * the request that draws it, not the one that loaded this module.
+ */
+export type RowNoun = {
+	missing: (n: number) => string;
+	every: () => string;
+	everyOnWay: () => string;
+	following: () => string;
+	nothing: () => string;
+};
 const CHAPTERS: RowNoun = {
-	one: 'unread chapter',
-	many: 'unread chapters',
-	every: 'Every unread chapter',
-	arriving: 'NEW CHAPTERS'
+	missing: (n) => m.downloads_missing_chapters({ count: n, n: count(n) }),
+	every: () => m.downloads_every_chapter(),
+	everyOnWay: () => m.downloads_every_chapter_on_way(),
+	following: () => m.downloads_following_chapters(),
+	nothing: () => m.downloads_nothing_unread()
 };
 /**
  * The ADDED TO THE LIBRARY band's line: how many there are, and what's on its
@@ -481,10 +506,14 @@ const CHAPTERS: RowNoun = {
  * answer, null after a plain ADD.
  */
 export function addedDetail(n: number, queued: string | null, anime = false): string {
-	const all = `${count(n)} ${anime ? (n === 1 ? 'EPISODE' : 'EPISODES') : n === 1 ? 'CHAPTER' : 'CHAPTERS'}`;
-	if (queued === 'down') return `${all} · NOT QUEUED · DOWNLOADING ISN’T ANSWERING`;
-	if (queued !== null && Number(queued) > 0) return `${all} · ${count(Number(queued))} DOWNLOADING`;
-	return `${all} · NONE DOWNLOADED`;
+	const all = (anime ? m.downloads_added_episodes : m.downloads_added_chapters)({
+		count: n,
+		n: count(n)
+	});
+	if (queued === 'down') return m.downloads_added_down({ all });
+	if (queued !== null && Number(queued) > 0)
+		return m.downloads_added_queued({ all, n: count(Number(queued)) });
+	return m.downloads_added_none({ all });
 }
 
 /**
@@ -507,11 +536,18 @@ export const fileOpensOffline = (
 ): boolean => web && !!e?.available && !e.online;
 
 export const EPISODES: RowNoun = {
-	one: 'unwatched episode',
-	many: 'unwatched episodes',
-	every: 'Every unwatched episode',
-	arriving: 'NEW EPISODES'
+	missing: (n) => m.downloads_missing_episodes({ count: n, n: count(n) }),
+	every: () => m.downloads_every_episode(),
+	everyOnWay: () => m.downloads_every_episode_on_way(),
+	following: () => m.downloads_following_episodes(),
+	nothing: () => m.downloads_nothing_unwatched()
 };
+
+/** FIRST N and NEXT N, the row's accent cell. */
+const firstCell = (n: number) => m.downloads_first_n({ count: n, n: num(n) });
+const nextCell = (n: number) => m.downloads_next_n({ count: n, n: num(n) });
+const allCell = (n: number) => m.downloads_all_n({ n: count(n) });
+const offlineLine = (web: boolean) => m.downloads_offline_why({ why: offlineNeeds(web) });
 
 /**
  * DOWNLOAD on a preview, a series not in the library: the same
@@ -522,13 +558,11 @@ export const EPISODES: RowNoun = {
 export function previewDownload(unread: number, anime = false, online = true, web = false) {
 	const noun = anime ? EPISODES : CHAPTERS;
 	const cells: { label: string; which: 'next' | 'all'; acc: boolean }[] = [];
-	if (unread > 0) cells.push({ label: `FIRST ${Math.min(10, unread)}`, which: 'next', acc: true });
-	if (unread > 10) cells.push({ label: `ALL ${count(unread)}`, which: 'all', acc: false });
+	if (unread > 0) cells.push({ label: firstCell(Math.min(10, unread)), which: 'next', acc: true });
+	if (unread > 10) cells.push({ label: allCell(unread), which: 'all', acc: false });
 	return {
-		a: unread
-			? `${count(unread)} ${unread === 1 ? noun.one : noun.many} not downloaded`
-			: `Nothing ${anime ? 'unwatched' : 'unread'} to download`,
-		b: online ? 'ADDS IT TO YOUR LIBRARY FIRST · IT ASKS' : `○ OFFLINE · ${offlineNeeds(web)}`,
+		a: unread ? noun.missing(unread) : noun.nothing(),
+		b: online ? m.downloads_adds_first() : offlineLine(web),
 		cells
 	};
 }
@@ -541,18 +575,22 @@ export function previewConfirm(
 	anime = false
 ) {
 	const n = which === 'next' ? Math.min(10, unread) : unread;
-	const noun = anime ? (n === 1 ? 'EPISODE' : 'EPISODES') : n === 1 ? 'CHAPTER' : 'CHAPTERS';
-	const what = anime ? 'UNWATCHED' : 'UNREAD';
+	const then =
+		which === 'next'
+			? anime
+				? m.downloads_preview_confirm_next_episodes
+				: m.downloads_preview_confirm_next_chapters
+			: anime
+				? m.downloads_preview_confirm_all_episodes
+				: m.downloads_preview_confirm_all_chapters;
 	return {
-		title: 'DOWNLOADING ADDS IT TO YOUR LIBRARY',
+		title: m.downloads_preview_confirm_title(),
 		lines: [
-			`${title.toUpperCase()} GOES INTO YOUR LIBRARY, WHERE DOWNLOADS ARE KEPT.`,
-			which === 'next'
-				? `THEN ITS FIRST ${count(n)} ${what} ${noun} DOWNLOAD.`
-				: `THEN ALL ${count(n)} ${what} ${noun} DOWNLOAD.`,
-			'UNDO ON ITS PAGE TAKES IT OUT AGAIN, UNTIL ONE HAS DOWNLOADED.'
+			m.downloads_preview_confirm_goes({ title: upper(title) }),
+			then({ count: n, n: count(n) }),
+			m.downloads_preview_confirm_undo()
 		],
-		confirm: 'ADD AND DOWNLOAD'
+		confirm: m.downloads_preview_confirm_go()
 	};
 }
 
@@ -578,13 +616,12 @@ export function downloadRow(
 	/** The web edition: its engine is in the tab, not on a workstation (c1152). */
 	web = false
 ): DownloadRow {
-	const chapters = (n: number) => `${count(n)} ${n === 1 ? noun.one : noun.many} not downloaded`;
 	const followCell = (dim: boolean): DownloadCell[] =>
 		follow && follow.askable !== false
 			? [
 					follow.on
-						? { label: 'FOLLOWING ✓', which: 'unfollow', acc: true, dim }
-						: { label: 'FOLLOW', which: 'follow', acc: false, dim }
+						? { label: m.downloads_following(), which: 'unfollow', acc: true, dim }
+						: { label: m.help_downloading_download_follow(), which: 'follow', acc: false, dim }
 				]
 			: [];
 	// A series with a source can be asked now, whatever FOLLOW is doing; a
@@ -594,21 +631,24 @@ export function downloadRow(
 	if (facts.kind === 'down' || !online) {
 		const missing = entries.filter((e) => !e.available && e.readAt === null && !e.matter).length;
 		return {
-			a: missing ? chapters(missing) : `${noun.every} downloaded`,
+			a: missing ? noun.missing(missing) : noun.every(),
 			b: !online
-				? `○ OFFLINE · ${offlineNeeds(web)}`
-				: `${engineDownLine(web)} · SINCE ${clock((facts as { since: number }).since)}`,
+				? offlineLine(web)
+				: m.downloads_down_since({
+						line: engineDownLine(web),
+						at: clock((facts as { since: number }).since)
+					}),
 			cells: [
 				...(missing
 					? [
 							{
-								label: `NEXT ${Math.min(10, missing)}`,
+								label: nextCell(Math.min(10, missing)),
 								which: 'next' as const,
 								acc: true,
 								dim: true
 							},
 							...(missing > 10
-								? [{ label: `ALL ${count(missing)}`, which: 'all' as const, acc: false, dim: true }]
+								? [{ label: allCell(missing), which: 'all' as const, acc: false, dim: true }]
 								: [])
 						]
 					: []),
@@ -622,20 +662,20 @@ export function downloadRow(
 	const cells: DownloadCell[] = [];
 	if (c.queueable > 0) {
 		const n = Math.min(10, c.queueable);
-		cells.push({ label: `${first ? 'FIRST' : 'NEXT'} ${n}`, which: 'next', acc: true, dim: false });
+		cells.push({ label: (first ? firstCell : nextCell)(n), which: 'next', acc: true, dim: false });
 		if (c.queueable > 10)
-			cells.push({ label: `ALL ${count(c.queueable)}`, which: 'all', acc: false, dim: false });
+			cells.push({ label: allCell(c.queueable), which: 'all', acc: false, dim: false });
 	}
 	cells.push(...refreshCell(false), ...followCell(false));
 	const caughtUp = c.missingUnread === 0 || c.queueable === 0;
 	return {
 		a:
 			c.missingUnread > 0 && !(follow?.on && caughtUp)
-				? chapters(c.missingUnread)
-				: `${noun.every} downloaded or on its way`,
+				? noun.missing(c.missingUnread)
+				: noun.everyOnWay(),
 		b:
 			follow?.on && caughtUp && !c.failed
-				? `FOLLOWING · ${noun.arriving} DOWNLOAD AS THEY APPEAR${follow.checked ? ` · CHECKED ${ago(follow.checked)}` : ''}`
+				? `${noun.following()}${follow.checked ? ` · ${m.downloads_checked({ when: ago(follow.checked) })}` : ''}`
 				: underWay(c),
 		cells
 	};

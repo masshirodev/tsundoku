@@ -22,7 +22,9 @@
 	import { SiteCheck } from '$lib/site-check.svelte';
 	import { answerCounts, arrangeAnswers, sourceTitle } from '$lib/library/source-answers';
 	import { isSearchCommand, runSearchCommand } from '$lib/library/commands';
-	import { KIND_TAB } from './source-kinds';
+	import { kindTab } from './source-kinds';
+	import { m } from '$lib/paraglide/messages';
+	import { num, upper } from '$lib/i18n/format';
 	import type { Kind } from '$lib/library/kinds';
 	import { enhance } from '$app/forms';
 
@@ -168,11 +170,34 @@
 	/** The band's button: one source by name, several by how many and why. */
 	const pinLabel = $derived(
 		toPin.length === 1
-			? `PIN ${toPin[0].name.toUpperCase()}`
-			: `PIN THE ${toPin.length} ${data.asks?.offer === 'read-from' ? 'YOU READ FROM' : 'THAT FOUND IT'}`
+			? m.downloads_search_pin_one({ name: upper(toPin[0].name) })
+			: (data.asks?.offer === 'read-from'
+					? m.downloads_search_pin_read_from
+					: m.downloads_search_pin_found)({ n: num(toPin.length) })
 	);
-	/** The kind's word in the band and ASK THEM's row: "MANGA SOURCES", or plain "SOURCES". */
-	const ofKindWord = $derived(data.kind ? `${KIND_TAB[data.kind]} ` : '');
+	/** The band's NO … SOURCE PINNED: "NO MANGA SOURCE PINNED", or plain "NO SOURCE PINNED". */
+	const nonePinned = $derived(
+		data.kind
+			? m.downloads_search_none_pinned_kind({ kind: kindTab(data.kind) })
+			: m.downloads_search_none_pinned()
+	);
+	/**
+	 * ASK THEM's row: "3 MORE MANGA SOURCES NOT ASKED". Its two forms are two
+	 * messages, since a plural message takes no input but its count, and this
+	 * one carries the kind too; `rest` is never 0 here, so 1 is the one form.
+	 */
+	const restLine = (rest: number) => {
+		const n = num(rest);
+		if (!data.kind)
+			return (rest === 1 ? m.downloads_search_rest_one : m.downloads_search_rest_other)({ n });
+		const kind = kindTab(data.kind);
+		return (rest === 1 ? m.downloads_search_rest_kind_one : m.downloads_search_rest_kind_other)({
+			n,
+			kind
+		});
+	};
+	const answeredLine = (n: number) => m.downloads_search_answered({ count: n, n: num(n) });
+	const foundLine = (n: number) => m.downloads_search_found({ count: n, n: count(n) });
 	/**
 	 * A kind cell's count: the hits its sources found so far. A kind this
 	 * search did not ask (another one is picked) has none to say: `—`.
@@ -220,25 +245,29 @@
 	}
 </script>
 
-<svelte:head><title>sources · tsundoku</title></svelte:head>
+<svelte:head><title>{m.downloads_search_head()}</title></svelte:head>
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- every href below is built from resolve(), by href() or seriesHref() -->
 
 <form method="GET" action={base} class="search" onsubmit={onSearch}>
-	<TopBar strong label="Search the sources">
+	<TopBar strong label={m.downloads_search_label()}>
 		{#snippet left()}
 			<a
 				class="cell"
 				href={data.q ? `${resolve('/search')}?q=${encodeURIComponent(data.q)}` : resolve('/search')}
-				aria-label="Back to search"
+				aria-label={m.downloads_search_back()}
 				use:backLink>←</a
 			>
 		{/snippet}
 		{#snippet middle()}
-			<SearchField bind:value={q} placeholder="search the sources" autofocus={!data.q} />
+			<SearchField
+				bind:value={q}
+				placeholder={m.downloads_search_placeholder()}
+				autofocus={!data.q}
+			/>
 		{/snippet}
 		{#snippet right()}
-			<a class="cell clear" href={base}>CLEAR</a>
+			<a class="cell clear" href={base}>{m.downloads_search_clear()}</a>
 		{/snippet}
 	</TopBar>
 	<!-- The way back to GET STARTED, while FIRST READ's trip lasts (doc/ONBOARDING.md). -->
@@ -251,7 +280,7 @@
 
 {#if data.down}
 	<div class="note">
-		{engineDownLine(__WEB_EDITION__)} · NOTHING CAN BE SEARCHED
+		{m.downloads_search_down({ line: engineDownLine(__WEB_EDITION__) })}
 	</div>
 {:else if data.q && data.asks}
 	{@const a = data.asks}
@@ -261,56 +290,59 @@
 	     search asked first, and ALL SOURCES. One row on a TV. -->
 	<div class="tabs kinds-row">
 		{#if data.kinds.length > 1}
-			<nav class="kinds" aria-label="Kinds">
-				<span class="tab lead-cell">KIND</span>
+			<nav class="kinds" aria-label={m.downloads_search_kinds()}>
+				<span class="tab lead-cell">{m.edit_fact_kind()}</span>
 				<a class="tab" class:on={!data.kind} href={href(undefined, null)}
-					><span>ALL</span><span class="n">{data.kind ? '—' : count(counts.found)}</span></a
+					><span>{m.downloads_search_all_kinds()}</span><span class="n"
+						>{data.kind ? '—' : count(counts.found)}</span
+					></a
 				>
 				{#each data.kinds as k (k.kind)}
 					<a class="tab" class:on={data.kind === k.kind} href={href(undefined, k.kind)}
-						><span>{KIND_TAB[k.kind]}</span><span class="n">{kindCount(k.kind)}</span></a
+						><span>{kindTab(k.kind)}</span><span class="n">{kindCount(k.kind)}</span></a
 					>
 				{/each}
 			</nav>
 		{/if}
-		<nav class="asks" aria-label="Asks">
+		<nav class="asks" aria-label={m.downloads_search_asks()}>
 			<a
 				class="tab"
 				class:on={!a.askRest && a.mode !== 'all'}
 				class:quiet={a.mode === 'all'}
 				href={href(undefined, data.kind, false)}
-				><span>{a.mode === 'recent' ? 'LAST BROWSED' : 'PINNED'}</span><span class="n"
-					>{a.mode === 'all' ? 0 : a.first}</span
-				></a
+				><span
+					>{a.mode === 'recent'
+						? m.downloads_search_last_browsed()
+						: m.downloads_search_pinned()}</span
+				><span class="n">{a.mode === 'all' ? 0 : a.first}</span></a
 			>
 			<a
 				class="tab"
 				class:on={a.askRest || a.mode === 'all'}
 				href={href(undefined, data.kind, true)}
 				data-sveltekit-preload-data="off"
-				><span>ALL SOURCES</span><span class="n">{a.total}</span></a
+				><span>{m.downloads_search_all_sources()}</span><span class="n">{a.total}</span></a
 			>
 		</nav>
 	</div>
 	{#if a.band && !data.only}
+		{@const askedLast = m.downloads_search_asked_last({ n: num(a.first) })}
+		{@const askedAll = m.downloads_search_asked_all({ n: num(a.first) })}
 		<!-- Why this search asked what it did, and one press to pin. -->
 		<div class="band" role="status">
 			<div class="band-text">
 				<span>
-					{#if a.band === 'nothing-pinned'}NOTHING PINNED · ASKED THE {a.first} LAST BROWSED
-					{:else if a.band === 'kind-none-pinned'}NO {ofKindWord}SOURCE PINNED · {a.mode ===
-						'recent'
-							? `ASKED THE ${a.first} LAST BROWSED`
-							: `ASKED ALL ${a.first}`}
-					{:else}NOTHING PINNED OR BROWSED YET · ASKED ALL {a.first}{/if}
+					{#if a.band === 'nothing-pinned'}{m.downloads_search_nothing_pinned()} · {askedLast}
+					{:else if a.band === 'kind-none-pinned'}{nonePinned} · {a.mode === 'recent'
+							? askedLast
+							: askedAll}
+					{:else}{m.downloads_search_nothing_yet()} · {askedAll}{/if}
 				</span>
 				<span class="dim">
-					{#if a.band === 'nothing-pinned'}PIN A SOURCE IN BROWSE, OR HERE, AND A SEARCH ASKS THE
-						PINNED
-					{:else if a.band === 'kind-none-pinned'}A KIND WITH NONE PINNED ASKS ITS LAST BROWSED,
-						ELSE EVERY ONE OF IT
-					{:else}UNTIL A SOURCE IS PINNED OR BROWSED, A SEARCH ASKS THEM ALL{__WEB_EDITION__
-							? ' · SLOW IN THE WEB EDITION'
+					{#if a.band === 'nothing-pinned'}{m.downloads_search_pin_how({ browse: m.name_browse() })}
+					{:else if a.band === 'kind-none-pinned'}{m.downloads_search_kind_how()}
+					{:else}{m.downloads_search_until()}{__WEB_EDITION__
+							? ` · ${m.downloads_search_slow_web()}`
 							: ''}{/if}
 				</span>
 			</div>
@@ -322,9 +354,9 @@
 			{/if}
 		</div>
 	{/if}
-	<nav class="tabs" aria-label="Sources">
+	<nav class="tabs" aria-label={m.downloads_search_sources()}>
 		<a class="tab" class:on={!data.only} href={href()}
-			><span>ALL</span><span class="n">{count(counts.found)}</span></a
+			><span>{m.downloads_search_all_tab()}</span><span class="n">{count(counts.found)}</span></a
 		>
 		{#each data.all as s (s.id)}
 			<a class="tab" class:on={data.only === s.id} href={href(s.id)}
@@ -339,8 +371,10 @@
 	{#if !data.only && a.rest > 0}
 		{#if a.askRest}
 			<div class="label rest-label">
-				<div>02 — THE OTHER {a.rest} · {restCounts.answered} ANSWERED</div>
-				<div>{count(restCounts.found)} FOUND</div>
+				<div>
+					{m.downloads_search_the_other({ n: num(a.rest) })} · {answeredLine(restCounts.answered)}
+				</div>
+				<div>{foundLine(restCounts.found)}</div>
 			</div>
 			<!-- Its waiting sources go on numbering from the first section's. -->
 			{@render results(
@@ -352,32 +386,40 @@
 			<!-- ALL SOURCES in the band and this row do the same thing (c1142). -->
 			<div class="ask-rest">
 				<span class="ask-text">
-					<span>{a.rest} MORE {ofKindWord}SOURCE{a.rest === 1 ? '' : 'S'} NOT ASKED</span>
-					<span class="dim">WHAT IS HERE STAYS · THEIR RESULTS FILL IN BELOW</span>
+					<span>{restLine(a.rest)}</span>
+					<span class="dim">{m.downloads_search_rest_stays()}</span>
 				</span>
-				<a href={href(undefined, data.kind, true)} data-sveltekit-preload-data="off">ASK THEM →</a>
+				<a href={href(undefined, data.kind, true)} data-sveltekit-preload-data="off"
+					>{m.downloads_search_ask_them()}</a
+				>
 			</div>
 		{/if}
 	{/if}
 {:else if !data.q}
+	{@const n = data.asks?.mode === 'all' || !data.asks ? (data.asks?.total ?? 0) : data.asks.first}
 	<div class="note">
-		TYPE A TITLE · {#if data.asks?.mode === 'pinned'}THE {data.asks.first} PINNED ARE ASKED{:else if data.asks?.mode === 'recent'}THE
-			{data.asks.first} LAST BROWSED ARE ASKED{:else}{data.asks?.total ?? 0}
-			SOURCES ARE ASKED{/if}
+		{m.downloads_search_type()} · {(data.asks?.mode === 'pinned'
+			? m.downloads_search_pinned_asked
+			: data.asks?.mode === 'recent'
+				? m.downloads_search_recent_asked
+				: m.downloads_search_all_asked)({ count: n, n: num(n) })}
 	</div>
 {/if}
 
 {#snippet firstLabel(a: NonNullable<typeof data.asks>)}
+	{@const asked = data.groups.length}
 	<div class="label">
 		<div>
-			01 — {#if data.only || a.mode === 'all'}{firstCounts.answered} OF {data.groups.length} SOURCE{data
-					.groups.length === 1
-					? ''
-					: 'S'} ANSWERED{:else if a.mode === 'recent'}ASKED THE {data.groups.length} LAST BROWSED · {firstCounts.answered}
-				ANSWERED{:else}ASKED {data.groups.length} PINNED · {firstCounts.answered}
-				ANSWERED{/if}
+			01 — {#if data.only || a.mode === 'all'}{m.downloads_search_sources_answered({
+					count: asked,
+					n: m.downloads_search_of({ a: num(firstCounts.answered), b: num(asked) })
+				})}{:else if a.mode === 'recent'}{m.downloads_search_asked_last({ n: num(asked) })} · {answeredLine(
+					firstCounts.answered
+				)}{:else}{m.downloads_search_asked_pinned({ n: num(asked) })} · {answeredLine(
+					firstCounts.answered
+				)}{/if}
 		</div>
-		<div>{count(firstCounts.found)} FOUND</div>
+		<div>{foundLine(firstCounts.found)}</div>
 	</div>
 {/snippet}
 
@@ -390,12 +432,12 @@
 	     page): the sources with results first, in the order they answered;
 	     the ones still asking as one line; then, folded at the end, the ones
 	     that found nothing and the ones that did not answer. -->
-	{#each ar.matches as m (m.source.id)}
+	{#each ar.matches as found (found.source.id)}
 		<div class="g-head">
-			<span>{sourceTitle(m.source)}</span>
-			<span class="dim">{m.hits.length}</span>
+			<span>{sourceTitle(found.source)}</span>
+			<span class="dim">{found.hits.length}</span>
 		</div>
-		{#each data.only ? m.hits : m.hits.slice(0, SHOWN) as h (h.mangaId)}
+		{#each data.only ? found.hits : found.hits.slice(0, SHOWN) as h (h.mangaId)}
 			<!-- A preview asks the source: loaded on tap, not hover (see ResultTile).
 			     An in-library hit is the series, not its preview, and keeps the
 			     search it was found by as its origin, so its ← says SOURCES: the
@@ -411,19 +453,24 @@
 				<span class="text">
 					<span class="t">{h.parts.pre}<mark>{h.parts.mid}</mark>{h.parts.post}</span>
 					<span class="m">
-						{#if h.match.kind === 'in-library'}<span class="lead">IN LIBRARY</span> · {h.match.meta}
-						{:else if h.match.kind === 'same-title'}<span class="lead">SAME TITLE IN LIBRARY</span
+						{#if h.match.kind === 'in-library'}<span class="lead">{m.opds_in_library()}</span> · {h
+								.match.meta}
+						{:else if h.match.kind === 'same-title'}<span class="lead"
+								>{m.downloads_search_same_title()}</span
 							>{#if h.match.source}
-								· FROM {h.match.source}{/if}
+								· {m.downloads_search_from({ source: h.match.source })}{/if}
 						{:else}{h.meta}{/if}
 					</span>
 				</span>
-				{#if h.match.kind === 'in-library'}<span class="open">OPEN →</span>{/if}
+				{#if h.match.kind === 'in-library'}<span class="open">{m.start_open_go()}</span>{/if}
 			</a>
 		{/each}
-		{#if !data.only && m.hits.length > SHOWN}
-			<a class="more" href={href(m.source.id)}
-				>+ {m.hits.length - SHOWN} MORE FROM {m.source.name.toUpperCase()}</a
+		{#if !data.only && found.hits.length > SHOWN}
+			<a class="more" href={href(found.source.id)}
+				>{m.downloads_search_more_from({
+					n: num(found.hits.length - SHOWN),
+					source: upper(found.source.name)
+				})}</a
 			>
 		{/if}
 	{/each}
@@ -432,7 +479,7 @@
 	{#each held as s, i (s.id)}
 		<div class="label held" data-waiting-source={s.id}>
 			<span>{String(from + i + 1).padStart(2, '0')} — {sourceTitle(s)}</span>
-			<span>WAITING FOR THE ENGINE</span>
+			<span>{m.downloads_waiting_engine()}</span>
 		</div>
 		<div class="one-row" aria-hidden="true">
 			{#each { length: 12 }, t (t)}
@@ -443,11 +490,12 @@
 	{#if asking.length}
 		{@const checking = asking.find((s) => checks.get(s.id)?.since != null)}
 		<div class="asking" role="status">
-			<span>{asking.length} STILL ASKING</span>
+			<span>{m.downloads_search_still_asking({ n: num(asking.length) })}</span>
 			<span class="dim">
-				{#if checking}{sourceTitle(checking)} · BROWSER CHECK · ASKED {Math.floor(
-						(checks.get(checking.id)?.elapsed ?? 0) / 1000
-					)} S AGO{/if}
+				{#if checking}{m.downloads_search_browser_check({
+						source: sourceTitle(checking),
+						n: num(Math.floor((checks.get(checking.id)?.elapsed ?? 0) / 1000))
+					})}{/if}
 			</span>
 		</div>
 		{#if !ar.matches.length}
@@ -461,7 +509,14 @@
 	{/if}
 	{#if ar.nothing.length}
 		<details class="fold nothing" bind:open={fold.nothing}>
-			<summary><span>{ar.nothing.length} FOUND NOTHING</span><span class="ink">↓</span></summary>
+			<summary
+				><span
+					>{m.downloads_search_found_nothing({
+						count: ar.nothing.length,
+						n: num(ar.nothing.length)
+					})}</span
+				><span class="ink">↓</span></summary
+			>
 			{#each ar.nothing as s (s.id)}
 				<div class="g-head quiet"><span>{sourceTitle(s)}</span><span class="dim">0</span></div>
 			{/each}
@@ -469,24 +524,31 @@
 	{/if}
 	{#if ar.failed.length}
 		<details class="fold unanswered" bind:open={fold.failed}>
-			<summary><span>{ar.failed.length} DID NOT ANSWER</span><span class="ink">↓</span></summary>
+			<summary
+				><span
+					>{m.downloads_search_did_not_answer({
+						count: ar.failed.length,
+						n: num(ar.failed.length)
+					})}</span
+				><span class="ink">↓</span></summary
+			>
 			<div class="failed all">
-				<span>NOTHING FROM THESE · ASKED ALONE, NOT THE REST</span>
+				<span>{m.downloads_search_nothing_from()}</span>
 				<!-- The href is the way without script. With it, a hover must not
 				     preload it: that load asks every source again. -->
 				<a
 					href={href()}
 					data-sveltekit-preload-data="off"
-					onclick={again(ar.failed.map((f) => f.source.id))}>TRY ALL AGAIN</a
+					onclick={again(ar.failed.map((f) => f.source.id))}>{m.downloads_search_try_all()}</a
 				>
 			</div>
 			{#each ar.failed as f (f.source.id)}
 				<div class="failed">
-					<span>{sourceTitle(f.source)} · DID NOT ANSWER IN 20 S</span>
+					<span>{m.downloads_search_no_answer_in({ source: sourceTitle(f.source) })}</span>
 					<a
 						href={href(f.source.id)}
 						data-sveltekit-preload-data="off"
-						onclick={again([f.source.id])}>TRY AGAIN</a
+						onclick={again([f.source.id])}>{m.update_try_again()}</a
 					>
 				</div>
 			{/each}

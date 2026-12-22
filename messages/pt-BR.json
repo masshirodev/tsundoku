@@ -4487,6 +4487,177 @@
 	"settings_not_downloaded": "NÃO BAIXADO",
 	"settings_this_computer": "ESTE COMPUTADOR",
 	"settings_off_until_on": "DESLIGADO ATÉ SER LIGADO AQUI",
+	"downloads_status_importing": "IMPORTANDO",
+	"downloads_status_queued": "NA FILA",
+	"downloads_status_downloading": "BAIXANDO · {n}",
+	"downloads_status_failed": "FALHOU",
+	"downloads_tries": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} TENTATIVA",
+				"countPlural=*": "{n} TENTATIVAS"
+			}
+		}
+	],
+	"downloads_ch": "CAP. {n}",
+	"downloads_ch_span": "CAP. {from} – {to}",
+	"downloads_ep": "EP. {n}",
+	"downloads_ep_span": "EP. {from} – {to}",
+	"downloads_confirm_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "BAIXAR {n} CAPÍTULO?",
+				"countPlural=*": "BAIXAR {n} CAPÍTULOS?"
+			}
+		}
+	],
+	"downloads_confirm_span": "{span} · TODO CAPÍTULO NÃO LIDO SEM ARQUIVO",
+	"downloads_confirm_about": "CERCA DE {total} {place} · {each} POR CAPÍTULO NESTA SÉRIE",
+	"downloads_confirm_unknown": "TAMANHO DESCONHECIDO · NADA DESTA SÉRIE ESTÁ {place} AINDA",
+	"downloads_place_hdd": "EM /MNT/HDD2",
+	"downloads_place_disk": "NO DISCO",
+	"downloads_confirm_behind": "NA FILA ATRÁS DE {n} CAPÍTULOS DE OUTRAS SÉRIES",
+	"downloads_confirm_nothing_else": "NADA MAIS ESTÁ NA FILA",
+	"downloads_confirm_read_left_out": "CAPÍTULOS LIDOS SEM ARQUIVO FICAM DE FORA",
+	"downloads_n_downloading": "{n} BAIXANDO",
+	"downloads_n_queued": "{n} NA FILA",
+	"downloads_n_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FALHOU",
+				"countPlural=*": "{n} FALHARAM"
+			}
+		}
+	],
+	"downloads_ch_failed": "CAP. {n} FALHOU",
+	"downloads_nothing_queued": "NADA NA FILA",
+	"downloads_added_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO",
+				"countPlural=*": "{n} CAPÍTULOS"
+			}
+		}
+	],
+	"downloads_added_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISÓDIO",
+				"countPlural=*": "{n} EPISÓDIOS"
+			}
+		}
+	],
+	"downloads_added_down": "{all} · FORA DA FILA · O DOWNLOAD NÃO RESPONDE",
+	"downloads_added_queued": "{all} · {n} BAIXANDO",
+	"downloads_added_none": "{all} · NENHUM BAIXADO",
+	"downloads_missing_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} capítulo não lido, não baixado",
+				"countPlural=*": "{n} capítulos não lidos, não baixados"
+			}
+		}
+	],
+	"downloads_missing_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} episódio não visto, não baixado",
+				"countPlural=*": "{n} episódios não vistos, não baixados"
+			}
+		}
+	],
+	"downloads_every_chapter": "Todo capítulo não lido baixado",
+	"downloads_every_episode": "Todo episódio não visto baixado",
+	"downloads_every_chapter_on_way": "Todo capítulo não lido baixado ou a caminho",
+	"downloads_every_episode_on_way": "Todo episódio não visto baixado ou a caminho",
+	"downloads_following_chapters": "SEGUINDO · CAPÍTULOS NOVOS SÃO BAIXADOS ASSIM QUE SAEM",
+	"downloads_following_episodes": "SEGUINDO · EPISÓDIOS NOVOS SÃO BAIXADOS ASSIM QUE SAEM",
+	"downloads_checked": "VERIFICADO {when}",
+	"downloads_nothing_unread": "Nada não lido para baixar",
+	"downloads_nothing_unwatched": "Nada não visto para baixar",
+	"downloads_first_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "PRIMEIRO {n}",
+				"countPlural=*": "PRIMEIROS {n}"
+			}
+		}
+	],
+	"downloads_next_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "PRÓXIMO {n}",
+				"countPlural=*": "PRÓXIMOS {n}"
+			}
+		}
+	],
+	"downloads_all_n": "TODOS {n}",
+	"downloads_adds_first": "ADICIONA À SUA BIBLIOTECA ANTES · PERGUNTA",
+	"downloads_offline_why": "○ OFFLINE · {why}",
+	"downloads_down_since": "{line} · DESDE {at}",
+	"downloads_following": "SEGUINDO ✓",
+	"downloads_preview_confirm_title": "BAIXAR ADICIONA À SUA BIBLIOTECA",
+	"downloads_preview_confirm_goes": "{title} VAI PARA A SUA BIBLIOTECA, ONDE OS DOWNLOADS FICAM.",
+	"downloads_preview_confirm_next_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DEPOIS, {n} CAPÍTULO NÃO LIDO É BAIXADO.",
+				"countPlural=*": "DEPOIS, OS PRIMEIROS {n} CAPÍTULOS NÃO LIDOS SÃO BAIXADOS."
+			}
+		}
+	],
+	"downloads_preview_confirm_next_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DEPOIS, {n} EPISÓDIO NÃO VISTO É BAIXADO.",
+				"countPlural=*": "DEPOIS, OS PRIMEIROS {n} EPISÓDIOS NÃO VISTOS SÃO BAIXADOS."
+			}
+		}
+	],
+	"downloads_preview_confirm_all_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DEPOIS, {n} CAPÍTULO NÃO LIDO É BAIXADO.",
+				"countPlural=*": "DEPOIS, TODOS OS {n} CAPÍTULOS NÃO LIDOS SÃO BAIXADOS."
+			}
+		}
+	],
+	"downloads_preview_confirm_all_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DEPOIS, {n} EPISÓDIO NÃO VISTO É BAIXADO.",
+				"countPlural=*": "DEPOIS, TODOS OS {n} EPISÓDIOS NÃO VISTOS SÃO BAIXADOS."
+			}
+		}
+	],
+	"downloads_preview_confirm_undo": "DESFAZER, NA PÁGINA DELA, A TIRA DE NOVO, ATÉ UM SER BAIXADO.",
+	"downloads_preview_confirm_go": "ADICIONAR E BAIXAR",
 	"settings_help_updates_aria": "Ajuda: atualizações",
 	"settings_check": "VERIFICAR",
 	"settings_update": "ATUALIZAR",
@@ -5205,10 +5376,77 @@
 	"dupes_none": "NENHUMA",
 	"dupes_only_in": "SÓ EM {letter}",
 	"dupes_same_page": "IGUAL · P {page}",
+	"downloads_kind_tab_manga": "MANGÁ",
+	"downloads_kind_tab_manhwa": "MANHWA",
+	"downloads_kind_tab_doujin": "DOUJINS",
+	"downloads_kind_tab_novel": "NOVELS",
+	"downloads_kind_tab_anime": "ANIME",
+	"downloads_kind_tab_movie": "FILMES",
+	"downloads_kind_tab_show": "SÉRIES DE TV",
 	"settings_look_white": "BRANCO",
 	"settings_look_soft": "SUAVE",
 	"settings_look_yellow": "AMARELO",
 	"settings_look_cyan": "CIANO",
+	"downloads_head": "Downloads · tsundoku",
+	"downloads_bar_label": "Downloads",
+	"downloads_back_library": "Voltar à biblioteca",
+	"downloads_offline": "○ OFFLINE",
+	"downloads_since": "DESDE {at}",
+	"downloads_downloading_title": "BAIXANDO · {title}",
+	"downloads_n_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SÉRIE",
+				"countPlural=*": "{n} SÉRIES"
+			}
+		}
+	],
+	"downloads_last_hour": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} BAIXADO NA ÚLTIMA HORA",
+				"countPlural=*": "{n} BAIXADOS NA ÚLTIMA HORA"
+			}
+		}
+	],
+	"downloads_in_hour_short": "{n} EM 1 H",
+	"downloads_in_last_hour": "{n} NA ÚLTIMA HORA",
+	"downloads_new_cell": "NOVIDADES →",
+	"downloads_paused": "PAUSADO · {n} NA FILA",
+	"downloads_section_failed": "Falharam",
+	"downloads_section_episodes": "Episódios",
+	"downloads_section_chapters": "Capítulos",
+	"downloads_section_queue": "Fila",
+	"downloads_retry_all": "TENTAR TODOS DE NOVO",
+	"downloads_retry": "TENTAR DE NOVO",
+	"downloads_drop_label": "Tirar da fila",
+	"downloads_chapter_n": "Capítulo {n}",
+	"downloads_chapter": "Capítulo",
+	"downloads_episode_n": "Episódio {n}",
+	"downloads_in_order": "EM ORDEM · {n}",
+	"downloads_more_series": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "+ {n} SÉRIE A MAIS",
+				"countPlural=*": "+ {n} SÉRIES A MAIS"
+			}
+		}
+	],
+	"downloads_open_series": "Abrir {title}",
+	"downloads_hidden": "OCULTA",
+	"downloads_now": "BAIXANDO ·",
+	"downloads_less": "MENOS ↑",
+	"downloads_to_top": "↑ PARA O TOPO",
+	"downloads_cancel_n": "CANCELAR {n}",
+	"downloads_rest_in_order": "+ {n} A MAIS · EM ORDEM",
+	"downloads_not_answering": "O download não está respondendo",
+	"downloads_not_in_queue": "essa série não está na fila",
 	"browse_doc_title": "explorar · tsundoku",
 	"browse_back_library": "Voltar à biblioteca",
 	"browse_hint_pinned": [
@@ -5680,8 +5918,181 @@
 	"words_approve_word": "Aprovar {word}",
 	"words_reject_all": "REJEITAR TODAS",
 	"words_approve_all": "APROVAR TODAS",
+	"downloads_search_head": "fontes · tsundoku",
+	"downloads_search_label": "Buscar nas fontes",
+	"downloads_search_back": "Voltar à busca",
+	"downloads_search_placeholder": "buscar nas fontes",
+	"downloads_search_clear": "LIMPAR",
+	"downloads_search_down": "{line} · NADA PODE SER BUSCADO",
+	"downloads_search_kinds": "Tipos",
+	"downloads_search_all_kinds": "TODOS",
+	"downloads_search_asks": "Consultas",
+	"downloads_search_last_browsed": "ÚLTIMAS EXPLORADAS",
+	"downloads_search_pinned": "FIXADAS",
+	"downloads_search_all_sources": "TODAS AS FONTES",
+	"downloads_search_nothing_pinned": "NADA FIXADO",
+	"downloads_search_asked_last": "CONSULTOU AS {n} ÚLTIMAS EXPLORADAS",
+	"downloads_search_asked_all": "CONSULTOU TODAS AS {n}",
+	"downloads_search_none_pinned": "NENHUMA FONTE FIXADA",
+	"downloads_search_none_pinned_kind": "NENHUMA FONTE DE {kind} FIXADA",
+	"downloads_search_nothing_yet": "NADA FIXADO NEM EXPLORADO AINDA",
+	"downloads_search_pin_how": "FIXE UMA FONTE EM {browse}, OU AQUI, E A BUSCA CONSULTA AS FIXADAS",
+	"downloads_search_kind_how": "UM TIPO SEM NENHUMA FIXADA CONSULTA AS ÚLTIMAS EXPLORADAS DELE, SENÃO TODAS AS DELE",
+	"downloads_search_until": "ATÉ UMA FONTE SER FIXADA OU EXPLORADA, A BUSCA CONSULTA TODAS",
+	"downloads_search_slow_web": "LENTO NA EDIÇÃO WEB",
+	"downloads_search_pin_one": "FIXAR {name}",
+	"downloads_search_pin_read_from": "FIXAR AS {n} DE ONDE VOCÊ LÊ",
+	"downloads_search_pin_found": "FIXAR AS {n} QUE ACHARAM",
+	"downloads_search_sources": "Fontes",
+	"downloads_search_all_tab": "TODAS",
+	"downloads_search_the_other": "02 — AS OUTRAS {n}",
+	"downloads_search_answered": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} RESPONDEU",
+				"countPlural=*": "{n} RESPONDERAM"
+			}
+		}
+	],
+	"downloads_search_found": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ACHADO",
+				"countPlural=*": "{n} ACHADOS"
+			}
+		}
+	],
+	"downloads_search_rest_one": "MAIS {n} FONTE NÃO CONSULTADA",
+	"downloads_search_rest_other": "MAIS {n} FONTES NÃO CONSULTADAS",
+	"downloads_search_rest_kind_one": "MAIS {n} FONTE DE {kind} NÃO CONSULTADA",
+	"downloads_search_rest_kind_other": "MAIS {n} FONTES DE {kind} NÃO CONSULTADAS",
+	"downloads_search_rest_stays": "O QUE ESTÁ AQUI FICA · OS RESULTADOS DELAS APARECEM ABAIXO",
+	"downloads_search_ask_them": "CONSULTAR →",
+	"downloads_search_type": "DIGITE UM TÍTULO",
+	"downloads_search_pinned_asked": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A {n} FIXADA É CONSULTADA",
+				"countPlural=*": "AS {n} FIXADAS SÃO CONSULTADAS"
+			}
+		}
+	],
+	"downloads_search_recent_asked": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A {n} ÚLTIMA EXPLORADA É CONSULTADA",
+				"countPlural=*": "AS {n} ÚLTIMAS EXPLORADAS SÃO CONSULTADAS"
+			}
+		}
+	],
+	"downloads_search_all_asked": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE É CONSULTADA",
+				"countPlural=*": "{n} FONTES SÃO CONSULTADAS"
+			}
+		}
+	],
+	"downloads_search_of": "{a} DE {b}",
+	"downloads_search_sources_answered": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} FONTE RESPONDEU",
+				"countPlural=*": "{n} FONTES RESPONDERAM"
+			}
+		}
+	],
+	"downloads_search_asked_pinned": "CONSULTOU {n} FIXADAS",
+	"downloads_search_same_title": "MESMO TÍTULO NA BIBLIOTECA",
+	"downloads_search_from": "DE {source}",
+	"downloads_search_more_from": "+ {n} A MAIS DE {source}",
+	"downloads_waiting_engine": "ESPERANDO O MOTOR",
+	"downloads_search_still_asking": "{n} AINDA CONSULTANDO",
+	"downloads_search_browser_check": "{source} · VERIFICAÇÃO DO NAVEGADOR · CONSULTADA HÁ {n} S",
+	"downloads_search_found_nothing": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO ACHOU NADA",
+				"countPlural=*": "{n} NÃO ACHARAM NADA"
+			}
+		}
+	],
+	"downloads_search_did_not_answer": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO RESPONDEU",
+				"countPlural=*": "{n} NÃO RESPONDERAM"
+			}
+		}
+	],
+	"downloads_search_nothing_from": "NADA DESTAS · CONSULTADAS SOZINHAS, NÃO O RESTO",
+	"downloads_search_try_all": "TENTAR TODAS DE NOVO",
+	"downloads_search_no_answer_in": "{source} · NÃO RESPONDEU EM 20 S",
 	"error_not_found": "Não há nada aqui. O endereço pode ser antigo, ou o que ele indicava não existe mais.",
 	"error_other": "Algo deu errado nesta tela. Tente de novo, ou volte para a biblioteca.",
+	"downloads_preview_head": "prévia · tsundoku",
+	"downloads_preview_sources": "FONTES",
+	"downloads_preview_source_said": "A FONTE DISSE: {detail}",
+	"downloads_preview_completed": "CONCLUÍDA",
+	"downloads_preview_licensed": "LICENCIADA",
+	"downloads_preview_about_label": "Sobre esta série",
+	"downloads_preview_not_in_library": "FORA DA BIBLIOTECA",
+	"downloads_preview_adding": "ADICIONANDO…",
+	"downloads_preview_episodes": "EPISÓDIOS",
+	"downloads_preview_waiting_kept": "ESPERANDO O MOTOR · O TÍTULO É DA SUA ÚLTIMA VISITA",
+	"downloads_preview_kept_short": "TÍTULO DA ÚLTIMA VISITA",
+	"downloads_preview_asking": "CONSULTANDO A FONTE…",
+	"downloads_preview_gone": "A FONTE NÃO TEM MAIS ESTA SÉRIE",
+	"downloads_preview_record": "REGISTRO",
+	"downloads_preview_open_site": "ABRIR ↗",
+	"downloads_preview_tags": "TAGS",
+	"downloads_preview_from_source": "DA FONTE",
+	"downloads_preview_finding_filters": "PROCURANDO OS FILTROS DE {source}… · A PRIMEIRA CHAMADA LEVA ATÉ 20 S",
+	"downloads_preview_about": "SOBRE",
+	"downloads_preview_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VISTO",
+				"countPlural=*": "{n} VISTOS"
+			}
+		}
+	],
+	"downloads_preview_streams": "TODOS POR STREAMING",
+	"downloads_preview_read": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIDO",
+				"countPlural=*": "{n} LIDOS"
+			}
+		}
+	],
+	"downloads_preview_all_online": "TODOS ONLINE",
+	"downloads_preview_play": "Assistir {name}",
+	"downloads_preview_read_one": "Ler {name}",
+	"downloads_preview_unanswered": "○ A FONTE NÃO RESPONDEU · TENTE DE NOVO PELA BUSCA",
+	"downloads_preview_zip_only": "A FONTE DIZ QUE SÓ TEM UM ZIP DA TEMPORADA · NADA MUDOU · TENTE DE NOVO MAIS TARDE, OU OUTRA FONTE",
+	"downloads_preview_no_episode": "nenhum episódio",
+	"downloads_preview_cant_open": "isso ainda não abre sem adicionar",
 	"ext_r_no_such_extension": "essa extensão não existe",
 	"browse_pinned_colon_aria": "Fixada: {name}",
 	"browse_source_doc_title": "{name} · explorar · tsundoku",
