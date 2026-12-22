@@ -16,12 +16,17 @@ import { whatGoesIn, type Holds } from './write.ts';
  */
 
 /**
- * Who may save here. A TV never does. A computer's page inside the phone app
- * has no way to: its WebView saves no download, and the app's own door is THIS
- * PHONE's alone (doc/ANDROID.md, "Saving a file"), so a SAVE there would say
- * Saved with no file anywhere.
+ * Who may save here, and how. A TV never does. A computer's page inside the
+ * phone app saves through the app's door (`door`: SaveDoor.kt, doc/ANDROID.md,
+ * "Saving a file"), which goes to Android's own sheet as THIS PHONE's file does,
+ * since its WebView saves no download. An app without that door (`app`: an
+ * older APK, or a WebView with no web message listener) has no way at all, and
+ * a SAVE there would do nothing, so it has nothing to press.
  */
-export type Saver = 'here' | 'tv' | 'app';
+export type Saver = 'here' | 'door' | 'tv' | 'app';
+
+/** The word the app puts after its own once its door is in (SaveDoor.AGENT_WORD). */
+const DOOR = /(?:^|\s)TsundokuSave\/\d/;
 
 /**
  * The browser's name. A request that comes to a tab's server carries none, and the
@@ -33,8 +38,12 @@ export const tvAsks = (request: Request): boolean => isTvApp(agentOf(request));
 
 export function saverOf(on: Edition, agent: string): Saver {
 	if (isTvApp(agent)) return 'tv';
-	return on !== 'local' && isTsundokuApp(agent) ? 'app' : 'here';
+	if (on === 'local' || !isTsundokuApp(agent)) return 'here';
+	return DOOR.test(agent) ? 'door' : 'app';
 }
+
+/** Whether a SAVE can be pressed: here, or through the app's door. */
+export const saves = (by: Saver): boolean => by === 'here' || by === 'door';
 
 export type SaveRow = {
 	by: Saver;
@@ -44,7 +53,7 @@ export type SaveRow = {
 };
 
 export function saveRow(reveal: boolean, by: Saver): SaveRow {
-	if (by !== 'here') return { by, last: null, about: null };
+	if (!saves(by)) return { by, last: null, about: null };
 	const last = lastSaved(reveal);
 	if (last) return { by, last, about: null };
 	const holds = whatGoesIn(getDb(), reveal ? 'all' : 'shown');

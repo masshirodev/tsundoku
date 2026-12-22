@@ -89,7 +89,7 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 			Log.w(LOG, "no service worker interception on this WebView: LOCAL cannot start")
 		}
 		if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-			Log.w(LOG, "no web message listener on this WebView: LOCAL has no engine and no fetcher")
+			Log.w(LOG, "no web message listener on this WebView: LOCAL has no engine and no fetcher, and a computer's page no way to save a file")
 			return
 		}
 		// Numbered calls from LOCAL's page (web/app-bridge.js), plain text:
@@ -133,22 +133,63 @@ private class LocalHost(private val activity: ComponentActivity) : LocalLibrary 
 							}
 						)
 					}
-				// SAVE THIS LIBRARY (doc/LIBRARY-FILE.md, "THIS PHONE"): the page
-				// makes the file and waits for each answer before the next call.
-				"save-about" -> save.on { answer(said { save.about() }) }
-				"save-begin" -> save.on { answer(said { save.pieces.begin() }) }
-				"save-piece" -> save.on { answer(said { save.pieces.piece(arg(2), arg(3).toIntOrNull() ?: -1, Base64.decode(arg(4), Base64.DEFAULT)) }) }
-				"save-done" -> save.on { answer(said { save.pieces.done(arg(2), arg(3).toIntOrNull() ?: -1) }) }
-				"save-sheet" -> save.ask(arg(2), arg(3), ::answer)
-				"save-drop" -> save.on { answer(said { save.pieces.drop(arg(2)) }) }
+				// SAVE THIS LIBRARY (doc/LIBRARY-FILE.md, "THIS PHONE"), and any
+				// file the page saves: it waits for each answer before the next call.
+				in SaveDoor.OPS -> saveCall(arg(1), ::arg, ::answer)
 				"file-remove" -> work.execute { answer(said { if (keeper.localRemove(arg(2))) "1" else "ERR not removed" }) }
 				else -> answer("")
 			}
 		}
+		openSaveDoor(web)
+	}
+
+	/**
+	 * The six save calls, from LOCAL's page or through the door a paired
+	 * computer's page has (SaveDoor.kt): one saver, one save at a time.
+	 */
+	private fun saveCall(op: String, arg: (Int) -> String, answer: (String) -> Unit) {
+		when (op) {
+			"save-about" -> save.on { answer(said { save.about() }) }
+			"save-begin" -> save.on { answer(said { save.pieces.begin() }) }
+			"save-piece" -> save.on { answer(said { save.pieces.piece(arg(2), arg(3).toIntOrNull() ?: -1, Base64.decode(arg(4), Base64.DEFAULT)) }) }
+			"save-done" -> save.on { answer(said { save.pieces.done(arg(2), arg(3).toIntOrNull() ?: -1) }) }
+			"save-sheet" -> save.ask(arg(2), arg(3), answer)
+			"save-drop" -> save.on { answer(said { save.pieces.drop(arg(2)) }) }
+			else -> answer("")
+		}
+	}
+
+	/**
+	 * A paired computer's page's way out for a file (SaveDoor.kt). Its origin
+	 * rule is every origin, since the computers change while the app runs, so
+	 * each message is guarded as it comes, the list read then. A sub-frame is
+	 * answered nothing, as on LOCAL's listener; anything else refused gets the
+	 * empty answer, which the page reads as a failure rather than waiting on.
+	 * The user agent says the door is here only once it is, so a server offers
+	 * SAVE to this app and not to an older one or a WebView without listeners.
+	 */
+	private fun openSaveDoor(web: WebView) {
+		WebViewCompat.addWebMessageListener(web, SaveDoor.NAME, setOf("*")) { _, message, sourceOrigin, isMainFrame, reply ->
+			if (!isMainFrame) return@addWebMessageListener
+			val parts = (message.data ?: "").split(SEP)
+			val id = parts.getOrElse(0) { "0" }
+			fun arg(i: Int) = parts.getOrElse(i) { "" }
+			fun answer(text: String) = main.post { reply.postMessage(id + SEP + text) }
+			if (!SaveDoor.lets(arg(1), sourceOrigin.toString(), isMainFrame, origin) { computerOrigins() }) {
+				Log.w(LOG, "a save call refused from ${sourceOrigin.host ?: "a page with no host"}")
+				answer("")
+				return@addWebMessageListener
+			}
+			saveCall(arg(1), ::arg, ::answer)
+		}
+		web.settings.userAgentString = web.settings.userAgentString + " " + SaveDoor.AGENT_WORD
 	}
 
 	/** The hosts of the computers the app is paired with, whose own pages may have a service worker. */
 	private fun computers() = Servers(PrefsKeyValue(activity)).all().mapNotNull { Uri.parse(it.origin).host }
+
+	/** The paired computers' origins as they are now, never kept: one forgotten is refused from its next call. */
+	private fun computerOrigins() = Servers(PrefsKeyValue(activity)).all().map { it.origin }
 
 	/** An answer of the keeper's, or that there was none: the page waits on every call it makes. */
 	private fun said(call: () -> String): String =

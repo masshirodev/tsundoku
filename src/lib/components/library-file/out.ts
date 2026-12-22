@@ -4,8 +4,9 @@ import { saveBlob } from '$lib/web/download';
 /**
  * How a library file leaves the page, in each edition (doc/LIBRARY-FILE.md,
  * "Each edition's way out"). A browser gathers it and hands it to its own
- * downloads; THIS PHONE sends it to the app a piece at a time, which asks
- * Android where it goes, since its WebView saves no download.
+ * downloads; inside the phone app, THIS PHONE's page or a paired computer's,
+ * it goes to the app a piece at a time, which asks Android where it goes,
+ * since its WebView saves no download.
  */
 export type End =
 	/** `place` only where the answer names one. */
@@ -91,10 +92,56 @@ export type AppCalls = { call: (op: string, ...args: string[]) => Promise<string
 export const appHere = (): AppCalls | null =>
 	(globalThis as { __tsundokuApp?: AppCalls | null }).__tsundokuApp ?? null;
 
+/** What the app puts in a paired computer's page: a web message listener's object (SaveDoor.kt). */
+type Port = {
+	onmessage: ((event: { data: unknown }) => void) | null;
+	postMessage(text: string): void;
+};
+const SEP = '\u0001';
+let door: { port: Port; calls: AppCalls } | null = null;
+
+/**
+ * The app's door for a paired computer's page, `tsundokuSave`, which answers
+ * the six `save-*` calls and nothing else, numbered as web/app-bridge.js numbers
+ * LOCAL's (the self-hosted build has no web/boot.js, so the client is here).
+ * Made once for the object it finds.
+ */
+function computerDoor(): AppCalls | null {
+	const port = (globalThis as { tsundokuSave?: Port }).tsundokuSave;
+	if (!port || typeof port.postMessage !== 'function') return null;
+	if (door?.port === port) return door.calls;
+	const pending = new Map<number, (answer: string) => void>();
+	let next = 1;
+	port.onmessage = (event) => {
+		const text = String(event.data);
+		const cut = text.indexOf(SEP);
+		const id = Number(text.slice(0, cut));
+		pending.get(id)?.(text.slice(cut + 1));
+		pending.delete(id);
+	};
+	const calls: AppCalls = {
+		call: (op, ...args) =>
+			new Promise((resolve) => {
+				const id = next++;
+				pending.set(id, resolve);
+				port.postMessage([String(id), op, ...args].join(SEP));
+			})
+	};
+	door = { port, calls };
+	return calls;
+}
+
+/**
+ * Where a file leaves through the app, or null in a browser: LOCAL's own calls
+ * first, else the door a paired computer's page has. Either goes to Android's
+ * "save to" sheet.
+ */
+export const saveDoorHere = (): AppCalls | null => appHere() ?? computerDoor();
+
 /** What the app says of the phone: its model, for the name, and the room it has. */
 export type Phone = { model: string | null; free: number | null };
 
-export async function aboutPhone(app = appHere()): Promise<Phone> {
+export async function aboutPhone(app = saveDoorHere()): Promise<Phone> {
 	try {
 		const said = JSON.parse((await app?.call('save-about')) || 'null') as Partial<Phone> | null;
 		return {
@@ -169,13 +216,41 @@ export function phoneOut(app: AppCalls): Out {
 	};
 }
 
+/** A piece of a file the page already holds: what one call carries, as base64 a third more. */
+export const PIECE = 1024 * 1024;
+
+/**
+ * A whole file the page already holds (SAVE A REPORT, a highlight's copy),
+ * through the app as a library file goes: in pieces, each answered before the
+ * next, then Android's sheet. Its end, which a browser's download never tells.
+ */
+export async function saveThroughApp(app: AppCalls, blob: Blob, name: string): Promise<End> {
+	const out = phoneOut(app);
+	try {
+		const refused = await out.begin();
+		if (refused) return refused;
+		for (let at = 0; at < blob.size; at += PIECE) {
+			const piece = new Uint8Array(await blob.slice(at, at + PIECE).arrayBuffer());
+			const end = await out.write(piece);
+			if (end) {
+				out.drop();
+				return end;
+			}
+		}
+		return await out.finish(name);
+	} catch {
+		out.drop();
+		return { end: 'failed' };
+	}
+}
+
 /**
  * The room there is for a file, or null where nobody says: the browser's own
  * answer for this site, or the app's for the phone. The phone holds the file
  * twice while it is copied to where the person chose.
  */
 export async function roomHere(
-	app = appHere()
+	app = saveDoorHere()
 ): Promise<
 	{ free: number; times: 1 | 2; model: string | null } | { free: null; model: string | null }
 > {

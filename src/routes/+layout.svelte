@@ -53,7 +53,7 @@
 	import ReminderRow from '$lib/components/library-file/ReminderRow.svelte';
 	import { readOwedReminder } from '$lib/components/library-file/remind.svelte';
 	import { refreshFolder } from '$lib/web/folder-state.svelte';
-	import { saveThroughServer } from '$lib/web/download';
+	import { saveThroughServer, takesDownloadLinks } from '$lib/web/download';
 	import { refreshInBackground, retryDroppedLinks } from '$lib/refresh';
 	import { poll } from '$lib/net/poll';
 
@@ -349,8 +349,9 @@
 		}
 	});
 	// A `download` link must reach the tab's server, which only fetch() does
-	// in every browser (src/lib/web/download.ts).
-	if (__WEB_EDITION__)
+	// in every browser, and inside the phone app the app's door, as its WebView
+	// saves no download (src/lib/web/download.ts).
+	if (takesDownloadLinks())
 		$effect(() => {
 			document.addEventListener('click', saveThroughServer);
 			return () => document.removeEventListener('click', saveThroughServer);
