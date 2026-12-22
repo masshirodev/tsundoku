@@ -271,7 +271,7 @@ for (const size of [
 				/ITS OWN\s*14 SERIES · 3.4 GB/,
 				/SPACE\s*3.4 GB/
 			]);
-			await expect(sheet.locator('[data-free]')).toHaveText('41.0 GB FREE ON THE PHONE');
+			await expect(sheet.locator('[data-free]')).toHaveText('41 GB FREE ON THE PHONE');
 			await expect(sheet.locator('[data-act="free"]')).toBeEnabled();
 			await expect(sheet.locator('[data-act="free"]')).toHaveText(/FREE SPACE\s*→/);
 			await expect(sheet.locator('[data-act="forget"]')).toHaveCount(0);

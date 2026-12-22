@@ -190,11 +190,27 @@ describe('the pick', () => {
 	});
 	it('5: the one downloaded first', () => {
 		const p = pick(
-			copy({ addedAt: Date.UTC(2024, 1, 3) }),
-			copy({ addedAt: Date.UTC(2023, 5, 11) }),
+			copy({ addedAt: new Date(2024, 1, 3).getTime() }),
+			copy({ addedAt: new Date(2023, 5, 11, 12).getTime() }),
 			same(24)
 		);
 		expect(p).toMatchObject({ keep: 'b', rule: 5, why: 'DOWNLOADED FIRST · 2023-06-11' });
+	});
+	it('5: names the day the copy came where the reader lives, never UTC’s', () => {
+		// Late in a local evening UTC is already on the next day west of it, and
+		// early in a morning still on the day before east of it: run under
+		// Pacific/Pago_Pago and Pacific/Kiritimati, where UTC's day is wrong.
+		for (const [h, m] of [
+			[23, 30],
+			[0, 30]
+		]) {
+			const p = pick(
+				copy({ addedAt: new Date(2024, 1, 3).getTime() }),
+				copy({ addedAt: new Date(2023, 5, 11, h, m).getTime() }),
+				same(24)
+			);
+			expect(p).toMatchObject({ keep: 'b', rule: 5, why: 'DOWNLOADED FIRST · 2023-06-11' });
+		}
 	});
 });
 

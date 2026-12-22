@@ -43,7 +43,7 @@
 	import type { Shelf } from '$lib/library/types';
 	import { booksOf, isBookSeries, isVolumeSeries } from '$lib/library/series';
 	import { m } from '$lib/paraglide/messages';
-	import { dateWords, num } from '$lib/i18n/format';
+	import { dateWords, dayKey, num } from '$lib/i18n/format';
 	import { suggestionLabel, type Suggestion } from '$lib/library/books';
 	import { readTime } from '$lib/library/history';
 	import { kindFacts, kindUnit } from '$lib/library/kinds';
@@ -662,9 +662,7 @@
 				: (editions.lastRead ?? editions.editions[0].language)
 			: ''
 	);
-	const foldedOn = $derived(
-		editions?.folded ? new Date(editions.folded).toLocaleDateString('sv-SE') : null
-	);
+	const foldedOn = $derived(editions?.folded ? dayKey(editions.folded) : null);
 	let unfolding = $state(false);
 	const ocrRow = $derived(ocr ? ocrLines(ocr) : null);
 

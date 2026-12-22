@@ -14,8 +14,7 @@
  * the two never disagree about what is in it or what a row is called.
  */
 import { m } from '$lib/paraglide/messages';
-import { num, upper } from '$lib/i18n/format';
-import { formatBytes } from '$lib/library/series';
+import { bytes, num, upper } from '$lib/i18n/format';
 import { bridgeKind, call } from '$lib/app/bridge';
 
 /** `servers`' and `forgetServer`'s argument asking for LOCAL (PairingBridge.WITH_LOCAL). */
@@ -124,17 +123,17 @@ export function localMeta(s: AppServer): string {
 	const series = s.series ?? -1;
 	if (series < 0) return m.local_not_opened();
 	if (series === 0) return m.local_nothing_yet();
-	const size = formatBytes(s.bytes ?? -1);
+	const size = bytes(s.bytes ?? -1);
 	const count = m.local_series({ count: series, n: num(series) });
 	return size ? `${count} · ${size}` : count;
 }
 
 /** LOCAL's SPACE: its bytes, or NOTHING YET. */
-export const localSpace = (s: AppServer) => formatBytes(s.bytes ?? -1) || m.local_nothing_short();
+export const localSpace = (s: AppServer) => bytes(s.bytes ?? -1) || m.local_nothing_short();
 
 /** The line under SPACE: 41 GB FREE ON THE PHONE; "" where the app cannot say. */
 export function localFree(s: AppServer, tablet = isTablet()): string {
-	const free = formatBytes(s.free ?? -1);
+	const free = bytes(s.free ?? -1);
 	if (!free) return '';
 	return tablet ? m.local_free_tablet({ size: free }) : m.local_free_phone({ size: free });
 }

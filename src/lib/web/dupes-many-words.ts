@@ -2,8 +2,7 @@ import type { Edition } from '../library/start.ts';
 import type { Copy } from '../library/dupes.ts';
 import type { RowReason } from '../library/dupes-many.ts';
 import { dayKey } from '../library/history.ts';
-import { num } from '../i18n/format.ts';
-import { getLocale } from '../paraglide/runtime.js';
+import { bytes, num } from '../i18n/format.ts';
 import { m } from '../paraglide/messages.js';
 
 /**
@@ -14,11 +13,8 @@ import { m } from '../paraglide/messages.js';
 const by = (on: Edition, self: () => string, web: () => string, local: () => string): string =>
 	on === 'self' ? self() : on === 'web' ? web() : local();
 
-/** Decimal, as the library's own bands count: "4.3 GB", "120 MB". */
-export function sizeSaid(bytes: number): string {
-	const [n, unit] = bytes >= 1e9 ? [bytes / 1e9, 'GB'] : [Math.ceil(bytes / 1e6), 'MB'];
-	return `${n.toLocaleString(getLocale(), { maximumFractionDigits: 1 })} ${unit}`;
-}
+/** As the library's own bands count: format.ts' `bytes`, and 0 MB for nothing. */
+export const sizeSaid = (n: number): string => bytes(n, { zero: '0 MB' });
 
 const RULE: Record<1 | 2 | 3 | 4 | 5, () => string> = {
 	1: m.many_more_pages,

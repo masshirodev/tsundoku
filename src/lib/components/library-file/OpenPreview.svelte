@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { applyAction, enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { num, upper } from '$lib/i18n/format';
+	import { foldFinds, num, upper } from '$lib/i18n/format';
 	import { SEE_ALL_PAGE } from '$lib/import/backup-preview';
 	import type { Edition } from '$lib/library/start';
 	import type { Kind } from '$lib/library/types';
@@ -92,8 +92,8 @@
 					: r.kind === tab);
 	let shown = $state(SEE_ALL_PAGE);
 	const matching = $derived.by(() => {
-		const q = query.trim().toLowerCase();
-		return p.rows.filter((r) => inTab(r) && (q === '' || r.title.toLowerCase().includes(q)));
+		const q = query.trim();
+		return p.rows.filter((r) => inTab(r) && (q === '' || foldFinds(r.title, q)));
 	});
 	const STAND = {
 		now: () => '',

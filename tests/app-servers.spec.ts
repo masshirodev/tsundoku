@@ -126,8 +126,8 @@ describe('names and lines', () => {
 		expect(s.localMeta({ ...here, series: -1 })).toBe('NOT OPENED YET');
 		expect(s.localSpace(here)).toBe('3.4 GB');
 		expect(s.localSpace({ ...here, bytes: -1 })).toBe('NOTHING YET');
-		expect(s.localFree(here, false)).toBe('41.0 GB FREE ON THE PHONE');
-		expect(s.localFree(here, true)).toBe('41.0 GB FREE ON THE TABLET');
+		expect(s.localFree(here, false)).toBe('41 GB FREE ON THE PHONE');
+		expect(s.localFree(here, true)).toBe('41 GB FREE ON THE TABLET');
 		expect(s.localFree({ ...here, free: -1 }, false)).toBe('');
 		s.lang('pt-BR');
 		expect(s.localMeta({ ...here, series: 1, bytes: -1 })).toBe('1 SÉRIE');

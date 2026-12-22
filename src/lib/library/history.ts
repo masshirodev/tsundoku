@@ -3,7 +3,7 @@ import { clock as timeAt } from './anime.ts';
 import { kindFacts } from './kinds.ts';
 import type { Kind } from './types.ts';
 import { kindName } from '../i18n/kinds.ts';
-import { dateWords, num } from '../i18n/format.ts';
+import { clockWord, dateWords, dayKey, num } from '../i18n/format.ts';
 import { m as say } from '../paraglide/messages.js';
 
 /**
@@ -126,11 +126,8 @@ const DAYS = [
 	say.history_wd_sat
 ];
 
-/** `YYYY-MM-DD` of a local date. */
-export function dayKey(d: Date): string {
-	const pad = (n: number) => String(n).padStart(2, '0');
-	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+/** `YYYY-MM-DD` of a local date: format.ts' `dayKey`, kept here for its importers. */
+export { dayKey };
 
 function parseDay(day: string): Date {
 	const [y, m, d] = day.split('-').map(Number);
@@ -165,11 +162,8 @@ export function dayLabel(
 	return { left: `${n} — ${dayName(day)}`, right: year !== prev ? year : '' };
 }
 
-/** "23:40", in the workstation's local time like the day itself. */
-export function clock(at: number): string {
-	const d = new Date(at);
-	return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
+/** "23:40", in the workstation's local time like the day itself: format.ts' `clockWord`. */
+export const clock = (at: number): string => clockWord(at);
 
 /**
  * Reading time, in the house's terms: "12 H 40" from an hour,

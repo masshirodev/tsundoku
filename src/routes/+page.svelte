@@ -98,7 +98,7 @@
 	} from '$lib/library/labels';
 	import { coverSrc, readHref, seriesHref, shelfHref, withParam } from '$lib/library/links';
 	import { volumeMeta, volumeSub, type GroupedCard } from '$lib/library/grouped';
-	import { decimal, num, upper } from '$lib/i18n/format';
+	import { bytesOf, num, upper } from '$lib/i18n/format';
 	import type { Rating, RefreshBatch, SeriesCard, Shelf } from '$lib/library/types';
 	import { wholeBand, wholeLine, type LibraryCard } from '$lib/library/works';
 	import { pageQuery } from '$lib/library/paging';
@@ -2014,7 +2014,13 @@
 		}
 	}
 
-	const gb = (bytes: number) => decimal(bytes / 1e9, 1).replace(/[.,]0$/, '');
+	/** The scan's "2.1 / 6.4 GB": what's read, in the whole's own unit. */
+	const scanOf = (done: number, total: number) => {
+		// Before the scan knows its whole, there is no pair to say.
+		if (!(total > 0)) return '';
+		const said = bytesOf(done, total);
+		return `${said.part} / ${said.total}`;
+	};
 
 	/** The SORT menu's choices, in `SORTS`' order. */
 	const SORT_CHOICES = $derived(SORTS.map((s) => ({ value: s, label: sortName(s) })));
@@ -2431,7 +2437,7 @@
 		<Banner
 			kind="progress"
 			title={scanningLine(editionHere())}
-			detail="{gb(data.scan.bytesDone)} / {gb(data.scan.bytesTotal)} GB"
+			detail={scanOf(data.scan.bytesDone, data.scan.bytesTotal)}
 			progress={data.scan.bytesTotal > 0 ? data.scan.bytesDone / data.scan.bytesTotal : 0}
 			meta={m.library_scan_so_far({
 				count: data.scan.seriesFound,

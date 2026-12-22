@@ -397,6 +397,23 @@ describe('the page’s orders, filters and search', () => {
 		expect(filterHighlights(list, { ...NO_FILTER, q: 'lamp' })).toEqual([q, n, s]);
 	});
 
+	it('finds without the accents, both ways, as titles are compared', () => {
+		const accented = page({ seriesTitle: 'Pokémon Adventures' });
+		const plain = page({ seriesTitle: 'Pokemon Adventures' });
+		expect(foundIn(accented, 'pokemon')).toBe('series');
+		expect(foundIn(plain, 'pokémon')).toBe('series');
+		expect(foundIn(h({ quote: 'Café au lait, again.' }), 'cafe au')).toBe('quote');
+		expect(foundIn(clip({ note: 'São Paulo at night' }), 'sao paulo')).toBe('note');
+		// Punctuation is a space on both sides.
+		expect(foundIn(page({ seriesTitle: 'Re:Zero' }), 're:zero')).toBe('series');
+		expect(foundIn(page({ seriesTitle: 'Re:Zero' }), 're zero')).toBe('series');
+		expect(foundIn(accented, 'digimon')).toBeNull();
+		expect(filterHighlights([accented, plain], { ...NO_FILTER, q: 'POKEMON' })).toEqual([
+			accented,
+			plain
+		]);
+	});
+
 	it('filters by kind, series and NO WAY BACK, and counts every kind', () => {
 		const a = h();
 		const b = page({ seriesId: 2 });
@@ -450,9 +467,9 @@ describe('the lines other screens say', () => {
 
 	it('the disk line’s sizes', () => {
 		expect(sizeWord(0)).toBe('0 MB');
-		expect(sizeWord(200)).toBe('1 KB');
-		expect(sizeWord(640 * 1024)).toBe('640 KB');
-		expect(sizeWord(14 * 1024 ** 2)).toBe('14 MB');
+		expect(sizeWord(200)).toBe('200 B');
+		expect(sizeWord(640 * 1024)).toBe('655 KB');
+		expect(sizeWord(14 * 1024 ** 2)).toBe('14.7 MB');
 		expect(sizeWord(1.25 * 1024 ** 3)).toBe('1.3 GB');
 	});
 });
@@ -660,7 +677,7 @@ describe('the gutter rule and the page sheet', () => {
 		expect(pageSheetHead('Ch. 42', kp(1, 13, 14))).toBe('HIGHLIGHT · CH. 42 · P. 14–15');
 		expect(pageSheetHead('', kp(1, 0))).toBe('HIGHLIGHT · P. 1');
 		expect(pageSheetLine(kp(1, 0), Date.UTC(2026, 10, 7, 12))).toBe(
-			'MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB'
+			'MADE 4 NOV · A COPY ON THE WORKSTATION · 1.5 MB'
 		);
 	});
 });

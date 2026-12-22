@@ -11,7 +11,7 @@
  */
 
 import { m } from './paraglide/messages.js';
-import { num } from './i18n/format.ts';
+import { bytes, num } from './i18n/format.ts';
 
 /** `GET /webview`'s `state`. */
 export type WebViewState = 'off' | 'idle' | 'starting' | 'ready' | 'failed';
@@ -213,8 +213,5 @@ export function parseWebViewError(
 	return hit ? { state: hit[1] as 'starting' | 'failed' | 'off', line: hit[2] } : null;
 }
 
-/** "359 MB", for Chromium's folder. */
-export function sizeWords(bytes: number): string {
-	if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-	return `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`;
-}
+/** "359 MB", for Chromium's folder: format.ts' `bytes`, and 0 MB for nothing. */
+export const sizeWords = (n: number): string => bytes(n, { zero: '0 MB' });

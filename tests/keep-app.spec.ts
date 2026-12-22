@@ -154,7 +154,7 @@ describe('the sums', () => {
 	});
 
 	it('sizeOf adds the items, and says nothing where one is unknown', () => {
-		expect(sizeOf([item(1, 20 * MB), item(2, 30 * MB)])).toBe('50.0 MB');
+		expect(sizeOf([item(1, 20 * MB), item(2, 30 * MB)])).toBe('50 MB');
 		expect(sizeOf([item(1, 20 * MB), item(2, -1)])).toBe('');
 		expect(sizeOf([])).toBe('');
 	});
@@ -177,11 +177,11 @@ describe('the sums', () => {
 
 	it('selectLine says what KEEP adds and what is left, or that it is over', () => {
 		const m = meter({ kept: 6 * GB });
-		expect(selectLine([item(1, 66 * MB)], m)).toBe('KEEP ADDS 66.0 MB · 9.9 GB LEFT UNDER 16.0 GB');
+		expect(selectLine([item(1, 66 * MB)], m)).toBe('KEEP ADDS 66 MB · 9.9 GB LEFT UNDER 16 GB');
 		expect(selectLine([item(1, 11 * GB)], m)).toBe(
-			'KEEP ADDS 11.0 GB · OVER THE LIMIT, THE REST WAITS FOR ROOM'
+			'KEEP ADDS 11 GB · OVER THE LIMIT, THE REST WAITS FOR ROOM'
 		);
-		expect(selectLine([item(1, 66 * MB)], meter({ limit: 0, free: -1 }))).toMatch(/66\.0 MB/);
+		expect(selectLine([item(1, 66 * MB)], meter({ limit: 0, free: -1 }))).toMatch(/66 MB/);
 		expect(selectLine([], m)).toBe('');
 	});
 
@@ -209,7 +209,7 @@ describe('queueBand', () => {
 			meter({ queue: queue({ items: 40, done: 14, series: 3, bytes: 2 * GB, doneBytes: GB }) })
 		)!;
 		expect(b.title).toBe('↓ KEEPING 3 SERIES · 14 OF 40');
-		expect(b.detail).toMatch(/1\.0 GB OF 2\.0 GB/);
+		expect(b.detail).toMatch(/1 GB OF 2 GB/);
 		expect(b.bar).toBeCloseTo(14 / 40);
 		expect(b.wait).toBeNull();
 	});
@@ -217,7 +217,7 @@ describe('queueBand', () => {
 	it('each wait has its words, and failures alone have theirs', () => {
 		const left = { items: 10, done: 4 };
 		expect(queueBand(meter({ queue: queue({ ...left, waiting: 'limit' }) }))!.title).toBe(
-			'16.0 GB REACHED · 6 WAIT'
+			'16 GB REACHED · 6 WAIT'
 		);
 		expect(queueBand(meter({ queue: queue({ ...left, waiting: 'wifi' }) }))!.wait).toBe('wifi');
 		expect(queueBand(meter({ queue: queue({ ...left, waiting: 'full' }) }))!.wait).toBe('full');
@@ -331,7 +331,7 @@ describe('the PHONE row', () => {
 			data: 'no',
 			hidden: false
 		})!;
-		expect(before.cells.map((c) => [c.act, c.n])).toEqual([['book', '3.0 MB']]);
+		expect(before.cells.map((c) => [c.act, c.n])).toEqual([['book', '3 MB']]);
 		const after = phoneRow({
 			plan: book,
 			kept: kept({ kept: 1, bytes: 3 * MB, queued: 1, done: 1 }),

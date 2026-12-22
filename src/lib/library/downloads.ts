@@ -1,8 +1,8 @@
-import { formatBytes, formatNumber, type SeriesEntry } from './series.ts';
+import { formatNumber, type SeriesEntry } from './series.ts';
 import { engineDownLine } from '../waiting.ts';
 import type { HostFailure } from './streams.ts';
 import { m } from '../paraglide/messages.js';
-import { num, upper } from '../i18n/format.ts';
+import { bytes, num, upper } from '../i18n/format.ts';
 import {
 	KEY_PREFIX,
 	SOURCE_FAMILIES,
@@ -263,9 +263,9 @@ export function confirmLines(
 			m.downloads_confirm_span({ span }),
 			avg > 0
 				? m.downloads_confirm_about({
-						total: formatBytes(avg * picked.length),
+						total: bytes(avg * picked.length),
 						place: place ?? m.downloads_place_hdd(),
-						each: formatBytes(avg)
+						each: bytes(avg)
 					})
 				: m.downloads_confirm_unknown({ place: place ?? m.downloads_place_disk() }),
 			queuedElsewhere > 0
@@ -450,8 +450,8 @@ export function queueCounts(v: QueueView): { queued: number; failed: number; ser
 	return { queued: v.queued, failed: v.failures.length, series: v.groups.length };
 }
 
-/** "2,316", the cell's second line: 2.316 in Portuguese. */
-export const count = (n: number) => num(n);
+/** "2,316", the cell's second line: 2.316 in Portuguese (format.ts' `num`). */
+export const count = num;
 
 // ---- the series screen's DOWNLOAD row ---------------------------------------------------
 
@@ -712,15 +712,6 @@ export function sourcesToSearch(
 
 /** More than half of what the library has from it is hidden. */
 export const mostlyHidden = (u: SourceUse) => u.series > 0 && u.hidden * 2 > u.series;
-
-/** A title as compared for "SAME TITLE IN LIBRARY": case, punctuation and spacing aside. */
-export const normTitle = (t: string) =>
-	t
-		.toLowerCase()
-		.normalize('NFKD')
-		.replace(/[̀-ͯ]/g, '')
-		.replace(/[^\p{L}\p{N}]+/gu, ' ')
-		.trim();
 
 /** The query's first occurrence in a title, for the result's highlight. */
 export function highlight(

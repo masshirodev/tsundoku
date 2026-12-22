@@ -13,8 +13,7 @@
  */
 import { call, callWithin, send } from '$lib/app/bridge';
 import { m } from '$lib/paraglide/messages';
-import { num } from '$lib/i18n/format';
-import { formatBytes } from '$lib/library/series';
+import { bytes, num } from '$lib/i18n/format';
 
 /** What the app answers for one item (a chapter, a book, an episode). */
 export type KeepItemState = {
@@ -362,7 +361,7 @@ export function sizeOf(items: PlanItem[]): string {
 		if (i.bytes < 0) return '';
 		total += i.bytes;
 	}
-	return formatBytes(total);
+	return bytes(total);
 }
 
 /** Room left under the limit, -1 for NONE (only the phone's free space binds then). */
@@ -400,8 +399,8 @@ export function selectLine(adds: PlanItem[], meter: KeepMeter): string {
 	if (room < 0 || meter.limit === 0) return m.keep_select_adds({ size });
 	return m.keep_select_left({
 		size,
-		left: formatBytes(Math.max(0, after)) || '0 B',
-		limit: formatBytes(meter.limit)
+		left: bytes(Math.max(0, after), { zero: '0 B' }),
+		limit: bytes(meter.limit)
 	});
 }
 
@@ -428,7 +427,7 @@ export function queueBand(
 	const q = meter.queue;
 	const left = q.items - q.done;
 	if (left <= 0 && q.failed <= 0) return null;
-	const bytesLeft = formatBytes(Math.max(0, q.bytes - q.doneBytes)) || '0 B';
+	const bytesLeft = bytes(Math.max(0, q.bytes - q.doneBytes), { zero: '0 B' });
 	const bar = q.items > 0 ? q.done / q.items : 0;
 	const net =
 		q.network === 'wifi' ? m.keep_on_wifi() : q.network === 'data' ? m.keep_on_data() : '';
@@ -456,7 +455,7 @@ export function queueBand(
 			};
 		case 'limit':
 			return {
-				title: m.keep_band_limit({ limit: formatBytes(meter.limit), n: num(left) }),
+				title: m.keep_band_limit({ limit: bytes(meter.limit), n: num(left) }),
 				detail: m.keep_band_room(),
 				bar: null,
 				wait: 'limit'
@@ -484,8 +483,8 @@ export function queueBand(
 				}),
 				detail: [
 					m.keep_band_bytes({
-						done: formatBytes(q.doneBytes) || '0 B',
-						of: formatBytes(q.bytes) || '0 B'
+						done: bytes(q.doneBytes, { zero: '0 B' }),
+						of: bytes(q.bytes, { zero: '0 B' })
 					}),
 					net
 				]

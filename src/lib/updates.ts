@@ -1,7 +1,5 @@
-import { formatBytes } from './library/series.ts';
 import { m } from './paraglide/messages.js';
-import { getLocale } from './paraglide/runtime.js';
-import { upper } from './i18n/format.ts';
+import { bytes, bytesOf, dateWords, durationWord } from './i18n/format.ts';
 import { send } from './net/send.ts';
 
 /**
@@ -69,20 +67,21 @@ export const noteLines = (notes: string) =>
 		.map((l) => l.trim())
 		.filter(Boolean);
 
-/** "2026-11-02" as the modal says it: "2 NOV". Anything else as it came. */
+/**
+ * "2026-11-02" as the modal says it: "2 NOV". Anything else as it came. The
+ * day is built locally, never `new Date('2026-11-02')`, which is UTC's
+ * midnight and the day before west of it.
+ */
 export function releasedOn(date: string): string {
 	const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
 	if (!d || Number(d[2]) < 1 || Number(d[2]) > 12) return date.toUpperCase();
-	const month = new Intl.DateTimeFormat(getLocale(), { month: 'short', timeZone: 'UTC' })
-		.format(Date.UTC(Number(d[1]), Number(d[2]) - 1, 1))
-		.replace('.', '');
-	return `${Number(d[3])} ${upper(month)}`;
+	return dateWords(new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3])));
 }
 
 /** The modal's meta line: "RELEASED 2 NOV · 182 MB · SIGNED BY TSUNDOKU'S RELEASE KEY". */
 export function offerMeta(v: Pick<UpdateView, 'available' | 'how' | 'platform'>): string {
 	if (!v.available) return '';
-	const size = v.available.size ? formatBytes(v.available.size) : '';
+	const size = bytes(v.available.size ?? 0);
 	const parts: string[] = [m.update_released({ date: releasedOn(v.available.date) })];
 	if (v.how === 'download' && v.platform !== 'other') parts.push(v.platform.toUpperCase());
 	if (size) parts.push(size);
@@ -101,22 +100,15 @@ export function downloadLine(i: { bytes: number; total: number }): string {
 
 /** "76 OF 182 MB", the part of downloadLine the library's band says too. */
 function amount(i: { bytes: number; total: number }): string {
-	const of = formatBytes(i.total);
-	const k = Math.max(0, ['B', 'KB', 'MB', 'GB', 'TB'].indexOf(of.split(' ')[1] ?? 'B'));
-	const inUnit = i.bytes / 1000 ** k;
-	const whole = /^\d+ /.test(of);
-	const got = whole ? String(Math.floor(inUnit)) : inUnit.toFixed(1);
-	return m.update_amount({ got, of });
+	const { part, total } = bytesOf(i.bytes, i.total);
+	return m.update_amount({ got: part, of: total });
 }
 
 export const percent = (i: { bytes: number; total: number }) =>
 	i.total > 0 ? Math.min(1, i.bytes / i.total) : 0;
 
-/** The waiting clock: "0:24". */
-export function clock(ms: number): string {
-	const s = Math.max(0, Math.floor(ms / 1000));
-	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
+/** The waiting clock, from milliseconds: "0:24" (format.ts' `durationWord`). */
+export const clock = (ms: number): string => durationWord(ms / 1000);
 
 /**
  * The library's band while an UPDATE runs with its modal hidden:

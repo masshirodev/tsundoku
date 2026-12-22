@@ -377,7 +377,7 @@ test('ALL asks first and queues every unread chapter with no file (state 3)', as
 	const sheet = page.getByRole('dialog');
 	await expect(sheet).toContainText('DOWNLOAD 16 CHAPTERS?');
 	await expect(sheet).toContainText('CH. 15 – 30 · EVERY UNREAD CHAPTER WITH NO FILE');
-	await expect(sheet).toContainText('ABOUT 640 MB ON /MNT/HDD2 · 40.0 MB A CHAPTER IN THIS SERIES');
+	await expect(sheet).toContainText('ABOUT 640 MB ON /MNT/HDD2 · 40 MB A CHAPTER IN THIS SERIES');
 	await sheet.getByRole('button', { name: 'DOWNLOAD 16' }).click();
 	await expect(page).not.toHaveURL(/download=all/);
 	await expect(row(page, 30).locator('.status .long')).toHaveText('QUEUED');

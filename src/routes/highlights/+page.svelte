@@ -10,7 +10,7 @@
 	import { page } from '$app/state';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import Badge from '$lib/components/content/Badge.svelte';
-	import { num } from '$lib/i18n/format';
+	import { clockWord, num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import { splitMatch } from '$lib/library/search';
 	import {
@@ -162,9 +162,8 @@
 
 	/** MADE TODAY 21:14 · HOSHIZORA NO SHISHO · CH. 3 OF 212 */
 	function madeLine(h: Highlight & { of: number | null }): string {
-		const d = new Date(h.madeAt);
 		const day = dayHeading(h.madeAt, data.now);
-		const at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+		const at = clockWord(h.madeAt);
 		const parts = [`MADE ${day === 'TODAY' ? `TODAY ${at}` : day}`];
 		if (h.kind === 'page' && h.width && h.height)
 			parts.push(`${num(h.width)} × ${num(h.height)}`, sizeWord(h.copyBytes));

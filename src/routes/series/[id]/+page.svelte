@@ -37,7 +37,7 @@
 	import KeepAsk from '$lib/components/web/KeepAsk.svelte';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
+	import { bytes, num } from '$lib/i18n/format';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import { dropHeld, heldEdit } from '$lib/components/series-edit/held.svelte';
 	import {
@@ -108,7 +108,6 @@
 		fileMeta,
 		isBookSeries,
 		rangeBetween,
-		formatBytes,
 		type SeriesEntry
 	} from '$lib/library/series';
 
@@ -663,7 +662,7 @@
 		const out = new Map<number, string>();
 		for (const i of plan.items)
 			if (i.entries.length === 1 && i.bytes > 0 && !keptHere?.items[String(i.id)])
-				out.set(i.entries[0], formatBytes(i.bytes));
+				out.set(i.entries[0], bytes(i.bytes));
 		return out;
 	});
 	/** Reveal and incognito leave nothing on the device, and a hidden series is never kept. */
@@ -729,7 +728,7 @@
 		keptHere && keptHere.kept > 0
 			? (tablet ? m.keep_hide_kept_tablet : m.keep_hide_kept_phone)({
 					n: num(keptHere.kept),
-					size: formatBytes(keptHere.bytes) || '0 B'
+					size: bytes(keptHere.bytes, { zero: '0 B' })
 				})
 			: ''
 	);
@@ -828,13 +827,13 @@
 	);
 	const sheetLines = $derived.by(() => {
 		if (!meter) return [];
-		const kept = formatBytes(meter.kept) || '0 B';
+		const kept = bytes(meter.kept, { zero: '0 B' });
 		const meterLine =
 			meter.limit > 0
 				? m.keep_sheet_meter({
 						kept,
-						limit: formatBytes(meter.limit),
-						left: formatBytes(Math.max(0, room)) || '0 B'
+						limit: bytes(meter.limit),
+						left: bytes(Math.max(0, room), { zero: '0 B' })
 					})
 				: m.keep_sheet_meter_none({ kept });
 		if (!allFits)
@@ -842,8 +841,8 @@
 				{
 					t: m.keep_sheet_over({
 						size: sizeOf(allItems) || '—',
-						left: formatBytes(Math.max(0, room)) || '0 B',
-						limit: formatBytes(meter.limit)
+						left: bytes(Math.max(0, room), { zero: '0 B' }),
+						limit: bytes(meter.limit)
 					}),
 					strong: true
 				},
@@ -1885,7 +1884,7 @@
 				{#each [1080, 720, 360] as h (h)}
 					{@const b = sizes?.sizes.find((x) => x.height === h)?.bytes ?? null}
 					<button type="button" class:on={allQuality === h} onclick={() => (allQuality = h)}>
-						<span>{h}P</span><span class="q-s">{b ? formatBytes(b * allIds.length) : '…'}</span>
+						<span>{h}P</span><span class="q-s">{b ? bytes(b * allIds.length) : '…'}</span>
 					</button>
 				{/each}
 			</div>

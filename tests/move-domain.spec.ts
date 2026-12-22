@@ -6,10 +6,10 @@ import {
 	moveSummary,
 	movedDetail,
 	queueCounts,
-	titleKey,
 	type MoveCandidateEntry,
 	type MoveEntry
 } from '$lib/library/move';
+import { titleFold } from '$lib/i18n/format';
 
 /**
  * MOVE's rules (doc/MOVE.md): the by-number map, every odd case
@@ -366,8 +366,8 @@ describe('the summary', () => {
 
 describe('titles and numbers', () => {
 	it('compares titles without case, punctuation or spacing', () => {
-		expect(titleKey('  The First Snow! ')).toBe('the first snow');
-		expect(titleKey('the first  snow')).toBe('the first snow');
+		expect(titleFold('  The First Snow! ')).toBe('the first snow');
+		expect(titleFold('the first  snow')).toBe('the first snow');
 	});
 
 	it('turns their episode number into the series’ own with the offset', () => {

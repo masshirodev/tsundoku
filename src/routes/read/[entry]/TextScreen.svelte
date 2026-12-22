@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { num } from '$lib/i18n/format';
+	import { bytes, num } from '$lib/i18n/format';
 	import { editionHere } from '$lib/web/room';
 	import { bookNoAnswer, fileGone } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
-	import { formatBytes } from '$lib/library/series';
 
 	/**
 	 * The text reader's full screens (Index Text Reader 1d, 1f): OPENING while
@@ -57,7 +56,7 @@
 	<div class="loading" role="status">
 		<div class="what">OPENING · READING {num(props.chapters)} CHAPTERS</div>
 		<div class="bar"><div style:width="{Math.round(props.progress * 100)}%"></div></div>
-		<div class="size">1 EPUB{props.bytes ? ` · ${formatBytes(props.bytes)}` : ''}</div>
+		<div class="size">1 EPUB{props.bytes ? ` · ${bytes(props.bytes)}` : ''}</div>
 	</div>
 {:else}
 	<div class="screen">
@@ -65,7 +64,7 @@
 			{#if props.kind === 'failed'}
 				<div class="kicker">
 					<div>DID NOT OPEN</div>
-					<div>1 EPUB{props.bytes ? ` · ${formatBytes(props.bytes)}` : ''}</div>
+					<div>1 EPUB{props.bytes ? ` · ${bytes(props.bytes)}` : ''}</div>
 				</div>
 				<div class="rule"></div>
 				<h1>{props.title}</h1>

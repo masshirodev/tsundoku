@@ -1,4 +1,5 @@
 import { clock } from './anime.ts';
+import { titleFold } from '../i18n/format.ts';
 import { kindFacts, kindUnit, type MoveKind } from './kinds.ts';
 import { formatNumber } from './series.ts';
 
@@ -84,15 +85,6 @@ export const movesVideo = (kind: MoveKind): boolean => kindFacts(kind).medium ==
  */
 export const atOf = (number: number, offset: number) => number - offset + 1;
 
-/** A title as titles are compared: case, punctuation and spacing aside. */
-export const titleKey = (t: string) =>
-	t
-		.toLowerCase()
-		.normalize('NFKD')
-		.replace(/[̀-ͯ]/g, '')
-		.replace(/[^\p{L}\p{N}]+/gu, ' ')
-		.trim();
-
 /**
  * The offset a flat candidate's list needs, guessed from episode titles: the
  * number of their episode that is your ep. 1. Only pairs whose titles agree
@@ -105,13 +97,13 @@ export function guessOffset(
 	theirs: MoveCandidateEntry[]
 ): { offset: number; agree: number; of: number } {
 	const mine = yours
-		.filter((e) => e.number > 0 && titleKey(e.title) !== '')
-		.map((e) => ({ number: e.number, title: titleKey(e.title) }));
-	const theirTitles = new Map(theirs.map((t) => [t.number, titleKey(t.title)]));
+		.filter((e) => e.number > 0 && titleFold(e.title) !== '')
+		.map((e) => ({ number: e.number, title: titleFold(e.title) }));
+	const theirTitles = new Map(theirs.map((t) => [t.number, titleFold(t.title)]));
 	const votes = new Map<number, number>();
 	for (const y of mine)
 		for (const t of theirs) {
-			if (t.number <= 0 || titleKey(t.title) !== y.title) continue;
+			if (t.number <= 0 || titleFold(t.title) !== y.title) continue;
 			const offset = t.number - y.number + 1;
 			votes.set(offset, (votes.get(offset) ?? 0) + 1);
 		}

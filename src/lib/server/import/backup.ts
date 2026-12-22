@@ -27,6 +27,7 @@ import { LibraryFileRefused, type Refusal } from '../../library-file/refusal.ts'
 import { isLibraryFile, keep, readHolds } from '../library-file/kept.ts';
 import type { FileOutcome } from '../library-file/outcome.ts';
 import { isFull as roomIsFull } from '../../web/room.ts';
+import { bytes } from '../../i18n/format.ts';
 
 /**
  * IMPORT A BACKUP's server half (doc/IMPORT-BACKUP.md): a file arrives in
@@ -301,7 +302,7 @@ const safeName = (name: string) =>
  * page").
  */
 export const tooLarge = (name: string, size: number, most = MAX_BACKUP_BYTES) =>
-	`${name.toUpperCase()} · ${(size / 1024 / 1024).toFixed(1)} MB · OVER THE ${
+	`${name.toUpperCase()} · ${bytes(size)} · OVER THE ${
 		most === MAX_BACKUP_BYTES ? `${most / 1024 / 1024} MB A BACKUP` : '1 GB A LIBRARY FILE'
 	} MAY BE · NOTHING CHANGED`;
 

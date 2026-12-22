@@ -9,6 +9,8 @@
  * left out.
  */
 
+import { bytes } from '../i18n/format.ts';
+
 export type Format = 'cbz' | 'cbr' | 'cb7' | 'pdf' | 'epub' | 'other';
 
 /** The formats read when a server sends the file whole. EPUB waits for the text reader (doc/OPDS.md). */
@@ -111,14 +113,5 @@ export function howRead(book: { files: BookFile[]; stream: Stream | null }): Rea
 /** A format's name as the screens write it. */
 export const formatName = (f: Format): string => (f === 'other' ? 'FILE' : f.toUpperCase());
 
-/** A size the way the rows write it: `182 MB`, `4.1 MB`, `2.4 GB`. */
-export function sizeName(bytes: number): string {
-	const mb = bytes / 1_000_000;
-	if (mb >= 1000) {
-		const gb = mb / 1000;
-		return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`;
-	}
-	if (mb >= 10) return `${Math.round(mb)} MB`;
-	if (mb >= 0.1) return `${mb.toFixed(1)} MB`;
-	return `${Math.max(1, Math.round(bytes / 1000))} KB`;
-}
+/** A size the way the rows write it: format.ts' `bytes`, and 0 B for nothing. */
+export const sizeName = (n: number): string => bytes(n, { zero: '0 B' });

@@ -26,6 +26,7 @@ import { browsedIds, siteOf } from '../engine/browse.ts';
 import { forgetFailedSolve } from './solver.ts';
 import type { BrowseSource } from '../engine/browse.ts';
 import { installedPlugins, novelHost, type InstalledPlugin } from './plugins.ts';
+import { num } from '../../i18n/format.ts';
 
 /**
  * A novel plugin as a source (doc/NOVELS.md, "Browsing and adding"): what
@@ -228,7 +229,7 @@ export function novelHits(
 			? {
 					kind: 'in-library',
 					seriesId: mine.id,
-					meta: `${mine.have.toLocaleString('en-US')} OF ${mine.total.toLocaleString('en-US')} DOWNLOADED`,
+					meta: `${num(mine.have)} OF ${num(mine.total)} DOWNLOADED`,
 					hidden: !!mine.hidden
 				}
 			: other && other !== sourceId

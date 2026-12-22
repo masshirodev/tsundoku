@@ -2,6 +2,7 @@ import type { Kind } from '../library/types.ts';
 import type { MihonBackup } from './mihon-backup.ts';
 import { categoryEffect, type MihonPlan } from './mihon-plan.ts';
 import type { PlannedSeries } from './plan.ts';
+import { bytes, clockWord, dateWords, foldFinds, num } from '../i18n/format.ts';
 
 /**
  * IMPORT A BACKUP's preview (doc/IMPORT-BACKUP.md): what a backup holds,
@@ -251,9 +252,9 @@ export function seeAll(
 	rows: PreviewRow[],
 	opts: { query?: string; kind?: Kind | null; shown?: number }
 ): { rows: PreviewRow[]; matching: number } {
-	const q = (opts.query ?? '').trim().toLowerCase();
+	const q = (opts.query ?? '').trim();
 	const matching = rows.filter(
-		(r) => (!opts.kind || r.kind === opts.kind) && (q === '' || r.title.toLowerCase().includes(q))
+		(r) => (!opts.kind || r.kind === opts.kind) && (q === '' || foldFinds(r.title, q))
 	);
 	return { rows: matching.slice(0, opts.shown ?? SEE_ALL_PAGE), matching: matching.length };
 }
@@ -272,25 +273,14 @@ export function refusalLines(reason: string): { a: string; b: string } {
 	return { a: 'NOT A BACKUP TSUNDOKU READS', b: reason };
 }
 
-/** A file's size as the screens say it: 2.4 MB, 812 KB. */
-export function sizeWords(bytes: number): string {
-	if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-	return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
+/** A file's size as the screens say it: format.ts' `bytes`, and 0 B for nothing. */
+export const sizeWords = (n: number): string => bytes(n, { zero: '0 B' });
 
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+/** 2 NOV, in the viewer's own time and language: format.ts' `dateWords`, never a year. */
+export const dayMonth = (at: number): string => dateWords(at);
 
-/** 2 NOV, in the viewer's own time. */
-export const dayMonth = (at: number): string => {
-	const d = new Date(at);
-	return `${d.getDate()} ${MONTHS[d.getMonth()]}`;
-};
-
-/** 18:24, in the viewer's own time. */
-export const clock = (at: number): string => {
-	const d = new Date(at);
-	return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-};
+/** 18:24, in the viewer's own time: format.ts' `clockWord`. */
+export const clock = (at: number): string => clockWord(at);
 
 /** How long a run took: 1 MIN 48 S, 12 S. */
 export function took(ms: number): string {
@@ -298,5 +288,5 @@ export function took(ms: number): string {
 	return s >= 60 ? `${Math.floor(s / 60)} MIN ${s % 60} S` : `${s} S`;
 }
 
-/** 1,234 */
-export const n = (v: number): string => v.toLocaleString('en-US');
+/** 1,234, and 1.234 in Portuguese: format.ts' `num`. */
+export const n = num;

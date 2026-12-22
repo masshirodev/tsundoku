@@ -13,7 +13,7 @@
 	import { appUpdater } from '$lib/app/update.svelte';
 	import { appLine, type AppUpdate } from '$lib/app/update';
 	import { m } from '$lib/paraglide/messages';
-	import { dateWords, num } from '$lib/i18n/format';
+	import { bytes, clockWord, dateWords, num } from '$lib/i18n/format';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import HelpMark from '$lib/components/help/HelpMark.svelte';
 	import HelpSheet from '$lib/components/help/HelpSheet.svelte';
@@ -138,7 +138,6 @@
 		type KeepList
 	} from '$lib/app/keep';
 	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
-	import { formatBytes } from '$lib/library/series';
 
 	/**
 	 * SETTINGS, one page (doc/SETTINGS.md): every setting once, in eight
@@ -1000,13 +999,12 @@
 	}
 
 	// ---- CATALOGUES (doc/TRACKING.md) -----------------------------------
-	const count = (n: number) => num(n);
 	const DAY = 24 * 3600_000;
 	function accountMeta(a: AccountView): { text: string; alert: boolean } {
 		if (!a.configured) return { text: unregisteredLine(data.edition), alert: false };
 		if (!a.userName)
 			return {
-				text: m.settings_acct_shown({ count: a.linked, n: count(a.linked) }),
+				text: m.settings_acct_shown({ count: a.linked, n: num(a.linked) }),
 				alert: false
 			};
 		const head =
@@ -1015,7 +1013,7 @@
 				: m.settings_read_written();
 		if (a.failed.count)
 			return {
-				text: `${m.settings_acct_not_sent({ count: a.failed.count, n: count(a.failed.count) })} · ${a.failed.error ?? m.settings_did_not_answer()}${a.failed.at ? ` · ${clock(a.failed.at)}` : ''}`,
+				text: `${m.settings_acct_not_sent({ count: a.failed.count, n: num(a.failed.count) })} · ${a.failed.error ?? m.settings_did_not_answer()}${a.failed.at ? ` · ${clock(a.failed.at)}` : ''}`,
 				alert: true
 			};
 		// AniList's token lasts a year, with no refresh: say so a month ahead.
@@ -1026,7 +1024,7 @@
 			};
 		if (a.waiting)
 			return {
-				text: `${head} · ${m.settings_acct_waiting({ n: count(a.waiting) })}`,
+				text: `${head} · ${m.settings_acct_waiting({ n: num(a.waiting) })}`,
 				alert: false
 			};
 		return {
@@ -1044,7 +1042,7 @@
 	const rbSend = $derived.by((): { text: string; alert: boolean } => {
 		if (rb.failed.count)
 			return {
-				text: `${m.settings_rb_not_sent({ count: rb.failed.count, n: count(rb.failed.count) })} · ${rb.failed.error ?? m.settings_rb_did_not_answer()}${rb.failed.at ? ` · ${clock(rb.failed.at)}` : ''}`,
+				text: `${m.settings_rb_not_sent({ count: rb.failed.count, n: num(rb.failed.count) })} · ${rb.failed.error ?? m.settings_rb_did_not_answer()}${rb.failed.at ? ` · ${clock(rb.failed.at)}` : ''}`,
 				alert: true
 			};
 		return {
@@ -1053,7 +1051,7 @@
 		};
 	});
 	const rbPassHead = $derived(
-		`${rb.passAt ? m.settings_last_pass({ time: clock(rb.passAt) }) : m.settings_no_pass_yet()} · ${m.settings_n_linked({ count: rb.linked, n: count(rb.linked) })}`
+		`${rb.passAt ? m.settings_last_pass({ time: clock(rb.passAt) }) : m.settings_no_pass_yet()} · ${m.settings_n_linked({ count: rb.linked, n: num(rb.linked) })}`
 	);
 	const signinBand = $derived.by(() => {
 		const s = data.signin;
@@ -1211,12 +1209,12 @@
 					<div class="sec-head">
 						<h2>{s.n} — {titleOf(s)}</h2>
 						<span class="sec-right">
-							{#if s.id === 'library'}<span>{m.settings_folded({ n: count(data.folded) })}</span>
+							{#if s.id === 'library'}<span>{m.settings_folded({ n: num(data.folded) })}</span>
 							{:else if s.id === 'catalogues'}<span
 									>{netOff
 										? signInsNeed(editionHere())
 										: m.settings_linked({
-												linked: count(data.catalogues.linked),
+												linked: num(data.catalogues.linked),
 												review: data.catalogues.toReview
 											})}</span
 								>
@@ -1593,7 +1591,7 @@
 							: m.settings_import_backup({ app: last.app.toUpperCase() }),
 					date: dateWords(last.at),
 					count: last.series,
-					n: count(last.series)
+					n: num(last.series)
 				})
 			: m.settings_no_import_yet()}
 		<!-- On a TV: no button, and nothing to focus. -->
@@ -1622,8 +1620,7 @@
 		</div>
 	{:else if row.id === 'tmdb'}
 		{@const k = data.catalogues.tmdb}
-		{@const hm = (t: number) =>
-			new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+		{@const hm = clockWord}
 		<!-- TMDB: a key typed here, checked with TMDB before it is kept
 		     and never shown again. The environment's key wins and has no cells. A TV reads it. -->
 		<div class="row acct tmdb" id="tmdb" class:dim={netOff && !keyOpen}>
@@ -1791,10 +1788,10 @@
 							<div class="meta">
 								{rbPassHead}{#if rb.toChoose}
 									· <a class="choose" href={resolve('/links')}
-										>{m.settings_rb_to_choose({ n: count(rb.toChoose) })}</a
+										>{m.settings_rb_to_choose({ n: num(rb.toChoose) })}</a
 									>{/if}
-								· {m.settings_rb_not_on({ n: count(rb.notOn) })}{rb.suggested
-									? ` · ${m.settings_rb_suggested({ count: rb.suggested, n: count(rb.suggested) })}`
+								· {m.settings_rb_not_on({ n: num(rb.notOn) })}{rb.suggested
+									? ` · ${m.settings_rb_suggested({ count: rb.suggested, n: num(rb.suggested) })}`
 									: ''}
 							</div>
 						{:else}
@@ -2467,11 +2464,11 @@
 			<div class="acct-body">
 				<div class="who">
 					<div class="name">
-						{m.keep_settings_kept_v({ size: formatBytes(k.kept) || '0 B', n: num(keptSeriesN) })}
+						{m.keep_settings_kept_v({ size: bytes(k.kept, { zero: '0 B' }), n: num(keptSeriesN) })}
 					</div>
 					{#if k.limit > 0}
 						<div class="meta">
-							{m.keep_settings_kept_meta({ left: formatBytes(room) || '0 B' })}
+							{m.keep_settings_kept_meta({ left: bytes(room, { zero: '0 B' }) })}
 						</div>
 					{/if}
 				</div>
@@ -2491,7 +2488,7 @@
 						aria-pressed={k.limit === l}
 						class:on={k.limit === l}
 						data-limit={l}
-						onclick={() => setLimit(l)}>{l ? formatBytes(l) : m.keep_settings_none()}</button
+						onclick={() => setLimit(l)}>{l ? bytes(l) : m.keep_settings_none()}</button
 					>
 				{/each}
 			</div>
@@ -2528,7 +2525,7 @@
 					data-phone-remove
 					disabled={k.kept === 0}
 					onclick={() => (removeAsk = true)}
-					>{m.keep_remove_all()}&#32;<span class="n">{formatBytes(k.kept)}</span></button
+					>{m.keep_remove_all()}&#32;<span class="n">{bytes(k.kept)}</span></button
 				>
 			</div>
 		</div>
@@ -2540,7 +2537,7 @@
 			{
 				t: m.keep_remove_everything_count({
 					n: num(keptSeriesN),
-					size: formatBytes(k.kept) || '0 B'
+					size: bytes(k.kept, { zero: '0 B' })
 				}),
 				strong: true
 			},

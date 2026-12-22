@@ -1,4 +1,5 @@
-import { currentEntry, formatBytes, formatNumber, type SeriesEntry } from './series.ts';
+import { currentEntry, formatNumber, type SeriesEntry } from './series.ts';
+import { bytes, durationWord } from '../i18n/format.ts';
 
 /**
  * Anime, the pure part (doc/ANIME.md): an anime series is episodes, and an
@@ -28,14 +29,8 @@ type E = Pick<SeriesEntry, 'id' | 'number' | 'readAt' | 'lastPosition' | 'lastOp
 	available?: boolean;
 };
 
-/** "14:32", "1:02:03": a time on a clock, never negative. */
-export function clock(seconds: number): string {
-	const s = Math.max(0, Math.floor(seconds));
-	const h = Math.floor(s / 3600);
-	const m = Math.floor((s % 3600) / 60);
-	const ss = String(s % 60).padStart(2, '0');
-	return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
-}
+/** "14:32", "1:02:03": a time on a clock, never negative (format.ts' `durationWord`). */
+export const clock = durationWord;
 
 /** "24 MIN", "RECAP · 23 MIN", "FILLER"; '' when the source said nothing. */
 export function episodeMeta(e: E): string {
@@ -84,7 +79,7 @@ export function episodeStatus(
 	if (e.readAt !== null) return 'WATCHED';
 	const left = current ? secondsLeft(e) : null;
 	if (left !== null) return `${clock(left)} LEFT`;
-	if (e.available) return formatBytes(e.bytes) || 'DOWNLOADED';
+	if (e.available) return bytes(e.bytes, { zero: 'DOWNLOADED' });
 	return 'NOT DOWNLOADED';
 }
 
@@ -539,9 +534,9 @@ export function animeConfirm(o: {
 		lines: [
 			`${span}${where} · EVERY EPISODE WITH NO FILE`,
 			o.each
-				? `ABOUT ${formatBytes(o.each)} AN EPISODE · ${formatBytes(o.each * n)} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT`
+				? `ABOUT ${bytes(o.each)} AN EPISODE · ${bytes(o.each * n)} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT`
 				: 'THE SIZE IS ASKED OF THE SOURCE…',
-			`TO ${o.folder.toUpperCase()}${o.free !== null ? ` · ${formatBytes(o.free)} FREE` : ''}`,
+			`TO ${o.folder.toUpperCase()}${o.free !== null ? ` · ${bytes(o.free)} FREE` : ''}`,
 			`AN EPISODE TAKES MINUTES${o.elsewhere ? ` · BEHIND ${o.elsewhere} OTHER${o.elsewhere === 1 ? '' : 'S'} IN THE QUEUE` : ''}`
 		]
 	};

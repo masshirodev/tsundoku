@@ -14,7 +14,7 @@
 	import { focusScope, registerBack } from '$lib/focus';
 	import { leave } from '$lib/motion';
 	import { lockPage } from '$lib/scroll-lock';
-	import { num, upper } from '$lib/i18n/format';
+	import { bytes, num, upper } from '$lib/i18n/format';
 	import { AUTOMATIC, coverFrom, fromText } from '$lib/library/cover-pick';
 	import { pageThumbSrc } from '$lib/library/links';
 	import { PICTURE_BYTES } from '$lib/library/picture-bytes';
@@ -154,10 +154,7 @@
 	let over = $state(false);
 	let input = $state<HTMLInputElement | null>(null);
 	const PIECE = 256 * 1024;
-	const size = (bytes: number) =>
-		bytes >= 1024 * 1024
-			? `${num(Math.round((bytes / 1024 / 1024) * 10) / 10)} MB`
-			: `${num(Math.max(1, Math.round(bytes / 1024)))} KB`;
+	const size = (n: number) => bytes(n, { zero: '0 B' });
 
 	async function bring(file: File | null | undefined) {
 		if (!file) return;
