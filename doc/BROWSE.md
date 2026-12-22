@@ -1549,6 +1549,26 @@ themselves stay. Without script a chip's post carries the band in its URL,
 as UNDO's does. Tested in `tests/add-shelf-domain.spec.ts`,
 `tests/add-shelf-db.spec.ts` and `tests/browse-add-shelf.e2e.ts`.
 
+**The band keeps the shelves its own series is on.** With reveal off, a shelf
+only hidden series are on is named nowhere (`listShelves`,
+[`LIBRARY.md`](LIBRARY.md)): its name is theirs. The band's series is hidden,
+so the moment a chip puts it on an empty shelf, that shelf would leave the
+library's list, and its chip with it: the band could not say ON it, nor take
+it off again. So the band draws its chips and its SHELVES sheet from a list of
+its own (`bandShelfList` in `added.server.ts`, loaded as `addedShelfList` on
+the source page and BROWSE): every shelf `listShelves` names for this viewer,
+plus each shelf the band's series is on, at its library place (`position`,
+then id), so a tapped chip stays where it was, pressed, a reload draws it
+again, and a second tap takes it off (the shelf is then empty and named by the
+rule again). The reader was shown that name a moment ago and tapped it, and
+the series is the one this ADD made (`addedHere`; a source's ADD puts a
+series on no shelf), so the shelves it is on are ones put on through this band
+(a chip, the SHELVES sheet, `+ NEW SHELF`). Nothing else draws that list: the
+sidebar, the search and every other sheet of shelves still name no such shelf
+with reveal off. The rule is taken by calling `listShelves`, never copied.
+With reveal on the two lists are the same. Tested in `tests/add-shelf-db.spec.ts`
+("the band's own shelves") and `tests/browse-add-shelf.e2e.ts`.
+
 **The series screen's band is its own.** An ADD that is not hidden (the common
 case) lands on the new series with its own ADDED TO THE LIBRARY band
 (`src/routes/series/[id]/+page.svelte`), which draws the same chips from the

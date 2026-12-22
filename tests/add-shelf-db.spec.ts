@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { PlannedEntry, PlannedSeries } from '$lib/import/plan';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
@@ -10,11 +10,13 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { forgetSourceUse } = await import('$lib/server/library-sources');
 const flags = await import('$lib/server/engine/source-flags');
 const { addToLibrary, sourceMangaId, undoAdd } = await import('$lib/server/engine/backend');
-const { createCollection, seriesDetail } = await import('$lib/server/library');
+const { createCollection, listShelves, seriesDetail, setInCollection } =
+	await import('$lib/server/library');
 const { keyOf } = await import('$lib/library/downloads');
 const {
 	addedBand,
 	addedLanding,
+	bandShelfList,
 	bandShelves,
 	BAND_UNKNOWN,
 	newShelfAdded,
@@ -275,5 +277,87 @@ describe('+ NEW SHELF on the band', () => {
 			message: SHELVE_GONE
 		});
 		expect(count()).toBe(before);
+	});
+});
+
+describe('the band’s own shelves', () => {
+	// Its own world inside the file: three shelves no other case uses, placed
+	// so that the library's order (position, then id) is not the ids' order.
+	let empty = 0;
+	let shown = 0;
+	let others = 0;
+	let hiddenOther = 0;
+	// Made when this block runs, not when the file is read: the cases above count shelves.
+	beforeAll(() => {
+		empty = createCollection('Band Empty');
+		shown = createCollection('Band Shown');
+		others = createCollection('Band Others');
+		const place = db.prepare(`UPDATE collections SET position = ? WHERE id = ?`);
+		place.run(1001, shown);
+		place.run(1002, empty);
+		place.run(1003, others);
+		setInCollection([idOf(keyOf(SRC, '/manga/s1'))], shown, true);
+		// A hidden series that is not the band's: its shelf is named nowhere while reveal is off.
+		const otherKey = keyOf('999', '/manga/elsewhere');
+		writeSeries(
+			{ ...plan(otherKey, 'Hidden Elsewhere'), hidden: true },
+			{ rootId: root, jobId: null, now: NOW },
+			db
+		);
+		hiddenOther = idOf(otherKey);
+		setInCollection([hiddenOther], others, true);
+	});
+	const ids = (list: { key: string }[]) =>
+		list.map((s) => Number(s.key.slice(2))).filter((id) => [empty, shown, others].includes(id));
+	const keys = (list: { key: string }[]) => ids(list).map((id) => `c:${id}`);
+
+	it('keeps the shelf its series is on, at its place, and names no other hidden one', async () => {
+		expect(seriesDetail(hiddenOther, false)).toBeNull();
+		const g = await addHidden('/manga/g');
+		const band = await addedBand(g.to.searchParams, SRC, false);
+		expect(band?.seriesId).toBe(g.seriesId);
+		// Before the tap: the empty shelf is the reader's own, and named.
+		expect(ids(bandShelfList(band, false))).toEqual([shown, empty]);
+
+		await shelveAdded(chip(g.seriesId, g.id, empty, true), SRC);
+		// The rule itself is unchanged: with only a hidden series on it, the library names it nowhere.
+		expect(keys(listShelves({ reveal: false, withNew: false }))).toEqual([`c:${shown}`]);
+		// The band still names it, at the same place, with its visible count (0).
+		const list = bandShelfList(band, false);
+		expect(ids(list)).toEqual([shown, empty]);
+		expect(list.find((s) => s.key === `c:${empty}`)).toEqual({
+			key: `c:${empty}`,
+			name: 'Band Empty',
+			kind: 'collection',
+			count: 0
+		});
+		// Only collections, in the library's order (position, then id) across the whole list.
+		expect(list.every((s) => s.kind === 'collection')).toBe(true);
+		const order = (
+			db.prepare(`SELECT id FROM collections ORDER BY position, id`).all() as { id: number }[]
+		).map((r) => `c:${r.id}`);
+		const at = list.map((s) => order.indexOf(s.key));
+		expect(at.every((i) => i >= 0)).toBe(true);
+		expect(at).toEqual([...at].sort((a, b) => a - b));
+		// Taken off again, the shelf is empty and named by the rule itself.
+		await shelveAdded(chip(g.seriesId, g.id, empty, false), SRC);
+		expect(ids(bandShelfList(band, false))).toEqual([shown, empty]);
+		expect(keys(listShelves({ reveal: false, withNew: false }))).toEqual([
+			`c:${shown}`,
+			`c:${empty}`
+		]);
+	});
+
+	it('is the library’s own list with reveal on, and nothing with no band', async () => {
+		const h = await addHidden('/manga/h');
+		const band = await addedBand(h.to.searchParams, SRC, true);
+		await shelveAdded(chip(h.seriesId, h.id, empty, true), SRC);
+		expect(ids(bandShelfList(band, true))).toEqual([shown, empty, others]);
+		expect(bandShelfList(band, true)).toEqual(
+			listShelves({ reveal: true, withNew: false }).filter((s) => s.kind === 'collection')
+		);
+		expect(bandShelfList(null, false)).toEqual([]);
+		expect(bandShelfList(null, true)).toEqual([]);
+		await undoAdd(h.seriesId);
 	});
 });

@@ -58,7 +58,12 @@
 		 * URL, and ← would go to the default cell without it.
 		 */
 		from?: string | null;
-		/** The layout's shelves (`data.shelves`): the band offers the collections among them. */
+		/**
+		 * The band's own shelves (`bandShelfList`), not the layout's: those add
+		 * back each shelf the band's series is on, which with reveal off the
+		 * layout's leaves out once only hidden series are on it, so a tapped
+		 * chip would vanish. Its chips and its SHELVES sheet both draw from it.
+		 */
 		shelves?: Shelf[];
 		/** The shelves (collection ids) the band's series is on now (`bandShelves`). */
 		onShelves?: number[];

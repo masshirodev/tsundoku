@@ -9,9 +9,12 @@ import { m } from '$lib/paraglide/messages';
 import {
 	collectionExists,
 	createCollection,
+	listShelves,
 	seriesDetail,
 	setInCollection
 } from '$lib/server/library';
+import { getDb } from '$lib/server/db';
+import type { Shelf } from '$lib/library/types';
 
 /**
  * The ADDED band (doc/BROWSE.md, "Added hidden"): what a
@@ -148,13 +151,55 @@ export async function addedBand(
 }
 
 /**
- * The shelves (collection ids) a drawn band's series is on now, for its
- * chips: the SHELVES row's own read (`seriesDetail`), whatever reveal
+ * The shelves (collection ids) a drawn band's series is on now, which chips
+ * are pressed: the SHELVES row's own read (`seriesDetail`), whatever reveal
  * says, since the band was drawn for this viewer already. Beside the band, not
  * in it, so the band's own facts stay what they were (their specs pin them).
+ * `bandShelfList` reads it too, so a shelf the series is on keeps its chip.
  */
 export const bandShelves = (band: AddedBand | null): number[] =>
 	band ? (seriesDetail(band.seriesId, true)?.collections ?? []) : [];
+
+/**
+ * The shelves a drawn band offers as chips and in its SHELVES sheet
+ * (doc/BROWSE.md, "Shelves in the ADD band"): every shelf `listShelves` names
+ * for this viewer, plus each one the band's own series is on, in the
+ * library's order (`position, id`, as `listShelves` reads them).
+ *
+ * The plus is the band's alone. With reveal off, a shelf only hidden series
+ * are on is named nowhere (`listShelves`), and a band's series is hidden: the
+ * moment a chip puts it on an empty shelf, that shelf would drop out of the
+ * layout's list, and its chip with it, so the band could neither say ON it nor
+ * take it off again. The reader was shown that name a moment ago and tapped
+ * it, and the series is the one this ADD made (`addedHere`), so its shelves
+ * are ones put on through this band. Nothing else draws this list: the
+ * sidebar, the search and every other sheet keep `listShelves` as it is.
+ *
+ * The rule is taken by calling `listShelves`, never copied, so the two
+ * cannot drift. A shelf only the series' membership brings in has a visible
+ * count of 0, which is what the rule says it is. No band, no list.
+ */
+export function bandShelfList(band: AddedBand | null, reveal: boolean): Shelf[] {
+	if (!band) return [];
+	const named = new Map(
+		listShelves({ reveal, withNew: false })
+			.filter((s) => s.kind === 'collection')
+			.map((s) => [s.key, s])
+	);
+	const on = new Set(bandShelves(band));
+	const all = getDb().prepare(`SELECT id, name FROM collections ORDER BY position, id`).all() as {
+		id: number;
+		name: string;
+	}[];
+	const out: Shelf[] = [];
+	for (const c of all) {
+		const key = `c:${c.id}`;
+		const shelf = named.get(key);
+		if (shelf) out.push(shelf);
+		else if (on.has(c.id)) out.push({ key, name: c.name, kind: 'collection', count: 0 });
+	}
+	return out;
+}
 
 /** shelveGone()'s English, as the specs compare it. */
 export const SHELVE_GONE = 'the series is not in the library now';

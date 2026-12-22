@@ -650,7 +650,7 @@
 			undo="?/undoAdd"
 			refusal={form?.message ?? null}
 			from={data.back}
-			shelves={data.shelves}
+			shelves={data.addedShelfList}
 			onShelves={data.addedShelves}
 			shelve="?/shelve"
 			shelfRefusal={form && 'shelf' in form ? (form.shelf ?? null) : null}

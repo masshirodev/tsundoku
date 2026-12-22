@@ -3,6 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { concealBand, undoConceal } from './conceal.server';
 import {
 	addedBand,
+	bandShelfList,
 	bandShelves,
 	newShelfAdded,
 	shelveAdded,
@@ -91,6 +92,9 @@ export const load: PageServerLoad = async ({ cookies, url, request }) => {
 		added,
 		// The shelves its series is on, for the band's chips.
 		addedShelves: bandShelves(added),
+		// The shelves its chips and SHELVES sheet offer: the library's, plus those its
+		// series is on. Not `shelves`, which would replace the layout's for the whole page.
+		addedShelfList: bandShelfList(added, reveal),
 		// A refused UNDO from a source's page, which can no longer draw its own
 		// band: the refusal's code is the URL's, its words are here --
 		// while it still holds, re-asked on every load.
