@@ -445,7 +445,7 @@ test.describe('the seed’s library', () => {
 		await expect(page).toHaveURL(/\/settings$/);
 	});
 
-	test('the TV and the phone app are told where to do it, with nothing to press', async ({
+	test('the TV and a phone app without the save door are told where to do it, with nothing to press', async ({
 		browser
 	}) => {
 		for (const [agent, says] of [
@@ -469,6 +469,105 @@ test.describe('the seed’s library', () => {
 			await expect(go(page)).toHaveCount(0);
 			await context.close();
 		}
+	});
+
+	test('a computer’s page inside an app with the save door: SAVE through Android’s sheet, and SAVE A REPORT too', async ({
+		browser
+	}) => {
+		/**
+		 * The app's door as SaveDoor.kt answers it (LocalHost.kt's saveCall over
+		 * LibrarySaver): the six calls, the pieces kept for Node to read, a sheet
+		 * that saves to Downloads under the name asked for. It differs from the
+		 * app in that its sheet answers at once and it writes to no disk; the
+		 * guard on who may call is SaveDoorTest.kt's.
+		 */
+		const app = {
+			ops: [] as string[],
+			pieces: [] as Buffer[],
+			whole: [] as Buffer[],
+			sheets: [] as string[]
+		};
+		const context = await browser.newContext({
+			baseURL: main.base,
+			// What an app with the door sends: its own token, then the door's word.
+			userAgent: 'Mozilla/5.0 (Linux; Android 14) Mobile TsundokuApp/2026.12.01 TsundokuSave/1',
+			storageState: test.info().project.use.storageState,
+			viewport: { width: 412, height: 915 }
+		});
+		await context.exposeBinding('__saveSays', (_s, op: string, args: string[]) => {
+			app.ops.push(op);
+			switch (op) {
+				case 'save-about':
+					return JSON.stringify({ model: 'Pixel 8', free: 41_000_000_000 });
+				case 'save-begin':
+					app.pieces = [];
+					return 'OK\nthe-save';
+				case 'save-piece':
+					if (args[0] !== 'the-save' || Number(args[1]) !== app.pieces.length)
+						return 'ERR out of order';
+					app.pieces.push(Buffer.from(args[2], 'base64'));
+					return 'OK';
+				case 'save-done':
+					if (Number(args[1]) !== app.pieces.length) return 'ERR out of order';
+					app.whole.push(Buffer.concat(app.pieces));
+					return 'OK';
+				case 'save-sheet':
+					app.sheets.push(args[1]);
+					return `SAVED\ndownloads\n${args[1]}`;
+				default:
+					return op.startsWith('save-') ? 'OK' : '';
+			}
+		});
+		await context.addInitScript(() => {
+			const w = window as unknown as {
+				__saveSays: (op: string, args: string[]) => Promise<string>;
+			};
+			const port = {
+				onmessage: null as ((e: { data: string }) => void) | null,
+				postMessage(text: string) {
+					const [id, op, ...args] = text.split('\u0001');
+					void w
+						.__saveSays(op, args)
+						.then((said) => port.onmessage?.({ data: `${id}\u0001${said}` }));
+				}
+			};
+			Object.assign(window, { tsundokuSave: port });
+		});
+		const page = waitsForHydration(await context.newPage());
+		let downloads = 0;
+		page.on('download', () => downloads++);
+
+		await page.goto('/settings');
+		await expect(saveRow(page)).toContainText('ANDROID ASKS WHERE IT GOES');
+		await expect(saveRow(page)).not.toContainText('THE APP CAN’T SAVE');
+		await saveRow(page).getByRole('link', { name: 'SAVE TO A FILE →' }).click();
+		await expect(page).toHaveURL(/\/settings\/save$/);
+		// The computer's file keeps the computer's name: the phone's model is THIS PHONE's alone.
+		const named = (await page.locator('.file .a').textContent())!;
+		expect(named).toMatch(/^tsundoku-[a-z0-9-]+-\d{4}-\d\d-\d\d\.tsundoku$/);
+		expect(named).not.toContain('pixel');
+		await expect(page.locator('.file')).toContainText('ANDROID ASKS WHERE IT GOES');
+		await go(page).click();
+		await expect(heading(page, 'Saved.')).toBeFocused({ timeout: 60_000 });
+		await expect(page.locator('.file')).toContainText(named);
+		await expect(page.locator('.file')).toContainText('TO DOWNLOADS');
+		expect(app.sheets).toEqual([named]);
+		const made = app.ops.filter((op) => op !== 'save-about');
+		expect(made[0]).toBe('save-begin');
+		expect(made.slice(-2)).toEqual(['save-done', 'save-sheet']);
+		expect(made.slice(1, -2).every((op) => op === 'save-piece')).toBe(true);
+		const library = await openLibraryFile(fromBlob(new Blob([new Uint8Array(app.whole[0])])), {});
+		expect((await library.checked()).counts.series).toBeGreaterThan(0);
+
+		// SAVE A REPORT: a `download` link, which the app's WebView would leave doing nothing.
+		await page.goto('/settings');
+		await page.locator('a[href="/api/report"][download]').click();
+		await expect.poll(() => app.sheets.length, { timeout: 30_000 }).toBe(2);
+		expect(app.sheets[1]).toMatch(/^tsundoku-report-\d{4}-\d\d-\d\d\.txt$/);
+		expect(app.whole[1].length).toBeGreaterThan(0);
+		await expect(page).toHaveURL(/\/settings$/);
+		expect(downloads).toBe(0);
+		await context.close();
 	});
 
 	for (const [width, height] of [

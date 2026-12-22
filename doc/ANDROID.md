@@ -1292,9 +1292,13 @@ reader's own", below).
 
 SAVE THIS LIBRARY on THIS PHONE ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Each
 edition's way out") goes through `LibrarySave.kt`, because the app's WebView has
-no download listener: a blob's link does nothing there, without a word. More calls
-on `tsundokuNative`, so LOCAL's alone, answered on one thread of their own in the
-order they come:
+no download listener: a blob's link does nothing there, without a word. So does
+every other file a page saves (`saveBlob`: SAVE A REPORT, HIGHLIGHTS' `.MD`, any
+`download` link), on THIS PHONE and on a paired computer's page. Six calls,
+answered on one thread of their own in the order they come, by one saver, one
+save at a time. **Who may call them**: LOCAL's page, on `tsundokuNative`
+(its listener's origin rule is LOCAL's alone), and a paired computer's page, on
+`tsundokuSave`, the door below; nobody else:
 
 | Call         | Takes                             | Answers                                                                                           |
 | ------------ | --------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -1343,8 +1347,48 @@ order they come:
 - `downloads` is said for Android's own Downloads provider only. Another place may
   be a cloud's, and is not named.
 
-A computer's page inside the app has no such door, so SAVE there is a row with
-nothing to press.
+#### The door for a computer's page
+
+`tsundokuSave` is a second web message listener (`LocalHost.openSaveDoor`,
+mobile only), added after LOCAL's and only where the WebView has
+`WEB_MESSAGE_LISTENER`: without it there is no door, and the log's line for a
+WebView with no listeners says so. Its origin rule is every origin (`"*"`),
+because the paired computers change while the app runs and a rule is fixed when
+the listener is added (the pairing bridge's reason, `BridgeMessages`). So the
+guard is per message, `SaveDoor.lets` (pure, `SaveDoorTest.kt`):
+
+- a **main frame** only: a sub-frame is answered nothing, as on LOCAL's listener;
+- its origin **exactly** one of the paired computers' (`Servers.all()`, read at
+  each message, never kept), compared as `Address.originOf` makes them: scheme,
+  host and port, so a server's http twin or another port is another origin, and
+  one forgotten is refused from its next message;
+- **never LOCAL's origin**, which keeps `tsundokuNative`;
+- one of **the six calls** above.
+
+Anything else from a main frame is answered with the empty answer, which the page
+reads as a failure (`phoneOut`) instead of waiting on it, and logged
+(`a save call refused from <host>`). **What a known server's page can do with
+it**, the rule a reviewer checks: write into the app's cache, one save at a time
+(`SavePieces` refuses a second while the sheet is open, `ERR busy`); open
+Android's own "save to" sheet, where only the person decides where anything goes
+and nothing is written until they do; and read `Build.MODEL` and the bytes free
+where the cache is (`save-about`). It reads nothing of the phone's files, and
+nothing it writes outlives the save.
+
+Once the door is in, the app adds `TsundokuSave/1` to its user agent, after its
+own `TsundokuApp/<version>` (`SaveDoor.AGENT_WORD`), so a server offers SAVE to
+this app and not to one without the door (`saverOf`'s `door`). `appVersion`
+still reads the version, since it stops at the space. On the page the door's
+client is `out.ts` (`saveDoorHere`: LOCAL's own calls first, else the door), the
+same numbered `\u0001` protocol as `web/app-bridge.js`, as the self-hosted build
+has no `web/boot.js`. Neither a pairing bridge nor a download listener carries
+it: the bridge is the TV's too, which has no saver, times every call out at 10 s
+while the sheet waits on a person, and speaks JSON, where a piece is a megabyte
+of base64; and a listener would need a URL to fetch, where SAVE THIS LIBRARY's
+file is a streamed `POST` and every other save ends in a `blob:` URL only the
+page can read. None of this was compiled or run in wave 65 (no Gradle on the box
+it was written on); `SaveDoorTest.kt` waits on the workstation, and the device
+steps are under "Saving the library" (15 on).
 
 ### A site's browser check
 
@@ -2325,7 +2369,9 @@ library of some series and one highlight with a picture:
    debug build) is empty after each.
 9. With a password: how long until the first bytes, since a phone derives the key
    more slowly than a computer (140 ms there).
-10. A computer's library in the same app: SETTINGS › 05's SAVE row has no button.
+10. A computer's library in an APK from before the door (wave 65): SETTINGS › 05's
+    SAVE row has no button, and says THE APP CAN'T SAVE A COMPUTER'S LIBRARY TO A
+    FILE YET. Steps 15 on are this build's.
 11. Save with pictures. Save again without them, tap the first file in the sheet and
     confirm replacing it: the screen says Saved, and the size in Files is the second
     file's, not the first's. The same on Drive.
@@ -2341,6 +2387,30 @@ file was not written: FULL gone`.
     and the file stays, at the size the screen says. One that says another size
     after three seconds is logged as `ERR IOException` and its file deleted: note
     which provider, as that is the case left as it is.
+15. **Not walked** (wave 65, c1335): a paired computer's library in the app.
+    SETTINGS › 05's SAVE row says ANDROID ASKS WHERE IT GOES and has SAVE TO A
+    FILE →; the file's name is the computer's, not the phone's model. SAVE →,
+    Android's sheet opens with that name; save to Downloads: Saved, TO
+    DOWNLOADS, and the file in Files at the size the screen says. Open it in
+    THIS PHONE (OPEN A FILE): it is the computer's library.
+16. **Not walked** (wave 65, c1335): SETTINGS › REPORT › SAVE, on the computer's
+    page and then on THIS PHONE's: Android's sheet each time, named
+    `tsundoku-report-<date>.txt`, and the file in Files reads as a report. Then
+    HIGHLIGHTS › SAVE ALL .MD on both. Close the sheet once: nothing is saved and
+    nothing is said (the page's console, through `chrome://inspect`, has no line
+    for a closed sheet).
+17. **Not walked** (wave 65, c1335): the guard. With `chrome://inspect` on the
+    computer's page, `tsundokuSave.onmessage = (e) => console.log(e.data);
+tsundokuSave.postMessage('1\u0001files')` logs call 1's empty answer (`1` and the
+    separator, nothing after), and
+    `adb logcat -s TsundokuLocal` says `a save call refused from <host>`. FORGET
+    the computer in SERVERS from another tab or the TV, then press SAVE on its
+    page still open: NOT SAVED, and the log's refusal. On a site that is no
+    server (a link that leaves the app's pages, if any opens inside it):
+    `typeof tsundokuSave` may be `object`, and every call is refused the same way.
+18. **Not walked** (wave 65, c1335): the user agent. `chrome://inspect` on any
+    page: `navigator.userAgent` ends `TsundokuApp/<version> TsundokuSave/1`, and
+    SETTINGS › DEVICES names the phone `… · app <version>` as before.
 
 The WebView must have `CompressionStream` with `deflate-raw` (Chromium 103).
 

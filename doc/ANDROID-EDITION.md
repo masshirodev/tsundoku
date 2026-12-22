@@ -370,6 +370,10 @@ native side that can stand in for some of it:
 - **A file of the reader's own**: OPEN A FILE gets the phone's own file sheet
   (`onShowFileChooser`; [`ANDROID.md`](ANDROID.md), "Choosing a file"), one file at a
   time. Several files and a folder are refused still, so OPEN A FOLDER does nothing.
+- **A file the page saves** (SAVE THIS LIBRARY, SAVE A REPORT, a highlight's `.MD`)
+  goes to the app a piece at a time and on to Android's own "save to" sheet, from
+  THIS PHONE's page and from a paired computer's, which has a door of its own for
+  the six save calls alone ([`ANDROID.md`](ANDROID.md), "Saving a file").
 
 None of them has been seen on a device.
 

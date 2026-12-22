@@ -430,6 +430,24 @@ test.describe('on THIS PHONE', () => {
 		expect((await read(app.whole!)).counts.series).toBeGreaterThanOrEqual(12);
 	});
 
+	test('SAVE A REPORT goes through the app’s sheet too, where a download would do nothing', async ({
+		context,
+		page
+	}) => {
+		const app = theApp();
+		await inTheApp(context, app);
+		let downloads = 0;
+		page.on('download', () => downloads++);
+		await open(page, '/settings');
+		await page.locator('a[href="/api/report"][download]').click();
+		await expect.poll(() => app.sheets.length, SOON).toBe(1);
+		expect(app.sheets[0]).toMatch(/^tsundoku-report-\d{4}-\d\d-\d\d\.txt$/);
+		expect(app.ops).toEqual(['save-begin', 'save-piece', 'save-done', 'save-sheet']);
+		expect(app.whole!.toString('utf8')).toContain('tsundoku');
+		await expect(page).toHaveURL(/\/settings$/);
+		expect(downloads).toBe(0);
+	});
+
 	test('an app that has no such calls: not saved, and the name stays a phone’s', async ({
 		context,
 		page,
