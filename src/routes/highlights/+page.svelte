@@ -5,9 +5,9 @@
 	import { place } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import { enhance } from '$app/forms';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import Badge from '$lib/components/content/Badge.svelte';
 	import { clockWord, num } from '$lib/i18n/format';
@@ -198,14 +198,31 @@
 	// in it only once the list is read again. In the background: a refresh
 	// takes over any navigation on its way and drops it, and this screen
 	// navigates within itself (its chips, OPEN, ✕, the search), so a send
-	// landing then would make that tap do nothing. The navigation reads the
-	// list itself; one the workstation answered before the row was made misses
-	// it until the next send or load (`refreshInBackground`, `$lib/refresh`).
+	// landing then would make that tap do nothing (`refreshInBackground`,
+	// `$lib/refresh`). That navigation reads the list itself, but the
+	// workstation may have answered it before the row was made, so the list is
+	// read again once it lands.
+	/** A send's refresh skipped for a navigation on its way: read again once it lands. */
+	let skipped = false;
+	function refreshForSend() {
+		// What `refreshInBackground` skips for, asked here too: it does not say
+		// whether it skipped.
+		if (navigating.to) skipped = true;
+		void refreshInBackground();
+	}
 	onMount(() =>
 		onQueueChange(({ sent }) => {
-			if (sent.length) void refreshInBackground();
+			if (sent.length) refreshForSend();
 		})
 	);
+	afterNavigate(() => {
+		if (!skipped) return;
+		skipped = false;
+		// SvelteKit calls this before it clears `navigating`, so a refresh asked
+		// now would be skipped again; it is clear one microtask later. One that
+		// meets yet another navigation then is remembered the same way.
+		queueMicrotask(refreshForSend);
+	});
 
 	/**
 	 * A clip still being cut (Anime A6): the job goes on after the player is left,

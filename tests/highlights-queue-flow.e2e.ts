@@ -1215,6 +1215,108 @@ test('/highlights open in another tab: a send while a chip is on its way does no
 	}
 });
 
+// The send's own refresh is skipped while the screen's navigation is on its
+// way, and that navigation's list can have been read before the row was
+// made: the screen reads the list again once the navigation lands. Each
+// order is forced: the workstation answers the list first, the send lands
+// and is heard, and only then is the answer delivered.
+for (const way of ['a chip', 'a step back'] as const) {
+	test(`/highlights open in another tab: a send heard while ${way} is on its way, its list read before the row was made, shows once it lands`, async ({
+		page,
+		context
+	}) => {
+		const entry = entryAt('Chainsaw Man', way === 'a chip' ? 10 : 11);
+		expect(keptPages(entry)).toEqual([]);
+		const reader = await context.newPage();
+		// One page kept online first, so the list has rows and its chips are drawn.
+		await readAt(reader, entry, 2);
+		await cell(reader).click();
+		await expect(cell(reader)).toHaveText('✓ HIGHLIGHTED');
+		await page.goto('/highlights');
+		// Hydrated, and so listening, before anything is pressed.
+		await page.waitForLoadState('networkidle');
+		const chip = page.locator('nav[aria-label="Filters"] a.chip', { hasText: /^PAGES/ });
+		if (way === 'a step back') {
+			// The step back is from the chip's filter to the whole list.
+			await chip.click();
+			await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+			await expect(chip).toHaveClass(/\bon\b/);
+		}
+		await markDocument(page);
+		// Every send the other tabs hear, heard after the app's own channel
+		// (made first) has heard it; a pass of this screen's own calls the app's
+		// listeners before it posts, so this hears it after them too.
+		await page.evaluate(() => {
+			const w = window as unknown as { heard: number };
+			w.heard = 0;
+			new BroadcastChannel('tsundoku.highlights-queue').addEventListener('message', (e) => {
+				if ((e.data as { sent?: unknown[] }).sent?.length) w.heard++;
+			});
+		});
+		let back = () => {};
+		const online = new Promise<void>((ok) => (back = ok));
+		let fetched = () => {};
+		const answered = new Promise<void>((ok) => (fetched = ok));
+		let release = () => {};
+		const held = new Promise<void>((ok) => (release = ok));
+		let asked = 0;
+		try {
+			await readAt(reader, entry, 17);
+			await keepOffline(reader, context);
+			// The send waits until the screen's list has been read without it:
+			// either tab's pass may be the one that sends.
+			await context.route(PAGES, async (r) => {
+				await answered;
+				await r.continue();
+			});
+			// The workstation answers the screen's read once the network is back;
+			// the answer reaches the screen only once the send has landed.
+			await page.route('**/highlights/__data.json*', async (r) => {
+				asked++;
+				await online;
+				const response = await r.fetch();
+				fetched();
+				await held;
+				await r.fulfill({ response });
+			});
+			if (way === 'a chip') await chip.click();
+			else await page.evaluate(() => history.back());
+			await expect.poll(() => asked).toBeGreaterThan(0);
+			await context.setOffline(false);
+			back();
+			await expect.poll(() => keptPages(entry), { timeout: 15_000 }).toContain(16);
+			await expect
+				.poll(() => page.evaluate(() => (window as unknown as { heard: number }).heard))
+				.toBeGreaterThan(0);
+			release();
+			// The navigation lands where it was going.
+			if (way === 'a chip') {
+				await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+				await expect(chip).toHaveClass(/\bon\b/);
+			} else {
+				await expect(page).toHaveURL(/\/highlights$/);
+				await expect(chip).not.toHaveClass(/\bon\b/);
+			}
+			const [{ id }] = sql<{ id: number }>(
+				`SELECT id FROM highlights WHERE entry_id = ? AND page = 16 AND deleted_at IS NULL`,
+				entry
+			);
+			// And the row is in the list, with no reload.
+			await expect(page.locator(`[data-highlight="${id}"]`)).toBeVisible({ timeout: 10_000 });
+			expect(await sameDocument(page)).toBe(true);
+		} finally {
+			back();
+			fetched();
+			release();
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			await context.unrouteAll({ behavior: 'ignoreErrors' });
+			await context.setOffline(false);
+			await reader.close();
+			await forget(page, [entry]);
+		}
+	});
+}
+
 test('a connection back that still cannot reach it: the item goes when it can', async ({
 	page,
 	context

@@ -205,8 +205,9 @@ again when a send lands, from this tab or another (`onQueueChange`, through
 `refreshInBackground`: never while a navigation is on its way, since a
 refresh would take it over and drop it, and this screen navigates within
 itself, its chips, OPEN, ✕ and the search; that navigation reads the list
-itself, and one answered before the row was made shows it at the next send
-or load). Two presses are one, and a
+itself, and since the workstation may have answered it before the row was
+made, the list is read again once that navigation lands). Two presses are
+one, and a
 resend (a tab that died between the POST and the removal, the same page kept on
 a second device) is the same one highlight, by the one-per-page rule below. A
 page refused on arrival (its entry gone, its series hidden since, a source that
@@ -1107,7 +1108,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   device's copy, and keeps a press answered while its load was out; in the
   strip, the page menu on the next chapter's page says a page kept there
   before is kept, and one pressed there is kept, with OPEN, and a read of
-  that chapter's list answered after its own load does not undo it.
+  that chapter's list answered after its own load does not undo it; and an
+  open `/highlights` whose chip or step back was answered before a send's
+  row was made shows the row once that navigation lands.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
 - `tests/backup-db.spec.ts`: the copies' mirror.
