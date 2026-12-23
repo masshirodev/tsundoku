@@ -1939,6 +1939,31 @@ the wordmark (no 積ん読 on a phone, as the library), the header's height
 localStorage, else the `tsundoku_theme` cookie, and sets `data-theme` on
 `<html>`.
 
+**So is the language** ([`I18N.md`](I18N.md), "Which language a device
+reads"). The screens' words are messages like every other word
+(`web_start_*` in `messages/`). The adapter reads every language's file at
+build time (`startWordsOf`) and the shell carries them as one inert
+`<script type="application/json" id="web-start-words">` in `<head>`. The
+script after the markup picks the tab's language before the first paint,
+with its own copy of `tabLocale`'s rule (`startLocale`: the `tsundoku_lang`
+cookie that SETTINGS › DEVICES writes, then the first of
+`navigator.languages` that is one of ours, its whole tag then its base, then
+English), sets `<html lang>`, puts the markup's words into that language
+(`relabelStart`: the prose, the steps, Tsumiko's lines) and hands
+`drawStart` the same words. `boot.js` asks the real `tabLocale` and hands its
+pick's words to `drawStart`, `failScreen` and `drawFailure`, so the copy and
+the rule meet in one place; `tests/web/start.spec.ts` runs both over one
+table of cookies and languages. A could-not-start screen is therefore in the
+tab's language too, but for the unknown failure's report (`At: …`, the
+error, the browser, the build), which stays English in every language: it is
+the text to send with a bug report, beside the browser's own English error.
+Its label, WHAT IT SAID, is translated. The parts a browser too old lacks
+keep the web platform's names (`MISSING · WEB LOCKS`, `FALTANDO · WEB
+LOCKS`), and every READ MORE link leads to this document, in English.
+Without words (a shell painted with `{ build }` alone), the screen stays in
+the English it is built in (`START_WORDS`, `FAIL_WORDS`), which the unit
+spec holds equal to `messages/en.json`.
+
 **The rule fills one step at a time**, a quarter for each, as each really
 finishes. It is never animated or guessed:
 
@@ -2056,7 +2081,10 @@ keeper, who bought every book in her stack and read none of them, and a
 tsundere about it. She is drawn flat in the system's ink, with a bookmark
 ribbon in her hair as her only colour, which takes `--accent` only once all
 four steps are done. She is an original character, nobody's lookalike; the
-handoff's `Sheet.dc.html` says what she was steered away from.
+handoff's `Sheet.dc.html` says what she was steered away from. Her seven
+lines are messages (`web_start_she_*`), drawn in the tab's language; in
+Portuguese she keeps her voice, short and dry and denying she did anything
+for you (`Pronto. Não que eu tenha feito isso por você.`).
 
 **Where she shows.** In a closed block under the steps (inside `.ws-main`,
 after `.ws-fail`), on these screens and no others:
@@ -2092,7 +2120,9 @@ words and buttons.
 **How she is built.** Inline SVG and CSS in `web/start.js`, three plain
 string constants (`TSUMIKO_SVG`, `TSUMIKO_BLOCK`, `TSUMIKO_STYLE`) pasted
 from the handoff's `build/`, interpolated into `START_MARKUP` and
-`START_STYLE`. No script of hers and no file: her face and line are picked by
+`START_STYLE`. No script of hers and no file (the shell's first script only
+puts her lines' words into the tab's language, as it does the rest of the
+screen's): her face and line are picked by
 CSS from the attributes the screen already sets (`data-step`,
 `data-revealed`, `data-failed`), so `drawStart`, `drawFailure`, `classify`
 and `failScreen` did not change, nothing moves or loops, and there is nothing

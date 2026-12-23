@@ -9,12 +9,22 @@
 //
 // Three kinds of code live here, each for its own runtime:
 // - the markup and its CSS, put into index.html by the adapter at build time;
-// - `prepaint` and `drawStart`, self-contained so the adapter can inline them
-//   as the shell's own scripts, which run before the first paint;
+// - `themeBeforePaint`, `startView`, `wordsIn`, `startLocale`, `relabelStart`
+//   and `drawStart`, self-contained so the adapter can inline them as the
+//   shell's own scripts, which run before the first paint;
 // - the pure rules (where a start is, what a failure was, what a browser is
 //   missing), imported by boot.js (bundled into it) and by the unit spec.
 // Nothing here may import anything: the adapter inlines parts of it in the
 // shell by their own text.
+//
+// The words are messages like every other word (`web_start_*` in
+// messages/), in English and Portuguese. The adapter reads both files at
+// build time and the shell carries them as one inert JSON element
+// (`paintTheStart`); its first script picks the tab's language by
+// `tabLocale`'s rule before anything is drawn, and boot.js asks the real
+// `tabLocale` for the same pick. The English below is what the markup is
+// built in and what every function draws when no words are handed to it;
+// tests/web/start.spec.ts holds it equal to messages/en.json.
 
 /** sessionStorage: how far this tab's start got, so the first visit's reload
  * carries the same picture on (`{ first, done, since }`). */
@@ -27,7 +37,79 @@ export const OPENED_KEY = 'tsundoku.web.opened';
  * visit is over before then and never shows it. */
 export const REVEAL_MS = 1500;
 
-/** The four steps, in order. `done` counts the steps finished. */
+/** The prefix of the screens' messages in messages/: `web_start_<key>`. */
+export const WORDS_PREFIX = 'web_start_';
+
+/**
+ * The starting screen's words in English (messages/en.json's
+ * `web_start_<key>`): what the shell's markup is built in. Only the markup
+ * reads this table, so the bundle of boot.js, which takes the rules alone,
+ * drops it with Tsumiko's lines.
+ */
+export const START_WORDS = {
+	step_ready: 'GETTING READY',
+	step_server: 'STARTING',
+	step_library: 'OPENING THE LIBRARY',
+	step_setup: 'SETTING IT UP',
+	step_setup_note: 'FIRST VISIT ONLY',
+	step_of: '{n} OF {total} · {step}',
+	label_first: '00 — FIRST VISIT',
+	label_starting: '00 — STARTING',
+	done: 'DONE',
+	now: 'NOW',
+	title: 'A library that lives in this browser.',
+	body: 'Nothing is uploaded. What you add is kept here, on this device, in the browser’s own storage. A first visit takes a few seconds to set up.',
+	she_wait: 'I wasn’t waiting for you. I just happened to be here.',
+	she_peek: 'Don’t stare at me. Watch the steps.',
+	she_pleased: 'There. Not that I did it for you.',
+	she_private: 'A private window? Everything I keep would be thrown out.',
+	she_storage: 'No storage, no shelves. Take it up with your browser.',
+	she_old: 'This browser is older than half my stack.',
+	she_unknown: 'That wasn’t supposed to happen. Try again. Please.'
+};
+
+/**
+ * The could-not-start screens' words in English (messages/en.json's
+ * `web_start_<key>`), what `failScreen` and `drawFailure` draw when no words
+ * are handed to them. `{host}` and `{features}` are filled where drawn.
+ */
+export const FAIL_WORDS = {
+	fail_label: '00 — COULD NOT START',
+	copy: 'COPY',
+	copied: 'COPIED',
+	report_label: 'WHAT IT SAID',
+	copy_address: 'Copy the address',
+	try_again: 'Try again',
+	private_right: 'PRIVATE WINDOW',
+	private_title: 'A private window can’t keep a library.',
+	private_body:
+		'Firefox turns off what tsundoku needs in a private window, and would throw the library away when the window closes. Open {host} in a normal window.',
+	private_more: 'How it works →',
+	private_foot: 'FIREFOX · PRIVATE WINDOW · NO SERVICE WORKERS',
+	storage_right: 'STORAGE TURNED OFF',
+	storage_title: 'This browser isn’t letting {host} keep anything.',
+	storage_body:
+		'Site storage is turned off, for this site or for every site, so there is nowhere to put the library. Allow {host} to store data in the browser’s settings, then try again.',
+	storage_more: 'Show me where →',
+	storage_foot: 'SITE DATA BLOCKED',
+	old_right: 'BROWSER TOO OLD',
+	old_title: 'This browser is too old for tsundoku.',
+	old_body:
+		'tsundoku runs inside the browser, and this version is missing a part it needs. Update it, or open {host} in a current Chrome or Firefox.',
+	old_more: 'What it needs →',
+	old_foot: 'MISSING · {features}',
+	unknown_right: 'UNKNOWN',
+	unknown_title: 'tsundoku couldn’t start.',
+	unknown_body:
+		'Something went wrong while it was starting. Trying again usually works. If it keeps happening, the text below is what to send with a report.',
+	unknown_more: 'How to report it →',
+	unknown_foot: 'NOTHING IN THE LIBRARY WAS CHANGED'
+};
+
+/** @typedef {Record<string, string>} Words One language's `web_start_*` words, keyed without the prefix. */
+
+/** The four steps, in order. `done` counts the steps finished. A step's
+ * words are `step_<id>` (START_WORDS). */
 export const STEPS = [
 	{ id: 'ready', label: 'GETTING READY' },
 	{ id: 'server', label: 'STARTING' },
@@ -45,13 +127,30 @@ export const STEPS = [
 /**
  * Draws the starting screen for `view`. Self-contained (no outside names) so
  * the shell can inline it and draw before the first paint; boot.js calls the
- * same function as each step finishes.
+ * same function as each step finishes. `words` are the tab's language's
+ * (`wordsIn`); a word they lack is drawn in English, which is START_WORDS'
+ * own, repeated here because nothing outside may be named.
  *
  * @param {Document} doc
  * @param {StartView} view
+ * @param {Record<string, string>} [words]
  */
-export function drawStart(doc, view) {
-	const labels = ['GETTING READY', 'STARTING', 'OPENING THE LIBRARY', 'SETTING IT UP'];
+export function drawStart(doc, view, words) {
+	/** @type {Record<string, string>} */
+	const english = {
+		step_ready: 'GETTING READY',
+		step_server: 'STARTING',
+		step_library: 'OPENING THE LIBRARY',
+		step_setup: 'SETTING IT UP',
+		step_of: '{n} OF {total} · {step}',
+		label_first: '00 — FIRST VISIT',
+		label_starting: '00 — STARTING',
+		done: 'DONE',
+		now: 'NOW'
+	};
+	const w = (/** @type {string} */ key) =>
+		words && typeof words[key] === 'string' ? words[key] : english[key];
+	const labels = [w('step_ready'), w('step_server'), w('step_library'), w('step_setup')];
 	const root = doc.getElementById('web-start');
 	// A start that failed keeps saying why: a late step or the reveal's timer
 	// must not draw the starting line back over it.
@@ -67,13 +166,16 @@ export function drawStart(doc, view) {
 		const el = root.querySelector(sel);
 		if (el) el.textContent = text;
 	};
-	set('.ws-label-left', view.first ? '00 — FIRST VISIT' : '00 — STARTING');
+	set('.ws-label-left', view.first ? w('label_first') : w('label_starting'));
 	set(
 		'.ws-label-right',
 		!view.first
-			? 'OPENING THE LIBRARY'
+			? w('step_library')
 			: view.revealed
-				? `${now + 1} OF ${labels.length} · ${labels[now]}`
+				? w('step_of')
+						.replace('{n}', String(now + 1))
+						.replace('{total}', String(labels.length))
+						.replace('{step}', labels[now])
 				: labels[now]
 	);
 	const fill = /** @type {HTMLElement | null} */ (root.querySelector('.ws-fill'));
@@ -82,8 +184,89 @@ export function drawStart(doc, view) {
 		const state = i < done ? 'done' : i === now ? 'now' : 'todo';
 		/** @type {HTMLElement} */ (row).dataset.state = state;
 		const status = row.querySelector('.ws-status');
-		if (status) status.textContent = state === 'done' ? 'DONE' : state === 'now' ? 'NOW' : '';
+		if (status) status.textContent = state === 'done' ? w('done') : state === 'now' ? w('now') : '';
 	});
+}
+
+/**
+ * The words the shell carries (`paintTheStart`), every language's, or null
+ * when it carries none or they cannot be read. Self-contained: the shell
+ * inlines it, and boot.js imports it.
+ *
+ * @param {Document} doc
+ * @returns {Record<string, Record<string, string>> | null}
+ */
+export function wordsIn(doc) {
+	try {
+		const all = JSON.parse(doc.getElementById('web-start-words')?.textContent ?? 'null');
+		return all && typeof all === 'object' && !Array.isArray(all) ? all : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Which of `locales` the tab reads, by `tabLocale`'s rule
+ * (src/lib/i18n/locale.ts), copied because the shell's first script can
+ * import nothing: the `tsundoku_lang` cookie when it names a locale exactly,
+ * then the first of `navigator.languages` that is one of ours, its whole tag
+ * then its base, without case (`pt` and `pt-PT` match nothing), then English.
+ * tests/web/start.spec.ts runs it beside `tabLocale` over one table. A cookie
+ * that cannot be decoded is no choice here, where `tabLocale` would throw.
+ *
+ * @param {string | null | undefined} cookie `document.cookie`
+ * @param {readonly string[] | null | undefined} languages `navigator.languages`
+ * @param {readonly string[]} locales
+ * @returns {string}
+ */
+export function startLocale(cookie, languages, locales) {
+	const name = 'tsundoku_lang=';
+	const hit = (cookie ?? '')
+		.split(';')
+		.map((c) => c.trim())
+		.find((c) => c.startsWith(name));
+	if (hit) {
+		let raw = '';
+		try {
+			raw = decodeURIComponent(hit.slice(name.length));
+		} catch {
+			// Not a value we wrote: AUTO.
+		}
+		if (raw && locales.includes(raw)) return raw;
+	}
+	const loose = (/** @type {string} */ tag) =>
+		locales.find((l) => l.toLowerCase() === tag.toLowerCase());
+	for (const tag of languages ?? []) {
+		const t = tag.trim();
+		const found = loose(t) ?? loose(t.split('-')[0]);
+		if (found) return found;
+	}
+	return 'en';
+}
+
+/**
+ * Puts the starting screen into `lang` before the first paint: `<html lang>`,
+ * and every word of the markup (`data-w`, and Tsumiko's lines by their
+ * `data-for`). A word `words` lacks keeps the English it was built with.
+ * Self-contained, for the shell.
+ *
+ * @param {Document} doc
+ * @param {string} lang
+ * @param {Record<string, string> | undefined} words
+ */
+export function relabelStart(doc, lang, words) {
+	const root = doc.getElementById('web-start');
+	if (!root || !words) return;
+	doc.documentElement.lang = lang;
+	const put = (/** @type {Element} */ el, /** @type {string} */ key) => {
+		if (typeof words[key] === 'string') el.textContent = words[key];
+	};
+	root
+		.querySelectorAll('[data-w]')
+		.forEach((el) => put(el, /** @type {HTMLElement} */ (el).dataset.w ?? ''));
+	root
+		.querySelectorAll('.ws-she-line[data-for]')
+		.forEach((el) => put(el, `she_${/** @type {HTMLElement} */ (el).dataset.for}`));
 }
 
 /**
@@ -279,48 +462,66 @@ export function classify({ error, at, probe, userAgent }) {
 const DOC = 'https://github.com/masshirodev/tsundoku/blob/main/doc/WEB-EDITION.md';
 
 /**
+ * One word of the could-not-start screens: `words`' when it has it, else the
+ * English, its `{name}`s filled from `fill`.
+ *
+ * @param {Record<string, string> | undefined} words
+ * @param {keyof typeof FAIL_WORDS} key
+ * @param {Record<string, string>} [fill]
+ */
+function failWord(words, key, fill = {}) {
+	const text = words && typeof words[key] === 'string' ? words[key] : FAIL_WORDS[key];
+	return text.replace(/\{(\w+)\}/g, (all, name) => fill[name] ?? all);
+}
+
+/**
  * @param {Failure} f
  * @param {{ host: string, userAgent: string, build: string }} ctx
+ * @param {Record<string, string>} [words] the tab's language's (`wordsIn`); English without
  * @returns {FailScreen}
  */
-export function failScreen(f, { host, userAgent, build }) {
+export function failScreen(f, { host, userAgent, build }, words) {
+	const say = (/** @type {keyof typeof FAIL_WORDS} */ key) => failWord(words, key, { host });
 	if (f.kind === 'private')
 		return {
-			right: 'PRIVATE WINDOW',
-			title: 'A private window can’t keep a library.',
-			body: `Firefox turns off what tsundoku needs in a private window, and would throw the library away when the window closes. Open ${host} in a normal window.`,
-			primary: { label: 'Copy the address', act: 'copy-address' },
-			more: { label: 'How it works →', href: `${DOC}#a-private-window` },
-			foot: 'FIREFOX · PRIVATE WINDOW · NO SERVICE WORKERS',
+			right: say('private_right'),
+			title: say('private_title'),
+			body: say('private_body'),
+			primary: { label: say('copy_address'), act: 'copy-address' },
+			more: { label: say('private_more'), href: `${DOC}#a-private-window` },
+			foot: say('private_foot'),
 			report: null
 		};
 	if (f.kind === 'storage')
 		return {
-			right: 'STORAGE TURNED OFF',
-			title: `This browser isn’t letting ${host} keep anything.`,
-			body: `Site storage is turned off, for this site or for every site, so there is nowhere to put the library. Allow ${host} to store data in the browser’s settings, then try again.`,
-			primary: { label: 'Try again', act: 'reload' },
-			more: { label: 'Show me where →', href: `${DOC}#storage-turned-off` },
-			foot: 'SITE DATA BLOCKED',
+			right: say('storage_right'),
+			title: say('storage_title'),
+			body: say('storage_body'),
+			primary: { label: say('try_again'), act: 'reload' },
+			more: { label: say('storage_more'), href: `${DOC}#storage-turned-off` },
+			foot: say('storage_foot'),
 			report: null
 		};
 	if (f.kind === 'old')
 		return {
-			right: 'BROWSER TOO OLD',
-			title: 'This browser is too old for tsundoku.',
-			body: `tsundoku runs inside the browser, and this version is missing a part it needs. Update it, or open ${host} in a current Chrome or Firefox.`,
-			primary: { label: 'Copy the address', act: 'copy-address' },
-			more: { label: 'What it needs →', href: `${DOC}#a-browser-too-old` },
-			foot: `MISSING · ${f.missing.join(' · ')}`,
+			right: say('old_right'),
+			title: say('old_title'),
+			body: say('old_body'),
+			primary: { label: say('copy_address'), act: 'copy-address' },
+			more: { label: say('old_more'), href: `${DOC}#a-browser-too-old` },
+			// The parts are named as the web platform names them, in every language.
+			foot: failWord(words, 'old_foot', { features: f.missing.join(' · ') }),
 			report: null
 		};
 	return {
-		right: 'UNKNOWN',
-		title: 'tsundoku couldn’t start.',
-		body: 'Something went wrong while it was starting. Trying again usually works. If it keeps happening, the text below is what to send with a report.',
-		primary: { label: 'Try again', act: 'reload' },
-		more: { label: 'How to report it →', href: `${DOC}#something-else` },
-		foot: 'NOTHING IN THE LIBRARY WAS CHANGED',
+		right: say('unknown_right'),
+		title: say('unknown_title'),
+		body: say('unknown_body'),
+		primary: { label: say('try_again'), act: 'reload' },
+		more: { label: say('unknown_more'), href: `${DOC}#something-else` },
+		foot: say('unknown_foot'),
+		// English in every language: it is the text to send with a report, read
+		// by whoever answers it, beside the browser's own English error.
 		report: `At: ${f.at}\n${f.text || 'Error: no message'}\n${describeBrowser(userAgent)} · tsundoku ${build}`
 	};
 }
@@ -334,15 +535,16 @@ export function failScreen(f, { host, userAgent, build }) {
  * @param {FailKind} kind
  * @param {FailScreen} screen
  * @param {{ primary: () => void, copy: (text: string) => Promise<void> }} acts
+ * @param {Record<string, string>} [words] the tab's language's (`wordsIn`); English without
  */
-export function drawFailure(doc, kind, screen, acts) {
+export function drawFailure(doc, kind, screen, acts, words) {
 	const root = doc.getElementById('web-start');
 	const at = /** @type {HTMLElement | null | undefined} */ (root?.querySelector('.ws-fail'));
 	if (!root || !at) return;
 	root.dataset.failed = kind;
 	const right = root.querySelector('.ws-label-right');
 	const left = root.querySelector('.ws-label-left');
-	if (left) left.textContent = '00 — COULD NOT START';
+	if (left) left.textContent = failWord(words, 'fail_label');
 	if (right) right.textContent = screen.right;
 	/**
 	 * @param {string} tag
@@ -361,7 +563,7 @@ export function drawFailure(doc, kind, screen, acts) {
 		b.addEventListener('click', () =>
 			acts.copy(text).then(
 				() => {
-					b.textContent = 'COPIED';
+					b.textContent = failWord(words, 'copied');
 					setTimeout(() => (b.textContent = word), 2000);
 				},
 				() => {}
@@ -374,10 +576,10 @@ export function drawFailure(doc, kind, screen, acts) {
 	if (screen.report) {
 		const report = el('div', 'ws-report');
 		const head = el('div', 'ws-report-head');
-		const copy = el('button', 'ws-copy', 'COPY');
+		const copy = el('button', 'ws-copy', failWord(words, 'copy'));
 		copy.setAttribute('type', 'button');
 		copier(copy, screen.report);
-		head.append(el('div', 'ws-report-label', 'WHAT IT SAID'), copy);
+		head.append(el('div', 'ws-report-label', failWord(words, 'report_label')), copy);
 		report.append(head, el('pre', undefined, screen.report));
 		parts.push(report);
 	}
@@ -476,12 +678,12 @@ export const START_MARKUP = /* @__PURE__ */ (() => `<div id="web-start" class="w
 <aside class="ws-side">${wordmark('ws-side-mark')}</aside>
 <div class="ws-main">
 <header class="ws-bar"><div class="ws-left">${wordmark('ws-bar-mark')}</div><div class="ws-middle"></div><div class="ws-rule" aria-hidden="true"><div class="ws-fill"></div></div></header>
-<div class="ws-label"><div class="ws-label-left">00 — STARTING</div><div class="ws-label-right">OPENING THE LIBRARY</div></div>
+<div class="ws-label"><div class="ws-label-left">${START_WORDS.label_starting}</div><div class="ws-label-right">${START_WORDS.step_library}</div></div>
 <div class="ws-body">
-<div class="ws-prose"><div class="ws-prose-in"><h1>A library that lives in this browser.</h1><p>Nothing is uploaded. What you add is kept here, on this device, in the browser’s own storage. A first visit takes a few seconds to set up.</p></div></div>
+<div class="ws-prose"><div class="ws-prose-in"><h1 data-w="title">${START_WORDS.title}</h1><p data-w="body">${START_WORDS.body}</p></div></div>
 <div class="ws-steps-at"><ol class="ws-steps">${STEPS.map(
 	(s, i) =>
-		`<li class="ws-step" data-state="${i === 0 ? 'now' : 'todo'}"><div class="ws-num"><div class="ws-box">${String(i + 1).padStart(2, '0')}</div></div><div class="ws-text"><div class="ws-step-label">${s.label}</div>${s.note ? `<div class="ws-step-note">${s.note}</div>` : ''}</div><div class="ws-status">${i === 0 ? 'NOW' : ''}</div></li>`
+		`<li class="ws-step" data-state="${i === 0 ? 'now' : 'todo'}"><div class="ws-num"><div class="ws-box">${String(i + 1).padStart(2, '0')}</div></div><div class="ws-text"><div class="ws-step-label" data-w="step_${s.id}">${s.label}</div>${s.note ? `<div class="ws-step-note" data-w="step_${s.id}_note">${s.note}</div>` : ''}</div><div class="ws-status">${i === 0 ? START_WORDS.now : ''}</div></li>`
 ).join('')}</ol></div>
 </div>
 <div class="ws-fail" hidden></div>
@@ -575,18 +777,52 @@ ${TSUMIKO_STYLE}
 `)();
 
 /**
- * Puts the starting screen into the shell (adapter, at build time): its CSS
- * and the theme in <head>, the screen first in <body> with the script that
- * draws where this start is, both run before the first paint.
+ * The screens' words out of the message files (adapter, at build time): for
+ * each language, its `web_start_*` messages with the prefix dropped. A word
+ * here is drawn with a plain replace, so a message that is not a plain string
+ * (a plural) is refused rather than drawn as code.
+ *
+ * @param {Record<string, Record<string, unknown>>} messages each language's file, parsed
+ * @returns {Record<string, Record<string, string>>}
+ */
+export function startWordsOf(messages) {
+	/** @type {Record<string, Record<string, string>>} */
+	const out = {};
+	for (const [lang, file] of Object.entries(messages)) {
+		/** @type {Record<string, string>} */
+		const words = {};
+		for (const [key, value] of Object.entries(file)) {
+			if (!key.startsWith(WORDS_PREFIX)) continue;
+			if (typeof value !== 'string')
+				throw new Error(`tsundoku-web: ${lang}'s ${key} must be a plain string`);
+			words[key.slice(WORDS_PREFIX.length)] = value;
+		}
+		out[lang] = words;
+	}
+	return out;
+}
+
+/**
+ * Puts the starting screen into the shell (adapter, at build time): its CSS,
+ * the theme and the words in <head>, the screen first in <body> with the
+ * script that puts it into the tab's language and draws where this start is,
+ * both run before the first paint. Without `words` the screen stays in the
+ * English it is built in.
  *
  * @param {string} html the shell, after `holdTheStart`
- * @param {{ build: string }} options the build's version, for the unknown failure's report
+ * @param {{ build: string, words?: Record<string, Record<string, string>> }} options
+ *   `build`: the build's version, for the unknown failure's report; `words`:
+ *   every language's (`startWordsOf`)
  */
-export function paintTheStart(html, { build }) {
+export function paintTheStart(html, { build, words }) {
 	if (!html.includes('</head>') || !/<body[^>]*>/.test(html))
 		throw new Error('tsundoku-web: the shell has no <head> or <body> to paint the start in');
-	const head = `<style id="web-start-style">${START_STYLE.trim()}</style><script>(${themeBeforePaint})(document, window);</script>`;
-	const body = `${START_MARKUP}<script>document.getElementById('web-start').dataset.build = ${JSON.stringify(build)};(${drawStart})(document, (${startView})(window, Date.now()));</script>`;
+	// Inert until read: `<` escaped, so no word can close the element.
+	const carried = words
+		? `<script type="application/json" id="web-start-words">${JSON.stringify(words).replace(/</g, '\\u003c')}</script>`
+		: '';
+	const head = `<style id="web-start-style">${START_STYLE.trim()}</style><script>(${themeBeforePaint})(document, window);</script>${carried}`;
+	const body = `${START_MARKUP}<script>document.getElementById('web-start').dataset.build = ${JSON.stringify(build)};{const all = (${wordsIn})(document);const lang = all ? (${startLocale})(document.cookie, navigator.languages, Object.keys(all)) : null;const words = lang ? all[lang] : undefined;if (lang) (${relabelStart})(document, lang, words);(${drawStart})(document, (${startView})(window, Date.now()), words);}</script>`;
 	return html
 		.replace('</head>', `${head}</head>`)
 		.replace(/<body[^>]*>/, (open) => `${open}${body}`);

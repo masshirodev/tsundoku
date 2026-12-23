@@ -82,7 +82,8 @@ import {
 	drawFailure,
 	drawStart,
 	failScreen,
-	startView
+	startView,
+	wordsIn
 } from './start.js';
 
 // Before the app runs a single request: its own keepalive requests would
@@ -122,6 +123,15 @@ const status = (text) => {
 /** Where this start is, carried over the first visit's reload (web/start.js). */
 const view = startView(window, Date.now());
 
+/**
+ * The starting screens' words in this tab's language, as the shell carries
+ * them (web/start.js, `paintTheStart`), picked by the rule the app follows:
+ * the shell's first script picked the same with its copy of it. None carried
+ * is English.
+ */
+const ALL_WORDS = wordsIn(document);
+const WORDS = ALL_WORDS?.[tabLocale(document.cookie, navigator.languages)] ?? ALL_WORDS?.en;
+
 /** @param {() => void} attempt */
 const quietly = (attempt) => {
 	try {
@@ -140,7 +150,7 @@ function reached(/** @type {number} */ done) {
 			JSON.stringify({ first: view.first, done: view.done, since: view.since })
 		)
 	);
-	drawStart(document, view);
+	drawStart(document, view, WORDS);
 }
 
 // A first visit says what this is once it has taken a moment (handoff
@@ -149,7 +159,7 @@ if (view.first && !view.revealed)
 	setTimeout(
 		() => {
 			view.revealed = true;
-			drawStart(document, view);
+			drawStart(document, view, WORDS);
 		},
 		Math.max(0, REVEAL_MS - (Date.now() - view.since))
 	);
@@ -570,9 +580,10 @@ async function boot() {
 	quietly(() => localStorage.setItem(OPENED_KEY, '1'));
 	quietly(() => sessionStorage.removeItem(START_KEY));
 	handOver();
-	// The shell was built once, in English, for every reader: the language is
-	// this tab's to decide, by the order its server follows, before the client
-	// reads it off <html lang> (src/hooks.client.ts, doc/I18N.md).
+	// The shell was built once for every reader: the language is this tab's
+	// to decide, by the order its server follows, before the client reads it
+	// off <html lang> (src/hooks.client.ts, doc/I18N.md). The shell's first
+	// script set the same from its copy of the rule; this is the rule itself.
 	document.documentElement.lang = tabLocale(document.cookie, navigator.languages);
 	window.__tsundokuStart();
 }
@@ -591,11 +602,12 @@ function fail(/** @type {unknown} */ e) {
 	drawFailure(
 		document,
 		f.kind,
-		failScreen(f, { host: location.host, userAgent: navigator.userAgent, build }),
+		failScreen(f, { host: location.host, userAgent: navigator.userAgent, build }, WORDS),
 		{
 			primary: () => location.reload(),
 			copy: (text) => navigator.clipboard.writeText(text)
-		}
+		},
+		WORDS
 	);
 	console.error(e);
 }
