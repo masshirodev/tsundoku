@@ -111,18 +111,84 @@ const guard: Handle = async ({ event, resolve }) => {
 	const response = await resolve(event, {
 		transformPageChunk: ({ html }) => html.replace('<html ', `<html data-theme="${theme}" `)
 	});
+	const page = preloadsInHead(response);
 	// Anything rendered while reveal is on may show hidden titles: no copy of
 	// it is kept anywhere, the service worker's offline screens included
 	// (doc/OFFLINE.md).
 	if (isRevealed(event.cookies)) {
 		try {
-			response.headers.set('cache-control', 'no-store');
+			page.headers.set('cache-control', 'no-store');
 		} catch {
 			// An immutable response (a fetch passed through): nothing of ours to store.
 		}
 	}
-	return response;
+	return page;
 };
+
+/**
+ * A rendered page's modulepreloads, moved from its `link` header into its
+ * `<head>`. SvelteKit writes them into the head only for a prerendered page;
+ * a rendered one carries them in the header alone, which grows with every
+ * message module a screen shares (Paraglide's message modules) and outgrew
+ * the 16 KB a Node client reads, and the 4 to 8 KB a proxy buffers. As tags
+ * they are the same preloads, read as the head is parsed. The body is passed
+ * through as a stream, so a page that streams still does: the tags go in
+ * before the first `</head>`. The header's style preloads are dropped with
+ * it: their stylesheets are `<link>`s in the head already.
+ */
+export function preloadsInHead(response: Response): Response {
+	const link = response.headers.get('link');
+	const html = response.headers.get('content-type')?.startsWith('text/html') ?? false;
+	if (!link || !html || !response.body) return response;
+	const tags = modulepreloadTags(link);
+	const headers = new Headers(response.headers);
+	headers.delete('link');
+	// The body grows by the tags; whatever counted it no longer does.
+	headers.delete('content-length');
+	return new Response(tags ? intoHead(response.body, tags) : response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers
+	});
+}
+
+/** The `<link rel="modulepreload">` tags a `link` header's modulepreload entries say. */
+export function modulepreloadTags(link: string): string {
+	const tags: string[] = [];
+	for (const entry of link.split(/,\s*(?=<)/)) {
+		const at = /^<([^>]*)>(.*)$/.exec(entry.trim());
+		if (!at || !/;\s*rel="?modulepreload"?/.test(at[2])) continue;
+		const href = at[1].replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+		tags.push(`<link rel="modulepreload" href="${href}">`);
+	}
+	return tags.join('\n\t\t');
+}
+
+/** [body] with [tags] before its first `</head>`, read as it arrives. */
+function intoHead(body: ReadableStream<Uint8Array>, tags: string): ReadableStream<Uint8Array> {
+	const decoder = new TextDecoder();
+	const encoder = new TextEncoder();
+	let held = '';
+	let placed = false;
+	return body.pipeThrough(
+		new TransformStream<Uint8Array, Uint8Array>({
+			transform(chunk, out) {
+				if (placed) return out.enqueue(chunk);
+				held += decoder.decode(chunk, { stream: true });
+				const at = held.indexOf('</head>');
+				if (at < 0) return;
+				out.enqueue(encoder.encode(held.slice(0, at) + tags + '\n\t' + held.slice(at)));
+				held = '';
+				placed = true;
+			},
+			flush(out) {
+				// A page with no head: what was held goes as it came.
+				if (!placed) held += decoder.decode();
+				if (held) out.enqueue(encoder.encode(held));
+			}
+		})
+	);
+}
 
 // The device's own choice of language, then the browser's (doc/I18N.md). The
 // web edition's shell is built once, so its tab decides before the app starts

@@ -7,6 +7,10 @@ import {
 	overwriteGetLocale
 } from '$lib/paraglide/runtime';
 import { m } from '$lib/paraglide/messages';
+
+// The hook's module reads the server's environment at import (auth, pairing);
+// its preloads case needs none of it.
+vi.mock('$env/dynamic/private', () => ({ env: process.env }));
 import { saves } from '../src/lib/saves.svelte';
 import { useOutboxStore, type OutboxItem } from '../src/lib/cache/outbox';
 import { queueSave } from '../src/lib/cache/pending-saves';
@@ -2813,5 +2817,57 @@ describe('a merged show’s SOURCE row in Portuguese', () => {
 		const old = { ...out, n: undefined, of: undefined };
 		expect(listedWords(old)).toBe('2 OF 12 OUT');
 		expect(seasonOut(old)).toBe(true);
+	});
+});
+
+// Each message a screen shares with another route is a module of its own, and
+// SvelteKit names every module a page needs in its `link` header: translating
+// the readers pushed that header past the 16 KB a Node client reads. The hook
+// moves the preloads into the page's <head> instead (src/hooks.server.ts).
+describe('a page’s modulepreloads, which the message modules multiply', async () => {
+	const { modulepreloadTags, preloadsInHead } = await import('../src/hooks.server');
+	const header = [
+		'<./_app/immutable/entry/start.A1.js>; rel="modulepreload"; nopush',
+		'<./_app/immutable/assets/0.B2.css>; rel="preload"; as="style"; nopush',
+		'<./_app/immutable/chunks/a&b"c.C3.js>; rel="modulepreload"; nopush'
+	].join(', ');
+	const page = (parts: string[], type = 'text/html') =>
+		new Response(
+			new ReadableStream({
+				start(c) {
+					for (const p of parts) c.enqueue(new TextEncoder().encode(p));
+					c.close();
+				}
+			}),
+			{ headers: { link: header, 'content-type': type, 'content-length': '99' } }
+		);
+
+	it('says each modulepreload entry as a tag, escaped, and leaves the style preloads out', () => {
+		expect(modulepreloadTags(header)).toBe(
+			'<link rel="modulepreload" href="./_app/immutable/entry/start.A1.js">\n\t\t' +
+				'<link rel="modulepreload" href="./_app/immutable/chunks/a&amp;b&quot;c.C3.js">'
+		);
+		expect(modulepreloadTags('<x.css>; rel="preload"; as="style"')).toBe('');
+	});
+
+	it('drops the header and puts the tags before </head>, even split across chunks, the rest as it came', async () => {
+		const out = preloadsInHead(
+			page(['<html><head><title>t</title></he', 'ad><body>a', 'b</body>'])
+		);
+		expect(out.headers.get('link')).toBeNull();
+		expect(out.headers.get('content-length')).toBeNull();
+		const html = await out.text();
+		expect(html).toBe(
+			'<html><head><title>t</title>' + modulepreloadTags(header) + '\n\t</head><body>ab</body>'
+		);
+		expect(html.match(/rel="modulepreload"/g)).toHaveLength(2);
+	});
+
+	it('leaves alone what is not a page, and a page with no head goes as it came', async () => {
+		const json = page(['{}'], 'application/json');
+		expect(preloadsInHead(json)).toBe(json);
+		const plain = new Response('<p>', { headers: { 'content-type': 'text/html' } });
+		expect(preloadsInHead(plain)).toBe(plain);
+		expect(await preloadsInHead(page(['<p>no head</p>'])).text()).toBe('<p>no head</p>');
 	});
 });
