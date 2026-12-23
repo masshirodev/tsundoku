@@ -19,6 +19,7 @@
 		showDownloadLines
 	} from '$lib/library/anime';
 	import type { ShowSeasonLine } from './show-seasons.server';
+	import { listedWords } from './show-words';
 	import { ocrLines, type OcrPlace } from '$lib/ocr/place';
 	import { enhance } from '$app/forms';
 	import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
@@ -1822,12 +1823,14 @@
 				<div class="lines">
 					{#each show as l (l.number)}
 						<div class="ln" data-season={l.number}>
-							<span class="tg" class:now={l.number === watchingSeason}>S{l.number}</span>
+							<span class="tg" class:now={l.number === watchingSeason}
+								>{m.series_lists_season_tag({ season: l.number })}</span
+							>
 							<span class="tx">
 								<span class="a">{l.source}</span>
 								<span class="b"
 									>{#if l.followed}<span class="ink">{m.series_panel_followed()}</span
-										>{/if}{l.followed ? ` · ${l.listed}` : l.listed}</span
+										>{/if}{l.followed ? ` · ${listedWords(l)}` : listedWords(l)}</span
 								>
 							</span>
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->

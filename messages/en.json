@@ -8454,5 +8454,6 @@
 	"series_panel_scroll": "SCROLL",
 	"series_panel_scroll_down": "↓ SCROLL",
 	"series_panel_rtl": "R→L",
-	"series_panel_ltr": "L→R"
+	"series_panel_ltr": "L→R",
+	"series_show_listed": "{n} EP. LISTED"
 }

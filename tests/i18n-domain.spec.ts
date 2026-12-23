@@ -13,6 +13,8 @@ import { queueSave } from '../src/lib/cache/pending-saves';
 import { CLIP_REFUSED, CLIP_WHY } from '../src/routes/read/[entry]/clip-marks.svelte';
 import { listsRow, type ListsInput } from '../src/routes/series/[id]/lists';
 import { detailsLine, listsMarks, sentWord } from '../src/routes/series/[id]/details';
+import { listedWords, seasonOut } from '../src/routes/series/[id]/show-words';
+import type { ShowSeasonLine } from '../src/routes/series/[id]/show-seasons.server';
 import type { TrackFacts } from '$lib/library/tracking';
 import type { LinkState } from '$lib/server/catalogue';
 import {
@@ -2775,5 +2777,41 @@ describe('the series screen’s LISTS and DETAILS in Portuguese', () => {
 		expect(detailsLine({ names: [], marks, quiet: [], running: null }).state).toBe(
 			'2 PARA VER · MAL · ANILIST'
 		);
+	});
+});
+
+describe('a merged show’s SOURCE row in Portuguese', () => {
+	const line = (o: Partial<ShowSeasonLine>): ShowSeasonLine => ({
+		number: 1,
+		seriesId: 3,
+		title: 'Season One',
+		source: 'A Source',
+		listed: '28 EP. LISTED',
+		n: 28,
+		of: null,
+		followed: false,
+		...o
+	});
+	const out = line({ listed: '2 OF 12 OUT', n: 2, of: 12 });
+
+	it('says what a season lists in English, byte for byte', () => {
+		expect(listedWords(line({}))).toBe('28 EP. LISTED');
+		expect(listedWords(out)).toBe('2 OF 12 OUT');
+		expect(seasonOut(out)).toBe(true);
+		expect(seasonOut(line({}))).toBe(false);
+	});
+
+	it('says it in Portuguese from the counts', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(listedWords(line({}))).toBe('28 EP. LISTADOS');
+		expect(listedWords(out)).toBe('2 DE 12 LANÇADOS');
+		expect(listedWords(line({ n: 1200, listed: '1200 EP. LISTED' }))).toBe('1.200 EP. LISTADOS');
+	});
+
+	it('draws a copy kept before the counts as its English', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const old = { ...out, n: undefined, of: undefined };
+		expect(listedWords(old)).toBe('2 OF 12 OUT');
+		expect(seasonOut(old)).toBe(true);
 	});
 });

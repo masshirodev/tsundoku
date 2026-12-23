@@ -32,8 +32,8 @@
 	import OtherForms from './OtherForms.svelte';
 	import type { GroupOther, OtherFormRow } from './other-forms.server';
 	import type { ShowSeasonLine } from './show-seasons.server';
+	import { listedWords, seasonOut } from './show-words';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
 
 	/**
 	 * An anime series' episodes (doc/ANIME.md): EntryList's list with episodes
@@ -118,14 +118,7 @@
 	 * than the source lists. A copy kept before `n` and `of` has the English
 	 * `listed` alone, drawn as it was.
 	 */
-	const outWords = (l: ShowSeasonLine): string =>
-		typeof l.n === 'number' && l.of !== undefined
-			? l.of !== null && l.of > l.n
-				? ` · ${m.series_eps_out({ n: num(l.n), of: num(l.of) })}`
-				: ''
-			: l.listed.endsWith(' OUT')
-				? ` · ${l.listed}`
-				: '';
+	const outWords = (l: ShowSeasonLine): string => (seasonOut(l) ? ` · ${listedWords(l)}` : '');
 
 	function findHref(h: AroundHead): string | null {
 		if (!tagSource || !h.query) return null;

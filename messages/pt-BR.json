@@ -8466,5 +8466,6 @@
 	"series_panel_scroll": "ROLAGEM",
 	"series_panel_scroll_down": "↓ ROLAGEM",
 	"series_panel_rtl": "D→E",
-	"series_panel_ltr": "E→D"
+	"series_panel_ltr": "E→D",
+	"series_show_listed": "{n} EP. LISTADOS"
 }
