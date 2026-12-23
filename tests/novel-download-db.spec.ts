@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -91,6 +91,17 @@ vi.mock('$lib/server/novels/plugins', async (original) => ({
 	...(await original<typeof import('$lib/server/novels/plugins')>()),
 	novelHost: () => fakeHost
 }));
+/** The error code a book's write is refused with, once half of it is down; none refuses. */
+const disk = vi.hoisted(() => ({ refuse: '' }));
+vi.mock('node:fs', async (real) => {
+	const fs = await real<typeof import('node:fs')>();
+	const writeFileSync = (...a: Parameters<typeof fs.writeFileSync>) => {
+		if (!disk.refuse || !String(a[0]).endsWith('.partial')) return fs.writeFileSync(...a);
+		fs.writeFileSync(a[0], 'half a book');
+		throw Object.assign(new Error('no room'), { code: disk.refuse });
+	};
+	return { ...fs, writeFileSync, default: { ...fs, writeFileSync } };
+});
 vi.mock('node:dns/promises', () => ({
 	lookup: async () => [{ address: '93.184.215.14', family: 4 }]
 }));
@@ -552,4 +563,87 @@ describe('a novel’s volumes grouped into one series', () => {
 		expect(await add(2)).toBe(group);
 		expect((db.prepare(`SELECT COUNT(*) AS n FROM series`).get() as { n: number }).n).toBe(before);
 	});
+});
+
+describe('a full disk on a computer', () => {
+	const MB = 1024 * 1024;
+	/** What the disk says, as `diskRoom` would answer it. */
+	let room: { used: number; free: number } | null = null;
+	const computer = () => ({ ...deps(), room: async () => room });
+	const add = (n: number) =>
+		source.addNovel(`ln:good~${Buffer.from(`/novel/vol-${n}`).toString('base64url')}`, now);
+	const chapter = (path: string) =>
+		(db.prepare(`SELECT id FROM entries WHERE source_url = ?`).get(path) as { id: number }).id;
+	const row = (path: string) => queue.queueRows(db).find((r) => r.entryId === chapter(path));
+	const dir = join(library, 'devices/tsundoku/Library/Novels/Good Novels');
+
+	beforeAll(async () => {
+		db.exec(`DELETE FROM download_queue`);
+		await add(7);
+		await add(8);
+	});
+	// Each case's refusal is its own: what one left is forgotten, as a REMOVE would.
+	beforeEach(async () => (await import('$lib/server/engine/lane')).roomMayHaveCome());
+
+	it('holds a batch the disk has no room for: nothing fetched, no try spent, and it goes when there is', async () => {
+		queue.enqueue([chapter('/novel/vol-7/c/1')], now, db);
+		// Under the reserve a disk keeps.
+		room = { used: 900 * MB, free: 100 * MB };
+		chapterCalls = [];
+		for (let i = 0; i < 3; i++) expect(await runNovelOnce(computer())).toBe(0);
+		expect(chapterCalls).toEqual([]);
+		expect(row('/novel/vol-7/c/1')).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+		expect(queue.waitsForRoom(db)).toBe(true);
+		room = { used: 500 * MB, free: 500 * MB };
+		expect(await runNovelOnce(computer())).toBe(1);
+		expect(queue.waitsForRoom(db)).toBe(false);
+	});
+
+	it.each(['ENOSPC', 'SQLITE_FULL'])(
+		'a book whose write is refused with %s waits whole, no try spent, no half book, until the disk has more',
+		async (code) => {
+			db.exec(`DELETE FROM download_queue`);
+			queue.enqueue([chapter('/novel/vol-8/c/1'), chapter('/novel/vol-8/c/2')], now, db);
+			room = { used: 0, free: 10_000 * MB };
+			disk.refuse = code;
+			try {
+				expect(await runNovelOnce(computer())).toBe(0);
+			} finally {
+				disk.refuse = '';
+			}
+			for (const c of ['/novel/vol-8/c/1', '/novel/vol-8/c/2'])
+				expect(row(c)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+			expect(readdirSync(dir).filter((f) => f.endsWith('.partial'))).toEqual([]);
+			// Not asked again while the disk says what it said.
+			chapterCalls = [];
+			expect(await runNovelOnce(computer())).toBe(0);
+			expect(chapterCalls).toEqual([]);
+			room = { used: 0, free: 10_002 * MB };
+			expect(await runNovelOnce(computer())).toBe(2);
+			expect(queue.queueRows(db)).toEqual([]);
+			// Written again from the start by the next case.
+			rmSync(join(dir, 'Volume 8.epub'), { force: true });
+			db.prepare(`DELETE FROM novel_chapters WHERE entry_id IN (?, ?)`).run(
+				chapter('/novel/vol-8/c/1'),
+				chapter('/novel/vol-8/c/2')
+			);
+		}
+	);
+
+	it.each(['SQLITE_IOERR', 'EACCES'])(
+		'a book whose write is refused with %s is the disk failing: each chapter spends its try',
+		async (code) => {
+			db.exec(`DELETE FROM download_queue`);
+			queue.enqueue([chapter('/novel/vol-8/c/1')], now, db);
+			room = { used: 0, free: 10_000 * MB };
+			disk.refuse = code;
+			try {
+				expect(await runNovelOnce(computer())).toBe(0);
+			} finally {
+				disk.refuse = '';
+			}
+			expect(row('/novel/vol-8/c/1')).toMatchObject({ state: 'queued', tries: 1, failure: 'disk' });
+			expect(queue.waitsForRoom(db)).toBe(false);
+		}
+	);
 });

@@ -1,9 +1,10 @@
 import type Database from 'better-sqlite3';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { getDb } from './db.ts';
 import { highlightsArea } from './data-dirs.ts';
 import { isUnder } from './paths.ts';
-import { join } from './fspath.ts';
+import { dirname, join } from './fspath.ts';
+import { sidecarsOf } from '../library/anime-files.ts';
 import { COLOURS, isLost, type Colour, type Highlight } from '../library/highlights.ts';
 
 /**
@@ -265,7 +266,7 @@ export function copyFile(relative: string, area = highlightsArea()): string {
 
 /**
  * The rows, gone, in the caller's transaction (or its own); their copies'
- * files are returned for `unlinkCopies`, which the caller runs only once that
+ * files (a clip's subtitle sidecars with it) are returned for `unlinkCopies`, which the caller runs only once that
  * transaction has committed. Unlinking inside it would lose the copy of a row
  * a later statement's failure rolls back (DELETE's and a book's delete).
  */
@@ -278,6 +279,21 @@ export function removeHighlightRows(
 	const area = highlightsArea();
 	const get = db.prepare(`SELECT copy_path, still_path FROM highlights WHERE id = ?`);
 	const del = db.prepare(`DELETE FROM highlights WHERE id = ?`);
+	// A tab's clip keeps its subtitles beside its copy, named from it (`subtitleSidecar`).
+	const folders = new Map<string, string[]>();
+	const beside = (copy: string) => {
+		const dir = dirname(copy);
+		let names = folders.get(dir);
+		if (!names) {
+			try {
+				names = readdirSync(dir);
+			} catch {
+				names = [];
+			}
+			folders.set(dir, names);
+		}
+		return sidecarsOf(copy, names).map((s) => join(dir, s.name));
+	};
 	db.transaction(() => {
 		for (const id of ids) {
 			const r = get.get(id) as { copy_path: string; still_path: string } | undefined;
@@ -286,6 +302,8 @@ export function removeHighlightRows(
 				const abs = copyFile(f, area);
 				if (abs) out.files.push(abs);
 			}
+			const copy = copyFile(r.copy_path, area);
+			if (copy.endsWith('.mkv')) out.files.push(...beside(copy));
 			out.gone += del.run(id).changes;
 		}
 	}).immediate();

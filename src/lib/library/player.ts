@@ -823,16 +823,22 @@ export function hlsConfig(at: number, inBrowser: boolean) {
 }
 
 /**
- * Why no clip can be marked here, in the MARK IN cell's words, or null. A clip
- * is cut by ffmpeg, so an edition without it ([ffmpeg] false) makes none,
- * whatever else holds.
+ * Why no clip can be marked here, in the MARK IN cell's words, or null
+ * (doc/HIGHLIGHTS.md, "Clips"). [cuts]: what cuts a clip here, if anything.
+ * The workstation's `ffmpeg` cuts any episode, and needs the workstation to be
+ * reached; a tab's packet `copy` is of a kept episode, made by the tab itself,
+ * so a stream has none and being offline doesn't matter; THIS PHONE cuts none
+ * (null). The edition comes before anything that may pass.
  */
 export function clipReason(is: {
-	ffmpeg: boolean;
+	cuts: 'ffmpeg' | 'copy' | null;
+	/** The episode is kept here: a tab's only way to a clip. */
+	kept: boolean;
 	incognito: boolean;
 	online: boolean;
 }): string | null {
-	if (!is.ffmpeg) return 'SELF-HOSTED ONLY';
+	if (is.cuts === null) return 'NOT ON THIS PHONE';
 	if (is.incognito) return 'INCOGNITO';
+	if (is.cuts === 'copy') return is.kept ? null : 'NOT KEPT HERE';
 	return is.online ? null : '○ NEEDS THE WORKSTATION';
 }

@@ -1,8 +1,16 @@
 import { mkdirSync, statfsSync } from 'node:fs';
 import type Database from 'better-sqlite3';
-import { DOWN_WAIT_MS, failed, waitFor, type QueueRow, type Wait } from './queue.ts';
+import {
+	DOWN_WAIT_MS,
+	failed,
+	roomCame,
+	waitFor,
+	type QueueKind,
+	type QueueRow,
+	type Wait
+} from './queue.ts';
 import { hasDisk, edition } from '../edition.ts';
-import { readRoom, type Room } from '../../web/room.ts';
+import { fits, isFull, readRoom, type Room } from '../../web/room.ts';
 
 /**
  * The one worker shell every download lane runs in (doc/DOWNLOADS.md, "The
@@ -172,3 +180,138 @@ export function diskRoom(dir: string): Room | null {
  */
 export const roomFor = (dir: string): Promise<Room | null> =>
 	hasDisk(edition()) ? Promise.resolve(diskRoom(dir)) : readRoom();
+
+// ---- the room rule ----------------------------------------------------------------------
+
+/**
+ * Where a lane reads the room before it writes: `roomFor(library)` in the app,
+ * in every edition (the disk's on a computer, the browser's in a tab and on
+ * THIS PHONE). A spec hands its own, so "full" and "room again" need no full
+ * disk. A lane handed none reads nothing, and only a refused write holds it.
+ */
+export type RoomReader = () => Promise<Room | null>;
+
+const MB = 1024 * 1024;
+
+/**
+ * Each lane's last write that found no room, by the lane's name: what its
+ * reader said then, and how many files the library held. Kept for the
+ * process; a lane that goes forgets its own.
+ */
+const refusals = new Map<string, { free: number; files: number }>();
+
+const filesHere = (db: Database.Database): number =>
+	(db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE available = 1`).get() as { n: number }).n;
+
+/**
+ * Whether a failure is the storage being full, by this edition's rule: on a
+ * computer an I/O error is the disk failing, which waiting will not mend, so
+ * only `ENOSPC` and `SQLITE_FULL` are a full one there (`isFull`'s
+ * [ioErrorIsFull]). Asked of a wrapped failure's cause too.
+ */
+export function foundNoRoom(e: unknown): boolean {
+	const io = !hasDisk(edition());
+	return isFull(e, io) || isFull((e as { cause?: unknown } | null)?.cause, io);
+}
+
+/**
+ * [lane]'s write found no room, whatever its reader had said: remembered with
+ * what [read] says now, so the lane is not let go on the same number. Asked
+ * before the rows are marked, since a full database can refuse those too.
+ */
+export async function refuseRoom(
+	lane: string,
+	read: RoomReader | undefined,
+	db: Database.Database
+): Promise<Room | null> {
+	const room = read ? await read() : null;
+	refusals.set(lane, { free: room?.free ?? 0, files: filesHere(db) });
+	return room;
+}
+
+/** Past what a refused write proved, what it asks again: a file grows past where it was cut off. */
+export const PROVEN_MARGIN = 64 * MB;
+
+/**
+ * What a write the disk refused has proven it needs, where nothing said its
+ * size before it began (ffmpeg's episode): more than the bytes it had written
+ * when it failed, more than all that was free when it was refused (it filled
+ * that), and never less than what was asked before. So the lane holds until
+ * the disk has more than the try took, not a megabyte more than it had.
+ */
+export function provenNeed(o: {
+	/** What was asked before the try: its likely size, or a need already proven. */
+	asked: number;
+	/** The bytes the try had written when it was refused. */
+	wrote: number;
+	/** The room read at the refusal, once the part was removed. */
+	room: Room | null;
+}): number {
+	return Math.max(o.asked, o.wrote + PROVEN_MARGIN, o.room ? o.room.free + PROVEN_MARGIN : 0);
+}
+
+/** Space was given back (REMOVE, a DELETE): every lane's refusal is asked again. */
+export const roomMayHaveCome = (): void => refusals.clear();
+
+/**
+ * The one room rule every download lane asks before a write, in every edition
+ * (doc/DOWNLOADS.md, "A full device waits"). It reads the room once, and
+ * answers whether a write of about `need` bytes may start:
+ *
+ * - after a refused write, not until the reader says more than it said then
+ *   (by more than a megabyte, its rounding), or a file here has gone: a book
+ *   in a browser is in its database, which keeps its size when a book goes,
+ *   so a removal may never show in the browser's number;
+ * - with nothing read, yes, unless a write was refused: a reader that won't
+ *   say is not a full device;
+ * - else when `need` fits past the reserve (`fits`).
+ *
+ * Each lane brings its own need (a chapter's likely size, a novel's batch, an
+ * episode's) and its own refusal test (`foundNoRoom`, and what its writer
+ * says instead of a code).
+ */
+export async function askRoom(
+	lane: string,
+	read: RoomReader | undefined,
+	db: Database.Database
+): Promise<(need: number) => boolean> {
+	const room = read ? await read() : null;
+	const was = refusals.get(lane);
+	if (was) {
+		const files = filesHere(db);
+		if (files >= was.files && (room === null || room.free <= was.free + MB)) {
+			// A file attached since is not one removed: the next removal is.
+			was.files = files;
+			return () => false;
+		}
+		refusals.delete(lane);
+	}
+	return (need) => room === null || fits(room, need);
+}
+
+/**
+ * The room rule for a lane that holds whole (chapters, episodes): while
+ * [next] would not fit, the next one would fit no better, so nothing of the
+ * lane starts and [next] carries the lane's one `full` mark, with no try
+ * spent. Once it fits, the lane's rows waiting for room go back to the queue,
+ * its own kind's only: an episode that asked a gigabyte is not let go because
+ * a chapter of 25 MB fits. True when the lane may start [next].
+ */
+export async function laneHasRoom(o: {
+	lane: string;
+	kind: QueueKind;
+	read: RoomReader | undefined;
+	next: Pick<QueueRow, 'entryId' | 'failure'>;
+	need: number;
+	db: Database.Database;
+}): Promise<boolean> {
+	if ((await askRoom(o.lane, o.read, o.db))(o.need)) {
+		roomCame(o.db, o.kind);
+		return true;
+	}
+	if (o.next.failure !== 'full') {
+		roomCame(o.db, o.kind);
+		waitFor(o.next.entryId, 'full', 0, o.db);
+	}
+	return false;
+}

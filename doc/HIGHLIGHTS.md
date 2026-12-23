@@ -640,6 +640,9 @@ same switch.
   sheet; on a desktop (`desktop`, a fine pointer from 1024px) it downloads even
   though Chrome, Edge and Safari there say they could share it, and so it does
   anywhere a browser cannot.
+  Where no ffmpeg runs (a tab) there is no sheet: SAVE CLIP is a plain link to
+  the MKV as kept, whose subtitles are its sidecars beside it, so the file
+  saved has none inside ("In a tab").
 
 ## The way back to a clip
 
@@ -677,7 +680,8 @@ swaps them (`clipRange`). A range past 3:00 asked of the server is cut at 3:00,
 and an out before the in is put in order (`clipAsk`). Kept ranges are boxes above
 the track; a click on one seeks to its start. Offline and incognito dim MARK IN
 with their words, and the server refuses a KEEP from incognito. BACK and ESC drop
-the range before they do anything else.
+the range before they do anything else. A tab makes clips of the episodes it
+has kept, by its own way ("In a tab", below); THIS PHONE makes none.
 
 **The job** (`src/lib/server/highlights/clips.ts`) is in memory, one at a time, in
 a lane of its own, never behind an episode download. A row is written only when
@@ -762,6 +766,10 @@ made is lost to a restart without a word: the owner marks it again.
   CLIPS and a 404 THE EPISODE IS GONE, with ✕ and no TRY AGAIN, since the same ask
   gets the same no. The band stays until the next KEEP or ✕; a poll answering for
   another job says nothing about that KEEP.
+- **In a tab** the server answering is the tab's own, so where the band would
+  name the workstation it says what `noAnswer` says (TSUNDOKU DID NOT ANSWER),
+  and a KEEP the tab refuses is a 409, NOT KEPT HERE (a streamed episode), or
+  THIS PHONE's 501, NOT ON THIS PHONE: both with ✕ and no TRY AGAIN.
 - **ENTER is KEEP only when no other control has focus** (nothing focused, the
   track, or KEEP itself). A focused ✕, TRY AGAIN or transport cell keeps its own
   Enter. A kept box is no stop for a TV's pad (`data-focus-skip`), so ↑ from
@@ -796,6 +804,73 @@ made is lost to a restart without a word: the owner marks it again.
   nothing else (not the range, not the bar). On a phone held upright the sheet
   rises from the foot of the screen over the marking row. A TV makes no clip,
   so it has no band and no NOTE.
+
+### In a tab
+
+A tab has no ffmpeg, so its clip is not encoded: `cutInTab` in `clips.ts`
+loads `src/lib/server/media/clip.ts` by `await import`, only where ffmpeg does
+not run (the self-hosted server never loads mediabunny), and in the media
+jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
+
+- **The packets are copied from the key frame at or before MARK IN** to MARK
+  OUT, never decoded, into an MKV through the writer a kept episode goes
+  through (`media/write.ts`: the head in memory, the body on disk, joined at
+  the end, since a tab's file is written from its start to its end). A copy
+  can only start on a key frame, so **the clip begins up to a key frame's
+  distance before MARK IN** (an episode's GOP, two seconds in the web suite's
+  videos), and **the row says so: `clip_in` is the key frame's second**, the
+  file's real start. The kept box over the track, the way back (`?t=`), the
+  band's `CLIP KEPT · 0:07 · … · 0:12–0:20` and the length all agree with the
+  file. A KEEP of the same range again is the clip already kept: the lane
+  finds the key frame first and asks for a row from it (`keptFromKey`).
+- **Measured** (mediabunny 1.66.7, Node, Chromium 153 and Firefox 155, on the
+  web suite's MP4 and HLS kept as a tab keeps them): trimmed from the key
+  frame's own timestamp, with no shift (`shiftTolerance: 0`) and the `shrink`
+  boundary, the picture starts at 0, the sound at its first frame inside the
+  range, and the length is MARK OUT less the key frame by mediabunny, ffprobe
+  and both browsers' `<video>`. Trimmed from MARK IN, the key frame lands
+  before zero; a shift tolerance moves the picture a frame late; the `expand`
+  boundary starts the sound 0.4 s before zero, which a browser counts in the
+  length. Each clip took 2 to 55 ms.
+- **Only a kept episode.** A streamed one's MARK IN says NOT KEPT HERE in a
+  tab, and the KEEP route refuses one (409). Reading a stream's range through
+  `keep.ts`' bounded `askingFetch` is the next step, not built: the stream's
+  host would be asked a slice at a time during the cut, and none of that is
+  measured. Offline, a kept episode's clip is cut as well as online.
+- **Its subtitles are the episode's sidecars**, cut and shifted to zero from
+  the clip's real start (the key frame, not MARK IN), and kept beside the copy,
+  named from it by `subtitleSidecar`'s rule: `clips/<id>.<lang>.vtt`, and
+  `clips/<id>.<lang>.<n>.vtt` for a second of a language. The lane's sweep
+  keeps a row's sidecars, and a highlight gone for good takes them with it
+  (`removeHighlightRows`). A subtitle inside the kept MKV (a file kept on a
+  computer and brought over) is not copied: mediabunny's copy takes the picture
+  and the sound.
+- **Its still** is the clip's first frame, drawn by `media/frames.ts` where the
+  worker has a decoder (`drawsFrames`), and written as WebP by the tab's own
+  `sharp` (`convertToBlob({ type: 'image/webp' })`; both browsers give WebP,
+  measured by the web suite). A browser that gives PNG under that type gets a
+  `stills/<id>.png`, which the copy route types by its extension. **With no
+  `VideoDecoder` the clip is made with no still**: the cut needs no decoder,
+  and `/highlights` draws a clip with no poster.
+- **The facts** (`copy_width`, `copy_height`) come from mediabunny's primary
+  video track, and `quality` says the picture was copied, by the track's codec:
+  `mkv vp9 · copied`, `mkv h264 · copied`.
+- **Room**: twice the clip's likely size (the episode's bytes in the clip's
+  share of its length) is asked of the browser's storage (`roomFor`, as every
+  lane asks) before a byte is written; with too little the job fails as NO
+  ROOM ON THE DISK and leaves no part. The parts are `<tag>.mkv.part`,
+  `<tag>.mkv.body.part`, `<tag>.still.part` and `<tag>.s<n>.vtt.part`, held
+  from the sweep while they are written (`holdPart`).
+- **Every track of sound is copied**; which was heard at KEEP is not marked as
+  the default, nor which subtitle showed (sidecars have no default).
+- **SAVE CLIP hands the MKV over**, as it is kept: the MP4 is the computer's
+  ("The MP4").
+
+### On THIS PHONE
+
+MARK IN says NOT ON THIS PHONE (one line in a third of a 360 px row), I, O and
+ENTER mark nothing, the poll never starts, and the KEEP route refuses with 501,
+so no other door makes one.
 
 ## The MP4
 
@@ -943,6 +1018,12 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   tile sheet.
 - **`cover` in the snapshot is never filled**: neither a page nor a quote
   writes it (a page's copy is its own picture).
+- **A tab cuts no streamed episode**, and its clip starts on the key frame
+  before MARK IN, not on MARK IN ("In a tab"). Its subtitle sidecars are not in
+  the backup's mirror nor in the library file yet: a restore brings the clip
+  back without them. And SAVE CLIP saves the MKV alone, with no subtitle
+  inside it.
+- **THIS PHONE makes no clip.**
 
 ## Tests
 
@@ -952,12 +1033,25 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   cascade measured, delete.ts with and without DELETE THEM TOO, a book, a
   fold, a re-add by the importer and by browse's ADD, a tombstone, hidden
   before and after a delete, MOVE and MOVE BACK), the note, the colour,
-  DELETE and UNDO.
+  DELETE and UNDO, and a tab's clip's sidecars going with it.
 - `tests/highlights-clip-export-db.spec.ts`: the MP4 made from a clip the lane
   kept, with each track and NONE, the burn-in proven by pixels, one audio, the
   route's refusals and hidden 404, no font, the abort, the time limit, BUSY and
   the sweep. Runs on either ffmpeg by `FFMPEG` and `FFPROBE`, and has been run
   on the pinned n8.1.3-1018 and the earlier n8.1.3-25 as well as the system's.
+- `tests/highlights-clips-tab-db.spec.ts`: the lane in a tab, with ffmpeg
+  pointed at nothing: the cut from the key frame and the row's `clip_in`,
+  facts and quality, the sidecars cut from the key frame and named from the
+  copy, the still where frames are drawn, the same range twice, NO ROOM before
+  a byte, the sweep keeping a row's sidecars, a delete taking them, and the
+  refusals of a stream (409) and of THIS PHONE (501).
+- `tests/web-media.spec.ts`: the writer a tab's MKV goes through, and the
+  clip's copy in Node: from the key frame at zero, its length, its room asked,
+  nothing left of a failure.
+- `web/tests/anime.e2e.ts`, both browsers: a kept episode's clip marked a
+  second past a key frame, CLIP KEPT, `/highlights` with its WebP still and
+  its `<video>` playing, SAVE CLIP's MKV read for its length; a streamed
+  episode's NOT KEPT HERE; THIS PHONE's NOT ON THIS PHONE, which makes none.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
   ffprobe, the phone's share sheet).

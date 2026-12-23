@@ -4,10 +4,23 @@ import { isIncognito, isRevealed } from '$lib/server/prefs';
 import { ClipError, clipJobs, keepClip } from '$lib/server/highlights/clips';
 
 /**
+ * Each refusal's answer, read by the player's band (`CLIP_REFUSED`). A
+ * streamed episode in a tab is a conflict with what is kept (download it and
+ * it can be cut); THIS PHONE cutting none is no request's fault.
+ */
+const STATUS: Record<ClipError['why'], number> = {
+	bad_range: 400,
+	not_found: 404,
+	not_kept: 409,
+	not_here: 501
+};
+
+/**
  * KEEP in the player (doc/HIGHLIGHTS.md, "Clips"): starts the job and
  * answers at once, since the episode plays on while it is cut. Incognito makes
- * none, refused here as well as dimmed in the player. GET is the player's poll,
- * and the highlights page's KEEPING.
+ * none, refused here as well as dimmed in the player; so does THIS PHONE, and a
+ * tab for an episode it hasn't kept. GET is the player's poll, and the
+ * highlights page's KEEPING.
  */
 export const POST: RequestHandler = async ({ request, cookies }) => {
 	if (isIncognito(cookies)) error(403, 'incognito makes no highlight');
@@ -33,7 +46,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		);
 		return json(job, { status: 202 });
 	} catch (e) {
-		if (e instanceof ClipError) error(e.why === 'bad_range' ? 400 : 404, e.message);
+		if (e instanceof ClipError) error(STATUS[e.why], e.message);
 		throw e;
 	}
 };

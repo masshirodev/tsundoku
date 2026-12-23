@@ -1344,6 +1344,19 @@ pure parts in `src/lib/library/anime-files.ts`).
   and those spend their try. An
   engine that stops in the middle of a stream it was sending is not caught
   this way: ffmpeg takes the cut for the stream's end.
+- **No room is no try either**, on a computer as in a tab
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "A full device waits"): the episode stays
+  QUEUED with `failure = 'full'` and the whole lane waits. On a computer the
+  room is the disk's, asked before each episode for what its series' episodes
+  here weigh on average, else 1 GB (`UNKNOWN_EPISODE`), since ffmpeg can't say
+  before it writes. A disk that fills under ffmpeg anyway is the line
+  `No space left on device` among what it printed (its last line names
+  nothing), read as no room, not as the source's failure: its part is
+  removed, no other server is tried, and the lane holds until the disk has
+  more than the try took: the bytes ffmpeg had written and all that was free
+  at the refusal, each with 64 MB more (`provenNeed`, `engine/lane.ts`). A
+  file removed asks the room again, and does not let the episode go below
+  that.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's
   confirmation asks again for its episodes, with each height's ABOUT size
   from the source's bitrate (`/api/anime/series/<id>/sizes`: one episode's
@@ -1400,7 +1413,7 @@ pure parts in `src/lib/library/anime-files.ts`).
     segment times the count) **times two**, before a byte is written. When it
     doesn't fit, the episode stays QUEUED with `failure = 'full'`, no try
     spent, and **the whole lane waits** until that much room is there; then it
-    goes on by itself (`roomForLane`).
+    goes on by itself (the room rule's `laneHasRoom`, `engine/lane.ts`).
   - **Memory doesn't grow with the episode**: a made-up 708 MB, 80-minute
     episode (the suite's 18 MB VP9 and Opus MP4 forty times over), kept by
     `keep()` in Node from a local file in the ranges the tab's server
@@ -1436,7 +1449,7 @@ same player.
 | An episode's picture from its source                     | yes                           | yes                                                    | yes                                        |
 | An episode's picture from a frame                        | yes                           | a kept file's, drawn here; a stream's: no              | no: nothing is kept there                  |
 | The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
-| Clips                                                    | yes                           | no: ffmpeg cuts them. MARK IN reads `SELF-HOSTED ONLY` | no, the same                               |
+| Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
 | Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in

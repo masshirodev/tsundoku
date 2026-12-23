@@ -91,21 +91,52 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
 
 ### A full device waits
 
-In a tab the disk is what the browser gives this site, and the library's own
-database is in it: filled to the last byte, the page just read could not be
-saved. So the worker asks `navigator.storage.estimate()` before each chapter
-(`src/lib/web/room.ts`) and stops while there is still room, 256 MB of it, or a
-tenth of the whole where the browser gives less than 2.5 GB. A chapter is
-guessed at the average of those its series has had here, removed since or not, and
-at 25 MB when it never had one.
+On every device the library's own database shares the room with the downloads:
+filled to the last byte, the page just read could not be saved. So every lane
+reads the room before it writes, and stops while there is still some, 256 MB
+of it, or a tenth of the whole where there is less than 2.5 GB: in a tab and on
+THIS PHONE what the browser gives this site (`navigator.storage.estimate()`,
+`src/lib/web/room.ts`), on a computer the disk under the library (`diskRoom`,
+from `statfs`). A chapter is guessed at the average of those its series has
+had here, removed since or not, and at 25 MB when it never had one; a novel's
+batch at its whole book again plus what its chapters add (`likelyNeed`), and
+an episode as below.
+
+**One rule, every lane, every edition** (`src/lib/server/engine/lane.ts`, "the
+room rule"): each lane is handed its reader (`roomFor(library)`), asks
+`askRoom` before a write with its own need, and says through `refuseRoom` when
+a write found no room anyway. The rule:
 
 - **Waiting spends no try.** The chapter stays QUEUED with `failure = 'full'`,
-  and the whole lane waits with it: the next chapter would fit no better.
-- **The estimate can be wrong**, so a write can still be refused. A file's write
-  says `ENOSPC`; through SQLite the same refusal is `SQLITE_IOERR`, the browser
-  pool's only word for it. Both wait (`isFull`), neither leaves half a file, and
-  that chapter isn't tried again until the browser says there is more room than
-  it said then, or something is removed, or the next visit.
+  and the whole lane waits with it: the next chapter would fit no better. The
+  episode lane holds whole the same way (`laneHasRoom`); the novel lane holds
+  the batch that doesn't fit, not another plugin's that does.
+- **The room is asked again each pass**, and the lane goes on once its need
+  fits. Then its own rows waiting for room go back to the queue, and only its
+  own (`roomCame(db, kind)`): an episode that asked a gigabyte is not let go
+  because a chapter of 25 MB fits.
+- **The reading can be wrong**, so a write can still be refused. A file's write
+  says `ENOSPC`, and SQLite's `SQLITE_FULL`; in a tab and on THIS PHONE,
+  through SQLite, the same refusal is `SQLITE_IOERR`, the browser pool's only
+  word for it. Each waits (`foundNoRoom`), none leaves half a file, and that
+  lane isn't tried again until the reading says more room than it said then,
+  or a file here is removed, or the next start. On a computer an
+  `SQLITE_IOERR` is the disk failing, not a full one: a try, as any failure.
+- **ffmpeg says it in words.** On a computer an episode is written by ffmpeg,
+  which ends any failure the same way; a disk that filled under it is the
+  line `No space left on device`, mid-way through what it printed, and that
+  line is what makes it a wait. ffmpeg can't say what an episode needs before
+  it writes, and a write that finds no room has filled the disk first, so an
+  episode is guessed at the average of its series' here, else 1 GB
+  (`UNKNOWN_EPISODE`): a disk with less than that past its reserve holds the
+  lane. **A try the disk refused has proven its need**, and the episode waits
+  for that, not for a megabyte more than there was: the bytes ffmpeg had
+  written when it failed and all that was free at the refusal, each with
+  64 MB more (`provenNeed`, `PROVEN_MARGIN`), and never less than it asked
+  before. It is the entry's until it arrives or leaves the queue. A file
+  removed asks the room again, and still holds the episode while the disk
+  has less than that. A tab's episode asks its exact need before a byte is
+  written ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
 - **In Chrome and Chromium the refusal is all there is.** Their estimate is what
   is used plus a fixed 10 GiB, whatever the disk or a quota set over CDP
   (WEB-EDITION.md, "A private window in Chrome", measured), so the room kept back
@@ -114,19 +145,21 @@ at 25 MB when it never had one.
   stops while there is still room. `web/tests/downloads.e2e.ts` holds each:
   Chromium's quota made small for real, Firefox's `estimate` stood in.
 - **DOWNLOADS says so** in the band PAUSED uses: `NO ROOM LEFT · 2 WAIT`, with
-  what is used and left. The progress band and the line at the foot say the same
-  two numbers. They are the whole site's, the app and its library included, and
-  the browser rounds them, hence ABOUT.
+  what is used and left in a tab. The progress band and the line at the foot say
+  the same two numbers. They are the whole site's, the app and its library
+  included, and the browser rounds them, hence ABOUT. On a computer the band
+  says `NO ROOM LEFT · 2 WAIT` with `NOTHING KEPT IS REMOVED TO MAKE ROOM`
+  under it, and no numbers: the disk is not the screen's business.
 - PAUSE, CANCEL and RETRY work over the wait.
 - **One reader of the room for every lane** (`roomFor`,
   `src/lib/server/engine/lane.ts`): the browser's share in a tab and on THIS
   PHONE, the disk's on a computer (`diskRoom`, from `statfs`, read in a server
   module so `node:fs` never reaches a screen's bundle), with the same reserve
-  and `fits` (`src/lib/web/room.ts`). On a computer the chapter and episode
-  lanes still read none, as above; the OPDS lane reads it before every book,
-  which TOO BIG refuses short of the reserve. And one reading of a refusal,
-  `isFull`: the backup's upload takes it too, but on a computer an
-  `SQLITE_IOERR` is the disk failing, not a full one, and says so as itself.
+  and `fits` (`src/lib/web/room.ts`). The chapter, novel and episode lanes
+  wait by the rule above; the OPDS lane reads it before every book, which TOO
+  BIG refuses short of the reserve, a refusal and not a wait. And one reading
+  of a refusal, `isFull`: the backup's upload takes it too, but on a computer
+  an `SQLITE_IOERR` is the disk failing, not a full one, and says so as itself.
 
 ### Removing a chapter
 
@@ -372,8 +405,8 @@ refused, as while its container restarts for an update): the chapter stays
 QUEUED with `failure = 'down'`, its tries untouched, and is asked again in
 30 s (`waitFor` and `DOWN_WAIT_MS`, `src/lib/server/engine/queue.ts`), on a
 computer as in a tab and on THIS PHONE, so a restart fails no queue. An
-episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). No room
-on a computer is still a try: nothing there reads the room before a chapter.
+episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). **No room
+is no try either**, in every edition ("A full device waits").
 
 **Every lane runs in one shell** (`src/lib/server/engine/lane.ts`): the chapter
 worker, the novel worker, the episode lane and the OPDS lane, which downloads
@@ -398,14 +431,21 @@ for all four:
   spends no try, or a try counted with its backoff. What waits is each kind's
   to say:
 
-| Lane                           | Edition           | Waits, with no try spent                                                                         |
-| ------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------ |
-| Chapters (`worker.ts`)         | every one         | an engine not answering (`'down'`, 30 s)                                                         |
-|                                | a tab             | no network (`'down'`); no room, or a write refused for it (`'full'`)                             |
-| Novels (`novels/downloader`)   | a tab, THIS PHONE | no network (`'down'`, the batch stops); no room (`'full'`)                                       |
-| Episodes (`anime/download`)    | self-hosted       | an engine not answering; a source's failure when the engine's mark was set during this try       |
-| The phone round                | THIS PHONE        | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's |
-| A server's books (`opds/keep`) | every one         | no network (`'down'`); nothing else: a book past the room is TOO BIG at once, never a wait       |
+| Lane                           | Runs on                       | Waits, with no try spent                                                                                                                                                                                 |
+| ------------------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chapters (`worker.ts`)         | a computer, a tab             | an engine not answering (`'down'`, 30 s); no room, or a write refused for it (`'full'`)                                                                                                                  |
+|                                | a tab                         | no network (`'down'`)                                                                                                                                                                                    |
+| Novels (`novels/downloader`)   | a computer, a tab, THIS PHONE | no room, or a book's write refused for it (`'full'`)                                                                                                                                                     |
+|                                | a tab, THIS PHONE             | no network (`'down'`, the batch stops)                                                                                                                                                                   |
+| Episodes (`anime/download`)    | a computer, a tab             | an engine not answering; a source's failure when the engine's mark was set during this try; no room, or a write refused (`'full'`), then on a computer until the disk has more than the refused try took |
+| The phone round                | THIS PHONE                    | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's                                                                                                         |
+| A server's books (`opds/keep`) | every one                     | no network (`'down'`); nothing else: a book past the room is TOO BIG at once, never a wait                                                                                                               |
+
+Each lane's room is the rule in "A full device waits"; the cases are each
+lane's spec's (`tests/downloads-editions-db.spec.ts` for chapters,
+`tests/novel-download-db.spec.ts` and `tests/novel-download-tab-db.spec.ts`
+for novels, `tests/anime-download-db.spec.ts` for episodes) and the rule's own
+`tests/worker-shell.spec.ts`.
 
 The phone round is no timer: the app downloads, and `syncPhone` asks it at the
 start, while a screen listens and after every press. It takes the shell's

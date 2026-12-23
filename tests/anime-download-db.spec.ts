@@ -10,6 +10,7 @@ import {
 	statSync,
 	utimesSync
 } from 'node:fs';
+import { chmodSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -24,7 +25,25 @@ process.env.COVER_DIR = join(work, 'covers');
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 /** The edition each case runs as: a computer's, but for the cases in a tab. */
-const on = vi.hoisted(() => ({ edition: 'self' as 'self' | 'web' }));
+const on = vi.hoisted(() => ({
+	edition: 'self' as 'self' | 'web',
+	/** What the disk says of itself, in bytes, where a case stands it in; else the real one's. */
+	disk: null as { used: number; free: number } | null
+}));
+vi.mock('node:fs', async (real) => {
+	const fs = await real<typeof import('node:fs')>();
+	const statfsSync = ((...a: Parameters<typeof fs.statfsSync>) => {
+		if (!on.disk) return fs.statfsSync(...a);
+		const bsize = 4096;
+		return {
+			...fs.statfsSync(...a),
+			bsize,
+			bavail: Math.floor(on.disk.free / bsize),
+			blocks: Math.floor((on.disk.used + on.disk.free) / bsize)
+		};
+	}) as typeof fs.statfsSync;
+	return { ...fs, statfsSync, default: { ...fs, statfsSync } };
+});
 vi.mock('$lib/server/edition', async (real) => ({
 	...(await real<typeof import('$lib/server/edition')>()),
 	edition: () => on.edition
@@ -133,6 +152,7 @@ const downloads = await import('$lib/server/downloads');
 const anime = await import('$lib/server/anime/download');
 const seasons = await import('$lib/server/season-links');
 const streams = await import('$lib/server/anime/streams');
+const { roomFor, roomMayHaveCome } = await import('$lib/server/engine/lane');
 
 const db = getDb();
 db.prepare(
@@ -616,6 +636,144 @@ describe('an engine that is not answering', () => {
 	});
 });
 
+describe('a full disk on a computer', () => {
+	const MB = 1024 * 1024;
+	const row = (id: number) =>
+		db.prepare(`SELECT state, tries, failure FROM download_queue WHERE entry_id = ?`).get(id) as
+			{ state: string; tries: number; failure: string } | undefined;
+	/** What the disk says, as `diskRoom` would answer it. */
+	let room: { used: number; free: number } | null = null;
+	const lane = { ...deps, wait: async () => {}, room: async () => room };
+	/** What the stand-in ffmpeg has written of the episode when the disk refuses it. */
+	const WROTE = 3 * MB;
+	/**
+	 * ffmpeg on a disk that fills under it, as it says so: `WROTE` bytes of the
+	 * file down, the refusal, then a last line that names nothing. Anything else
+	 * it is asked (its demuxer's help) it answers as nothing.
+	 */
+	const full = join(work, 'ffmpeg-full');
+	writeFileSync(
+		full,
+		`#!/bin/sh
+for a; do last="$a"; done
+case "$last" in *.partial) head -c ${WROTE} /dev/zero > "$last";; *) exit 0;; esac
+echo "[matroska @ 0x5581] Starting new cluster at offset 1048576 bytes" >&2
+echo "av_interleaved_write_frame(): No space left on device" >&2
+echo "Error writing trailer of $last: No space left on device" >&2
+echo "Conversion failed!" >&2
+exit 1
+`
+	);
+	chmodSync(full, 0o755);
+	const was = process.env.FFMPEG;
+	/** The ffmpeg on the path again: unset, as it was, not the string "undefined". */
+	const realFfmpeg = () => {
+		if (was === undefined) delete process.env.FFMPEG;
+		else process.env.FFMPEG = was;
+	};
+	afterAll(() => {
+		realFfmpeg();
+		on.disk = null;
+		servers = null;
+	});
+
+	/** The episode refused by a disk with [free] bytes free, waiting as full with no try. */
+	async function refusedAt(free: number, number: number, title: string) {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const id = episode(shown, number, title);
+		await downloads.enqueue(shown, [id], 720);
+		servers = [{ name: 'Kwik', file: 'clip' }];
+		room = { used: 0, free };
+		process.env.FFMPEG = full;
+		try {
+			expect(await anime.runAnimeOnce(lane)).toBe(0);
+		} finally {
+			realFfmpeg();
+		}
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		return id;
+	}
+
+	it('an episode ffmpeg found no room for waits as full: no try, no part left, not asked again until the disk has more than it took', async () => {
+		const id = await refusedAt(10_000 * MB, 70, 'Spill');
+		expect(readdirSync(join(show, 'Season 01')).filter((f) => f.includes('.partial'))).toEqual([]);
+		// The disk says what it said: the source is not asked, nothing is started.
+		const asked = seen.length;
+		expect(await anime.runAnimeOnce(lane)).toBe(0);
+		expect(seen.length).toBe(asked);
+		// A little more free is not room: the try filled all there was. The real
+		// ffmpeg is back, so a try let go here would download the episode.
+		room = { used: 0, free: 10_002 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(0);
+		expect(seen.length).toBe(asked);
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		// More than it took, and the reserve beside it: it goes, and arrives.
+		room = { used: 0, free: 10_000 * MB + WROTE + 512 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(1);
+		expect(row(id)).toBeUndefined();
+	});
+
+	it('a REMOVE asks the room again, and still holds an episode the disk has less room for than it took', async () => {
+		const id = await refusedAt(10_000 * MB, 74, 'Undertow');
+		const asked = seen.length;
+		// A file removed (DELETE, REMOVE FILE) says room may have come: the lane
+		// reads it again, and the need the refused try proved still stands.
+		roomMayHaveCome();
+		room = { used: 0, free: 10_010 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(0);
+		expect(seen.length).toBe(asked);
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		roomMayHaveCome();
+		room = { used: 0, free: 11_000 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(1);
+		expect(row(id)).toBeUndefined();
+	});
+
+	it('holds the lane before an episode the disk has no room for, asking the source nothing', async () => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const id = episode(shown, 71, 'Low Tide');
+		const next = episode(shown, 72, 'Ebb Tide');
+		await downloads.enqueue(shown, [id, next], 720);
+		servers = [{ name: 'Kwik', file: 'clip' }];
+		// Under the reserve a disk keeps.
+		room = { used: 900 * MB, free: 100 * MB };
+		const asked = seen.length;
+		for (let i = 0; i < 3; i++) expect(await anime.runAnimeOnce(lane)).toBe(0);
+		expect(seen.length).toBe(asked);
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		expect(row(next)).toEqual({ state: 'queued', tries: 0, failure: '' });
+		// A chapter's lane finding room lets its own rows go, not an episode's.
+		queue.roomCame(db, 'manga');
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		room = { used: 0, free: 10_000 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(1);
+		expect(row(id)).toBeUndefined();
+		expect(row(next)).toEqual({ state: 'queued', tries: 0, failure: '' });
+		db.prepare(`DELETE FROM download_queue`).run();
+	});
+
+	it('the app’s lane reads the disk’s own room, and holds on a full one', async () => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		const id = episode(shown, 73, 'Dry Dock');
+		await downloads.enqueue(shown, [id], 720);
+		on.disk = { used: 999 * MB, free: MB };
+		const asked = seen.length;
+		vi.useFakeTimers();
+		let started: ReturnType<typeof anime.startAnimeWorker> | null = null;
+		try {
+			started = anime.startAnimeWorker(library, () => {}, db);
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+			expect(seen.length).toBe(asked);
+		} finally {
+			await started?.stop();
+			vi.useRealTimers();
+			on.disk = null;
+			db.prepare(`DELETE FROM download_queue`).run();
+		}
+	});
+});
+
 describe('a film', () => {
 	const filmRoot = ensureNamedRoot(db, 'Movies', join(library, 'Movies'), false);
 	const film = Number(
@@ -749,6 +907,8 @@ describe('a film', () => {
 describe('in a tab, with no ffmpeg', () => {
 	/** What the browser says this site may still use, as `navigator.storage.estimate()` answers. */
 	const room = { usage: 0, quota: 1e12 };
+	/** The tab's lane, reading the room as the app hands it: the browser's estimate. */
+	const inTab = { ...deps, room: () => roomFor(library) };
 	const was = process.env.FFMPEG;
 	beforeAll(() => {
 		on.edition = 'web';
@@ -782,8 +942,7 @@ describe('in a tab, with no ffmpeg', () => {
 	it('copies the next server that answers into an MKV, its subtitles beside it, which the player reads', async () => {
 		const one = episode(tabShow, 1, 'Ebb');
 		await downloads.enqueue(tabShow, [one], 360);
-		const r = await anime.runAnimeOnce(deps);
-		console.log('DBG', JSON.stringify(state(one)));
+		const r = await anime.runAnimeOnce(inTab);
 		expect(r).toBe(1);
 		const file = tabFile(1, 'Ebb');
 		expect(existsSync(file)).toBe(true);
@@ -811,18 +970,18 @@ describe('in a tab, with no ffmpeg', () => {
 		const three = episode(tabShow, 3, 'Neap');
 		await downloads.enqueue(tabShow, [two, three], 360);
 		room.quota = 1000;
-		expect(await anime.runAnimeOnce(deps)).toBe(0);
+		expect(await anime.runAnimeOnce(inTab)).toBe(0);
 		expect(state(two)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
 		expect(state(three)).toMatchObject({ state: 'queued', tries: 0, failure: '' });
 		// While it waits, the next pass asks nothing of the source.
 		const asked = seen.length;
-		expect(await anime.runAnimeOnce(deps)).toBe(0);
+		expect(await anime.runAnimeOnce(inTab)).toBe(0);
 		expect(seen.length).toBe(asked);
 		expect(state(three)).toMatchObject({ state: 'queued', failure: '' });
 		room.quota = 1e12;
-		expect(await anime.runAnimeOnce(deps)).toBe(1);
+		expect(await anime.runAnimeOnce(inTab)).toBe(1);
 		expect(existsSync(tabFile(2, 'Flood'))).toBe(true);
-		expect(await anime.runAnimeOnce(deps)).toBe(1);
+		expect(await anime.runAnimeOnce(inTab)).toBe(1);
 		expect(existsSync(tabFile(3, 'Neap'))).toBe(true);
 	});
 
@@ -830,7 +989,7 @@ describe('in a tab, with no ffmpeg', () => {
 		const four = episode(tabShow, 4, 'Slack');
 		await downloads.enqueue(tabShow, [four], 360);
 		servers = [{ name: 'Strait', file: 'ts' }];
-		expect(await anime.runAnimeOnce(deps)).toBe(0);
+		expect(await anime.runAnimeOnce(inTab)).toBe(0);
 		expect(state(four)).toMatchObject({ state: 'failed', tries: 1, failure: 'not-yet' });
 		expect(state(four)?.error).toMatch(/MPEG-TS/);
 		servers = null;

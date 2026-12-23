@@ -5,7 +5,8 @@
  * (web/tests/video/world.ts says how its engine is like the real one, and how
  * it is not). Each plays, seeks ahead and back, draws its subtitles, and goes
  * on from its place after a reload; then what a player meets when hosts turn it
- * away, what the edition leaves out, and the bytes, counted.
+ * away, what the edition leaves out, a clip of a kept episode, and the bytes,
+ * counted.
  *
  * The same walk runs once as the phone app sees it, its bridge stood in for.
  *
@@ -13,7 +14,9 @@
  * repository, and no engine jar.
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } from 'mediabunny';
 import { VIDEO_SLICE } from '../engine-port.js';
 import { fetcherBrowser, type FakeSite } from './extension';
 import {
@@ -91,6 +94,34 @@ async function world(
 async function wake(page: Page) {
 	await page.mouse.move(300, 250);
 	await page.mouse.move(310, 255);
+}
+
+/**
+ * What the server says of this episode's clips: the list, and a KEEP of 1 s
+ * to 3 s asked straight, as no MARK IN would.
+ */
+const clipsAsked = (page: Page) =>
+	page.evaluate(async () => {
+		const entry = Number(location.pathname.split('/')[2]);
+		const r = await fetch(`/api/highlights/clips?entry=${entry}`);
+		const kept = await fetch('/api/highlights/clips', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ entry, from: 1, to: 3 })
+		});
+		return { listed: [r.status, await r.json()], kept: kept.status };
+	});
+
+/** The phone's MARK IN cell says [words] on one line, whole: [lines, fits]. */
+async function markInFits(page: Page, words: string) {
+	const cell = page.locator('.pmarks button').first();
+	await expect(cell).toHaveText(words);
+	return cell.evaluate((el) => {
+		const range = document.createRange();
+		range.selectNodeContents(el);
+		const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+		return [lines.size, el.scrollWidth <= el.clientWidth];
+	});
 }
 
 /** The bar, pressed at a part of its length, as a seek is made with a mouse. */
@@ -250,7 +281,7 @@ test('an MP4 episode plays, seeks, draws its subtitles and goes on after a reloa
 		expect(largest(engine)).toBe(VIDEO_SLICE);
 	}));
 
-test('SETTINGS’ QUALITY is the one asked for, and what needs ffmpeg says where it is', async ({
+test('SETTINGS’ QUALITY is the one asked for, and a streamed episode’s MARK IN says why it isn’t lit', async ({
 	baseURL,
 	browserName
 }) =>
@@ -269,8 +300,9 @@ test('SETTINGS’ QUALITY is the one asked for, and what needs ffmpeg says where
 		expect(asked).toContain('/hls/hls-180.mp4');
 		expect(asked.filter((p) => p.startsWith('/hls/360/'))).toEqual([]);
 
+		// A tab clips what it has kept: a stream's clip is the workstation's ffmpeg's.
 		await wake(page);
-		const mark = page.getByRole('button', { name: 'Mark in: SELF-HOSTED ONLY' });
+		const mark = page.getByRole('button', { name: 'Mark in: NOT KEPT HERE' });
 		await expect(mark.locator('visible=true')).toHaveAttribute('aria-disabled', 'true');
 		// I marks nothing, so there is no range for O and ENTER.
 		await page.keyboard.press('i');
@@ -278,27 +310,12 @@ test('SETTINGS’ QUALITY is the one asked for, and what needs ffmpeg says where
 		await page.keyboard.press('Enter');
 		await expect(page.getByRole('button', { name: /^Mark in at/ })).toHaveCount(0);
 		await expect(page.getByText(/WASN'T MADE/)).toHaveCount(0);
-		// The server still answers for the clips it has none of.
-		expect(
-			await page.evaluate(async () => {
-				const entry = location.pathname.split('/')[2];
-				const r = await fetch(`/api/highlights/clips?entry=${entry}`);
-				return [r.status, await r.json()];
-			})
-		).toEqual([200, []]);
+		// The server answers for the clips it has none of, and refuses one of the stream.
+		expect(await clipsAsked(page)).toEqual({ listed: [200, []], kept: 409 });
 
 		// On a phone held upright it is a third of a 360 px row: one line, whole.
 		await page.setViewportSize({ width: 360, height: 780 });
-		const cell = page.locator('.pmarks button').first();
-		await expect(cell).toHaveText('SELF-HOSTED ONLY');
-		expect(
-			await cell.evaluate((el) => {
-				const range = document.createRange();
-				range.selectNodeContents(el);
-				const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
-				return [lines.size, el.scrollWidth <= el.clientWidth];
-			})
-		).toEqual([1, true]);
+		expect(await markInFits(page, 'NOT KEPT HERE')).toEqual([1, true]);
 	}));
 
 test('hosts that turn the video away are named, and the last one ends at NO SERVER', async ({
@@ -485,6 +502,85 @@ for (const show of ['hls', 'mp4'] as const)
 			expect(engine.videos.length).toBe(asked);
 		}));
 
+/** The paused picture at [seconds], the bar's clock saying so: where a mark lands. */
+async function pausedAt(page: Page, seconds: number) {
+	await page.evaluate((t) => {
+		const v = document.querySelector('video')!;
+		v.pause();
+		v.currentTime = t;
+	}, seconds);
+	await expect
+		.poll(() => page.locator('.scrubrow .e:visible').first().textContent(), { timeout: 10_000 })
+		.toBe(`0:${String(Math.floor(seconds)).padStart(2, '0')}`);
+	await wake(page);
+}
+
+test('a kept episode’s clip is made in the tab from the key frame before MARK IN, plays, and is saved', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'clip', async ({ page }) => {
+		const { episode } = await keepFirst(page, 'mp4');
+		await page.goto(episode);
+		await expect(page.locator('.player')).toBeVisible({ timeout: 60_000 });
+		await plays(page);
+		// A second past the key frame at 12.007 (one each 2 s from 0.007), to 20.
+		await pausedAt(page, 13);
+		const bar = page.locator('.cells');
+		await expect(bar.getByRole('button', { name: 'Mark in', exact: true })).toHaveText('MARK IN');
+		await page.keyboard.press('i');
+		await expect(bar.getByRole('button', { name: /Mark in at 0:13/ })).toBeVisible();
+		await pausedAt(page, 20);
+		await page.keyboard.press('o');
+		await bar.getByRole('button', { name: /^KEEP/ }).click();
+		// The band reads the row: from the key frame, 7.993 s.
+		const band = page.locator('.clipband');
+		await expect(band).toContainText('CLIP KEPT · 0:07', { timeout: 120_000 });
+		await expect(band).toContainText('0:12–0:20');
+		const open = await band.getByRole('link', { name: 'OPEN →' }).getAttribute('href');
+		const id = Number(/open=(\d+)/.exec(open!)![1]);
+
+		await page.goto(open!);
+		const video = page.locator('.clip video');
+		await expect(video).toHaveAttribute('poster', /still/);
+		// The still is the WebP the tab drew, in both browsers.
+		expect(
+			await page.evaluate(
+				async (src) => {
+					const r = await fetch(src);
+					return [r.status, r.headers.get('content-type')];
+				},
+				(await video.getAttribute('poster'))!
+			)
+		).toEqual([200, 'image/webp']);
+		await video.evaluate(async (v: HTMLVideoElement) => {
+			v.muted = true;
+			await v.play();
+		});
+		await expect
+			.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+			.toBeGreaterThan(1);
+		expect(
+			await video.evaluate((v: HTMLVideoElement) => Math.abs(v.duration - 7.993))
+		).toBeLessThan(0.1);
+
+		// SAVE CLIP hands the MKV over; its length, read from the file, is from the key frame.
+		const saved = page.waitForEvent('download');
+		await page.getByRole('link', { name: 'SAVE CLIP' }).click();
+		const file = await (await saved).path();
+		const bytes = readFileSync(file);
+		const input = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
+		const seconds = await input.computeDuration();
+		const first = await new EncodedPacketSink(
+			(await input.getPrimaryVideoTrack())!
+		).getFirstPacket();
+		input.dispose();
+		expect(bytes.readUInt32BE(0)).toBe(0x1a45dfa3);
+		expect(Math.abs(seconds - (20 - 12.007))).toBeLessThan(0.1);
+		expect(first!.timestamp).toBe(0);
+		expect(id).toBeGreaterThan(0);
+	}));
+
 test.describe('as the phone app sees it', () => {
 	test.skip(({ browserName }) => browserName !== 'chromium', 'the app’s WebView is a Chromium');
 	test.use({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
@@ -503,6 +599,33 @@ test.describe('as the phone app sees it', () => {
 				repo.close();
 			}
 		});
+
+	test('THIS PHONE’s MARK IN says so, on one line, and no clip is made', async ({
+		context,
+		page
+	}) => {
+		const repo = await animeRepo();
+		const engine = animeEngine();
+		try {
+			await inTheApp(context, engine);
+			page.setDefaultTimeout(60_000);
+			await installAnime(page, repo.address);
+			await playFirst(page, 'mp4');
+			await plays(page);
+			await wake(page);
+			// Held upright, the marks are a row of their own under the scrubber.
+			expect(await markInFits(page, 'NOT ON THIS PHONE')).toEqual([1, true]);
+			await expect(page.locator('.pmarks button').first()).toHaveAttribute('aria-disabled', 'true');
+			await page.keyboard.press('i');
+			await page.keyboard.press('o');
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('button', { name: /^Mark in at/ })).toHaveCount(0);
+			// No other door makes one either.
+			expect(await clipsAsked(page)).toEqual({ listed: [200, []], kept: 501 });
+		} finally {
+			repo.close();
+		}
+	});
 });
 
 test('a kept episode’s bar shows its own frames, and one of them can be the series’ cover', async ({

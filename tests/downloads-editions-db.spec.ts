@@ -34,7 +34,26 @@ process.env.TRASH_DIR = join(scratch, 'trash');
 process.env.ENGINE_STORE = join(scratch, 'store');
 mkdirSync(join(scratch, 'store'));
 
-const on = vi.hoisted(() => ({ edition: 'web' as Edition, gzipFails: false }));
+const on = vi.hoisted(() => ({
+	edition: 'web' as Edition,
+	gzipFails: false,
+	/** What the disk says of itself, in bytes, where a case stands it in; else the real one's. */
+	disk: null as { used: number; free: number } | null
+}));
+vi.mock('node:fs', async (real) => {
+	const fs = await real<typeof import('node:fs')>();
+	const statfsSync = ((...a: Parameters<typeof fs.statfsSync>) => {
+		if (!on.disk) return fs.statfsSync(...a);
+		const bsize = 4096;
+		return {
+			...fs.statfsSync(...a),
+			bsize,
+			bavail: Math.floor(on.disk.free / bsize),
+			blocks: Math.floor((on.disk.used + on.disk.free) / bsize)
+		};
+	}) as typeof fs.statfsSync;
+	return { ...fs, statfsSync, default: { ...fs, statfsSync } };
+});
 vi.mock('$lib/server/edition', async (real) => ({
 	...(await real<typeof import('$lib/server/edition')>()),
 	edition: () => on.edition
@@ -222,7 +241,8 @@ const tab = {
 	now: () => 1_800_000_000_000,
 	arrived: (f: string) => void written.push(f),
 	pace: { lanes: 1, pages: 2 },
-	waits: { room: async () => room, online: () => online }
+	room: async () => room,
+	waits: { online: () => online }
 };
 
 beforeEach(() => {
@@ -231,6 +251,7 @@ beforeEach(() => {
 	rmSync(join(scratch, 'trash'), { recursive: true, force: true });
 	on.edition = 'web';
 	on.gzipFails = false;
+	on.disk = null;
 	room = { used: 0, free: 10_000 * MB };
 	online = true;
 	written = [];
@@ -474,6 +495,95 @@ describe('a full device', () => {
 		expect(queue.waitsForRoom()).toBe(false);
 		expect(await worker.runOnce(tab)).toBe(1);
 		expect(queue.queueRows()).toEqual([]);
+	});
+});
+
+describe('a full disk on a computer', () => {
+	const row = (n: number) => queue.queueRows().find((r) => r.entryId === idOf(n));
+	/** A computer's chapter worker: no waits, no tab's pace; the disk's room, as the case says it. */
+	const computer = {
+		db,
+		library,
+		now: () => 1_800_000_000_000,
+		arrived: (f: string) => void written.push(f),
+		room: async () => room
+	};
+	/** The computer's worker, its database refusing a page's write with [code] while `refuse` holds. */
+	const refusing = (code: string, refuse: { on: boolean }) => ({
+		...computer,
+		db: new Proxy(db, {
+			get(target, key) {
+				if (key !== 'prepare') return Reflect.get(target, key).bind?.(target);
+				return (sql: string) => {
+					if (refuse.on && sql.includes('done_pages + 1'))
+						throw Object.assign(new Error('full'), { code });
+					return target.prepare(sql);
+				};
+			}
+		})
+	});
+	beforeEach(() => {
+		on.edition = 'self';
+	});
+
+	it('waits with no try spent, asks nothing of the source, and goes on when the disk has room', async () => {
+		// Less than the reserve a disk keeps: nothing may start.
+		room = { used: 900 * MB, free: 100 * MB };
+		queue.enqueue([idOf(1), idOf(2)]);
+		for (let i = 0; i < 3; i++) expect(await worker.runOnce(computer)).toBe(0);
+		expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+		expect(row(2)).toMatchObject({ state: 'queued', tries: 0, failure: '' });
+		expect(queue.waitsForRoom()).toBe(true);
+		expect(asks).toEqual([]);
+		room = { used: 500 * MB, free: 500 * MB };
+		expect(await worker.runOnce(computer)).toBe(1);
+		expect(queue.waitsForRoom()).toBe(false);
+	});
+
+	it.each(['ENOSPC', 'SQLITE_FULL'])(
+		'a write refused with %s waits as full, no try spent, until the disk has more',
+		async (code) => {
+			const refuse = { on: true };
+			const lane = refusing(code, refuse);
+			queue.enqueue([idOf(1)]);
+			expect(await worker.runOnce(lane)).toBe(0);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+			refuse.on = false;
+			// The disk still says what it said: not asked again for that.
+			asks = [];
+			expect(await worker.runOnce(lane)).toBe(0);
+			expect(asks).toEqual([]);
+			expect(row(1)).toMatchObject({ tries: 0, failure: 'full' });
+			room = { used: 0, free: 10_010 * MB };
+			expect(await worker.runOnce(lane)).toBe(1);
+			expect(row(1)).toBeUndefined();
+		}
+	);
+
+	it.each(['SQLITE_IOERR', 'SQLITE_IOERR_WRITE', 'EACCES'])(
+		'a write refused with %s is the disk failing, not a full one: a try is spent',
+		async (code) => {
+			queue.enqueue([idOf(1)]);
+			expect(await worker.runOnce(refusing(code, { on: true }))).toBe(0);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 1, failure: 'source' });
+			expect(queue.waitsForRoom()).toBe(false);
+		}
+	);
+
+	it('the app’s worker reads the disk’s own room, and holds the lane on a full one', async () => {
+		on.disk = { used: 999 * MB, free: MB };
+		queue.enqueue([idOf(1)]);
+		vi.useFakeTimers();
+		let lane: Awaited<ReturnType<typeof worker.startWorker>> | null = null;
+		try {
+			lane = worker.startWorker(library, () => {}, db);
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(row(1)).toMatchObject({ state: 'queued', tries: 0, failure: 'full' });
+			expect(asks).toEqual([]);
+		} finally {
+			await lane?.stop();
+			vi.useRealTimers();
+		}
 	});
 });
 

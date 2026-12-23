@@ -472,12 +472,12 @@ const ELSEWHERE: { file: string; count: number; why: string }[] = [
 	{
 		file: 'src/lib/library/player.ts',
 		count: 1,
-		why: 'clipReason reaches it only where ffmpeg runs (runsFfmpeg)'
+		why: "clipReason says it only where the workstation's ffmpeg cuts (cuts: 'ffmpeg')"
 	},
 	{
 		file: 'src/routes/read/[entry]/clip-marks.svelte.ts',
-		count: 2,
-		why: 'MARK IN is SELF-HOSTED ONLY where ffmpeg does not run, so no clip is ever asked for'
+		count: 1,
+		why: 'the self-hosted answer of `away`; a tab and the phone are told noAnswer(on)'
 	},
 	{
 		file: 'src/routes/highlights/SaveClipSheet.svelte',

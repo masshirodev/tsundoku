@@ -1,5 +1,7 @@
 import { clipAsk, clipRange, type ClipMark, type ClipRange } from '$lib/library/highlights';
 import type { ClipJob } from '$lib/server/highlights/clips';
+import { editionHere } from '$lib/web/room';
+import { noAnswer } from '$lib/web/words';
 
 /**
  * The player's side of a clip (Anime.dc.html 01, 02): the marks, the
@@ -13,20 +15,36 @@ const POLL_MS = 1000;
 
 export type ClipFailure = NonNullable<ClipJob['why']>;
 
+/**
+ * The server that cuts the clip did not answer: the workstation, or in a tab
+ * the tab's own (`noAnswer`), read when drawn.
+ */
+const away = (): string => {
+	const on = editionHere();
+	return on === 'self' ? "THE WORKSTATION ISN'T ANSWERING" : noAnswer(on);
+};
+
 export const CLIP_WHY: Record<ClipFailure | 'unreachable', string> = {
 	stream: 'THE STREAM STOPPED ANSWERING',
-	down: "THE WORKSTATION ISN'T ANSWERING",
-	unreachable: "THE WORKSTATION ISN'T ANSWERING",
+	get down() {
+		return away();
+	},
+	get unreachable() {
+		return away();
+	},
 	disk: 'NO ROOM ON THE DISK',
 	file: "THE FILE COULDN'T BE READ",
 	gone: 'THE EPISODE IS GONE'
 };
 
-/** A KEEP the workstation answered and refused: no TRY AGAIN, the same ask gets the same no. */
+/** A KEEP the server answered and refused: no TRY AGAIN, the same ask gets the same no. */
 export const CLIP_REFUSED: Record<number, string> = {
 	400: "THAT RANGE CAN'T BE KEPT",
 	403: 'INCOGNITO KEEPS NO CLIPS',
-	404: CLIP_WHY.gone
+	404: CLIP_WHY.gone,
+	// A tab cuts a kept episode only, and THIS PHONE none (`clipReason`'s words).
+	409: 'NOT KEPT HERE',
+	501: 'NOT ON THIS PHONE'
 };
 
 const api = '/api/highlights/clips';

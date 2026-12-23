@@ -16,12 +16,21 @@ import {
 	queueOf,
 	queueRows,
 	recover,
+	roomCame,
 	waitFor,
 	type QueueRow
 } from '../engine/queue.ts';
 import { edition, hasDisk } from '../edition.ts';
-import { roomFor, settleTry, startLane, type Lane } from '../engine/lane.ts';
-import { fits, isFull, type Room } from '../../web/room.ts';
+import {
+	askRoom,
+	foundNoRoom,
+	refuseRoom,
+	roomFor,
+	settleTry,
+	startLane,
+	type Lane,
+	type RoomReader
+} from '../engine/lane.ts';
 import { mihonFolderName } from '../../import/mihon-plan.ts';
 import {
 	CHAPTER_HREF,
@@ -69,9 +78,8 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
  * What a tab and THIS PHONE wait for rather than fail at (doc/DOWNLOADS.md,
  * "In a tab"): as the engine's worker has (engine/worker.ts).
  */
+/** What a lane on a browser waits for besides room: the network. */
 export type NovelWaits = {
-	/** The room the browser leaves; null when it won't say. */
-	room: () => Promise<Room | null>;
 	online: () => boolean;
 };
 
@@ -87,9 +95,17 @@ export type NovelDeps = {
 	pause?: () => Promise<void>;
 	/** Each file written, as it lands: attached at once (engine/run.ts). */
 	arrived?: (file: string) => void;
-	/** Where the books share the browser's storage; none on a computer. */
+	/**
+	 * Where the room is read before a batch (engine/lane.ts' room rule): the
+	 * disk's on a computer, the browser's in a tab and on THIS PHONE.
+	 */
+	room?: RoomReader;
+	/** Where the books share the browser's storage, and the network can go; none on a computer. */
 	waits?: NovelWaits;
 };
+
+/** The lane's name, in the log and in the room rule. */
+const LANE = 'novel downloader';
 
 /** Why a chapter didn't download, in the queue's words (failure, as the engine's are). */
 export type NovelFailure = 'source' | 'not-found' | 'not-at-source' | 'disk';
@@ -459,12 +475,11 @@ export async function writeBook(
 		renameSync(`${path}.partial`, path);
 	} catch (err) {
 		// Half a book would hold the very room that was missing.
-		if (d.waits)
-			try {
-				rmSync(`${path}.partial`, { force: true });
-			} catch {
-				// The same refusal: the next write goes over it.
-			}
+		try {
+			rmSync(`${path}.partial`, { force: true });
+		} catch {
+			// The same refusal: the next write goes over it.
+		}
 		throw new NovelDownloadError(
 			`The book couldn’t be written: ${(err as Error).message}`,
 			'disk',
@@ -510,8 +525,8 @@ function batchOf(
  * One series' batch: each chapter fetched in turn (marked DOWNLOADING as it
  * goes), then the book written with those that came, and they leave the
  * queue. A chapter that failed counts a try; if the book can't be written,
- * every chapter of the batch does. But for what `waits` says to wait for: no
- * network, and a write refused for want of room, spend none.
+ * every chapter of the batch does. But no network (in a tab and on THIS
+ * PHONE) and a write refused for want of room (in every edition) spend none.
  */
 async function runBatch(first: number, d: NovelDeps): Promise<number> {
 	const { seriesId, key: own, jobs } = batchOf(d.db, first, d.now());
@@ -558,9 +573,9 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
 	try {
 		file = await writeBook(seriesId, p, arrived, d);
 	} catch (err) {
-		if (d.waits && (isFull(err) || isFull((err as Error).cause))) {
+		if (foundNoRoom(err)) {
 			// Known before the rows say so: a full database can refuse those too.
-			refused = { free: (await d.waits.room())?.free ?? 0, files: filesHere(d.db) };
+			await refuseRoom(LANE, d.room, d.db);
 			d.db.transaction(() => arrived.forEach((a) => waitFor(a.entryId, 'full', 0, d.db)))();
 			return 0;
 		}
@@ -574,7 +589,7 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
 	return arrived.length;
 }
 
-// ---- in a tab and on THIS PHONE -----------------------------------------------------------
+// ---- the room, in every edition ----------------------------------------------------------
 
 /**
  * What a chapter adds to a book, until the book's own say more. Not
@@ -583,30 +598,6 @@ async function runBatch(first: number, d: NovelDeps): Promise<number> {
  * one with a few illustrations about this.
  */
 const NOVEL_CHAPTER = 1024 * 1024;
-
-/**
- * A write found no room, whatever the browser had said: what it said then, and
- * how many files were here. Null when none has.
- */
-let refused: { free: number; files: number } | null = null;
-
-const filesHere = (db: Database.Database): number =>
-	(db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE available = 1`).get() as { n: number }).n;
-
-/**
- * Whether the last refusal still stands: until the browser reports more room
- * than it did then, or a file here is removed. A book's bytes are in the
- * database, which keeps the size it had when they go, so a removal may never
- * show in the browser's number.
- */
-function stillRefused(room: Room | null, db: Database.Database): boolean {
-	if (!refused) return false;
-	const files = filesHere(db);
-	const removed = files < refused.files;
-	refused.files = files;
-	if (removed || (room !== null && room.free > refused.free + 1024 * 1024)) refused = null;
-	return refused !== null;
-}
 
 /**
  * The room a batch needs: its whole book again, since the new one is written
@@ -647,60 +638,61 @@ const stillQueued = (j: QueueRow, db: Database.Database): boolean =>
 		.get(j.entryId) !== undefined;
 
 /**
- * One pass where the books share the browser's storage. The plugins take turns
- * here, so each batch's room is asked for after the last one's book is written.
+ * One pass: a batch for each plugin that has chapters ready, LANES of them.
+ * Each batch asks the room rule (engine/lane.ts) for its own need first, so
+ * the novel that doesn't fit is held, not another plugin's that does. Where
+ * the books share the browser's storage the plugins take turns, so each
+ * batch's room is asked for after the last one's book is written; a
+ * computer's go side by side.
  *
- * NO ROOM LEFT says the queue stands still, and the engine's worker shares the
- * mark: it clears it from every row when it starts a chapter. So a novel takes
- * the mark off novels only, and puts it on only when nothing went this pass and
- * no manga is going either. Otherwise the two would undo each other every few
- * seconds, and the band would come and go.
+ * NO ROOM LEFT says the queue stands still, so a novel takes the mark off
+ * novels only, and puts it on only when nothing went this pass and no manga
+ * is going either: otherwise the band would come and go while the queue
+ * moves. Returns how many chapters arrived.
  */
-async function runWaiting(d: NovelDeps, waits: NovelWaits): Promise<number> {
+async function runPass(d: NovelDeps): Promise<number> {
+	const offline = () => d.waits !== undefined && !d.waits.online();
+	const together = d.waits === undefined;
 	let done = 0;
 	let went = false;
 	const held: QueueRow[] = [];
+	const going: Promise<number>[] = [];
+	let stopped = false;
 	for (const j of nextUp(LANES, d.now(), d.db, SOURCE_KINDS.lnreader)) {
-		const room = await waits.room();
-		if (isPaused() || !waits.online()) return done;
+		const room = await askRoom(LANE, d.room, d.db);
+		if ((stopped = isPaused() || offline())) break;
 		if (!stillQueued(j, d.db)) continue;
-		if (stillRefused(room, d.db) || (room && !fits(room, likelyNeed(j.entryId, d)))) {
+		if (!room(likelyNeed(j.entryId, d))) {
 			held.push(j);
 			continue;
 		}
-		const clear = d.db.prepare(`UPDATE download_queue SET failure = '' WHERE entry_id = ?`);
-		for (const r of queueOf(SOURCE_KINDS.lnreader, d.db))
-			if (r.failure === 'full') clear.run(r.entryId);
+		roomCame(d.db, SOURCE_KINDS.lnreader);
 		went = true;
-		done += await runBatch(j.entryId, d);
+		const batch = runBatch(j.entryId, d);
+		if (together) going.push(batch);
+		else done += await batch;
 	}
+	for (const n of await Promise.all(going)) done += n;
+	if (stopped || went || held.length === 0) return done;
 	const mangaGoing = queueOf(SOURCE_KINDS.mihon, d.db).some(
 		(r) => r.state === 'downloading' || (r.state === 'queued' && r.failure !== 'full')
 	);
-	if (!went && !mangaGoing)
+	if (!mangaGoing)
 		for (const j of held) if (j.failure !== 'full') waitFor(j.entryId, 'full', 0, d.db);
 	return done;
 }
 
-/**
- * One pass: a batch for each plugin that has chapters ready, LANES at once (in
- * turn where `waits` are). Returns how many chapters arrived.
- */
+/** One pass, unless the queue is paused or a browser's network is gone. Returns how many chapters arrived. */
 export async function runNovelOnce(d: NovelDeps): Promise<number> {
 	if (isPaused()) return 0;
-	if (d.waits) return d.waits.online() ? runWaiting(d, d.waits) : 0;
-	const jobs = nextUp(LANES, d.now(), d.db, SOURCE_KINDS.lnreader);
-	const done = await Promise.all(jobs.map((j) => runBatch(j.entryId, d)));
-	return done.reduce((a, b) => a + b, 0);
+	if (d.waits && !d.waits.online()) return 0;
+	return runPass(d);
 }
 
 // ---- running in the app -----------------------------------------------------------------
 
 /** As the engine's worker waits (engine/worker.ts), on THIS PHONE too. */
-const siteWaits = (library: string): NovelWaits => ({
-	room: () => roomFor(library),
-	online: () => navigator.onLine !== false
-});
+const siteWaits: NovelWaits = { online: () => navigator.onLine !== false };
 
 /**
  * Starts the novel downloader in the app, once a process, beside the engine's
@@ -716,10 +708,11 @@ export function startNovelWorker(
 		db,
 		library,
 		now: Date.now,
-		...(hasDisk(edition()) ? {} : { waits: siteWaits(library) })
+		room: () => roomFor(library),
+		...(hasDisk(edition()) ? {} : { waits: siteWaits })
 	};
 	return startLane({
-		name: 'novel downloader',
+		name: LANE,
 		recover: () => recover(db, SOURCE_KINDS.lnreader),
 		pass: async () => {
 			const written: string[] = [];

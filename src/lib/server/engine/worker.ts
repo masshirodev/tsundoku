@@ -42,15 +42,22 @@ import {
 	nextUp,
 	queueOf,
 	recover,
-	roomCame,
 	setPaused,
-	waitFor,
-	type QueueRow,
 	type Wait
 } from './queue.ts';
 import { edition } from '../edition.ts';
-import { guardOnce, roomFor, settleTry, startLane, type Lane } from './lane.ts';
-import { fits, isFull, UNKNOWN_CHAPTER, type Room } from '../../web/room.ts';
+import {
+	foundNoRoom,
+	guardOnce,
+	laneHasRoom,
+	refuseRoom,
+	roomFor,
+	settleTry,
+	startLane,
+	type Lane,
+	type RoomReader
+} from './lane.ts';
+import { UNKNOWN_CHAPTER } from '../../web/room.ts';
 import { bookOrigin, entryOriginSql } from '../season-facts.ts';
 import { sourceSays } from '../series-edit.ts';
 import { statusOf } from '../../import/mihon-plan.ts';
@@ -90,20 +97,26 @@ type Deps = {
 	arrived?: (file: string) => void;
 	pace?: Pace;
 	/**
-	 * Where what the worker runs on can run out or go away, the tab: it waits
-	 * for room and for the network, where a computer's downloader has neither
-	 * to read. An engine that isn't answering is waited for in both.
+	 * Where the room is read before a chapter (engine/lane.ts' room rule): the
+	 * disk's on a computer, the browser's in a tab. No room waits in both.
+	 */
+	room?: RoomReader;
+	/**
+	 * Where what the worker runs on can go away, the tab: it waits for the
+	 * network, which a computer's downloader has none of to read. An engine
+	 * that isn't answering is waited for in both.
 	 */
 	waits?: Waits;
 };
 
 /** What the tab's downloader asks before a chapter, and when one fails. */
 export type Waits = {
-	/** The room the browser leaves this site; null where it doesn't say. */
-	room: () => Promise<Room | null>;
 	/** Whether there is a network at all. */
 	online: () => boolean;
 };
+
+/** The lane's name, in the log and in the room rule. */
+const LANE = 'downloader';
 
 const mihonDir = (d: Deps) => join(d.library, 'devices', TSUNDOKU_DEVICE, 'Mihon');
 
@@ -898,11 +911,8 @@ export function nameWritten(d: Deps, force = false): void {
 	unnamed = false;
 }
 
-/** The room there was when a write found none, whatever the browser had said; null when none has. */
-let refusedAt: number | null = null;
-
-/** Space was given back (REMOVE, a DELETE): what was refused is asked again. */
-export const roomMayHaveCome = (): void => void (refusedAt = null);
+/** Space was given back (REMOVE, a DELETE): what every lane was refused is asked again. */
+export { roomMayHaveCome } from './lane.ts';
 
 /** A chapter's likely size: the average of every one this series has had here, removed since or not, else a guess. */
 function likelySize(seriesId: number, db: Database.Database): number {
@@ -912,21 +922,11 @@ function likelySize(seriesId: number, db: Database.Database): number {
 	return r.n ?? UNKNOWN_CHAPTER;
 }
 
-/** Whether there is room for this chapter, by what the browser says and what it last refused. */
-async function chapterFits(job: QueueRow, d: Deps, waits: Waits): Promise<boolean> {
-	const room = await waits.room();
-	if (!room) return refusedAt === null;
-	// It said there was room and a write found none: only more than it said
-	// then is news.
-	if (refusedAt !== null && room.free <= refusedAt + 1024 * 1024) return false;
-	return fits(room, likelySize(job.seriesId, d.db));
-}
-
 /**
  * One pass: starts what can start (one chapter per source, `lanes` sources),
  * and waits for those. Each finished chapter leaves the queue; a failed one
- * counts a try, but for an engine that isn't answering (on a computer too) and
- * what `waits` says to wait for in a tab. Returns how many finished.
+ * counts a try, but for an engine that isn't answering and no room, in every
+ * edition, and no network in a tab. Returns how many finished.
  */
 export async function runOnce(d: Deps): Promise<number> {
 	if (isPaused()) return 0;
@@ -934,18 +934,15 @@ export async function runOnce(d: Deps): Promise<number> {
 	// A novel's chapters are the novel worker's (novels/downloader.ts).
 	const jobs = nextUp((d.pace ?? PACE).lanes, d.now(), d.db, SOURCE_KINDS.mihon);
 	if (jobs.length === 0) return 0;
-	if (d.waits) {
-		// The whole lane waits, not this chapter: the next one would fit no better.
-		if (!(await chapterFits(jobs[0], d, d.waits))) {
-			if (jobs[0].failure !== 'full') {
-				roomCame(d.db);
-				waitFor(jobs[0].entryId, 'full', 0, d.db);
-			}
-			return 0;
-		}
-		refusedAt = null;
-		roomCame(d.db);
-	}
+	const go = await laneHasRoom({
+		lane: LANE,
+		kind: SOURCE_KINDS.mihon,
+		read: d.room,
+		next: jobs[0],
+		need: likelySize(jobs[0].seriesId, d.db),
+		db: d.db
+	});
+	if (!go) return 0;
 	const mark = d.db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`);
 	for (const j of jobs) mark.run(j.entryId);
 	let done = 0;
@@ -962,8 +959,8 @@ export async function runOnce(d: Deps): Promise<number> {
 			} catch (err) {
 				const f = err instanceof EngineError ? err.failure : 'source';
 				let wait: Wait | null = null;
-				if (d.waits && isFull(err)) {
-					refusedAt = (await d.waits.room())?.free ?? 0;
+				if (foundNoRoom(err)) {
+					await refuseRoom(LANE, d.room, d.db);
 					wait = 'full';
 				} else if (f === 'down' || (d.waits && !d.waits.online()))
 					// No engine is no fault of the chapter's, in every edition: an
@@ -982,11 +979,8 @@ export async function runOnce(d: Deps): Promise<number> {
 
 // ---- running in the app -----------------------------------------------------------------
 
-/** What the tab waits for (doc/DOWNLOADS.md, "In a tab"); nothing on a computer. */
-const tabWaits = (library: string): Waits => ({
-	room: () => roomFor(library),
-	online: () => navigator.onLine !== false
-});
+/** What the tab waits for besides room (doc/DOWNLOADS.md, "In a tab"); nothing on a computer. */
+const tabWaits: Waits = { online: () => navigator.onLine !== false };
 
 /**
  * Starts the downloader in the app, once a process, when downloading is on
@@ -1007,10 +1001,11 @@ export function startWorker(
 		library,
 		now: Date.now,
 		arrived: (file) => written.push(file),
-		...(inTab ? { pace: TAB_PACE, waits: tabWaits(library) } : {})
+		room: () => roomFor(library),
+		...(inTab ? { pace: TAB_PACE, waits: tabWaits } : {})
 	};
 	return startLane({
-		name: 'downloader',
+		name: LANE,
 		recover: () => recover(db, SOURCE_KINDS.mihon),
 		pass: async () => {
 			nameWritten(d);
