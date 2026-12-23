@@ -99,7 +99,7 @@
 	import { seriesSaves } from '$lib/serial-saves';
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
-	import { kindName } from '$lib/i18n/kinds';
+	import { kindName, unitWord } from '$lib/i18n/kinds';
 	import {
 		ProgressClock,
 		metaLine,
@@ -2807,7 +2807,7 @@
 	const recordAddHref = $derived(
 		data.record ? `${resolve('/downloads/source/[id]', { id: data.record })}?/add` : null
 	);
-	const unitOf = (k: Kind) => unitLabel(k);
+	const unitOf = (k: Kind) => unitWord(unitLabel(k));
 	const moveHref = $derived(resolve('/series/[id]/move', { id: String(data.series.id) }));
 	const libraryHref = resolve('/');
 	const wordsHref = $derived(`${resolve('/words')}?series=${data.series.id}`);
@@ -2932,7 +2932,7 @@
 					variant={endVariant}
 					entryName={data.entry.name}
 					{position}
-					kind={data.series.kind}
+					kind={kindName(data.series.kind)}
 					seriesTitle={data.series.title}
 					next={data.next}
 					{nextCached}
@@ -2976,7 +2976,7 @@
 				variant={endVariant}
 				entryName={data.entry.name}
 				{position}
-				kind={data.series.kind}
+				kind={kindName(data.series.kind)}
 				seriesTitle={data.series.title}
 				next={data.next}
 				{nextCached}

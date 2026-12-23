@@ -7,6 +7,7 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
 	import { count, unitLabel } from '$lib/library/labels';
+	import { unitWord } from '$lib/i18n/kinds';
 	import {
 		kindVerb,
 		nextPartWords,
@@ -172,7 +173,7 @@
 	const runRead = $derived(variant === 'series' && work?.mode === 'read' && work.part === work.of);
 	const started = $derived(work ? dateWords(work.createdAt, { day: false, year: true }) : '');
 	/** The part's own chapter word: CH. for pages, VOL. for a novel's volumes. */
-	const partUnit = (k: Kind) => unitLabel(k);
+	const partUnit = (k: Kind) => unitWord(unitLabel(k));
 	/** The next part's first chapter, if it can open at all. */
 	const first = $derived(work?.next?.entry ?? null);
 	/** The device keeps it: offline it still opens (doc/OFFLINE.md). */
