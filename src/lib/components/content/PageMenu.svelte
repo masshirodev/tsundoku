@@ -59,7 +59,7 @@
 	onresize={onclose}
 />
 
-<!-- The scrim takes every tap: nothing reaches the page while the menu is open. -->
+<!-- The scrim takes every tap but the save band's (doc/WAITING.md): nothing else reaches the page while the menu is open. -->
 <button type="button" class="catcher" aria-label={m.parts_close_page_menu()} onclick={onclose}
 ></button>
 <div

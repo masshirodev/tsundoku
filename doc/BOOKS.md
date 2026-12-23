@@ -182,7 +182,8 @@ with no file) and DOWNLOAD (the panel's FIRST n / ALL n), both per book on the
 server. **One book's own page offers them for that book**: a tap on a
 single undownloaded book opens `?book=<id>`, whose page grid draws ▶ READ
 ONLINE and DOWNLOAD in the house cells above the pages. READ ONLINE is drawn
-when `readsOnline(book.id)` says the book reads online and the workstation is
+when `readsOnline(book.id)` says the book reads online, the engine is answering
+(`seriesDownloads` is not `down`, as the panel asks) and the workstation is
 reachable — the reader's own rule, not the group's state: a book whose own
 source has no extension, or which holds no key at all, is offered neither cell.
 DOWNLOAD is drawn when `rowAction` would queue that book's own row of
