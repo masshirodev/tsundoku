@@ -1213,6 +1213,16 @@ const stepBack = (page: Page) =>
 		setTimeout(() => history.back(), 0);
 	});
 
+/**
+ * A page's own history.forward(), scheduled as `stepBack` is and for the same
+ * reason: the step can bring another document, and one taken inside the
+ * evaluate can destroy its context before the answer comes back.
+ */
+const stepForward = (page: Page) =>
+	page.evaluate(() => {
+		setTimeout(() => history.forward(), 0);
+	});
+
 test('a given address leaves its entry without the fragment once it is checked, the token kept', async ({
 	page
 }) => {
@@ -1257,9 +1267,7 @@ for (const shape of ['message', 'legacy'] as const) {
 		// One step forward is the pair page's entry as it was left: the token, no
 		// fragment, the first screen, and no second check. An entry that kept its
 		// #connect= would come back as one and check the address again.
-		await page.evaluate(() => {
-			setTimeout(() => history.forward(), 0);
-		});
+		await stepForward(page);
 		await expect(page).toHaveURL(`${page9}?t=${TOKEN}`);
 		await expect(page.locator('#start')).toBeVisible();
 		await expect(page.locator('#connect')).toBeHidden();
