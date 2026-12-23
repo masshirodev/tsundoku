@@ -2733,7 +2733,7 @@
 			class="cell clipcell"
 			class:dim={clipRefused !== null}
 			aria-disabled={clipRefused !== null}
-			aria-label={clipRefused ? `Mark in: ${clipRefused}` : 'Mark in'}
+			aria-label={clipRefused ? m.clip_mark_in_why({ why: clipRefused }) : m.clip_mark_in_label()}
 			onclick={markInNow}>{clipRefused ?? 'MARK IN'}</button
 		>
 		<button
@@ -3402,6 +3402,9 @@
 						type="button"
 						class:dim={clipRefused !== null}
 						aria-disabled={clipRefused !== null}
+						aria-label={clipRefused
+							? m.clip_mark_in_why({ why: clipRefused })
+							: m.clip_mark_in_label()}
 						onclick={markInNow}>{clipRefused ?? 'MARK IN'}</button
 					>
 					<button type="button" disabled>MARK OUT</button>

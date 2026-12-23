@@ -1205,12 +1205,12 @@
 				class:alert={ratingUnsaved}
 				aria-hidden="true"
 				data-word={ratingWaiting
-					? 'WAITING TO SEND'
+					? m.save_waiting_to_send()
 					: ratingUnsaved
-						? 'NOT SAVED'
+						? m.save_not_saved()
 						: rating === 0
-							? 'UNRATED'
-							: 'RATING'}
+							? m.parts_unrated()
+							: m.dupes_f_rating()}
 				data-num={rating > 0 && (!ratingUnsaved || ratingWaiting) ? String(rating) : ''}
 			></span>
 			<RatingSlider

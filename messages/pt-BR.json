@@ -7501,5 +7501,34 @@
 	"web_start_unknown_title": "O tsundoku não conseguiu iniciar.",
 	"web_start_unknown_body": "Algo deu errado enquanto ele iniciava. Tentar de novo costuma resolver. Se continuar acontecendo, o texto abaixo é o que mandar junto com um relatório.",
 	"web_start_unknown_more": "Como relatar →",
-	"web_start_unknown_foot": "NADA NA BIBLIOTECA FOI ALTERADO"
+	"web_start_unknown_foot": "NADA NA BIBLIOTECA FOI ALTERADO",
+	"save_waiting_to_send": "ESPERANDO PARA ENVIAR",
+	"save_list_status_not_saved": "STATUS DA LISTA NÃO SALVO",
+	"save_setting_not_saved": "CONFIGURAÇÃO NÃO SALVA",
+	"clip_not_on_phone": "NÃO NESTE CELULAR",
+	"clip_incognito": "ANÔNIMO",
+	"clip_not_kept": "NÃO GUARDADO AQUI",
+	"clip_refused_range": "ESSE TRECHO NÃO PODE SER GUARDADO",
+	"clip_refused_incognito": "O ANÔNIMO NÃO GUARDA CLIPES",
+	"clip_why_stream": "O STREAM PAROU DE RESPONDER",
+	"clip_why_disk": "SEM ESPAÇO NO DISCO",
+	"clip_why_file": "NÃO DEU PARA LER O ARQUIVO",
+	"clip_why_gone": "O EPISÓDIO SUMIU",
+	"clip_mark_in_label": "Marcar início",
+	"clip_mark_in_why": "Marcar início: {why}",
+	"save_settings_refused": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input reason",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CONFIGURAÇÃO NÃO SALVA · {reason}",
+				"countPlural=*": "{n} CONFIGURAÇÕES NÃO SALVAS · {reason}"
+			}
+		}
+	]
 }

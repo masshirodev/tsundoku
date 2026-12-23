@@ -837,8 +837,10 @@ export function clipReason(is: {
 	incognito: boolean;
 	online: boolean;
 }): string | null {
-	if (is.cuts === null) return 'NOT ON THIS PHONE';
-	if (is.incognito) return 'INCOGNITO';
-	if (is.cuts === 'copy') return is.kept ? null : 'NOT KEPT HERE';
+	if (is.cuts === null) return say.clip_not_on_phone();
+	if (is.incognito) return say.clip_incognito();
+	if (is.cuts === 'copy') return is.kept ? null : say.clip_not_kept();
+	// English on every screen: words.ts holds the sentences that name the
+	// workstation (doc/I18N.md, "Limits"), and a computer is the only place it shows.
 	return is.online ? null : '○ NEEDS THE WORKSTATION';
 }

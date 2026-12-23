@@ -7501,5 +7501,34 @@
 	"web_start_unknown_title": "tsundoku couldn’t start.",
 	"web_start_unknown_body": "Something went wrong while it was starting. Trying again usually works. If it keeps happening, the text below is what to send with a report.",
 	"web_start_unknown_more": "How to report it →",
-	"web_start_unknown_foot": "NOTHING IN THE LIBRARY WAS CHANGED"
+	"web_start_unknown_foot": "NOTHING IN THE LIBRARY WAS CHANGED",
+	"save_waiting_to_send": "WAITING TO SEND",
+	"save_list_status_not_saved": "LIST STATUS NOT SAVED",
+	"save_setting_not_saved": "SETTING NOT SAVED",
+	"clip_not_on_phone": "NOT ON THIS PHONE",
+	"clip_incognito": "INCOGNITO",
+	"clip_not_kept": "NOT KEPT HERE",
+	"clip_refused_range": "THAT RANGE CAN'T BE KEPT",
+	"clip_refused_incognito": "INCOGNITO KEEPS NO CLIPS",
+	"clip_why_stream": "THE STREAM STOPPED ANSWERING",
+	"clip_why_disk": "NO ROOM ON THE DISK",
+	"clip_why_file": "THE FILE COULDN'T BE READ",
+	"clip_why_gone": "THE EPISODE IS GONE",
+	"clip_mark_in_label": "Mark in",
+	"clip_mark_in_why": "Mark in: {why}",
+	"save_settings_refused": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input reason",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} SETTING NOT SAVED · {reason}",
+				"countPlural=*": "{n} SETTINGS NOT SAVED · {reason}"
+			}
+		}
+	]
 }

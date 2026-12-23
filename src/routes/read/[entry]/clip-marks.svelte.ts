@@ -2,6 +2,7 @@ import { clipAsk, clipRange, type ClipMark, type ClipRange } from '$lib/library/
 import type { ClipJob } from '$lib/server/highlights/clips';
 import { editionHere } from '$lib/web/room';
 import { noAnswer } from '$lib/web/words';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * The player's side of a clip (Anime.dc.html 01, 02): the marks, the
@@ -24,27 +25,46 @@ const away = (): string => {
 	return on === 'self' ? "THE WORKSTATION ISN'T ANSWERING" : noAnswer(on);
 };
 
+/** Why a clip failed, in the reader's language: getters, since a message is read when drawn. */
 export const CLIP_WHY: Record<ClipFailure | 'unreachable', string> = {
-	stream: 'THE STREAM STOPPED ANSWERING',
+	get stream() {
+		return m.clip_why_stream();
+	},
 	get down() {
 		return away();
 	},
 	get unreachable() {
 		return away();
 	},
-	disk: 'NO ROOM ON THE DISK',
-	file: "THE FILE COULDN'T BE READ",
-	gone: 'THE EPISODE IS GONE'
+	get disk() {
+		return m.clip_why_disk();
+	},
+	get file() {
+		return m.clip_why_file();
+	},
+	get gone() {
+		return m.clip_why_gone();
+	}
 };
 
 /** A KEEP the server answered and refused: no TRY AGAIN, the same ask gets the same no. */
 export const CLIP_REFUSED: Record<number, string> = {
-	400: "THAT RANGE CAN'T BE KEPT",
-	403: 'INCOGNITO KEEPS NO CLIPS',
-	404: CLIP_WHY.gone,
+	get 400() {
+		return m.clip_refused_range();
+	},
+	get 403() {
+		return m.clip_refused_incognito();
+	},
+	get 404() {
+		return m.clip_why_gone();
+	},
 	// A tab cuts a kept episode only, and THIS PHONE none (`clipReason`'s words).
-	409: 'NOT KEPT HERE',
-	501: 'NOT ON THIS PHONE'
+	get 409() {
+		return m.clip_not_kept();
+	},
+	get 501() {
+		return m.clip_not_on_phone();
+	}
 };
 
 const api = '/api/highlights/clips';

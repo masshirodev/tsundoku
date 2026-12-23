@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { overwriteGetLocale } from '../src/lib/paraglide/runtime.js';
 import { nearFrame } from '../src/routes/read/[entry]/seek-preview';
 import {
 	spriteTile,
@@ -829,5 +830,19 @@ describe('an edition with no Node', () => {
 		expect(clipReason({ ...tab, online: true })).toBeNull();
 		expect(clipReason({ ...tab, kept: false, online: true })).toBe('NOT KEPT HERE');
 		expect(clipReason({ ...tab, kept: false, incognito: true })).toBe('INCOGNITO');
+	});
+
+	it('says it in the reader’s language, but for the line that names the workstation', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		try {
+			const tab = { cuts: 'copy', kept: false, incognito: false, online: true } as const;
+			expect(clipReason(tab)).toBe('NÃO GUARDADO AQUI');
+			expect(clipReason({ ...tab, incognito: true })).toBe('ANÔNIMO');
+			expect(clipReason({ ...tab, cuts: null })).toBe('NÃO NESTE CELULAR');
+			// words.ts' sentences are English on every screen (doc/I18N.md, "Limits").
+			expect(clipReason({ ...tab, cuts: 'ffmpeg', online: false })).toBe('○ NEEDS THE WORKSTATION');
+		} finally {
+			overwriteGetLocale(() => 'en');
+		}
 	});
 });

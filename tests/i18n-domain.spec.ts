@@ -7,6 +7,10 @@ import {
 	overwriteGetLocale
 } from '$lib/paraglide/runtime';
 import { m } from '$lib/paraglide/messages';
+import { saves } from '../src/lib/saves.svelte';
+import { useOutboxStore, type OutboxItem } from '../src/lib/cache/outbox';
+import { queueSave } from '../src/lib/cache/pending-saves';
+import { CLIP_REFUSED, CLIP_WHY } from '../src/routes/read/[entry]/clip-marks.svelte';
 import {
 	browserLanguages,
 	chosenLocale,
@@ -2626,3 +2630,62 @@ describe('sizes and days in the reader’s language', () => {
 		});
 	});
 }
+
+describe('a waiting save’s band and a clip’s refusals in Portuguese', () => {
+	it('names a list’s status and a setting that wait in the reader’s language', async () => {
+		const items = new Map<string, OutboxItem>();
+		useOutboxStore({
+			all: async () => [...items.values()],
+			get: async (k) => items.get(k),
+			put: async (i) => void items.set(i.key, structuredClone(i)),
+			remove: async (k) => void items.delete(k)
+		});
+		try {
+			await queueSave('tracking:5:all', '/series/5?/tracking', { form: { status: 'reading' } }, {});
+			await queueSave(
+				'setting:anime.audio',
+				'/settings?/set',
+				{ form: { id: 'anime.audio', v: '"ja"' } },
+				{}
+			);
+			overwriteGetLocale(() => 'pt-BR');
+			await saves.reread();
+			const what = (k: string) => saves.bands.find((b) => b.key === k)?.what;
+			expect(what('tracking:5:all')).toBe('STATUS DA LISTA NÃO SALVO');
+			expect(what('setting:anime.audio')).toBe('CONFIGURAÇÃO NÃO SALVA');
+		} finally {
+			items.clear();
+			await saves.reread();
+		}
+	});
+
+	it('counts the settings refused, and reads a clip’s failure and refusal when drawn', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(m.save_settings_refused({ count: 1, n: num(1), reason: 'X' })).toBe(
+			'1 CONFIGURAÇÃO NÃO SALVA · X'
+		);
+		expect(m.save_settings_refused({ count: 1200, n: num(1200), reason: 'X' })).toBe(
+			'1.200 CONFIGURAÇÕES NÃO SALVAS · X'
+		);
+		expect([CLIP_WHY.stream, CLIP_WHY.disk, CLIP_WHY.file, CLIP_WHY.gone]).toEqual([
+			'O STREAM PAROU DE RESPONDER',
+			'SEM ESPAÇO NO DISCO',
+			'NÃO DEU PARA LER O ARQUIVO',
+			'O EPISÓDIO SUMIU'
+		]);
+		expect([400, 403, 404, 409, 501].map((s) => CLIP_REFUSED[s])).toEqual([
+			'ESSE TRECHO NÃO PODE SER GUARDADO',
+			'O ANÔNIMO NÃO GUARDA CLIPES',
+			'O EPISÓDIO SUMIU',
+			'NÃO GUARDADO AQUI',
+			'NÃO NESTE CELULAR'
+		]);
+		// The same tables, read again in English: nothing was kept from the first read.
+		overwriteGetLocale(() => 'en');
+		expect(CLIP_REFUSED[400]).toBe("THAT RANGE CAN'T BE KEPT");
+		expect(CLIP_WHY.gone).toBe('THE EPISODE IS GONE');
+		expect(m.save_settings_refused({ count: 2, n: num(2), reason: 'X' })).toBe(
+			'2 SETTINGS NOT SAVED · X'
+		);
+	});
+});

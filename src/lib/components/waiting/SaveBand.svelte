@@ -3,6 +3,7 @@
 	import { refusedIt, saveNoAnswer } from '$lib/web/words';
 	import { saves, type FailedSave } from '$lib/saves.svelte';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * Writes that didn't go through (Loading States 1o), pinned to the bottom,
@@ -13,11 +14,11 @@
 	 */
 
 	/**
-	 * A refused setting's band: its count in English in place, as the band's
-	 * other later words, and the reason in `words.ts`' own (`refusedIt`).
+	 * A refused setting's band: its count, and the reason in `words.ts`' own
+	 * (`refusedIt`, which names the workstation on a computer).
 	 */
 	const settingsRefused = (n: number) =>
-		`${n === 1 ? '1 SETTING' : `${n} SETTINGS`} NOT SAVED · ${refusedIt(editionHere())}`;
+		m.save_settings_refused({ count: n, n: num(n), reason: refusedIt(editionHere()) });
 
 	let stack = $state<HTMLDivElement | null>(null);
 	/** The bands the last draw held: a newest band not among them is a failure just added. */
