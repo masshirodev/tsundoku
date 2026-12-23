@@ -366,8 +366,19 @@ test.describe('the readers on a computer', () => {
 		}
 	}
 
-	/** Escape brings the chrome; Tab until `name` has focus; Enter on it. */
+	/**
+	 * Escape brings the chrome; Tab until `name` has focus; Enter on it.
+	 * Escape is a toggle, and a pointer at the screen's top or bottom edge
+	 * brings the chrome up by itself (`hoverAction`, src/lib/reader/reader.ts).
+	 * Playwright's mouse rests at 0,0, which the browser reports as a move of
+	 * its own, so a reader listening by then has the chrome up already, and
+	 * Escape would put it away. The pointer goes to the middle first, which
+	 * puts away what it brought up, and Escape starts from the chrome down.
+	 */
 	async function enterOn(page: Page, name: RegExp) {
+		const view = page.viewportSize()!;
+		await page.mouse.move(view.width / 2, view.height / 2);
+		await expect(page.locator('footer.bottom')).toBeHidden();
 		await page.keyboard.press('Escape');
 		await expect(page.locator('footer.bottom')).toBeVisible();
 		for (let i = 0; i < 20; i++) {
