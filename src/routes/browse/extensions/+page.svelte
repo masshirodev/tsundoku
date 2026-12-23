@@ -80,16 +80,7 @@
 	const icon = (pkg: string) => resolve('/api/browse/icon/[pkg]', { pkg });
 	const hue = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 0);
 	const sources = (n: number) => m.ext_sources({ count: n, n: num(n) });
-	/**
-	 * Drawn in English in every language: the found band but its trust line,
-	 * the address's ✕ above it, and a repository row's count of extensions.
-	 * tests/browse-extensions.e2e.ts' Portuguese describe pins them so (FOUND ·
-	 * …, ADD …, 1 NOVEL PLUGIN, Clear, 2 EXTENSIONS); their Portuguese is in
-	 * messages/, for the day it doesn't.
-	 */
-	const ENGLISH = { locale: 'en' } as const;
-	const enNum = (n: number) => n.toLocaleString('en');
-	const nExtensions = (n: number) => m.ext_n_extensions({ count: n, n: enNum(n) }, ENGLISH);
+	const nExtensions = (n: number) => m.ext_n_extensions({ count: n, n: num(n) });
 	const nPlugins = (n: number) => m.ext_n_plugins({ count: n, n: num(n) });
 	/** CHECKED 3 H AGO, or JUST NOW under a minute. */
 	const checkedLine = (at: number) => {
@@ -1135,7 +1126,7 @@
 				inputmode="url"
 			/>
 			{#if data.address}
-				<a class="f-btn" href="{base}?tab=repos" aria-label={m.ext_clear({}, ENGLISH)}>✕</a>
+				<a class="f-btn" href="{base}?tab=repos" aria-label={m.ext_clear()}>✕</a>
 			{:else}
 				<button class="f-btn">{m.start_repo_ask()}</button>
 			{/if}
@@ -1167,28 +1158,24 @@
 				<input type="hidden" name="address" value={p.base} />
 				<div class="f-text">
 					<div class="f-a">
-						{m.ext_found_head(
-							{
-								name: p.name,
-								what:
-									[
-										p.manga && m.ext_n_manga_ext({ count: p.manga, n: enNum(p.manga) }, ENGLISH),
-										p.anime && m.ext_n_anime_ext({ count: p.anime, n: enNum(p.anime) }, ENGLISH),
-										p.novels &&
-											m.ext_n_novel_plugin({ count: p.novels, n: enNum(p.novels) }, ENGLISH)
-									]
-										.filter(Boolean)
-										.join(', ') || m.ext_nothing_listed({}, ENGLISH)
-							},
-							ENGLISH
-						)}
+						{m.ext_found_head({
+							name: p.name,
+							what:
+								[
+									p.manga && m.ext_n_manga_ext({ count: p.manga, n: num(p.manga) }),
+									p.anime && m.ext_n_anime_ext({ count: p.anime, n: num(p.anime) }),
+									p.novels && m.ext_n_novel_plugin({ count: p.novels, n: num(p.novels) })
+								]
+									.filter(Boolean)
+									.join(', ') || m.ext_nothing_listed()
+						})}
 					</div>
 					<div class="f-b">
 						{#if allowedNow}<span class="allowed"
 								>{m.own_network_allowed({ host: '' })}<span class="host">{allowedNow}</span></span
 							>
 							·
-						{/if}{p.novels ? m.ext_found_plugins({}, ENGLISH) : m.ext_found_extensions({}, ENGLISH)}
+						{/if}{p.novels ? m.ext_found_plugins() : m.ext_found_extensions()}
 					</div>
 					<!-- Before ADD in the DOM, so the keyboard and a screen reader meet it first (doc/BROWSE.md). -->
 					<div class="f-c" id="found-trust">
@@ -1196,7 +1183,7 @@
 					</div>
 				</div>
 				<button class="f-add" aria-describedby="found-trust"
-					>{m.ext_add_name({ name: p.name }, ENGLISH)}</button
+					>{m.ext_add_name({ name: p.name })}</button
 				>
 			</form>
 		{/if}

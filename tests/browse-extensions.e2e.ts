@@ -225,7 +225,7 @@ test('a repository is added, an extension installed, updated, taken back and rem
  * The line the found band says before ADD (doc/BROWSE.md, "REPOSITORIES"):
  * an extension is a program that can read what the app keeps on this device,
  * so add only repositories you trust. The message's own words, copied: an e2e
- * cannot import `m`. The rest of the band is English in both languages.
+ * cannot import `m`.
  */
 const TRUST = {
 	en: {
@@ -242,6 +242,29 @@ const TRUST = {
 	}
 } as const;
 
+/**
+ * The rest of the band, the address's ✕ and a repository row's count, in each
+ * language: copied from messages/en.json and messages/pt-BR.json (`ext_found_head`,
+ * `ext_add_name`, `ext_clear`, `ext_n_extensions`, `ext_n_novel_plugin`), since
+ * an e2e cannot import `m`.
+ */
+const BAND = {
+	en: {
+		found: 'FOUND · Fake Repo',
+		add: 'ADD Fake Repo',
+		clear: 'Clear',
+		twoExtensions: '2 EXTENSIONS',
+		oneNovelPlugin: '1 NOVEL PLUGIN'
+	},
+	'pt-BR': {
+		found: 'ENCONTRADO · Fake Repo',
+		add: 'ADICIONAR Fake Repo',
+		clear: 'Limpar',
+		twoExtensions: '2 EXTENSÕES',
+		oneNovelPlugin: '1 PLUGIN DE NOVEL'
+	}
+} as const;
+
 for (const lang of ['en', 'pt-BR'] as const) {
 	test.describe(`the found band's trust line (${lang})`, () => {
 		test.beforeEach(async ({ context, baseURL }) => {
@@ -254,11 +277,11 @@ for (const lang of ['en', 'pt-BR'] as const) {
 			await page.goto(`/browse/extensions?tab=repos&add=${encodeURIComponent(REPO('good'))}`);
 			await hydrated(page);
 			const band = page.locator('form.found');
-			await expect(band).toContainText('FOUND · Fake Repo');
+			await expect(band).toContainText(BAND[lang].found);
 			const line = band.locator('#found-trust');
 			await expect(line).toBeVisible();
 			await expect(line).toHaveText(TRUST[lang].extension);
-			const add = page.getByRole('button', { name: 'ADD Fake Repo' });
+			const add = page.getByRole('button', { name: BAND[lang].add });
 			// Read where it stands: before ADD, in the order a reader and the keys meet it.
 			expect(
 				await line.evaluate(
@@ -278,7 +301,7 @@ for (const lang of ['en', 'pt-BR'] as const) {
 			await expect(page).toHaveURL(/\/browse\/extensions\?tab=repos$/);
 			await expect(page.locator('form.found')).toHaveCount(0);
 			await expect(page.locator('.rows .row', { hasText: 'Fake Repo' })).toContainText(
-				'2 EXTENSIONS'
+				BAND[lang].twoExtensions
 			);
 		};
 
@@ -295,7 +318,7 @@ for (const lang of ['en', 'pt-BR'] as const) {
 		}) => {
 			const add = await found(page);
 			// The address's ✕ sits above ADD, at the band's right: the layer's ↓ lands on ADD.
-			await page.getByRole('link', { name: 'Clear' }).focus();
+			await page.getByRole('link', { name: BAND[lang].clear }).focus();
 			await page.keyboard.press('ArrowDown');
 			await expect(add).toBeFocused();
 			await expect(page.locator('#found-trust')).toBeInViewport();
@@ -307,7 +330,7 @@ for (const lang of ['en', 'pt-BR'] as const) {
 			// Asked only: adding it is the LNReader case's own first step.
 			await page.goto(`/browse/extensions?tab=repos&add=${encodeURIComponent(NOVEL_REPO)}`);
 			const band = page.locator('form.found');
-			await expect(band).toContainText('1 NOVEL PLUGIN');
+			await expect(band).toContainText(BAND[lang].oneNovelPlugin);
 			await expect(band.locator('#found-trust')).toHaveText(TRUST[lang].plugin);
 			await expect(band.locator('button')).toHaveAccessibleDescription(TRUST[lang].plugin);
 		});
