@@ -1397,6 +1397,8 @@
 	};
 
 	async function loadStripPages(id: number) {
+		// Its kept pages, for the page menu on its pages: beside its manifest.
+		void readKept(id);
 		try {
 			const r = await fetch(resolve('/api/entries/[id]/pages', { id: String(id) }));
 			const m = r.ok ? ((await r.json()) as { pages: Page[]; version: string }) : null;
@@ -1994,10 +1996,13 @@
 	// page asked for twice is one ask here, and one highlight there.
 	/**
 	 * The kept lists of the chapters this reader holds, by entry: the one it
-	 * shows, and each one it has shown or written since it loaded (the strip
-	 * reads into the next chapter). Each is a whole list, as the workstation
+	 * shows, each one it has shown or written since it loaded, and the strip's
+	 * chapters above and below, read as they join it (`readKept`), so the page
+	 * menu on their pages knows them. Each is a whole list, as the workstation
 	 * last answered it, with this reader's changes since that answer was asked
-	 * on top; written only through `takeList` and `changeKept`.
+	 * on top; written only through `takeList` and `changeKept`. A chapter that
+	 * leaves the strip keeps its list: it is read again if it joins it again,
+	 * and its own load replaces it if the reader goes there.
 	 */
 	let keptLocal = $state<Record<number, KeptPage[]>>({});
 	/**
@@ -2013,6 +2018,8 @@
 	const listAsked: Record<number, number> = {};
 	/** When the last navigation began, and with it the load it asks for. */
 	let loadAsked = 0;
+	/** When each read of a chapter's list still out was asked. */
+	let readsOut: number[] = [];
 	beforeNavigate(() => {
 		loadAsked = ++stamp;
 	});
@@ -2026,8 +2033,32 @@
 		listAsked[entry] = asked;
 		const since = changes.filter((c) => c.entry === entry && c.at > asked);
 		keptLocal = { ...keptLocal, [entry]: since.reduce((l, c) => c.change(l), list) };
-		// Nothing asked before the last navigation can still answer.
-		changes = changes.filter((c) => c.at > loadAsked);
+		// Nothing asked before the last navigation, or before the oldest read
+		// still out, can still answer.
+		const oldest = Math.min(loadAsked, ...readsOut);
+		changes = changes.filter((c) => c.at > oldest);
+	}
+	/**
+	 * Reads the kept list of [entry], a chapter of the strip this reader does not
+	 * show, from the workstation (`GET /api/highlights/pages?entry=`). Offline
+	 * the GET fails and nothing changes: a press there waits on the device as
+	 * any does. One answered after the chapter became the one shown, its own
+	 * load in, is older than that load's list and goes (`takeList`).
+	 */
+	async function readKept(entry: number) {
+		if (data.record || entry === data.entry.id) return;
+		const asked = ++stamp;
+		readsOut = [...readsOut, asked];
+		try {
+			const got = await sendRequest(
+				`${resolve('/api/highlights/pages')}?entry=${encodeURIComponent(entry)}`,
+				{ on: thisEdition }
+			);
+			const list = got.ok ? (got.body as { highlights?: KeptPage[] } | null)?.highlights : null;
+			if (Array.isArray(list)) takeList(entry, list, asked);
+		} finally {
+			readsOut = readsOut.filter((a) => a !== asked);
+		}
 	}
 	/** The list the last load brought: a new one is a load arriving. */
 	let arrived: KeptPage[] | undefined;
@@ -2039,7 +2070,7 @@
 	// list it replaces. A load from the workstation is the chapter's list as it
 	// is now, a page another tab or device kept since included, and replaces
 	// what this reader held. The device's kept copy (the workstation out of
-	// reach) may be older than what this reader wrote, which stands then.
+	// reach) may be older than the list this reader holds, which stands then.
 	$effect.pre(() => {
 		const list = data.highlights;
 		untrack(() => {
@@ -2192,6 +2223,9 @@
 			? ((sent.body as { highlight?: KeptPage } | null)?.highlight ?? null)
 			: null;
 		if (made) {
+			// A chapter of the strip this reader does not hold (its read failed,
+			// or is still out): its list, read now, has the row.
+			if (!(entry in keptLocal) && entry !== data.entry.id) void readKept(entry);
 			addKept(entry, made);
 			// Refused on arrival earlier and kept now: no reader should say NOT KEPT.
 			void dismissRefused([key]);

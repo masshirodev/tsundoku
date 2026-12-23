@@ -932,6 +932,209 @@ test('a press answered while the reader turns back into its chapter: the list th
 	}
 });
 
+const stripMenu = (page: Page) => page.getByRole('dialog', { name: /^Page \d+$/ });
+/**
+ * Hold the left button without moving until the menu shows, then let go (as
+ * cover-menu-flow's `hold`): the release waits on the page's own state, never
+ * on the runner's clock.
+ */
+async function hold(page: Page, x: number, y: number) {
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await expect(stripMenu(page)).toBeVisible();
+	await page.mouse.up();
+}
+const entryLabel = (entry: number) =>
+	sql<{ label: string }>(`SELECT label FROM entries WHERE id = ?`, entry)[0].label;
+/** The strip at [first]'s last page, with the first page of [next], the chapter below, on it. */
+async function stripInto(page: Page, first: number, next: number) {
+	await page.goto(`/read/${first}?p=last`);
+	await readerReady(page);
+	await expect(page.locator('.reader')).toHaveClass(/vertical/);
+	const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
+	await expect(slot).toHaveCount(1, { timeout: 15_000 });
+	await page.waitForLoadState('networkidle');
+	return slot;
+}
+/**
+ * The page menu on [slot], a page of the chapter below, held in its part below
+ * the middle of the screen. Scrolled by hand so that the page starts below the
+ * middle: a page of another chapter that crosses the middle moves the reader
+ * into that chapter (doc/READER.md, "Across a band"), and the menu would then
+ * be the chapter shown's.
+ */
+async function holdBelow(page: Page, slot: ReturnType<Page['locator']>) {
+	await expect(async () => {
+		if (await banner(page).count()) await page.keyboard.press('Escape');
+		await expect(banner(page)).toHaveCount(0, { timeout: 1_000 });
+	}).toPass();
+	const vp = page.viewportSize()!;
+	await expect(async () => {
+		await slot.evaluate(
+			(el, h) => window.scrollBy(0, el.getBoundingClientRect().top - h * 0.65),
+			vp.height
+		);
+		const box = (await slot.boundingBox())!;
+		expect(box.y).toBeGreaterThan(vp.height * 0.6);
+		expect(box.y).toBeLessThan(vp.height * 0.7);
+	}).toPass();
+	const box = (await slot.boundingBox())!;
+	await hold(page, box.x + box.width / 2, (box.y + vp.height) / 2);
+	return stripMenu(page);
+}
+
+// In the strip the page menu opens on a page of the chapter above or below
+// too, and knows that chapter's kept pages: read as the chapter joins the
+// strip, and again once a press there is answered.
+test('the strip: the page menu on the next chapter’s page says a page kept there before the reader opened is kept', async ({
+	page
+}) => {
+	const [first, next] = [entryAt('Tower of God', 0), entryAt('Tower of God', 1)];
+	expect(keptPages(next)).toEqual([]);
+	try {
+		const r = await page.request.post('/api/highlights/pages', { data: { entry: next, page: 0 } });
+		expect(r.status()).toBe(201);
+		const slot = await stripInto(page, first, next);
+		const menu = await holdBelow(page, slot);
+		// Where it is: still the first chapter, the menu the next one's.
+		await expect(page).toHaveURL(new RegExp(`/read/${first}(\\?|$)`));
+		await expect(menu.locator('.meta').first()).toContainText(
+			`${entryLabel(next).toUpperCase()} · 2 OF`
+		);
+		await expect(menu.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+	} finally {
+		await forget(page, [first, next]);
+	}
+});
+
+test('the strip: HIGHLIGHT THIS PAGE on the next chapter’s page, and its menu then says it is kept, and OPEN shows it', async ({
+	page
+}) => {
+	const [first, next] = [entryAt('Tower of God', 2), entryAt('Tower of God', 3)];
+	expect(keptPages(next)).toEqual([]);
+	const here = new RegExp(`/read/${first}(\\?|$)`);
+	try {
+		const slot = await stripInto(page, first, next);
+		const menu = await holdBelow(page, slot);
+		await expect(page).toHaveURL(here);
+		await expect(menu.locator('.meta').first()).toContainText(
+			`${entryLabel(next).toUpperCase()} · 4 OF`
+		);
+		const answered = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && r.url().endsWith('/api/highlights/pages')
+		);
+		await menu.getByRole('button', { name: /HIGHLIGHT THIS PAGE/ }).click();
+		expect((await answered).status()).toBe(201);
+		expect(keptPages(next)).toEqual([0]);
+		await expect(menu).toHaveCount(0);
+
+		const again = await holdBelow(page, slot);
+		await expect(page).toHaveURL(here);
+		const row = again.getByRole('button', { name: /✓ HIGHLIGHTED/ });
+		await expect(row).toContainText('OPEN');
+		await row.click();
+		const sheet = page.getByRole('dialog', { name: 'Highlight' });
+		await expect(sheet).toBeVisible();
+		await expect(sheet.locator('.h')).toHaveText(/P\. 1$/);
+		await expect(page).toHaveURL(here);
+	} finally {
+		await forget(page, [first, next]);
+	}
+});
+
+/** `hold()` on the middle of the part of [slot] on the screen, where it is now. */
+async function holdWhere(page: Page, slot: ReturnType<Page['locator']>) {
+	await expect(async () => {
+		if (await banner(page).count()) await page.keyboard.press('Escape');
+		await expect(banner(page)).toHaveCount(0, { timeout: 1_000 });
+	}).toPass();
+	const box = (await slot.boundingBox())!;
+	const vp = page.viewportSize()!;
+	const top = Math.max(box.y, 0);
+	const bottom = Math.min(box.y + box.height, vp.height);
+	await hold(page, box.x + box.width / 2, (top + bottom) / 2);
+	return stripMenu(page);
+}
+
+// A chapter's list read for the strip can answer after the reader has crossed
+// into that chapter and its own load has landed: the read was asked first, and
+// lacks what was kept since, so it must not replace the load's list.
+test('the strip: a read of the next chapter’s list that answers after the crossing into it does not undo its load’s list', async ({
+	page
+}) => {
+	const [first, next] = [entryAt('Tower of God', 4), entryAt('Tower of God', 5)];
+	expect(keptPages(next)).toEqual([]);
+	// The read's answer, marked once the page has read its body (`send` reads it as text).
+	await page.addInitScript((entry) => {
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
+			if (this.url.includes(`/api/highlights/pages?entry=${entry}`))
+				void p.then(() => ((window as unknown as { lateRead: boolean }).lateRead = true));
+			return p;
+		};
+	}, next);
+	let fetched = () => {};
+	const answered = new Promise<void>((ok) => (fetched = ok));
+	let release = () => {};
+	const held = new Promise<void>((ok) => (release = ok));
+	try {
+		// [next]'s read, answered by the workstation and held from the page.
+		await page.route(
+			(u) => u.pathname === '/api/highlights/pages' && u.searchParams.get('entry') === String(next),
+			async (r) => {
+				if (r.request().method() !== 'GET') return r.fallback();
+				const response = await r.fetch();
+				fetched();
+				await held;
+				await r.fulfill({ response }).catch(() => {});
+			}
+		);
+		await page.goto(`/read/${first}?p=last`);
+		await readerReady(page);
+		await expect(page.locator('.reader')).toHaveClass(/vertical/);
+		const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
+		await expect(slot).toHaveCount(1, { timeout: 15_000 });
+		// Not `networkidle`: the held read never lets the network go idle.
+		await answered;
+		await markDocument(page);
+		// Kept now, after the read was answered without it.
+		const r = await page.request.post('/api/highlights/pages', { data: { entry: next, page: 0 } });
+		expect(r.status()).toBe(201);
+
+		// Into [next] the strip's own way: its first page across the middle.
+		const vp = page.viewportSize()!;
+		await expect(async () => {
+			await slot.evaluate(
+				(el, h) => window.scrollBy(0, el.getBoundingClientRect().top - h * 0.3),
+				vp.height
+			);
+			await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=\\d+$`), { timeout: 1_000 });
+		}).toPass({ timeout: 20_000 });
+		await readerReady(page);
+		expect(await sameDocument(page)).toBe(true);
+		// Its load brought the row.
+		const menu = await holdWhere(page, slot);
+		await expect(menu.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+		await page.keyboard.press('Escape');
+		await expect(menu).toHaveCount(0);
+
+		// The read asked before the crossing lands now.
+		release();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { lateRead?: boolean }).lateRead))
+			.toBe(true);
+		const again = await holdWhere(page, slot);
+		await expect(again.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+		await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=\\d+$`));
+		expect(await sameDocument(page)).toBe(true);
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [first, next]);
+	}
+});
+
 test('/highlights open in another tab: a page kept offline appears there when it is sent, with no reload', async ({
 	page,
 	context
