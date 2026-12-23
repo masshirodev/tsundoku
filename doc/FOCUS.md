@@ -552,16 +552,20 @@ of them in `keys.ts`, and `tests/tv-keys.e2e.ts` walks them.
      already shown, BACK goes on to the screen's `[data-focus-start]`, or its
      top-left stop, and the page goes to the very top first (`scrollTo(0)`,
      header and all), then `reveal()`s the start. BACK never moves the mark
-     downward. That one `scrollTo(0)` is the only script that scrolls after
-     BACK (checked by logging every `scrollTo`, `scrollBy`, `scrollIntoView`
-     and `scrollTop` write with its stack for 6 s after BACK from deep in the
-     grid). What could still move the library off the top is the browser's
-     own animated scroll from a ↓ with nothing below (see "Nothing that
-     way"): an instant `scrollTo` does not stop it, so its remaining distance
-     is applied from the top. On a TV the layer scrolls for that key itself,
-     and `tv-library-top.e2e.ts` samples `scrollY` every frame for 2 s after
-     BACK and holds it still. The climb is **on a TV only** (the `TV` query),
-     and never inside a `[data-focus-off]` screen: on a keyboard, Escape
+     downward. A start in a bar that stays on screen (`TopBar`, a box with
+     `position: sticky` or `fixed`) is in view from anywhere on the page, so it
+     counts as the top only when the page itself is scrolled to the top
+     (`inPinnedBar`; a screen that scrolls a box of its own, not the page, is
+     judged by full view alone). That one `scrollTo(0)` is the only script that
+     scrolls after BACK (checked by logging every `scrollTo`, `scrollBy`,
+     `scrollIntoView` and `scrollTop` write with its stack for 6 s after BACK
+     from deep in the grid). What could still move the library off the top is
+     the browser's own animated scroll from a ↓ with nothing below (see "Nothing
+     that way"): an instant `scrollTo` does not stop it, so its remaining
+     distance is applied from the top. On a TV the layer scrolls for that key
+     itself, and `tv-library-top.e2e.ts` samples `scrollY` every frame for 2 s
+     after BACK and holds it still. The climb is **on a TV only** (the `TV`
+     query), and never inside a `[data-focus-off]` screen: on a keyboard, Escape
      belongs to whatever listens for it (a tile's rating picker, the lookup
      panel), and a climb that took it would leave those open. `focus.e2e.ts`
      pins that a keyboard's Escape leaves focus where it was.
@@ -805,6 +809,9 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   and `body`), ↓ moves nothing, while the same page still scrolls with no
   lock. And a section's end moves nothing outside it, not even the page,
   with the step still running inside it.
+- `tests/tv-move.e2e.ts`: BACK from the bottom of MOVE's comparison climbing
+  to the top bar's ← and the page's top, then answering false; at the top,
+  with ← in full view in that bar, BACK answering false at once.
 - `tests/tv-browse-focus.e2e.ts`: the mark on BROWSE's tiles: POPULAR,
   LATEST, a search, back from a preview and under FILTER's scrim, each
   reading the cover's computed ring and hitting all four sides and corners
