@@ -206,6 +206,23 @@ export function wordsIn(doc) {
 }
 
 /**
+ * The words carried for the tab's language, picked by `startLocale`, which
+ * never throws: boot.js picks them as its module is evaluated, before
+ * `boot()` can catch anything, so a cookie that cannot be decoded must still
+ * leave a could-not-start screen to draw. English when the language has none;
+ * nothing when the shell carries no words.
+ *
+ * @param {Record<string, Record<string, string>> | null} all `wordsIn`'s answer
+ * @param {string | null | undefined} cookie `document.cookie`
+ * @param {readonly string[] | null | undefined} languages `navigator.languages`
+ * @returns {Record<string, string> | undefined}
+ */
+export function startWordsFor(all, cookie, languages) {
+	if (!all) return undefined;
+	return all[startLocale(cookie, languages, Object.keys(all))] ?? all.en;
+}
+
+/**
  * Which of `locales` the tab reads, by `tabLocale`'s rule
  * (src/lib/i18n/locale.ts), copied because the shell's first script can
  * import nothing: the `tsundoku_lang` cookie when it names a locale exactly,

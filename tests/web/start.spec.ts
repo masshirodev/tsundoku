@@ -29,6 +29,7 @@ import {
 	relabelStart,
 	startLocale,
 	startView,
+	startWordsFor,
 	startWordsOf,
 	themeBeforePaint,
 	type Probe,
@@ -587,6 +588,20 @@ describe('the screens’ words, in English and Portuguese', () => {
 		expect(failScreen({ kind: 'storage', missing: [], at: '', text: '' }, ctx).title).toBe(
 			'This browser isn’t letting library.example keep anything.'
 		);
+	});
+});
+
+describe('the words boot.js picks as its module is evaluated', () => {
+	it('picks the cookie’s, then the browser’s, then English', () => {
+		expect(startWordsFor(WORDS, 'tsundoku_lang=pt-BR', ['en-US'])).toBe(WORDS['pt-BR']);
+		expect(startWordsFor(WORDS, '', ['pt-BR'])).toBe(WORDS['pt-BR']);
+		expect(startWordsFor(WORDS, '', ['fr'])).toBe(WORDS.en);
+		expect(startWordsFor(null, 'tsundoku_lang=pt-BR', ['pt-BR'])).toBeUndefined();
+	});
+
+	it('gives English for a cookie that cannot be decoded, and never throws', () => {
+		expect(() => tabLocale('tsundoku_lang=%E0', ['en-US'])).toThrow();
+		expect(startWordsFor(WORDS, 'tsundoku_lang=%E0', ['en-US'])).toBe(WORDS.en);
 	});
 });
 

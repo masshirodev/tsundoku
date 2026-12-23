@@ -83,6 +83,7 @@ import {
 	drawStart,
 	failScreen,
 	startView,
+	startWordsFor,
 	wordsIn
 } from './start.js';
 
@@ -127,10 +128,10 @@ const view = startView(window, Date.now());
  * The starting screens' words in this tab's language, as the shell carries
  * them (web/start.js, `paintTheStart`), picked by the rule the app follows:
  * the shell's first script picked the same with its copy of it. None carried
- * is English.
+ * is English. At the module's top, so the pick must never throw
+ * (`startWordsFor`): an undecodable cookie would leave the tab on STARTING.
  */
-const ALL_WORDS = wordsIn(document);
-const WORDS = ALL_WORDS?.[tabLocale(document.cookie, navigator.languages)] ?? ALL_WORDS?.en;
+const WORDS = startWordsFor(wordsIn(document), document.cookie, navigator.languages);
 
 /** @param {() => void} attempt */
 const quietly = (attempt) => {
