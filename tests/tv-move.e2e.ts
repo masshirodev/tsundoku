@@ -77,21 +77,35 @@ test('a candidate opens the comparison, and BACK climbs before it leaves', async
 	await move.focus();
 	expect((await focused(page)).text).toContain('MOVE TO');
 
-	// Known red since the top bar stays on screen (`TopBar`'s `sticky`): the
-	// climb's start, ←, sits in that bar, and the focus layer (src/lib/focus/
-	// layer.ts, `climb`) climbs only to a start out of full view, so BACK on a
-	// scrolled page finds ← in view and leaves at once. The fix is the layer's.
-	// When this case goes green, take the mark off (doc/TESTING.md, "Open flakes").
-	test.fail();
+	// The comparison is longer than the screen: reaching the MOVE bar scrolled
+	// the page, while the top bar's ← stays on screen above it.
+	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
 
-	// BACK climbs to the top of the screen first (doc/FOCUS.md), and does not
-	// leave the page.
+	// BACK climbs to the top of the screen first (doc/FOCUS.md), the top bar's
+	// ← and the page's top, and does not leave the page.
 	const at = page.url();
 	await page.keyboard.press('Escape');
 	expect(page.url()).toBe(at);
-	expect((await focused(page)).text).toContain('SERIES');
+	expect(await page.evaluate(() => document.activeElement?.matches('header.bar a.back'))).toBe(
+		true
+	);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
 	// At the top there is nothing left for the page to take: the app leaves.
 	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
+});
+
+test('at the top of MOVE, with ← in full view in its bar, BACK leaves at once', async ({
+	page
+}) => {
+	await openMove(page);
+	const candidate = page.locator('a.cand').first();
+	await expect(candidate).toBeVisible();
+	await candidate.focus();
+	// The page has not scrolled: ← in the bar that stays is the top, not only in sight.
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
+	expect((await focused(page)).cls).toContain('cand');
 });
 
 // ---- a world with a failing source ----------------------------------------------------

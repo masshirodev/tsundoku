@@ -310,14 +310,18 @@ half.
   `src/lib/focus/layer.ts`): with the target already on screen, a climb would
   cost a press for nothing, so with the top of the screen in full view BACK is
   given to the app at once, which takes its history step or asks for the
-  second press. The pinned KIND band's chosen cell is always in sight, so on a
-  scrolled library BACK goes straight to the first CONTINUE card and the
-  page's top; with the top in full view it goes straight to the toast that
-  asks for the second press. `BrowserBack`/`GoBack` then take the history step
-  themselves. **Escape does not itself leave a screen**: at the top `back()`
-  returns false, and Escape is left to the browser, since it is also the way
-  out of a filter panel, a lightbox and a typed field, and taking it
-  unconditionally would leave the page from under them.
+  second press. A start in a bar that stays on screen (MOVE's top bar, whose ←
+  is its start) is in sight from anywhere on the page, so it counts as the top
+  only with the page scrolled to the top: from the bottom of MOVE's comparison
+  BACK climbs to ← and the page's top, then leaves. The pinned KIND band's
+  chosen cell is always in sight, so on a scrolled library BACK goes straight to
+  the first CONTINUE card and the page's top; with the top in full view it goes
+  straight to the toast that asks for the second press. `BrowserBack`/`GoBack`
+  then take the history step themselves. **Escape does not itself leave a
+  screen**: at the top `back()` returns false, and Escape is left to the
+  browser, since it is also the way out of a filter panel, a lightbox and a
+  typed field, and taking it unconditionally would leave the page from under
+  them.
 - **`window.tsundokuBack(): boolean`** is the same logic, installed by the
   focus layer. **This is the app's contract**: a WebView does not hand BACK to
   the page, so the app calls this from its own `onBackPressed`, and leaves or

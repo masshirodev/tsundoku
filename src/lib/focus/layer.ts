@@ -277,6 +277,20 @@ function inFullView(el: HTMLElement): boolean {
 	return r.top >= top && r.bottom <= bottom;
 }
 
+/**
+ * Whether it sits in a bar pinned to the screen's edge (`TopBar`), so it is in
+ * view however far the page is scrolled. Unlike `pinnedAt`, a box of any
+ * height counts: the question is whether it moves with the page, not whether
+ * it covers an edge or the whole screen.
+ */
+function inPinnedBar(el: HTMLElement): boolean {
+	for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
+		const position = getComputedStyle(n).position;
+		if (position === 'sticky' || position === 'fixed') return true;
+	}
+	return false;
+}
+
 /** Whether any part of it is on screen now. */
 function inViewport(el: HTMLElement): boolean {
 	const r = el.getBoundingClientRect();
@@ -446,7 +460,9 @@ function sendEscape(node: HTMLElement): void {
  * Only to a place out of sight: the climb is
  * the way back up a long screen. Where it would land is already in full view
  * (the series' ▶ CONTINUE above a short panel, the pinned KIND band's chosen
- * cell), BACK leaves at once instead of costing a press to move focus.
+ * cell), BACK leaves at once instead of costing a press to move focus. A start
+ * in a bar that stays on screen (MOVE's ← in its `TopBar`) is in full view
+ * from anywhere, so it counts as landed only while the page is at its top.
  */
 function climb(): boolean {
 	// Climbing is a remote's idea. On a keyboard, Escape belongs to whatever
@@ -472,7 +488,10 @@ function climb(): boolean {
 		isFocusable
 	);
 	const start = declared.find(inViewport) ?? declared[0] ?? startOf(document.body);
-	if (start && start !== active && !inFullView(start)) {
+	// A start in a pinned bar (TopBar) is in view from anywhere on the screen: it
+	// says the screen is at its top only when the page is.
+	const atTop = start && inFullView(start) && !(window.scrollY > 0 && inPinnedBar(start));
+	if (start && start !== active && !atTop) {
 		// The top of the screen, header and all, not just enough of it to show the start.
 		window.scrollTo({ top: 0, behavior: 'instant' });
 		take(start);
