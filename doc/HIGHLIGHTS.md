@@ -141,7 +141,12 @@ is in [`READER.md`](READER.md), "Highlights".
   the action (HIGHLIGHT THIS PAGE, or ✓ HIGHLIGHTED and OPEN on a kept page).
   The menu is the reader's own copy of the shared `PageMenu`
   (`src/routes/read/[entry]/ReaderPageMenu.svelte`), since the shared one is
-  the PAGES grid's too and its rows are covers'.
+  the PAGES grid's too and its rows are covers'. In the strip it opens on a
+  page of the chapter above or below too, and knows that chapter's kept
+  pages: the reader reads them as the chapter joins the strip, and again once
+  a press there is answered (`GET /api/highlights/pages?entry=`, hidden rows
+  left out without reveal, as the load leaves them), so a page kept there
+  earlier, or just now, says ✓ HIGHLIGHTED and OPEN as on the chapter shown.
 - **A spread asks which**: the two pages in reading order (R→L: the right one
   first, `P. 14 · RIGHT`), then **BOTH · AS ONE**. A wide page shown alone is
   one page and does not ask.
@@ -156,6 +161,12 @@ P. 23`.
   spread's page on the side it is drawn). With the controls hidden and no
   gutter (full bleed, or zoomed past 100%) nothing shows. A tap on ✓
   HIGHLIGHTED opens the page's sheet; it never unmarks.
+- **A chapter come back to** without a reload (a turn or a crossing back, a
+  jump, a step back) draws the list its load brings from the workstation, a
+  page another tab or device kept meanwhile included, with what this reader
+  changed since that load was asked made again on top. A load the device
+  answers from its own kept copy may be older than what this reader wrote
+  there, which stands instead.
 - **The page's sheet**: the copy, NOTE (saved when the field is left or the
   sheet closes; a save the workstation refused says NOTE NOT SAVED · IT STAYS
   HERE and keeps the sheet open once with the words, closing again with nothing
@@ -194,8 +205,9 @@ again when a send lands, from this tab or another (`onQueueChange`, through
 `refreshInBackground`: never while a navigation is on its way, since a
 refresh would take it over and drop it, and this screen navigates within
 itself, its chips, OPEN, ✕ and the search; that navigation reads the list
-itself, and one answered before the row was made shows it at the next send
-or load). Two presses are one, and a
+itself, and since the workstation may have answered it before the row was
+made, the list is read again once that navigation lands). Two presses are
+one, and a
 resend (a tab that died between the POST and the removal, the same page kept on
 a second device) is the same one highlight, by the one-per-page rule below. A
 page refused on arrival (its entry gone, its series hidden since, a source that
@@ -1006,13 +1018,15 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - **A chapter's highlights while offline** come from the page's load or a fetch;
   a chapter opened offline that the page did not bring shows only what waits on
   the device.
+- **A chapter come back to while the workstation is out of reach and the
+  device online** (asleep, the tunnel down) is answered from the device's
+  kept copy, and the image reader takes that for the workstation's answer: it
+  tells the two apart by `offline.serverOut`, which only the device's network
+  moves. A page this reader kept there since the copy was made then reads
+  HIGHLIGHT until the next load from the workstation.
 - **Two devices overlapping the same words** while neither knows of the other:
   partly-overlapping rows stand as two, drawn over each other, until one is
   deleted; a selection made knowing both joins them.
-- **A page kept in another chapter of the strip** is known only by the
-  workstation until the reader opens that chapter: the page menu on a page of
-  the chapter above or below offers HIGHLIGHT THIS PAGE even when it is kept,
-  and pressing it answers the one kept (`made: false`), never a second.
 - **No pinch on a page's copy**, in the sheet or on `/highlights`.
 - **The TV has no layout of its own** for `/highlights`: no grid of copies, no
   tile sheet.
@@ -1089,7 +1103,14 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   the offline queue's rules, and a page kept offline end to end, from the
   cell and from the page menu's row; an open `/highlights` shows a page
   another tab sent with no reload, and a chip tapped while a send lands
-  still lands.
+  still lands; a chapter come back to without a reload draws a page another
+  tab kept meanwhile, keeps what this reader kept when its load is the
+  device's copy, and keeps a press answered while its load was out; in the
+  strip, the page menu on the next chapter's page says a page kept there
+  before is kept, and one pressed there is kept, with OPEN, and a read of
+  that chapter's list answered after its own load does not undo it; and an
+  open `/highlights` whose chip or step back was answered before a send's
+  row was made shows the row once that navigation lands.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
 - `tests/backup-db.spec.ts`: the copies' mirror.

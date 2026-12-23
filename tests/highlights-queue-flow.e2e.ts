@@ -739,6 +739,402 @@ test('a press answered after the reader has moved to the next chapter: its chapt
 	}
 });
 
+/** Back into [entry] the reader's own way, a turn at a time from the next chapter's first page. */
+async function backInto(page: Page, entry: number) {
+	await expect(async () => {
+		if (!/\?p=last$|\?p=24$/.test(page.url())) await page.keyboard.press('PageUp');
+		await expect(page).toHaveURL(new RegExp(`/read/${entry}\\?p=(last|24)$`), { timeout: 1_000 });
+	}).toPass({ timeout: 20_000 });
+	await readerReady(page);
+}
+
+// One reader serves every chapter it turns to. A chapter whose list it wrote
+// (a press there) and came back to without a reload takes the list its load
+// brings from the workstation, which has what another tab or device kept
+// meanwhile; a load the device answers from its own kept copy may be older
+// than what this reader wrote, and leaves that standing.
+/** As a link inside the app goes: the router takes the click, and the reader stays mounted. */
+async function follow(page: Page, href: string) {
+	await page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		a.textContent = 'a link';
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, href);
+}
+
+for (const way of ['a turn back', 'a link inside the app', 'a step back'] as const) {
+	test(`a chapter this reader kept a page of, come back to by ${way} without a reload, draws a page another tab kept meanwhile`, async ({
+		page,
+		context
+	}) => {
+		const [at, next] = [entryAt('Chainsaw Man', 7), entryAt('Chainsaw Man', 8)];
+		expect(keptPages(at)).toEqual([]);
+		const other = await context.newPage();
+		try {
+			await readAt(page, at, 23);
+			await markDocument(page);
+			await cell(page).click();
+			await expect(cell(page)).toHaveText('✓ HIGHLIGHTED');
+			if (way === 'a turn back') await turnTo(page, next, 1);
+			else {
+				// A push, so that a step back returns to [at]'s p. 23.
+				await follow(page, `/read/${next}?p=1`);
+				await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=1$`));
+				await readerReady(page);
+			}
+			// p. 24 kept in another tab while this one reads the next chapter.
+			await readAt(other, at, 24);
+			await cell(other).click();
+			await expect(cell(other)).toHaveText('✓ HIGHLIGHTED');
+			expect(keptPages(at)).toEqual([22, 23]);
+
+			if (way === 'a turn back') await backInto(page, at);
+			else if (way === 'a link inside the app') {
+				await follow(page, `/read/${at}?p=24`);
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=24$`));
+				await readerReady(page);
+			} else {
+				await page.evaluate(() => history.back());
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=23$`));
+				await readerReady(page);
+				await cellSays(page, '✓ HIGHLIGHTED');
+				await page.keyboard.press('PageDown');
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=24$`));
+			}
+			expect(await sameDocument(page)).toBe(true);
+			await cellSays(page, '✓ HIGHLIGHTED');
+			if (way !== 'a step back') {
+				await page.keyboard.press('PageUp');
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=23$`));
+				await cellSays(page, '✓ HIGHLIGHTED');
+			}
+			expect(await sameDocument(page)).toBe(true);
+		} finally {
+			await other.close();
+			await forget(page, [at, next]);
+		}
+	});
+}
+
+test('a chapter this reader kept a page of, come back to from the device’s kept copy, still draws that page kept', async ({
+	page
+}) => {
+	const [at, next] = [entryAt('Chainsaw Man', 7), entryAt('Chainsaw Man', 8)];
+	expect(keptPages(at)).toEqual([]);
+	// The copy the device keeps of this chapter's data, made before p. 23 is
+	// kept: this file blocks service workers, so the return's data request is
+	// answered from it by a route, as the worker answers it from Cache Storage
+	// when the workstation is out. Asked as the turn back asks it (`?p=last`),
+	// so the return lands where an online one does.
+	const copy = await page.request.get(`/read/${at}/__data.json?p=last`);
+	expect(copy.ok()).toBe(true);
+	const kept = await copy.body();
+	try {
+		await readAt(page, at, 23);
+		await markDocument(page);
+		await cell(page).click();
+		await expect(cell(page)).toHaveText('✓ HIGHLIGHTED');
+		await turnTo(page, next, 1);
+
+		await page.route(`**/read/${at}/__data.json*`, (r) =>
+			r.fulfill({ status: 200, contentType: 'application/json', body: kept })
+		);
+		// The device says the workstation is out (`offline.serverOut`); the
+		// network stays up, so the page's picture still draws.
+		await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+		await backInto(page, at);
+		expect(await sameDocument(page)).toBe(true);
+		await page.keyboard.press('PageUp');
+		await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=23$`));
+		await cellSays(page, '✓ HIGHLIGHTED');
+		expect(await sameDocument(page)).toBe(true);
+	} finally {
+		await page.evaluate(() => window.dispatchEvent(new Event('online'))).catch(() => {});
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [at, next]);
+	}
+});
+
+// A load asked before a press is answered can land after it, for the chapter
+// it pressed: that list lacks the row, and the press is made again on top.
+test('a press answered while the reader turns back into its chapter: the list that chapter’s load read before the row was made does not undraw it', async ({
+	page
+}) => {
+	const [before, at] = [entryAt('Chainsaw Man', 12), entryAt('Chainsaw Man', 13)];
+	expect(keptPages(at)).toEqual([]);
+	// The page's answer, seen in the page as its body is read (`send` reads it
+	// as text): `keep()` draws from it right after.
+	await page.addInitScript(() => {
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
+			if (this.url.endsWith('/api/highlights/pages'))
+				void p.then(() => ((window as unknown as { answered: number }).answered = 1));
+			return p;
+		};
+	});
+	let answer = () => {};
+	const answerHeld = new Promise<void>((ok) => (answer = ok));
+	let deliver = () => {};
+	const loadHeld = new Promise<void>((ok) => (deliver = ok));
+	let read = 0;
+	try {
+		await page.route(PAGES, async (r) => {
+			await answerHeld;
+			await r.continue();
+		});
+		await readAt(page, at, 1);
+		await markDocument(page);
+		await cell(page).click();
+		await expect(cell(page)).toHaveText('KEEPING…');
+		// Back to the chapter before while the answer is out.
+		await expect(async () => {
+			if (!page.url().includes(`/read/${before}?`)) await page.keyboard.press('PageUp');
+			await expect(page).toHaveURL(new RegExp(`/read/${before}\\?p=(last|24)$`), {
+				timeout: 1_000
+			});
+		}).toPass({ timeout: 20_000 });
+		await readerReady(page);
+		// The way back into [at]: its load is read from the workstation before
+		// the row is made, and reaches the page only after the answer has.
+		await page.route(
+			(u) =>
+				u.pathname === `/read/${at}/__data.json` && u.searchParams.has('x-sveltekit-invalidated'),
+			async (r) => {
+				const response = await r.fetch();
+				read++;
+				await loadHeld;
+				await r.fulfill({ response }).catch(() => {});
+			}
+		);
+		await expect(async () => {
+			if (!read) await page.keyboard.press('PageDown');
+			expect(read).toBeGreaterThan(0);
+		}).toPass({ timeout: 20_000 });
+		answer();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { answered?: number }).answered))
+			.toBe(1);
+		expect(keptPages(at)).toEqual([0]);
+		deliver();
+		await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=1$`));
+		await readerReady(page);
+		expect(await sameDocument(page)).toBe(true);
+		await cellSays(page, '✓ HIGHLIGHTED');
+	} finally {
+		answer();
+		deliver();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [before, at]);
+	}
+});
+
+const stripMenu = (page: Page) => page.getByRole('dialog', { name: /^Page \d+$/ });
+/**
+ * Hold the left button without moving until the menu shows, then let go (as
+ * cover-menu-flow's `hold`): the release waits on the page's own state, never
+ * on the runner's clock.
+ */
+async function hold(page: Page, x: number, y: number) {
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await expect(stripMenu(page)).toBeVisible();
+	await page.mouse.up();
+}
+const entryLabel = (entry: number) =>
+	sql<{ label: string }>(`SELECT label FROM entries WHERE id = ?`, entry)[0].label;
+/** The strip at [first]'s last page, with the first page of [next], the chapter below, on it. */
+async function stripInto(page: Page, first: number, next: number) {
+	await page.goto(`/read/${first}?p=last`);
+	await readerReady(page);
+	await expect(page.locator('.reader')).toHaveClass(/vertical/);
+	const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
+	await expect(slot).toHaveCount(1, { timeout: 15_000 });
+	await page.waitForLoadState('networkidle');
+	return slot;
+}
+/**
+ * The page menu on [slot], a page of the chapter below, held in its part below
+ * the middle of the screen. Scrolled by hand so that the page starts below the
+ * middle: a page of another chapter that crosses the middle moves the reader
+ * into that chapter (doc/READER.md, "Across a band"), and the menu would then
+ * be the chapter shown's.
+ */
+async function holdBelow(page: Page, slot: ReturnType<Page['locator']>) {
+	await expect(async () => {
+		if (await banner(page).count()) await page.keyboard.press('Escape');
+		await expect(banner(page)).toHaveCount(0, { timeout: 1_000 });
+	}).toPass();
+	const vp = page.viewportSize()!;
+	await expect(async () => {
+		await slot.evaluate(
+			(el, h) => window.scrollBy(0, el.getBoundingClientRect().top - h * 0.65),
+			vp.height
+		);
+		const box = (await slot.boundingBox())!;
+		expect(box.y).toBeGreaterThan(vp.height * 0.6);
+		expect(box.y).toBeLessThan(vp.height * 0.7);
+	}).toPass();
+	const box = (await slot.boundingBox())!;
+	await hold(page, box.x + box.width / 2, (box.y + vp.height) / 2);
+	return stripMenu(page);
+}
+
+// In the strip the page menu opens on a page of the chapter above or below
+// too, and knows that chapter's kept pages: read as the chapter joins the
+// strip, and again once a press there is answered.
+test('the strip: the page menu on the next chapter’s page says a page kept there before the reader opened is kept', async ({
+	page
+}) => {
+	const [first, next] = [entryAt('Tower of God', 0), entryAt('Tower of God', 1)];
+	expect(keptPages(next)).toEqual([]);
+	try {
+		const r = await page.request.post('/api/highlights/pages', { data: { entry: next, page: 0 } });
+		expect(r.status()).toBe(201);
+		const slot = await stripInto(page, first, next);
+		const menu = await holdBelow(page, slot);
+		// Where it is: still the first chapter, the menu the next one's.
+		await expect(page).toHaveURL(new RegExp(`/read/${first}(\\?|$)`));
+		await expect(menu.locator('.meta').first()).toContainText(
+			`${entryLabel(next).toUpperCase()} · 2 OF`
+		);
+		await expect(menu.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+	} finally {
+		await forget(page, [first, next]);
+	}
+});
+
+test('the strip: HIGHLIGHT THIS PAGE on the next chapter’s page, and its menu then says it is kept, and OPEN shows it', async ({
+	page
+}) => {
+	const [first, next] = [entryAt('Tower of God', 2), entryAt('Tower of God', 3)];
+	expect(keptPages(next)).toEqual([]);
+	const here = new RegExp(`/read/${first}(\\?|$)`);
+	try {
+		const slot = await stripInto(page, first, next);
+		const menu = await holdBelow(page, slot);
+		await expect(page).toHaveURL(here);
+		await expect(menu.locator('.meta').first()).toContainText(
+			`${entryLabel(next).toUpperCase()} · 4 OF`
+		);
+		const answered = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && r.url().endsWith('/api/highlights/pages')
+		);
+		await menu.getByRole('button', { name: /HIGHLIGHT THIS PAGE/ }).click();
+		expect((await answered).status()).toBe(201);
+		expect(keptPages(next)).toEqual([0]);
+		await expect(menu).toHaveCount(0);
+
+		const again = await holdBelow(page, slot);
+		await expect(page).toHaveURL(here);
+		const row = again.getByRole('button', { name: /✓ HIGHLIGHTED/ });
+		await expect(row).toContainText('OPEN');
+		await row.click();
+		const sheet = page.getByRole('dialog', { name: 'Highlight' });
+		await expect(sheet).toBeVisible();
+		await expect(sheet.locator('.h')).toHaveText(/P\. 1$/);
+		await expect(page).toHaveURL(here);
+	} finally {
+		await forget(page, [first, next]);
+	}
+});
+
+/** `hold()` on the middle of the part of [slot] on the screen, where it is now. */
+async function holdWhere(page: Page, slot: ReturnType<Page['locator']>) {
+	await expect(async () => {
+		if (await banner(page).count()) await page.keyboard.press('Escape');
+		await expect(banner(page)).toHaveCount(0, { timeout: 1_000 });
+	}).toPass();
+	const box = (await slot.boundingBox())!;
+	const vp = page.viewportSize()!;
+	const top = Math.max(box.y, 0);
+	const bottom = Math.min(box.y + box.height, vp.height);
+	await hold(page, box.x + box.width / 2, (top + bottom) / 2);
+	return stripMenu(page);
+}
+
+// A chapter's list read for the strip can answer after the reader has crossed
+// into that chapter and its own load has landed: the read was asked first, and
+// lacks what was kept since, so it must not replace the load's list.
+test('the strip: a read of the next chapter’s list that answers after the crossing into it does not undo its load’s list', async ({
+	page
+}) => {
+	const [first, next] = [entryAt('Tower of God', 4), entryAt('Tower of God', 5)];
+	expect(keptPages(next)).toEqual([]);
+	// The read's answer, marked once the page has read its body (`send` reads it as text).
+	await page.addInitScript((entry) => {
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
+			if (this.url.includes(`/api/highlights/pages?entry=${entry}`))
+				void p.then(() => ((window as unknown as { lateRead: boolean }).lateRead = true));
+			return p;
+		};
+	}, next);
+	let fetched = () => {};
+	const answered = new Promise<void>((ok) => (fetched = ok));
+	let release = () => {};
+	const held = new Promise<void>((ok) => (release = ok));
+	try {
+		// [next]'s read, answered by the workstation and held from the page.
+		await page.route(
+			(u) => u.pathname === '/api/highlights/pages' && u.searchParams.get('entry') === String(next),
+			async (r) => {
+				if (r.request().method() !== 'GET') return r.fallback();
+				const response = await r.fetch();
+				fetched();
+				await held;
+				await r.fulfill({ response }).catch(() => {});
+			}
+		);
+		await page.goto(`/read/${first}?p=last`);
+		await readerReady(page);
+		await expect(page.locator('.reader')).toHaveClass(/vertical/);
+		const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
+		await expect(slot).toHaveCount(1, { timeout: 15_000 });
+		// Not `networkidle`: the held read never lets the network go idle.
+		await answered;
+		await markDocument(page);
+		// Kept now, after the read was answered without it.
+		const r = await page.request.post('/api/highlights/pages', { data: { entry: next, page: 0 } });
+		expect(r.status()).toBe(201);
+
+		// Into [next] the strip's own way: its first page across the middle.
+		const vp = page.viewportSize()!;
+		await expect(async () => {
+			await slot.evaluate(
+				(el, h) => window.scrollBy(0, el.getBoundingClientRect().top - h * 0.3),
+				vp.height
+			);
+			await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=\\d+$`), { timeout: 1_000 });
+		}).toPass({ timeout: 20_000 });
+		await readerReady(page);
+		expect(await sameDocument(page)).toBe(true);
+		// Its load brought the row.
+		const menu = await holdWhere(page, slot);
+		await expect(menu.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+		await page.keyboard.press('Escape');
+		await expect(menu).toHaveCount(0);
+
+		// The read asked before the crossing lands now.
+		release();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { lateRead?: boolean }).lateRead))
+			.toBe(true);
+		const again = await holdWhere(page, slot);
+		await expect(again.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+		await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=\\d+$`));
+		expect(await sameDocument(page)).toBe(true);
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [first, next]);
+	}
+});
+
 test('/highlights open in another tab: a page kept offline appears there when it is sent, with no reload', async ({
 	page,
 	context
@@ -818,6 +1214,108 @@ test('/highlights open in another tab: a send while a chip is on its way does no
 		await forget(page, [entry]);
 	}
 });
+
+// The send's own refresh is skipped while the screen's navigation is on its
+// way, and that navigation's list can have been read before the row was
+// made: the screen reads the list again once the navigation lands. Each
+// order is forced: the workstation answers the list first, the send lands
+// and is heard, and only then is the answer delivered.
+for (const way of ['a chip', 'a step back'] as const) {
+	test(`/highlights open in another tab: a send heard while ${way} is on its way, its list read before the row was made, shows once it lands`, async ({
+		page,
+		context
+	}) => {
+		const entry = entryAt('Chainsaw Man', way === 'a chip' ? 10 : 11);
+		expect(keptPages(entry)).toEqual([]);
+		const reader = await context.newPage();
+		// One page kept online first, so the list has rows and its chips are drawn.
+		await readAt(reader, entry, 2);
+		await cell(reader).click();
+		await expect(cell(reader)).toHaveText('✓ HIGHLIGHTED');
+		await page.goto('/highlights');
+		// Hydrated, and so listening, before anything is pressed.
+		await page.waitForLoadState('networkidle');
+		const chip = page.locator('nav[aria-label="Filters"] a.chip', { hasText: /^PAGES/ });
+		if (way === 'a step back') {
+			// The step back is from the chip's filter to the whole list.
+			await chip.click();
+			await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+			await expect(chip).toHaveClass(/\bon\b/);
+		}
+		await markDocument(page);
+		// Every send the other tabs hear, heard after the app's own channel
+		// (made first) has heard it; a pass of this screen's own calls the app's
+		// listeners before it posts, so this hears it after them too.
+		await page.evaluate(() => {
+			const w = window as unknown as { heard: number };
+			w.heard = 0;
+			new BroadcastChannel('tsundoku.highlights-queue').addEventListener('message', (e) => {
+				if ((e.data as { sent?: unknown[] }).sent?.length) w.heard++;
+			});
+		});
+		let back = () => {};
+		const online = new Promise<void>((ok) => (back = ok));
+		let fetched = () => {};
+		const answered = new Promise<void>((ok) => (fetched = ok));
+		let release = () => {};
+		const held = new Promise<void>((ok) => (release = ok));
+		let asked = 0;
+		try {
+			await readAt(reader, entry, 17);
+			await keepOffline(reader, context);
+			// The send waits until the screen's list has been read without it:
+			// either tab's pass may be the one that sends.
+			await context.route(PAGES, async (r) => {
+				await answered;
+				await r.continue();
+			});
+			// The workstation answers the screen's read once the network is back;
+			// the answer reaches the screen only once the send has landed.
+			await page.route('**/highlights/__data.json*', async (r) => {
+				asked++;
+				await online;
+				const response = await r.fetch();
+				fetched();
+				await held;
+				await r.fulfill({ response });
+			});
+			if (way === 'a chip') await chip.click();
+			else await page.evaluate(() => history.back());
+			await expect.poll(() => asked).toBeGreaterThan(0);
+			await context.setOffline(false);
+			back();
+			await expect.poll(() => keptPages(entry), { timeout: 15_000 }).toContain(16);
+			await expect
+				.poll(() => page.evaluate(() => (window as unknown as { heard: number }).heard))
+				.toBeGreaterThan(0);
+			release();
+			// The navigation lands where it was going.
+			if (way === 'a chip') {
+				await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+				await expect(chip).toHaveClass(/\bon\b/);
+			} else {
+				await expect(page).toHaveURL(/\/highlights$/);
+				await expect(chip).not.toHaveClass(/\bon\b/);
+			}
+			const [{ id }] = sql<{ id: number }>(
+				`SELECT id FROM highlights WHERE entry_id = ? AND page = 16 AND deleted_at IS NULL`,
+				entry
+			);
+			// And the row is in the list, with no reload.
+			await expect(page.locator(`[data-highlight="${id}"]`)).toBeVisible({ timeout: 10_000 });
+			expect(await sameDocument(page)).toBe(true);
+		} finally {
+			back();
+			fetched();
+			release();
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			await context.unrouteAll({ behavior: 'ignoreErrors' });
+			await context.setOffline(false);
+			await reader.close();
+			await forget(page, [entry]);
+		}
+	});
+}
 
 test('a connection back that still cannot reach it: the item goes when it can', async ({
 	page,

@@ -410,6 +410,93 @@ test('the next series’ sheet does not keep the last one’s count while its ow
 	}
 });
 
+test('the next series’ sheet takes no late answer of the count asked for the series before', async ({
+	page
+}) => {
+	const counted = 'Return of the Mount Hua Sect';
+	const none = 'Lookism';
+	const countedId = seriesOf(counted)!.id;
+	const noneId = seriesOf(none)!.id;
+	db.prepare(`DELETE FROM highlights WHERE series_id IN (?, ?)`).run(countedId, noneId);
+	const entry = lastEntry(countedId);
+	const next = lastEntry(noneId);
+	const insert = db.prepare(
+		`INSERT INTO highlights (kind, series_id, entry_id, origin_key, number, block, block_offset,
+			quote, series_title, series_kind, entry_label, made_at)
+		VALUES ('quote', ?, ?, 'sample:c', 1, 0, ?, 'counted words', 'T', 'manhwa', 'Ch. 1', 1)`
+	);
+	insert.run(countedId, entry, 0);
+	insert.run(countedId, entry, 10);
+	// The counted series' answer, marked once the end page has read its body
+	// (`askHighlights` reads it as text): what it does with it runs before
+	// anything the test asks next.
+	await page.addInitScript((path) => {
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
+			if (new URL(this.url).pathname !== path || !this.url.endsWith('?/deleteAsk')) return p;
+			return p.then((t) => {
+				(window as unknown as { lateRead: boolean }).lateRead = true;
+				return t;
+			});
+		};
+	}, `/read/${entry}`);
+	let release = () => {};
+	const held = new Promise<void>((ok) => (release = ok));
+	try {
+		// The counted series' count is held until the end page shows the next series.
+		await page.route(
+			(u) => u.pathname === `/read/${entry}` && u.search.startsWith('?/deleteAsk'),
+			async (r) => {
+				await held;
+				await r.continue();
+			}
+		);
+		// The next series' own count never answers.
+		await page.route(
+			(u) => u.pathname === `/read/${next}` && u.search.startsWith('?/deleteAsk'),
+			() => {}
+		);
+		await page.goto(`/read/${entry}`);
+		await stripEnd(page);
+		await endPage(page).getByRole('button', { name: 'DELETE', exact: true }).click();
+		const first = askOf(page, counted);
+		// The load's count, while the sheet's own ask is out.
+		await expect(first.locator('[data-highlights-kept]')).toContainText('2 HIGHLIGHTS ARE KEPT');
+		await first.getByRole('button', { name: 'CANCEL', exact: true }).click();
+		await expect(first).toHaveCount(0);
+
+		// As a link inside the app goes: the reader and its end page stay mounted.
+		await page.evaluate((href) => {
+			const a = document.createElement('a');
+			a.href = href;
+			a.textContent = 'next series';
+			document.body.append(a);
+			a.click();
+		}, `/read/${next}`);
+		await expect(page).toHaveURL(new RegExp(`/read/${next}$`));
+		await expect(endPage(page).locator('.big')).toHaveText(none);
+		// The answer for the series left lands now, before the next one's sheet
+		// opens: an answer landing after that opening's own ask is dropped
+		// either way.
+		release();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { lateRead?: boolean }).lateRead))
+			.toBe(true);
+		await stripEnd(page);
+		await endPage(page).getByRole('button', { name: 'DELETE', exact: true }).click();
+		const second = askOf(page, none);
+		await expect(second).toBeVisible();
+		await expect(second.locator('[data-highlights-kept]')).toHaveCount(0);
+		await expect(second.getByText('DELETE THEM TOO')).toHaveCount(0);
+		await second.getByRole('button', { name: 'CANCEL', exact: true }).click();
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		db.prepare(`DELETE FROM highlights WHERE series_id = ?`).run(countedId);
+	}
+});
+
 test('a part of a Work deletes as the series screen does: the Work keeps its other parts', async ({
 	page
 }) => {

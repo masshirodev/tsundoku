@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { isIncognito, isRevealed } from '$lib/server/prefs';
-import { keepPage, KeepError } from '$lib/server/highlights/pages';
+import { keepPage, KeepError, pageHighlights } from '$lib/server/highlights/pages';
 
 /**
  * HIGHLIGHT in the image reader (doc/HIGHLIGHTS.md, "Pages"):
@@ -41,4 +41,17 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		}
 		throw e;
 	}
+};
+
+/**
+ * GET `?entry=` is that chapter's kept pages, as the reader's load brings them
+ * for the chapter it opens: the image reader reads them for the chapters
+ * above and below in the strip, so the page menu on their pages knows them.
+ * Hidden means hidden: without reveal a hidden series' rows are left out, as
+ * the load leaves them out.
+ */
+export const GET: RequestHandler = async ({ url, cookies }) => {
+	const entry = Number(url.searchParams.get('entry'));
+	if (!Number.isInteger(entry) || entry <= 0) error(400, 'an entry');
+	return json({ highlights: pageHighlights(entry, isRevealed(cookies)) });
 };
