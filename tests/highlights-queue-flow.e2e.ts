@@ -2181,3 +2181,74 @@ test('incognito, the reader’s rating with no answer leaves nothing waiting and
 	expect(stored(id)).toEqual(was);
 	await context.clearCookies({ name: 'tsundoku_incognito' });
 });
+
+// A book's own rating and FAV, in a series of books: the book sheet's and the
+// reader's are one field, `book-rating:<series>:<entry>`.
+
+function setRootHidden(series: number, v: number) {
+	const db = new Database(dbPath);
+	try {
+		db.prepare(
+			'UPDATE roots SET hidden = ? WHERE id = (SELECT root_id FROM series WHERE id = ?)'
+		).run(v, series);
+	} finally {
+		db.close();
+	}
+}
+const bookStored = (entry: number) =>
+	sql<{ rating: number; favourite: number }>(
+		'SELECT rating, favourite FROM entries WHERE id = ?',
+		entry
+	)[0];
+
+test('a book rated on its sheet with nobody answering, then in the reader, is one waiting item, its tile drawing it, and only the last is sent', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	// The seed's one series of books sits in a hidden folder, and a hidden series leaves nothing.
+	setRootHidden(id, 0);
+	try {
+		const book = lastEntryOf(id);
+		const was = bookStored(book);
+		const [first, last] = was.rating === 3 ? [4, 5] : [3, 5];
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookRate';
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		const books = page.getByRole('region', { name: 'Books' });
+		const tile = books.getByRole('button', { name: /Festival Duty/ });
+		await tile.click({ button: 'right' });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		await sheet.getByRole('button', { name: `Rate ${first} of 10` }).click();
+		const key = `save:book-rating:${id}:${book}`;
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), rating: String(first) } });
+		await expect(sheet.locator('.lab-top')).toHaveText('WAITING TO SEND');
+		await expect(sheet.getByRole('button', { name: `Rate ${first} of 10` })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		await expect(tile.getByRole('img', { name: `Rated ${first} of 10` })).toBeVisible();
+		// The reader of the same book: the same field, so one item, the later value.
+		const end = await endOf(page, id);
+		await expect(end.locator('.rate-block .num')).toHaveText(String(first));
+		await expect(endLabel(end)).toHaveText('WAITING TO SEND');
+		await end.getByRole('button', { name: `Rate ${last} of 10` }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), rating: String(last) } });
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await expect.poll(() => bookStored(book).rating, { timeout: RETRY_MS * 2 }).toBe(last);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toMatch(new RegExp(`name="rating"\\r\\n\\r\\n${last}\\r\\n`));
+		// The series is not rated by its book.
+		expect(stored(id).rating).toBe(0);
+	} finally {
+		setRootHidden(id, 1);
+	}
+});

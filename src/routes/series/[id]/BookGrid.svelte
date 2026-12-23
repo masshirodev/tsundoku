@@ -17,6 +17,8 @@
 	} from '$lib/library/series';
 	import ExtrasList from './ExtrasList.svelte';
 	import { m } from '$lib/paraglide/messages';
+	import { saveKeys, saves } from '$lib/saves.svelte';
+	import type { Rating } from '$lib/library/types';
 
 	/**
 	 * A series of books: BOOKS replaces CHAPTERS as a cover grid in the user's
@@ -100,6 +102,20 @@
 	// Cosmetic: pad the last row. The column count itself is CSS.
 	const cols = $derived(phone.current ? 3 : wide.current ? 6 : 4);
 	const fillers = $derived((cols - (shown.length % cols)) % cols);
+
+	/**
+	 * A book's rating and FAV as drawn: the value waiting on the device to be
+	 * sent (the book sheet's or the reader's, doc/OFFLINE.md) over the stored
+	 * one. BookTile draws no "not stored yet" mark of its own.
+	 */
+	const ratingShown = (e: SeriesEntry): Rating => {
+		const w = saves.waitingValue(saveKeys.bookRating(series.id, e.id));
+		return w ? (Number(w.rating) as Rating) : e.rating;
+	};
+	const favShown = (e: SeriesEntry): boolean => {
+		const w = saves.waitingValue(saveKeys.bookFav(series.id, e.id));
+		return w ? w.on === '1' : e.favourite;
+	};
 </script>
 
 <section class="list" aria-label={m.series_books_label()}>
@@ -144,8 +160,8 @@
 						: null}
 					title={e.title || m.series_books_untitled({ n: String(i + 1) })}
 					hue={hueFor(e.title || series.title)}
-					rating={reordering ? 0 : e.rating}
-					favourite={!reordering && e.favourite}
+					rating={reordering ? 0 : ratingShown(e)}
+					favourite={!reordering && favShown(e)}
 					number={bookNumber(i)}
 					meta={reordering ? addedMonth(e.addedAt) : meta.text}
 					metaTone={!reordering && meta.state === 'progress' ? 'accent' : 'muted'}
