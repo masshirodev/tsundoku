@@ -248,6 +248,69 @@ describe('the queue', () => {
 		expect(store.items.size).toBe(0);
 	});
 
+	it('a book’s rating from a reader, a Work’s, and a TAG and a book’s wait beside the highlights, and go oldest first with their fields', async () => {
+		const { queueSave } = await import('$lib/cache/pending-saves');
+		const { saveKeys } = await import('$lib/saves.svelte');
+		const tag = { namespace: 'genre', value: 'a b' };
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(100);
+			await queueSave(
+				saveKeys.bookRating(5, 40),
+				'/series/5?/bookRate',
+				{ form: { entry: '40', rating: '6' } },
+				{}
+			);
+			await queueHighlight(page(1), 150);
+			vi.setSystemTime(200);
+			await queueSave(
+				saveKeys.workRating(2),
+				'/work/2?/rate',
+				{ form: { made: '1700000000000', rating: '8' } },
+				{}
+			);
+			vi.setSystemTime(300);
+			await queueSave(saveKeys.tag(5, tag), '/series/5?/tag', { form: { pick: 'genre:a b' } }, {});
+			await queueHighlight(page(2), 350);
+			vi.setSystemTime(400);
+			await queueSave(
+				saveKeys.bookTag(5, 40, tag),
+				'/series/5?/bookUntag',
+				{ form: { entry: '40', namespace: 'genre', value: 'a b' } },
+				{}
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+		const order: string[] = [];
+		const bodies: Record<string, string>[] = [];
+		fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+			if (url.startsWith('/api/highlights')) {
+				order.push(`page ${(JSON.parse(String(init.body)) as { page: number }).page}`);
+				return answer(201);
+			}
+			order.push(url);
+			bodies.push(Object.fromEntries(init.body as FormData) as Record<string, string>);
+			return new Response(JSON.stringify({ type: 'success' }));
+		});
+		await flushHighlights();
+		expect(order).toEqual([
+			'/series/5?/bookRate',
+			'page 1',
+			'/work/2?/rate',
+			'/series/5?/tag',
+			'page 2',
+			'/series/5?/bookUntag'
+		]);
+		expect(bodies).toEqual([
+			{ entry: '40', rating: '6' },
+			{ made: '1700000000000', rating: '8' },
+			{ pick: 'genre:a b' },
+			{ entry: '40', namespace: 'genre', value: 'a b' }
+		]);
+		expect(store.items.size).toBe(0);
+	});
+
 	it('two presses are one item, and ask nothing of the workstation', async () => {
 		await queueHighlight(page(1), 10);
 		await queueHighlight(page(1), 20);

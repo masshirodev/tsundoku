@@ -87,6 +87,20 @@ from the series. The storage follows from that:
   same root, keeping its values. A series left empty is deleted.
 - **UNGROUP** takes out every book.
 
+A book's rating and FAV set with nobody answering wait on the device, keyed by
+the series and the book (`book-rating:<series>:<entry>`,
+`book-fav:<series>:<entry>`), from its sheet and from the readers alike
+([`SERIES.md`](SERIES.md), "FAV and the rating"; [`OFFLINE.md`](OFFLINE.md),
+"Saves on it"). An item for a book moved to another series since it was put is not refused:
+`?/bookRate` and `?/bookFavourite` write by series and entry, so it answers
+200, goes to no row, and is not told.
+
+A book's TAGS wait the same way, one item per tag
+(`book-tag:<series>:<entry>:<tag>`, [`SERIES.md`](SERIES.md)). Unlike the
+rating, `?/bookTag` checks the book is the series': an add for a book moved
+since is refused (a 400) and told once; a removal (`?/bookUntag`) of one
+moved is a 200 that changes nothing.
+
 ### Where a book's origin lives
 
 `series.origin_key` names **one** series at a source, and a group of one-offs

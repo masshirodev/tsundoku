@@ -57,6 +57,25 @@ A Work has a rating and a FAV derived from its parts:
 The tile's foot shows part segments, not rating bars: the average is on the
 Work screen and in the tile's sheet, not in the foot.
 
+**With nobody answering**, the Work screen's RATING and FAV wait on the device
+under the Work's own keys, `work-rating:<work>` and `work-fav:<work>`
+([`OFFLINE.md`](OFFLINE.md), "Saves on it"): the item is the Work's request,
+posted to `/work/<id>?/rate` or `?/favourite` with the moment of making
+(`made`) the screen read, not one item per part. The value is drawn dashed,
+the rating label WAITING TO SEND, after a reload too. Sent, the workstation
+checks the agreement again, so the item ends one of three ways:
+
+- the parts still agree and the Work is the same one: every part takes it;
+- **a part's own rating or FAV waited too**, put earlier, from that part's
+  series screen, the library or a reader: the outbox sends oldest first, so
+  the part's goes before and the parts no longer agree, and the Work's is
+  refused (`WorkError`, a 400) and told once, the part's value kept;
+- the Work was ended or made again under its id since (`made` no longer
+  matches, `StaleWorkError`): refused as stale and told once.
+
+A page that cannot see every part (one hidden, reveal off) has its cells off,
+as before, and nothing waits from it; reveal and incognito never queue.
+
 ## Per-season sources
 
 Each merged season keeps its own source entry, folder and AniList / MAL link,

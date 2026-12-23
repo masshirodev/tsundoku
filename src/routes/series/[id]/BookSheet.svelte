@@ -12,12 +12,20 @@
 	import { num } from '$lib/i18n/format';
 	import { kindName } from '$lib/i18n/kinds';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { page as app } from '$app/state';
+	import { resolve } from '$app/paths';
+	import { formFields, formSave, saveKeys, saves } from '$lib/saves.svelte';
 
 	/**
 	 * A book's sheet inside a series of books: the library's sheet scoped to
 	 * the book. Its own rating and FAV, and a SERIES row with MOVE TO… and TAKE
 	 * OUT. TAKE OUT makes it a single again, keeping its rating, FAV, tags and
 	 * page; the series screen then offers UNDO.
+	 *
+	 * The rating and FAV are the reader's for this book too (`book-rating:`,
+	 * `book-fav:`; doc/OFFLINE.md, "Saves on it"): on the self-hosted app one
+	 * that got no answer waits on the device, drawn over the stored value,
+	 * dashed, whichever of the two set it.
 	 */
 	let {
 		series,
@@ -52,6 +60,40 @@
 		if (!book) moving = false;
 	});
 
+	const ratingKey = $derived(book ? saveKeys.bookRating(series.id, book.id) : '');
+	const favKey = $derived(book ? saveKeys.bookFav(series.id, book.id) : '');
+	const ratingWaiting = $derived(saves.waitingValue(ratingKey));
+	const favWaiting = $derived(saves.waitingValue(favKey));
+	/** The value drawn: a waiting one over the stored one, so a second tap sends the next, not the same. */
+	const rating = $derived(ratingWaiting ? Number(ratingWaiting.rating) : (book?.rating ?? 0));
+	const favourite = $derived(favWaiting ? favWaiting.on === '1' : (book?.favourite ?? false));
+
+	/**
+	 * A press of the book's rating or FAV ([key] of the series and book),
+	 * settled before `update`, which would put the error page up for a POST
+	 * nobody answered: one that waits on the device skips it, and the sheet
+	 * draws the waiting value. Who may leave it waiting is taken at the press.
+	 */
+	const saving =
+		(key: (series: number, entry: number) => string, action: string): SubmitFunction =>
+		({ formData }) => {
+			if (!book) return;
+			const fields = formFields(formData);
+			const url = `${resolve('/series/[id]', { id: String(series.id) })}?/${action}`;
+			const facts = {
+				hidden: series.hidden,
+				reveal: app.data.reveal === true,
+				incognito: app.data.incognito === true
+			};
+			const settle = formSave(key(series.id, book.id));
+			return async ({ result, update }) => {
+				if ((await settle(result, url, fields, facts)) === 'queued') return;
+				await update();
+			};
+		};
+	const rated = saving(saveKeys.bookRating, 'bookRate');
+	const favoured = saving(saveKeys.bookFav, 'bookFavourite');
+
 	const close: SubmitFunction = () => async (input) => {
 		// Taking out or moving the last book redirects away from a series that's gone.
 		await settleReplacing(input);
@@ -85,10 +127,12 @@
 
 		<div class="rating-row">
 			<!-- Ratings out of 10 1c: the book's own rating, the halves submit buttons. -->
-			<form method="POST" action="?/bookRate" use:enhance class="rate-form">
+			<form method="POST" action="?/bookRate" use:enhance={rated} class="rate-form">
 				<input type="hidden" name="entry" value={book.id} />
 				<RatingSlider
-					value={book.rating}
+					value={rating}
+					unsaved={saves.unsaved(ratingKey)}
+					waits={saves.waits(ratingKey)}
 					name="rating"
 					height={63}
 					phoneHeight={63}
@@ -97,11 +141,17 @@
 					fontSize={15}
 				/>
 			</form>
-			<form method="POST" action="?/bookFavourite" use:enhance class="fav-form">
+			<form method="POST" action="?/bookFavourite" use:enhance={favoured} class="fav-form">
 				<input type="hidden" name="entry" value={book.id} />
-				<input type="hidden" name="on" value={book.favourite ? '0' : '1'} />
-				<button type="submit" class="fav" class:on={book.favourite} aria-pressed={book.favourite}>
-					{book.favourite ? m.series_book_fav_on() : m.series_book_fav()}
+				<input type="hidden" name="on" value={favourite ? '0' : '1'} />
+				<button
+					type="submit"
+					class="fav"
+					class:on={favourite}
+					class:waits={saves.unsaved(favKey)}
+					aria-pressed={favourite}
+				>
+					{favourite ? m.series_book_fav_on() : m.series_book_fav()}
 				</button>
 			</form>
 		</div>
@@ -223,6 +273,14 @@
 	.fav.on {
 		background: var(--accent);
 		color: var(--on-accent);
+	}
+	/* Not stored yet (waiting on the device, or failed): a dashed outline inside the cell. */
+	.fav.waits {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: -5px;
+	}
+	.fav.on.waits {
+		outline-color: var(--on-accent);
 	}
 	.fav-form,
 	.take {

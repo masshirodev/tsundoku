@@ -7,10 +7,13 @@ import {
 	saveActions,
 	notHiding,
 	partsKnown,
+	saveHeld,
 	saveKeys,
 	saves,
+	selectionFacts,
 	shelvesShown,
 	takenOff,
+	tagsShown,
 	type FailedSave
 } from '../src/lib/saves.svelte';
 import {
@@ -487,6 +490,138 @@ describe('saves that wait on the device', () => {
 		expect(saveKeys.deviceSetting('d1', 'reader.zoom')).toBe('setting:d1:reader.zoom');
 	});
 
+	it("a book's, a Work's and a TAG's keys keep the series apart, and a tag's own colon is encoded", () => {
+		expect(saveKeys.bookRating(5, 41)).toBe('book-rating:5:41');
+		expect(saveKeys.bookFav(5, 41)).toBe('book-fav:5:41');
+		expect(saveKeys.workRating(9)).toBe('work-rating:9');
+		expect(saveKeys.workFav(9)).toBe('work-fav:9');
+		expect(saveKeys.tag(5, { namespace: 'genre', value: 'Slice of life' })).toBe(
+			'tag:5:genre%3ASlice%20of%20life'
+		);
+		expect(saveKeys.tag(5, { namespace: '', value: 'isekai' })).toBe('tag:5:isekai');
+		expect(saveKeys.bookTag(5, 41, { namespace: 'artist', value: 'A:B' })).toBe(
+			'book-tag:5:41:artist%3AA%3AB'
+		);
+		// Split on `:` as every reader of the keys splits them: the series is the second part.
+		for (const k of [
+			saveKeys.bookRating(5, 41),
+			saveKeys.tag(5, { namespace: 'genre', value: 'x:y' }),
+			saveKeys.bookTag(5, 41, { namespace: 'genre', value: 'x:y' })
+		])
+			expect(k.split(':')[1]).toBe('5');
+	});
+
+	it('a band rebuilt for a book, a Work or a TAG is worded from its fields, never the tag or a title', async () => {
+		await queueSave(
+			'book-rating:5:41',
+			'/series/5?/bookRate',
+			{ form: { entry: '41', rating: '7' } },
+			{}
+		);
+		await queueSave(
+			'book-fav:5:41',
+			'/series/5?/bookFavourite',
+			{ form: { entry: '41', on: '0' } },
+			{}
+		);
+		await queueSave('work-rating:9', '/work/9?/rate', { form: { rating: '3', made: '12' } }, {});
+		await queueSave('work-fav:9', '/work/9?/favourite', { form: { on: '1', made: '12' } }, {});
+		const secret = { namespace: 'genre', value: 'Secret words' };
+		await queueSave(
+			saveKeys.tag(5, secret),
+			'/series/5?/tag',
+			{ form: { pick: 'genre:Secret words' } },
+			{}
+		);
+		await queueSave(
+			saveKeys.bookTag(5, 41, secret),
+			'/series/5?/bookUntag',
+			{ form: { entry: '41', namespace: 'genre', value: 'Secret words' } },
+			{}
+		);
+		await saves.reread();
+		const what = (k: string) => saves.bands.find((b) => b.key === k)?.what;
+		expect(what('book-rating:5:41')).toBe('RATING 7 NOT SAVED');
+		expect(what('book-fav:5:41')).toBe('UNFAV NOT SAVED');
+		expect(what('work-rating:9')).toBe('RATING 3 NOT SAVED');
+		expect(what('work-fav:9')).toBe('FAV NOT SAVED');
+		expect(what(saveKeys.tag(5, secret))).toBe('TAG ADDED · NOT SAVED');
+		expect(what(saveKeys.bookTag(5, 41, secret))).toBe('TAG TAKEN OFF · NOT SAVED');
+		for (const b of saves.bands) expect(b.what).not.toMatch(/secret/i);
+	});
+
+	it('the tags drawn are the stored ones less a waiting removal, with a waiting add after them, for that series or book alone', async () => {
+		const stored = [
+			{ namespace: 'genre', value: 'Drama' },
+			{ namespace: '', value: 'mecha' }
+		];
+		await queueSave(
+			saveKeys.tag(5, { namespace: 'genre', value: 'Drama' }),
+			'/series/5?/untag',
+			{ form: { namespace: 'genre', value: 'Drama' } },
+			{}
+		);
+		await queueSave(
+			saveKeys.tag(5, { namespace: 'genre', value: 'A: B' }),
+			'/series/5?/tag',
+			{ form: { pick: 'genre:A: B' } },
+			{}
+		);
+		// An add of a tag already stored draws it once, not twice.
+		await queueSave(
+			saveKeys.tag(5, { namespace: '', value: 'mecha' }),
+			'/series/5?/tag',
+			{ form: { pick: 'mecha' } },
+			{}
+		);
+		await queueSave(
+			saveKeys.bookTag(5, 41, { namespace: '', value: 'own' }),
+			'/series/5?/bookTag',
+			{ form: { entry: '41', pick: 'own' } },
+			{}
+		);
+		await saves.reread();
+		expect(tagsShown(5, null, stored)).toEqual([
+			{ namespace: '', value: 'mecha', waits: false },
+			{ namespace: 'genre', value: 'A: B', waits: true }
+		]);
+		expect(tagsShown(5, 41, [])).toEqual([{ namespace: '', value: 'own', waits: true }]);
+		expect(tagsShown(5, 42, [])).toEqual([]);
+		expect(tagsShown(6, null, stored)).toEqual(stored.map((t) => ({ ...t, waits: false })));
+	});
+
+	it('a held value (the readers’): stored, it raises nothing; nobody answering, it waits with its band; answered, NOT SAVED with RETRY', async () => {
+		const key = 'rating:5';
+		const band = () => ({
+			what: 'RATING 4 NOT SAVED',
+			putBackLabel: 'PUT BACK 0',
+			putBack: vi.fn()
+		});
+		const save = () => saveAction(key, '/series/5?/rate', { rating: '4' }, {});
+		vi.stubGlobal('fetch', answers({ type: 'success', status: 204 }));
+		await saveHeld({ key, save, band, done: vi.fn() });
+		expect(keys()).toEqual([]);
+		vi.stubGlobal('fetch', nobody());
+		const done = vi.fn();
+		await saveHeld({ key, save, band, done });
+		expect(saves.failed).toMatchObject([{ key, waits: true, done }]);
+		expect(saves.waits(key)).toBe(true);
+		expect([...items.keys()]).toEqual(['save:rating:5']);
+		// Answered with a failure: the waiting item is taken back, and the band is NOT SAVED's.
+		vi.stubGlobal('fetch', answers({ type: 'failure', status: 400 }));
+		await saveHeld({ key, save, band, done });
+		expect(saves.failed).toMatchObject([{ key }]);
+		expect(saves.failed[0].waits).toBeUndefined();
+		expect(saves.unsaved(key)).toBe(true);
+		expect(saves.waits(key)).toBe(false);
+		expect(items.size).toBe(0);
+		// Its RETRY with nobody answering waits instead, and says so.
+		vi.stubGlobal('fetch', nobody());
+		await saves.retry(key);
+		expect(saves.failed).toMatchObject([{ key, waits: true }]);
+		expect([...items.keys()]).toEqual(['save:rating:5']);
+	});
+
 	it('the shelves drawn are the stored ones with each waiting shelf put on or taken off, for that series alone', async () => {
 		await queueSave('shelf:5:3', '/series/5?/shelf', { form: { collection: '3', on: '1' } }, {});
 		await queueSave('shelf:5:1', '/series/5?/shelf', { form: { collection: '1', on: '0' } }, {});
@@ -648,5 +783,25 @@ describe('saves that wait on the device', () => {
 		expect([...takenOff(cards).series].sort()).toEqual([2, 6]);
 		expect([...takenOff(cards).works]).toEqual([]);
 		expect(notHiding(cards).map((c) => c.id)).toEqual([1, 3, 4, 7]);
+	});
+});
+
+describe('who may wait, for a series of a selection', () => {
+	it('the page’s hidden-ness first, else the read’s, else hidden; reveal and incognito as the screen says', () => {
+		const screen = { reveal: false, incognito: false };
+		// Drawn on the page: the page says, whatever a read brought.
+		expect(selectionFacts(false, true, screen).hidden).toBe(false);
+		expect(selectionFacts(true, false, screen).hidden).toBe(true);
+		// Not drawn (SELECT ALL's read brought it): the read says.
+		expect(selectionFacts(undefined, false, screen).hidden).toBe(false);
+		expect(selectionFacts(undefined, true, screen).hidden).toBe(true);
+		// Neither can tell: taken as hidden, so it never waits.
+		expect(selectionFacts(undefined, undefined, screen).hidden).toBe(true);
+		expect(selectionFacts(false, undefined, { reveal: true, incognito: 'yes' })).toEqual({
+			hidden: false,
+			reveal: true,
+			incognito: false
+		});
+		expect(selectionFacts(false, undefined, { incognito: true }).incognito).toBe(true);
 	});
 });

@@ -677,6 +677,14 @@ reload, SCROLL untouched, vertical Japanese's row),
   entries, and opens on the chapter being read. A book's front and back matter
   are listed under their own labels in 44px rows and never count as chapters.
 
+**The rating and FAV** (the top bar's FAV, the READING sheet's RATING, the
+end of what is downloaded and the end page) save as the image reader's do,
+through the series screen's actions and keys: on the self-hosted app one that
+got no answer waits on the device, WAITING TO SEND on the slider and FAV
+dashed, and an answered failure reads NOT SAVED ([`READER.md`](READER.md),
+"The rating and FAV, with nobody answering"; [`OFFLINE.md`](OFFLINE.md),
+"Saves on it"). A refusal is told on the next screen out of the reader.
+
 **Time left** comes from this device's reading speed (characters per minute,
 `tsundoku.text.speed`, with a page held over two minutes counted as a pause).
 It's left out until ten minutes of reading are behind it.

@@ -1981,3 +1981,640 @@ test('the library sheet stays open when a waiting FAV is replaced with the works
 	expect(stored(id).favourite).toBe(0);
 	await expect(sheet).toBeVisible();
 });
+
+// The readers' rating and FAV: the series screen's keys, posted to its
+// actions, so a value set in a reader and one set on the series screen
+// offline are one waiting item.
+
+const seriesNamed = (title: string) =>
+	sql<{ id: number }>('SELECT id FROM series WHERE title = ?', title)[0].id;
+const lastEntryOf = (id: number) =>
+	sql<{ id: number }>(
+		'SELECT id FROM entries WHERE series_id = ? ORDER BY position DESC LIMIT 1',
+		id
+	)[0].id;
+/** What a waiting save posts, read from the device: its fields, by the screens' key. */
+const waitingFields = async (page: Page) =>
+	Object.fromEntries(
+		(await queued(page))
+			.filter((i) => i.key.startsWith('save:') && !i.refused)
+			.map((i) => [i.key, (i as unknown as { body: Record<string, string> }).body])
+	);
+/** Every POST [page] makes to [match], by its form's fields. */
+function postsTo(page: Page, match: (u: URL) => boolean) {
+	const sent: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && match(new URL(r.url()))) sent.push(r.postData() ?? '');
+	});
+	return sent;
+}
+/** The image reader's end page of the series' last chapter, where it is rated. */
+async function endOf(page: Page, id: number) {
+	await page.goto(`/read/${lastEntryOf(id)}?p=last`);
+	await readerReady(page);
+	await page.waitForLoadState('networkidle');
+	const end = page.locator('[data-end-page]');
+	const vp = page.viewportSize()!;
+	await expect(async () => {
+		// A manga reads right to left: forward is a tap on the left.
+		if (!(await end.isVisible())) await page.touchscreen.tap(vp.width * 0.05, vp.height / 2);
+		await expect(end.locator('.rate-block')).toBeVisible({ timeout: 2_000 });
+	}).toPass();
+	return end;
+}
+const endLabel = (end: ReturnType<Page['locator']>) => end.locator('.rate-block .lab-top');
+
+test('the image reader: a rating and FAV made offline wait, WAITING TO SEND on the end page, and are sent when it is back online', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Sousou no Frieren');
+	const was = stored(id);
+	const end = await endOf(page, id);
+	const rating = was.rating === 6 ? 5 : 6;
+	await context.setOffline(true);
+	await end.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await end.getByRole('switch').click();
+	await expect(end.getByRole('switch')).toHaveAttribute('aria-checked', String(!was.favourite));
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual({
+			[`save:rating:${id}`]: { rating: String(rating) },
+			[`save:fav:${id}`]: { on: was.favourite ? '0' : '1' }
+		});
+	await expect(endLabel(page.locator('[data-end-page]'))).toHaveText('WAITING TO SEND');
+	await expect(end.locator('.rate-block .num')).toHaveText(String(rating));
+	await expect(end.locator('.track.waits')).toHaveCount(1);
+	expect(stored(id)).toEqual(was);
+	await context.setOffline(false);
+	await expect
+		.poll(() => stored(id), { timeout: RETRY_MS * 2 })
+		.toEqual({ rating, favourite: was.favourite ? 0 : 1 });
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	// Sent: the end page draws the stored value, unmarked.
+	await expect(endLabel(end)).not.toHaveText('WAITING TO SEND');
+	await expect(end.locator('.rate-block .num')).toHaveText(String(rating));
+	await expect(end.locator('.track.waits')).toHaveCount(0);
+	await expect(end.getByRole('switch')).toHaveAttribute('aria-checked', String(!was.favourite));
+});
+
+test('the image reader’s rating, only its POST lost, is one item with the series screen’s: a second tab’s rating replaces it, and only that is sent', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru');
+	const was = stored(id);
+	const [first, last] = was.rating === 3 ? [4, 9] : [3, 9];
+	const end = await endOf(page, id);
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	await page.route(lose, (route) => route.abort());
+	await end.getByRole('button', { name: `Rate ${first} of 10` }).click();
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual({ [`save:rating:${id}`]: { rating: String(first) } });
+	await expect(endLabel(end)).toHaveText('WAITING TO SEND');
+	expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+	const other = await context.newPage();
+	await other.route(lose, (route) => route.abort());
+	await other.goto(`/series/${id}`);
+	await other.waitForLoadState('networkidle');
+	await expect(aboutPanel(other).getByRole('button', { name: /^FAV/ })).toBeVisible();
+	await aboutPanel(other)
+		.getByRole('button', { name: `Rate ${last} of 10` })
+		.click();
+	await expect
+		.poll(() => waitingFields(other))
+		.toEqual({ [`save:rating:${id}`]: { rating: String(last) } });
+	const sent = [...[page, other].map((p) => postsTo(p, lose))];
+	await page.unroute(lose);
+	await other.unroute(lose);
+	await expect.poll(() => stored(id).rating, { timeout: RETRY_MS * 2 }).toBe(last);
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	expect(sent.flat()).toHaveLength(1);
+	expect(sent.flat()[0]).toMatch(new RegExp(`name="rating"\\r\\n\\r\\n${last}\\r\\n`));
+	// The reader, read again once it went, draws what the workstation has.
+	await expect(end.locator('.rate-block .num')).toHaveText(String(last));
+	await expect(endLabel(end)).not.toHaveText('WAITING TO SEND');
+	await other.close();
+});
+
+test('the text reader: FAV made offline waits, and the next open sends it after the app was closed', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Honzuki no Gekokujou');
+	const was = stored(id).favourite;
+	await page.goto(`/read/${firstEntry('Honzuki no Gekokujou')}`);
+	await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+	await page.waitForLoadState('networkidle');
+	const fav = page.locator('header button.fav');
+	await expect(async () => {
+		const v = page.viewportSize()!;
+		if (!(await fav.isVisible())) await page.mouse.click(v.width / 2, 30);
+		await expect(fav).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+	await context.setOffline(true);
+	await fav.click();
+	await expect(fav).toHaveAttribute('aria-pressed', String(!was));
+	await expect(fav).toHaveClass(/waits/);
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual({ [`save:fav:${id}`]: { on: was ? '0' : '1' } });
+	await page.close();
+	await context.setOffline(false);
+	const next = await context.newPage();
+	await next.goto('/settings');
+	await expect.poll(() => stored(id).favourite, { timeout: RETRY_MS * 2 }).toBe(was ? 0 : 1);
+	await expect.poll(() => savesWaiting(next)).toEqual([]);
+});
+
+test('a rating from the reader refused after it waited is told by the next screen out of the reader, once', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Dungeon Meshi');
+	const was = stored(id);
+	const rating = was.rating === 2 ? 1 : 2;
+	const end = await endOf(page, id);
+	await context.setOffline(true);
+	await end.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await expect(endLabel(end)).toHaveText('WAITING TO SEND');
+	// The workstation answers the resend as for a series deleted or hidden since.
+	const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	await page.route(rate, (route) => route.fulfill({ status: 404, body: '' }));
+	await context.setOffline(false);
+	await expect
+		.poll(async () => (await queued(page)).map((i) => [i.key, i.refused]), {
+			timeout: RETRY_MS * 2
+		})
+		.toEqual([[`save:rating:${id}`, 'gone']]);
+	// The reader has no band: the refusal waits on the device to be told.
+	await expect(saveBands(page)).toHaveCount(0);
+	await page.unroute(rate);
+	await page.goto('/');
+	const told = saveBands(page).filter({ hasText: 'NOT SAVED · THE SERIES IS GONE OR HIDDEN' });
+	await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/);
+	await told.getByRole('button', { name: 'OK' }).click();
+	await expect(told).toHaveCount(0);
+	await expect.poll(() => queued(page)).toEqual([]);
+	expect(stored(id)).toEqual(was);
+});
+
+test('incognito, the reader’s rating with no answer leaves nothing waiting and says NOT SAVED', async ({
+	page,
+	context
+}) => {
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	const id = seriesNamed('Sousou no Frieren');
+	const was = stored(id);
+	const rating = was.rating === 4 ? 3 : 4;
+	const end = await endOf(page, id);
+	const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	const sent = postsTo(page, rate);
+	await page.route(rate, (route) => route.abort());
+	await end.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await expect(endLabel(end)).toHaveText('NOT SAVED');
+	// Pressed, and not dropped: the POST left, and nothing was kept.
+	expect(sent).toHaveLength(1);
+	await page.waitForTimeout(300);
+	expect(await queued(page)).toEqual([]);
+	expect(stored(id)).toEqual(was);
+	await context.clearCookies({ name: 'tsundoku_incognito' });
+});
+
+// A book's own rating and FAV, in a series of books: the book sheet's and the
+// reader's are one field, `book-rating:<series>:<entry>`.
+
+function setRootHidden(series: number, v: number) {
+	const db = new Database(dbPath);
+	try {
+		db.prepare(
+			'UPDATE roots SET hidden = ? WHERE id = (SELECT root_id FROM series WHERE id = ?)'
+		).run(v, series);
+	} finally {
+		db.close();
+	}
+}
+const bookStored = (entry: number) =>
+	sql<{ rating: number; favourite: number }>(
+		'SELECT rating, favourite FROM entries WHERE id = ?',
+		entry
+	)[0];
+
+test('a book rated on its sheet with nobody answering, then in the reader, is one waiting item, its tile drawing it, and only the last is sent', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	// The seed's one series of books sits in a hidden folder, and a hidden series leaves nothing.
+	setRootHidden(id, 0);
+	try {
+		const book = lastEntryOf(id);
+		const was = bookStored(book);
+		const [first, last] = was.rating === 3 ? [4, 5] : [3, 5];
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookRate';
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		const books = page.getByRole('region', { name: 'Books' });
+		const tile = books.getByRole('button', { name: /Festival Duty/ });
+		await tile.click({ button: 'right' });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		await sheet.getByRole('button', { name: `Rate ${first} of 10` }).click();
+		const key = `save:book-rating:${id}:${book}`;
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), rating: String(first) } });
+		await expect(sheet.locator('.lab-top')).toHaveText('WAITING TO SEND');
+		await expect(sheet.getByRole('button', { name: `Rate ${first} of 10` })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		await expect(tile.getByRole('img', { name: `Rated ${first} of 10` })).toBeVisible();
+		// The reader of the same book: the same field, so one item, the later value.
+		const end = await endOf(page, id);
+		await expect(end.locator('.rate-block .num')).toHaveText(String(first));
+		await expect(endLabel(end)).toHaveText('WAITING TO SEND');
+		await end.getByRole('button', { name: `Rate ${last} of 10` }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), rating: String(last) } });
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await expect.poll(() => bookStored(book).rating, { timeout: RETRY_MS * 2 }).toBe(last);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toMatch(new RegExp(`name="rating"\\r\\n\\r\\n${last}\\r\\n`));
+		// The series is not rated by its book.
+		expect(stored(id).rating).toBe(0);
+	} finally {
+		setRootHidden(id, 1);
+	}
+});
+
+// The Work screen's RATING and FAV: every part at once, posting the Work's
+// moment of making, under the Work's own keys.
+
+test('the Work screen: RATING with nobody answering waits, and once the Work was made again it is refused and told once', async ({
+	page
+}) => {
+	const work = sql<{ id: number; made: number }>(
+		'SELECT id, created_at AS made FROM works ORDER BY id LIMIT 1'
+	)[0];
+	const parts = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series WHERE work_id = ? ORDER BY position',
+		work.id
+	).map((p) => p.id);
+	const before = parts.map((p) => stored(p).rating);
+	expect(new Set(before).size).toBe(1);
+	const rating = before[0] === 6 ? 7 : 6;
+	const setMade = (made: number) => {
+		const db = new Database(dbPath);
+		try {
+			db.prepare('UPDATE works SET created_at = ? WHERE id = ?').run(made, work.id);
+		} finally {
+			db.close();
+		}
+	};
+	const rate = (u: URL) => u.pathname === `/work/${work.id}` && u.search === '?/rate';
+	try {
+		await page.route(rate, (route) => route.abort());
+		await page.goto(`/work/${work.id}`);
+		await page.waitForLoadState('networkidle');
+		const row = page.locator('.rrow');
+		await row.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({
+				[`save:work-rating:${work.id}`]: { made: String(work.made), rating: String(rating) }
+			});
+		await expect(row.locator('.lab-top')).toHaveText('WAITING TO SEND');
+		await expect(row.locator('.num')).toHaveText(String(rating));
+		// No error page: the screen and its cells are still there.
+		await expect(row.getByRole('button', { name: /^FAV/ })).toBeVisible();
+		// The Work under this id is made again: its moment no longer matches.
+		setMade(work.made + 1);
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && rate(new URL(r.url()))) asked++;
+		});
+		await page.unroute(rate);
+		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		expect(asked).toBe(1);
+		expect(parts.map((p) => stored(p).rating)).toEqual(before);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect(told).toHaveCount(0);
+		await expect.poll(() => queued(page)).toEqual([]);
+		expect(asked).toBe(1);
+	} finally {
+		setMade(work.made);
+	}
+	// A part hidden, reveal off: the page sees some parts, its cells are off, and nothing can wait.
+	setHidden(parts[0], 1);
+	try {
+		await page.goto(`/work/${work.id}`);
+		await page.waitForLoadState('networkidle');
+		await expect(page.locator('.rrow').getByRole('button', { name: /^FAV/ })).toBeDisabled();
+		await expect(page.locator('.rrow .rs-form button').first()).toBeDisabled();
+	} finally {
+		setHidden(parts[0], 0);
+	}
+});
+
+// DETAILS' shelves line and TAGS: what the EDIT sheet leaves waiting is drawn
+// there too, dashed; a TAG is an item per tag, and one that only undoes what
+// waits leaves nothing.
+
+const details = (page: Page, label: RegExp) =>
+	page.locator('.panel .row:visible', { has: page.locator('.label', { hasText: label }) });
+async function openDetails(page: Page, id: number) {
+	await page.goto(`/series/${id}`);
+	await page.waitForLoadState('networkidle');
+	const fold = page.locator('[data-row="details"]');
+	if (await fold.isVisible())
+		await expect(async () => {
+			if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+			await expect(fold).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+		}).toPass();
+	await expect(details(page, /^TAGS$/)).toHaveCount(1);
+}
+const tagsOf = (id: number) =>
+	sql<{ t: string }>(
+		`SELECT t.namespace || ':' || t.value AS t FROM series_tags st JOIN tags t ON t.id = st.tag_id
+		 WHERE st.series_id = ? ORDER BY t`,
+		id
+	).map((r) => r.t);
+
+test('DETAILS’ shelves line draws a shelf the SHELVES sheet left waiting, dashed, until it is sent', async ({
+	page
+}) => {
+	const id = ratedSolo(5);
+	const shelf = shelfNamed('Details line', true);
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await page.route(lose, (route) => route.abort());
+	await openDetails(page, id);
+	const line = details(page, /^SHELVES$/);
+	await expect(line.locator('.chip', { hasText: 'Details line' })).toHaveCount(0);
+	await line.getByRole('button', { name: 'EDIT', exact: true }).click();
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	await sheet.getByRole('checkbox', { name: /Details line/ }).click();
+	await expect
+		.poll(async () => (await savesWaiting(page)).filter((k) => k.startsWith('save:shelf:')))
+		.toEqual([`save:shelf:${id}:${shelf}`]);
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeHidden();
+	const drawn = line.locator('.chip', { hasText: 'Details line' });
+	await expect(drawn).toHaveClass(/waits/);
+	// After a reload too: it is read from the device.
+	await page.reload();
+	await page.waitForLoadState('networkidle');
+	await expect(drawn).toHaveClass(/waits/);
+	await page.unroute(lose);
+	await expect.poll(() => onShelf(id, shelf), { timeout: RETRY_MS * 2 }).toBe(true);
+	await expect(drawn).not.toHaveClass(/waits/);
+	await expect(drawn).toHaveCount(1);
+});
+
+test('TAGS with nobody answering: an add waits, drawn on DETAILS; one added then taken off leaves nothing and sends nothing', async ({
+	page
+}) => {
+	const id = ratedSolo(6);
+	const before = tagsOf(id);
+	const lose = (u: URL) =>
+		u.pathname === `/series/${id}` && (u.search === '?/tag' || u.search === '?/untag');
+	await page.route(lose, (route) => route.abort());
+	await openDetails(page, id);
+	const line = details(page, /^TAGS$/);
+	await line.getByRole('button', { name: 'EDIT', exact: true }).click();
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	const field = sheet.getByRole('textbox', { name: 'Add a tag, as namespace:value' });
+	for (const raw of ['genre:waiting kept', 'genre:waiting dropped']) {
+		await field.fill(raw);
+		await field.press('Enter');
+		await expect(field).toHaveValue('');
+	}
+	const kept = `save:tag:${id}:${encodeURIComponent('genre:waiting kept')}`;
+	const dropped = `save:tag:${id}:${encodeURIComponent('genre:waiting dropped')}`;
+	await expect
+		.poll(async () => waitingFields(page))
+		.toEqual({
+			[kept]: { pick: 'genre:waiting kept' },
+			[dropped]: { pick: 'genre:waiting dropped' }
+		});
+	const chipOf = (v: string) => sheet.locator('form.chip', { hasText: v });
+	await expect(chipOf('waiting kept')).toHaveClass(/waits/);
+	await expect(chipOf('waiting dropped')).toHaveClass(/waits/);
+	// The ✕ of a tag drawn only because its add waits: nothing is left to send.
+	await sheet.getByRole('button', { name: 'Remove genre:waiting dropped' }).click();
+	await expect(chipOf('waiting dropped')).toHaveCount(0);
+	await expect.poll(async () => Object.keys(await waitingFields(page))).toEqual([kept]);
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeHidden();
+	const drawn = line.getByRole('link', { name: 'waiting kept' });
+	await expect(drawn).toHaveClass(/waits/);
+	await expect(line.getByRole('link', { name: 'waiting dropped' })).toHaveCount(0);
+	// No error page at any press.
+	await expect(line).toBeVisible();
+	const sent = postsTo(page, lose);
+	await page.unroute(lose);
+	await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+	expect(tagsOf(id)).toEqual([...before, 'genre:waiting kept'].sort());
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toMatch(/name="pick"\r\n\r\ngenre:waiting kept\r\n/);
+	await expect(drawn).not.toHaveClass(/waits/);
+});
+
+const bookTags = (entry: number) =>
+	sql<{ t: string }>(
+		`SELECT t.namespace || ':' || t.value AS t FROM entry_tags et JOIN tags t ON t.id = et.tag_id
+		 WHERE et.entry_id = ? ORDER BY t`,
+		entry
+	).map((r) => r.t);
+function tagBook(series: number, entry: number, namespace: string, value: string) {
+	const db = new Database(dbPath);
+	try {
+		const tag = Number(
+			(
+				db
+					.prepare(
+						`INSERT INTO tags (namespace, value) VALUES (?, ?)
+						 ON CONFLICT (namespace, value) DO UPDATE SET value = excluded.value RETURNING id`
+					)
+					.get(namespace, value) as { id: number }
+			).id
+		);
+		db.prepare('INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)').run(entry, tag);
+		db.prepare('INSERT OR IGNORE INTO series_tags (series_id, tag_id) VALUES (?, ?)').run(
+			series,
+			tag
+		);
+	} finally {
+		db.close();
+	}
+}
+
+test('a book’s TAG taken off with nobody answering waits under the book; put back, nothing waits; taken off again, it is sent', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	setRootHidden(id, 0);
+	try {
+		const book = lastEntryOf(id);
+		tagBook(id, book, 'tag', 'e2e-book-off');
+		const lose = (u: URL) =>
+			u.pathname === `/series/${id}` && (u.search === '?/bookTag' || u.search === '?/bookUntag');
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		const books = page.getByRole('region', { name: 'Books' });
+		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
+		await page
+			.getByRole('dialog', { name: /Festival Duty/ })
+			.getByRole('button', { name: 'TAGS' })
+			.click();
+		const tags = page.getByRole('dialog', { name: 'Book tags' });
+		const chipOf = tags.locator('form.chip', { hasText: 'e2e-book-off' });
+		await expect(chipOf).toBeVisible();
+		const key = `save:book-tag:${id}:${book}:${encodeURIComponent('tag:e2e-book-off')}`;
+		const off = { entry: String(book), namespace: 'tag', value: 'e2e-book-off' };
+		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		await expect(chipOf).toHaveCount(0);
+		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
+		// Put back while its removal waits, and stored: nothing is left to send.
+		const field = tags.getByRole('textbox', { name: /Add a tag/ });
+		await field.fill('tag:e2e-book-off');
+		await field.press('Enter');
+		await expect(field).toHaveValue('');
+		await expect(chipOf).toBeVisible();
+		await expect(chipOf).not.toHaveClass(/waits/);
+		await expect.poll(() => waitingFields(page)).toEqual({});
+		// Taken off again: it waits, and is the one sent.
+		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+		expect(bookTags(book)).not.toContain('tag:e2e-book-off');
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toMatch(/name="value"\r\n\r\ne2e-book-off\r\n/);
+	} finally {
+		setRootHidden(id, 1);
+	}
+});
+
+// The bulk bar's RATE, FAV and plain HIDE (`?/bulk`): the press posts once;
+// nobody answering, it waits as one item per series, each the tile's own
+// one-series request.
+
+/** Two visible, rated comics in no Work, by id from the [n]th: none of `ratedSolo`'s. */
+const bulkPair = (n: number) =>
+	sql<{ id: number }>(
+		`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind IN ('manga', 'manhwa', 'doujin')
+		AND s.rating > 0 AND s.id NOT IN (SELECT series_id FROM work_series)
+		ORDER BY s.id LIMIT 2 OFFSET ?`,
+		n
+	).map((r) => r.id);
+async function selectAll(page: Page, n: number) {
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	for (const t of await page.locator('.grid .tile').all()) await t.click();
+	await expect(page.getByText(`${n} SELECTED`)).toBeVisible();
+}
+const bar = (page: Page) => page.getByRole('toolbar', { name: 'Selection actions' });
+
+test('the bulk bar: RATE and FAV over two series with nobody answering wait as one item each, the tiles drawing them, and are sent', async ({
+	page
+}) => {
+	const ids = bulkPair(0);
+	expect(ids).toHaveLength(2);
+	const before = ids.map(stored);
+	const rating = before.some((b) => b.rating === 7) ? 9 : 7;
+	await openShelfOf(page, ids, 'Bulk rate');
+	const lose = libraryPost('bulk|rate|favourite');
+	await page.route(lose, (route) => route.abort());
+	await selectAll(page, 2);
+	await bar(page)
+		.getByRole('button', { name: `Rate ${rating} of 10` })
+		.click();
+	await bar(page).getByRole('button', { name: 'FAV', exact: true }).click();
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual(
+			Object.fromEntries(
+				ids.flatMap((id) => [
+					[`save:rating:${id}`, { id: String(id), rating: String(rating) }],
+					[`save:fav:${id}`, { id: String(id), on: '1' }]
+				])
+			)
+		);
+	// No error page: the bar and the tiles are still there, each drawing the waiting rating.
+	await expect(bar(page)).toBeVisible();
+	for (const t of await page.locator('.grid .tile').all())
+		await expect(t.getByRole('img')).toHaveAttribute('aria-label', `Rated ${rating} of 10`);
+	expect(ids.map(stored)).toEqual(before);
+	const sent = postsTo(page, lose);
+	await page.unroute(lose);
+	await expect
+		.poll(() => ids.map(stored), { timeout: RETRY_MS * 2 })
+		.toEqual(ids.map(() => ({ rating, favourite: 1 })));
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	// Four one-series sends, none of them `?/bulk`.
+	expect(sent).toHaveLength(4);
+	expect(sent.every((b) => (b.match(/name="id"/g) ?? []).length === 1)).toBe(true);
+	await expect(saveBands(page)).toHaveCount(0);
+});
+
+test('the bulk bar: a plain HIDE over two series with nobody answering takes both tiles off at once, and is sent as two', async ({
+	page
+}) => {
+	const ids = bulkPair(2);
+	expect(ids).toHaveLength(2);
+	await openShelfOf(page, ids, 'Bulk hide');
+	const lose = libraryPost('bulk|hide');
+	await page.route(lose, (route) => route.abort());
+	try {
+		await selectAll(page, 2);
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		await expect(page.locator('.grid .tile')).toHaveCount(0);
+		await expect
+			.poll(async () => (await savesWaiting(page)).sort())
+			.toEqual(ids.map((id) => `save:hide:${id}`).sort());
+		expect(ids.map(hiddenNow)).toEqual([0, 0]);
+		await page.unroute(lose);
+		await expect.poll(() => ids.map(hiddenNow), { timeout: RETRY_MS * 2 }).toEqual([1, 1]);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+	} finally {
+		for (const id of ids) setHidden(id, 0);
+	}
+});
+
+test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under reveal as it must', async ({
+	page
+}) => {
+	const ids = bulkPair(2);
+	for (const id of ids) setHidden(id, 1);
+	try {
+		await command(page, '/reveal');
+		await openShelfOf(page, ids, 'Bulk unhide');
+		const lose = libraryPost('bulk');
+		await page.route(lose, (route) => route.abort());
+		await selectAll(page, 2);
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+		});
+		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
+		await expect.poll(() => asked).toBe(1);
+		// The failure it keeps is the base's: SvelteKit's error page, drawn once
+		// the press has settled, and only then is the device read.
+		await expect(page.getByText('Something went wrong on this screen.')).toBeVisible();
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(ids.map(hiddenNow)).toEqual([1, 1]);
+	} finally {
+		for (const id of ids) setHidden(id, 0);
+	}
+});

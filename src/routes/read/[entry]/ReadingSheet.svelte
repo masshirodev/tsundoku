@@ -38,6 +38,8 @@
 		keptZoom = 1,
 		doublePage = false,
 		rating,
+		ratingUnsaved = false,
+		ratingWaits = false,
 		blocks = null,
 		onblocks = () => undefined,
 		onmode,
@@ -76,6 +78,12 @@
 		/** The screen shows a double page, whose zoom is its own (doc/READER.md, "Zoom"). */
 		doublePage?: boolean;
 		rating: number;
+		/**
+		 * The rating is not stored: NOT SAVED, or, with `ratingWaits`, WAITING
+		 * TO SEND while it waits on the device (doc/OFFLINE.md, "Saves on it").
+		 */
+		ratingUnsaved?: boolean;
+		ratingWaits?: boolean;
 		/** A Japanese series: when its text blocks are outlined (doc/JAPANESE.md). Null hides the row. */
 		blocks?: BlocksShown | null;
 		onblocks?: (b: BlocksShown) => void;
@@ -429,7 +437,14 @@
 		</div>
 
 		<!-- Ratings out of 10: the blocky slider, as on the series screen. -->
-		<RatingSlider value={rating} borderTop={false} fontSize={15} onchange={onrate} />
+		<RatingSlider
+			value={rating}
+			borderTop={false}
+			fontSize={15}
+			unsaved={ratingUnsaved}
+			waits={ratingWaits}
+			onchange={onrate}
+		/>
 		<!-- ALL SETTINGS →: the page, at this sheet's section (readerSheet). -->
 		<a class="all-settings" href="{resolve('/settings')}?section=images"
 			><span>ALL SETTINGS →</span><span class="n">DEFAULTS, AND WHAT EACH ROW KEEPS</span></a

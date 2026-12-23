@@ -25,6 +25,8 @@
 		workKinds,
 		workRating
 	} from '$lib/library/works';
+	import { page } from '$app/state';
+	import { formFields, formSave, saveKeys, saves } from '$lib/saves.svelte';
 	import AddSeriesSheet from './AddSeriesSheet.svelte';
 	import Run from './Run.svelte';
 	import type { TakeOutFacts, AddFacts, WorkPartRow } from '$lib/server/works';
@@ -45,6 +47,47 @@
 	);
 	const rating = $derived(workRating(parts, data.total));
 	const fav = $derived(workFavourite(parts, data.total));
+	/**
+	 * RATING and FAV waiting on the device to be sent (doc/WORKS.md, "A
+	 * Work's rating and FAV"), under the Work's own keys: drawn over the
+	 * parts', dashed, so a second tap sends the next value, not the same.
+	 */
+	const ratingKey = $derived(saveKeys.workRating(work.id));
+	const favKey = $derived(saveKeys.workFav(work.id));
+	const ratingWaiting = $derived(saves.waitingValue(ratingKey));
+	const favWaiting = $derived(saves.waitingValue(favKey));
+	const ratingShown = $derived(ratingWaiting ? Number(ratingWaiting.rating) : rating.shown);
+	const favOn = $derived(favWaiting ? favWaiting.on === '1' : fav.value === true);
+	/**
+	 * Who may leave a save waiting on this device: never a Work with a part
+	 * hidden (one this read can't see counts, and a partial read has its cells
+	 * off anyway), reveal or incognito.
+	 */
+	const saveFacts = () => ({
+		hidden: parts.length < data.total || parts.some((p) => p.hidden),
+		reveal: data.reveal === true,
+		incognito: page.data.incognito === true
+	});
+	/**
+	 * RATING or FAV, settled before `update`, which would put the error page
+	 * up for a POST nobody answered: one that waits on the device skips it. It
+	 * posts the Work's `made`, so one sent after the Work was made again, or
+	 * after its parts came to differ, is refused and told.
+	 */
+	const saving =
+		(key: () => string, action: string): SubmitFunction =>
+		({ formData }) => {
+			const fields = formFields(formData);
+			const url = `${resolve('/work/[id]', { id: String(work.id) })}?/${action}`;
+			const facts = saveFacts();
+			const settle = formSave(key());
+			return async ({ result, update }) => {
+				if ((await settle(result, url, fields, facts)) === 'queued') return;
+				await update();
+			};
+		};
+	const rated = saving(() => ratingKey, 'rate');
+	const favoured = saving(() => favKey, 'favourite');
 	// A read that sees only some parts (reveal off, a hidden part): its numbers
 	// are the visible parts', so FAV draws no `N OF M` and the panel's place no
 	// `PART n OF m` (a `1 OF 1` reads as the whole Work). The place's `n` stays
@@ -308,10 +351,12 @@
 
 				<!-- RATING and FAV are the parts', set together while they agree (doc/WORKS.md). -->
 				<div class="rrow">
-					<form method="POST" action="?/rate" use:enhance class="rs-form">
+					<form method="POST" action="?/rate" use:enhance={rated} class="rs-form">
 						<input type="hidden" name="made" value={work.createdAt} />
 						<RatingSlider
-							value={rating.shown}
+							value={ratingShown}
+							unsaved={saves.unsaved(ratingKey)}
+							waits={saves.waits(ratingKey)}
 							label={rating.settable || (partial && visibleSame) ? 'RATING' : 'PARTS DIFFER'}
 							name="rating"
 							height={64}
@@ -324,15 +369,16 @@
 							disabled={!rating.settable}
 						/>
 					</form>
-					<form method="POST" action="?/favourite" use:enhance class="fav-form">
-						<input type="hidden" name="on" value={fav.value ? '0' : '1'} />
+					<form method="POST" action="?/favourite" use:enhance={favoured} class="fav-form">
+						<input type="hidden" name="on" value={favOn ? '0' : '1'} />
 						<input type="hidden" name="made" value={work.createdAt} />
 						<button
 							type="submit"
 							class="fav"
-							class:on={fav.value === true}
+							class:on={favOn}
+							class:waits={saves.unsaved(favKey)}
 							disabled={!fav.settable}
-							aria-pressed={fav.value === true}
+							aria-pressed={favOn}
 							>FAV{#if fav.value === null && !partial}
 								<span class="n">{fav.count} OF {fav.of}</span>
 							{/if}</button
@@ -704,6 +750,14 @@
 	.fav.on {
 		background: var(--accent);
 		color: var(--on-accent);
+	}
+	/* Not stored yet (waiting on the device): a dashed outline inside the cell. */
+	.fav.waits {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: -5px;
+	}
+	.fav.on.waits {
+		outline-color: var(--on-accent);
 	}
 	.fav:disabled {
 		opacity: 0.5;

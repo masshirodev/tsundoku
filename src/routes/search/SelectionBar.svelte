@@ -30,7 +30,7 @@
 	import ShelfPicker from '../ShelfPicker.svelte';
 	import { page } from '$app/state';
 	import { forget } from '$lib/cache/sweep';
-	import { saves } from '$lib/saves.svelte';
+	import { formSaves, saveKeys, saves, selectionFacts, type SaveItem } from '$lib/saves.svelte';
 
 	/**
 	 * The selection's bulk bar and the sheets its cells open: the one bar
@@ -345,8 +345,58 @@
 		}
 		formData.delete('id');
 		for (const id of selected) formData.append('id', String(id));
-		return bulkAnswer(input);
+		const waits = bulkWaits(submitter, doing, [...selected]);
+		const answer = await bulkAnswer(input);
+		if (!waits) return answer;
+		return async (opts) => {
+			if ((await waits(opts.result)) === 'queued') {
+				if (doing === 'hide') await hidWaiting();
+				return;
+			}
+			return answer ? answer(opts) : opts.update();
+		};
 	};
+
+	/**
+	 * RATE, FAV and the plain HIDE over the selection (`?/bulk`), on the
+	 * self-hosted app with nobody answering, wait on the device as one item per
+	 * series (doc/OFFLINE.md, "Saves on it"), each the tile's own one-series
+	 * request: `/?/rate`, `/?/favourite` (`on: 1`; the bar's FAV only sets it)
+	 * and `/?/hide`, which call the same setters `?/bulk` does, so the split
+	 * ends where the press ends (`tests/saves-bulk-db.spec.ts`). The tile's
+	 * actions, not `/?/bulk`, because every reader of a waiting value reads the
+	 * tile's fields: `favShown` reads `on`, `ratingShown` reads `rating`. The
+	 * press still posts once, as it always did; all wait or none
+	 * (`formSaves`). UNHIDE, REFRESH, FOLD and `?/showAll` never wait.
+	 */
+	function bulkWaits(
+		submitter: HTMLElement | null,
+		doing: string,
+		ids: number[]
+	): ((result: Parameters<ReturnType<typeof formSaves>>[0]) => Promise<unknown>) | null {
+		const rating =
+			submitter instanceof HTMLButtonElement && submitter.name === 'rating'
+				? submitter.value
+				: null;
+		const one = (key: (id: number) => string, url: string, f: (id: number) => object) =>
+			ids.map((id): SaveItem => ({
+				key: key(id),
+				url,
+				fields: { id: String(id), ...f(id) } as Record<string, string>,
+				facts: waitFacts(id)
+			}));
+		const items =
+			rating !== null
+				? one(saveKeys.rating, '/?/rate', () => ({ rating }))
+				: doing === 'fav'
+					? one(saveKeys.fav, '/?/favourite', () => ({ on: '1' }))
+					: doing === 'hide'
+						? one(saveKeys.hide, '/?/hide', () => ({ on: '1' }))
+						: null;
+		if (!items) return null;
+		const settle = formSaves(items.map((i) => i.key));
+		return (result) => settle(result, items);
+	}
 	/**
 	 * GROUP opens only on the whole selection: its rows are taken once, on
 	 * open, from the facts, and its success ends SELECT, so a series still
@@ -463,15 +513,11 @@
 	});
 
 	/**
-	 * Who may leave a save waiting on this device, per selected series, taken
-	 * at the press: never a hidden series, reveal or incognito. A series whose
-	 * hidden-ness the bar can't tell is taken as hidden, so it never waits.
+	 * Who may leave a save waiting on this device, per selected series
+	 * (`selectionFacts`): the page's hidden-ness, else SELECT ALL's read (as
+	 * `allHidden` reads it), else taken as hidden.
 	 */
-	const waitFacts = (id: number) => ({
-		hidden: hiddenOf(id) !== false,
-		reveal: page.data.reveal === true,
-		incognito: page.data.incognito === true
-	});
+	const waitFacts = (id: number) => selectionFacts(hiddenOf(id), facts.get(id)?.hidden, page.data);
 
 	/**
 	 * HIDE ALL or TAKE OUT got no answer and waits on the device

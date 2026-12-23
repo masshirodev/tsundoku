@@ -421,6 +421,30 @@ The library tile's FAV and rating (`src/routes/+page.svelte`) run on the same
 queue, with the same `fav:<id>`/`rating:<id>` keys, so a tile tap and a
 series-screen tap on one series wait for each other too.
 
+**A book's rating and FAV** in a series of books, on its sheet
+(`BookSheet.svelte`), wait the same way under their own keys,
+`book-rating:<series>:<entry>` and `book-fav:<series>:<entry>`, which the
+readers' end page and top bar use for that book too: a value set on the sheet
+offline and then in the reader is one waiting item, the last. The sheet draws
+the waiting value dashed, its rating label WAITING TO SEND, and the books grid
+draws it on the book's tile (`BookGrid.svelte`), from the device, after a
+reload too. The tile has no dashed mark of its own: `BookTile` draws a value,
+not whether it is stored. These two forms post one at a time per field through
+`formSave`, as the shelves rows do, not through the series' turns.
+
+**DETAILS' SHELVES line and TAGS** draw what waits too, read from the device
+as the EDIT sheet reads it: the shelves line is `shelvesShown` (a shelf a row
+or the band's chip left waiting drawn on, dashed; one taken off left out), and
+TAGS is `tagsShown`, the stored tags less a removal waiting, with an add
+waiting underlined dashed. The EDIT sheet's TAGS (the series', and a book's
+from its sheet) wait with nobody answering, one item per tag,
+`tag:<series>:<tag>` or `book-tag:<series>:<entry>:<tag>`, the tag
+percent-encoded, posting what the action stores (`pick` for an add; the
+namespace and value for a ✕). A press that only undoes what waits leaves
+nothing: the ✕ of a tag drawn only because its add waits, or a tag added
+back whose removal waits and that is stored ([`OFFLINE.md`](OFFLINE.md),
+"One item per field"). A waiting tag's chip in the sheet is dashed.
+
 Tested in `tests/series-domain.spec.ts` (the queue: order, three taps,
 failures, independence, a tap during the reload, a turn ending queued), `tests/series-flow.e2e.ts`
 (two FAV taps and three rating taps with the first save held, a lost first

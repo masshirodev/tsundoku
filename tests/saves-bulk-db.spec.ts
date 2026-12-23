@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 // "Saves on it"; `formSaves` in saves.svelte.ts). That is only right if the
 // split sends end where the one press would have, and if each sent twice (a
 // pass cut after the workstation took it) ends there too. These cases post to
-// the library's own actions, as the outbox's pass does.
+// the library's own actions, as the outbox's pass does. The later cases post
+// what other screens queue to their own actions: one item sent after another
+// ends where the workstation decides, and one sent twice ends where it ends
+// once.
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -137,5 +140,212 @@ describe('a press over several series, split into one save each', () => {
 		expect(inAWork(r.before, left)).toBe(true);
 		expect(inAWork(r.once, left)).toBe(false);
 		expect(hiddenIn(r.once, left)).toBe(0);
+	});
+});
+
+// ---- saves the screens queue, sent to their own actions as the outbox sends ---
+
+const seriesScreen = await import('../src/routes/series/[id]/+page.server');
+const workScreen = await import('../src/routes/work/[id]/+page.server');
+
+type Answer = { status?: number; data?: Record<string, unknown> } & Record<string, unknown>;
+
+/** An action called as SvelteKit calls it, with the fields a queued item carries. */
+async function send(
+	action: unknown,
+	fields: Record<string, string | string[]>,
+	params: Record<string, string> = {}
+): Promise<Answer> {
+	const body = new FormData();
+	for (const [k, v] of Object.entries(fields))
+		for (const one of Array.isArray(v) ? v : [v]) body.append(k, one);
+	const request = new Request('http://localhost/', { method: 'POST', body });
+	return (await (action as (e: unknown) => Promise<Answer>)({
+		request,
+		params,
+		url: new URL('http://localhost/'),
+		cookies: { get: () => undefined }
+	})) as Answer;
+}
+
+/** Every series' rating, FAV and hidden flag, by id. */
+function marks() {
+	return getDb().prepare(`SELECT id, rating, favourite, hidden FROM series ORDER BY id`).all() as {
+		id: number;
+		rating: number;
+		favourite: number;
+		hidden: number;
+	}[];
+}
+
+/**
+ * What `?/bulk` over the picked series leaves (rolled back), then what the
+ * bar's split leaves -- one `/?/<action>` per series, as `bulkWaits` in
+ * SelectionBar.svelte queues them -- once and sent again.
+ */
+async function bulkBothWays(
+	bulk: Record<string, string>,
+	split: { action: 'rate' | 'favourite' | 'hide'; fields: Record<string, string> }
+) {
+	const db = getDb();
+	const [a, b, c, d] = loose();
+	works.createWork({ seriesIds: [a, b], name: 'Two', now: NOW });
+	// Two loose series and one part of a Work of two, the shape the bar's own
+	// cells post (`?/bulk` is reached with a part too, by a press made before
+	// the Work was).
+	const picked = [c, d, a];
+	const before = marks();
+	let once: ReturnType<typeof marks>;
+	db.exec('BEGIN');
+	try {
+		await send(library.bulk, { ...bulk, id: picked.map(String) });
+		once = marks();
+	} finally {
+		db.exec('ROLLBACK');
+	}
+	expect(marks()).toEqual(before);
+	for (const id of picked) await send(library[split.action], { ...split.fields, id: String(id) });
+	const apart = marks();
+	for (const id of picked) await send(library[split.action], { ...split.fields, id: String(id) });
+	return { picked, before, once: once!, apart, twice: marks(), others: [b] };
+}
+
+const library = actions as Record<string, unknown>;
+const markOf = (list: ReturnType<typeof marks>, id: number) => list.find((r) => r.id === id)!;
+
+describe("the bar's RATE, FAV and plain HIDE, split into one save per series", () => {
+	it('RATE over two loose series and a Work’s part ends where ?/bulk ends, sent twice too', async () => {
+		const r = await bulkBothWays({ rating: '7' }, { action: 'rate', fields: { rating: '7' } });
+		expect(r.apart).toEqual(r.once);
+		expect(r.twice).toEqual(r.once);
+		expect(r.picked.map((id) => markOf(r.once, id).rating)).toEqual([7, 7, 7]);
+		// The part's Work-mate is left as it was: the bar rates what was picked.
+		expect(markOf(r.once, r.others[0]).rating).toBe(markOf(r.before, r.others[0]).rating);
+	});
+
+	it('FAV over two loose series and a Work’s part ends where ?/bulk ends, sent twice too', async () => {
+		const r = await bulkBothWays({ do: 'fav' }, { action: 'favourite', fields: { on: '1' } });
+		expect(r.apart).toEqual(r.once);
+		expect(r.twice).toEqual(r.once);
+		expect(r.picked.map((id) => markOf(r.once, id).favourite)).toEqual([1, 1, 1]);
+	});
+
+	it('plain HIDE over two loose series and a Work’s part ends where ?/bulk ends, sent twice too', async () => {
+		const r = await bulkBothWays({ do: 'hide' }, { action: 'hide', fields: { on: '1' } });
+		expect(r.apart).toEqual(r.once);
+		expect(r.twice).toEqual(r.once);
+		expect(r.picked.map((id) => markOf(r.once, id).hidden)).toEqual([1, 1, 1]);
+		// The part took its Work whole, both ways.
+		expect(markOf(r.once, r.others[0]).hidden).toBe(1);
+	});
+});
+
+describe('a Work’s rating waiting behind one of its parts’', () => {
+	it('the part’s goes first and makes the parts differ, so the Work’s is refused and leaves them as they are', async () => {
+		const [x, y] = loose();
+		works.createWork({ seriesIds: [x, y], name: 'Two', now: NOW });
+		const work = works.workOfSeries(x)!;
+		const made = String(work.createdAt);
+		lib.setRating([x, y], 4);
+		// Oldest first, as the outbox sends: the part's rating, then the Work's.
+		expect(await send(seriesScreen.actions.rate, { rating: '6' }, { id: String(x) })).toEqual({
+			ok: true
+		});
+		const refused = await send(
+			workScreen.actions.rate,
+			{ made, rating: '9' },
+			{ id: String(work.id) }
+		);
+		expect(refused.status).toBe(400);
+		expect(refused.data?.message).toBeTruthy();
+		expect(refused.data?.stale).toBeUndefined();
+		expect([markOf(marks(), x).rating, markOf(marks(), y).rating]).toEqual([6, 4]);
+	});
+
+	it('a Work made again since the save was queued refuses it as stale', async () => {
+		const [x, y] = loose();
+		works.createWork({ seriesIds: [x, y], name: 'Two', now: NOW });
+		const work = works.workOfSeries(x)!;
+		const before = marks();
+		const answer = await send(
+			workScreen.actions.favourite,
+			{ made: String(work.createdAt + 1), on: '1' },
+			{ id: String(work.id) }
+		);
+		expect(answer.status).toBe(400);
+		expect(answer.data?.stale).toBe(true);
+		expect(marks()).toEqual(before);
+	});
+});
+
+describe('a TAG sent twice ends where it ends sent once', () => {
+	const seriesTags = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT t.namespace, t.value FROM series_tags st JOIN tags t ON t.id = st.tag_id
+				 WHERE st.series_id = ? ORDER BY t.namespace, t.value`
+			)
+			.all(id);
+	const entryTags = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT t.namespace, t.value FROM entry_tags et JOIN tags t ON t.id = et.tag_id
+				 WHERE et.entry_id = ? ORDER BY t.namespace, t.value`
+			)
+			.all(id);
+	const firstEntry = (series: number) =>
+		(
+			getDb()
+				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY id LIMIT 1`)
+				.get(series) as {
+				id: number;
+			}
+		).id;
+
+	it('a series’ TAG added, then taken off, each sent twice', async () => {
+		const [s] = loose();
+		const params = { id: String(s) };
+		const before = seriesTags(s);
+		await send(seriesScreen.actions.tag, { pick: 'artist:Someone' }, params);
+		const once = seriesTags(s);
+		await send(seriesScreen.actions.tag, { pick: 'artist:Someone' }, params);
+		expect(seriesTags(s)).toEqual(once);
+		expect(once).toContainEqual({ namespace: 'artist', value: 'Someone' });
+		const off = { namespace: 'artist', value: 'Someone' };
+		expect(await send(seriesScreen.actions.untag, off, params)).toEqual({ ok: true });
+		expect(await send(seriesScreen.actions.untag, off, params)).toEqual({ ok: true });
+		expect(seriesTags(s)).toEqual(before);
+	});
+
+	it('a book’s TAG added, then taken off, each sent twice; one not in the series is refused', async () => {
+		const [s, other] = loose();
+		const entry = String(firstEntry(s));
+		const params = { id: String(s) };
+		await send(seriesScreen.actions.bookTag, { entry, pick: 'circle:Somewhere' }, params);
+		const once = entryTags(Number(entry));
+		expect(
+			await send(seriesScreen.actions.bookTag, { entry, pick: 'circle:Somewhere' }, params)
+		).toEqual({ ok: true });
+		expect(entryTags(Number(entry))).toEqual(once);
+		expect(once).toContainEqual({ namespace: 'circle', value: 'Somewhere' });
+		const off = { entry, namespace: 'circle', value: 'Somewhere' };
+		expect(await send(seriesScreen.actions.bookUntag, off, params)).toEqual({ ok: true });
+		expect(await send(seriesScreen.actions.bookUntag, off, params)).toEqual({ ok: true });
+		expect(entryTags(Number(entry))).not.toContainEqual({
+			namespace: 'circle',
+			value: 'Somewhere'
+		});
+		// A book that is not the series' (moved since the save was queued) is a refusal.
+		const elsewhere = String(firstEntry(other));
+		const refused = await send(
+			seriesScreen.actions.bookTag,
+			{ entry: elsewhere, pick: 'circle:Somewhere' },
+			params
+		);
+		expect(refused.status).toBe(400);
+		expect(entryTags(Number(elsewhere))).not.toContainEqual({
+			namespace: 'circle',
+			value: 'Somewhere'
+		});
 	});
 });

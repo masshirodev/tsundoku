@@ -911,6 +911,34 @@ reader shows it:
 Rating and FAV still save, through the series screen's actions (a book in a
 series of books rates itself).
 
+## The rating and FAV, with nobody answering
+
+The end page's RATING and FAV, the READING sheet's RATING and the top bar's
+FAV save through the series screen's own actions, under its keys
+(`rating:<series>`, `fav:<series>`; a book in a series of books, the book
+sheet's `book-rating:<series>:<entry>` and `book-fav:<series>:<entry>`). Each
+tap saves in its field's turn behind the series screen's and the tile's
+(`saveHeld`, `src/lib/saves.svelte.ts`), so a drag on the slider never lands
+out of order, and the value stays drawn after it was stored: the reader is
+not read again for it.
+
+- **On the self-hosted app, a save that got no answer waits on the device**
+  ([`OFFLINE.md`](OFFLINE.md), "Saves on it"): the slider reads **WAITING TO
+  SEND** with its blocks still drawn inside the dashed outline, and FAV is
+  drawn dashed. The item is the series screen's, so a rating made here and one
+  made there offline (in another tab too) are one item, the later winning.
+  When the outbox has sent it, the reader is read again and draws what the
+  workstation has. Never in a hidden series, with reveal on or in incognito.
+- **An answered failure** (an action's `fail()`, a 5xx, a 404), or no answer
+  where nothing may wait (incognito, reveal, a tab, THIS PHONE), reads **NOT
+  SAVED**, the value still drawn. Before, the reader dropped every failure
+  and drew the tap as if it were stored.
+- **The reader draws no band** (the layout draws none on `/read`): a band
+  raised here, and a refusal of a waiting save, are told by the band on the
+  next screen out of the reader, once. The refusal is counted on the device,
+  so it survives the reader's close.
+- REMEMBER on DIRECTION still posts on its own and drops its failure.
+
 **The screen stays awake** while the reader is open (`navigator.wakeLock`),
 re-acquired when the app comes back to the foreground. A browser that refuses
 (no secure context, battery saver) just lets it sleep.

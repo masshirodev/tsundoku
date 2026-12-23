@@ -9,6 +9,9 @@
 	import { readLocal, writeLocal } from '$lib/settings/local';
 	import type { Json } from '$lib/settings/catalog';
 	import { onMount, tick, untrack } from 'svelte';
+	import { saveAction, saveHeld, saveKeys, saves } from '$lib/saves.svelte';
+	import { seriesSaves } from '$lib/serial-saves';
+	import { m } from '$lib/paraglide/messages';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
 	import { forgetReaderMove, leavingReader, readerMovedTo } from '$lib/reader/leaving';
@@ -1189,26 +1192,93 @@
 	}
 
 	// ---- the series' own fields, optimistic ------------------------------------------------------
-	// svelte-ignore state_referenced_locally
-	let rating = $state<number>(data.series.rating);
-	// svelte-ignore state_referenced_locally
-	let favourite = $state(data.series.favourite);
+	// The series screen's and the tile's keys, so a value set here and one set
+	// there offline are one waiting item, the later winning (doc/OFFLINE.md,
+	// "Saves on it").
+	const ratingKey = $derived(saveKeys.rating(series.id));
+	const favKey = $derived(saveKeys.fav(series.id));
+	/**
+	 * The value last tapped, by the key it was saved under: it stands while
+	 * its save is out, unsaved or waiting, and after it was stored (this page
+	 * is not read again for it).
+	 */
+	let ratingNow = $state<{ key: string; value: number } | null>(null);
+	let favNow = $state<{ key: string; on: boolean } | null>(null);
+	const ratingWaiting = $derived(saves.waitingValue(ratingKey));
+	const favWaiting = $derived(saves.waitingValue(favKey));
+	const rating = $derived(
+		ratingNow?.key === ratingKey
+			? ratingNow.value
+			: ratingWaiting
+				? Number(ratingWaiting.rating)
+				: data.series.rating
+	);
+	const favourite = $derived(
+		favNow?.key === favKey ? favNow.on : favWaiting ? favWaiting.on === '1' : data.series.favourite
+	);
+	const ratingUnsaved = $derived(saves.unsaved(ratingKey));
+	const ratingWaits = $derived(ratingUnsaved && saves.waits(ratingKey));
+	const favUnsaved = $derived(saves.unsaved(favKey));
+	/** Who may leave a save waiting on this device: never a hidden series, reveal or incognito. */
+	const saveFacts = () => ({
+		hidden: series.hidden,
+		reveal: data.reveal,
+		incognito: data.incognito
+	});
+	const seriesAction = (name: string) =>
+		`${resolve('/series/[id]', { id: String(series.id) })}?/${name}`;
+	const dropRating = (key: string) => {
+		if (ratingNow?.key === key && !seriesSaves.pending(key)) ratingNow = null;
+	};
+	const dropFav = (key: string) => {
+		if (favNow?.key === key && !seriesSaves.pending(key)) favNow = null;
+	};
 	async function action(name: string, form: Record<string, string>) {
 		const body = new FormData();
 		for (const [k, v] of Object.entries(form)) body.set(k, v);
-		await fetch(`${resolve('/series/[id]', { id: String(series.id) })}?/${name}`, {
+		await fetch(seriesAction(name), {
 			method: 'POST',
 			body,
 			headers: { 'x-sveltekit-action': 'true' }
 		}).catch(() => undefined);
 	}
 	function rate(n: number) {
-		rating = n;
-		void action('rate', { rating: String(n) });
+		// Taken now: a save that waits its turn still posts what was tapped, where.
+		const key = ratingKey;
+		const url = seriesAction('rate');
+		const fields = { rating: String(n) };
+		const facts = saveFacts();
+		const was = data.series.rating;
+		ratingNow = { key, value: n };
+		void saveHeld({
+			key,
+			save: () => saveAction(key, url, fields, facts),
+			band: () => ({
+				what: m.library_rating_not_saved({ rating: String(n) }),
+				putBackLabel: m.library_put_back_rating({ rating: String(was) }),
+				putBack: () => dropRating(key)
+			}),
+			done: () => dropRating(key)
+		});
 	}
 	function toggleFav() {
-		favourite = !favourite;
-		void action('favourite', { on: favourite ? '1' : '0' });
+		const on = !favourite;
+		const key = favKey;
+		const url = seriesAction('favourite');
+		const fields = { on: on ? '1' : '0' };
+		const facts = saveFacts();
+		const was = data.series.favourite;
+		favNow = { key, on };
+		void saveHeld({
+			key,
+			save: () => saveAction(key, url, fields, facts),
+			band: () => ({
+				what: on ? m.library_fav_not_saved() : m.library_unfav_not_saved(),
+				putBackLabel: was ? m.library_put_back_fav() : m.library_put_back_not_fav(),
+				putBack: () => dropFav(key)
+			}),
+			done: () => dropFav(key)
+		});
 	}
 	function remember() {
 		seriesLayout = layout;
@@ -3105,6 +3175,7 @@
 			incognito={data.incognito}
 			{rating}
 			{favourite}
+			{favUnsaved}
 			chapter={entry.label}
 			{pageText}
 			page={layout === 'scroll' ? Math.round(scrollFraction * 99) : page}
@@ -3143,6 +3214,8 @@
 			{width}
 			{dim}
 			{rating}
+			{ratingUnsaved}
+			{ratingWaits}
 			onlayout={(l) => {
 				layout = l;
 				if (l === 'scroll') void loadNext();
@@ -3252,6 +3325,9 @@
 				{askRating}
 				{rating}
 				{favourite}
+				{ratingUnsaved}
+				{ratingWaits}
+				{favUnsaved}
 				{seriesHref}
 				{libraryHref}
 				onrate={rate}
@@ -3271,6 +3347,9 @@
 					next={null}
 					{rating}
 					{favourite}
+					{ratingUnsaved}
+					{ratingWaits}
+					{favUnsaved}
 					incognito={data.incognito || !saved}
 					mode="ltr"
 					lastPage=""

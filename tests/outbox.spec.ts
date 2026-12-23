@@ -342,6 +342,40 @@ describe('saves on the outbox', () => {
 		expect(store.items.size).toBe(0);
 	});
 
+	it('a TAG added then taken off with nobody answering leaves nothing waiting and sends nothing; the other way round too', async () => {
+		const { outbox, store } = await loadSaves();
+		const { formSave, formSaveOrUndo } = await import('$lib/saves.svelte');
+		// enhance's result for a POST that got no answer: an error with no status.
+		const unanswered = { type: 'error', error: new TypeError('offline') } as const;
+		const key = 'tag:5:genre%3ADrama';
+		const add = { pick: 'genre:Drama' };
+		const remove = { namespace: 'genre', value: 'Drama' };
+		expect(await formSave(key)(unanswered, '/series/5?/tag', add, {})).toBe('queued');
+		expect([...store.items.keys()]).toEqual([`save:${key}`]);
+		// The screen's word: the tag is drawn only because its add waits.
+		expect(await formSaveOrUndo(key, true)(unanswered, '/series/5?/untag', remove, {})).toBe(
+			'undone'
+		);
+		expect(store.items.size).toBe(0);
+		// Stored, then taken off and added back offline: the add undoes the waiting removal.
+		expect(await formSave(key)(unanswered, '/series/5?/untag', remove, {})).toBe('queued');
+		expect(await formSaveOrUndo(key, true)(unanswered, '/series/5?/tag', add, {})).toBe('undone');
+		expect(store.items.size).toBe(0);
+		await outbox.flushOutbox();
+		expect(posted).toEqual([]);
+		// A press that undoes nothing waits as `formSave`'s does; one answered is the workstation's.
+		expect(await formSaveOrUndo(key, false)(unanswered, '/series/5?/untag', remove, {})).toBe(
+			'queued'
+		);
+		expect(
+			await formSaveOrUndo(key, true)({ type: 'success', status: 204 }, '/series/5?/tag', add, {})
+		).toBe(true);
+		expect(store.items.size).toBe(0);
+		expect(
+			await formSaveOrUndo(key, true)({ type: 'failure', status: 400 }, '/series/5?/tag', add, {})
+		).toBe(false);
+	});
+
 	it('a NEW SHELF never waits: sent twice it would make two shelves; a chip of one that exists does', async () => {
 		const { saves, store } = await loadSaves();
 		expect(

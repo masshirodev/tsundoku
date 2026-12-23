@@ -88,7 +88,16 @@
 		type MenuRow
 	} from '$lib/library/cover-menu';
 	import { isChosen, type CoverChoice } from '$lib/library/cover-pick';
-	import { saveRequest, saves, type FailedSave } from '$lib/saves.svelte';
+	import {
+		saveAction,
+		saveHeld,
+		saveKeys,
+		saveRequest,
+		saves,
+		type FailedSave
+	} from '$lib/saves.svelte';
+	import { seriesSaves } from '$lib/serial-saves';
+	import { m } from '$lib/paraglide/messages';
 	import {
 		ProgressClock,
 		metaLine,
@@ -503,32 +512,118 @@
 	const useSpreads = $derived(mode !== 'vertical' && spreadsOn && landscape.current);
 
 	// ---- the series' own fields, optimistic ------------------------------------------
-	// svelte-ignore state_referenced_locally
-	let rating = $state<number>(data.series.books ? data.entry.rating : data.series.rating);
-	// svelte-ignore state_referenced_locally
-	let favourite = $state(data.series.books ? data.entry.favourite : data.series.favourite);
+	// A book in a series of books keeps its own rating and FAV (doc/BOOKS.md),
+	// under the book sheet's keys; a series' are the series screen's and the
+	// tile's, so a value set here and one set there offline are one waiting
+	// item, the later winning (doc/OFFLINE.md, "Saves on it").
+	const ratingKey = $derived(
+		data.series.books
+			? saveKeys.bookRating(data.series.id, data.entry.id)
+			: saveKeys.rating(data.series.id)
+	);
+	const favKey = $derived(
+		data.series.books
+			? saveKeys.bookFav(data.series.id, data.entry.id)
+			: saveKeys.fav(data.series.id)
+	);
+	/**
+	 * The value last tapped, by the key it was saved under: it stands while
+	 * its save is out, unsaved or waiting, and after it was stored (this page
+	 * is not read again for it). A key of another book is not this one's.
+	 */
+	let ratingNow = $state<{ key: string; value: number } | null>(null);
+	let favNow = $state<{ key: string; on: boolean } | null>(null);
+	const ratingWaiting = $derived(saves.waitingValue(ratingKey));
+	const favWaiting = $derived(saves.waitingValue(favKey));
+	const rating = $derived(
+		ratingNow?.key === ratingKey
+			? ratingNow.value
+			: ratingWaiting
+				? Number(ratingWaiting.rating)
+				: data.series.books
+					? data.entry.rating
+					: data.series.rating
+	);
+	const favourite = $derived(
+		favNow?.key === favKey
+			? favNow.on
+			: favWaiting
+				? favWaiting.on === '1'
+				: data.series.books
+					? data.entry.favourite
+					: data.series.favourite
+	);
+	const ratingUnsaved = $derived(saves.unsaved(ratingKey));
+	const ratingWaits = $derived(ratingUnsaved && saves.waits(ratingKey));
+	const favUnsaved = $derived(saves.unsaved(favKey));
+	/** Who may leave a save waiting on this device: never a hidden series, reveal or incognito. */
+	const saveFacts = () => ({
+		hidden: data.series.hidden,
+		reveal: data.reveal,
+		incognito: data.incognito
+	});
+	const seriesAction = (name: string) =>
+		`${resolve('/series/[id]', { id: String(data.series.id) })}?/${name}`;
+	/** The value tapped is no longer the word: its save went, or was put back. */
+	const holds = (key: string) => seriesSaves.pending(key) || saves.unsaved(key);
+	const dropRating = (key: string) => {
+		if (ratingNow?.key === key && !seriesSaves.pending(key)) ratingNow = null;
+	};
+	const dropFav = (key: string) => {
+		if (favNow?.key === key && !seriesSaves.pending(key)) favNow = null;
+	};
 
 	async function action(name: string, form: Record<string, string>) {
 		const body = new FormData();
 		for (const [k, v] of Object.entries(form)) body.set(k, v);
-		await fetch(`${resolve('/series/[id]', { id: String(data.series.id) })}?/${name}`, {
+		await fetch(seriesAction(name), {
 			method: 'POST',
 			body,
 			headers: { 'x-sveltekit-action': 'true' }
 		}).catch(() => undefined);
 	}
 	function rate(n: number) {
-		rating = n;
-		// A book in a series of books keeps its own rating (doc/BOOKS.md).
-		if (data.series.books)
-			void action('bookRate', { entry: String(data.entry.id), rating: String(n) });
-		else void action('rate', { rating: String(n) });
+		// Taken now: a save that waits its turn still posts what was tapped, where.
+		const key = ratingKey;
+		const book = data.series.books ? String(data.entry.id) : null;
+		const url = seriesAction(book ? 'bookRate' : 'rate');
+		const fields: Record<string, string> = book
+			? { entry: book, rating: String(n) }
+			: { rating: String(n) };
+		const facts = saveFacts();
+		const was = data.series.books ? data.entry.rating : data.series.rating;
+		ratingNow = { key, value: n };
+		void saveHeld({
+			key,
+			save: () => saveAction(key, url, fields, facts),
+			band: () => ({
+				what: m.library_rating_not_saved({ rating: String(n) }),
+				putBackLabel: m.library_put_back_rating({ rating: String(was) }),
+				putBack: () => dropRating(key)
+			}),
+			done: () => dropRating(key)
+		});
 	}
 	function toggleFav() {
-		favourite = !favourite;
-		const on = favourite ? '1' : '0';
-		if (data.series.books) void action('bookFavourite', { entry: String(data.entry.id), on });
-		else void action('favourite', { on });
+		const on = !favourite;
+		const key = favKey;
+		const book = data.series.books ? String(data.entry.id) : null;
+		const url = seriesAction(book ? 'bookFavourite' : 'favourite');
+		const v = on ? '1' : '0';
+		const fields: Record<string, string> = book ? { entry: book, on: v } : { on: v };
+		const facts = saveFacts();
+		const was = data.series.books ? data.entry.favourite : data.series.favourite;
+		favNow = { key, on };
+		void saveHeld({
+			key,
+			save: () => saveAction(key, url, fields, facts),
+			band: () => ({
+				what: on ? m.library_fav_not_saved() : m.library_unfav_not_saved(),
+				putBackLabel: was ? m.library_put_back_fav() : m.library_put_back_not_fav(),
+				putBack: () => dropFav(key)
+			}),
+			done: () => dropFav(key)
+		});
 	}
 	function remember() {
 		seriesMode = mode;
@@ -621,9 +716,12 @@
 		landing = null;
 		sheet = false;
 		finished = false;
-		// A book in a series of books shows its own rating and FAV.
-		rating = data.series.books ? data.entry.rating : data.series.rating;
-		favourite = data.series.books ? data.entry.favourite : data.series.favourite;
+		// The chapter's data is fresh: a value tapped earlier goes, unless its
+		// save is still out, unsaved or waiting (a book's is under its own key).
+		untrack(() => {
+			if (ratingNow && !holds(ratingNow.key)) ratingNow = null;
+			if (favNow && !holds(favNow.key)) favNow = null;
+		});
 		clock.resume(Date.now());
 		void send('open', at);
 		// Keep this chapter and the next ones on the tablet. The cache refuses
@@ -2783,6 +2881,9 @@
 					{nextCached}
 					{rating}
 					{favourite}
+					{ratingUnsaved}
+					{ratingWaits}
+					{favUnsaved}
 					incognito={data.incognito}
 					mode="ltr"
 					lastPage={pageLabel([pages.length - 1], pages.length)}
@@ -2824,6 +2925,9 @@
 				{nextCached}
 				{rating}
 				{favourite}
+				{ratingUnsaved}
+				{ratingWaits}
+				{favUnsaved}
 				incognito={data.incognito}
 				{mode}
 				lastPage={pageLabel([pages.length - 1], pages.length)}
@@ -3097,6 +3201,7 @@
 			incognito={data.incognito}
 			{rating}
 			{favourite}
+			{favUnsaved}
 			mode={mode === 'vertical' ? 'ltr' : mode}
 			page={group[0]}
 			total={pages.length}
@@ -3133,6 +3238,8 @@
 			landscape={landscape.current}
 			{dim}
 			{rating}
+			{ratingUnsaved}
+			{ratingWaits}
 			blocks={ocrPack ? blocksShown : null}
 			onblocks={(b) => {
 				blocksShown = b;

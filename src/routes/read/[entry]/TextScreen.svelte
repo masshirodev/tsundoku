@@ -30,6 +30,11 @@
 				askRating: boolean;
 				rating: number;
 				favourite: boolean;
+				/** Not stored: NOT SAVED, or WAITING TO SEND with `ratingWaits` (doc/OFFLINE.md). */
+				ratingUnsaved?: boolean;
+				ratingWaits?: boolean;
+				/** FAV not stored (failed, or waiting on the device): dashed. */
+				favUnsaved?: boolean;
 				seriesHref: string;
 				libraryHref: string;
 				onrate: (n: number) => void;
@@ -97,6 +102,8 @@
 							pad={0}
 							phonePad={0}
 							borderTop={false}
+							unsaved={props.ratingUnsaved ?? false}
+							waits={props.ratingWaits ?? false}
 							onchange={(n) => props.kind === 'end' && props.onrate(n)}
 						/>
 						<div class="row">
@@ -109,7 +116,11 @@
 								data-focus-mark="in"
 								onclick={() => props.kind === 'end' && props.onfav()}
 							>
-								<span class="track" class:on={props.favourite}><span class="knob"></span></span>
+								<span
+									class="track"
+									class:on={props.favourite}
+									class:waits={props.favUnsaved ?? false}><span class="knob"></span></span
+								>
 								<span>{props.favourite ? 'ON' : 'OFF'}</span>
 							</button>
 						</div>
@@ -272,6 +283,14 @@
 	.track.on .knob {
 		left: 22px;
 		background: var(--on-accent);
+	}
+	/* Not stored yet (waiting on the device, or failed): dashed, as the shelf chips. */
+	.track.waits {
+		border-style: dashed;
+	}
+	.track.on.waits {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: 2px;
 	}
 	.note {
 		font: 400 13px var(--font-mono);
