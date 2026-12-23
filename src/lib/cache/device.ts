@@ -107,6 +107,12 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 	const cache = await open();
 	if (!cache || inFlight.has(entryId)) return false;
 	inFlight.add(entryId);
+	// The marker as last read: null while the chapter is kept for the first time.
+	let had: Marker | null = null;
+	const dropCopies = async () => {
+		await cache.delete(`/read/${entryId}`);
+		await cache.delete(`/read/${entryId}/__data.json`);
+	};
 	try {
 		const manifestRes = await ask(`/api/entries/${entryId}/pages`);
 		if (!apiCopy(manifestRes)) return false;
@@ -127,8 +133,15 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// drop names it and the budget never counts it. Only this chapter's
 		// reader replaces a kept copy (`readerCopy`).
 		const marker = markerPath(seriesId, entryId);
-		const had = await readMarker<Marker>(cache, marker);
-		if (had) await readerPages(cache, entryId);
+		had = await readMarker<Marker>(cache, marker);
+		if (had) {
+			await readerPages(cache, entryId);
+			// Read again, since another keep pass may have let this chapter go
+			// while its copies were asked for, and what the refresh put after
+			// that drop would be copies with no marker: then it is a first keep.
+			had = await readMarker<Marker>(cache, marker);
+			if (!had) await dropCopies();
+		}
 		if (entryBucket.kept(had, { version: manifest.version })) return true;
 
 		let bytes = 0;
@@ -154,8 +167,10 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		return true;
 	} catch {
 		// Offline, or the workstation went away mid-way: the marker is written
-		// last, so a half-cached entry is never counted as cached, and a new
-		// one's reader copies, written just before it, are not there to serve.
+		// last, so a half-cached entry is never counted as cached. A new one's
+		// reader copies go too, since a put can still fail after them (storage
+		// full at the data or the marker) and the worker would serve them.
+		if (!had) await dropCopies().catch(() => {});
 		return false;
 	} finally {
 		inFlight.delete(entryId);

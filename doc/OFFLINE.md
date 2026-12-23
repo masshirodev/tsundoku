@@ -95,16 +95,22 @@ just before the marker: the service worker serves a kept reader page whenever
 the workstation can't be reached, so a copy written before a pass that was
 then cut off would open a reader whose pages fail instead of the offline
 fallback, and a copy with no marker is one no drop names and the budget never
-counts. What such a pass does leave, its OCR text and the pages it put before
-the cut, opens nothing offline (the worker serves the text only to a reader,
-and a page only by its exact URL); a later pass that finishes keeps them, and
-the hide sweep lets them go by the entry's id. An entry that already has a
+counts. A put that fails after the copies (storage full at the data or the
+marker) takes them back off too. What such a pass does leave, its OCR text and
+the pages it put before the cut, opens nothing offline (the worker serves the
+text only to a reader, and a page only when that page of that chapter is asked
+for); a later pass that finishes keeps them, and the hide sweep lets them go by
+the entry's id. An entry that already has a
 marker is the other way round: at the same version it keeps its pages, but
 **its OCR text and the reader's page and data are fetched again on every
 pass**, before the version check: the pages keep their version, while what
 the reader is given changes with a release (migration 83 turned
 `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a chapter after it is
-kept. A copy is replaced only by this chapter's own reader
+kept. The marker is read again after that refresh: another keep pass (one per
+chapter opened, none waiting for another) may have let the chapter go while
+its copies were asked for, and what the refresh put after the drop would be
+copies with no marker. Then those copies go and the chapter is kept as a first
+keep, whole. A copy is replaced only by this chapter's own reader
 (`readerCopy` in `src/lib/cache/buckets/base.ts`), so a failed pass never costs the
 device what it had: the page must be `ok` and not redirected (`fetch`
 follows a sign-in, or the load sending a folded book or a shadowed chapter on,
@@ -953,7 +959,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   marker, and one that finishes puts its copies after its pages and manifest,
   then the marker; a kept chapter has its copies replaced on every pass, at
   its version (asking no page) or at an older one (even when the pass is cut,
-  its marker kept), and asked for once.
+  its marker kept), and asked for once. A kept chapter another pass lets go
+  while its copies are asked for is kept again whole, or, cut at a page, left
+  with no copy; a first keep whose marker can't be put (storage full) leaves
+  no copy either.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing
