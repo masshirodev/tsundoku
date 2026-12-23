@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { leave } from '$lib/motion';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 	import { resolve } from '$app/paths';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import {
@@ -10,8 +12,9 @@
 		TEXT_FONTS,
 		TEXT_WIDTHS,
 		fontOf,
-		loadReadingFonts,
 		textDirectionName,
+		textWidthName,
+		loadReadingFonts,
 		type Furigana,
 		type Layout,
 		type Margins,
@@ -98,27 +101,30 @@
 		onclose: () => void;
 	} = $props();
 
-	const LAYOUTS: [Layout, string][] = [
-		['paged', 'PAGED'],
-		['scroll', 'SCROLL']
+	// Words as functions, called where drawn: the language is per request (doc/I18N.md).
+	const LAYOUTS: [Layout, () => string][] = [
+		['paged', m.settings_opt_paged],
+		['scroll', m.settings_opt_scroll]
 	];
-	const THEMES: [Theme, string][] = [
-		['dark', 'DARK'],
-		['paper', 'PAPER']
+	const layoutName = (l: Layout) => LAYOUTS.find(([v]) => v === l)![1]();
+	const THEMES: [Theme, () => string][] = [
+		['dark', m.settings_opt_dark],
+		['paper', m.settings_opt_paper]
 	];
-	const FONTS: [TextFont, string][] = TEXT_FONTS.map((f) => [f.id, f.name]);
+	// A font's name is its own, in every language.
+	const FONTS: [TextFont, () => string][] = TEXT_FONTS.map((f) => [f.id, () => f.name]);
 	// Each name is drawn in its own font, so the row declares the lazy
 	// faces while it is open: a face's file is fetched only for what is drawn.
 	$effect(() => void loadReadingFonts());
-	const MARGINS: [Margins, string][] = [
-		['narrow', 'NARROW'],
-		['normal', 'NORMAL'],
-		['wide', 'WIDE']
+	const MARGINS: [Margins, () => string][] = [
+		['narrow', m.settings_opt_narrow],
+		['normal', m.settings_opt_normal],
+		['wide', m.settings_opt_wide]
 	];
-	const FURIGANA: [Furigana, string][] = [
-		['all', 'ALL'],
-		['unknown', 'UNKNOWN'],
-		['none', 'NONE']
+	const FURIGANA: [Furigana, () => string][] = [
+		['all', m.settings_opt_all],
+		['unknown', m.settings_opt_unknown],
+		['none', m.settings_opt_none]
 	];
 	const columnsApply = $derived(landscape && layout === 'paged' && !vertical);
 	/**
@@ -146,20 +152,24 @@
 	class="sheet rise"
 	out:leave={'down'}
 	role="dialog"
-	aria-label="Reading settings"
+	aria-label={m.reader_sheet_aria()}
 	use:focusScope
 >
 	<div class="head">
-		<div class="h">READING</div>
-		<button type="button" class="x" aria-label="Close" data-focus-mark="in" onclick={onclose}
-			>✕</button
+		<div class="h">{m.reader_sheet_title()}</div>
+		<button
+			type="button"
+			class="x"
+			aria-label={m.chrome_close()}
+			data-focus-mark="in"
+			onclick={onclose}>✕</button
 		>
 	</div>
 
 	<div class="row">
-		<div class="label">LAYOUT</div>
+		<div class="label">{m.settings_row_layout()}</div>
 		<div class="body col">
-			<div class="seg" role="radiogroup" aria-label="Layout">
+			<div class="seg" role="radiogroup" aria-label={m.reader_tui_layout_aria()}>
 				{#each LAYOUTS as [l, name] (l)}
 					<button
 						type="button"
@@ -168,15 +178,16 @@
 						class:on={layout === l}
 						data-focus-mark="in"
 						data-focus-start={layout === l ? '' : undefined}
-						onclick={() => onlayout(l)}>{name}</button
+						onclick={() => onlayout(l)}>{name()}</button
 					>
 				{/each}
 			</div>
 			<div class="under">
-				<span class="note">SERIES DEFAULT {seriesLayout.toUpperCase()}</span>
+				<span class="note">{m.reader_sheet_series_default({ mode: layoutName(seriesLayout) })}</span
+				>
 				{#if layout !== seriesLayout}
 					<button type="button" class="remember" onclick={onremember}
-						>REMEMBER {layout.toUpperCase()}</button
+						>{m.reader_sheet_remember({ mode: layoutName(layout) })}</button
 					>
 				{/if}
 			</div>
@@ -184,10 +195,10 @@
 	</div>
 
 	<div class="row">
-		<div class="label">DIRECTION</div>
+		<div class="label">{m.reader_tui_direction()}</div>
 		<div class="body col" class:off={!directionApplies}>
-			<div class="seg" role="radiogroup" aria-label="Direction">
-				{#each TEXT_DIRECTIONS as [d, name] (d)}
+			<div class="seg" role="radiogroup" aria-label={m.reader_tui_direction_aria()}>
+				{#each TEXT_DIRECTIONS as [d] (d)}
 					<button
 						type="button"
 						role="radio"
@@ -195,18 +206,22 @@
 						class:on={directionShown === d}
 						disabled={!directionApplies}
 						data-focus-mark="in"
-						onclick={() => ondirection(d)}>{name}</button
+						onclick={() => ondirection(d)}>{textDirectionName(d)}</button
 					>
 				{/each}
 			</div>
 			<div class="under">
 				{#if !directionApplies}
-					<span class="note">{vertical ? 'VERTICAL TEXT READS R→L' : 'PAGED ONLY'}</span>
+					<span class="note"
+						>{vertical ? m.reader_tui_vertical_reads_rtl() : m.reader_sheet_paged_only()}</span
+					>
 				{:else}
-					<span class="note">SERIES DEFAULT {textDirectionName(seriesDirection)}</span>
+					<span class="note"
+						>{m.reader_sheet_series_default({ mode: textDirectionName(seriesDirection) })}</span
+					>
 					{#if direction !== seriesDirection}
 						<button type="button" class="remember" onclick={onrememberdirection}
-							>REMEMBER {textDirectionName(direction)}</button
+							>{m.reader_sheet_remember({ mode: textDirectionName(direction) })}</button
 						>
 					{/if}
 				{/if}
@@ -215,7 +230,7 @@
 	</div>
 
 	<div class="row">
-		<div class="label">COLUMNS</div>
+		<div class="label">{m.settings_row_columns()}</div>
 		<div class="body split" class:off={!columnsApply}>
 			<button
 				type="button"
@@ -226,15 +241,17 @@
 				onclick={() => onsettings({ columns: !settings.columns })}
 			>
 				<span class="track" class:on={settings.columns}><span class="knob"></span></span>
-				<span>{settings.columns ? 'ON' : 'OFF'}</span>
+				<span>{settings.columns ? m.settings_on() : m.settings_off()}</span>
 			</button>
-			<span class="note">{vertical ? 'HORIZONTAL ONLY' : 'LANDSCAPE ONLY'}</span>
+			<span class="note"
+				>{vertical ? m.reader_tui_horizontal_only() : m.reader_sheet_landscape_only()}</span
+			>
 		</div>
 	</div>
 
 	{#snippet seg(
 		label: string,
-		opts: [string, string][],
+		opts: [string, () => string][],
 		on: string,
 		pick: (v: string) => void,
 		fonts = false
@@ -251,7 +268,7 @@
 							class:on={on === v}
 							data-focus-mark="in"
 							style:font-family={fonts ? fontOf(v as TextFont).family : undefined}
-							onclick={() => pick(v)}>{name}</button
+							onclick={() => pick(v)}>{name()}</button
 						>
 					{/each}
 				</div>
@@ -259,9 +276,11 @@
 		</div>
 	{/snippet}
 
-	{@render seg('THEME', THEMES, settings.theme, (theme) => onsettings({ theme: theme as Theme }))}
+	{@render seg(m.settings_row_theme(), THEMES, settings.theme, (theme) =>
+		onsettings({ theme: theme as Theme })
+	)}
 	{@render seg(
-		'FONT',
+		m.reader_tui_font(),
 		FONTS,
 		settings.font,
 		(font) => onsettings({ font: font as TextFont }),
@@ -269,12 +288,12 @@
 	)}
 
 	<div class="row">
-		<div class="label">SIZE</div>
+		<div class="label">{m.settings_row_size()}</div>
 		<div class="body col">
-			<div class="seg" role="group" aria-label="Size">
+			<div class="seg" role="group" aria-label={m.reader_tui_size_aria()}>
 				<button
 					type="button"
-					aria-label="Smaller"
+					aria-label={m.settings_smaller()}
 					disabled={size <= SIZE_MIN}
 					data-focus-mark="in"
 					onclick={() => onsettings({ size: Math.max(SIZE_MIN, size - 1) })}>A −</button
@@ -282,13 +301,14 @@
 				<button
 					type="button"
 					class="on"
-					aria-label="Device default"
+					aria-label={m.reader_tui_device_default()}
 					data-focus-mark="in"
-					onclick={() => onsettings({ size: null, line: null })}>{size} PX</button
+					onclick={() => onsettings({ size: null, line: null })}
+					>{m.settings_value_px({ n: num(size) })}</button
 				>
 				<button
 					type="button"
-					aria-label="Larger"
+					aria-label={m.settings_larger()}
 					disabled={size >= SIZE_MAX}
 					data-focus-mark="in"
 					onclick={() => onsettings({ size: Math.min(SIZE_MAX, size + 1) })}>A +</button
@@ -298,14 +318,14 @@
 	</div>
 
 	{@render seg(
-		'LINE',
-		LINES.map((l) => [l.toFixed(1), l.toFixed(1)] as [string, string]),
+		m.reader_tui_line(),
+		LINES.map((l) => [l.toFixed(1), () => l.toFixed(1)] as [string, () => string]),
 		LINES.reduce((a, b) => (Math.abs(b - lineHeight) < Math.abs(a - lineHeight) ? b : a)).toFixed(
 			1
 		),
 		(line) => onsettings({ line: Number(line) })
 	)}
-	{@render seg('MARGINS', MARGINS, settings.margins, (margins) =>
+	{@render seg(m.settings_row_margins(), MARGINS, settings.margins, (margins) =>
 		onsettings({ margins: margins as Margins })
 	)}
 
@@ -314,17 +334,17 @@
 	     was a line too long. The series keeps it, and it is where the next new
 	     series opens on this device. -->
 	<div class="row">
-		<div class="label">WIDTH</div>
+		<div class="label">{m.reader_tui_width()}</div>
 		<div class="body col">
-			<div class="seg" role="radiogroup" aria-label="Width">
-				{#each TEXT_WIDTHS as [w, name] (w)}
+			<div class="seg" role="radiogroup" aria-label={m.reader_tui_width_aria()}>
+				{#each TEXT_WIDTHS as [w] (w)}
 					<button
 						type="button"
 						role="radio"
 						aria-checked={width === w}
 						class:on={width === w}
 						data-focus-mark="in"
-						onclick={() => onwidth(w)}>{name}</button
+						onclick={() => onwidth(w)}>{textWidthName(w)}</button
 					>
 				{/each}
 			</div>
@@ -332,17 +352,17 @@
 				<!-- Vertical text: the page's width across its lines, not a line's length. -->
 				<span class="note"
 					>{vertical
-						? 'ACROSS THE LINES · '
+						? m.reader_tui_kept_across()
 						: columnsApply && settings.columns
-							? 'BOTH COLUMNS · '
-							: ''}KEPT FOR THIS SERIES</span
+							? m.reader_tui_kept_columns()
+							: m.reader_tui_kept_series()}</span
 				>
 			</div>
 		</div>
 	</div>
 
 	<div class="row">
-		<div class="label">JUSTIFY</div>
+		<div class="label">{m.settings_row_justify()}</div>
 		<div class="body split">
 			<button
 				type="button"
@@ -352,16 +372,16 @@
 				onclick={() => onsettings({ justify: !settings.justify })}
 			>
 				<span class="track" class:on={settings.justify}><span class="knob"></span></span>
-				<span>{settings.justify ? 'ON' : 'OFF'}</span>
+				<span>{settings.justify ? m.settings_on() : m.settings_off()}</span>
 			</button>
-			<span class="note">HYPHENATES</span>
+			<span class="note">{m.settings_meta_justify()}</span>
 		</div>
 	</div>
 
 	<div class="row">
-		<div class="label">FURIGANA</div>
+		<div class="label">{m.settings_row_furigana()}</div>
 		<div class="body col" class:off={!vertical}>
-			<div class="seg" role="radiogroup" aria-label="Furigana">
+			<div class="seg" role="radiogroup" aria-label={m.reader_tui_furigana_aria()}>
 				{#each FURIGANA as [f, name] (f)}
 					<button
 						type="button"
@@ -370,11 +390,13 @@
 						class:on={settings.furigana === f}
 						disabled={!vertical || f === 'unknown'}
 						data-focus-mark="in"
-						onclick={() => onsettings({ furigana: f })}>{name}</button
+						onclick={() => onsettings({ furigana: f })}>{name()}</button
 					>
 				{/each}
 			</div>
-			{#if !vertical}<div class="under"><span class="note">JAPANESE BOOKS ONLY</span></div>{/if}
+			{#if !vertical}<div class="under">
+					<span class="note">{m.reader_tui_japanese_only()}</span>
+				</div>{/if}
 		</div>
 	</div>
 
@@ -382,7 +404,7 @@
 		<!-- CURSOR: the cursor goes after three seconds still, and a
 		     move or a press brings it back. Only where there is a mouse. -->
 		<div class="row">
-			<div class="label">CURSOR</div>
+			<div class="label">{m.settings_row_cursor()}</div>
 			<div class="body split">
 				<button
 					type="button"
@@ -393,22 +415,22 @@
 					onclick={() => oncursor(!cursor)}
 				>
 					<span class="track" class:on={cursor}><span class="knob"></span></span>
-					<span>{cursor ? 'ON' : 'OFF'}</span>
+					<span>{cursor ? m.settings_on() : m.settings_off()}</span>
 				</button>
-				<span class="note">GONE AFTER 3 S STILL</span>
+				<span class="note">{m.reader_sheet_cursor_note()}</span>
 			</div>
 		</div>
 	{/if}
 
 	<div class="row dim">
-		<div class="label">DIM</div>
+		<div class="label">{m.settings_row_dim()}</div>
 		<div class="body split">
 			<div
 				class="dimtrack"
 				bind:this={dimTrack}
 				role="slider"
 				tabindex="0"
-				aria-label="Dim"
+				aria-label={m.reader_sheet_dim_aria()}
 				aria-valuemin={0}
 				aria-valuemax={80}
 				aria-valuenow={Math.round(dim * 100)}
@@ -443,7 +465,9 @@
 	/>
 	<!-- ALL SETTINGS →: the page, at this sheet's section (readerSheet). -->
 	<a class="all-settings" href="{resolve('/settings')}?section=novels"
-		><span>ALL SETTINGS →</span><span class="n">DEFAULTS, AND WHAT EACH ROW KEEPS</span></a
+		><span>{m.reader_sheet_all_settings()}</span><span class="n"
+			>{m.reader_sheet_all_settings_note()}</span
+		></a
 	>
 	<div class="foot"></div>
 </div>

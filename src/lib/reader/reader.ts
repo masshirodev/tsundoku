@@ -1,6 +1,9 @@
 import type { Direction } from '$lib/library/series';
 import type { Kind } from '$lib/library/types';
 import { kindFacts, type Medium } from '$lib/library/kinds';
+import { m } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
+import { kindName } from '../i18n/kinds.ts';
 
 /**
  * The image reader's rules (doc/READER.md), pure so they can be tested
@@ -173,16 +176,16 @@ export type EntryRef = { id: number; label: string; number: number };
 export function entryName(e: { label: string } | null, kind: Kind, bookIndex?: number): string {
 	if (!e) return '';
 	if (kindFacts(kind).grouping === 'books' && bookIndex !== undefined)
-		return `BOOK ${bookIndex + 1}`;
+		return m.reader_lib_book({ n: num(bookIndex + 1) });
 	return e.label.toUpperCase();
 }
 
 /** "Ch. 42" -> "Chapter 42", as the boundary pages name what comes next. */
 export function spelledOut(label: string): string {
 	return label
-		.replace(/^ch\.?\s*/i, 'Chapter ')
-		.replace(/^vol\.?\s*/i, 'Volume ')
-		.replace(/^book\b/i, 'Book');
+		.replace(/^ch\.?\s*/i, `${m.reader_lib_chapter()} `)
+		.replace(/^vol\.?\s*/i, `${m.reader_lib_volume()} `)
+		.replace(/^book\b/i, m.reader_lib_book_word());
 }
 
 /** "P. 14 OF 22", or "P. 14–15 OF 22" for a spread. */
@@ -190,7 +193,13 @@ export function pageLabel(group: number[], total: number): string {
 	if (group.length === 0) return '';
 	const a = group[0] + 1;
 	const b = group[group.length - 1] + 1;
-	return a === b ? `P. ${a} OF ${total}` : `P. ${Math.min(a, b)}–${Math.max(a, b)} OF ${total}`;
+	return a === b
+		? m.reader_lib_page_of({ n: num(a), total: num(total) })
+		: m.reader_lib_pages_of({
+				from: num(Math.min(a, b)),
+				to: num(Math.max(a, b)),
+				total: num(total)
+			});
 }
 
 /** "MANGA · CH. 41 OF 58 · P. 14 OF 22", and NOT SAVED while incognito. */
@@ -206,27 +215,34 @@ export function metaLine(o: {
 	/** A browsing record: the line ends NOT IN LIBRARY. */
 	record?: boolean;
 }): string {
-	const parts = [o.kind.toUpperCase()];
-	if (!o.single) parts.push(`${o.entry} OF ${o.count}`);
-	if (o.online) parts.push('ONLINE');
+	const parts = [kindName(o.kind)];
+	if (!o.single) parts.push(m.reader_lib_entry_of({ entry: o.entry, count: num(o.count) }));
+	if (o.online) parts.push(m.series_list_online());
 	if (o.page) parts.push(o.page);
-	if (o.incognito) parts.push('NOT SAVED');
-	if (o.record) parts.push('NOT IN LIBRARY');
+	if (o.incognito) parts.push(m.reader_lib_not_saved());
+	if (o.record) parts.push(m.history_not_in_library());
 	return parts.join(' · ');
 }
 
-const MODE_NAME: Record<Mode, string> = { rtl: 'R→L', ltr: 'L→R', vertical: 'VERTICAL' };
-const FIT_NAME: Record<Fit, string> = {
-	width: 'FIT WIDTH',
-	height: 'FIT HEIGHT',
-	screen: 'FIT SCREEN'
+// Tables of messages, called where drawn: the language is per request.
+const MODE_NAME: Record<Mode, () => string> = {
+	rtl: m.settings_opt_rtl,
+	ltr: m.settings_opt_ltr,
+	vertical: m.settings_mode_vertical
 };
-export const modeName = (m: Mode) => MODE_NAME[m];
+const FIT_NAME: Record<Fit, () => string> = {
+	width: m.reader_lib_fit_width,
+	height: m.reader_lib_fit_height,
+	screen: m.reader_lib_fit_screen
+};
+export const modeName = (mode: Mode) => MODE_NAME[mode]();
 
 /** The middle cell: "R→L · SPREAD · FIT SCREEN". */
 export function settingsLabel(mode: Mode, fit: Fit, spread: boolean): string {
-	if (mode === 'vertical') return 'VERTICAL · FIT WIDTH';
-	return [MODE_NAME[mode], spread ? 'SPREAD' : null, FIT_NAME[fit]].filter(Boolean).join(' · ');
+	if (mode === 'vertical') return `${MODE_NAME.vertical()} · ${FIT_NAME.width()}`;
+	return [MODE_NAME[mode](), spread ? m.reader_lib_spread() : null, FIT_NAME[fit]()]
+		.filter(Boolean)
+		.join(' · ');
 }
 
 /**

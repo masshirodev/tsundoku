@@ -194,6 +194,37 @@ test('nothing is kept while reveal is on', async ({ page, request }) => {
 	expect(plain.status()).toBe(404);
 });
 
+// Every screen's modulepreload links are in its <head>; as a `link` header too
+// they outgrew the 16 KB a Node client reads once the readers' words became
+// message modules (this file's requests failed with "Header overflow").
+test('no screen sends its modulepreload links as a header: its head carries them', async ({
+	page
+}) => {
+	const series = await seriesUrl(page);
+	const reader = await page.getByRole('link', { name: /▶/ }).first().getAttribute('href');
+	expect(reader).toMatch(/^\/read\/\d+/);
+	for (const url of ['/', series, reader!]) {
+		const res = await page.request.get(url);
+		expect(res.status(), url).toBe(200);
+		expect(res.headers()['link'], url).toBeUndefined();
+		const hrefs = [
+			...(await res.text()).matchAll(/<link rel="modulepreload" href="([^"]+)">/g)
+		].map((h) => h[1]);
+		// The entry the page starts from, and every module it preloads, is there to fetch.
+		expect(
+			hrefs.some((h) => /\/entry\/start\.[\w-]+\.js$/.test(h)),
+			url
+		).toBe(true);
+		for (const h of hrefs)
+			expect((await page.request.get(new URL(h, new URL(url, page.url())).href)).status(), h).toBe(
+				200
+			);
+	}
+	// And the reader runs from them: it draws its page.
+	await page.goto(reader!);
+	await expect(page.locator('img[alt^="Page "]').first()).toBeVisible();
+});
+
 // ---- A copy kept before migration 83 ---------------------------------------
 //
 // The reader's data said `ocr: { japanese }` before the OCR setting was per

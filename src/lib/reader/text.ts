@@ -1,5 +1,6 @@
 import type { Mode } from './reader';
 import { num } from '../i18n/format';
+import { m } from '../paraglide/messages.js';
 
 /**
  * The text reader's rules (Index Text Reader; doc/TEXT-READER.md), pure so
@@ -157,8 +158,13 @@ export const DEFAULT_WIDTH: TextWidth = 100;
 /** A stored width this build knows, or null for anything else (a newer build's, a hand edit). */
 export const parseTextWidth = (raw: unknown): TextWidth | null =>
 	TEXT_WIDTHS.find(([w]) => w === raw)?.[0] ?? null;
-/** The WIDTH row's name for a width: "65%", "PAGE". */
-export const textWidthName = (w: TextWidth) => TEXT_WIDTHS.find(([v]) => v === w)![1];
+/**
+ * The WIDTH row's name for a width: "65%", "PAGE". The table above keeps the
+ * English as data (a spec reads it); this is the word to draw, in the
+ * request's language, so it is called where it is drawn.
+ */
+export const textWidthName = (w: TextWidth) =>
+	w === 'page' ? m.reader_tlib_width_page() : TEXT_WIDTHS.find(([v]) => v === w)![1];
 /**
  * The narrowest a column is drawn, in ems of the body text: about forty
  * characters, the shortest line that still reads as prose. A step that would
@@ -244,10 +250,29 @@ export function settingsLabel(o: {
 	furigana: Furigana;
 	direction?: TextDirection;
 }): string {
-	if (o.vertical) return `VERTICAL · SANS JP ${o.size} · FURIGANA ${o.furigana.toUpperCase()}`;
-	const way = o.layout === 'paged' && o.direction === 'rtl' ? ' R→L' : '';
-	return `${o.layout.toUpperCase()}${way} · ${fontOf(o.font).word} ${o.size} · ${o.theme.toUpperCase()}`;
+	if (o.vertical)
+		return `${m.settings_mode_vertical()} · SANS JP ${o.size} · ${m.settings_row_furigana()} ${FURIGANA_NAME[o.furigana]()}`;
+	const way = o.layout === 'paged' && o.direction === 'rtl' ? ` ${m.settings_opt_rtl()}` : '';
+	// The font's word is its name (SERIF, SANS, DYSLEXIC), the same in every
+	// language, as SETTINGS' own PLEX SERIF is.
+	return `${LAYOUT_NAME[o.layout]()}${way} · ${fontOf(o.font).word} ${o.size} · ${THEME_NAME[o.theme]()}`;
 }
+
+// Tables of messages, called where drawn: the language is per request. The
+// words are SETTINGS' own for the same options.
+const LAYOUT_NAME: Record<Layout, () => string> = {
+	paged: m.settings_opt_paged,
+	scroll: m.settings_opt_scroll
+};
+const THEME_NAME: Record<Theme, () => string> = {
+	dark: m.settings_opt_dark,
+	paper: m.settings_opt_paper
+};
+const FURIGANA_NAME: Record<Furigana, () => string> = {
+	all: m.settings_opt_all,
+	unknown: m.settings_opt_unknown,
+	none: m.settings_opt_none
+};
 
 /**
  * Which way a horizontal book's paged pages turn: L→R, reading on
@@ -262,8 +287,15 @@ export const TEXT_DIRECTIONS: readonly [TextDirection, string][] = [
 /** A stored or posted direction, or null for anything else. */
 export const parseTextDirection = (raw: unknown): TextDirection | null =>
 	raw === 'ltr' || raw === 'rtl' ? raw : null;
-/** The direction's name on the sheet: "L→R", "R→L". */
-export const textDirectionName = (d: TextDirection) => TEXT_DIRECTIONS.find(([v]) => v === d)![1];
+const DIRECTION_NAME: Record<TextDirection, () => string> = {
+	ltr: m.settings_opt_ltr,
+	rtl: m.settings_opt_rtl
+};
+/**
+ * The direction's name on the sheet: "L→R", "R→L", in the request's language
+ * (the table above keeps the English as data).
+ */
+export const textDirectionName = (d: TextDirection) => DIRECTION_NAME[d]();
 
 /**
  * The reader's touch mode: turning left-to-right, right-to-left, or none.
@@ -352,21 +384,21 @@ export function textMetaLine(o: {
 }): string {
 	// The whole series decides it, grouped or not: grouping a long web novel
 	// into volumes does not make it a short one.
-	const kind = o.chapters >= 100 ? 'WEB NOVEL' : 'NOVEL';
+	const kind = o.chapters >= 100 ? m.reader_tlib_web_novel() : m.kind_novel();
 	const of = o.volume ? o.volume.chapters : o.chapters;
-	const vol = o.volume ? `VOL. ${num(o.volume.n)} · ` : '';
+	const vol = o.volume ? `${m.opds_vol({ n: num(o.volume.n) })} · ` : '';
 	const where =
 		o.chapter === null
 			? `${vol}${o.label.toUpperCase()}`
-			: `${vol}CH. ${num(o.chapter)} OF ${num(of)}`;
-	const line = `${kind} · ${where} · ${pct(o.bookFraction)} OF BOOK`;
-	return o.incognito ? `${line} · NOT SAVED` : line;
+			: `${vol}${m.start_where_chapter({ i: num(o.chapter), total: num(of) })}`;
+	const line = `${kind} · ${where} · ${m.reader_tlib_of_book({ pct: pct(o.bookFraction) })}`;
+	return o.incognito ? `${line} · ${m.reader_lib_not_saved()}` : line;
 }
 
 /** Page within the chapter, and time left when there's enough history to guess it. */
 export function textPageLabel(page: number, pages: number, minutesLeft: number | null): string {
-	const p = `P. ${page + 1} OF ${Math.max(1, pages)}`;
-	return minutesLeft === null ? p : `${p} · ${minutesLeft} MIN LEFT`;
+	const p = m.reader_lib_page_of({ n: num(page + 1), total: num(Math.max(1, pages)) });
+	return minutesLeft === null ? p : `${p} · ${m.reader_tlib_min_left({ n: num(minutesLeft) })}`;
 }
 
 // ---- reading speed ----------------------------------------------------------------
@@ -392,6 +424,6 @@ export function minutesLeft(charsLeft: number, speed: Speed): number | null {
 
 /** "ABOUT 12 MIN" on a boundary, for the next chapter, from its size. */
 export function aboutMinutes(chars: number, speed: Speed): string {
-	const m = minutesLeft(chars, speed);
-	return m === null ? '' : `ABOUT ${m} MIN`;
+	const n = minutesLeft(chars, speed);
+	return n === null ? '' : m.reader_tlib_about_min({ n: num(n) });
 }

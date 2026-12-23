@@ -1,5 +1,7 @@
 import { fileMeta } from '$lib/library/series';
 import type { SeriesEntry } from '$lib/library/series';
+import { m } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
 
 /**
  * What on an end page is its own, so the page does not turn under it:
@@ -41,7 +43,8 @@ export function holdWheelForEndSheet(e: WheelEvent): boolean {
 
 /** DELETE's confirmation names what goes first (doc/DELETING.md): the series screen's and the end page's line. */
 export function entriesLine(entries: SeriesEntry[]): string {
-	return `${entries.length} ${entries.length === 1 ? 'ENTRY' : 'ENTRIES'} · ${fileMeta(entries)}`;
+	const count = entries.length;
+	return m.reader_lib_entries({ count, n: num(count), files: fileMeta(entries) });
 }
 
 /**

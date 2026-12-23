@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { bytes, num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 	import { editionHere } from '$lib/web/room';
 	import { bookNoAnswer, fileGone } from '$lib/web/words';
 	import { backLink } from '$lib/back';
@@ -44,52 +45,55 @@
 		  };
 	let props: Props = $props();
 
+	// Words as functions, called where drawn: the language is per request (doc/I18N.md).
 	const WHY = {
-		drm: 'This file is encrypted for another reading app. tsundoku opens DRM-free EPUBs only, so nothing in it can be shown.',
-		broken:
-			'The file is damaged: part of what makes it an EPUB is missing, so its text can’t be found.',
-		missing: fileGone(editionHere()),
-		offline: bookNoAnswer(editionHere()),
-		undownloaded:
-			'Only part of this novel is downloaded. Download this chapter from the series page, and it opens here.',
-		online:
-			'This chapter is read from its source, and the source did not send it. Downloaded chapters still open; this one opens once the source answers.'
+		drm: m.reader_tui_why_drm,
+		broken: m.reader_tui_why_broken,
+		missing: () => fileGone(editionHere()),
+		offline: () => bookNoAnswer(editionHere()),
+		undownloaded: m.reader_tui_why_undownloaded,
+		online: m.reader_tui_why_online
 	} as const;
+	/** "1 EPUB", and its size when it is known. */
+	const epub = (n: number) =>
+		n ? m.reader_tui_epub_size({ size: bytes(n) }) : m.reader_tui_epub();
 </script>
 
 {#if props.kind === 'loading'}
 	<div class="loading" role="status">
-		<div class="what">OPENING · READING {num(props.chapters)} CHAPTERS</div>
+		<div class="what">{m.reader_tui_opening({ n: num(props.chapters) })}</div>
 		<div class="bar"><div style:width="{Math.round(props.progress * 100)}%"></div></div>
-		<div class="size">1 EPUB{props.bytes ? ` · ${bytes(props.bytes)}` : ''}</div>
+		<div class="size">{epub(props.bytes)}</div>
 	</div>
 {:else}
 	<div class="screen">
 		<div class="middle">
 			{#if props.kind === 'failed'}
 				<div class="kicker">
-					<div>DID NOT OPEN</div>
-					<div>1 EPUB{props.bytes ? ` · ${bytes(props.bytes)}` : ''}</div>
+					<div>{m.reader_tui_did_not_open()}</div>
+					<div>{epub(props.bytes)}</div>
 				</div>
 				<div class="rule"></div>
 				<h1>{props.title}</h1>
 				<div class="why">
 					<div class="reason">
-						{props.reason === 'broken' ? `BROKEN EPUB · ${props.detail}` : props.detail}
+						{props.reason === 'broken'
+							? m.reader_tui_broken_epub({ detail: props.detail })
+							: props.detail}
 					</div>
-					<div class="text">{WHY[props.reason]}</div>
+					<div class="text">{WHY[props.reason]()}</div>
 				</div>
 			{:else}
 				<div class="kicker">
-					<div>END · LAST AVAILABLE</div>
+					<div>{m.reader_end_kicker({ what: m.reader_end_last_available() })}</div>
 					<div>{props.where}</div>
 				</div>
 				<div class="rule"></div>
 				<h1>{props.title}</h1>
 				{#if props.missing}
 					<div class="why">
-						<div class="reason">{props.missing} IS NOT DOWNLOADED</div>
-						<div class="text">Download it from the series page, and reading carries on here.</div>
+						<div class="reason">{m.reader_image_not_downloaded({ name: props.missing })}</div>
+						<div class="text">{m.reader_tui_missing_how()}</div>
 					</div>
 				{/if}
 				{#if props.askRating}
@@ -107,7 +111,7 @@
 							onchange={(n) => props.kind === 'end' && props.onrate(n)}
 						/>
 						<div class="row">
-							<div class="label">FAV</div>
+							<div class="label">{m.series_book_fav()}</div>
 							<button
 								type="button"
 								class="switch"
@@ -121,11 +125,13 @@
 									class:on={props.favourite}
 									class:waits={props.favUnsaved ?? false}><span class="knob"></span></span
 								>
-								<span>{props.favourite ? 'ON' : 'OFF'}</span>
+								<span>{props.favourite ? m.settings_on() : m.settings_off()}</span>
 							</button>
 						</div>
 					</div>
-					<div class="note">SHOWN WHILE UNRATED · RATING SAVES WHEN YOU LET GO</div>
+					<div class="note">
+						{[m.reader_end_note_unrated(), m.reader_end_note_let_go()].join(' · ')}
+					</div>
 				{/if}
 			{/if}
 		</div>
@@ -133,15 +139,17 @@
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- both hrefs are resolved by the caller -->
 			<!-- Ruled cells: on a TV the pad reaches them at the end (the reader
 			     lifts its opt-out there, doc/FOCUS.md), so the mark is drawn inside. -->
-			<a href={props.seriesHref} data-focus-mark="in" use:backLink
-				>← <span data-back-word>SERIES</span></a
+			<a href={props.seriesHref} data-focus-mark="in" use:backLink={{ back: m.name_back() }}
+				>← <span data-back-word>{m.links_back_series()}</span></a
 			>
 			<div class="gap">
 				{#if props.kind === 'failed' && (props.reason === 'offline' || props.reason === 'online') && props.onretry}
-					<button type="button" data-focus-mark="in" onclick={props.onretry}>RETRY</button>
+					<button type="button" data-focus-mark="in" onclick={props.onretry}
+						>{m.reader_tui_retry()}</button
+					>
 				{/if}
 			</div>
-			<a href={props.libraryHref} data-focus-mark="in">LIBRARY</a>
+			<a href={props.libraryHref} data-focus-mark="in">{m.name_library()}</a>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		</nav>
 	</div>

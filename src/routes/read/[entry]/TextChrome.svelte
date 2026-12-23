@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { moreEdge } from './more-edge';
 	import { leave } from '$lib/motion';
+	import { m } from '$lib/paraglide/messages';
 	import { fullscreen } from '$lib/reader/fullscreen.svelte';
 	import { backLink } from '$lib/back';
 	import { ratingBars } from '$lib/library/rating';
@@ -107,7 +108,7 @@
 			on: nextLabel ? onnext : null
 		};
 		const middle: Cell[] = [
-			{ key: 'contents', text: 'CONTENTS', grow: false, on: oncontents },
+			{ key: 'contents', text: m.series_list_contents(), grow: false, on: oncontents },
 			{ key: 'reading', text: settings, grow: true, on: onreading }
 		];
 		// Right to left: the next chapter is the left-hand cell.
@@ -126,7 +127,7 @@
 	<a
 		class="back"
 		href={seriesHref}
-		aria-label="Back to the series"
+		aria-label={m.edit_back_label()}
 		use:backLink
 		data-focus-mark="in">←</a
 	>
@@ -135,8 +136,12 @@
 		<div class="title">{title}</div>
 		<div class="meta">{meta}</div>
 	</div>
-	{#if incognito}<div class="incog">INCOGNITO</div>{/if}
-	<div class="bars" role="img" aria-label={rating === 0 ? 'Unrated' : `Rated ${rating} of 10`}>
+	{#if incognito}<div class="incog">{m.clip_incognito()}</div>{/if}
+	<div
+		class="bars"
+		role="img"
+		aria-label={rating === 0 ? m.reader_tui_unrated() : m.reader_tui_rated({ rating })}
+	>
 		{#each ratingBars(rating as Rating) as b, i (i)}<span class="bar {b}"></span>{/each}
 	</div>
 	<button
@@ -146,7 +151,7 @@
 		class:waits={favUnsaved}
 		aria-pressed={favourite}
 		data-focus-mark="in"
-		onclick={onfav}>FAV</button
+		onclick={onfav}>{m.series_book_fav()}</button
 	>
 </header>
 
@@ -163,7 +168,7 @@
 				bind:this={track}
 				role="slider"
 				tabindex="0"
-				aria-label="Page in chapter"
+				aria-label={m.reader_tui_page_aria()}
 				aria-valuemin={1}
 				aria-valuemax={Math.max(1, pages)}
 				aria-valuenow={page + 1}
@@ -203,7 +208,8 @@
 						disabled={!c.on}
 						data-focus-mark="in"
 						onclick={() => c.on?.()}
-						>{#if c.grow}<span class="sum">{c.text}</span><span class="opens-k">SETTINGS ↑</span
+						>{#if c.grow}<span class="sum">{c.text}</span><span class="opens-k"
+								>{m.reader_chrome_settings_up()}</span
 							>{:else}{c.text}{/if}</button
 					>
 				{/each}
@@ -215,7 +221,7 @@
 						aria-pressed={fullscreen.on}
 						data-focus-mark="in"
 						onclick={() => fullscreen.toggle()}
-						>{fullscreen.on ? 'EXIT FULL' : 'FULL SCREEN'}</button
+						>{fullscreen.on ? m.reader_chrome_exit_full() : m.reader_chrome_full_screen()}</button
 					>
 				{/if}
 			</div>

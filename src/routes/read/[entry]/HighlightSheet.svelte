@@ -6,6 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { pageSheetHead, pageSheetLine, type KeptPage } from '$lib/library/highlights';
 	import { noteDraft, type NoteSave } from '$lib/reader/note-draft.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A kept page's sheet, opened from ✓ HIGHLIGHTED or the page menu's ✓
@@ -68,7 +69,7 @@
 <button
 	type="button"
 	class="scrim appear"
-	aria-label="Close the highlight"
+	aria-label={m.reader_hl_close_label()}
 	onclick={() => void close()}
 	out:leave
 ></button>
@@ -76,7 +77,7 @@
 	class="sheet rise"
 	out:leave={'down'}
 	role="dialog"
-	aria-label="Highlight"
+	aria-label={m.reader_hl_label()}
 	use:focusScope={{ force: true }}
 >
 	<div class="head">
@@ -84,36 +85,36 @@
 		<button
 			type="button"
 			class="x"
-			aria-label="Close"
+			aria-label={m.chrome_close()}
 			data-focus-mark="in"
 			onclick={() => void close()}>✕</button
 		>
 	</div>
 	<div class="body">
-		<img class="thumb" src={copy} alt="The kept page" draggable="false" />
+		<img class="thumb" src={copy} alt={m.reader_hl_kept_page()} draggable="false" />
 		<label class="note">
-			<span class="nl">NOTE</span>
+			<span class="nl">{m.reader_hl_note()}</span>
 			<textarea
 				bind:value={draft.note}
 				rows="3"
 				maxlength="4000"
 				disabled={offline}
-				placeholder="A few lines of your own"
+				placeholder={m.reader_hl_note_placeholder()}
 				onblur={() => void draft.save()}></textarea>
-			{#if draft.failed}<span class="nf">NOTE NOT SAVED · IT STAYS HERE</span>{/if}
+			{#if draft.failed}<span class="nf">{m.reader_hl_note_not_saved()}</span>{/if}
 		</label>
 	</div>
 	<div class="made">{pageSheetLine(kept, Date.now(), editionHere())}</div>
 	<div class="foot">
 		<a class="act" href="{copy}?save=1" download data-focus-mark="in" data-focus-start=""
-			>SAVE IMAGE</a
+			>{m.reader_hl_save_image()}</a
 		>
 		<button
 			type="button"
 			class="act del"
 			disabled={offline}
 			data-focus-mark="in"
-			onclick={() => ondelete()}>DELETE</button
+			onclick={() => ondelete()}>{m.reader_hl_delete()}</button
 		>
 	</div>
 </div>

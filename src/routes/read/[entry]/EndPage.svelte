@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { m } from '$lib/paraglide/messages';
 	import { dateWords } from '$lib/i18n/format';
 	import { filesOf, notDone, notHere, opensOnce } from '$lib/web/words';
 	import { takenOver } from '$lib/web/takeover';
@@ -6,6 +7,7 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { coverSrc, readHref } from '$lib/library/links';
 	import { count, unitLabel } from '$lib/library/labels';
+	import { unitWord } from '$lib/i18n/kinds';
 	import {
 		kindVerb,
 		nextPartWords,
@@ -171,7 +173,7 @@
 	const runRead = $derived(variant === 'series' && work?.mode === 'read' && work.part === work.of);
 	const started = $derived(work ? dateWords(work.createdAt, { day: false, year: true }) : '');
 	/** The part's own chapter word: CH. for pages, VOL. for a novel's volumes. */
-	const partUnit = (k: Kind) => unitLabel(k);
+	const partUnit = (k: Kind) => unitWord(unitLabel(k));
 	/** The next part's first chapter, if it can open at all. */
 	const first = $derived(work?.next?.entry ?? null);
 	/** The device keeps it: offline it still opens (doc/OFFLINE.md). */
@@ -209,40 +211,49 @@
 	 */
 	const meanwhileNote = $derived(
 		offlineState
-			? '○ OFFLINE · NOT CACHED'
+			? m.reader_end_offline_not_cached()
 			: onlineOnly
-				? `○ NOT DOWNLOADED · ${nextWords?.online(work?.next?.source ?? '') ?? ''}`
+				? m.reader_end_not_downloaded_how({
+						how: nextWords?.online(work?.next?.source ?? '') ?? ''
+					})
 				: unreadable
-					? '○ NOT DOWNLOADED'
+					? m.reader_end_not_downloaded_mark()
 					: downloads
 	);
 	const meanwhileAction = $derived(
 		offlineState
-			? 'NOT CACHED'
+			? m.library_cont_not_cached()
 			: unreadable
-				? 'NOT DOWNLOADED'
+				? m.series_list_not_downloaded()
 				: onlineOnly
-					? `${nextVerb} ONLINE →`
-					: 'START →'
+					? m.reader_end_verb_online({ verb: nextVerb })
+					: m.reader_end_start()
 	);
 	/** The unopenable row's name, which says why it cannot open. */
 	const meanwhileLabel = $derived(
 		work?.next
-			? `NEXT IN ${work.name.toUpperCase()}, ${offlineState ? 'NOT CACHED' : 'NOT DOWNLOADED'}`
+			? m.reader_end_next_in_why({
+					work: work.name.toUpperCase(),
+					why: offlineState ? m.library_cont_not_cached() : m.series_list_not_downloaded()
+				})
 			: ''
 	);
 	const meanwhileSub = $derived(
 		work?.next
-			? `NEXT IN ${work.name.toUpperCase()} · PART ${work.part + 1} · ${count(
-					work.next.entries
-				)} ${partUnit(work.next.kind)}. · ${meanwhileNote}`
+			? m.reader_end_meanwhile_sub({
+					work: work.name.toUpperCase(),
+					part: count(work.part + 1),
+					n: count(work.next.entries),
+					unit: partUnit(work.next.kind),
+					note: meanwhileNote
+				})
 			: ''
 	);
 	const note = $derived(
 		[
-			'SHOWN WHILE UNRATED',
-			'RATING SAVES WHEN YOU LET GO',
-			...(work?.next ? [`${work.next.title.toUpperCase()} OPENS ON A TAP, NEVER A SWIPE`] : [])
+			m.reader_end_note_unrated(),
+			m.reader_end_note_let_go(),
+			...(work?.next ? [m.reader_end_note_tap({ title: work.next.title.toUpperCase() })] : [])
 		].join(' · ')
 	);
 	/**
@@ -321,8 +332,6 @@
 			// Not an action's answer: the last count stands.
 		}
 	}
-	const COULD_NOT_SAVE = 'COULD NOT SAVE';
-	const SERIES_CHANGED = 'THE SERIES CHANGED · RELOAD';
 	/** A refused row action's line, never the action's own words (`rowRefusal`). */
 	let rowError = $state<string | null>(null);
 	const cells = $derived(
@@ -382,22 +391,23 @@
 		// been made, so it is not denied. The words are the edition's change, never
 		// "DELETE NOT CONFIRMED", which would hold this page's DELETE.
 		if (any?.type === 'failure' && takenOver(any.data)) return notDone(editionHere(), 'change');
-		return hide?.type === 'failure' ? SERIES_CHANGED : COULD_NOT_SAVE;
+		return hide?.type === 'failure' ? m.reader_end_series_changed() : m.reader_end_could_not_save();
 	}
 	const downloadCell = $derived(
 		queue === 'queued'
-			? 'QUEUED ✓'
+			? m.reader_end_queued()
 			: queue === 'already'
-				? 'ALREADY QUEUED'
+				? m.reader_end_already_queued()
 				: queue === 'failed'
-					? 'NOT QUEUED · TRY THE SERIES'
+					? m.reader_end_not_queued()
 					: (nextWords?.downloadFirst ?? '')
 	);
 
 	function downloadWords(p: NonNullable<WorkEnd['next']>): string {
-		if (p.entries > 0 && p.downloaded >= p.entries) return 'ALL DOWNLOADED';
-		if (p.downloaded > 0) return `${count(p.downloaded)} OF ${count(p.entries)} DOWNLOADED`;
-		return '0 DOWNLOADED';
+		if (p.entries > 0 && p.downloaded >= p.entries) return m.reader_end_all_downloaded();
+		if (p.downloaded > 0)
+			return m.reader_end_some_downloaded({ done: count(p.downloaded), of: count(p.entries) });
+		return m.reader_end_none_downloaded();
 	}
 
 	/**
@@ -443,17 +453,22 @@
 
 <div class="end" class:incognito data-end-page>
 	{#if variant === 'offline'}
-		<div class="offline"><span>○ OFFLINE</span><span class="dim">CACHED STILL OPENS</span></div>
+		<div class="offline">
+			<span>{m.downloads_offline()}</span><span class="dim">{m.library_offline_detail()}</span>
+		</div>
 	{/if}
 
 	<div class="body" class:series={variant === 'series'}>
 		<div class="kicker">
 			<span
-				>END · {variant === 'series'
-					? namesSeries
-						? seriesTitle.toUpperCase()
-						: 'LAST AVAILABLE'
-					: entryName}</span
+				>{m.reader_end_kicker({
+					what:
+						variant === 'series'
+							? namesSeries
+								? seriesTitle.toUpperCase()
+								: m.reader_end_last_available()
+							: entryName
+				})}</span
 			>
 			<span
 				>{variant === 'series'
@@ -468,9 +483,11 @@
 				<!-- The run is read (Work-EndStates 4): its name, what it held, and WORK → where START was. -->
 				<div class="kicker">
 					<span class="ink"
-						>THE WORK IS READ{work.partial ? '' : ` · ${work.part} OF ${work.of}`}</span
+						>{work.partial
+							? m.reader_end_work_read()
+							: m.reader_end_work_read_of({ part: count(work.part), of: count(work.of) })}</span
 					>
-					<span>STARTED {started}</span>
+					<span>{m.reader_end_started({ when: started })}</span>
 				</div>
 			{/if}
 			<div class="big">{runRead && work ? work.name : seriesTitle}</div>
@@ -480,15 +497,16 @@
 			{#if stale && moveHref}
 				<!-- A quiet source isn't a broken one: one line and a way out, no band. -->
 				<div class="stale">
-					<span>{stale.source.toUpperCase()} HAS ADDED NOTHING SINCE {staleDay}</span>
+					<span>{m.reader_end_stale({ source: stale.source.toUpperCase(), day: staleDay })}</span>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-					<a class="scell" href={moveHref} data-focus-mark="in">ANOTHER SOURCE →</a>
+					<a class="scell" href={moveHref} data-focus-mark="in">{m.series_panel_another_source()}</a
+					>
 				</div>
 			{/if}
 			{#if work?.mode === 'next' && work.next}
 				<!-- NEXT IN THE WORK (Work-End): a tap, never a swipe, because a chapter
 				     boundary swipes on and the next series may read the other way. -->
-				<section class="nextw" aria-label="Next in the Work">
+				<section class="nextw" aria-label={m.reader_end_next_aria()}>
 					<div class="cvw">
 						<span class="cv"
 							><Cover
@@ -500,21 +518,24 @@
 					<div class="col">
 						<div class="info">
 							<div class="k">
-								NEXT IN {work.name.toUpperCase()} · {partWords(
-									work.part + 1,
-									work.of,
-									work.partial
-								)}
+								{m.reader_end_next_in({
+									work: work.name.toUpperCase(),
+									where: partWords(work.part + 1, work.of, work.partial)
+								})}
 							</div>
 							<div class="big m">{work.next.title}</div>
 							{#if offlineState}
-								<div class="sub"><span class="ink">○ OFFLINE</span> · NOT CACHED</div>
+								<div class="sub">
+									<span class="ink">{m.downloads_offline()}</span> · {m.library_cont_not_cached()}
+								</div>
 							{:else if onlineOnly}
 								<div class="sub">
-									<span class="ink">○ NOT DOWNLOADED</span> · {nextWords?.online(work.next.source)}
+									<span class="ink">{m.reader_end_not_downloaded_mark()}</span> · {nextWords?.online(
+										work.next.source
+									)}
 								</div>
 							{:else if unreadable}
-								<div class="sub"><span class="ink">○ NOT DOWNLOADED</span></div>
+								<div class="sub"><span class="ink">{m.reader_end_not_downloaded_mark()}</span></div>
 							{:else}
 								<div class="sub">{workPartMeta(work.next, work.next.direction)}</div>
 							{/if}
@@ -522,18 +543,30 @@
 						<div class="go">
 							{#if offlineState || unreadable}
 								<span class="acc dim" aria-disabled="true"
-									>▶ {nextVerb} · {partUnit(work.next.kind)}. {first?.number ?? 1}<span class="m"
-										>{offlineState ? 'NOT CACHED' : 'NOT DOWNLOADED'}</span
+									>{m.reader_end_play({
+										verb: nextVerb,
+										unit: partUnit(work.next.kind),
+										n: first?.number ?? 1
+									})}<span class="m"
+										>{offlineState
+											? m.library_cont_not_cached()
+											: m.series_list_not_downloaded()}</span
 									></span
 								>
 							{:else}
 								<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves -->
 								<a class="acc" href={startHref} data-focus-mark="in"
-									>▶ {nextVerb}{onlineOnly ? ' ONLINE' : ''} · {partUnit(work.next.kind)}. {first?.number ??
-										1}<span class="m"
+									>{(onlineOnly ? m.reader_end_play_online : m.reader_end_play)({
+										verb: nextVerb,
+										unit: partUnit(work.next.kind),
+										n: first?.number ?? 1
+									})}<span class="m"
 										>{onlineOnly
 											? nextWords?.streamed
-											: `IT OPENS AT ${partUnit(work.next.kind)}. ${first?.number ?? 1}`}</span
+											: m.reader_end_opens_at({
+													unit: partUnit(work.next.kind),
+													n: first?.number ?? 1
+												})}</span
 									></a
 								>
 							{/if}
@@ -546,7 +579,7 @@
 								>
 							{/if}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
-							<a href={workHref} data-focus-mark="in">WORK →</a>
+							<a href={workHref} data-focus-mark="in">{m.reader_end_work_go()}</a>
 						</div>
 					</div>
 				</section>
@@ -566,7 +599,7 @@
 						aria-disabled={offlineState || !keepsNext ? 'true' : undefined}
 						aria-label={meanwhileLabel}
 					>
-						<span class="wl">MEANWHILE</span>
+						<span class="wl">{m.reader_end_meanwhile()}</span>
 						<span class="wn">{meanwhileLine}<span class="b">{meanwhileSub}</span></span>
 						{#if offlineState || !keepsNext}
 							<span class="wr">{meanwhileAction}</span>
@@ -583,7 +616,7 @@
 				{:else}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves -->
 					<a class="wrow" href={startHref} data-focus-mark="in">
-						<span class="wl">MEANWHILE</span>
+						<span class="wl">{m.reader_end_meanwhile()}</span>
 						<span class="wn">{meanwhileLine}<span class="b">{meanwhileSub}</span></span>
 						<span class="wr">{meanwhileAction}</span>
 					</a>
@@ -592,11 +625,12 @@
 				<!-- The run is read: WORK → in place of START (Work-EndStates 4). -->
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
 				<a class="wrow" href={workHref} data-focus-mark="in">
-					<span class="wl">WORK</span>
+					<span class="wl">{m.library_group_work()}</span>
 					<span class="wn"
-						>The run, from part 1<span class="b">+ ADD A SERIES, IF IT GROWS</span></span
+						>{m.reader_end_run_from_one()}<span class="b">{m.reader_end_add_series_if_grows()}</span
+						></span
 					>
-					<span class="wr">WORK →</span>
+					<span class="wr">{m.reader_end_work_go()}</span>
 				</a>
 			{/if}
 			<div class="rate-block">
@@ -614,7 +648,7 @@
 					onchange={onrate}
 				/>
 				<div class="rrow">
-					<div class="rlabel">FAV</div>
+					<div class="rlabel">{m.dupes_fav()}</div>
 					<button
 						type="button"
 						class="switch"
@@ -625,7 +659,7 @@
 						<span class="track" class:on={favourite} class:waits={favUnsaved}
 							><span class="knob"></span></span
 						>
-						<span>{favourite ? 'ON' : 'OFF'}</span>
+						<span>{favourite ? m.settings_on() : m.settings_off()}</span>
 					</button>
 				</div>
 			</div>
@@ -653,10 +687,10 @@
 								disabled={showing || cells.unhide === 'unhidden'}
 								data-focus-mark="in"
 								>{cells.unhide === 'unhidden'
-									? 'UNHIDDEN ✓'
+									? m.reader_end_unhidden()
 									: showing
-										? 'SHOWING…'
-										: 'UNHIDE'}</button
+										? m.reader_end_showing()
+										: m.library_bar_unhide()}</button
 							>
 						</form>
 					{/if}
@@ -669,7 +703,7 @@
 								rowError = null;
 								deleting = true;
 								void askHighlights();
-							}}>DELETE</button
+							}}>{m.library_bar_delete()}</button
 						>
 					{/if}
 				</div>
@@ -690,7 +724,11 @@
 						}}
 					>
 						<button type="submit" disabled={adding || cell === 'added'} data-focus-mark="in"
-							>{cell === 'added' ? 'IN LIBRARY ✓' : adding ? 'ADDING…' : '+ ADD TO LIBRARY'}</button
+							>{cell === 'added'
+								? m.reader_end_in_library()
+								: adding
+									? m.downloads_preview_adding()
+									: m.opds_add_to_library()}</button
 						>
 					</form>
 				</div>
@@ -698,33 +736,37 @@
 			{#if rowError}<div class="lib-err" role="alert">{rowError}</div>{/if}
 		{:else if next}
 			<div class="next">
-				<div class="kicker-2">NEXT</div>
+				<div class="kicker-2">{m.reader_end_next()}</div>
 				<div class="big" class:faded={variant !== 'chapter'}>{nextTitle}</div>
 				<div class="sub">
 					{#if variant === 'chapter' && next.online}
-						ONLINE · FROM THE SOURCE
+						{m.reader_end_online_from_source()}
 					{:else if variant === 'chapter'}
-						{next.pageCount} PAGES{nextCached ? ' · ↓ CACHED' : ''}{nextOcr ? ' · OCR ✓' : ''}
+						{m.series_panel_pages({ count: next.pageCount, n: count(next.pageCount) })}{nextCached
+							? ` · ${m.reader_end_cached()}`
+							: ''}{nextOcr ? ` · ${m.reader_end_ocr()}` : ''}
 					{:else if variant === 'missing'}
-						○ NOT DOWNLOADED
+						{m.reader_end_not_downloaded_mark()}
 					{:else if next.online}
-						○ ONLINE ONLY
+						{m.series_list_online_only()}
 					{:else}
-						○ NOT CACHED
+						{m.reader_end_not_cached_mark()}
 					{/if}
 				</div>
 			</div>
 			{#if words > 0 && !incognito}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the page -->
 				<a class="words" href={wordsHref}>
-					<span class="wl">WORDS</span>
-					<span class="wn">{words} LOOKED UP IN {entryName}</span>
-					<span class="wr">REVIEW →</span>
+					<span class="wl">{m.series_panel_words()}</span>
+					<span class="wn"
+						>{m.reader_end_looked_up({ count: words, n: count(words), entry: entryName })}</span
+					>
+					<span class="wr">{m.library_review()}</span>
 				</a>
 			{/if}
 			{#if variant === 'chapter'}
 				<div class="go">
-					{mode === 'rtl' ? '← TAP OR SWIPE TO CONTINUE' : 'TAP OR SWIPE TO CONTINUE →'}
+					{mode === 'rtl' ? m.reader_end_continue_rtl() : m.reader_end_continue()}
 				</div>
 			{:else if variant === 'missing'}
 				<p class="why">
@@ -737,10 +779,11 @@
 
 		{#if incognito}
 			<div class="incog">
-				<div class="it">INCOGNITO · NOTHING SAVED</div>
+				<div class="it">{m.nav_incognito_title()}</div>
 				<div class="id">
-					{entryName.charAt(0)}{entryName.slice(1).toLowerCase()} still reads as it did, and CONTINUE
-					and history are unchanged. Rating and FAV still save.
+					{m.reader_end_incognito_body({
+						name: `${entryName.charAt(0)}${entryName.slice(1).toLowerCase()}`
+					})}
 				</div>
 			</div>
 		{/if}
@@ -749,20 +792,20 @@
 	<div data-end-sheet>
 		<DeleteSheet
 			open={deleting}
-			title="DELETE {seriesTitle.toUpperCase()}?"
+			title={m.series_page_delete_title({ title: seriesTitle.toUpperCase() })}
 			lines={[
 				deleteAsk.entries,
 				// As on the series screen: a file in the reader's own folder stays, and nothing is said of it.
 				...(editionHere() === 'self' || deleteAsk.erases ? [filesOf(editionHere(), true)] : []),
 				HISTORY_GOES,
-				'A SCAN OR A SYNC WON’T BRING IT BACK.'
+				m.series_page_no_return()
 			]}
-			confirm="DELETE"
+			confirm={m.library_bar_delete()}
 			action="{seriesHref}?/delete"
 			fields={{}}
 			{highlights}
 			{copy}
-			why="THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A SERIES NO LONGER IN THE LIBRARY."
+			why={m.library_delete_highlights_stay()}
 			onclose={() => (deleting = false)}
 			ondone={afterDelete}
 		/>
@@ -770,21 +813,25 @@
 
 	<div class="foot">
 		<!-- eslint-disable svelte/no-navigation-without-resolve -- both hrefs are resolved by the page -->
-		<a class="fcell" href={seriesHref} use:backLink data-focus-mark="in"
-			>← <span data-back-word>SERIES</span></a
+		<a class="fcell" href={seriesHref} use:backLink={{ back: m.name_back() }} data-focus-mark="in"
+			>← <span data-back-word>{m.links_back_series()}</span></a
 		>
 		<span class="spacer"></span>
 		{#if variant === 'series' && work}
 			<a class="fcell right" href={workHref} use:returnLink data-focus-mark="in"
-				>{work.name.toUpperCase()} · WORK</a
+				>{m.reader_end_foot_work({ work: work.name.toUpperCase() })}</a
 			>
 		{/if}
 		{#if variant === 'chapter'}
 			<button type="button" class="fcell right dim" data-focus-mark="in" onclick={onback}
-				>{mode === 'rtl' ? `${lastPage} · BACK ${back}` : `${back} BACK · ${lastPage}`}</button
+				>{mode === 'rtl'
+					? m.reader_end_back_rtl({ page: lastPage, arrow: back })
+					: m.reader_end_back({ page: lastPage, arrow: back })}</button
 			>
 		{:else}
-			<a class="fcell right" href={libraryHref} use:returnLink data-focus-mark="in">LIBRARY</a>
+			<a class="fcell right" href={libraryHref} use:returnLink data-focus-mark="in"
+				>{m.name_library()}</a
+			>
 		{/if}
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 	</div>

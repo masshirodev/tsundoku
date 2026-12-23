@@ -10,6 +10,7 @@ import { BookZip, MemberUnavailable, RemoteZip, type BookFile } from '$lib/epub/
 import { UnzipError, Zip, type ZipReader } from '$lib/epub/unzip';
 import { editionHere } from '$lib/web/room';
 import { noAnswer } from '$lib/web/words';
+import { m } from '../paraglide/messages.js';
 import { isVerticalBook } from './text';
 import { bookImages, type Images } from './text-dom';
 
@@ -68,7 +69,8 @@ async function download(url: string, progress: (f: number) => void): Promise<Uin
 	} catch {
 		throw new BookFailure('offline', noAnswer(editionHere()));
 	}
-	if (!res.ok) throw new BookFailure('missing', `THE FILE IS NOT THERE · ${res.status}`);
+	if (!res.ok)
+		throw new BookFailure('missing', m.reader_tlib_file_not_there({ status: String(res.status) }));
 	const total = Number(res.headers.get('content-length')) || 0;
 	if (!res.body || !total) return new Uint8Array(await res.arrayBuffer());
 	const out = new Uint8Array(total);
@@ -77,7 +79,8 @@ async function download(url: string, progress: (f: number) => void): Promise<Uin
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		if (at + value.length > out.length) throw new BookFailure('broken', 'THE DOWNLOAD RAN LONG');
+		if (at + value.length > out.length)
+			throw new BookFailure('broken', m.reader_tlib_download_ran_long());
 		out.set(value, at);
 		at += value.length;
 		progress(at / total);
@@ -89,7 +92,10 @@ function unzip(bytes: Uint8Array): Zip {
 	try {
 		return new Zip(bytes);
 	} catch (e) {
-		throw new BookFailure('broken', e instanceof UnzipError ? e.message : 'NOT A ZIP');
+		throw new BookFailure(
+			'broken',
+			e instanceof UnzipError ? e.message : m.reader_tlib_not_a_zip()
+		);
 	}
 }
 
@@ -102,9 +108,10 @@ async function listing(url: string): Promise<BookFile[]> {
 	}
 	if (res.status === 422) {
 		const why = ((await res.json().catch(() => null)) as { message?: string } | null)?.message;
-		throw new BookFailure('broken', why || 'NOT A ZIP');
+		throw new BookFailure('broken', why || m.reader_tlib_not_a_zip());
 	}
-	if (!res.ok) throw new BookFailure('missing', `THE FILE IS NOT THERE · ${res.status}`);
+	if (!res.ok)
+		throw new BookFailure('missing', m.reader_tlib_file_not_there({ status: String(res.status) }));
 	return ((await res.json()) as { files: BookFile[] }).files;
 }
 
@@ -122,15 +129,16 @@ async function parse(zip: OpenBook['zip'], whole: Promise<Uint8Array | null>): P
 		zip.names,
 		zip.has('META-INF/encryption.xml') ? await read('META-INF/encryption.xml') : null
 	);
-	if (protection === 'adobe') throw new BookFailure('drm', 'LOCKED · ADOBE DRM');
-	if (protection) throw new BookFailure('drm', 'LOCKED · ENCRYPTED');
+	if (protection === 'adobe') throw new BookFailure('drm', m.reader_tlib_locked_adobe());
+	if (protection) throw new BookFailure('drm', m.reader_tlib_locked_encrypted());
 	if (!zip.has('META-INF/container.xml'))
-		throw new BookFailure('broken', 'CONTAINER.XML NOT FOUND');
+		throw new BookFailure('broken', m.reader_tlib_not_found({ name: 'CONTAINER.XML' }));
 	try {
 		const opfPath = parseContainer(await read('META-INF/container.xml'));
-		if (!zip.has(opfPath)) throw new BookFailure('broken', `${opfPath.toUpperCase()} NOT FOUND`);
+		if (!zip.has(opfPath))
+			throw new BookFailure('broken', m.reader_tlib_not_found({ name: opfPath.toUpperCase() }));
 		const pkg = parsePackage(await read(opfPath), opfPath);
-		if (pkg.spine.length === 0) throw new BookFailure('broken', 'THE SPINE IS EMPTY');
+		if (pkg.spine.length === 0) throw new BookFailure('broken', m.reader_tlib_spine_empty());
 		return {
 			zip,
 			pkg,
@@ -142,7 +150,7 @@ async function parse(zip: OpenBook['zip'], whole: Promise<Uint8Array | null>): P
 		if (e instanceof BookFailure) throw e;
 		throw new BookFailure(
 			'broken',
-			e instanceof EpubError ? e.message : 'THE PACKAGE WOULD NOT PARSE'
+			e instanceof EpubError ? e.message : m.reader_tlib_package_unparsed()
 		);
 	}
 }

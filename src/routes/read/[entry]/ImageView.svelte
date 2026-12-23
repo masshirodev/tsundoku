@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { leave } from '$lib/motion';
+	import { m } from '$lib/paraglide/messages';
+	import { decimal } from '$lib/i18n/format';
 	/**
 	 * An illustration, full screen (Index Text Reader 1e, illusFull): the image
 	 * reader's black ground and fit. Two fingers pinch to zoom, one finger pans
@@ -66,7 +68,7 @@
 	class="view appear"
 	out:leave
 	role="dialog"
-	aria-label="Illustration"
+	aria-label={m.reader_image_illustration_aria()}
 	tabindex="-1"
 	onpointerdown={down}
 	onpointermove={move}
@@ -76,8 +78,8 @@
 	onkeydown={(e) => e.key === 'Escape' && onclose()}
 >
 	<img {src} {alt} style:transform="translate({x}px, {y}px) scale({scale})" draggable="false" />
-	{#if showZoom}<div class="zoom">{scale.toFixed(1)}×</div>{/if}
-	<div class="hint">PINCH · ZOOM / TAP · CLOSE</div>
+	{#if showZoom}<div class="zoom">{decimal(scale, 1)}×</div>{/if}
+	<div class="hint">{m.reader_image_illustration_hint()}</div>
 </div>
 
 <style>

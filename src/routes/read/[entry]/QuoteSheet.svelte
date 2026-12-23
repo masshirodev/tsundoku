@@ -5,6 +5,7 @@
 	import { lockPage } from '$lib/scroll-lock';
 	import { COLOURS, type Colour } from '$lib/library/highlights';
 	import { noteDraft, type NoteSave } from '$lib/reader/note-draft.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * The open highlight: the words, the three colours, NOTE, COPY and DELETE,
@@ -81,7 +82,17 @@
 		draft.destroy();
 	});
 
-	const word: Record<Colour, string> = { yellow: 'YELLOW', orange: 'ORANGE', blue: 'BLUE' };
+	// Words by colour, called where drawn: the language is per request.
+	const word: Record<Colour, () => string> = {
+		yellow: m.reader_quote_yellow,
+		orange: m.reader_quote_orange,
+		blue: m.reader_quote_blue
+	};
+	const label: Record<Colour, () => string> = {
+		yellow: m.reader_quote_yellow_label,
+		orange: m.reader_quote_orange_label,
+		blue: m.reader_quote_blue_label
+	};
 	const focused = (el: HTMLTextAreaElement) => {
 		if (focusNote) el.focus();
 	};
@@ -94,14 +105,16 @@
 <button
 	type="button"
 	class="scrim appear"
-	aria-label="Close the highlight"
+	aria-label={m.reader_hl_close_label()}
 	onclick={() => void close()}
 	out:leave
 ></button>
-<div class="sheet rise {side}" out:leave={'down'} role="dialog" aria-label="Highlight">
+<div class="sheet rise {side}" out:leave={'down'} role="dialog" aria-label={m.reader_hl_label()}>
 	<div class="head">
 		<span class="h">{head}</span>
-		<button type="button" class="x" aria-label="Close" onclick={() => void close()}>✕</button>
+		<button type="button" class="x" aria-label={m.chrome_close()} onclick={() => void close()}
+			>✕</button
+		>
 	</div>
 	<div class="body">
 		<div class="quote">{quote}</div>
@@ -111,24 +124,24 @@
 					type="button"
 					class="sw {c}"
 					class:on={colour === c}
-					aria-label="{word[c][0]}{word[c].slice(1).toLowerCase()}{colour === c ? ', chosen' : ''}"
+					aria-label={colour === c ? m.reader_quote_chosen({ colour: label[c]() }) : label[c]()}
 					onclick={() => oncolour(c)}>{colour === c ? '✓' : ''}</button
 				>
 			{/each}
-			<span class="lbl">{word[colour]}</span>
+			<span class="lbl">{word[colour]()}</span>
 		</div>
-		<label class="nl" for="quote-note">NOTE</label>
+		<label class="nl" for="quote-note">{m.reader_hl_note()}</label>
 		<textarea
 			id="quote-note"
 			class="note"
 			rows="2"
 			maxlength="4000"
-			placeholder="A few lines"
+			placeholder={m.reader_quote_note_placeholder()}
 			use:focused
 			bind:value={draft.note}
 			oninput={typed}
 			onblur={() => void save()}></textarea>
-		{#if draft.failed}<div class="lbl nf">NOTE NOT SAVED · IT STAYS HERE</div>{/if}
+		{#if draft.failed}<div class="lbl nf">{m.reader_hl_note_not_saved()}</div>{/if}
 		{#if waiting}<div class="lbl">
 				{waitsToGo(editionHere())}
 			</div>{/if}
@@ -136,8 +149,10 @@
 	</div>
 	<div class="spacer"></div>
 	<div class="foot">
-		<button type="button" class="act" onclick={oncopy}>{copied ? '✓ COPIED' : 'COPY'}</button>
-		<button type="button" class="act del" onclick={() => void del()}>DELETE</button>
+		<button type="button" class="act" onclick={oncopy}
+			>{copied ? m.reader_quote_copied() : m.reader_quote_copy()}</button
+		>
+		<button type="button" class="act del" onclick={() => void del()}>{m.reader_hl_delete()}</button>
 	</div>
 </div>
 

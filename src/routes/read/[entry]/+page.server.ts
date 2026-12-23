@@ -33,6 +33,8 @@ import { downloadedHere } from '$lib/server/downloaded';
 import { pageHighlights } from '$lib/server/highlights/pages';
 import { quoteHighlights } from '$lib/server/highlights/quotes';
 import { keptClipRanges } from '$lib/server/highlights/clips';
+import { m } from '$lib/paraglide/messages';
+import { num } from '$lib/i18n/format';
 import { parseTextDirection } from '$lib/reader/text';
 import { setTextDirection, takesTextDirection, textDirectionOf } from './text-direction.server';
 
@@ -249,7 +251,7 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 					id: e.id,
 					name: name(i)!,
 					// What the boundary pages call it: its own title, or "Chapter 42".
-					title: e.title || spelledOut(books ? `Book ${i + 1}` : e.label),
+					title: e.title || (books ? m.reader_load_book({ n: num(i + 1) }) : spelledOut(e.label)),
 					pageCount: e.pageCount,
 					// A chapter read online opens too (doc/READING-ONLINE.md); the boundary says ONLINE.
 					online: !e.available && readsOnline(e.id),

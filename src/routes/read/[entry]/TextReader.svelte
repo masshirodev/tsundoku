@@ -249,7 +249,7 @@
 		if (bookFile === file && book) return true;
 		const version = versionOf(file);
 		if (!version) {
-			failure = new BookFailure('missing', 'THE FILE IS NOT THERE');
+			failure = new BookFailure('missing', m.reader_text_file_not_there());
 			return false;
 		}
 		downloaded = 0;
@@ -263,8 +263,8 @@
 					? e
 					: file.startsWith('online:')
 						? // Read from its source, which didn't send it (doc/READING-ONLINE.md, "Novels online").
-							new BookFailure('online', 'THE SOURCE DID NOT SEND THE CHAPTER')
-						: new BookFailure('broken', 'THE PACKAGE WOULD NOT PARSE');
+							new BookFailure('online', m.reader_text_source_did_not_send())
+						: new BookFailure('broken', m.reader_tlib_package_unparsed());
 			return false;
 		}
 	}
@@ -272,7 +272,7 @@
 		const e = entries[index];
 		// A chapter of a novel downloaded so far has no file yet (doc/NOVELS.md).
 		if (e && !e.available)
-			failure = new BookFailure('undownloaded', `${short(e)} IS NOT DOWNLOADED`);
+			failure = new BookFailure('undownloaded', m.reader_image_not_downloaded({ name: short(e) }));
 		else if (e) await openFile(e.file);
 	}
 	onMount(() => {
@@ -381,8 +381,13 @@
 	const short = (e: (typeof entries)[number] | null | undefined) => {
 		if (!e) return '';
 		const p = volumePlace(series, e);
-		if (e.matter) return (p ? `VOL. ${p.volume} · ` : '') + e.label.toUpperCase();
-		return p?.chapter ? `VOL. ${p.volume} · CH. ${p.chapter}` : `CH. ${chapters.indexOf(e) + 1}`;
+		if (e.matter)
+			return p
+				? m.reader_text_vol_matter({ volume: String(p.volume), label: e.label.toUpperCase() })
+				: e.label.toUpperCase();
+		return p?.chapter
+			? m.reader_text_vol_ch({ volume: String(p.volume), chapter: String(p.chapter) })
+			: m.reader_text_ch({ n: String(chapters.indexOf(e) + 1) });
 	};
 
 	/** Wrap one- and two-digit numbers so a vertical line sets them upright (tate-chū-yoko). */
@@ -448,9 +453,16 @@
 		if (box.classList.contains('code')) {
 			const cols = Math.max(...(inner.textContent ?? '').split('\n').map((l) => l.length));
 			const shown = Math.floor((body.clientWidth - 28) / (inner.scrollWidth / Math.max(1, cols)));
-			label.dataset.shown = cut ? `· ${cols} COLUMNS, ${shown} SHOWN` : '';
+			label.dataset.shown = cut
+				? m.reader_text_shown_columns({ cols: num(cols), shown: num(shown) })
+				: '';
 		} else {
-			label.dataset.shown = cut ? `· ${inner.scrollWidth}PX, ${body.clientWidth} SHOWN` : '';
+			label.dataset.shown = cut
+				? m.reader_text_shown_px({
+						width: String(inner.scrollWidth),
+						shown: String(body.clientWidth)
+					})
+				: '';
 		}
 	}
 
@@ -596,8 +608,8 @@
 			chapter = null;
 			failure =
 				e instanceof MemberUnavailable
-					? new BookFailure('offline', 'THIS CHAPTER IS NOT ON THE TABLET')
-					: new BookFailure('broken', 'THE CHAPTER WOULD NOT READ');
+					? new BookFailure('offline', m.reader_text_chapter_not_on_tablet())
+					: new BookFailure('broken', m.reader_text_chapter_would_not_read());
 			return;
 		}
 		// A saved place the chapter no longer has (its text changed, or the place
@@ -1942,7 +1954,7 @@
 			settleQuote(id, null, [], body.entry);
 			say(
 				thisEdition === 'self'
-					? `○ OFFLINE · ${SERVER_OUT.highlight}`
+					? `${m.reader_image_offline()} · ${SERVER_OUT.highlight}`
 					: notDone(thisEdition, 'keep')
 			);
 			return;
@@ -2109,7 +2121,9 @@
 			restoreJoinedWaiting(id, body.entry);
 			settleQuote(id, null, [], body.entry);
 			if (!deletedInFlight.has(id))
-				say(`NOT KEPT · ${refusedDetail(res.status === 404 ? 'gone' : 'refused')}`);
+				say(
+					m.reader_text_not_kept({ why: refusedDetail(res.status === 404 ? 'gone' : 'refused') })
+				);
 			return { row: null, unreachable: false };
 		}
 		if (!j?.highlight) {
@@ -2137,9 +2151,12 @@
 			const refused = (await refusedHighlights()).filter((i) => isQuoteKey(i.key));
 			if (refused.length === 0) return;
 			const keys = refused.map((i) => i.key);
+			const why = refusedDetail(refused[0].refused ?? 'refused');
 			say(
-				`${refused.length === 1 ? `${refused[0].label} NOT KEPT` : `${refused.length} HIGHLIGHTS NOT KEPT`} · ${refusedDetail(refused[0].refused ?? 'refused')}`,
-				'DISMISS',
+				refused.length === 1
+					? m.reader_text_one_not_kept({ label: refused[0].label, why })
+					: m.reader_text_highlights_not_kept({ n: num(refused.length), why }),
+				m.reader_image_dismiss(),
 				() => {
 					hlBand = null;
 					void dismissRefused(keys);
@@ -2311,13 +2328,13 @@
 		carried?: { covers?: CoveredHighlight[]; revised?: string[] }
 	) {
 		if (!mayWait()) {
-			say('HIGHLIGHT DELETED');
+			say(m.reader_image_highlight_deleted());
 			return;
 		}
 		const key = quoteKey(of, q.block, q.offset, q.endBlock, q.endOffset);
 		const body: Shown = { ...q };
 		delete body.waiting;
-		say('HIGHLIGHT DELETED', 'UNDO', () => {
+		say(m.reader_image_highlight_deleted(), m.reader_image_undo(), () => {
 			hlBand = null;
 			void queueHighlight({
 				key,
@@ -2371,7 +2388,7 @@
 					covers: carried.covers.length ? carried.covers : undefined,
 					revised: carried.revised.length ? carried.revised : undefined
 				});
-			} else say('HIGHLIGHT DELETED');
+			} else say(m.reader_image_highlight_deleted());
 			return;
 		}
 		const ok = await fetch(resolve('/api/highlights/[id]', { id: String(id) }), {
@@ -2386,7 +2403,7 @@
 			return;
 		}
 		if (of === entry?.id) goneHere.add(id);
-		say('HIGHLIGHT DELETED', 'UNDO', () => {
+		say(m.reader_image_highlight_deleted(), m.reader_image_undo(), () => {
 			hlBand = null;
 			void undoDelete(id, q, of);
 		});
@@ -2609,7 +2626,7 @@
 			const box = open.closest('.wide') as HTMLElement;
 			const inner = box.querySelector('.wide-body')?.firstElementChild;
 			wide = {
-				title: box.classList.contains('code') ? 'Listing' : 'Table',
+				title: box.classList.contains('code') ? m.reader_text_listing() : m.reader_text_table(),
 				meta: `${series.title.toUpperCase()} · ${short(entry)} · ${wideLabel(box)}`,
 				html: inner?.outerHTML ?? '',
 				code: box.classList.contains('code')
@@ -2956,7 +2973,7 @@
 		layout === 'scroll'
 			? left === null
 				? ''
-				: `${left} MIN LEFT`
+				: m.reader_tlib_min_left({ n: num(left) })
 			: textPageLabel(page, pages, left)
 	);
 	const readingLabel = $derived(
@@ -2993,8 +3010,16 @@
 	/** The band's count, END's: chapters, or entries for matter. */
 	const countOf = (e: (typeof entries)[number]) =>
 		e.matter
-			? `${entries.indexOf(e) + 1} OF ${entries.length}`
-			: `${chapters.indexOf(e) + 1} OF ${chapters.length}`;
+			? m.reader_image_of({ n: num(entries.indexOf(e) + 1), total: num(entries.length) })
+			: m.reader_image_of({ n: num(chapters.indexOf(e) + 1), total: num(chapters.length) });
+	/** END's own count: the chapter's among chapters, or the entry's for matter. */
+	const endCount = $derived(
+		m.reader_image_of({
+			n: num(chapterNo ?? index + 1),
+			total: num(chapterNo ? chapters.length : entries.length)
+		})
+	);
+	const kindWord = () => (webNovel ? m.reader_tlib_web_novel() : m.kind_novel());
 	const noSelection = new SvelteSet<number>();
 	const noCache = new SvelteSet<number>();
 </script>
@@ -3082,32 +3107,32 @@
 				<!-- The chapter ends where it ends; the rest of its last page names the next. -->
 				<div class="band">
 					<div class="ab">
-						<div>END · {short(entry)}</div>
-						<div>{chapterNo ?? index + 1} OF {chapterNo ? chapters.length : entries.length}</div>
+						<div>{m.reader_view_end({ name: short(entry) })}</div>
+						<div>{endCount}</div>
 					</div>
 					<div class="nx">
-						<div class="k">NEXT</div>
+						<div class="k">{m.reader_image_next()}</div>
 						<div class="t">{nextReadable.label}</div>
 						{#if nextAbout}<div class="m">{nextAbout}</div>{/if}
 					</div>
 					<div class="go">
-						{rtl ? '← TAP OR SWIPE TO CONTINUE' : 'TAP OR SWIPE TO CONTINUE →'}
+						{rtl ? m.reader_end_continue_rtl() : m.reader_end_continue()}
 					</div>
 				</div>
 			{/if}
 			{#if chapter && nextReadable && layout === 'scroll'}
 				<div class="sband">
 					<div class="ab">
-						<div>END · {short(entry)}</div>
-						<div>{chapterNo ?? index + 1} OF {chapterNo ? chapters.length : entries.length}</div>
+						<div>{m.reader_view_end({ name: short(entry) })}</div>
+						<div>{endCount}</div>
 					</div>
 					<div class="rule"></div>
 					<div class="nx">
-						<div class="k">NEXT</div>
+						<div class="k">{m.reader_image_next()}</div>
 						<div class="t">{nextReadable.label}</div>
 						{#if nextAbout}<div class="m">{nextAbout}</div>{/if}
 					</div>
-					<div class="go">↓ KEEP SCROLLING</div>
+					<div class="go">{m.reader_text_keep_scrolling()}</div>
 				</div>
 				{#if nextReadable.file !== bookFile}
 					<!-- The next volume is another download: a screen of room where
@@ -3162,8 +3187,8 @@
 	{#if data.incognito}<div class="dashed" aria-hidden="true"></div>{/if}
 	{#if offline.serverOut && chapter && page >= pages - 1 && !chrome}
 		<div class="offline-band">
-			<div>○ OFFLINE</div>
-			<div class="m">CACHED STILL OPENS</div>
+			<div>{m.reader_image_offline()}</div>
+			<div class="m">{m.library_offline_detail()}</div>
 		</div>
 	{/if}
 
@@ -3238,7 +3263,7 @@
 			type="button"
 			class="scrim appear"
 			out:leave
-			aria-label="Close contents"
+			aria-label={m.series_list_close()}
 			onclick={() => (contents = false)}
 		></button>
 		<!-- A focus scope: on a TV with the chrome up the pad goes in, on the
@@ -3320,7 +3345,7 @@
 			<TextScreen
 				kind="end"
 				title={series.title}
-				where="{webNovel ? 'WEB NOVEL' : 'NOVEL'} · {num(reached)} OF {num(chapters.length)}"
+				where="{kindWord()} · {m.reader_image_of({ n: num(reached), total: num(chapters.length) })}"
 				missing={!nextEntry.available ? short(nextEntry) : null}
 				{askRating}
 				{rating}
@@ -3340,9 +3365,9 @@
 				<EndPage
 					variant="series"
 					entryName={entry?.label ?? ''}
-					position="{reached} OF {chapters.length}"
-					kind={webNovel ? 'WEB NOVEL' : 'NOVEL'}
-					unit="CH"
+					position={m.reader_image_of({ n: num(reached), total: num(chapters.length) })}
+					kind={kindWord()}
+					unit={m.unit_ch()}
 					seriesTitle={series.title}
 					next={null}
 					{rating}

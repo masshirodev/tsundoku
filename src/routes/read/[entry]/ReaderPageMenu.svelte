@@ -4,6 +4,8 @@
 	import { leave } from '$lib/motion';
 	import type { MenuRow } from '$lib/library/cover-menu';
 	import { focusScope } from '$lib/focus';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * The image reader's copy of the shared page menu
@@ -75,7 +77,8 @@
 />
 
 <!-- The scrim takes every tap: nothing reaches the page while the menu is open. -->
-<button type="button" class="catcher" aria-label="Close the page menu" onclick={onclose}></button>
+<button type="button" class="catcher" aria-label={m.parts_close_page_menu()} onclick={onclose}
+></button>
 <div
 	class="hole"
 	aria-hidden="true"
@@ -84,21 +87,21 @@
 	style:width="{rect.width}px"
 	style:height="{rect.height}px"
 >
-	<span class="pn">P. {page + 1}</span>
+	<span class="pn">P. {num(page + 1)}</span>
 </div>
 
 <div
 	class="sheet rise"
 	out:leave={'down'}
 	class:grid={!preview}
-	aria-label="Page {page + 1}"
+	aria-label={m.parts_page_label({ n: num(page + 1) })}
 	role="dialog"
 	aria-modal="true"
 	use:focusScope={{ force: true }}
 >
 	<div class="head">
-		<div class="hl">PAGE · P. {page + 1} OF {pages}</div>
-		<button type="button" class="x" aria-label="Close" onclick={onclose}>✕</button>
+		<div class="hl">{m.parts_page_head({ n: num(page + 1), pages: num(pages) })}</div>
+		<button type="button" class="x" aria-label={m.chrome_close()} onclick={onclose}>✕</button>
 	</div>
 	{#if preview}
 		<div class="info">
@@ -107,8 +110,8 @@
 				<div class="title">{title}</div>
 				{#if meta}<div class="meta">{meta}</div>{/if}
 				<div class="meta">
-					<span class="long">AS A TILE: THE TOP OF THE PAGE</span><span class="short"
-						>AS A TILE: THE TOP</span
+					<span class="long">{m.parts_as_tile()}</span><span class="short"
+						>{m.parts_as_tile_short()}</span
 					>
 				</div>
 			</div>
@@ -116,7 +119,7 @@
 	{/if}
 	{#if offline}
 		<div class="off">
-			<span>○ OFFLINE</span><span class="dim"
+			<span>{m.downloads_offline()}</span><span class="dim"
 				>{pageNeeds(editionHere(), !!highlight && !highlight.waits)}</span
 			>
 		</div>
@@ -124,7 +127,7 @@
 	{#if highlight}
 		<!-- Its own label class: `.label` is the cover rows' (cover-menu-flow lists them). -->
 		<div class="row hl-row">
-			<div class="hl-label">HIGHLIGHT</div>
+			<div class="hl-label">{m.reader_menu_highlight()}</div>
 			<button
 				type="button"
 				class="act"
@@ -133,11 +136,14 @@
 				onclick={() => onhighlight?.()}
 			>
 				<span class="line"
-					>{#if highlight.kept}<b>✓ HIGHLIGHTED</b>{:else if highlight.incognito}<span
-							>INCOGNITO MAKES NONE</span
-						>{:else}<span>A COPY OF THIS PAGE, KEPT FOR GOOD</span>{/if}</span
+					>{#if highlight.kept}<b>{m.reader_menu_highlighted()}</b
+						>{:else if highlight.incognito}<span>{m.reader_menu_incognito_none()}</span>{:else}<span
+							>{m.reader_menu_copy_kept()}</span
+						>{/if}</span
 				>
-				<span class="do">{highlight.kept ? 'OPEN' : 'HIGHLIGHT THIS PAGE'}</span>
+				<span class="do"
+					>{highlight.kept ? m.reader_menu_open() : m.reader_menu_highlight_page()}</span
+				>
 			</button>
 		</div>
 	{/if}
@@ -153,7 +159,7 @@
 				onclick={() => onchoose(row)}
 			>
 				<span class="line"
-					>{#if row.isThis}<b>✓ THIS PAGE</b>{/if}<span>{row.line}</span></span
+					>{#if row.isThis}<b>{m.parts_this_page()}</b>{/if}<span>{row.line}</span></span
 				>
 				<span class="do">{row.action}</span>
 			</button>
@@ -161,7 +167,7 @@
 	{/each}
 	{#if readHref}
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved by the caller -->
-		<a class="read" href={readHref}>▶ READ FROM P. {page + 1}</a>
+		<a class="read" href={readHref}>{m.parts_read_from({ n: num(page + 1) })}</a>
 	{:else}
 		<div class="foot"></div>
 	{/if}

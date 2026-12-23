@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { expect, test } from './fixtures';
+import { readFileSync } from 'node:fs';
+import { expect, readerReady, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
 
 /**
@@ -99,8 +100,12 @@ test.describe('a browser that speaks Portuguese', () => {
 		// The rows go whether the case passed or not, and the body's failure is
 		// the one reported when both fail.
 		try {
-			db.prepare(`DELETE FROM series WHERE id IN (?, ?, ?)`).run(first, second, newcomer);
-			db.prepare(`DELETE FROM works WHERE id = ?`).run(work);
+			// One transaction, the Work first: between two statements a page loaded
+			// by the other worker met a Work whose parts were gone, and answered 500.
+			db.transaction(() => {
+				db.prepare(`DELETE FROM works WHERE id = ?`).run(work);
+				db.prepare(`DELETE FROM series WHERE id IN (?, ?, ?)`).run(first, second, newcomer);
+			})();
 		} catch (e) {
 			if (!failed) throw e;
 		}
@@ -489,5 +494,305 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			if (words.length) left[id] = words;
 		}
 		expect(left).toEqual({});
+	});
+
+	test('the image reader: its bars, its READING sheet and its end page', async ({
+		page,
+		baseURL
+	}) => {
+		// Read, never changed: the first visible manga's first chapter.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const entry = (
+			db
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'manga'
+					ORDER BY s.id, e.position LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		// The series' own data: its title and the chapters' in the bar, the end
+		// page's next chapter and its title line.
+		const hide = ['.where .title', '.end .next-title', '.end .title', '.end h1', '.end h2'];
+		/** What the reader draws in [lang]: the bars, READING, then the end page. */
+		const drawn = async (lang: 'en' | 'pt-BR') => {
+			// Incognito: the case reads, and writes no reading another file owns.
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
+			await page.goto(`/read/${entry}?p=1`);
+			await readerReady(page);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+			await page.waitForLoadState('networkidle');
+			await page.addStyleTag({ content: `${hide.join(', ')} { display: none !important; }` });
+			const bars = page.locator('[data-reader-bar]');
+			await expect(async () => {
+				if (!(await bars.count())) await page.keyboard.press('Escape');
+				await expect(bars).toHaveCount(2, { timeout: 1_000 });
+			}).toPass();
+			let text = (await bars.allInnerTexts()).join('\n');
+			await page.locator('[data-reader-bar] .cell.grow').click();
+			const sheet = page.getByRole('dialog');
+			await expect(sheet).toBeVisible();
+			text += '\n' + (await sheet.innerText());
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+			await page.goto(`/read/${entry}?p=last`);
+			await readerReady(page);
+			await page.waitForLoadState('networkidle');
+			await page.addStyleTag({ content: `${hide.join(', ')} { display: none !important; }` });
+			const end = page.locator('[data-end-page]');
+			const vp = page.viewportSize()!;
+			await expect(async () => {
+				// A manga reads right to left: forward is a tap on the left.
+				if (!(await end.isVisible())) await page.touchscreen.tap(vp.width * 0.05, vp.height / 2);
+				await expect(end).toBeVisible({ timeout: 2_000 });
+			}).toPass();
+			text += '\n' + (await end.innerText());
+			return { text, words: new Set(text.match(/\p{L}{4,}/gu) ?? []) };
+		};
+		const en = await drawn('en');
+		const pt = await drawn('pt-BR');
+		// The Portuguese is drawn at all: READING's head.
+		expect(pt.text).toContain('LEITURA');
+		expect(en.text).toContain('READING');
+		const allow = {
+			...SHARED,
+			ONLINE: 'the glossary keeps it',
+			OFFLINE: 'the glossary keeps it',
+			VERTICAL: 'SETTINGS’ own word, the same in Portuguese',
+			ZOOM: 'SETTINGS’ own word, the same in Portuguese'
+		};
+		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
+		expect(left).toEqual([]);
+	});
+
+	test('the end page’s ← says VOLTAR when the library is behind it, not the series', async ({
+		page,
+		baseURL
+	}) => {
+		// Read, never changed: the first visible manga's first chapter.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const entry = (
+			db
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'manga'
+					ORDER BY s.id, e.position LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		await page.context().addCookies([
+			{ name: 'tsundoku_lang', value: 'pt-BR', url: baseURL! },
+			{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+		]);
+		// Into the reader by the router from the library, as a CONTINUE row opens
+		// it: the entry behind is the library, not the series ← SÉRIE names.
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.evaluate((href) => {
+			const a = document.createElement('a');
+			a.href = href;
+			document.body.append(a);
+			a.click();
+			a.remove();
+		}, `/read/${entry}?p=last`);
+		await page.waitForURL(/\/read\//);
+		await readerReady(page);
+		const end = page.locator('[data-end-page]');
+		const vp = page.viewportSize()!;
+		await expect(async () => {
+			// A manga reads right to left: forward is a tap on the left.
+			if (!(await end.isVisible())) await page.touchscreen.tap(vp.width * 0.05, vp.height / 2);
+			await expect(end).toBeVisible({ timeout: 2_000 });
+		}).toPass();
+		await expect(end.locator('.foot [data-back-word]')).toHaveText('VOLTAR');
+	});
+
+	test('the text reader: its bars and its READING sheet', async ({ page, baseURL }) => {
+		// Read, never changed: the first visible novel's first chapter.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const entry = (
+			db
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'novel'
+					ORDER BY s.id, e.position LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		// The book's own data: its title and the chapter's.
+		const hide = ['.top .names .title', '.bottom .chapter .ch'];
+		/** What the reader draws in [lang]: the bars, then READING. */
+		const drawn = async (lang: 'en' | 'pt-BR') => {
+			// Incognito: the case reads, and writes no reading or history another file owns.
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
+			await page.goto(`/read/${entry}`);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+			await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+			await page.waitForLoadState('networkidle');
+			await page.addStyleTag({ content: `${hide.join(', ')} { display: none !important; }` });
+			const bars = page.locator('header.top, footer.bottom');
+			const vp = page.viewportSize()!;
+			await expect(async () => {
+				// The top margin is always the controls, never a word.
+				if ((await bars.count()) < 2) await page.mouse.click(vp.width / 2, 30);
+				await expect(bars).toHaveCount(2, { timeout: 1_000 });
+			}).toPass();
+			let text = (await bars.allInnerTexts()).join('\n');
+			await page.locator('footer.bottom .cell.grow').click();
+			const sheet = page.getByRole('dialog');
+			await expect(sheet).toBeVisible();
+			text += '\n' + (await sheet.innerText());
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+			return { text, words: new Set(text.match(/\p{L}{4,}/gu) ?? []) };
+		};
+		const en = await drawn('en');
+		const pt = await drawn('pt-BR');
+		// The Portuguese is drawn at all: READING's head and the sheet's FONT row.
+		expect(pt.text).toContain('LEITURA');
+		expect(pt.text).toContain('LETRA');
+		expect(en.text).toContain('FONT');
+		const allow = {
+			...SHARED,
+			NOVEL: 'a kind, the same word',
+			LAYOUT: 'SETTINGS’ own word, the same in Portuguese',
+			NORMAL: 'SETTINGS’ own word, the same in Portuguese',
+			FURIGANA: 'SETTINGS’ own word, the same in Portuguese',
+			// The fonts' names, drawn in each font (TEXT_FONTS) and in the cell.
+			Plex: 'a typeface',
+			Serif: 'a typeface',
+			SERIF: 'a typeface',
+			Sans: 'a typeface',
+			OpenDyslexic: 'a typeface'
+		};
+		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
+		expect(left).toEqual([]);
+	});
+
+	test('the player: its bars, its settings sheet and its KEYS', async ({
+		page,
+		context,
+		baseURL
+	}) => {
+		// The player plays a stream, and this suite has no engine: the case
+		// seeds a show of its own in the hidden root (read with reveal on, and
+		// incognito, so no history is written), answers its videos with the
+		// fixture clip, as highlights-anime-frame does, and deletes it below.
+		// Its title's words are under four letters, so the check never reads
+		// them as words.
+		await revealOn(context);
+		await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: baseURL! }]);
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+		const hiddenRoot = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 1 LIMIT 1`).get() as { id: number }
+		).id;
+		const series = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, rating, added_at, path, origin_key, indexed_at, source)
+					VALUES (?, 'Ao no Ki', 'anime', 0, 1, '/x/ao', 'aniyomi:998:/show/ao', 1, 'aniyomi')`
+				)
+				.run(hiddenRoot).lastInsertRowid
+		);
+		const entry = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, title, added_at, available, source_url, episode_number, season, duration_s)
+					VALUES (?, 1, 'Ep. 1', 'Mi', 1, 0, '/ep/1', 1, 1, 8)`
+				)
+				.run(series).lastInsertRowid
+		);
+		db.close();
+		try {
+			const clip = readFileSync('tests/fixtures/video/clip.webm');
+			await page.route('**/api/anime/episode/*/videos**', (route) =>
+				route.fulfill({
+					json: {
+						entryId: entry,
+						intro: null,
+						ending: null,
+						resolvedAt: 0,
+						servers: [
+							{
+								n: 1,
+								name: 'S1',
+								qualities: [
+									{
+										label: '360p',
+										height: 360,
+										kind: 'file',
+										src: `data:video/webm;base64,${clip.toString('base64')}`,
+										audio: [],
+										subtitles: []
+									}
+								]
+							}
+						]
+					}
+				})
+			);
+			/** What the player draws in [lang]: its bars, then the settings sheet, then KEYS. */
+			const drawn = async (lang: 'en' | 'pt-BR') => {
+				await context.addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+				await page.goto(`/read/${entry}`);
+				await expect(page.locator('html')).toHaveAttribute('lang', lang);
+				await page.waitForFunction(() => {
+					const v = document.querySelector('video');
+					return !!v && v.duration > 7 && v.readyState >= 2;
+				});
+				await page.evaluate(() => document.querySelector('video')!.pause());
+				await expect(page.locator('.player')).toHaveClass(/chrome/);
+				let text = await page.locator('.player').innerText();
+				// The stream's cell: the bar's wide one, or a portrait screen's small one.
+				await page
+					.locator('.cells .cell.grow, button.small')
+					.filter({ visible: true })
+					.first()
+					.click();
+				const sheet = page.getByRole('dialog');
+				await expect(sheet).toBeVisible();
+				text += '\n' + (await sheet.innerText());
+				await page.keyboard.press('Escape');
+				await expect(sheet).toHaveCount(0);
+				await page.keyboard.press('?');
+				await expect(sheet).toBeVisible();
+				text += '\n' + (await sheet.innerText());
+				await page.keyboard.press('Escape');
+				return { text, words: new Set(text.match(/\p{L}{4,}/gu) ?? []) };
+			};
+			const en = await drawn('en');
+			const pt = await drawn('pt-BR');
+			// The Portuguese is drawn at all: the settings sheet's QUALITY row and KEYS.
+			expect(pt.text).toContain('QUALIDADE');
+			expect(pt.text).toContain('TECLAS');
+			expect(en.text).toContain('KEYS');
+			const allow = {
+				...SHARED,
+				ANIME: 'a kind, the same word',
+				player: 'the glossary keeps it',
+				Volume: 'the same word',
+				// KEYS' key caps are the keys' own names, as printed on a keyboard.
+				ENTER: 'a key cap',
+				SPACE: 'a key cap'
+			};
+			const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
+			expect(left).toEqual([]);
+		} finally {
+			const clean = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+			clean.prepare(`DELETE FROM series WHERE id = ?`).run(series);
+			clean.close();
+		}
 	});
 });
