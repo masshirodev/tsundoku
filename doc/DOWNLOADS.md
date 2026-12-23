@@ -129,8 +129,14 @@ a write found no room anyway. The rule:
   it writes, and a write that finds no room has filled the disk first, so an
   episode is guessed at the average of its series' here, else 1 GB
   (`UNKNOWN_EPISODE`): a disk with less than that past its reserve holds the
-  lane. A tab's episode asks its exact need before a byte is written
-  ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
+  lane. **A try the disk refused has proven its need**, and the episode waits
+  for that, not for a megabyte more than there was: the bytes ffmpeg had
+  written when it failed and all that was free at the refusal, each with
+  64 MB more (`provenNeed`, `PROVEN_MARGIN`), and never less than it asked
+  before. It is the entry's until it arrives or leaves the queue. A file
+  removed asks the room again, and still holds the episode while the disk
+  has less than that. A tab's episode asks its exact need before a byte is
+  written ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
 - **In Chrome and Chromium the refusal is all there is.** Their estimate is what
   is used plus a fixed 10 GiB, whatever the disk or a quota set over CDP
   (WEB-EDITION.md, "A private window in Chrome", measured), so the room kept back
@@ -425,15 +431,15 @@ for all four:
   spends no try, or a try counted with its backoff. What waits is each kind's
   to say:
 
-| Lane                           | Runs on                       | Waits, with no try spent                                                                                                           |
-| ------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Chapters (`worker.ts`)         | a computer, a tab             | an engine not answering (`'down'`, 30 s); no room, or a write refused for it (`'full'`)                                            |
-|                                | a tab                         | no network (`'down'`)                                                                                                              |
-| Novels (`novels/downloader`)   | a computer, a tab, THIS PHONE | no room, or a book's write refused for it (`'full'`)                                                                               |
-|                                | a tab, THIS PHONE             | no network (`'down'`, the batch stops)                                                                                             |
-| Episodes (`anime/download`)    | a computer, a tab             | an engine not answering; a source's failure when the engine's mark was set during this try; no room, or a write refused (`'full'`) |
-| The phone round                | THIS PHONE                    | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's                                   |
-| A server's books (`opds/keep`) | every one                     | no network (`'down'`); nothing else: a book past the room is TOO BIG at once, never a wait                                         |
+| Lane                           | Runs on                       | Waits, with no try spent                                                                                                                                                                                 |
+| ------------------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Chapters (`worker.ts`)         | a computer, a tab             | an engine not answering (`'down'`, 30 s); no room, or a write refused for it (`'full'`)                                                                                                                  |
+|                                | a tab                         | no network (`'down'`)                                                                                                                                                                                    |
+| Novels (`novels/downloader`)   | a computer, a tab, THIS PHONE | no room, or a book's write refused for it (`'full'`)                                                                                                                                                     |
+|                                | a tab, THIS PHONE             | no network (`'down'`, the batch stops)                                                                                                                                                                   |
+| Episodes (`anime/download`)    | a computer, a tab             | an engine not answering; a source's failure when the engine's mark was set during this try; no room, or a write refused (`'full'`), then on a computer until the disk has more than the refused try took |
+| The phone round                | THIS PHONE                    | the app's own; what this side hands over waits per chapter (`hold`), and `'down'` as a chapter's                                                                                                         |
+| A server's books (`opds/keep`) | every one                     | no network (`'down'`); nothing else: a book past the room is TOO BIG at once, never a wait                                                                                                               |
 
 Each lane's room is the rule in "A full device waits"; the cases are each
 lane's spec's (`tests/downloads-editions-db.spec.ts` for chapters,

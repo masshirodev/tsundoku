@@ -223,9 +223,31 @@ export async function refuseRoom(
 	lane: string,
 	read: RoomReader | undefined,
 	db: Database.Database
-): Promise<void> {
+): Promise<Room | null> {
 	const room = read ? await read() : null;
 	refusals.set(lane, { free: room?.free ?? 0, files: filesHere(db) });
+	return room;
+}
+
+/** Past what a refused write proved, what it asks again: a file grows past where it was cut off. */
+export const PROVEN_MARGIN = 64 * MB;
+
+/**
+ * What a write the disk refused has proven it needs, where nothing said its
+ * size before it began (ffmpeg's episode): more than the bytes it had written
+ * when it failed, more than all that was free when it was refused (it filled
+ * that), and never less than what was asked before. So the lane holds until
+ * the disk has more than the try took, not a megabyte more than it had.
+ */
+export function provenNeed(o: {
+	/** What was asked before the try: its likely size, or a need already proven. */
+	asked: number;
+	/** The bytes the try had written when it was refused. */
+	wrote: number;
+	/** The room read at the refusal, once the part was removed. */
+	room: Room | null;
+}): number {
+	return Math.max(o.asked, o.wrote + PROVEN_MARGIN, o.room ? o.room.free + PROVEN_MARGIN : 0);
 }
 
 /** Space was given back (REMOVE, a DELETE): every lane's refusal is asked again. */

@@ -1352,8 +1352,11 @@ pure parts in `src/lib/library/anime-files.ts`).
   before it writes. A disk that fills under ffmpeg anyway is the line
   `No space left on device` among what it printed (its last line names
   nothing), read as no room, not as the source's failure: its part is
-  removed, no other server is tried, and the lane isn't asked again until the
-  disk has more room than it had then, or a file is removed.
+  removed, no other server is tried, and the lane holds until the disk has
+  more than the try took: the bytes ffmpeg had written and all that was free
+  at the refusal, each with 64 MB more (`provenNeed`, `engine/lane.ts`). A
+  file removed asks the room again, and does not let the episode go below
+  that.
 - **Quality**: SETTINGS · EPISODES (1080P by default, 720P, 360P); ALL's
   confirmation asks again for its episodes, with each height's ABOUT size
   from the source's bitrate (`/api/anime/series/<id>/sizes`: one episode's

@@ -6,6 +6,7 @@ import {
 	readdirSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeFileSync
 } from 'node:fs';
 import { dirname, join, posix } from '../fspath.ts';
@@ -35,6 +36,7 @@ import { isPaused, nextUp, queueOf, queueRows, recover } from '../engine/queue.t
 import {
 	foundNoRoom,
 	laneHasRoom,
+	provenNeed,
 	refuseRoom,
 	roomFor,
 	settleTry,
@@ -127,6 +129,8 @@ export class AnimeDownloadError extends Error {
 	 * at once, as no try changes it.
 	 */
 	readonly failure: 'source' | 'not-found' | 'down' | 'disk' | 'full' | 'not-yet';
+	/** For `full` from ffmpeg: the bytes its part held when the disk refused it. */
+	wrote = 0;
 	constructor(message: string, failure: AnimeDownloadError['failure']) {
 		super(message);
 		this.failure = failure;
@@ -611,10 +615,18 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 				got = pick;
 				break;
 			} catch (err) {
+				// How far it got before the disk said no: what the lane waits for (`provenNeed`).
+				const wrote = sizeOf(partial);
 				rmSync(partial, { force: true });
 				// No room is the disk's, whichever server sent it: the next would fit no better.
-				if (err instanceof AnimeDownloadError && err.failure === 'full') throw err;
-				if (foundNoRoom(err)) throw new AnimeDownloadError((err as Error).message, 'full');
+				if ((err instanceof AnimeDownloadError && err.failure === 'full') || foundNoRoom(err)) {
+					const full =
+						err instanceof AnimeDownloadError
+							? err
+							: new AnimeDownloadError((err as Error).message, 'full');
+					full.wrote = wrote;
+					throw full;
+				}
 				// ffmpeg says only that its input failed: why is what the host answered,
 				// in the player's words. A disk that failed is the disk's.
 				const host = hostFailureAt(pick.quality.src, began) ?? probed;
@@ -664,7 +676,11 @@ async function askRoute(route: string, range: string): Promise<Response> {
 	}
 }
 
-/** The room each episode waiting for it last asked, by entry: a tab's lane waits until that much is free. */
+/**
+ * The room each episode waiting for it last asked, by entry: the lane waits
+ * until that much is free. A tab's keep's exact need, or on a computer what a
+ * try the disk refused has proven (`provenNeed`).
+ */
 const roomAsked = new Map<number, number>();
 
 /**
@@ -759,6 +775,15 @@ const readdirOr = (dir: string): string[] => {
 	}
 };
 
+/** A file's size, 0 when there is none. */
+function sizeOf(path: string): number {
+	try {
+		return statSync(path).size;
+	} catch {
+		return 0;
+	}
+}
+
 /** An episode's likely size on a computer: the average of this series' here, else the guess. */
 function likelyEpisode(seriesId: number, db: Database.Database): number {
 	const r = db
@@ -776,7 +801,10 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 	// full device waits"): while one waits, none starts until the room it asked
 	// is there. A tab's keep asks its exact need before a byte is written, and
 	// a refused one says it; ffmpeg can't, so a computer goes by a likely size.
-	const waiting = queueOf('anime', d.db).find((r) => r.state === 'queued' && r.failure === 'full');
+	const rows = queueOf('anime', d.db);
+	// A need is the entry's while it waits in the queue: one that left it is forgotten.
+	for (const id of roomAsked.keys()) if (!rows.some((r) => r.entryId === id)) roomAsked.delete(id);
+	const waiting = rows.find((r) => r.state === 'queued' && r.failure === 'full');
 	const head = waiting ?? job;
 	const go = await laneHasRoom({
 		lane: LANE,
@@ -797,6 +825,7 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 	try {
 		const file = await downloadEpisode(job.entryId, d);
 		d.db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(job.entryId);
+		roomAsked.delete(job.entryId);
 		d.arrived?.(file);
 		// Its picture from the file, if it has none yet (doc/ANIME.md, "Episode pictures"),
 		// even if one was tried and failed while it streamed.
@@ -817,7 +846,20 @@ export async function runAnimeOnce(d: AnimeDeps): Promise<number> {
 		const full = f === 'full' || foundNoRoom(err);
 		const down =
 			!full && (f === 'down' || (f === 'source' && (engineDownSince() ?? -Infinity) >= began));
-		if (full) await refuseRoom(LANE, d.room, d.db);
+		if (full) {
+			const room = await refuseRoom(LANE, d.room, d.db);
+			// ffmpeg said no size before it began; the try it failed has proven one
+			// (a tab's keep asked its exact need, already kept).
+			if (runsFfmpeg(edition()))
+				roomAsked.set(
+					job.entryId,
+					provenNeed({
+						asked: roomAsked.get(job.entryId) ?? likelyEpisode(job.seriesId, d.db),
+						wrote: err instanceof AnimeDownloadError ? err.wrote : 0,
+						room
+					})
+				);
+		}
 		settleTry(job, f, (err as Error).message, down ? 'down' : full ? 'full' : null, d.now(), d.db);
 		return 0;
 	}

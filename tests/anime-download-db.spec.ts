@@ -152,7 +152,7 @@ const downloads = await import('$lib/server/downloads');
 const anime = await import('$lib/server/anime/download');
 const seasons = await import('$lib/server/season-links');
 const streams = await import('$lib/server/anime/streams');
-const { roomFor } = await import('$lib/server/engine/lane');
+const { roomFor, roomMayHaveCome } = await import('$lib/server/engine/lane');
 
 const db = getDb();
 db.prepare(
@@ -644,17 +644,19 @@ describe('a full disk on a computer', () => {
 	/** What the disk says, as `diskRoom` would answer it. */
 	let room: { used: number; free: number } | null = null;
 	const lane = { ...deps, wait: async () => {}, room: async () => room };
+	/** What the stand-in ffmpeg has written of the episode when the disk refuses it. */
+	const WROTE = 3 * MB;
 	/**
-	 * ffmpeg on a disk that fills under it, as it says so: half the file down,
-	 * the refusal, then a last line that names nothing. Anything else it is
-	 * asked (its demuxer's help) it answers as nothing.
+	 * ffmpeg on a disk that fills under it, as it says so: `WROTE` bytes of the
+	 * file down, the refusal, then a last line that names nothing. Anything else
+	 * it is asked (its demuxer's help) it answers as nothing.
 	 */
 	const full = join(work, 'ffmpeg-full');
 	writeFileSync(
 		full,
 		`#!/bin/sh
 for a; do last="$a"; done
-case "$last" in *.partial) printf 'half an episode' > "$last";; *) exit 0;; esac
+case "$last" in *.partial) head -c ${WROTE} /dev/zero > "$last";; *) exit 0;; esac
 echo "[matroska @ 0x5581] Starting new cluster at offset 1048576 bytes" >&2
 echo "av_interleaved_write_frame(): No space left on device" >&2
 echo "Error writing trailer of $last: No space left on device" >&2
@@ -675,28 +677,54 @@ exit 1
 		servers = null;
 	});
 
-	it('an episode ffmpeg found no room for waits as full: no try, no part left, not asked again until the disk has more', async () => {
+	/** The episode refused by a disk with [free] bytes free, waiting as full with no try. */
+	async function refusedAt(free: number, number: number, title: string) {
 		db.prepare(`DELETE FROM download_queue`).run();
-		const id = episode(shown, 70, 'Spill');
+		const id = episode(shown, number, title);
 		await downloads.enqueue(shown, [id], 720);
 		servers = [{ name: 'Kwik', file: 'clip' }];
-		room = { used: 0, free: 10_000 * MB };
+		room = { used: 0, free };
 		process.env.FFMPEG = full;
 		try {
 			expect(await anime.runAnimeOnce(lane)).toBe(0);
-			expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
-			expect(readdirSync(join(show, 'Season 01')).filter((f) => f.includes('.partial'))).toEqual(
-				[]
-			);
-			// The disk says what it said: the source is not asked, nothing is started.
-			const asked = seen.length;
-			expect(await anime.runAnimeOnce(lane)).toBe(0);
-			expect(seen.length).toBe(asked);
-			expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
 		} finally {
 			realFfmpeg();
 		}
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		return id;
+	}
+
+	it('an episode ffmpeg found no room for waits as full: no try, no part left, not asked again until the disk has more than it took', async () => {
+		const id = await refusedAt(10_000 * MB, 70, 'Spill');
+		expect(readdirSync(join(show, 'Season 01')).filter((f) => f.includes('.partial'))).toEqual([]);
+		// The disk says what it said: the source is not asked, nothing is started.
+		const asked = seen.length;
+		expect(await anime.runAnimeOnce(lane)).toBe(0);
+		expect(seen.length).toBe(asked);
+		// A little more free is not room: the try filled all there was. The real
+		// ffmpeg is back, so a try let go here would download the episode.
 		room = { used: 0, free: 10_002 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(0);
+		expect(seen.length).toBe(asked);
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		// More than it took, and the reserve beside it: it goes, and arrives.
+		room = { used: 0, free: 10_000 * MB + WROTE + 512 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(1);
+		expect(row(id)).toBeUndefined();
+	});
+
+	it('a REMOVE asks the room again, and still holds an episode the disk has less room for than it took', async () => {
+		const id = await refusedAt(10_000 * MB, 74, 'Undertow');
+		const asked = seen.length;
+		// A file removed (DELETE, REMOVE FILE) says room may have come: the lane
+		// reads it again, and the need the refused try proved still stands.
+		roomMayHaveCome();
+		room = { used: 0, free: 10_010 * MB };
+		expect(await anime.runAnimeOnce(lane)).toBe(0);
+		expect(seen.length).toBe(asked);
+		expect(row(id)).toEqual({ state: 'queued', tries: 0, failure: 'full' });
+		roomMayHaveCome();
+		room = { used: 0, free: 11_000 * MB };
 		expect(await anime.runAnimeOnce(lane)).toBe(1);
 		expect(row(id)).toBeUndefined();
 	});
