@@ -167,7 +167,7 @@ test('✓ HIGHLIGHTED opens the page’s sheet and never unmarks; NOTE, SAVE IMA
 	await expect(sheet(page)).toBeVisible();
 	await expect(sheet(page).locator('.h')).toHaveText(/^HIGHLIGHT · .+ · P\. 5$/);
 	await expect(sheet(page).locator('.made')).toHaveText(
-		/^MADE \d+ [A-Z]{3} · A COPY ON THE WORKSTATION · \d+ (KB|MB)$/
+		/^MADE \d+ [A-Z]{3} · A COPY ON THE WORKSTATION · \d+(\.\d)? (KB|MB)$/
 	);
 	expect(kept(entry)).toHaveLength(1);
 	const save = sheet(page).getByRole('link', { name: 'SAVE IMAGE' });

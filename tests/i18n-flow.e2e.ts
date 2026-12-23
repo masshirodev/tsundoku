@@ -99,8 +99,12 @@ test.describe('a browser that speaks Portuguese', () => {
 		// The rows go whether the case passed or not, and the body's failure is
 		// the one reported when both fail.
 		try {
-			db.prepare(`DELETE FROM series WHERE id IN (?, ?, ?)`).run(first, second, newcomer);
-			db.prepare(`DELETE FROM works WHERE id = ?`).run(work);
+			// One transaction, the Work first: between two statements a page loaded
+			// by the other worker met a Work whose parts were gone, and answered 500.
+			db.transaction(() => {
+				db.prepare(`DELETE FROM works WHERE id = ?`).run(work);
+				db.prepare(`DELETE FROM series WHERE id IN (?, ?, ?)`).run(first, second, newcomer);
+			})();
 		} catch (e) {
 			if (!failed) throw e;
 		}
