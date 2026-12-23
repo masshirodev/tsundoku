@@ -22,6 +22,7 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import SearchField from '$lib/components/controls/SearchField.svelte';
 	import TagChip from '$lib/components/controls/TagChip.svelte';
+	import { takenOff } from '$lib/saves.svelte';
 	import SeriesSheet from '../SeriesSheet.svelte';
 	import SelectionSheet from './SelectionSheet.svelte';
 	import SelectionBar from './SelectionBar.svelte';
@@ -746,6 +747,8 @@
 	{/if}
 {:else if data.result && query}
 	{@const r = data.result}
+	<!-- A series whose HIDE waits on the device is off it already, with its Work's parts (`takenOff`). -->
+	{@const off = takenOff(r.titles)}
 	{#if (r.tags.length > 0 || r.shelves.length > 0) && selecting}
 		<!-- Selecting, a chip is a way to tick many (Rows, 03): the library at that
 		     tag or shelf, still selecting. -->
@@ -805,7 +808,7 @@
 	{/if}
 	<div class="hits">
 		<!-- A Work whose own name matched comes first, as the run. -->
-		{#each r.works as w (w.id)}
+		{#each r.works.filter((w) => !w.parts.some((p) => off.works.has(p.seriesId))) as w (w.id)}
 			{#if selecting}
 				{@const ids = w.parts.map((p) => p.seriesId)}
 				{@const t = workTicks(ids, selected)}
@@ -853,7 +856,7 @@
 				</a>
 			{/if}
 		{/each}
-		{#each r.titles as item (item.id)}
+		{#each r.titles.filter((t) => !off.series.has(t.id)) as item (item.id)}
 			{@const hm = splitMatch(item.title, query)}
 			{@const on = selecting && selected.has(item.id)}
 			{@const found = whyWords(item.why)}
@@ -1012,6 +1015,7 @@
 <SeriesSheet
 	id={sheetId}
 	shelves={data.shelves}
+	known={data.result?.titles ?? []}
 	onclose={() => (sheetId = null)}
 	onchange={() => invalidateAll()}
 	onhid={keep}

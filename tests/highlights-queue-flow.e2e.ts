@@ -1242,3 +1242,201 @@ test('two tabs: a shelf chip made in one is sent by the other, and its dashes cl
 	await expect(saveBands(page)).toHaveCount(0);
 	await other.close();
 });
+
+// ---- The library's sheets, and HIDE ALL on a Work ----------------------------
+//
+// The library's SeriesSheet, the bulk bar's + SHELF and the series screen's
+// HIDE ALL n wait the same way (doc/OFFLINE.md, "Saves on it"). The device
+// stays online and only the save's POST goes unanswered: the sheet's own read
+// and the pages still load, as when the workstation drops a write.
+
+function putOnShelf(ids: number[], shelf: number) {
+	const db = new Database(dbPath);
+	try {
+		for (const id of ids)
+			db.prepare('INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)').run(
+				shelf,
+				id
+			);
+	} finally {
+		db.close();
+	}
+}
+/** A shelf holding only [ids], opened: its tiles are the grid's only ones, found by place, not title. */
+async function openShelfOf(page: Page, ids: number[], name: string) {
+	const shelf = shelfNamed(name);
+	putOnShelf(ids, shelf);
+	await page.goto(`/?shelf=c:${shelf}`);
+	await expect(page.locator('.grid .tile')).toHaveCount(ids.length);
+	// Hydrated before the first right-click: one before it opens nothing.
+	await page.waitForLoadState('networkidle');
+	return shelf;
+}
+/** The library's long-press sheet on the grid's only tile. */
+async function holdOnly(page: Page) {
+	const sheet = page.getByRole('dialog');
+	// A right-click before hydration opens nothing: asked again until it does.
+	await expect(async () => {
+		await page.locator('.grid .tile .open').first().click({ button: 'right' });
+		await expect(sheet.getByRole('switch')).toBeVisible({ timeout: 2_000 });
+	}).toPass({ timeout: 20_000 });
+	return sheet;
+}
+/**
+ * The [n]th visible novel in no Work, by id: the library draws each as a tile
+ * of its own (a Work's part is drawn as its Work), and no case above takes one.
+ */
+const looseNovel = (n: number) =>
+	sql<{ id: number }>(
+		`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind = 'novel'
+		AND s.id NOT IN (SELECT series_id FROM work_series) ORDER BY s.id LIMIT 1 OFFSET ?`,
+		n
+	)[0].id;
+/** The library's save actions, at `/`: [names] go unanswered until let go. */
+const libraryPost = (names: string) => (u: URL) =>
+	u.pathname === '/' && new RegExp(`^\\?/(${names})$`).test(u.search);
+
+test('the library sheet: a rating and FAV the workstation does not answer wait, drawn dashed, and are sent when it answers', async ({
+	page
+}) => {
+	const id = looseNovel(0);
+	const before = stored(id);
+	const rating = before.rating === 3 ? 5 : 3;
+	await openShelfOf(page, [id], 'Sheet rating');
+	const lose = libraryPost('rate|favourite');
+	await page.route(lose, (route) => route.abort());
+	const sheet = await holdOnly(page);
+	await sheet.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await expect(sheet.locator('.lab-top')).toHaveText('WAITING TO SEND');
+	await expect(sheet.getByRole('button', { name: `Rate ${rating} of 10` })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await sheet.getByRole('switch').click();
+	await expect(sheet.getByRole('switch')).toHaveAttribute(
+		'aria-checked',
+		String(!before.favourite)
+	);
+	await expect
+		.poll(async () => (await savesWaiting(page)).sort())
+		.toEqual([`save:fav:${id}`, `save:rating:${id}`]);
+	// The sheet stayed: no error page took the screen.
+	await expect(sheet).toBeVisible();
+	expect(stored(id)).toEqual(before);
+	await page.keyboard.press('Escape');
+	// The tile draws the same waiting values, under the same keys.
+	const tile = page.locator('.grid .tile').first();
+	await expect(tile.getByRole('img')).toHaveAttribute('aria-label', `Rated ${rating} of 10`);
+	await page.unroute(lose);
+	await expect
+		.poll(() => stored(id), { timeout: RETRY_MS * 2 })
+		.toEqual({ rating, favourite: before.favourite ? 0 : 1 });
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	await expect(saveBands(page)).toHaveCount(0);
+});
+
+test('the library sheet: a HIDE that waits takes the tile off at once, and the next open sends it after the app was closed', async ({
+	page,
+	context
+}) => {
+	const [id, beside] = [looseNovel(1), looseNovel(0)];
+	await openShelfOf(page, [id, beside], 'Sheet hide');
+	await page.route(libraryPost('hide'), (route) => route.abort());
+	// The first tile by the shelf's order: whichever it is, the other stays.
+	const tiles = page.locator('.grid .tile');
+	const sheet = await holdOnly(page);
+	const held = Number(
+		await sheet.locator('form[action="/?/hide"] input[name="id"]').getAttribute('value')
+	);
+	expect([id, beside]).toContain(held);
+	await sheet.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await expect(sheet).toBeHidden();
+	await expect(tiles).toHaveCount(1);
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:hide:${held}`]);
+	expect(hiddenNow(held)).toBe(0);
+	await page.close();
+	const next = await context.newPage();
+	try {
+		await next.goto('/settings');
+		await expect.poll(() => hiddenNow(held), { timeout: RETRY_MS * 2 }).toBe(1);
+		await expect.poll(() => savesWaiting(next)).toEqual([]);
+		expect(hiddenNow(held === id ? beside : id)).toBe(0);
+	} finally {
+		setHidden(held, 0);
+	}
+});
+
+test('the bulk bar: + SHELF over two series waits as two saves, their chips dashed on the series screen until both are sent', async ({
+	page
+}) => {
+	const ids = [looseNovel(2), looseNovel(3)];
+	// Made before the page reads its shelves, so the picker lists it.
+	const to = shelfNamed('Bulk to');
+	await openShelfOf(page, ids, 'Bulk from');
+	const lose = (u: URL) =>
+		(u.pathname === '/' && u.search === '?/shelf') ||
+		(u.pathname.startsWith('/series/') && u.search === '?/shelf');
+	await page.route(lose, (route) => route.abort());
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	for (const t of await page.locator('.grid .tile').all()) await t.click();
+	await expect(page.getByText('2 SELECTED')).toBeVisible();
+	await page.getByRole('button', { name: '+ SHELF', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Add to shelf' })
+		.getByRole('button', { name: 'BULK TO', exact: true })
+		.click();
+	await expect
+		.poll(async () => (await savesWaiting(page)).sort())
+		.toEqual(ids.map((id) => `save:shelf:${id}:${to}`).sort());
+	expect(ids.map((id) => onShelf(id, to))).toEqual([false, false]);
+	// Each its own one-series request, the chip's field: drawn on, dashed, on the series screen.
+	await openAdded(page, ids[1]);
+	await expect(chip(page, to)).toHaveAttribute('aria-pressed', 'true');
+	await expect(chip(page, to)).toHaveClass(/waits/);
+	await page.unroute(lose);
+	await expect
+		.poll(() => ids.map((id) => onShelf(id, to)), { timeout: RETRY_MS * 2 })
+		.toEqual([true, true]);
+	await expect(chip(page, to)).not.toHaveClass(/waits/);
+	await expect(chip(page, to)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the series screen: HIDE ALL n waits, leaves for the library, and a Work changed since is refused and told once', async ({
+	page
+}) => {
+	const id = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series ORDER BY work_id, position LIMIT 1'
+	)[0].id;
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/hideWork';
+	await page.route(lose, (route) => route.abort());
+	await page.goto(`/series/${id}`);
+	await aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Hide' })
+		.getByRole('button', { name: /^HIDE ALL/ })
+		.click();
+	await expect(page).toHaveURL(/\/$/);
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:hide:${id}`]);
+	expect(hiddenNow(id)).toBe(0);
+	// The Work was made again since: `?/hideWork` answers its `fail(400, { stale })`.
+	await page.unroute(lose);
+	let asked = 0;
+	await page.route(lose, (route) => {
+		asked++;
+		return route.fulfill({
+			json: { type: 'failure', status: 400, data: '[{"message":1,"stale":2},"STALE",true]' }
+		});
+	});
+	const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+	await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+		timeout: RETRY_MS * 2
+	});
+	expect(asked).toBe(1);
+	expect(hiddenNow(id)).toBe(0);
+	await told.getByRole('button', { name: 'OK' }).click();
+	await expect(told).toHaveCount(0);
+	await expect.poll(() => queued(page)).toEqual([]);
+	// Told once: nothing is asked again.
+	expect(asked).toBe(1);
+});

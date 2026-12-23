@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { saveNoAnswer } from '$lib/web/words';
+	import { refusedIt, saveNoAnswer } from '$lib/web/words';
 	import { saves, type FailedSave } from '$lib/saves.svelte';
 	import { m } from '$lib/paraglide/messages';
 
@@ -12,11 +12,12 @@
 	 * refused on a band of their own.
 	 */
 
-	/** English in place, as the band's other later words. */
+	/**
+	 * A refused setting's band: its count in English in place, as the band's
+	 * other later words, and the reason in `words.ts`' own (`refusedIt`).
+	 */
 	const settingsRefused = (n: number) =>
-		n === 1
-			? '1 SETTING NOT SAVED · THE WORKSTATION REFUSED IT'
-			: `${n} SETTINGS NOT SAVED · THE WORKSTATION REFUSED THEM`;
+		`${n === 1 ? '1 SETTING' : `${n} SETTINGS`} NOT SAVED · ${refusedIt(editionHere())}`;
 
 	let stack = $state<HTMLDivElement | null>(null);
 	/** The bands the last draw held: a newest band not among them is a failure just added. */

@@ -106,6 +106,77 @@ export function shelvesShown(series: number, stored: Iterable<number>): Set<numb
 	return on;
 }
 
+/** A card a library page draws: a series, a Work's part (`work`), or a Work's tile (`tile`). */
+export type DrawnCard = {
+	id: number;
+	work?: { id: number } | null;
+	tile?: { parts: readonly { seriesId: number }[] };
+};
+
+/** TAKE OUT, on the series screen or the bulk bar: the series leaves its Work, which stays, shown. */
+const takesOut = (url: string | undefined) => !!url && /\?\/hidePart(s)?(&|$)/.test(url);
+
+/**
+ * The series whose HIDE waits on the device (`hide:<series>`), and whether
+ * it takes its Work with it: every HIDE does but TAKE OUT.
+ */
+function hidesWaiting(): Map<number, boolean> {
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built whole each time, never changed after
+	const ids = new Map<number, boolean>();
+	for (const key of saves.waiting.keys()) {
+		const [field, id] = key.split(':');
+		if (field === 'hide') ids.set(Number(id), !takesOut(saves.waitingUrl(key)));
+	}
+	return ids;
+}
+
+/**
+ * The series [cards] holds that a HIDE of [id] takes off: itself, and every
+ * part of its Work the page knows of (`/?/hide` on a part hides the Work
+ * whole; doc/WORKS.md, "The one rule").
+ */
+export function partsKnown(cards: readonly DrawnCard[], id: number): number[] {
+	const work = cards.find((c) => c.id === id)?.work?.id;
+	const parts = cards
+		.filter(
+			(c) =>
+				(work !== undefined && c.work?.id === work) || c.tile?.parts.some((p) => p.seriesId === id)
+		)
+		.flatMap((c) => [c.id, ...(c.tile?.parts.map((p) => p.seriesId) ?? [])]);
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a list made once, never kept
+	return [...new Set([id, ...parts])];
+}
+
+/**
+ * What a HIDE waiting on the device has taken off (doc/OFFLINE.md, "Saves on
+ * it"): the device took it off the moment it waited, as a HIDE that answered
+ * does, so the library and the search draw it no more until the workstation
+ * has it. `series`: each series whose `hide:` waits, with every part of its
+ * Work that [cards] knows of. `works`: the parts of the Works hidden whole,
+ * whose Work's tile or row goes too; a TAKE OUT leaves the rest a Work, so it
+ * takes off its series alone.
+ */
+export function takenOff(cards: readonly DrawnCard[]): {
+	series: ReadonlySet<number>;
+	works: ReadonlySet<number>;
+} {
+	const hides = [...hidesWaiting()];
+	// Built whole on each read, never changed after: nothing reactive to follow.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const works = new Set(hides.flatMap(([id, whole]) => (whole ? partsKnown(cards, id) : [])));
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	return { series: new Set([...works, ...hides.map(([id]) => id)]), works };
+}
+
+/** [cards] less every one a waiting HIDE has taken off (`takenOff`). */
+export function notHiding<T extends DrawnCard>(cards: readonly T[]): readonly T[] {
+	const off = takenOff(cards);
+	if (off.series.size === 0) return cards;
+	return cards.filter(
+		(c) => !off.series.has(c.id) && !c.tile?.parts.some((p) => off.works.has(p.seriesId))
+	);
+}
+
 /** The band's words for a save that waits with no band of this tab's: from its key and fields, never a title. */
 function waitingWords(key: string, fields: Record<string, string>): string {
 	const [field] = key.split(':', 1);
@@ -135,6 +206,8 @@ class Saves {
 	 * `failed`, being memory, is empty.
 	 */
 	waiting = $state.raw<ReadonlyMap<string, Record<string, string>>>(new Map());
+	/** Where each waiting save is sent, by key (`waitingUrl`). */
+	#urls = $state.raw<ReadonlyMap<string, string>>(new Map());
 	/** Saves the workstation refused since they waited (the series gone, or hidden since), not yet told. */
 	refused = $state(0);
 	/**
@@ -216,6 +289,11 @@ class Saves {
 		return this.waiting.has(key) || this.failed.some((x) => x.key === key && x.waits === true);
 	}
 
+	/** The address a save waiting for `key` is sent to, if one waits. */
+	waitingUrl(key: string): string | undefined {
+		return this.#urls.get(key);
+	}
+
 	/** The fields a save waiting for `key` sends (a value the screen draws, dashed), if one waits. */
 	waitingValue(key: string): Record<string, string> | undefined {
 		return this.waiting.get(key);
@@ -274,10 +352,10 @@ class Saves {
 	/** Read what waits and what was refused from the device. */
 	async reread(): Promise<void> {
 		const all = await savesOnOutbox();
+		const waits = all.filter((s) => !s.refused);
+		this.#urls = new Map(waits.map((s) => [saveKeyOf(s), s.url]));
 		this.waiting = new Map(
-			all
-				.filter((s) => !s.refused)
-				.map((s) => [saveKeyOf(s), s.json ? {} : (s.body as Record<string, string>)])
+			waits.map((s) => [saveKeyOf(s), s.json ? {} : (s.body as Record<string, string>)])
 		);
 		const refused = all.filter((s) => s.refused).map(saveKeyOf);
 		this.refusedSettings = refused.filter(isSettingKey).length;

@@ -568,19 +568,26 @@ only. In a tab and on THIS PHONE the server is the browser itself, so it is
 never out of reach: a failure there is the server speaking, and keeps its
 NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 
-| Save                                   | Where                                             | Key                                |
-| -------------------------------------- | ------------------------------------------------- | ---------------------------------- |
-| the rating                             | the series screen, the library tile               | `rating:<series>`                  |
-| FAV                                    | the series screen, the library tile               | `fav:<series>`                     |
-| a chosen cover (and its UNDO)          | the series screen's pages, the reader's page menu | `cover:book\|series\|both:<entry>` |
-| + SHELF, a chip of a shelf that exists | the series screen's band after an ADD             | `shelf:<series>:<shelf>`           |
-| HIDE of a series in no Work            | the series screen                                 | `hide:<series>`                    |
+| Save                                     | Where                                                        | Action                                            | Key                                |
+| ---------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------- | ---------------------------------- |
+| the rating                               | the series screen, the library tile, the library's sheet     | `?/rate`, `/?/rate`                               | `rating:<series>`                  |
+| FAV                                      | the series screen, the library tile, the library's sheet     | `?/favourite`, `/?/favourite`                     | `fav:<series>`                     |
+| a chosen cover (and its UNDO)            | the series screen's pages, the reader's page menu            | `/api/covers`                                     | `cover:book\|series\|both:<entry>` |
+| + SHELF, a chip of a shelf that exists   | the series screen's band after an ADD, the library's sheet   | `?/shelf`, `/?/shelf`                             | `shelf:<series>:<shelf>`           |
+| + SHELF over a selection                 | the bulk bar                                                 | `/?/shelf`, one item per series                   | `shelf:<series>:<shelf>`           |
+| HIDE                                     | the series screen (a series in no Work), the library's sheet | `?/hide`, `/?/hide`                               | `hide:<series>`                    |
+| HIDE ALL n and TAKE OUT on a Work's part | the series screen's HIDE sheet                               | `?/hideWork`, `?/hidePart`                        | `hide:<series>`                    |
+| HIDE ALL and TAKE OUT over a selection   | the bulk bar's HIDE sheet                                    | `/?/hideAll`, `/?/hideParts`, one item per series | `hide:<series>`                    |
 
 Each item is the request the online save posts, kept as it was posted: a form
-action's fields (`?/rate`, `?/favourite`, `?/shelf`, `?/hide`, the library's
-`/?/rate` and `/?/favourite`), or a cover's JSON to `/api/covers`. Every one of
-those **sets a value** rather than adding one, so a save sent twice (a pass cut
-off after the workstation took it) stores the same thing.
+action's fields, or a cover's JSON to `/api/covers`. Every one of those **sets
+a value** rather than adding one, so a save sent twice (a pass cut off after
+the workstation took it) stores the same thing. A press over a selection is
+split into one item per series only when nobody answered; split, its sends end
+where the one press ends, and sent twice they end there too:
+`tests/saves-bulk-db.spec.ts` pins that for HIDE ALL and TAKE OUT over two
+parts of a Work, over a part of a Work of three (whose second take-out ends
+it), and beside a series in no Work.
 
 - **What waits: no answer only.** Offline, `send`'s time limit, or a page
   answering for the address. One the workstation answered with a failure (an
@@ -626,11 +633,26 @@ off after the workstation took it) stores the same thing.
   the screen leaves for the library, as a hidden series' does with reveal
   off. A HIDE that waited and is answered 404 went: the series is hidden
   already (one the workstation took, whose answer was lost, sent again) or
-  deleted, and there is nothing to tell.
+  deleted, and there is nothing to tell. Every HIDE is keyed `hide:<series>`,
+  HIDE ALL n and TAKE OUT too, so the rule holds for each: `?/hidePart` sent
+  again after the workstation took it meets the 404 of a hidden series. The
+  library's sheet and the bulk bar take the series off the same way: the
+  sheet or the bar's sheet closes, and the library and the search draw the
+  series no more (`notHiding`), nor the other parts of a Work a HIDE takes
+  whole ([`LIBRARY.md`](LIBRARY.md), "The sheet and the bulk bar, with nobody
+  answering"). Neither screen is read again then: with nobody answering, that
+  read would put SvelteKit's error page up.
 - **Refused** (404 or 410: the series deleted, or hidden since; any other
   4xx): one band says how many, with no title, **1 CHANGE NOT SAVED · THE
   SERIES IS GONE OR HIDDEN**, and its OK forgets them. The screen is read
-  again, so the value is the workstation's. A refused **setting** is not about
+  again, so the value is the workstation's. **The library's actions never
+  refuse a series gone**: `/?/rate`, `/?/favourite`, `/?/shelf`, `/?/hide` and
+  `/?/hideAll` write by id, so a save from the library's sheet or tile sent for
+  a series deleted since answers 200 and goes to no row, and one for a series
+  hidden since takes the value. **HIDE ALL n on the series screen posts the
+  Work's moment of making**, so one that waited and meets a Work made again
+  since answers `fail(400, { stale })`: it is refused and told, since hiding
+  whatever Work holds the series now is not what was pressed. A refused **setting** is not about
   a series (a value the workstation won't take, a device gone), so it is
   counted apart and told on a band of its own, **1 SETTING NOT SAVED · THE
   WORKSTATION REFUSED IT**, whose OK forgets only the settings.

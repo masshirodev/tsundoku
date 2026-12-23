@@ -5,6 +5,8 @@
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
+	import { formSaves, saveKeys, type SaveItem } from '$lib/saves.svelte';
+	import type { PrivacyFacts } from '$lib/cache/privacy';
 
 	/**
 	 * HIDE on a part of a Work (W4; doc/WORKS.md, "The one
@@ -30,6 +32,7 @@
 		keptLine = '',
 		onanswer,
 		ondone,
+		waits,
 		onclose
 	}: {
 		open: boolean;
@@ -74,31 +77,71 @@
 		/** The action's own answer, for a page SvelteKit does not apply it to (`/search`). */
 		onanswer?: (data: Record<string, unknown>) => void;
 		ondone?: () => void;
+		/**
+		 * On the self-hosted app, a press that got no answer waits on the
+		 * device (doc/OFFLINE.md, "Saves on it"): one `hide:<series>` item per
+		 * series, each the one-series request to the same action, all or none
+		 * (`formSaves`). The mount says what it knows: the address each is sent
+		 * to, each series' facts at the press, and what the screen does once
+		 * it waits (take the series off the device, and leave). Left out, a
+		 * press with no answer keeps its failure.
+		 */
+		waits?: {
+			/** The action whole, as the outbox posts it from any screen (`?/hideWork` on its series). */
+			address: (action: string) => string;
+			facts: (id: string) => PrivacyFacts;
+			/** [action]: which of the two was pressed (HIDE ALL n takes the Work, TAKE OUT the series alone). */
+			onqueued: (action: string) => void | Promise<void>;
+		};
 		onclose: () => void;
 	} = $props();
 
-	const after: SubmitFunction =
-		() =>
-		async ({ result, update }) => {
-			// One re-read per answer: a success hands the re-read to the
-			// screen that opened the sheet (`ondone`), so `update` must not do
-			// one too. A failure writes nothing, so only the stale branch below
-			// re-reads -- and it does, because the Work this sheet was drawn on
-			// has moved on. That includes a Work that ended in another
-			// tab, now that `?/hideWork` answers `stale` for it too.
-			await update({ invalidateAll: false });
-			if (result.type === 'failure') {
-				const data = result.data as Record<string, unknown> | undefined;
-				if (data?.stale === true) {
-					await invalidateAll();
-					onclose();
+	/** One press's waiting items: [action]'s fields for each series alone. */
+	function itemsOf(action: string, withMade: boolean): SaveItem[] {
+		if (!waits) return [];
+		return ids.map((id) => ({
+			key: saveKeys.hide(Number(id)),
+			url: waits.address(action),
+			fields: (withMade && workMade !== null ? { id, made: String(workMade) } : { id }) as Record<
+				string,
+				string
+			>,
+			facts: waits.facts(id)
+		}));
+	}
+
+	const after =
+		(action: string, withMade: boolean): SubmitFunction =>
+		() => {
+			// Taken at the press, as the facts are: what the sheet was drawn on.
+			const items = itemsOf(action, withMade);
+			const settle = waits ? formSaves(items.map((i) => i.key)) : null;
+			return async ({ result, update }) => {
+				if (settle && (await settle(result, items)) === 'queued') {
+					// No `update`: it would apply the error page to a POST nobody answered.
+					await waits?.onqueued(action);
 					return;
 				}
-			}
-			if (result.type === 'success') {
-				onanswer?.((result.data ?? {}) as Record<string, unknown>);
-				ondone?.();
-			}
+				// One re-read per answer: a success hands the re-read to the
+				// screen that opened the sheet (`ondone`), so `update` must not do
+				// one too. A failure writes nothing, so only the stale branch below
+				// re-reads -- and it does, because the Work this sheet was drawn on
+				// has moved on. That includes a Work that ended in another
+				// tab, now that `?/hideWork` answers `stale` for it too.
+				await update({ invalidateAll: false });
+				if (result.type === 'failure') {
+					const data = result.data as Record<string, unknown> | undefined;
+					if (data?.stale === true) {
+						await invalidateAll();
+						onclose();
+						return;
+					}
+				}
+				if (result.type === 'success') {
+					onanswer?.((result.data ?? {}) as Record<string, unknown>);
+					ondone?.();
+				}
+			};
 		};
 </script>
 
@@ -112,7 +155,7 @@
 	</div>
 	{#if keptLine}<p class="kept-line" data-hide-kept-line>{keptLine}</p>{/if}
 
-	<form method="POST" action={actionAll} use:enhance={after} class="row">
+	<form method="POST" action={actionAll} use:enhance={after(actionAll, true)} class="row">
 		{#each ids as id (id)}<input type="hidden" name="id" value={id} />{/each}
 		{#if workMade !== null}<input type="hidden" name="made" value={workMade} />{/if}
 		<div class="lb">{m.library_hide_the_work()}</div>
@@ -131,7 +174,7 @@
 		>
 	</form>
 
-	<form method="POST" action={actionPart} use:enhance={after} class="row">
+	<form method="POST" action={actionPart} use:enhance={after(actionPart, false)} class="row">
 		{#each ids as id (id)}<input type="hidden" name="id" value={id} />{/each}
 		<div class="lb">{m.library_hide_only_this()}</div>
 		<div class="lk">

@@ -5,9 +5,12 @@ import {
 	postAction,
 	saveAction,
 	saveActions,
+	notHiding,
+	partsKnown,
 	saveKeys,
 	saves,
 	shelvesShown,
+	takenOff,
 	type FailedSave
 } from '../src/lib/saves.svelte';
 import {
@@ -619,5 +622,31 @@ describe('saves that wait on the device', () => {
 		await saves.forgetRefused();
 		expect(saves.refused).toBe(0);
 		expect(items.size).toBe(0);
+	});
+
+	it('a waiting HIDE takes its series off what a page draws, with the parts of its Work, and TAKE OUT only the one', async () => {
+		const cards = [
+			{ id: 1, work: { id: 9 } },
+			{ id: 2, work: { id: 9 } },
+			{ id: 3 },
+			{ id: 4, tile: { parts: [{ seriesId: 5 }, { seriesId: 6 }] } },
+			{ id: 7 }
+		];
+		expect(partsKnown(cards, 1)).toEqual([1, 2]);
+		expect(partsKnown(cards, 5)).toEqual([5, 4, 6]);
+		expect(partsKnown(cards, 3)).toEqual([3]);
+		expect(notHiding(cards)).toBe(cards);
+		await queueSave('hide:1', '/?/hide', { form: { id: '1', on: '1' } }, {});
+		await queueSave('hide:5', '/?/hideAll', { form: { id: '5' } }, {});
+		await saves.reread();
+		expect(notHiding(cards).map((c) => c.id)).toEqual([3, 7]);
+		// TAKE OUT leaves the rest a Work, shown: only the series itself goes.
+		items.clear();
+		await queueSave('hide:2', '/series/2?/hidePart', { form: { id: '2' } }, {});
+		await queueSave('hide:6', '/?/hideParts', { form: { id: '6' } }, {});
+		await saves.reread();
+		expect([...takenOff(cards).series].sort()).toEqual([2, 6]);
+		expect([...takenOff(cards).works]).toEqual([]);
+		expect(notHiding(cards).map((c) => c.id)).toEqual([1, 3, 4, 7]);
 	});
 });

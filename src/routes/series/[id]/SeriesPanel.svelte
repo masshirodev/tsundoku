@@ -2434,6 +2434,26 @@
 		{workMade}
 		actionAll="?/hideWork"
 		actionPart="?/hidePart"
+		waits={{
+			address: (action) => `${actionBase}${action}`,
+			facts: () => facts(),
+			// As `hid`'s: the device takes the series off now, and the screen
+			// leaves as a hidden series' does with reveal off. HIDE ALL n hides
+			// the Work whole, so the parts this screen names go too; TAKE OUT
+			// leaves them a Work, shown.
+			onqueued: async (action) => {
+				const id = series.id;
+				const whole = action === '?/hideWork';
+				const off = [id, ...(whole ? [work.prev?.seriesId, work.next?.seriesId] : [])].filter(
+					(s): s is number => typeof s === 'number'
+				);
+				await forget({ series: off, entries: series.entries.map((e) => e.id) });
+				saves.unname(off);
+				hiding = false;
+				onhidden?.();
+				await goto(resolve('/'));
+			}
+		}}
 		ondone={async () => {
 			// The sheet's `update` does not re-read on success: the
 			// screen must, since HIDE ALL n changes the Work it draws.

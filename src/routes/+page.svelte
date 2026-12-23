@@ -46,7 +46,7 @@
 	import FocusLine from '$lib/components/content/FocusLine.svelte';
 	import GridOutline from '$lib/components/waiting/GridOutline.svelte';
 	import { waiting } from '$lib/waiting.svelte';
-	import { saveAction, saves, type FailedSave } from '$lib/saves.svelte';
+	import { notHiding, saveAction, saves, type FailedSave } from '$lib/saves.svelte';
 	import { seriesSaves, type Turn } from '$lib/serial-saves';
 	import ShelfTabs from '$lib/components/controls/ShelfTabs.svelte';
 	import FilterPanel from '$lib/components/controls/FilterPanel.svelte';
@@ -1588,7 +1588,8 @@
 	// first paint is already right for the device. Script only needs the column
 	// count to pad the last row, which is cosmetic and can wait for hydration.
 	const columns = $derived(phone.current ? 3 : desktop.current ? 8 : wide.current ? 9 : 6);
-	const contShown = $derived(data.cont.items.slice(0, 4));
+	// A series whose HIDE waits on the device is off it already (`notHiding`).
+	const contShown = $derived(notHiding(data.cont.items).slice(0, 4));
 
 	/** A CONTINUE row's own page: a Work's row to its Work, as its tile opens. */
 	const rowPath = (item: (typeof contShown)[number]) =>
@@ -1667,10 +1668,13 @@
 	const cachedSeries = $derived(
 		series.filter((s) => (data.shelf === 'kept' ? keptOn(s) : cachedOn(s)) > 0)
 	);
+	// A series whose HIDE waits on the device is off it already (`notHiding`).
 	const shown = $derived(
-		deviceShelf
-			? cachedSeries.filter((s) => matches({ ...s, languages: codesOf(s) }, data.filters))
-			: series
+		notHiding(
+			deviceShelf
+				? cachedSeries.filter((s) => matches({ ...s, languages: codesOf(s) }, data.filters))
+				: series
+		)
 	);
 
 	// ---- filters (doc/FILTERS.md) ---------------------------------------------
@@ -3058,6 +3062,7 @@
 <SeriesSheet
 	id={sheetId}
 	shelves={data.shelves}
+	known={series}
 	onclose={() => (sheetId = null)}
 	onchange={() => invalidateAll()}
 />

@@ -2,6 +2,16 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { untrack } from 'svelte';
+	import { forget } from '$lib/cache/sweep';
+	import {
+		formSave,
+		partsKnown,
+		saveKeys,
+		saves,
+		shelvesShown,
+		type DrawnCard
+	} from '$lib/saves.svelte';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import SheetRow from '$lib/components/chrome/SheetRow.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
@@ -21,16 +31,25 @@
 	 * hidden without leaving the library. Every control is a form, so the
 	 * change is a server write; after each one the sheet re-reads the series
 	 * and the page re-reads its data.
+	 *
+	 * On the self-hosted app a rating, FAV, a shelf chip or HIDE that got no
+	 * answer waits on the device (doc/OFFLINE.md, "Saves on it"), under the
+	 * tile's and the series screen's keys: the sheet draws the waiting value
+	 * over what it read, dashed, and a waiting HIDE takes the series off the
+	 * device at once and closes the sheet. + NEW SHELF never waits.
 	 */
 	let {
 		id,
 		shelves,
+		known = [],
 		onclose,
 		onchange,
 		onhid
 	}: {
 		id: number | null;
 		shelves: Shelf[];
+		/** The cards the page draws: a HIDE that waits takes off every part of the Work it knows. */
+		known?: readonly DrawnCard[];
 		onclose: () => void;
 		onchange: () => Promise<void>;
 		/**
@@ -77,9 +96,71 @@
 	});
 
 	const collections = $derived(shelves.filter((s) => s.kind === 'collection'));
-	const member = $derived(new Set(detail?.collections ?? []));
+	/** The shelves drawn on: what was read, with each one waiting on the device over it. */
+	const member = $derived(detail ? shelvesShown(detail.id, detail.collections) : new Set<number>());
 	const shelfId = (key: string) => Number(key.slice(2));
 
+	/** What waits for this series' rating and FAV, drawn over what was read. */
+	const ratingWaits = $derived(detail ? saves.waitingValue(saveKeys.rating(detail.id)) : undefined);
+	const favWaits = $derived(detail ? saves.waitingValue(saveKeys.fav(detail.id)) : undefined);
+	const rating = $derived(ratingWaits ? Number(ratingWaits.rating) : (detail?.rating ?? 0));
+	const favourite = $derived(favWaits ? favWaits.on === '1' : (detail?.favourite ?? false));
+
+	/**
+	 * A value of this series that waited was sent or refused (here, or by
+	 * another tab): what the sheet read is stale, so it reads again. Not on a
+	 * value that starts to wait: offline, the read fails and would close it.
+	 */
+	let waited = new Set<string>();
+	$effect(() => {
+		const sid = detail?.id;
+		const now = new Set(
+			[...saves.waiting.keys()].filter((k) => {
+				const [field, of] = k.split(':');
+				return ['rating', 'fav', 'shelf'].includes(field) && Number(of) === sid;
+			})
+		);
+		const left = [...waited].some((k) => !now.has(k));
+		waited = now;
+		if (left && id !== null) untrack(() => void load(id));
+	});
+
+	/** Who may leave a save waiting on this device, taken at the press: never a hidden series, reveal or incognito. */
+	const facts = () => ({
+		hidden: detail?.hidden === true,
+		reveal: page.data.reveal === true,
+		incognito: page.data.incognito === true
+	});
+
+	/** A form's own fields, as the outbox sends them again. */
+	const fieldsOf = (f: FormData) =>
+		Object.fromEntries([...f].filter((e): e is [string, string] => typeof e[1] === 'string'));
+
+	/**
+	 * A press that sets one of this series' values ([key]: the tile's and the
+	 * series screen's). Settled before `update`, which would apply the error
+	 * page to a POST that got no answer: one that waits on the device skips
+	 * it, and the sheet draws the waiting value.
+	 */
+	const saving =
+		(key: (series: number) => string, action: string): SubmitFunction =>
+		({ formData }) => {
+			const fields = fieldsOf(formData);
+			const settle = detail ? formSave(key(detail.id)) : null;
+			const asked = facts();
+			return async ({ result, update }) => {
+				if (settle && (await settle(result, action, fields, asked)) === 'queued') return;
+				await update({ reset: true, invalidateAll: false });
+				await onchange();
+				if (id !== null) await load(id);
+			};
+		};
+	const rated = saving(saveKeys.rating, '/?/rate');
+	const favoured = saving(saveKeys.fav, '/?/favourite');
+	const shelved = (collection: number) =>
+		saving((sid) => saveKeys.shelf(sid, collection), '/?/shelf');
+
+	/** + NEW SHELF: it makes a shelf, so it never waits, and keeps its failure. */
 	const after: SubmitFunction =
 		() =>
 		async ({ update }) => {
@@ -100,9 +181,28 @@
 		return hidden ? m.library_sheet_unhide_all_n({ n }) : m.library_hide_all_n({ n });
 	}
 
-	const afterHide: SubmitFunction =
-		() =>
-		async ({ update, result }) => {
+	/**
+	 * HIDE (never UNHIDE, which is about a hidden series and leaves nothing on
+	 * the device). One that waits takes the series off the device at once, as
+	 * one answered does ("Hiding takes it off the device"): its kept copies go,
+	 * and every part of its Work the page knows, since `/?/hide` on a part
+	 * hides the Work whole; a band about them drops the name; the page stops
+	 * drawing them (`notHiding`), and the sheet closes.
+	 */
+	const afterHide: SubmitFunction = ({ formData }) => {
+		const hiding = detail !== null && !detail.hidden;
+		const sid = detail?.id ?? 0;
+		const fields = fieldsOf(formData);
+		const settle = hiding ? formSave(saveKeys.hide(sid)) : null;
+		const asked = facts();
+		const off = partsKnown(known, sid);
+		return async ({ update, result }) => {
+			if (settle && (await settle(result, '/?/hide', fields, asked)) === 'queued') {
+				await forget({ series: off, entries: [] });
+				saves.unname(off);
+				onclose();
+				return;
+			}
 			await update({ invalidateAll: false });
 			if (onhid && result.type === 'success' && result.data) {
 				const data = result.data as { hideFacts?: HideFacts; showFacts?: ShowFacts };
@@ -112,6 +212,7 @@
 			await onchange();
 			onclose();
 		};
+	};
 </script>
 
 <Sheet
@@ -131,34 +232,58 @@
 			</div>
 		</div>
 
-		<form method="POST" action="/?/rate" use:enhance={after}>
+		<form method="POST" action="/?/rate" use:enhance={rated}>
 			<input type="hidden" name="id" value={detail.id} />
 			<!-- Ratings out of 10 1c: the blocky slider, the halves submit buttons. -->
-			<RatingSlider value={detail.rating} name="rating" borderTop={false} fontSize={15} />
+			<RatingSlider
+				value={rating}
+				unsaved={ratingWaits !== undefined}
+				waits={ratingWaits !== undefined}
+				name="rating"
+				borderTop={false}
+				fontSize={15}
+			/>
 		</form>
 
 		<SheetRow label={m.library_sheet_favourite()}>
-			<form method="POST" action="/?/favourite" use:enhance={after}>
+			<form
+				method="POST"
+				action="/?/favourite"
+				use:enhance={favoured}
+				class:waits={favWaits !== undefined}
+			>
 				<input type="hidden" name="id" value={detail.id} />
-				<Switch checked={detail.favourite} name="on" value={detail.favourite ? '0' : '1'} />
+				<Switch checked={favourite} name="on" value={favourite ? '0' : '1'} />
 			</form>
 		</SheetRow>
 
 		<SheetRow label={m.nav_shelves_label()}>
 			{#each collections.filter((c) => member.has(shelfId(c.key))) as c (c.key)}
-				<form method="POST" action="/?/shelf" use:enhance={after}>
+				<form method="POST" action="/?/shelf" use:enhance={shelved(shelfId(c.key))}>
 					<input type="hidden" name="id" value={detail.id} />
 					<input type="hidden" name="collection" value={shelfId(c.key)} />
 					<input type="hidden" name="on" value="0" />
-					<button type="submit" class="shelf on">{c.name.toUpperCase()} ✓</button>
+					<button
+						type="submit"
+						class="shelf on"
+						class:waits={saves.waiting.has(saveKeys.shelf(detail.id, shelfId(c.key)))}
+						>{c.name.toUpperCase()} ✓</button
+					>
 				</form>
 			{/each}
 			{#if adding}
 				{#each collections.filter((c) => !member.has(shelfId(c.key))) as c (c.key)}
-					<form method="POST" action="/?/shelf" use:enhance={after}>
+					<form method="POST" action="/?/shelf" use:enhance={shelved(shelfId(c.key))}>
 						<input type="hidden" name="id" value={detail.id} />
 						<input type="hidden" name="collection" value={shelfId(c.key)} />
-						<button type="submit" class="shelf">{c.name.toUpperCase()}</button>
+						<!-- Said, not left to the action's default: the same field as the chip that takes it off. -->
+						<input type="hidden" name="on" value="1" />
+						<button
+							type="submit"
+							class="shelf"
+							class:waits={saves.waiting.has(saveKeys.shelf(detail.id, shelfId(c.key)))}
+							>{c.name.toUpperCase()}</button
+						>
 					</form>
 				{/each}
 				<form method="POST" action="/?/shelf" use:enhance={after} class="new-shelf">
@@ -251,6 +376,19 @@
 		border-color: var(--surface-inverse);
 		background: var(--surface-inverse);
 		color: var(--text-inverse);
+	}
+	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as the series screen's chips. */
+	.shelf.waits {
+		border-style: dashed;
+	}
+	/* On a shelf, the chip's border is its fill: the dash goes just outside it. */
+	.shelf.on.waits {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: 2px;
+	}
+	form.waits :global(button) {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: 2px;
 	}
 	.shelf:disabled {
 		opacity: 0.4;
