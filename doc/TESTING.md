@@ -282,9 +282,20 @@ fsyncs a case: a wave gate's `TMPDIR` is on disk, and there four specs
 (`migrate-anime`, `migrate-devices`, `move-rung57`, `move-rung58`) took 2-4 s a
 case alone and ran past vitest's 5 s beside a busy suite. So a spec that climbs
 a file database sets `synchronous = OFF` on its own connection first: it tests
-the rung, not durability. A vitest timeout printed as `Error:
-STACK_TRACE_ERROR` is this: the timeout's message replaced by the stack's
-placeholder. On a machine
+the rung, not durability.
+
+**`Error: STACK_TRACE_ERROR` in a run's JSON is a vitest timeout, not a
+crash.** vitest (4.1.11) makes an `Error("STACK_TRACE_ERROR")` where each case
+is declared, to know its line, and builds the case's timeout error from it
+(`makeTimeoutError` in `@vitest/runner`): the message is `Test timed out in
+5000ms.`, but the stack keeps the placeholder's first line, because the
+`replace` meant to swap the two runs the other way round. The terminal reporter
+prints the message and the JSON reporter, which a gate keeps, prints the stack.
+So read the case's duration, not its message: the climbs of 2026-11-09 failed
+at 5.6 to 6.0 s against their 5 s. A climb is synchronous (better-sqlite3 never
+yields), so the limit cannot stop it: it runs to its end and is failed then, a
+little past the limit. A spec process that dies is reported against its file,
+with no case. On a machine
 whose `/tmp` is a tmpfs, every file there is RAM until it is removed, which is
 why both suites clean up after themselves:
 
@@ -413,6 +424,19 @@ workers and a load of 3 to 6 took 4 minutes for 6712 tests, green, and the
 
 `web/process` was on this list and is off it: it raced a 100 ms timer against
 twenty turns of the event loop, and now fires that timer itself.
+
+`migrate-anime-db` ("gives an episode its fields, FILLER and RECAP only") and
+`move-rung58-db` ("leaves a key or URL that is also the current one out of the
+table", "takes both records with the series when it goes") are off it too.
+They were red once, in a gate of 2026-11-09 and not in the gate an hour
+before, as `Error: STACK_TRACE_ERROR` after 5.6, 5.9 and 6.0 s: their 5 s
+running out on a climb's fsyncs ("Temporary folders"), fixed on 2026-11-24 by
+the `synchronous = OFF` both set. Measured again on 2026-12-22 with `TMPDIR` on
+the disk beside nine `dd oflag=dsync` writers (load 2 to 10): a copy without
+the pragma took 1.8 to 3.2 s a case, short of 5 s on this machine, and printed
+`STACK_TRACE_ERROR` in the JSON under a 1.5 s limit; the specs as they are took
+21 to 33 ms a case. Neither was red in the fourteen gate runs of 2026-12-21 to
+22 (98 cases, the slowest 46 ms).
 
 **Importer specs never read real data.** A real library is copyrighted and
 partly explicit. `tests/helpers/` holds a protobuf encoder and a zip writer, and
