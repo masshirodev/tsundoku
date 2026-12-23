@@ -74,6 +74,11 @@ let asks: string[] = [];
 let holdPopularMs = 0;
 /** Whether LATEST lists POPULAR's mangas (one `result-…` id on both lists). */
 let latestAsPopular = false;
+/**
+ * Whether POPULAR's answer has moved on by a page: a new page 2 says there is
+ * more, and page 3 holds what page 2 held (the same mangas, so the same ids).
+ */
+let popularMovedOn = false;
 
 const page14 = (prefix: string, hasNextPage = false) => ({
 	mangas: Array.from({ length: 14 }, (_, i) => ({
@@ -107,12 +112,17 @@ function startEngine(port: number): Promise<Server> {
 					return json(b.sourceId === FILTERED.id ? SCHEMA : []);
 				case 'supportLatestManga':
 					return json(true);
-				case 'getPopularManga':
+				case 'getPopularManga': {
 					// Two pages, so a place deep in the list is a real one.
-					return void setTimeout(
-						() => json((b.page ?? 1) === 1 ? page14('Popular', true) : page14('Popular two')),
-						holdPopularMs
-					);
+					const n = b.page ?? 1;
+					const answer =
+						n === 1
+							? page14('Popular', true)
+							: popularMovedOn && n === 2
+								? page14('Popular new', true)
+								: page14('Popular two');
+					return void setTimeout(() => json(answer), holdPopularMs);
+				}
 				case 'getLatestManga':
 					return json(latestAsPopular ? page14('Popular') : page14('Latest'));
 				case 'getSearchManga':
@@ -586,6 +596,94 @@ test('a second BACK while a way back still waits for its tile ends that wait: th
 	} finally {
 		latestAsPopular = false;
 	}
+});
+
+test('a way back whose tile moved on to the next page holds it once the scroll-on brings that page', async ({
+	page
+}) => {
+	await page.goto(`${world.base}/browse/${SOURCE.id}?pages=2`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+	await expect.poll(() => page.locator('.grid a.tile').count()).toBe(28);
+	await padToInnerTile(page);
+	for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
+	const left = await focusedTitle(page);
+	expect(left, 'a tile of the second page was focused before leaving').toMatch(/^Popular two /);
+	await page.keyboard.press('Enter');
+	await page.waitForURL(/\/downloads\/source\//);
+	await expect(page.getByText('A Preview').first()).toBeVisible();
+
+	// Back onto a list that has moved on by a page (a new server keeps
+	// nothing): page 2 now holds mangas never seen and says there is more, so
+	// the tile left is on page 3, which only the scroll-on asks for, by a
+	// `goto` with `replaceState` on the same screen. No key is pressed from
+	// here on: a key ends the restore by itself.
+	await world.restartPreview();
+	popularMovedOn = true;
+	asks = [];
+	try {
+		await page.evaluate(() =>
+			window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+		);
+		await page.waitForURL(/\/browse\//);
+		await expect(page.locator('.grid a.tile').nth(14)).toContainText('Popular new 0');
+		await expect.poll(() => asks, { timeout: 15_000 }).toContain('getPopularManga:3');
+		await expect.poll(() => new URL(page.url()).searchParams.get('pages')).toBe('3');
+		await expect(page.locator('.grid a.tile .t', { hasText: left! })).toHaveCount(1);
+		await expect(page.locator('.grid a.tile:focus .t')).toHaveText(left as string);
+		await expectMark(page);
+	} finally {
+		// The server keeps what the source answered for fifteen minutes: a new one
+		// forgets the moved-on pages, or the next cases' POPULAR runs on to page 3.
+		popularMovedOn = false;
+		await world.restartPreview();
+	}
+});
+
+test('a push to another path ends a way back’s restore: the next catalog’s tab of the same id is left alone', async ({
+	page
+}) => {
+	await page.goto(`${world.base}/browse/${SOURCE.id}`);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Popular 0');
+	const popular = where(page);
+	// POPULAR left from its LATEST tab: its way back holds the pad on that tab.
+	await press(page, page.locator('[data-focus-id="catalog-latest"]'));
+	await expect.poll(() => where(page)).not.toBe(popular);
+	await expect(page.locator('.grid a.tile').first()).toContainText('Latest 0');
+	// Every time focus lands on a LATEST tab from here on: the document outlives
+	// the client-side trips, so the count spans the next screen.
+	await page.evaluate(() => {
+		const w = window as unknown as { onLatest: string[] };
+		w.onLatest = [];
+		document.addEventListener('focusin', (e) => {
+			if ((e.target as HTMLElement).closest?.('[data-focus-id="catalog-latest"]'))
+				w.onLatest.push(location.pathname);
+		});
+	});
+	await page.evaluate(() =>
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+	);
+	await expectWhere(page, popular);
+	await expect
+		.poll(() => page.evaluate(() => (window as unknown as { onLatest: string[] }).onLatest))
+		.toEqual([`/browse/${SOURCE.id}`]);
+	// Inside the restore's hold, the router takes the app to another source's
+	// catalog with no key and no pointer (a script's click on a link): that
+	// screen draws a LATEST tab of the same id.
+	await page.evaluate((href) => {
+		const a = Object.assign(document.createElement('a'), { href });
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, `/browse/${FILTERED.id}`);
+	// Its short list asks on for its next page at once (`?pages=2`): the path is what counts.
+	await expect.poll(() => new URL(page.url()).pathname).toBe(`/browse/${FILTERED.id}`);
+	await expect(page.locator(`[data-focus-id="catalog-latest"]`)).toBeVisible();
+	// Past the restore's own hold (180 frames): never once on that screen's tab.
+	await page.waitForTimeout(4000);
+	expect(
+		await page.evaluate(() => (window as unknown as { onLatest: string[] }).onLatest),
+		'focus went to a LATEST tab only on the screen the restore was for'
+	).toEqual([`/browse/${SOURCE.id}`]);
 });
 
 test('ADD from a preview: BACK is one press, onto the catalog at its place', async ({ page }) => {

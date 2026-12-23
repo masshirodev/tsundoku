@@ -375,7 +375,7 @@
 		// Which thing on this screen has focus, so a back returns to it
 		// (doc/FOCUS.md, "Going back"). The screen is still the
 		// one being left, whatever the URL now says.
-		saveFocus(nav.from?.url ?? null);
+		saveFocus(nav.from?.url ?? null, { url: nav.to.url, type: nav.type });
 		// How it comes, for the series' loading outline's ← (src/lib/back.ts).
 		noteNavigation(nav.type);
 		const seq = ++navSeq;

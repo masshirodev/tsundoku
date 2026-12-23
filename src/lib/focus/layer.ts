@@ -1169,13 +1169,16 @@ function keyOf(pathname: string, search: string): string {
 /**
  * Note the focused thing's name before the screen is left, so a return to this
  * URL can put focus back on it. Called from the root layout's beforeNavigate
- * with the URL the screen belongs to: on a popstate the browser has already
- * changed `location`, while the DOM is still the screen being left.
+ * with the URL the screen belongs to (on a popstate the browser has already
+ * changed `location`, while the DOM is still the screen being left) and where
+ * the navigation goes.
  */
-export function saveFocus(url: URL | null): void {
-	// The screen is being left: a restore still waiting on its list ends with it.
-	endRestore?.();
+export function saveFocus(url: URL | null, next: { url: URL; type: string }): void {
 	const target = url ?? new URL(location.href);
+	// A restore still waiting on its list ends with the screen. A navigation
+	// to the same path stays on it: the catalog's next page is a `goto` with
+	// `replaceState`, and the tile the restore waits for may be on that page.
+	if (next.type === 'popstate' || next.url.pathname !== target.pathname) endRestore?.();
 	const map = load();
 	const key = keyOf(target.pathname, target.search);
 	if (lastInput !== 'key') {
@@ -1223,10 +1226,14 @@ const HOLD_FRAMES = 180;
 /**
  * The restore still running, if one is: one at a time. A newer trip back
  * (another restoreFocus) or leaving the screen (saveFocus, run on every
- * navigation) ends it. The TV's BACK comes in as `tsundokuBack()` and the
- * browser's own back as a popstate, neither a key the restore listens for,
- * so without this a restore waiting on a slow list outlived them and took
- * focus on the next screen, where the same `result-<id>` can stand.
+ * navigation: a step through history, or a path of its own) ends it. The TV's
+ * BACK comes in as `tsundokuBack()` and the browser's own back as a popstate,
+ * neither a key the restore listens for, so without this a restore waiting on
+ * a slow list outlived them and took focus on the next screen, where the same
+ * `result-<id>` can stand. A navigation that keeps the path keeps the screen,
+ * and the restore with it: what a person starts there begins with a key or a
+ * pointer, which end it anyway, and the one that comes with no press is the
+ * catalog asking for its next page, which can be the page the tile is on.
  */
 let endRestore: (() => void) | null = null;
 
