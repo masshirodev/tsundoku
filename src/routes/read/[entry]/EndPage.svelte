@@ -813,7 +813,7 @@
 
 	<div class="foot">
 		<!-- eslint-disable svelte/no-navigation-without-resolve -- both hrefs are resolved by the page -->
-		<a class="fcell" href={seriesHref} use:backLink data-focus-mark="in"
+		<a class="fcell" href={seriesHref} use:backLink={{ back: m.name_back() }} data-focus-mark="in"
 			>← <span data-back-word>{m.links_back_series()}</span></a
 		>
 		<span class="spacer"></span>

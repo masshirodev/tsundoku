@@ -518,7 +518,11 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		const hide = ['.where .title', '.end .next-title', '.end .title', '.end h1', '.end h2'];
 		/** What the reader draws in [lang]: the bars, READING, then the end page. */
 		const drawn = async (lang: 'en' | 'pt-BR') => {
-			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+			// Incognito: the case reads, and writes no reading another file owns.
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
 			await page.goto(`/read/${entry}?p=1`);
 			await readerReady(page);
 			await expect(page.locator('html')).toHaveAttribute('lang', lang);
@@ -557,7 +561,6 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		expect(en.text).toContain('READING');
 		const allow = {
 			...SHARED,
-			MANGA: 'a kind, the same word',
 			ONLINE: 'the glossary keeps it',
 			OFFLINE: 'the glossary keeps it',
 			VERTICAL: 'SETTINGS’ own word, the same in Portuguese',
@@ -565,6 +568,50 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		};
 		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
 		expect(left).toEqual([]);
+	});
+
+	test('the end page’s ← says VOLTAR when the library is behind it, not the series', async ({
+		page,
+		baseURL
+	}) => {
+		// Read, never changed: the first visible manga's first chapter.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const entry = (
+			db
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'manga'
+					ORDER BY s.id, e.position LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		await page.context().addCookies([
+			{ name: 'tsundoku_lang', value: 'pt-BR', url: baseURL! },
+			{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+		]);
+		// Into the reader by the router from the library, as a CONTINUE row opens
+		// it: the entry behind is the library, not the series ← SÉRIE names.
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.evaluate((href) => {
+			const a = document.createElement('a');
+			a.href = href;
+			document.body.append(a);
+			a.click();
+			a.remove();
+		}, `/read/${entry}?p=last`);
+		await page.waitForURL(/\/read\//);
+		await readerReady(page);
+		const end = page.locator('[data-end-page]');
+		const vp = page.viewportSize()!;
+		await expect(async () => {
+			// A manga reads right to left: forward is a tap on the left.
+			if (!(await end.isVisible())) await page.touchscreen.tap(vp.width * 0.05, vp.height / 2);
+			await expect(end).toBeVisible({ timeout: 2_000 });
+		}).toPass();
+		await expect(end.locator('.foot [data-back-word]')).toHaveText('VOLTAR');
 	});
 
 	test('the text reader: its bars and its READING sheet', async ({ page, baseURL }) => {
@@ -585,7 +632,11 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		const hide = ['.top .names .title', '.bottom .chapter .ch'];
 		/** What the reader draws in [lang]: the bars, then READING. */
 		const drawn = async (lang: 'en' | 'pt-BR') => {
-			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+			// Incognito: the case reads, and writes no reading or history another file owns.
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
 			await page.goto(`/read/${entry}`);
 			await expect(page.locator('html')).toHaveAttribute('lang', lang);
 			await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });

@@ -139,7 +139,7 @@
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- both hrefs are resolved by the caller -->
 			<!-- Ruled cells: on a TV the pad reaches them at the end (the reader
 			     lifts its opt-out there, doc/FOCUS.md), so the mark is drawn inside. -->
-			<a href={props.seriesHref} data-focus-mark="in" use:backLink
+			<a href={props.seriesHref} data-focus-mark="in" use:backLink={{ back: m.name_back() }}
 				>← <span data-back-word>{m.links_back_series()}</span></a
 			>
 			<div class="gap">

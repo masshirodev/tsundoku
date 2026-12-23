@@ -3798,7 +3798,7 @@
 				{/if}
 			</div>
 			<div class="icells">
-				<a class="icell br" href={seriesHref} use:backLink
+				<a class="icell br" href={seriesHref} use:backLink={{ back: m.name_back() }}
 					>← <span data-back-word>{m.links_back_series()}</span></a
 				>
 				<div class="icell flex"></div>
