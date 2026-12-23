@@ -79,21 +79,32 @@ was navigated to, kept as it passes through the worker, and its
 worker writes nothing into the other two buckets: it only reads them.
 
 `src/lib/cache/device.ts` fills and empties the first two, and is where the
-refusal sits (below, "Never cached"). It writes into `tsundoku-entries`:
+refusal sits (below, "Never cached"). It writes into `tsundoku-entries`, in
+this order:
 
-- the manifest (`/api/entries/<id>/pages`);
-- every page image;
+- its OCR text (`/api/entries/<id>/text`), when OCR has read it;
+- every page image, then the manifest (`/api/entries/<id>/pages`);
 - the reader's page and its data (`/read/<id>`, `/read/<id>/__data.json`);
 - **last, a marker** at `/__cache/series/<series>/entries/<entry>`, carrying
   the size and manifest version.
 
 The screens count markers, so an entry cut off half-way (offline mid-copy, the
-page closed) is never counted as cached, and the next open finishes it. An
-entry already cached at the same version keeps its pages, but **its OCR text
-and the reader's page and data are fetched again on every pass**: the pages
-keep their version, while what the reader is given changes with a release
-(migration 83 turned `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a
-chapter after it is kept. A copy is replaced only by this chapter's own reader
+page closed) is never counted as cached, and the next open finishes it. A
+chapter kept for the first time gets its reader copies only after its pages,
+just before the marker: the service worker serves a kept reader page whenever
+the workstation can't be reached, so a copy written before a pass that was
+then cut off would open a reader whose pages fail instead of the offline
+fallback, and a copy with no marker is one no drop names and the budget never
+counts. What such a pass does leave, its OCR text and the pages it put before
+the cut, opens nothing offline (the worker serves the text only to a reader,
+and a page only by its exact URL); a later pass that finishes keeps them, and
+the hide sweep lets them go by the entry's id. An entry that already has a
+marker is the other way round: at the same version it keeps its pages, but
+**its OCR text and the reader's page and data are fetched again on every
+pass**, before the version check: the pages keep their version, while what
+the reader is given changes with a release (migration 83 turned
+`ocr: { japanese }` into `ocr: { pack }`) and OCR reads a chapter after it is
+kept. A copy is replaced only by this chapter's own reader
 (`readerCopy` in `src/lib/cache/buckets/base.ts`), so a failed pass never costs the
 device what it had: the page must be `ok` and not redirected (`fetch`
 follows a sign-in, or the load sending a folded book or a shadowed chapter on,
@@ -937,7 +948,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   asking nothing and putting nothing for a hidden series, reveal or
   incognito. The old-copy pass: only old copies asked, a few at a time,
   brought to today's shape, one that can't be refreshed losing its reader copy only,
-  and a pass that stops when nobody answers, a 5xx, or reveal.
+  and a pass that stops when nobody answers, a 5xx, or reveal. A chapter's
+  keep pass: a first keep cut off at a page leaves no reader copy and no
+  marker, and one that finishes puts its copies after its pages and manifest,
+  then the marker; a kept chapter has its copies replaced on every pass, at
+  its version (asking no page) or at an older one (even when the pass is cut,
+  its marker kept), and asked for once.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing
@@ -962,7 +978,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   the page); a keep pass online replaces both copies too. With the service
   worker blocked, a keep pass answered for `__data.json` with a redirect, or
   with a load's error, leaves the kept copy as it was, and an old copy the
-  workstation will not give again is let go, its pages and marker kept. A kept screen rewritten to
+  workstation will not give again is let go, its pages and marker kept. A
+  first keep cut off at a page leaves no reader page or data for the worker
+  to serve offline, while the chapter after it is kept whole. A kept screen rewritten to
   name a `start` no cache has is not the answer offline (the 503 under
   `/series/<id>`; the library's copy at `/search`, which runs), and the worker
   installed again keeps the old shell a kept screen names, drops the one

@@ -596,3 +596,99 @@ describe('a reader copy kept before migration 83', () => {
 		expect(asked).toEqual([]);
 	});
 });
+
+describe('a chapter’s keep pass', () => {
+	const SERIES = 1;
+	const marker = (id: number) => `/__cache/series/${SERIES}/entries/${id}`;
+	/** The workstation's chapter [id] at [version]: a manifest of two pages, both answered. */
+	function chapter(id: number, version: string) {
+		answers.set(`/api/entries/${id}/pages`, data({ version, pages: [{}, {}] }));
+		for (const n of [0, 1])
+			answers.set(`/api/entries/${id}/pages/${n}?v=${version}`, new Response(bytes(4)));
+		reader(id);
+	}
+	/** A chapter kept at [version], with a reader copy that says so. */
+	async function keptAt(id: number, version: string) {
+		const cache = await caches.open('tsundoku-entries');
+		await cache.put(`/api/entries/${id}/pages/0?v=${version}`, new Response(bytes(4)));
+		await cache.put(`/read/${id}`, page('<!doctype html><p>kept</p>'));
+		await cache.put(`/read/${id}/__data.json`, data({ type: 'data', kept: true }));
+		await cache.put(
+			marker(id),
+			data({ seriesId: SERIES, entryId: id, at: 0, bytes: 4, version, pages: 2 })
+		);
+	}
+	const text = async (url: string) => (await (await entries().match(url))?.text()) ?? null;
+	const markerVersion = async (id: number) =>
+		((await (await entries().match(marker(id)))?.json()) as { version: string } | undefined)
+			?.version;
+	const askedFor = (id: number) =>
+		asked.map((a) => a.url).filter((u) => u.startsWith(`/read/${id}`));
+
+	it('a first keep cut off at a page leaves no reader copy and no marker', async () => {
+		chapter(101, 'v1');
+		// The second page never comes: the stand-in answers 404, as a missing page does.
+		answers.delete('/api/entries/101/pages/1?v=v1');
+		expect(await device.cacheEntry(SERIES, 101)).toBe(false);
+		const held = entries().held();
+		// The service worker serves a kept reader page offline: one with no marker
+		// would open a reader whose pages fail.
+		expect(held).not.toContain('/read/101');
+		expect(held).not.toContain('/read/101/__data.json');
+		expect(held).not.toContain(marker(101));
+		// The pass did reach the pages: the one before the cut is what it leaves.
+		expect(held).toContain('/api/entries/101/pages/0?v=v1');
+	});
+
+	it('a first keep that finishes puts its reader copies after its pages and manifest, then the marker', async () => {
+		chapter(102, 'v1');
+		const cache = await caches.open('tsundoku-entries');
+		const put = vi.spyOn(cache, 'put');
+		expect(await device.cacheEntry(SERIES, 102)).toBe(true);
+		expect(put.mock.calls.map(([url]) => String(url))).toEqual([
+			'/api/entries/102/pages/0?v=v1',
+			'/api/entries/102/pages/1?v=v1',
+			'/api/entries/102/pages',
+			'/read/102',
+			'/read/102/__data.json',
+			marker(102)
+		]);
+		// Asked once each, after the last page.
+		const urls = asked.map((a) => a.url);
+		expect(askedFor(102)).toEqual(['/read/102', '/read/102/__data.json']);
+		expect(urls.indexOf('/read/102')).toBeGreaterThan(
+			urls.indexOf('/api/entries/102/pages/1?v=v1')
+		);
+		expect(await markerVersion(102)).toBe('v1');
+	});
+
+	it('a kept chapter at the manifest’s version has its reader copies replaced, and no page asked', async () => {
+		await keptAt(103, 'v1');
+		chapter(103, 'v1');
+		expect(await device.cacheEntry(SERIES, 103)).toBe(true);
+		expect(askedFor(103)).toEqual(['/read/103', '/read/103/__data.json']);
+		expect(asked.some((a) => a.url.startsWith('/api/entries/103/pages/'))).toBe(false);
+		expect(await text('/read/103')).toBe('<!doctype html><p>reader</p>');
+		expect(JSON.parse((await text('/read/103/__data.json'))!)).toEqual(READER_DATA);
+		expect(await markerVersion(103)).toBe('v1');
+	});
+
+	it('a kept chapter at an older version has its reader copies replaced even when its pass is cut', async () => {
+		await keptAt(104, 'v0');
+		chapter(104, 'v1');
+		answers.delete('/api/entries/104/pages/1?v=v1');
+		expect(await device.cacheEntry(SERIES, 104)).toBe(false);
+		expect(await text('/read/104')).toBe('<!doctype html><p>reader</p>');
+		expect(JSON.parse((await text('/read/104/__data.json'))!)).toEqual(READER_DATA);
+		// Still kept at the version it had: the pages of v1 never all came.
+		expect(await markerVersion(104)).toBe('v0');
+	});
+
+	it('a kept chapter at an older version that finishes asks for its reader copies once', async () => {
+		await keptAt(105, 'v0');
+		chapter(105, 'v1');
+		expect(await device.cacheEntry(SERIES, 105)).toBe(true);
+		expect(askedFor(105)).toEqual(['/read/105', '/read/105/__data.json']);
+		expect(await markerVersion(105)).toBe('v1');
+	});
+});

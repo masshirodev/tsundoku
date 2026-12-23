@@ -116,15 +116,20 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		const text = await ask(`/api/entries/${entryId}/text`, { credentials: 'same-origin' });
 		if (apiCopy(text)) await cache.put(`/api/entries/${entryId}/text`, text);
 		// The reader's own page and data, so it opens without the workstation.
-		// Refreshed every pass too, before the version check: the pages keep
-		// their version, but what the reader is given changes with releases
-		// (migration 83 made `ocr.japanese` `ocr.pack`), and a copy kept before
-		// one would outlive it. Only this chapter's reader replaces a kept copy
-		// (`readerCopy`).
-		await readerPages(cache, entryId);
+		// A chapter already kept has them refreshed on every pass, before the
+		// version check: the pages keep their version, but what the reader is
+		// given changes with releases (migration 83 made `ocr.japanese`
+		// `ocr.pack`), and a copy kept before one would outlive it. A chapter
+		// kept for the first time gets them only after its pages, just before
+		// the marker: the service worker serves a kept reader page whenever the
+		// workstation can't be reached, so a copy left by a pass cut off
+		// mid-way would open a reader whose pages fail, and with no marker no
+		// drop names it and the budget never counts it. Only this chapter's
+		// reader replaces a kept copy (`readerCopy`).
 		const marker = markerPath(seriesId, entryId);
-		if (entryBucket.kept(await readMarker<Marker>(cache, marker), { version: manifest.version }))
-			return true;
+		const had = await readMarker<Marker>(cache, marker);
+		if (had) await readerPages(cache, entryId);
+		if (entryBucket.kept(had, { version: manifest.version })) return true;
 
 		let bytes = 0;
 		for (let n = 0; n < manifest.pages.length; n++) {
@@ -136,6 +141,7 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			await cache.put(url, new Response(body, { headers: res.headers }));
 		}
 		await cache.put(`/api/entries/${entryId}/pages`, manifestRes);
+		if (!had) await readerPages(cache, entryId);
 		const m: Marker = {
 			seriesId,
 			entryId,
@@ -148,7 +154,8 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		return true;
 	} catch {
 		// Offline, or the workstation went away mid-way: the marker is written
-		// last, so a half-cached entry is never counted as cached.
+		// last, so a half-cached entry is never counted as cached, and a new
+		// one's reader copies, written just before it, are not there to serve.
 		return false;
 	} finally {
 		inFlight.delete(entryId);
