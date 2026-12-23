@@ -6,6 +6,7 @@ import { createServer as tcpServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from './fixtures';
+import { animationsDone } from './helpers/settled';
 import { startPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 
@@ -2460,11 +2461,14 @@ test.describe('a failed save’s band pushes sheets and the bulk bar up', () => 
 	 * `above` ends where the stack starts, and the stack is whole on screen.
 	 * Read once `above` has finished rising (a sheet's `rise`): read mid-rise,
 	 * a sheet is still on its way up and the gap is the animation's, not the lift's.
+	 * Then once nothing in the document moves: a screen reached by the router
+	 * slides in, and a box includes its ancestors' transform.
 	 */
 	async function sitsOnStack(page: Page, above: string) {
 		await page
 			.locator(above)
 			.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+		await animationsDone(page);
 		const got = await page.evaluate(
 			([sel, stackSel]) => {
 				const a = document.querySelector(sel)!.getBoundingClientRect();
