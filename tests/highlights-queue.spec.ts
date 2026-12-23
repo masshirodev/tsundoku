@@ -197,6 +197,57 @@ describe('the queue', () => {
 		expect(store.items.size).toBe(0);
 	});
 
+	it('a list’s STATUS and a setting wait beside the highlights, and go oldest first with their fields', async () => {
+		const { queueSave } = await import('$lib/cache/pending-saves');
+		vi.useFakeTimers({ toFake: ['Date'] });
+		try {
+			vi.setSystemTime(100);
+			await queueSave(
+				'tracking:5:2',
+				'/series/5?/tracking',
+				{ form: { status: 'completed', season: '2', part: '1' } },
+				{}
+			);
+			await queueHighlight(page(1), 150);
+			vi.setSystemTime(200);
+			await queueSave(
+				'setting:dl.quality',
+				'/settings?/set',
+				{ form: { id: 'dl.quality', v: '"720"' } },
+				{}
+			);
+			vi.setSystemTime(300);
+			await queueSave(
+				'setting:dev-1:tsundoku.reader.spreads',
+				'/settings?/device',
+				{ form: { device: 'dev-1', key: 'tsundoku.reader.spreads', v: 'true' } },
+				{}
+			);
+		} finally {
+			vi.useRealTimers();
+		}
+		const order: string[] = [];
+		const bodies: Record<string, string>[] = [];
+		fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+			if (url.startsWith('/api/highlights')) {
+				order.push(`page ${(JSON.parse(String(init.body)) as { page: number }).page}`);
+				return answer(201);
+			}
+			order.push(url);
+			bodies.push(Object.fromEntries(init.body as FormData) as Record<string, string>);
+			return new Response(JSON.stringify({ type: 'success' }));
+		});
+		await flushHighlights();
+		expect(order).toEqual(['/series/5?/tracking', 'page 1', '/settings?/set', '/settings?/device']);
+		// Each is the request the tap would have posted: the season named, the value as JSON.
+		expect(bodies).toEqual([
+			{ status: 'completed', season: '2', part: '1' },
+			{ id: 'dl.quality', v: '"720"' },
+			{ device: 'dev-1', key: 'tsundoku.reader.spreads', v: 'true' }
+		]);
+		expect(store.items.size).toBe(0);
+	});
+
 	it('two presses are one item, and ask nothing of the workstation', async () => {
 		await queueHighlight(page(1), 10);
 		await queueHighlight(page(1), 20);

@@ -1777,3 +1777,65 @@ test('another device’s setting set from here waits with nobody answering, and 
 		}
 	}
 });
+
+test('+ NEW SHELF with nobody answering, at each of its three doors, leaves nothing waiting and makes no shelf', async ({
+	page
+}) => {
+	const shelves = () => sql<{ n: number }>('SELECT COUNT(*) AS n FROM collections')[0].n;
+	const before = shelves();
+	const nameOf = (door: string) => `Never waits ${door}`;
+	const made = (door: string) =>
+		sql('SELECT 1 FROM collections WHERE name = ?', nameOf(door)).length > 0;
+	// The series screen: its band's + NEW SHELF opens the EDIT sheet on the name.
+	const id = ratedSolo(4);
+	await openAdded(page, id);
+	const series = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await page.route(series, (route) => route.abort());
+	await page.locator('.added-shelves').getByRole('button', { name: '+ NEW SHELF' }).click();
+	const edit = page.getByRole('dialog', { name: 'Shelves and tags' });
+	await edit.getByRole('textbox', { name: 'New shelf name' }).fill(nameOf('edit'));
+	const asked = page.waitForRequest((r) => r.method() === 'POST' && series(new URL(r.url())));
+	await edit.getByRole('button', { name: 'ADD' }).click();
+	await asked;
+	// It keeps its failure, as a press nobody answered does (SvelteKit's error
+	// page): settled, and not taken onto the outbox.
+	await expect(page.locator('section.error')).toBeVisible();
+	await page.unroute(series);
+	expect(await savesWaiting(page)).toEqual([]);
+	// The library's sheet: its + after the name.
+	const novel = looseNovel(2);
+	await openShelfOf(page, [novel], 'New shelf door');
+	const shelf = libraryPost('shelf');
+	await page.route(shelf, (route) => route.abort());
+	const sheet = await holdOnly(page);
+	await sheet.getByRole('button', { name: '+ ADD' }).click();
+	await sheet.getByRole('textbox', { name: 'New shelf name' }).fill(nameOf('sheet'));
+	const asked2 = page.waitForRequest((r) => r.method() === 'POST' && shelf(new URL(r.url())));
+	// Settled, it reads the sheet's series again: a press taken onto the outbox would not.
+	const reread = page.waitForRequest(
+		(r) => r.method() === 'GET' && new URL(r.url()).pathname === `/api/series/${novel}`
+	);
+	await sheet.locator('form.new-shelf').getByRole('button', { name: '+' }).click();
+	await asked2;
+	await reread;
+	await page.unroute(shelf);
+	expect(await savesWaiting(page)).toEqual([]);
+	// The library's own NEW SHELF sheet (`?new=shelf`).
+	const newShelf = libraryPost('newShelf');
+	await page.goto('/?new=shelf');
+	await page.route(newShelf, (route) => route.abort());
+	const own = page.getByRole('dialog', { name: 'New shelf' });
+	await own.getByRole('textbox', { name: 'Shelf name' }).fill(nameOf('library'));
+	const asked3 = page.waitForRequest((r) => r.method() === 'POST' && newShelf(new URL(r.url())));
+	await own.getByRole('textbox', { name: 'Shelf name' }).press('Enter');
+	await asked3;
+	await expect(page.locator('section.error')).toBeVisible();
+	await page.unroute(newShelf);
+	// Nothing waits, so nothing is sent at the next open: no shelf is made, at any door.
+	expect(await savesWaiting(page)).toEqual([]);
+	await page.goto('/settings');
+	await expect.poll(() => queued(page)).toEqual([]);
+	for (const door of ['edit', 'sheet', 'library']) expect(made(door)).toBe(false);
+	// The one shelf more is the one this case put the novel on, made on the file.
+	expect(shelves()).toBe(before + 1);
+});
