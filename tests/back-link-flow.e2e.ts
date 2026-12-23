@@ -224,6 +224,105 @@ test.describe('after a search took go=1 off its address', () => {
 		await expect(page.locator('.series')).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});
+
+	/**
+	 * From `/search?q=a`, a tap to HISTORY whose data never comes, until the
+	 * stalled band's ← BACK: it stays on the address the window shows, with no
+	 * `go`, in the same entry, and still once the held answer arrives.
+	 */
+	async function stayFromSearch(page: Page) {
+		const search = await indexOf(page);
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let delivered = false;
+		await page.route('**/history/__data.json*', async (route) => {
+			await held;
+			await route.continue().catch(() => undefined);
+			delivered = true;
+		});
+		const stalled = page.getByText('○ WORKSTATION NOT ANSWERING');
+		try {
+			await follow(page, '/history');
+			await expect(stalled).toBeVisible({ timeout: 12_000 });
+			await page.getByRole('button', { name: '← BACK' }).click();
+			await expect(stalled).toHaveCount(0);
+			expect(new URL(page.url()).pathname).toBe('/search');
+			expect(new URL(page.url()).search, 'no go= put back').toBe('?q=a');
+			expect(await indexOf(page)).toBe(search);
+		} finally {
+			release();
+		}
+		// The stay replaced the stalled navigation: its answer, arriving, lands nowhere.
+		await expect.poll(() => delivered).toBe(true);
+		await page.waitForTimeout(500);
+		expect(new URL(page.url()).pathname).toBe('/search');
+		expect(new URL(page.url()).search).toBe('?q=a');
+		expect(await indexOf(page)).toBe(search);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	}
+
+	test('reached by the router, the stalled band’s ← BACK stays on its address, go and all left off', async ({
+		page
+	}) => {
+		test.setTimeout(45_000);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		await stayFromSearch(page);
+	});
+
+	test('opened by address, the stalled band’s ← BACK stays on its address, go and all left off', async ({
+		page
+	}) => {
+		test.setTimeout(45_000);
+		// A whole load: the search takes go off a tick after it mounts.
+		await page.goto('/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		await stayFromSearch(page);
+	});
+
+	test('on a back trip that stalls, the band’s ← BACK stays on the screen being left', async ({
+		page
+	}) => {
+		test.setTimeout(45_000);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/history');
+		await expect.poll(() => new URL(page.url()).pathname).toBe('/history');
+		await page.waitForLoadState('networkidle');
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let delivered = false;
+		await page.route('**/search/__data.json*', async (route) => {
+			await held;
+			await route.continue().catch(() => undefined);
+			delivered = true;
+		});
+		const stalled = page.getByText('○ WORKSTATION NOT ANSWERING');
+		try {
+			// Back: the window moves to the search's entry first, while the
+			// history screen is still the one drawn.
+			await page.evaluate(() => history.back());
+			await expect(stalled).toBeVisible({ timeout: 12_000 });
+			expect(new URL(page.url()).pathname, 'the window is on its way').toBe('/search');
+			await page.getByRole('button', { name: '← BACK' }).click();
+			await expect(stalled).toHaveCount(0);
+			await expect.poll(() => new URL(page.url()).pathname).toBe('/history');
+		} finally {
+			release();
+		}
+		await expect.poll(() => delivered).toBe(true);
+		await page.waitForTimeout(500);
+		expect(new URL(page.url()).pathname, 'the held search landed nowhere').toBe('/history');
+		await expect(stalled).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
 });
 
 test.describe('on a back or forward trip into a series', () => {

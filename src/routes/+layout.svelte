@@ -27,7 +27,7 @@
 	import { screenMove, type ScreenMove } from '$lib/motion';
 	import { saveFocus, restoreFocus, installFocusLayer } from '$lib/focus';
 	import { isFocusable } from '$lib/focus/dom';
-	import { noteNavigation, noteVisit } from '$lib/back';
+	import { entryIsArriving, noteNavigation, noteVisit } from '$lib/back';
 	import { trail } from '$lib/start-trail.svelte';
 	import { waiting } from '$lib/waiting.svelte';
 	import { saves } from '$lib/saves.svelte';
@@ -453,10 +453,18 @@
 		readCount: 0,
 		cover: null
 	});
-	/** ← BACK while not answering: stay here, which ends the wait. */
+	/**
+	 * ← BACK while not answering: stay here, which ends the wait. Here is the
+	 * address the window shows, not `page.url`: a screen that took a parameter
+	 * off its own address (the search's `go=1`, by `replaceState`) moved the
+	 * window and not `page`, and a stay on `page.url` put it back. A back or
+	 * forward trip has already moved the window to where it is going, so on
+	 * one `page.url` is all that is left of the screen.
+	 */
 	function stay() {
+		const here = entryIsArriving() ? page.url.href : location.href;
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL
-		void goto(page.url.href, { replaceState: true, noScroll: true, keepFocus: true });
+		void goto(here, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
 	const activeShelf = $derived(page.url.searchParams.get('shelf') ?? (data.scan ? 'new' : 'all'));

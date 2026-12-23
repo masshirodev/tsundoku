@@ -92,9 +92,12 @@ it is lost.
 ## Not answering
 
 From 10 s the band says how long it has been asking, and the request carries
-on. ← BACK stays where you are: it navigates to the current URL, which
-replaces the stalled navigation and costs nothing. These bands say what is
-true now, so they carry no ✕ ([`BANDS.md`](BANDS.md)).
+on. ← BACK stays where you are: it navigates to the address the window shows,
+which replaces the stalled navigation and costs nothing, and a parameter the
+screen took off its own address (the search's `go=1`, by `replaceState`) stays
+off. On a back or forward trip the window has already moved to where it is
+going, so there it navigates to the screen's own address, the one being left.
+These bands say what is true now, so they carry no ✕ ([`BANDS.md`](BANDS.md)).
 
 A page that has arrived and still waits on a source has its own words
 ([`BROWSE.md`](BROWSE.md), "Waiting, and without script"). In the web edition
@@ -328,3 +331,8 @@ box names the chapter: "CH. 43 · P. 1".
     disabled until known;
   - not answering, and ← BACK;
   - a rating that doesn't save staying dashed until PUT BACK.
+- `tests/back-link-flow.e2e.ts` holds a navigation away from `/search` past
+  the 10 s, once the search has taken `go=1` off its address: reached by the
+  router and opened by address, ← BACK stays on `/search?q=a`, in the same
+  history entry, before and after the held answer arrives. On a back trip
+  from HISTORY to the search that stalls, ← BACK stays on HISTORY.
