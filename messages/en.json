@@ -8897,7 +8897,6 @@
 	"player_screen_nothing_keeps": "NOTHING KEEPS THE QUALITY",
 	"player_screen_only_zip": "ONLY AS A SEASON ZIP",
 	"player_screen_no_server": "NO SERVER ANSWERED",
-	"player_screen_usually": "{n} S · USUALLY A FEW SECONDS",
 	"player_screen_no_server_to_try": "NO SERVER TO TRY",
 	"player_screen_none_tried": "NO TRIED",
 	"player_screen_checks": "{name} checks a new visitor before it answers. Once it has, its episodes start in seconds {holds}.",

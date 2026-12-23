@@ -2895,3 +2895,30 @@ describe('a page’s modulepreloads, which the message modules multiply', async 
 		expect(await preloadsInHead(page(['<p>no head</p>'])).text()).toBe('<p>no head</p>');
 	});
 });
+
+describe('the readers’ and the player’s sentences, said once', () => {
+	const en = JSON.parse(
+		readFileSync(new URL('../messages/en.json', import.meta.url), 'utf8')
+	) as Record<string, unknown>;
+	const pt = JSON.parse(
+		readFileSync(new URL('../messages/pt-BR.json', import.meta.url), 'utf8')
+	) as Record<string, unknown>;
+
+	it('no reader_* or player_* sentence repeats another message’s English in other Portuguese', () => {
+		// A word on its own may differ by what it agrees with (LIDO, LIDA); a
+		// sentence of four words or more that reads the same in English is the
+		// same thing said, and two Portuguese versions of it are a slip. Reuse
+		// the first key instead of making another.
+		const mine = Object.keys(en).filter((k) => /^(reader|player)_/.test(k));
+		const clashes = mine.flatMap((k) => {
+			const words = en[k];
+			if (typeof words !== 'string' || words.split(/\s+/).length < 4) return [];
+			return Object.keys(en)
+				.filter(
+					(o) => o !== k && en[o] === words && JSON.stringify(pt[o]) !== JSON.stringify(pt[k])
+				)
+				.map((o) => `${k} = ${o}`);
+		});
+		expect(clashes).toEqual([]);
+	});
+});

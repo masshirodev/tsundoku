@@ -3708,7 +3708,7 @@
 						{phase === 'offline' || (phase === 'ended' && next && !playable(next))
 							? m.reader_end_not_cached_mark()
 							: phase === 'resolving'
-								? m.player_screen_usually({ n: waited })
+								? m.series_move_wait_seconds({ n: waited })
 								: phase === 'challenge'
 									? FIRST_CALL
 									: phase === 'noServer'

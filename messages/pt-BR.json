@@ -8909,7 +8909,6 @@
 	"player_screen_nothing_keeps": "NENHUM MANTÉM A QUALIDADE",
 	"player_screen_only_zip": "SÓ NO ZIP DA TEMPORADA",
 	"player_screen_no_server": "NENHUM SERVIDOR RESPONDEU",
-	"player_screen_usually": "{n} S · COSTUMA LEVAR POUCOS SEGUNDOS",
 	"player_screen_no_server_to_try": "NENHUM SERVIDOR PARA TENTAR",
 	"player_screen_none_tried": "NENHUM TENTADO",
 	"player_screen_checks": "{name} verifica um visitante novo antes de responder. Depois disso, os episódios começam em segundos {holds}.",
