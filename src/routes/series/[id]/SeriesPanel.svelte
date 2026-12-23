@@ -54,7 +54,15 @@
 	import { tagSearchHref } from '$lib/library/tag-search';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { formSave, saveAction, saves, type FailedSave } from '$lib/saves.svelte';
+	import {
+		formSave,
+		saveAction,
+		saveKeys,
+		saves,
+		shelvesShown,
+		tagsShown,
+		type FailedSave
+	} from '$lib/saves.svelte';
 	import { forget } from '$lib/cache/sweep';
 	import { seriesSaves, type Saved } from '$lib/serial-saves';
 	import type { Rating } from '$lib/library/types';
@@ -990,7 +998,12 @@
 		filmed ?? (anime ? animeContinue(series.entries) : continueAction(series))
 	);
 	const direction = $derived(effectiveDirection(series, series.kindDirection));
-	const tags = $derived(tagGroups(series.tags));
+	/**
+	 * The tags as drawn: the stored ones, less a removal waiting on the device,
+	 * with an add waiting marked (`tagsShown`, the EDIT sheet's own reading).
+	 */
+	const shownTags = $derived(tagsShown(series.id, null, series.tags));
+	const tags = $derived(tagGroups(shownTags));
 	/**
 	 * Which series has `+ N MORE` open. The id, not a flag: this component
 	 * outlives a move from one series to another, and the next one's tags start
@@ -1015,7 +1028,7 @@
 	const groupTags = $derived(
 		(tagsOpen ? [...tags.groups, ...tags.rest] : tags.groups).map((g) => ({
 			...g,
-			tags: series.tags.filter((t) => (t.namespace || 'tag') === g.namespace)
+			tags: shownTags.filter((t) => (t.namespace || 'tag') === g.namespace)
 		}))
 	);
 	/** The tag last tapped, kept while its sheet leaves so the head doesn't empty mid-motion. */
@@ -1037,10 +1050,14 @@
 		tagAsked = t;
 		tagOpen = true;
 	}
+	/**
+	 * DETAILS' shelves as drawn: the stored ones with each waiting on the device
+	 * put on or taken off (`shelvesShown`, the chips' and the EDIT sheet's
+	 * reading), a waiting one dashed as they draw it.
+	 */
+	const shelvesOn = $derived(shelvesShown(series.id, series.collections));
 	const onShelves = $derived(
-		shelves.filter(
-			(s) => s.kind === 'collection' && series.collections.includes(Number(s.key.slice(2)))
-		)
+		shelves.filter((s) => s.kind === 'collection' && shelvesOn.has(Number(s.key.slice(2))))
 	);
 	// A novel without a cover image of its own is set in type, not striped.
 	const noCover = $derived(kindFacts(series.kind).medium === 'text' && !series.cover);
@@ -2329,7 +2346,10 @@
 	<div class="row">
 		<div class="label">{m.dupes_f_shelves()}</div>
 		<div class="chips">
-			{#each onShelves as s (s.key)}<span class="chip">{s.name}</span>{/each}
+			{#each onShelves as s (s.key)}<span
+					class="chip"
+					class:waits={saves.waiting.has(saveKeys.shelf(series.id, s.key.slice(2)))}>{s.name}</span
+				>{/each}
 			{#if onShelves.length === 0}<span class="none">{m.series_panel_no_shelf()}</span>{/if}
 		</div>
 		<button type="button" class="edit" onclick={onedit}>{m.edit_word()}</button>
@@ -2350,6 +2370,7 @@
 						{#each g.tags as t, i (i)}<span class="val"
 								><a
 									class="person"
+									class:waits={t.waits}
 									href={tagLibraryHref(t)}
 									aria-haspopup={tagSource ? 'dialog' : undefined}
 									onclick={(e) => askTag(e, t)}>{t.value}</a
@@ -3118,6 +3139,10 @@
 		border: 1px solid var(--line-2);
 		font: 500 14px var(--font-sans);
 	}
+	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as the band's chip. */
+	.chip.waits {
+		border-style: dashed;
+	}
 	.none {
 		font: 500 12px var(--font-mono);
 		color: var(--text-2);
@@ -3255,6 +3280,11 @@
 		text-decoration: underline;
 		text-underline-offset: 4px;
 		text-decoration-color: var(--line-2);
+	}
+	/* A tag whose add waits on the device: not stored yet, its underline dashed. */
+	.person.waits {
+		text-decoration-style: dashed;
+		text-decoration-color: var(--accent);
 	}
 	.person:active {
 		background: var(--surface-inverse);

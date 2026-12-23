@@ -591,6 +591,7 @@ NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 | FAV                                      | the series screen, the library tile, the library's sheet, the readers (the end page, the top bar)       | `?/favourite`, `/?/favourite`                     | `fav:<series>`                                              |
 | a book's rating, its FAV                 | a series of books: the book's sheet, the readers (the end page, the READING sheet, the top bar)         | `?/bookRate`, `?/bookFavourite`                   | `book-rating:<series>:<entry>`, `book-fav:<series>:<entry>` |
 | a Work's RATING and FAV                  | the Work screen (`work/[id]`), with the Work's moment of making                                         | `/work/<id>?/rate`, `/work/<id>?/favourite`       | `work-rating:<work>`, `work-fav:<work>`                     |
+| a TAG and its ✕                          | the series screen's EDIT sheet, a book's TAGS sheet                                                     | `?/tag`, `?/untag`, `?/bookTag`, `?/bookUntag`    | `tag:<series>:<tag>`, `book-tag:<series>:<entry>:<tag>`     |
 | a chosen cover (and its UNDO)            | the series screen's pages, the reader's page menu                                                       | `/api/covers`                                     | `cover:book\|series\|both:<entry>`                          |
 | + SHELF, a chip of a shelf that exists   | the series screen's band after an ADD, the library's sheet                                              | `?/shelf`, `/?/shelf`                             | `shelf:<series>:<shelf>`                                    |
 | a SHELVES row                            | the series screen's EDIT sheet                                                                          | `?/shelf`                                         | `shelf:<series>:<shelf>`                                    |
@@ -1018,13 +1019,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   Of the changes made there, the saves in "Saves on it" wait on the device,
   and those in "What never waits" keep their failure by design. The rest
   still need the workstation, not yet moved onto the outbox:
-  - the series screen's **DETAILS** shelves line, which draws what is stored,
-    not a shelf waiting (the chips and the EDIT sheet draw it);
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
     kept, so offline it does not open, and what it would save is moot there.
     Its saves wait when the workstation stops answering while it is open;
-  - a **TAG** (`?/tag`, `?/untag`, the books' too), and the library's
-    **`?/bulk`** (RATE, FAV, HIDE and UNHIDE over a selection, by its own
+  - the library's **`?/bulk`** (RATE, FAV, HIDE and UNHIDE over a selection, by its own
     form, apart from + SHELF and the HIDE sheet, which wait);
   - the library's actions answer a series deleted since with 200, so a save
     from the library's sheet or bulk bar for a series gone is never told.

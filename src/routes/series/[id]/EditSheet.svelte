@@ -8,7 +8,16 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { formSave, saveKeys, saves, shelvesShown } from '$lib/saves.svelte';
+	import {
+		formSave,
+		formSaveOrUndo,
+		saveKeys,
+		saves,
+		shelvesShown,
+		tagText as tagWords,
+		tagsShown,
+		type ShownTag
+	} from '$lib/saves.svelte';
 
 	/**
 	 * SHELVES & TAGS: one sheet for both. Shelves are toggles in the user's
@@ -19,7 +28,14 @@
 	 * "Saves on it"): `shelf:<series>:<shelf>`, posted to the same address. On
 	 * the self-hosted app one that got no answer waits on the device, drawn
 	 * dashed, and a chip and a row of one shelf replace each other. + NEW
-	 * SHELF and the tags never wait.
+	 * SHELF never waits.
+	 *
+	 * A TAG added or taken off with nobody answering waits too, one item per
+	 * tag (`tag:<series>:<tag>`, a book's `book-tag:<series>:<entry>:<tag>`):
+	 * an add waiting is drawn, dashed, and a removal waiting leaves the tag
+	 * out. Taking off a tag drawn only because its add waits (or adding back
+	 * one whose removal waits) undoes the waiting item, and sends nothing
+	 * (`formSaveOrUndo`). A typed text the action would refuse never waits.
 	 */
 	let {
 		open,
@@ -46,7 +62,10 @@
 		book?: SeriesEntry | null;
 		onclose: () => void;
 	} = $props();
-	const tags = $derived(book ? book.tags : series.tags);
+	/** The tags the workstation has, for the series or the book. */
+	const stored = $derived(book ? book.tags : series.tags);
+	/** As drawn: less a removal waiting on the device, with an add waiting marked. */
+	const tags = $derived(tagsShown(series.id, book?.id ?? null, stored));
 
 	type Suggestion = SeriesTag & { count: number; onThis: boolean };
 
@@ -88,8 +107,8 @@
 	let suggestions = $state<Suggestion[]>([]);
 
 	const grouped = $derived.by(() => {
-		const by: Record<string, string[]> = {};
-		for (const t of tags) (by[t.namespace] ??= []).push(t.value);
+		const by: Record<string, ShownTag[]> = {};
+		for (const t of tags) (by[t.namespace] ??= []).push(t);
 		return Object.entries(by);
 	});
 
@@ -141,6 +160,68 @@
 		() =>
 		({ update }) =>
 			settled(update);
+
+	const sameTag = (a: SeriesTag, b: SeriesTag) =>
+		a.namespace === b.namespace && a.value === b.value;
+	const tagKey = (t: SeriesTag) =>
+		book ? saveKeys.bookTag(series.id, book.id, t) : saveKeys.tag(series.id, t);
+	const tagFacts = () => ({
+		hidden: series.hidden,
+		reveal: page.data.reveal === true,
+		incognito: page.data.incognito === true
+	});
+	const tagUrl = (action: string) =>
+		`${resolve('/series/[id]', { id: String(series.id) })}?/${book ? `book${action[0].toUpperCase()}${action.slice(1)}` : action}`;
+
+	/**
+	 * An add: settled before `update`, which would put the error page up for a
+	 * POST nobody answered. Its item posts one field, `pick`, the tag as the
+	 * action stores it (it takes `pick` before what was typed), so the key
+	 * names the tag that will be stored. A typed text `parseTag` refuses gets
+	 * the action's own message online, and keeps its failure offline.
+	 */
+	const tagged: SubmitFunction = ({ formData }) => {
+		const tag = parseTag(String(formData.get('pick') ?? formData.get('tag') ?? ''));
+		if (!tag) return ({ update }) => settled(update);
+		const key = tagKey(tag);
+		const fields: Record<string, string> = book
+			? { entry: String(book.id), pick: tagWords(tag) }
+			: { pick: tagWords(tag) };
+		const waiting = saves.waitingValue(key);
+		// Added back while its removal waits, and stored: nothing is left to send.
+		const undoes = !!waiting && !('pick' in waiting) && stored.some((t) => sameTag(t, tag));
+		const settle = formSaveOrUndo(key, undoes);
+		const facts = tagFacts();
+		return async ({ result, update }) => {
+			const r = await settle(result, tagUrl('tag'), fields, facts);
+			if (r === 'queued' || r === 'undone') {
+				tagText = '';
+				return;
+			}
+			await settled(update);
+		};
+	};
+
+	/** A tag's ✕: as an add, and taking off one drawn only because its add waits sends nothing. */
+	const untagged =
+		(tag: SeriesTag): SubmitFunction =>
+		() => {
+			const key = tagKey(tag);
+			const fields: Record<string, string> = {
+				...(book ? { entry: String(book.id) } : {}),
+				namespace: tag.namespace,
+				value: tag.value
+			};
+			const waiting = saves.waitingValue(key);
+			const undoes = !!waiting && 'pick' in waiting && !stored.some((t) => sameTag(t, tag));
+			const settle = formSaveOrUndo(key, undoes);
+			const facts = tagFacts();
+			return async ({ result, update }) => {
+				const r = await settle(result, tagUrl('untag'), fields, facts);
+				if (r === 'queued' || r === 'undone') return;
+				await settled(update);
+			};
+		};
 </script>
 
 <Sheet {open} {onclose} label={book ? m.series_tags_book_label() : m.series_tags_label()}>
@@ -204,7 +285,7 @@
 	<div class="label tags-label">
 		<span>{m.series_tags_tags()}</span><span>{count(tags.length)}</span>
 	</div>
-	<form method="POST" action={book ? '?/bookTag' : '?/tag'} use:enhance={reset} class="tag-form">
+	<form method="POST" action={book ? '?/bookTag' : '?/tag'} use:enhance={tagged} class="tag-form">
 		{#if book}<input type="hidden" name="entry" value={book.id} />{/if}
 		<label class="field">
 			<span aria-hidden="true">/</span>
@@ -240,20 +321,20 @@
 			<div class="group">
 				<div class="ns">{ns || 'tag'}</div>
 				<div class="vals">
-					{#each values as v (v)}
+					{#each values as t (t.value)}
 						<form
 							method="POST"
 							action={book ? '?/bookUntag' : '?/untag'}
-							use:enhance={reset}
+							use:enhance={untagged(t)}
 							class="chip"
+							class:waits={t.waits}
 						>
 							{#if book}<input type="hidden" name="entry" value={book.id} />{/if}
 							<input type="hidden" name="namespace" value={ns} />
-							<input type="hidden" name="value" value={v} />
-							<span>{v}</span>
-							<button
-								type="submit"
-								aria-label={m.series_tags_remove({ tag: `${ns ? `${ns}:` : ''}${v}` })}>✕</button
+							<input type="hidden" name="value" value={t.value} />
+							<span>{t.value}</span>
+							<button type="submit" aria-label={m.series_tags_remove({ tag: tagWords(t) })}
+								>✕</button
 							>
 						</form>
 					{/each}
@@ -490,6 +571,10 @@
 		padding-left: 12px;
 		border: 1px solid var(--line-2);
 		font: 500 14px var(--font-sans);
+	}
+	/* A tag whose add waits on the device to be sent: dashed, as the shelf rows. */
+	.chip.waits {
+		border-style: dashed;
 	}
 	.chip button {
 		align-self: stretch;

@@ -95,6 +95,12 @@ the series and the book (`book-rating:<series>:<entry>`,
 `?/bookRate` and `?/bookFavourite` write by series and entry, so it answers
 200, goes to no row, and is not told.
 
+A book's TAGS wait the same way, one item per tag
+(`book-tag:<series>:<entry>:<tag>`, [`SERIES.md`](SERIES.md)). Unlike the
+rating, `?/bookTag` checks the book is the series': an add for a book moved
+since is refused (a 400) and told once; a removal (`?/bookUntag`) of one
+moved is a 200 that changes nothing.
+
 ### Where a book's origin lives
 
 `series.origin_key` names **one** series at a source, and a group of one-offs

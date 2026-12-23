@@ -217,3 +217,75 @@ describe('a Work’s rating waiting behind one of its parts’', () => {
 		expect(marks()).toEqual(before);
 	});
 });
+
+describe('a TAG sent twice ends where it ends sent once', () => {
+	const seriesTags = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT t.namespace, t.value FROM series_tags st JOIN tags t ON t.id = st.tag_id
+				 WHERE st.series_id = ? ORDER BY t.namespace, t.value`
+			)
+			.all(id);
+	const entryTags = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT t.namespace, t.value FROM entry_tags et JOIN tags t ON t.id = et.tag_id
+				 WHERE et.entry_id = ? ORDER BY t.namespace, t.value`
+			)
+			.all(id);
+	const firstEntry = (series: number) =>
+		(
+			getDb()
+				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY id LIMIT 1`)
+				.get(series) as {
+				id: number;
+			}
+		).id;
+
+	it('a series’ TAG added, then taken off, each sent twice', async () => {
+		const [s] = loose();
+		const params = { id: String(s) };
+		const before = seriesTags(s);
+		await send(seriesScreen.actions.tag, { pick: 'artist:Someone' }, params);
+		const once = seriesTags(s);
+		await send(seriesScreen.actions.tag, { pick: 'artist:Someone' }, params);
+		expect(seriesTags(s)).toEqual(once);
+		expect(once).toContainEqual({ namespace: 'artist', value: 'Someone' });
+		const off = { namespace: 'artist', value: 'Someone' };
+		expect(await send(seriesScreen.actions.untag, off, params)).toEqual({ ok: true });
+		expect(await send(seriesScreen.actions.untag, off, params)).toEqual({ ok: true });
+		expect(seriesTags(s)).toEqual(before);
+	});
+
+	it('a book’s TAG added, then taken off, each sent twice; one not in the series is refused', async () => {
+		const [s, other] = loose();
+		const entry = String(firstEntry(s));
+		const params = { id: String(s) };
+		await send(seriesScreen.actions.bookTag, { entry, pick: 'circle:Somewhere' }, params);
+		const once = entryTags(Number(entry));
+		expect(
+			await send(seriesScreen.actions.bookTag, { entry, pick: 'circle:Somewhere' }, params)
+		).toEqual({ ok: true });
+		expect(entryTags(Number(entry))).toEqual(once);
+		expect(once).toContainEqual({ namespace: 'circle', value: 'Somewhere' });
+		const off = { entry, namespace: 'circle', value: 'Somewhere' };
+		expect(await send(seriesScreen.actions.bookUntag, off, params)).toEqual({ ok: true });
+		expect(await send(seriesScreen.actions.bookUntag, off, params)).toEqual({ ok: true });
+		expect(entryTags(Number(entry))).not.toContainEqual({
+			namespace: 'circle',
+			value: 'Somewhere'
+		});
+		// A book that is not the series' (moved since the save was queued) is a refusal.
+		const elsewhere = String(firstEntry(other));
+		const refused = await send(
+			seriesScreen.actions.bookTag,
+			{ entry: elsewhere, pick: 'circle:Somewhere' },
+			params
+		);
+		expect(refused.status).toBe(400);
+		expect(entryTags(Number(elsewhere))).not.toContainEqual({
+			namespace: 'circle',
+			value: 'Somewhere'
+		});
+	});
+});

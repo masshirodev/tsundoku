@@ -2324,3 +2324,184 @@ test('the Work screen: RATING with nobody answering waits, and once the Work was
 		setHidden(parts[0], 0);
 	}
 });
+
+// DETAILS' shelves line and TAGS: what the EDIT sheet leaves waiting is drawn
+// there too, dashed; a TAG is an item per tag, and one that only undoes what
+// waits leaves nothing.
+
+const details = (page: Page, label: RegExp) =>
+	page.locator('.panel .row:visible', { has: page.locator('.label', { hasText: label }) });
+async function openDetails(page: Page, id: number) {
+	await page.goto(`/series/${id}`);
+	await page.waitForLoadState('networkidle');
+	const fold = page.locator('[data-row="details"]');
+	if (await fold.isVisible())
+		await expect(async () => {
+			if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+			await expect(fold).toHaveAttribute('aria-expanded', 'true', { timeout: 1_000 });
+		}).toPass();
+	await expect(details(page, /^TAGS$/)).toHaveCount(1);
+}
+const tagsOf = (id: number) =>
+	sql<{ t: string }>(
+		`SELECT t.namespace || ':' || t.value AS t FROM series_tags st JOIN tags t ON t.id = st.tag_id
+		 WHERE st.series_id = ? ORDER BY t`,
+		id
+	).map((r) => r.t);
+
+test('DETAILS’ shelves line draws a shelf the SHELVES sheet left waiting, dashed, until it is sent', async ({
+	page
+}) => {
+	const id = ratedSolo(5);
+	const shelf = shelfNamed('Details line', true);
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await page.route(lose, (route) => route.abort());
+	await openDetails(page, id);
+	const line = details(page, /^SHELVES$/);
+	await expect(line.locator('.chip', { hasText: 'Details line' })).toHaveCount(0);
+	await line.getByRole('button', { name: 'EDIT', exact: true }).click();
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	await sheet.getByRole('checkbox', { name: /Details line/ }).click();
+	await expect
+		.poll(async () => (await savesWaiting(page)).filter((k) => k.startsWith('save:shelf:')))
+		.toEqual([`save:shelf:${id}:${shelf}`]);
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeHidden();
+	const drawn = line.locator('.chip', { hasText: 'Details line' });
+	await expect(drawn).toHaveClass(/waits/);
+	// After a reload too: it is read from the device.
+	await page.reload();
+	await page.waitForLoadState('networkidle');
+	await expect(drawn).toHaveClass(/waits/);
+	await page.unroute(lose);
+	await expect.poll(() => onShelf(id, shelf), { timeout: RETRY_MS * 2 }).toBe(true);
+	await expect(drawn).not.toHaveClass(/waits/);
+	await expect(drawn).toHaveCount(1);
+});
+
+test('TAGS with nobody answering: an add waits, drawn on DETAILS; one added then taken off leaves nothing and sends nothing', async ({
+	page
+}) => {
+	const id = ratedSolo(6);
+	const before = tagsOf(id);
+	const lose = (u: URL) =>
+		u.pathname === `/series/${id}` && (u.search === '?/tag' || u.search === '?/untag');
+	await page.route(lose, (route) => route.abort());
+	await openDetails(page, id);
+	const line = details(page, /^TAGS$/);
+	await line.getByRole('button', { name: 'EDIT', exact: true }).click();
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	const field = sheet.getByRole('textbox', { name: 'Add a tag, as namespace:value' });
+	for (const raw of ['genre:waiting kept', 'genre:waiting dropped']) {
+		await field.fill(raw);
+		await field.press('Enter');
+		await expect(field).toHaveValue('');
+	}
+	const kept = `save:tag:${id}:${encodeURIComponent('genre:waiting kept')}`;
+	const dropped = `save:tag:${id}:${encodeURIComponent('genre:waiting dropped')}`;
+	await expect
+		.poll(async () => waitingFields(page))
+		.toEqual({
+			[kept]: { pick: 'genre:waiting kept' },
+			[dropped]: { pick: 'genre:waiting dropped' }
+		});
+	const chipOf = (v: string) => sheet.locator('form.chip', { hasText: v });
+	await expect(chipOf('waiting kept')).toHaveClass(/waits/);
+	await expect(chipOf('waiting dropped')).toHaveClass(/waits/);
+	// The ✕ of a tag drawn only because its add waits: nothing is left to send.
+	await sheet.getByRole('button', { name: 'Remove genre:waiting dropped' }).click();
+	await expect(chipOf('waiting dropped')).toHaveCount(0);
+	await expect.poll(async () => Object.keys(await waitingFields(page))).toEqual([kept]);
+	await page.keyboard.press('Escape');
+	await expect(sheet).toBeHidden();
+	const drawn = line.getByRole('link', { name: 'waiting kept' });
+	await expect(drawn).toHaveClass(/waits/);
+	await expect(line.getByRole('link', { name: 'waiting dropped' })).toHaveCount(0);
+	// No error page at any press.
+	await expect(line).toBeVisible();
+	const sent = postsTo(page, lose);
+	await page.unroute(lose);
+	await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+	expect(tagsOf(id)).toEqual([...before, 'genre:waiting kept'].sort());
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toMatch(/name="pick"\r\n\r\ngenre:waiting kept\r\n/);
+	await expect(drawn).not.toHaveClass(/waits/);
+});
+
+const bookTags = (entry: number) =>
+	sql<{ t: string }>(
+		`SELECT t.namespace || ':' || t.value AS t FROM entry_tags et JOIN tags t ON t.id = et.tag_id
+		 WHERE et.entry_id = ? ORDER BY t`,
+		entry
+	).map((r) => r.t);
+function tagBook(series: number, entry: number, namespace: string, value: string) {
+	const db = new Database(dbPath);
+	try {
+		const tag = Number(
+			(
+				db
+					.prepare(
+						`INSERT INTO tags (namespace, value) VALUES (?, ?)
+						 ON CONFLICT (namespace, value) DO UPDATE SET value = excluded.value RETURNING id`
+					)
+					.get(namespace, value) as { id: number }
+			).id
+		);
+		db.prepare('INSERT OR IGNORE INTO entry_tags (entry_id, tag_id) VALUES (?, ?)').run(entry, tag);
+		db.prepare('INSERT OR IGNORE INTO series_tags (series_id, tag_id) VALUES (?, ?)').run(
+			series,
+			tag
+		);
+	} finally {
+		db.close();
+	}
+}
+
+test('a book’s TAG taken off with nobody answering waits under the book; put back, nothing waits; taken off again, it is sent', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	setRootHidden(id, 0);
+	try {
+		const book = lastEntryOf(id);
+		tagBook(id, book, 'tag', 'e2e-book-off');
+		const lose = (u: URL) =>
+			u.pathname === `/series/${id}` && (u.search === '?/bookTag' || u.search === '?/bookUntag');
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		const books = page.getByRole('region', { name: 'Books' });
+		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
+		await page
+			.getByRole('dialog', { name: /Festival Duty/ })
+			.getByRole('button', { name: 'TAGS' })
+			.click();
+		const tags = page.getByRole('dialog', { name: 'Book tags' });
+		const chipOf = tags.locator('form.chip', { hasText: 'e2e-book-off' });
+		await expect(chipOf).toBeVisible();
+		const key = `save:book-tag:${id}:${book}:${encodeURIComponent('tag:e2e-book-off')}`;
+		const off = { entry: String(book), namespace: 'tag', value: 'e2e-book-off' };
+		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		await expect(chipOf).toHaveCount(0);
+		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
+		// Put back while its removal waits, and stored: nothing is left to send.
+		const field = tags.getByRole('textbox', { name: /Add a tag/ });
+		await field.fill('tag:e2e-book-off');
+		await field.press('Enter');
+		await expect(field).toHaveValue('');
+		await expect(chipOf).toBeVisible();
+		await expect(chipOf).not.toHaveClass(/waits/);
+		await expect.poll(() => waitingFields(page)).toEqual({});
+		// Taken off again: it waits, and is the one sent.
+		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+		expect(bookTags(book)).not.toContain('tag:e2e-book-off');
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toMatch(/name="value"\r\n\r\ne2e-book-off\r\n/);
+	} finally {
+		setRootHidden(id, 1);
+	}
+});
