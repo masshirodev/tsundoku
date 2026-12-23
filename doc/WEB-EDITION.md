@@ -485,7 +485,7 @@ TypeScript. Each part is checked against the real thing in
   server worker answers six of its chains from `createImageBitmap` and
   `OffscreenCanvas`:
   - **`rotate().resize().webp().toBuffer()`**, a thumbnail (a browse cover, a
-    page, an episode still, an icon), drawn by the browser. Its cut and size are
+    page, an episode still, an icon, a clip's still), drawn by the browser. Its cut and size are
     a pure `plan()`, held to real sharp's output.
   - **the same with `metadata()` and `extract()`**, a cover cut to its tile
     ([`COVERS.md`](COVERS.md), "The cut"): `metadata()` gives the upright size, and
@@ -1457,7 +1457,10 @@ under it:
 
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
   browser equivalent; an episode is kept with mediabunny instead of ffmpeg
-  ([`ANIME.md`](ANIME.md), "Downloading"); the engine and the novel plugins run in the tab
+  ([`ANIME.md`](ANIME.md), "Downloading"), and a kept episode's clip is its
+  packets copied by mediabunny from the key frame before MARK IN, where a
+  computer's ffmpeg cuts on the frame and from a stream too
+  ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "In a tab"); the engine and the novel plugins run in the tab
   ([`NOVELS.md`](NOVELS.md), "The browser host").
 - **No server-rendered HTML.** Every page is the shell, then its data. Layout
   is CSS media queries, so the first paint is still right for the device.

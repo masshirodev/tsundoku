@@ -1,0 +1,182 @@
+import {
+	ALL_FORMATS,
+	Conversion,
+	EncodedPacketSink,
+	Input,
+	MkvOutputFormat,
+	Output,
+	StreamSource,
+	StreamTarget
+} from 'mediabunny';
+import { open, rm } from 'node:fs/promises';
+import { HEAD, headAndBody, joinInto } from './write.ts';
+
+/**
+ * A clip cut from a kept episode with no ffmpeg (doc/HIGHLIGHTS.md, "Clips",
+ * in a tab): mediabunny copies the packets from the key frame at or before
+ * MARK IN to MARK OUT into an MKV, never decoding them. A copy can only start
+ * on a key frame, so the clip begins up to a key frame's distance before MARK
+ * IN (two seconds in the test videos), and says so: [Cut.start] is that
+ * second. Imported only where no ffmpeg runs, and only by `await import`, so
+ * the self-hosted server never loads it.
+ *
+ * Measured with mediabunny 1.66.7 on the web suite's videos, kept as a tab
+ * keeps them (the notes of the work, and doc/HIGHLIGHTS.md): trimmed from the
+ * key frame's own timestamp with no shift and the `shrink` boundary, the
+ * picture starts at 0, the sound at the first frame of it that lies inside,
+ * and the file's length is MARK OUT less the key frame's second, as mediabunny,
+ * ffprobe and both browsers' `<video>` read it. Trimmed from MARK IN, the key
+ * frame lands before zero; a shift tolerance moves the picture off zero; the
+ * `expand` boundary starts the sound before it, and a browser counts that in
+ * the length.
+ */
+
+/** mediabunny's read cache: a few pieces of the episode around what is copied, never the file. */
+const READ_CACHE = 16 * 1024 * 1024;
+/** The room a clip needs while it is made: the body, then the file made of it (`write.ts`). */
+export const ROOM_TIMES = 2;
+
+/** Too big for the room left; [need] is what it asked. */
+export class NoRoom extends Error {
+	readonly need: number;
+	constructor(need: number) {
+		super(`${need} bytes, past the room left`);
+		this.need = need;
+	}
+}
+
+export type CutJob = {
+	/** The kept episode. */
+	file: string;
+	/** MARK IN and MARK OUT, in the episode's seconds. */
+	from: number;
+	to: number;
+	/** The clip's part: written whole, then left for the lane to rename. `<path>.body.part` is written beside. */
+	path: string;
+	/** Whether [need] bytes fit the room left. */
+	fits: (need: number) => Promise<boolean>;
+	/** The share done, 0 to 1. */
+	progress?: (done: number) => void;
+};
+
+export type Cut = {
+	/** The clip's real start in the episode: the key frame's second. */
+	start: number;
+	end: number;
+	bytes: number;
+	width: number | null;
+	height: number | null;
+	/** The picture's codec as the library names it (`h264`, `vp9`), or null with none. */
+	codec: string | null;
+};
+
+/** The kept file as mediabunny's input, read in pieces, never whole. */
+async function fileInput(path: string): Promise<{ input: Input; size: number }> {
+	const file = await open(path, 'r');
+	const size = (await file.stat()).size;
+	const input = new Input({
+		formats: ALL_FORMATS,
+		source: new StreamSource({
+			getSize: () => size,
+			async read(start, end) {
+				const bytes = new Uint8Array(end - start);
+				for (let got = 0; got < bytes.length;) {
+					const { bytesRead } = await file.read(bytes, got, bytes.length - got, start + got);
+					if (bytesRead === 0) throw new Error('the file ended before its length');
+					got += bytesRead;
+				}
+				return bytes;
+			},
+			dispose: () => void file.close().catch(() => {}),
+			maxCacheSize: READ_CACHE,
+			prefetchProfile: 'fileSystem'
+		})
+	});
+	return { input, size };
+}
+
+/** mediabunny's codec names, as ffprobe's are on a computer's clip (`clipQuality`). */
+const CODECS: Record<string, string> = { avc: 'h264', hevc: 'hevc' };
+
+/**
+ * The part a body is written to beside [path]: a clip's part ends in `.part`,
+ * as the clip lane's sweep takes them (highlights/clips.ts).
+ */
+export const bodyOf = (path: string) => path.replace(/\.part$/, '') + '.body.part';
+
+/** The second of the key frame at or before [at]: where a copy from [at] starts. */
+async function keyOf(input: Input, at: number): Promise<number> {
+	const video = await input.getPrimaryVideoTrack();
+	if (!video) throw new Error('the episode has no picture');
+	const key = await new EncodedPacketSink(video).getKeyPacket(at, { metadataOnly: true });
+	return key ? key.timestamp : 0;
+}
+
+/** Where a clip of [file] from [at] would start: the key frame's second. */
+export async function keyBefore(file: string, at: number): Promise<number> {
+	const { input } = await fileInput(file);
+	try {
+		return await keyOf(input, at);
+	} finally {
+		input.dispose();
+	}
+}
+
+/**
+ * Cuts one clip: finds the key frame at or before MARK IN, refuses before a
+ * byte is written when twice the clip's likely size would not fit (`NoRoom`),
+ * copies the packets into [job.path]. Leaves no part behind when it fails.
+ */
+export async function cutClip(job: CutJob): Promise<Cut> {
+	const { input, size } = await fileInput(job.file);
+	const body = bodyOf(job.path);
+	let sink: Awaited<ReturnType<typeof headAndBody>> | null = null;
+	try {
+		const start = await keyOf(input, job.from);
+		const video = (await input.getPrimaryVideoTrack())!;
+		const length = await input.computeDuration().catch(() => 0);
+		// An out point past the episode's end is its end: the clip holds no more.
+		const end = length > 0 ? Math.min(job.to, length) : job.to;
+		// The file's bytes in proportion to the clip's share of it: its likely size.
+		const likely = length > 0 ? Math.ceil((size * (end - start)) / length) : size;
+		if (!(await job.fits(likely * ROOM_TIMES))) throw new NoRoom(likely * ROOM_TIMES);
+		sink = await headAndBody(body);
+		const output = new Output({
+			format: new MkvOutputFormat(),
+			target: new StreamTarget(sink.writable)
+		});
+		const conversion = await Conversion.init({
+			input,
+			output,
+			copy: { mode: 'forced', shiftTolerance: 0, boundaryPolicy: 'shrink' },
+			trim: { start, end },
+			showWarnings: false
+		});
+		if (!conversion.isValid || !conversion.utilizedTracks.some((t) => t.isVideoTrack()))
+			throw new Error(
+				`the picture could not be copied (${conversion.discardedTracks.map((d) => d.reason).join(', ')})`
+			);
+		if (job.progress) conversion.onProgress = (p) => job.progress!(p);
+		await conversion.execute();
+		await sink.close();
+		const bytes = sink.size();
+		await joinInto(job.path, sink.head(), body, Math.max(0, bytes - HEAD));
+		await rm(body, { force: true });
+		const codec = video.codec;
+		return {
+			start,
+			end,
+			bytes,
+			width: video.displayWidth || null,
+			height: video.displayHeight || null,
+			codec: codec ? (CODECS[codec] ?? codec) : null
+		};
+	} catch (e) {
+		await sink?.close().catch(() => {});
+		await rm(body, { force: true }).catch(() => {});
+		await rm(job.path, { force: true }).catch(() => {});
+		throw e;
+	} finally {
+		input.dispose();
+	}
+}

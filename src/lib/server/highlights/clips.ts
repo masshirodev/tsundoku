@@ -12,14 +12,18 @@ import {
 	writeFileSync
 } from 'node:fs';
 import type Database from 'better-sqlite3';
-import { join } from '../fspath.ts';
+import { dirname, join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { highlightsArea } from '../data-dirs.ts';
 import { loopback } from '../anime/loopback.ts';
 import { streamsToTry } from '../anime/download.ts';
 import { episodeFile, episodeRow, episodeStreams } from '../anime/streams.ts';
 import { EngineError } from '../engine/client.ts';
-import { iso3, progressSeconds } from '../../library/anime-files.ts';
+import { foundNoRoom, roomFor } from '../engine/lane.ts';
+import { drawsFrames, edition, runsFfmpeg } from '../edition.ts';
+import { inTurn } from '../media/turn.ts';
+import { fits } from '../../web/room.ts';
+import { iso3, progressSeconds, sidecarsOf, subtitleSidecar } from '../../library/anime-files.ts';
 import { isPlaylist } from '../../library/streams.ts';
 import { parseVtt } from '../../library/player.ts';
 import { clipAsk, cutCues, toVtt } from '../../library/highlights.ts';
@@ -32,6 +36,10 @@ import { snapshot } from './pages.ts';
  * row is written once the clip exists). ffmpeg fetches nothing itself, as for
  * downloads: a stream is read through the loopback proxy. Exact to the frame, so
  * the video is encoded: a stream copy can only start on a keyframe.
+ *
+ * Where no ffmpeg runs (a tab) that copy is the clip: a kept episode's packets
+ * from the key frame at or before MARK IN (`cutInTab`, media/clip.ts), and the
+ * row's `clip_in` is that key frame's second, the file's real start.
  *
  * Partial files are `.part`, swept at the lane's first use, so a restart mid-cut
  * leaves neither a row nor a file.
@@ -87,7 +95,7 @@ let swept = false;
 export class ClipError extends Error {
 	constructor(
 		message: string,
-		readonly why: 'not_found' | 'bad_range'
+		readonly why: 'not_found' | 'bad_range' | 'not_kept' | 'not_here'
 	) {
 		super(message);
 	}
@@ -118,7 +126,10 @@ export function holdPart(name: string): () => void {
 	return () => held.delete(name);
 }
 
-/** A file ffmpeg was part-way through, or one no row points at (a crash at the last step). */
+/**
+ * A file a cut was part-way through, or one no row points at (a crash at the
+ * last step). A row's copy, its still and its subtitle sidecars stay.
+ */
 export function sweepClips(db: Database.Database = getDb()): void {
 	const area = highlightsArea();
 	const kept = new Set(
@@ -129,6 +140,16 @@ export function sweepClips(db: Database.Database = getDb()): void {
 			}[]
 		).flatMap((r) => [r.copy_path, r.still_path])
 	);
+	// A tab's clip keeps its subtitles beside its copy, named from it (`writeRow`).
+	let clips: string[] = [];
+	try {
+		clips = readdirSync(area.clips);
+	} catch {
+		// No folder yet: nothing in it to keep or sweep.
+	}
+	for (const copy of [...kept])
+		if (copy.startsWith('clips/'))
+			for (const s of sidecarsOf(copy, clips)) kept.add(`clips/${s.name}`);
 	for (const [dir, name] of [
 		[area.clips, 'clips'],
 		[area.stills, 'stills']
@@ -328,8 +349,8 @@ function classify(e: unknown, fallback: ClipFailure): Failed {
 	if (e instanceof Failed) return e;
 	if (e instanceof EngineError && e.failure === 'down') return new Failed('down');
 	const text = `${(e as Error)?.message ?? ''} ${(e as { stderr?: string })?.stderr ?? ''}`;
-	if ((e as NodeJS.ErrnoException)?.code === 'ENOSPC' || /No space left on device/i.test(text))
-		return new Failed('disk');
+	// A browser's storage refusing a write is no room too, as for every lane (`foundNoRoom`).
+	if (foundNoRoom(e) || /No space left on device/i.test(text)) return new Failed('disk');
 	return new Failed(fallback);
 }
 
@@ -859,10 +880,133 @@ function fileSubtitles(f: Probed, parts: { index: number }[]): SubTrack[] {
 	});
 }
 
-async function cut(
-	job: Job,
-	area: ReturnType<typeof highlightsArea>
-): Promise<{ clip: string; still: string; facts: Probed; quality: string }> {
+/**
+ * What a cut leaves for the row: the clip's part, its still's (none where
+ * nothing could draw one), the clip's real start, its facts and its subtitle
+ * sidecars' parts.
+ */
+type Made = {
+	clip: string;
+	still: { path: string; ext: 'webp' | 'png' } | null;
+	/** The clip's first second in the episode: MARK IN, or the key frame a copy starts on. */
+	start: number;
+	facts: { width: number | null; height: number | null };
+	quality: string;
+	/** Sidecars beside the copy, in the order kept: a tab's subtitles (`subtitleSidecar`). */
+	subs: { path: string; lang: string }[];
+};
+
+/** The clip lane's parts end in `.part`: the sweep takes every one no cut is holding. */
+const partsOf = (made: Made | null) =>
+	made
+		? [made.clip, ...(made.still ? [made.still.path] : []), ...made.subs.map((s) => s.path)]
+		: [];
+
+const cut = (job: Job, area: ReturnType<typeof highlightsArea>): Promise<Made> =>
+	runsFfmpeg(edition()) ? cutWithFfmpeg(job, area) : cutInTab(job, area);
+
+/**
+ * A tab's clip, with no ffmpeg (src/lib/server/media/clip.ts): the packets
+ * copied from the key frame at or before MARK IN, in the media jobs' turn. The
+ * kept episode only: a stream is cut where ffmpeg runs (`clipReason`). Its
+ * subtitles are the episode's sidecars, cut from the clip's real start, and its
+ * still the clip's first frame, where the worker can draw one (`drawsFrames`).
+ */
+async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Promise<Made> {
+	const file = episodeFile(job.entryId);
+	if (!file) throw new Failed('file');
+	job.streamed = false;
+	const tag = randomBytes(6).toString('hex');
+	const names = [`${tag}.mkv.part`, `${tag}.mkv.body.part`, `${tag}.still.part`];
+	const made: Made = {
+		clip: join(area.clips, names[0]),
+		still: null,
+		start: job.from,
+		facts: { width: null, height: null },
+		quality: '',
+		subs: []
+	};
+	const stillPart = join(area.stills, names[2]);
+	const released = names.map(holdPart);
+	const media = await import('../media/clip.ts');
+	try {
+		await inTurn(async () => {
+			job.step = 'cutting';
+			job.percent = 0;
+			const got = await media.cutClip({
+				file,
+				from: job.from,
+				to: job.to,
+				path: made.clip,
+				fits: async (need) => {
+					const room = await roomFor(area.clips);
+					return !room || fits(room, need);
+				},
+				progress: (done) => (job.percent = Math.min(99, Math.round(done * 100)))
+			});
+			made.start = got.start;
+			job.to = got.end;
+			made.facts = { width: got.width, height: got.height };
+			made.quality = `mkv ${got.codec ?? 'video'} · copied`;
+			if (job.dropped) return;
+			if (drawsFrames(edition())) made.still = await stillOf(made.clip, stillPart);
+		});
+		if (!job.dropped) made.subs = cutSidecars(file, made.start, job.to, area.clips, tag);
+		return made;
+	} catch (e) {
+		for (const f of [...partsOf(made), stillPart]) rmSync(f, { force: true });
+		throw e instanceof media.NoRoom ? new Failed('disk') : e;
+	} finally {
+		for (const release of released) release();
+	}
+}
+
+/** The clip's first frame, as a WebP where the browser writes one, else the PNG it gave. */
+async function stillOf(clip: string, part: string): Promise<Made['still']> {
+	const frames = await import('../media/frames.ts');
+	const png = await frames.frameAt(clip, 0).catch(() => null);
+	if (!png) return null;
+	const sharp = (await import('sharp')).default;
+	const { data, info } = await sharp(Buffer.from(png.buffer, png.byteOffset, png.byteLength))
+		.webp({ quality: 80 })
+		.toBuffer({ resolveWithObject: true });
+	writeFileSync(part, data);
+	return { path: part, ext: info.format === 'webp' ? 'webp' : 'png' };
+}
+
+/**
+ * The kept episode's subtitle sidecars, cut to the clip and shifted to its real
+ * start, as parts in [dir]. A track that won't read is left out; the clip
+ * still is.
+ */
+function cutSidecars(
+	file: string,
+	from: number,
+	to: number,
+	dir: string,
+	tag: string
+): Made['subs'] {
+	let names: string[];
+	try {
+		names = readdirSync(dirname(file));
+	} catch {
+		return [];
+	}
+	const out: Made['subs'] = [];
+	sidecarsOf(file, names).forEach((t, i) => {
+		const path = join(dir, `${tag}.s${i}.vtt.part`);
+		try {
+			const cues = parseVtt(readFileSync(join(dirname(file), t.name), 'utf8'));
+			writeFileSync(path, toVtt(cutCues(cues, from, to)));
+			out.push({ path, lang: t.lang });
+		} catch {
+			rmSync(path, { force: true });
+		}
+	});
+	return out;
+}
+
+async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>): Promise<Made> {
 	const tag = randomBytes(6).toString('hex');
 	const clip = join(area.clips, `${tag}.mkv.part`);
 	const still = join(area.stills, `${tag}.webp.part`);
@@ -996,7 +1140,15 @@ async function cut(
 			job,
 			() => {}
 		);
-		return { clip, still, facts: await facts(clip), quality: await clipQuality() };
+		const f = await facts(clip);
+		return {
+			clip,
+			still: { path: still, ext: 'webp' },
+			start: job.from,
+			facts: { width: f.width, height: f.height },
+			quality: await clipQuality(),
+			subs: []
+		};
 	} catch (e) {
 		for (const f of [clip, still]) rmSync(f, { force: true });
 		throw e;
@@ -1007,7 +1159,7 @@ async function cut(
 
 function writeRow(
 	job: Job,
-	made: { clip: string; still: string; facts: Probed; quality: string },
+	made: Made,
 	area: ReturnType<typeof highlightsArea>,
 	db: Database.Database,
 	now: number
@@ -1031,7 +1183,7 @@ function writeRow(
 						snap.origin_key,
 						snap.number,
 						snap.season,
-						job.from,
+						made.start,
 						job.to,
 						snap.series_title,
 						snap.series_kind,
@@ -1047,9 +1199,16 @@ function writeRow(
 					).lastInsertRowid
 			);
 			const copy = `clips/${id}.mkv`;
-			const still = `stills/${id}.webp`;
+			const still = made.still ? `stills/${id}.${made.still.ext}` : '';
 			renameSync(made.clip, join(area.root, copy));
-			renameSync(made.still, join(area.root, still));
+			if (made.still) renameSync(made.still.path, join(area.root, still));
+			// Named from the copy, so the sweep and a DELETE find them by it (`sidecarsOf`).
+			const seen = new Map<string, number>();
+			for (const t of made.subs) {
+				const k = (seen.get(t.lang) ?? 0) + 1;
+				seen.set(t.lang, k);
+				renameSync(t.path, subtitleSidecar(join(area.root, copy), t.lang, k));
+			}
 			db.prepare(`UPDATE highlights SET copy_path = ?, still_path = ? WHERE id = ?`).run(
 				copy,
 				still,
@@ -1060,24 +1219,47 @@ function writeRow(
 		.immediate();
 }
 
+/**
+ * A tab's clip already kept from the same key frame to the same out point: the
+ * row's `clip_in` is the key frame's, not MARK IN, so `standing` alone can't
+ * find it when it is asked again.
+ */
+async function keptFromKey(job: Job, db: Database.Database): Promise<number | null> {
+	const file = episodeFile(job.entryId);
+	if (!file) return null;
+	const media = await import('../media/clip.ts');
+	const key = await inTurn(() => media.keyBefore(file, job.from)).catch(() => null);
+	return key === null ? null : standing(db, job.entryId, key, job.to);
+}
+
 async function runJob(job: Job): Promise<void> {
 	const db = getDb();
 	const area = highlightsArea();
-	let made: Awaited<ReturnType<typeof cut>> | null = null;
+	let made: Made | null = null;
 	const forgetMade = () => {
-		if (!made) return;
-		rmSync(made.clip, { force: true });
-		rmSync(made.still, { force: true });
+		for (const f of partsOf(made)) rmSync(f, { force: true });
 	};
 	try {
 		mkdirSync(area.clips, { recursive: true });
 		mkdirSync(area.stills, { recursive: true });
+		const before = runsFfmpeg(edition()) ? null : await keptFromKey(job, db);
+		if (before !== null) {
+			job.highlightId = before;
+			job.from = (
+				db.prepare(`SELECT clip_in FROM highlights WHERE id = ?`).get(before) as { clip_in: number }
+			).clip_in;
+			job.step = 'made';
+			job.percent = 100;
+			return;
+		}
 		made = await cut(job, area);
 		if (job.dropped) {
 			forgetMade();
 			return;
 		}
 		job.highlightId = writeRow(job, made, area, db, Date.now());
+		// The job says what the row does: a tab's clip starts on its key frame.
+		job.from = made.start;
 		job.step = 'made';
 		job.percent = 100;
 	} catch (e) {
@@ -1143,12 +1325,17 @@ export function keepClip(ask: KeepClip, reveal: boolean, db: Database.Database =
 		swept = true;
 		sweepClips(db);
 	}
+	// THIS PHONE cuts none: its MARK IN says so, and no other door makes one.
+	if (edition() === 'local') throw new ClipError('this phone keeps no clip', 'not_here');
 	const range = clipAsk(ask.from, ask.to);
 	if (!range) throw new ClipError('no such range', 'bad_range');
 	const ep = episodeRow(ask.entryId, reveal);
 	if (!ep) throw new ClipError('no such episode', 'not_found');
 	const snap = snapshot(ask.entryId, reveal, db);
 	if (!snap) throw new ClipError('no such episode', 'not_found');
+	// A tab cuts a kept episode only (`cutInTab`): a stream's clip is ffmpeg's.
+	if (!runsFfmpeg(edition()) && episodeFile(ask.entryId) === null)
+		throw new ClipError('a streamed episode is clipped only where ffmpeg runs', 'not_kept');
 	const now = Date.now();
 	forgetOld(now);
 	// The page mirrors this to drop its own copy of a replaced failure (clip-marks.svelte.ts).

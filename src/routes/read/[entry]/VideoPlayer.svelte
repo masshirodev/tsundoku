@@ -782,14 +782,15 @@
 	// svelte-ignore state_referenced_locally
 	const clips = new ClipMarks(ep.id, data.clips ?? []);
 	$effect(() => {
-		// Nothing is ever on the way where no clip can be made.
-		if (!__WEB_EDITION__) clips.start();
+		// Nothing is ever on the way where no clip can be made: THIS PHONE cuts none.
+		if (editionHere() !== 'local') clips.start();
 		return () => clips.stopPolling();
 	});
 	/** Where a clip can't be made, in the player's words; null when it can. */
 	const clipRefused = $derived(
 		clipReason({
-			ffmpeg: !__WEB_EDITION__,
+			cuts: !__WEB_EDITION__ ? 'ffmpeg' : editionHere() === 'web' ? 'copy' : null,
+			kept: ep.available,
 			incognito: data.incognito,
 			online: offline.online
 		})

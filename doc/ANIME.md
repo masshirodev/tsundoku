@@ -1446,7 +1446,7 @@ same player.
 | An episode's picture from its source                     | yes                           | yes                                                    | yes                                        |
 | An episode's picture from a frame                        | yes                           | a kept file's, drawn here; a stream's: no              | no: nothing is kept there                  |
 | The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
-| Clips                                                    | yes                           | no: ffmpeg cuts them. MARK IN reads `SELF-HOSTED ONLY` | no, the same                               |
+| Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
 | Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in

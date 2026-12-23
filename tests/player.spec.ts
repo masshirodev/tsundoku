@@ -813,10 +813,21 @@ describe('an edition with no Node', () => {
 	});
 
 	it('says why no clip can be marked: the edition before anything that may pass', () => {
-		const here = { ffmpeg: true, incognito: false, online: true };
+		const here = { cuts: 'ffmpeg', kept: false, incognito: false, online: true } as const;
 		expect(clipReason(here)).toBeNull();
 		expect(clipReason({ ...here, incognito: true, online: false })).toBe('INCOGNITO');
 		expect(clipReason({ ...here, online: false })).toBe('○ NEEDS THE WORKSTATION');
-		expect(clipReason({ ffmpeg: false, incognito: true, online: false })).toBe('SELF-HOSTED ONLY');
+		expect(clipReason({ ...here, kept: true, online: false })).toBe('○ NEEDS THE WORKSTATION');
+		expect(clipReason({ cuts: null, kept: true, incognito: true, online: false })).toBe(
+			'NOT ON THIS PHONE'
+		);
+	});
+
+	it('in a tab, a kept episode is clipped offline too, and a streamed one never', () => {
+		const tab = { cuts: 'copy', kept: true, incognito: false, online: false } as const;
+		expect(clipReason(tab)).toBeNull();
+		expect(clipReason({ ...tab, online: true })).toBeNull();
+		expect(clipReason({ ...tab, kept: false, online: true })).toBe('NOT KEPT HERE');
+		expect(clipReason({ ...tab, kept: false, incognito: true })).toBe('INCOGNITO');
 	});
 });

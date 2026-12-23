@@ -240,6 +240,27 @@ describe('every path that deletes (delete.ts, MOVE BACK, a fold)', () => {
 		expect(pointer(other).state).toBe('ok');
 	});
 
+	it('DELETE THEM TOO takes a tab’s clip’s subtitle sidecars, and leaves another clip’s', async () => {
+		const clipsDir = join(work, 'highlights', 'clips');
+		mkdirSync(clipsDir, { recursive: true });
+		const s = series('Delete Clip');
+		const id = highlight(s, entry(s, 1), { kind: 'clip' });
+		db.prepare(`UPDATE highlights SET copy_path = ? WHERE id = ?`).run(`clips/${id}.mkv`, id);
+		// Named from the copy, as the clip lane names them (subtitleSidecar), and a
+		// clip whose id starts with this one's digits.
+		const mine = [`${id}.mkv`, `${id}.en.vtt`, `${id}.en.2.vtt`, `${id}.ja.vtt`];
+		const theirs = [`${id}0.mkv`, `${id}0.en.vtt`];
+		for (const f of [...mine, ...theirs]) writeFileSync(join(clipsDir, f), 'x');
+		const { files } = hl.removeHighlightRows([id], db);
+		expect(files.map((f) => f.split('/').pop()).sort()).toEqual([...mine].sort());
+		// Returned, not yet gone: the caller unlinks once its transaction has committed.
+		expect(mine.every((f) => existsSync(join(clipsDir, f)))).toBe(true);
+		hl.unlinkCopies(files);
+		expect(theirs.every((f) => existsSync(join(clipsDir, f)))).toBe(true);
+		expect(mine.some((f) => existsSync(join(clipsDir, f)))).toBe(false);
+		await deleteSeries([s], false, { now: NOW, highlights: true });
+	});
+
 	it('DELETE THEM TOO never removes a hidden one the viewer cannot see', async () => {
 		const s = series('Hidden Delete');
 		const id = highlight(s, entry(s, 1));

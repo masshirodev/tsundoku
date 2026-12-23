@@ -3,14 +3,17 @@
  * "Downloading", in a tab), the parts that run in Node: the playlist read, the
  * ranges asked (never more than a slice, never one with no end), the room
  * asked (twice the episode), and the MKV made by copying packets, read back.
+ * Then the writer both go through, and a clip cut from a kept episode the same
+ * way (doc/HIGHLIGHTS.md, "Clips"): from the key frame before MARK IN, at zero,
+ * its length and its room.
  * The videos are the web suite's own (web/tests/video/), asked through a stand-in
  * that answers as web/engine-port.js does. Playing it is the browser suite's.
  */
 import { afterAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ALL_FORMATS, BufferSource, Input } from 'mediabunny';
+import { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } from 'mediabunny';
 import {
 	boundRange,
 	bestVariant,
@@ -20,6 +23,13 @@ import {
 	totalOf
 } from '../src/lib/server/media/playlist';
 import { HEAD, NoRoom, NotKeptYet, ROOM_TIMES, SLICE, keep } from '../src/lib/server/media/keep';
+import { headAndBody, joinInto } from '../src/lib/server/media/write';
+import {
+	NoRoom as ClipNoRoom,
+	ROOM_TIMES as CLIP_ROOM_TIMES,
+	cutClip,
+	keyBefore
+} from '../src/lib/server/media/clip';
 
 const video = (name: string) => readFileSync(join(process.cwd(), 'web', 'tests', 'video', name));
 const work = mkdtempSync(join(tmpdir(), 'tsundoku-web-media-'));
@@ -287,5 +297,135 @@ describe('keeping an episode', () => {
 		const bytes = readFileSync(path);
 		expect(bytes.readUInt32BE(0)).toBe(0x1a45dfa3);
 		expect((await readBack(path)).seconds).toBeCloseTo(60, 0);
+	});
+});
+
+describe('the writer an MKV goes through', () => {
+	it('keeps the head in memory, writes the rest in order, and joins the two', async () => {
+		const sink = await headAndBody(join(work, 'w.body.part'));
+		const writer = sink.writable.getWriter();
+		const past = new Uint8Array(HEAD + 10).fill(7);
+		await writer.write({ type: 'write', data: past, position: 0 });
+		// Matroska's writer going back into its header: kept in memory, not on disk.
+		await writer.write({ type: 'write', data: new Uint8Array([1, 2, 3]), position: 4 });
+		await writer.write({ type: 'write', data: new Uint8Array([9]), position: HEAD + 10 });
+		await writer.close();
+		await sink.close();
+		expect(sink.size()).toBe(HEAD + 11);
+		expect(readFileSync(join(work, 'w.body.part')).length).toBe(11);
+		await joinInto(
+			join(work, 'w.part'),
+			sink.head(),
+			join(work, 'w.body.part'),
+			sink.size() - HEAD
+		);
+		const whole = readFileSync(join(work, 'w.part'));
+		expect(whole.length).toBe(HEAD + 11);
+		expect([...whole.subarray(3, 8)]).toEqual([7, 1, 2, 3, 7]);
+		expect(whole.at(-1)).toBe(9);
+		rmSync(join(work, 'w.part'));
+		rmSync(join(work, 'w.body.part'));
+	});
+
+	it('refuses a write that goes back past the head', async () => {
+		const sink = await headAndBody(join(work, 'x.body.part'));
+		const writer = sink.writable.getWriter();
+		await writer.write({ type: 'write', data: new Uint8Array(HEAD + 100), position: 0 });
+		await expect(
+			writer.write({ type: 'write', data: new Uint8Array(4), position: HEAD + 10 })
+		).rejects.toThrow(/out of order/);
+		await sink.close();
+		rmSync(join(work, 'x.body.part'));
+	});
+});
+
+describe('a clip cut from a kept episode', () => {
+	const yes = async () => true;
+	/** The web suite's MP4 and HLS, each kept as a tab keeps them: key frames every 2 s, from 0.007. */
+	const kept: Record<'mp4' | 'hls', string> = { mp4: '', hls: '' };
+	const keptOf = async (show: 'mp4' | 'hls') => {
+		if (kept[show]) return kept[show];
+		const path = place();
+		if (show === 'mp4')
+			await keep({
+				src: '/v.mp4',
+				ask: server(new Map([['/v.mp4', video('episode.mp4')]])).ask,
+				path,
+				fits: yes
+			});
+		else await keep({ src: '/s/list.m3u8', ask: server(segmented()).ask, path, fits: yes });
+		return (kept[show] = path);
+	};
+	const clips = () => readdirSync(work).filter((f) => f.startsWith('clip-'));
+	const firstPacket = async (path: string, type: 'video' | 'audio') => {
+		const input = new Input({ source: new BufferSource(readFileSync(path)), formats: ALL_FORMATS });
+		const track =
+			type === 'video' ? await input.getPrimaryVideoTrack() : await input.getPrimaryAudioTrack();
+		const first = await new EncodedPacketSink(track!).getFirstPacket({ metadataOnly: true });
+		input.dispose();
+		return first!.timestamp;
+	};
+
+	it.each(['mp4', 'hls'] as const)(
+		'%s: starts on the key frame before MARK IN, at zero, and lasts to MARK OUT',
+		async (show) => {
+			const file = await keptOf(show);
+			const path = join(work, `clip-${show}.mkv.part`);
+			const got = await cutClip({ file, from: 13.3, to: 21.7, path, fits: yes });
+			// The key frame at or before 13.3: one each 2 s from 0.007.
+			expect(got.start).toBeCloseTo(12.007, 3);
+			expect(await keyBefore(file, 13.3)).toBe(got.start);
+			expect(got.end).toBe(21.7);
+			const back = await readBack(path);
+			expect(back.tracks).toEqual(['video:vp9', 'audio:opus']);
+			// Its length is the file's from the key frame, within a frame (10 fps).
+			expect(Math.abs(back.seconds - (21.7 - got.start))).toBeLessThan(0.1);
+			expect(await firstPacket(path, 'video')).toBe(0);
+			expect(await firstPacket(path, 'audio')).toBeGreaterThanOrEqual(0);
+			expect(got).toMatchObject({ codec: 'vp9', bytes: readFileSync(path).length });
+			expect(got.width).toBeGreaterThan(0);
+			expect(got.height).toBeGreaterThan(0);
+			// Only the part asked for: the body was joined into it and is gone.
+			expect(clips()).toEqual([`clip-${show}.mkv.part`]);
+			rmSync(path);
+		}
+	);
+
+	it('from before the first key frame starts at the episode’s first, and ends at its end', async () => {
+		const file = await keptOf('mp4');
+		const path = join(work, 'clip-edges.mkv.part');
+		const got = await cutClip({ file, from: 0, to: 600, path, fits: yes });
+		expect(got.start).toBeLessThan(0.01);
+		expect(got.end).toBeCloseTo(60, 0);
+		expect((await readBack(path)).seconds).toBeCloseTo(60 - got.start, 1);
+		rmSync(path);
+	});
+
+	it('asks for twice the clip’s likely room, and refuses one that doesn’t fit before a byte', async () => {
+		const file = await keptOf('mp4');
+		const path = join(work, 'clip-room.mkv.part');
+		const needs: number[] = [];
+		const err = await cutClip({
+			file,
+			from: 30.5,
+			to: 40,
+			path,
+			fits: async (need) => (needs.push(need), false)
+		}).catch((e) => e);
+		expect(err).toBeInstanceOf(ClipNoRoom);
+		// The episode's bytes in the clip's share of its 60 s, twice.
+		const share = (40 - 30.007) / 60;
+		expect(needs).toHaveLength(1);
+		expect(needs[0] / (readFileSync(file).length * share * CLIP_ROOM_TIMES)).toBeCloseTo(1, 1);
+		expect(clips()).toEqual([]);
+	});
+
+	it('leaves nothing of a cut that fails', async () => {
+		const path = join(work, 'clip-bad.mkv.part');
+		const notVideo = join(work, 'clip-not-video.mkv');
+		writeFileSync(notVideo, 'not a video');
+		await expect(cutClip({ file: notVideo, from: 1, to: 3, path, fits: yes })).rejects.toThrow();
+		rmSync(notVideo);
+		expect(clips()).toEqual([]);
 	});
 });
