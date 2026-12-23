@@ -1,4 +1,6 @@
 import type { Lists } from './lists';
+import { m } from '$lib/paraglide/messages';
+import { num } from '$lib/i18n/format';
 
 /**
  * DETAILS, the fold on a phone (doc/SERIES.md, "DETAILS", which says why
@@ -67,12 +69,8 @@ export function listsMarks(lists: Lists | null): DetailsMark[] {
 			// A second list's failure names itself (`MAL · CH. 186 NOT SENT`).
 			const tag = MAL_LEAD.test(failed.l) ? 'MAL' : l.tag;
 			out.push({ tag, text: MAL_LEAD.test(failed.l) ? failed.l : `${l.tag} · ${failed.l}` });
-		} else if (
-			l.key !== 'ranobe' &&
-			l.title === 'Not linked' &&
-			l.cells.some((c) => c.key === 'find')
-		) {
-			out.push({ tag: l.tag, text: `${l.tag} NOT LINKED · NOTHING IS SENT` });
+		} else if (l.key !== 'ranobe' && l.muted && l.cells.some((c) => c.key === 'find')) {
+			out.push({ tag: l.tag, text: m.series_details_not_linked({ tag: l.tag }) });
 		}
 	}
 	return out;
@@ -96,10 +94,12 @@ export function sourceMark(
 export function sentWord(lists: Lists | null): string {
 	for (const item of lists?.items ?? []) {
 		if (item.type !== 'line') continue;
+		if (item.line.sent) return m.series_details_sent({ what: item.line.sent });
 		for (const s of item.line.states) {
+			// Ranobe's lines are written in English by its own module: read from their words.
 			if (s.alert || s.quiet || !/(^|· )SENT /.test(s.r)) continue;
 			const unit = /\b(?:CH|EP|VOL)\. [\d.]+/.exec(s.l);
-			if (unit) return `SENT ${unit[0]}`;
+			if (unit) return m.series_details_sent({ what: unit[0] });
 		}
 	}
 	return '';
@@ -123,7 +123,7 @@ export function detailsLine(o: {
 	if (o.marks.length > 1) {
 		const tags = [...new Set(o.marks.map((m) => m.tag))];
 		return {
-			state: [`${o.marks.length} TO LOOK AT`, ...tags].join(' · '),
+			state: [m.series_details_to_look_at({ n: num(o.marks.length) }), ...tags].join(' · '),
 			ink: true,
 			names: o.names,
 			bar

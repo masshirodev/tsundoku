@@ -7530,5 +7530,941 @@
 				"countPlural=*": "{n} CONFIGURAÇÕES NÃO SALVAS · {reason}"
 			}
 		}
-	]
+	],
+	"unfold_label": "Separar em {count} livros",
+	"unfold_head": "SEPARAR EM {count} LIVROS",
+	"unfold_lead": "Cada edição volta a ser um livro próprio, na página em que este livro está. Nota, FAV e estantes vão para os dois. Nada é excluído.",
+	"unfold_note": "A REVISÃO DE DUPLICADOS NÃO VAI OFERECÊ-LOS DE NOVO",
+	"unfold_go": "SEPARAR",
+	"series_extras_head": "EXTRAS",
+	"series_extras_pages": "{n} P",
+	"series_extras_read": "LIDO",
+	"series_extras_untitled": "Extra",
+	"series_tag_label": "Procurar {tag}",
+	"series_tag_this": "esta tag",
+	"series_tag_ns": "TAG",
+	"series_tag_where": "Onde procurar",
+	"series_tag_in_library": "NA BIBLIOTECA",
+	"series_tag_in_source": "EM {source}",
+	"series_tag_finding": "BUSCANDO OS FILTROS DE {source}…",
+	"series_seasons_line": "{eps} EP. · {watched} VISTOS",
+	"series_seasons_label": "Editar temporadas",
+	"series_seasons_head": "TEMPORADAS · {n}",
+	"series_seasons_order": "A ORDEM É A NUMERAÇÃO",
+	"series_seasons_num": "T{n}",
+	"series_seasons_earlier": "para antes",
+	"series_seasons_later": "para depois",
+	"series_seasons_move": "Mover {title} {where}",
+	"series_seasons_take_out": "Tirar {title}",
+	"series_seasons_keeps_a": "↑ ↓ RENUMERAM. ✕ TORNA UMA TEMPORADA",
+	"series_seasons_keeps_b": "UMA SÉRIE PRÓPRIA",
+	"series_seasons_keeps_c": "DE NOVO, COM SUA FONTE, VÍNCULO, ARQUIVOS E O QUE FOI VISTO. CADA UMA TEM UM DESFAZER.",
+	"series_seasons_pair_a": "↑ ↓ RENUMERAM. DUAS TEMPORADAS SÃO UMA SÉRIE DE TV OU NENHUMA:",
+	"series_seasons_pair_b": "DESAGRUPAR",
+	"series_seasons_pair_c": "DEVOLVE AS DUAS.",
+	"series_seasons_ungroup": "DESAGRUPAR · {n} SÉRIES",
+	"series_seasons_ungroup_m": "CADA UMA POR SI DE NOVO",
+	"series_forms_line": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "+ {n} OUTRA FORMA", "countPlural=*": "+ {n} OUTRAS FORMAS" }
+		}
+	],
+	"series_forms_in_library": "{word} · NA BIBLIOTECA →",
+	"series_forms_in_work": "NESTA OBRA · PARTE {part}",
+	"series_forms_group": "AGRUPAR COMO OBRA",
+	"series_forms_find_label": "Buscar {word}: {title}",
+	"series_forms_find": "BUSCAR",
+	"series_books_label": "Livros",
+	"series_books_head": "01 — LIVROS",
+	"series_books_your_order": "{n} · SUA ORDEM",
+	"series_books_order": "ORDEM",
+	"series_books_untitled": "Livro {n}",
+	"series_books_drag": "ARRASTE UMA CAPA · OS NÚMEROS SÃO A ORDEM DE LEITURA",
+	"series_books_continue": "CONTINUAR SEGUE ESSA ORDEM",
+	"series_eps_watched": "VISTO",
+	"series_eps_not_cached": "NÃO GUARDADO",
+	"series_eps_downloading": "BAIXANDO · {pct}%",
+	"series_eps_label": "Episódios",
+	"series_eps_go_to": "IR PARA O EP.",
+	"series_eps_head": "01 — EPISÓDIOS",
+	"series_eps_seasons_edit": "TEMPORADAS · EDITAR",
+	"series_eps_jump_label": "Ir para o número do episódio",
+	"series_eps_select": "SELECIONAR",
+	"series_eps_open_label": "{label}, na biblioteca: {title}",
+	"series_eps_find_label": "Buscar {query} em {source}",
+	"series_eps_the_source": "a fonte",
+	"series_eps_in_library": "NA BIBLIOTECA →",
+	"series_eps_find": "BUSCAR",
+	"series_eps_fold_season": "TEMPORADA {n}",
+	"series_eps_fold_ep": "EP. {from}",
+	"series_eps_n_watched_show": "{n} VISTOS · MOSTRAR",
+	"series_eps_watched_show": "VISTOS · MOSTRAR",
+	"series_eps_out": "{n} DE {of} LANÇADOS",
+	"series_eps_n_watched": "{n} VISTOS",
+	"series_eps_none_watched": "NENHUM VISTO",
+	"series_eps_play": "Assistir {episode}",
+	"series_eps_untitled": "Episódio {n}",
+	"series_delete_history_goes": "O HISTÓRICO DE LEITURA VAI JUNTO.",
+	"series_delete_other_copy": "HÁ OUTRA CÓPIA AQUI · {title}",
+	"series_delete_review_why": "As duas estão numa série. A revisão pergunta em qual ela fica.",
+	"series_delete_takes_why": "Ela pode assumir a série, as estantes, a nota, as tags, o histórico de leitura e os destaques desta.",
+	"series_delete_review": "REVISAR →",
+	"series_delete_takes": "ELA FICA NO LUGAR DESTA",
+	"series_delete_them_too": "EXCLUIR ELES TAMBÉM",
+	"series_delete_copy_refused": "A OUTRA CÓPIA NÃO PODE FICAR NO LUGAR · NADA FOI EXCLUÍDO",
+	"series_bar_label": "Série",
+	"series_list_contents": "SUMÁRIO",
+	"series_list_chapters": "CAPÍTULOS",
+	"series_list_count": "{n} · {read} LIDOS",
+	"series_list_count_entries": "{n} ITENS · {chapters} CAPÍTULOS",
+	"series_tags_book_label": "Tags do livro",
+	"series_tags_label": "Estantes e tags",
+	"series_tags_book_title": "TAGS · {title}",
+	"series_tags_title": "ESTANTES E TAGS",
+	"series_tags_done": "PRONTO",
+	"series_tags_shelves": "ESTANTES",
+	"series_tags_on_shelves": "EM {n} · SUA ORDEM",
+	"series_tags_shelf_name": "Nome da estante",
+	"series_tags_new_shelf_name": "Nome da nova estante",
+	"series_tags_add": "ADICIONAR",
+	"series_tags_new_shelf": "+ NOVA ESTANTE",
+	"series_tags_tags": "TAGS",
+	"series_tags_placeholder": "namespace:valor",
+	"series_tags_add_label": "Adicionar uma tag, como namespace:valor",
+	"series_tags_on_this": "✓ AQUI",
+	"series_tags_remove": "Remover {tag}",
+	"series_list_label_contents": "Sumário",
+	"series_list_label_chapters": "Capítulos",
+	"series_list_go_to": "IR PARA #",
+	"series_list_go_to_label": "Ir para o capítulo número",
+	"series_list_close": "Fechar o sumário",
+	"series_list_select": "SELECIONAR",
+	"series_list_cached": "Guardado neste aparelho",
+	"series_list_vol_read": "LIDO ✓",
+	"series_list_vol_reading": "LENDO",
+	"series_list_fold_short": "LIDOS",
+	"series_list_online": "ONLINE",
+	"series_list_online_only": "○ SÓ ONLINE",
+	"series_list_online_only_short": "SÓ ONLINE",
+	"series_list_download_label": "Baixar {title}",
+	"series_list_retry_label": "Tentar de novo: {title}",
+	"series_list_retry": "REPETIR",
+	"series_list_scrub": "Percorrer {n} itens",
+	"series_list_dragging": "ARRASTANDO · {state}",
+	"series_list_dragging_vol": "VOL. {vol} · ARRASTANDO · {state}",
+	"series_list_read": "LIDO",
+	"series_list_unread": "NÃO LIDO",
+	"series_list_fold": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} LIDO · MOSTRAR", "countPlural=*": "{n} LIDOS · MOSTRAR" }
+		}
+	],
+	"series_pages_read": "LIDO",
+	"series_pages_at": "NA P. {page}",
+	"series_pages_count_read": "{pages} · LIDO",
+	"series_pages_last_opened": "{pages} · ÚLTIMA VEZ NA P. {page}",
+	"series_pages_book_cover_not_saved": "CAPA DO LIVRO NÃO SALVA",
+	"series_pages_series_cover_not_saved": "CAPA DA SÉRIE NÃO SALVA",
+	"series_pages_cover_not_saved": "CAPA NÃO SALVA",
+	"series_pages_cover_not_put_back": "CAPA NÃO RESTAURADA",
+	"series_pages_leave_it": "DEIXAR ASSIM",
+	"series_pages_label": "Páginas",
+	"series_pages_head": "PÁGINAS",
+	"series_pages_undo": "DESFAZER",
+	"series_pages_read_online": "▶ LER ONLINE",
+	"series_pages_retry": "TENTAR DE NOVO",
+	"series_pages_download": "BAIXAR",
+	"series_pages_cover": "CAPA",
+	"series_pages_read_from": "Ler a partir da página {n}",
+	"series_pages_only": "{n} · SÓ {code}",
+	"series_book_label": "Livro",
+	"series_book_meta": "{kind} · LIVRO {i} DE {of} · {pages} PÁGINAS",
+	"series_book_page": "P. {page}",
+	"series_book_read": "LIDO",
+	"series_book_read_word": "LER",
+	"series_book_fav": "FAV",
+	"series_book_fav_on": "FAV ✓",
+	"series_book_series": "SÉRIE",
+	"series_book_of": "{i} DE {of}",
+	"series_book_move_to": "MOVER PARA…",
+	"series_book_take_out": "TIRAR",
+	"series_book_files": "ARQUIVOS",
+	"series_book_delete": "EXCLUIR",
+	"series_book_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} LIVRO", "countPlural=*": "{n} LIVROS" }
+		}
+	],
+	"series_book_take_out_note": "VIRA UM LIVRO AVULSO · MANTÉM A NOTA, O FAV, AS TAGS E A PÁGINA",
+	"series_book_undo_after": "DÁ PARA DESFAZER",
+	"series_book_pages": "PÁGINAS",
+	"series_book_tags": "TAGS",
+	"series_kind_make_anime": "TORNAR ANIME",
+	"series_kind_make_movie": "TORNAR FILME",
+	"series_kind_make_show": "TORNAR SÉRIE",
+	"series_kind_many_anime": "ANIME",
+	"series_kind_many_movie": "FILMES",
+	"series_kind_many_show": "SÉRIES",
+	"series_kind_one_entry": "UMA ENTRADA",
+	"series_kind_episodes": "EPISÓDIOS, TEMPORADAS",
+	"series_kind_catalogue_episodes": "OS DO {catalogue}, TEMPORADAS",
+	"series_kind_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} ARQUIVO", "countPlural=*": "{n} ARQUIVOS" }
+		}
+	],
+	"series_kind_nothing_to_change": "NADA A MUDAR",
+	"series_kind_after_download": "DEPOIS DO DOWNLOAD",
+	"series_kind_not_yet_here": "AINDA NÃO AQUI",
+	"series_kind_move_files": "MOVER {files}",
+	"series_kind_nothing_to_move": "NADA A MOVER",
+	"series_kind_label": "Tipo: {title}",
+	"series_kind_head": "TIPO · {title}",
+	"series_kind_serves": "{source} TEM {kinds}",
+	"series_kind_its_source": "A FONTE",
+	"series_kind_and": "{a} E {b}",
+	"series_kind_cancel": "CANCELAR",
+	"series_kind_it_is": "É",
+	"series_kind_now": "AGORA",
+	"series_kind_why_grouped": "CADA TEMPORADA TEM SEUS PRÓPRIOS ARQUIVOS E SEU PRÓPRIO LINK DE VOLTA. SEPARE-AS COM DESAGRUPAR, MUDE CADA UMA E AGRUPE DE NOVO.",
+	"series_kind_why_folders": "UMA DAS TEMPORADAS VEIO DE OUTRA FONTE E GUARDA OS ARQUIVOS À PARTE, ENTÃO NÃO HÁ UMA PASTA ÚNICA PARA MOVER.",
+	"series_kind_why_movie": "UM FILME É UMA SÉRIE COM UMA ENTRADA. PARA GUARDAR UM EPISÓDIO COMO FILME, ADICIONE-O DA FONTE COMO UMA SÉRIE À PARTE.",
+	"series_kind_not_here_phone": "AINDA NÃO NA BIBLIOTECA DO APP DO CELULAR · UM TIPO QUE MOVE ARQUIVOS MUDA NO TSUNDOKU DE UM COMPUTADOR",
+	"series_kind_not_here_browser": "AINDA NÃO NA BIBLIOTECA DE UM NAVEGADOR · UM TIPO QUE MOVE ARQUIVOS MUDA NO TSUNDOKU DE UM COMPUTADOR",
+	"series_kind_busy_a": "UM ARQUIVO ESTÁ {busy}.",
+	"series_kind_busy_the": "O ARQUIVO ESTÁ {busy}.",
+	"series_kind_busy_then": "ELE PODE SER MOVIDO QUANDO ESTIVER NESTE COMPUTADOR, OU DEPOIS DE CANCELAR.",
+	"series_kind_file_moves": "O ARQUIVO É MOVIDO",
+	"series_kind_files_move": "OS ARQUIVOS SÃO MOVIDOS",
+	"series_kind_from": "DE",
+	"series_kind_to": "PARA",
+	"series_kind_nothing_here": "NADA ESTÁ NESTE COMPUTADOR AINDA · A PASTA SERÁ {folder}/",
+	"series_kind_what_changes": "O QUE MUDA",
+	"series_kind_more_files": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "MAIS {n} ARQUIVO É MOVIDO DO MESMO JEITO",
+				"countPlural=*": "MAIS {n} ARQUIVOS SÃO MOVIDOS DO MESMO JEITO"
+			}
+		}
+	],
+	"series_kind_what_stays": "O QUE FICA",
+	"series_panel_kept_back": "DE VOLTA À REVISÃO",
+	"series_panel_kept_back_n": "{n} DE VOLTA À REVISÃO",
+	"series_panel_kept_waiting": "AINDA ESPERANDO",
+	"series_panel_kept_waiting_n": "{n} AINDA ESPERANDO",
+	"series_panel_kept_both": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "OS DOIS MANTIDOS · {n} DECISÃO ANTERIOR NÃO PÔDE SER CUMPRIDA",
+				"countPlural=*": "OS DOIS MANTIDOS · {n} DECISÕES ANTERIORES NÃO PUDERAM SER CUMPRIDAS"
+			}
+		}
+	],
+	"series_panel_youre_in": "VOCÊ ESTÁ EM",
+	"series_panel_next": "PRÓXIMA",
+	"series_panel_ago": "HÁ {when}",
+	"series_panel_last_try_failed": "A última tentativa falhou",
+	"series_panel_not_watched": "NÃO VISTO",
+	"series_panel_score_season": "{score} · TEMPORADA {n}",
+	"series_panel_no_extension": "{source} · NENHUMA EXTENSÃO AQUI",
+	"series_panel_folded": "JUNTADO",
+	"series_panel_file": "ARQUIVO",
+	"series_panel_downloading": "{unit}. {number} BAIXANDO",
+	"series_panel_following": "SEGUINDO",
+	"series_panel_no_cover": "SEM CAPA · EPUB",
+	"series_panel_languages": [
+		{
+			"declarations": ["input count", "input n", "input kind", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{kind} · {n} IDIOMA", "countPlural=*": "{kind} · {n} IDIOMAS" }
+		}
+	],
+	"series_panel_read_for": "LIDO {time}",
+	"series_panel_watched_for": "VISTO {time}",
+	"series_panel_watch_again": "VER DE NOVO",
+	"series_panel_read_again": "LER DE NOVO",
+	"series_panel_pages": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} PÁGINA", "countPlural=*": "{n} PÁGINAS" }
+		}
+	],
+	"series_panel_cached": "EM CACHE",
+	"series_panel_cached_n": "{n} EM CACHE",
+	"series_panel_no_file": "SEM ARQUIVO",
+	"series_panel_rating_actions": "Nota e ações",
+	"series_panel_follow_on": "SEGUIR ✓",
+	"series_panel_not_this_again": "NÃO É ESTA · NÃO PERGUNTO DE NOVO",
+	"series_panel_season_n": "TEMPORADA {n}",
+	"series_panel_find": "BUSCAR",
+	"series_panel_taken_out_of": "RETIRADA DE {name}",
+	"series_panel_own_again_keeps": "UMA SÉRIE SOZINHA DE NOVO · MANTÉM A NOTA, O FAV E A PASTA",
+	"series_panel_taken_out_already": "RETIRADA · JÁ OCULTA",
+	"series_panel_own_again_shown": "UMA SÉRIE SOZINHA DE NOVO · DESFAZER A MOSTRA DE NOVO",
+	"series_panel_own_again_back": "UMA SÉRIE SOZINHA DE NOVO · DESFAZER A PÕE DE VOLTA",
+	"series_panel_next_in": "EM {name} · PARTE {part} · {n} {unit}.",
+	"series_panel_part_label": "Parte {part}, {title}",
+	"series_panel_opens_in": "ESTE LIVRO ABRE EM {lang} · OS OUTROS EM {others}",
+	"series_panel_not_text": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} MARCADO COMO NÃO TEXTO",
+				"countPlural=*": "{n} MARCADOS COMO NÃO TEXTO"
+			}
+		}
+	],
+	"series_panel_restore": "RESTAURAR",
+	"series_panel_words": "PALAVRAS",
+	"series_panel_to_review": "{n} PARA REVISAR",
+	"series_panel_sent": "{n} ENVIADAS",
+	"series_panel_duplicates_hidden": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DUPLICADO OCULTO",
+				"countPlural=*": "{n} DUPLICADOS OCULTOS"
+			}
+		}
+	],
+	"series_panel_find_rest": "BUSCAR O RESTO →",
+	"series_panel_move_back": "VOLTAR",
+	"series_panel_move": "MOVER →",
+	"series_panel_followed": "SEGUIDA",
+	"series_panel_move_season": "Mover a temporada {n} para outra fonte",
+	"series_panel_was_until": "ERA {name} · ATÉ {day}",
+	"series_panel_editions": "EDIÇÕES",
+	"series_panel_only_in": "P. {pages} · SÓ EM {code}",
+	"series_panel_every_page": "TODAS AS PÁGINAS BATEM",
+	"series_panel_every_edition": "TODAS AS EDIÇÕES · {size}",
+	"series_panel_from_review": "DA REVISÃO DE DUPLICADOS",
+	"series_panel_ungroup": "DESAGRUPAR",
+	"series_panel_no_video": "Nenhum vídeo desta fonte",
+	"series_panel_another_source": "OUTRA FONTE →",
+	"series_panel_might_be_one": "Pode ser uma série só",
+	"series_panel_might_continue": "Pode continuar {name}",
+	"series_panel_might_be_season": "Pode ser a temporada {n}",
+	"series_panel_season_offer": "PODE SER A TEMPORADA {n} DE {name}",
+	"series_panel_add_as_season": "ADICIONAR COMO TEMPORADA {n}",
+	"series_panel_see_duplicates": "VER DUPLICADOS →",
+	"series_panel_same_book": "MESMO LIVRO QUE {title}",
+	"series_panel_likely": "PROVÁVEL",
+	"series_panel_other_language": "OUTRO IDIOMA",
+	"series_panel_ask_source": "Consultar a fonte por novos",
+	"series_panel_help_downloading": "Ajuda: baixar",
+	"series_panel_no_shelf": "EM NENHUMA ESTANTE",
+	"series_panel_no_tags": "SEM TAGS",
+	"series_panel_tags_more": "+ {n} MAIS ↓",
+	"series_panel_from_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DO SEU {n} LIVRO · CADA UM MANTÉM AS SUAS",
+				"countPlural=*": "DOS SEUS {n} LIVROS · CADA UM MANTÉM AS SUAS"
+			}
+		}
+	],
+	"series_panel_details": "DETALHES",
+	"series_panel_read_done": "LIDO",
+	"series_panel_page_of": "P. {at} DE {of}",
+	"series_panel_rating": "NOTA {rating}",
+	"series_panel_work_of": "{name} · OBRA",
+	"series_panel_work_screen": "A tela da Obra",
+	"series_panel_move_word": "MOVER",
+	"series_panel_earlier_later": "Antes ou depois na sequência",
+	"series_panel_out_of_work": "Fora da Obra",
+	"series_panel_own_again_undo": "UMA SÉRIE SOZINHA DE NOVO · DESFAZER",
+	"series_panel_hide_title": "OCULTAR {title}?",
+	"series_panel_part_of": "É A PARTE {part} DE {name}",
+	"series_page_could_not_undo": "NÃO DEU PARA DESFAZER",
+	"series_page_moved_added_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} CAPÍTULO ADICIONADO, NÃO BAIXADO",
+				"countPlural=*": "{n} CAPÍTULOS ADICIONADOS, NÃO BAIXADOS"
+			}
+		}
+	],
+	"series_page_moved_added_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} EPISÓDIO ADICIONADO, NÃO BAIXADO",
+				"countPlural=*": "{n} EPISÓDIOS ADICIONADOS, NÃO BAIXADOS"
+			}
+		}
+	],
+	"series_page_moved_kept": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input source",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} MANTIDO DE {source}",
+				"countPlural=*": "{n} MANTIDOS DE {source}"
+			}
+		}
+	],
+	"series_page_moved_kept_old": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} MANTIDO DA FONTE ANTIGA",
+				"countPlural=*": "{n} MANTIDOS DA FONTE ANTIGA"
+			}
+		}
+	],
+	"series_page_moved_nothing": "NADA ADICIONADO NEM MANTIDO",
+	"series_page_shelf_nothing": "nada mudou",
+	"series_page_shelf_gone": "a série não está mais na biblioteca",
+	"series_page_selected": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} SELECIONADO", "countPlural=*": "{n} SELECIONADOS" }
+		}
+	],
+	"series_page_tap_other_end": "TOQUE NA OUTRA PONTA",
+	"series_page_range": "INTERVALO",
+	"series_page_all_unread": "TODOS NÃO LIDOS",
+	"series_page_reorder_label": "Reordenar",
+	"series_page_reorder_cancel": "Cancelar a reordenação",
+	"series_page_reorder_n": "REORDENAR · {n}",
+	"series_page_reorder": "REORDENAR",
+	"series_page_book_label": "Livro",
+	"series_page_watch_again": "ASSISTIR DE NOVO",
+	"series_page_read_again": "LER DE NOVO",
+	"series_page_not_shelved": "NÃO FOI PARA A ESTANTE: {why}",
+	"series_page_moved_to": "MOVIDA PARA {source}",
+	"series_page_moved_elsewhere": "MOVIDA PARA OUTRA FONTE",
+	"series_page_not_at_source": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO ESTÁ NA FONTE",
+				"countPlural=*": "{n} NÃO ESTÃO NA FONTE"
+			}
+		}
+	],
+	"series_page_queued_rest": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NA FILA · O RESTO CONTINUA NÃO BAIXADO",
+				"countPlural=*": "{n} NA FILA · O RESTO CONTINUA NÃO BAIXADO"
+			}
+		}
+	],
+	"series_page_joined": "ADICIONADA A {name} · PARTE {part}",
+	"series_page_joined_work": "ADICIONADA À OBRA · PARTE {part}",
+	"series_page_joined_detail": "CADA UMA MANTÉM SUA NOTA, FAV, SEGUIR, VÍNCULO E PASTA",
+	"series_page_unlinked": "DESVINCULADA · {title}",
+	"series_page_the_entry": "A ENTRADA",
+	"series_page_unlinked_detail": "NENHUMA RODADA A VINCULA DE NOVO",
+	"series_page_unlinked_season": "T{season} · NENHUMA RODADA A VINCULA DE NOVO",
+	"series_page_taken_out": "RETIRADO · {title}",
+	"series_page_taken_out_detail": "UM LIVRO AVULSO DE NOVO · MANTÉM NOTA, FAV, TAGS E PÁGINA",
+	"series_page_renumbered": "T{from} AGORA É T{to} · T{to} É T{from}",
+	"series_page_renumbered_detail": "EPISÓDIOS, VISTOS E FONTES VÃO COM A TEMPORADA · DESFAZER DEVOLVE OS NÚMEROS",
+	"series_page_ungrouped": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DESAGRUPADA · {n} SÉRIE, POR SI DE NOVO",
+				"countPlural=*": "DESAGRUPADAS · {n} SÉRIES, CADA UMA POR SI DE NOVO"
+			}
+		}
+	],
+	"series_page_ungrouped_detail": "COM SUAS FONTES, VÍNCULOS, ARQUIVOS E O QUE FOI VISTO · DESFAZER REFAZ A SÉRIE",
+	"series_page_season_out": "T{season} RETIRADA · UMA SÉRIE PRÓPRIA DE NOVO",
+	"series_page_season_out_detail": "COM SUA FONTE, VÍNCULO, ARQUIVOS E O QUE FOI VISTO · DESFAZER A DEVOLVE COMO T{season}",
+	"series_page_season_short": "T{season}",
+	"series_page_appended": [
+		{
+			"declarations": ["input count", "input n", "input list", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ADICIONADA · {n} TEMPORADA · {list}",
+				"countPlural=*": "ADICIONADAS · {n} TEMPORADAS · {list}"
+			}
+		}
+	],
+	"series_page_appended_detail": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A SÉRIE MANTÉM NOTA E FAV · DESFAZER A RETIRA",
+				"countPlural=*": "A SÉRIE MANTÉM NOTA E FAV · DESFAZER AS RETIRA"
+			}
+		}
+	],
+	"series_page_merged": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "AGRUPADA · {n} TEMPORADA NUMA SÉRIE",
+				"countPlural=*": "AGRUPADAS · {n} TEMPORADAS NUMA SÉRIE"
+			}
+		}
+	],
+	"series_page_merged_detail": "UMA CAPA, UM CONTINUAR · DESFAZER AS SEPARA DE NOVO",
+	"series_page_books_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} LIVRO ADICIONADO",
+				"countPlural=*": "{n} LIVROS ADICIONADOS"
+			}
+		}
+	],
+	"series_page_volumes_added": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOLUME ADICIONADO",
+				"countPlural=*": "{n} VOLUMES ADICIONADOS"
+			}
+		}
+	],
+	"series_page_created_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SÉRIE CRIADA · {n} LIVRO",
+				"countPlural=*": "SÉRIE CRIADA · {n} LIVROS"
+			}
+		}
+	],
+	"series_page_created_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "SÉRIE CRIADA · {n} VOLUME",
+				"countPlural=*": "SÉRIE CRIADA · {n} VOLUMES"
+			}
+		}
+	],
+	"series_page_at_end": "NO FIM · ORDEM PARA MUDAR",
+	"series_page_ordered": "ORDENADA {order} · ORDEM PARA MUDAR",
+	"series_page_mark_read": "MARCAR LIDO",
+	"series_page_mark_unread": "MARCAR NÃO LIDO",
+	"series_page_caching": "↓ PONDO EM CACHE…",
+	"series_page_cache": "↓ CACHE",
+	"series_page_remove_cache": "TIRAR DO CACHE",
+	"series_page_no_cache": "PELO WI-FI O CELULAR NÃO GUARDA CAPÍTULOS · PELO TAILSCALE GUARDA, OU LEIA NO COMPUTADOR",
+	"series_page_download_n": "BAIXAR {n}",
+	"series_page_quality_note": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input quality",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{quality}P É O PADRÃO NAS CONFIGURAÇÕES · ESTA ESCOLHA VALE PARA ESTE {n}",
+				"countPlural=*": "{quality}P É O PADRÃO NAS CONFIGURAÇÕES · ESTA ESCOLHA VALE PARA ESTES {n}"
+			}
+		}
+	],
+	"series_page_delete_title": "EXCLUIR {title}?",
+	"series_page_delete_this_book": "EXCLUIR ESTE LIVRO?",
+	"series_page_no_return": "LER A PASTA OU SINCRONIZAR NÃO TRAZ DE VOLTA.",
+	"series_page_book_from": "DE {title} · {meta}",
+	"series_page_keeps_other_books": "A SÉRIE MANTÉM OS OUTROS LIVROS.",
+	"series_page_delete_book": "EXCLUIR LIVRO",
+	"series_page_book_highlights_stay": "AS CITAÇÕES, CÓPIAS E NOTAS DELES FICAM NA PÁGINA DE DESTAQUES, COMO DE UM LIVRO QUE NÃO ESTÁ MAIS NA SÉRIE.",
+	"series_page_back_continue": "Continuar · Biblioteca",
+	"series_page_twin_pages": "{matched} DE {total} PÁGINAS BATEM",
+	"series_page_not_a_kind": "não é um tipo que ela pode ter",
+	"series_page_which_offer": "qual oferta",
+	"series_page_not_folded": "não é um livro juntado",
+	"series_page_no_edition": "nenhuma edição nesse idioma",
+	"series_page_no_direction_kind": "essa direção não existe para este tipo",
+	"series_page_nothing_reads": "nada aqui lê páginas",
+	"series_page_novels_text": "novels já são texto",
+	"series_page_episode_no_pages": "um episódio não tem páginas",
+	"series_page_no_language_reads": "nenhum idioma lê páginas",
+	"series_page_pair_settled": "esse par já está resolvido",
+	"series_page_no_scanlator": "nenhum capítulo desse scanlator",
+	"series_page_no_status": "esse status não existe",
+	"series_page_work_hidden_whole": "UMA OBRA É OCULTADA INTEIRA · OCULTE TUDO OU TIRE",
+	"series_page_in_no_work": "ESTA SÉRIE NÃO ESTÁ EM NENHUMA OBRA",
+	"series_page_no_direction": "ESSA DIREÇÃO NÃO EXISTE",
+	"series_page_no_part": "NENHUMA PARTE PARA ESSE LADO",
+	"series_page_only_this_series": "SÓ ESTA SÉRIE PODE SER ADICIONADA PELA TELA DELA",
+	"series_page_work_changed": "ESSA OBRA MUDOU · CONFIRA DE NOVO",
+	"series_page_no_offer": "ESSA OFERTA NÃO EXISTE",
+	"series_page_type_tag": "DIGITE UMA TAG COMO NAMESPACE:VALOR",
+	"series_page_book_not_here": "ESSE LIVRO NÃO ESTÁ NESTA SÉRIE",
+	"series_page_book_not_here_lower": "esse livro não está nesta série",
+	"series_page_season_gone": "UMA TEMPORADA NÃO EXISTE MAIS",
+	"series_page_two_seasons": "DUAS TEMPORADAS SÃO UMA SÉRIE OU NENHUMA: DESAGRUPAR AS SEPARA",
+	"series_page_no_season": "ESSA TEMPORADA NÃO EXISTE",
+	"series_page_nothing_to_regroup": "NADA A AGRUPAR DE NOVO",
+	"series_page_season_not_alone": "UMA TEMPORADA NÃO EXISTE MAIS POR SI",
+	"series_page_that_season_gone": "ESSA TEMPORADA NÃO EXISTE MAIS",
+	"series_page_only_ungroup": "só uma série de livros ou de temporadas agrupadas pode desagrupar",
+	"series_page_nothing_to_download": "esta série não tem de onde baixar",
+	"series_page_folder_files": "os arquivos são da pasta",
+	"series_page_no_chapter": "esse capítulo não existe nesta série",
+	"series_page_way_back_closed": "o caminho de volta fechou · mova de novo",
+	"series_page_no_source_back": "não há fonte para onde voltar",
+	"series_lists_never_tracked_why": "NADA ENVIADO · A FONTE NUNCA É ACOMPANHADA",
+	"series_lists_season_tag": "T{season}",
+	"series_lists_season_other": "OUTROS",
+	"series_lists_scope_both": "OS DOIS CATÁLOGOS",
+	"series_lists_scope_show": "A FICHA DA SÉRIE NOS DOIS CATÁLOGOS",
+	"series_lists_season_name": "TEMPORADA {season}",
+	"series_lists_scope_season": "A FICHA DA TEMPORADA {season} NOS DOIS CATÁLOGOS",
+	"series_lists_other_episodes": "OS OUTROS EPISÓDIOS",
+	"series_lists_scope_other": "A FICHA DOS OUTROS EPISÓDIOS NOS DOIS CATÁLOGOS",
+	"series_lists_added_next_read": "ENTRA NA LISTA NO PRÓXIMO {unit} LIDO",
+	"series_lists_added_next_watched": "ENTRA NA LISTA NO PRÓXIMO {unit} VISTO",
+	"series_lists_progress_of": "{unit} {progress} DE {total}",
+	"series_lists_as_of": "ATÉ {time}",
+	"series_lists_sending": "ENVIANDO",
+	"series_lists_sent_ago": "ENVIADO HÁ {when}",
+	"series_lists_sent_now": "ENVIADO AGORA",
+	"series_lists_did_not_answer": "{service} NÃO RESPONDEU",
+	"series_lists_anilist_and_mal": "ANILIST E MAL",
+	"series_lists_not_signed_in_nothing_sent": "NÃO CONECTADO · NADA ENVIADO",
+	"series_lists_names_not_signed_in": "{names} · NÃO CONECTADO",
+	"series_lists_nothing_sent": "NADA ENVIADO",
+	"series_lists_not_sent": "{unit} {progress} NÃO ENVIADO",
+	"series_lists_waits": "{unit} {episode} ESPERA",
+	"series_lists_service_lists": "{service} LISTA {total}",
+	"series_lists_not_on_list": "FORA DA SUA LISTA",
+	"series_lists_on_list": "NA SUA LISTA",
+	"series_lists_shown_anilist_nothing": "MOSTRADO · O ANILIST NÃO TEM NADA",
+	"series_lists_service_at": "{service} EM {unit} {progress}",
+	"series_lists_hidden_never_searched": "SÉRIES OCULTAS NUNCA SÃO BUSCADAS",
+	"series_lists_unlinked_no_pass": "DESVINCULADA · NENHUMA RODADA CONSULTA DE NOVO",
+	"series_lists_none_no_pass": "NENHUM DESTES · NENHUMA RODADA CONSULTA DE NOVO",
+	"series_lists_search_waits": "UMA BUSCA ESPERA A PRÓXIMA RODADA DE CAPAS",
+	"series_lists_found_on": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input where",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} ENCONTRADO NO {where} · SEM CERTEZA",
+				"countPlural=*": "{n} ENCONTRADOS NO {where} · SEM CERTEZA"
+			}
+		}
+	],
+	"series_lists_nothing_found_on": "NADA ENCONTRADO NO {where}",
+	"series_lists_not_searched_yet": "AINDA NÃO BUSCADA · A PRÓXIMA RODADA BUSCA",
+	"series_lists_paste": "COLAR",
+	"series_lists_find": "BUSCAR",
+	"series_lists_comic_entry": "A FICHA DO QUADRINHO",
+	"series_lists_novel_entry": "A FICHA DA NOVEL",
+	"series_lists_episodes": "{n} EP.",
+	"series_lists_anilist_next_pass": "ANILIST CONSULTADO NA PRÓXIMA RODADA DE CAPAS",
+	"series_lists_hidden_off_lists": "NADA ENVIADO · SÉRIES OCULTAS FICAM FORA DE TODA LISTA",
+	"series_lists_wrong_kind": "VINCULADA AO TIPO ERRADO · NADA ENVIADO",
+	"series_lists_change_searches": "TROCAR BUSCA NO CATÁLOGO DE {type} DO ANILIST",
+	"series_lists_cover_only": "SÓ CAPA E DETALHES · NUNCA ACOMPANHADA",
+	"series_lists_tracked_on_ranobe": "CAPA E DETALHES · ACOMPANHADA NO RANOBE",
+	"series_lists_not_tracked_here": "CAPA E DETALHES · NÃO ACOMPANHADA AQUI",
+	"series_lists_part": "PARTE {part}",
+	"series_lists_title_linked": "Vinculada",
+	"series_lists_title_not_linked": "Não vinculada",
+	"series_lists_title_not_on_ranobe": "Fora do Ranobe",
+	"series_lists_title_not_looked_up": "Não consultado",
+	"series_lists_not_listed": "FORA DA LISTA",
+	"series_lists_n_of": "{progress} DE {total}",
+	"series_lists_parts": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} PARTE", "countPlural=*": "{n} PARTES" }
+		}
+	],
+	"series_lists_one_entry_all": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "UMA FICHA PARA A {n} TEMPORADA",
+				"countPlural=*": "UMA FICHA PARA AS {n} TEMPORADAS"
+			}
+		}
+	],
+	"series_lists_one_entry_series": "UMA FICHA PARA A SÉRIE",
+	"series_lists_fold_not_linked": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} NÃO VINCULADA", "countPlural=*": "{n} NÃO VINCULADAS" }
+		}
+	],
+	"series_lists_fold_send_failed": "UM ENVIO FALHOU",
+	"series_lists_fold_completed": "CONCLUÍDAS",
+	"series_lists_fold_linked": "VINCULADAS",
+	"series_lists_no_tmdb_key": "SEM CHAVE DO TMDB · TÍTULO E CAPA DE {source}",
+	"series_lists_set_up": "CONFIGURAR →",
+	"series_lists_film": "FILME",
+	"series_lists_seasons_on_tmdb": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} TEMPORADA NO TMDB",
+				"countPlural=*": "{n} TEMPORADAS NO TMDB"
+			}
+		}
+	],
+	"series_lists_tag_list": "LISTA",
+	"series_lists_title_history": "Guardado no HISTÓRICO",
+	"series_lists_no_tracker": "NENHUM ACOMPANHAMENTO CONECTADO",
+	"series_lists_note_never_tracked": "NADA ENVIADO · NUNCA ACOMPANHADA",
+	"series_lists_note_hidden": "NADA ENVIADO · OCULTA",
+	"series_lists_all": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "TODAS AS {n}", "countPlural=*": "TODAS AS {n}" }
+		}
+	],
+	"series_tracking_label": "Acompanhamento",
+	"series_tracking_entry": "FICHA",
+	"series_tracking_one_for_series": "UMA PARA A SÉRIE",
+	"series_tracking_not_in_library": "AINDA FORA DA SUA BIBLIOTECA",
+	"series_tracking_worked_out": "{word} · DEDUZIDO DO QUE VOCÊ LÊ",
+	"series_tracking_ranobe_gets": "A LINHA NOTA E O FAV SÃO O QUE VAI PARA O RANOBE.",
+	"series_tracking_unlink_decision": "DESVINCULAR É UMA DECISÃO: NENHUMA RODADA VINCULA DE NOVO, E O QUE FOI ENVIADO FICA NO RANOBE.",
+	"series_tracking_season": "TEMPORADA",
+	"series_tracking_season_aria": "Temporada",
+	"series_tracking_opened_on": "ABERTA NA QUE VOCÊ ESCOLHEU",
+	"series_tracking_tab_not_linked": "NÃO VINCULADA",
+	"series_tracking_nothing_to_set": "NÃO VINCULADA · NADA A DEFINIR",
+	"series_tracking_not_started": "NÃO COMEÇADO",
+	"series_tracking_of": "DE {total}",
+	"series_tracking_signed_in": "CONECTADO",
+	"series_tracking_signed_in_main": "CONECTADO · LISTA PRINCIPAL",
+	"series_tracking_goes_to": "VAI PARA {names} · UM TOQUE ENVIA",
+	"series_tracking_nothing_signed_in": "NADA CONECTADO",
+	"series_tracking_sign_in_first": "ENTRE EM {settings}, 06 — {catalogues}, E UM TOQUE AQUI ENVIA.",
+	"series_tracking_in_each_part": "EM CADA PARTE",
+	"series_tracking_from_watching": "PELO QUE VOCÊ ASSISTE",
+	"series_tracking_from_reading": "PELO QUE VOCÊ LÊ",
+	"series_tracking_change_goes": "UMA MUDANÇA AQUI VAI PARA {scope}.",
+	"series_tracking_change_goes_tabbed": "UMA MUDANÇA AQUI VAI PARA {scope}. AS OUTRAS TEMPORADAS MANTÊM AS DELAS.",
+	"series_tracking_season_sends": "O PRIMEIRO EPISÓDIO VISTO DE UMA TEMPORADA ENVIA WATCHING, O ÚLTIMO ENVIA COMPLETED. ON HOLD E DROPPED SÃO SEUS E FICAM: SÓ O EPISÓDIO VAI.",
+	"series_tracking_rating_season": "SUA NOTA É A NOTA QUE A TEMPORADA EM ANDAMENTO RECEBE.",
+	"series_tracking_rating_season_tabbed": "SUA NOTA É A NOTA QUE A TEMPORADA EM ANDAMENTO RECEBE. CADA OUTRA TEMPORADA MANTÉM A NOTA QUE O ANILIST TEM PARA ELA.",
+	"series_tracking_chapter_forward": "O CAPÍTULO SÓ AVANÇA. UM MENOR NUNCA É ENVIADO, ENTÃO O MIHON NO CELULAR PODE ESTAR À FRENTE.",
+	"series_tracking_rating_both": "SUA NOTA É A NOTA QUE OS DOIS CATÁLOGOS RECEBEM: DEFINA NA LINHA NOTA.",
+	"series_move_agree": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input agree",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{agree} DE {n} TÍTULO CONCORDA",
+				"countPlural=*": "{agree} DE {n} TÍTULOS CONCORDAM"
+			}
+		}
+	],
+	"series_move_also_in_library": "TAMBÉM NA BIBLIOTECA",
+	"series_move_answered": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input answered",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "01 — {answered} DE {n} FONTE RESPONDEU",
+				"countPlural=*": "01 — {answered} DE {n} FONTES RESPONDERAM"
+			}
+		}
+	],
+	"series_move_asking_source": "CONSULTANDO A FONTE",
+	"series_move_ask_it": "CONSULTAR",
+	"series_move_at_this_source": "NESTA FONTE",
+	"series_move_back_30": "VOLTAR FICA NA SÉRIE POR 30 DIAS",
+	"series_move_by_number": "{nn} — POR NÚMERO",
+	"series_move_candidates": "Candidatos",
+	"series_move_choose_first": "escolha um candidato primeiro",
+	"series_move_cmp_label": "O que a mudança faz",
+	"series_move_conflict": "ISSO JÁ É {title} NA BIBLIOTECA",
+	"series_move_doc_title": "mudar de fonte · {title} · tsundoku",
+	"series_move_does_not_move": "Esta série não muda de fonte",
+	"series_move_downloaded": "↓ BAIXADO",
+	"series_move_failed_body": "{error}. Escolha outro candidato, ou tente de novo daqui a pouco.",
+	"series_move_failure": "{why} · NADA MUDOU",
+	"series_move_found": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} ENCONTRADO", "countPlural=*": "{n} ENCONTRADOS" }
+		}
+	],
+	"series_move_found_nothing": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO ENCONTROU NADA",
+				"countPlural=*": "{n} NÃO ENCONTRARAM NADA"
+			}
+		}
+	],
+	"series_move_from": "DE {source}",
+	"series_move_from_to": "DE {from} PARA {to}",
+	"series_move_go": "MOVER PARA {source} →",
+	"series_move_guessed": "DEDUZIDO DOS TÍTULOS DOS EPISÓDIOS",
+	"series_move_hidden_big": "Séries ocultas nunca são buscadas sozinhas.",
+	"series_move_hidden_body": "BUSCAR consulta todas as fontes de {kind} por este título, uma vez. COLAR UM LINK consulta só o site que ele indica.",
+	"series_move_its_source": "sua fonte",
+	"series_move_label": "Mover para outra fonte",
+	"series_move_list_flat": "ELES LISTAM TODAS AS TEMPORADAS COMO UMA",
+	"series_move_list_seasons": "ELES LISTAM TEMPORADAS",
+	"series_move_match_line": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input matches",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{matches} COINCIDEM · {n} LUGAR NÃO",
+				"countPlural=*": "{matches} COINCIDEM · {n} LUGARES NÃO"
+			}
+		}
+	],
+	"series_move_move": "MOVER",
+	"series_move_moves": "ACOMPANHAM",
+	"series_move_n_no_answer": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} NÃO RESPONDEU", "countPlural=*": "{n} NÃO RESPONDERAM" }
+		}
+	],
+	"series_move_no_answer_20": "NÃO RESPONDEU EM 20 S · NADA DELA",
+	"series_move_no_downloads": "NADA É BAIXADO AO MOVER",
+	"series_move_nothing_asked": "01 — NADA CONSULTADO AINDA",
+	"series_move_nothing_changes": "NADA MUDA ATÉ MOVER",
+	"series_move_nothing_found": "NADA ENCONTRADO",
+	"series_move_nothing_from_these": "NADA DESTAS · CONSULTADAS SOZINHAS, NÃO AS OUTRAS",
+	"series_move_nothing_to_compare": "NADA PARA COMPARAR",
+	"series_move_offset_label": "O número deles para o seu episódio 1",
+	"series_move_other_seasons": "AS OUTRAS TEMPORADAS NÃO ENTRAM, E SEGUIR FICA NA SUA",
+	"series_move_paste_failed": "NENHUMA FONTE INSTALADA É ESSE SITE",
+	"series_move_paste_hint": "O ENDEREÇO DE UMA SÉRIE NO SITE DE UMA FONTE",
+	"series_move_paste_label": "Colar o endereço de uma série",
+	"series_move_pick_big": "Escolha um candidato para ver o que muda.",
+	"series_move_pick_body": "Nada muda até MOVER. Sua leitura, nota, estantes, tags e arquivos baixados ficam com a série, venham de onde vierem os capítulos.",
+	"series_move_plays_checking": "VERIFICANDO EP. {ep}…",
+	"series_move_plays_no": "SEM VÍDEO PARA O EP. {ep} LÁ",
+	"series_move_plays_note": "O EPISÓDIO QUE CONTINUAR REPRODUZ · MOVER NÃO ESPERA POR ELE",
+	"series_move_plays_yes": "✓ EP. {ep} (O {theirs} DELES) REPRODUZ",
+	"series_move_reading_candidate": "LENDO O CANDIDATO",
+	"series_move_runs_folded": "SEQUÊNCIAS QUE COINCIDEM, RECOLHIDAS",
+	"series_move_same_title": "O mesmo título que o seu.",
+	"series_move_search_big": "Busque por este nome ou por outro.",
+	"series_move_search_body": "O título e os nomes da série são buscados em todas as fontes instaladas do tipo dela, conforme cada uma responde.",
+	"series_move_search_field": "Buscar este título nas fontes",
+	"series_move_search_form": "Buscar nas fontes",
+	"series_move_season_chip": "T{n}",
+	"series_move_season_only": "SÓ A TEMPORADA {n} MUDA · UMA TEMPORADA NÃO TEM VOLTA",
+	"series_move_show_all": "MOSTRAR TODAS AS {n} ↓",
+	"series_move_source_no_answer_20": "{source} · NÃO RESPONDEU EM 20 S",
+	"series_move_still_asking": "{n} AINDA CONSULTANDO",
+	"series_move_sub": "{title} · AGORA DE {source}",
+	"series_move_sub_season": "{title} · TEMPORADA {n} · AGORA DE {source}",
+	"series_move_takes": "LEVA",
+	"series_move_the_candidate": "O candidato",
+	"series_move_theirs_col": "DELES · {source}",
+	"series_move_their_season": "A temporada {season} deles, episódio por episódio",
+	"series_move_the_source": "A FONTE",
+	"series_move_this_series_now": "ESTA SÉRIE AGORA",
+	"series_move_title": "MOVER PARA OUTRA FONTE",
+	"series_move_title_to_ask": "01 — UM TÍTULO PARA CONSULTAR",
+	"series_move_wait_check": "{check} · A PRIMEIRA CHAMADA DO DIA LEVA 20–45 S · DEPOIS, SEGUNDOS",
+	"series_move_wait_seconds": "{n} S · EM GERAL, POUCOS SEGUNDOS",
+	"series_move_what": "{nn} — O QUE A MUDANÇA FAZ",
+	"series_move_which_part": "02 — QUAL PARTE É ESTA SÉRIE",
+	"series_move_wouldnt_say": "Essa fonte não disse nada.",
+	"series_move_your_ep1": "SEU EP. 1 É, LÁ, O EP.",
+	"series_move_yours": "A sua é {title}.",
+	"series_move_yours_col": "SEUS · {source}",
+	"series_move_yours_season": "A sua é {title}, temporada {n}.",
+	"series_details_not_linked": "{tag} SEM LINK · NADA É ENVIADO",
+	"series_details_sent": "ENVIADO {what}",
+	"series_details_to_look_at": "{n} PARA VER",
+	"series_film_in_library_go": "NA BIBLIOTECA →",
+	"series_film_find": "BUSCAR",
+	"series_film_in_the_work": "NA OBRA",
+	"series_film_not_in_library": "FORA DA BIBLIOTECA",
+	"series_film_in_library": "NA BIBLIOTECA",
+	"series_film_label": "O filme",
+	"series_film_hide": "ESCONDER",
+	"series_film_show": "MOSTRAR",
+	"series_film_every_part": "TODAS AS PARTES",
+	"series_film_group": "AGRUPAR →",
+	"series_film_on_stage": "EM CENA",
+	"series_film_work_order": "A ORDEM DA OBRA ESTÁ NA LINHA DELA, ACIMA",
+	"series_film_about": "SOBRE",
+	"series_cover_first_volume": "VOL. 1",
+	"series_cover_first_book": "LIVRO 1",
+	"series_list_no_file": "SEM ARQUIVO",
+	"series_list_not_downloaded": "NÃO BAIXADO",
+	"series_panel_direction": "DIREÇÃO",
+	"series_panel_layout": "LAYOUT",
+	"series_panel_paged": "PAGINADO",
+	"series_panel_scroll": "ROLAGEM",
+	"series_panel_scroll_down": "↓ ROLAGEM",
+	"series_panel_rtl": "D→E",
+	"series_panel_ltr": "E→D"
 }

@@ -44,6 +44,7 @@
 	import { booksOf, isBookSeries, isVolumeSeries } from '$lib/library/series';
 	import { m } from '$lib/paraglide/messages';
 	import { dateWords, dayKey, num } from '$lib/i18n/format';
+	import { kindName, unitWord } from '$lib/i18n/kinds';
 	import { suggestionLabel, type Suggestion } from '$lib/library/books';
 	import { readTime } from '$lib/library/history';
 	import { kindFacts, kindUnit } from '$lib/library/kinds';
@@ -323,11 +324,15 @@
 		const n = r + f;
 		if (n === 0) return null;
 		const where = [
-			r ? `${r === n ? '' : `${r} `}BACK IN THE REVIEW` : '',
-			f ? `${f === n ? '' : `${f} `}STILL WAITING` : ''
+			r ? (r === n ? m.series_panel_kept_back() : m.series_panel_kept_back_n({ n: num(r) })) : '',
+			f
+				? f === n
+					? m.series_panel_kept_waiting()
+					: m.series_panel_kept_waiting_n({ n: num(f) })
+				: ''
 		].filter(Boolean);
 		return {
-			title: `KEPT BOTH · ${n} EARLIER DECISION${n === 1 ? '' : 'S'} COULDN’T BE CARRIED OUT`,
+			title: m.series_panel_kept_both({ count: n, n: num(n) }),
 			detail: where.join(' · ')
 		};
 	});
@@ -459,8 +464,13 @@
 	const workLine = $derived.by(() => {
 		if (!work) return { lead: '', ink: '' };
 		const place = partWords(work.part, work.of, work.partial);
-		if (work.youAreIn) return { lead: `${place} · YOU'RE IN `, ink: work.youAreIn.toUpperCase() };
-		if (work.nextTitle) return { lead: `${place} · NEXT · `, ink: work.nextTitle.toUpperCase() };
+		if (work.youAreIn)
+			return {
+				lead: `${place} · ${m.series_panel_youre_in()} `,
+				ink: work.youAreIn.toUpperCase()
+			};
+		if (work.nextTitle)
+			return { lead: `${place} · ${m.series_panel_next()} · `, ink: work.nextTitle.toUpperCase() };
 		return { lead: place, ink: '' };
 	});
 	const dlStates = $derived(
@@ -478,7 +488,7 @@
 					downloads?.kind === 'ok' ? downloads.follow : null,
 					(at) => {
 						const a = ago(at, Date.now());
-						return a ? `${a} AGO` : 'JUST NOW';
+						return a ? m.series_panel_ago({ when: a }) : m.links_when_just_now();
 					},
 					anime ? EPISODES : undefined,
 					downloads?.kind === 'ok' && downloads.refreshable,
@@ -518,7 +528,7 @@
 						? { state: 'queued', ahead: null, bytes: null }
 						: st.kind === 'downloading'
 							? { state: 'downloading', done: st.fraction, bytes: null, leftS: null }
-							: { state: 'failed', why: 'The last try failed' };
+							: { state: 'failed', why: m.series_panel_last_try_failed() };
 		const r = filmDownloadRow(f);
 		const which = f.state === 'none' ? 'next' : f.state === 'failed' ? 'retry' : 'cancel';
 		return {
@@ -532,9 +542,11 @@
 	 * `WATCHED 3 NOV`, `EP. 6 OF 16`, `NOT WATCHED`.
 	 */
 	const watchWords = $derived.by(() => {
-		if (filmed) return filmed.quiet ? filmed.meta : 'NOT WATCHED';
+		if (filmed) return filmed.quiet ? filmed.meta : m.series_panel_not_watched();
 		const seen = series.entries.filter((e) => e.readAt !== null).length;
-		return seen ? `EP. ${seen} OF ${series.entries.length}` : 'NOT WATCHED';
+		return seen
+			? m.start_where_episode({ i: num(seen), total: num(series.entries.length) })
+			: m.series_panel_not_watched();
 	});
 	/** The offer NOT THIS just declined, for its band's UNDO. */
 	let declined = $state<string | null>(null);
@@ -545,7 +557,7 @@
 	const publicScore = $derived.by(() => {
 		const words = film ? tmdbScoreWords(film.facts) : (link?.linked?.publicScore ?? '');
 		const of = words && seasons && seasons.length > 1 ? link?.season : null;
-		return of ? `${words} · SEASON ${of}` : words;
+		return of ? m.series_panel_score_season({ score: words, n: num(of) }) : words;
 	});
 	/** A show's seasons from TMDB: the SEASONS row and SEASON N IS OUT. */
 	const showView = $derived(film?.surround?.kind === 'seasons' ? film.surround.view : null);
@@ -613,7 +625,7 @@
 	// Mihon downloads are not imported (doc/DOWNLOADS.md, "Limits").
 	const elsewhere = $derived(
 		downloads?.kind === 'elsewhere'
-			? ` · ${downloads.source.toUpperCase()} · NO EXTENSION HERE`
+			? ` · ${m.series_panel_no_extension({ source: downloads.source.toUpperCase() })}`
 			: ''
 	);
 
@@ -693,29 +705,43 @@
 			// Storage unavailable: the fold still holds for this visit.
 		}
 	}
+	/** The direction row's words are series.ts' English (its labels are also its keys): drawn here in the reader's. */
+	const DIRECTION_WORDS: Record<string, () => string> = {
+		DIRECTION: m.series_panel_direction,
+		LAYOUT: m.series_panel_layout,
+		PAGED: m.series_panel_paged,
+		SCROLL: m.series_panel_scroll,
+		'↓ SCROLL': m.series_panel_scroll_down,
+		'R→L': m.series_panel_rtl,
+		'L→R': m.series_panel_ltr
+	};
+	const directionWord = (said: string): string => DIRECTION_WORDS[said]?.() ?? said;
 	/** The names of the rows inside, in their order (the folded line's second line). */
 	const detailsNames = $derived(
 		[
-			dlRow && 'DOWNLOAD',
-			editions && opening && 'LANGUAGE',
-			!anime && directionRowLabel(series.kind),
+			dlRow && m.not_yet_download(),
+			editions && opening && m.edit_language(),
+			!anime && directionWord(directionRowLabel(series.kind)),
 			ocrRow && 'OCR',
-			series.duplicates > 0 && series.scanlators.length > 1 && 'SCANLATOR',
-			lists && 'LISTS',
-			link && 'COVER',
-			move?.eligible && 'SOURCE',
-			'TAGS',
-			editions && opening ? 'FOLDED' : 'FILE',
+			series.duplicates > 0 && series.scanlators.length > 1 && m.edit_scanlator(),
+			lists && m.edit_lists(),
+			link && m.links_row_cover(),
+			move?.eligible && m.links_row_source(),
+			m.browse_tags(),
+			editions && opening ? m.series_panel_folded() : m.series_panel_file(),
 			phone?.label
 		].filter((n): n is string => !!n)
 	);
 	/** Work under way inside: a chapter downloading, else OCR running. */
 	const detailsRunning = $derived.by((): DetailsRunning | null => {
-		const unit = kindUnit(series.kind).short;
+		const unit = unitWord(kindUnit(series.kind).short);
 		for (const e of series.entries) {
 			const st = dlStates?.get(e.id);
 			if (st?.kind === 'downloading')
-				return { word: `${unit}. ${formatNumber(e.number)} DOWNLOADING`, fraction: st.fraction };
+				return {
+					word: m.series_panel_downloading({ unit, number: formatNumber(e.number) }),
+					fraction: st.fraction
+				};
 		}
 		if (ocr?.running && ocrRow?.bar != null)
 			return { word: `OCR ${ocrRow.a}`, fraction: ocrRow.bar };
@@ -730,10 +756,12 @@
 			marks: [...listsMarks(lists), ...sourceMark(move)],
 			quiet: [
 				downloads?.kind === 'ok' && downloads.follow.on
-					? 'FOLLOWING'
+					? m.series_panel_following()
 					: anime
 						? ''
-						: (directionOptions(series.kind).find((d) => d.value === direction)?.label ?? ''),
+						: directionWord(
+								directionOptions(series.kind).find((d) => d.value === direction)?.label ?? ''
+							),
 				sentWord(lists)
 			],
 			running: detailsRunning
@@ -747,7 +775,8 @@
 	$effect(() => {
 		const loud = detailsState.ink || detailsState.bar !== null;
 		onmore?.({
-			label: loud && detailsState.state ? `MORE · ${detailsState.state}` : 'MORE',
+			label:
+				loud && detailsState.state ? `${m.name_more()} · ${detailsState.state}` : m.name_more(),
 			ink: detailsState.ink,
 			bar: detailsState.bar
 		});
@@ -871,8 +900,8 @@
 			id,
 			() => saveAction(key, url, { rating: String(n) }, facts()),
 			() => ({
-				what: `RATING ${n} NOT SAVED`,
-				putBackLabel: `PUT BACK ${series.rating}`,
+				what: m.library_rating_not_saved({ rating: String(n) }),
+				putBackLabel: m.library_put_back_rating({ rating: String(series.rating) }),
 				putBack: () => (ratingNow = null)
 			}),
 			() => (ratingNow = null),
@@ -890,8 +919,8 @@
 			id,
 			() => saveAction(key, url, { on: on ? '1' : '0' }, facts()),
 			() => ({
-				what: on ? 'FAV NOT SAVED' : 'UNFAV NOT SAVED',
-				putBackLabel: series.favourite ? 'PUT BACK · FAV' : 'PUT BACK · NOT FAV',
+				what: on ? m.library_fav_not_saved() : m.library_unfav_not_saved(),
+				putBackLabel: series.favourite ? m.library_put_back_fav() : m.library_put_back_not_fav(),
 				putBack: () => (favNow = null)
 			}),
 			() => (favNow = null),
@@ -934,11 +963,26 @@
 		shownPanel = which;
 		tvPanel = which;
 	}
-	const panelHead: Record<TvPanel, string> = {
-		shelves: 'SHELVES',
-		download: 'DOWNLOAD',
-		follow: 'FOLLOW'
+	/** Functions, not words: the language is the request's, read where the head is drawn. */
+	const panelHead: Record<TvPanel, () => string> = {
+		shelves: m.dupes_f_shelves,
+		download: m.not_yet_download,
+		follow: m.help_downloading_download_follow
 	};
+
+	/**
+	 * The waiting rows' labels: the English names stay the keys of the outline's
+	 * list, and each is drawn in the reader's language, the direction row's
+	 * (`directionRowLabel`'s) too.
+	 */
+	const OUTLINE_LABELS: Record<string, () => string> = {
+		SHELVES: m.dupes_f_shelves,
+		TAGS: m.browse_tags,
+		FILE: m.series_panel_file,
+		DIRECTION: m.series_panel_direction,
+		LAYOUT: m.series_panel_layout
+	};
+	const outlineLabel = (label: string): string => OUTLINE_LABELS[label]?.() ?? label;
 
 	// An anime series' CONTINUE is its episode and the time left (doc/ANIME.md).
 	const action = $derived(
@@ -1038,7 +1082,7 @@
 	}
 </script>
 
-<section class="panel" aria-label="About this series">
+<section class="panel" aria-label={m.downloads_preview_about_label()}>
 	<div class="identity">
 		<!-- The cover resumes, as ▶ CONTINUE does: the biggest thing on the screen is the way in.
 		     A second way for the finger only: CONTINUE is the one a screen reader and Tab find. -->
@@ -1059,18 +1103,22 @@
 					: coverPlaceholder(series.hue)}
 		>
 			{#if noCover}
-				<span class="nocover">NO COVER · EPUB</span>
+				<span class="nocover">{m.series_panel_no_cover()}</span>
 				<span class="nocover-title">{series.title}</span>
 			{/if}
-			{#if series.hidden}<Badge tone="reveal" corner="top-left">HIDDEN</Badge>{/if}
-			{#if favourite}<Badge tone="accent" corner="top-right">FAV</Badge>{/if}
+			{#if series.hidden}<Badge tone="reveal" corner="top-left">{m.browse_hidden()}</Badge>{/if}
+			{#if favourite}<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>{/if}
 		</svelte:element>
 		<div class="names">
 			<div class="meta">
 				{outline
-					? series.kind.toUpperCase()
+					? kindName(series.kind)
 					: editions
-						? `DOUJIN · ${editions.editions.length} LANGUAGES`
+						? m.series_panel_languages({
+								kind: kindName('doujin'),
+								count: editions.editions.length,
+								n: num(editions.editions.length)
+							})
 						: seriesMeta(series)}
 			</div>
 			<h1>{opening?.title || series.title}</h1>
@@ -1111,7 +1159,11 @@
 			<!-- The time read, as a fact beside the read progress: the reading
 			     log's, so it is only what was recorded, and nothing when none was. -->
 			{#if !outline && readMs > 0}
-				<div class="count readtime">{kindUnit(series.kind).done} {readTime(readMs)}</div>
+				<div class="count readtime">
+					{anime
+						? m.series_panel_watched_for({ time: readTime(readMs) })
+						: m.series_panel_read_for({ time: readTime(readMs) })}
+				</div>
 			{/if}
 			<!-- On a TV the slider is the block's, under CONTINUE, so the identity
 			     carries the rating as the tiles do: five read-only bars. -->
@@ -1150,7 +1202,11 @@
 		data-focus-start="true"
 		data-focus-down={rating > 0 ? '.tv-block .half[aria-pressed="true"]' : '.tv-block .half'}
 	>
-		<span>{quiet ? `↺ ${filmed ? 'WATCH AGAIN' : 'READ AGAIN'}` : `▶ ${go.label}`}</span>
+		<span
+			>{quiet
+				? `↺ ${filmed ? m.series_panel_watch_again() : m.series_panel_read_again()}`
+				: `▶ ${go.label}`}</span
+		>
 		{#if filmed?.progress != null && !quiet}
 			<!-- The film's only progress line: 3px of on-accent at the cell's foot. -->
 			<i
@@ -1167,18 +1223,27 @@
 					<span class="long">{action.meta}</span>
 					<span class="short">{action.short || action.meta}</span>
 				{:else if opening}
-					<span class="long">{opening.code} · {opening.pages} PAGES</span>
+					<span class="long"
+						>{opening.code} · {m.series_panel_pages({
+							count: opening.pages,
+							n: num(opening.pages)
+						})}</span
+					>
 					<span class="short">{opening.code}</span>
 				{:else}
 					<span class="long"
-						>{action.meta}{noFile ? ' · NOT DOWNLOADED' : ''}{notYetCta
-							? ' · NOT READ YET'
+						>{action.meta}{noFile ? ` · ${m.settings_not_downloaded()}` : ''}{notYetCta
+							? ` · ${m.opds_not_read_yet()}`
 							: ''}{kindFacts(series.kind).grouping === 'books' && cached > 0
-							? ' · ↓ CACHED'
+							? ` · ↓ ${m.series_panel_cached()}`
 							: ''}</span
 					>
 					<span class="short"
-						>{noFile ? 'NO FILE' : notYetCta ? 'NOT READ YET' : action.short || action.meta}</span
+						>{noFile
+							? m.series_panel_no_file()
+							: notYetCta
+								? m.opds_not_read_yet()
+								: action.short || action.meta}</span
 					>
 				{/if}
 			</span>
@@ -1193,7 +1258,7 @@
 	     row, or no FOLLOW on it, draws that cell dim and inert, never missing.
 	     In outline the rating and FAV are real (the tile knew them) and the
 	     three panels wait, dim. -->
-	<div class="tv-block" role="group" aria-label="Rating and actions">
+	<div class="tv-block" role="group" aria-label={m.series_panel_rating_actions()}>
 		<!-- RATING's words are drawn by CSS from these attributes, not as text: the
 		     block is in every device's DOM, and a second UNRATED or NOT SAVED
 		     there, hidden, would be a second match for the slider's own words
@@ -1233,7 +1298,7 @@
 			data-focus-mark="in"
 			aria-haspopup="dialog"
 			disabled={outline}
-			onclick={() => openPanel('shelves')}>SHELVES</button
+			onclick={() => openPanel('shelves')}>{m.dupes_f_shelves()}</button
 		>
 		<button
 			type="button"
@@ -1243,7 +1308,7 @@
 			data-focus-mark="in"
 			aria-haspopup="dialog"
 			disabled={outline || !dlRow}
-			onclick={() => openPanel('download')}>DOWNLOAD</button
+			onclick={() => openPanel('download')}>{m.not_yet_download()}</button
 		>
 		<button
 			type="button"
@@ -1253,14 +1318,18 @@
 			aria-haspopup="dialog"
 			disabled={outline || !followCell || followCell.dim}
 			onclick={() => openPanel('follow')}
-			>{followCell?.which === 'unfollow' ? 'FOLLOW ✓' : 'FOLLOW'}</button
+			>{followCell?.which === 'unfollow'
+				? m.series_panel_follow_on()
+				: m.help_downloading_download_follow()}</button
 		>
 	</div>
 
 	{#if !outline && declined}
 		<Band
-			title="NOT THIS · WON’T ASK AGAIN"
-			detail={declined.replace('season:', 'SEASON ')}
+			title={m.series_panel_not_this_again()}
+			detail={declined.startsWith('season:')
+				? m.series_panel_season_n({ n: declined.slice('season:'.length) })
+				: declined}
 			ondismiss={() => (declined = null)}
 		>
 			{#snippet action()}
@@ -1274,7 +1343,7 @@
 						}}
 				>
 					<input type="hidden" name="offer" value={declined} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.many_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1286,7 +1355,7 @@
 			{#snippet action()}
 				{#if showFind}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- tagSearchHref resolves -->
-					<a href={showFind}>FIND</a>
+					<a href={showFind}>{m.series_panel_find()}</a>
 				{/if}
 				<form
 					method="POST"
@@ -1298,7 +1367,7 @@
 						}}
 				>
 					<input type="hidden" name="offer" value={offer} />
-					<button type="submit">NOT THIS</button>
+					<button type="submit">{m.offer_not_this()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1306,17 +1375,15 @@
 	{#if !outline && takenOut}
 		<Band
 			title={takenOut.facts.ended
-				? `${takenOut.from.toUpperCase()} IS NO LONGER A WORK`
-				: `TAKEN OUT OF ${takenOut.from.toUpperCase()}`}
-			detail={takenOut.facts.ended
-				? 'ONE SERIES WAS LEFT'
-				: 'A SERIES ON ITS OWN AGAIN · KEEPS ITS RATING, FAV AND FOLDER'}
+				? m.library_gone_ended({ name: takenOut.from.toUpperCase() })
+				: m.series_panel_taken_out_of({ name: takenOut.from.toUpperCase() })}
+			detail={takenOut.facts.ended ? m.library_gone_one_left() : m.series_panel_own_again_keeps()}
 			ondismiss={dropAnswer}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoTakeOutWork" use:enhance>
 					<input type="hidden" name="facts" value={JSON.stringify(takenOut.facts)} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.many_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1325,15 +1392,19 @@
 		     already is only taken out, and its UNDO only puts it back. -->
 		<Band
 			title={hiddenBand?.title ??
-				(hideFacts.hidden.length > 0 ? 'HIDDEN · TAKEN OUT' : 'TAKEN OUT · ALREADY HIDDEN')}
+				(hideFacts.hidden.length > 0
+					? m.library_gone_taken_out()
+					: m.series_panel_taken_out_already())}
 			detail={hiddenBand?.detail ??
-				`A SERIES ON ITS OWN AGAIN · ${hideFacts.hidden.length > 0 ? 'SHOWN AGAIN' : 'PUT BACK'} BY UNDO`}
+				(hideFacts.hidden.length > 0
+					? m.series_panel_own_again_shown()
+					: m.series_panel_own_again_back())}
 			ondismiss={dropAnswer}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoHide" use:enhance>
 					<input type="hidden" name="facts" value={JSON.stringify(hideFacts)} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.many_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1352,23 +1423,27 @@
 				href={opens && next.entry ? readHref(next.entry.id) : undefined}
 				aria-disabled={opens ? undefined : 'true'}
 			>
-				<div class="label">NEXT</div>
+				<div class="label">{m.series_panel_next()}</div>
 				<div class="lk">
 					<div class="lk-a">{next.title}</div>
 					<div class="lk-b">
-						IN {work.name.toUpperCase()} · PART {work.part + 1} · {next.entries}
-						{unitLabel(next.kind)}.
+						{m.series_panel_next_in({
+							name: work.name.toUpperCase(),
+							part: num(work.part + 1),
+							n: num(next.entries),
+							unit: unitWord(unitLabel(next.kind))
+						})}
 					</div>
 				</div>
 				<div class="lc next-cell">
 					{opens && next.entry
-						? `▶ ${unitLabel(next.kind)}. ${next.entry.number}`
-						: 'NOT DOWNLOADED'}
+						? `▶ ${unitWord(unitLabel(next.kind))}. ${next.entry.number}`
+						: m.settings_not_downloaded()}
 				</div>
 			</svelte:element>
 		{:else}
 			<div class="prow work-row">
-				<div class="label">WORK</div>
+				<div class="label">{m.library_group_work()}</div>
 				<!-- A long press (or MENU, or a held OK) opens its sheet; a tap opens the Work. -->
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() builds the Work's URL -->
 				<a
@@ -1386,7 +1461,10 @@
 					<a
 						class="pn"
 						href={seriesHref(work.prev.seriesId, `work:${work.id}`)}
-						aria-label="Part {work.part - 1}, {work.prev.title}">←</a
+						aria-label={m.series_panel_part_label({
+							part: num(work.part - 1),
+							title: work.prev.title
+						})}>←</a
 					>
 				{:else}
 					<span class="pn off" aria-hidden="true">←</span>
@@ -1395,7 +1473,10 @@
 					<a
 						class="pn"
 						href={seriesHref(work.next.seriesId, `work:${work.id}`)}
-						aria-label="Part {work.part + 1}, {work.next.title}">→</a
+						aria-label={m.series_panel_part_label({
+							part: num(work.part + 1),
+							title: work.next.title
+						})}>→</a
 					>
 				{:else}
 					<span class="pn off" aria-hidden="true">→</span>
@@ -1472,12 +1553,12 @@
 <Sheet
 	open={tvPanel !== null}
 	onclose={() => closeUnlessCovered(shownPanel, () => (tvPanel = null))}
-	label={panelHead[tvPanel ?? shownPanel]}
+	label={panelHead[tvPanel ?? shownPanel]()}
 >
 	<div class="tvp" data-tv-panel={shownPanel}>
 		<div class="sh-head">
 			<div class="sh-title">
-				<div class="t">{panelHead[shownPanel]}</div>
+				<div class="t">{panelHead[shownPanel]()}</div>
 				<div class="s">{series.title}</div>
 			</div>
 		</div>
@@ -1499,12 +1580,12 @@
 <Sheet
 	open={moreOpen}
 	onclose={() => closeUnlessCovered('more', () => (moreOpen = false))}
-	label="MORE"
+	label={m.name_more()}
 >
 	<div class="tvp" data-tv-panel="more">
 		<div class="sh-head">
 			<div class="sh-title">
-				<div class="t">MORE</div>
+				<div class="t">{m.name_more()}</div>
 				<div class="s">{series.title}</div>
 			</div>
 		</div>
@@ -1541,7 +1622,7 @@
 	{#if !outline && editions && opening}
 		<!-- LANGUAGE: which edition it opens in. The default language clears the book's own choice. -->
 		<form method="POST" action="?/language" use:enhance class="row">
-			<div class="label">LANGUAGE</div>
+			<div class="label">{m.edit_language()}</div>
 			<div class="seg">
 				{#each editions.editions as e (e.entryId)}
 					<button
@@ -1560,9 +1641,12 @@
 		{#if editions.own && editions.own !== defaultLanguage}
 			<form method="POST" action="?/language" use:enhance class="row panel-row override">
 				<div class="ov">
-					THIS BOOK OPENS IN {langName(editions.own)} · OTHERS IN {langName(editions.preferred)}
+					{m.series_panel_opens_in({
+						lang: langName(editions.own),
+						others: langName(editions.preferred)
+					})}
 				</div>
-				<button type="submit" name="language" value="" class="edit">RESET</button>
+				<button type="submit" name="language" value="" class="edit">{m.settings_reset()}</button>
 			</form>
 		{/if}
 	{/if}
@@ -1571,21 +1655,21 @@
 	     CHANGE opens the switch's sheet, which moves the file. -->
 	{#if !outline && kindLine && onkind}
 		<div class="row link-row kind-row">
-			<div class="label">KIND</div>
+			<div class="label">{m.edit_fact_kind()}</div>
 			<div class="lk">
 				<div class="lk-a">{kindLine.title}</div>
 				<div class="lk-b">{kindLine.meta}</div>
 			</div>
 			<!-- One cell at the row's end on every device, as SHELVES' EDIT. -->
 			<button type="button" class="edit" disabled={offline.serverOut} onclick={onkind}
-				>CHANGE</button
+				>{m.folder_change()}</button
 			>
 		</div>
 	{/if}
 	<!-- A video has no reading direction: an anime series has no such row. -->
 	{#if !outline && !anime}
 		<form method="POST" action="?/direction" use:enhance class="row">
-			<div class="label">{directionRowLabel(series.kind)}</div>
+			<div class="label">{directionWord(directionRowLabel(series.kind))}</div>
 			<div class="seg">
 				{#each directionOptions(series.kind) as d (d.value)}
 					<button
@@ -1593,7 +1677,7 @@
 						name="direction"
 						value={d.value}
 						class:on={d.value === direction}
-						aria-pressed={d.value === direction}>{d.label}</button
+						aria-pressed={d.value === direction}>{directionWord(d.label)}</button
 					>
 				{/each}
 			</div>
@@ -1611,23 +1695,29 @@
 					{/if}
 					{#if ocrRow.b}<div class="ob">{ocrRow.b}</div>{/if}
 					{#if ocr && ocr.notText > 0}
-						<div class="ob">{ocr.notText} MARKED NOT TEXT</div>
+						<div class="ob">
+							{m.series_panel_not_text({ count: ocr.notText, n: num(ocr.notText) })}
+						</div>
 					{/if}
 				</div>
 				{#if ocrRow.offer}<button type="submit" class="edit">OCR</button>{/if}
 				{#if ocr && ocr.notText > 0}
 					<!-- NOT TEXT is kept, not deleted: this puts every such block back. -->
-					<button type="submit" class="edit" formaction="?/restoreText">RESTORE</button>
+					<button type="submit" class="edit" formaction="?/restoreText"
+						>{m.series_panel_restore()}</button
+					>
 				{/if}
 			</form>
 			{#if ocr?.reads && words && (words.toReview > 0 || words.sent > 0)}
 				<div class="row panel-row">
-					<div class="label">WORDS</div>
+					<div class="label">{m.series_panel_words()}</div>
 					<div class="wcount">
-						<span>{words.toReview} TO REVIEW</span><span class="ws">{words.sent} SENT</span>
+						<span>{m.series_panel_to_review({ n: num(words.toReview) })}</span><span class="ws"
+							>{m.series_panel_sent({ n: num(words.sent) })}</span
+						>
 					</div>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-					<a class="edit" href="{resolve('/words')}?series={series.id}">REVIEW →</a>
+					<a class="edit" href="{resolve('/words')}?series={series.id}">{m.library_review()}</a>
 				</div>
 			{/if}
 		{/if}
@@ -1635,14 +1725,14 @@
 		{#if series.duplicates > 0 && series.scanlators.length > 1}
 			<!-- One chapter, several scanlators (doc/DUPLICATE-CHAPTERS.md): whose copy the list shows. -->
 			<form method="POST" action="?/scanlator" use:enhance class="row top">
-				<div class="label">SCANLATOR</div>
+				<div class="label">{m.edit_scanlator()}</div>
 				<div class="picks">
 					<button
 						type="submit"
 						name="scanlator"
 						value=""
 						class:on={series.scanlator === null}
-						aria-pressed={series.scanlator === null}>AUTO</button
+						aria-pressed={series.scanlator === null}>{m.settings_opt_auto()}</button
 					>
 					{#each series.scanlators as s (s.name)}
 						<button
@@ -1654,7 +1744,10 @@
 						>
 					{/each}
 					<span class="none"
-						>{series.duplicates} DUPLICATE{series.duplicates === 1 ? '' : 'S'} HIDDEN</span
+						>{m.series_panel_duplicates_hidden({
+							count: series.duplicates,
+							n: num(series.duplicates)
+						})}</span
 					>
 				</div>
 			</form>
@@ -1680,14 +1773,14 @@
 	{#if showView}
 		<!-- SEASONS: under LISTS on a show TMDB knows. No key, no row. -->
 		<div class="row link-row seasons-row">
-			<div class="label">SEASONS</div>
+			<div class="label">{m.library_group_noun_seasons()}</div>
 			<div class="lk">
 				<div class="lk-a">{showView.row.title}</div>
 				<div class="lk-b">{showView.row.meta}</div>
 			</div>
 			{#if showView.row.findRest && showFind}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- tagSearchHref resolves -->
-				<a class="edit" href={showFind}>FIND THE REST →</a>
+				<a class="edit" href={showFind}>{m.series_panel_find_rest()}</a>
 			{/if}
 		</div>
 	{/if}
@@ -1698,7 +1791,7 @@
 	{/if}
 	{#if link}
 		<div class="row cover-row">
-			<div class="label">COVER</div>
+			<div class="label">{m.links_row_cover()}</div>
 			<div class="cv">
 				<div class="cv-a">{link.cover.a}</div>
 				{#if link.cover.b}<div>{link.cover.b}</div>{/if}
@@ -1713,18 +1806,19 @@
 		{#snippet sourceCells()}
 			{#if move.former}
 				<form method="POST" action="?/moveBack" use:enhance class="lc-form">
-					<button type="submit" class="lc" data-focus-mark="in">MOVE BACK</button>
+					<button type="submit" class="lc" data-focus-mark="in">{m.series_panel_move_back()}</button
+					>
 				</form>
 			{/if}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-			<a class="lc" href={moveHref} data-focus-mark="in">MOVE →</a>
+			<a class="lc" href={moveHref} data-focus-mark="in">{m.series_panel_move()}</a>
 		{/snippet}
 		{#if show}
 			<!-- A merged show: a line a season, in LISTS' line idiom, the season being
 			     watched inverted, and MOVE → moving that season alone (doc/MOVE.md,
 			     "A season with a source of its own"). -->
 			<div class="row source-row show-sources">
-				<div class="label top">SOURCE</div>
+				<div class="label top">{m.links_row_source()}</div>
 				<div class="lines">
 					{#each show as l (l.number)}
 						<div class="ln" data-season={l.number}>
@@ -1732,9 +1826,8 @@
 							<span class="tx">
 								<span class="a">{l.source}</span>
 								<span class="b"
-									>{#if l.followed}<span class="ink">FOLLOWED</span>{/if}{l.followed
-										? ` · ${l.listed}`
-										: l.listed}</span
+									>{#if l.followed}<span class="ink">{m.series_panel_followed()}</span
+										>{/if}{l.followed ? ` · ${l.listed}` : l.listed}</span
 								>
 							</span>
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
@@ -1742,27 +1835,34 @@
 								class="c"
 								href="{moveHref}?season={l.number}"
 								data-focus-mark="in"
-								aria-label="Move season {l.number} to another source">MOVE →</a
+								aria-label={m.series_panel_move_season({ n: num(l.number) })}
+								>{m.series_panel_move()}</a
 							>
 						</div>
 					{/each}
 					{#if move.trouble}<div class="ln-note ink">{move.trouble}</div>{/if}
 					{#if move.former}
-						<div class="ln-note">WAS {move.former.name.toUpperCase()} · UNTIL {formerUntil}</div>
+						<div class="ln-note">
+							{m.series_panel_was_until({ name: move.former.name.toUpperCase(), day: formerUntil })}
+						</div>
 						<form method="POST" action="?/moveBack" use:enhance class="lc-form">
-							<button type="submit" class="lc" data-focus-mark="in">MOVE BACK</button>
+							<button type="submit" class="lc" data-focus-mark="in"
+								>{m.series_panel_move_back()}</button
+							>
 						</form>
 					{/if}
 				</div>
 			</div>
 		{:else}
 			<div class="row link-row source-row">
-				<div class="label">SOURCE</div>
+				<div class="label">{m.links_row_source()}</div>
 				<div class="lk">
 					<div class="lk-a">{move.source}</div>
 					<div class="lk-b" class:ink={!!move.trouble}>{move.trouble ?? move.meta}</div>
 					{#if move.former}
-						<div class="lk-b">WAS {move.former.name.toUpperCase()} · UNTIL {formerUntil}</div>
+						<div class="lk-b">
+							{m.series_panel_was_until({ name: move.former.name.toUpperCase(), day: formerUntil })}
+						</div>
 					{/if}
 				</div>
 				<div class="lcs inline">{@render sourceCells()}</div>
@@ -1777,57 +1877,67 @@
 	{#if editions && opening}
 		<!-- EDITIONS: each language's copy, what only it has, and where it is. -->
 		<div class="row top">
-			<div class="label">EDITIONS</div>
+			<div class="label">{m.series_panel_editions()}</div>
 			<div class="eds">
 				{#each editions.editions as e (e.entryId)}
 					<div class="ed">
 						<div class="ed-cell" class:on={e === opening}>{e.code}</div>
 						<div class="ed-text">
 							<div class="ed-line">
-								{[e.site.toUpperCase(), `${e.pages} PAGES`, sameSize ? '' : e.size]
+								{[
+									e.site.toUpperCase(),
+									m.series_panel_pages({ count: e.pages, n: num(e.pages) }),
+									sameSize ? '' : e.size
+								]
 									.filter(Boolean)
 									.join(' · ')}
 							</div>
 							<div class="ed-note" class:only={e.only.length > 0}>
 								{e.only.length
-									? `P. ${e.only.join(', ')} · ONLY IN ${e.code}`
-									: 'EVERY PAGE MATCHED'}
+									? m.series_panel_only_in({ pages: e.only.join(', '), code: e.code })
+									: m.series_panel_every_page()}
 							</div>
 							<div class="path">{e.file}</div>
 						</div>
 					</div>
 				{/each}
 				{#if sameSize}<div class="ed-shared">
-						EVERY EDITION · {editions.editions[0].size}
+						{m.series_panel_every_edition({ size: editions.editions[0].size })}
 					</div>{/if}
 			</div>
 		</div>
 		<!-- Its cells follow LISTS' rule: two or more drop under the line in
 	     equal columns where the panel is narrow, so the text keeps its width. -->
 		<div class="row file-row many">
-			<div class="label">FOLDED</div>
-			<div class="file">{foldedOn ? `${foldedOn} · ` : ''}FROM THE DUPLICATES REVIEW</div>
+			<div class="label">{m.series_panel_folded()}</div>
+			<div class="file">{foldedOn ? `${foldedOn} · ` : ''}{m.series_panel_from_review()}</div>
 			<div class="cells">
-				<button type="button" class="edit" onclick={() => (unfolding = true)}>UNFOLD</button>
+				<button type="button" class="edit" onclick={() => (unfolding = true)}
+					>{m.unfold_go()}</button
+				>
 				{#if work && !series.hidden}
 					<!-- A Work is hidden or shown whole (W4): on a part, HIDE asks. -->
-					<button type="button" class="edit" onclick={() => (hiding = true)}>HIDE</button>
+					<button type="button" class="edit" onclick={() => (hiding = true)}
+						>{m.library_sheet_hide()}</button
+					>
 				{:else if work && series.hidden}
 					<!-- Showing one part would leave the Work half-hidden, so this shows it whole. -->
 					<form method="POST" action="?/showWork" use:enhance={replacingStale} class="hide-form">
 						<input type="hidden" name="made" value={work.createdAt} />
-						<button type="submit" class="edit">UNHIDE</button>
+						<button type="submit" class="edit">{m.library_sheet_unhide()}</button>
 					</form>
 				{:else}
 					{#if keptLine && !series.hidden}
 						<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
 						<button type="button" class="edit" data-hide-kept onclick={() => (hidingKept = true)}
-							>HIDE</button
+							>{m.library_sheet_hide()}</button
 						>
 					{:else}
 						<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
 							<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
-							<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
+							<button type="submit" class="edit"
+								>{series.hidden ? m.library_sheet_unhide() : m.library_sheet_hide()}</button
+							>
 						</form>
 					{/if}
 				{/if}
@@ -1837,14 +1947,14 @@
 		<!-- FILE: the text keeps the row's width; its cells drop under it in
 	     equal columns where the panel is narrow (LISTS' rule, doc/SERIES.md). -->
 		<div class="row file-row many">
-			<div class="label">FILE</div>
+			<div class="label">{m.series_panel_file()}</div>
 			<div class="file">
 				{#if series.path}<div class="path">{series.path}</div>{/if}
 				<div class="file-meta">
 					{fileMeta(series.entries, dlFile)}{kept > 0
-						? ` · ↓ ${kept} ${m.keep_row_kept()}${cached > 0 ? ` · ${cached} CACHED` : ''}`
+						? ` · ↓ ${kept} ${m.keep_row_kept()}${cached > 0 ? ` · ${m.series_panel_cached_n({ n: num(cached) })}` : ''}`
 						: kindFacts(series.kind).grouping !== 'books' && cached > 0
-							? ` · ↓ ${cached} CACHED`
+							? ` · ↓ ${m.series_panel_cached_n({ n: num(cached) })}`
 							: ''}{elsewhere}
 				</div>
 			</div>
@@ -1853,32 +1963,36 @@
 					<!-- Every book (or volume) back out on its own; the series goes.
 					     A merged show's seasons go back under their own ids. -->
 					<form method="POST" action="?/ungroup" use:enhance={replacing} class="hide-form">
-						<button type="submit" class="edit">UNGROUP</button>
+						<button type="submit" class="edit">{m.series_panel_ungroup()}</button>
 					</form>
 				{/if}
 				{#if work && !series.hidden}
 					<!-- A Work is hidden or shown whole (W4): on a part, HIDE asks. -->
-					<button type="button" class="edit" onclick={() => (hiding = true)}>HIDE</button>
+					<button type="button" class="edit" onclick={() => (hiding = true)}
+						>{m.library_sheet_hide()}</button
+					>
 				{:else if work && series.hidden}
 					<!-- Showing one part would leave the Work half-hidden, so this shows it whole. -->
 					<form method="POST" action="?/showWork" use:enhance={replacingStale} class="hide-form">
 						<input type="hidden" name="made" value={work.createdAt} />
-						<button type="submit" class="edit">UNHIDE</button>
+						<button type="submit" class="edit">{m.library_sheet_unhide()}</button>
 					</form>
 				{:else}
 					{#if keptLine && !series.hidden}
 						<!-- Kept chapters go with a HIDE, so it says so first (doc/OFFLINE.md). -->
 						<button type="button" class="edit" data-hide-kept onclick={() => (hidingKept = true)}
-							>HIDE</button
+							>{m.library_sheet_hide()}</button
 						>
 					{:else}
 						<form method="POST" action="?/hide" use:enhance={hid} class="hide-form">
 							<input type="hidden" name="on" value={series.hidden ? '0' : '1'} />
-							<button type="submit" class="edit">{series.hidden ? 'UNHIDE' : 'HIDE'}</button>
+							<button type="submit" class="edit"
+								>{series.hidden ? m.library_sheet_unhide() : m.library_sheet_hide()}</button
+							>
 						</form>
 					{/if}
 				{/if}
-				<button type="button" class="edit" onclick={ondelete}>DELETE</button>
+				<button type="button" class="edit" onclick={ondelete}>{m.library_bar_delete()}</button>
 			</div>
 		</div>
 	{/if}
@@ -1916,16 +2030,16 @@
 	{#if !outline && noVideo}
 		<!-- NO VIDEO (doc/MOVE.md; Migrate-Start): the MIGHT BE ONE SERIES idiom,
 		     under CONTINUE. NOT NOW hides it until a new failure. -->
-		<section class="sugg" aria-label="No video from this source">
+		<section class="sugg" aria-label={m.series_panel_no_video()}>
 			<div class="sugg-head">
 				<span>{noVideo.title}</span>
 				<span class="dim">{noVideo.detail}</span>
 			</div>
 			<div class="sugg-actions">
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-				<a href={moveHref} data-focus-mark="in">ANOTHER SOURCE →</a>
+				<a href={moveHref} data-focus-mark="in">{m.series_panel_another_source()}</a>
 				<form method="POST" action="?/dismissMove" use:enhance>
-					<button type="submit" class="dim" data-focus-mark="in">NOT NOW</button>
+					<button type="submit" class="dim" data-focus-mark="in">{m.links_not_now()}</button>
 				</form>
 			</div>
 		</section>
@@ -1937,13 +2051,13 @@
 		     under ABOUT); in the fold it comes after them. -->
 		{#each folded ? [directionRowLabel(series.kind), 'SHELVES', 'TAGS', 'FILE'] : ['TAGS', directionRowLabel(series.kind), 'SHELVES', 'FILE'] as label, i (label)}
 			<div class="row out-row" aria-hidden="true">
-				<div class="label">{label}</div>
+				<div class="label">{outlineLabel(label)}</div>
 				<div class="out-lines"><i style:width={['34%', '52%', '74%', '60%'][i]}></i></div>
 			</div>
 		{/each}
 	{:else if suggestion}
 		<!-- MIGHT BE ONE SERIES: under CONTINUE, on this book's screen only. -->
-		<section class="sugg" aria-label="Might be one series">
+		<section class="sugg" aria-label={m.series_panel_might_be_one()}>
 			<div class="sugg-head">
 				<span>{m.offer_might_be_one_series()}</span>
 				<span class="dim"
@@ -1966,7 +2080,7 @@
 				{/each}
 			</div>
 			<div class="sugg-actions">
-				<button type="button" onclick={() => onreview?.()}>REVIEW →</button>
+				<button type="button" onclick={() => onreview?.()}>{m.library_review()}</button>
 				<form method="POST" action="?/dismiss" use:enhance>
 					{#each suggestion.books as b (b.seriesId)}<input
 							type="hidden"
@@ -1982,7 +2096,7 @@
 			{#snippet action()}
 				<form method="POST" action="?/undoDismiss" use:enhance>
 					<input type="hidden" name="key" value={dismissedKey} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.many_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1992,7 +2106,10 @@
 		<!-- MIGHT CONTINUE (W7): under CONTINUE, on the
 		     newcomer's own screen only. It offers; nothing joins without
 		     REVIEW's sheet and its tap, and NOT THIS never asks again. -->
-		<section class="sugg offer" aria-label="Might continue {workOffer.name}">
+		<section
+			class="sugg offer"
+			aria-label={m.series_panel_might_continue({ name: workOffer.name })}
+		>
 			<div class="sugg-head offer-head">
 				<span
 					>{m.offer_might_continue({
@@ -2003,7 +2120,7 @@
 				<span class="dim offer-why">{workOffer.reason}</span>
 			</div>
 			<div class="sugg-actions">
-				<button type="button" onclick={() => onworkreview?.()}>REVIEW →</button>
+				<button type="button" onclick={() => onworkreview?.()}>{m.library_review()}</button>
 				<form method="POST" action="?/dismissWorkOffer" use:enhance>
 					<input type="hidden" name="key" value={workOffer.key} />
 					<button type="submit" class="dim">{m.offer_not_this()}</button>
@@ -2015,7 +2132,7 @@
 			{#snippet action()}
 				<form method="POST" action="?/undoWorkOffer" use:enhance>
 					<input type="hidden" name="key" value={workOfferDismissed} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.many_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -2025,11 +2142,11 @@
 		<!-- Whenever NOT THIS was just pressed, a next show offered or not:
 		     the reload can offer the next-ranked show at once, and its UNDO
 		     must still be reachable. First, as it speaks of the answer given. -->
-		<Band title="NOT THIS · WON’T ASK AGAIN" ondismiss={dropAnswer}>
+		<Band title={m.series_panel_not_this_again()} ondismiss={dropAnswer}>
 			{#snippet action()}
 				<form method="POST" action="?/undoSeasonOffer" use:enhance>
 					<input type="hidden" name="seasonKey" value={seasonOfferDismissed} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.many_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -2037,18 +2154,26 @@
 	{#if !outline && seasonOffer}
 		<!-- MIGHT BE SEASON N (doc/WORKS.md, "A season added later"): MIGHT
 		     CONTINUE's band, for a show. Nothing merges without the sheet's tap. -->
-		<section class="sugg offer season-offer" aria-label="Might be season {seasonOffer.season}">
+		<section
+			class="sugg offer season-offer"
+			aria-label={m.series_panel_might_be_season({ n: num(seasonOffer.season) })}
+		>
 			<div class="sugg-head offer-head">
-				<span>MIGHT BE SEASON {seasonOffer.season} OF {seasonOffer.name.toUpperCase()}</span>
+				<span
+					>{m.series_panel_season_offer({
+						n: num(seasonOffer.season),
+						name: seasonOffer.name.toUpperCase()
+					})}</span
+				>
 				<span class="dim offer-why">{seasonOffer.reason}</span>
 			</div>
 			<div class="sugg-actions">
 				<button type="button" onclick={() => onseasonreview?.()}
-					>ADD AS SEASON {seasonOffer.season}</button
+					>{m.series_panel_add_as_season({ n: num(seasonOffer.season) })}</button
 				>
 				<form method="POST" action="?/dismissSeasonOffer" use:enhance>
 					<input type="hidden" name="seasonKey" value={seasonOffer.key} />
-					<button type="submit" class="dim">NOT THIS</button>
+					<button type="submit" class="dim">{m.offer_not_this()}</button>
 				</form>
 			</div>
 		</section>
@@ -2061,7 +2186,7 @@
 		<div class="kept-both">
 			<Band title={keptBothNote.title} detail={keptBothNote.detail}>
 				{#snippet action()}
-					<a href={resolve('/duplicates')}>SEE DUPLICATES →</a>
+					<a href={resolve('/duplicates')}>{m.series_panel_see_duplicates()}</a>
 				{/snippet}
 			</Band>
 		</div>
@@ -2070,19 +2195,25 @@
 		<!-- Duplicate Books 1d: the group suggestion's treatment, for a twin. -->
 		<div class="twin" role="status">
 			<div class="tw-text">
-				<div class="tw-title">SAME BOOK AS {twin.title.toUpperCase()}</div>
+				<div class="tw-title">{m.series_panel_same_book({ title: twin.title.toUpperCase() })}</div>
 				<div class="tw-meta">
-					{twin.conf === 'likely' ? 'LIKELY' : twin.conf === 'maybe' ? 'MAYBE' : 'OTHER LANGUAGE'} ·
+					{twin.conf === 'likely'
+						? m.series_panel_likely()
+						: twin.conf === 'maybe'
+							? m.dupes_conf_maybe()
+							: m.series_panel_other_language()} ·
 					{twin.pages}
 				</div>
 			</div>
 			<div class="tw-acts">
 				<form method="POST" action="?/keepBoth" use:enhance>
 					<input type="hidden" name="pair" value={twin.key} />
-					<button type="submit">KEEP BOTH</button>
+					<button type="submit">{m.dupes_keep_both()}</button>
 				</form>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-				<a href="{resolve('/duplicates')}?pair={encodeURIComponent(twin.key)}">REVIEW →</a>
+				<a href="{resolve('/duplicates')}?pair={encodeURIComponent(twin.key)}"
+					>{m.library_review()}</a
+				>
 			</div>
 		</div>
 	{/if}
@@ -2098,9 +2229,9 @@
 		/>
 		{#if row.cells.length}
 			<div class="row link-row dl-row">
-				<div class="label">{anime ? 'EPISODES' : 'CHAPTERS'}</div>
+				<div class="label">{anime ? m.links_row_episodes() : m.links_row_chapters()}</div>
 				<div class="lk">
-					<div class="lk-a">Ask the source for new ones</div>
+					<div class="lk-a">{m.series_panel_ask_source()}</div>
 					{#if downloads?.kind === 'down'}<div class="lk-b">{row.b}</div>{/if}
 				</div>
 				<div class="lcs inline">{@render dlCells(row)}</div>
@@ -2119,9 +2250,9 @@
 		<button
 			type="button"
 			class="label ask"
-			aria-label="Help: downloading"
+			aria-label={m.series_panel_help_downloading()}
 			aria-expanded={helpOpen}
-			onclick={() => (helpOpen = true)}>DOWNLOAD<HelpMark /></button
+			onclick={() => (helpOpen = true)}>{m.not_yet_download()}<HelpMark /></button
 		>
 		<div class="lk">
 			<div class="lk-a">{row.a}</div>
@@ -2181,7 +2312,7 @@
 		</form>
 	{/snippet}
 	<div class="row link-row dl-row follow-row">
-		<div class="label">FOLLOW</div>
+		<div class="label">{m.help_downloading_download_follow()}</div>
 		<div class="lk">
 			<div class="lk-a">{row.a}</div>
 			<div class="lk-b">{row.b}</div>
@@ -2193,18 +2324,18 @@
 
 {#snippet shelvesGroup()}
 	<div class="row">
-		<div class="label">SHELVES</div>
+		<div class="label">{m.dupes_f_shelves()}</div>
 		<div class="chips">
 			{#each onShelves as s (s.key)}<span class="chip">{s.name}</span>{/each}
-			{#if onShelves.length === 0}<span class="none">ON NO SHELF</span>{/if}
+			{#if onShelves.length === 0}<span class="none">{m.series_panel_no_shelf()}</span>{/if}
 		</div>
-		<button type="button" class="edit" onclick={onedit}>EDIT</button>
+		<button type="button" class="edit" onclick={onedit}>{m.edit_word()}</button>
 	</div>
 {/snippet}
 
 {#snippet tagsGroup()}
 	<div class="row top">
-		<div class="label">TAGS</div>
+		<div class="label">{m.browse_tags()}</div>
 		<div class="tags">
 			{#each groupTags as g (g.namespace)}
 				<div class="tag-line">
@@ -2225,7 +2356,7 @@
 					</span>
 				</div>
 			{/each}
-			{#if tags.groups.length === 0}<span class="none">NO TAGS</span>{/if}
+			{#if tags.groups.length === 0}<span class="none">{m.series_panel_no_tags()}</span>{/if}
 			{#if tags.more > 0}
 				<button
 					type="button"
@@ -2233,26 +2364,29 @@
 					aria-expanded={tagsOpen}
 					onclick={() => (tagsOpenOn = tagsOpen ? null : series.id)}
 				>
-					{tagsOpen ? 'LESS ↑' : `+ ${tags.more} MORE ↓`}
+					{tagsOpen ? m.downloads_less() : m.series_panel_tags_more({ n: num(tags.more) })}
 				</button>
 			{/if}
 			{#if isBookSeries(series)}
 				<div class="more">
-					FROM ITS {booksOf(series.entries).length} BOOKS · EACH KEEPS ITS OWN
+					{m.series_panel_from_books({
+						count: booksOf(series.entries).length,
+						n: num(booksOf(series.entries).length)
+					})}
 				</div>
 			{/if}
 		</div>
-		<button type="button" class="edit" onclick={onedit}>EDIT</button>
+		<button type="button" class="edit" onclick={onedit}>{m.edit_word()}</button>
 	</div>
 {/snippet}
 
 {#snippet aboutGroup()}
 	<div class="row top">
-		<div class="label">ABOUT</div>
+		<div class="label">{m.downloads_preview_about()}</div>
 		<div class="about">
 			<p class:open={aboutOpen}>{series.description}</p>
 			<button type="button" class="more" onclick={() => (aboutOpen = !aboutOpen)}>
-				{aboutOpen ? 'LESS ↑' : 'MORE ↓'}
+				{aboutOpen ? m.downloads_less() : m.opds_more()}
 			</button>
 		</div>
 	</div>
@@ -2286,17 +2420,19 @@
 		class:ring={ringDownload && !detailsShown}
 		aria-expanded={detailsShown}
 		aria-controls="series-details"
-		aria-label={!detailsShown && detailsState.state ? `DETAILS · ${detailsState.state}` : 'DETAILS'}
+		aria-label={!detailsShown && detailsState.state
+			? `${m.series_panel_details()} · ${detailsState.state}`
+			: m.series_panel_details()}
 		data-row="details"
 		onclick={toggleDetails}
 	>
-		<span class="label">DETAILS</span>
+		<span class="label">{m.series_panel_details()}</span>
 		<span class="dt">
 			{#if !detailsShown && detailsState.state}<span class="dt-state">{detailsState.state}</span
 				>{/if}
 			<span class="dt-names dt-all">{namesLine(detailsState.names)}</span>
 		</span>
-		<span class="dt-go">{detailsShown ? 'HIDE ↑' : 'SHOW ↓'}</span>
+		<span class="dt-go">{detailsShown ? m.browse_recent_hide() : m.browse_recent_show()}</span>
 		{#if !detailsShown && detailsState.bar !== null}
 			<span class="dt-bar" aria-hidden="true"
 				><span style:width="{Math.round(detailsState.bar * 100)}%"></span></span
@@ -2342,12 +2478,18 @@
 			title: e.title,
 			detail: [
 				editions.read
-					? 'READ'
+					? m.series_panel_read_done()
 					: editions.at === null
-						? `${e.pages} PAGES`
-						: `P. ${(e.base ? editions.at : baseToEdition(e.rows, editions.at).page) + 1} OF ${e.pages}`,
-				`RATING ${series.rating}`,
-				`${series.collections.length} SHEL${series.collections.length === 1 ? 'F' : 'VES'}`
+						? m.series_panel_pages({ count: e.pages, n: num(e.pages) })
+						: m.series_panel_page_of({
+								at: num((e.base ? editions.at : baseToEdition(e.rows, editions.at).page) + 1),
+								of: num(e.pages)
+							}),
+				m.series_panel_rating({ rating: String(series.rating) }),
+				m.edit_shelves({
+					count: series.collections.length,
+					n: num(series.collections.length)
+				})
 			].join(' · ')
 		}))}
 		onclose={() => (unfolding = false)}
@@ -2357,25 +2499,29 @@
 {#if work && workSheet}
 	<!-- The WORK row's sheet (W5; Work-Row B3): OPEN, MOVE ↑ ↓, TAKE OUT. A long
 	     press, MENU or a held OK opens it, the same event as every long press. -->
-	<Sheet open onclose={() => (workSheet = false)} label="{work.name} · WORK">
+	<Sheet
+		open
+		onclose={() => (workSheet = false)}
+		label={m.series_panel_work_of({ name: work.name })}
+	>
 		<div class="sh-head">
 			<div class="sh-title">
-				<div class="t">{work.name.toUpperCase()} · WORK</div>
+				<div class="t">{m.series_panel_work_of({ name: work.name.toUpperCase() })}</div>
 				<div class="s">{partWords(work.part, work.of, work.partial)}</div>
 			</div>
 		</div>
 		<div class="prow">
-			<div class="label">OPEN</div>
+			<div class="label">{m.tv_servers_open()}</div>
 			<div class="lk">
-				<div class="lk-a">The Work's screen</div>
+				<div class="lk-a">{m.series_panel_work_screen()}</div>
 			</div>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() builds the Work's URL -->
 			<a class="lc" href={resolve('/work/[id]', { id: String(work.id) })}>→</a>
 		</div>
 		<form method="POST" action="?/moveWork" use:enhance={workAfter(false)} class="prow">
-			<div class="label">MOVE</div>
+			<div class="label">{m.series_panel_move_word()}</div>
 			<div class="lk">
-				<div class="lk-a">Earlier or later in the run</div>
+				<div class="lk-a">{m.series_panel_earlier_later()}</div>
 			</div>
 			<!-- The Work this sheet was drawn on, not whatever holds its id now. -->
 			<input type="hidden" name="made" value={work.createdAt} />
@@ -2383,13 +2529,13 @@
 			<button type="submit" name="dir" value="down" class="lc" disabled={!work.next}>↓</button>
 		</form>
 		<form method="POST" action="?/takeOutWork" use:enhance={workAfter(true)} class="prow">
-			<div class="label">TAKE OUT</div>
+			<div class="label">{m.library_hide_take_out()}</div>
 			<div class="lk">
-				<div class="lk-a">Out of the Work</div>
-				<div class="lk-b">A SERIES ON ITS OWN AGAIN · UNDO</div>
+				<div class="lk-a">{m.series_panel_out_of_work()}</div>
+				<div class="lk-b">{m.series_panel_own_again_undo()}</div>
 			</div>
 			<input type="hidden" name="made" value={work.createdAt} />
-			<button type="submit" class="lc">TAKE OUT</button>
+			<button type="submit" class="lc">{m.library_hide_take_out()}</button>
 		</form>
 	</Sheet>
 {/if}
@@ -2407,14 +2553,14 @@
 	</form>
 	<KeepSheet
 		open={hidingKept}
-		title="HIDE {series.title.toUpperCase()}?"
+		title={m.series_panel_hide_title({ title: series.title.toUpperCase() })}
 		lines={[
 			{ t: keptLine, strong: true },
 			{ t: m.keep_hide_others() },
 			{ t: m.keep_hide_nothing() }
 		]}
 		right={{
-			label: 'HIDE',
+			label: m.library_sheet_hide(),
 			onclick: () => {
 				hidingKept = false;
 				hideKeptForm?.requestSubmit();
@@ -2427,8 +2573,8 @@
 {#if work && hiding}
 	<HideSheet
 		open
-		title="HIDE {series.title.toUpperCase()}?"
-		detail="IT'S PART {work.part} OF {work.name.toUpperCase()}"
+		title={m.series_panel_hide_title({ title: series.title.toUpperCase() })}
+		detail={m.series_panel_part_of({ part: num(work.part), name: work.name.toUpperCase() })}
 		{keptLine}
 		ids={[String(series.id)]}
 		wholeCount={wholeKnown ? work.of : undefined}

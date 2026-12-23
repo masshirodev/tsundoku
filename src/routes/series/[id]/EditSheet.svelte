@@ -3,6 +3,7 @@
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { parseTag, type SeriesEntry, type SeriesPage, type SeriesTag } from '$lib/library/series';
 	import { count } from '$lib/library/labels';
+	import { m } from '$lib/paraglide/messages';
 	import type { Shelf } from '$lib/library/types';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { page } from '$app/state';
@@ -142,15 +143,21 @@
 			settled(update);
 </script>
 
-<Sheet {open} {onclose} label={book ? 'Book tags' : 'Shelves and tags'}>
+<Sheet {open} {onclose} label={book ? m.series_tags_book_label() : m.series_tags_label()}>
 	<div class="head sheet-head">
 		<div class="h-title">
-			{book ? `TAGS · ${(book.title || book.label).toUpperCase()}` : 'SHELVES & TAGS'}
+			{book
+				? m.series_tags_book_title({ title: (book.title || book.label).toUpperCase() })
+				: m.series_tags_title()}
 		</div>
-		<button type="button" class="done" onclick={onclose}>DONE</button>
+		<button type="button" class="done" onclick={onclose}>{m.series_tags_done()}</button>
 	</div>
 	{#if !book}
-		<div class="label"><span>SHELVES</span><span>IN {onCount} · YOUR ORDER</span></div>
+		<div class="label">
+			<span>{m.series_tags_shelves()}</span><span
+				>{m.series_tags_on_shelves({ n: count(onCount) })}</span
+			>
+		</div>
 		<ul class="shelves">
 			{#each collections as c (c.key)}
 				{@const on = shownOn.has(Number(c.key.slice(2)))}
@@ -179,22 +186,24 @@
 						<input
 							name="name"
 							bind:value={newShelf}
-							placeholder="Shelf name"
-							aria-label="New shelf name"
+							placeholder={m.series_tags_shelf_name()}
+							aria-label={m.series_tags_new_shelf_name()}
 							autofocus
 						/>
-						<button type="submit" disabled={newShelf.trim() === ''}>ADD</button>
+						<button type="submit" disabled={newShelf.trim() === ''}>{m.series_tags_add()}</button>
 					</form>
 				{:else}
 					<button type="button" class="shelf add" onclick={() => (naming = true)}
-						>+ NEW SHELF</button
+						>{m.series_tags_new_shelf()}</button
 					>
 				{/if}
 			</li>
 		</ul>
 	{/if}
 
-	<div class="label tags-label"><span>TAGS</span><span>{tags.length}</span></div>
+	<div class="label tags-label">
+		<span>{m.series_tags_tags()}</span><span>{count(tags.length)}</span>
+	</div>
 	<form method="POST" action={book ? '?/bookTag' : '?/tag'} use:enhance={reset} class="tag-form">
 		{#if book}<input type="hidden" name="entry" value={book.id} />{/if}
 		<label class="field">
@@ -203,8 +212,8 @@
 				name="tag"
 				bind:value={tagText}
 				onkeydown={enterAdds}
-				placeholder="namespace:value"
-				aria-label="Add a tag, as namespace:value"
+				placeholder={m.series_tags_placeholder()}
+				aria-label={m.series_tags_add_label()}
 				autocomplete="off"
 				autocapitalize="off"
 				spellcheck="false"
@@ -217,7 +226,7 @@
 						<button type="submit" name="pick" value="{s.namespace}:{s.value}" disabled={s.onThis}>
 							<span class="dim">{s.namespace || 'tag'}</span>
 							<span class="v">{s.value}</span>
-							<span class="dim">{s.onThis ? '✓ ON THIS' : count(s.count)}</span>
+							<span class="dim">{s.onThis ? m.series_tags_on_this() : count(s.count)}</span>
 						</button>
 					</li>
 				{/each}
@@ -242,7 +251,10 @@
 							<input type="hidden" name="namespace" value={ns} />
 							<input type="hidden" name="value" value={v} />
 							<span>{v}</span>
-							<button type="submit" aria-label="Remove {ns ? `${ns}:` : ''}{v}">✕</button>
+							<button
+								type="submit"
+								aria-label={m.series_tags_remove({ tag: `${ns ? `${ns}:` : ''}${v}` })}>✕</button
+							>
 						</form>
 					{/each}
 				</div>

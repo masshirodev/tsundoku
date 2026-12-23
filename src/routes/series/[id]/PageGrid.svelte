@@ -33,6 +33,8 @@
 	import type { BookEditions } from '$lib/server/editions';
 	import { baseToEdition } from '$lib/library/editions';
 	import ExtrasList from './ExtrasList.svelte';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * A doujin reads as a book, so its contents are its pages rather than a
@@ -104,17 +106,21 @@
 			? '0'
 			: opening
 				? [
-						pages,
+						num(pages),
 						opening.code,
-						book.readAt !== null ? 'READ' : current > 0 ? `AT P. ${current}` : ''
+						book.readAt !== null
+							? m.series_pages_read()
+							: current > 0
+								? m.series_pages_at({ page: num(current) })
+								: ''
 					]
 						.filter(Boolean)
 						.join(' · ')
 				: book.readAt !== null
-					? `${pages} · READ`
+					? m.series_pages_count_read({ pages: num(pages) })
 					: current > 0
-						? `${pages} · LAST OPENED P. ${current}`
-						: String(pages)
+						? m.series_pages_last_opened({ pages: num(pages), page: num(current) })
+						: num(pages)
 	);
 
 	// ---- the page menu: long-press a cell ----------------------------------
@@ -247,12 +253,12 @@
 		};
 	}
 	async function choose(row: MenuRow) {
-		const m = menu;
-		if (!m || !book) return;
+		const at = menu;
+		if (!at || !book) return;
 		const b: CoverBody = { entryId: book.id };
-		if (row.target !== 'series') b.book = row.isThis ? null : m.page;
-		if (row.target !== 'book') b.series = row.isThis ? null : { entry: book.id, page: m.page };
-		const text = bandFor(row, m.page, only ? book.title || book.label : series.title);
+		if (row.target !== 'series') b.book = row.isThis ? null : at.page;
+		if (row.target !== 'book') b.series = row.isThis ? null : { entry: book.id, page: at.page };
+		const text = bandFor(row, at.page, only ? book.title || book.label : series.title);
 		menu = null;
 		const takeBack = applyLocal(b);
 		const { was, queued } = await post(b);
@@ -267,8 +273,13 @@
 				coverBand(
 					b,
 					{
-						what: `${row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER'} NOT SAVED`,
-						putBackLabel: 'PUT BACK'
+						what:
+							row.target === 'book'
+								? m.series_pages_book_cover_not_saved()
+								: row.target === 'series'
+									? m.series_pages_series_cover_not_saved()
+									: m.series_pages_cover_not_saved(),
+						putBackLabel: m.save_put_back()
 					},
 					takeBack,
 					queued
@@ -298,20 +309,25 @@
 			return;
 		}
 		saves.fail(
-			coverBand(u, { what: 'COVER NOT PUT BACK', putBackLabel: 'LEAVE IT' }, takeBack, queued)
+			coverBand(
+				u,
+				{ what: m.series_pages_cover_not_put_back(), putBackLabel: m.series_pages_leave_it() },
+				takeBack,
+				queued
+			)
 		);
 	}
 </script>
 
-<section class="list" aria-label="Pages">
+<section class="list" aria-label={m.series_pages_label()}>
 	<div class="head">
-		<span>01 — PAGES</span>
+		<span>01 — {m.series_pages_head()}</span>
 		<span>{countLabel}</span>
 	</div>
 	{#if band}
 		<Band title={band.title} detail={band.detail} ondismiss={() => (band = null)}>
 			{#snippet action()}
-				<button type="button" onclick={undoBand}>UNDO</button>
+				<button type="button" onclick={undoBand}>{m.series_pages_undo()}</button>
 			{/snippet}
 		</Band>
 	{/if}
@@ -319,12 +335,14 @@
 		<div class="book-offer">
 			{#if readOnline}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves -->
-				<a class="cell" href={readHref(offered.id)}>▶ READ ONLINE</a>
+				<a class="cell" href={readHref(offered.id)}>{m.series_pages_read_online()}</a>
 			{/if}
 			{#if act}
 				<form method="POST" action="?/download" use:enhance>
 					<input type="hidden" name="entry" value={offered.id} />
-					<button type="submit" class="cell">{act === 'retry' ? 'RETRY' : 'DOWNLOAD'}</button>
+					<button type="submit" class="cell"
+						>{act === 'retry' ? m.series_pages_retry() : m.series_pages_download()}</button
+					>
 				</form>
 			{/if}
 		</div>
@@ -339,7 +357,7 @@
 				aria-current={n === current ? 'page' : undefined}
 				data-cell={i}
 			>
-				{#if coverPageShown === i}<span class="is-cover">COVER</span>{/if}
+				{#if coverPageShown === i}<span class="is-cover">{m.series_pages_cover()}</span>{/if}
 				{#if book?.available}
 					<img
 						class="thumb"
@@ -353,7 +371,7 @@
 					<a
 						class="open"
 						href={readHref(book.id, n)}
-						aria-label="Read from page {n}"
+						aria-label={m.series_pages_read_from({ n: num(n) })}
 						use:longpress={() => {
 							// An edition's page isn't a cover the book can wear (doc/EDITIONS.md).
 							if (opening && !opening.base) return;
@@ -364,7 +382,9 @@
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				{/if}
 				<span class="n" class:only={onlyHere.has(n)}
-					>{onlyHere.has(n) ? `${n} · ${opening?.code} ONLY` : n}</span
+					>{onlyHere.has(n)
+						? m.series_pages_only({ n: num(n), code: opening?.code ?? '' })
+						: num(n)}</span
 				>
 			</li>
 		{/each}

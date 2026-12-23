@@ -1,5 +1,6 @@
 import { kindUnit, moveKindOf, type Kind, type MoveKind } from '$lib/library/kinds';
 import { movesVideo } from '$lib/library/move';
+import { kindName } from '$lib/i18n/kinds';
 
 /*
  * The words MOVE's screens print for a series' kind (doc/MOVE.md), asked of
@@ -14,6 +15,10 @@ export const searchedSources = (kind: Kind): MoveKind => moveKindOf(kind);
 /** What the MOVED band counts: EPISODE on video, CHAPTER on everything else (a novel's too). */
 export const movedUnit = (kind: Kind): string => kindUnit(moveKindOf(kind)).long;
 
-/** The comparison head's kind: ANIME for a video move, else the series' own kind. */
+/**
+ * The comparison head's kind: ANIME for a video move, else the series' own
+ * kind. Drawn, never compared, so it is the kind's name in the reader's
+ * language (doc/I18N.md); in English it is the kind's name in capitals.
+ */
 export const comparedKind = (move: MoveKind, kind: Kind): string =>
-	movesVideo(move) ? 'ANIME' : kind.toUpperCase();
+	kindName(movesVideo(move) ? 'anime' : kind);

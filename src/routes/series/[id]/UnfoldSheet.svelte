@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * UNFOLD INTO 2 BOOKS (doc/EDITIONS.md): a folded book back
@@ -23,15 +24,12 @@
 	let busy = $state(false);
 </script>
 
-<Sheet {open} {onclose} label="Unfold into {lines.length} books">
+<Sheet {open} {onclose} label={m.unfold_label({ count: String(lines.length) })}>
 	<div class="head sheet-head">
-		<span class="h">UNFOLD INTO {lines.length} BOOKS</span>
-		<button type="button" class="x" aria-label="Close" onclick={onclose}>✕</button>
+		<span class="h">{m.unfold_head({ count: String(lines.length) })}</span>
+		<button type="button" class="x" aria-label={m.chrome_close()} onclick={onclose}>✕</button>
 	</div>
-	<p class="lead">
-		Each edition becomes a book of its own again, at the page this book is at. Rating, FAV and
-		shelves go to both. Nothing is deleted.
-	</p>
+	<p class="lead">{m.unfold_lead()}</p>
 	<ul class="eds">
 		{#each lines as l (l.code)}
 			<li>
@@ -40,7 +38,7 @@
 			</li>
 		{/each}
 	</ul>
-	<p class="note">THE DUPLICATES REVIEW WON’T OFFER THEM AGAIN</p>
+	<p class="note">{m.unfold_note()}</p>
 	<form
 		method="POST"
 		action="?/unfold"
@@ -54,8 +52,10 @@
 			};
 		}}
 	>
-		<button type="button" onclick={onclose} disabled={busy}>CANCEL</button>
-		<button type="submit" class="go" disabled={busy}>{busy ? 'WORKING' : 'UNFOLD'}</button>
+		<button type="button" onclick={onclose} disabled={busy}>{m.chrome_cancel()}</button>
+		<button type="submit" class="go" disabled={busy}
+			>{busy ? m.chrome_working() : m.unfold_go()}</button
+		>
 	</form>
 </Sheet>
 

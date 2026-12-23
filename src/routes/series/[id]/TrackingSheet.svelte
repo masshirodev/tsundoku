@@ -7,6 +7,9 @@
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { anilistUrl, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
 	import { kindUnit } from '$lib/library/kinds';
+	import { unitWord } from '$lib/i18n/kinds';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 	import type { Kind } from '$lib/library/types';
 	import { ago, clock, SERVICE_NAME, STATUSES, statusLabel } from '$lib/library/tracking';
 	import { ranobeLines } from '$lib/library/ranobe';
@@ -138,7 +141,7 @@
 					entry.anilistId ? `ANILIST ${entry.anilistId}` : '',
 					entry.malId ? `MAL ${entry.malId}` : '',
 					entryWords(entry.format, entry.country),
-					entry.episodes ? `${entry.episodes} EP.` : '',
+					entry.episodes ? m.series_lists_episodes({ n: num(entry.episodes) }) : '',
 					entry.year ? String(entry.year) : ''
 				]
 					.filter(Boolean)
@@ -162,28 +165,27 @@
 	// ---- STATUS and PROGRESS ------------------------------------------------------
 	/** Sends nothing: hidden, cover-only, the wrong kind, or a kind AniList doesn't track. */
 	const untracked = $derived.by(() => {
-		if (!tracking || !entry) return 'NOT LINKED · NOTHING TO SET';
-		if (tracking.hidden) return 'NOTHING SENT · HIDDEN SERIES STAY OFF EVERY LIST';
-		if (st ? st.wrongKind : link?.linked?.wrongKind)
-			return 'LINKED TO THE WRONG KIND · NOTHING SENT';
-		if (st ? st.coverOnly : tracking.coverOnly) return 'COVER AND DETAILS ONLY · NEVER TRACKED';
+		if (!tracking || !entry) return m.series_tracking_nothing_to_set();
+		if (tracking.hidden) return m.series_lists_hidden_off_lists();
+		if (st ? st.wrongKind : link?.linked?.wrongKind) return m.series_lists_wrong_kind();
+		if (st ? st.coverOnly : tracking.coverOnly) return m.series_lists_cover_only();
 		if (!tracking.catalogueTracks)
 			return ranobe?.configured
-				? 'COVER AND DETAILS · TRACKED ON RANOBE'
-				: 'COVER AND DETAILS · NOT TRACKED HERE';
+				? m.series_lists_tracked_on_ranobe()
+				: m.series_lists_not_tracked_here();
 		return null;
 	});
 	const signed = $derived(
 		facts
 			.filter((f) => f.linked && f.signedIn)
 			.map((f) => SERVICE_NAME[f.service])
-			.join(' AND ')
+			.join(` ${m.many_and()} `)
 	);
 	const linkedNames = $derived(
 		facts
 			.filter((f) => f.linked)
 			.map((f) => SERVICE_NAME[f.service])
-			.join(' AND ')
+			.join(` ${m.many_and()} `)
 	);
 	const statusKey = $derived(saveKeys.tracking(seriesId, anime ? seasonNo : null));
 	const statusWaits = $derived(saves.waitingValue(statusKey)?.status ?? null);
@@ -213,7 +215,11 @@
 		};
 	};
 	/** "EP." on an anime's season, "CH." on a comic: the registry's unit. */
-	const unit = $derived(`${kindUnit(anime ? kind : (link?.linked?.kind ?? kind)).short}.`);
+	const unit = $derived(
+		`${unitWord(kindUnit(anime ? kind : (link?.linked?.kind ?? kind)).short)}.`
+	);
+	/** "EP." in the reader's language, for a season's own words. */
+	const ep = $derived(`${unitWord('EP')}.`);
 	const rows = $derived(
 		facts
 			.filter((f) => f.linked)
@@ -227,18 +233,18 @@
 					service: f.service,
 					a: f.state
 						? [
-								f.state.progress ? `${unit} ${f.state.progress}` : 'NOT STARTED',
-								of ? `OF ${of}` : '',
+								f.state.progress ? `${unit} ${f.state.progress}` : m.series_tracking_not_started(),
+								of ? m.series_tracking_of({ total: of }) : '',
 								f.state.score ? String(Math.round(f.state.score)) : ''
 							]
 								.filter(Boolean)
 								.join(' · ')
-						: 'NOT ON YOUR LIST',
+						: m.series_lists_not_on_list(),
 					b: !f.signedIn
-						? 'NOT SIGNED IN'
+						? m.cloud_not_signed_in()
 						: f === mainList(facts)
-							? 'SIGNED IN · MAIN LIST'
-							: 'SIGNED IN',
+							? m.series_tracking_signed_in_main()
+							: m.series_tracking_signed_in(),
 					href:
 						f.service === 'anilist'
 							? anilistUrl(media, entry?.entryKind ?? kind)
@@ -248,12 +254,13 @@
 	);
 	/** The season's own short word under its tab: "COMPLETED", "EP. 8 / 24", "NOT LINKED". */
 	function tabWord(t: SeasonTrack | undefined, row: SeasonRow): string {
-		if (!row.link) return 'NOT LINKED';
+		if (!row.link) return m.series_tracking_tab_not_linked();
 		const main = t ? listState(t.facts) : null;
-		if (!main) return 'NOT LISTED';
+		if (!main) return m.series_lists_not_listed();
+		// The English status is compared below; it is tracking.ts' word, drawn as it is.
 		const label = statusLabel(main.status ?? 'reading', true);
 		const of = t?.facts.find((f) => f.linked)?.of ?? null;
-		const where = main.progress > 0 ? `EP. ${main.progress}${of ? ` / ${of}` : ''}` : '';
+		const where = main.progress > 0 ? `${ep} ${main.progress}${of ? ` / ${of}` : ''}` : '';
 		return label === 'COMPLETED' ? label : where || label;
 	}
 
@@ -265,12 +272,12 @@
 	const rnbWord = $derived(
 		ranobe?.facts.remote?.status
 			? ranobe.facts.remote.status.replace(/_/g, ' ').toUpperCase()
-			: 'NOT IN YOUR LIBRARY YET'
+			: m.series_tracking_not_in_library()
 	);
 	const rnbScope = $derived(
 		(seasons?.length ?? 0) > 1
-			? `ONE ENTRY FOR ALL ${seasons!.length} SEASONS`
-			: 'ONE FOR THE SERIES'
+			? m.series_lists_one_entry_all({ count: seasons!.length, n: num(seasons!.length) })
+			: m.series_tracking_one_for_series()
 	);
 	const title = $derived(
 		rnb
@@ -281,15 +288,15 @@
 	);
 </script>
 
-<Sheet {open} {onclose} label="Tracking">
+<Sheet {open} {onclose} label={m.series_tracking_label()}>
 	<div class="head sheet-head">
 		<div class="ti">{title}</div>
-		<button type="button" class="done" onclick={onclose}>DONE</button>
+		<button type="button" class="done" onclick={onclose}>{m.browse_done()}</button>
 	</div>
 
 	{#if rnb && ranobe}
 		<div class="sl">
-			<div>ENTRY</div>
+			<div>{m.series_tracking_entry()}</div>
 			<div class="r">{rnbScope}</div>
 		</div>
 		<div class="blk">
@@ -303,26 +310,27 @@
 						>RANOBE ↗</a
 					>
 					{#if offline}
-						<span class="c dim" aria-disabled="true">CHANGE</span>
-						<span class="c dim" aria-disabled="true">UNLINK</span>
+						<span class="c dim" aria-disabled="true">{m.folder_change()}</span>
+						<span class="c dim" aria-disabled="true">{m.links_unlink()}</span>
 					{:else}
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-						<a class="c" href="{linksHref}?series={seriesId}&service=ranobe">CHANGE</a>
+						<a class="c" href="{linksHref}?series={seriesId}&service=ranobe">{m.folder_change()}</a>
 						<form method="POST" action="?/unlinkRanobe" use:enhance class="cf">
-							<button type="submit" class="c">UNLINK</button>
+							<button type="submit" class="c">{m.links_unlink()}</button>
 						</form>
 					{/if}
 				</div>
 			{:else}
-				<div class="ent"><div class="t mu">Not on Ranobe</div></div>
+				<div class="ent"><div class="t mu">{m.series_lists_title_not_on_ranobe()}</div></div>
 			{/if}
 		</div>
-		<div class="sl"><div>STATUS</div></div>
+		<div class="sl"><div>{m.edit_fact_status()}</div></div>
 		<div class="note">
-			<b>{rnbWord} · WORKED OUT FROM WHAT YOU READ</b> THE RATING ROW AND FAV ARE WHAT RANOBE GETS.
+			<b>{m.series_tracking_worked_out({ word: rnbWord })}</b>
+			{m.series_tracking_ranobe_gets()}
 		</div>
 		{#if rnbTrack}
-			<div class="sl"><div>PROGRESS</div></div>
+			<div class="sl"><div>{m.library_sort_progress()}</div></div>
 			<div class="blk">
 				<div class="pr">
 					<div class="k">RANOBE</div>
@@ -334,20 +342,20 @@
 			</div>
 		{/if}
 		<div class="note">
-			UNLINK IS A DECISION: NO PASS LINKS IT AGAIN, AND WHAT WAS SENT STAYS ON RANOBE.
+			{m.series_tracking_unlink_decision()}
 		</div>
 	{:else}
 		{#if tabbed && seasons}
 			<!-- One season at a time (Track Calls, question 2): a tab each, opening on the
 			     line EDIT was pressed on. The tab's own word says where that season is. -->
 			<div class="sl">
-				<div>SEASON</div>
-				<div class="r">OPENED ON THE ONE YOU PICKED</div>
+				<div>{m.series_tracking_season()}</div>
+				<div class="r">{m.series_tracking_opened_on()}</div>
 			</div>
 			<div
 				class="tabs"
 				role="tablist"
-				aria-label="Season"
+				aria-label={m.series_tracking_season_aria()}
 				style:grid-template-columns="repeat({seasons.length}, minmax(0, 1fr))"
 			>
 				{#each seasons as row (row.season)}
@@ -372,7 +380,7 @@
 		{/if}
 
 		<div class="sl">
-			<div>ENTRY</div>
+			<div>{m.series_tracking_entry()}</div>
 			<div class="r">{entry ? viaLabel(entry.via) : ''}</div>
 		</div>
 		<div class="blk">
@@ -384,15 +392,15 @@
 				<div class="cells">
 					{#if openHref}
 						<a class="c" href={openHref} target="_blank" rel="noopener noreferrer external"
-							>OPEN ↗</a
+							>{m.links_open()}</a
 						>
 					{/if}
 					{#if offline}
-						<span class="c dim" aria-disabled="true">CHANGE</span>
-						<span class="c dim" aria-disabled="true">UNLINK</span>
+						<span class="c dim" aria-disabled="true">{m.folder_change()}</span>
+						<span class="c dim" aria-disabled="true">{m.links_unlink()}</span>
 					{:else}
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-						<a class="c" href={findHref}>CHANGE</a>
+						<a class="c" href={findHref}>{m.folder_change()}</a>
 						<!-- The sheet closes on UNLINK, so the band's UNDO is in sight. -->
 						<form
 							method="POST"
@@ -408,30 +416,34 @@
 								<!-- The season the tab is on; a show of one season names none, and its UNLINK takes every part. -->
 								<input type="hidden" name="season" value={seasonNo} />
 							{/if}
-							<button type="submit" class="c">UNLINK</button>
+							<button type="submit" class="c">{m.links_unlink()}</button>
 						</form>
 					{/if}
 				</div>
 			{:else}
-				<div class="ent"><div class="t mu">Not linked</div></div>
+				<div class="ent"><div class="t mu">{m.series_lists_title_not_linked()}</div></div>
 				<div class="cells">
 					{#if offline}
-						<span class="c dim" aria-disabled="true">FIND</span>
+						<span class="c dim" aria-disabled="true">{m.series_lists_find()}</span>
 					{:else}
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-						<a class="c" href={findHref}>FIND</a>
+						<a class="c" href={findHref}>{m.series_lists_find()}</a>
 					{/if}
 				</div>
 			{/if}
 		</div>
 
 		{#if untracked}
-			<div class="sl"><div>STATUS</div></div>
+			<div class="sl"><div>{m.edit_fact_status()}</div></div>
 			<div class="note">{untracked}</div>
 		{:else}
 			<div class="sl">
-				<div>STATUS</div>
-				<div class="r">{signed ? `GOES TO ${signed} · A TAP SENDS IT` : 'NOTHING SIGNED IN'}</div>
+				<div>{m.edit_fact_status()}</div>
+				<div class="r">
+					{signed
+						? m.series_tracking_goes_to({ names: signed })
+						: m.series_tracking_nothing_signed_in()}
+				</div>
 			</div>
 			{#if signed}
 				<form method="POST" action="?/tracking" use:enhance={statusSent} class="sts">
@@ -455,17 +467,27 @@
 					{/each}
 				</form>
 			{:else}
-				<div class="note">SIGN IN ON SETTINGS, 06 — CATALOGUES, AND A TAP HERE SENDS IT.</div>
+				<div class="note">
+					{m.series_tracking_sign_in_first({
+						settings: m.name_settings(),
+						catalogues: m.settings_s_catalogues()
+					})}
+				</div>
 			{/if}
 
 			<div class="sl">
-				<div>PROGRESS</div>
+				<div>{m.library_sort_progress()}</div>
 				<div class="r">
 					{anime
-						? [words.subject, st && st.parts.length > 1 ? 'IN EACH PART' : 'FROM YOUR WATCHING']
+						? [
+								words.subject,
+								st && st.parts.length > 1
+									? m.series_tracking_in_each_part()
+									: m.series_tracking_from_watching()
+							]
 								.filter(Boolean)
 								.join(' ')
-						: 'FROM YOUR READING'}
+						: m.series_tracking_from_reading()}
 				</div>
 			</div>
 			<div class="blk">
@@ -473,20 +495,28 @@
 					<div class="pr">
 						<div class="k">{SERVICE_NAME[r.service]}</div>
 						<div class="v"><span>{r.a}</span><span class="d">{r.b}</span></div>
-						<a class="o" href={r.href} target="_blank" rel="noopener noreferrer external">OPEN ↗</a>
+						<a class="o" href={r.href} target="_blank" rel="noopener noreferrer external"
+							>{m.links_open()}</a
+						>
 					</div>
 				{/each}
 				{#if st && st.other}
 					<!-- The season's other part is named, so a part completed at EP. 12 reads as
 					     expected beside the one being watched (Track Calls, "question 3"). -->
 					<div class="pr">
-						<div class="k">PART {st.other.part}</div>
+						<div class="k">{m.series_lists_part({ part: st.other.part })}</div>
 						<div class="v">
 							<span>
 								{[
-									st.other.state ? statusLabel(st.other.state, true) : 'NOT LISTED',
+									st.other.state ? statusLabel(st.other.state, true) : m.series_lists_not_listed(),
 									st.other.progress > 0
-										? `EP. ${st.other.progress}${st.other.of ? ` OF ${st.other.of}` : ''}`
+										? st.other.of
+											? m.series_lists_progress_of({
+													unit: ep,
+													progress: st.other.progress,
+													total: st.other.of
+												})
+											: `${ep} ${st.other.progress}`
 										: ''
 								]
 									.filter(Boolean)
@@ -500,24 +530,18 @@
 			<div class="note">
 				{#if anime}
 					<p>
-						A CHANGE HERE GOES TO {words.scope}{tabbed ? '. THE OTHER SEASONS KEEP THEIRS.' : '.'}
+						{tabbed
+							? m.series_tracking_change_goes_tabbed({ scope: words.scope })
+							: m.series_tracking_change_goes({ scope: words.scope })}
 					</p>
+					<p>{m.series_tracking_season_sends()}</p>
 					<p>
-						A SEASON’S FIRST EPISODE WATCHED SENDS WATCHING, ITS LAST SENDS COMPLETED. ON HOLD AND
-						DROPPED ARE YOURS AND STAY: ONLY THE EPISODE GOES.
-					</p>
-					<p>
-						YOUR RATING IS THE SCORE THE SEASON BEING WATCHED GETS{tabbed
-							? '. EACH OTHER SEASON KEEPS THE SCORE ANILIST HAS FOR IT.'
-							: '.'}
+						{tabbed ? m.series_tracking_rating_season_tabbed() : m.series_tracking_rating_season()}
 					</p>
 				{:else}
-					<p>A CHANGE HERE GOES TO BOTH CATALOGUES.</p>
-					<p>
-						THE CHAPTER ONLY MOVES FORWARD. A LOWER ONE IS NEVER SENT, SO MIHON ON THE PHONE CAN BE
-						AHEAD.
-					</p>
-					<p>YOUR RATING IS THE SCORE BOTH CATALOGUES GET: SET IT IN THE RATING ROW.</p>
+					<p>{m.series_tracking_change_goes({ scope: m.series_lists_scope_both() })}</p>
+					<p>{m.series_tracking_chapter_forward()}</p>
+					<p>{m.series_tracking_rating_both()}</p>
 				{/if}
 			</div>
 		{/if}

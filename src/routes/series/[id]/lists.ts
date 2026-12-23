@@ -9,14 +9,16 @@
  * component only draws. No database, no network, no Svelte.
  */
 
+import { m } from '$lib/paraglide/messages';
 import { SERVER_OUT } from '$lib/web/words';
+import { kindName, unitWord } from '$lib/i18n/kinds';
+import { num } from '$lib/i18n/format';
 import { mayLeave, type PrivacyFacts } from '$lib/cache/privacy';
 import { kindFacts, kindUnit } from '$lib/library/kinds';
 import { anilistUrl, isAnime, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
 import { partsLabel, seasonPlan } from '$lib/library/anime';
 import {
 	ago,
-	agoLine,
 	clock,
 	listState,
 	mainList,
@@ -81,6 +83,8 @@ export type Line = {
 	small: boolean;
 	meta: string;
 	states: StateLine[];
+	/** What its states say was sent (`CH. 214`), for DETAILS' folded line, so it is never read back from the words. */
+	sent?: string;
 	cells: Cell[];
 	/** Ranobe's line under an anime's seasons: a rule above it. */
 	under: boolean;
@@ -146,11 +150,12 @@ const sortCells = (cells: Cell[]) =>
  * Why a NEVER TRACKED series' line sends nothing: the switch is its
  * source's, set on that source's settings page, so it is said on every line
  * that has a catalogue behind it instead of a send that would not happen.
- * One spelling, so the panel's row and its spec cannot drift apart.
+ * The English spelling, which the spec compares the row with; the line itself
+ * draws `series_lists_never_tracked_why`, whose English is this.
  */
 export const NEVER_TRACKED_WHY = 'NOTHING SENT · ITS SOURCE IS NEVER TRACKED';
 const neverTrackedLine = (): StateLine => ({
-	l: NEVER_TRACKED_WHY,
+	l: m.series_lists_never_tracked_why(),
 	r: '',
 	quiet: true,
 	alert: false
@@ -198,7 +203,8 @@ export const entryWords = (
  * one ANILIST line); season 0 beside numbered seasons is the episodes the
  * source gave none, and is named so, never S0.
  */
-export const seasonCellTag = (season: number) => (season > 0 ? `S${season}` : 'OTHER');
+export const seasonCellTag = (season: number) =>
+	season > 0 ? m.series_lists_season_tag({ season }) : m.series_lists_season_other();
 
 /**
  * What the sheet calls the season it is on: SEASON 3 on a show with several,
@@ -210,10 +216,15 @@ export function seasonWords(
 	season: number | null,
 	tabbed: boolean
 ): { subject: string; scope: string } {
-	if (season === null) return { subject: '', scope: 'BOTH CATALOGUES' };
-	const name = !tabbed ? '' : season > 0 ? `SEASON ${season}` : 'THE OTHER EPISODES';
-	const owner = name ? (name.endsWith('S') ? `${name}’` : `${name}’S`) : 'THE SHOW’S';
-	return { subject: name, scope: `${owner} ENTRY ON BOTH CATALOGUES` };
+	if (season === null) return { subject: '', scope: m.series_lists_scope_both() };
+	// Each case is a whole phrase: a possessive is built differently in each language.
+	if (!tabbed) return { subject: '', scope: m.series_lists_scope_show() };
+	if (season > 0)
+		return {
+			subject: m.series_lists_season_name({ season }),
+			scope: m.series_lists_scope_season({ season })
+		};
+	return { subject: m.series_lists_other_episodes(), scope: m.series_lists_scope_other() };
 }
 
 /** A fold's tag: "S1 – S2"; the unnumbered episodes, when the run holds them, as OTHER. */
@@ -223,17 +234,22 @@ export function foldTag(list: number[]): string {
 		numbered.length === 0
 			? ''
 			: numbered.length === 1
-				? `S${numbered[0]}`
-				: `S${numbered[0]} – S${numbered[numbered.length - 1]}`;
-	return [list.includes(0) ? 'OTHER' : '', run].filter(Boolean).join(' + ');
+				? seasonCellTag(numbered[0])
+				: `${seasonCellTag(numbered[0])} – ${seasonCellTag(numbered[numbered.length - 1])}`;
+	return [list.includes(0) ? seasonCellTag(0) : '', run].filter(Boolean).join(' + ');
 }
 
 /** The unit a line counts in, from the registry: "CH.", "EP.". */
-const unitOf = (kind: Kind) => `${kindUnit(kind).short}.`;
+const unitOf = (kind: Kind) => `${unitWord(kindUnit(kind).short)}.`;
 const isVideo = (kind: Kind) => kindFacts(kind).medium === 'video';
 /** "ADDED ON THE NEXT CHAPTER READ", "… EPISODE WATCHED". */
-const addedOnNext = (kind: Kind) =>
-	`ADDED ON THE NEXT ${kindUnit(kind).long} ${kindUnit(kind).done}`;
+const addedOnNext = (kind: Kind) => {
+	const u = kindUnit(kind);
+	// Whole phrases by the done word, so each language agrees it with the unit.
+	return u.done === 'WATCHED'
+		? m.series_lists_added_next_watched({ unit: unitWord(u.long) })
+		: m.series_lists_added_next_read({ unit: unitWord(u.long) });
+};
 
 type ListState = NonNullable<TrackFacts['state']>;
 
@@ -241,7 +257,11 @@ type ListState = NonNullable<TrackFacts['state']>;
 function stateWords(s: ListState, kind: Kind, of: number | null = null): string {
 	return [
 		s.status ? statusLabel(s.status, isVideo(kind)) : '',
-		s.progress > 0 ? `${unitOf(kind)} ${s.progress}${of ? ` OF ${of}` : ''}` : '',
+		s.progress > 0
+			? of
+				? m.series_lists_progress_of({ unit: unitOf(kind), progress: s.progress, total: of })
+				: `${unitOf(kind)} ${s.progress}`
+			: '',
 		s.score ? String(Math.round(s.score * 10) / 10) : ''
 	]
 		.filter(Boolean)
@@ -253,14 +273,20 @@ const sameState = (a: ListState | null, b: ListState | null) =>
 
 /** What tsundoku did about one list's entry, for a line's right half. */
 function sentWords(f: TrackFacts, o: { offline: boolean; now: number }): string {
-	if (o.offline) return f.sentAt ? `AS OF ${clock(f.sentAt)}` : '';
-	if (f.waiting) return 'SENDING';
-	return f.sentAt ? agoLine('SENT', f.sentAt, o.now) : '';
+	if (o.offline) return f.sentAt ? m.series_lists_as_of({ time: clock(f.sentAt) }) : '';
+	if (f.waiting) return m.series_lists_sending();
+	if (!f.sentAt) return '';
+	const when = ago(f.sentAt, o.now);
+	return when ? m.series_lists_sent_ago({ when }) : m.series_lists_sent_now();
 }
 
 /** A send that failed: its own reason, and when. */
-const failedWhy = (f: TrackFacts) =>
-	`${f.waiting?.error ?? `${SERVICE_NAME[f.service]} DID NOT ANSWER`} · ${clock(f.waiting!.failedAt!)}`;
+const failedWhy = (f: TrackFacts) => {
+	// The stored error is the server's, as it sent it; only the fallback is ours.
+	const why =
+		f.waiting?.error ?? m.series_lists_did_not_answer({ service: SERVICE_NAME[f.service] });
+	return `${why} · ${clock(f.waiting!.failedAt!)}`;
+};
 
 /**
  * The state lines of one entry on AniList (and MAL, through it): a comic's,
@@ -272,7 +298,12 @@ const failedWhy = (f: TrackFacts) =>
  * season not being watched carries its word only (Q4), and a failure, which
  * is always that season's to say.
  */
-export function entryStates(
+export function entryStates(...args: Parameters<typeof statesOf>): StateLine[] {
+	return statesOf(...args).states;
+}
+
+/** `entryStates`, and what its lines say was sent, when they say so. */
+function statesOf(
 	facts: (TrackFacts & { of?: number | null })[],
 	o: {
 		kind: Kind;
@@ -286,12 +317,13 @@ export function entryStates(
 		/** An episode past every part's count (`SeasonTrack.waits`). */
 		waits?: { episode: number; of: number; service: TrackFacts['service'] } | null;
 	}
-): StateLine[] {
+): { states: StateLine[]; sent?: string } {
 	const a = facts.find((f) => f.service === 'anilist' && f.linked) ?? null;
-	const m = facts.find((f) => f.service === 'mal' && f.linked) ?? null;
+	const mal = facts.find((f) => f.service === 'mal' && f.linked) ?? null;
 	const main = mainList(facts);
-	if (!main) return [];
-	const other = a && m ? (main === a ? m : a) : null;
+	if (!main) return { states: [] };
+	let sentHere: string | undefined;
+	const other = a && mal ? (main === a ? mal : a) : null;
 	const on = other ? SERVICE_NAME[other.service] : '';
 	const failed = (f: TrackFacts) => !!f.waiting?.failedAt;
 	const folded =
@@ -300,9 +332,9 @@ export function entryStates(
 		!failed(other) &&
 		!failed(main) &&
 		sameState(main.state, other.state);
-	const names = folded ? 'ANILIST AND MAL' : SERVICE_NAME[main.service];
+	const names = folded ? m.series_lists_anilist_and_mal() : SERVICE_NAME[main.service];
 	// MAL alone (AniList hasn't been asked yet, or has no entry): its name leads.
-	const prefix = main === m ? 'MAL · ' : '';
+	const prefix = main === mal ? 'MAL · ' : '';
 	const unit = unitOf(o.kind);
 	const lead = o.lead ?? '';
 	const of = main.of ?? null;
@@ -318,26 +350,36 @@ export function entryStates(
 			main.state
 				? line(
 						`${prefix}${lead}${stateWords(main.state, o.kind, of)}`,
-						'NOT SIGNED IN · NOTHING SENT'
+						m.series_lists_not_signed_in_nothing_sent()
 					)
-				: line(`${names} · NOT SIGNED IN`, 'NOTHING SENT', true)
+				: line(m.series_lists_names_not_signed_in({ names }), m.series_lists_nothing_sent(), true)
 		);
 	} else if (failed(main)) {
 		const p = main.waiting?.progress ?? main.state?.progress ?? 0;
-		out.push(line(`${prefix}${lead}${unit} ${p} NOT SENT`, failedWhy(main), false, true));
+		out.push(
+			line(
+				`${prefix}${lead}${m.series_lists_not_sent({ unit, progress: p })}`,
+				failedWhy(main),
+				false,
+				true
+			)
+		);
 	} else if (!main.state) {
 		if (o.waits)
 			out.push(
 				line(
-					`${unit} ${o.waits.episode} WAITS`,
-					`${SERVICE_NAME[o.waits.service]} LISTS ${o.waits.of}`
+					m.series_lists_waits({ unit, episode: o.waits.episode }),
+					m.series_lists_service_lists({
+						service: SERVICE_NAME[o.waits.service],
+						total: o.waits.of
+					})
 				)
 			);
 		else
 			out.push(
 				line(
-					`${prefix}${lead}NOT ON YOUR LIST`,
-					o.offline ? '' : main.waiting ? 'SENDING' : addedOnNext(o.kind),
+					`${prefix}${lead}${m.series_lists_not_on_list()}`,
+					o.offline ? '' : main.waiting ? m.series_lists_sending() : addedOnNext(o.kind),
 					true
 				)
 			);
@@ -345,36 +387,49 @@ export function entryStates(
 		const sent = sentWords(main, o);
 		const said = sent
 			? folded && !o.offline && main.sentAt && !main.waiting
-				? `ANILIST AND MAL · ${sent}`
+				? `${m.series_lists_anilist_and_mal()} · ${sent}`
 				: sent
-			: main === m && !a
-				? 'SHOWN · ANILIST HAS NOTHING'
+			: main === mal && !a
+				? m.series_lists_shown_anilist_nothing()
 				: folded
-					? 'ANILIST AND MAL · ON YOUR LIST'
-					: 'ON YOUR LIST';
+					? `${m.series_lists_anilist_and_mal()} · ${m.series_lists_on_list()}`
+					: m.series_lists_on_list();
 		if (o.other) {
 			// Two parts: the other part's word on the right, and what was sent under it.
 			out.push(line(`${lead}${stateWords(main.state, o.kind, of)}`, o.other));
 			if (o.full) out.push(line(`${names} · ${said}`, '', true));
-		} else out.push(line(`${prefix}${lead}${stateWords(main.state, o.kind, of)}`, said));
+		} else {
+			out.push(line(`${prefix}${lead}${stateWords(main.state, o.kind, of)}`, said));
+			if (o.full && !o.offline && !main.waiting && main.sentAt && main.state.progress > 0)
+				sentHere = `${unit} ${main.state.progress}`;
+		}
 	}
 	if (other && !folded && (o.full || failed(other))) {
 		if (!other.signedIn)
 			out.push(
 				line(
-					other.state?.progress ? `${on} AT ${unit} ${other.state.progress}` : on,
-					'NOT SIGNED IN · NOTHING SENT',
+					other.state?.progress
+						? m.series_lists_service_at({ service: on, unit, progress: other.state.progress })
+						: on,
+					m.series_lists_not_signed_in_nothing_sent(),
 					true
 				)
 			);
 		else if (failed(other)) {
 			const p = other.waiting?.progress ?? other.state?.progress ?? 0;
-			out.push(line(`${on} · ${unit} ${p} NOT SENT`, failedWhy(other), true, true));
+			out.push(
+				line(
+					`${on} · ${m.series_lists_not_sent({ unit, progress: p })}`,
+					failedWhy(other),
+					true,
+					true
+				)
+			);
 		} else if (!other.state)
 			out.push(
 				line(
-					`${on} · NOT ON YOUR LIST`,
-					o.offline ? '' : other.waiting ? 'SENDING' : addedOnNext(o.kind),
+					`${on} · ${m.series_lists_not_on_list()}`,
+					o.offline ? '' : other.waiting ? m.series_lists_sending() : addedOnNext(o.kind),
 					true
 				)
 			);
@@ -382,14 +437,14 @@ export function entryStates(
 			out.push(
 				line(
 					main.state && main.state.status === other.state.status
-						? `${on} AT ${unit} ${other.state.progress}`
+						? m.series_lists_service_at({ service: on, unit, progress: other.state.progress })
 						: `${on} · ${stateWords(other.state, o.kind, other.of ?? null)}`,
-					sentWords(other, o) || 'ON YOUR LIST',
+					sentWords(other, o) || m.series_lists_on_list(),
 					true
 				)
 			);
 	}
-	return out;
+	return { states: out, sent: sentHere };
 }
 
 /** TRY AGAIN or SIGN IN → for an entry's lists: what failed, or who is signed out. */
@@ -407,7 +462,7 @@ function trackCells(
 	if (failed.some((f) => !isExpired(f)))
 		out.push({
 			key: 'retry',
-			label: 'TRY AGAIN',
+			label: m.save_try_again(),
 			accent: false,
 			dim: o.offline,
 			post: {
@@ -418,7 +473,7 @@ function trackCells(
 	if (expired || linked.some((f) => !f.signedIn))
 		out.push({
 			key: 'signin',
-			label: 'SIGN IN →',
+			label: m.cloud_sign_in(),
 			accent: false,
 			dim: o.offline,
 			href: o.settingsHref
@@ -454,9 +509,16 @@ function editCell(
 	settable = false
 ): Cell | null {
 	if (!offline || settable)
-		return { key: 'edit', label: 'EDIT', accent: false, dim: false, edit: at };
+		return { key: 'edit', label: m.edit_word(), accent: false, dim: false, edit: at };
 	return openHref
-		? { key: 'open', label: 'OPEN ↗', accent: false, dim: false, href: openHref, external: true }
+		? {
+				key: 'open',
+				label: m.links_open(),
+				accent: false,
+				dim: false,
+				href: openHref,
+				external: true
+			}
 		: null;
 }
 
@@ -471,13 +533,16 @@ function searchWords(
 	},
 	where = 'ANILIST'
 ): string {
-	if (s.hidden) return 'HIDDEN SERIES ARE NEVER SEARCHED';
-	if (s.decision === 'unlinked') return 'UNLINKED · NO PASS ASKS AGAIN';
-	if (s.decision === 'none') return 'NONE OF THESE · NO PASS ASKS AGAIN';
+	if (s.hidden) return m.series_lists_hidden_never_searched();
+	if (s.decision === 'unlinked') return m.series_lists_unlinked_no_pass();
+	if (s.decision === 'none') return m.series_lists_none_no_pass();
 	// A queued search really does wait for the next pass, so it may say so.
-	if (s.queued) return 'A SEARCH WAITS FOR THE NEXT COVER PASS';
-	if (s.candidates) return `${s.candidates} FOUND ON ${where} · NOT FOR CERTAIN`;
-	return s.searched ? `NOTHING FOUND ON ${where}` : 'NOT SEARCHED YET · THE NEXT PASS SEARCHES IT';
+	if (s.queued) return m.series_lists_search_waits();
+	if (s.candidates)
+		return m.series_lists_found_on({ count: s.candidates, n: num(s.candidates), where });
+	return s.searched
+		? m.series_lists_nothing_found_on({ where })
+		: m.series_lists_not_searched_yet();
 }
 
 /** FIND and PASTE A LINK for a line not linked; a hidden series gets PASTE alone, as its accent. */
@@ -493,7 +558,7 @@ function findCells(o: {
 		return [
 			{
 				key: 'paste',
-				label: o.one ? 'PASTE' : 'PASTE A LINK',
+				label: o.one ? m.series_lists_paste() : m.links_paste_a_link(),
 				accent: true,
 				dim: o.offline,
 				href: `${o.href}&paste`
@@ -501,7 +566,7 @@ function findCells(o: {
 		];
 	const find: Cell = {
 		key: 'find',
-		label: 'FIND',
+		label: m.series_lists_find(),
 		// A settled line's FIND is plain: the user already said no.
 		accent: !o.settled,
 		dim: o.offline,
@@ -513,7 +578,7 @@ function findCells(o: {
 				find,
 				{
 					key: 'paste',
-					label: 'PASTE A LINK',
+					label: m.links_paste_a_link(),
 					accent: false,
 					dim: o.offline,
 					href: `${o.href}&paste`
@@ -524,11 +589,18 @@ function findCells(o: {
 /** CHANGE on a line linked to the wrong kind: its accent, asking this kind's own catalogue. */
 const changeCell = (href: string, offline: boolean): Cell => ({
 	key: 'change',
-	label: 'CHANGE',
+	label: m.folder_change(),
 	accent: true,
 	dim: offline,
 	href
 });
+
+/**
+ * AniList's catalogue type (`MANGA`, `ANIME`) as a line draws it: the type is
+ * the registry's identity, the word is the reader's.
+ */
+const catalogueWord = (type: string) =>
+	type === 'MANGA' ? kindName('manga') : type === 'ANIME' ? kindName('anime') : type;
 
 /** A comic's or a novel's AniList line, or a one-season anime's (a flat list is one). */
 function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: SeasonRow | null): Line {
@@ -539,6 +611,7 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 	const t = i.tracking;
 	const cells: Cell[] = [];
 	const states: StateLine[] = [];
+	let sent: string | undefined;
 	let meta: string;
 	if (!l) {
 		meta = searchWords(
@@ -571,15 +644,15 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 			// The comparison moved here from the LINK row with its logic (the kind ratchet).
 			l.coverOnly
 				? kindFacts(i.kind).medium === 'text'
-					? 'THE COMIC’S ENTRY'
-					: 'THE NOVEL’S ENTRY'
+					? m.series_lists_comic_entry()
+					: m.series_lists_novel_entry()
 				: '',
 			entryWords(l.format, l.country),
-			sl?.episodes ? `${sl.episodes} EP.` : '',
+			sl?.episodes ? m.series_lists_episodes({ n: num(sl.episodes) }) : '',
 			// A season's own year, else the comic's; never `null`.
 			(sl?.year ?? l.year) ? String(sl?.year ?? l.year) : '',
 			l.malId ? `MAL ${l.malId}` : l.anilistId ? `ANILIST ${l.anilistId}` : '',
-			l.resolving ? 'ANILIST ASKED IN THE NEXT COVER PASS' : ''
+			l.resolving ? m.series_lists_anilist_next_pass() : ''
 		]
 			.filter(Boolean)
 			.join(' · ');
@@ -587,20 +660,22 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 		if (i.neverTracked) states.push(neverTrackedLine());
 		else if (hidden)
 			states.push({
-				l: 'NOTHING SENT · HIDDEN SERIES STAY OFF EVERY LIST',
+				l: m.series_lists_hidden_off_lists(),
 				r: '',
 				quiet: true,
 				alert: false
 			});
 		else if (l.wrongKind) {
 			states.push({
-				l: 'LINKED TO THE WRONG KIND · NOTHING SENT',
+				l: m.series_lists_wrong_kind(),
 				r: '',
 				quiet: false,
 				alert: false
 			});
 			states.push({
-				l: `CHANGE SEARCHES ANILIST’S ${kindFacts(i.kind).catalogue.type}`,
+				l: m.series_lists_change_searches({
+					type: catalogueWord(kindFacts(i.kind).catalogue.type)
+				}),
 				r: '',
 				quiet: true,
 				alert: false
@@ -608,7 +683,7 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 			cells.push(changeCell(findHref, i.offline));
 		} else if (l.coverOnly)
 			states.push({
-				l: 'COVER AND DETAILS ONLY · NEVER TRACKED',
+				l: m.series_lists_cover_only(),
 				r: '',
 				quiet: true,
 				alert: false
@@ -616,25 +691,25 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 		else if (t && !tracked)
 			states.push({
 				l: i.ranobe?.configured
-					? 'COVER AND DETAILS · TRACKED ON RANOBE'
-					: 'COVER AND DETAILS · NOT TRACKED HERE',
+					? m.series_lists_tracked_on_ranobe()
+					: m.series_lists_not_tracked_here(),
 				r: '',
 				quiet: true,
 				alert: false
 			});
 		else if (t) {
 			const facts = season ? season.facts : t.facts;
-			states.push(
-				...entryStates(facts, {
-					kind: i.kind,
-					offline: i.offline,
-					now: i.now,
-					full: true,
-					lead: season && season.part > 1 ? `PART ${season.part} · ` : '',
-					other: season ? otherPart(season) : undefined,
-					waits: season?.waits ?? null
-				})
-			);
+			const said = statesOf(facts, {
+				kind: i.kind,
+				offline: i.offline,
+				now: i.now,
+				full: true,
+				lead: season && season.part > 1 ? `${m.series_lists_part({ part: season.part })} · ` : '',
+				other: season ? otherPart(season) : undefined,
+				waits: season?.waits ?? null
+			});
+			states.push(...said.states);
+			sent = said.sent;
 			cells.push(
 				...trackCells(facts, {
 					offline: i.offline,
@@ -670,11 +745,14 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 		key: 'anilist',
 		tag: 'ANILIST',
 		on: false,
-		title: l ? l.title || l.ids || 'Linked' : 'Not linked',
+		title: l
+			? l.title || l.ids || m.series_lists_title_linked()
+			: m.series_lists_title_not_linked(),
 		muted: !l,
 		small: !l && !!oneSeason,
 		meta,
 		states,
+		sent,
 		cells: sortCells(cells),
 		under: false
 	};
@@ -685,9 +763,11 @@ function otherPart(sv: SeasonTrack): string | undefined {
 	const o = sv.other;
 	if (!o) return undefined;
 	return [
-		`PART ${o.part}`,
-		o.state ? statusLabel(o.state, true) : 'NOT LISTED',
-		o.state !== 'completed' && o.progress > 0 ? `${o.progress} OF ${o.of ?? '—'}` : ''
+		m.series_lists_part({ part: o.part }),
+		o.state ? statusLabel(o.state, true) : m.series_lists_not_listed(),
+		o.state !== 'completed' && o.progress > 0
+			? m.series_lists_n_of({ progress: o.progress, total: o.of ?? '—' })
+			: ''
 	]
 		.filter(Boolean)
 		.join(' ');
@@ -701,6 +781,7 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 	const l = sv.link;
 	const cells: Cell[] = [];
 	const states: StateLine[] = [];
+	let sent: string | undefined;
 	let meta = '';
 	if (!l) {
 		meta = searchWords({
@@ -727,10 +808,10 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 		// else of a season, so every linked season keeps its meta there.
 		if (open || hidden)
 			meta = [
-				parts.length > 1 ? `${parts.length} PARTS` : '',
+				parts.length > 1 ? m.series_lists_parts({ count: parts.length, n: num(parts.length) }) : '',
 				parts.length > 1 ? partsLabel(parts).replace(/PART \d · /g, '') : '',
 				formatWords(l.format),
-				l.episodes && parts.length < 2 ? `${l.episodes} EP.` : '',
+				l.episodes && parts.length < 2 ? m.series_lists_episodes({ n: num(l.episodes) }) : '',
 				l.year ? String(l.year) : '',
 				hidden ? viaLabel(l.via) : l.malId ? `MAL ${l.malId}` : ''
 			]
@@ -740,7 +821,7 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 		else if (t && !hidden) {
 			if (t.wrongKind) {
 				states.push({
-					l: 'LINKED TO THE WRONG KIND · NOTHING SENT',
+					l: m.series_lists_wrong_kind(),
 					r: '',
 					quiet: false,
 					alert: false
@@ -748,23 +829,23 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 				cells.push(changeCell(findHref, i.offline));
 			} else if (t.coverOnly)
 				states.push({
-					l: 'COVER AND DETAILS ONLY · NEVER TRACKED',
+					l: m.series_lists_cover_only(),
 					r: '',
 					quiet: true,
 					alert: false
 				});
 			else {
-				states.push(
-					...entryStates(t.facts, {
-						kind: i.kind,
-						offline: i.offline,
-						now: i.now,
-						full: open,
-						lead: t.part > 1 ? `PART ${t.part} · ` : '',
-						other: open ? otherPart(t) : undefined,
-						waits: t.waits
-					})
-				);
+				const said = statesOf(t.facts, {
+					kind: i.kind,
+					offline: i.offline,
+					now: i.now,
+					full: open,
+					lead: t.part > 1 ? `${m.series_lists_part({ part: t.part })} · ` : '',
+					other: open ? otherPart(t) : undefined,
+					waits: t.waits
+				});
+				states.push(...said.states);
+				sent = said.sent;
 				cells.push(
 					...trackCells(t.facts, {
 						offline: i.offline,
@@ -800,11 +881,12 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 		key: `s${sv.season}`,
 		tag: seasonCellTag(sv.season),
 		on: open,
-		title: l ? l.title : 'Not linked',
+		title: l ? l.title : m.series_lists_title_not_linked(),
 		muted: !l,
 		small: !l,
 		meta,
 		states,
+		sent,
 		cells: sortCells(cells),
 		under: false
 	};
@@ -826,7 +908,12 @@ function ranobeLine(i: ListsInput, under: boolean): Line {
 		meta = anime
 			? [
 					r.link.meta.split(' · ')[0],
-					many ? `ONE ENTRY FOR ALL ${i.seasons!.length} SEASONS` : 'ONE ENTRY FOR THE SERIES'
+					many
+						? m.series_lists_one_entry_all({
+								count: i.seasons!.length,
+								n: num(i.seasons!.length)
+							})
+						: m.series_lists_one_entry_series()
 				]
 					.filter(Boolean)
 					.join(' · ')
@@ -840,7 +927,7 @@ function ranobeLine(i: ListsInput, under: boolean): Line {
 			if (track?.retry)
 				cells.push({
 					key: 'retry',
-					label: 'TRY AGAIN',
+					label: m.save_try_again(),
 					accent: false,
 					dim: i.offline,
 					post: { action: '?/retryRanobe', fields: {} }
@@ -870,7 +957,11 @@ function ranobeLine(i: ListsInput, under: boolean): Line {
 		key: 'ranobe',
 		tag: 'RNB',
 		on: false,
-		title: r.link ? r.link.title : r.hidden ? 'Not linked' : 'Not on Ranobe',
+		title: r.link
+			? r.link.title
+			: r.hidden
+				? m.series_lists_title_not_linked()
+				: m.series_lists_title_not_on_ranobe(),
 		muted: !r.link,
 		small: !r.link && anime,
 		meta,
@@ -886,16 +977,20 @@ function foldWord(i: ListsInput, list: number[]): { word: string; ink: boolean }
 		.map((n) => i.seasons?.find((s) => s.season === n))
 		.filter((s): s is SeasonRow => !!s);
 	const unlinked = rows.filter((s) => !s.link && !s.parts.some((p) => p.link));
-	if (unlinked.length) return { word: `${unlinked.length} NOT LINKED`, ink: true };
+	if (unlinked.length)
+		return {
+			word: m.series_lists_fold_not_linked({ count: unlinked.length, n: num(unlinked.length) }),
+			ink: true
+		};
 	const tracks = list
 		.map((n) => i.tracking?.seasons?.find((s) => s.season === n))
 		.filter((s): s is SeasonTrack => !!s);
 	if (tracks.some((s) => s.facts.some((f) => f.waiting?.failedAt)))
-		return { word: 'A SEND FAILED', ink: true };
+		return { word: m.series_lists_fold_send_failed(), ink: true };
 	const word = (s: SeasonTrack) => listState(s.facts)?.status ?? null;
 	if (tracks.length === rows.length && tracks.every((s) => word(s) === 'completed'))
-		return { word: 'COMPLETED', ink: false };
-	return { word: 'LINKED', ink: false };
+		return { word: m.series_lists_fold_completed(), ink: false };
+	return { word: m.series_lists_fold_linked(), ink: false };
 }
 
 /**
@@ -919,13 +1014,13 @@ export function tmdbLine(i: ListsInput, t: TmdbLinkState): Line {
 	if (!t.configured)
 		return {
 			...base,
-			title: 'Not looked up',
+			title: m.series_lists_title_not_looked_up(),
 			muted: true,
-			meta: `NO TMDB KEY · TITLE AND COVER FROM ${t.source}`,
+			meta: m.series_lists_no_tmdb_key({ source: t.source }),
 			cells: [
 				{
 					key: 'setup',
-					label: 'SET UP →',
+					label: m.series_lists_set_up(),
 					accent: false,
 					// A link to read, not a workstation call: it works offline too.
 					dim: false,
@@ -937,7 +1032,7 @@ export function tmdbLine(i: ListsInput, t: TmdbLinkState): Line {
 	if (!l)
 		return {
 			...base,
-			title: 'Not linked',
+			title: m.series_lists_title_not_linked(),
 			muted: true,
 			meta: searchWords(t, 'TMDB'),
 			cells: sortCells(
@@ -955,13 +1050,19 @@ export function tmdbLine(i: ListsInput, t: TmdbLinkState): Line {
 		title: l.title || `TMDB ${l.tmdbId}`,
 		muted: false,
 		meta: [
-			film ? 'FILM' : 'SHOW',
+			film ? m.series_lists_film() : kindName('show'),
 			l.year ? String(l.year) : '',
-			film ? runtimeWords(l.runtime) : l.seasons ? `${l.seasons} SEASONS ON TMDB` : ''
+			film
+				? runtimeWords(l.runtime)
+				: l.seasons
+					? m.series_lists_seasons_on_tmdb({ count: l.seasons, n: num(l.seasons) })
+					: ''
 		]
 			.filter(Boolean)
 			.join(' · '),
-		cells: [{ key: 'change', label: 'CHANGE', accent: false, dim: i.offline, href: findHref }]
+		cells: [
+			{ key: 'change', label: m.folder_change(), accent: false, dim: i.offline, href: findHref }
+		]
 	};
 }
 
@@ -975,18 +1076,18 @@ export function tmdbLine(i: ListsInput, t: TmdbLinkState): Line {
 export function historyLine(i: ListsInput): Line {
 	return {
 		key: 'list',
-		tag: 'LIST',
+		tag: m.series_lists_tag_list(),
 		on: false,
 		small: false,
 		under: false,
 		states: [],
-		title: 'Kept in HISTORY',
+		title: m.series_lists_title_history(),
 		muted: true,
-		meta: ['NO TRACKER SIGNED IN', i.watch ?? ''].filter(Boolean).join(' · '),
+		meta: [m.series_lists_no_tracker(), i.watch ?? ''].filter(Boolean).join(' · '),
 		cells: [
 			{
 				key: 'setup',
-				label: 'SET UP →',
+				label: m.series_lists_set_up(),
 				accent: false,
 				dim: false,
 				href: `${i.settingsHref}?section=catalogues`
@@ -1045,9 +1146,9 @@ export function listsRow(i: ListsInput): Lists | null {
 		note: i.offline
 			? OFFLINE_NOTE
 			: i.neverTracked
-				? 'NOTHING SENT · NEVER TRACKED'
+				? m.series_lists_note_never_tracked()
 				: hidden && many
-					? 'NOTHING SENT · HIDDEN'
+					? m.series_lists_note_hidden()
 					: '',
 		items
 	};

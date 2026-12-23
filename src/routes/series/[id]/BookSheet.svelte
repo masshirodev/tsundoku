@@ -8,6 +8,9 @@
 	import { hueFor } from '$lib/library/cover';
 	import { booksOf, entryProgress, type SeriesEntry, type SeriesPage } from '$lib/library/series';
 	import { readHref } from '$lib/library/links';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 	import type { SubmitFunction } from '@sveltejs/kit';
 
 	/**
@@ -56,17 +59,22 @@
 	};
 </script>
 
-<Sheet open={book !== null} {onclose} label={book?.title ?? 'Book'}>
+<Sheet open={book !== null} {onclose} label={book?.title ?? m.series_book_label()}>
 	{#if book}
 		<div class="head">
 			<Cover hue={hueFor(book.title || series.title)} width={96} height={139} />
 			<div class="text">
 				<h2>{book.title}</h2>
 				<div class="meta">
-					DOUJIN · BOOK {index + 1} OF {books.length} · {book.pageCount} PAGES{page
-						? ` · P. ${page}`
+					{m.series_book_meta({
+						kind: kindName('doujin'),
+						i: num(index + 1),
+						of: num(books.length),
+						pages: num(book.pageCount)
+					})}{page
+						? ` · ${m.series_book_page({ page: num(page) })}`
 						: book.readAt !== null
-							? ' · READ'
+							? ` · ${m.series_book_read()}`
 							: ''}
 				</div>
 				{#each people.slice(0, 2) as p (p.namespace + p.value)}
@@ -93,33 +101,35 @@
 				<input type="hidden" name="entry" value={book.id} />
 				<input type="hidden" name="on" value={book.favourite ? '0' : '1'} />
 				<button type="submit" class="fav" class:on={book.favourite} aria-pressed={book.favourite}>
-					{book.favourite ? 'FAV ✓' : 'FAV'}
+					{book.favourite ? m.series_book_fav_on() : m.series_book_fav()}
 				</button>
 			</form>
 		</div>
 
 		<div class="series-row">
-			<div class="label">SERIES</div>
+			<div class="label">{m.series_book_series()}</div>
 			<div class="series-name">
-				{series.title}<span>{index + 1} OF {books.length}</span>
+				{series.title}<span>{m.series_book_of({ i: num(index + 1), of: num(books.length) })}</span>
 			</div>
 			<button
 				type="button"
 				class="cellbtn"
 				disabled={others.length === 0}
-				onclick={() => (moving = !moving)}>MOVE TO…</button
+				onclick={() => (moving = !moving)}>{m.series_book_move_to()}</button
 			>
 			<form method="POST" action="?/takeOut" use:enhance={close} class="take">
 				<input type="hidden" name="entry" value={book.id} />
-				<button type="submit" class="cellbtn inverse">TAKE OUT</button>
+				<button type="submit" class="cellbtn inverse">{m.series_book_take_out()}</button>
 			</form>
 		</div>
 
 		<!-- This book's files, and deleting it: a duplicate is the usual reason. -->
 		<div class="series-row">
-			<div class="label">FILES</div>
+			<div class="label">{m.series_book_files()}</div>
 			<div class="series-name">{fileMeta([book])}</div>
-			<button type="button" class="cellbtn" onclick={() => book && ondelete?.(book)}>DELETE</button>
+			<button type="button" class="cellbtn" onclick={() => book && ondelete?.(book)}
+				>{m.series_book_delete()}</button
+			>
 		</div>
 
 		{#if moving}
@@ -130,7 +140,9 @@
 							<input type="hidden" name="entry" value={book.id} />
 							<input type="hidden" name="to" value={o.id} />
 							<button type="submit"
-								><span>{o.title}</span><span class="dim">{o.books} BOOKS</span></button
+								><span>{o.title}</span><span class="dim"
+									>{m.series_book_books({ count: o.books, n: num(o.books) })}</span
+								></button
 							>
 						</form>
 					</li>
@@ -138,16 +150,18 @@
 			</ul>
 		{:else}
 			<div class="note">
-				<span>BECOMES A SINGLE BOOK · KEEPS ITS RATING, FAV, TAGS AND PAGE</span>
-				<span>UNDO AFTER</span>
+				<span>{m.series_book_take_out_note()}</span>
+				<span>{m.series_book_undo_after()}</span>
 			</div>
 		{/if}
 
 		<div class="actions">
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves -->
-			<a class="primary" href={readHref(book.id)}>▶ {page ? `P. ${page}` : 'READ'}</a>
-			<button type="button" onclick={() => onpages(book)}>PAGES</button>
-			<button type="button" onclick={() => ontags?.(book)}>TAGS</button>
+			<a class="primary" href={readHref(book.id)}
+				>▶ {page ? m.series_book_page({ page: num(page) }) : m.series_book_read_word()}</a
+			>
+			<button type="button" onclick={() => onpages(book)}>{m.series_book_pages()}</button>
+			<button type="button" onclick={() => ontags?.(book)}>{m.series_book_tags()}</button>
 		</div>
 	{/if}
 </Sheet>

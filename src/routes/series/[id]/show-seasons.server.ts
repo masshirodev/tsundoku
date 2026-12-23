@@ -18,8 +18,14 @@ export type ShowSeasonLine = {
 	title: string;
 	/** The source's name: "KickAssAnime". */
 	source: string;
-	/** "28 EP. LISTED", or "2 OF 12 OUT" where the catalogue counts more than the source lists. */
+	/**
+	 * "28 EP. LISTED", or "2 OF 12 OUT" where the catalogue counts more than the
+	 * source lists: English, what a copy kept before `n` and `of` drew.
+	 */
 	listed: string;
+	/** Episodes the source lists for the season, and the catalogue's count, or null: drawn in the reader's language. */
+	n?: number;
+	of?: number | null;
 	/** FOLLOW follows this season: the last one (doc/ANIME.md, "FOLLOW and REFRESH"). */
 	followed: boolean;
 };
@@ -62,6 +68,8 @@ export function showSeasonLines(seriesId: number): ShowSeasonLine[] {
 			title: s.title,
 			source: sourceLabel(seriesId, seasonOrigin(seriesId, s.number, db), series.source),
 			listed: of !== null && of > n ? `${n} OF ${of} OUT` : `${n} EP. LISTED`,
+			n,
+			of,
 			followed: s.number === last && series.followed_at !== null
 		};
 	});

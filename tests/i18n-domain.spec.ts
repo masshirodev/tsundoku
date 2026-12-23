@@ -11,6 +11,10 @@ import { saves } from '../src/lib/saves.svelte';
 import { useOutboxStore, type OutboxItem } from '../src/lib/cache/outbox';
 import { queueSave } from '../src/lib/cache/pending-saves';
 import { CLIP_REFUSED, CLIP_WHY } from '../src/routes/read/[entry]/clip-marks.svelte';
+import { listsRow, type ListsInput } from '../src/routes/series/[id]/lists';
+import { detailsLine, listsMarks, sentWord } from '../src/routes/series/[id]/details';
+import type { TrackFacts } from '$lib/library/tracking';
+import type { LinkState } from '$lib/server/catalogue';
 import {
 	browserLanguages,
 	chosenLocale,
@@ -2686,6 +2690,90 @@ describe('a waiting save’s band and a clip’s refusals in Portuguese', () => 
 		expect(CLIP_WHY.gone).toBe('THE EPISODE IS GONE');
 		expect(m.save_settings_refused({ count: 2, n: num(2), reason: 'X' })).toBe(
 			'2 SETTINGS NOT SAVED · X'
+		);
+	});
+});
+
+describe('the series screen’s LISTS and DETAILS in Portuguese', () => {
+	const NOW = Date.UTC(2026, 10, 4, 12, 0);
+	const reading = { status: 'reading' as const, progress: 214, score: 9 };
+	const fact = (service: 'anilist' | 'mal', o: Partial<TrackFacts> = {}): TrackFacts => ({
+		service,
+		signedIn: true,
+		linked: true,
+		state: reading,
+		waiting: null,
+		sentAt: NOW - 12 * 60_000,
+		...o
+	});
+	const link = (linked: LinkState['linked']): LinkState => ({
+		linked,
+		decision: null,
+		candidates: 0,
+		searched: true,
+		queued: false,
+		hidden: false,
+		cover: { a: '', b: '' }
+	});
+	const input = (o: Partial<ListsInput>): ListsInput => ({
+		seriesId: 7,
+		kind: 'manhwa',
+		link: null,
+		tracking: null,
+		ranobe: null,
+		seasons: null,
+		neverTracked: false,
+		expanded: false,
+		offline: false,
+		privacy: {},
+		now: NOW,
+		linksHref: '/links',
+		settingsHref: '/settings',
+		...o
+	});
+	const sent = () =>
+		input({
+			link: link({
+				anilistId: 1,
+				malId: 2,
+				title: 'A Made-Up Tower',
+				via: 'list',
+				ids: 'ANILIST 1 · MAL 2',
+				resolving: false,
+				coverOnly: false,
+				wrongKind: false,
+				kind: 'manhwa',
+				format: 'MANGA',
+				country: null,
+				year: null
+			}),
+			tracking: {
+				facts: [fact('anilist'), fact('mal')],
+				hidden: false,
+				neverTracked: false,
+				coverOnly: false,
+				catalogueTracks: true,
+				links: []
+			}
+		});
+
+	it('says what was sent from the line itself, never from its English words', () => {
+		expect(sentWord(listsRow(sent()))).toBe('SENT CH. 214');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(sentWord(listsRow(sent()))).toBe('ENVIADO CAP. 214');
+	});
+
+	it('marks a list not linked, and counts the marks, in Portuguese', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(listsMarks(listsRow(input({ link: link(null) })))).toEqual([
+			{ tag: 'ANILIST', text: 'ANILIST SEM LINK · NADA É ENVIADO' }
+		]);
+		const marks = [
+			{ tag: 'MAL', text: 'x' },
+			{ tag: 'ANILIST', text: 'y' }
+		];
+		expect(detailsLine({ names: [], marks, quiet: [], running: null }).state).toBe(
+			'2 PARA VER · MAL · ANILIST'
 		);
 	});
 });

@@ -6,6 +6,9 @@
 	import { catalogueName, catalogueOf } from '$lib/library/catalogues';
 	import { KINDS, kindUnit, type Kind } from '$lib/library/kinds';
 	import { editionHere } from '$lib/web/room';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 
 	/**
 	 * The kind switch's sheet. Only the kinds the source serves; picking one
@@ -43,18 +46,30 @@
 		ondone: (result: ActionResult) => void | Promise<void>;
 	} = $props();
 
-	const WORD: Partial<Record<Kind, string>> = { anime: 'ANIME', movie: 'MOVIE', show: 'SHOW' };
-	const AS: Partial<Record<Kind, string>> = { anime: 'AN ANIME', movie: 'A MOVIE', show: 'A SHOW' };
-	const MANY: Partial<Record<Kind, string>> = { anime: 'ANIME', movie: 'MOVIES', show: 'SHOWS' };
+	// Functions, so each word is read in the language of the moment it is drawn.
+	const MAKE: Partial<Record<Kind, () => string>> = {
+		anime: m.series_kind_make_anime,
+		movie: m.series_kind_make_movie,
+		show: m.series_kind_make_show
+	};
+	const MANY: Partial<Record<Kind, () => string>> = {
+		anime: m.series_kind_many_anime,
+		movie: m.series_kind_many_movie,
+		show: m.series_kind_many_show
+	};
 	/** Beside a kind of another catalogue, whose it is comes first. */
 	const about = (to: Kind) =>
 		kindUnit(to).short === ''
-			? 'ONE ENTRY'
+			? m.series_kind_one_entry()
 			: catalogueOf(to) === catalogueOf(kind)
-				? 'EPISODES, SEASONS'
-				: `${catalogueName(catalogueOf(to)).toUpperCase()}’S, SEASONS`;
+				? m.series_kind_episodes()
+				: m.series_kind_catalogue_episodes({
+						catalogue: catalogueName(catalogueOf(to)).toUpperCase()
+					});
 	const serves = $derived(
-		KINDS.filter((k) => k === kind || plans.some((p) => p.to === k)).map((k) => MANY[k])
+		KINDS.filter((k) => k === kind || plans.some((p) => p.to === k)).map(
+			(k) => MANY[k]?.() ?? kindName(k)
+		)
 	);
 	/** Few paths are read one by one; of many, two say how they go, and the rest go the same way. */
 	const shown = (n: number) => (n > 3 ? 2 : n);
@@ -65,44 +80,50 @@
 		if (open) picked = pick;
 	});
 	const plan = $derived(plans.find((p) => p.to === picked) ?? null);
-	const filesWord = (n: number) => (n === 1 ? '1 FILE' : `${n} FILES`);
+	const filesWord = (n: number) => m.series_kind_files({ count: n, n: num(n) });
 	const button = $derived(
 		!plan
 			? null
 			: plan.refused
-				? { a: 'NOTHING TO CHANGE', b: '', dim: true }
+				? { a: m.series_kind_nothing_to_change(), b: '', dim: true }
 				: plan.busy || !plan.here
 					? {
-							a: `MAKE IT ${AS[plan.to]}`,
-							b: plan.here ? 'AFTER THE DOWNLOAD' : 'NOT YET HERE',
+							a: MAKE[plan.to]?.() ?? '',
+							b: plan.here ? m.series_kind_after_download() : m.series_kind_not_yet_here(),
 							dim: true
 						}
 					: {
-							a: `MAKE IT ${AS[plan.to]}`,
-							b: plan.files.length ? `MOVE ${filesWord(plan.files.length)}` : 'NOTHING TO MOVE',
+							a: MAKE[plan.to]?.() ?? '',
+							b: plan.files.length
+								? m.series_kind_move_files({ files: filesWord(plan.files.length) })
+								: m.series_kind_nothing_to_move(),
 							dim: false
 						}
 	);
 </script>
 
-<Sheet {open} {onclose} label="Kind: {title}">
+<Sheet {open} {onclose} label={m.series_kind_label({ title })}>
 	<div class="head sheet-head">
 		<div class="who">
-			<span class="h">KIND · {title.toUpperCase()}</span>
+			<span class="h">{m.series_kind_head({ title: title.toUpperCase() })}</span>
 			<span class="s"
-				>{source.toUpperCase() || 'ITS SOURCE'} SERVES {serves.length > 2
-					? `${serves.slice(0, -1).join(', ')} AND ${serves.at(-1)}`
-					: serves.join(' AND ')}</span
+				>{m.series_kind_serves({
+					source: source.toUpperCase() || m.series_kind_its_source(),
+					kinds:
+						serves.length > 1
+							? m.series_kind_and({ a: serves.slice(0, -1).join(', '), b: serves.at(-1) ?? '' })
+							: serves.join('')
+				})}</span
 			>
 		</div>
-		<button type="button" class="cancel" onclick={onclose}>CANCEL</button>
+		<button type="button" class="cancel" onclick={onclose}>{m.series_kind_cancel()}</button>
 	</div>
 	<div class="body">
-		<div class="lab"><span>01 — IT IS</span></div>
+		<div class="lab"><span>01 — {m.series_kind_it_is()}</span></div>
 		<div class="kinds" class:many={plans.length > 1} style:--n={plans.length + 1}>
 			<div class="k now">
-				<span class="kw">{WORD[kind]}</span>
-				<span class="kn">NOW</span>
+				<span class="kw">{kindName(kind)}</span>
+				<span class="kn">{m.series_kind_now()}</span>
 			</div>
 			{#each plans as p (p.to)}
 				<button
@@ -112,7 +133,7 @@
 					aria-pressed={picked === p.to}
 					onclick={() => (picked = picked === p.to ? null : p.to)}
 				>
-					<span class="kw">{WORD[p.to]}</span>
+					<span class="kw">{kindName(p.to)}</span>
 					<span class="kn">{p.refused ?? about(p.to)}</span>
 				</button>
 			{/each}
@@ -120,65 +141,70 @@
 
 		{#if plan?.why?.why === 'grouped'}
 			<p class="why">
-				EACH SEASON HAS ITS OWN FILES AND ITS OWN LINK TO GO BACK TO. TAKE THEM APART WITH UNGROUP,
-				CHANGE EACH ONE, AND GROUP THEM AGAIN.
+				{m.series_kind_why_grouped()}
 			</p>
 		{:else if plan?.why?.why === 'folders'}
 			<p class="why">
-				ONE OF ITS SEASONS CAME FROM ANOTHER SOURCE AND KEEPS ITS FILES APART, SO THERE IS NO ONE
-				FOLDER TO MOVE.
+				{m.series_kind_why_folders()}
 			</p>
 		{:else if plan?.refused}
 			<p class="why">
-				A MOVIE IS A SERIES WITH ONE ENTRY. TO KEEP ONE EPISODE AS A FILM, ADD IT FROM THE SOURCE AS
-				ITS OWN SERIES.
+				{m.series_kind_why_movie()}
 			</p>
 		{:else if plan}
 			{#if !plan.here}
 				<p class="why">
-					NOT YET IN {editionHere() === 'local'
-						? 'THE PHONE APP’S OWN LIBRARY'
-						: 'A BROWSER’S LIBRARY'} · A KIND THAT MOVES FILES CHANGES IN TSUNDOKU ON A COMPUTER
+					{editionHere() === 'local'
+						? m.series_kind_not_here_phone()
+						: m.series_kind_not_here_browser()}
 				</p>
 			{:else if plan.busy}
 				<p class="why">
-					{plan.files.length > 1 ? 'A' : 'THE'} FILE IS {plan.busy}.<br />IT CAN MOVE ONCE IT IS ON
-					THIS COMPUTER, OR AFTER CANCEL.
+					{plan.files.length > 1
+						? m.series_kind_busy_a({ busy: plan.busy })
+						: m.series_kind_busy_the({ busy: plan.busy })}<br />{m.series_kind_busy_then()}
 				</p>
 			{/if}
 			<div class="lab">
-				<span>02 — THE {plan.files.length === 1 ? 'FILE MOVES' : 'FILES MOVE'}</span><span
-					>{filesWord(plan.files.length)}</span
-				>
+				<span
+					>02 — {plan.files.length === 1
+						? m.series_kind_file_moves()
+						: m.series_kind_files_move()}</span
+				><span>{filesWord(plan.files.length)}</span>
 			</div>
 			{#if plan.files.length}
 				<div class="paths">
 					{#each plan.files.slice(0, shown(plan.files.length)) as f, i (i)}
 						<div class="pr" class:first={i === 0}>
-							<span class="pl">FROM</span>
+							<span class="pl">{m.series_kind_from()}</span>
 							<span class="pv"><span>{f.from.name}</span><span class="mu">{f.from.dir}</span></span>
 						</div>
 						<div class="pr">
-							<span class="pl">TO</span>
+							<span class="pl">{m.series_kind_to()}</span>
 							<span class="pv"><span>{f.to.name}</span><span class="mu">{f.to.dir}</span></span>
 						</div>
 					{/each}
 				</div>
 			{:else}
 				<p class="words">
-					NOTHING IS ON THIS COMPUTER YET · ITS FOLDER WILL BE {plan.folder.to.toUpperCase()}/
+					{m.series_kind_nothing_here({ folder: plan.folder.to.toUpperCase() })}
 				</p>
 			{/if}
-			<div class="lab"><span>03 — WHAT CHANGES</span></div>
+			<div class="lab"><span>03 — {m.series_kind_what_changes()}</span></div>
 			<p class="words">
 				{[
 					...plan.changes,
 					...(plan.files.length > shown(plan.files.length)
-						? [`${plan.files.length - shown(plan.files.length)} MORE FILES MOVE THE SAME WAY`]
+						? [
+								m.series_kind_more_files({
+									count: plan.files.length - shown(plan.files.length),
+									n: num(plan.files.length - shown(plan.files.length))
+								})
+							]
 						: [])
 				].join(' · ')}
 			</p>
-			<div class="lab"><span>04 — WHAT STAYS</span></div>
+			<div class="lab"><span>04 — {m.series_kind_what_stays()}</span></div>
 			<p class="words">{plan.stays.join(' · ')}</p>
 		{/if}
 	</div>

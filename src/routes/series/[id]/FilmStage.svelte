@@ -5,6 +5,7 @@
 	import { tagSearchHref } from '$lib/library/tag-search';
 	import type { CollectionItem, CollectionRow, CollectionView } from '$lib/library/surroundings';
 	import { tmdbScoreWords, type TmdbTitle } from '$lib/library/tmdb';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A film's stage: where a wide device's list column would be, a film has
@@ -62,6 +63,13 @@
 				? findHref(r.cell.title)
 				: null;
 
+	/** A row's cell: its label is surroundings.ts' English identity, drawn in the reader's language. */
+	const CELL: Record<NonNullable<CollectionRow['cell']>['label'], () => string> = {
+		'IN LIBRARY →': m.series_film_in_library_go,
+		FIND: m.series_film_find,
+		'IN THE WORK': m.series_film_in_the_work
+	};
+
 	/** The items as drawn: a fold opened shows its parts in its place. */
 	const items = $derived.by((): CollectionItem[] => {
 		if (!collection || collection.mode !== 'parts') return [];
@@ -86,9 +94,9 @@
 				<span class="tt" class:mu={r.cell?.label === 'FIND'}>{r.title}</span>
 				<span class="lm"
 					>{r.cell?.label === 'FIND'
-						? 'NOT IN THE LIBRARY'
+						? m.series_film_not_in_library()
 						: r.cell?.label === 'IN LIBRARY →'
-							? 'IN LIBRARY'
+							? m.series_film_in_library()
 							: r.meta}</span
 				>
 			</span>
@@ -108,12 +116,12 @@
 			<span class="tt" class:mu={r.cell?.label === 'FIND'}>{r.title}</span>
 			<span class="lm">{r.meta}</span>
 		</span>
-		{#if r.cell}<span class="cell">{r.cell.label}</span>{/if}
+		{#if r.cell}<span class="cell">{CELL[r.cell.label]()}</span>{/if}
 	</svelte:element>
 	<!-- eslint-enable svelte/no-navigation-without-resolve -->
 {/snippet}
 
-<section class="stage" aria-label="The film">
+<section class="stage" aria-label={m.series_film_label()}>
 	{#if facts?.backdrop}
 		<div class="backdrop" style:background={coverPlaceholder(hue)}>
 			<img
@@ -139,39 +147,44 @@
 							<button
 								type="button"
 								class="cell not-tv"
-								onclick={() => (openFor = open ? null : seriesId)}>{open ? 'HIDE' : 'SHOW'}</button
+								onclick={() => (openFor = open ? null : seriesId)}
+								>{open ? m.series_film_hide() : m.series_film_show()}</button
 							>
 						</div>
 					{/if}
 				{/each}
 				{#if open && folds}
 					<div class="row fold">
-						<span class="bo"><span class="lm">EVERY PART</span></span>
-						<button type="button" class="cell" onclick={() => (openFor = null)}>HIDE</button>
+						<span class="bo"><span class="lm">{m.series_film_every_part()}</span></span>
+						<button type="button" class="cell" onclick={() => (openFor = null)}
+							>{m.series_film_hide()}</button
+						>
 					</div>
 				{/if}
 				<div class="row foot">
 					<span class="bo">{collection.foot.words}</span>
 					{#if collection.foot.group}
-						<button type="button" class="cell not-tv" onclick={ongroup}>GROUP →</button>
+						<button type="button" class="cell not-tv" onclick={ongroup}
+							>{m.series_film_group()}</button
+						>
 					{/if}
 				</div>
 			</div>
 		</div>
 	{:else if collection?.mode === 'work'}
 		<div class="block">
-			<div class="lab"><span>01 — ON THE STAGE</span></div>
+			<div class="lab"><span>01 — {m.series_film_on_stage()}</span></div>
 			<div class="box">
 				<div class="row first">
 					<span class="bo"><span class="lm">{collection.line}</span></span>
 					<button type="button" class="cell" onclick={() => (openFor = open ? null : seriesId)}
-						>{open ? 'HIDE' : 'SHOW'}</button
+						>{open ? m.series_film_hide() : m.series_film_show()}</button
 					>
 				</div>
 				{#each collection.facts as f (f.key)}{@render row(f, false)}{/each}
 				{#if open}
 					{#each collection.rows as r (r.key)}{@render row(r, false)}{/each}
-					<div class="row foot"><span class="bo">THE WORK’S ORDER IS ON ITS ROW, ABOVE</span></div>
+					<div class="row foot"><span class="bo">{m.series_film_work_order()}</span></div>
 				{/if}
 			</div>
 		</div>
@@ -179,7 +192,7 @@
 
 	{#if facts?.overview || score}
 		<div class="block about not-tv">
-			<div class="lab"><span>02 — ABOUT</span><span>TMDB</span></div>
+			<div class="lab"><span>02 — {m.series_film_about()}</span><span>TMDB</span></div>
 			{#if facts?.overview}<p>{facts.overview}</p>{/if}
 			{#if score}<div class="score">{score}</div>{/if}
 			{#if genres.length}<div class="genres">{genres.join(' · ').toUpperCase()}</div>{/if}

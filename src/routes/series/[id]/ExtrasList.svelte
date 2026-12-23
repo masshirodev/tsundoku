@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { withParam } from '$lib/library/links';
 	import { formatNumber, type SeriesEntry } from '$lib/library/series';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A doujin's hand-made extras, listed apart from its books. An entry
@@ -17,19 +18,24 @@
 	let { entries }: { entries: SeriesEntry[] } = $props();
 
 	const meta = (e: SeriesEntry) =>
-		[`${e.pageCount} P`, e.readAt !== null ? 'READ' : ''].filter(Boolean).join(' · ');
+		[
+			m.series_extras_pages({ n: String(e.pageCount) }),
+			e.readAt !== null ? m.series_extras_read() : ''
+		]
+			.filter(Boolean)
+			.join(' · ');
 </script>
 
 {#if entries.length}
 	<div class="head">
-		<span>EXTRAS</span>
+		<span>{m.series_extras_head()}</span>
 		<span>{formatNumber(entries.length)}</span>
 	</div>
 	<div class="rows">
 		{#each entries as e (e.id)}
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- withParam keeps the current, resolved path -->
 			<a class="row" href={withParam(page.url, 'book', String(e.id))} data-extra={e.id}>
-				<span class="t">{e.title || e.label || 'Extra'}</span>
+				<span class="t">{e.title || e.label || m.series_extras_untitled()}</span>
 				<span class="m">{meta(e)}</span>
 			</a>
 		{/each}

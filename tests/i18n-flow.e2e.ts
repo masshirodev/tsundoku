@@ -423,4 +423,71 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			)
 		).toEqual([]);
 	});
+	test('the series screen: a comic’s chapters, a novel’s contents, a doujin’s pages', async ({
+		page,
+		baseURL
+	}) => {
+		// Read, never changed: the first visible series of each kind with an entry.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const first = (kind: string) =>
+			(
+				db
+					.prepare(
+						`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+						WHERE r.hidden = 0 AND s.kind = ? AND s.hidden = 0
+							AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id)
+						ORDER BY s.id LIMIT 1`
+					)
+					.get(kind) as { id: number }
+			).id;
+		const series = [first('manga'), first('novel'), first('doujin')];
+		db.close();
+		const allow = {
+			...SHARED,
+			MANGA: 'a kind, the same word',
+			TAGS: 'the same word',
+			LAYOUT: 'the same word',
+			LINK: 'COLAR UM LINK, the same word',
+			EPUB: 'a format'
+		};
+		// The series' own data: title (and the coverless cover's), names, description, shelves,
+		// tags, path, entry and volume titles.
+		const hide = [
+			'h1',
+			'.names',
+			'.about p',
+			'.chips .chip',
+			'.tags',
+			'.path',
+			'.t',
+			'.vt',
+			'.nocover-title',
+			'.title'
+		];
+		// Lines other modules write, still English (doc/I18N.md, "Limits"): CONTINUE's
+		// (series.ts continueCta), its meta and the FILE row's (series.ts), OCR's
+		// (ocr/place.ts). They change with the series, so they are read off the page.
+		const theirs = [
+			'.cta > span:first-child',
+			'.cta-meta .long',
+			'.file-meta',
+			'.ocr .oa',
+			'.ocr .ob'
+		];
+		const left: Record<number, string[]> = {};
+		for (const id of series) {
+			await page.goto(`/series/${id}`);
+			const known: Record<string, string> = {
+				NONE: 'catalogue.ts’ cover line',
+				'THE EPUB HAS NO IMAGE': 'catalogue.ts’ cover line'
+			};
+			for (const sel of theirs)
+				for (const t of await page.locator(sel).allInnerTexts())
+					for (const part of t.split(' · '))
+						if (/[A-Z]{3}/.test(part)) known[part.replace(/^▶ /, '').trim()] = sel;
+			const words = await leftovers(page, baseURL!, `/series/${id}`, allow, { hide, known });
+			if (words.length) left[id] = words;
+		}
+		expect(left).toEqual({});
+	});
 });

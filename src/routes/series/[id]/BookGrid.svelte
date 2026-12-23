@@ -16,6 +16,7 @@
 		type SeriesPage
 	} from '$lib/library/series';
 	import ExtrasList from './ExtrasList.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A series of books: BOOKS replaces CHAPTERS as a cover grid in the user's
@@ -101,14 +102,18 @@
 	const fillers = $derived((cols - (shown.length % cols)) % cols);
 </script>
 
-<section class="list" aria-label="Books">
+<section class="list" aria-label={m.series_books_label()}>
 	<div class="head">
 		<div class="title">
-			<span>01 — BOOKS</span>
-			<span>{reordering ? `${books.length} · YOUR ORDER` : booksCount(books)}</span>
+			<span>{m.series_books_head()}</span>
+			<span
+				>{reordering
+					? m.series_books_your_order({ n: String(books.length) })
+					: booksCount(books)}</span
+			>
 		</div>
 		{#if !reordering}
-			<button type="button" class="tool" onclick={onorder}>ORDER</button>
+			<button type="button" class="tool" onclick={onorder}>{m.series_books_order()}</button>
 		{/if}
 	</div>
 
@@ -122,7 +127,7 @@
 		onpointercancel={drop}
 	>
 		{#each shown as e, i (e.id)}
-			{@const m = bookMeta(e, current)}
+			{@const meta = bookMeta(e, current)}
 			<!-- The pointer and key events come from the tile's own button and bubble
 			     here; the item only delegates the drag and the arrow-key moves. -->
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -137,16 +142,16 @@
 					src={e.available || own[e.id]?.picture
 						? bookCoverSrc(e.id, own[e.id] ?? { page: e.coverPage, picture: '', cut: null })
 						: null}
-					title={e.title || `Book ${i + 1}`}
+					title={e.title || m.series_books_untitled({ n: String(i + 1) })}
 					hue={hueFor(e.title || series.title)}
 					rating={reordering ? 0 : e.rating}
 					favourite={!reordering && e.favourite}
 					number={bookNumber(i)}
-					meta={reordering ? addedMonth(e.addedAt) : m.text}
-					metaTone={!reordering && m.state === 'progress' ? 'accent' : 'muted'}
-					progress={!reordering ? m.progress : undefined}
-					read={!reordering && m.state === 'read'}
-					current={!reordering && m.state === 'progress'}
+					meta={reordering ? addedMonth(e.addedAt) : meta.text}
+					metaTone={!reordering && meta.state === 'progress' ? 'accent' : 'muted'}
+					progress={!reordering ? meta.progress : undefined}
+					read={!reordering && meta.state === 'read'}
+					current={!reordering && meta.state === 'progress'}
 					focusId={`book-${e.id}`}
 					moving={dragId === e.id && i !== dragFrom
 						? `${bookNumber(dragFrom)} → ${bookNumber(i)}`
@@ -164,8 +169,8 @@
 
 	{#if reordering}
 		<div class="foot">
-			<span>DRAG A COVER · NUMBERS ARE THE READING ORDER</span>
-			<span>CONTINUE FOLLOWS IT</span>
+			<span>{m.series_books_drag()}</span>
+			<span>{m.series_books_continue()}</span>
 		</div>
 	{/if}
 </section>

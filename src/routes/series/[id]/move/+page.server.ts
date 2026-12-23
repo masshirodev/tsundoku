@@ -8,6 +8,7 @@ import { pastedSourceId } from './paste.server';
 import { askOne, compared, movable, offsetOf, seasonScope } from './access.server';
 import { applyMove, candidateOf, moveSources, MoveError, withLanguages } from '$lib/server/move';
 import { isDownloadsError } from '$lib/server/downloads';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * MOVE TO ANOTHER SOURCE (doc/MOVE.md; Migrate Calls, boards 2–4): the
@@ -111,7 +112,7 @@ export const actions: Actions = {
 		const to = String(form.get('to') ?? '');
 		const offset = offsetOf(String(form.get('offset') ?? ''));
 		const scope = seasonScope(id, form.get('season') as string | null);
-		if (!parseSourceMangaId(to)) return fail(400, { message: 'choose a candidate first' });
+		if (!parseSourceMangaId(to)) return fail(400, { message: m.series_move_choose_first() });
 		try {
 			const candidate = await candidateOf(state.kind, to);
 			const result = applyMove(
