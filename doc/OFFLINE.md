@@ -574,6 +574,7 @@ NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 | FAV                                      | the series screen, the library tile, the library's sheet     | `?/favourite`, `/?/favourite`                     | `fav:<series>`                     |
 | a chosen cover (and its UNDO)            | the series screen's pages, the reader's page menu            | `/api/covers`                                     | `cover:book\|series\|both:<entry>` |
 | + SHELF, a chip of a shelf that exists   | the series screen's band after an ADD, the library's sheet   | `?/shelf`, `/?/shelf`                             | `shelf:<series>:<shelf>`           |
+| a SHELVES row                            | the series screen's EDIT sheet                               | `?/shelf`                                         | `shelf:<series>:<shelf>`           |
 | + SHELF over a selection                 | the bulk bar                                                 | `/?/shelf`, one item per series                   | `shelf:<series>:<shelf>`           |
 | HIDE                                     | the series screen (a series in no Work), the library's sheet | `?/hide`, `/?/hide`                               | `hide:<series>`                    |
 | HIDE ALL n and TAKE OUT on a Work's part | the series screen's HIDE sheet                               | `?/hideWork`, `?/hidePart`                        | `hide:<series>`                    |
@@ -600,7 +601,10 @@ it), and beside a series in no Work.
   item waiting for its field is held from any pass and taken back beside it,
   so the older value is never sent after the newer one. An item that goes
   back to the value the workstation has is still sent: it stores what is
-  already there.
+  already there. A field is the key, not the control: the series screen's
+  chip of a shelf in the band after an ADD and that shelf's row in the EDIT
+  sheet are one `shelf:<series>:<shelf>`, so the row draws what the chip left
+  waiting, dashed, and a tap on either replaces the other's item.
 - **A press over several** (several series at once, or several values of
   SETTINGS) still posts once, as it always did. Only when it got no answer
   does it become **one item per key**, each the one-series or one-value

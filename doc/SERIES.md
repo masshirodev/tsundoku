@@ -412,8 +412,10 @@ put the stored value back over the second tap. So saves are serialised by
   one drawn even after a reload (`saves.waitingValue`), and the band says it
   waits on this device; it goes, and the screen is read again, when the
   outbox says it went. A RETRY on a failure band that ends with no answer
-  turns the band into a waiting one. The rating label reads NOT SAVED while it
-  waits, as for a failure.
+  turns the band into a waiting one. The rating label reads WAITING TO SEND
+  while it waits, its blocks still drawn, and NOT SAVED only for a failure.
+  The EDIT sheet's SHELVES rows wait the same way, keyed as the band's chips
+  are, so a row and the chip of one shelf replace each other's item.
 
 The library tile's FAV and rating (`src/routes/+page.svelte`) run on the same
 queue, with the same `fav:<id>`/`rating:<id>` keys, so a tile tap and a

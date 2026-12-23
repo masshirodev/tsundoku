@@ -1106,13 +1106,21 @@ test('two tabs: made in one, sent by the other, and the first tab’s mark clear
 // + SHELF to a shelf that exists, and HIDE, on the series screen: the same
 // outbox. A shelf here is the test's own, made on the workstation's file.
 
-function shelfNamed(name: string): number {
+/**
+ * A shelf of the test's own, last in the library's order, or [first]: the
+ * band draws six chips, so by a late case a shelf put last has fallen past them.
+ */
+function shelfNamed(name: string, first = false): number {
 	const db = new Database(dbPath);
 	try {
 		const p = (
-			db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM collections').get() as {
-				p: number;
-			}
+			db
+				.prepare(
+					first
+						? 'SELECT COALESCE(MIN(position), 0) - 1 AS p FROM collections'
+						: 'SELECT COALESCE(MAX(position), 0) + 1 AS p FROM collections'
+				)
+				.get() as { p: number }
 		).p;
 		return Number(
 			db.prepare('INSERT INTO collections (name, position) VALUES (?, ?)').run(name, p)
@@ -1439,4 +1447,45 @@ test('the series screen: HIDE ALL n waits, leaves for the library, and a Work ch
 	await expect.poll(() => queued(page)).toEqual([]);
 	// Told once: nothing is asked again.
 	expect(asked).toBe(1);
+});
+
+test('the SHELVES sheet: a row and the band’s chip of one shelf replace each other, and only the last is sent', async ({
+	page
+}) => {
+	const id = ratedSolo(3);
+	const shelf = shelfNamed('Row and chip', true);
+	await openAdded(page, id);
+	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await page.route(lose, (route) => route.abort());
+	// The band's chip puts it on: waits.
+	await chip(page, shelf).click();
+	await expect(chip(page, shelf)).toHaveClass(/waits/);
+	// The sheet's row of the same shelf draws it, waiting, and takes it off.
+	await page.locator('.added-shelves').getByRole('button', { name: '+ NEW SHELF' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	const row = sheet.getByRole('checkbox', { name: /Row and chip/ });
+	await expect(row).toHaveAttribute('aria-checked', 'true');
+	await expect(row).toHaveClass(/waits/);
+	await row.click();
+	await expect(row).toHaveAttribute('aria-checked', 'false');
+	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+	// One item for the field, the row's: the chip's was taken back as it left.
+	await expect
+		.poll(async () =>
+			(await queued(page))
+				.filter((i) => i.key.startsWith('save:'))
+				.map((i) => [i.key, (i as unknown as { body: { on: string } }).body.on])
+		)
+		.toEqual([[`save:shelf:${id}:${shelf}`, '0']]);
+	const sent: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && lose(new URL(r.url()))) sent.push(r.postData() ?? '');
+	});
+	await page.unroute(lose);
+	await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+	expect(onShelf(id, shelf)).toBe(false);
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toMatch(/name="on"\r\n\r\n0/);
+	await expect(row).not.toHaveClass(/waits/);
 });
