@@ -1438,7 +1438,10 @@
 			let moving = '';
 			/* What BACK means on this page, when it is not the app's to take. */
 			let backStep = null;
-			window.tsundokuBack = () => (backStep ? backStep() : false);
+			window.tsundokuBack = () => {
+				if (!screens.address.hidden) return backFromAddress();
+				return backStep ? backStep() : false;
+			};
 			const prefixOf = (ip) => {
 				const parts = (ip || '').split('.');
 				return parts.length === 4 ? parts.slice(0, 3).join('.') + '.' : '';
@@ -1646,12 +1649,16 @@
 				// and the line must read the host, not the scheme.
 				checking.textContent = 'CHECKING ' + at.replace(/^https?:\/\//i, '') + '…';
 				next.disabled = true;
-				// A late answer for this origin may have filled the 2 s window
-				// while the question was up; this press must not be swallowed by
-				// it, or CHECKING never ends (as connect() does for a given address).
+				// A press is a new attempt, so an answer to an earlier one must not
+				// count against it: one BACK dropped, or a link replaced, fills
+				// the 2 s window when it lands, and this press's own answer inside
+				// that window would be swallowed and CHECKING would never end (as
+				// connect() does for a given address). Cleared here, on every
+				// press, not when the attempt is dropped: the dropped answer lands
+				// after the drop and would fill the window again.
 				// By origin: that is what the bridge answers with, and the field
 				// can hold a path or capitals the user typed.
-				if (asking) seen.delete(atOrigin(at));
+				seen.delete(atOrigin(at));
 				if (bridge) bridge.send('probe', at);
 				else checking.textContent = 'THE APP BRIDGE IS MISSING · THIS PAGE OPENS FROM THE APK';
 			}
@@ -1805,29 +1812,40 @@
 					'THIS ADDRESS CAME FROM A LINK · NOTHING IS SAVED UNTIL YOU PRESS CONNECT';
 				document.getElementById('already').hidden = false;
 				screens.address.classList.add('with-band');
-				// With no server to go back to, BACK is the app's: its first press
-				// only asks for a second, and this page stays up meanwhile.
-				backStep = leaveQuestion;
+				// BACK is the library in use; with no server to go back to it is
+				// the app's: its first press only asks for a second, and this page
+				// stays up meanwhile. Either way it saves nothing (backFromAddress).
+				backStep = backToLibrary;
 				wholeToggle.focus();
 			}
 			/*
-			 * BACK from the question saves nothing, a CONNECT already pressed
-			 * included. Opening the library is a loadUrl, so this document runs
-			 * on until that navigation commits, and an answer landing before
-			 * then would otherwise store the address and leave for its
-			 * /pair/tv, taking the user from the library they went back to.
+			 * BACK on #address, whichever way it was reached (START, ADD A
+			 * SERVER, CHANGE THE ADDRESS, the question), drops an attempt still
+			 * out, a NEXT or CONNECT already pressed included, before it does
+			 * whatever it does there: the user has said otherwise. Its answer,
+			 * landing later, no longer matches lastOrigin, so it stores nothing,
+			 * leaves for no /pair/tv and brings no not-answering screen.
 			 *
-			 * With no server the app answers the first BACK with a toast and
-			 * this document stays, so the question goes back to what it was
-			 * before CONNECT: the dropped answer would otherwise be the only
-			 * thing that ever lifted CHECKING and the disabled button.
-			 * Disabling CONNECT took the mark off it, so the mark goes back to
-			 * the button it was pressed on, or OK would do nothing here.
+			 * It is dropped first because no step here ends this document at
+			 * once. Opening the library (ADD, the question) is a loadUrl, so the
+			 * document runs on until that navigation commits; #welcome (START
+			 * from THIS PHONE's PAIR →) keeps it, and the next START would take
+			 * the late answer as its own; and where BACK is the app's (START or
+			 * CHANGE THE ADDRESS) the app takes a history step, or, with nothing
+			 * to step back to, answers the first press with a toast and this
+			 * document stays.
+			 *
+			 * When the page stays, #address goes back to what it was before the
+			 * press: the dropped answer would otherwise be the only thing that
+			 * ever lifted CHECKING and the disabled button. Disabling the button
+			 * took the mark off it, so the mark goes back to the button it was
+			 * pressed on, or OK would do nothing here; a mark the user moved
+			 * stays where they put it.
 			 */
-			function leaveQuestion() {
+			function backFromAddress() {
 				lastOrigin = '';
-				if (backToLibrary()) return true;
 				const wasChecking = next.disabled;
+				if (backStep && backStep()) return true;
 				next.disabled = false;
 				checking.textContent = '';
 				if (wasChecking && document.activeElement === document.body) next.focus();
