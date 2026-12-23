@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { startTagWorld, type TagWorld } from './helpers/tag-world';
 
@@ -320,6 +320,49 @@ test.describe('after a search took go=1 off its address', () => {
 		await expect.poll(() => delivered).toBe(true);
 		await page.waitForTimeout(500);
 		expect(new URL(page.url()).pathname, 'the held search landed nowhere').toBe('/history');
+		await expect(stalled).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
+	test('after a back taken during the stall, the band’s ← BACK stays on the screen drawn', async ({
+		page
+	}) => {
+		test.setTimeout(45_000);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		let release: () => void = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		let delivered = 0;
+		const hold = async (route: Route) => {
+			await held;
+			await route.continue().catch(() => undefined);
+			delivered += 1;
+		};
+		await page.route('**/history/__data.json*', hold);
+		// The library's data, which the back below asks for and the base's stay
+		// went on to: held too, as a workstation not answering holds it.
+		await page.route((u) => u.pathname === '/__data.json', hold);
+		const stalled = page.getByText('○ WORKSTATION NOT ANSWERING');
+		try {
+			await follow(page, '/history');
+			await expect(stalled).toBeVisible({ timeout: 12_000 });
+			// A back while the push is still in flight: SvelteKit runs no
+			// beforeNavigate for it, and the window moves to the library's entry.
+			await page.evaluate(() => history.back());
+			await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+			await page.getByRole('button', { name: '← BACK' }).click();
+			await expect(stalled).toHaveCount(0);
+			await expect.poll(() => new URL(page.url()).pathname).toBe('/search');
+		} finally {
+			release();
+		}
+		// Both held answers, arriving, land nowhere.
+		await expect.poll(() => delivered).toBeGreaterThanOrEqual(2);
+		await page.waitForTimeout(500);
+		expect(new URL(page.url()).pathname).toBe('/search');
 		await expect(stalled).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});

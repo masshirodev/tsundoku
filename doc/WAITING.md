@@ -95,8 +95,9 @@ From 10 s the band says how long it has been asking, and the request carries
 on. ← BACK stays where you are: it navigates to the address the window shows,
 which replaces the stalled navigation and costs nothing, and a parameter the
 screen took off its own address (the search's `go=1`, by `replaceState`) stays
-off. On a back or forward trip the window has already moved to where it is
-going, so there it navigates to the screen's own address, the one being left.
+off. But once the window has moved to another entry (a back or forward trip,
+even one taken during the wait), it shows where it is going, so there ← BACK
+navigates to the screen's own address, the one drawn.
 These bands say what is true now, so they carry no ✕ ([`BANDS.md`](BANDS.md)).
 
 A page that has arrived and still waits on a source has its own words
@@ -335,4 +336,6 @@ box names the chapter: "CH. 43 · P. 1".
   the 10 s, once the search has taken `go=1` off its address: reached by the
   router and opened by address, ← BACK stays on `/search?q=a`, in the same
   history entry, before and after the held answer arrives. On a back trip
-  from HISTORY to the search that stalls, ← BACK stays on HISTORY.
+  from HISTORY to the search that stalls, ← BACK stays on HISTORY. And when
+  HISTORY stalls from the search and a back to the library is taken during the
+  wait (its data held too), ← BACK stays on `/search`, the screen drawn.
