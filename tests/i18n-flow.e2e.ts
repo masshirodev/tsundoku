@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
+import { readFileSync } from 'node:fs';
 import { expect, readerReady, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
 
@@ -627,5 +628,120 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		};
 		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
 		expect(left).toEqual([]);
+	});
+
+	test('the player: its bars, its settings sheet and its KEYS', async ({
+		page,
+		context,
+		baseURL
+	}) => {
+		// The player plays a stream, and this suite has no engine: the case
+		// seeds a show of its own in the hidden root (read with reveal on, and
+		// incognito, so no history is written), answers its videos with the
+		// fixture clip, as highlights-anime-frame does, and deletes it below.
+		// Its title's words are under four letters, so the check never reads
+		// them as words.
+		await revealOn(context);
+		await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: baseURL! }]);
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+		const hiddenRoot = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 1 LIMIT 1`).get() as { id: number }
+		).id;
+		const series = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, rating, added_at, path, origin_key, indexed_at, source)
+					VALUES (?, 'Ao no Ki', 'anime', 0, 1, '/x/ao', 'aniyomi:998:/show/ao', 1, 'aniyomi')`
+				)
+				.run(hiddenRoot).lastInsertRowid
+		);
+		const entry = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, title, added_at, available, source_url, episode_number, season, duration_s)
+					VALUES (?, 1, 'Ep. 1', 'Mi', 1, 0, '/ep/1', 1, 1, 8)`
+				)
+				.run(series).lastInsertRowid
+		);
+		db.close();
+		try {
+			const clip = readFileSync('tests/fixtures/video/clip.webm');
+			await page.route('**/api/anime/episode/*/videos**', (route) =>
+				route.fulfill({
+					json: {
+						entryId: entry,
+						intro: null,
+						ending: null,
+						resolvedAt: 0,
+						servers: [
+							{
+								n: 1,
+								name: 'S1',
+								qualities: [
+									{
+										label: '360p',
+										height: 360,
+										kind: 'file',
+										src: `data:video/webm;base64,${clip.toString('base64')}`,
+										audio: [],
+										subtitles: []
+									}
+								]
+							}
+						]
+					}
+				})
+			);
+			/** What the player draws in [lang]: its bars, then the settings sheet, then KEYS. */
+			const drawn = async (lang: 'en' | 'pt-BR') => {
+				await context.addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+				await page.goto(`/read/${entry}`);
+				await expect(page.locator('html')).toHaveAttribute('lang', lang);
+				await page.waitForFunction(() => {
+					const v = document.querySelector('video');
+					return !!v && v.duration > 7 && v.readyState >= 2;
+				});
+				await page.evaluate(() => document.querySelector('video')!.pause());
+				await expect(page.locator('.player')).toHaveClass(/chrome/);
+				let text = await page.locator('.player').innerText();
+				// The stream's cell: the bar's wide one, or a portrait screen's small one.
+				await page
+					.locator('.cells .cell.grow, button.small')
+					.filter({ visible: true })
+					.first()
+					.click();
+				const sheet = page.getByRole('dialog');
+				await expect(sheet).toBeVisible();
+				text += '\n' + (await sheet.innerText());
+				await page.keyboard.press('Escape');
+				await expect(sheet).toHaveCount(0);
+				await page.keyboard.press('?');
+				await expect(sheet).toBeVisible();
+				text += '\n' + (await sheet.innerText());
+				await page.keyboard.press('Escape');
+				return { text, words: new Set(text.match(/\p{L}{4,}/gu) ?? []) };
+			};
+			const en = await drawn('en');
+			const pt = await drawn('pt-BR');
+			// The Portuguese is drawn at all: the settings sheet's QUALITY row and KEYS.
+			expect(pt.text).toContain('QUALIDADE');
+			expect(pt.text).toContain('TECLAS');
+			expect(en.text).toContain('KEYS');
+			const allow = {
+				...SHARED,
+				ANIME: 'a kind, the same word',
+				player: 'the glossary keeps it',
+				Volume: 'the same word',
+				// KEYS' key caps are the keys' own names, as printed on a keyboard.
+				ENTER: 'a key cap',
+				SPACE: 'a key cap'
+			};
+			const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
+			expect(left).toEqual([]);
+		} finally {
+			const clean = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+			clean.prepare(`DELETE FROM series WHERE id = ?`).run(series);
+			clean.close();
+		}
 	});
 });

@@ -15,6 +15,7 @@
 
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 	import { editionHere } from '$lib/web/room';
 	import {
 		SERVER_OUT,
@@ -101,7 +102,10 @@
 		sameLook,
 		stepLook,
 		subtitlePx,
-		type SubLook
+		type SubColor,
+		type SubLook,
+		type SubOutline,
+		type SubPosition
 	} from '$lib/library/player';
 	import { startSecond } from '$lib/library/highlights';
 	import { CLIP_WHY, ClipMarks, type ClipJob } from './clip-marks.svelte';
@@ -110,7 +114,8 @@
 	import { nearFrame, PREVIEW_DEBOUNCE_MS, previewQuality, StreamPreview } from './seek-preview';
 	import { canPip, copyStyles, documentPip, moveBack, moveInto, srclang } from './pip';
 	import Cover from '$lib/components/content/Cover.svelte';
-	import { count as grouped, kindLabel, unitLabel } from '$lib/library/labels';
+	import { count as grouped, unitLabel } from '$lib/library/labels';
+	import { kindName, unitWord } from '$lib/i18n/kinds';
 	import { kindVerb, partWords, type WorkEnd, type WorkNextPart } from '$lib/library/works';
 	import {
 		type HostFailure,
@@ -227,15 +232,15 @@
 	let workClosed = $state(false);
 	const stateWord = (s: WorkNextPart['state']) =>
 		s === 'not-started'
-			? 'NOT STARTED'
+			? m.player_screen_state_not_started()
 			: s === 'in-progress'
-				? 'IN PROGRESS'
+				? m.player_screen_state_in_progress()
 				: s === 'caught-up'
-					? 'CAUGHT UP'
-					: 'READ';
+					? m.player_screen_state_caught_up()
+					: m.player_screen_state_read();
 	/** The next part's own line (Work-EndStates 3): "MANGA · 140 CH. · NOT STARTED". */
 	const workMeta = workNext
-		? `${kindLabel(workNext.kind)} · ${grouped(workNext.entries)} ${unitLabel(workNext.kind)}. · ${stateWord(workNext.state)}`
+		? `${kindName(workNext.kind)} · ${grouped(workNext.entries)} ${unitWord(unitLabel(workNext.kind))}. · ${stateWord(workNext.state)}`
 		: '';
 	const upNext = episodes.slice(index + 1, index + 5);
 	const leftInSeason = episodes.filter(
@@ -249,9 +254,12 @@
 	// svelte-ignore state_referenced_locally
 	const failureLine = 'failures' in data ? (data.failures ?? null) : null;
 	const place = placeLabel(ep, ofSeason, seasons);
-	const epShort = (e: Episode) => `EP. ${e.number}`;
+	const epShort = (e: Episode) => m.player_screen_ep({ n: e.number });
 	const metaOf = (e: Episode) =>
-		[e.note.toUpperCase(), e.durationS ? `${Math.round(e.durationS / 60)} MIN` : '']
+		[
+			e.note.toUpperCase(),
+			e.durationS ? m.player_screen_minutes({ n: Math.round(e.durationS / 60) }) : ''
+		]
 			.filter(Boolean)
 			.join(' · ');
 
@@ -564,7 +572,9 @@
 	const inEnding = $derived(
 		!!streams?.ending && time >= streams.ending.start && time < streams.ending.end - 1 && !next
 	);
-	const skip = $derived(inIntro ? 'SKIP INTRO →' : inEnding ? 'SKIP ENDING →' : null);
+	const skip = $derived(
+		inIntro ? m.player_screen_skip_intro() : inEnding ? m.player_screen_skip_ending() : null
+	);
 	// SKIP is the one thing shown without a tap: alone for 8 s, then with the controls only.
 	let skipTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
@@ -833,7 +843,12 @@
 		noteOf = {
 			job: j.id,
 			id: j.highlightId,
-			head: `CLIP · ${clock(j.to - j.from)} · ${j.entryLabel.toUpperCase()} · ${clock(j.from)}–${clock(j.to)}`,
+			head: m.player_screen_clip_head({
+				length: clock(j.to - j.from),
+				entry: j.entryLabel.toUpperCase(),
+				from: clock(j.from),
+				to: clock(j.to)
+			}),
 			wasPlaying
 		};
 	}
@@ -851,9 +866,9 @@
 		if (noteOf && j && j.id !== noteOf.job) void noteSheet?.close(true);
 	});
 	const whyWords = (j: ClipJob) =>
-		`${CLIP_WHY[j.why ?? 'stream']}${
-			j.why === 'stream' && j.stoppedAt !== null ? ` AT ${clock(j.stoppedAt)}` : ''
-		}`;
+		j.why === 'stream' && j.stoppedAt !== null
+			? m.player_screen_why_at({ why: CLIP_WHY.stream, at: clock(j.stoppedAt) })
+			: CLIP_WHY[j.why ?? 'stream'];
 	/** What a clip is asked for: the tracks on now, and the quality on the screen. */
 	const clipTracks = $derived({
 		subtitle: subLang,
@@ -1264,7 +1279,7 @@
 	}
 
 	/** The height NEVER LOWER is waiting at, as the no-server panel names it. */
-	const keptName = $derived(keeping !== null ? `${keeping}P` : 'THE QUALITY IT HAD');
+	const keptName = $derived(keeping !== null ? `${keeping}P` : m.player_screen_quality_it_had());
 
 	/** What a stall on what's playing now would move to (the BUFFERING panel names it). */
 	const stallNext = (): StallStep => {
@@ -2158,6 +2173,24 @@
 	/** KEEP IT was pressed: the look shown is the library's now. */
 	let lookKept = $state(false);
 	const lookChanged = $derived(!sameLook(look, TODAYS_LOOK));
+	/** Each look value's word, SETTINGS' own, called where drawn so it follows the reader's language. */
+	const OUTLINE_WORD: Record<SubOutline, () => string> = {
+		none: m.settings_look_none,
+		shadow: m.settings_look_shadow,
+		thin: m.settings_look_thin,
+		thick: m.settings_look_thick
+	};
+	const POSITION_WORD: Record<SubPosition, () => string> = {
+		bottom: m.settings_look_bottom,
+		raised: m.settings_look_raised,
+		top: m.settings_look_top
+	};
+	const COLOR_WORD: Record<SubColor, () => string> = {
+		white: m.settings_look_white,
+		soft: m.settings_look_soft,
+		yellow: m.settings_look_yellow,
+		cyan: m.settings_look_cyan
+	};
 	/** The look is the workstation's: offline the page shows it, and nothing changes it. */
 	const lookOffline = $derived(offline.serverOut && !data.incognito);
 	function keepLook(next: SubLook, keep = false) {
@@ -2270,8 +2303,12 @@
 		if (!linePx) return '';
 		const upright = portraitBand && !tv.current;
 		return upright
-			? `${linePx} PX UPRIGHT · ${subtitlePx(look.size, 20)} TURNED`
-			: `${linePx} PX ON THIS ${tv.current ? 'TV' : mouse ? 'WINDOW' : 'SCREEN'}`;
+			? m.player_screen_px_upright({ a: linePx, b: subtitlePx(look.size, 20) })
+			: (tv.current
+					? m.player_screen_px_tv
+					: mouse
+						? m.player_screen_px_window
+						: m.player_screen_px_screen)({ a: linePx });
 	});
 	/** Held upright, the picture a band under the bar: the line's size and place are the band's. */
 	let portraitBand = $state(false);
@@ -2284,9 +2321,11 @@
 	$effect(() => {
 		if (line) lastLine = line;
 	});
-	const SAMPLE_LINE = 'Before the lanterns go out, we cross the river.';
 	const shownLine = $derived(
-		line ?? (lookOpen ? (lastLine ?? cues.find((c) => c.start >= time)?.text ?? SAMPLE_LINE) : null)
+		line ??
+			(lookOpen
+				? (lastLine ?? cues.find((c) => c.start >= time)?.text ?? m.player_screen_sample_line())
+				: null)
 	);
 	/**
 	 * Where the line's edge sits (`lineClear`): measured against what is up,
@@ -2482,7 +2521,7 @@
 	const pct = (v: number) => (duration > 0 ? `${Math.min(100, (v / duration) * 100)}%` : '0%');
 	const scale = $derived(challengeScale(waited));
 	const waitLabel = $derived(
-		checkingSince !== null ? checking(editionHere()) : 'FINDING THE VIDEO'
+		checkingSince !== null ? checking(editionHere()) : m.player_screen_finding_video()
 	);
 </script>
 
@@ -2502,11 +2541,11 @@
 		class="langs"
 		data-which={which}
 		role="group"
-		aria-label={which === 'audio' ? 'Audio' : 'Subtitles'}
+		aria-label={which === 'audio' ? m.player_screen_audio_aria() : m.player_screen_subtitles_aria()}
 	>
 		{#if which === 'subs'}
 			<button type="button" class:on={on(null)} aria-pressed={on(null)} onclick={() => pick(null)}
-				>OFF</button
+				>{m.settings_off()}</button
 			>
 		{/if}
 		{#each row.shown as t (t.src)}
@@ -2525,7 +2564,7 @@
 				type="button"
 				class="more"
 				aria-expanded={moreOf === which}
-				onclick={() => openMore(which)}>MORE · {row.more}</button
+				onclick={() => openMore(which)}>{m.player_screen_more_n({ n: row.more })}</button
 			>
 		{/if}
 	</div>
@@ -2533,7 +2572,9 @@
 		<div
 			class="langlist"
 			role="group"
-			aria-label={which === 'audio' ? 'Every audio language' : 'Every subtitle language'}
+			aria-label={which === 'audio'
+				? m.player_screen_every_audio_aria()
+				: m.player_screen_every_subtitle_aria()}
 		>
 			{#each all as t (t.src)}
 				<button
@@ -2563,36 +2604,36 @@
 	<div
 		class="srows lookpage"
 		role="group"
-		aria-label="Subtitle look"
+		aria-label={m.player_screen_look_aria()}
 		data-focus-off
 		onkeydown={lookKeys}
 	>
 		{#if data.incognito && !lookKept}
 			<div class="lband incog" role="status">
 				<div class="lb-t">
-					<div>INCOGNITO · THIS LOOK IS FOR NOW</div>
-					<div class="mut">GONE WHEN YOU END IT · THE LIBRARY'S STAYS AS IT WAS</div>
+					<div>{m.player_screen_incognito_look()}</div>
+					<div class="mut">{m.player_screen_incognito_gone()}</div>
 				</div>
-				<button type="button" class="lb-c" onclick={keepIt}>KEEP IT</button>
+				<button type="button" class="lb-c" onclick={keepIt}>{m.player_screen_keep_it()}</button>
 			</div>
 		{/if}
 		{#if lookBand}
 			<div class="lband" role="status">
 				<div class="lb-t">
-					<div>OUTLINE {lookBand.before.outline.toUpperCase()} → THIN</div>
-					<div class="mut">A LINE WITH NO BOX NEEDS AN OUTLINE</div>
+					<div>{m.settings_look_moved({ from: OUTLINE_WORD[lookBand.before.outline]() })}</div>
+					<div class="mut">{m.settings_look_moved_why()}</div>
 				</div>
-				<button type="button" class="lb-c" onclick={undoLook}>UNDO</button>
+				<button type="button" class="lb-c" onclick={undoLook}>{m.settings_undo()}</button>
 			</div>
 		{/if}
 		<div class="srow2" data-look-row>
-			<div class="lab">SIZE</div>
+			<div class="lab">{m.settings_row_size()}</div>
 			<div class="val">
-				<div class="seg lsize" role="group" aria-label="Size">
+				<div class="seg lsize" role="group" aria-label={m.settings_look_size_aria()}>
 					<button
 						type="button"
 						data-look="minus"
-						aria-label="Smaller"
+						aria-label={m.settings_smaller()}
 						disabled={lookOffline || look.size === SUB_STEPS[0]}
 						onclick={(e) => stepLookSize(-1, e)}>−</button
 					>
@@ -2602,18 +2643,18 @@
 					<button
 						type="button"
 						data-look="plus"
-						aria-label="Larger"
+						aria-label={m.settings_larger()}
 						disabled={lookOffline || look.size === SUB_STEPS[SUB_STEPS.length - 1]}
 						onclick={(e) => stepLookSize(1, e)}>+</button
 					>
 				</div>
-				<div class="note">70% TO 140% · 100% WAS M</div>
+				<div class="note">{m.player_screen_size_range()}</div>
 			</div>
 		</div>
 		<div class="srow2" data-look-row>
-			<div class="lab">COLOUR</div>
+			<div class="lab">{m.settings_look_colour()}</div>
 			<div class="val">
-				<div class="seg lcolors" role="group" aria-label="Colour">
+				<div class="seg lcolors" role="group" aria-label={m.settings_look_colour_aria()}>
 					{#each Object.entries(SUB_COLORS) as [c, hex] (c)}
 						<button
 							type="button"
@@ -2621,29 +2662,34 @@
 							aria-pressed={look.color === c}
 							disabled={lookOffline}
 							onclick={() => pressLookCell('color', c as SubLook['color'])}
-							><i style:background={hex} aria-hidden="true"></i>{c.toUpperCase()}</button
+							><i style:background={hex} aria-hidden="true"></i>{COLOR_WORD[
+								c as SubColor
+							]()}</button
 						>
 					{/each}
 				</div>
 			</div>
 		</div>
 		{@render lookSeg(
-			'BACKGROUND',
+			m.settings_look_background(),
 			'bg',
-			SUB_BGS.map((v) => ({ v, t: v === 'none' ? 'NONE' : v === 100 ? 'SOLID' : `${v}%` })),
-			'A BLACK BOX BEHIND THE LINE'
+			SUB_BGS.map((v) => ({
+				v,
+				t: v === 'none' ? m.settings_look_none() : v === 100 ? m.settings_look_solid() : `${v}%`
+			})),
+			m.player_screen_bg_note()
 		)}
 		{@render lookSeg(
-			'OUTLINE',
+			m.settings_look_outline(),
 			'outline',
-			SUB_OUTLINES.map((v) => ({ v, t: v.toUpperCase() })),
-			look.bg === 'none' ? 'WITH NO BOX, THIN OR THICK' : 'BLACK, ROUND EVERY LETTER'
+			SUB_OUTLINES.map((v) => ({ v, t: OUTLINE_WORD[v]() })),
+			look.bg === 'none' ? m.player_screen_outline_note_bare() : m.player_screen_outline_note()
 		)}
 		{@render lookSeg(
-			'POSITION',
+			m.settings_look_position(),
 			'pos',
-			SUB_POSITIONS.map((v) => ({ v, t: v.toUpperCase() })),
-			'CLEAR OF THE CONTROLS WHEREVER IT SITS'
+			SUB_POSITIONS.map((v) => ({ v, t: POSITION_WORD[v]() })),
+			m.player_screen_position_note()
 		)}
 		<div class="srow2" data-look-row>
 			<div class="lab"></div>
@@ -2653,7 +2699,7 @@
 					class="lreset"
 					disabled={lookOffline || !lookChanged}
 					onclick={resetLook}
-					><span>RESET · TODAY'S LOOK</span><span class="mut">{lookSummary(TODAYS_LOOK)}</span
+					><span>{m.settings_reset_look()}</span><span class="mut">{lookSummary(TODAYS_LOOK)}</span
 					></button
 				>
 			</div>
@@ -2663,7 +2709,7 @@
 		{lookOffline
 			? SERVER_OUT.look
 			: data.incognito && !lookKept
-				? "INCOGNITO KEEPS NO CHOICE · KEEP IT MAKES THIS THE LIBRARY'S LOOK"
+				? m.player_screen_incognito_foot()
 				: lookKeptLine(editionHere())}
 	</div>
 {/snippet}
@@ -2700,28 +2746,30 @@
 		<button
 			type="button"
 			class="cell clipcell inv"
-			aria-label="Mark in at {clock(clips.mark.in)}"
-			onclick={markInNow}>IN · {clock(clips.mark.in)}</button
+			aria-label={m.player_screen_mark_in_at_aria({ at: clock(clips.mark.in) })}
+			onclick={markInNow}>{m.player_screen_in_cell({ at: clock(clips.mark.in) })}</button
 		>
 		<button
 			type="button"
 			class="cell clipcell"
 			class:inv={clips.mark.out !== null || clipRange$?.capped}
-			aria-label="Mark out{clipRange$ ? ` at ${clock(clipRange$.to)}` : ''}"
+			aria-label={clipRange$
+				? m.player_screen_mark_out_at_aria({ at: clock(clipRange$.to) })
+				: m.player_screen_mark_out_aria()}
 			onclick={markOutNow}
 			>{clips.mark.out !== null || clipRange$?.capped
-				? `OUT · ${clock(clipRange$?.to ?? time)}`
-				: 'MARK OUT'}</button
+				? m.player_screen_out_cell({ at: clock(clipRange$?.to ?? time) })
+				: m.player_screen_mark_out()}</button
 		>
 		{#if hasRange}
 			<button type="button" class="cell clipcell acc" data-clip-keep onclick={keepRange}
-				>KEEP {clock(clipRange$?.length ?? 0)}</button
+				>{m.player_screen_keep_length({ length: clock(clipRange$?.length ?? 0) })}</button
 			>
 		{/if}
 		<button
 			type="button"
 			class="cell clipcell"
-			aria-label="Drop the range"
+			aria-label={m.player_screen_drop_range_aria()}
 			onclick={() => {
 				clips.drop();
 				showChrome();
@@ -2734,14 +2782,14 @@
 			class:dim={clipRefused !== null}
 			aria-disabled={clipRefused !== null}
 			aria-label={clipRefused ? m.clip_mark_in_why({ why: clipRefused }) : m.clip_mark_in_label()}
-			onclick={markInNow}>{clipRefused ?? 'MARK IN'}</button
+			onclick={markInNow}>{clipRefused ?? m.player_screen_mark_in()}</button
 		>
 		<button
 			type="button"
 			class="cell clipcell"
 			class:dim={clipRefused !== null}
 			disabled
-			aria-label="Mark out">MARK OUT</button
+			aria-label={m.player_screen_mark_out_aria()}>{m.player_screen_mark_out()}</button
 		>
 	{/if}
 {/snippet}
@@ -2755,7 +2803,7 @@
 			data-focus-skip
 			style:left={pct(k.from)}
 			style:width="calc({pct(k.to)} - {pct(k.from)})"
-			aria-label="Clip {clock(k.from)} to {clock(k.to)}, play from {clock(k.from)}"
+			aria-label={m.player_screen_clip_box_aria({ from: clock(k.from), to: clock(k.to) })}
 			onclick={(e) => {
 				e.stopPropagation();
 				if (!video) return;
@@ -2780,13 +2828,18 @@
 			style:width="calc({pct(clipRange$.to)} - {pct(clipRange$.from)})"
 		></div>
 		<span class="io" style:left={pct(clipRange$.from)}
-			>{clock(clipRange$.length)}{clipRange$.capped
-				? ` · AT MOST · OUT ${clock(clipRange$.to)}`
-				: ''}</span
+			>{clipRange$.capped
+				? m.player_screen_range_capped({
+						length: clock(clipRange$.length),
+						to: clock(clipRange$.to)
+					})
+				: clock(clipRange$.length)}</span
 		>
 	{:else if clips.mark}
 		<div class="in-mark" style:left={pct(clips.mark.in)}></div>
-		<span class="io" style:left="calc({pct(clips.mark.in)} + 6px)">IN {clock(clips.mark.in)}</span>
+		<span class="io" style:left="calc({pct(clips.mark.in)} + 6px)"
+			>{m.player_screen_in_mark({ at: clock(clips.mark.in) })}</span
+		>
 	{/if}
 {/snippet}
 
@@ -2795,42 +2848,77 @@
 	{#if showBand}
 		<div class="clipband" role="status">
 			{#if clips.unreachable}
-				<span>THE CLIP WASN'T MADE · {CLIP_WHY.unreachable}</span>
+				<span>{m.player_screen_clip_not_made({ why: CLIP_WHY.unreachable })}</span>
 				<button type="button" onclick={() => void clips.keep(time, clipTracks, true)}
-					>TRY AGAIN</button
+					>{m.reader_wait_try_again()}</button
 				>
-				<button type="button" aria-label="Drop the range" onclick={() => clips.drop()}>✕</button>
+				<button
+					type="button"
+					aria-label={m.player_screen_drop_range_aria()}
+					onclick={() => clips.drop()}>✕</button
+				>
 			{:else if clips.refused}
-				<span>THE CLIP WASN'T MADE · {clips.refused}</span>
-				<button type="button" aria-label="Drop the range" onclick={() => clips.drop()}>✕</button>
+				<span>{m.player_screen_clip_not_made({ why: clips.refused })}</span>
+				<button
+					type="button"
+					aria-label={m.player_screen_drop_range_aria()}
+					onclick={() => clips.drop()}>✕</button
+				>
 			{:else if clipBand}
 				{@const j = clipBand}
 				{#if j.step === 'failed'}
-					<span>THE CLIP WASN'T MADE · {whyWords(j)}</span>
-					<button type="button" onclick={() => void clips.retry(j, clipTracks)}>TRY AGAIN</button>
-					<button type="button" aria-label="Drop the range" onclick={() => void clips.stop(j)}
-						>✕</button
+					<span>{m.player_screen_clip_not_made({ why: whyWords(j) })}</span>
+					<button type="button" onclick={() => void clips.retry(j, clipTracks)}
+						>{m.reader_wait_try_again()}</button
+					>
+					<button
+						type="button"
+						aria-label={m.player_screen_drop_range_aria()}
+						onclick={() => void clips.stop(j)}>✕</button
 					>
 				{:else if j.step === 'made'}
 					<span
-						>CLIP KEPT · {clock(j.to - j.from)} · {j.entryLabel.toUpperCase()} · {clock(
-							j.from
-						)}–{clock(j.to)}</span
+						>{m.player_screen_clip_kept({
+							length: clock(j.to - j.from),
+							entry: j.entryLabel.toUpperCase(),
+							from: clock(j.from),
+							to: clock(j.to)
+						})}</span
 					>
-					<button type="button" onclick={() => openNote(j)}>NOTE</button>
+					<button type="button" onclick={() => openNote(j)}>{m.reader_hl_note()}</button>
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an API path built here -->
-					<a href="/highlights?open={j.highlightId}">OPEN →</a>
+					<a href="/highlights?open={j.highlightId}">{m.player_screen_open()}</a>
 				{:else if j.step === 'fetching'}
-					<span>FETCHING {clock(j.to - j.from)} FROM THE STREAM · 1 OF 2 · {j.percent}%</span>
-					<button type="button" aria-label="Stop" onclick={() => void clips.stop(j)}>✕</button>
+					<span
+						>{m.player_screen_fetching({ length: clock(j.to - j.from), percent: j.percent })}</span
+					>
+					<button
+						type="button"
+						aria-label={m.player_screen_stop_aria()}
+						onclick={() => void clips.stop(j)}>✕</button
+					>
 				{:else if j.step === 'cutting' && j.streamed}
-					<span>CUTTING · 2 OF 2 · {j.percent}%</span>
-					<button type="button" aria-label="Stop" onclick={() => void clips.stop(j)}>✕</button>
+					<span>{m.player_screen_cutting_streamed({ percent: j.percent })}</span>
+					<button
+						type="button"
+						aria-label={m.player_screen_stop_aria()}
+						onclick={() => void clips.stop(j)}>✕</button
+					>
 				{:else if j.step === 'cutting'}
-					<span>CUTTING THE CLIP · {clock(j.from)}–{clock(j.to)} · {j.percent}%</span>
+					<span
+						>{m.player_screen_cutting({
+							from: clock(j.from),
+							to: clock(j.to),
+							percent: j.percent
+						})}</span
+					>
 				{:else}
-					<span>WAITING TO CUT · {clock(j.from)}–{clock(j.to)}</span>
-					<button type="button" aria-label="Stop" onclick={() => void clips.stop(j)}>✕</button>
+					<span>{m.player_screen_waiting_cut({ from: clock(j.from), to: clock(j.to) })}</span>
+					<button
+						type="button"
+						aria-label={m.player_screen_stop_aria()}
+						onclick={() => void clips.stop(j)}>✕</button
+					>
 				{/if}
 			{/if}
 		</div>
@@ -2868,9 +2956,9 @@
 	{#if workNext && work}
 		<!-- The Work's next part, where the end card is (Work-EndStates 3):
 				     nothing plays another series by itself. -->
-		<section class="upn" aria-label="Next in the Work">
+		<section class="upn" aria-label={m.reader_end_next_aria()}>
 			<div class="k">
-				<span>NEXT IN THE WORK · {kindVerb(workNext.kind)}</span>
+				<span>{m.player_screen_next_in_work({ verb: kindVerb(workNext.kind) })}</span>
 				<span>{partWords(work.part + 1, work.of, work.partial)}</span>
 			</div>
 			<div class="bd">
@@ -2880,18 +2968,23 @@
 				<div class="t">
 					<div class="a">{workNext.title}</div>
 					<div class="b">{workMeta}</div>
-					<div class="b">WORK · {work.name.toUpperCase()}</div>
+					<div class="b">{m.player_screen_work_name({ name: work.name.toUpperCase() })}</div>
 				</div>
 			</div>
 			<div class="acts">
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref()/resolve() built both -->
 				<a class="acc" href={workStart} data-player-work data-focus-mark="in" data-focus-start
-					>▶ {kindVerb(workNext.kind)} · {unitLabel(workNext.kind)}. {workNext.entry?.number ??
-						1}<span>→</span></a
+					>{m.reader_end_play({
+						verb: kindVerb(workNext.kind),
+						unit: unitWord(unitLabel(workNext.kind)),
+						n: workNext.entry?.number ?? 1
+					})}<span>→</span></a
 				>
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
-				<a href={workHref} data-focus-mark="in">WORK</a>
-				<button type="button" aria-label="Close" onclick={() => (workClosed = true)}>✕</button>
+				<a href={workHref} data-focus-mark="in">{m.player_screen_work()}</a>
+				<button type="button" aria-label={m.chrome_close()} onclick={() => (workClosed = true)}
+					>✕</button
+				>
 			</div>
 		</section>
 	{/if}
@@ -2961,11 +3054,11 @@
 			data-press="off"
 			aria-label={mouse
 				? paused
-					? 'Play'
-					: 'Pause'
+					? m.player_screen_play_aria()
+					: m.player_screen_pause_aria()
 				: chrome
-					? 'Hide the controls'
-					: 'Show the controls'}
+					? m.player_screen_hide_controls_aria()
+					: m.player_screen_show_controls_aria()}
 			onpointerdown={(e) => (pressed = { x: e.clientX, y: e.clientY })}
 			onpointerup={pictureTap}
 		></button>
@@ -3001,14 +3094,14 @@
 	{#if inDocPip}
 		<!-- The picture is in its own window: the page says so where it was. -->
 		<div class="pipnote" role="status">
-			<div>IN PICTURE-IN-PICTURE</div>
-			<div class="mut">PIP · ON BRINGS IT BACK</div>
+			<div>{m.player_screen_in_pip()}</div>
+			<div class="mut">{m.player_screen_pip_back()}</div>
 		</div>
 	{:else if inNativePip}
 		<!-- The browser's own: only the <video> went, and the look promises nothing there. -->
 		<div class="pipnote" role="status">
-			<div>IN PICTURE-IN-PICTURE</div>
-			<div class="mut">SUBTITLES THERE ARE THE BROWSER'S, IF IT SHOWS THEM</div>
+			<div>{m.player_screen_in_pip()}</div>
+			<div class="mut">{m.player_screen_pip_native()}</div>
 		</div>
 	{/if}
 
@@ -3029,7 +3122,11 @@
 				}}
 			>
 				<button type="submit" class={cls} disabled={adding || added}
-					>{added ? 'IN LIBRARY ✓' : adding ? 'ADDING…' : '+ ADD'}</button
+					>{added
+						? m.reader_end_in_library()
+						: adding
+							? m.player_screen_adding()
+							: m.player_screen_add()}</button
 				>
 			</form>
 		{/if}
@@ -3039,8 +3136,8 @@
 		{@render clipBandView()}
 		{#if resumedAt !== null}
 			<div class="resume" role="status">
-				<div>RESUMED AT {clock(resumedAt)}</div>
-				<button type="button" onclick={fromStart}>FROM 0:00</button>
+				<div>{m.player_screen_resumed_at({ at: clock(resumedAt) })}</div>
+				<button type="button" onclick={fromStart}>{m.player_screen_from_start()}</button>
 			</div>
 		{/if}
 		{#if skipShown}
@@ -3050,7 +3147,11 @@
 		{/if}
 		{#if seekFlash}
 			<div class="flash" class:back={seekFlash.by < 0} role="status">
-				<div class="by">{seekFlash.by > 0 ? '+' : '−'}{Math.abs(seekFlash.by)} S</div>
+				<div class="by">
+					{m.reader_wait_seconds({
+						n: `${seekFlash.by > 0 ? '+' : '−'}${Math.abs(seekFlash.by)}`
+					})}
+				</div>
 				<div class="to">{clock(seekFlash.to)}</div>
 			</div>
 		{/if}
@@ -3066,18 +3167,20 @@
 			<div class="panel buffer" role="status">
 				<div class="body">
 					<div class="head">
-						<div>BUFFERING</div>
-						<div>{stallSeconds} S</div>
+						<div>{m.player_screen_buffering()}</div>
+						<div>{m.reader_wait_seconds({ n: stallSeconds })}</div>
 					</div>
 					<div class="ink"></div>
 					<div class="m">
-						WAITING ON THE SERVER · SERVER {serverN} OF {order.length} · {Math.max(
-							0,
-							Math.round(buffered - time)
-						)} S AHEAD OF {clock(time)}{to !== null
-							? ` · MOVES TO SERVER ${to} BY ITSELF AT ${STALL_S} S`
+						{m.player_screen_buffer_line({
+							n: serverN,
+							of: num(order.length),
+							ahead: Math.max(0, Math.round(buffered - time)),
+							at: clock(time)
+						})}{to !== null
+							? ` · ${m.player_screen_buffer_moves({ to, s: STALL_S })}`
 							: down
-								? ` · DROPS TO ${qualityName(down)} BY ITSELF AT ${STALL_S} S`
+								? ` · ${m.player_screen_buffer_drops({ quality: qualityName(down), s: STALL_S })}`
 								: ''}
 					</div>
 				</div>
@@ -3085,53 +3188,60 @@
 					<button
 						type="button"
 						onclick={() => chooseServer(manual, keepAt?.n === manual ? keepAt.i : undefined)}
-						>SERVER {manual} NOW →</button
+						>{m.player_screen_server_now({ n: manual })}</button
 					>
 				{:else if down && step && 'quality' in step}
 					{@const i = step.quality}
-					<button type="button" onclick={() => stepDown(i)}>{qualityName(down)} NOW →</button>
+					<button type="button" onclick={() => stepDown(i)}
+						>{m.player_screen_quality_now({ quality: qualityName(down) })}</button
+					>
 				{/if}
 			</div>
 		{/if}
 		{#if qualityNotice}
 			<div class="panel servers" role="status">
 				<div class="head">
-					<div>{qualityNotice.from} COULDN'T KEEP UP</div>
-					<div class="mut">AT {clock(qualityNotice.at)}</div>
+					<div>{m.player_screen_couldnt_keep_up({ quality: qualityNotice.from })}</div>
+					<div class="mut">{m.player_screen_at({ at: clock(qualityNotice.at) })}</div>
 				</div>
 				<div class="foot">
 					<div class="m">
-						PICKS UP AT {clock(qualityNotice.at)} ON {qualityNotice.to} · THIS EPISODE ONLY
+						{m.player_screen_quality_picks_up({
+							at: clock(qualityNotice.at),
+							quality: qualityNotice.to
+						})}
 					</div>
 				</div>
 			</div>
 		{:else if serverNotice}
 			<div class="panel servers" class:over={!sheet} role="status" {@attach holdNotice}>
 				<div class="head">
-					<div>SERVER {serverNotice.from} STOPPED SENDING</div>
-					<div class="mut">AT {clock(serverNotice.at)}</div>
+					<div>{m.player_screen_server_stopped({ n: serverNotice.from })}</div>
+					<div class="mut">{m.player_screen_at({ at: clock(serverNotice.at) })}</div>
 				</div>
 				{#each streams?.servers ?? [] as s (s.n)}
 					<div class="srow" class:on={s.n === serverN} class:off={failed.has(s.n)}>
 						<div class="mk">
 							{failed.has(s.n) ? '✕' : s.n === serverN ? (serverNotice.landed ? '●' : '…') : ''}
 						</div>
-						<div class="t">SERVER {s.n} · {qualitiesLine(s.qualities)}</div>
+						<div class="t">
+							{m.player_screen_server_row({ n: s.n, qualities: qualitiesLine(s.qualities) })}
+						</div>
 						<div class="r">
 							{#if failed.has(s.n)}
 								<!-- Why on a line of its own: side by side a phone has no room for both. -->
-								<span>STOPPED AT {clock(failedAt[s.n] ?? 0)}</span>
+								<span>{m.player_screen_stopped_at({ at: clock(failedAt[s.n] ?? 0) })}</span>
 								{#if hostSaid[s.n]}<span class="why">{hostShort(hostSaid[s.n])}</span>{/if}
 							{:else if s.n === serverN}
-								{serverNotice.landed ? 'PLAYING' : 'ASKING'}
+								{serverNotice.landed ? m.player_screen_playing() : m.player_screen_asking()}
 							{/if}
 						</div>
 					</div>
 				{/each}
 				<div class="foot">
-					<div class="m">PICKS UP AT {clock(serverNotice.at)} ON THE NEXT ONE TO ANSWER</div>
+					<div class="m">{m.player_screen_server_picks_up({ at: clock(serverNotice.at) })}</div>
 					<button type="button" data-player-choose data-focus-mark="in" onclick={chooseHere}
-						>CHOOSE</button
+						>{m.player_screen_choose()}</button
 					>
 				</div>
 			</div>
@@ -3139,9 +3249,11 @@
 
 		{#if !offline.online}
 			<div class="offband">
-				<div>○ OFFLINE</div>
+				<div>{m.reader_image_offline()}</div>
 				<!-- A tab and the phone keep no episode: what plays on is what has loaded. -->
-				<div class="mut">{__WEB_EDITION__ ? m.words_loaded_plays() : 'CACHED STILL PLAYS'}</div>
+				<div class="mut">
+					{__WEB_EDITION__ ? m.words_loaded_plays() : m.player_screen_cached_plays()}
+				</div>
 			</div>
 		{/if}
 
@@ -3151,34 +3263,51 @@
 			class="cluster"
 			class:aside={(stalled !== null && stallSeconds >= 2) || !!serverNotice || !!qualityNotice}
 		>
-			<button type="button" aria-label="Back a minute" onclick={() => (seek(-60), showChrome())}
-				>−1m</button
+			<button
+				type="button"
+				aria-label={m.player_screen_back_minute_aria()}
+				onclick={() => (seek(-60), showChrome())}>−1m</button
 			>
-			<button type="button" aria-label="Back 10 seconds" onclick={() => (seek(-10), showChrome())}
-				>−10</button
+			<button
+				type="button"
+				aria-label={m.player_screen_back_10_aria()}
+				onclick={() => (seek(-10), showChrome())}>−10</button
 			>
-			<button type="button" class="pp" aria-label={paused ? 'Play' : 'Pause'} onclick={toggle}>
+			<button
+				type="button"
+				class="pp"
+				aria-label={paused ? m.player_screen_play_aria() : m.player_screen_pause_aria()}
+				onclick={toggle}
+			>
 				{#if paused}▶{:else}<i></i><i></i>{/if}
 			</button>
-			<button type="button" aria-label="On 10 seconds" onclick={() => (seek(10), showChrome())}
-				>+10</button
+			<button
+				type="button"
+				aria-label={m.player_screen_on_10_aria()}
+				onclick={() => (seek(10), showChrome())}>+10</button
 			>
-			<button type="button" aria-label="On a minute" onclick={() => (seek(60), showChrome())}
-				>+1m</button
+			<button
+				type="button"
+				aria-label={m.player_screen_on_minute_aria()}
+				onclick={() => (seek(60), showChrome())}>+1m</button
 			>
 		</div>
 
 		<header class="top" data-focus-skip={!tv.current || chrome ? undefined : ''}>
-			<a class="back" href={seriesHref} aria-label="Back to the series" use:backLink>←</a>
+			<a class="back" href={seriesHref} aria-label={m.player_screen_back_series_aria()} use:backLink
+				>←</a
+			>
 			<div class="names">
 				<div class="t">
 					{data.series.title}{#if ep.title}<span>{` · ${ep.title}`}</span>{/if}
 				</div>
 				<div class="m">
 					<span class="long"
-						>ANIME · {place} · {clock(time)} OF {clock(duration)}{data.record && !added
-							? ' · NOT IN LIBRARY'
-							: ''}</span
+						>{m.player_screen_top_meta({
+							place,
+							at: clock(time),
+							length: clock(duration)
+						})}{data.record && !added ? ` · ${m.player_screen_not_in_library()}` : ''}</span
 					>
 					<span class="short">{place}</span>
 				</div>
@@ -3188,7 +3317,7 @@
 				<!-- Shown on a touch screen too while FULL is on: it is the way back
 				     to portrait's controls there. -->
 				<button type="button" class="cell desk full" onclick={full}
-					>{filled ? 'EXIT FULL · F' : 'FULL SCREEN · F'}</button
+					>{filled ? m.player_screen_exit_full_f() : m.player_screen_full_screen_f()}</button
 				>
 			{/if}
 		</header>
@@ -3207,7 +3336,7 @@
 					tabindex="0"
 					data-focus-adjust
 					data-focus-up={focusUp}
-					aria-label="Position"
+					aria-label={m.player_screen_position_aria()}
 					aria-valuemin={0}
 					aria-valuemax={Math.round(duration)}
 					aria-valuenow={Math.round(time)}
@@ -3242,7 +3371,7 @@
 				<button
 					type="button"
 					class="cell desk pause"
-					aria-label={paused ? 'Play' : 'Pause'}
+					aria-label={paused ? m.player_screen_play_aria() : m.player_screen_pause_aria()}
 					data-focus-start
 					onclick={toggle}
 					>{#if paused}▶{:else}<i></i><i></i>{/if}</button
@@ -3254,25 +3383,25 @@
 				<button
 					type="button"
 					class="cell tv"
-					aria-label="Back a minute"
+					aria-label={m.player_screen_back_minute_aria()}
 					onclick={() => (seek(-60), showChrome())}>−1m</button
 				>
 				<button
 					type="button"
 					class="cell tv"
-					aria-label="Back 10 seconds"
+					aria-label={m.player_screen_back_10_aria()}
 					onclick={() => (seek(-10), showChrome())}>−10</button
 				>
 				<button
 					type="button"
 					class="cell tv"
-					aria-label="On 10 seconds"
+					aria-label={m.player_screen_on_10_aria()}
 					onclick={() => (seek(10), showChrome())}>+10</button
 				>
 				<button
 					type="button"
 					class="cell tv"
-					aria-label="On a minute"
+					aria-label={m.player_screen_on_minute_aria()}
 					onclick={() => (seek(60), showChrome())}>+1m</button
 				>
 				<button type="button" class="cell" disabled={!prev} onclick={playPrev}
@@ -3285,30 +3414,33 @@
 					class:rangegone={hasRange}
 					class:open={volOpen}
 					role="group"
-					aria-label="Volume"
+					aria-label={m.player_screen_volume_aria()}
 					onpointerleave={() => (volOpen = false)}
 					{@attach volWheel}
 				>
 					<button
 						type="button"
 						class="cell"
-						aria-label={muted ? 'Unmute' : 'Mute'}
+						aria-label={muted ? m.player_screen_unmute_aria() : m.player_screen_mute_aria()}
 						onclick={() => {
 							setMuted(!muted);
 							volOpen = true;
-						}}>{muted ? 'MUTED' : `VOL ${Math.round(volume * 100)}%`}</button
+						}}
+						>{muted
+							? m.player_screen_muted()
+							: m.player_screen_vol({ n: Math.round(volume * 100) })}</button
 					>
 					<div class="volpop">
 						<div
 							class="vtrack"
 							role="slider"
 							tabindex="-1"
-							aria-label="Volume"
+							aria-label={m.player_screen_volume_aria()}
 							aria-orientation="vertical"
 							aria-valuemin={0}
 							aria-valuemax={100}
 							aria-valuenow={Math.round(volume * 100)}
-							aria-valuetext={muted ? 'Muted' : `${Math.round(volume * 100)}%`}
+							aria-valuetext={muted ? m.player_screen_muted_aria() : `${Math.round(volume * 100)}%`}
 							onpointerdown={volDown}
 							onpointermove={volMove}
 						>
@@ -3323,19 +3455,21 @@
 					<button
 						type="button"
 						class="cell desk"
-						aria-label={inDocPip ? 'Bring the picture back' : 'Picture in picture'}
+						aria-label={inDocPip ? m.player_screen_pip_back_aria() : m.player_screen_pip_aria()}
 						aria-pressed={inDocPip}
-						onclick={() => void pip()}>{inDocPip ? 'PIP · ON' : 'PIP'}</button
+						onclick={() => void pip()}>{inDocPip ? m.player_screen_pip_on() : 'PIP'}</button
 					>
 				{/if}
 				{#if !hasRange}
-					<button type="button" class="cell desk" onclick={() => (keysOpen = true)}>? KEYS</button>
+					<button type="button" class="cell desk" onclick={() => (keysOpen = true)}
+						>{m.player_screen_keys_cell()}</button
+					>
 				{/if}
 				<button type="button" class="cell" disabled={!next || !playable(next)} onclick={playNext}
 					>{next
 						? playable(next)
 							? `${epShort(next)} →`
-							: `${epShort(next)} · NOT CACHED`
+							: m.player_screen_ep_not_cached({ ep: epShort(next) })
 						: '→'}</button
 				>
 			</div>
@@ -3349,18 +3483,24 @@
 						style:background-image={next.thumb ? `url(${next.thumb})` : undefined}
 					></div>
 					<div class="txt">
-						<div class="k">NEXT · {placeLabel(next, ofSeason, false)}</div>
-						<div class="t">{next.title || `Episode ${next.number}`}</div>
+						<div class="k">
+							{m.player_screen_next_place({ place: placeLabel(next, ofSeason, false) })}
+						</div>
+						<div class="t">{next.title || m.series_eps_untitled({ n: next.number })}</div>
 						<div class="m">
-							{[metaOf(next), next.available ? 'DOWNLOADED' : ''].filter(Boolean).join(' · ')}
+							{[metaOf(next), next.available ? m.player_screen_downloaded() : '']
+								.filter(Boolean)
+								.join(' · ')}
 						</div>
 					</div>
 				</div>
-				<div class="when">PLAYS WHEN THIS ONE ENDS · IN {clock(Math.max(0, duration - time))}</div>
+				<div class="when">
+					{m.player_screen_plays_when({ left: clock(Math.max(0, duration - time)) })}
+				</div>
 				<div class="two">
-					<button type="button" onclick={stayHere}>STAY</button>
+					<button type="button" onclick={stayHere}>{m.player_screen_stay()}</button>
 					<button type="button" class="acc" data-player-play data-focus-start onclick={playNext}
-						>PLAY NOW →</button
+						>{m.player_screen_play_now()}</button
 					>
 				</div>
 			</div>
@@ -3371,13 +3511,18 @@
 		{/if}
 
 		<!-- Portrait (Anime Calls, "Devices"): the controls always shown beneath, what's next below. -->
-		<section class="portrait" aria-label="Controls">
+		<section class="portrait" aria-label={m.player_screen_controls_aria()}>
 			<div class="pbar">
-				<a class="back" href={seriesHref} aria-label="Back to the series" use:backLink>←</a>
+				<a
+					class="back"
+					href={seriesHref}
+					aria-label={m.player_screen_back_series_aria()}
+					use:backLink>←</a
+				>
 				<div class="m">{place}</div>
 				{@render addCell('padd')}
 				{#if fullOffered}
-					<button type="button" onclick={full}>FULL</button>
+					<button type="button" onclick={full}>{m.player_screen_full()}</button>
 				{/if}
 			</div>
 			<!-- The scrubber under the picture: the bar's own handlers and
@@ -3388,14 +3533,20 @@
 			     cells wide; ✕ is the IN cell pressed again. -->
 			<div class="pmarks">
 				{#if clips.mark}
-					<button type="button" class="inv" aria-label="Drop the range" onclick={() => clips.drop()}
-						>IN · {clock(clips.mark.in)}</button
+					<button
+						type="button"
+						class="inv"
+						aria-label={m.player_screen_drop_range_aria()}
+						onclick={() => clips.drop()}
+						>{m.player_screen_in_cell({ at: clock(clips.mark.in) })}</button
 					>
 					<button type="button" class:inv={clips.mark.out !== null} onclick={markOutNow}
-						>{clips.mark.out !== null ? `OUT · ${clock(clips.mark.out)}` : 'MARK OUT'}</button
+						>{clips.mark.out !== null
+							? m.player_screen_out_cell({ at: clock(clips.mark.out) })
+							: m.player_screen_mark_out()}</button
 					>
 					<button type="button" class="acc" disabled={!hasRange} onclick={keepRange}
-						>KEEP {clock(clipRange$?.length ?? 0)}</button
+						>{m.player_screen_keep_length({ length: clock(clipRange$?.length ?? 0) })}</button
 					>
 				{:else}
 					<button
@@ -3405,10 +3556,10 @@
 						aria-label={clipRefused
 							? m.clip_mark_in_why({ why: clipRefused })
 							: m.clip_mark_in_label()}
-						onclick={markInNow}>{clipRefused ?? 'MARK IN'}</button
+						onclick={markInNow}>{clipRefused ?? m.player_screen_mark_in()}</button
 					>
-					<button type="button" disabled>MARK OUT</button>
-					<button type="button" disabled>KEEP</button>
+					<button type="button" disabled>{m.player_screen_mark_out()}</button>
+					<button type="button" disabled>{m.player_screen_keep()}</button>
 				{/if}
 			</div>
 			<div class="pscrub">
@@ -3417,7 +3568,7 @@
 					class="track"
 					role="slider"
 					tabindex="0"
-					aria-label="Position"
+					aria-label={m.player_screen_position_aria()}
 					aria-valuemin={0}
 					aria-valuemax={Math.round(duration)}
 					aria-valuenow={Math.round(time)}
@@ -3438,13 +3589,30 @@
 			</div>
 			<div class="pbody">
 				<div class="pcells">
-					<button type="button" aria-label="Back a minute" onclick={() => seek(-60)}>−1m</button>
-					<button type="button" aria-label="Back 10 seconds" onclick={() => seek(-10)}>−10</button>
-					<button type="button" aria-label={paused ? 'Play' : 'Pause'} onclick={toggle}
+					<button
+						type="button"
+						aria-label={m.player_screen_back_minute_aria()}
+						onclick={() => seek(-60)}>−1m</button
+					>
+					<button
+						type="button"
+						aria-label={m.player_screen_back_10_aria()}
+						onclick={() => seek(-10)}>−10</button
+					>
+					<button
+						type="button"
+						aria-label={paused ? m.player_screen_play_aria() : m.player_screen_pause_aria()}
+						onclick={toggle}
 						>{#if paused}▶{:else}<i></i><i></i>{/if}</button
 					>
-					<button type="button" aria-label="On 10 seconds" onclick={() => seek(10)}>+10</button>
-					<button type="button" aria-label="On a minute" onclick={() => seek(60)}>+1m</button>
+					<button type="button" aria-label={m.player_screen_on_10_aria()} onclick={() => seek(10)}
+						>+10</button
+					>
+					<button
+						type="button"
+						aria-label={m.player_screen_on_minute_aria()}
+						onclick={() => seek(60)}>+1m</button
+					>
 					<!-- Six 60 px cells at 360 px: 'EN · 720P'
 					     wraps there, so the phone's cell shows the code alone; the
 					     sheet's own rows carry the language and the quality. A
@@ -3458,13 +3626,13 @@
 					>
 				</div>
 				<div class="pnames">
-					<div class="k">ANIME · {place}</div>
+					<div class="k">{m.player_screen_anime_place({ place })}</div>
 					<div class="t">{data.series.title}</div>
 					{#if ep.title}<div class="s">{ep.title}</div>{/if}
 				</div>
 				<div class="plabel">
-					<div>02 — UP NEXT</div>
-					<div>{leftInSeason} LEFT</div>
+					<div>{m.player_screen_up_next()}</div>
+					<div>{m.player_screen_left({ n: num(leftInSeason) })}</div>
 				</div>
 				{#each upNext as u (u.id)}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- readHref() resolves -->
@@ -3472,9 +3640,11 @@
 						<div class="n">{u.number}</div>
 						<div class="pic" style:background-image={u.thumb ? `url(${u.thumb})` : undefined}></div>
 						<div class="txt">
-							<div class="t">{u.title || `Episode ${u.number}`}</div>
+							<div class="t">{u.title || m.series_eps_untitled({ n: u.number })}</div>
 							<div class="m">
-								{[metaOf(u), u.available ? 'DOWNLOADED' : ''].filter(Boolean).join(' · ')}
+								{[metaOf(u), u.available ? m.player_screen_downloaded() : '']
+									.filter(Boolean)
+									.join(' · ')}
 							</div>
 						</div>
 					</a>
@@ -3490,12 +3660,14 @@
 		<div class="inter" role="status">
 			<div class="imid">
 				<div class="kick">
-					<div>{phase === 'ended' ? `END · ${epShort(ep)}` : place}</div>
+					<div>{phase === 'ended' ? m.reader_end_kicker({ what: epShort(ep) }) : place}</div>
 					<div>
 						{phase === 'ended'
-							? `${ep.number} OF ${ofSeason}${ep.season !== null ? ` · SEASON ${ep.season}` : ''}`
+							? `${m.player_screen_n_of({ n: ep.number, of: num(ofSeason) })}${
+									ep.season !== null ? ` · ${m.player_screen_season({ n: ep.season })}` : ''
+								}`
 							: phase === 'challenge'
-								? `${(data.source?.name ?? '').toUpperCase()} · FIRST CALL`
+								? m.reader_wait_first_call({ name: (data.source?.name ?? '').toUpperCase() })
 								: (data.source?.name ?? '').toUpperCase()}
 					</div>
 				</div>
@@ -3503,20 +3675,20 @@
 				<div class="what">
 					<div class="label">
 						{phase === 'offline'
-							? 'NOT ON THIS DEVICE'
+							? m.player_screen_not_on_device()
 							: phase === 'resolving' || phase === 'challenge'
 								? waitLabel
 								: phase === 'noServer'
 									? keepQuality
-										? 'NOTHING KEEPS THE QUALITY'
+										? m.player_screen_nothing_keeps()
 										: zipSaid
-											? 'ONLY AS A SEASON ZIP'
-											: 'NO SERVER ANSWERED'
+											? m.player_screen_only_zip()
+											: m.player_screen_no_server()
 									: phase === 'engine'
-										? 'SOURCES NOT ANSWERING'
+										? m.reader_wait_sources_not_answering()
 										: next
-											? 'NEXT'
-											: 'END · LAST AVAILABLE'}
+											? m.reader_end_next()
+											: m.reader_end_kicker({ what: m.reader_end_last_available() })}
 					</div>
 					<div
 						class="big"
@@ -3526,27 +3698,33 @@
 							(phase === 'ended' && !!next && !playable(next))}
 					>
 						{phase === 'ended' && next
-							? next.title || `Episode ${next.number}`
-							: ep.title || `Episode ${ep.number}`}
+							? next.title || m.series_eps_untitled({ n: next.number })
+							: ep.title || m.series_eps_untitled({ n: ep.number })}
 					</div>
 					<div
 						class="tag"
 						class:ink={phase === 'offline' || (phase === 'ended' && !!next && !playable(next))}
 					>
 						{phase === 'offline' || (phase === 'ended' && next && !playable(next))
-							? '○ NOT CACHED'
+							? m.reader_end_not_cached_mark()
 							: phase === 'resolving'
-								? `${waited} S · USUALLY A FEW SECONDS`
+								? m.player_screen_usually({ n: waited })
 								: phase === 'challenge'
 									? FIRST_CALL
 									: phase === 'noServer'
 										? zipSaid && !keepQuality
-											? 'NO SERVER TO TRY'
-											: `${order.length || 'NO'} TRIED`
+											? m.player_screen_no_server_to_try()
+											: order.length
+												? m.player_screen_tried({ count: order.length, n: num(order.length) })
+												: m.player_screen_none_tried()
 										: phase === 'engine'
 											? enginePartLine(editionHere())
 											: next
-												? [epShort(next), metaOf(next), next.available ? 'DOWNLOADED' : '']
+												? [
+														epShort(next),
+														metaOf(next),
+														next.available ? m.player_screen_downloaded() : ''
+													]
 														.filter(Boolean)
 														.join(' · ')
 												: ''}
@@ -3562,22 +3740,26 @@
 						></div>
 						<div class="done" style:width="{scale.at * 100}%"></div>
 						<div class="mark" style:left="{scale.at * 100}%"></div>
-						<div class="now" style:left="{scale.at * 100}%">{waited} S</div>
+						<div class="now" style:left="{scale.at * 100}%">
+							{m.reader_wait_seconds({ n: waited })}
+						</div>
 						<div class="n0">0</div>
 						<div class="n20" style:left="{scale.from * 100}%">20</div>
 						<div class="n45" style:left="{scale.to * 100}%">45</div>
-						<div class="n60">60 S</div>
+						<div class="n60">{m.reader_wait_seconds({ n: 60 })}</div>
 					</div>
 					<div class="prose">
-						{data.source?.name} checks a new visitor before it answers. Once it has, its episodes start
-						in seconds {checkHolds(editionHere())}.
+						{m.player_screen_checks({
+							name: data.source?.name ?? '',
+							holds: checkHolds(editionHere())
+						})}
 					</div>
 				{/if}
 				{#if phase === 'offline' || (phase === 'ended' && next && !playable(next))}
 					<div class="prose">
 						{phase === 'offline'
 							? thisPlaysOnce(editionHere())
-							: playsOnce(editionHere(), `Episode ${next?.number}`)}
+							: playsOnce(editionHere(), m.series_eps_untitled({ n: next?.number ?? '' }))}
 					</div>
 				{/if}
 				{#if phase === 'ended' && !next && workNext && !workClosed}
@@ -3589,50 +3771,50 @@
 						{#if keepQuality}
 							<!-- The reasons, where hosts said, in the same words as the other
 							     branch: doc/ANIME.md promises the panel counts them. -->
-							NEVER LOWER is on, so it waits at {keptName} rather than drop to what the source offers.{whyNone
-								? ` None of its servers sent video: ${whyNone}.`
+							{m.player_screen_keep_prose({ kept: keptName })}{whyNone
+								? ` ${m.player_screen_keep_prose_why({ why: whyNone })}`
 								: ''}
-							CHOOSE picks one of its servers or a lower quality by hand; TRY AGAIN asks the source for
-							its list afresh.
+							{m.player_screen_keep_prose_how()}
 						{:else if zipSaid}
-							The source says it has this episode only inside a whole season's zip ("{zipSaid}"),
-							which the player can't open. TRY AGAIN asks again: a site that turns the source away
-							for a moment can make it say this of an episode it does have. Another source may have
-							it as an episode.
+							{m.player_screen_zip_prose({ zip: zipSaid })}
 						{:else}
-							The source listed {order.length || 'no'} server{order.length === 1 ? '' : 's'} for this
-							episode and none of them sent video{whyNone ? `: ${whyNone}` : ''}. TRY AGAIN asks the
-							source for its list afresh. Servers often come back within the hour.
+							{order.length
+								? m.player_screen_listed({ count: order.length, n: num(order.length) })
+								: m.player_screen_listed_none()}{whyNone ? `: ${whyNone}` : ''}.
+							{m.player_screen_listed_after()}
 						{/if}
 					</div>
 					{#if failureLine}
 						<!-- Not just this episode (doc/MOVE.md; Migrate Calls, PLAYER). -->
 						<div class="also">
-							<div class="a">NOT JUST THIS EPISODE</div>
-							<div class="b">{failureLine} · ANOTHER SOURCE MAY HAVE IT</div>
+							<div class="a">{m.player_screen_not_just()}</div>
+							<div class="b">{m.player_screen_another_may({ line: failureLine })}</div>
 						</div>
 					{/if}
 				{:else if phase === 'engine'}
 					<div class="prose">
-						Downloaded episodes still play. Streaming and downloading wait until it answers. TRY
-						AGAIN asks again.
+						{m.player_screen_engine_prose()}
 					</div>
 				{/if}
 			</div>
 			<div class="icells">
-				<a class="icell br" href={seriesHref} use:backLink>← <span data-back-word>SERIES</span></a>
+				<a class="icell br" href={seriesHref} use:backLink
+					>← <span data-back-word>{m.links_back_series()}</span></a
+				>
 				<div class="icell flex"></div>
 				{#if phase === 'noServer'}
 					<!-- The way out when a source sends no video (doc/MOVE.md), only where
 					     MOVE opens. A browsing record's MOVE never does, so its way out is
 					     + ADD, after which MOVE exists. -->
 					{#if data.canMove}
-						<a class="icell bl" href={moveHref}>ANOTHER SOURCE →</a>
+						<a class="icell bl" href={moveHref}>{m.series_panel_another_source()}</a>
 					{:else}
 						{@render addCell('icell bl')}
 					{/if}
 					{#if streams && keepQuality}
-						<button type="button" class="icell" onclick={() => (sheet = true)}>CHOOSE</button>
+						<button type="button" class="icell" onclick={() => (sheet = true)}
+							>{m.player_screen_choose()}</button
+						>
 					{/if}
 					<button
 						type="button"
@@ -3640,7 +3822,7 @@
 						onclick={() => (
 							(freshTried = false),
 							start(true, undefined, keepQuality ? keeping : null)
-						)}>TRY AGAIN</button
+						)}>{m.reader_wait_try_again()}</button
 					>
 				{:else if phase === 'engine'}
 					<!-- A wait NEVER LOWER was holding when the sources stopped answering
@@ -3651,13 +3833,15 @@
 						onclick={() => (
 							(freshTried = false),
 							start(true, undefined, keepQuality ? keptAt : null)
-						)}>TRY AGAIN</button
+						)}>{m.reader_wait_try_again()}</button
 					>
 				{:else if phase === 'ended' && next && playable(next)}
 					<!-- Reached after STAY (or while the next one opens): STAY is the card's, before the end. -->
-					<button type="button" class="icell acc" onclick={playNext}>PLAY NOW →</button>
+					<button type="button" class="icell acc" onclick={playNext}
+						>{m.player_screen_play_now()}</button
+					>
 				{:else if phase === 'ended' || phase === 'offline'}
-					<a class="icell bl" href={libraryHref}>LIBRARY</a>
+					<a class="icell bl" href={libraryHref}>{m.name_library()}</a>
 				{/if}
 			</div>
 		</div>
@@ -3681,7 +3865,7 @@
 			class="scrim appear"
 			class:looking={lookOpen}
 			out:leave
-			aria-label="Close the settings"
+			aria-label={m.player_screen_close_settings_aria()}
 			onclick={() => (sheet = false)}
 		></button>
 		<div
@@ -3689,24 +3873,29 @@
 			class:looking={lookOpen}
 			out:leave={'right'}
 			role="dialog"
-			aria-label="Playback settings"
+			aria-label={m.player_part_cell_settings()}
 			use:focusScope
 		>
 			<div class="shead">
 				{#if lookOpen}
-					<button type="button" class="lback" aria-label="Back to subtitles" onclick={closeLook}
-						>←</button
+					<button
+						type="button"
+						class="lback"
+						aria-label={m.player_screen_back_subtitles_aria()}
+						onclick={closeLook}>←</button
 					>
-					<div>SUBTITLES › LOOK</div>
+					<div>{m.settings_row_subtitles()} › {m.settings_row_look()}</div>
 				{:else}
-					<div>PLAYBACK · {epShort(ep)}</div>
+					<div>{m.player_screen_playback({ ep: epShort(ep) })}</div>
 				{/if}
-				<button type="button" aria-label="Close" onclick={() => (sheet = false)}>✕</button>
+				<button type="button" aria-label={m.chrome_close()} onclick={() => (sheet = false)}
+					>✕</button
+				>
 			</div>
 			{#if lookOpen}{@render lookPage()}{:else}
 				<div class="srows">
 					<div class="srow2">
-						<div class="lab">QUALITY</div>
+						<div class="lab">{m.settings_row_quality()}</div>
 						<div class="val">
 							<div class="seg">
 								{#each server?.qualities ?? [] as q, i (q.src)}
@@ -3719,28 +3908,28 @@
 								{/each}
 							</div>
 							<div class="note">
-								THIS SERVER'S {server?.qualities.length} · THIS EPISODE ONLY · SETTINGS SETS THE DEVICE'S
+								{m.player_screen_quality_note({ n: String(server?.qualities.length) })}
 							</div>
 						</div>
 					</div>
 					<div class="srow2">
-						<div class="lab">NEVER LOWER</div>
+						<div class="lab">{m.settings_row_never_lower()}</div>
 						<div class="val">
 							<div class="seg">
 								<button type="button" class:on={!keepQuality} onclick={() => setKeepQuality(false)}
-									>OFF</button
+									>{m.settings_off()}</button
 								>
 								<button type="button" class:on={keepQuality} onclick={() => setKeepQuality(true)}
-									>ON</button
+									>{m.settings_on()}</button
 								>
 							</div>
 							<div class="note">
-								A STALL WAITS · ON MOVES ONLY TO A SERVER THAT PLAYS THIS QUALITY OR BETTER HERE
+								{m.player_screen_never_lower_note()}
 							</div>
 						</div>
 					</div>
 					<div class="srow2">
-						<div class="lab">SERVER</div>
+						<div class="lab">{m.player_screen_server()}</div>
 						<div class="val">
 							{#each streams.servers as s (s.n)}
 								<button
@@ -3750,12 +3939,12 @@
 									class:off={failed.has(s.n)}
 									onclick={() => chooseServer(s.n)}
 								>
-									<span>{(s.name || `SERVER ${s.n}`).toUpperCase()}</span>
+									<span>{(s.name || m.player_screen_server_n({ n: s.n })).toUpperCase()}</span>
 									<span class="r"
 										>{s.n === serverN && quality
-											? `● PLAYING · ${qualitiesLine(s.qualities)}`
+											? m.player_screen_playing_line({ qualities: qualitiesLine(s.qualities) })
 											: failed.has(s.n)
-												? `STOPPED ${clock(failedAt[s.n] ?? 0)}${
+												? `${m.player_screen_stopped({ at: clock(failedAt[s.n] ?? 0) })}${
 														// No break inside it: a narrow sheet breaks before the reason.
 														hostSaid[s.n]
 															? ` · ${hostShort(hostSaid[s.n]).replaceAll(' ', '\u00a0')}`
@@ -3766,13 +3955,15 @@
 								</button>
 							{/each}
 							<div class="note">
-								STALLS FOR {STALL_S} S → THE NEXT{keepQuality ? ' THAT KEEPS IT' : ''}, BY ITSELF
+								{keepQuality
+									? m.player_screen_stalls_keeps({ s: STALL_S })
+									: m.player_screen_stalls({ s: STALL_S })}
 							</div>
 						</div>
 					</div>
 					{#if quality && quality.audio.length > 1}
 						<div class="srow2">
-							<div class="lab">AUDIO</div>
+							<div class="lab">{m.settings_row_audio()}</div>
 							<div class="val">
 								{@render langGrid(
 									'audio',
@@ -3785,7 +3976,7 @@
 						</div>
 					{/if}
 					<div class="srow2">
-						<div class="lab">SUBTITLES</div>
+						<div class="lab">{m.settings_row_subtitles()}</div>
 						<div class="val">
 							{#if quality && quality.subtitles.length}
 								{@render langGrid('subs', quality.subtitles, subRow, subOn, setSub)}
@@ -3793,21 +3984,23 @@
 								<button
 									type="button"
 									class="lookcell"
-									aria-label="Look: {lookSummary(look)}"
+									aria-label={m.player_screen_look_cell_aria({ look: lookSummary(look) })}
 									onclick={openLook}
-									><span class="k">LOOK</span><span class="v">{lookSummary(look)} →</span></button
+									><span class="k">{m.settings_row_look()}</span><span class="v"
+										>{lookSummary(look)} →</span
+									></button
 								>
-								<div class="note">THE TRACK IS THIS SERIES' · THE LOOK IS THE LIBRARY'S</div>
+								<div class="note">{m.player_screen_track_note()}</div>
 							{:else}
-								<div class="note">IN THE PICTURE · NOTHING TO SWITCH</div>
+								<div class="note">{m.player_screen_picture_note()}</div>
 								<div class="note">
-									NO LINE OF OURS TO STYLE · THE LOOK IS SET WHERE A TRACK PLAYS, OR IN SETTINGS
+									{m.player_screen_no_line_note()}
 								</div>
 							{/if}
 						</div>
 					</div>
 					<div class="srow2">
-						<div class="lab">SPEED</div>
+						<div class="lab">{m.settings_row_speed()}</div>
 						<div class="val">
 							<div class="seg">
 								{#each SPEEDS as s (s)}
@@ -3819,7 +4012,7 @@
 						</div>
 					</div>
 					<div class="srow2">
-						<div class="lab">DIM</div>
+						<div class="lab">{m.settings_row_dim()}</div>
 						<div class="val">
 							<div class="dimrow">
 								<input
@@ -3828,7 +4021,7 @@
 									max="0.8"
 									step="0.05"
 									value={dim}
-									aria-label="Dim"
+									aria-label={m.reader_sheet_dim_aria()}
 									oninput={(e) => setDim(Number((e.currentTarget as HTMLInputElement).value))}
 								/>
 								<div>{Math.round(dim * 100)}%</div>
@@ -3837,12 +4030,13 @@
 					</div>
 				</div>
 				<div class="sfoot">
-					THE TRACK CARRIES TO EVERY EPISODE OF THE SERIES · THE LOOK TO THE WHOLE LIBRARY · SPEED
-					TO THIS EPISODE · QUALITY AND NEVER LOWER TO THIS DEVICE
+					{m.player_screen_sheet_foot()}
 				</div>
 				<!-- ALL SETTINGS →: the page, at WATCHING (readerSheet). -->
 				<a class="all-settings" href="{resolve('/settings')}?section=watching"
-					><span>ALL SETTINGS →</span><span class="n">DEFAULTS, AND WHAT EACH ROW KEEPS</span></a
+					><span>{m.reader_sheet_all_settings()}</span><span class="n"
+						>{m.reader_sheet_all_settings_note()}</span
+					></a
 				>
 			{/if}
 		</div>
@@ -3853,7 +4047,7 @@
 			type="button"
 			class="scrim keys-scrim appear"
 			out:leave
-			aria-label="Close the keys"
+			aria-label={m.player_screen_close_keys_aria()}
 			onclick={() => (keysOpen = false)}
 		></button>
 		<!-- The rows scroll under a head that stays, as the settings sheet's do:
@@ -3865,15 +4059,17 @@
 			class="sheet keys rise rise-right"
 			out:leave={'right'}
 			role="dialog"
-			aria-label="Keys"
+			aria-label={m.player_screen_keys_aria()}
 			use:focusScope
 		>
 			<div class="shead">
-				<div>KEYS</div>
-				<button type="button" aria-label="Close" onclick={() => (keysOpen = false)}>✕</button>
+				<div>{m.player_screen_keys_title()}</div>
+				<button type="button" aria-label={m.chrome_close()} onclick={() => (keysOpen = false)}
+					>✕</button
+				>
 			</div>
 			<div class="krows">
-				{#each [['SPACE', 'Play or pause'], ['← →', 'Back or on 10 s'], ['<< >>', 'Back or on a minute'], ['↑ ↓', 'Volume'], ['F', 'Full screen'], ['M', 'Mute'], ['C', 'Subtitles on or off'], ['S', 'Skip the intro or ending, when offered'], ...(tv.current ? [] : [['I', 'Mark in'], ['O', 'Mark out'], ['ENTER', 'Keep the range']]), ['N', 'Next episode'], ['ESC', 'Leave full screen, then the player'], ['?', 'These keys']] as [k, a], i (k)}
+				{#each [['SPACE', m.player_screen_key_play_pause()], ['← →', m.player_screen_key_seek_10()], ['<< >>', m.player_screen_key_seek_minute()], ['↑ ↓', m.player_screen_volume_aria()], ['F', m.player_screen_key_full_screen()], ['M', m.player_screen_mute_aria()], ['C', m.player_screen_key_subtitles()], ['S', m.player_screen_key_skip()], ...(tv.current ? [] : [['I', m.clip_mark_in_label()], ['O', m.player_screen_mark_out_aria()], ['ENTER', m.player_screen_key_keep_range()]]), ['N', m.player_screen_key_next_episode()], ['ESC', m.player_screen_key_leave()], ['?', m.player_screen_key_these()]] as [k, a], i (k)}
 					<!-- A row is read, not pressed: the stop is there so a pad can scroll to it. -->
 					<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 					<div

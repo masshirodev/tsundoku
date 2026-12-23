@@ -4,6 +4,7 @@
 	import { leave } from '$lib/motion';
 	import { focusScope } from '$lib/focus';
 	import { noteDraft } from '$lib/reader/note-draft.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * NOTE on CLIP KEPT's band (Anime.dc.html A7): a small sheet over the paused
@@ -71,32 +72,38 @@
 <button
 	type="button"
 	class="nscrim"
-	aria-label="Close the note"
+	aria-label={m.player_part_note_close()}
 	onclick={() => void close()}
 	out:leave
 ></button>
-<div class="nsheet rise" out:leave={'down'} role="dialog" aria-label="Clip note" use:focusScope>
+<div
+	class="nsheet rise"
+	out:leave={'down'}
+	role="dialog"
+	aria-label={m.player_part_note_label()}
+	use:focusScope
+>
 	<div class="nhead">
 		<div class="nh">{head}</div>
 		<button
 			type="button"
 			class="nx"
-			aria-label="Close"
+			aria-label={m.chrome_close()}
 			data-focus-mark="in"
 			onclick={() => void close()}>✕</button
 		>
 	</div>
 	<label class="nbody">
-		<span class="nl">NOTE</span>
+		<span class="nl">{m.reader_hl_note()}</span>
 		<textarea
 			bind:this={field}
 			bind:value={draft.note}
 			rows="3"
 			maxlength="4000"
-			placeholder="A few lines of your own"
+			placeholder={m.reader_hl_note_placeholder()}
 			data-focus-start=""
 			onblur={() => void draft.save()}></textarea>
-		{#if draft.failed}<span class="nf">NOTE NOT SAVED · IT STAYS HERE</span>{/if}
+		{#if draft.failed}<span class="nf">{m.reader_hl_note_not_saved()}</span>{/if}
 	</label>
 </div>
 

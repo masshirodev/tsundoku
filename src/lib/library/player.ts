@@ -2,6 +2,7 @@ import { clock, isWatchedAt } from './anime.ts';
 import { formatNumber } from './series.ts';
 import type { HostFailure } from './streams.ts';
 import { m as say } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
 
 /**
  * The player's decisions, the pure part (doc/ANIME.md, "The player"): where
@@ -148,18 +149,27 @@ export function nextServer(order: number[], current: number, failed: Set<number>
  * What a host that turned a stream away did, in the player's words: [line]
  * where there is room for it, [short] beside STOPPED on a server's row
  * (doc/ANIME.md, "Servers fail all the time"). `/downloads` says the same line.
+ * The line stays English: a failed download stores it as its error and
+ * `hostFailureIn` reads the kind back out of it by these words. The short
+ * one is only drawn, so it is a message, read when drawn.
  */
-const HOST_WORDS: Record<HostFailure, { line: string; short: string }> = {
-	refused: { line: 'THE HOST REFUSED THIS VIDEO', short: 'HOST REFUSED' },
-	limit: { line: 'THE HOST IS OVER ITS LIMIT · TRY LATER', short: 'HOST OVER LIMIT' },
-	'not-video': { line: 'THE HOST SENT A PAGE, NOT A VIDEO', short: 'NOT A VIDEO' }
+const HOST_WORDS: Record<HostFailure, { line: string; short: () => string }> = {
+	refused: { line: 'THE HOST REFUSED THIS VIDEO', short: say.player_part_host_refused_short },
+	limit: {
+		line: 'THE HOST IS OVER ITS LIMIT · TRY LATER',
+		short: say.player_part_host_limit_short
+	},
+	'not-video': {
+		line: 'THE HOST SENT A PAGE, NOT A VIDEO',
+		short: say.player_part_host_not_video_short
+	}
 };
 
 /** "KWIK · THE HOST REFUSED THIS VIDEO": which server, and what its host did. */
 export const hostLine = (kind: HostFailure, server = '') =>
 	[server.toUpperCase(), HOST_WORDS[kind].line].filter(Boolean).join(' · ');
 
-export const hostShort = (kind: HostFailure) => HOST_WORDS[kind].short;
+export const hostShort = (kind: HostFailure) => HOST_WORDS[kind].short();
 
 /**
  * The host's part of a failed download's stored error, or null when that was
@@ -184,15 +194,18 @@ export const hostFailureIn = (error: string): HostFailure | null =>
  */
 export function hostReasons(kinds: (HostFailure | null | undefined)[]): string {
 	const n = (k: HostFailure) => kinds.filter((x) => x === k).length;
-	const say = (count: number, one: string, many: string) =>
-		count ? [`${count} ${count === 1 ? one : many}`] : [];
+	const part = (count: number, words: (o: { count: number; n: string }) => string): string[] =>
+		count ? [words({ count, n: num(count) })] : [];
 	const parts = [
-		...say(n('refused'), 'was refused by its host', 'were refused by their hosts'),
-		...say(n('limit'), 'has a host over its limit', 'have hosts over their limits'),
-		...say(n('not-video'), 'sent a page, not a video', 'sent pages, not videos')
+		...part(n('refused'), say.player_part_reason_refused),
+		...part(n('limit'), say.player_part_reason_limit),
+		...part(n('not-video'), say.player_part_reason_not_video)
 	];
 	return parts.length > 1
-		? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+		? say.player_part_reasons_and({
+				rest: parts.slice(0, -1).join(', '),
+				last: parts[parts.length - 1]
+			})
 		: (parts[0] ?? '');
 }
 
@@ -371,8 +384,10 @@ type Ep = { number: number; season: number | null };
 
 /** "S2 · EP. 7 OF 12": where the episode sits in its season (or the series, without seasons). */
 export function placeLabel(e: Ep, ofSeason: number, seasons: boolean): string {
-	const ep = `EP. ${formatNumber(e.number)} OF ${ofSeason}`;
-	return seasons && e.season !== null ? `S${e.season} · ${ep}` : ep;
+	const ep = say.player_part_place_ep({ n: formatNumber(e.number), total: num(ofSeason) });
+	return seasons && e.season !== null
+		? say.player_part_place_season({ season: String(e.season), ep })
+		: ep;
 }
 
 /**
@@ -389,10 +404,10 @@ export function playingLabel(o: {
 }): string {
 	const parts: string[] = [];
 	if (o.audio) parts.push(o.audio);
-	if (o.subtitles) parts.push(`${o.subtitles} SUBS`);
-	else if (o.burnedIn) parts.push('SUBS IN THE PICTURE');
+	if (o.subtitles) parts.push(say.player_part_subs({ track: o.subtitles }));
+	else if (o.burnedIn) parts.push(say.player_part_subs_burned());
 	if (o.quality) parts.push(o.quality.toUpperCase());
-	if (o.cached) parts.push('CACHED');
+	if (o.cached) parts.push(say.player_part_cached());
 	else parts.push(`${o.speed === 1 ? '1' : o.speed}×`);
 	return parts.join(' · ');
 }
@@ -410,11 +425,13 @@ export function streamCellName(o: {
 	quality: string | null;
 }): string {
 	const subs = o.subtitles
-		? `${o.subtitles} subtitles`
+		? say.player_part_cell_subs({ track: o.subtitles })
 		: o.burnedIn
-			? 'subtitles in the picture'
-			: 'subtitles off';
-	return ['Playback settings', subs, o.quality?.toUpperCase()].filter(Boolean).join(', ');
+			? say.player_part_cell_subs_burned()
+			: say.player_part_cell_subs_off();
+	return [say.player_part_cell_settings(), subs, o.quality?.toUpperCase()]
+		.filter(Boolean)
+		.join(', ');
 }
 
 export const SPEEDS = [0.75, 1, 1.25, 1.5, 2] as const;
