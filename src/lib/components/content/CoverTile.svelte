@@ -578,9 +578,13 @@
 	 * and 10px, each held off by a 1px page gap, and the stack draws no more
 	 * than the series holds.
 	 */
+	/* The width is said outright here too, as Cover says its own: an older
+	   Chromium (131 and before) sizes a wrapper that is only stretched to 0 x 0,
+	   and the cover in it with it (doc/COVERS.md, "On older browsers"). */
 	.stk,
 	.face {
 		display: block;
+		width: 100%;
 	}
 	.stk.grouped {
 		position: relative;

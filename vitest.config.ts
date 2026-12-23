@@ -52,7 +52,11 @@ export default defineConfig({
 		// better-sqlite3 is a native addon.
 		pool: 'forks',
 		isolate: true,
-		// Six forks: the suite is CPU-bound, and more only queue on a 12-thread box.
+		// Six forks. Fewer were measured and not taken: whole runs at four took
+		// 141 to 177 s and at two 258 to 265 s, against 100 to 129 s for a gate's
+		// at six, and at six the specs once seen timing out under load stayed
+		// under two fifths of their limits (doc/TESTING.md, "Unit flakes under
+		// load"). A run beside other heavy work passes --maxWorkers itself.
 		maxWorkers: 6,
 		server: { deps: { external: [/better-sqlite3/] } },
 		setupFiles: ['./tests/vitest.setup.ts'],

@@ -282,9 +282,20 @@ fsyncs a case: a wave gate's `TMPDIR` is on disk, and there four specs
 (`migrate-anime`, `migrate-devices`, `move-rung57`, `move-rung58`) took 2-4 s a
 case alone and ran past vitest's 5 s beside a busy suite. So a spec that climbs
 a file database sets `synchronous = OFF` on its own connection first: it tests
-the rung, not durability. A vitest timeout printed as `Error:
-STACK_TRACE_ERROR` is this: the timeout's message replaced by the stack's
-placeholder. On a machine
+the rung, not durability.
+
+**`Error: STACK_TRACE_ERROR` in a run's JSON is a vitest timeout, not a
+crash.** vitest (4.1.11) makes an `Error("STACK_TRACE_ERROR")` where each case
+is declared, to know its line, and builds the case's timeout error from it
+(`makeTimeoutError` in `@vitest/runner`): the message is `Test timed out in
+5000ms.`, but the stack keeps the placeholder's first line, because the
+`replace` meant to swap the two runs the other way round. The terminal reporter
+prints the message and the JSON reporter, which a gate keeps, prints the stack.
+So read the case's duration, not its message: the climbs of 2026-11-09 failed
+at 5.6 to 6.0 s against their 5 s. A climb is synchronous (better-sqlite3 never
+yields), so the limit cannot stop it: it runs to its end and is failed then, a
+little past the limit. A spec process that dies is reported against its file,
+with no case. On a machine
 whose `/tmp` is a tmpfs, every file there is RAM until it is removed, which is
 why both suites clean up after themselves:
 
@@ -391,28 +402,63 @@ turn each time the reads let go and none if they never do.
 average 20 to 50) and green alone, by file and title. A red in one of these is
 worth one rerun alone, by file; a red elsewhere is news. Where the error was
 kept it was a time limit running out, a 5 s case or a hook, and not an
-assertion. At rest they are far from their limits: the whole suite at two
-workers and a load of 3 to 6 took 4 minutes for 6712 tests, green, and the
-"at rest" figures are each file's slowest case in it. So neither the limits nor
-`maxWorkers` were raised.
+assertion (`STACK_TRACE_ERROR` is one, "Temporary folders").
 
-| File                          | Test                                                              | What was seen                                                                                                                      | What is known                                                                                                                                                                                                                               |
-| ----------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lan-listen`                  | not kept                                                          | Red once in a gate.                                                                                                                | Its slowest case takes 19 ms at rest. Open: the next red should keep its error.                                                                                                                                                             |
-| `anime-download-db`           | not kept                                                          | A 5 s case timed out.                                                                                                              | 0.5 s at rest.                                                                                                                                                                                                                              |
-| `anime-fingerprint-db`        | its setup                                                         | The 60 s hook ran out, in three batches running.                                                                                   | Runs the real ffmpeg and chromaprint. Skipped whole where there is no chromaprint, so its time at rest is not on this record.                                                                                                               |
-| `anime-stream-fingerprint-db` | its setup                                                         | A hook ran out.                                                                                                                    | As above; its setup was given more room since.                                                                                                                                                                                              |
-| `anime-sprites-db`            | not kept                                                          | Timed out.                                                                                                                         | 0.4 s at rest.                                                                                                                                                                                                                              |
-| `device-writers`              | "writes a backup of tens of thousands of chapters"                | 5 s ran out.                                                                                                                       | 0.4 s at rest.                                                                                                                                                                                                                              |
-| `dupes-db`                    | not kept                                                          | A 30 s timeout, and the cases after it failed on what it left.                                                                     | 2.3 s at rest.                                                                                                                                                                                                                              |
-| `highlights-pages-db`         | not kept                                                          | Timed out.                                                                                                                         | 0.6 s at rest.                                                                                                                                                                                                                              |
-| `novel-host`                  | not kept                                                          | Timed out.                                                                                                                         | 1.7 s at rest.                                                                                                                                                                                                                              |
-| `source-flags-db`             | "conceals 600 and refuses 601, counting a Work’s other parts too" | 5 s ran out.                                                                                                                       | 0.6 s at rest.                                                                                                                                                                                                                              |
-| `web/plugin-host`             | its start limit                                                   | A 300 ms limit on a start failed a push three times.                                                                               | The limit was raised to one a busy machine meets. Not seen since.                                                                                                                                                                           |
-| `volume-covers-db`            | "removes the cover of a file a rescan replaced"                   | Red once, in the fifth of five whole unit runs with `TMPDIR` on the NVMe beside e2e runs (load 13-17, 2026-11-24); error not kept. | 10 of 10 alone right after. A volume cover's version is the file's `size\|mtimeMs` (`src/lib/server/covers.ts`), so a rewrite the importer did not see as new would make no new cover; not shown. Open: the next red should keep its error. |
+What the load was when most of them were first seen, in two gates of
+2026-11-08 to 09 on an earlier machine, can no longer be measured: their
+results were not kept, and the wave log says only that the unit step took
+23 m 56 s and 7 m 13 s against 1 m 40 s the wave before, that a whole run
+passed at a load of 12 to 19 and failed three at about 30, and that nothing
+recorded what ran beside them. The gate as it runs now keeps its JSON: fourteen whole
+runs of 2026-12-21 to 22 at six workers, 6,784 to 7,263 tests, 100 to 129 s
+each, with none of these files red (the load was not recorded). Its slowest
+files were `library-merge-db` (median 58 s, worst 68 s, no case past 2 s of its
+60 s), `e2e-table` (37 s, 42 s) and `relations-fill-db` (32 s, 38 s, nearly all
+of it one case, the real init's fill, at 26 to 32 s of its 150 s), whose
+share had not been measured before, and none of them near a limit.
+
+Then whole runs here, alternated four, two, four, two workers on 2026-12-22
+(20 threads, 23 GB, load 2 to 10), 7,289 passed and 17 skipped each: four took
+177 and 141 s, two 258 and 265 s. At the same load two workers made most of
+the table's slow cases faster, by up to 40% (`source-flags-db`'s from 1.2 s to
+0.7 s), though not `anime-sprites-db`'s; but at six the slowest of them
+already stayed under two fifths of its limit, so `maxWorkers` stays 6 (its comment in
+`vitest.config.ts` says so) and no limit was raised. Runs that could justify a
+cap are the gate's own at six under load, which a slot cannot make: a slot
+runs at four at most, beside other work. Each row's "What is known" gives the
+file's slowest case at six (the gate's fourteen runs), at four and at two, of
+its limit.
+
+| File                          | Test                                                              | What was seen                                                                                                                      | What is known                                                                                                                                                                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lan-listen`                  | not kept                                                          | Red once in a gate.                                                                                                                | Its slowest case takes 19 ms at rest. Open: the next red should keep its error.                                                                                                                                                                                     |
+| `anime-download-db`           | not kept                                                          | A 5 s case timed out.                                                                                                              | At six 0.8 s ("names the show by its season links…"), at four 0.7 s, at two 0.5 s, of 5 s. The full-disk cases added since the gate, whose stand-in ffmpeg writes a 3 MB part, take 0.1 to 0.16 s; the file takes 2.4 s alone.                                      |
+| `anime-fingerprint-db`        | its setup                                                         | The 60 s hook ran out, in three batches running.                                                                                   | Runs the real ffmpeg and chromaprint. Not measured here: no chromaprint on this machine or at the gate, so its fingerprint cases skip in both. Its limits (300 s hooks, 60 to 120 s cases) are unchanged.                                                           |
+| `anime-stream-fingerprint-db` | its setup                                                         | A hook ran out.                                                                                                                    | As above: not measured here, no chromaprint. Its setup was given more room since.                                                                                                                                                                                   |
+| `anime-sprites-db`            | not kept                                                          | Timed out.                                                                                                                         | At six 0.7 s, at four 0.6 s, at two 0.6 s, of 5 s.                                                                                                                                                                                                                  |
+| `device-writers`              | "writes a backup of tens of thousands of chapters"                | 5 s ran out.                                                                                                                       | At six 0.7 s, at four 0.5 s, at two 0.4 s, of 5 s.                                                                                                                                                                                                                  |
+| `dupes-db`                    | not kept                                                          | A 30 s timeout, and the cases after it failed on what it left.                                                                     | The first `findDuplicates` makes every sample page’s thumbnail ("finds the pair again from the hashes", in file order): 3.1 s at six, 2.2 s at four, 1.9 s at two, past half of 5 s, so the file keeps its 30 s, and the spec says why. No other case passes 0.8 s. |
+| `highlights-pages-db`         | not kept                                                          | Timed out.                                                                                                                         | At six 1.0 s ("a BOTH wider than WebP allows…"), at four 0.9 s, at two 0.7 s, of 5 s.                                                                                                                                                                               |
+| `novel-host`                  | not kept                                                          | Timed out.                                                                                                                         | At six 1.8 s ("leaves when its time is up…", which waits out a 1.5 s host timer), at four 1.8 s, at two 1.7 s, of 5 s.                                                                                                                                              |
+| `source-flags-db`             | "conceals 600 and refuses 601, counting a Work’s other parts too" | 5 s ran out.                                                                                                                       | It has 30 s since, its comment naming the six hundred series it writes: at six 1.4 s, at four 1.2 s, at two 0.7 s.                                                                                                                                                  |
+| `web/plugin-host`             | its start limit                                                   | A 300 ms limit on a start failed a push three times.                                                                               | The limit was raised to one a busy machine meets. Not seen since.                                                                                                                                                                                                   |
+| `volume-covers-db`            | "removes the cover of a file a rescan replaced"                   | Red once, in the fifth of five whole unit runs with `TMPDIR` on the NVMe beside e2e runs (load 13-17, 2026-11-24); error not kept. | 10 of 10 alone right after. A volume cover's version is the file's `size\|mtimeMs` (`src/lib/server/covers.ts`), so a rewrite the importer did not see as new would make no new cover; not shown. Open: the next red should keep its error.                         |
 
 `web/process` was on this list and is off it: it raced a 100 ms timer against
 twenty turns of the event loop, and now fires that timer itself.
+
+`migrate-anime-db` ("gives an episode its fields, FILLER and RECAP only") and
+`move-rung58-db` ("leaves a key or URL that is also the current one out of the
+table", "takes both records with the series when it goes") are off it too.
+They were red once, in a gate of 2026-11-09 and not in the gate an hour
+before, as `Error: STACK_TRACE_ERROR` after 5.6, 5.9 and 6.0 s: their 5 s
+running out on a climb's fsyncs ("Temporary folders"), fixed on 2026-11-24 by
+the `synchronous = OFF` both set. Measured again on 2026-12-22 with `TMPDIR` on
+the disk beside nine `dd oflag=dsync` writers (load 2 to 10): a copy without
+the pragma took 1.8 to 3.2 s a case, short of 5 s on this machine, and printed
+`STACK_TRACE_ERROR` in the JSON under a 1.5 s limit; the specs as they are took
+21 to 33 ms a case. Neither was red in the fourteen gate runs of 2026-12-21 to
+22 (98 cases, the slowest 46 ms).
 
 **Importer specs never read real data.** A real library is copyrighted and
 partly explicit. `tests/helpers/` holds a protobuf encoder and a zip writer, and

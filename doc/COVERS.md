@@ -417,3 +417,12 @@ the library lost its cover and its badges sat on the title, while desktop
 Chromium, and the Pixel and tablet emulations, drew them all. A cover that
 shows on the desktop and is missing on one device is a layout question before
 it's an image one: look at the tile's height first.
+
+**A wrapper round a cover says its width too.** In the library's tile the cover
+sits in `.stk` and `.face`, and a block that is only stretched by the button's
+flex column is the same trap one level up: with no width of their own, Chromium
+112, 115, 120, 127 and 131 drew every cover in the library at 0 x 0 (136, 141 and
+160 drew them all), while the series screen, whose cover has no such wrapper, was
+fine. `tests/cover-width.spec.ts` holds the widths, because the suites' own
+Chromium is too new to show the fault. To see it, run the page in an old build:
+Playwright's Chromium 1148 is version 131.

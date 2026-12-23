@@ -4,9 +4,14 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Finding a pair makes every page's thumbnail with sharp, about five seconds
-// of real work for the sample books: a run starts from an empty covers folder
-// (tests/vitest.global-setup.ts), not the live one, so it does the work.
+// Finding a pair makes every page's thumbnail with sharp: a run starts from an
+// empty covers folder (tests/vitest.global-setup.ts), not the live one, so it
+// does the work. Whichever case first calls findDuplicates pays for all of it
+// ('finds the pair again from the hashes' in file order, another under -t), so
+// the room is the file's, not one case's. That first call took 1.9 to 2.2 s in
+// whole runs at two and four workers and 3.1 s at six, past half the default
+// 5 s, and one loaded gate ran even this 30 s out (doc/TESTING.md, "Unit
+// flakes under load").
 vi.setConfig({ testTimeout: 30_000 });
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
