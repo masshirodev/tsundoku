@@ -1530,6 +1530,7 @@
 		seriesId={series.id}
 		linksHref={resolve('/links')}
 		offline={linkOff}
+		{facts}
 		onclose={() => (trackingOpen = false)}
 	/>
 {/if}

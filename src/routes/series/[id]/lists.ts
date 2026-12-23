@@ -150,8 +150,12 @@ const neverTrackedLine = (): StateLine => ({
 	alert: false
 });
 
-/** The strip's words offline: the one place the row says why every cell dims. */
-export const OFFLINE_NOTE = SERVER_OUT.lists;
+/**
+ * The strip's note with the workstation out of reach: STATUS still waits on
+ * this device (doc/OFFLINE.md, "Saves on it"), the rest needs the
+ * workstation. Not `SERVER_OUT.lists`, which the edit page's band still says.
+ */
+export const OFFLINE_NOTE = SERVER_OUT.listsWait;
 
 /** "MANGA", "ONE SHOT", "TV SHORT": a stored AniList format, as a line says it. */
 export const formatWords = (format: string | null | undefined) =>
@@ -425,9 +429,26 @@ function entryHref(
 	return l.anilistId ? anilistUrl(l.anilistId, k) : l.malId ? malUrl(l.malId, k) : null;
 }
 
-/** EDIT, or offline the one cell that still works, OPEN ↗. */
-function editCell(at: SheetAt, offline: boolean, openHref: string | null): Cell | null {
-	if (!offline) return { key: 'edit', label: 'EDIT', accent: false, dim: false, edit: at };
+/**
+ * A line whose STATUS the sheet can set: linked, tracked, and signed in to a
+ * list. Offline it keeps EDIT, since STATUS waits on the device and is sent
+ * when the workstation answers (doc/OFFLINE.md, "Saves on it").
+ */
+const statusSettable = (facts: TrackFacts[]) => facts.some((f) => f.linked && f.signedIn);
+
+/**
+ * EDIT, or offline the one cell that still works, OPEN ↗. [settable]: the
+ * line's STATUS can be set (`statusSettable`, and nothing else stops it),
+ * so offline it keeps EDIT.
+ */
+function editCell(
+	at: SheetAt,
+	offline: boolean,
+	openHref: string | null,
+	settable = false
+): Cell | null {
+	if (!offline || settable)
+		return { key: 'edit', label: 'EDIT', accent: false, dim: false, edit: at };
 	return openHref
 		? { key: 'open', label: 'OPEN ↗', accent: false, dim: false, href: openHref, external: true }
 		: null;
@@ -618,13 +639,23 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 		}
 		// EDIT opens the sheet that sets STATUS and SCORE, which is a send: a
 		// NEVER TRACKED series keeps only OPEN ↗, the cell offline gives.
+		const settable =
+			!i.neverTracked &&
+			!!t &&
+			t.catalogueTracks &&
+			!hidden &&
+			!t.hidden &&
+			!(season ? season.wrongKind : l.wrongKind) &&
+			!(season ? season.coverOnly : t.coverOnly || l.coverOnly) &&
+			statusSettable(season ? season.facts : t.facts);
 		const edit =
 			i.neverTracked && !i.offline
 				? null
 				: editCell(
 						{ list: 'anilist', season: season ? season.season : null },
 						i.offline,
-						entryHref(l, i.kind)
+						entryHref(l, i.kind),
+						settable
 					);
 		if (edit) cells.push(edit);
 	}
@@ -737,13 +768,23 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 			}
 		}
 		// A season's EDIT sets its STATUS and SCORE, a send: NEVER TRACKED keeps OPEN ↗ alone.
+		const settable =
+			!i.neverTracked &&
+			!!t &&
+			!hidden &&
+			!!i.tracking?.catalogueTracks &&
+			!i.tracking.hidden &&
+			!t.wrongKind &&
+			!t.coverOnly &&
+			statusSettable(t.facts);
 		const edit =
 			i.neverTracked && !i.offline
 				? null
 				: editCell(
 						{ list: 'anilist', season: sv.season },
 						i.offline,
-						entryHref({ ...l, kind: null }, i.kind)
+						entryHref({ ...l, kind: null }, i.kind),
+						settable
 					);
 		if (edit) cells.push(edit);
 	}

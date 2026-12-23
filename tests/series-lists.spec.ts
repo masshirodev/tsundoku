@@ -416,7 +416,7 @@ describe('a comic’s AniList line', () => {
 });
 
 describe('offline', () => {
-	it('EDIT turns into OPEN ↗, everything else dims, and the strip says why', () => {
+	it('a STATUS that can wait keeps EDIT, everything else dims, and the strip says why', () => {
 		const row = listsRow(
 			input({
 				offline: true,
@@ -434,20 +434,63 @@ describe('offline', () => {
 		)!;
 		expect(row.note).toBe(OFFLINE_NOTE);
 		const [a, r] = row.items.map((x) => (x.type === 'line' ? x.line : null))!;
+		// Signed in to AniList: the sheet's STATUS waits on the device, so EDIT stays.
 		expect(a!.cells.map((c) => [c.label, c.dim])).toEqual([
 			['TRY AGAIN', true],
-			['OPEN ↗', false]
+			['EDIT', false]
 		]);
-		expect(a!.cells[1]).toMatchObject({
-			href: 'https://anilist.co/manga/119257',
-			external: true
-		});
+		expect(a!.cells[1].edit).toEqual({ list: 'anilist', season: null });
 		// The reason stays when its TRY AGAIN dims.
 		expect(a!.states[0].alert).toBe(true);
 		expect(r!.cells.map((c) => [c.label, c.dim])).toEqual([
 			['FIND', true],
 			['PASTE A LINK', true]
 		]);
+	});
+
+	it('EDIT turns into OPEN ↗ where no STATUS could wait: signed in nowhere, NEVER TRACKED, hidden', () => {
+		const open = (o: Partial<ListsInput>) =>
+			lines(input({ offline: true, link: linked(), ...o }))[0]
+				.cells.map((c) => c.label)
+				.filter((c) => c === 'EDIT' || c === 'OPEN ↗');
+		expect(
+			open({
+				tracking: tracking([fact('anilist', { signedIn: false }), fact('mal', { signedIn: false })])
+			})
+		).toEqual(['OPEN ↗']);
+		expect(
+			open({ neverTracked: true, tracking: tracking([fact('anilist'), fact('mal')]) })
+		).toEqual(['OPEN ↗']);
+		expect(
+			open({
+				link: { ...linked(), hidden: true },
+				tracking: tracking([fact('anilist'), fact('mal')], { hidden: true })
+			})
+		).toEqual(['OPEN ↗']);
+		expect(
+			open({ tracking: tracking([fact('anilist'), fact('mal')], { coverOnly: true }) })
+		).toEqual(['OPEN ↗']);
+	});
+
+	it('a season’s line keeps EDIT on its own season, signed in; OPEN ↗ signed in nowhere', () => {
+		const show = (signedIn: boolean) =>
+			input({
+				offline: true,
+				kind: 'anime',
+				link: linked({ kind: 'anime', format: 'TV' }),
+				seasons: [seasonRow(1), seasonRow(2)],
+				tracking: tracking([], {
+					openSeason: 1,
+					seasons: [1, 2].map((s) =>
+						seasonTrack(s, [fact('anilist', { signedIn }), fact('mal', { signedIn })])
+					)
+				})
+			});
+		const edits = lines(show(true)).flatMap((l) => l.cells.filter((c) => c.label === 'EDIT'));
+		expect(edits.length).toBeGreaterThan(0);
+		for (const c of edits) expect(c.edit).toMatchObject({ list: 'anilist' });
+		const none = lines(show(false)).flatMap((l) => l.cells.map((c) => c.label));
+		expect(none).not.toContain('EDIT');
 	});
 });
 

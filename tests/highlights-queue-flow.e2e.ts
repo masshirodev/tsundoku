@@ -1489,3 +1489,131 @@ test('the SHELVES sheet: a row and the band’s chip of one shelf replace each o
 	expect(sent[0]).toMatch(/name="on"\r\n\r\n0/);
 	await expect(row).not.toHaveClass(/waits/);
 });
+
+// A list's STATUS: the TRACKING sheet's, one season at a time. The show and its
+// seasons' links are this file's own rows; the sign-in is a row too, and
+// TSUNDOKU_ANILIST=off keeps every send here from leaving the workstation.
+
+/** A show of two seasons, each linked to an entry of its own, signed in to AniList. */
+function linkedShow(): number {
+	const db = new Database(dbPath);
+	try {
+		const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+			.id;
+		const now = Date.now();
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library, cover_key)
+					VALUES (?, 'Queue Status Show', 'anime', 'aniyomi', 210, ?, ?, ?, 1, '')`
+				)
+				.run(root, now, now, `aniyomi:1:/queue-status-${now}`).lastInsertRowid
+		);
+		const put = db.prepare(
+			`INSERT INTO entries (series_id, position, label, season, episode_number, added_at, file, bytes, page_count, available, source_url)
+			VALUES (?, ?, ?, ?, ?, ?, '', 0, 0, 0, ?)`
+		);
+		const link = db.prepare(
+			`INSERT INTO series_season_links (series_id, season, part, anilist_id, via, title, linked_at, resolved_at, format, episodes)
+			VALUES (?, ?, 1, ?, 'pasted', ?, ?, ?, 'TV', 3)`
+		);
+		let position = 0;
+		for (const s of [1, 2]) {
+			for (let e = 1; e <= 3; e++)
+				put.run(id, ++position, `Episode ${e}`, s, e, now, `/q/${id}/${s}/${e}`);
+			link.run(id, s, 9900 + s, `Queue Status Show ${s}`, now, now);
+		}
+		db.prepare(
+			`INSERT OR REPLACE INTO tracker_accounts (service, user_id, user_name, access_token, signed_in_at)
+			VALUES ('anilist', '7', 'e2e', 'e2e-token', ?)`
+		).run(now);
+		return id;
+	} finally {
+		db.close();
+	}
+}
+function signOut() {
+	const db = new Database(dbPath);
+	try {
+		db.prepare(`DELETE FROM tracker_accounts WHERE service = 'anilist'`).run();
+	} finally {
+		db.close();
+	}
+}
+const statusWanted = (id: number) =>
+	sql<{ season: number; status: string }>(
+		'SELECT season, status FROM season_tracker_sends WHERE series_id = ? ORDER BY season',
+		id
+	);
+/** The TRACKING sheet on [season]'s tab, opened from the line being watched. */
+async function trackingOn(page: Page, id: number, season: number) {
+	await page.goto(`/series/${id}`);
+	await page
+		.locator('[data-row="lists"] [data-line="s1"]')
+		.getByRole('button', { name: 'EDIT' })
+		.click();
+	const sheet = page.getByRole('dialog', { name: 'Tracking' });
+	await sheet.locator('.tab', { hasText: `S${season}` }).click();
+	await expect(sheet.locator('.tab.on .no')).toHaveText(`S${season}`);
+	return sheet;
+}
+
+test('a list’s STATUS with nobody answering waits for its own season, and is sent to it', async ({
+	page
+}) => {
+	const id = linkedShow();
+	try {
+		const sheet = await trackingOn(page, id, 2);
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/tracking');
+		await page.route(lose, (route) => route.abort());
+		const done = sheet.getByRole('button', { name: 'COMPLETED', exact: true });
+		await done.click();
+		// Pressed and dashed: not stored yet.
+		await expect(done).toHaveAttribute('aria-pressed', 'true');
+		await expect(done).toHaveClass(/waits/);
+		await expect.poll(() => savesWaiting(page)).toEqual([`save:tracking:${id}:2`]);
+		await expect(saveBands(page).filter({ hasText: 'LIST STATUS NOT SAVED' })).toContainText(
+			'WAITS ON THIS DEVICE'
+		);
+		expect(statusWanted(id)).toEqual([]);
+		// S1's tab draws its own status, not the one waiting for S2.
+		await sheet.locator('.tab', { hasText: 'S1' }).click();
+		await expect(sheet.getByRole('button', { name: 'COMPLETED', exact: true })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		await page.unroute(lose);
+		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+		expect(statusWanted(id)).toEqual([{ season: 2, status: 'completed' }]);
+	} finally {
+		signOut();
+		setHidden(id, 1);
+	}
+});
+
+test('a list’s STATUS that waited for a series hidden since is refused and told, with no title', async ({
+	page
+}) => {
+	const id = linkedShow();
+	try {
+		const sheet = await trackingOn(page, id, 1);
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/tracking');
+		await page.route(lose, (route) => route.abort());
+		await sheet.getByRole('button', { name: 'ON HOLD', exact: true }).click();
+		await expect.poll(() => savesWaiting(page)).toEqual([`save:tracking:${id}:1`]);
+		setHidden(id, 1);
+		await page.unroute(lose);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		await expect(told).not.toContainText(/Queue Status Show/i);
+		expect(statusWanted(id)).toEqual([]);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect.poll(() => queued(page)).toEqual([]);
+	} finally {
+		signOut();
+		setHidden(id, 1);
+	}
+});
