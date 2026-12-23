@@ -312,9 +312,12 @@ season alone and a later tap on the same tab replaces it. It is drawn pressed
 and dashed until the outbox sends it to `?/tracking` with its season and part,
 as the tap would have; the workstation then sends it on to the catalogues
 as it does any STATUS. A series hidden or deleted since answers 404: refused,
-told with no title. So offline, a line whose STATUS could be set (linked,
+told with no title. So offline, a line whose STATUS may wait (linked,
 tracked, signed in to a list) keeps EDIT; the rest of the sheet (CHANGE,
-UNLINK, FIND) still needs the workstation.
+UNLINK, FIND) still needs the workstation. With reveal or incognito on
+nothing waits on the device (`mayLeave`): offline the line offers OPEN ↗, a
+sheet already open draws STATUS off, and a tap the workstation never answered
+leaves the stored status drawn (no error page over the screen).
 
 ## The screens
 

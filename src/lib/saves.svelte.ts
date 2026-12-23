@@ -535,12 +535,16 @@ export function formSaves(
  * self-hosted app it becomes [items], one waiting save per value, all or none
  * (`queueSaves`). The values waiting for those keys are held and taken back
  * as the request leaves, as `saveRequest`'s.
+ *
+ * `'lost'`: nobody answered and nothing waits (reveal, incognito, a tab, or a
+ * device that would not keep it). The caller must not read the page again
+ * then: with nobody answering, that read puts the error page up.
  */
 export async function saveActions(
 	url: string,
 	fields: readonly [string, string][],
 	items: readonly SaveItem[]
-): Promise<Saved> {
+): Promise<Saved | 'lost'> {
 	for (const i of items) holdSave(i.key, true);
 	let a: Awaited<ReturnType<typeof send>>;
 	try {
@@ -553,14 +557,15 @@ export async function saveActions(
 		for (const i of items) holdSave(i.key, false);
 	}
 	if (a.ok) return true;
-	if (!(a.lost || a.redirected) || editionHere() !== 'self') return false;
+	if (!(a.lost || a.redirected)) return false;
+	if (editionHere() !== 'self') return 'lost';
 	const asked = items.map((i) => ({
 		key: i.key,
 		url: i.url,
 		body: { form: i.fields },
 		facts: i.facts
 	}));
-	if (!(await queueSaves(asked))) return false;
+	if (!(await queueSaves(asked))) return 'lost';
 	await saves.reread();
 	return 'queued';
 }

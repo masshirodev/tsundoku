@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import type { PrivacyFacts } from '$lib/cache/privacy';
+	import { mayLeave, type PrivacyFacts } from '$lib/cache/privacy';
 	import { formSave, saveKeys, saves } from '$lib/saves.svelte';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { anilistUrl, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
@@ -188,6 +188,8 @@
 	const statusKey = $derived(saveKeys.tracking(seriesId, anime ? seasonNo : null));
 	const statusWaits = $derived(saves.waitingValue(statusKey)?.status ?? null);
 	const status = $derived(statusWaits ?? listState(facts)?.status ?? null);
+	/** Offline, STATUS is live only where it may wait: never with reveal or incognito on. */
+	const statusOff = $derived(offline && !mayLeave(saveFacts()));
 	/**
 	 * Settled before `update`, which would put the error page up for a POST
 	 * nobody answered; one that waits skips it, and the waiting status is
@@ -204,6 +206,9 @@
 		const settle = formSave(statusKey);
 		return async ({ result, update }) => {
 			if ((await settle(result, url, fields, asked)) === 'queued') return;
+			// Nobody answered and it could not wait: `update` would put the error
+			// page up over the series screen. The stored status stays drawn.
+			if (result.type === 'error' && result.status === undefined) return;
 			await update();
 		};
 	};
@@ -442,6 +447,7 @@
 							class="st"
 							name="status"
 							value={s}
+							disabled={statusOff}
 							class:on={s === status}
 							class:waits={s === statusWaits}
 							aria-pressed={s === status}>{statusLabel(s, anime)}</button
@@ -690,6 +696,10 @@
 	.st.on {
 		background: var(--surface-inverse);
 		color: var(--text-inverse);
+	}
+	.st:disabled {
+		opacity: 0.35;
+		cursor: default;
 	}
 	/* Waiting on the device: pressed, and dashed, Index's "not stored yet". */
 	.st.waits {

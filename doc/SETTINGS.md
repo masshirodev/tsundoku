@@ -496,7 +496,14 @@ change made to it waits on this device's outbox ([`OFFLINE.md`](OFFLINE.md),
   is stored.
 - **Still needs the workstation**: N SERIES DIFFER → and its CLEAR (they are
   hidden offline), START FROM, SHOW on another device, and the accounts.
-  Reveal and incognito keep nothing waiting: the change keeps its failure.
+- **Reveal and incognito keep nothing waiting** (`mayLeave`), so with either
+  on the page asks before it draws: offline, ALL DEVICES and DEFAULT rows dim
+  and their controls are disabled, as before anything could wait; their scope
+  cell says ○ ALL DEVICES · NEEDS THE WORKSTATION (or ○ DEFAULT · …), and the
+  band that only this device's rows still change. A press the workstation
+  never answered (offline not yet noticed) is not read again: with nobody
+  answering that read would put the error page up; the stored value stays
+  drawn (`saveActions` answers `'lost'`).
 
 In the web edition and on THIS PHONE the server is in the browser, so with no
 network there is no band and every row still saves ([`OFFLINE.md`](OFFLINE.md), "Two

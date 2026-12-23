@@ -640,7 +640,12 @@ it), and beside a series in no Work.
   **+ NEW SHELF**, which creates a shelf and would make two if sent twice, or
   one on each device that made it offline (`queueSave` refuses a `?/shelf`
   with a `name`, and anything posted to `?/newShelf` or `?/newShelfAdded`), so
-  it keeps its failure.
+  it keeps its failure. A door that is live offline only because its press
+  waits asks `mayLeave` before it draws: with reveal or incognito on, LISTS'
+  EDIT turns into OPEN ↗, the TRACKING sheet's STATUS is off, and SETTINGS'
+  ALL DEVICES and DEFAULT rows dim, as before anything could wait. A press
+  nobody answered that could not wait is not read again (that read would put
+  the error page up): the stored value stays drawn.
 - **The screen.** The value stays drawn dashed, Index's "not stored yet": it
   is still not stored. Its band, one per key, says it **WAITS ON THIS DEVICE ·
   SENT WHEN THE WORKSTATION ANSWERS**; RETRY sends now, and PUT BACK takes the
@@ -967,7 +972,8 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   library's own actions and a rolled-back database.
 - `tests/series-lists.spec.ts` ("offline"): EDIT kept on a line whose STATUS
   can wait, OPEN ↗ where none could (signed in nowhere, NEVER TRACKED,
-  hidden, cover-only), on a comic's line and a season's.
+  hidden, cover-only, reveal or incognito on), on a comic's line and a
+  season's.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
   once, and the trying again; a rating, FAV, a shelf, HIDE, a list's STATUS
   and a setting waiting beside the highlights, all sent oldest first. `tests/highlights-queue-flow.e2e.ts`: a page kept

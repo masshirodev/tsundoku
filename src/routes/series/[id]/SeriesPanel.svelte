@@ -639,6 +639,7 @@
 					neverTracked: !!tracking?.neverTracked,
 					expanded: seasonsOpen,
 					offline: linkOff,
+					privacy: { reveal: page.data.reveal === true, incognito: page.data.incognito === true },
 					now: Date.now(),
 					linksHref: resolve('/links'),
 					settingsHref: resolve('/settings')

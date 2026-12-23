@@ -1839,3 +1839,100 @@ test('+ NEW SHELF with nobody answering, at each of its three doors, leaves noth
 	// The one shelf more is the one this case put the novel on, made on the file.
 	expect(shelves()).toBe(before + 1);
 });
+
+test('incognito, a setting the workstation keeps cannot wait: offline its rows dim and say so, and a press nobody answered leaves nothing and no error page', async ({
+	page,
+	context
+}) => {
+	unsetSetting('anime_download_quality');
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	try {
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await expect(at.getByRole('button', { name: '1080P' })).toHaveAttribute('aria-pressed', 'true');
+		// The workstation answers nothing: the press can't wait, and the page is not read again.
+		await page.route(SET, (route) => route.abort());
+		// The page's data too: a read of the page now would put the error page up.
+		const DATA = (u: URL) => u.pathname === '/settings/__data.json';
+		await page.route(DATA, (route) => route.abort());
+		const asked = page.waitForRequest((r) => r.method() === 'POST' && SET(new URL(r.url())));
+		await at.getByRole('button', { name: '720P' }).click();
+		await asked;
+		await expect(at.getByRole('button', { name: '720P' })).toBeVisible();
+		await expect(page.locator('section.error')).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		await page.unroute(SET);
+		await page.unroute(DATA);
+		// Offline, the rows that can't wait are dimmed, as before anything could wait.
+		await context.setOffline(true);
+		try {
+			await expect(page.locator('.topband')).toContainText(
+				"'S ROWS STILL CHANGE, AND REACH THE WORKSTATION WHEN IT'S BACK"
+			);
+			await expect(at).toHaveClass(/dim/);
+			await expect(at.locator('.scope .sa')).toHaveText('○ ALL DEVICES · NEEDS THE WORKSTATION');
+			await expect(at.getByRole('button', { name: '720P' })).toBeDisabled();
+		} finally {
+			await context.setOffline(false);
+		}
+	} finally {
+		await context.clearCookies({ name: 'tsundoku_incognito' });
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page', async ({
+	page,
+	context
+}) => {
+	const id = linkedShow();
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	try {
+		const sheet = await trackingOn(page, id, 2);
+		const done = sheet.getByRole('button', { name: 'COMPLETED', exact: true });
+		await expect(done).toBeEnabled();
+		// The workstation out: nothing may wait, so STATUS is off, as before anything could.
+		await context.setOffline(true);
+		try {
+			await expect(done).toBeDisabled();
+		} finally {
+			await context.setOffline(false);
+		}
+		await expect(done).toBeEnabled();
+		// Nobody answers the tap, nor a read of the page: it can't wait, and
+		// SvelteKit's `update` is not let put the error page up.
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/tracking');
+		const DATA = (u: URL) => u.pathname === `/series/${id}/__data.json`;
+		await page.route(lose, (route) => route.abort());
+		await page.route(DATA, (route) => route.abort());
+		const asked = page.waitForRequest((r) => r.method() === 'POST' && lose(new URL(r.url())));
+		const failed = page.waitForEvent('requestfailed', (r) => lose(new URL(r.url())));
+		await done.click();
+		await asked;
+		await failed;
+		await expect(sheet).toBeVisible();
+		await expect(done).toHaveAttribute('aria-pressed', 'false');
+		await expect(page.locator('section.error')).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(statusWanted(id)).toEqual([]);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await sheet.getByRole('button', { name: 'DONE' }).click();
+		// Offline, the line keeps no EDIT: OPEN ↗, as at the base.
+		await context.setOffline(true);
+		try {
+			const s1 = page.locator('[data-row="lists"] [data-line="s1"]');
+			await expect(s1.getByRole('link', { name: 'OPEN ↗' })).toBeVisible();
+			await expect(s1.getByRole('button', { name: 'EDIT' })).toHaveCount(0);
+		} finally {
+			await context.setOffline(false);
+		}
+		await expect(page.locator('section.error')).toHaveCount(0);
+	} finally {
+		await context.clearCookies({ name: 'tsundoku_incognito' });
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		signOut();
+		setHidden(id, 1);
+	}
+});

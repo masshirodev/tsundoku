@@ -581,7 +581,7 @@ describe('saves that wait on the device', () => {
 			)
 		).toBe('queued');
 		expect(items.get('save:setting:a.one')).toMatchObject({ body: { id: 'a.one' } });
-		// Incognito: nothing waits.
+		// Incognito: nothing waits, and the caller is told nobody answered.
 		expect(
 			await saveActions(
 				'/settings?/set',
@@ -595,7 +595,7 @@ describe('saves that wait on the device', () => {
 					}
 				]
 			)
-		).toBe(false);
+		).toBe('lost');
 		// Answered: stored, and nothing waits for it any longer.
 		vi.stubGlobal('fetch', answers({ type: 'success', status: 204 }));
 		expect(await saveActions('/settings?/set', pairs, each)).toBe(true);

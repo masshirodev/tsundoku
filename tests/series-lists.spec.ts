@@ -114,6 +114,7 @@ function input(o: Partial<ListsInput>): ListsInput {
 		neverTracked: false,
 		expanded: false,
 		offline: false,
+		privacy: {},
 		now: NOW,
 		linksHref: '/links',
 		settingsHref: '/settings',
@@ -470,6 +471,50 @@ describe('offline', () => {
 		expect(
 			open({ tracking: tracking([fact('anilist'), fact('mal')], { coverOnly: true }) })
 		).toEqual(['OPEN ↗']);
+	});
+
+	it('reveal or incognito on: nothing may wait, so EDIT turns into OPEN ↗ as before', () => {
+		const comic = (privacy: ListsInput['privacy']) =>
+			lines(
+				input({
+					offline: true,
+					privacy,
+					link: linked(),
+					tracking: tracking([fact('anilist'), fact('mal')])
+				})
+			)[0].cells.map((c) => c.label);
+		expect(comic({})).toContain('EDIT');
+		for (const privacy of [{ reveal: true }, { incognito: true }]) {
+			expect(comic(privacy), JSON.stringify(privacy)).toEqual(['OPEN ↗']);
+		}
+		// A season's line asks the same.
+		const show = (privacy: ListsInput['privacy']) =>
+			lines(
+				input({
+					offline: true,
+					privacy,
+					kind: 'anime',
+					link: linked({ kind: 'anime', format: 'TV' }),
+					seasons: [seasonRow(1), seasonRow(2)],
+					tracking: tracking([], {
+						openSeason: 1,
+						seasons: [1, 2].map((s) => seasonTrack(s, [fact('anilist'), fact('mal')]))
+					})
+				})
+			).flatMap((l) => l.cells.map((c) => c.label));
+		expect(show({})).toContain('EDIT');
+		expect(show({ reveal: true })).not.toContain('EDIT');
+		expect(show({ incognito: true })).not.toContain('EDIT');
+		// Online, EDIT stays whatever: the sheet's STATUS is answered there.
+		expect(
+			lines(
+				input({
+					privacy: { incognito: true },
+					link: linked(),
+					tracking: tracking([fact('anilist'), fact('mal')])
+				})
+			)[0].cells.map((c) => c.label)
+		).toEqual(['EDIT']);
 	});
 
 	it('a season’s line keeps EDIT on its own season, signed in; OPEN ↗ signed in nowhere', () => {

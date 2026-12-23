@@ -66,6 +66,7 @@
 	} from '$lib/settings/catalog';
 	import { deviceValues, plain, writeValue } from '$lib/settings/stamped';
 	import { saveActions, saveKeys, saves, type SaveItem } from '$lib/saves.svelte';
+	import { mayLeave } from '$lib/cache/privacy';
 	import {
 		deviceId,
 		onLocalChange,
@@ -663,7 +664,9 @@
 			fields,
 			items.map((i) => ({ ...i, url, facts }))
 		);
-		if (r !== 'queued') await refreshUnlessLeaving();
+		// Read again only when the workstation answered: with nobody answering
+		// that read puts the error page up, whether the press waits or not.
+		if (r === true || r === false) await refreshUnlessLeaving();
 	}
 	/**
 	 * The store the page draws and writes from: this device's, or the one shown
@@ -841,7 +844,15 @@
 	 * list and CLEAR) need the workstation.
 	 */
 	const needsWorkstation = (row: RowDef) => off && (row.where === 'all' || row.where === 'default');
+	/** Whether a change may wait on this device at all: never with reveal or incognito on. */
+	const canWait = $derived(mayLeave(settingFacts()));
+	/**
+	 * A row the workstation keeps that cannot wait now: dimmed and disabled,
+	 * as every such row was offline before changes could wait.
+	 */
+	const cantWait = (row: RowDef) => needsWorkstation(row) && !canWait;
 	function scopeOf(row: RowDef): string {
+		if (cantWait(row)) return row.where === 'all' ? SERVER_OUT.allNeeds : SERVER_OUT.defaultNeeds;
 		if (needsWorkstation(row)) return row.where === 'all' ? SERVER_OUT.all : SERVER_OUT.default;
 		return scopeLabel(row, devName, data.edition);
 	}
@@ -1230,7 +1241,7 @@
 			<div class="tb-text">
 				<div class="a">{m.settings_offline()}</div>
 				<div class="b">
-					{devName}{SERVER_OUT.rows}
+					{devName}{canWait ? SERVER_OUT.rows : SERVER_OUT.rowsNeed}
 				</div>
 			</div>
 		</div>
@@ -1438,7 +1449,7 @@
 			<span class="sb plain">{differ(n, 'BOOK').replace(' →', '')}</span>
 		{/if}
 	{/if}
-	{#if rowChanged(row, values)}
+	{#if rowChanged(row, values) && !cantWait(row)}
 		<button
 			type="button"
 			class="reset"
@@ -1458,7 +1469,8 @@
 		open === row.id}
 	{@const meta = metaOf(row)}
 	{@const list = open === row.id ? itemsOf(row) : null}
-	<div class="row" class:changed={rowChanged(row, values)} data-row={row.id}>
+	{@const dim = cantWait(row)}
+	<div class="row" class:changed={rowChanged(row, values)} class:dim data-row={row.id}>
 		<div class="label" class:tall data-short={row.short}><span class="full">{row.label}</span></div>
 		<div class="ctl">
 			{#if c.type === 'seg'}
@@ -1472,6 +1484,7 @@
 								aria-pressed={on}
 								class:on
 								class:waits={on && waitsFor(g.value)}
+								disabled={dim}
 								onclick={() => set(g.value, o.value)}
 								>{phone.current && o.short ? o.short : o.label}</button
 							>
@@ -1490,6 +1503,7 @@
 							aria-pressed={on}
 							class:on
 							class:waits={on && waitsFor('dl.audio')}
+							disabled={dim}
 							onclick={() => toggleKept(l)}>{on ? `✓ ${l}` : l}</button
 						>
 					{/each}
@@ -1533,7 +1547,7 @@
 					<button type="button" disabled={size >= SIZE_MAX} onclick={() => stepSize(1)}>A +</button>
 				</div>
 			{:else if c.type === 'look'}
-				{@render lookControl()}
+				{@render lookControl(dim)}
 			{:else if c.type === 'info'}
 				<div class="info">
 					{c.value === 'speed' ? '1×' : valueLabel(c.value, values[c.value])}
@@ -1583,7 +1597,7 @@
 	frame, redrawn on each press, then SIZE and the four groups. On a phone
 	each group's label is a line above its cells.
 -->
-{#snippet lookControl()}
+{#snippet lookControl(dim: boolean)}
 	<div class="lprev" aria-hidden="true">
 		{#each ['bright', 'dark'] as scene (scene)}
 			<div class="lframe {scene}">
@@ -1609,14 +1623,14 @@
 			<button
 				type="button"
 				aria-label={m.settings_smaller()}
-				disabled={look.size === SUB_STEPS[0]}
+				disabled={dim || look.size === SUB_STEPS[0]}
 				onclick={() => stepLookRow(-1)}>−</button
 			>
 			<div class="lnow"><span>{look.size}%</span><span class="px">{lookPx}</span></div>
 			<button
 				type="button"
 				aria-label={m.settings_larger()}
-				disabled={look.size === SUB_STEPS[SUB_STEPS.length - 1]}
+				disabled={dim || look.size === SUB_STEPS[SUB_STEPS.length - 1]}
 				onclick={() => stepLookRow(1)}>+</button
 			>
 		</div>
@@ -1631,6 +1645,7 @@
 					class="lsw"
 					class:on
 					aria-pressed={on}
+					disabled={dim}
 					onclick={() => pressLookRow('color', c as SubLook['color'])}
 					><i style:background={hex} aria-hidden="true"></i>{COLOR_WORD[c as SubColor]()}</button
 				>
@@ -1647,7 +1662,8 @@
 						type="button"
 						class:on
 						aria-pressed={on}
-						disabled={g.field === 'outline' && !outlineAllowed(look.bg, o.v as SubLook['outline'])}
+						disabled={dim ||
+							(g.field === 'outline' && !outlineAllowed(look.bg, o.v as SubLook['outline']))}
 						onclick={() => pressLookRow(g.field, o.v as never)}>{o.t()}</button
 					>
 				{/each}

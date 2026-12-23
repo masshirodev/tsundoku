@@ -1138,8 +1138,8 @@ ANIME`, and its CHANGE, the line's accent, is the way to fix it. OPEN ↗
 - On the phone, the 440px panel and the TV, a line's two or more cells drop
   below it in equal columns; one stays at its end, and the tablet in portrait
   keeps them inline.
-- Offline, EDIT stays on a line whose STATUS could be set (linked, tracked,
-  signed in to a list), since that STATUS waits on the device and is sent when
+- Offline, EDIT stays on a line whose STATUS may wait (linked, tracked,
+  signed in to a list, and neither reveal nor incognito on), since that STATUS waits on the device and is sent when
   the workstation answers ([`TRACKING.md`](TRACKING.md), "STATUS with the
   workstation out of reach"); elsewhere EDIT turns into OPEN ↗. Every other
   cell dims, and the strip above the lines says why.

@@ -10,6 +10,7 @@
  */
 
 import { SERVER_OUT } from '$lib/web/words';
+import { mayLeave, type PrivacyFacts } from '$lib/cache/privacy';
 import { kindFacts, kindUnit } from '$lib/library/kinds';
 import { anilistUrl, isAnime, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
 import { partsLabel, seasonPlan } from '$lib/library/anime';
@@ -117,6 +118,11 @@ export type ListsInput = {
 	/** SHOW on a fold: every season drawn. */
 	expanded: boolean;
 	offline: boolean;
+	/**
+	 * Reveal and incognito, as the series screen knows them: with either on
+	 * nothing waits on the device, so offline no line keeps EDIT for its STATUS.
+	 */
+	privacy: PrivacyFacts;
 	now: number;
 	/** `resolve('/links')` and `resolve('/settings')`, so this stays free of `$app`. */
 	linksHref: string;
@@ -647,7 +653,8 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 			!t.hidden &&
 			!(season ? season.wrongKind : l.wrongKind) &&
 			!(season ? season.coverOnly : t.coverOnly || l.coverOnly) &&
-			statusSettable(season ? season.facts : t.facts);
+			statusSettable(season ? season.facts : t.facts) &&
+			mayLeave(i.privacy);
 		const edit =
 			i.neverTracked && !i.offline
 				? null
@@ -776,7 +783,8 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 			!i.tracking.hidden &&
 			!t.wrongKind &&
 			!t.coverOnly &&
-			statusSettable(t.facts);
+			statusSettable(t.facts) &&
+			mayLeave(i.privacy);
 		const edit =
 			i.neverTracked && !i.offline
 				? null
