@@ -156,6 +156,12 @@ P. 23`.
   spread's page on the side it is drawn). With the controls hidden and no
   gutter (full bleed, or zoomed past 100%) nothing shows. A tap on ✓
   HIGHLIGHTED opens the page's sheet; it never unmarks.
+- **A chapter come back to** without a reload (a turn or a crossing back, a
+  jump, a step back) draws the list its load brings from the workstation, a
+  page another tab or device kept meanwhile included, with what this reader
+  changed since that load was asked made again on top. A load the device
+  answers from its own kept copy may be older than what this reader wrote
+  there, which stands instead.
 - **The page's sheet**: the copy, NOTE (saved when the field is left or the
   sheet closes; a save the workstation refused says NOTE NOT SAVED · IT STAYS
   HERE and keeps the sheet open once with the words, closing again with nothing
@@ -1006,6 +1012,12 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - **A chapter's highlights while offline** come from the page's load or a fetch;
   a chapter opened offline that the page did not bring shows only what waits on
   the device.
+- **A chapter come back to while the workstation is out of reach and the
+  device online** (asleep, the tunnel down) is answered from the device's
+  kept copy, and the image reader takes that for the workstation's answer: it
+  tells the two apart by `offline.serverOut`, which only the device's network
+  moves. A page this reader kept there since the copy was made then reads
+  HIGHLIGHT until the next load from the workstation.
 - **Two devices overlapping the same words** while neither knows of the other:
   partly-overlapping rows stand as two, drawn over each other, until one is
   deleted; a selection made knowing both joins them.
@@ -1089,7 +1101,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   the offline queue's rules, and a page kept offline end to end, from the
   cell and from the page menu's row; an open `/highlights` shows a page
   another tab sent with no reload, and a chip tapped while a send lands
-  still lands.
+  still lands; a chapter come back to without a reload draws a page another
+  tab kept meanwhile, keeps what this reader kept when its load is the
+  device's copy, and keeps a press answered while its load was out.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
 - `tests/backup-db.spec.ts`: the copies' mirror.

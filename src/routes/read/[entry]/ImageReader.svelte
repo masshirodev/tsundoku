@@ -1993,10 +1993,63 @@
 	// until then KEEPING…, dashed, and a failure leaves nothing kept. The same
 	// page asked for twice is one ask here, and one highlight there.
 	/**
-	 * Kept lists this reader has written since it loaded, by entry (the strip
-	 * reads into the next chapter); written only through `changeKept`.
+	 * The kept lists of the chapters this reader holds, by entry: the one it
+	 * shows, and each one it has shown or written since it loaded (the strip
+	 * reads into the next chapter). Each is a whole list, as the workstation
+	 * last answered it, with this reader's changes since that answer was asked
+	 * on top; written only through `takeList` and `changeKept`.
 	 */
 	let keptLocal = $state<Record<number, KeptPage[]>>({});
+	/**
+	 * The changes this reader made to a kept list, in order, while an answer
+	 * asked before them may still come: that answer lacks them, so `takeList`
+	 * makes them again on top. Each change is one a second time leaves as it was
+	 * (an add by id, a note, a delete, UNDO's sorted put back).
+	 */
+	let changes: { at: number; entry: number; change: (list: KeptPage[]) => KeptPage[] }[] = [];
+	/** Counts changes and asks alike, so an answer knows the changes made after it was asked. */
+	let stamp = 0;
+	/** When the list each held chapter has now was asked, on `stamp`. */
+	const listAsked: Record<number, number> = {};
+	/** When the last navigation began, and with it the load it asks for. */
+	let loadAsked = 0;
+	beforeNavigate(() => {
+		loadAsked = ++stamp;
+	});
+	/**
+	 * Takes a whole list the workstation answered for [entry], asked at [asked],
+	 * with every change made since on top. A list asked before the one held
+	 * is older than it, and is let go.
+	 */
+	function takeList(entry: number, list: KeptPage[], asked: number) {
+		if ((listAsked[entry] ?? -1) > asked) return;
+		listAsked[entry] = asked;
+		const since = changes.filter((c) => c.entry === entry && c.at > asked);
+		keptLocal = { ...keptLocal, [entry]: since.reduce((l, c) => c.change(l), list) };
+		// Nothing asked before the last navigation can still answer.
+		changes = changes.filter((c) => c.at > loadAsked);
+	}
+	/** The list the last load brought: a new one is a load arriving. */
+	let arrived: KeptPage[] | undefined;
+	// A load arriving, for the chapter shown: a turn or a crossing into it, a
+	// jump, the scrubber, an edition, a step back. Keyed on the list, not on the
+	// navigation, which for a chapter read online ends before its data lands
+	// (+page.svelte keeps the old data meanwhile), and not on `data`, which is
+	// rebuilt with no new load. Before the frame is drawn, so no frame shows the
+	// list it replaces. A load from the workstation is the chapter's list as it
+	// is now, a page another tab or device kept since included, and replaces
+	// what this reader held. The device's kept copy (the workstation out of
+	// reach) may be older than what this reader wrote, which stands then.
+	$effect.pre(() => {
+		const list = data.highlights;
+		untrack(() => {
+			if (list === arrived) return;
+			arrived = list;
+			const entry = data.entry.id;
+			if (offline.serverOut && entry in keptLocal) return;
+			takeList(entry, list ?? [], loadAsked);
+		});
+	});
 	/** Its file is here, so its pages need no source; a folded book's edition is not in the list, and is. */
 	const onDisk = (entry: number) =>
 		data.series.entries.find((e) => e.id === entry)?.available ?? true;
@@ -2069,15 +2122,17 @@
 	const ruled = $derived(new Set(ticks));
 
 	/**
-	 * Changes the kept list of a chapter this reader holds: the one it shows, or
-	 * one it has written since it loaded. One reader serves every chapter it
-	 * moves to, and what is written here wins over that chapter's next load, so
-	 * a change to a chapter it never drew (an answer that lands after the reader
-	 * moved on, a page another tab sent) would stand as that chapter's whole
-	 * list and hide its other highlights. Such a chapter is left alone: its own
-	 * load brings the workstation's list, the change included.
+	 * Changes the kept list of a chapter this reader holds (`keptLocal`), and
+	 * notes the change for an answer asked before it (`takeList`). One reader
+	 * serves every chapter it moves to, and a list held here stands over that
+	 * chapter's next load whenever the device answers it from its kept copy, so
+	 * a change to a chapter it does not hold (an answer that lands after the
+	 * reader moved on, a page another tab sent) would stand as that chapter's
+	 * whole list and hide its other highlights. Such a chapter is left alone:
+	 * its own load brings the workstation's list, the change included.
 	 */
 	function changeKept(entry: number, change: (list: KeptPage[]) => KeptPage[]) {
+		changes.push({ at: ++stamp, entry, change });
 		if (!(entry in keptLocal) && entry !== data.entry.id) return;
 		keptLocal = { ...keptLocal, [entry]: change(keptOf(entry)) };
 	}

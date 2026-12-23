@@ -739,6 +739,199 @@ test('a press answered after the reader has moved to the next chapter: its chapt
 	}
 });
 
+/** Back into [entry] the reader's own way, a turn at a time from the next chapter's first page. */
+async function backInto(page: Page, entry: number) {
+	await expect(async () => {
+		if (!/\?p=last$|\?p=24$/.test(page.url())) await page.keyboard.press('PageUp');
+		await expect(page).toHaveURL(new RegExp(`/read/${entry}\\?p=(last|24)$`), { timeout: 1_000 });
+	}).toPass({ timeout: 20_000 });
+	await readerReady(page);
+}
+
+// One reader serves every chapter it turns to. A chapter whose list it wrote
+// (a press there) and came back to without a reload takes the list its load
+// brings from the workstation, which has what another tab or device kept
+// meanwhile; a load the device answers from its own kept copy may be older
+// than what this reader wrote, and leaves that standing.
+/** As a link inside the app goes: the router takes the click, and the reader stays mounted. */
+async function follow(page: Page, href: string) {
+	await page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		a.textContent = 'a link';
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, href);
+}
+
+for (const way of ['a turn back', 'a link inside the app', 'a step back'] as const) {
+	test(`a chapter this reader kept a page of, come back to by ${way} without a reload, draws a page another tab kept meanwhile`, async ({
+		page,
+		context
+	}) => {
+		const [at, next] = [entryAt('Chainsaw Man', 7), entryAt('Chainsaw Man', 8)];
+		expect(keptPages(at)).toEqual([]);
+		const other = await context.newPage();
+		try {
+			await readAt(page, at, 23);
+			await markDocument(page);
+			await cell(page).click();
+			await expect(cell(page)).toHaveText('✓ HIGHLIGHTED');
+			if (way === 'a turn back') await turnTo(page, next, 1);
+			else {
+				// A push, so that a step back returns to [at]'s p. 23.
+				await follow(page, `/read/${next}?p=1`);
+				await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=1$`));
+				await readerReady(page);
+			}
+			// p. 24 kept in another tab while this one reads the next chapter.
+			await readAt(other, at, 24);
+			await cell(other).click();
+			await expect(cell(other)).toHaveText('✓ HIGHLIGHTED');
+			expect(keptPages(at)).toEqual([22, 23]);
+
+			if (way === 'a turn back') await backInto(page, at);
+			else if (way === 'a link inside the app') {
+				await follow(page, `/read/${at}?p=24`);
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=24$`));
+				await readerReady(page);
+			} else {
+				await page.evaluate(() => history.back());
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=23$`));
+				await readerReady(page);
+				await cellSays(page, '✓ HIGHLIGHTED');
+				await page.keyboard.press('PageDown');
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=24$`));
+			}
+			expect(await sameDocument(page)).toBe(true);
+			await cellSays(page, '✓ HIGHLIGHTED');
+			if (way !== 'a step back') {
+				await page.keyboard.press('PageUp');
+				await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=23$`));
+				await cellSays(page, '✓ HIGHLIGHTED');
+			}
+			expect(await sameDocument(page)).toBe(true);
+		} finally {
+			await other.close();
+			await forget(page, [at, next]);
+		}
+	});
+}
+
+test('a chapter this reader kept a page of, come back to from the device’s kept copy, still draws that page kept', async ({
+	page
+}) => {
+	const [at, next] = [entryAt('Chainsaw Man', 7), entryAt('Chainsaw Man', 8)];
+	expect(keptPages(at)).toEqual([]);
+	// The copy the device keeps of this chapter's data, made before p. 23 is
+	// kept: this file blocks service workers, so the return's data request is
+	// answered from it by a route, as the worker answers it from Cache Storage
+	// when the workstation is out. Asked as the turn back asks it (`?p=last`),
+	// so the return lands where an online one does.
+	const copy = await page.request.get(`/read/${at}/__data.json?p=last`);
+	expect(copy.ok()).toBe(true);
+	const kept = await copy.body();
+	try {
+		await readAt(page, at, 23);
+		await markDocument(page);
+		await cell(page).click();
+		await expect(cell(page)).toHaveText('✓ HIGHLIGHTED');
+		await turnTo(page, next, 1);
+
+		await page.route(`**/read/${at}/__data.json*`, (r) =>
+			r.fulfill({ status: 200, contentType: 'application/json', body: kept })
+		);
+		// The device says the workstation is out (`offline.serverOut`); the
+		// network stays up, so the page's picture still draws.
+		await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+		await backInto(page, at);
+		expect(await sameDocument(page)).toBe(true);
+		await page.keyboard.press('PageUp');
+		await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=23$`));
+		await cellSays(page, '✓ HIGHLIGHTED');
+		expect(await sameDocument(page)).toBe(true);
+	} finally {
+		await page.evaluate(() => window.dispatchEvent(new Event('online'))).catch(() => {});
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [at, next]);
+	}
+});
+
+// A load asked before a press is answered can land after it, for the chapter
+// it pressed: that list lacks the row, and the press is made again on top.
+test('a press answered while the reader turns back into its chapter: the list that chapter’s load read before the row was made does not undraw it', async ({
+	page
+}) => {
+	const [before, at] = [entryAt('Chainsaw Man', 12), entryAt('Chainsaw Man', 13)];
+	expect(keptPages(at)).toEqual([]);
+	// The page's answer, seen in the page as its body is read (`send` reads it
+	// as text): `keep()` draws from it right after.
+	await page.addInitScript(() => {
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
+			if (this.url.endsWith('/api/highlights/pages'))
+				void p.then(() => ((window as unknown as { answered: number }).answered = 1));
+			return p;
+		};
+	});
+	let answer = () => {};
+	const answerHeld = new Promise<void>((ok) => (answer = ok));
+	let deliver = () => {};
+	const loadHeld = new Promise<void>((ok) => (deliver = ok));
+	let read = 0;
+	try {
+		await page.route(PAGES, async (r) => {
+			await answerHeld;
+			await r.continue();
+		});
+		await readAt(page, at, 1);
+		await markDocument(page);
+		await cell(page).click();
+		await expect(cell(page)).toHaveText('KEEPING…');
+		// Back to the chapter before while the answer is out.
+		await expect(async () => {
+			if (!page.url().includes(`/read/${before}?`)) await page.keyboard.press('PageUp');
+			await expect(page).toHaveURL(new RegExp(`/read/${before}\\?p=(last|24)$`), {
+				timeout: 1_000
+			});
+		}).toPass({ timeout: 20_000 });
+		await readerReady(page);
+		// The way back into [at]: its load is read from the workstation before
+		// the row is made, and reaches the page only after the answer has.
+		await page.route(
+			(u) =>
+				u.pathname === `/read/${at}/__data.json` && u.searchParams.has('x-sveltekit-invalidated'),
+			async (r) => {
+				const response = await r.fetch();
+				read++;
+				await loadHeld;
+				await r.fulfill({ response }).catch(() => {});
+			}
+		);
+		await expect(async () => {
+			if (!read) await page.keyboard.press('PageDown');
+			expect(read).toBeGreaterThan(0);
+		}).toPass({ timeout: 20_000 });
+		answer();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { answered?: number }).answered))
+			.toBe(1);
+		expect(keptPages(at)).toEqual([0]);
+		deliver();
+		await expect(page).toHaveURL(new RegExp(`/read/${at}\\?p=1$`));
+		await readerReady(page);
+		expect(await sameDocument(page)).toBe(true);
+		await cellSays(page, '✓ HIGHLIGHTED');
+	} finally {
+		answer();
+		deliver();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [before, at]);
+	}
+});
+
 test('/highlights open in another tab: a page kept offline appears there when it is sent, with no reload', async ({
 	page,
 	context
