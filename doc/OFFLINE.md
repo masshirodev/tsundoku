@@ -990,14 +990,19 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   a refused setting counted and forgotten apart from the rest.
 - `tests/saves-bulk-db.spec.ts`: HIDE ALL and TAKE OUT over a selection, split
   one series each and sent twice, end where the one press ends, on the
-  library's own actions and a rolled-back database.
+  library's own actions and a rolled-back database; the bulk bar's RATE, FAV
+  and plain HIDE the same, against `?/bulk`; a Work's rating sent after its
+  part's, refused, and one for a Work made again, refused as stale; the four
+  tag actions sent twice, and a book's tag refused for a book not the
+  series'.
 - `tests/series-lists.spec.ts` ("offline"): EDIT kept on a line whose STATUS
   can wait, OPEN ↗ where none could (signed in nowhere, NEVER TRACKED,
   hidden, cover-only, reveal or incognito on), on a comic's line and a
   season's.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
   once, and the trying again; a rating, FAV, a shelf, HIDE, a list's STATUS
-  and a setting waiting beside the highlights, all sent oldest first. `tests/highlights-queue-flow.e2e.ts`: a page kept
+  and a setting waiting beside the highlights, all sent oldest first; a
+  book's rating, a Work's, a TAG and a book's TAG too, with their fields. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,
   incognito, a hidden series or reveal, a workstation that doesn't answer
   while the device says it's online, a page another tab sent drawn kept in the
@@ -1015,18 +1020,34 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   tab, a refused setting on its own band, another device's setting, and +
   NEW SHELF at three of its doors (the EDIT sheet, the library's sheet, the
   library's NEW SHELF sheet) leaving nothing waiting and making no shelf.
+  The readers' rating and FAV (offline, a lost POST replaced by a second
+  tab's, a closed app, a refusal told on the next screen out, incognito); a
+  book rated on its sheet and then in the reader, one item; the Work
+  screen's RATING refused as stale, and off for a page that cannot see every
+  part; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
+  taken off sending nothing, a book's TAG put back leaving nothing; and the
+  bulk bar's RATE and FAV over two, its plain HIDE over two, and its UNHIDE
+  leaving nothing.
 
 ## Limits
 
 - **Offline history, series and library screens** show the last copy seen.
   Of the changes made there, the saves in "Saves on it" wait on the device,
-  and those in "What never waits" keep their failure by design. The rest
-  still need the workstation, not yet moved onto the outbox:
+  from every screen and the readers, and those in "What never waits" keep
+  their failure by design. What is left:
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
     kept, so offline it does not open, and what it would save is moot there.
     Its saves wait when the workstation stops answering while it is open;
   - the library's actions answer a series deleted since with 200, so a save
-    from the library's sheet or bulk bar for a series gone is never told.
+    from the library's sheet or bulk bar for a series gone is never told; so
+    do `?/bookRate` and `?/bookFavourite` for a book moved to another series
+    since ([`BOOKS.md`](BOOKS.md));
+  - a Work's refusal is told on the series' band, **THE SERIES IS GONE OR
+    HIDDEN**: the refused count has no words of its own for a Work whose
+    parts disagree or that was made again;
+  - the bulk bar's **UNHIDE** with nobody answering keeps its failure as
+    SvelteKit's error page, as it always did: it is not settled before
+    `update`, since it never waits.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are

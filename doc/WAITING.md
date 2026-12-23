@@ -210,7 +210,9 @@ The value only goes back if you ask.
 save that got **no answer** at all (offline, `send`'s time limit, a page
 answering for the address) is not a failure: it waits on the device's outbox
 and is sent when the workstation answers, in this tab or another (doc/OFFLINE.md,
-"Saves on it"; + SHELF and HIDE on the series screen wait the same way). Its
+"Saves on it", which lists every door: the series screen and its sheets, the
+book's sheet, the Work screen, the library's tile, sheet and bulk bar,
+SETTINGS, and the readers' rating and FAV). Its
 value is drawn dashed as above, since it is still not stored, and its band
 keeps the shape: the same words, then "WAITS ON THIS DEVICE · SENT WHEN THE
 WORKSTATION ANSWERS" in place of "TRIES AGAIN WITH THE NEXT REQUEST" (on the
@@ -224,8 +226,11 @@ workstation **answered** with a failure (an action's `fail()`, a 5xx) is the
 workstation speaking: the bands above, as always. So is every failure in the
 web edition and on THIS PHONE, whose server is never out of reach, and in a
 hidden series, with reveal on or in incognito, which leave nothing on the
-device. One that waited and is then refused (the series deleted or hidden
-since) is told in one band, with no title: "1 CHANGE NOT SAVED · THE SERIES IS
+device. The readers draw no band: a save made there that waits is drawn
+dashed in the reader, and its refusal is told on the next screen out. One
+that waited and is then refused (the series deleted or hidden since, or a
+Work made again or whose parts no longer agree) is told in one band, with no
+title: "1 CHANGE NOT SAVED · THE SERIES IS
 GONE OR HIDDEN", and OK. A refused setting has a band of its own, "1 SETTING
 NOT SAVED · THE WORKSTATION REFUSED IT", since the series' words would be
 false of it.
