@@ -17,7 +17,8 @@ import {
 	takeBackSave,
 	type SaveBody
 } from '$lib/cache/pending-saves';
-import type { Saved } from '$lib/serial-saves';
+import { seriesSaves, type Saved } from '$lib/serial-saves';
+import { parseTag, type SeriesTag } from '$lib/library/series';
 /**
  * Writes that failed (doc/WAITING.md). A write shows its result at once and
  * saves behind it. When the save doesn't go through, the new value stays --
@@ -82,8 +83,59 @@ export const saveKeys = {
 	/** A setting kept on the workstation (`/settings?/set`): one per value. */
 	setting: (id: string) => `setting:${id}`,
 	/** Another device's value (`/settings?/device`). */
-	deviceSetting: (device: string, key: string) => `setting:${device}:${key}`
+	deviceSetting: (device: string, key: string) => `setting:${device}:${key}`,
+	/**
+	 * A book's own rating and FAV, in a series of books (`?/bookRate`,
+	 * `?/bookFavourite`): the book sheet's and the reader's, one field.
+	 */
+	bookRating: (series: number, entry: number) => `book-rating:${series}:${entry}`,
+	bookFav: (series: number, entry: number) => `book-fav:${series}:${entry}`,
+	/** A Work's RATING and FAV on its own screen: every part at once, by the Work's id. */
+	workRating: (work: number) => `work-rating:${work}`,
+	workFav: (work: number) => `work-fav:${work}`,
+	/**
+	 * A TAG on the series (`?/tag`, `?/untag`), one per tag: an add and a
+	 * remove of one tag replace each other. The tag is percent-encoded, since
+	 * keys are split on `:` and a tag holds one.
+	 */
+	tag: (series: number, tag: SeriesTag) => `tag:${series}:${encodeURIComponent(tagText(tag))}`,
+	/** A TAG on one book of a series of books (`?/bookTag`, `?/bookUntag`). */
+	bookTag: (series: number, entry: number, tag: SeriesTag) =>
+		`book-tag:${series}:${entry}:${encodeURIComponent(tagText(tag))}`
 };
+
+/** A tag as typed and as `parseTag` reads it back: `namespace:value`, or the bare value. */
+export const tagText = (t: SeriesTag) => (t.namespace ? `${t.namespace}:${t.value}` : t.value);
+
+/** A waiting TAG item adds its tag (it posts `pick`); one that removes posts `namespace` and `value`. */
+const tagAdds = (fields: Record<string, string>) => 'pick' in fields;
+
+/** A tag as drawn: stored, or waiting on the device to be added (`waits`, drawn dashed). */
+export type ShownTag = SeriesTag & { waits: boolean };
+
+/**
+ * The tags a series (or, with [entry], one of its books) carries as drawn:
+ * the stored ones, less each whose removal waits on the device, and each
+ * whose add waits put after them, marked `waits`. The EDIT sheet's TAGS and
+ * the series screen's TAGS line read it alike.
+ */
+export function tagsShown(
+	series: number,
+	entry: number | null,
+	stored: readonly SeriesTag[]
+): ShownTag[] {
+	const own = entry === null ? `tag:${series}:` : `book-tag:${series}:${entry}:`;
+	const same = (a: SeriesTag, b: SeriesTag) => a.namespace === b.namespace && a.value === b.value;
+	let shown: ShownTag[] = stored.map((t) => ({ ...t, waits: false }));
+	for (const [key, f] of saves.waiting) {
+		if (!key.startsWith(own)) continue;
+		const tag = parseTag(decodeURIComponent(key.slice(own.length)));
+		if (!tag) continue;
+		if (!tagAdds(f)) shown = shown.filter((t) => !same(t, tag));
+		else if (!shown.some((t) => same(t, tag))) shown.push({ ...tag, waits: true });
+	}
+	return shown;
+}
 
 /** A setting's save: refused for its own reasons, told apart from a series' (`saves.refusedSettings`). */
 export const isSettingKey = (key: string) => key.startsWith('setting:');
@@ -180,15 +232,19 @@ export function notHiding<T extends DrawnCard>(cards: readonly T[]): readonly T[
 /** The band's words for a save that waits with no band of this tab's: from its key and fields, never a title. */
 function waitingWords(key: string, fields: Record<string, string>): string {
 	const [field] = key.split(':', 1);
-	if (field === 'fav')
+	if (field === 'fav' || field === 'book-fav' || field === 'work-fav')
 		return fields.on === '1' ? m.library_fav_not_saved() : m.library_unfav_not_saved();
-	if (field === 'rating') return m.library_rating_not_saved({ rating: fields.rating ?? '0' });
+	if (field === 'rating' || field === 'book-rating' || field === 'work-rating')
+		return m.library_rating_not_saved({ rating: fields.rating ?? '0' });
 	if (field === 'cover') return m.save_cover_not_saved();
 	if (field === 'shelf')
 		return fields.on === '1' ? m.save_shelf_on_not_saved() : m.save_shelf_off_not_saved();
 	if (field === 'hide') return m.save_hide_not_saved();
 	if (field === 'tracking') return m.save_list_status_not_saved();
 	if (field === 'setting') return m.save_setting_not_saved();
+	// Never the tag's own text: the band outlives reveal and the screen it was made on.
+	if (field === 'tag' || field === 'book-tag')
+		return tagAdds(fields) ? m.save_tag_on_not_saved() : m.save_tag_off_not_saved();
 	return m.save_change_not_saved();
 }
 
@@ -486,6 +542,90 @@ export function formSave(
 		await saves.reread();
 		return 'queued';
 	};
+}
+
+/**
+ * `formSave` for a press that may only undo what waits (a TAG: one added
+ * offline, then taken off): [undoes] is the screen's word, at the press, that
+ * the item waiting for [key] did the opposite and the stored value is already
+ * what this press asks for (the tag removed is drawn only because its add
+ * waits; the stored list lacks it). The waiting item is taken back as the POST
+ * leaves, as `formSave` takes it; and if nobody answers, nothing waits in its
+ * place: there is nothing to send, since the workstation already holds what
+ * was asked. `'undone'` then, and the caller skips `update` as for
+ * `'queued'`. A rating or FAV never undoes: an item that goes back to the
+ * stored value is still sent (doc/OFFLINE.md, "One item per field").
+ */
+export function formSaveOrUndo(
+	key: string,
+	undoes: boolean
+): (
+	result: ActionResult,
+	url: string,
+	fields: Record<string, string>,
+	facts: PrivacyFacts
+) => Promise<Saved | 'undone'> {
+	if (!undoes) return formSave(key);
+	holdSave(key, true);
+	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
+	return async (result) => {
+		await takenBack;
+		if (result.type === 'success' || result.type === 'redirect') return true;
+		const unanswered = result.type === 'error' && result.status === undefined;
+		if (!unanswered || editionHere() !== 'self') return false;
+		await saves.reread();
+		return 'undone';
+	};
+}
+
+/** A form's own fields, as the outbox sends them again (a file field never is one). */
+export const formFields = (f: FormData): Record<string, string> =>
+	Object.fromEntries([...f].filter((e): e is [string, string] => typeof e[1] === 'string'));
+
+/**
+ * A tap on a screen that holds its value itself and reads nothing again
+ * after a save (the readers' rating and FAV): saved in the field's turn, one
+ * at a time per key behind the series screen's and the tile's
+ * (`seriesSaves`), so a drag on the slider never lands out of order. Stored:
+ * the screen keeps drawing its value. Waiting on the device: a band that
+ * says so, whose end ([done]) lets the value go once the outbox has sent it
+ * and the screen was read again. Answered with a failure: NOT SAVED, RETRY
+ * and PUT BACK, as at every other door.
+ */
+export async function saveHeld(o: {
+	key: string;
+	save: () => Promise<Saved>;
+	band: () => Pick<FailedSave, 'what' | 'putBackLabel' | 'putBack'>;
+	done: () => void;
+}): Promise<void> {
+	const waiting = (): FailedSave => ({
+		...o.band(),
+		key: o.key,
+		waits: true,
+		retry: () => saves.sendNow(o.key),
+		done: o.done
+	});
+	saves.clear(o.key);
+	const turn = await seriesSaves.run(o.key, o.save);
+	if (!turn.latest) return;
+	// Nothing is read again here: the turn ends with its answer.
+	seriesSaves.settle(o.key);
+	if (turn.newer() || turn.ok) return;
+	if (turn.queued) return saves.fail(waiting());
+	saves.fail({
+		...o.band(),
+		key: o.key,
+		retry: async () => {
+			const again = await seriesSaves.run(o.key, o.save);
+			if (!again.latest) return again.ok;
+			seriesSaves.settle(o.key);
+			if (again.queued && !again.newer()) {
+				saves.fail(waiting());
+				return false;
+			}
+			return again.ok;
+		}
+	});
 }
 
 /** One series' or one value's part of a press over several: its own field, posted to the same action. */

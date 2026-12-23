@@ -1,7 +1,7 @@
 /**
  * Saves on the outbox (doc/OFFLINE.md, "Saves on it"): a rating, FAV, a
- * chosen cover, + SHELF to a shelf that exists, HIDE, a list's STATUS and a
- * setting kept on the workstation, made on the self-hosted app while the
+ * chosen cover, + SHELF to a shelf that exists, a TAG, HIDE, a list's STATUS
+ * and a setting kept on the workstation, made on the self-hosted app while the
  * workstation could not be reached. Each is the
  * request the online save posts (`saves.svelte.ts`, `saveRequest`): a form
  * action's fields, or a cover's JSON to `/api/covers`, so the workstation
@@ -17,7 +17,11 @@
  * (`fav:<series>`, `rating:<series>`, `cover:<which>:<entry>`,
  * `shelf:<series>:<collection>`, `hide:<series>`,
  * `tracking:<series>:<season or all>`, `setting:<id>`,
- * `setting:<device>:<key>`; `saveKeys` in `saves.svelte.ts` builds them): a
+ * `setting:<device>:<key>`, a book's `book-rating:<series>:<entry>` and
+ * `book-fav:<series>:<entry>`, a Work's `work-rating:<work>` and
+ * `work-fav:<work>`, a TAG's `tag:<series>:<tag>` and
+ * `book-tag:<series>:<entry>:<tag>`, the tag percent-encoded; `saveKeys` in
+ * `saves.svelte.ts` builds them): a
  * later change replaces the waiting one, so FAV on then off sends one save,
  * the last. A press over several series or values is one item each
  * (`queueSaves`), each a one-field request to the same action.

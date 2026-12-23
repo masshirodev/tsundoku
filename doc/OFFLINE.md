@@ -623,7 +623,14 @@ it), and beside a series in no Work.
   item waiting for its field is held from any pass and taken back beside it,
   so the older value is never sent after the newer one. An item that goes
   back to the value the workstation has is still sent: it stores what is
-  already there. A field is the key, not the control: the series screen's
+  already there. **A TAG is the one exception**: the screen holds the stored
+  list for that very field, so it knows at the press that a tag it takes off
+  is drawn only because its add waits (the stored list lacks it), or that a
+  tag it adds back is stored and only its removal waits. That press takes
+  the waiting item back and, if nobody answers, leaves nothing in its place
+  (`formSaveOrUndo`): a tag added then taken off offline sends nothing. A
+  rating or FAV has no such list on every screen, so it keeps the rule. A
+  field is the key, not the control: the series screen's
   chip of a shelf in the band after an ADD and that shelf's row in the EDIT
   sheet are one `shelf:<series>:<shelf>`, so the row draws what the chip left
   waiting, dashed, and a tap on either replaces the other's item.

@@ -7505,6 +7505,8 @@
 	"save_waiting_to_send": "WAITING TO SEND",
 	"save_list_status_not_saved": "LIST STATUS NOT SAVED",
 	"save_setting_not_saved": "SETTING NOT SAVED",
+	"save_tag_on_not_saved": "TAG ADDED · NOT SAVED",
+	"save_tag_off_not_saved": "TAG TAKEN OFF · NOT SAVED",
 	"clip_not_on_phone": "NOT ON THIS PHONE",
 	"clip_incognito": "INCOGNITO",
 	"clip_not_kept": "NOT KEPT HERE",
