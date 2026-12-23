@@ -585,23 +585,24 @@ only. In a tab and on THIS PHONE the server is the browser itself, so it is
 never out of reach: a failure there is the server speaking, and keeps its
 NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 
-| Save                                     | Where                                                                                                   | Action                                            | Key                                                         |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------- |
-| the rating                               | the series screen, the library tile, the library's sheet, the readers (the end page, the READING sheet) | `?/rate`, `/?/rate`                               | `rating:<series>`                                           |
-| FAV                                      | the series screen, the library tile, the library's sheet, the readers (the end page, the top bar)       | `?/favourite`, `/?/favourite`                     | `fav:<series>`                                              |
-| a book's rating, its FAV                 | a series of books: the book's sheet, the readers (the end page, the READING sheet, the top bar)         | `?/bookRate`, `?/bookFavourite`                   | `book-rating:<series>:<entry>`, `book-fav:<series>:<entry>` |
-| a Work's RATING and FAV                  | the Work screen (`work/[id]`), with the Work's moment of making                                         | `/work/<id>?/rate`, `/work/<id>?/favourite`       | `work-rating:<work>`, `work-fav:<work>`                     |
-| a TAG and its ✕                          | the series screen's EDIT sheet, a book's TAGS sheet                                                     | `?/tag`, `?/untag`, `?/bookTag`, `?/bookUntag`    | `tag:<series>:<tag>`, `book-tag:<series>:<entry>:<tag>`     |
-| a chosen cover (and its UNDO)            | the series screen's pages, the reader's page menu                                                       | `/api/covers`                                     | `cover:book\|series\|both:<entry>`                          |
-| + SHELF, a chip of a shelf that exists   | the series screen's band after an ADD, the library's sheet                                              | `?/shelf`, `/?/shelf`                             | `shelf:<series>:<shelf>`                                    |
-| a SHELVES row                            | the series screen's EDIT sheet                                                                          | `?/shelf`                                         | `shelf:<series>:<shelf>`                                    |
-| + SHELF over a selection                 | the bulk bar                                                                                            | `/?/shelf`, one item per series                   | `shelf:<series>:<shelf>`                                    |
-| a list's STATUS                          | the series screen's TRACKING sheet, one season at a time                                                | `?/tracking`                                      | `tracking:<series>:<season\|all>`                           |
-| a setting kept on the workstation        | SETTINGS: an ALL DEVICES or DEFAULT row, RESET (SECTION)                                                | `/settings?/set`, one item per value              | `setting:<id>`                                              |
-| another device's setting                 | SETTINGS with that device shown                                                                         | `/settings?/device`                               | `setting:<device>:<key>`                                    |
-| HIDE                                     | the series screen (a series in no Work), the library's sheet                                            | `?/hide`, `/?/hide`                               | `hide:<series>`                                             |
-| HIDE ALL n and TAKE OUT on a Work's part | the series screen's HIDE sheet                                                                          | `?/hideWork`, `?/hidePart`                        | `hide:<series>`                                             |
-| HIDE ALL and TAKE OUT over a selection   | the bulk bar's HIDE sheet                                                                               | `/?/hideAll`, `/?/hideParts`, one item per series | `hide:<series>`                                             |
+| Save                                          | Where                                                                                                   | Action                                                    | Key                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------- |
+| the rating                                    | the series screen, the library tile, the library's sheet, the readers (the end page, the READING sheet) | `?/rate`, `/?/rate`                                       | `rating:<series>`                                           |
+| FAV                                           | the series screen, the library tile, the library's sheet, the readers (the end page, the top bar)       | `?/favourite`, `/?/favourite`                             | `fav:<series>`                                              |
+| a book's rating, its FAV                      | a series of books: the book's sheet, the readers (the end page, the READING sheet, the top bar)         | `?/bookRate`, `?/bookFavourite`                           | `book-rating:<series>:<entry>`, `book-fav:<series>:<entry>` |
+| a Work's RATING and FAV                       | the Work screen (`work/[id]`), with the Work's moment of making                                         | `/work/<id>?/rate`, `/work/<id>?/favourite`               | `work-rating:<work>`, `work-fav:<work>`                     |
+| a TAG and its ✕                               | the series screen's EDIT sheet, a book's TAGS sheet                                                     | `?/tag`, `?/untag`, `?/bookTag`, `?/bookUntag`            | `tag:<series>:<tag>`, `book-tag:<series>:<entry>:<tag>`     |
+| a chosen cover (and its UNDO)                 | the series screen's pages, the reader's page menu                                                       | `/api/covers`                                             | `cover:book\|series\|both:<entry>`                          |
+| + SHELF, a chip of a shelf that exists        | the series screen's band after an ADD, the library's sheet                                              | `?/shelf`, `/?/shelf`                                     | `shelf:<series>:<shelf>`                                    |
+| a SHELVES row                                 | the series screen's EDIT sheet                                                                          | `?/shelf`                                                 | `shelf:<series>:<shelf>`                                    |
+| + SHELF over a selection                      | the bulk bar                                                                                            | `/?/shelf`, one item per series                           | `shelf:<series>:<shelf>`                                    |
+| a list's STATUS                               | the series screen's TRACKING sheet, one season at a time                                                | `?/tracking`                                              | `tracking:<series>:<season\|all>`                           |
+| a setting kept on the workstation             | SETTINGS: an ALL DEVICES or DEFAULT row, RESET (SECTION)                                                | `/settings?/set`, one item per value                      | `setting:<id>`                                              |
+| another device's setting                      | SETTINGS with that device shown                                                                         | `/settings?/device`                                       | `setting:<device>:<key>`                                    |
+| HIDE                                          | the series screen (a series in no Work), the library's sheet                                            | `?/hide`, `/?/hide`                                       | `hide:<series>`                                             |
+| HIDE ALL n and TAKE OUT on a Work's part      | the series screen's HIDE sheet                                                                          | `?/hideWork`, `?/hidePart`                                | `hide:<series>`                                             |
+| HIDE ALL and TAKE OUT over a selection        | the bulk bar's HIDE sheet                                                                               | `/?/hideAll`, `/?/hideParts`, one item per series         | `hide:<series>`                                             |
+| RATE, FAV and the plain HIDE over a selection | the bulk bar (`?/bulk`)                                                                                 | `/?/rate`, `/?/favourite`, `/?/hide`, one item per series | `rating:<series>`, `fav:<series>`, `hide:<series>`          |
 
 Each item is the request the online save posts, kept as it was posted: a form
 action's fields, or a cover's JSON to `/api/covers`. Every one of those **sets
@@ -611,7 +612,9 @@ split into one item per series only when nobody answered; split, its sends end
 where the one press ends, and sent twice they end there too:
 `tests/saves-bulk-db.spec.ts` pins that for HIDE ALL and TAKE OUT over two
 parts of a Work, over a part of a Work of three (whose second take-out ends
-it), and beside a series in no Work.
+it), and beside a series in no Work; and for the bulk bar's RATE, FAV and
+plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
+`/?/favourite` and `/?/hide`, over two series in no Work and a Work's part.
 
 - **What waits: no answer only.** Offline, `send`'s time limit, or a page
   answering for the address. One the workstation answered with a failure (an
@@ -1022,8 +1025,6 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
     kept, so offline it does not open, and what it would save is moot there.
     Its saves wait when the workstation stops answering while it is open;
-  - the library's **`?/bulk`** (RATE, FAV, HIDE and UNHIDE over a selection, by its own
-    form, apart from + SHELF and the HIDE sheet, which wait);
   - the library's actions answer a series deleted since with 200, so a save
     from the library's sheet or bulk bar for a series gone is never told.
 - **Hidden series can't be read offline,** by design.

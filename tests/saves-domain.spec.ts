@@ -10,6 +10,7 @@ import {
 	saveHeld,
 	saveKeys,
 	saves,
+	selectionFacts,
 	shelvesShown,
 	takenOff,
 	tagsShown,
@@ -782,5 +783,25 @@ describe('saves that wait on the device', () => {
 		expect([...takenOff(cards).series].sort()).toEqual([2, 6]);
 		expect([...takenOff(cards).works]).toEqual([]);
 		expect(notHiding(cards).map((c) => c.id)).toEqual([1, 3, 4, 7]);
+	});
+});
+
+describe('who may wait, for a series of a selection', () => {
+	it('the page’s hidden-ness first, else the read’s, else hidden; reveal and incognito as the screen says', () => {
+		const screen = { reveal: false, incognito: false };
+		// Drawn on the page: the page says, whatever a read brought.
+		expect(selectionFacts(false, true, screen).hidden).toBe(false);
+		expect(selectionFacts(true, false, screen).hidden).toBe(true);
+		// Not drawn (SELECT ALL's read brought it): the read says.
+		expect(selectionFacts(undefined, false, screen).hidden).toBe(false);
+		expect(selectionFacts(undefined, true, screen).hidden).toBe(true);
+		// Neither can tell: taken as hidden, so it never waits.
+		expect(selectionFacts(undefined, undefined, screen).hidden).toBe(true);
+		expect(selectionFacts(false, undefined, { reveal: true, incognito: 'yes' })).toEqual({
+			hidden: false,
+			reveal: true,
+			incognito: false
+		});
+		expect(selectionFacts(false, undefined, { incognito: true }).incognito).toBe(true);
 	});
 });

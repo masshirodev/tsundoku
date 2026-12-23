@@ -628,6 +628,25 @@ export async function saveHeld(o: {
 	});
 }
 
+/**
+ * Who may leave a save waiting, for one series of a selection, taken at the
+ * press: never a hidden series, reveal or incognito. Its hidden-ness is the
+ * page's ([onPage]), else what a read of it brought ([read]: SELECT ALL's,
+ * for a series the page does not draw); a series neither can tell is taken
+ * as hidden, so it never waits.
+ */
+export function selectionFacts(
+	onPage: boolean | undefined,
+	read: boolean | undefined,
+	screen: { reveal?: unknown; incognito?: unknown }
+): PrivacyFacts {
+	return {
+		hidden: (onPage ?? read) !== false,
+		reveal: screen.reveal === true,
+		incognito: screen.incognito === true
+	};
+}
+
 /** One series' or one value's part of a press over several: its own field, posted to the same action. */
 export type SaveItem = {
 	key: string;

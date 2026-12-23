@@ -731,8 +731,9 @@ chip idiom.
 ### The sheet and the bulk bar, with nobody answering
 
 On the self-hosted app the long-press sheet's rating, FAV, shelf chips and
-HIDE, the bulk bar's + SHELF, and its HIDE ALL and TAKE OUT (the HIDE sheet a
-selection that touches a Work asks with) wait on the device when their POST
+HIDE, the bulk bar's RATE, FAV, plain HIDE and + SHELF, and its HIDE ALL and
+TAKE OUT (the HIDE sheet a selection that touches a Work asks with) wait on
+the device when their POST
 gets no answer ([`OFFLINE.md`](OFFLINE.md), "Saves on it"), under the tile's
 and the series screen's keys, so a change made at one door replaces one
 waiting from another.
@@ -761,7 +762,20 @@ waiting from another.
 - **The bulk bar** still posts once. With no answer, + SHELF becomes one
   waiting chip per series (`shelf:<series>:<shelf>`, `on` said), and HIDE ALL
   or TAKE OUT one `hide:<series>` each, all or none: a hidden series among the
-  selection keeps the whole press's failure. The bar's sheet closes and the
+  selection keeps the whole press's failure. Its **RATE, FAV and plain HIDE**
+  (`?/bulk`) wait the same way, one item per series, each the tile's or the
+  sheet's own request: `/?/rate` (`rating:<series>`, the rating), `/?/favourite`
+  (`fav:<series>`, `on` 1: the bar's FAV only sets it) and `/?/hide`
+  (`hide:<series>`, `on` 1, the selection in no Work, which is when the cell is
+  the plain HIDE). Those actions call the setters `?/bulk` does, so the split
+  ends where the press ends, and sent twice it ends there too
+  (`tests/saves-bulk-db.spec.ts`); posting the tile's fields means the tile
+  and the sheet draw the waiting value as their own. The tiles draw the
+  rating at once; a HIDE takes them off as above. **UNHIDE never waits**: it
+  is pressed with reveal on, and reveal never queues, so a press nobody
+  answered keeps its failure. A series the bar cannot tell is hidden (none on
+  the page, none in SELECT ALL's read) is taken as hidden, so the press
+  keeps its failure. The bar's sheet closes and the
   page is not read again, since with nobody answering that read would put the
   error page up; SELECT stays on until it is ended. BROWSE's ADD band, which
   mounts the same shelf picker, gives it no `waits`, so a press there with no

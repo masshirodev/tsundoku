@@ -2505,3 +2505,116 @@ test('a book’s TAG taken off with nobody answering waits under the book; put b
 		setRootHidden(id, 1);
 	}
 });
+
+// The bulk bar's RATE, FAV and plain HIDE (`?/bulk`): the press posts once;
+// nobody answering, it waits as one item per series, each the tile's own
+// one-series request.
+
+/** Two visible, rated comics in no Work, by id from the [n]th: none of `ratedSolo`'s. */
+const bulkPair = (n: number) =>
+	sql<{ id: number }>(
+		`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind IN ('manga', 'manhwa', 'doujin')
+		AND s.rating > 0 AND s.id NOT IN (SELECT series_id FROM work_series)
+		ORDER BY s.id LIMIT 2 OFFSET ?`,
+		n
+	).map((r) => r.id);
+async function selectAll(page: Page, n: number) {
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	for (const t of await page.locator('.grid .tile').all()) await t.click();
+	await expect(page.getByText(`${n} SELECTED`)).toBeVisible();
+}
+const bar = (page: Page) => page.getByRole('toolbar', { name: 'Selection actions' });
+
+test('the bulk bar: RATE and FAV over two series with nobody answering wait as one item each, the tiles drawing them, and are sent', async ({
+	page
+}) => {
+	const ids = bulkPair(0);
+	expect(ids).toHaveLength(2);
+	const before = ids.map(stored);
+	const rating = before.some((b) => b.rating === 7) ? 9 : 7;
+	await openShelfOf(page, ids, 'Bulk rate');
+	const lose = libraryPost('bulk|rate|favourite');
+	await page.route(lose, (route) => route.abort());
+	await selectAll(page, 2);
+	await bar(page)
+		.getByRole('button', { name: `Rate ${rating} of 10` })
+		.click();
+	await bar(page).getByRole('button', { name: 'FAV', exact: true }).click();
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual(
+			Object.fromEntries(
+				ids.flatMap((id) => [
+					[`save:rating:${id}`, { id: String(id), rating: String(rating) }],
+					[`save:fav:${id}`, { id: String(id), on: '1' }]
+				])
+			)
+		);
+	// No error page: the bar and the tiles are still there, each drawing the waiting rating.
+	await expect(bar(page)).toBeVisible();
+	for (const t of await page.locator('.grid .tile').all())
+		await expect(t.getByRole('img')).toHaveAttribute('aria-label', `Rated ${rating} of 10`);
+	expect(ids.map(stored)).toEqual(before);
+	const sent = postsTo(page, lose);
+	await page.unroute(lose);
+	await expect
+		.poll(() => ids.map(stored), { timeout: RETRY_MS * 2 })
+		.toEqual(ids.map(() => ({ rating, favourite: 1 })));
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	// Four one-series sends, none of them `?/bulk`.
+	expect(sent).toHaveLength(4);
+	expect(sent.every((b) => (b.match(/name="id"/g) ?? []).length === 1)).toBe(true);
+	await expect(saveBands(page)).toHaveCount(0);
+});
+
+test('the bulk bar: a plain HIDE over two series with nobody answering takes both tiles off at once, and is sent as two', async ({
+	page
+}) => {
+	const ids = bulkPair(2);
+	expect(ids).toHaveLength(2);
+	await openShelfOf(page, ids, 'Bulk hide');
+	const lose = libraryPost('bulk|hide');
+	await page.route(lose, (route) => route.abort());
+	try {
+		await selectAll(page, 2);
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		await expect(page.locator('.grid .tile')).toHaveCount(0);
+		await expect
+			.poll(async () => (await savesWaiting(page)).sort())
+			.toEqual(ids.map((id) => `save:hide:${id}`).sort());
+		expect(ids.map(hiddenNow)).toEqual([0, 0]);
+		await page.unroute(lose);
+		await expect.poll(() => ids.map(hiddenNow), { timeout: RETRY_MS * 2 }).toEqual([1, 1]);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+	} finally {
+		for (const id of ids) setHidden(id, 0);
+	}
+});
+
+test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under reveal as it must', async ({
+	page
+}) => {
+	const ids = bulkPair(2);
+	for (const id of ids) setHidden(id, 1);
+	try {
+		await command(page, '/reveal');
+		await openShelfOf(page, ids, 'Bulk unhide');
+		const lose = libraryPost('bulk');
+		await page.route(lose, (route) => route.abort());
+		await selectAll(page, 2);
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+		});
+		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
+		await expect.poll(() => asked).toBe(1);
+		// The failure it keeps is the base's: SvelteKit's error page, drawn once
+		// the press has settled, and only then is the device read.
+		await expect(page.getByText('Something went wrong on this screen.')).toBeVisible();
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(ids.map(hiddenNow)).toEqual([1, 1]);
+	} finally {
+		for (const id of ids) setHidden(id, 0);
+	}
+});

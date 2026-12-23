@@ -178,7 +178,67 @@ function marks() {
 	}[];
 }
 
+/**
+ * What `?/bulk` over the picked series leaves (rolled back), then what the
+ * bar's split leaves -- one `/?/<action>` per series, as `bulkWaits` in
+ * SelectionBar.svelte queues them -- once and sent again.
+ */
+async function bulkBothWays(
+	bulk: Record<string, string>,
+	split: { action: 'rate' | 'favourite' | 'hide'; fields: Record<string, string> }
+) {
+	const db = getDb();
+	const [a, b, c, d] = loose();
+	works.createWork({ seriesIds: [a, b], name: 'Two', now: NOW });
+	// Two loose series and one part of a Work of two, the shape the bar's own
+	// cells post (`?/bulk` is reached with a part too, by a press made before
+	// the Work was).
+	const picked = [c, d, a];
+	const before = marks();
+	let once: ReturnType<typeof marks>;
+	db.exec('BEGIN');
+	try {
+		await send(library.bulk, { ...bulk, id: picked.map(String) });
+		once = marks();
+	} finally {
+		db.exec('ROLLBACK');
+	}
+	expect(marks()).toEqual(before);
+	for (const id of picked) await send(library[split.action], { ...split.fields, id: String(id) });
+	const apart = marks();
+	for (const id of picked) await send(library[split.action], { ...split.fields, id: String(id) });
+	return { picked, before, once: once!, apart, twice: marks(), others: [b] };
+}
+
+const library = actions as Record<string, unknown>;
 const markOf = (list: ReturnType<typeof marks>, id: number) => list.find((r) => r.id === id)!;
+
+describe("the bar's RATE, FAV and plain HIDE, split into one save per series", () => {
+	it('RATE over two loose series and a Work’s part ends where ?/bulk ends, sent twice too', async () => {
+		const r = await bulkBothWays({ rating: '7' }, { action: 'rate', fields: { rating: '7' } });
+		expect(r.apart).toEqual(r.once);
+		expect(r.twice).toEqual(r.once);
+		expect(r.picked.map((id) => markOf(r.once, id).rating)).toEqual([7, 7, 7]);
+		// The part's Work-mate is left as it was: the bar rates what was picked.
+		expect(markOf(r.once, r.others[0]).rating).toBe(markOf(r.before, r.others[0]).rating);
+	});
+
+	it('FAV over two loose series and a Work’s part ends where ?/bulk ends, sent twice too', async () => {
+		const r = await bulkBothWays({ do: 'fav' }, { action: 'favourite', fields: { on: '1' } });
+		expect(r.apart).toEqual(r.once);
+		expect(r.twice).toEqual(r.once);
+		expect(r.picked.map((id) => markOf(r.once, id).favourite)).toEqual([1, 1, 1]);
+	});
+
+	it('plain HIDE over two loose series and a Work’s part ends where ?/bulk ends, sent twice too', async () => {
+		const r = await bulkBothWays({ do: 'hide' }, { action: 'hide', fields: { on: '1' } });
+		expect(r.apart).toEqual(r.once);
+		expect(r.twice).toEqual(r.once);
+		expect(r.picked.map((id) => markOf(r.once, id).hidden)).toEqual([1, 1, 1]);
+		// The part took its Work whole, both ways.
+		expect(markOf(r.once, r.others[0]).hidden).toBe(1);
+	});
+});
 
 describe('a Work’s rating waiting behind one of its parts’', () => {
 	it('the part’s goes first and makes the parts differ, so the Work’s is refused and leaves them as they are', async () => {
