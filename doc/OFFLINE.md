@@ -594,9 +594,20 @@ off after the workstation took it) stores the same thing.
   so the older value is never sent after the newer one. An item that goes
   back to the value the workstation has is still sent: it stores what is
   already there.
+- **A press over several** (several series at once, or several values of
+  SETTINGS) still posts once, as it always did. Only when it got no answer
+  does it become **one item per key**, each the one-series or one-value
+  request to the same action (`formSaves` and `saveActions` in
+  `saves.svelte.ts`, `queueSaves` in `pending-saves.ts`). It waits whole or
+  not at all: if one of them may not wait (a hidden series among them), or
+  the device would not keep one, the ones already put are taken back and the
+  press keeps its failure. An item never holds a repeated field: it is the
+  shape every build that opens the store sends.
 - **Never queued:** a hidden series, reveal and incognito (`mayQueue`); and
-  **+ NEW SHELF**, which creates a shelf and would make two if sent twice
-  (`queueSave` refuses a `?/shelf` with a `name`), so it keeps its failure.
+  **+ NEW SHELF**, which creates a shelf and would make two if sent twice, or
+  one on each device that made it offline (`queueSave` refuses a `?/shelf`
+  with a `name`, and anything posted to `?/newShelf` or `?/newShelfAdded`), so
+  it keeps its failure.
 - **The screen.** The value stays drawn dashed, Index's "not stored yet": it
   is still not stored. Its band, one per key, says it **WAITS ON THIS DEVICE ·
   SENT WHEN THE WORKSTATION ANSWERS**; RETRY sends now, and PUT BACK takes the
@@ -605,7 +616,10 @@ off after the workstation took it) stores the same thing.
   comes back and the band is rebuilt from the item: its words come from the
   key and the fields (`RATING 7 NOT SAVED`, `ON A SHELF · NOT SAVED`), never a
   title. When the outbox says it went, in this tab or another, the screen is
-  read again and the mark and the band go.
+  read again and the mark and the band go. The series screen's rating label
+  reads **WAITING TO SEND** in place of NOT SAVED while its item waits, with
+  its blocks still drawn inside the dashed outline: a waiting value is a
+  value, as the dashed shelf chips draw theirs.
 - **HIDE offline** takes the series off the device at once, as a HIDE that
   answered does ("Hiding takes it off the device"): `forget` drops its kept
   copies and every screen copy, a band about it no longer says its name, and
@@ -616,7 +630,10 @@ off after the workstation took it) stores the same thing.
 - **Refused** (404 or 410: the series deleted, or hidden since; any other
   4xx): one band says how many, with no title, **1 CHANGE NOT SAVED · THE
   SERIES IS GONE OR HIDDEN**, and its OK forgets them. The screen is read
-  again, so the value is the workstation's.
+  again, so the value is the workstation's. A refused **setting** is not about
+  a series (a value the workstation won't take, a device gone), so it is
+  counted apart and told on a band of its own, **1 SETTING NOT SAVED · THE
+  WORKSTATION REFUSED IT**, whose OK forgets only the settings.
 
 ## Kept on the phone
 

@@ -358,6 +358,74 @@ describe('saves on the outbox', () => {
 		expect([...store.items.keys()]).toEqual(['save:shelf:5:3']);
 	});
 
+	it('a NEW SHELF never waits at any of its doors, the library’s and the ADD band’s included', async () => {
+		const { saves, store } = await loadSaves();
+		for (const url of ['/?/newShelf', '/series/5?/newShelf', '/series/5?/newShelfAdded'])
+			expect(await saves.queueSave('shelf:5:new', url, { form: { name: 'Later' } }, {})).toBe(
+				false
+			);
+		// Nor a chip-shaped body sent to one: the address is what makes a shelf.
+		expect(
+			await saves.queueSave('shelf:5:3', '/?/newShelf', { form: { collection: '3', on: '1' } }, {})
+		).toBe(false);
+		expect(store.items.size).toBe(0);
+	});
+
+	it('a press over several series waits whole or not at all', async () => {
+		const { outbox, saves, store } = await loadSaves();
+		const item = (id: number, facts = {}) => ({
+			key: `hide:${id}`,
+			url: '/?/hideAll',
+			body: { form: { id: String(id) } },
+			facts
+		});
+		// One of them may not wait: none does.
+		expect(await saves.queueSaves([item(1), item(2, { hidden: true })])).toBe(false);
+		expect(store.items.size).toBe(0);
+		// Each its own one-series request to the same action, sent oldest first.
+		expect(await saves.queueSaves([item(1), item(2)])).toBe(true);
+		expect([...store.items.keys()].sort()).toEqual(['save:hide:1', 'save:hide:2']);
+		await outbox.flushOutbox();
+		expect(posted).toEqual([
+			{ url: '/?/hideAll', fields: { id: '1' } },
+			{ url: '/?/hideAll', fields: { id: '2' } }
+		]);
+		expect(await saves.queueSaves([])).toBe(false);
+	});
+
+	it('a press over several series whose device keeps only some takes back the ones it put', async () => {
+		const { saves, store } = await loadSaves();
+		const put = store.put.bind(store);
+		store.put = async (i) => {
+			if (i.key === 'save:hide:2') throw new Error('quota');
+			return put(i);
+		};
+		const item = (id: number) => ({
+			key: `hide:${id}`,
+			url: '/?/hideAll',
+			body: { form: { id: String(id) } },
+			facts: {}
+		});
+		expect(await saves.queueSaves([item(1), item(2), item(3)])).toBe(false);
+		expect(store.items.size).toBe(0);
+	});
+
+	it('the refused are forgotten by whose band told them: a setting’s apart from a series’', async () => {
+		const { outbox, saves, store } = await loadSaves();
+		reply = () => json({ type: 'failure', status: 400, data: '[]' });
+		await saves.queueSave(
+			'setting:anime.audio',
+			'/settings?/set',
+			{ form: { id: 'anime.audio', v: '"x"' } },
+			{}
+		);
+		await saves.queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+		await outbox.flushOutbox();
+		expect((await saves.savesOnOutbox()).filter((s) => s.refused)).toHaveLength(2);
+		await saves.forgetRefusedSaves((k) => k.startsWith('setting:'));
+		expect([...store.items.keys()]).toEqual(['save:rating:5']);
+	});
+
 	it('a hidden series, reveal or incognito never leaves a save waiting', async () => {
 		const { saves, store } = await loadSaves();
 		for (const facts of [{ hidden: true }, { reveal: true }, { incognito: true }])

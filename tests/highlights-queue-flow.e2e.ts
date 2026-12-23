@@ -984,6 +984,15 @@ async function rateAndFavOffline(page: Page, context: BrowserContext, id: number
 		.poll(() => savesWaiting(page))
 		.toEqual(expect.arrayContaining([`save:rating:${id}`, `save:fav:${id}`]));
 	expect(stored(id)).toEqual({ rating: 0, favourite: 0 });
+	await expectRatingWaits(page, rating);
+}
+
+/** The rating label says it waits, not that it failed, and its blocks stay drawn. */
+async function expectRatingWaits(page: Page, rating: number) {
+	const slider = aboutPanel(page).locator('.rate-here');
+	await expect(slider.locator('.lab-top')).toHaveText('WAITING TO SEND');
+	await expect(slider.locator('.num')).toHaveText(String(rating));
+	await expect(slider.locator('.half.on')).toHaveCount(rating);
 }
 
 test('a rating and FAV made offline wait on the device, and are sent when it is back online', async ({
@@ -1033,6 +1042,8 @@ test('reloaded while it waits, the screen still draws the value dashed, with its
 	await expect(panel.getByRole('button', { name: 'FAV ✓' })).toHaveClass(/unsaved/);
 	await expect(saveBands(page)).toHaveCount(2);
 	await expect(saveBands(page).filter({ hasText: 'RATING 5 NOT SAVED' })).toBeVisible();
+	// Read from the device after the reload, with no band of this tab's: still waiting, not failed.
+	await expectRatingWaits(page, 5);
 	// PUT BACK takes it off the device: it is never sent.
 	await saveBands(page)
 		.filter({ hasText: 'FAV NOT SAVED' })

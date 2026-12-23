@@ -899,6 +899,8 @@
 	}
 	const ratingUnsaved = $derived(saves.unsaved(`rating:${series.id}`));
 	const favUnsaved = $derived(saves.unsaved(`fav:${series.id}`));
+	/** The rating waits on the device to be sent: WAITING TO SEND, its blocks still drawn. */
+	const ratingWaiting = $derived(ratingUnsaved && saves.waits(`rating:${series.id}`));
 
 	// ---- the TV's block (doc/TV.md, "The series screen") ----------------------------
 	// Under ▶ CONTINUE on a TV: RATING | FAV, then SHELVES | DOWNLOAD | FOLLOW,
@@ -1123,6 +1125,7 @@
 		<RatingSlider
 			value={rating}
 			unsaved={ratingUnsaved}
+			waits={ratingWaiting}
 			height={64}
 			phoneHeight={52}
 			onchange={(n) => rate(n as Rating)}
@@ -1200,12 +1203,19 @@
 				class="tb-lab"
 				class:alert={ratingUnsaved}
 				aria-hidden="true"
-				data-word={ratingUnsaved ? 'NOT SAVED' : rating === 0 ? 'UNRATED' : 'RATING'}
-				data-num={rating > 0 && !ratingUnsaved ? String(rating) : ''}
+				data-word={ratingWaiting
+					? 'WAITING TO SEND'
+					: ratingUnsaved
+						? 'NOT SAVED'
+						: rating === 0
+							? 'UNRATED'
+							: 'RATING'}
+				data-num={rating > 0 && (!ratingUnsaved || ratingWaiting) ? String(rating) : ''}
 			></span>
 			<RatingSlider
 				value={rating}
 				unsaved={ratingUnsaved}
+				waits={ratingWaiting}
 				label={null}
 				height={56}
 				phoneHeight={52}

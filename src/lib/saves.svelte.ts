@@ -10,6 +10,7 @@ import {
 	forgetRefusedSaves,
 	holdSave,
 	queueSave,
+	queueSaves,
 	saveInit,
 	savesOnOutbox,
 	saveKeyOf,
@@ -64,6 +65,47 @@ export type FailedSave = {
 	done?: () => void;
 };
 
+/**
+ * The screens' keys for a save, one per field (doc/OFFLINE.md, "Saves on
+ * it"): built here alone, so the series screen, the library's sheets and the
+ * tile mark one field by one key, and a later change made at any of their
+ * doors replaces the waiting one.
+ */
+export const saveKeys = {
+	rating: (series: number) => `rating:${series}`,
+	fav: (series: number) => `fav:${series}`,
+	shelf: (series: number, shelf: number | string) => `shelf:${series}:${shelf}`,
+	hide: (series: number) => `hide:${series}`,
+	/** A list's STATUS, per anime season, or `all` for the series' one line. */
+	tracking: (series: number, season: number | null | undefined) =>
+		`tracking:${series}:${season ?? 'all'}`,
+	/** A setting kept on the workstation (`/settings?/set`): one per value. */
+	setting: (id: string) => `setting:${id}`,
+	/** Another device's value (`/settings?/device`). */
+	deviceSetting: (device: string, key: string) => `setting:${device}:${key}`
+};
+
+/** A setting's save: refused for its own reasons, told apart from a series' (`saves.refusedSettings`). */
+export const isSettingKey = (key: string) => key.startsWith('setting:');
+
+/**
+ * The shelves a series is on as drawn: the stored ones, with each shelf
+ * waiting on the device to be sent (`shelf:<series>:<shelf>`) put on or taken
+ * off. The series screen's chips and the SHELVES sheet read it alike, so a
+ * chip and a row of one shelf draw the same.
+ */
+export function shelvesShown(series: number, stored: Iterable<number>): Set<number> {
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built whole each time, never changed after
+	const on = new Set<number>(stored);
+	for (const [key, f] of saves.waiting) {
+		const [field, sid, shelf] = key.split(':');
+		if (field !== 'shelf' || Number(sid) !== series) continue;
+		if (f.on === '1') on.add(Number(shelf));
+		else on.delete(Number(shelf));
+	}
+	return on;
+}
+
 /** The band's words for a save that waits with no band of this tab's: from its key and fields, never a title. */
 function waitingWords(key: string, fields: Record<string, string>): string {
 	const [field] = key.split(':', 1);
@@ -74,6 +116,9 @@ function waitingWords(key: string, fields: Record<string, string>): string {
 	if (field === 'shelf')
 		return fields.on === '1' ? m.save_shelf_on_not_saved() : m.save_shelf_off_not_saved();
 	if (field === 'hide') return m.save_hide_not_saved();
+	// English in place: the words of the doors that came to wait later.
+	if (field === 'tracking') return 'LIST STATUS NOT SAVED';
+	if (field === 'setting') return 'SETTING NOT SAVED';
 	return m.save_change_not_saved();
 }
 
@@ -92,6 +137,12 @@ class Saves {
 	waiting = $state.raw<ReadonlyMap<string, Record<string, string>>>(new Map());
 	/** Saves the workstation refused since they waited (the series gone, or hidden since), not yet told. */
 	refused = $state(0);
+	/**
+	 * Settings the workstation refused since they waited (a value it won't
+	 * take, a device gone), not yet told: their own band, since the series'
+	 * words would be false of them.
+	 */
+	refusedSettings = $state(0);
 
 	/** Failures whose retry is out, so a nudge or a second tap does not double it. */
 	#out = new Set<FailedSave>();
@@ -160,6 +211,11 @@ class Saves {
 		return this.failed.some((x) => x.key === key) || this.waiting.has(key);
 	}
 
+	/** `key`'s value waits on the device: read from it, or this tab's band for it says so. */
+	waits(key: string): boolean {
+		return this.waiting.has(key) || this.failed.some((x) => x.key === key && x.waits === true);
+	}
+
 	/** The fields a save waiting for `key` sends (a value the screen draws, dashed), if one waits. */
 	waitingValue(key: string): Record<string, string> | undefined {
 		return this.waiting.get(key);
@@ -223,7 +279,9 @@ class Saves {
 				.filter((s) => !s.refused)
 				.map((s) => [saveKeyOf(s), s.json ? {} : (s.body as Record<string, string>)])
 		);
-		this.refused = all.filter((s) => s.refused).length;
+		const refused = all.filter((s) => s.refused).map(saveKeyOf);
+		this.refusedSettings = refused.filter(isSettingKey).length;
+		this.refused = refused.length - this.refusedSettings;
 	}
 
 	/**
@@ -256,10 +314,14 @@ class Saves {
 		for (const f of gone) f.done?.();
 	}
 
-	/** The refusal band's OK: the refused saves have been told, and go. */
-	async forgetRefused(): Promise<void> {
-		this.refused = 0;
-		await forgetRefusedSaves();
+	/**
+	 * A refusal band's OK: the refused saves it told of go. [settings]: the
+	 * settings' band, else the series' one; each forgets only its own.
+	 */
+	async forgetRefused(settings = false): Promise<void> {
+		if (settings) this.refusedSettings = 0;
+		else this.refused = 0;
+		await forgetRefusedSaves((key) => isSettingKey(key) === settings);
 		await this.reread();
 	}
 }
@@ -347,4 +409,80 @@ export function formSave(
 		await saves.reread();
 		return 'queued';
 	};
+}
+
+/** One series' or one value's part of a press over several: its own field, posted to the same action. */
+export type SaveItem = {
+	key: string;
+	url: string;
+	fields: Record<string, string>;
+	facts: PrivacyFacts;
+};
+
+/**
+ * `formSave` for a press over several series (+ SHELF over a selection, HIDE
+ * ALL, TAKE OUT): the press still posts once, as it always did. Only when it
+ * got no answer does it become one waiting item per key, each the one-series
+ * request to the same action (`queueSaves`), and only when every one of them
+ * may wait: one that may not (a hidden series among them, reveal, incognito)
+ * keeps the whole press's failure, so a press never half-waits. Call it in the
+ * submit function, as `formSave`.
+ */
+export function formSaves(
+	keys: readonly string[]
+): (result: ActionResult, items: readonly SaveItem[]) => Promise<Saved> {
+	for (const k of keys) holdSave(k, true);
+	const takenBack = Promise.all(keys.map((k) => takeBackSave(k).finally(() => holdSave(k, false))));
+	return async (result, items) => {
+		await takenBack;
+		if (result.type === 'success' || result.type === 'redirect') return true;
+		const unanswered = result.type === 'error' && result.status === undefined;
+		if (!unanswered || editionHere() !== 'self') return false;
+		const asked = items.map((i) => ({
+			key: i.key,
+			url: i.url,
+			body: { form: i.fields },
+			facts: i.facts
+		}));
+		if (!(await queueSaves(asked))) return false;
+		await saves.reread();
+		return 'queued';
+	};
+}
+
+/**
+ * `saveAction` for a plain `fetch` press that posts several values at once
+ * (a settings press: `id`/`v` pairs, RESET SECTION's ids): [fields] is the one
+ * request, repeated names kept, sent as before. On no answer on the
+ * self-hosted app it becomes [items], one waiting save per value, all or none
+ * (`queueSaves`). The values waiting for those keys are held and taken back
+ * as the request leaves, as `saveRequest`'s.
+ */
+export async function saveActions(
+	url: string,
+	fields: readonly [string, string][],
+	items: readonly SaveItem[]
+): Promise<Saved> {
+	for (const i of items) holdSave(i.key, true);
+	let a: Awaited<ReturnType<typeof send>>;
+	try {
+		const body = new FormData();
+		for (const [k, v] of fields) body.append(k, v);
+		const asked = send(url, { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
+		await Promise.all(items.map((i) => takeBackSave(i.key)));
+		a = await asked;
+	} finally {
+		for (const i of items) holdSave(i.key, false);
+	}
+	if (a.ok) return true;
+	if (!(a.lost || a.redirected) || editionHere() !== 'self') return false;
+	const asked = items.map((i) => ({
+		key: i.key,
+		url: i.url,
+		body: { form: i.fields },
+		facts: i.facts
+	}));
+	if (!(await queueSaves(asked))) return false;
+	await saves.reread();
+	return 'queued';
 }

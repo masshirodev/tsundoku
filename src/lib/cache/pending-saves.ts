@@ -1,7 +1,8 @@
 /**
  * Saves on the outbox (doc/OFFLINE.md, "Saves on it"): a rating, FAV, a
- * chosen cover, + SHELF to a shelf that exists and HIDE, made on the
- * self-hosted app while the workstation could not be reached. Each is the
+ * chosen cover, + SHELF to a shelf that exists, HIDE, a list's STATUS and a
+ * setting kept on the workstation, made on the self-hosted app while the
+ * workstation could not be reached. Each is the
  * request the online save posts (`saves.svelte.ts`, `saveRequest`): a form
  * action's fields, or a cover's JSON to `/api/covers`, so the workstation
  * takes it as it would have then.
@@ -14,8 +15,12 @@
  *
  * One item per field, under the key the screens already mark it by
  * (`fav:<series>`, `rating:<series>`, `cover:<which>:<entry>`,
- * `shelf:<series>:<collection>`, `hide:<series>`): a later change replaces
- * the waiting one, so FAV on then off sends one save, the last.
+ * `shelf:<series>:<collection>`, `hide:<series>`,
+ * `tracking:<series>:<season or all>`, `setting:<id>`,
+ * `setting:<device>:<key>`; `saveKeys` in `saves.svelte.ts` builds them): a
+ * later change replaces the waiting one, so FAV on then off sends one save,
+ * the last. A press over several series or values is one item each
+ * (`queueSaves`), each a one-field request to the same action.
  *
  * No item holds a title: what a band says of it is worded from its key and
  * its fields (`saves.svelte.ts`).
@@ -74,9 +79,18 @@ export const saveKeyOf = (item: Pick<OutboxItem, 'key'>) => item.key.replace(/^s
 
 const isSave = (i: OutboxItem): i is QueuedSave => kindOf(i) === 'save';
 
-/** + NEW SHELF (`?/shelf` with a `name`): it creates the shelf, so sent twice it makes two. */
+/**
+ * + NEW SHELF, at any of its doors (`?/shelf` with a `name`, `?/newShelf`,
+ * `?/newShelfAdded`): it creates the shelf, so sent twice it makes two, and
+ * two devices offline would each make one. It never waits.
+ */
 const createsShelf = (url: string, body: SaveBody) =>
-	'form' in body && 'name' in body.form && /\?\/shelf(&|$)/.test(url);
+	/\?\/newShelf(Added)?(&|$)/.test(url) ||
+	('form' in body && 'name' in body.form && /\?\/shelf(&|$)/.test(url));
+
+/** Whether this save may wait on the device at all: `mayQueue`, and never a NEW SHELF. */
+const mayWait = (url: string, body: SaveBody, facts: PrivacyFacts) =>
+	mayQueue(facts) && !createsShelf(url, body);
 
 /**
  * Put a save that got no answer on the outbox, replacing one waiting for the
@@ -90,7 +104,7 @@ export async function queueSave(
 	body: SaveBody,
 	facts: PrivacyFacts
 ): Promise<boolean> {
-	if (!mayQueue(facts) || createsShelf(url, body)) return false;
+	if (!mayWait(url, body, facts)) return false;
 	const item: QueuedSave = {
 		key: itemKey(key),
 		kind: 'save',
@@ -135,10 +149,36 @@ export async function savesOnOutbox(): Promise<QueuedSave[]> {
 	return (await everything()).filter(isSave);
 }
 
-/** The refused saves have been told: they go. */
-export async function forgetRefusedSaves(): Promise<void> {
+/**
+ * One press's saves, one item each (a press over several series, a settings
+ * press over several values), all or none: if any may not wait, or the device
+ * would not keep one, the ones already put are taken back and it answers
+ * false, so a press never half-waits. Each is `queueSave`'s item, the shape
+ * every build that opens the store sends.
+ */
+export async function queueSaves(
+	items: ReadonlyArray<{ key: string; url: string; body: SaveBody; facts: PrivacyFacts }>
+): Promise<boolean> {
+	if (items.length === 0 || !items.every((i) => mayWait(i.url, i.body, i.facts))) return false;
+	const put: string[] = [];
+	for (const i of items) {
+		if (await queueSave(i.key, i.url, i.body, i.facts)) {
+			put.push(i.key);
+			continue;
+		}
+		for (const k of put) await takeBackSave(k);
+		return false;
+	}
+	return true;
+}
+
+/** The refused saves have been told: they go. [which]: only those whose screens' key it takes. */
+export async function forgetRefusedSaves(
+	which: (key: string) => boolean = () => true
+): Promise<void> {
 	for (const s of await savesOnOutbox())
-		if (s.refused) await serial(s.key, () => outboxStore().remove(s.key)).catch(() => undefined);
+		if (s.refused && which(saveKeyOf(s)))
+			await serial(s.key, () => outboxStore().remove(s.key)).catch(() => undefined);
 	changed();
 }
 

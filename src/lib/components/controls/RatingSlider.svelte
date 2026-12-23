@@ -46,6 +46,7 @@
 		borderBottom = true,
 		showNum = true,
 		unsaved = false,
+		waits = false,
 		name,
 		onchange,
 		href,
@@ -74,6 +75,13 @@
 		showNum?: boolean;
 		/** A save that failed (1g): NOT SAVED, the blocks empty, one dashed outline around the span. */
 		unsaved?: boolean;
+		/**
+		 * With `unsaved`: the value waits on this device to be sent
+		 * (doc/OFFLINE.md, "Saves on it"). WAITING TO SEND in place of NOT
+		 * SAVED, and the blocks stay drawn inside the dashed outline: a waiting
+		 * value is a value, as the dashed shelf chips draw theirs.
+		 */
+		waits?: boolean;
 		name?: string;
 		onchange?: (n: number) => void;
 		href?: (n: number) => string;
@@ -100,7 +108,7 @@
 
 	const stored = $derived(bulk ? (flash ?? 0) : (value ?? 0));
 	const shown = $derived(drag ?? stored);
-	const on = $derived(unsaved ? 0 : shown);
+	const on = $derived(unsaved && !waits ? 0 : shown);
 	/**
 	 * RATING, left out or passed: its 0 reads UNRATED. A caller still passing
 	 * the English word (the Work screen's 'RATING') is matched as before, and
@@ -112,7 +120,9 @@
 	const named = $derived(label === undefined ? m.dupes_f_rating() : label);
 	const labelTop = $derived(
 		unsaved
-			? m.save_not_saved()
+			? waits
+				? 'WAITING TO SEND'
+				: m.save_not_saved()
 			: bulk || named === null
 				? (named ?? '')
 				: rating && shown === 0
