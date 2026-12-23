@@ -1386,6 +1386,47 @@ test('a long list keeps ↓ with a band up, and from its last row, under the ban
 	expect(await where(page), '↑ is back on the last row, the column where it was').toEqual(end);
 });
 
+test('PUT BACK reached again another way: ↑ takes the ordinary rule, not the row ↓ left long before', async ({
+	page
+}) => {
+	await open(page);
+	await failFav(page);
+	await page.keyboard.press('ArrowRight');
+	for (let i = 0; i < 80 && !(await row(page))?.includes('Chapter 60'); i++)
+		await page.keyboard.press('ArrowDown');
+	expect(await row(page)).toContain('Chapter 60');
+	expect((await downToBand(page, 4)).reached, '↓ reaches the band').toBe(true);
+	await page.keyboard.press('ArrowUp');
+	const end = await where(page);
+	expect(end.text, 'the way back, the once').toContain('Chapter 60');
+	// Up the list until the last row has scrolled out of the column.
+	for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowUp');
+	const up = await where(page);
+	expect(up.list.top, 'the list scrolled up').toBeLessThan(end.list.top);
+	expect(
+		await page.evaluate(() => {
+			const last = [...document.querySelectorAll<HTMLElement>('.list-col .entry-btn')].find(
+				(e) => e.innerText.trim().replace(/\s+/g, ' ') === '60 Chapter 60'
+			)!;
+			return (
+				last.getBoundingClientRect().top >=
+				document.querySelector('.list-col')!.getBoundingClientRect().bottom
+			);
+		}),
+		'Chapter 60 is out of sight'
+	).toBe(true);
+	// Back on PUT BACK with no press on it (a click would put the save back): to
+	// the layer a tap's focus is only a focusin, as this is.
+	await page.locator('.stack .put').focus();
+	expect(await row(page)).toMatch(/^PUT BACK/);
+	await page.keyboard.press('ArrowUp');
+	const now = await where(page);
+	expect(now.text, 'not the row ↓ left long before').not.toContain('Chapter 60');
+	expect(now.list.top, 'the list did not scroll back to its end').toBe(up.list.top);
+	// What ↑ from PUT BACK gives with no way back: the nearest row above it, as drawn.
+	expect(await rowNow(page), 'the row the ordinary rule gives').toBe('50 Chapter 50');
+});
+
 test('the band covers the details column’s last stop: ↓ there reaches the band, never the list, and ↑ comes back', async ({
 	page
 }) => {
@@ -1470,4 +1511,46 @@ test('two failed saves: ↓ reaches the upper band first, then the lower', async
 	await page.keyboard.press('ArrowDown');
 	expect(await band(), 'then the lower one').toBe(1);
 	expect(await row(page)).toMatch(/^PUT BACK/);
+});
+
+test('two failed saves: ↑ from the lower band reaches the upper, and ↑ again the row ↓ left', async ({
+	page
+}) => {
+	// The one world here where ↓ reaches the upper band first; ↓ from a row the
+	// bands cover (the longer lists, the details column's foot) reaches the lower.
+	await open(page, world.short);
+	const lostRate = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/rate';
+	await page.route(lostRate, (route) => route.fulfill({ status: 500 }));
+	try {
+		await failFav(page);
+		await page
+			.getByRole('region', { name: 'About this series' })
+			.getByRole('button', { name: 'Rate 3 of 10' })
+			.focus();
+		await page.keyboard.press('ArrowRight');
+		await expect(page.locator('.stack .band')).toHaveCount(2);
+		await page.locator('.panel .cta').focus();
+		await page.keyboard.press('ArrowRight');
+		const walk = await downToBand(page);
+		expect(walk.reached).toBe(true);
+		const left = walk.rows.at(-1)!;
+		const band = () =>
+			page.evaluate(() => {
+				const a = document.activeElement as HTMLElement;
+				return [...document.querySelectorAll('.stack .band')].indexOf(a.closest('.band')!);
+			});
+		expect(await band(), 'the upper one').toBe(0);
+		await page.keyboard.press('ArrowDown');
+		expect(await band(), 'then the lower one').toBe(1);
+		// Between the bands the pad never left their stops: the way back holds.
+		await page.keyboard.press('ArrowUp');
+		expect(await band(), '↑ is the upper band again').toBe(0);
+		expect(await row(page)).toMatch(/^PUT BACK/);
+		await page.keyboard.press('ArrowUp');
+		expect(await inBand(page), '↑ leaves the bands').toBe(false);
+		expect((await where(page)).text, 'for the row ↓ left').toBe(left);
+		expect(await rowNow(page)).toMatch(/Chapter 3$/);
+	} finally {
+		await page.unroute(lostRate);
+	}
 });

@@ -271,10 +271,15 @@ a tablet stack is not a column, and a desktop's browser scrolls for itself):
   left** (`outsideRows`, keyed by the band's stop, carried along the band's
   own cells by ← →), because the geometry cannot find that row: a row the band
   covers is not above the band. A row that can no longer take focus is refused
-  and the ordinary rule used. **When the band goes from under the pad** (PUT
-  BACK, or a RETRY that stores), the pad goes back on the row ↓ left, with the
-  mark and no further press, rather than falling to the page with none: the
-  layer watches the stop ↓ reached while the pad is on it (and the cells the
+  and the ordinary rule used. The way back lasts while the pad stays on the
+  bands' stops: once focus lands anywhere else, ↑ from a stop reached again
+  another way (Tab, a tap, a script's `focus()`) takes the ordinary rule, since
+  the row ↓ left may have scrolled far off by then. The next ↓ out of a section
+  writes it again. Between two bands it holds: ↓ from the upper to the lower,
+  ↑ back to the upper, and ↑ again gives the row. **When the band goes from
+  under the pad** (PUT BACK, or a RETRY that stores), the pad goes back on the
+  row ↓ left, with the mark and no further press, rather than falling to the
+  page with none: the layer watches the stop ↓ reached while the pad is on it (and the cells the
   pad then walks to along the bands), and on its removal, a frame later, takes
   the row if focus is still on nothing and no sheet is open. That holds for the
   upper of two bands too: the pad goes to the row, not to the band that stays.
@@ -785,7 +790,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   list's last row that ends above it, that it covers by 8 px, from a list of
   six and of seven rows, from a long list's last row wholly under it, and from
   `SHELVES` under it in the details column, never the list; ↑ from it back on
-  the row left each time, the column unmoved; two bands taken upper first.
+  the row left each time, the column unmoved; two bands taken upper first,
+  and ↑ from the lower to the upper and on to the row ↓ left. PUT BACK reached
+  again by a focus after the pad left the bands (↓ to it from the long list's
+  last row, ↑ back, fifteen rows up, then focus on PUT BACK): ↑ lands on the
+  row the ordinary rule gives, not the last row, and the list keeps its scroll.
   The band leaving under the pad: PUT BACK, a RETRY that stores (reached by →
   along the band), PUT BACK on the upper of two bands and PUT BACK reached from
   `SHELVES` each give the pad back to the row ↓ left, with the mark; a RETRY

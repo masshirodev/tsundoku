@@ -69,6 +69,12 @@ const sectionRows = new WeakMap<HTMLElement, HTMLElement>();
  * column. ← → along the band's own cells carry it to the cell reached. As
  * with `sectionRows`, a stop that goes takes its entry with it, and a row
  * that can no longer take focus is refused.
+ *
+ * An entry is read only while `watched` holds that stop and that row: the
+ * pad has stayed on the band's stops since ↓ left the row. Once focus lands
+ * anywhere else the watch ends, and a stop reached again by Tab, a tap or
+ * script takes the ordinary rule: the row may have scrolled far off since.
+ * The next ↓ out of a section writes its stop's entry again.
  */
 const outsideRows = new WeakMap<HTMLElement, HTMLElement>();
 
@@ -80,7 +86,8 @@ const outsideRows = new WeakMap<HTMLElement, HTMLElement>();
  * the row. Set by ↓ out of a section and carried with the pad between outside
  * stops (any arrow: the lower band's PUT BACK still came from that row);
  * ended by focus landing anywhere else, or by the stop going. One at a time,
- * and the observer runs only while the pad is on such a stop.
+ * and the observer runs only while the pad is on such a stop. While it lasts,
+ * ↑ from the stop goes back to the row (`outsideRows`).
  */
 let watched: { stop: HTMLElement; row: HTMLElement; stopWatching: () => void } | null = null;
 
@@ -835,8 +842,10 @@ function handleKeydown(e: KeyboardEvent): void {
 		return;
 	}
 
-	// ↑ from a stop ↓ reached out of a section: back to the row it left.
-	const left = section ? undefined : outsideRows.get(current);
+	// ↑ from a stop ↓ reached out of a section: back to the row it left, while
+	// the pad has not been anywhere but the band's stops since.
+	const kept = section ? undefined : outsideRows.get(current);
+	const left = kept && watched?.stop === current && watched.row === kept ? kept : undefined;
 	if (left && direction === 'up' && left.isConnected && isFocusable(left)) {
 		e.preventDefault();
 		e.stopPropagation();
