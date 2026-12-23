@@ -6,34 +6,63 @@
 	import SheetRow from '$lib/components/chrome/SheetRow.svelte';
 	import type { Shelf } from '$lib/library/types';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { formSaves, saveKeys, type SaveItem } from '$lib/saves.svelte';
+	import type { PrivacyFacts } from '$lib/cache/privacy';
 
 	/**
 	 * `+ SHELF` from the bulk bar: every collection as a chip; tapping one puts
 	 * the whole selection on it. The mock draws the button but not what it
 	 * opens, so this is the sheet's own SHELVES row reused rather than a new
 	 * surface -- see doc/LIBRARY.md, "+ SHELF and + ADD".
+	 *
+	 * With `waits` (the bulk bar's), a press that got no answer on the
+	 * self-hosted app waits on the device (doc/OFFLINE.md, "Saves on it"): one
+	 * `shelf:<series>:<shelf>` item per series, the series screen's chip's
+	 * field, all or none (`formSaves`). Without it (BROWSE's ADD band) a press
+	 * with no answer keeps its failure.
 	 */
 	let {
 		open,
 		ids,
 		shelves,
+		waits,
 		onclose
-	}: { open: boolean; ids: number[]; shelves: Shelf[]; onclose: () => void } = $props();
+	}: {
+		open: boolean;
+		ids: number[];
+		shelves: Shelf[];
+		/** Each series' facts at the press: never a hidden series, reveal or incognito. */
+		waits?: { facts: (id: number) => PrivacyFacts };
+		onclose: () => void;
+	} = $props();
 
 	const collections = $derived(shelves.filter((s) => s.kind === 'collection'));
 
-	const done: SubmitFunction =
-		() =>
-		async ({ update }) => {
-			await update();
-			onclose();
+	const done =
+		(collection: string): SubmitFunction =>
+		() => {
+			// Each its own request, `on` said as the chip says it: the same field.
+			const items: SaveItem[] = waits
+				? ids.map((id) => ({
+						key: saveKeys.shelf(id, collection),
+						url: '/?/shelf',
+						fields: { id: String(id), collection, on: '1' },
+						facts: waits.facts(id)
+					}))
+				: [];
+			const settle = waits ? formSaves(items.map((i) => i.key)) : null;
+			return async ({ result, update }) => {
+				// No `update` for one that waits: it would apply the error page.
+				if (!settle || (await settle(result, items)) !== 'queued') await update();
+				onclose();
+			};
 		};
 </script>
 
 <Sheet {open} {onclose} label={m.library_shelf_pick_label()}>
 	<SheetRow label={m.library_shelf_pick_row({ n: num(ids.length) })}>
 		{#each collections as c (c.key)}
-			<form method="POST" action="/?/shelf" use:enhance={done}>
+			<form method="POST" action="/?/shelf" use:enhance={done(c.key.slice(2))}>
 				{#each ids as id (id)}<input type="hidden" name="id" value={id} />{/each}
 				<input type="hidden" name="collection" value={c.key.slice(2)} />
 				<button type="submit">{c.name.toUpperCase()}</button>

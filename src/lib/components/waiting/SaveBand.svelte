@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { saveNoAnswer } from '$lib/web/words';
+	import { refusedIt, saveNoAnswer } from '$lib/web/words';
 	import { saves, type FailedSave } from '$lib/saves.svelte';
 	import { m } from '$lib/paraglide/messages';
 
@@ -8,8 +8,16 @@
 	 * Writes that didn't go through (Loading States 1o), pinned to the bottom,
 	 * one band each: this tab's failures and every save waiting on the device
 	 * (`saves.bands`), and one band for the waiting saves the workstation
-	 * refused since (doc/OFFLINE.md, "Saves on it").
+	 * refused since (doc/OFFLINE.md, "Saves on it"), with the settings it
+	 * refused on a band of their own.
 	 */
+
+	/**
+	 * A refused setting's band: its count in English in place, as the band's
+	 * other later words, and the reason in `words.ts`' own (`refusedIt`).
+	 */
+	const settingsRefused = (n: number) =>
+		`${n === 1 ? '1 SETTING' : `${n} SETTINGS`} NOT SAVED · ${refusedIt(editionHere())}`;
 
 	let stack = $state<HTMLDivElement | null>(null);
 	/** The bands the last draw held: a newest band not among them is a failure just added. */
@@ -55,7 +63,7 @@
 	});
 </script>
 
-{#if saves.bands.length > 0 || saves.refused > 0}
+{#if saves.bands.length > 0 || saves.refused > 0 || saves.refusedSettings > 0}
 	<!-- One band each, stacked in the same shape: the newest sits where a lone band does. -->
 	<div class="stack" bind:this={stack}>
 		{#if saves.refused > 0}
@@ -65,6 +73,17 @@
 					<div class="what">{m.save_refused({ count: saves.refused })}</div>
 				</div>
 				<button type="button" class="retry" onclick={() => saves.forgetRefused()}
+					>{m.save_refused_ok()}</button
+				>
+			</div>
+		{/if}
+		{#if saves.refusedSettings > 0}
+			<!-- A setting is refused for its own reasons (a value it won't take, a device gone): never the series' words. -->
+			<div class="band" role="alert">
+				<div class="text">
+					<div class="what">{settingsRefused(saves.refusedSettings)}</div>
+				</div>
+				<button type="button" class="retry" onclick={() => saves.forgetRefused(true)}
 					>{m.save_refused_ok()}</button
 				>
 			</div>

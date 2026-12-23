@@ -122,11 +122,19 @@ export const waitsToGo = (on: Edition): string =>
  * have one answer.
  */
 export const SERVER_OUT = {
-	all: '○ ALL DEVICES · NEEDS THE WORKSTATION',
-	default: '○ DEFAULT · NEEDS THE WORKSTATION',
-	rows: "'S ROWS STILL CHANGE, AND REACH THE WORKSTATION WHEN IT'S BACK",
+	/** SETTINGS' scope cells: the value still changes, and waits on this device (doc/SETTINGS.md, "Offline"). */
+	all: '○ ALL DEVICES · WAITS HERE FOR THE WORKSTATION',
+	default: '○ DEFAULT · WAITS HERE FOR THE WORKSTATION',
+	rows: "'S ROWS STILL CHANGE: WHAT THE WORKSTATION KEEPS WAITS ON THIS DEVICE UNTIL IT'S BACK",
+	/** The same cells with reveal or incognito on: nothing may wait, so the change needs the workstation. */
+	allNeeds: '○ ALL DEVICES · NEEDS THE WORKSTATION',
+	defaultNeeds: '○ DEFAULT · NEEDS THE WORKSTATION',
+	/** The band's line then: only this device's rows change. */
+	rowsNeed: "'S ROWS STILL CHANGE, AND REACH THE WORKSTATION WHEN IT'S BACK",
 	linking: '○ OFFLINE · LINKING NEEDS THE WORKSTATION',
 	lists: '○ OFFLINE · CHANGES NEED THE WORKSTATION',
+	/** The series screen's LISTS strip: STATUS waits on this device (doc/OFFLINE.md, "Saves on it"). */
+	listsWait: '○ OFFLINE · STATUS WAITS ON THIS DEVICE · THE REST NEEDS THE WORKSTATION',
 	review: 'THE REVIEW NEEDS THE WORKSTATION',
 	rest: 'THE REST NEEDS THE WORKSTATION',
 	highlight: 'HIGHLIGHT NEEDS THE WORKSTATION',

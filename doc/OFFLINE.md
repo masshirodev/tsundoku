@@ -369,8 +369,9 @@ outbox** (`src/lib/cache/outbox.ts`), survives the app being closed, and is
 sent at the next connection with no further press. It carries **reading
 progress** (`src/lib/cache/pending.ts`, above), **highlights**
 (`src/lib/cache/pending-highlights.ts`, below) and, on the self-hosted app,
-**saves**: a rating, FAV, a chosen cover, + SHELF and HIDE
-(`src/lib/cache/pending-saves.ts`, "Saves on it", below). Each kind adds only
+**saves**: a rating, FAV, a chosen cover, a shelf, HIDE, a list's STATUS and
+a setting kept on the workstation (`src/lib/cache/pending-saves.ts`, "Saves
+on it", below). Each kind adds only
 what is its own; everything below is the outbox's, for every kind alike.
 
 **Offline here is what the top of this page says: the workstation can't be
@@ -506,6 +507,22 @@ workstation answering the same write asked again with the one it already made
 two tabs without a lock). So **a new kind needs an endpoint that answers a
 repeat with what it already made**, or sets a value rather than adding one.
 
+So these never wait, on purpose, and keep their failure offline:
+
+- **UNHIDE**, anywhere (the series screen, EndPage, the bulk bar): the series
+  is hidden until it answers, and a hidden series leaves nothing.
+- **+ NEW SHELF**, at each of its doors (the series screen's EDIT sheet,
+  opened from its band or its own + NEW SHELF; the library's sheet; the
+  library's NEW SHELF sheet and BROWSE's ADDED band, `?/newShelf` and
+  `?/newShelfAdded`): it creates a shelf, and sent twice, or made offline on
+  two devices, it would make two (`createsShelf`). It keeps its failure as it
+  always did.
+- **What depends on what the workstation holds at the time**: SETTINGS' CLEAR
+  of the series that differ (the list is the workstation's), and START FROM
+  another device (it copies what that device holds when it arrives).
+- **Secrets and asks**: a sign-in, a token, the TMDB key, NEW CODE, TRY AGAIN:
+  each is a question for the workstation or a catalogue, not a value to set.
+
 ### Highlights on it
 
 A highlight that can't be kept waits on the outbox: a page's
@@ -568,35 +585,67 @@ only. In a tab and on THIS PHONE the server is the browser itself, so it is
 never out of reach: a failure there is the server speaking, and keeps its
 NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 
-| Save                                   | Where                                             | Key                                |
-| -------------------------------------- | ------------------------------------------------- | ---------------------------------- |
-| the rating                             | the series screen, the library tile               | `rating:<series>`                  |
-| FAV                                    | the series screen, the library tile               | `fav:<series>`                     |
-| a chosen cover (and its UNDO)          | the series screen's pages, the reader's page menu | `cover:book\|series\|both:<entry>` |
-| + SHELF, a chip of a shelf that exists | the series screen's band after an ADD             | `shelf:<series>:<shelf>`           |
-| HIDE of a series in no Work            | the series screen                                 | `hide:<series>`                    |
+| Save                                     | Where                                                        | Action                                            | Key                                |
+| ---------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------- | ---------------------------------- |
+| the rating                               | the series screen, the library tile, the library's sheet     | `?/rate`, `/?/rate`                               | `rating:<series>`                  |
+| FAV                                      | the series screen, the library tile, the library's sheet     | `?/favourite`, `/?/favourite`                     | `fav:<series>`                     |
+| a chosen cover (and its UNDO)            | the series screen's pages, the reader's page menu            | `/api/covers`                                     | `cover:book\|series\|both:<entry>` |
+| + SHELF, a chip of a shelf that exists   | the series screen's band after an ADD, the library's sheet   | `?/shelf`, `/?/shelf`                             | `shelf:<series>:<shelf>`           |
+| a SHELVES row                            | the series screen's EDIT sheet                               | `?/shelf`                                         | `shelf:<series>:<shelf>`           |
+| + SHELF over a selection                 | the bulk bar                                                 | `/?/shelf`, one item per series                   | `shelf:<series>:<shelf>`           |
+| a list's STATUS                          | the series screen's TRACKING sheet, one season at a time     | `?/tracking`                                      | `tracking:<series>:<season\|all>`  |
+| a setting kept on the workstation        | SETTINGS: an ALL DEVICES or DEFAULT row, RESET (SECTION)     | `/settings?/set`, one item per value              | `setting:<id>`                     |
+| another device's setting                 | SETTINGS with that device shown                              | `/settings?/device`                               | `setting:<device>:<key>`           |
+| HIDE                                     | the series screen (a series in no Work), the library's sheet | `?/hide`, `/?/hide`                               | `hide:<series>`                    |
+| HIDE ALL n and TAKE OUT on a Work's part | the series screen's HIDE sheet                               | `?/hideWork`, `?/hidePart`                        | `hide:<series>`                    |
+| HIDE ALL and TAKE OUT over a selection   | the bulk bar's HIDE sheet                                    | `/?/hideAll`, `/?/hideParts`, one item per series | `hide:<series>`                    |
 
 Each item is the request the online save posts, kept as it was posted: a form
-action's fields (`?/rate`, `?/favourite`, `?/shelf`, `?/hide`, the library's
-`/?/rate` and `/?/favourite`), or a cover's JSON to `/api/covers`. Every one of
-those **sets a value** rather than adding one, so a save sent twice (a pass cut
-off after the workstation took it) stores the same thing.
+action's fields, or a cover's JSON to `/api/covers`. Every one of those **sets
+a value** rather than adding one, so a save sent twice (a pass cut off after
+the workstation took it) stores the same thing. A press over a selection is
+split into one item per series only when nobody answered; split, its sends end
+where the one press ends, and sent twice they end there too:
+`tests/saves-bulk-db.spec.ts` pins that for HIDE ALL and TAKE OUT over two
+parts of a Work, over a part of a Work of three (whose second take-out ends
+it), and beside a series in no Work.
 
 - **What waits: no answer only.** Offline, `send`'s time limit, or a page
   answering for the address. One the workstation answered with a failure (an
   action's `fail()`, a 5xx) keeps its NOT SAVED band, RETRY and PUT BACK, as
   it always did. A form posted by `use:enhance` reads the same through
-  `formSave` (`saves.svelte.ts`): its result with no status is no answer. That
-  helper is the one the screens still to move call (Limits, below).
+  `formSave` (`saves.svelte.ts`): its result with no status is no answer.
+  Every enhanced form in the table settles through it, or `formSaves` for a
+  press over several, before SvelteKit's `update`, which would put the error
+  page up.
 - **One item per field.** A later change replaces the one waiting, so FAV on
   then off sends one save, the last. The tap's own POST leaves at once; the
   item waiting for its field is held from any pass and taken back beside it,
   so the older value is never sent after the newer one. An item that goes
   back to the value the workstation has is still sent: it stores what is
-  already there.
+  already there. A field is the key, not the control: the series screen's
+  chip of a shelf in the band after an ADD and that shelf's row in the EDIT
+  sheet are one `shelf:<series>:<shelf>`, so the row draws what the chip left
+  waiting, dashed, and a tap on either replaces the other's item.
+- **A press over several** (several series at once, or several values of
+  SETTINGS) still posts once, as it always did. Only when it got no answer
+  does it become **one item per key**, each the one-series or one-value
+  request to the same action (`formSaves` and `saveActions` in
+  `saves.svelte.ts`, `queueSaves` in `pending-saves.ts`). It waits whole or
+  not at all: if one of them may not wait (a hidden series among them), or
+  the device would not keep one, the ones already put are taken back and the
+  press keeps its failure. An item never holds a repeated field: it is the
+  shape every build that opens the store sends.
 - **Never queued:** a hidden series, reveal and incognito (`mayQueue`); and
-  **+ NEW SHELF**, which creates a shelf and would make two if sent twice
-  (`queueSave` refuses a `?/shelf` with a `name`), so it keeps its failure.
+  **+ NEW SHELF**, which creates a shelf and would make two if sent twice, or
+  one on each device that made it offline (`queueSave` refuses a `?/shelf`
+  with a `name`, and anything posted to `?/newShelf` or `?/newShelfAdded`), so
+  it keeps its failure. A door that is live offline only because its press
+  waits asks `mayLeave` before it draws: with reveal or incognito on, LISTS'
+  EDIT turns into OPEN ↗, the TRACKING sheet's STATUS is off, and SETTINGS'
+  ALL DEVICES and DEFAULT rows dim, as before anything could wait. A press
+  nobody answered that could not wait is not read again (that read would put
+  the error page up): the stored value stays drawn.
 - **The screen.** The value stays drawn dashed, Index's "not stored yet": it
   is still not stored. Its band, one per key, says it **WAITS ON THIS DEVICE ·
   SENT WHEN THE WORKSTATION ANSWERS**; RETRY sends now, and PUT BACK takes the
@@ -605,18 +654,39 @@ off after the workstation took it) stores the same thing.
   comes back and the band is rebuilt from the item: its words come from the
   key and the fields (`RATING 7 NOT SAVED`, `ON A SHELF · NOT SAVED`), never a
   title. When the outbox says it went, in this tab or another, the screen is
-  read again and the mark and the band go.
+  read again and the mark and the band go. The series screen's rating label
+  reads **WAITING TO SEND** in place of NOT SAVED while its item waits, with
+  its blocks still drawn inside the dashed outline: a waiting value is a
+  value, as the dashed shelf chips draw theirs.
 - **HIDE offline** takes the series off the device at once, as a HIDE that
   answered does ("Hiding takes it off the device"): `forget` drops its kept
   copies and every screen copy, a band about it no longer says its name, and
   the screen leaves for the library, as a hidden series' does with reveal
   off. A HIDE that waited and is answered 404 went: the series is hidden
   already (one the workstation took, whose answer was lost, sent again) or
-  deleted, and there is nothing to tell.
+  deleted, and there is nothing to tell. Every HIDE is keyed `hide:<series>`,
+  HIDE ALL n and TAKE OUT too, so the rule holds for each: `?/hidePart` sent
+  again after the workstation took it meets the 404 of a hidden series. The
+  library's sheet and the bulk bar take the series off the same way: the
+  sheet or the bar's sheet closes, and the library and the search draw the
+  series no more (`notHiding`), nor the other parts of a Work a HIDE takes
+  whole ([`LIBRARY.md`](LIBRARY.md), "The sheet and the bulk bar, with nobody
+  answering"). Neither screen is read again then: with nobody answering, that
+  read would put SvelteKit's error page up.
 - **Refused** (404 or 410: the series deleted, or hidden since; any other
   4xx): one band says how many, with no title, **1 CHANGE NOT SAVED · THE
   SERIES IS GONE OR HIDDEN**, and its OK forgets them. The screen is read
-  again, so the value is the workstation's.
+  again, so the value is the workstation's. **The library's actions never
+  refuse a series gone**: `/?/rate`, `/?/favourite`, `/?/shelf`, `/?/hide` and
+  `/?/hideAll` write by id, so a save from the library's sheet or tile sent for
+  a series deleted since answers 200 and goes to no row, and one for a series
+  hidden since takes the value. **HIDE ALL n on the series screen posts the
+  Work's moment of making**, so one that waited and meets a Work made again
+  since answers `fail(400, { stale })`: it is refused and told, since hiding
+  whatever Work holds the series now is not what was pressed. A refused **setting** is not about
+  a series (a value the workstation won't take, a device gone), so it is
+  counted apart and told on a band of its own, **1 SETTING NOT SAVED · THE
+  WORKSTATION REFUSED IT**, whose OK forgets only the settings.
 
 ## Kept on the phone
 
@@ -889,12 +959,24 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   finished with the page closed, read with no network).
 - `tests/outbox.spec.ts` ("saves on the outbox"), `tests/saves-domain.spec.ts`
   ("saves that wait on the device"): one item per field, taken back never
-  sent, NEW SHELF and the three privacy facts never waiting, what each answer
-  means (HIDE's 404 included), PUT BACK taking the item off first, and an
-  enhanced form waiting only on no answer.
+  sent, NEW SHELF at every door and the three privacy facts never waiting,
+  what each answer means (HIDE's 404 included), PUT BACK taking the item off
+  first, and an enhanced form waiting only on no answer. A press over several
+  waiting whole or not at all (one that may not wait, or a store that fails
+  half way, takes back the ones put); the key builders; the waiting values
+  each screen draws (`shelvesShown`, `waits`, the series a waiting HIDE takes
+  off and the Work tile a TAKE OUT leaves); `formSaves` and `saveActions`; and
+  a refused setting counted and forgotten apart from the rest.
+- `tests/saves-bulk-db.spec.ts`: HIDE ALL and TAKE OUT over a selection, split
+  one series each and sent twice, end where the one press ends, on the
+  library's own actions and a rolled-back database.
+- `tests/series-lists.spec.ts` ("offline"): EDIT kept on a line whose STATUS
+  can wait, OPEN ↗ where none could (signed in nowhere, NEVER TRACKED,
+  hidden, cover-only, reveal or incognito on), on a comic's line and a
+  season's.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
-  once, and the trying again; a rating, FAV, a shelf and HIDE waiting beside the
-  highlights, all sent oldest first. `tests/highlights-queue-flow.e2e.ts`: a page kept
+  once, and the trying again; a rating, FAV, a shelf, HIDE, a list's STATUS
+  and a setting waiting beside the highlights, all sent oldest first. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,
   incognito, a hidden series or reveal, a workstation that doesn't answer
   while the device says it's online, a page another tab sent drawn kept in the
@@ -904,18 +986,34 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   after the app was closed, drawn again after a reload with PUT BACK and
   RETRY, refused and told once, and sent by a second tab; + SHELF and HIDE
   sent oldest first after the screen left, a refused shelf told, and a chip
-  sent by another tab losing its dashes.
+  sent by another tab losing its dashes. The library's sheet (rating, FAV,
+  HIDE), the bulk bar's + SHELF over two, the series screen's HIDE ALL n
+  refused as stale and told once, the EDIT sheet's SHELVES row and the band's
+  chip of one shelf replacing each other, a list's STATUS waiting for its own
+  season and refused for a series hidden since, a setting sent by a second
+  tab, a refused setting on its own band, another device's setting, and +
+  NEW SHELF at three of its doors (the EDIT sheet, the library's sheet, the
+  library's NEW SHELF sheet) leaving nothing waiting and making no shelf.
 
 ## Limits
 
 - **Offline history, series and library screens** show the last copy seen.
-  Of the changes made there, the saves in "Saves on it" wait on the device;
-  the rest still need the workstation: LISTS (`ListsRow.svelte`), a setting
-  (`settings/`), the library's own SHELF and HIDE sheets (`SeriesSheet`,
-  `ShelfPicker`, `HideSheet`), HIDE ALL on a Work (`?/hideWork`,
-  `?/hidePart`), EndPage's UNHIDE, the SHELVES sheet (`EditSheet`), and
-  - NEW SHELF anywhere. Each is a form posted by `use:enhance`, and
-    `formSave` is what it would call.
+  Of the changes made there, the saves in "Saves on it" wait on the device,
+  and those in "What never waits" keep their failure by design. The rest
+  still need the workstation, not yet moved onto the outbox:
+  - **the readers' rating and FAV** (EndPage, the reading and text sheets),
+    the **BookSheet**'s, and the **Work screen**'s (`work/[id]`): each still
+    says NOT SAVED with nobody answering;
+  - the series screen's **DETAILS** shelves line, which draws what is stored,
+    not a shelf waiting (the chips and the EDIT sheet draw it);
+  - the library's sheet itself: it reads `/api/series/<id>`, which is not
+    kept, so offline it does not open, and what it would save is moot there.
+    Its saves wait when the workstation stops answering while it is open;
+  - a **TAG** (`?/tag`, `?/untag`, the books' too), and the library's
+    **`?/bulk`** (RATE, FAV, HIDE and UNHIDE over a selection, by its own
+    form, apart from + SHELF and the HIDE sheet, which wait);
+  - the library's actions answer a series deleted since with 200, so a save
+    from the library's sheet or bulk bar for a series gone is never told.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are

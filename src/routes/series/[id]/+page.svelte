@@ -4,7 +4,7 @@
 	import { takenOver } from '$lib/web/takeover';
 	import { animeConfirm, animeContinue } from '$lib/library/anime';
 	import { resolve } from '$app/paths';
-	import { formSave, saves } from '$lib/saves.svelte';
+	import { formSave, saveKeys, saves, shelvesShown } from '$lib/saves.svelte';
 	import EpisodeList from './EpisodeList.svelte';
 	import FilmStage from './FilmStage.svelte';
 	import KindSheet from './KindSheet.svelte';
@@ -1013,19 +1013,9 @@
 			lastAdded = null;
 		}
 	});
-	const shelfKey = (seriesId: number, shelf: number | string) => `shelf:${seriesId}:${shelf}`;
+	const shelfKey = saveKeys.shelf;
 	/** A chip's state: the stored one, or the one waiting on the device to be sent. */
-	const addedOn = $derived.by(() => {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- built whole each time, never changed after
-		const on = new Set<number>(series.collections);
-		for (const [key, f] of saves.waiting) {
-			const [field, sid, shelf] = key.split(':');
-			if (field !== 'shelf' || Number(sid) !== series.id) continue;
-			if (f.on === '1') on.add(Number(shelf));
-			else on.delete(Number(shelf));
-		}
-		return on;
-	});
+	const addedOn = $derived(shelvesShown(series.id, series.collections));
 	const addedChips = $derived(
 		bandChips(bandOrder(collectionShelves(data.shelves), lastAdded), addedOn, BAND_SHELVES)
 	);

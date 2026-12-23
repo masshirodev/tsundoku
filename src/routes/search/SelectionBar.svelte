@@ -28,6 +28,9 @@
 	import GroupSheet from '../GroupSheet.svelte';
 	import HideSheet from '../HideSheet.svelte';
 	import ShelfPicker from '../ShelfPicker.svelte';
+	import { page } from '$app/state';
+	import { forget } from '$lib/cache/sweep';
+	import { saves } from '$lib/saves.svelte';
 
 	/**
 	 * The selection's bulk bar and the sheets its cells open: the one bar
@@ -459,6 +462,32 @@
 		return parts.join(' · ');
 	});
 
+	/**
+	 * Who may leave a save waiting on this device, per selected series, taken
+	 * at the press: never a hidden series, reveal or incognito. A series whose
+	 * hidden-ness the bar can't tell is taken as hidden, so it never waits.
+	 */
+	const waitFacts = (id: number) => ({
+		hidden: hiddenOf(id) !== false,
+		reveal: page.data.reveal === true,
+		incognito: page.data.incognito === true
+	});
+
+	/**
+	 * HIDE ALL or TAKE OUT got no answer and waits on the device
+	 * (doc/OFFLINE.md, "Saves on it"): the device takes the selection off at
+	 * once, as an answered HIDE does, and the page draws it no more
+	 * (`notHiding`). The screen is not read again: with nobody answering, that
+	 * read would put the error page up. SELECT stays on, holding the series it
+	 * no longer draws, until it is ended.
+	 */
+	const hidWaiting = async () => {
+		const ids = [...selected];
+		await forget({ series: ids, entries: [] });
+		saves.unname(ids);
+		hiding = false;
+	};
+
 	/** After a HIDE's answer: the screen takes the re-read and ends SELECT. */
 	const whenHid = async () => {
 		hiding = false;
@@ -603,6 +632,11 @@
 		actionPart="/?/hideParts"
 		onanswer={onhideanswer}
 		ondone={whenHid}
+		waits={{
+			address: (action) => action,
+			facts: (id) => waitFacts(Number(id)),
+			onqueued: hidWaiting
+		}}
 		onclose={() => (hiding = false)}
 	/>
 {/if}
@@ -677,7 +711,13 @@
 	</form>
 </Sheet>
 
-<ShelfPicker open={pickerOpen} ids={[...selected]} {shelves} onclose={() => (pickerOpen = false)} />
+<ShelfPicker
+	open={pickerOpen}
+	ids={[...selected]}
+	{shelves}
+	waits={{ facts: waitFacts }}
+	onclose={() => (pickerOpen = false)}
+/>
 
 <style>
 	.fold {

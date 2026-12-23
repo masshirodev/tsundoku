@@ -214,7 +214,8 @@ and is sent when the workstation answers, in this tab or another (doc/OFFLINE.md
 value is drawn dashed as above, since it is still not stored, and its band
 keeps the shape: the same words, then "WAITS ON THIS DEVICE · SENT WHEN THE
 WORKSTATION ANSWERS" in place of "TRIES AGAIN WITH THE NEXT REQUEST" (on the
-series screen the rating label still reads NOT SAVED). RETRY sends what waits
+series screen the rating label reads WAITING TO SEND, its blocks still drawn
+in the dashed outline). RETRY sends what waits
 now, PUT BACK takes it off the device before it puts the value back, and the
 mark and the band go when the outbox says it went. After a reload, or in
 another tab, the band is rebuilt from the waiting item, named by its field
@@ -225,7 +226,9 @@ web edition and on THIS PHONE, whose server is never out of reach, and in a
 hidden series, with reveal on or in incognito, which leave nothing on the
 device. One that waited and is then refused (the series deleted or hidden
 since) is told in one band, with no title: "1 CHANGE NOT SAVED · THE SERIES IS
-GONE OR HIDDEN", and OK.
+GONE OR HIDDEN", and OK. A refused setting has a band of its own, "1 SETTING
+NOT SAVED · THE WORKSTATION REFUSED IT", since the series' words would be
+false of it.
 
 ### The stack covers nothing: sheets sit above it
 

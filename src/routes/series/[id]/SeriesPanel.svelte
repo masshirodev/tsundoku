@@ -639,6 +639,7 @@
 					neverTracked: !!tracking?.neverTracked,
 					expanded: seasonsOpen,
 					offline: linkOff,
+					privacy: { reveal: page.data.reveal === true, incognito: page.data.incognito === true },
 					now: Date.now(),
 					linksHref: resolve('/links'),
 					settingsHref: resolve('/settings')
@@ -899,6 +900,8 @@
 	}
 	const ratingUnsaved = $derived(saves.unsaved(`rating:${series.id}`));
 	const favUnsaved = $derived(saves.unsaved(`fav:${series.id}`));
+	/** The rating waits on the device to be sent: WAITING TO SEND, its blocks still drawn. */
+	const ratingWaiting = $derived(ratingUnsaved && saves.waits(`rating:${series.id}`));
 
 	// ---- the TV's block (doc/TV.md, "The series screen") ----------------------------
 	// Under ▶ CONTINUE on a TV: RATING | FAV, then SHELVES | DOWNLOAD | FOLLOW,
@@ -1123,6 +1126,7 @@
 		<RatingSlider
 			value={rating}
 			unsaved={ratingUnsaved}
+			waits={ratingWaiting}
 			height={64}
 			phoneHeight={52}
 			onchange={(n) => rate(n as Rating)}
@@ -1200,12 +1204,19 @@
 				class="tb-lab"
 				class:alert={ratingUnsaved}
 				aria-hidden="true"
-				data-word={ratingUnsaved ? 'NOT SAVED' : rating === 0 ? 'UNRATED' : 'RATING'}
-				data-num={rating > 0 && !ratingUnsaved ? String(rating) : ''}
+				data-word={ratingWaiting
+					? 'WAITING TO SEND'
+					: ratingUnsaved
+						? 'NOT SAVED'
+						: rating === 0
+							? 'UNRATED'
+							: 'RATING'}
+				data-num={rating > 0 && (!ratingUnsaved || ratingWaiting) ? String(rating) : ''}
 			></span>
 			<RatingSlider
 				value={rating}
 				unsaved={ratingUnsaved}
+				waits={ratingWaiting}
 				label={null}
 				height={56}
 				phoneHeight={52}
@@ -1520,6 +1531,7 @@
 		seriesId={series.id}
 		linksHref={resolve('/links')}
 		offline={linkOff}
+		{facts}
 		onclose={() => (trackingOpen = false)}
 	/>
 {/if}
@@ -2424,6 +2436,26 @@
 		{workMade}
 		actionAll="?/hideWork"
 		actionPart="?/hidePart"
+		waits={{
+			address: (action) => `${actionBase}${action}`,
+			facts: () => facts(),
+			// As `hid`'s: the device takes the series off now, and the screen
+			// leaves as a hidden series' does with reveal off. HIDE ALL n hides
+			// the Work whole, so the parts this screen names go too; TAKE OUT
+			// leaves them a Work, shown.
+			onqueued: async (action) => {
+				const id = series.id;
+				const whole = action === '?/hideWork';
+				const off = [id, ...(whole ? [work.prev?.seriesId, work.next?.seriesId] : [])].filter(
+					(s): s is number => typeof s === 'number'
+				);
+				await forget({ series: off, entries: series.entries.map((e) => e.id) });
+				saves.unname(off);
+				hiding = false;
+				onhidden?.();
+				await goto(resolve('/'));
+			}
+		}}
 		ondone={async () => {
 			// The sheet's `update` does not re-read on success: the
 			// screen must, since HIDE ALL n changes the Work it draws.

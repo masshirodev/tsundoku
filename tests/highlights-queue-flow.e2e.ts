@@ -984,6 +984,15 @@ async function rateAndFavOffline(page: Page, context: BrowserContext, id: number
 		.poll(() => savesWaiting(page))
 		.toEqual(expect.arrayContaining([`save:rating:${id}`, `save:fav:${id}`]));
 	expect(stored(id)).toEqual({ rating: 0, favourite: 0 });
+	await expectRatingWaits(page, rating);
+}
+
+/** The rating label says it waits, not that it failed, and its blocks stay drawn. */
+async function expectRatingWaits(page: Page, rating: number) {
+	const slider = aboutPanel(page).locator('.rate-here');
+	await expect(slider.locator('.lab-top')).toHaveText('WAITING TO SEND');
+	await expect(slider.locator('.num')).toHaveText(String(rating));
+	await expect(slider.locator('.half.on')).toHaveCount(rating);
 }
 
 test('a rating and FAV made offline wait on the device, and are sent when it is back online', async ({
@@ -1033,6 +1042,8 @@ test('reloaded while it waits, the screen still draws the value dashed, with its
 	await expect(panel.getByRole('button', { name: 'FAV ✓' })).toHaveClass(/unsaved/);
 	await expect(saveBands(page)).toHaveCount(2);
 	await expect(saveBands(page).filter({ hasText: 'RATING 5 NOT SAVED' })).toBeVisible();
+	// Read from the device after the reload, with no band of this tab's: still waiting, not failed.
+	await expectRatingWaits(page, 5);
 	// PUT BACK takes it off the device: it is never sent.
 	await saveBands(page)
 		.filter({ hasText: 'FAV NOT SAVED' })
@@ -1095,13 +1106,21 @@ test('two tabs: made in one, sent by the other, and the first tab’s mark clear
 // + SHELF to a shelf that exists, and HIDE, on the series screen: the same
 // outbox. A shelf here is the test's own, made on the workstation's file.
 
-function shelfNamed(name: string): number {
+/**
+ * A shelf of the test's own, last in the library's order, or [first]: the
+ * band draws six chips, so by a late case a shelf put last has fallen past them.
+ */
+function shelfNamed(name: string, first = false): number {
 	const db = new Database(dbPath);
 	try {
 		const p = (
-			db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS p FROM collections').get() as {
-				p: number;
-			}
+			db
+				.prepare(
+					first
+						? 'SELECT COALESCE(MIN(position), 0) - 1 AS p FROM collections'
+						: 'SELECT COALESCE(MAX(position), 0) + 1 AS p FROM collections'
+				)
+				.get() as { p: number }
 		).p;
 		return Number(
 			db.prepare('INSERT INTO collections (name, position) VALUES (?, ?)').run(name, p)
@@ -1230,4 +1249,735 @@ test('two tabs: a shelf chip made in one is sent by the other, and its dashes cl
 	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'true');
 	await expect(saveBands(page)).toHaveCount(0);
 	await other.close();
+});
+
+// ---- The library's sheets, and HIDE ALL on a Work ----------------------------
+//
+// The library's SeriesSheet, the bulk bar's + SHELF and the series screen's
+// HIDE ALL n wait the same way (doc/OFFLINE.md, "Saves on it"). The device
+// stays online and only the save's POST goes unanswered: the sheet's own read
+// and the pages still load, as when the workstation drops a write.
+
+function putOnShelf(ids: number[], shelf: number) {
+	const db = new Database(dbPath);
+	try {
+		for (const id of ids)
+			db.prepare('INSERT INTO collection_series (collection_id, series_id) VALUES (?, ?)').run(
+				shelf,
+				id
+			);
+	} finally {
+		db.close();
+	}
+}
+/** A shelf holding only [ids], opened: its tiles are the grid's only ones, found by place, not title. */
+async function openShelfOf(page: Page, ids: number[], name: string) {
+	const shelf = shelfNamed(name);
+	putOnShelf(ids, shelf);
+	await page.goto(`/?shelf=c:${shelf}`);
+	await expect(page.locator('.grid .tile')).toHaveCount(ids.length);
+	// Hydrated before the first right-click: one before it opens nothing.
+	await page.waitForLoadState('networkidle');
+	return shelf;
+}
+/** The library's long-press sheet on the grid's only tile. */
+async function holdOnly(page: Page) {
+	const sheet = page.getByRole('dialog');
+	// A right-click before hydration opens nothing: asked again until it does.
+	await expect(async () => {
+		await page.locator('.grid .tile .open').first().click({ button: 'right' });
+		await expect(sheet.getByRole('switch')).toBeVisible({ timeout: 2_000 });
+	}).toPass({ timeout: 20_000 });
+	return sheet;
+}
+/**
+ * The [n]th visible novel in no Work, by id: the library draws each as a tile
+ * of its own (a Work's part is drawn as its Work), and no case above takes one.
+ */
+const looseNovel = (n: number) =>
+	sql<{ id: number }>(
+		`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind = 'novel'
+		AND s.id NOT IN (SELECT series_id FROM work_series) ORDER BY s.id LIMIT 1 OFFSET ?`,
+		n
+	)[0].id;
+/** The library's save actions, at `/`: [names] go unanswered until let go. */
+const libraryPost = (names: string) => (u: URL) =>
+	u.pathname === '/' && new RegExp(`^\\?/(${names})$`).test(u.search);
+
+test('the library sheet: a rating and FAV the workstation does not answer wait, drawn dashed, and are sent when it answers', async ({
+	page
+}) => {
+	const id = looseNovel(0);
+	const before = stored(id);
+	const rating = before.rating === 3 ? 5 : 3;
+	await openShelfOf(page, [id], 'Sheet rating');
+	const lose = libraryPost('rate|favourite');
+	await page.route(lose, (route) => route.abort());
+	const sheet = await holdOnly(page);
+	await sheet.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await expect(sheet.locator('.lab-top')).toHaveText('WAITING TO SEND');
+	await expect(sheet.getByRole('button', { name: `Rate ${rating} of 10` })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await sheet.getByRole('switch').click();
+	await expect(sheet.getByRole('switch')).toHaveAttribute(
+		'aria-checked',
+		String(!before.favourite)
+	);
+	await expect
+		.poll(async () => (await savesWaiting(page)).sort())
+		.toEqual([`save:fav:${id}`, `save:rating:${id}`]);
+	// The sheet stayed: no error page took the screen.
+	await expect(sheet).toBeVisible();
+	expect(stored(id)).toEqual(before);
+	await page.keyboard.press('Escape');
+	// The tile draws the same waiting values, under the same keys.
+	const tile = page.locator('.grid .tile').first();
+	await expect(tile.getByRole('img')).toHaveAttribute('aria-label', `Rated ${rating} of 10`);
+	await page.unroute(lose);
+	await expect
+		.poll(() => stored(id), { timeout: RETRY_MS * 2 })
+		.toEqual({ rating, favourite: before.favourite ? 0 : 1 });
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	await expect(saveBands(page)).toHaveCount(0);
+});
+
+test('the library sheet: a HIDE that waits takes the tile off at once, and the next open sends it after the app was closed', async ({
+	page,
+	context
+}) => {
+	const [id, beside] = [looseNovel(1), looseNovel(0)];
+	await openShelfOf(page, [id, beside], 'Sheet hide');
+	await page.route(libraryPost('hide'), (route) => route.abort());
+	// The first tile by the shelf's order: whichever it is, the other stays.
+	const tiles = page.locator('.grid .tile');
+	const sheet = await holdOnly(page);
+	const held = Number(
+		await sheet.locator('form[action="/?/hide"] input[name="id"]').getAttribute('value')
+	);
+	expect([id, beside]).toContain(held);
+	await sheet.getByRole('button', { name: 'HIDE', exact: true }).click();
+	await expect(sheet).toBeHidden();
+	await expect(tiles).toHaveCount(1);
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:hide:${held}`]);
+	expect(hiddenNow(held)).toBe(0);
+	await page.close();
+	const next = await context.newPage();
+	try {
+		await next.goto('/settings');
+		await expect.poll(() => hiddenNow(held), { timeout: RETRY_MS * 2 }).toBe(1);
+		await expect.poll(() => savesWaiting(next)).toEqual([]);
+		expect(hiddenNow(held === id ? beside : id)).toBe(0);
+	} finally {
+		setHidden(held, 0);
+	}
+});
+
+test('the bulk bar: + SHELF over two series waits as two saves, their chips dashed on the series screen until both are sent', async ({
+	page
+}) => {
+	const ids = [looseNovel(2), looseNovel(3)];
+	// Made before the page reads its shelves, so the picker lists it.
+	const to = shelfNamed('Bulk to');
+	await openShelfOf(page, ids, 'Bulk from');
+	const lose = (u: URL) =>
+		(u.pathname === '/' && u.search === '?/shelf') ||
+		(u.pathname.startsWith('/series/') && u.search === '?/shelf');
+	await page.route(lose, (route) => route.abort());
+	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+	for (const t of await page.locator('.grid .tile').all()) await t.click();
+	await expect(page.getByText('2 SELECTED')).toBeVisible();
+	await page.getByRole('button', { name: '+ SHELF', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Add to shelf' })
+		.getByRole('button', { name: 'BULK TO', exact: true })
+		.click();
+	await expect
+		.poll(async () => (await savesWaiting(page)).sort())
+		.toEqual(ids.map((id) => `save:shelf:${id}:${to}`).sort());
+	expect(ids.map((id) => onShelf(id, to))).toEqual([false, false]);
+	// Each its own one-series request, the chip's field: drawn on, dashed, on the series screen.
+	await openAdded(page, ids[1]);
+	await expect(chip(page, to)).toHaveAttribute('aria-pressed', 'true');
+	await expect(chip(page, to)).toHaveClass(/waits/);
+	await page.unroute(lose);
+	await expect
+		.poll(() => ids.map((id) => onShelf(id, to)), { timeout: RETRY_MS * 2 })
+		.toEqual([true, true]);
+	await expect(chip(page, to)).not.toHaveClass(/waits/);
+	await expect(chip(page, to)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the series screen: HIDE ALL n waits, leaves for the library, and a Work changed since is refused and told once', async ({
+	page
+}) => {
+	const id = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series ORDER BY work_id, position LIMIT 1'
+	)[0].id;
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/hideWork';
+	await page.route(lose, (route) => route.abort());
+	await page.goto(`/series/${id}`);
+	await aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+	await page
+		.getByRole('dialog', { name: 'Hide' })
+		.getByRole('button', { name: /^HIDE ALL/ })
+		.click();
+	await expect(page).toHaveURL(/\/$/);
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:hide:${id}`]);
+	expect(hiddenNow(id)).toBe(0);
+	// The Work was made again since: `?/hideWork` answers its `fail(400, { stale })`.
+	await page.unroute(lose);
+	let asked = 0;
+	await page.route(lose, (route) => {
+		asked++;
+		return route.fulfill({
+			json: { type: 'failure', status: 400, data: '[{"message":1,"stale":2},"STALE",true]' }
+		});
+	});
+	const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+	await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+		timeout: RETRY_MS * 2
+	});
+	expect(asked).toBe(1);
+	expect(hiddenNow(id)).toBe(0);
+	await told.getByRole('button', { name: 'OK' }).click();
+	await expect(told).toHaveCount(0);
+	await expect.poll(() => queued(page)).toEqual([]);
+	// Told once: nothing is asked again.
+	expect(asked).toBe(1);
+});
+
+test('the SHELVES sheet: a row and the band’s chip of one shelf replace each other, and only the last is sent', async ({
+	page
+}) => {
+	const id = ratedSolo(3);
+	const shelf = shelfNamed('Row and chip', true);
+	await openAdded(page, id);
+	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await page.route(lose, (route) => route.abort());
+	// The band's chip puts it on: waits.
+	await chip(page, shelf).click();
+	await expect(chip(page, shelf)).toHaveClass(/waits/);
+	// The sheet's row of the same shelf draws it, waiting, and takes it off.
+	await page.locator('.added-shelves').getByRole('button', { name: '+ NEW SHELF' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	const row = sheet.getByRole('checkbox', { name: /Row and chip/ });
+	await expect(row).toHaveAttribute('aria-checked', 'true');
+	await expect(row).toHaveClass(/waits/);
+	await row.click();
+	await expect(row).toHaveAttribute('aria-checked', 'false');
+	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+	// One item for the field, the row's: the chip's was taken back as it left.
+	await expect
+		.poll(async () =>
+			(await queued(page))
+				.filter((i) => i.key.startsWith('save:'))
+				.map((i) => [i.key, (i as unknown as { body: { on: string } }).body.on])
+		)
+		.toEqual([[`save:shelf:${id}:${shelf}`, '0']]);
+	const sent: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && lose(new URL(r.url()))) sent.push(r.postData() ?? '');
+	});
+	await page.unroute(lose);
+	await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+	expect(onShelf(id, shelf)).toBe(false);
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toMatch(/name="on"\r\n\r\n0/);
+	await expect(row).not.toHaveClass(/waits/);
+});
+
+// A list's STATUS: the TRACKING sheet's, one season at a time. The show and its
+// seasons' links are this file's own rows; the sign-in is a row too, and
+// TSUNDOKU_ANILIST=off keeps every send here from leaving the workstation.
+
+/** A show of two seasons, each linked to an entry of its own, signed in to AniList. */
+function linkedShow(): number {
+	const db = new Database(dbPath);
+	try {
+		const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+			.id;
+		const now = Date.now();
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library, cover_key)
+					VALUES (?, 'Queue Status Show', 'anime', 'aniyomi', 210, ?, ?, ?, 1, '')`
+				)
+				.run(root, now, now, `aniyomi:1:/queue-status-${now}`).lastInsertRowid
+		);
+		const put = db.prepare(
+			`INSERT INTO entries (series_id, position, label, season, episode_number, added_at, file, bytes, page_count, available, source_url)
+			VALUES (?, ?, ?, ?, ?, ?, '', 0, 0, 0, ?)`
+		);
+		const link = db.prepare(
+			`INSERT INTO series_season_links (series_id, season, part, anilist_id, via, title, linked_at, resolved_at, format, episodes)
+			VALUES (?, ?, 1, ?, 'pasted', ?, ?, ?, 'TV', 3)`
+		);
+		let position = 0;
+		for (const s of [1, 2]) {
+			for (let e = 1; e <= 3; e++)
+				put.run(id, ++position, `Episode ${e}`, s, e, now, `/q/${id}/${s}/${e}`);
+			link.run(id, s, 9900 + s, `Queue Status Show ${s}`, now, now);
+		}
+		db.prepare(
+			`INSERT OR REPLACE INTO tracker_accounts (service, user_id, user_name, access_token, signed_in_at)
+			VALUES ('anilist', '7', 'e2e', 'e2e-token', ?)`
+		).run(now);
+		return id;
+	} finally {
+		db.close();
+	}
+}
+function signOut() {
+	const db = new Database(dbPath);
+	try {
+		db.prepare(`DELETE FROM tracker_accounts WHERE service = 'anilist'`).run();
+	} finally {
+		db.close();
+	}
+}
+const statusWanted = (id: number) =>
+	sql<{ season: number; status: string }>(
+		'SELECT season, status FROM season_tracker_sends WHERE series_id = ? ORDER BY season',
+		id
+	);
+/** The TRACKING sheet on [season]'s tab, opened from the line being watched. */
+async function trackingOn(page: Page, id: number, season: number) {
+	await page.goto(`/series/${id}`);
+	await page
+		.locator('[data-row="lists"] [data-line="s1"]')
+		.getByRole('button', { name: 'EDIT' })
+		.click();
+	const sheet = page.getByRole('dialog', { name: 'Tracking' });
+	await sheet.locator('.tab', { hasText: `S${season}` }).click();
+	await expect(sheet.locator('.tab.on .no')).toHaveText(`S${season}`);
+	return sheet;
+}
+
+test('a list’s STATUS with nobody answering waits for its own season, and is sent to it', async ({
+	page
+}) => {
+	const id = linkedShow();
+	try {
+		const sheet = await trackingOn(page, id, 2);
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/tracking');
+		await page.route(lose, (route) => route.abort());
+		const done = sheet.getByRole('button', { name: 'COMPLETED', exact: true });
+		await done.click();
+		// Pressed and dashed: not stored yet.
+		await expect(done).toHaveAttribute('aria-pressed', 'true');
+		await expect(done).toHaveClass(/waits/);
+		await expect.poll(() => savesWaiting(page)).toEqual([`save:tracking:${id}:2`]);
+		await expect(saveBands(page).filter({ hasText: 'LIST STATUS NOT SAVED' })).toContainText(
+			'WAITS ON THIS DEVICE'
+		);
+		expect(statusWanted(id)).toEqual([]);
+		// S1's tab draws its own status, not the one waiting for S2.
+		await sheet.locator('.tab', { hasText: 'S1' }).click();
+		await expect(sheet.getByRole('button', { name: 'COMPLETED', exact: true })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		await page.unroute(lose);
+		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+		expect(statusWanted(id)).toEqual([{ season: 2, status: 'completed' }]);
+	} finally {
+		signOut();
+		setHidden(id, 1);
+	}
+});
+
+test('a list’s STATUS that waited for a series hidden since is refused and told, with no title', async ({
+	page
+}) => {
+	const id = linkedShow();
+	try {
+		const sheet = await trackingOn(page, id, 1);
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/tracking');
+		await page.route(lose, (route) => route.abort());
+		await sheet.getByRole('button', { name: 'ON HOLD', exact: true }).click();
+		await expect.poll(() => savesWaiting(page)).toEqual([`save:tracking:${id}:1`]);
+		setHidden(id, 1);
+		await page.unroute(lose);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		await expect(told).not.toContainText(/Queue Status Show/i);
+		expect(statusWanted(id)).toEqual([]);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect.poll(() => queued(page)).toEqual([]);
+	} finally {
+		signOut();
+		setHidden(id, 1);
+	}
+});
+
+// SETTINGS kept on the workstation: a library value, one item per value.
+
+const settingRow = (page: Page, label: string) =>
+	page.locator('.row', { has: page.locator('.label', { hasText: new RegExp(`^${label}$`) }) });
+const storedSetting = (key: string) =>
+	sql<{ value: string }>('SELECT value FROM settings WHERE key = ?', key)[0]?.value ?? null;
+function unsetSetting(key: string) {
+	const db = new Database(dbPath);
+	try {
+		db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+	} finally {
+		db.close();
+	}
+}
+const SET = (u: URL) => u.pathname === '/settings' && u.search.startsWith('?/set');
+
+test('a setting the workstation keeps waits with nobody answering, and a second tab sends it', async ({
+	page,
+	context
+}) => {
+	unsetSetting('anime_download_quality');
+	try {
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await expect(at.getByRole('button', { name: '1080P' })).toHaveAttribute('aria-pressed', 'true');
+		await page.route(SET, (route) => route.abort());
+		await at.getByRole('button', { name: '720P' }).click();
+		// Pressed and dashed: not stored yet.
+		await expect(at.getByRole('button', { name: '720P' })).toHaveAttribute('aria-pressed', 'true');
+		await expect(at.getByRole('button', { name: '720P' })).toHaveClass(/waits/);
+		await expect.poll(() => savesWaiting(page)).toEqual(['save:setting:dl.quality']);
+		await expect(saveBands(page).filter({ hasText: 'SETTING NOT SAVED' })).toContainText(
+			'WAITS ON THIS DEVICE'
+		);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		// Reloaded, the page draws what waits, not what is stored.
+		await page.reload();
+		await expect(settingRow(page, 'EPISODES AT').getByRole('button', { name: '720P' })).toHaveClass(
+			/waits/
+		);
+		// The other tab still reaches the workstation: its outbox sends it.
+		const other = await context.newPage();
+		await other.goto('/settings');
+		await expect
+			.poll(() => storedSetting('anime_download_quality'), { timeout: RETRY_MS * 2 })
+			.toMatch(/720/);
+		await expect(
+			settingRow(page, 'EPISODES AT').getByRole('button', { name: '720P' })
+		).not.toHaveClass(/waits/);
+		await expect(
+			settingRow(page, 'EPISODES AT').getByRole('button', { name: '720P' })
+		).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await other.close();
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('a setting refused after it waited is told on a band of its own, not as a series’ change', async ({
+	page
+}) => {
+	unsetSetting('anime_download_quality');
+	try {
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await page.route(SET, (route) => route.abort());
+		await at.getByRole('button', { name: '360P' }).click();
+		await expect.poll(() => savesWaiting(page)).toEqual(['save:setting:dl.quality']);
+		// The workstation answers the send with an action's fail(400).
+		await page.unroute(SET);
+		await page.route(SET, (route) =>
+			route.fulfill({
+				status: 200,
+				json: { type: 'failure', status: 400, data: '[{"message":1},"dl.quality can\'t be that"]' }
+			})
+		);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'SETTING NOT SAVED' });
+		await expect(told).toHaveText(/1 SETTING NOT SAVED · THE WORKSTATION REFUSED IT/, {
+			timeout: RETRY_MS * 2
+		});
+		await expect(saveBands(page).filter({ hasText: 'CHANGE NOT SAVED' })).toHaveCount(0);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		await expect(
+			settingRow(page, 'EPISODES AT').getByRole('button', { name: '1080P' })
+		).toHaveAttribute('aria-pressed', 'true');
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect(told).toHaveCount(0);
+		await expect.poll(() => queued(page)).toEqual([]);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('another device’s setting set from here waits with nobody answering, and goes to that device', async ({
+	page
+}) => {
+	const id = 'e2e0aaaa-0000-4000-8000-00000000cafe';
+	const db = new Database(dbPath);
+	try {
+		db.prepare(
+			`INSERT OR REPLACE INTO devices (id, kind, label, seen_at, settings) VALUES (?, 'phone', 'Queue Phone', ?, '{}')`
+		).run(id, Date.now());
+	} finally {
+		db.close();
+	}
+	const kept = () =>
+		JSON.parse(
+			sql<{ settings: string }>('SELECT settings FROM devices WHERE id = ?', id)[0].settings
+		) as Record<string, { v: unknown }>;
+	const DEVICE = (u: URL) => u.pathname === '/settings' && u.search.startsWith('?/device');
+	try {
+		await page.goto('/settings');
+		await page
+			.locator('.row.device', { has: page.locator('.name', { hasText: /^Queue Phone$/ }) })
+			.getByRole('button', { name: 'SHOW', exact: true })
+			.click();
+		await expect(page.locator('.topband.stays')).toBeVisible();
+		const spreads = settingRow(page, 'SPREADS');
+		await expect(spreads.getByRole('button', { name: 'OFF' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await page.route(DEVICE, (route) => route.abort());
+		await spreads.getByRole('button', { name: 'ON' }).click();
+		// That device's value, drawn pressed and dashed here; this device's own is untouched.
+		await expect(spreads.getByRole('button', { name: 'ON' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await expect(spreads.getByRole('button', { name: 'ON' })).toHaveClass(/waits/);
+		await expect
+			.poll(() => savesWaiting(page))
+			.toEqual([`save:setting:${id}:tsundoku.reader.spreads`]);
+		expect(kept()['tsundoku.reader.spreads']).toBeUndefined();
+		expect(await page.evaluate(() => localStorage.getItem('tsundoku.reader.spreads'))).not.toBe(
+			'true'
+		);
+		await page.unroute(DEVICE);
+		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+		expect(kept()['tsundoku.reader.spreads']?.v).toBe(true);
+		await expect(spreads.getByRole('button', { name: 'ON' })).not.toHaveClass(/waits/);
+		await expect(spreads.getByRole('button', { name: 'ON' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		const d = new Database(dbPath);
+		try {
+			d.prepare('DELETE FROM devices WHERE id = ?').run(id);
+		} finally {
+			d.close();
+		}
+	}
+});
+
+test('+ NEW SHELF with nobody answering, at each of its three doors, leaves nothing waiting and makes no shelf', async ({
+	page
+}) => {
+	const shelves = () => sql<{ n: number }>('SELECT COUNT(*) AS n FROM collections')[0].n;
+	const before = shelves();
+	const nameOf = (door: string) => `Never waits ${door}`;
+	const made = (door: string) =>
+		sql('SELECT 1 FROM collections WHERE name = ?', nameOf(door)).length > 0;
+	// The series screen: its band's + NEW SHELF opens the EDIT sheet on the name.
+	const id = ratedSolo(4);
+	await openAdded(page, id);
+	const series = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await page.route(series, (route) => route.abort());
+	await page.locator('.added-shelves').getByRole('button', { name: '+ NEW SHELF' }).click();
+	const edit = page.getByRole('dialog', { name: 'Shelves and tags' });
+	await edit.getByRole('textbox', { name: 'New shelf name' }).fill(nameOf('edit'));
+	const asked = page.waitForRequest((r) => r.method() === 'POST' && series(new URL(r.url())));
+	await edit.getByRole('button', { name: 'ADD' }).click();
+	await asked;
+	// It keeps its failure, as a press nobody answered does (SvelteKit's error
+	// page): settled, and not taken onto the outbox.
+	await expect(page.locator('section.error')).toBeVisible();
+	await page.unroute(series);
+	expect(await savesWaiting(page)).toEqual([]);
+	// The library's sheet: its + after the name.
+	const novel = looseNovel(2);
+	await openShelfOf(page, [novel], 'New shelf door');
+	const shelf = libraryPost('shelf');
+	await page.route(shelf, (route) => route.abort());
+	const sheet = await holdOnly(page);
+	await sheet.getByRole('button', { name: '+ ADD' }).click();
+	await sheet.getByRole('textbox', { name: 'New shelf name' }).fill(nameOf('sheet'));
+	const asked2 = page.waitForRequest((r) => r.method() === 'POST' && shelf(new URL(r.url())));
+	// Settled, it reads the sheet's series again: a press taken onto the outbox would not.
+	const reread = page.waitForRequest(
+		(r) => r.method() === 'GET' && new URL(r.url()).pathname === `/api/series/${novel}`
+	);
+	await sheet.locator('form.new-shelf').getByRole('button', { name: '+' }).click();
+	await asked2;
+	await reread;
+	await page.unroute(shelf);
+	expect(await savesWaiting(page)).toEqual([]);
+	// The library's own NEW SHELF sheet (`?new=shelf`).
+	const newShelf = libraryPost('newShelf');
+	await page.goto('/?new=shelf');
+	await page.route(newShelf, (route) => route.abort());
+	const own = page.getByRole('dialog', { name: 'New shelf' });
+	await own.getByRole('textbox', { name: 'Shelf name' }).fill(nameOf('library'));
+	const asked3 = page.waitForRequest((r) => r.method() === 'POST' && newShelf(new URL(r.url())));
+	await own.getByRole('textbox', { name: 'Shelf name' }).press('Enter');
+	await asked3;
+	await expect(page.locator('section.error')).toBeVisible();
+	await page.unroute(newShelf);
+	// Nothing waits, so nothing is sent at the next open: no shelf is made, at any door.
+	expect(await savesWaiting(page)).toEqual([]);
+	await page.goto('/settings');
+	await expect.poll(() => queued(page)).toEqual([]);
+	for (const door of ['edit', 'sheet', 'library']) expect(made(door)).toBe(false);
+	// The one shelf more is the one this case put the novel on, made on the file.
+	expect(shelves()).toBe(before + 1);
+});
+
+test('incognito, a setting the workstation keeps cannot wait: offline its rows dim and say so, and a press nobody answered leaves nothing and no error page', async ({
+	page,
+	context
+}) => {
+	unsetSetting('anime_download_quality');
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	try {
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await expect(at.getByRole('button', { name: '1080P' })).toHaveAttribute('aria-pressed', 'true');
+		// The workstation answers nothing: the press can't wait, and the page is not read again.
+		await page.route(SET, (route) => route.abort());
+		// The page's data too: a read of the page now would put the error page up.
+		const DATA = (u: URL) => u.pathname === '/settings/__data.json';
+		await page.route(DATA, (route) => route.abort());
+		const asked = page.waitForRequest((r) => r.method() === 'POST' && SET(new URL(r.url())));
+		await at.getByRole('button', { name: '720P' }).click();
+		await asked;
+		await expect(at.getByRole('button', { name: '720P' })).toBeVisible();
+		await expect(page.locator('section.error')).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		await page.unroute(SET);
+		await page.unroute(DATA);
+		// Offline, the rows that can't wait are dimmed, as before anything could wait.
+		await context.setOffline(true);
+		try {
+			await expect(page.locator('.topband')).toContainText(
+				"'S ROWS STILL CHANGE, AND REACH THE WORKSTATION WHEN IT'S BACK"
+			);
+			await expect(at).toHaveClass(/dim/);
+			await expect(at.locator('.scope .sa')).toHaveText('○ ALL DEVICES · NEEDS THE WORKSTATION');
+			await expect(at.getByRole('button', { name: '720P' })).toBeDisabled();
+		} finally {
+			await context.setOffline(false);
+		}
+	} finally {
+		await context.clearCookies({ name: 'tsundoku_incognito' });
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page', async ({
+	page,
+	context
+}) => {
+	const id = linkedShow();
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	try {
+		const sheet = await trackingOn(page, id, 2);
+		const done = sheet.getByRole('button', { name: 'COMPLETED', exact: true });
+		await expect(done).toBeEnabled();
+		// The workstation out: nothing may wait, so STATUS is off, as before anything could.
+		await context.setOffline(true);
+		try {
+			await expect(done).toBeDisabled();
+		} finally {
+			await context.setOffline(false);
+		}
+		await expect(done).toBeEnabled();
+		// Nobody answers the tap, nor a read of the page: it can't wait, and
+		// SvelteKit's `update` is not let put the error page up.
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/tracking');
+		const DATA = (u: URL) => u.pathname === `/series/${id}/__data.json`;
+		await page.route(lose, (route) => route.abort());
+		await page.route(DATA, (route) => route.abort());
+		const asked = page.waitForRequest((r) => r.method() === 'POST' && lose(new URL(r.url())));
+		const failed = page.waitForEvent('requestfailed', (r) => lose(new URL(r.url())));
+		await done.click();
+		await asked;
+		await failed;
+		await expect(sheet).toBeVisible();
+		await expect(done).toHaveAttribute('aria-pressed', 'false');
+		await expect(page.locator('section.error')).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(statusWanted(id)).toEqual([]);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await sheet.getByRole('button', { name: 'DONE' }).click();
+		// Offline, the line keeps no EDIT: OPEN ↗, as at the base.
+		await context.setOffline(true);
+		try {
+			const s1 = page.locator('[data-row="lists"] [data-line="s1"]');
+			await expect(s1.getByRole('link', { name: 'OPEN ↗' })).toBeVisible();
+			await expect(s1.getByRole('button', { name: 'EDIT' })).toHaveCount(0);
+		} finally {
+			await context.setOffline(false);
+		}
+		await expect(page.locator('section.error')).toHaveCount(0);
+	} finally {
+		await context.clearCookies({ name: 'tsundoku_incognito' });
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		signOut();
+		setHidden(id, 1);
+	}
+});
+
+test('the library sheet stays open when a waiting FAV is replaced with the workstation out, and only the last is sent', async ({
+	page
+}) => {
+	const id = looseNovel(0);
+	const db = new Database(dbPath);
+	try {
+		db.prepare('UPDATE series SET favourite = 0 WHERE id = ?').run(id);
+	} finally {
+		db.close();
+	}
+	await openShelfOf(page, [id], 'Fav twice');
+	const sheet = await holdOnly(page);
+	// Read with the workstation up; now it answers nothing, the sheet's read included.
+	const fav = libraryPost('favourite');
+	const READ = (u: URL) => u.pathname.startsWith('/api/series/');
+	await page.route(fav, (route) => route.abort());
+	await page.route(READ, (route) => route.abort());
+	const toggle = sheet.getByRole('switch');
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-checked', 'true');
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:fav:${id}`]);
+	// The second press takes the first item back as it leaves: the sheet must not read then.
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-checked', 'false');
+	await expect
+		.poll(async () =>
+			(await queued(page))
+				.filter((i) => i.key.startsWith('save:'))
+				.map((i) => [i.key, (i as unknown as { body: { on: string } }).body.on])
+		)
+		.toEqual([[`save:fav:${id}`, '0']]);
+	await expect(sheet).toBeVisible();
+	await expect(toggle).toBeVisible();
+	const sent: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && fav(new URL(r.url()))) sent.push(r.postData() ?? '');
+	});
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toMatch(/name="on"\r\n\r\n0/);
+	expect(stored(id).favourite).toBe(0);
+	await expect(sheet).toBeVisible();
 });

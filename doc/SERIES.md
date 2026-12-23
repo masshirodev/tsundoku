@@ -412,8 +412,10 @@ put the stored value back over the second tap. So saves are serialised by
   one drawn even after a reload (`saves.waitingValue`), and the band says it
   waits on this device; it goes, and the screen is read again, when the
   outbox says it went. A RETRY on a failure band that ends with no answer
-  turns the band into a waiting one. The rating label reads NOT SAVED while it
-  waits, as for a failure.
+  turns the band into a waiting one. The rating label reads WAITING TO SEND
+  while it waits, its blocks still drawn, and NOT SAVED only for a failure.
+  The EDIT sheet's SHELVES rows wait the same way, keyed as the band's chips
+  are, so a row and the chip of one shelf replace each other's item.
 
 The library tile's FAV and rating (`src/routes/+page.svelte`) run on the same
 queue, with the same `fav:<id>`/`rating:<id>` keys, so a tile tap and a
@@ -966,7 +968,7 @@ clears, are asked again as for any new link.
 | Wrong kind         | `LINKED TO THE WRONG KIND · NOTHING SENT`, `CHANGE SEARCHES ANILIST’S ANIME`; CHANGE as the accent, EDIT                                                                                                                                                                                             | series-lists-flow (hand-seeded link)                                        |
 | Hidden             | `HIDDEN SERIES ARE NEVER SEARCHED`, PASTE A LINK alone as the accent; linked, `NOTHING SENT · HIDDEN SERIES STAY OFF EVERY LIST`; with seasons the strip says `NOTHING SENT · HIDDEN` once                                                                                                           | series-lists-flow                                                           |
 | Never tracked      | `NOTHING SENT · ITS SOURCE IS NEVER TRACKED` on every line (AniList's, each season's, Ranobe's), and the strip says `NOTHING SENT · NEVER TRACKED`; no EDIT, TRY AGAIN or SIGN IN →, and an unlinked line keeps FIND, since a search is not a send                                                   | `browse-source-flags` (the switch, the screen), the unit spec (every shape) |
-| Offline            | the strip: `○ OFFLINE · CHANGES NEED THE WORKSTATION`; EDIT turns into OPEN ↗, every other cell dims, sends read `AS OF 14:20`                                                                                                                                                                       | series-lists-flow                                                           |
+| Offline            | the strip: `○ OFFLINE · STATUS WAITS ON THIS DEVICE · THE REST NEEDS THE WORKSTATION`; EDIT stays where STATUS may wait (it waits on the device; never with reveal or incognito on), else turns into OPEN ↗; every other cell dims, sends read `AS OF 14:20`                                         | series-lists-flow, highlights-queue-flow                                    |
 | Ranobe on a novel  | RNB first; the AniList line `COVER AND DETAILS · TRACKED ON RANOBE`                                                                                                                                                                                                                                  | ranobe-flow                                                                 |
 | Ranobe on an anime | one RNB line under the seasons, `RANOBE · ONE ENTRY FOR ALL 4 SEASONS`                                                                                                                                                                                                                               | series-layout (one season), the unit spec                                   |
 | Many seasons       | the fold, the watched season inverted, SHOW / HIDE                                                                                                                                                                                                                                                   | series-lists-flow                                                           |

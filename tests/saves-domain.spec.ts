@@ -1,5 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { formSave, postAction, saveAction, saves, type FailedSave } from '../src/lib/saves.svelte';
+import {
+	formSave,
+	formSaves,
+	postAction,
+	saveAction,
+	saveActions,
+	notHiding,
+	partsKnown,
+	saveKeys,
+	saves,
+	shelvesShown,
+	takenOff,
+	type FailedSave
+} from '../src/lib/saves.svelte';
 import {
 	flushOutbox,
 	useOutboxStore,
@@ -458,5 +471,182 @@ describe('saves that wait on the device', () => {
 		await vi.waitFor(() => expect(order).toEqual(['reload', 'done']));
 		expect(keys()).toEqual([]);
 		expect(saves.unsaved('fav:5')).toBe(false);
+	});
+
+	it('one builder makes every key, so each door of a field marks it alike', () => {
+		expect(saveKeys.rating(5)).toBe('rating:5');
+		expect(saveKeys.fav(5)).toBe('fav:5');
+		expect(saveKeys.shelf(5, 3)).toBe('shelf:5:3');
+		expect(saveKeys.hide(5)).toBe('hide:5');
+		expect(saveKeys.tracking(5, 2)).toBe('tracking:5:2');
+		// The series' one line, with no season: a season 0 is still a season.
+		expect(saveKeys.tracking(5, null)).toBe('tracking:5:all');
+		expect(saveKeys.tracking(5, undefined)).toBe('tracking:5:all');
+		expect(saveKeys.tracking(5, 0)).toBe('tracking:5:0');
+		expect(saveKeys.setting('anime.audio')).toBe('setting:anime.audio');
+		expect(saveKeys.deviceSetting('d1', 'reader.zoom')).toBe('setting:d1:reader.zoom');
+	});
+
+	it('the shelves drawn are the stored ones with each waiting shelf put on or taken off, for that series alone', async () => {
+		await queueSave('shelf:5:3', '/series/5?/shelf', { form: { collection: '3', on: '1' } }, {});
+		await queueSave('shelf:5:1', '/series/5?/shelf', { form: { collection: '1', on: '0' } }, {});
+		await queueSave('shelf:6:4', '/series/6?/shelf', { form: { collection: '4', on: '1' } }, {});
+		await saves.reread();
+		expect([...shelvesShown(5, [1, 2])].sort()).toEqual([2, 3]);
+		expect([...shelvesShown(6, [])]).toEqual([4]);
+		expect([...shelvesShown(7, [1])]).toEqual([1]);
+	});
+
+	it('a band rebuilt for a list’s status or a setting has words of its own, never a title', async () => {
+		await queueSave('tracking:5:all', '/series/5?/tracking', { form: { status: 'reading' } }, {});
+		await queueSave(
+			'setting:anime.audio',
+			'/settings?/set',
+			{ form: { id: 'anime.audio', v: '"ja"' } },
+			{}
+		);
+		await saves.reread();
+		const what = (k: string) => saves.bands.find((b) => b.key === k)?.what;
+		expect(what('tracking:5:all')).toBe('LIST STATUS NOT SAVED');
+		expect(what('setting:anime.audio')).toBe('SETTING NOT SAVED');
+	});
+
+	it('waits(key): read from the device, or this tab’s waiting band, never an answered failure', async () => {
+		expect(saves.waits('rating:5')).toBe(false);
+		saves.fail(failure('rating:5'));
+		expect(saves.waits('rating:5')).toBe(false);
+		saves.fail(failure('rating:5', { waits: true }));
+		expect(saves.waits('rating:5')).toBe(true);
+		saves.clear('rating:5');
+		await queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+		await saves.reread();
+		expect(saves.waits('rating:5')).toBe(true);
+	});
+
+	it('a press over several series posts once; with no answer it waits as one item each, or not at all', async () => {
+		const unanswered = { type: 'error', error: new TypeError('offline') } as const;
+		const item = (id: number, facts = {}) => ({
+			key: `hide:${id}`,
+			url: '/?/hideAll',
+			fields: { id: String(id) },
+			facts
+		});
+		expect(await formSaves(['hide:1', 'hide:2'])(unanswered, [item(1), item(2)])).toBe('queued');
+		expect(items.get('save:hide:1')).toMatchObject({ url: '/?/hideAll', body: { id: '1' } });
+		expect(items.get('save:hide:2')).toMatchObject({ url: '/?/hideAll', body: { id: '2' } });
+		expect(saves.waits('hide:2')).toBe(true);
+		// A newer press over one of them takes its waiting item back as it leaves.
+		expect(
+			await formSaves(['hide:2', 'hide:3'])({ type: 'success', status: 204 }, [item(2), item(3)])
+		).toBe(true);
+		expect([...items.keys()]).toEqual(['save:hide:1']);
+		// A hidden series among them: the whole press keeps its failure.
+		expect(
+			await formSaves(['hide:4', 'hide:5'])(unanswered, [item(4), item(5, { hidden: true })])
+		).toBe(false);
+		// Answered: the workstation speaking.
+		expect(await formSaves(['hide:6'])({ type: 'failure', status: 400 }, [item(6)])).toBe(false);
+		expect([...items.keys()]).toEqual(['save:hide:1']);
+	});
+
+	it('a settings press over several values posts once with every pair, and with no answer waits one value each', async () => {
+		const bodies: [string, string][][] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_url: string, init: RequestInit) => {
+				bodies.push([...(init.body as FormData)] as [string, string][]);
+				throw new TypeError('offline');
+			})
+		);
+		const pairs: [string, string][] = [
+			['id', 'a.one'],
+			['v', '1'],
+			['id', 'a.two'],
+			['v', '2']
+		];
+		const each = [
+			{ key: 'setting:a.one', url: '/settings?/set', fields: { id: 'a.one', v: '1' }, facts: {} },
+			{ key: 'setting:a.two', url: '/settings?/set', fields: { id: 'a.two', v: '2' }, facts: {} }
+		];
+		expect(await saveActions('/settings?/set', pairs, each)).toBe('queued');
+		expect(bodies).toEqual([pairs]);
+		expect(items.get('save:setting:a.one')).toMatchObject({ body: { id: 'a.one', v: '1' } });
+		expect(items.get('save:setting:a.two')).toMatchObject({ body: { id: 'a.two', v: '2' } });
+		// A reset of one is an id with no value, under the same key: it replaces the set.
+		expect(
+			await saveActions(
+				'/settings?/set',
+				[['id', 'a.one']],
+				[{ key: 'setting:a.one', url: '/settings?/set', fields: { id: 'a.one' }, facts: {} }]
+			)
+		).toBe('queued');
+		expect(items.get('save:setting:a.one')).toMatchObject({ body: { id: 'a.one' } });
+		// Incognito: nothing waits, and the caller is told nobody answered.
+		expect(
+			await saveActions(
+				'/settings?/set',
+				[['id', 'a.three']],
+				[
+					{
+						key: 'setting:a.three',
+						url: '/settings?/set',
+						fields: { id: 'a.three' },
+						facts: { incognito: true }
+					}
+				]
+			)
+		).toBe('lost');
+		// Answered: stored, and nothing waits for it any longer.
+		vi.stubGlobal('fetch', answers({ type: 'success', status: 204 }));
+		expect(await saveActions('/settings?/set', pairs, each)).toBe(true);
+		expect(items.size).toBe(0);
+	});
+
+	it('a refused setting is counted apart from a refused series’, and each band’s OK forgets only its own', async () => {
+		vi.stubGlobal('fetch', answers({ type: 'failure', status: 400, data: '[]' }));
+		await queueSave('setting:a.one', '/settings?/set', { form: { id: 'a.one', v: '1' } }, {});
+		await queueSave(
+			'setting:d1:a.two',
+			'/settings?/device',
+			{ form: { device: 'd1', key: 'a.two', v: '1' } },
+			{}
+		);
+		await queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+		await flushOutbox();
+		await saves.reread();
+		expect(saves.refusedSettings).toBe(2);
+		expect(saves.refused).toBe(1);
+		await saves.forgetRefused(true);
+		expect(saves.refusedSettings).toBe(0);
+		expect(saves.refused).toBe(1);
+		await saves.forgetRefused();
+		expect(saves.refused).toBe(0);
+		expect(items.size).toBe(0);
+	});
+
+	it('a waiting HIDE takes its series off what a page draws, with the parts of its Work, and TAKE OUT only the one', async () => {
+		const cards = [
+			{ id: 1, work: { id: 9 } },
+			{ id: 2, work: { id: 9 } },
+			{ id: 3 },
+			{ id: 4, tile: { parts: [{ seriesId: 5 }, { seriesId: 6 }] } },
+			{ id: 7 }
+		];
+		expect(partsKnown(cards, 1)).toEqual([1, 2]);
+		expect(partsKnown(cards, 5)).toEqual([5, 4, 6]);
+		expect(partsKnown(cards, 3)).toEqual([3]);
+		expect(notHiding(cards)).toBe(cards);
+		await queueSave('hide:1', '/?/hide', { form: { id: '1', on: '1' } }, {});
+		await queueSave('hide:5', '/?/hideAll', { form: { id: '5' } }, {});
+		await saves.reread();
+		expect(notHiding(cards).map((c) => c.id)).toEqual([3, 7]);
+		// TAKE OUT leaves the rest a Work, shown: only the series itself goes.
+		items.clear();
+		await queueSave('hide:2', '/series/2?/hidePart', { form: { id: '2' } }, {});
+		await queueSave('hide:6', '/?/hideParts', { form: { id: '6' } }, {});
+		await saves.reread();
+		expect([...takenOff(cards).series].sort()).toEqual([2, 6]);
+		expect([...takenOff(cards).works]).toEqual([]);
+		expect(notHiding(cards).map((c) => c.id)).toEqual([1, 3, 4, 7]);
 	});
 });

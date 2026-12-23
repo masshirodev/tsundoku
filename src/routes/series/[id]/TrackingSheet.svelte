@@ -1,5 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { resolve } from '$app/paths';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import { mayLeave, type PrivacyFacts } from '$lib/cache/privacy';
+	import { formSave, saveKeys, saves } from '$lib/saves.svelte';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { anilistUrl, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
 	import { kindUnit } from '$lib/library/kinds';
@@ -32,6 +36,12 @@
 	 * On Ranobe's line it is the same sheet without STATUS to set: Ranobe works
 	 * the status out from the reads, and the RATING row and FAV are what it gets.
 	 *
+	 * STATUS is a save of the device's outbox (doc/OFFLINE.md, "Saves on it"):
+	 * `tracking:<series>:<season|all>`, posted to `?/tracking`. On the
+	 * self-hosted app one that got no answer waits on the device, drawn pressed
+	 * and dashed, so STATUS stays live with the workstation out; the rest of
+	 * the sheet still needs it.
+	 *
 	 * OPEN ↗ needs the entry's own kind: a linked anime's entries are AniList's
 	 * and MAL's `/anime/` ones, and `/manga/23` is another work.
 	 */
@@ -46,6 +56,7 @@
 		seriesId,
 		linksHref,
 		offline = false,
+		facts: saveFacts = () => ({ hidden: true, reveal: false, incognito: false }),
 		onclose
 	}: {
 		open: boolean;
@@ -62,6 +73,8 @@
 		seriesId: number;
 		linksHref: string;
 		offline?: boolean;
+		/** Who may leave a STATUS waiting on this device; without it none waits. */
+		facts?: () => PrivacyFacts;
 		onclose: () => void;
 	} = $props();
 
@@ -172,7 +185,33 @@
 			.map((f) => SERVICE_NAME[f.service])
 			.join(' AND ')
 	);
-	const status = $derived(listState(facts)?.status ?? null);
+	const statusKey = $derived(saveKeys.tracking(seriesId, anime ? seasonNo : null));
+	const statusWaits = $derived(saves.waitingValue(statusKey)?.status ?? null);
+	const status = $derived(statusWaits ?? listState(facts)?.status ?? null);
+	/** Offline, STATUS is live only where it may wait: never with reveal or incognito on. */
+	const statusOff = $derived(offline && !mayLeave(saveFacts()));
+	/**
+	 * Settled before `update`, which would put the error page up for a POST
+	 * nobody answered; one that waits skips it, and the waiting status is
+	 * drawn from the device.
+	 */
+	const statusSent: SubmitFunction = ({ formData }) => {
+		const fields: Record<string, string> = { status: String(formData.get('status') ?? '') };
+		for (const k of ['season', 'part'] as const) {
+			const v = formData.get(k);
+			if (v !== null) fields[k] = String(v);
+		}
+		const url = `${resolve('/series/[id]', { id: String(seriesId) })}?/tracking`;
+		const asked = saveFacts();
+		const settle = formSave(statusKey);
+		return async ({ result, update }) => {
+			if ((await settle(result, url, fields, asked)) === 'queued') return;
+			// Nobody answered and it could not wait: `update` would put the error
+			// page up over the series screen. The stored status stays drawn.
+			if (result.type === 'error' && result.status === undefined) return;
+			await update();
+		};
+	};
 	/** "EP." on an anime's season, "CH." on a comic: the registry's unit. */
 	const unit = $derived(`${kindUnit(anime ? kind : (link?.linked?.kind ?? kind)).short}.`);
 	const rows = $derived(
@@ -395,7 +434,7 @@
 				<div class="r">{signed ? `GOES TO ${signed} · A TAP SENDS IT` : 'NOTHING SIGNED IN'}</div>
 			</div>
 			{#if signed}
-				<form method="POST" action="?/tracking" use:enhance class="sts">
+				<form method="POST" action="?/tracking" use:enhance={statusSent} class="sts">
 					{#if anime && seasonNo !== null}
 						<!-- One season's entry, named even when it is the only one: a part's
 						     send must not reach its sibling. -->
@@ -408,8 +447,9 @@
 							class="st"
 							name="status"
 							value={s}
-							disabled={offline}
+							disabled={statusOff}
 							class:on={s === status}
+							class:waits={s === statusWaits}
 							aria-pressed={s === status}>{statusLabel(s, anime)}</button
 						>
 					{/each}
@@ -660,6 +700,11 @@
 	.st:disabled {
 		opacity: 0.35;
 		cursor: default;
+	}
+	/* Waiting on the device: pressed, and dashed, Index's "not stored yet". */
+	.st.waits {
+		outline: 1px dashed var(--text-inverse);
+		outline-offset: -5px;
 	}
 	.pr {
 		display: flex;

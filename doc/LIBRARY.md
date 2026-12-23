@@ -728,6 +728,47 @@ long-press sheet's SHELVES row. **+ ADD** in that row expands the shelves the
 series is not on as outlined chips, plus a field for a new shelf, in the same
 chip idiom.
 
+### The sheet and the bulk bar, with nobody answering
+
+On the self-hosted app the long-press sheet's rating, FAV, shelf chips and
+HIDE, the bulk bar's + SHELF, and its HIDE ALL and TAKE OUT (the HIDE sheet a
+selection that touches a Work asks with) wait on the device when their POST
+gets no answer ([`OFFLINE.md`](OFFLINE.md), "Saves on it"), under the tile's
+and the series screen's keys, so a change made at one door replaces one
+waiting from another.
+
+- **The sheet** draws what waits over what it read: the rating with WAITING
+  TO SEND and its blocks in the dashed outline, the FAV switch outlined, a
+  shelf chip dashed. Each press is settled before SvelteKit's `update`, which
+  would put the error page up for a POST nobody answered. When a value of the
+  series that waited is sent or refused (the outbox says so, here or in
+  another tab), the sheet reads the series again; a read that fails then
+  keeps what it showed and stays open. A newer press of a waiting field takes
+  the older item off the device as it leaves, and that is not a send: the
+  sheet reads nothing then, so FAV on and off with the workstation out leaves
+  it open, with the last value waiting.
+  The sheet opens only when its read of `/api/series/N` answers, which the
+  device does not keep, so offline it does not open at all: its saves wait
+  only when the device thought the workstation was there.
+- **A HIDE that waits takes the series off at once**, as one that answered
+  does: its kept copies go, with every part of its Work the page knows (a
+  part's HIDE hides the Work whole), a band about it drops the name, the
+  sheet closes, and the library and the search stop drawing it
+  (`notHiding`, `takenOff` in `saves.svelte.ts`), with the Work's tile or row
+  for a HIDE that takes the Work. A TAKE OUT leaves the rest a Work, drawn.
+  The shelves' and tiles' counts stay those of the last copy until the screen
+  is read again.
+- **The bulk bar** still posts once. With no answer, + SHELF becomes one
+  waiting chip per series (`shelf:<series>:<shelf>`, `on` said), and HIDE ALL
+  or TAKE OUT one `hide:<series>` each, all or none: a hidden series among the
+  selection keeps the whole press's failure. The bar's sheet closes and the
+  page is not read again, since with nobody answering that read would put the
+  error page up; SELECT stays on until it is ended. BROWSE's ADD band, which
+  mounts the same shelf picker, gives it no `waits`, so a press there with no
+  answer keeps its failure.
+- **+ NEW SHELF** in the sheet never waits: it makes a shelf, and keeps its
+  failure.
+
 ## REFRESH a selection
 
 The bulk bar's REFRESH cell is the series screen's REFRESH over many series at
@@ -1477,6 +1518,10 @@ THE CLOUD · 4.2 GB`; [`WEB-CLOUD.md`](WEB-CLOUD.md), "The scan").
   (69.2 px) by 20.8 / 27.8 px, at 1024 px (82.9 px) by 7.1 / 14.1 px
   ("Grouped series"). A third, shorter form or another place for FAV is the
   owner's to choose; until then those widths are pinned as they are.
+- **The bulk bar's plain HIDE, its rating and its other cells post `?/bulk`,
+  which does not wait**: a press over a selection touching no Work, with
+  nobody answering, keeps its failure ([`OFFLINE.md`](OFFLINE.md),
+  "Limits"). Only the HIDE sheet's HIDE ALL and TAKE OUT and + SHELF wait.
 - **TAG in the bulk bar is disabled.** Tags are edited one series at a time, on
   the series screen; there is no bulk tag editor.
 - **No list view.** The grid is the only layout.

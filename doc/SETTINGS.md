@@ -473,10 +473,37 @@ does: [`OFFLINE.md`](OFFLINE.md), "Kept on the phone". A link to `#s-phone`
 
 ## Offline
 
-A band says ○ OFFLINE. ALL DEVICES and DEFAULT rows dim to 0.4, their scope
-cell says ○ NEEDS THE WORKSTATION, and their controls are disabled. This
-device's rows still change: they're kept here and sent when the
-workstation is back.
+A band says ○ OFFLINE, and that every row still changes. This device's rows
+are kept here, as they always are. An ALL DEVICES or DEFAULT row, and any row
+of another device shown with SHOW, is kept on the workstation: its scope cell
+says ○ ALL DEVICES · WAITS HERE FOR THE WORKSTATION (or ○ DEFAULT · …), and a
+change made to it waits on this device's outbox ([`OFFLINE.md`](OFFLINE.md),
+"Saves on it"), sent when the workstation answers.
+
+- **One item per value**, keyed `setting:<id>` for the library's
+  (`/settings?/set`; a reset is the id with no value) and
+  `setting:<device>:<key>` for another device's (`/settings?/device`, the
+  whole key, so a field set while another of its key waits keeps the waiting
+  one). A RESET SECTION that got no answer becomes an item per value, and
+  waits whole or not at all.
+- **The page draws what waits**: `values` lays the waiting values over the
+  stored ones, so the segment shows pressed and dashed (Index's "not stored
+  yet"), RESET and a second step start from it, and a reload draws it again.
+  It goes when the outbox says it went, in this tab or another.
+- **Refused** (a value the workstation won't take, a device gone): a band of
+  its own, **1 SETTING NOT SAVED · THE WORKSTATION REFUSED IT**, apart from the
+  series' changes; its OK forgets only the settings. The row then draws what
+  is stored.
+- **Still needs the workstation**: N SERIES DIFFER → and its CLEAR (they are
+  hidden offline), START FROM, SHOW on another device, and the accounts.
+- **Reveal and incognito keep nothing waiting** (`mayLeave`), so with either
+  on the page asks before it draws: offline, ALL DEVICES and DEFAULT rows dim
+  and their controls are disabled, as before anything could wait; their scope
+  cell says ○ ALL DEVICES · NEEDS THE WORKSTATION (or ○ DEFAULT · …), and the
+  band that only this device's rows still change. A press the workstation
+  never answered (offline not yet noticed) is not read again: with nobody
+  answering that read would put the error page up; the stored value stays
+  drawn (`saveActions` answers `'lost'`).
 
 In the web edition and on THIS PHONE the server is in the browser, so with no
 network there is no band and every row still saves ([`OFFLINE.md`](OFFLINE.md), "Two

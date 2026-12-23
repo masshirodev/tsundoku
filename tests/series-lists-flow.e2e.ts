@@ -339,7 +339,7 @@ test('EDIT opens the sheet on the entry, and its STATUS sends at once', async ({
 	await expect(line(page, 'anilist').locator('.s .l').first()).toHaveText('COMPLETED · CH. 3');
 });
 
-test('offline: EDIT turns into OPEN ↗, every other cell dims, and the strip says why', async ({
+test('offline: EDIT stays for a STATUS that can wait, every other cell dims, and the strip says why', async ({
 	page,
 	context
 }) => {
@@ -348,16 +348,20 @@ test('offline: EDIT turns into OPEN ↗, every other cell dims, and the strip sa
 	await context.setOffline(true);
 	try {
 		await expect(lists(page).locator('.strip .note')).toHaveText(
-			'○ OFFLINE · CHANGES NEED THE WORKSTATION'
+			'○ OFFLINE · STATUS WAITS ON THIS DEVICE · THE REST NEEDS THE WORKSTATION'
 		);
 		const a = line(page, 'anilist');
-		await expect(a.getByRole('button', { name: 'EDIT' })).toHaveCount(0);
-		await expect(a.getByRole('link', { name: 'OPEN ↗' })).toHaveAttribute(
-			'href',
-			'https://anilist.co/manga/7701'
-		);
+		// Signed in to AniList: the sheet's STATUS waits on the device, so EDIT stays.
+		await expect(a.getByRole('link', { name: 'OPEN ↗' })).toHaveCount(0);
 		// What was sent is said as of when, not how long ago.
 		await expect(a.locator('.s .r')).toHaveText(/^AS OF \d\d:\d\d$/);
+		await a.getByRole('button', { name: 'EDIT' }).click();
+		const sheet = sheetOf(page);
+		// STATUS stays live; what needs the workstation in the sheet dims.
+		for (const s of ['READING', 'COMPLETED'])
+			await expect(sheet.getByRole('button', { name: s, exact: true })).toBeEnabled();
+		await expect(sheet.locator('.c.dim', { hasText: 'UNLINK' })).toBeVisible();
+		await sheet.getByRole('button', { name: 'DONE' }).click();
 	} finally {
 		await context.setOffline(false);
 	}

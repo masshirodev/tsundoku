@@ -5,11 +5,20 @@
 	import { count } from '$lib/library/labels';
 	import type { Shelf } from '$lib/library/types';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
+	import { formSave, saveKeys, saves, shelvesShown } from '$lib/saves.svelte';
 
 	/**
 	 * SHELVES & TAGS: one sheet for both. Shelves are toggles in the user's
 	 * order. Tags are typed as `namespace:value`, and suggestions come from
 	 * existing tags so imports do not multiply spellings.
+	 *
+	 * A SHELVES row is the band's chip of the same shelf (doc/OFFLINE.md,
+	 * "Saves on it"): `shelf:<series>:<shelf>`, posted to the same address. On
+	 * the self-hosted app one that got no answer waits on the device, drawn
+	 * dashed, and a chip and a row of one shelf replace each other. + NEW
+	 * SHELF and the tags never wait.
 	 */
 	let {
 		open,
@@ -41,9 +50,31 @@
 	type Suggestion = SeriesTag & { count: number; onThis: boolean };
 
 	const collections = $derived(shelves.filter((s) => s.kind === 'collection'));
-	const onCount = $derived(
-		collections.filter((c) => series.collections.includes(Number(c.key.slice(2)))).length
-	);
+	/** The shelves drawn on: the stored ones, with each waiting on the device over them. */
+	const shownOn = $derived(shelvesShown(series.id, series.collections));
+	const onCount = $derived(collections.filter((c) => shownOn.has(Number(c.key.slice(2)))).length);
+
+	/**
+	 * A SHELVES row: settled before `update`, which would put the error page
+	 * up for a POST nobody answered; one that waits skips it, and the row draws
+	 * the waiting state from the device.
+	 */
+	const shelved =
+		(collection: string): SubmitFunction =>
+		({ formData }) => {
+			const fields = { collection, on: formData.get('on') === '1' ? '1' : '0' };
+			const url = `${resolve('/series/[id]', { id: String(series.id) })}?/shelf`;
+			const asked = {
+				hidden: series.hidden,
+				reveal: page.data.reveal === true,
+				incognito: page.data.incognito === true
+			};
+			const settle = formSave(saveKeys.shelf(series.id, collection));
+			return async ({ result, update }) => {
+				if ((await settle(result, url, fields, asked)) === 'queued') return;
+				await settled(update);
+			};
+		};
 
 	let naming = $state(false);
 	// Each opening starts as the way it was opened asks: the band's + NEW SHELF
@@ -99,14 +130,16 @@
 		(e.currentTarget as HTMLInputElement).form?.requestSubmit();
 	}
 
+	async function settled(update: (o: { reset: boolean }) => Promise<void>) {
+		await update({ reset: false });
+		tagText = '';
+		newShelf = '';
+		naming = false;
+	}
 	const reset: SubmitFunction =
 		() =>
-		async ({ update }) => {
-			await update({ reset: false });
-			tagText = '';
-			newShelf = '';
-			naming = false;
-		};
+		({ update }) =>
+			settled(update);
 </script>
 
 <Sheet {open} {onclose} label={book ? 'Book tags' : 'Shelves and tags'}>
@@ -120,12 +153,18 @@
 		<div class="label"><span>SHELVES</span><span>IN {onCount} · YOUR ORDER</span></div>
 		<ul class="shelves">
 			{#each collections as c (c.key)}
-				{@const on = series.collections.includes(Number(c.key.slice(2)))}
+				{@const on = shownOn.has(Number(c.key.slice(2)))}
 				<li>
-					<form method="POST" action="?/shelf" use:enhance={reset}>
+					<form method="POST" action="?/shelf" use:enhance={shelved(c.key.slice(2))}>
 						<input type="hidden" name="collection" value={c.key.slice(2)} />
 						<input type="hidden" name="on" value={on ? '0' : '1'} />
-						<button type="submit" class="shelf" role="checkbox" aria-checked={on}>
+						<button
+							type="submit"
+							class="shelf"
+							class:waits={saves.waiting.has(saveKeys.shelf(series.id, c.key.slice(2)))}
+							role="checkbox"
+							aria-checked={on}
+						>
 							<span class="box" class:on>{on ? '✓' : ''}</span>
 							<span class="name">{c.name}</span>
 							<span class="n">{count(c.count)}</span>
@@ -292,6 +331,14 @@
 	.box.on {
 		border-color: var(--accent);
 		background: var(--accent);
+	}
+	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as the band's chip. */
+	.shelf.waits .box {
+		border-style: dashed;
+	}
+	.shelf.waits .box.on {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: 2px;
 	}
 	.name {
 		flex: 1;

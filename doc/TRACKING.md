@@ -304,6 +304,21 @@ UNLINK), then STATUS, which it sets for both catalogues at once.
 A tap sends it; DONE only closes. It has no SCORE row: the score is
 the rating, sent when the rating is set. AniList gets it as `scoreRaw` (its 100) whatever score format the account shows, and unrated clears it (0 on both).
 
+**STATUS with the workstation out of reach.** On the self-hosted app a STATUS
+tap that got no answer waits on the device's outbox
+([`OFFLINE.md`](OFFLINE.md), "Saves on it"), keyed
+`tracking:<series>:<season>` (`all` on a comic), so a season's waits for that
+season alone and a later tap on the same tab replaces it. It is drawn pressed
+and dashed until the outbox sends it to `?/tracking` with its season and part,
+as the tap would have; the workstation then sends it on to the catalogues
+as it does any STATUS. A series hidden or deleted since answers 404: refused,
+told with no title. So offline, a line whose STATUS may wait (linked,
+tracked, signed in to a list) keeps EDIT; the rest of the sheet (CHANGE,
+UNLINK, FIND) still needs the workstation. With reveal or incognito on
+nothing waits on the device (`mayLeave`): offline the line offers OPEN ↗, a
+sheet already open draws STATUS off, and a tap the workstation never answered
+leaves the stored status drawn (no error page over the screen).
+
 ## The screens
 
 - **SETTINGS**: per catalogue, who's signed in and one line:
