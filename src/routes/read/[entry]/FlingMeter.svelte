@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A temporary measuring overlay for the vertical strip on a phone, where a
@@ -96,10 +97,12 @@
 </script>
 
 <div class="meter" aria-hidden="true">
-	<div class="h">ANGLE · FINGER · SPEED · GLIDE · DPR {devicePixelRatio}</div>
+	<div class="h">{m.reader_image_fling_head({ dpr: String(devicePixelRatio) })}</div>
 	{#each flicks as f (f.id)}
 		<div class:boost={f.boost}>
-			{f.angle}° · {f.finger}px · {f.speed}px/ms · {f.glide ?? '…'}px{f.boost ? ' · BOOST' : ''}
+			{f.angle}° · {f.finger}px · {f.speed}px/ms · {f.glide ?? '…'}px{f.boost
+				? ` · ${m.reader_image_fling_boost()}`
+				: ''}
 		</div>
 	{/each}
 </div>

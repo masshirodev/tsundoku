@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { expect, test } from './fixtures';
+import { expect, readerReady, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
 
 /**
@@ -493,5 +493,76 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			if (words.length) left[id] = words;
 		}
 		expect(left).toEqual({});
+	});
+
+	test('the image reader: its bars, its READING sheet and its end page', async ({
+		page,
+		baseURL
+	}) => {
+		// Read, never changed: the first visible manga's first chapter.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const entry = (
+			db
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'manga'
+					ORDER BY s.id, e.position LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		// The series' own data: its title and the chapters' in the bar, the end
+		// page's next chapter and its title line.
+		const hide = ['.where .title', '.end .next-title', '.end .title', '.end h1', '.end h2'];
+		/** What the reader draws in [lang]: the bars, READING, then the end page. */
+		const drawn = async (lang: 'en' | 'pt-BR') => {
+			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+			await page.goto(`/read/${entry}?p=1`);
+			await readerReady(page);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+			await page.waitForLoadState('networkidle');
+			await page.addStyleTag({ content: `${hide.join(', ')} { display: none !important; }` });
+			const bars = page.locator('[data-reader-bar]');
+			await expect(async () => {
+				if (!(await bars.count())) await page.keyboard.press('Escape');
+				await expect(bars).toHaveCount(2, { timeout: 1_000 });
+			}).toPass();
+			let text = (await bars.allInnerTexts()).join('\n');
+			await page.locator('[data-reader-bar] .cell.grow').click();
+			const sheet = page.getByRole('dialog');
+			await expect(sheet).toBeVisible();
+			text += '\n' + (await sheet.innerText());
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+			await page.goto(`/read/${entry}?p=last`);
+			await readerReady(page);
+			await page.waitForLoadState('networkidle');
+			await page.addStyleTag({ content: `${hide.join(', ')} { display: none !important; }` });
+			const end = page.locator('[data-end-page]');
+			const vp = page.viewportSize()!;
+			await expect(async () => {
+				// A manga reads right to left: forward is a tap on the left.
+				if (!(await end.isVisible())) await page.touchscreen.tap(vp.width * 0.05, vp.height / 2);
+				await expect(end).toBeVisible({ timeout: 2_000 });
+			}).toPass();
+			text += '\n' + (await end.innerText());
+			return { text, words: new Set(text.match(/\p{L}{4,}/gu) ?? []) };
+		};
+		const en = await drawn('en');
+		const pt = await drawn('pt-BR');
+		// The Portuguese is drawn at all: READING's head.
+		expect(pt.text).toContain('LEITURA');
+		expect(en.text).toContain('READING');
+		const allow = {
+			...SHARED,
+			MANGA: 'a kind, the same word',
+			ONLINE: 'the glossary keeps it',
+			OFFLINE: 'the glossary keeps it',
+			VERTICAL: 'SETTINGS’ own word, the same in Portuguese',
+			ZOOM: 'SETTINGS’ own word, the same in Portuguese'
+		};
+		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
+		expect(left).toEqual([]);
 	});
 });

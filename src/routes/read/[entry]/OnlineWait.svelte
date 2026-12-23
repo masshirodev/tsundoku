@@ -9,6 +9,8 @@
 	import { SiteCheck } from '$lib/site-check.svelte';
 	import { challengeScale } from '$lib/library/player';
 	import { offline } from '$lib/offline.svelte';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * A chapter read online, before its pages arrive or when its source won't
@@ -56,7 +58,7 @@
 		await invalidateAll();
 	}
 
-	const name = $derived((source?.name ?? 'THE SOURCE').toUpperCase());
+	const name = $derived((source?.name ?? m.series_move_the_source()).toUpperCase());
 	const phase = $derived(
 		!offline.online
 			? 'offline'
@@ -80,24 +82,26 @@
 	<div class="imid">
 		<div class="kick">
 			<div>{entryName.toUpperCase()}</div>
-			<div>{phase === 'challenge' || phase === 'still' ? `${name} · FIRST CALL` : name}</div>
+			<div>
+				{phase === 'challenge' || phase === 'still' ? m.reader_wait_first_call({ name }) : name}
+			</div>
 		</div>
 		<div class="rule" class:ink={phase === 'asking' || phase === 'challenge'}></div>
 		<div class="what">
 			<div class="label">
 				{phase === 'offline'
-					? '○ ONLINE ONLY'
+					? m.series_list_online_only()
 					: phase === 'asking'
-						? 'ASKING THE SOURCE'
+						? m.series_move_asking_source()
 						: phase === 'challenge'
 							? checking(editionHere())
 							: phase === 'still'
-								? 'STILL ASKING'
+								? m.reader_wait_still_asking()
 								: phase === 'slow'
-									? 'THE SOURCE ASKED TO SLOW DOWN'
+									? m.reader_wait_slow_down()
 									: phase === 'engine'
-										? 'SOURCES NOT ANSWERING'
-										: 'THE SOURCE DID NOT ANSWER'}
+										? m.reader_wait_sources_not_answering()
+										: m.reader_wait_did_not_answer()}
 			</div>
 			<div
 				class="big"
@@ -107,11 +111,11 @@
 			</div>
 			<div class="tag">
 				{phase === 'asking'
-					? `${waited} S · USUALLY A FEW SECONDS`
+					? m.series_move_wait_seconds({ n: num(waited) })
 					: phase === 'challenge' || phase === 'still'
-						? 'THE FIRST CALL OF THE DAY TAKES 20–45 S · THEN SECONDS'
+						? m.reader_wait_first_call_takes()
 						: phase === 'slow'
-							? `ASKING AGAIN IN ${countdown} S`
+							? m.reader_wait_again_in({ n: num(countdown) })
 							: phase === 'engine'
 								? enginePartLine(editionHere())
 								: phase === 'failed'
@@ -129,37 +133,39 @@
 				></div>
 				<div class="done" style:width="{scale.at * 100}%"></div>
 				<div class="mark" style:left="{scale.at * 100}%"></div>
-				<div class="now" style:left="{scale.at * 100}%">{waited} S</div>
+				<div class="now" style:left="{scale.at * 100}%">
+					{m.reader_wait_seconds({ n: num(waited) })}
+				</div>
 				<div class="n0">0</div>
 				<div class="n20" style:left="{scale.from * 100}%">20</div>
 				<div class="n45" style:left="{scale.to * 100}%">45</div>
-				<div class="n60">60 S</div>
+				<div class="n60">{m.reader_wait_seconds({ n: num(60) })}</div>
 			</div>
 			<div class="prose">
-				{source?.name} checks a new visitor before it answers. Once it has, its chapters open in seconds
-				{checkHolds(editionHere())}.
+				{m.reader_wait_checks({ name: source?.name ?? '', holds: checkHolds(editionHere()) })}
 			</div>
 		{:else if phase === 'slow'}
 			<div class="prose">
-				{source?.name} limits how often it's asked. The chapter opens by itself once the wait is over.
+				{m.reader_wait_limits({ name: source?.name ?? '' })}
 			</div>
 		{:else if phase === 'failed' || phase === 'engine'}
 			<div class="prose">
-				Downloaded chapters still open. Online chapters wait until the source answers again.
+				{m.reader_wait_downloaded_still_open()}
 			</div>
 		{:else if phase === 'offline'}
 			<div class="prose">
-				{entryName} is read from the source, and nothing of it is kept on this device. {thisOpensOnce(
-					editionHere()
-				)}
+				{m.reader_wait_read_from_source({ name: entryName })}
+				{thisOpensOnce(editionHere())}
 			</div>
 		{/if}
 	</div>
 	<div class="acts">
 		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
-		<a href={seriesHref} use:backLink>← <span data-back-word>SERIES</span></a>
+		<a href={seriesHref} use:backLink={{ back: m.name_back() }}
+			>← <span data-back-word>{m.links_back_series()}</span></a
+		>
 		{#if phase === 'failed' || phase === 'engine' || phase === 'still'}
-			<button type="button" class="acc" onclick={again}>TRY AGAIN</button>
+			<button type="button" class="acc" onclick={again}>{m.reader_wait_try_again()}</button>
 		{/if}
 	</div>
 </div>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { leave } from '$lib/motion';
+	import { m } from '$lib/paraglide/messages';
 	/**
 	 * A code listing or a table on its own (Index Text Reader 1e, wideOpen):
 	 * full width, margins gone, panned by dragging here -- in the column a
@@ -30,7 +31,7 @@
 
 <div class="view appear" out:leave role="dialog" aria-label={title}>
 	<div class="head">
-		<button type="button" class="x" aria-label="Close" onclick={onclose}>✕</button>
+		<button type="button" class="x" aria-label={m.chrome_close()} onclick={onclose}>✕</button>
 		<div class="names">
 			<div class="title">{title}</div>
 			<div class="meta">{meta}</div>
@@ -42,7 +43,7 @@
 		{@html html}
 	</div>
 	<div class="foot">
-		<div class="pan">← PAN →</div>
+		<div class="pan">{m.reader_image_pan()}</div>
 		<div class="track"><div style:left="{left * 100}%" style:width="{shown * 100}%"></div></div>
 	</div>
 </div>

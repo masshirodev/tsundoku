@@ -6,6 +6,8 @@
 	import { stripSlotAt, stripSlotAtMiddle } from '$lib/reader/strip-slot';
 	import type { Page, StripChapter } from '$lib/reader/reader';
 	import type { Ring } from '$lib/ocr/blocks';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * Vertical scroll (Index Reader, states vertical and endchV): pages
@@ -241,29 +243,45 @@
 	>
 		{#if stopPrev}
 			<!-- Stopped at the chapter's ends: the one before, by choice. -->
-			<section class="band stop top" aria-label="Previous chapter" use:skipOffscreen={padGuard}>
+			<section
+				class="band stop top"
+				aria-label={m.reader_image_previous_aria()}
+				use:skipOffscreen={padGuard}
+			>
 				<button
 					type="button"
 					class="go-btn"
 					onclick={(e) => {
 						e.stopPropagation();
 						ongo?.(stopPrev.id);
-					}}>← PREVIOUS CHAPTER · {stopPrev.title || stopPrev.name}</button
+					}}>{m.reader_image_previous({ name: stopPrev.title || stopPrev.name })}</button
 				>
 			</section>
 		{/if}
 		{#each chapters as c, k (c.id)}
 			{#if k > 0}
 				{@const ended = chapters[k - 1]}
-				<section class="band" aria-label="Chapter boundary" data-between="{ended.id}-{c.id}">
-					<div class="kicker"><span>END · {ended.name}</span><span>{ended.position}</span></div>
+				<section
+					class="band"
+					aria-label={m.reader_image_boundary_aria()}
+					data-between="{ended.id}-{c.id}"
+				>
+					<div class="kicker">
+						<span>{m.reader_view_end({ name: ended.name })}</span><span>{ended.position}</span>
+					</div>
 					<div class="rule"></div>
 					<div class="next">
-						<div class="kicker">NEXT</div>
+						<div class="kicker">{m.reader_image_next()}</div>
 						<div class="name">{c.title || c.name}</div>
-						<div class="sub">{c.pageCount} PAGES{c.cached ? ' · ↓ CACHED' : ''}</div>
+						<div class="sub">
+							{m.reader_image_pages({ count: c.pageCount, n: num(c.pageCount) })}{c.cached
+								? ` · ${m.reader_image_cached()}`
+								: ''}
+						</div>
 					</div>
-					<div class="go">{c.pages ? '↕ KEEP SCROLLING' : '↓ LOADING'}</div>
+					<div class="go">
+						{c.pages ? m.reader_image_keep_scrolling() : m.reader_image_loading()}
+					</div>
 				</section>
 			{/if}
 			{#if c.pages}
@@ -298,16 +316,20 @@
 			<!-- Stopped at the end: the next chapter waits for a tap. -->
 			<section
 				class="band stop"
-				aria-label="Chapter end"
+				aria-label={m.reader_image_end_aria()}
 				data-stop={ended.id}
 				use:skipOffscreen={padGuard}
 			>
-				<div class="kicker"><span>END · {ended.name}</span><span>{ended.position}</span></div>
+				<div class="kicker">
+					<span>{m.reader_view_end({ name: ended.name })}</span><span>{ended.position}</span>
+				</div>
 				<div class="rule"></div>
 				<div class="next">
-					<div class="kicker">NEXT</div>
+					<div class="kicker">{m.reader_image_next()}</div>
 					<div class="name">{stopNext.title || stopNext.name}</div>
-					<div class="sub">{stopNext.pageCount} PAGES</div>
+					<div class="sub">
+						{m.reader_image_pages({ count: stopNext.pageCount, n: num(stopNext.pageCount) })}
+					</div>
 				</div>
 				<button
 					type="button"
@@ -315,7 +337,7 @@
 					onclick={(e) => {
 						e.stopPropagation();
 						ongo?.(stopNext.id);
-					}}>NEXT CHAPTER →</button
+					}}>{m.reader_image_next_chapter()}</button
 				>
 			</section>
 		{/if}

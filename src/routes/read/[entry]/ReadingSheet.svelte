@@ -10,6 +10,7 @@
 	import { focusScope } from '$lib/focus';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { TV } from '$lib/device.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * READING: mode, fit, spreads, crop
@@ -103,21 +104,22 @@
 	} = $props();
 
 	const MODES: Mode[] = ['rtl', 'ltr', 'vertical'];
-	const FITS: [Fit, string][] = [
-		['width', 'WIDTH'],
-		['height', 'HEIGHT'],
-		['screen', 'SCREEN']
+	// Words as functions, called where drawn: the language is per request (doc/I18N.md).
+	const FITS: [Fit, () => string][] = [
+		['width', m.settings_opt_width],
+		['height', m.settings_opt_height],
+		['screen', m.settings_opt_screen]
 	];
 	const SIDES = [0, 10, 20, 30];
-	const BLOCKS: [BlocksShown, string][] = [
-		['controls', 'WITH CONTROLS'],
-		['always', 'ALWAYS'],
-		['never', 'NEVER']
+	const BLOCKS: [BlocksShown, () => string][] = [
+		['controls', m.settings_opt_with_controls],
+		['always', m.settings_opt_always],
+		['never', m.settings_opt_never]
 	];
-	const WIDES: [Wide, string][] = [
-		['fit', 'WHOLE'],
-		['split', 'SPLIT'],
-		['rotate', 'ROTATE']
+	const WIDES: [Wide, () => string][] = [
+		['fit', m.settings_opt_whole],
+		['split', m.settings_opt_split],
+		['rotate', m.settings_opt_rotate]
 	];
 	const paged = $derived(mode !== 'vertical');
 	const spreadsApply = $derived(paged && landscape);
@@ -146,7 +148,7 @@
 <button
 	type="button"
 	class="scrim appear"
-	aria-label="Close reading settings"
+	aria-label={m.reader_sheet_close_aria()}
 	onclick={onclose}
 	out:leave
 ></button>
@@ -154,60 +156,59 @@
 	class="sheet rise"
 	out:leave={'down'}
 	role="dialog"
-	aria-label="Reading settings"
+	aria-label={m.reader_sheet_aria()}
 	use:focusScope
 >
 	{#if asking}
 		<!-- READING's "?" (doc/HELP.md): the same sheet changes,
 		     rather than a second one stacking on it; ← READING brings the rows back. -->
-		<HelpSheet
-			content
-			topic="reading"
-			at="LEAVES THE CHAPTER · BACK RETURNS TO THIS PAGE"
-			{onclose}
-		>
+		<HelpSheet content topic="reading" at={m.reader_sheet_help_at()} {onclose}>
 			{#snippet back()}
 				<button type="button" class="back-r" onclick={() => (asking = false)}
-					><span class="arrow">←</span>READING</button
+					><span class="arrow">←</span>{m.reader_sheet_title()}</button
 				>
 			{/snippet}
 		</HelpSheet>
 	{:else}
 		<div class="head">
-			<div class="h">READING</div>
+			<div class="h">{m.reader_sheet_title()}</div>
 			<button
 				type="button"
 				class="x ask"
-				aria-label="Help: reading"
+				aria-label={m.reader_sheet_help_aria()}
 				data-focus-mark="in"
 				onclick={() => (asking = true)}>?</button
 			>
-			<button type="button" class="x" aria-label="Close" data-focus-mark="in" onclick={onclose}
-				>✕</button
+			<button
+				type="button"
+				class="x"
+				aria-label={m.chrome_close()}
+				data-focus-mark="in"
+				onclick={onclose}>✕</button
 			>
 		</div>
 
 		<div class="row">
-			<div class="label">MODE</div>
+			<div class="label">{m.settings_row_mode()}</div>
 			<div class="body col">
-				<div class="seg" role="radiogroup" aria-label="Mode">
-					{#each MODES as m (m)}
+				<div class="seg" role="radiogroup" aria-label={m.reader_sheet_mode_aria()}>
+					{#each MODES as md (md)}
 						<button
 							type="button"
 							role="radio"
-							aria-checked={mode === m}
-							class:on={mode === m}
+							aria-checked={mode === md}
+							class:on={mode === md}
 							data-focus-mark="in"
-							data-focus-start={mode === m ? '' : undefined}
-							onclick={() => onmode(m)}>{modeName(m)}</button
+							data-focus-start={mode === md ? '' : undefined}
+							onclick={() => onmode(md)}>{modeName(md)}</button
 						>
 					{/each}
 				</div>
 				<div class="under">
-					<span class="note">SERIES DEFAULT {modeName(seriesMode)}</span>
+					<span class="note">{m.reader_sheet_series_default({ mode: modeName(seriesMode) })}</span>
 					{#if mode !== seriesMode}
 						<button type="button" class="remember" onclick={onremember}
-							>REMEMBER {modeName(mode)}</button
+							>{m.reader_sheet_remember({ mode: modeName(mode) })}</button
 						>
 					{/if}
 				</div>
@@ -215,9 +216,9 @@
 		</div>
 
 		<div class="row">
-			<div class="label">FIT</div>
+			<div class="label">{m.settings_row_fit()}</div>
 			<div class="body col" class:off={!paged}>
-				<div class="seg" role="radiogroup" aria-label="Fit">
+				<div class="seg" role="radiogroup" aria-label={m.reader_sheet_fit_aria()}>
 					{#each FITS as [f, name] (f)}
 						<button
 							type="button"
@@ -226,16 +227,18 @@
 							class:on={paged ? fit === f : f === 'width'}
 							disabled={!paged}
 							data-focus-mark="in"
-							onclick={() => onfit(f)}>{name}</button
+							onclick={() => onfit(f)}>{name()}</button
 						>
 					{/each}
 				</div>
-				{#if !paged}<div class="under"><span class="note">VERTICAL FITS WIDTH</span></div>{/if}
+				{#if !paged}<div class="under">
+						<span class="note">{m.reader_sheet_vertical_fits_width()}</span>
+					</div>{/if}
 			</div>
 		</div>
 
 		<div class="row">
-			<div class="label">SPREADS</div>
+			<div class="label">{m.settings_row_spreads()}</div>
 			<div class="body split" class:off={!spreadsApply}>
 				<button
 					type="button"
@@ -246,15 +249,17 @@
 					onclick={() => onspreads(!spreads)}
 				>
 					<span class="track" class:on={spreads}><span class="knob"></span></span>
-					<span>{spreads ? 'ON' : 'OFF'}</span>
+					<span>{spreads ? m.settings_on() : m.settings_off()}</span>
 				</button>
-				<span class="note">{paged ? 'LANDSCAPE ONLY' : 'PAGED ONLY'}</span>
+				<span class="note"
+					>{paged ? m.reader_sheet_landscape_only() : m.reader_sheet_paged_only()}</span
+				>
 			</div>
 		</div>
 
 		<!-- White or black margins around the art, measured on the workstation. -->
 		<div class="row">
-			<div class="label">CROP BORDERS</div>
+			<div class="label">{m.settings_row_crop()}</div>
 			<div class="body split" class:off={!paged}>
 				<button
 					type="button"
@@ -265,17 +270,19 @@
 					onclick={() => oncrop(!crop)}
 				>
 					<span class="track" class:on={paged && crop}><span class="knob"></span></span>
-					<span>{paged && crop ? 'ON' : 'OFF'}</span>
+					<span>{paged && crop ? m.settings_on() : m.settings_off()}</span>
 				</button>
-				<span class="note">{paged ? 'WHITE OR BLACK MARGINS' : 'PAGED ONLY'}</span>
+				<span class="note"
+					>{paged ? m.reader_sheet_white_or_black() : m.reader_sheet_paged_only()}</span
+				>
 			</div>
 		</div>
 
 		<!-- A page wider than it is tall, on a screen showing one page: split it or turn it. -->
 		<div class="row">
-			<div class="label">WIDE PAGES</div>
+			<div class="label">{m.settings_row_wide()}</div>
 			<div class="body col" class:off={!wideApplies}>
-				<div class="seg" role="radiogroup" aria-label="Wide pages">
+				<div class="seg" role="radiogroup" aria-label={m.reader_sheet_wide_aria()}>
 					{#each WIDES as [w, name] (w)}
 						<button
 							type="button"
@@ -284,13 +291,15 @@
 							class:on={wideApplies && wide === w}
 							disabled={!wideApplies}
 							data-focus-mark="in"
-							onclick={() => onwide(w)}>{name}</button
+							onclick={() => onwide(w)}>{name()}</button
 						>
 					{/each}
 				</div>
 				{#if !wideApplies}
 					<div class="under">
-						<span class="note">{paged ? 'SPREADS SHOW THEM WHOLE' : 'PAGED ONLY'}</span>
+						<span class="note"
+							>{paged ? m.reader_sheet_spreads_whole() : m.reader_sheet_paged_only()}</span
+						>
 					</div>
 				{/if}
 			</div>
@@ -298,9 +307,9 @@
 
 		<!-- A strip fit to the width of a landscape tablet is enormous: margins bring it in. -->
 		<div class="row">
-			<div class="label">SIDES</div>
+			<div class="label">{m.settings_row_sides()}</div>
 			<div class="body col" class:off={paged}>
-				<div class="seg" role="radiogroup" aria-label="Side margins">
+				<div class="seg" role="radiogroup" aria-label={m.reader_sheet_sides_aria()}>
 					{#each SIDES as n (n)}
 						<button
 							type="button"
@@ -309,30 +318,32 @@
 							class:on={!paged && sides === n}
 							disabled={paged}
 							data-focus-mark="in"
-							onclick={() => onsides(n)}>{n === 0 ? 'NONE' : `${n}%`}</button
+							onclick={() => onsides(n)}>{n === 0 ? m.settings_opt_none() : `${n}%`}</button
 						>
 					{/each}
 				</div>
-				{#if paged}<div class="under"><span class="note">VERTICAL ONLY</span></div>{/if}
+				{#if paged}<div class="under">
+						<span class="note">{m.settings_meta_vertical_only()}</span>
+					</div>{/if}
 			</div>
 		</div>
 
 		<!-- Zoom: − and + step, RESET goes to the kept zoom and then 100%,
 	     KEEP makes this one where every series of this mode starts on this screen. -->
 		<div class="row">
-			<div class="label">ZOOM</div>
+			<div class="label">{m.settings_row_zoom()}</div>
 			<div class="body col">
-				<div class="seg" role="group" aria-label="Zoom">
+				<div class="seg" role="group" aria-label={m.reader_sheet_zoom_aria()}>
 					<button
 						type="button"
-						aria-label="Zoom out"
+						aria-label={m.reader_sheet_zoom_out()}
 						data-focus-mark="in"
 						onclick={() => onzoom(stepZoom(zoom, -1))}>−</button
 					>
 					<span class="zval" aria-live="polite">{zoomLabel(zoom)}</span>
 					<button
 						type="button"
-						aria-label="Zoom in"
+						aria-label={m.reader_sheet_zoom_in()}
 						data-focus-mark="in"
 						onclick={() => onzoom(stepZoom(zoom, 1))}>+</button
 					>
@@ -340,20 +351,26 @@
 						type="button"
 						disabled={zoom === 1 && keptZoom === 1}
 						data-focus-mark="in"
-						onclick={() => onzoom(resetZoom(zoom, keptZoom))}>RESET</button
+						onclick={() => onzoom(resetZoom(zoom, keptZoom))}>{m.settings_reset()}</button
 					>
 				</div>
 				<div class="under">
 					<span class="note"
-						>{doublePage ? 'DOUBLE PAGE · ' : ''}{zoom === keptZoom
+						>{doublePage ? `${m.reader_sheet_double_page()} · ` : ''}{zoom === keptZoom
 							? doublePage
-								? 'EVERY DOUBLE PAGE STARTS HERE ON THIS SCREEN'
-								: `EVERY ${paged ? 'PAGED' : 'VERTICAL'} SERIES STARTS HERE ON THIS SCREEN`
-							: `KEPT: ${zoomLabel(keptZoom)}`}</span
+								? m.reader_sheet_zoom_every_double()
+								: paged
+									? m.reader_sheet_zoom_every_paged()
+									: m.reader_sheet_zoom_every_vertical()
+							: m.reader_sheet_zoom_kept({ zoom: zoomLabel(keptZoom) })}</span
 					>
 					{#if zoom !== keptZoom}
 						<button type="button" class="remember" onclick={onkeepzoom}
-							>KEEP FOR ALL {doublePage ? 'DOUBLE PAGES' : paged ? 'PAGED' : 'VERTICAL'}</button
+							>{doublePage
+								? m.reader_sheet_keep_double()
+								: paged
+									? m.reader_sheet_keep_paged()
+									: m.reader_sheet_keep_vertical()}</button
 						>
 					{/if}
 				</div>
@@ -363,9 +380,9 @@
 		{#if blocks}
 			<!-- Japanese: where the OCR'd text blocks are, outlined. A tap on one looks it up either way. -->
 			<div class="row">
-				<div class="label">BLOCKS</div>
+				<div class="label">{m.settings_row_blocks()}</div>
 				<div class="body col">
-					<div class="seg" role="radiogroup" aria-label="Text blocks">
+					<div class="seg" role="radiogroup" aria-label={m.reader_sheet_blocks_aria()}>
 						{#each BLOCKS as [b, name] (b)}
 							<button
 								type="button"
@@ -373,11 +390,11 @@
 								aria-checked={blocks === b}
 								class:on={blocks === b}
 								data-focus-mark="in"
-								onclick={() => onblocks(b)}>{name}</button
+								onclick={() => onblocks(b)}>{name()}</button
 							>
 						{/each}
 					</div>
-					<div class="under"><span class="note">OUTLINES OCR'D TEXT BLOCKS</span></div>
+					<div class="under"><span class="note">{m.reader_sheet_blocks_note()}</span></div>
 				</div>
 			</div>
 		{/if}
@@ -386,7 +403,7 @@
 			<!-- CURSOR: the cursor goes after three seconds still, and
 			     a move or a press brings it back. Only where there is a mouse. -->
 			<div class="row">
-				<div class="label">CURSOR</div>
+				<div class="label">{m.settings_row_cursor()}</div>
 				<div class="body split">
 					<button
 						type="button"
@@ -397,22 +414,22 @@
 						onclick={() => oncursor(!cursor)}
 					>
 						<span class="track" class:on={cursor}><span class="knob"></span></span>
-						<span>{cursor ? 'ON' : 'OFF'}</span>
+						<span>{cursor ? m.settings_on() : m.settings_off()}</span>
 					</button>
-					<span class="note">GONE AFTER 3 S STILL</span>
+					<span class="note">{m.reader_sheet_cursor_note()}</span>
 				</div>
 			</div>
 		{/if}
 
 		<div class="row dim">
-			<div class="label">DIM</div>
+			<div class="label">{m.settings_row_dim()}</div>
 			<div class="body split">
 				<div
 					class="dimtrack"
 					bind:this={dimTrack}
 					role="slider"
 					tabindex="0"
-					aria-label="Dim"
+					aria-label={m.reader_sheet_dim_aria()}
 					aria-valuemin={0}
 					aria-valuemax={80}
 					aria-valuenow={Math.round(dim * 100)}
@@ -447,7 +464,9 @@
 		/>
 		<!-- ALL SETTINGS →: the page, at this sheet's section (readerSheet). -->
 		<a class="all-settings" href="{resolve('/settings')}?section=images"
-			><span>ALL SETTINGS →</span><span class="n">DEFAULTS, AND WHAT EACH ROW KEEPS</span></a
+			><span>{m.reader_sheet_all_settings()}</span><span class="n"
+				>{m.reader_sheet_all_settings_note()}</span
+			></a
 		>
 		<div class="foot"></div>
 	{/if}

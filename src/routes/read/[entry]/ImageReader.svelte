@@ -65,7 +65,7 @@
 	import ReaderPageMenu from './ReaderPageMenu.svelte';
 	import HighlightSheet from './HighlightSheet.svelte';
 	import {
-		cellLabel,
+		type CellState,
 		cellState,
 		keepKey,
 		keptOn,
@@ -98,6 +98,8 @@
 	} from '$lib/saves.svelte';
 	import { seriesSaves } from '$lib/serial-saves';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
+	import { kindName } from '$lib/i18n/kinds';
 	import {
 		ProgressClock,
 		metaLine,
@@ -670,16 +672,33 @@
 		landing = land.exact
 			? {
 					at: land.page,
-					main: `${to.code} P. ${land.page + 1} · THE SAME PAGE AS ${here.code} P. ${page + 1}`,
-					short: `${to.code} P. ${land.page + 1} · SAME PAGE AS ${here.code}`,
-					detail: 'SHOWN UNTIL THE NEXT PAGE TURN',
+					main: m.reader_image_switch_same({
+						to: to.code,
+						page: String(land.page + 1),
+						from: here.code,
+						was: String(page + 1)
+					}),
+					short: m.reader_image_switch_same_short({
+						to: to.code,
+						page: String(land.page + 1),
+						from: here.code
+					}),
+					detail: m.reader_image_switch_shown(),
 					miss: false
 				}
 			: {
 					at: land.page,
-					main: `${here.code} P. ${page + 1} ISN’T IN ${to.code}`,
-					short: `${here.code} P. ${page + 1} ISN’T IN ${to.code}`,
-					detail: `OPENED ${to.code} P. ${land.page + 1}, THE NEAREST MATCHED PAGE`,
+					main: m.reader_image_switch_missing({
+						from: here.code,
+						was: String(page + 1),
+						to: to.code
+					}),
+					short: m.reader_image_switch_missing({
+						from: here.code,
+						was: String(page + 1),
+						to: to.code
+					}),
+					detail: m.reader_image_switch_nearest({ to: to.code, page: String(land.page + 1) }),
 					miss: true
 				};
 		lookup = null;
@@ -1225,7 +1244,10 @@
 	let crossing: number | null = null;
 
 	const chapterPosition = (id: number) =>
-		`${data.series.entries.findIndex((e) => e.id === id) + 1} OF ${data.series.count}`;
+		m.reader_image_of({
+			n: num(data.series.entries.findIndex((e) => e.id === id) + 1),
+			total: num(data.series.count)
+		});
 	/** A neighbour the strip can show: on disk, and reachable from here. */
 	const readable = (n: typeof data.next) =>
 		n?.available && (offline.online || opensHere(n)) ? n : null;
@@ -1639,7 +1661,7 @@
 
 	const lookupContext = $derived(
 		lookup
-			? `${mode === 'vertical' ? `${data.entry.name} · ` : ''}P. ${lookup.page + 1} · BLOCK ${lookup.index + 1}`
+			? `${mode === 'vertical' ? `${data.entry.name} · ` : ''}${m.reader_image_lookup_context({ page: String(lookup.page + 1), block: String(lookup.index + 1) })}`
 			: ''
 	);
 	/** Phone: the page slides up so the block clears the panel, and back on close. */
@@ -1803,12 +1825,19 @@
 						: data.series.title,
 				meta:
 					menuKind === 'book'
-						? `DOUJIN · ${name.toUpperCase()} OF ${data.series.count} · ${data.series.title.toUpperCase()}`
+						? m.reader_image_menu_book({
+								name: name.toUpperCase(),
+								total: num(data.series.count),
+								title: data.series.title.toUpperCase()
+							})
 						: menuKind === 'single'
-							? `DOUJIN · ${pages.length} PAGES`
-							: `${data.series.kind.toUpperCase()} · ${name.toUpperCase()} · ${
-									data.series.entries.findIndex((e) => e.id === entry) + 1
-								} OF ${data.series.count}`
+							? m.reader_image_menu_single({ count: pages.length, n: num(pages.length) })
+							: m.reader_image_menu_series({
+									kind: kindName(data.series.kind),
+									name: name.toUpperCase(),
+									n: num(data.series.entries.findIndex((e) => e.id === entry) + 1),
+									total: num(data.series.count)
+								})
 			};
 			return;
 		}
@@ -1905,14 +1934,14 @@
 	}
 
 	async function choose(row: MenuRow) {
-		const m = menu;
-		if (!m) return;
-		const at = { entry: m.entry, page: m.page };
-		const b: CoverBody = { entryId: m.entry };
-		if (row.target !== 'series') b.book = row.isThis ? null : m.page;
+		const open = menu;
+		if (!open) return;
+		const at = { entry: open.entry, page: open.page };
+		const b: CoverBody = { entryId: open.entry };
+		if (row.target !== 'series') b.book = row.isThis ? null : open.page;
 		if (row.target !== 'book') b.series = row.isThis ? null : at;
 		const undo = undoOf(b);
-		const band = bandFor(row, m.page, m.title);
+		const band = bandFor(row, open.page, open.title);
 		menu = null;
 		applyLocal(b);
 		showBand({ ...band, undo });
@@ -1922,11 +1951,15 @@
 		// RETRY and PUT BACK (doc/WAITING.md).
 		coverBand = null;
 		const what =
-			row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER';
+			row.target === 'book'
+				? m.series_pages_book_cover_not_saved()
+				: row.target === 'series'
+					? m.series_pages_series_cover_not_saved()
+					: m.series_pages_cover_not_saved();
 		saves.fail(
 			coverBandOf(
 				b,
-				{ what: `${what} NOT SAVED`, putBackLabel: 'PUT BACK', putBack: () => applyLocal(undo) },
+				{ what, putBackLabel: m.save_put_back(), putBack: () => applyLocal(undo) },
 				saved === 'queued'
 			)
 		);
@@ -1944,7 +1977,11 @@
 			saves.fail(
 				coverBandOf(
 					undo,
-					{ what: 'COVER NOT PUT BACK', putBackLabel: 'LEAVE IT', putBack: () => undefined },
+					{
+						what: m.series_pages_cover_not_put_back(),
+						putBackLabel: m.series_pages_leave_it(),
+						putBack: () => undefined
+					},
 					saved === 'queued'
 				)
 			);
@@ -2006,12 +2043,24 @@
 			incognito: data.incognito
 		})
 	);
+	/**
+	 * HIGHLIGHT's cell in the reader's language: highlights.ts' `cellLabel`
+	 * states, word for word in English (its spec pins those), drawn here
+	 * through messages.
+	 */
+	const cellWords = (state: CellState, strip: boolean, page: number): string => {
+		if (state === 'incognito') return m.clip_incognito();
+		if (state === 'keeping') return m.keep_keeping();
+		if (state === 'kept') return m.reader_menu_highlighted();
+		if (state === 'offline') return m.reader_image_hl_cell_offline();
+		return strip ? m.reader_image_hl_cell_page({ page: num(page + 1) }) : m.reader_image_hl_cell();
+	};
 	const hlCell = $derived(
 		highlights
 			? {
 					state: hlState,
 					waiting: groupWaiting,
-					label: cellLabel(hlState, { strip: mode === 'vertical', page: group[0] })
+					label: cellWords(hlState, mode === 'vertical', group[0])
 				}
 			: null
 	);
@@ -2066,7 +2115,7 @@
 			// Nowhere it may wait (a hidden series, reveal, storage refused).
 			if (!(await waitOnDevice(key, entry, page, pageEnd)))
 				showHlBand({
-					title: '○ OFFLINE',
+					title: m.reader_image_offline(),
 					detail: SERVER_OUT.highlight,
 					action: null
 				});
@@ -2102,26 +2151,30 @@
 		const lost = !answer;
 		showHlBand(
 			{
-				title: lost ? `${p} · ${unsure(thisEdition, 'keep')}` : `${p} NOT KEPT`,
+				title: lost
+					? `${p} · ${unsure(thisEdition, 'keep')}`
+					: m.reader_image_not_kept({ page: p }),
 				detail:
 					answer?.status === 502
-						? 'THE SOURCE DID NOT SEND IT'
+						? m.reader_image_source_did_not_send()
 						: answer?.status === 403
-							? 'INCOGNITO MAKES NONE'
+							? m.reader_image_incognito_makes_none()
 							: lost
 								? noAnswer(thisEdition)
 								: refusedIt(thisEdition),
 				action:
 					answer?.status === 403
 						? null
-						: { label: 'TRY AGAIN', run: () => void keep(entry, page, pageEnd) }
+						: { label: m.reader_image_try_again(), run: () => void keep(entry, page, pageEnd) }
 			},
 			10_000
 		);
 	}
 
 	const pageName = (page: number, pageEnd: number | null) =>
-		pageEnd === null ? `P. ${page + 1}` : `P. ${page + 1}–${pageEnd + 1}`;
+		pageEnd === null
+			? m.reader_image_page({ page: String(page + 1) })
+			: m.reader_image_page_range({ from: String(page + 1), to: String(pageEnd + 1) });
 
 	/**
 	 * Waits on the device for the next connection. `false`: it may not, and the
@@ -2145,10 +2198,10 @@
 	function showWaiting(key: string, page: number, pageEnd: number | null) {
 		showHlBand(
 			{
-				title: 'WAITING TO BE SENT',
-				detail: `${pageName(page, pageEnd)} · AT THE NEXT CONNECTION`,
+				title: m.reader_image_waiting_to_send(),
+				detail: m.reader_image_at_next_connection({ page: pageName(page, pageEnd) }),
 				action: {
-					label: "DON'T SEND",
+					label: m.reader_image_dont_send(),
 					run: () => {
 						hlBand = null;
 						void takeBackHighlight(key);
@@ -2164,10 +2217,12 @@
 		showHlBand(
 			{
 				title:
-					refused.length === 1 ? `${first.label} NOT KEPT` : `${refused.length} PAGES NOT KEPT`,
+					refused.length === 1
+						? m.reader_image_not_kept({ page: first.label })
+						: m.reader_image_pages_not_kept({ n: num(refused.length) }),
 				detail: refusedDetail(first.refused!),
 				action: {
-					label: 'DISMISS',
+					label: m.reader_image_dismiss(),
 					run: () => {
 						hlBand = null;
 						void dismissRefused(refused.map((r) => r.key));
@@ -2254,10 +2309,10 @@
 		// HIGHLIGHT DELETED · UNDO, as a quote's: the row waits on the workstation.
 		showHlBand(
 			{
-				title: 'HIGHLIGHT DELETED',
+				title: m.reader_image_highlight_deleted(),
 				detail: o.entryName.toUpperCase(),
 				action: {
-					label: 'UNDO',
+					label: m.reader_image_undo(),
 					run: async () => {
 						hlBand = null;
 						const back = await fetch(url, {
@@ -2586,9 +2641,7 @@
 		// A band with its UNDO stands where the controls would come up, and goes when
 		// they do: the mouse on its way to press it must not be what takes it away.
 		if (coverBand && e.clientY > innerHeight - HOVER_EDGE) return;
-		const overBars = !!(e.target as Element | null)?.closest?.(
-			'header[aria-label="Reader"], footer[aria-label="Reader controls"]'
-		);
+		const overBars = !!(e.target as Element | null)?.closest?.('[data-reader-bar]');
 		const overEnd = !!(e.target as Element | null)?.closest?.('[data-end-page]');
 		const act = hoverAction(e.clientY, innerHeight, { shown: chrome, byHover, overBars, overEnd });
 		if (act === 'show') {
@@ -2763,14 +2816,16 @@
 			kind: data.series.kind,
 			entry: data.entry.name,
 			count: data.series.count,
-			page: atEnd ? 'END' : pageLabel(group, pages.length),
+			page: atEnd ? m.reader_image_end() : pageLabel(group, pages.length),
 			incognito: data.incognito || !saved,
 			single: data.series.single,
 			online: !!data.manifest?.online,
 			record: !!data.record
 		})
 	);
-	const position = $derived(`${data.entry.index + 1} OF ${data.series.count}`);
+	const position = $derived(
+		m.reader_image_of({ n: num(data.entry.index + 1), total: num(data.series.count) })
+	);
 	const title = $derived(
 		data.series.books
 			? `${data.series.title} · ${data.entry.title || data.entry.name}`
@@ -2806,10 +2861,12 @@
 >
 	{#if !data.manifest}
 		<div class="missing">
-			<div class="mt">{data.entry.name} IS NOT DOWNLOADED</div>
-			<div class="md">IT WAS READ ONLINE, OR ISN'T COPIED OVER YET</div>
+			<div class="mt">{m.reader_image_not_downloaded({ name: data.entry.name })}</div>
+			<div class="md">{m.reader_image_not_downloaded_why()}</div>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above -->
-			<a href={seriesHref} use:backLink>← <span data-back-word>SERIES</span></a>
+			<a href={seriesHref} use:backLink={{ back: m.name_back() }}
+				>← <span data-back-word>{m.links_back_series()}</span></a
+			>
 		</div>
 	{:else if mode === 'vertical'}
 		{#key stripSession}
@@ -3094,7 +3151,7 @@
 				onclick={(e) => {
 					e.stopPropagation();
 					void undoCover();
-				}}>UNDO</button
+				}}>{m.reader_image_undo()}</button
 			>
 		</div>
 	{/if}
@@ -3108,10 +3165,13 @@
 			incognito={data.incognito}
 			seriesId={data.series.id}
 			entryId={lookup.entry}
-			place="P. {lookup.page + 1}"
+			place={m.reader_image_page({ page: String(lookup.page + 1) })}
 			other={otherEdition && here
 				? {
-						label: `${otherEdition.code} P. ${between(here, otherEdition, lookup.page).page + 1} →`,
+						label: m.reader_image_other_edition({
+							code: otherEdition.code,
+							page: String(between(here, otherEdition, lookup.page).page + 1)
+						}),
 						go: () => switchTo(otherEdition.entryId, lookup!.page)
 					}
 				: null}
@@ -3122,7 +3182,7 @@
 
 	{#if dropped}
 		<div class="dropped" role="status">
-			<span>BLOCK {dropped.index + 1} · NOT TEXT · NO LONGER TAPPABLE</span>
+			<span>{m.reader_image_not_text({ block: String(dropped.index + 1) })}</span>
 			<button
 				type="button"
 				onpointerdown={(e) => e.stopPropagation()}
@@ -3130,7 +3190,7 @@
 				onclick={(e) => {
 					e.stopPropagation();
 					void undoNotText();
-				}}>UNDO</button
+				}}>{m.reader_image_undo()}</button
 			>
 		</div>
 	{/if}
@@ -3143,7 +3203,7 @@
 			</div>
 			<div class="sw-detail">
 				<span class="long">{switched.detail}</span><span class="short"
-					>{switched.miss ? switched.detail : 'UNTIL THE NEXT TURN'}</span
+					>{switched.miss ? switched.detail : m.reader_image_switch_until()}</span
 				>
 			</div>
 		</div>
@@ -3157,7 +3217,7 @@
 			type="button"
 			class="to-top appear"
 			out:leave
-			aria-label="To the chapter's first page"
+			aria-label={m.reader_image_to_top()}
 			onclick={() => {
 				const first = document.querySelector(`[data-entry="${data.entry.id}"][data-index="0"]`);
 				if (first) move(first.getBoundingClientRect().top, GLIDE_SCREEN);
@@ -3171,18 +3231,30 @@
 			class="zones appear"
 			out:leave
 			role="status"
-			aria-label="Tap zones"
+			aria-label={m.reader_image_tap_zones()}
 			style:--edge="{EDGE * 100}%"
 		>
 			<!-- Short words, the arrow above: a phone's edge is 16% of 390 px. -->
 			<div class="zone edge">
-				<span class="chip"><span class="ar">←</span>{mode === 'rtl' ? 'NEXT' : 'BACK'}</span>
+				<span class="chip"
+					><span class="ar">←</span>{mode === 'rtl'
+						? m.reader_image_zone_next()
+						: m.reader_image_zone_back()}</span
+				>
 			</div>
 			<div class="zone mid">
-				<span class="chip"><span>CONTROLS</span><span class="or">OR SWIPE TO TURN</span></span>
+				<span class="chip"
+					><span>{m.reader_image_zone_controls()}</span><span class="or"
+						>{m.reader_image_zone_swipe()}</span
+					></span
+				>
 			</div>
 			<div class="zone edge">
-				<span class="chip"><span class="ar">→</span>{mode === 'rtl' ? 'BACK' : 'NEXT'}</span>
+				<span class="chip"
+					><span class="ar">→</span>{mode === 'rtl'
+						? m.reader_image_zone_back()
+						: m.reader_image_zone_next()}</span
+				>
 			</div>
 		</div>
 	{/if}

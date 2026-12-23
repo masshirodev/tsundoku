@@ -3,6 +3,7 @@
 	import { pageNoAnswer } from '$lib/web/words';
 	import { croppedSize, viewBox, type Inset } from '$lib/reader/crop';
 	import type { Ring } from '$lib/ocr/blocks';
+	import { m } from '$lib/paraglide/messages';
 	/**
 	 * One page (Index Reader, states loading and failed). While the image is
 	 * on its way, the page's own box -- sized from the manifest, so nothing
@@ -92,7 +93,9 @@
 		 */
 		onshape?: (w: number, h: number) => void;
 	} = $props();
-	const name = $derived(chapter ? `${chapter} · P. ${number}` : `P. ${number}`);
+	const name = $derived(
+		chapter ? m.reader_image_page_in({ chapter, number }) : m.reader_view_page({ number })
+	);
 
 	let shown = $state<'loading' | 'loaded' | 'failed'>('loading');
 	let attempt = $state(0);
@@ -174,7 +177,7 @@
 			: side === 'right'
 				? 'left center'
 				: 'center'}
-		alt="Page {number}"
+		alt={m.reader_image_page_alt({ number })}
 		loading={lazy ? 'lazy' : undefined}
 		draggable="false"
 		class:hidden={status !== 'loaded' && !inHand}
@@ -211,7 +214,7 @@
 	</div>
 	{#if status === 'loading' && !inHand}
 		<div class="loading" class:online aria-hidden="true">
-			<div class="n">{online ? `${name} · ON ITS WAY` : name}</div>
+			<div class="n">{online ? m.reader_image_on_its_way({ name }) : name}</div>
 			<div class="bar"><div></div></div>
 		</div>
 	{:else if status === 'failed'}
@@ -221,9 +224,9 @@
 			     scroll through black away. -->
 			<div class="inner">
 				<div class="msg">
-					<div class="t">{name} DID NOT LOAD</div>
+					<div class="t">{m.reader_image_did_not_load({ name })}</div>
 					<div class="d">
-						{online ? 'THE SOURCE DID NOT SEND IT · TRIED TWICE' : pageNoAnswer(editionHere())}
+						{online ? m.reader_view_source_did_not_send() : pageNoAnswer(editionHere())}
 					</div>
 				</div>
 				<button
@@ -235,7 +238,7 @@
 						shown = 'loading';
 						if (onretry) onretry();
 						else attempt += 1;
-					}}>RETRY</button
+					}}>{m.series_pages_retry()}</button
 				>
 			</div>
 		</div>

@@ -9,6 +9,8 @@
 	import { TV } from '$lib/device.svelte';
 	import { focusScope } from '$lib/focus';
 	import type { CellState, SpreadChoice } from '$lib/library/highlights';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * The controls: a 64px bar on top -- back, where
@@ -134,20 +136,22 @@
 	}
 </script>
 
-<header class="top appear" out:leave={'up'} aria-label="Reader">
+<header class="top appear" out:leave={'up'} aria-label={m.reader_chrome_aria()} data-reader-bar>
 	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- backHref is resolved by the page -->
-	<a class="back" href={backHref} aria-label="Back to the series" use:backLink data-focus-mark="in"
+	<a class="back" href={backHref} aria-label={m.edit_back_label()} use:backLink data-focus-mark="in"
 		>←</a
 	>
 	<div class="where">
 		<div class="title">{title}</div>
 		<div class="meta">{meta}</div>
 	</div>
-	{#if incognito}<div class="incognito">INCOGNITO</div>{/if}
+	{#if incognito}<div class="incognito">{m.clip_incognito()}</div>{/if}
 	{#if noText}
 		<div class="notext">
-			<div>NO TEXT YET</div>
-			<div class="sub">OCR · {noText.done} OF {noText.total}</div>
+			<div>{m.reader_chrome_no_text()}</div>
+			<div class="sub">
+				{m.reader_chrome_ocr_of({ done: num(noText.done), total: num(noText.total) })}
+			</div>
 		</div>
 	{/if}
 	{#each languages as l (l.entryId)}
@@ -156,7 +160,7 @@
 			class="lang"
 			class:on={l.on}
 			aria-pressed={l.on}
-			aria-label="Read in {l.code}"
+			aria-label={m.reader_chrome_read_in({ code: l.code })}
 			data-focus-mark="in"
 			onclick={() => !l.on && onlanguage?.(l.entryId)}>{l.code}</button
 		>
@@ -175,7 +179,11 @@
 			}}
 		>
 			<button type="submit" class="add" disabled={adding || added} data-focus-mark="in"
-				>{added ? 'IN LIBRARY ✓' : adding ? 'ADDING…' : '+ ADD'}</button
+				>{added
+					? m.reader_chrome_in_library()
+					: adding
+						? m.downloads_preview_adding()
+						: m.history_add()}</button
 			>
 		</form>
 	{:else}
@@ -183,9 +191,7 @@
 			type="button"
 			class="rating"
 			class:folded={languages.length > 1}
-			aria-label={rating
-				? `Rated ${rating} of 10 · reading settings`
-				: 'Unrated · reading settings'}
+			aria-label={rating ? m.reader_chrome_rated({ rating }) : m.reader_chrome_unrated()}
 			data-focus-mark="in"
 			onclick={onsheet}
 		>
@@ -199,12 +205,17 @@
 			class:waits={favUnsaved}
 			aria-pressed={favourite}
 			data-focus-mark="in"
-			onclick={onfav}>FAV</button
+			onclick={onfav}>{m.series_book_fav()}</button
 		>
 	{/if}
 </header>
 
-<footer class="bottom appear" out:leave={'down'} aria-label="Reader controls">
+<footer
+	class="bottom appear"
+	out:leave={'down'}
+	aria-label={m.reader_chrome_controls_aria()}
+	data-reader-bar
+>
 	<div class="scrub">
 		<span class="end">{mode === 'rtl' ? total : 1}</span>
 		<div
@@ -212,7 +223,7 @@
 			bind:this={track}
 			role="slider"
 			tabindex="0"
-			aria-label="Page"
+			aria-label={m.reader_chrome_page_aria()}
 			aria-valuemin={1}
 			aria-valuemax={total}
 			aria-valuenow={page + 1}
@@ -260,10 +271,12 @@
 			{/if}
 			<!-- The summary, and what tapping it does: alone it reads as a status line. -->
 			<button type="button" class="cell grow opens" data-focus-mark="in" onclick={onsheet}
-				><span class="sum">{settings}</span><span class="opens-k">SETTINGS ↑</span></button
+				><span class="sum">{settings}</span><span class="opens-k"
+					>{m.reader_chrome_settings_up()}</span
+				></button
 			>
 			{#if shift}<button type="button" class="cell" data-focus-mark="in" onclick={onshift}
-					>SHIFT PAIRING</button
+					>{m.reader_chrome_shift_pairing()}</button
 				>{/if}
 			{#if highlight}
 				<!-- HIGHLIGHT joins the row before FULL SCREEN. Kept, it reads
@@ -288,7 +301,8 @@
 					class="cell"
 					aria-pressed={fullscreen.on}
 					data-focus-mark="in"
-					onclick={() => fullscreen.toggle()}>{fullscreen.on ? 'EXIT FULL' : 'FULL SCREEN'}</button
+					onclick={() => fullscreen.toggle()}
+					>{fullscreen.on ? m.reader_chrome_exit_full() : m.reader_chrome_full_screen()}</button
 				>
 			{/if}
 			{#if cells.right}
@@ -308,24 +322,24 @@
 		<div
 			class="choices"
 			role="dialog"
-			aria-label="Highlight which page"
+			aria-label={m.reader_chrome_which_aria()}
 			style:left="{choicesLeft}px"
 			use:focusScope={{ force: true }}
 		>
-			<div class="ch-h">HIGHLIGHT WHICH PAGE</div>
+			<div class="ch-h">{m.reader_chrome_which()}</div>
 			{#each choices as c, i (c.label)}
 				<button
 					type="button"
 					class="ch"
 					class:kept={c.keptId !== null}
 					aria-label="{c.keptId !== null ? `✓ ${c.label}` : c.label} · {c.keptId !== null
-						? 'OPEN'
+						? m.reader_chrome_open()
 						: c.where}"
 					data-focus-start={i === 0 ? '' : undefined}
 					data-focus-mark="in"
 					onclick={() => onchoice?.(c)}
 					><span>{c.keptId !== null ? `✓ ${c.label}` : c.label}</span><span class="ch-w"
-						>{c.keptId !== null ? 'OPEN' : c.where}</span
+						>{c.keptId !== null ? m.reader_chrome_open() : c.where}</span
 					></button
 				>
 			{/each}
