@@ -430,7 +430,38 @@ folders (`nhentai/`, `nhentai2/`) takes the folder they share as its path. The
 Mihon fixture sits in tsundoku's own device folder, not the library's own
 `Mihon/`, where only a backup is read.
 On Windows it also checks that nothing listens beyond 127.0.0.1 and that no
-`java` or `node` outlives the launcher. Then the installer
+`java` or `node`, and nothing run from `<data>\flaresolverr`, outlives the
+launcher, after `--quit` and after the `tsundoku.cmd` window closes.
+
+**One challenged site, solved on Windows.** Before the start, `windows.ps1`
+unzips the release's `flaresolverr-<v>-win-x64.zip` (smoke.sh copies it in as
+`flaresolverr.zip`) into the data folder, as the README tells a friend to, so
+the launcher starts FlareSolverr from `<data>\flaresolverr`; a missing zip
+fails the run. After the fingerprint step, under `--- solver`, it waits up to
+120 s for FlareSolverr on 127.0.0.1:8191, then posts one `request.get` of
+`https://kumaraw.com/` (a third-party site behind Cloudflare's check, the one
+[`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "The solver's browser", measured)
+with `maxTimeout` 60000, through `curl.exe`. Every line prints the seconds it
+took, so a slow solve shows before it fails. Three outcomes:
+
+- `ok` when FlareSolverr says `Challenge solved!` and hands back a
+  `cf_clearance` cookie.
+- `skip challenged site not challenged` when it says `Challenge not detected!`:
+  the site dropped its check. That says nothing about tsundoku, so the run
+  does not fail on it, but nothing was proved either: the URL at the top of
+  `windows.ps1` wants another site that still has one.
+- Anything else (FlareSolverr's 60 s timeout, no `cf_clearance`, no answer) is
+  tried once more, since the one timeout measured on the VM was the first
+  request after a cold start, and then fails with FlareSolverr's message and
+  the seconds.
+
+It is there because Windows' bundled Chromium was measured clearing the check
+once, by hand, and a FlareSolverr bump could break it the way the Linux build's
+own Chromium is broken, with nothing in the release noticing; the same check
+on Linux would have caught that one. **It was written without a Windows run**
+(no Windows or PowerShell where it was written), and smoke.sh runs the tag's
+own scripts, so the first whole `ops/release/smoke.sh <v>` of a release tagged
+with it is its first proof. Then the installer
 (`smoke/windows-installer.ps1`): a silent install puts the program, the
 Start-menu entry and the Apps entry in place (and no start at sign-in), the
 probe passes on the installed copy, a second install while it runs stops it
@@ -484,7 +515,8 @@ A served copy runs only the Linux bundle, so a release that only goes onto it
 (no publish) needs only the Linux half, the container's run: seconds, with the
 container image already pulled, where the whole run takes about twelve
 minutes, most of it the VM's zip, installer, updater, Wi-Fi and Tailscale
-stages. `publish` still requires the whole `.smoked`, because Windows users
+stages, and a few minutes more with the zip's FlareSolverr (unzipping about
+330 MB, then one solve of 25 to 60 s, up to twice that with its retry). `publish` still requires the whole `.smoked`, because Windows users
 get it too, and refuses a Linux-only version in those words: `<v> was
 smoke-tested on Linux only: run the whole smoke test before publishing`.
 Publishing a version first installed that way needs nothing special: run the

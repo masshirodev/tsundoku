@@ -270,7 +270,12 @@ unzipped into the data folder, solving `https://kumaraw.com/`:
 The one timeout was the first request after the solver's very first start
 on the VM; it did not come back in the eight requests after it. So
 `solverBrowser` decides nothing on Windows and the launcher leaves
-`_internal\chrome` alone.
+`_internal\chrome` alone. The release smoke test now solves the same URL once a
+release with that release's FlareSolverr ([`RELEASE.md`](RELEASE.md), "Smoke
+test"): solved means this still holds; a failure, after one retry, means it may
+not, and the release is not published; "challenged site not challenged" means
+the site dropped its check, so the URL wants changing and the solver was not
+tested.
 
 ## Why a fork of M-Extension-Server
 

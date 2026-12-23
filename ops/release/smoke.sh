@@ -104,6 +104,9 @@ if [ -z "$only" ] || [ "$only" = win-x64 ]; then
 	"$repo/ops/winvm/zen.sh" up
 	scp -q "$out/tsundoku-$version-win-x64.zip" win-test:bundle.zip
 	scp -q "$out/tsundoku-$version-win-x64.exe" win-test:installer.exe
+	# FlareSolverr's zip, as release.ts copies it beside the bundle, under a
+	# name windows.ps1 can find without knowing its version.
+	scp -q "$out/flaresolverr-"*"-win-x64.zip" win-test:flaresolverr.zip
 	scp -q "$work/library.zip" "$here/smoke/probe.mjs" "$here/smoke/windows.ps1" \
 		"$here/smoke/windows-installer.ps1" "$here/smoke/fingerprint.ps1" win-test:
 	echo "-- the zip"
