@@ -173,8 +173,15 @@ function intoHead(body: ReadableStream<Uint8Array>, tags: string): ReadableStrea
 	return body.pipeThrough(
 		new TransformStream<Uint8Array, Uint8Array>({
 			transform(chunk, out) {
-				if (placed) return out.enqueue(chunk);
-				held += decoder.decode(chunk, { stream: true });
+				// Every chunk goes through the one decoder, after the head too: it
+				// holds a character split across chunks, and a chunk passed raw
+				// after it would lose that character's first bytes.
+				const text = decoder.decode(chunk, { stream: true });
+				if (placed) {
+					if (text) out.enqueue(encoder.encode(text));
+					return;
+				}
+				held += text;
 				const at = held.indexOf('</head>');
 				if (at < 0) return;
 				out.enqueue(encoder.encode(held.slice(0, at) + tags + '\n\t' + held.slice(at)));
@@ -182,8 +189,8 @@ function intoHead(body: ReadableStream<Uint8Array>, tags: string): ReadableStrea
 				placed = true;
 			},
 			flush(out) {
-				// A page with no head: what was held goes as it came.
-				if (!placed) held += decoder.decode();
+				// What the decoder still holds; and a page with no head, as it came.
+				held += decoder.decode();
 				if (held) out.enqueue(encoder.encode(held));
 			}
 		})

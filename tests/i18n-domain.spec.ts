@@ -2863,6 +2863,30 @@ describe('a page’s modulepreloads, which the message modules multiply', async 
 		expect(html.match(/rel="modulepreload"/g)).toHaveLength(2);
 	});
 
+	it('keeps a character split across chunks whole, before </head> and after it', async () => {
+		// "Livro é bom" with 'é' (two bytes) cut between chunks: once inside the
+		// held head, once in the body after the tags are placed.
+		const bytes = new TextEncoder().encode('<head>é</head><p>Livro é bom</p>');
+		const cut = (at: number[]) =>
+			new Response(
+				new ReadableStream({
+					start(c) {
+						let from = 0;
+						for (const to of [...at, bytes.length]) {
+							c.enqueue(bytes.slice(from, to));
+							from = to;
+						}
+						c.close();
+					}
+				}),
+				{ headers: { link: header, 'content-type': 'text/html' } }
+			);
+		const inBody = bytes.indexOf(0xc3, 14) + 1;
+		const html = await preloadsInHead(cut([7, inBody])).text();
+		expect(html).toBe(`<head>é${modulepreloadTags(header)}\n\t</head><p>Livro é bom</p>`);
+		expect(html).not.toContain('\ufffd');
+	});
+
 	it('leaves alone what is not a page, and a page with no head goes as it came', async () => {
 		const json = page(['{}'], 'application/json');
 		expect(preloadsInHead(json)).toBe(json);
