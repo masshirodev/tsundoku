@@ -2252,3 +2252,75 @@ test('a book rated on its sheet with nobody answering, then in the reader, is on
 		setRootHidden(id, 1);
 	}
 });
+
+// The Work screen's RATING and FAV: every part at once, posting the Work's
+// moment of making, under the Work's own keys.
+
+test('the Work screen: RATING with nobody answering waits, and once the Work was made again it is refused and told once', async ({
+	page
+}) => {
+	const work = sql<{ id: number; made: number }>(
+		'SELECT id, created_at AS made FROM works ORDER BY id LIMIT 1'
+	)[0];
+	const parts = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series WHERE work_id = ? ORDER BY position',
+		work.id
+	).map((p) => p.id);
+	const before = parts.map((p) => stored(p).rating);
+	expect(new Set(before).size).toBe(1);
+	const rating = before[0] === 6 ? 7 : 6;
+	const setMade = (made: number) => {
+		const db = new Database(dbPath);
+		try {
+			db.prepare('UPDATE works SET created_at = ? WHERE id = ?').run(made, work.id);
+		} finally {
+			db.close();
+		}
+	};
+	const rate = (u: URL) => u.pathname === `/work/${work.id}` && u.search === '?/rate';
+	try {
+		await page.route(rate, (route) => route.abort());
+		await page.goto(`/work/${work.id}`);
+		await page.waitForLoadState('networkidle');
+		const row = page.locator('.rrow');
+		await row.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({
+				[`save:work-rating:${work.id}`]: { made: String(work.made), rating: String(rating) }
+			});
+		await expect(row.locator('.lab-top')).toHaveText('WAITING TO SEND');
+		await expect(row.locator('.num')).toHaveText(String(rating));
+		// No error page: the screen and its cells are still there.
+		await expect(row.getByRole('button', { name: /^FAV/ })).toBeVisible();
+		// The Work under this id is made again: its moment no longer matches.
+		setMade(work.made + 1);
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && rate(new URL(r.url()))) asked++;
+		});
+		await page.unroute(rate);
+		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		expect(asked).toBe(1);
+		expect(parts.map((p) => stored(p).rating)).toEqual(before);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect(told).toHaveCount(0);
+		await expect.poll(() => queued(page)).toEqual([]);
+		expect(asked).toBe(1);
+	} finally {
+		setMade(work.made);
+	}
+	// A part hidden, reveal off: the page sees some parts, its cells are off, and nothing can wait.
+	setHidden(parts[0], 1);
+	try {
+		await page.goto(`/work/${work.id}`);
+		await page.waitForLoadState('networkidle');
+		await expect(page.locator('.rrow').getByRole('button', { name: /^FAV/ })).toBeDisabled();
+		await expect(page.locator('.rrow .rs-form button').first()).toBeDisabled();
+	} finally {
+		setHidden(parts[0], 0);
+	}
+});

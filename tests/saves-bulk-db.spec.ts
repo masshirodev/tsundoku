@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 // "Saves on it"; `formSaves` in saves.svelte.ts). That is only right if the
 // split sends end where the one press would have, and if each sent twice (a
 // pass cut after the workstation took it) ends there too. These cases post to
-// the library's own actions, as the outbox's pass does.
+// the library's own actions, as the outbox's pass does. The later cases post
+// what other screens queue to their own actions: one item sent after another
+// ends where the workstation decides, and one sent twice ends where it ends
+// once.
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -137,5 +140,80 @@ describe('a press over several series, split into one save each', () => {
 		expect(inAWork(r.before, left)).toBe(true);
 		expect(inAWork(r.once, left)).toBe(false);
 		expect(hiddenIn(r.once, left)).toBe(0);
+	});
+});
+
+// ---- saves the screens queue, sent to their own actions as the outbox sends ---
+
+const seriesScreen = await import('../src/routes/series/[id]/+page.server');
+const workScreen = await import('../src/routes/work/[id]/+page.server');
+
+type Answer = { status?: number; data?: Record<string, unknown> } & Record<string, unknown>;
+
+/** An action called as SvelteKit calls it, with the fields a queued item carries. */
+async function send(
+	action: unknown,
+	fields: Record<string, string | string[]>,
+	params: Record<string, string> = {}
+): Promise<Answer> {
+	const body = new FormData();
+	for (const [k, v] of Object.entries(fields))
+		for (const one of Array.isArray(v) ? v : [v]) body.append(k, one);
+	const request = new Request('http://localhost/', { method: 'POST', body });
+	return (await (action as (e: unknown) => Promise<Answer>)({
+		request,
+		params,
+		url: new URL('http://localhost/'),
+		cookies: { get: () => undefined }
+	})) as Answer;
+}
+
+/** Every series' rating, FAV and hidden flag, by id. */
+function marks() {
+	return getDb().prepare(`SELECT id, rating, favourite, hidden FROM series ORDER BY id`).all() as {
+		id: number;
+		rating: number;
+		favourite: number;
+		hidden: number;
+	}[];
+}
+
+const markOf = (list: ReturnType<typeof marks>, id: number) => list.find((r) => r.id === id)!;
+
+describe('a Work’s rating waiting behind one of its parts’', () => {
+	it('the part’s goes first and makes the parts differ, so the Work’s is refused and leaves them as they are', async () => {
+		const [x, y] = loose();
+		works.createWork({ seriesIds: [x, y], name: 'Two', now: NOW });
+		const work = works.workOfSeries(x)!;
+		const made = String(work.createdAt);
+		lib.setRating([x, y], 4);
+		// Oldest first, as the outbox sends: the part's rating, then the Work's.
+		expect(await send(seriesScreen.actions.rate, { rating: '6' }, { id: String(x) })).toEqual({
+			ok: true
+		});
+		const refused = await send(
+			workScreen.actions.rate,
+			{ made, rating: '9' },
+			{ id: String(work.id) }
+		);
+		expect(refused.status).toBe(400);
+		expect(refused.data?.message).toBeTruthy();
+		expect(refused.data?.stale).toBeUndefined();
+		expect([markOf(marks(), x).rating, markOf(marks(), y).rating]).toEqual([6, 4]);
+	});
+
+	it('a Work made again since the save was queued refuses it as stale', async () => {
+		const [x, y] = loose();
+		works.createWork({ seriesIds: [x, y], name: 'Two', now: NOW });
+		const work = works.workOfSeries(x)!;
+		const before = marks();
+		const answer = await send(
+			workScreen.actions.favourite,
+			{ made: String(work.createdAt + 1), on: '1' },
+			{ id: String(work.id) }
+		);
+		expect(answer.status).toBe(400);
+		expect(answer.data?.stale).toBe(true);
+		expect(marks()).toEqual(before);
 	});
 });

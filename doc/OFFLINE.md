@@ -590,6 +590,7 @@ NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 | the rating                               | the series screen, the library tile, the library's sheet, the readers (the end page, the READING sheet) | `?/rate`, `/?/rate`                               | `rating:<series>`                                           |
 | FAV                                      | the series screen, the library tile, the library's sheet, the readers (the end page, the top bar)       | `?/favourite`, `/?/favourite`                     | `fav:<series>`                                              |
 | a book's rating, its FAV                 | a series of books: the book's sheet, the readers (the end page, the READING sheet, the top bar)         | `?/bookRate`, `?/bookFavourite`                   | `book-rating:<series>:<entry>`, `book-fav:<series>:<entry>` |
+| a Work's RATING and FAV                  | the Work screen (`work/[id]`), with the Work's moment of making                                         | `/work/<id>?/rate`, `/work/<id>?/favourite`       | `work-rating:<work>`, `work-fav:<work>`                     |
 | a chosen cover (and its UNDO)            | the series screen's pages, the reader's page menu                                                       | `/api/covers`                                     | `cover:book\|series\|both:<entry>`                          |
 | + SHELF, a chip of a shelf that exists   | the series screen's band after an ADD, the library's sheet                                              | `?/shelf`, `/?/shelf`                             | `shelf:<series>:<shelf>`                                    |
 | a SHELVES row                            | the series screen's EDIT sheet                                                                          | `?/shelf`                                         | `shelf:<series>:<shelf>`                                    |
@@ -693,7 +694,13 @@ it), and beside a series in no Work.
   hidden since takes the value. **HIDE ALL n on the series screen posts the
   Work's moment of making**, so one that waited and meets a Work made again
   since answers `fail(400, { stale })`: it is refused and told, since hiding
-  whatever Work holds the series now is not what was pressed. A refused **setting** is not about
+  whatever Work holds the series now is not what was pressed. **The Work
+  screen's RATING and FAV post it too**, and the workstation checks again
+  that the parts agree: one waiting behind a part's own rating or FAV, which
+  the outbox sends first (oldest first), finds them differing and is refused
+  (`WorkError`, a 400), and one for a Work made again since is refused as
+  stale; each is told once, and the part's value is kept
+  ([`WORKS.md`](WORKS.md), "A Work's rating and FAV"). A refused **setting** is not about
   a series (a value the workstation won't take, a device gone), so it is
   counted apart and told on a band of its own, **1 SETTING NOT SAVED · THE
   WORKSTATION REFUSED IT**, whose OK forgets only the settings.
@@ -1011,8 +1018,6 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   Of the changes made there, the saves in "Saves on it" wait on the device,
   and those in "What never waits" keep their failure by design. The rest
   still need the workstation, not yet moved onto the outbox:
-  - the **Work screen**'s rating and FAV (`work/[id]`): each still says NOT
-    SAVED with nobody answering;
   - the series screen's **DETAILS** shelves line, which draws what is stored,
     not a shelf waiting (the chips and the EDIT sheet draw it);
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
