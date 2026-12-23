@@ -565,4 +565,67 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
 		expect(left).toEqual([]);
 	});
+
+	test('the text reader: its bars and its READING sheet', async ({ page, baseURL }) => {
+		// Read, never changed: the first visible novel's first chapter.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const entry = (
+			db
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'novel'
+					ORDER BY s.id, e.position LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		// The book's own data: its title and the chapter's.
+		const hide = ['.top .names .title', '.bottom .chapter .ch'];
+		/** What the reader draws in [lang]: the bars, then READING. */
+		const drawn = async (lang: 'en' | 'pt-BR') => {
+			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+			await page.goto(`/read/${entry}`);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+			await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+			await page.waitForLoadState('networkidle');
+			await page.addStyleTag({ content: `${hide.join(', ')} { display: none !important; }` });
+			const bars = page.locator('header.top, footer.bottom');
+			const vp = page.viewportSize()!;
+			await expect(async () => {
+				// The top margin is always the controls, never a word.
+				if ((await bars.count()) < 2) await page.mouse.click(vp.width / 2, 30);
+				await expect(bars).toHaveCount(2, { timeout: 1_000 });
+			}).toPass();
+			let text = (await bars.allInnerTexts()).join('\n');
+			await page.locator('footer.bottom .cell.grow').click();
+			const sheet = page.getByRole('dialog');
+			await expect(sheet).toBeVisible();
+			text += '\n' + (await sheet.innerText());
+			await page.keyboard.press('Escape');
+			await expect(sheet).toHaveCount(0);
+			return { text, words: new Set(text.match(/\p{L}{4,}/gu) ?? []) };
+		};
+		const en = await drawn('en');
+		const pt = await drawn('pt-BR');
+		// The Portuguese is drawn at all: READING's head and the sheet's FONT row.
+		expect(pt.text).toContain('LEITURA');
+		expect(pt.text).toContain('LETRA');
+		expect(en.text).toContain('FONT');
+		const allow = {
+			...SHARED,
+			NOVEL: 'a kind, the same word',
+			LAYOUT: 'SETTINGS’ own word, the same in Portuguese',
+			NORMAL: 'SETTINGS’ own word, the same in Portuguese',
+			FURIGANA: 'SETTINGS’ own word, the same in Portuguese',
+			// The fonts' names, drawn in each font (TEXT_FONTS) and in the cell.
+			Plex: 'a typeface',
+			Serif: 'a typeface',
+			SERIF: 'a typeface',
+			Sans: 'a typeface',
+			OpenDyslexic: 'a typeface'
+		};
+		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
+		expect(left).toEqual([]);
+	});
 });

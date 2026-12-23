@@ -1,5 +1,6 @@
 import { resolveHref, splitHref, type DocRange } from '$lib/epub/epub';
 import type { ZipReader } from '$lib/epub/unzip';
+import { m } from '../paraglide/messages.js';
 
 /**
  * The text reader's DOM side (doc/TEXT-READER.md): a chapter's XHTML, from
@@ -290,11 +291,11 @@ function block(ctx: Ctx, el: Element, name: string): HTMLElement {
 		head.className = 'wide-head';
 		const label = ctx.out.createElement('span');
 		label.className = 'wlabel';
-		label.textContent = name === 'pre' ? 'LISTING' : 'TABLE';
+		label.textContent = name === 'pre' ? m.reader_tlib_listing() : m.reader_tlib_table();
 		const open = ctx.out.createElement('span');
 		open.className = 'open';
 		open.setAttribute('role', 'button');
-		open.textContent = 'OPEN ↗';
+		open.textContent = m.links_open();
 		head.append(label, open);
 		const body = ctx.out.createElement('div');
 		body.className = 'wide-body';

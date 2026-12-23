@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { leave } from '$lib/motion';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * What a selection in the text reader puts on the page: the two square
@@ -79,24 +80,26 @@
 		class="sb appear"
 		out:leave
 		role="toolbar"
-		aria-label="Selection"
+		aria-label={m.reader_tui_selection_aria()}
 		style:left="{bar.left}px"
 		style:top="{bar.top}px"
 		bind:clientWidth={width}
 	>
-		{#if incognito}<span class="x">INCOGNITO</span>{/if}
+		{#if incognito}<span class="x">{m.clip_incognito()}</span>{/if}
 		{#if canKeep}
 			<button type="button" onclick={onkeep}
-				>HIGHLIGHT{#if fine}<span class="key">H</span>{/if}</button
+				>{m.reader_menu_highlight()}{#if fine}<span class="key">H</span>{/if}</button
 			>
 			<button type="button" onclick={onnote}
-				>NOTE{#if fine}<span class="key">N</span>{/if}</button
+				>{m.reader_hl_note()}{#if fine}<span class="key">N</span>{/if}</button
 			>
 		{/if}
-		<button type="button" onclick={oncopy}>{copied ? '✓ COPIED' : 'COPY'}</button>
+		<button type="button" onclick={oncopy}
+			>{copied ? m.reader_quote_copied() : m.reader_quote_copy()}</button
+		>
 		{#if lookUp}
 			<button type="button" onclick={onlookup}
-				>LOOK UP{#if fine}<span class="key">L</span>{/if}</button
+				>{m.reader_tui_look_up()}{#if fine}<span class="key">L</span>{/if}</button
 			>
 		{/if}
 	</div>
@@ -104,7 +107,7 @@
 
 {#if cue}
 	<div class="hold" aria-live="polite">
-		<div class="cue">HOLD TO TURN →</div>
+		<div class="cue">{m.reader_tui_hold_to_turn()}</div>
 	</div>
 {/if}
 
