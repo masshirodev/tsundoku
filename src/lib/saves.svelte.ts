@@ -187,9 +187,8 @@ function waitingWords(key: string, fields: Record<string, string>): string {
 	if (field === 'shelf')
 		return fields.on === '1' ? m.save_shelf_on_not_saved() : m.save_shelf_off_not_saved();
 	if (field === 'hide') return m.save_hide_not_saved();
-	// English in place: the words of the doors that came to wait later.
-	if (field === 'tracking') return 'LIST STATUS NOT SAVED';
-	if (field === 'setting') return 'SETTING NOT SAVED';
+	if (field === 'tracking') return m.save_list_status_not_saved();
+	if (field === 'setting') return m.save_setting_not_saved();
 	return m.save_change_not_saved();
 }
 

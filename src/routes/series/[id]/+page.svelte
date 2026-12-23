@@ -256,8 +256,16 @@
 	};
 	const added = $derived(page.url.searchParams.get('added'));
 	// Grouped novels are counted by the volume (doc/BOOKS.md).
-	const unit = $derived(page.url.searchParams.get('unit') === 'volumes' ? 'VOLUMES' : 'BOOKS');
+	const volumes = $derived(page.url.searchParams.get('unit') === 'volumes');
 	const createdOrder = $derived(page.url.searchParams.get('order') ?? 'BY DATE ADDED');
+	// GroupSheet's order reaches the URL as its English name, the identity;
+	// the band draws it in the reader's language, and anything else as it came.
+	const ORDER_WORDS: Record<string, () => string> = {
+		'BY DATE ADDED': m.library_group_by_date_added,
+		'BY TITLE': m.library_group_by_title,
+		'BY HAND': m.library_group_by_hand
+	};
+	const orderWord = (o: string) => ORDER_WORDS[o]?.() ?? o;
 	const takenOut = $derived(latest && 'takenOut' in latest ? latest.takenOut : null);
 	/** MIGHT CONTINUE's REVIEW, once its sheet added this series (W7): the band and its UNDO. */
 	const workJoined = $derived(
@@ -288,9 +296,9 @@
 		result.type === 'failure' && takenOver(result.data)
 			? { done: unsure(editionHere(), 'change'), where: noAnswer(editionHere()), undo: false }
 			: {
-					done: 'THE KIND DIDN’T CHANGE',
+					done: m.edit_kind_not_switched(),
 					where: String(
-						(result.type === 'failure' && result.data?.message) || 'NO ANSWER'
+						(result.type === 'failure' && result.data?.message) || m.tv_servers_no_answer()
 					).toUpperCase(),
 					undo: false
 				};
@@ -326,7 +334,7 @@
 				// `update()` re-reads the page only on a success, and a refusal means
 				// what the rows drew has moved on.
 				await invalidateAll();
-				if (made) made.refused = String(result.data?.workMessage ?? 'COULD NOT UNDO');
+				if (made) made.refused = String(result.data?.workMessage ?? m.series_page_could_not_undo());
 			}
 		};
 	const markedThrough = $derived(latest && 'markedThrough' in latest ? latest.markedThrough : null);
@@ -371,16 +379,27 @@
 		data.moved
 			? [
 					data.moved.added
-						? `${data.moved.added} ${movedUnit(series.kind)}${data.moved.added === 1 ? '' : 'S'} ADDED, NOT DOWNLOADED`
+						? (movedUnit(series.kind) === 'EPISODE'
+								? m.series_page_moved_added_episodes
+								: m.series_page_moved_added_chapters)({
+								count: data.moved.added,
+								n: num(data.moved.added)
+							})
 						: '',
 					data.moved.kept
-						? `${data.moved.kept} KEPT FROM ${(data.move.former?.name ?? 'THE OLD SOURCE').toUpperCase()}`
+						? typeof data.move.former?.name === 'string'
+							? m.series_page_moved_kept({
+									count: data.moved.kept,
+									n: num(data.moved.kept),
+									source: data.move.former.name.toUpperCase()
+								})
+							: m.series_page_moved_kept_old({ count: data.moved.kept, n: num(data.moved.kept) })
 						: '',
 					// MOVE BACK took chapters away: their highlights keep their copies.
 					data.moved.lost ? lostLine(data.moved.lost) : ''
 				]
 					.filter(Boolean)
-					.join(' · ') || 'NOTHING ADDED OR KEPT'
+					.join(' · ') || m.series_page_moved_nothing()
 			: ''
 	);
 
@@ -441,7 +460,7 @@
 	 * draws (the panel's DETAILS marks). Never remembered: it opens closed.
 	 */
 	let moreOpen = $state(false);
-	let more = $state<MoreMark>({ label: 'MORE', ink: false, bar: null });
+	let more = $state<MoreMark>({ label: m.more_title(), ink: false, bar: null });
 	let ctaVisible = $state(true);
 	$effect(() => {
 		if (!cta) return;
@@ -1068,12 +1087,12 @@
 			}
 			if (result.type === 'failure') {
 				const said = result.data?.message;
-				shelfRefused = typeof said === 'string' ? said : 'nothing changed';
+				shelfRefused = typeof said === 'string' ? said : m.series_page_shelf_nothing();
 				await invalidateAll();
 				return;
 			}
 			if (result.type === 'error' && result.status === 404) {
-				shelfRefused = 'the series is not in the library now';
+				shelfRefused = m.series_page_shelf_gone();
 				return;
 			}
 			if (result.type !== 'success') return update({ reset: false });
@@ -1094,16 +1113,18 @@
 
 <div class="series" class:selecting>
 	{#if selecting}
-		<header class="bar inverse" aria-label="Selection">
+		<header class="bar inverse" aria-label={m.browse_selection_label()}>
 			<button
 				type="button"
 				class="cell x"
-				aria-label="Stop selecting"
+				aria-label={m.browse_stop_selecting()}
 				data-focus-mark="in"
 				onclick={(e) => (e.detail === 0 ? endSelecting() : stopSelecting())}>✕</button
 			>
 			<div class="mid count" aria-live="polite">
-				{selected.size} SELECTED{rangeArmed ? ' · TAP THE OTHER END' : ''}
+				{m.series_page_selected({ count: selected.size, n: num(selected.size) })}{rangeArmed
+					? ` · ${m.series_page_tap_other_end()}`
+					: ''}
 			</div>
 			<button
 				type="button"
@@ -1112,7 +1133,7 @@
 				aria-pressed={rangeArmed}
 				disabled={anchor === null}
 				data-focus-mark="in"
-				onclick={() => (rangeArmed = !rangeArmed)}>RANGE</button
+				onclick={() => (rangeArmed = !rangeArmed)}>{m.series_page_range()}</button
 			>
 			<button
 				type="button"
@@ -1120,7 +1141,7 @@
 				data-focus-mark="in"
 				onclick={() =>
 					series.entries.filter((e) => e.readAt === null).forEach((e) => selected.add(e.id))}
-				>ALL UNREAD</button
+				>{m.series_page_all_unread()}</button
 			>
 		</header>
 	{:else if reordering}
@@ -1133,31 +1154,31 @@
 					reordering = false;
 				}}
 			class="bar inverse"
-			aria-label="Reorder"
+			aria-label={m.series_page_reorder_label()}
 		>
 			<button
 				type="button"
 				class="cell x"
-				aria-label="Cancel reordering"
+				aria-label={m.series_page_reorder_cancel()}
 				data-focus-mark="in"
 				onclick={() => (reordering = false)}>✕</button
 			>
 			<div class="mid count">
-				<span class="long">REORDER · {booksOf(series.entries).length}</span><span class="short"
-					>REORDER</span
-				>
+				<span class="long"
+					>{m.series_page_reorder_n({ n: num(booksOf(series.entries).length) })}</span
+				><span class="short">{m.series_page_reorder()}</span>
 			</div>
 			<button type="button" class="cell" data-focus-mark="in" onclick={() => orderBy('date')}
-				>BY DATE</button
+				>{m.library_group_by_date()}</button
 			>
 			<button type="button" class="cell" data-focus-mark="in" onclick={() => orderBy('title')}
-				>BY TITLE</button
+				>{m.library_group_by_title()}</button
 			>
 			{#each order as id (id)}<input type="hidden" name="entry" value={id} />{/each}
-			<button type="submit" class="cell done" data-focus-mark="in">DONE</button>
+			<button type="submit" class="cell done" data-focus-mark="in">{m.browse_done()}</button>
 		</form>
 	{:else if data.book}
-		<header class="bar" aria-label="Book">
+		<header class="bar" aria-label={m.series_page_book_label()}>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- withParam() keeps the current, resolved path -->
 			<a class="cell back" href={withParam(page.url, 'book', null)} data-focus-mark="in">
 				<span class="arrow">←</span>
@@ -1166,12 +1187,12 @@
 			<div class="mid title shown">{data.book.title}</div>
 		</header>
 	{:else}
-		<header class="bar" class:compact={!ctaVisible} aria-label="Series">
+		<header class="bar" class:compact={!ctaVisible} aria-label={m.library_sheet_label()}>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- data.back.href is a library URL built on the server -->
 			<a
 				class="cell back"
 				href={data.back.href}
-				use:backLink={{ word: data.back.label.toUpperCase() }}
+				use:backLink={{ word: data.back.label.toUpperCase(), back: m.name_back() }}
 				data-focus-mark="in"
 				data-focus-id="series-back"
 			>
@@ -1211,7 +1232,7 @@
 				data-focus-id="series-continue"
 				data-focus-start="true"
 				>{quiet ? '↺' : '▶'}
-				{quiet ? (filmed ? 'WATCH AGAIN' : 'READ AGAIN') : go.short}</a
+				{quiet ? (filmed ? m.series_page_watch_again() : m.series_page_read_again()) : go.short}</a
 			>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 			<!-- MORE (TV-Series' bar): on a TV only, the one way to the rows the
@@ -1228,7 +1249,7 @@
 					aria-expanded={moreOpen}
 					aria-label={more.label}
 					onclick={() => (moreOpen = true)}
-					>MORE{#if more.bar !== null}<span class="more-bar" aria-hidden="true"
+					>{m.more_title()}{#if more.bar !== null}<span class="more-bar" aria-hidden="true"
 							><span style:width="{Math.round(more.bar * 100)}%"></span></span
 						>{/if}</button
 				>
@@ -1263,7 +1284,7 @@
 		<!-- After adding: every chapter NOT DOWNLOADED, FIRST 10 offered below. -->
 		<!-- ADD AND DOWNLOAD on the preview: what it queued, or that the queue didn't answer. -->
 		<Band
-			title="ADDED TO THE LIBRARY"
+			title={m.start_done_word_add()}
 			detail={addedDetail(series.entries.length, data.addedQueued, !!data.anime)}
 			ondismiss={() => clearBandUrl(['added', 'queued'])}
 		>
@@ -1271,7 +1292,7 @@
 				<form method="POST" action="?/undoSourceAdd" use:enhance={replacing}>
 					<input type="hidden" name="from" value={data.addedFrom} />
 					<input type="hidden" name="origin" value={data.addedOrigin} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1280,7 +1301,7 @@
 		<!-- PUT ON A SHELF: the band's second line, chips one tap each.
 		     Its names are the shelves' own, N OTHER SHELVES and + NEW SHELF; nothing
 		     here is named UNDO, HIDE, SHOW, MORE or ALL. -->
-		<div class="added-shelves" role="group" aria-label="Put on a shelf">
+		<div class="added-shelves" role="group" aria-label={m.browse_put_on_shelf()}>
 			<span class="ask" class:on={addedOn.size > 0}>{shelfLine(addedChips.chips, addedOn)}</span>
 			{#each addedChips.chips as c (c.id)}
 				<form method="POST" action={shelfAction} use:enhance={shelfChosen}>
@@ -1307,9 +1328,11 @@
 				onclick={() => {
 					namingShelf = true;
 					editing = true;
-				}}>+ NEW SHELF</button
+				}}>{m.nav_new_shelf()}</button
 			>
-			{#if shelfRefused}<span class="refused">NOT SHELVED: {shelfRefused.toUpperCase()}</span>{/if}
+			{#if shelfRefused}<span class="refused"
+					>{m.series_page_not_shelved({ why: shelfRefused.toUpperCase() })}</span
+				>{/if}
 			{#if shelfUnsure}<span class="refused">{shelfUnsure}</span>{/if}
 		</div>
 	{/if}
@@ -1331,7 +1354,7 @@
 								await update();
 							}}
 					>
-						<button type="submit">UNDO</button>
+						<button type="submit">{m.start_undo()}</button>
 					</form>
 				{/if}
 			{/snippet}
@@ -1340,23 +1363,28 @@
 	{#if data.moved && !refusal}
 		<!-- MOVE (doc/MOVE.md; Migrate-Moved): the same series, its new source, UNDO. -->
 		<Band
-			title="MOVED TO {(data.move.source || 'ANOTHER SOURCE').toUpperCase()}"
+			title={data.move.source
+				? m.series_page_moved_to({ source: data.move.source.toUpperCase() })
+				: m.series_page_moved_elsewhere()}
 			detail={movedDetail}
 			ondismiss={() => clearBandUrl(['moved', 'added', 'kept', 'lost'])}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoMove" use:enhance>
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if refusal}
-		<Band title={refusal} detail="NOTHING CHANGED" ondismiss={dropAnswer} />
+		<Band title={refusal} detail={m.refused_nothing()} ondismiss={dropAnswer} />
 	{:else if downloaded && downloaded.missing > 0}
 		<!-- Chapters the source no longer lists, after one refresh: queued what it could. -->
 		<Band
-			title="{downloaded.missing} NOT AT THE SOURCE"
-			detail="{downloaded.queued} QUEUED · THE REST STAY NOT DOWNLOADED"
+			title={m.series_page_not_at_source({
+				count: downloaded.missing,
+				n: num(downloaded.missing)
+			})}
+			detail={m.series_page_queued_rest({ count: downloaded.queued, n: num(downloaded.queued) })}
 			ondismiss={dropAnswer}
 		/>
 	{/if}
@@ -1375,7 +1403,7 @@
 			detail={refreshed.added === 0
 				? m.series_refresh_none_detail()
 				: notHere
-					? 'NOTHING IS KEPT HERE'
+					? m.not_yet_nothing_kept()
 					: m.series_refresh_detail()}
 			ondismiss={dropAnswer}
 		/>
@@ -1388,7 +1416,7 @@
 					<!-- Its own action: ?/mark read=0 is MARK UNREAD, which clears the place. -->
 					<form method="POST" action="?/undoMarkThrough" use:enhance>
 						<input type="hidden" name="facts" value={JSON.stringify(markedThrough.facts)} />
-						<button type="submit">UNDO</button>
+						<button type="submit">{m.start_undo()}</button>
 					</form>
 				{/if}
 			{/snippet}
@@ -1401,43 +1429,55 @@
 		<!-- OTHER FORMS' GROUP AS A WORK: the library's own band and UNDO. -->
 		<Band
 			title={m.offer_work_made({ name: madeWork.facts.work.name.toUpperCase() })}
-			detail={madeWork.refused || `${madeWork.facts.members.length} SERIES · EACH KEEPS ITS OWN`}
+			detail={madeWork.refused ||
+				m.library_work_made_detail({
+					count: madeWork.facts.members.length,
+					n: num(madeWork.facts.members.length)
+				})}
 			ondismiss={() => (made = null)}
 		>
 			{#snippet action()}
 				<form method="POST" action="/?/undoWork" use:enhance={undoMade}>
 					<input type="hidden" name="kind" value="create" />
 					<input type="hidden" name="facts" value={JSON.stringify(madeWork.facts)} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if workJoined}
 		<!-- REVIEW's sheet added it (W7): the Work's name and the place it took, with UNDO. -->
 		<Band
-			title="ADDED TO {(workJoined.workName ?? 'THE WORK').toUpperCase()} · PART {data.work?.part ??
-				'?'}"
-			detail="EACH KEEPS ITS OWN RATING, FAV, FOLLOW, LINK AND FOLDER"
+			title={typeof workJoined.workName === 'string'
+				? m.series_page_joined({
+						name: workJoined.workName.toUpperCase(),
+						part: String(data.work?.part ?? '?')
+					})
+				: m.series_page_joined_work({ part: String(data.work?.part ?? '?') })}
+			detail={m.series_page_joined_detail()}
 			ondismiss={dropAnswer}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoAddToWork" use:enhance>
 					<input type="hidden" name="facts" value={JSON.stringify(workJoined)} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if unlinked}
 		<!-- UNLINK in EDIT's ENTRY: the band with UNDO. -->
 		<Band
-			title="UNLINKED · {(unlinked.title || 'THE ENTRY').toUpperCase()}"
-			detail="{unlinked.season !== null ? `S${unlinked.season} · ` : ''}NO PASS LINKS IT AGAIN"
+			title={m.series_page_unlinked({
+				title: unlinked.title ? unlinked.title.toUpperCase() : m.series_page_the_entry()
+			})}
+			detail={unlinked.season !== null
+				? m.series_page_unlinked_season({ season: String(unlinked.season) })
+				: m.series_page_unlinked_detail()}
 			ondismiss={dropAnswer}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoUnlink" use:enhance>
 					<input type="hidden" name="facts" value={JSON.stringify(unlinked)} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1472,23 +1512,26 @@
 		</Band>
 	{:else if takenOut}
 		<Band
-			title="TAKEN OUT · {takenOut.title?.toUpperCase()}"
-			detail="A SINGLE BOOK AGAIN · KEEPS ITS RATING, FAV, TAGS AND PAGE"
+			title={m.series_page_taken_out({ title: takenOut.title?.toUpperCase() ?? '' })}
+			detail={m.series_page_taken_out_detail()}
 			ondismiss={dropAnswer}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoTakeOut" use:enhance>
 					<input type="hidden" name="single" value={takenOut.single} />
 					<input type="hidden" name="position" value={takenOut.position} />
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if renumbered}
 		<!-- SEASONS · EDIT's ↑ ↓: two seasons swap numbers, and UNDO swaps them back. -->
 		<Band
-			title="S{renumbered.from} IS S{renumbered.to} NOW · S{renumbered.to} IS S{renumbered.from}"
-			detail="EPISODES, WATCHED AND SOURCES MOVE WITH THEIR SEASON · UNDO PUTS THE NUMBERS BACK"
+			title={m.series_page_renumbered({
+				from: String(renumbered.from),
+				to: String(renumbered.to)
+			})}
+			detail={m.series_page_renumbered_detail()}
 			ondismiss={() => clearBandUrl(['renumbered'])}
 		>
 			{#snippet action()}
@@ -1496,76 +1539,94 @@
 					<input type="hidden" name="season" value={renumbered.to} />
 					<input type="hidden" name="dir" value={renumbered.to < renumbered.from ? 'down' : 'up'} />
 					<input type="hidden" name="undo" value="1" />
-					<button type="submit" disabled={undoingShow}>UNDO</button>
+					<button type="submit" disabled={undoingShow}>{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if ungrouped}
 		<!-- SEASONS · EDIT's UNGROUP: each season its own series again; UNDO groups them again. -->
 		<Band
-			title="UNGROUPED · {ungrouped.ids.length} SERIES, EACH ITS OWN AGAIN"
-			detail="WITH THEIR SOURCES, LINKS, FILES AND WHAT'S WATCHED · UNDO MAKES THE SHOW AGAIN"
+			title={m.series_page_ungrouped({
+				count: ungrouped.ids.length,
+				n: num(ungrouped.ids.length)
+			})}
+			detail={m.series_page_ungrouped_detail()}
 			ondismiss={() => clearBandUrl(['ungrouped', 'name'])}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/regroupSeasons" use:enhance={undoShow}>
 					<input type="hidden" name="ids" value={ungrouped.ids.join(',')} />
 					<input type="hidden" name="name" value={ungrouped.name} />
-					<button type="submit" disabled={undoingShow}>UNDO</button>
+					<button type="submit" disabled={undoingShow}>{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if takenOutSeason}
 		<!-- SEASONS · EDIT's ✕: a series of its own again, and UNDO puts it back. -->
 		<Band
-			title="S{takenOutSeason.from} TAKEN OUT · A SERIES OF ITS OWN AGAIN"
-			detail="WITH ITS SOURCE, LINK, FILES AND WHAT'S WATCHED · UNDO PUTS IT BACK AS S{takenOutSeason.from}"
+			title={m.series_page_season_out({ season: String(takenOutSeason.from) })}
+			detail={m.series_page_season_out_detail({ season: String(takenOutSeason.from) })}
 			ondismiss={() => clearBandUrl(['out', 'from'])}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/putSeasonBack" use:enhance={undoShow}>
 					<input type="hidden" name="series" value={takenOutSeason.id} />
 					<input type="hidden" name="season" value={takenOutSeason.from} />
-					<button type="submit" disabled={undoingShow}>UNDO</button>
+					<button type="submit" disabled={undoingShow}>{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if appended}
 		<!-- ADD TO A SHOW: UNDO takes out only what came in. -->
 		<Band
-			title="ADDED · {appended.seasons.length} {appended.seasons.length === 1
-				? 'SEASON'
-				: 'SEASONS'} · {appended.seasons.map((n) => `S${n}`).join(', ')}"
-			detail="THE SHOW KEEPS ITS RATING AND FAV · UNDO TAKES {appended.seasons.length === 1
-				? 'IT'
-				: 'THEM'} OUT"
+			title={m.series_page_appended({
+				count: appended.seasons.length,
+				n: num(appended.seasons.length),
+				list: appended.seasons
+					.map((n) => m.series_page_season_short({ season: String(n) }))
+					.join(', ')
+			})}
+			detail={m.series_page_appended_detail({
+				count: appended.seasons.length,
+				n: num(appended.seasons.length)
+			})}
 			ondismiss={() => clearBandUrl(['created', 'append'])}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoAppend" use:enhance={undoShow}>
 					<input type="hidden" name="at" value={appended.at} />
-					<button type="submit" disabled={undoingShow}>UNDO</button>
+					<button type="submit" disabled={undoingShow}>{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if mergedShow}
 		<!-- GROUP AS ONE SHOW: one tile, one CONTINUE, and UNDO is UNGROUP. -->
 		<Band
-			title="MERGED · {created} SEASONS INTO ONE SERIES"
-			detail="ONE TILE, ONE CONTINUE · UNDO PUTS THEM BACK"
+			title={m.series_page_merged({ count: created, n: num(created) })}
+			detail={m.series_page_merged_detail()}
 			ondismiss={() => clearBandUrl(['created', 'merge'])}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/ungroup" use:enhance={undoShow}>
 					<input type="hidden" name="show" value="1" />
-					<button type="submit" disabled={undoingShow}>UNDO</button>
+					<button type="submit" disabled={undoingShow}>{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
 	{:else if created > 0 && !reordering && page.url.searchParams.get('merge') !== '1' && !page.url.searchParams.has('append')}
 		<Band
-			title={added ? `${created} ${unit} ADDED` : `SERIES CREATED · ${created} ${unit}`}
-			detail={added ? 'AT THE END · ORDER TO CHANGE' : `ORDERED ${createdOrder} · ORDER TO CHANGE`}
+			title={added
+				? (volumes ? m.series_page_volumes_added : m.series_page_books_added)({
+						count: created,
+						n: num(created)
+					})
+				: (volumes ? m.series_page_created_volumes : m.series_page_created_books)({
+						count: created,
+						n: num(created)
+					})}
+			detail={added
+				? m.series_page_at_end()
+				: m.series_page_ordered({ order: orderWord(createdOrder) })}
 			ondismiss={() => clearBandUrl(['created', 'added', 'order', 'unit'])}
 		>
 			{#snippet action()}
@@ -1575,7 +1636,7 @@
 							name="entry"
 							value={id}
 						/>{/each}
-					<button type="submit">UNDO</button>
+					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
 		</Band>
@@ -1753,7 +1814,7 @@
 			{#if keepsIt && dlStates}
 				<!-- DOWNLOAD first, counted like the others. -->
 				<button type="submit" formaction="?/download" disabled={toDownload.length === 0}>
-					<span>DOWNLOAD</span><span class="n">{toDownload.length}</span>
+					<span>{m.start_mini_download()}</span><span class="n">{toDownload.length}</span>
 				</button>
 			{/if}
 			{#if removable?.size || (removable && keepsIt)}
@@ -1762,10 +1823,10 @@
 				</button>
 			{/if}
 			<button type="submit" name="read" value="1" disabled={counts.markRead === 0}>
-				<span>MARK READ</span><span class="n">{counts.markRead}</span>
+				<span>{m.series_page_mark_read()}</span><span class="n">{counts.markRead}</span>
 			</button>
 			<button type="submit" name="read" value="0" disabled={counts.markUnread === 0}>
-				<span>MARK UNREAD</span><span class="n">{counts.markUnread}</span>
+				<span>{m.series_page_mark_unread()}</span><span class="n">{counts.markUnread}</span>
 			</button>
 			{#if keepOn}
 				<!-- In the app, a pick made by hand is meant to stay: KEEP ON PHONE and
@@ -1804,7 +1865,9 @@
 					disabled={noCache || toCache.length === 0 || caching}
 					onclick={cacheSelection}
 				>
-					<span>{caching ? '↓ CACHING…' : '↓ CACHE'}</span><span class="n">{toCache.length}</span>
+					<span>{caching ? m.series_page_caching() : m.series_page_cache()}</span><span class="n"
+						>{toCache.length}</span
+					>
 				</button>
 				<button
 					type="button"
@@ -1812,13 +1875,11 @@
 					disabled={noCache || toDrop.length === 0}
 					onclick={() => dropMany(toDrop)}
 				>
-					<span>REMOVE CACHE</span><span class="n">{toDrop.length}</span>
+					<span>{m.series_page_remove_cache()}</span><span class="n">{toDrop.length}</span>
 				</button>
 			{/if}
 			{#if noCache && !keepOn}
-				<div class="no-cache">
-					OVER WI-FI THE PHONE CAN'T KEEP CHAPTERS · TAILSCALE CAN, OR READ THEM ON THE COMPUTER
-				</div>
+				<div class="no-cache">{m.series_page_no_cache()}</div>
 			{/if}
 		</form>
 	{/if}
@@ -1858,7 +1919,7 @@
 	open={keepsIt && data.confirmAll && allIds.length > 0}
 	title={allConfirm.title}
 	lines={allConfirm.lines}
-	confirm="DOWNLOAD {allIds.length}"
+	confirm={m.series_page_download_n({ n: num(allIds.length) })}
 	action="?/download"
 	fields={data.anime ? { which: 'all', quality: String(allQuality) } : { which: 'all' }}
 	onclose={() => void closeAll()}
@@ -1868,7 +1929,7 @@
 
 {#snippet qualityChoice()}
 	<div class="q-row">
-		<div class="q-label">QUALITY</div>
+		<div class="q-label">{m.settings_row_quality()}</div>
 		<div class="q-body">
 			<div class="q-seg">
 				{#each [1080, 720, 360] as h (h)}
@@ -1879,7 +1940,11 @@
 				{/each}
 			</div>
 			<div class="q-note">
-				{data.anime?.quality}P IS THE DEFAULT IN SETTINGS · THIS CHOICE IS FOR THESE {allIds.length}
+				{m.series_page_quality_note({
+					quality: String(data.anime?.quality ?? ''),
+					count: allIds.length,
+					n: num(allIds.length)
+				})}
 			</div>
 		</div>
 	</div>
@@ -1888,37 +1953,42 @@
 <!-- Deleting asks first (doc/DELETING.md). -->
 <DeleteSheet
 	open={deletingSeries}
-	title="DELETE {series.title.toUpperCase()}?"
+	title={m.series_page_delete_title({ title: series.title.toUpperCase() })}
 	lines={[
 		entriesLine(series.entries),
 		...filesGo(series.entries.map((e) => e.id)),
 		HISTORY_GOES,
-		'A SCAN OR A SYNC WON’T BRING IT BACK.'
+		m.series_page_no_return()
 	]}
-	confirm="DELETE"
+	confirm={m.library_bar_delete()}
 	action="?/delete"
 	fields={{}}
 	highlights={data.highlights?.n ?? 0}
 	copy={Object.values(data.copies).find((c) => c.alone) ?? null}
-	why="THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A SERIES NO LONGER IN THE LIBRARY."
+	why={m.library_delete_highlights_stay()}
 	onclose={() => (deletingSeries = false)}
 	ondone={leaveDeleted}
 />
 <DeleteSheet
 	open={deletingBook !== null}
-	title="DELETE {(deletingBook?.title || 'THIS BOOK').toUpperCase()}?"
+	title={deletingBook?.title
+		? m.series_page_delete_title({ title: deletingBook.title.toUpperCase() })
+		: m.series_page_delete_this_book()}
 	lines={[
-		`FROM ${series.title.toUpperCase()} · ${deletingBook ? fileMeta([deletingBook]) : ''}`,
+		m.series_page_book_from({
+			title: series.title.toUpperCase(),
+			meta: deletingBook ? fileMeta([deletingBook]) : ''
+		}),
 		...filesGo(deletingBook ? [deletingBook.id] : []),
-		'THE SERIES KEEPS ITS OTHER BOOKS.',
-		'A SCAN OR A SYNC WON’T BRING IT BACK.'
+		m.series_page_keeps_other_books(),
+		m.series_page_no_return()
 	]}
-	confirm="DELETE BOOK"
+	confirm={m.series_page_delete_book()}
 	action="?/deleteBook"
 	fields={{ entry: String(deletingBook?.id ?? '') }}
 	highlights={deletingBook ? (data.highlights?.byEntry[deletingBook.id] ?? 0) : 0}
 	copy={deletingBook ? (data.copies[deletingBook.id] ?? null) : null}
-	why="THEIR QUOTES, COPIES AND NOTES STAY ON THE HIGHLIGHTS PAGE, FROM A BOOK NO LONGER IN THE SERIES."
+	why={m.series_page_book_highlights_stay()}
 	onclose={() => (deletingBook = null)}
 	ondone={async (r) => {
 		deletingBook = null;

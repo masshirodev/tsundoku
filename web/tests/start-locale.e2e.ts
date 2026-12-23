@@ -218,3 +218,186 @@ test.describe('a browser whose languages and Accept-Language disagree', () => {
 			await expect(chosen).toHaveText(['PT-BR', 'PT', 'EN']);
 		});
 });
+
+/**
+ * Holds a first visit at step 2, revealed: a stand-in for the server worker
+ * says it loaded and never opens the library (web/tests/start.e2e.ts,
+ * `holdRevealed`, copied: an e2e file's helpers are its own).
+ */
+async function holdTheStart(page: Page) {
+	await page.addInitScript(() => {
+		const Real = window.Worker;
+		window.Worker = class extends Real {
+			constructor(url: string | URL, options?: WorkerOptions) {
+				const stand = String(url).endsWith('/server/worker.js')
+					? URL.createObjectURL(
+							new Blob(['self.postMessage({ type: "tsundoku-step", step: "server" });'], {
+								type: 'text/javascript'
+							})
+						)
+					: url;
+				super(stand, options);
+			}
+		};
+	});
+	await page.goto('/');
+	const screen = page.locator('#web-start');
+	await expect(screen).toHaveAttribute('data-revealed', '', { timeout: 30_000 });
+	await expect(screen).toHaveAttribute('data-step', '2');
+	return screen;
+}
+
+/** The fragments of `only` the starting screen draws now. */
+async function onScreen(page: Page, only: string[]) {
+	const text = (await page.locator('#web-start').innerText()).toLowerCase();
+	return only.filter((f) => text.includes(f.toLowerCase()));
+}
+
+/** Storage refused, as the page finds it (web/tests/start.e2e.ts' storage case). */
+const refuseStorage = (page: Page) =>
+	page.addInitScript(() => {
+		StorageManager.prototype.getDirectory = () =>
+			Promise.reject(new DOMException('The operation is insecure.', 'SecurityError'));
+	});
+
+test.describe('the starting screens in a Portuguese browser', () => {
+	test.use({ locale: 'pt-BR' });
+
+	test('the starting screen, held mid-start, is in Portuguese', async ({ page }) => {
+		const screen = await holdTheStart(page);
+		await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		await expect(screen.locator('.ws-label-left')).toHaveText(pt.web_start_label_first as string);
+		await expect(screen.locator('.ws-label-right')).toHaveText(
+			`3/4 · ${pt.web_start_step_library as string}`
+		);
+		await expect(screen.locator('h1')).toHaveText(pt.web_start_title as string);
+		await expect(screen.locator('.ws-step-label')).toHaveText(
+			(['ready', 'server', 'library', 'setup'] as const).map(
+				(s) => pt[`web_start_step_${s}`] as string
+			)
+		);
+		await expect(screen.locator('.ws-step-note')).toHaveText(
+			pt.web_start_step_setup_note as string
+		);
+		await expect(screen.locator('.ws-status')).toHaveText([
+			pt.web_start_done as string,
+			pt.web_start_done as string,
+			pt.web_start_now as string,
+			''
+		]);
+		await expect(screen.locator('.ws-she-line:visible')).toHaveText(
+			pt.web_start_she_peek as string
+		);
+		expect(await onScreen(page, ENGLISH_ONLY)).toEqual([]);
+	});
+
+	for (const viewport of [
+		{ width: 844, height: 390 },
+		{ width: 360, height: 740 }
+	])
+		test(`its longer words still fit at ${viewport.width} × ${viewport.height}`, async ({
+			page
+		}) => {
+			await page.setViewportSize(viewport);
+			const screen = await holdTheStart(page);
+			await expect(screen.locator('.ws-label-right')).toHaveText(
+				`3/4 · ${pt.web_start_step_library as string}`
+			);
+			// All four rows on screen, not only drawn (start.e2e.ts' fold, in English).
+			await expect(screen.locator('.ws-step')).toHaveCount(4);
+			if (viewport.height < 520)
+				await expect(screen.locator('.ws-step').last()).toBeInViewport({ ratio: 1 });
+			// Nothing runs past its box: the label's two sides, each step's words.
+			const over = await page.evaluate(() =>
+				[
+					...document.querySelectorAll(
+						'#web-start .ws-label, #web-start .ws-step-label, #web-start .ws-step-note, #web-start .ws-status'
+					)
+				]
+					.filter((e) => e.scrollWidth > e.clientWidth + 1)
+					.map((e) => e.textContent)
+			);
+			expect(over).toEqual([]);
+			const label = await page.evaluate(() => {
+				const r = document.querySelector('#web-start .ws-label-right')!.getBoundingClientRect();
+				return { right: r.right, width: window.innerWidth };
+			});
+			expect(label.right).toBeLessThanOrEqual(label.width);
+		});
+
+	test('a could-not-start screen is in Portuguese, and so is its TRY AGAIN', async ({ page }) => {
+		await refuseStorage(page);
+		await page.goto('/');
+		const screen = page.locator('#web-start');
+		await expect(screen).toHaveAttribute('data-failed', 'storage');
+		await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		await expect(screen.locator('.ws-label-left')).toHaveText(pt.web_start_fail_label as string);
+		await expect(screen.locator('.ws-label-right')).toHaveText(
+			pt.web_start_storage_right as string
+		);
+		const host = new URL(page.url()).host;
+		await expect(screen.locator('.ws-fail h1')).toHaveText(
+			(pt.web_start_storage_title as string).replace('{host}', host)
+		);
+		await expect(screen.locator('.ws-fail p')).toHaveText(
+			(pt.web_start_storage_body as string).replaceAll('{host}', host)
+		);
+		await expect(screen.locator('.ws-foot')).toHaveText(pt.web_start_storage_foot as string);
+		await expect(screen.locator('.ws-she-line:visible')).toHaveText(
+			pt.web_start_she_storage as string
+		);
+		await expect(screen.locator('.ws-fail a.ws-btn')).toHaveText(
+			pt.web_start_storage_more as string
+		);
+		expect(await onScreen(page, ENGLISH_ONLY)).toEqual([]);
+		const again = page.waitForEvent('load');
+		await screen
+			.locator('.ws-fail')
+			.getByRole('button', { name: pt.web_start_try_again as string })
+			.click();
+		await again;
+		await expect(screen.locator('.ws-label-right')).toHaveText(
+			pt.web_start_storage_right as string
+		);
+	});
+});
+
+test.describe('the starting screens follow the choice made in SETTINGS', () => {
+	test('a choice of Portuguese wins over an English browser', async ({
+		page,
+		context,
+		baseURL
+	}) => {
+		await context.addCookies([{ name: 'tsundoku_lang', value: 'pt-BR', url: baseURL! }]);
+		const screen = await holdTheStart(page);
+		await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		// The prose and the steps are put into the language by the shell's own
+		// script, before boot.js: they say what that script chose.
+		await expect(screen.locator('h1')).toHaveText(pt.web_start_title as string);
+		await expect(screen.locator('.ws-step-label').first()).toHaveText(
+			pt.web_start_step_ready as string
+		);
+		expect(await onScreen(page, ENGLISH_ONLY)).toEqual([]);
+	});
+
+	test('a choice of English wins over a Portuguese browser, failing too', async ({
+		browser,
+		baseURL
+	}) => {
+		const context = await browser.newContext({ locale: 'pt-BR' });
+		try {
+			await context.addCookies([{ name: 'tsundoku_lang', value: 'en', url: baseURL! }]);
+			const page = await context.newPage();
+			await refuseStorage(page);
+			await page.goto(baseURL!);
+			const screen = page.locator('#web-start');
+			await expect(screen).toHaveAttribute('data-failed', 'storage');
+			await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+			await expect(screen.locator('.ws-label-left')).toHaveText(en.web_start_fail_label as string);
+			await expect(screen.locator('.ws-foot')).toHaveText(en.web_start_storage_foot as string);
+			expect(await onScreen(page, PORTUGUESE_ONLY)).toEqual([]);
+		} finally {
+			await context.close();
+		}
+	});
+});

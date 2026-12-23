@@ -8,6 +8,7 @@ import { kindDirection } from '$lib/server/series';
 import { isShow, readFacts } from '$lib/server/series-edit';
 import { automaticCover } from '$lib/server/covers';
 import { linkCover } from '$lib/server/catalogue';
+import { m } from '$lib/paraglide/messages';
 import { coverParts, readChoice } from '$lib/server/series-covers';
 import { AUTOMATIC, type CoverChoice } from '$lib/library/cover-pick';
 import { coverLines } from '$lib/library/catalogue';
@@ -89,7 +90,7 @@ function coverView(seriesId: number, kind: Kind, source: string | null, db: Data
 	const link = is === 'link' ? linkCover(seriesId)?.provider : null;
 	const epub = medium === 'text' && is === 'file';
 	const volumes = grouping === 'volumes';
-	const part = volumes ? 'VOL. 1' : 'BOOK 1';
+	const part = volumes ? m.series_cover_first_volume() : m.series_cover_first_book();
 	const files = db.prepare(
 		`SELECT cover_file IS NOT NULL AND cover_file != '' AS n FROM entries WHERE id = ?`
 	);

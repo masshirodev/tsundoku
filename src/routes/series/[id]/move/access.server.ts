@@ -15,6 +15,7 @@ import {
 } from '$lib/server/move';
 import type { Settled } from '$lib/library/settled';
 import type { SearchHit } from '$lib/server/download-types';
+import { m } from '$lib/paraglide/messages';
 
 /**
  * The entry points of the move page (doc/MOVE.md): the page, its comparison and its
@@ -60,7 +61,7 @@ export function seasonScope(
 	return {
 		season: s.number,
 		title: s.title,
-		source: sourceLabel(id, seasonOrigin(id, s.number), '') || 'its source'
+		source: sourceLabel(id, seasonOrigin(id, s.number), '') || m.series_move_its_source()
 	};
 }
 
@@ -99,7 +100,7 @@ export async function compared(
 	return inTurn({ source: to.split('~')[0] ?? '', series: id, signal }, async () => {
 		try {
 			const value = await moveComparison(id, to, reveal, offset, Date.now(), season);
-			return value ? { ok: true, value } : { ok: false, error: 'This series does not move' };
+			return value ? { ok: true, value } : { ok: false, error: m.series_move_does_not_move() };
 		} catch (e) {
 			if (e instanceof MoveError || isDownloadsError(e))
 				return { ok: false, error: (e as Error).message };
@@ -108,7 +109,10 @@ export async function compared(
 	});
 }
 
-/** What a dropped ask answers: nobody reads it, the page that asked has moved on. */
+/**
+ * What a dropped ask answers: nobody reads it, the page that asked has moved
+ * on. English, and made at import: a constant the specs compare, never drawn.
+ */
 export const DROPPED: Settled<MoveComparison> = { ok: false, error: 'Asked for another candidate' };
 
 /** The compare in front, per source: each waits for the one before it. */

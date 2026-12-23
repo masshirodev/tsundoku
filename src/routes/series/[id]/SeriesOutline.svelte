@@ -6,6 +6,7 @@
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 	import type { SeriesPage } from '$lib/library/series';
 	import type { Kind } from '$lib/library/types';
 	import type { SeriesPreview } from '$lib/waiting.svelte';
@@ -61,14 +62,12 @@
 	const library = resolve('/');
 	// Read once, as it mounts: the outline lives for one navigation, and is
 	// drawn only by the running app (the layout's wait), never by the server.
-	const word = (() => {
+	const named = (() => {
 		if (!browser) return true;
 		const home = new URL(library, location.href);
 		if (entryIsArriving()) return backWords(home, entryBehind()?.href ?? null) === 'named';
 		return location.pathname === home.pathname;
-	})()
-		? 'LIBRARY'
-		: 'BACK';
+	})();
 
 	const series = $derived<SeriesPage>({
 		id: preview.id,
@@ -114,10 +113,10 @@
 </script>
 
 <div class="series" aria-busy="true" data-arrive>
-	<header class="bar" aria-label="Series">
+	<header class="bar" aria-label={m.series_bar_label()}>
 		<a class="cell back" href={library} onclick={stay}>
 			<span class="arrow">←</span>
-			<span class="back-label">{word}</span>
+			<span class="back-label">{named ? m.name_library() : m.name_back()}</span>
 		</a>
 		<div class="mid"></div>
 		<!-- EDIT, where the series' bar has it: its page needs only the id. -->
@@ -127,7 +126,7 @@
 			aria-label={m.edit_open()}>{m.edit_word()}</a
 		>
 		<!-- The TV's MORE, drawn dim until the series is known (TV-Series' outline). -->
-		<span class="cell more-cell" aria-hidden="true">MORE</span>
+		<span class="cell more-cell" aria-hidden="true">{m.name_more()}</span>
 		<NavLine force />
 	</header>
 	<div class="body">
@@ -136,8 +135,14 @@
 		</div>
 		<div class="list-col" aria-hidden="true">
 			<div class="head">
-				<span>01 — {kindFacts(series.kind).medium === 'text' ? 'CONTENTS' : 'CHAPTERS'}</span>
-				<span>{series.entryCount} · {series.readCount} READ</span>
+				<span
+					>01 — {kindFacts(series.kind).medium === 'text'
+						? m.series_list_contents()
+						: m.series_list_chapters()}</span
+				>
+				<span
+					>{m.series_list_count({ n: num(series.entryCount), read: num(series.readCount) })}</span
+				>
 			</div>
 			{#each widths as w, i (i)}
 				<div class="row"><i class="num"></i><i style:width={w}></i></div>

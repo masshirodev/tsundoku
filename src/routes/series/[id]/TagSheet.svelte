@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * A tag tapped on the series screen (doc/SERIES.md, the TAGS row): where to
@@ -43,17 +44,18 @@
 
 <svelte:window onpageshow={() => (finding = false)} />
 
-<Sheet {open} {onclose} label="Look for {tag?.value ?? 'this tag'}">
+<Sheet {open} {onclose} label={m.series_tag_label({ tag: tag?.value ?? m.series_tag_this() })}>
 	<div class="head sheet-head">
 		<span class="h"
-			><span class="ns">{(tag?.namespace || 'tag').toUpperCase()}</span>{tag?.value}</span
+			><span class="ns">{tag?.namespace ? tag.namespace.toUpperCase() : m.series_tag_ns()}</span
+			>{tag?.value}</span
 		>
-		<button type="button" class="x" aria-label="Close" onclick={onclose}>✕</button>
+		<button type="button" class="x" aria-label={m.chrome_close()} onclick={onclose}>✕</button>
 	</div>
 	<!-- eslint-disable svelte/no-navigation-without-resolve -- both hrefs are built on resolve() by the panel -->
-	<nav class="rows" aria-label="Where to look">
+	<nav class="rows" aria-label={m.series_tag_where()}>
 		<a class="row" href={libraryHref} data-focus-start onclick={onclose}>
-			<span class="t">IN THE LIBRARY</span>
+			<span class="t">{m.series_tag_in_library()}</span>
 			<span class="go" aria-hidden="true">→</span>
 		</a>
 		<!-- A server route (`tag-search`), not a page: it waits for the source's filters, then
@@ -69,8 +71,8 @@
 			onclick={() => (finding = true)}
 		>
 			<span class="t"
-				>IN {source.toUpperCase()}{#if finding}<span class="wait"
-						>FINDING {source.toUpperCase()}'S FILTERS…</span
+				>{m.series_tag_in_source({ source: source.toUpperCase() })}{#if finding}<span class="wait"
+						>{m.series_tag_finding({ source: source.toUpperCase() })}</span
 					>{/if}</span
 			>
 			<span class="go" aria-hidden="true">→</span>

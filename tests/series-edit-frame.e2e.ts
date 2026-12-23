@@ -107,6 +107,13 @@ test('every cell of the page is at least 44 px either way, at 360', async ({ pag
 	expect(small).toEqual([]);
 });
 
+// The bar's name and ↺'s words in each language, copied from messages/: ▶'s
+// NOT READ YET is series.ts' continueCta, English in both (doc/I18N.md, "Limits").
+const BAR = {
+	en: { name: 'Series', words: ['▶ NOT READ YET', '↺ READ AGAIN'] },
+	'pt-BR': { name: 'Série', words: ['▶ NOT READ YET', '↺ LER DE NOVO'] }
+} as const;
+
 for (const lang of ['en', 'pt-BR'] as const)
 	test(`the series’ bar at 360 px holds ←, the title, EDIT and ▶’s longest words, ${lang}`, async ({
 		page,
@@ -117,7 +124,7 @@ for (const lang of ['en', 'pt-BR'] as const)
 		const id = await idOf(page, TITLE);
 		await page.setViewportSize({ width: 360, height: 780 });
 		await page.goto(`/series/${id}`);
-		const bar = page.locator('header[aria-label="Series"]');
+		const bar = page.locator(`header[aria-label="${BAR[lang].name}"]`);
 		const edit = bar.locator('.edit-cell');
 		await expect(edit).toBeVisible();
 		const at = (await edit.boundingBox())!;
@@ -125,7 +132,7 @@ for (const lang of ['en', 'pt-BR'] as const)
 		await page.evaluate(() => scrollTo(0, 600));
 		const go = bar.locator('.go');
 		await expect(go).toBeVisible();
-		for (const words of ['▶ NOT READ YET', '↺ READ AGAIN']) {
+		for (const words of BAR[lang].words) {
 			await go.evaluate((n, w) => (n.textContent = w), words);
 			const cells = await bar.evaluate((b) =>
 				[...b.querySelectorAll<HTMLElement>(':scope > a, :scope > .mid')].map((n) => {

@@ -2,6 +2,8 @@
 	import { resolve } from '$app/paths';
 	import { seriesHref } from '$lib/library/links';
 	import type { GroupOther, OtherFormRow } from './other-forms.server';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * OTHER FORMS (doc/SERIES.md, "OTHER FORMS"): the same work's manga,
@@ -23,7 +25,7 @@
 	const open = $derived(openFor === seriesId);
 	const line = $derived(
 		[
-			`+ ${rows.length} OTHER FORM${rows.length === 1 ? '' : 'S'}`,
+			m.series_forms_line({ count: rows.length, n: num(rows.length) }),
 			...new Set(rows.map((r) => r.word))
 		].join(' · ')
 	);
@@ -55,20 +57,26 @@
 						class="cell"
 						href={r.work?.state === 'same'
 							? seriesHref(r.seriesId, `work:${r.work.workId}`)
-							: seriesHref(r.seriesId)}>{r.word} · IN LIBRARY →</a
+							: seriesHref(r.seriesId)}>{m.series_forms_in_library({ word: r.word })}</a
 					>
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 					{#if r.work?.state === 'same'}
-						<span class="cell quiet">IN THIS WORK · PART {r.work.part}</span>
+						<span class="cell quiet">{m.series_forms_in_work({ part: String(r.work.part) })}</span>
 					{:else if r.work?.state === 'group' && r.book}
 						{@const book = r.book}
 						<button type="button" class="cell" onclick={() => ongroup?.(book)}
-							>GROUP AS A WORK</button
+							>{m.series_forms_group()}</button
 						>
 					{/if}
 				{:else}
-					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-					<a class="cell" href={findHref(r)} aria-label="Find {r.word}: {r.title}">FIND</a>
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- built from resolve() -->
+					<a
+						class="cell"
+						href={findHref(r)}
+						aria-label={m.series_forms_find_label({ word: r.word, title: r.title })}
+						>{m.series_forms_find()}</a
+					>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				{/if}
 			</div>
 		</li>

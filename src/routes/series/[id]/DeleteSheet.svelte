@@ -72,25 +72,26 @@
 		<button type="button" class="x" aria-label={m.chrome_close()} onclick={onclose}>✕</button>
 	</div>
 	<div class="body">
-		{#each lines.filter((l) => !takes || l !== HISTORY_GOES) as line (line)}<p>{line}</p>{/each}
+		<!-- HISTORY_GOES is compared as dupes.ts' English, and drawn in the reader's language. -->
+		{#each lines.filter((l) => !takes || l !== HISTORY_GOES) as line (line)}<p>
+				{line === HISTORY_GOES ? m.series_delete_history_goes() : line}
+			</p>{/each}
 	</div>
 	{#if copy}
 		<div class="kept" data-other-copy>
 			<div class="r col">
-				<span class="lbl">ANOTHER COPY IS HERE · {copy.title.toUpperCase()}</span>
+				<span class="lbl">{m.series_delete_other_copy({ title: copy.title.toUpperCase() })}</span>
 				<span class="why"
-					>{copy.review
-						? 'Both are in a series. The review asks which one it stays in.'
-						: 'It can take over this one’s series, shelves, rating, tags, reading history and highlights.'}</span
+					>{copy.review ? m.series_delete_review_why() : m.series_delete_takes_why()}</span
 				>
 			</div>
 			{#if copy.review}
 				<a class="r lbl" href="{resolve('/duplicates')}?pair={encodeURIComponent(copy.key)}"
-					>REVIEW →</a
+					>{m.series_delete_review()}</a
 				>
 			{:else}
 				<div class="r">
-					<span class="lbl too">IT TAKES THIS ONE’S PLACE</span>
+					<span class="lbl too">{m.series_delete_takes()}</span>
 					<Switch checked={takes} onchange={(v) => (answered = v)} />
 				</div>
 			{/if}
@@ -103,7 +104,7 @@
 				<span class="why">{why}</span>
 			</div>
 			<div class="r">
-				<span class="lbl too">DELETE THEM TOO</span>
+				<span class="lbl too">{m.series_delete_them_too()}</span>
 				<Switch checked={too} onchange={(v) => (too = v)} />
 			</div>
 		</div>
@@ -119,7 +120,7 @@
 			return async ({ result, update }) => {
 				// The library's own no: said here, where the other answer is one press away.
 				if (result.type === 'failure' && result.data?.copyRefused) {
-					refused = 'THE OTHER COPY CAN’T TAKE ITS PLACE · NOTHING WAS DELETED';
+					refused = m.series_delete_copy_refused();
 					busy = false;
 					return;
 				}

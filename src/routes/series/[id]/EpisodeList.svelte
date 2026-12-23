@@ -32,6 +32,8 @@
 	import OtherForms from './OtherForms.svelte';
 	import type { GroupOther, OtherFormRow } from './other-forms.server';
 	import type { ShowSeasonLine } from './show-seasons.server';
+	import { listedWords, seasonOut } from './show-words';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * An anime series' episodes (doc/ANIME.md): EntryList's list with episodes
@@ -105,8 +107,18 @@
 	 * search's mechanism, `tagSearchHref` called as it is; no schema, so it is `q=`),
 	 * with ← back to this screen.
 	 */
-	const openLabel = (h: AroundHead) => `${h.label}, in the library: ${h.title}`;
-	const findLabel = (h: AroundHead) => `Search ${tagSource?.name ?? 'the source'} for ${h.query}`;
+	const openLabel = (h: AroundHead) => m.series_eps_open_label({ label: h.label, title: h.title });
+	const findLabel = (h: AroundHead) =>
+		m.series_eps_find_label({
+			source: tagSource?.name ?? m.series_eps_the_source(),
+			query: h.query
+		});
+	/**
+	 * " · 2 OF 12 OUT" after a season's title, where the catalogue counts more
+	 * than the source lists. A copy kept before `n` and `of` has the English
+	 * `listed` alone, drawn as it was.
+	 */
+	const outWords = (l: ShowSeasonLine): string => (seasonOut(l) ? ` · ${listedWords(l)}` : '');
 
 	function findHref(h: AroundHead): string | null {
 		if (!tagSource || !h.query) return null;
@@ -159,8 +171,10 @@
 	/** DOWNLOADING · 38%: an episode takes minutes, so its share means something. */
 	function status(e: SeriesEntry, isCurrent: boolean, dl: DownloadState | undefined): string {
 		// Offline: only what the device keeps plays.
-		if (!offline.online && !cached.has(e.id)) return e.readAt !== null ? 'WATCHED' : 'NOT CACHED';
-		if (dl?.kind === 'downloading') return `DOWNLOADING · ${Math.round(dl.fraction * 100)}%`;
+		if (!offline.online && !cached.has(e.id))
+			return e.readAt !== null ? m.series_eps_watched() : m.series_eps_not_cached();
+		if (dl?.kind === 'downloading')
+			return m.series_eps_downloading({ pct: String(Math.round(dl.fraction * 100)) });
 		return (dl && dl.kind !== 'none' && downloadStatus(dl)) || episodeStatus(e, isCurrent);
 	}
 
@@ -169,11 +183,11 @@
 		dl?.kind === 'failed' && (offline.online || cached.has(e.id)) ? dl.why : undefined;
 </script>
 
-<section class="list" aria-label="Episodes">
+<section class="list" aria-label={m.series_eps_label()}>
 	<div class="head">
 		{#if jumping}
 			<form class="jump" onsubmit={submitJump}>
-				<label for="jump-to">GO TO EP.</label>
+				<label for="jump-to">{m.series_eps_go_to()}</label>
 				<input
 					id="jump-to"
 					bind:this={jumpInput}
@@ -186,17 +200,19 @@
 			</form>
 		{:else}
 			<div class="title">
-				<span>01 — EPISODES</span>
+				<span>{m.series_eps_head()}</span>
 				<span>{episodeCount(series.entries)}</span>
 			</div>
 			{#if !selecting}
 				{#if onseasons}
-					<button type="button" class="tool" onclick={onseasons}>SEASONS · EDIT</button>
+					<button type="button" class="tool" onclick={onseasons}
+						>{m.series_eps_seasons_edit()}</button
+					>
 				{/if}
-				<button type="button" class="tool" onclick={openJump} aria-label="Go to episode number"
+				<button type="button" class="tool" onclick={openJump} aria-label={m.series_eps_jump_label()}
 					>#</button
 				>
-				<button type="button" class="tool" onclick={onselect}>SELECT</button>
+				<button type="button" class="tool" onclick={onselect}>{m.series_eps_select()}</button>
 			{/if}
 		{/if}
 	</div>
@@ -209,10 +225,12 @@
 			{#if h.title}<span class="a-title">{h.title}</span>{/if}
 			{#if h.seriesId !== null}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- seriesHref resolves -->
-				<a class="a-go" href={seriesHref(h.seriesId)} aria-label={openLabel(h)}>IN LIBRARY →</a>
+				<a class="a-go" href={seriesHref(h.seriesId)} aria-label={openLabel(h)}
+					>{m.series_eps_in_library()}</a
+				>
 			{:else if find}
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built from resolve() -->
-				<a class="a-go" href={find} aria-label={findLabel(h)}>FIND</a>
+				<a class="a-go" href={find} aria-label={findLabel(h)}>{m.series_eps_find()}</a>
 			{/if}
 		</li>
 	{/snippet}
@@ -228,25 +246,25 @@
 					<button type="button" data-picture onclick={() => (expanded = true)}>
 						{#if show}
 							<span
-								>↑ <span class="ink">SEASON {row.season}</span> · EP. {formatNumber(
-									row.from
+								>↑ <span class="ink">{m.series_eps_fold_season({ n: String(row.season) })}</span> · {m.series_eps_fold_ep(
+									{ from: formatNumber(row.from) }
 								)}{row.to !== row.from ? ` – ${formatNumber(row.to)}` : ''}</span
 							>
 						{:else}
 							<span>↑ {seasonLabel(row.season, row.from, row.to)}</span>
 						{/if}
-						<span>{row.count} WATCHED · SHOW</span>
+						<span>{m.series_eps_n_watched_show({ n: String(row.count) })}</span>
 					</button>
 				</li>
 			{:else if row.type === 'watched'}
 				<li class="fold">
 					<button type="button" data-picture onclick={() => (expanded = true)}>
 						<span
-							>↑ EP. {formatNumber(row.from)}{row.to !== row.from
+							>↑ {m.series_eps_fold_ep({ from: formatNumber(row.from) })}{row.to !== row.from
 								? ` – ${formatNumber(row.to)}`
 								: ''}</span
 						>
-						<span>WATCHED · SHOW</span>
+						<span>{m.series_eps_watched_show()}</span>
 					</button>
 				</li>
 			{:else if row.type === 'head' && show}
@@ -254,16 +272,18 @@
 				<li class="season show-head">
 					<span class="l">
 						<span>{seasonLabel(row.season, row.from, row.to)}</span>
-						{#if line?.title}<span class="s"
-								>{line.title}{line.listed.endsWith(' OUT') ? ` · ${line.listed}` : ''}</span
-							>{/if}
+						{#if line?.title}<span class="s">{line.title}{outWords(line)}</span>{/if}
 					</span>
 					<span class="d">{showHeadLine(row)}</span>
 				</li>
 			{:else if row.type === 'head'}
 				<li class="season">
 					<span>{seasonLabel(row.season, row.from, row.to)}</span>
-					<span class="d">{row.watched ? `${row.watched} WATCHED` : 'NONE WATCHED'}</span>
+					<span class="d"
+						>{row.watched
+							? m.series_eps_n_watched({ n: String(row.watched) })
+							: m.series_eps_none_watched()}</span
+					>
 				</li>
 			{:else}
 				{@const e = row.entry}
@@ -282,7 +302,9 @@
 					<button
 						type="button"
 						class="entry-btn"
-						aria-label="{selecting ? '' : 'Play '}{episodeLabel(e, seasons)}{e.title
+						aria-label="{selecting
+							? episodeLabel(e, seasons)
+							: m.series_eps_play({ episode: episodeLabel(e, seasons) })}{e.title
 							? `, ${e.title}`
 							: ''}"
 						aria-pressed={selecting ? on : undefined}
@@ -305,7 +327,9 @@
 								: undefined}
 						></span>
 						<span class="text">
-							<span class="t">{e.title || `Episode ${formatNumber(episodeNumber(e))}`}</span>
+							<span class="t"
+								>{e.title || m.series_eps_untitled({ n: formatNumber(episodeNumber(e)) })}</span
+							>
 							<span class="m">{episodeMeta(e)}</span>
 							{#if state === 'progress'}
 								<span class="bar"><span style:width="{watchedFraction(e) * 100}%"></span></span>

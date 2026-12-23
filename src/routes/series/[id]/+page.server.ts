@@ -135,6 +135,7 @@ import {
 	MoveError
 } from '$lib/server/move';
 import { m } from '$lib/paraglide/messages';
+import { num } from '$lib/i18n/format';
 import { getSetting } from '$lib/server/settings';
 import { libraryRoot } from '$lib/server/import';
 import { folderNameOf } from '$lib/server/anime/download';
@@ -220,10 +221,10 @@ function backTo(from: string | null, seriesId: number, shelves: { key: string; n
 	if (from?.startsWith('/')) {
 		const origin = sourceOrigin(from);
 		if (origin) return { label: originLabel(origin), href: origin };
-		return { label: 'Library', href: '/' };
+		return { label: m.nav_library_label(), href: '/' };
 	}
-	if (from === 'continue') return { label: 'Continue · Library', href: '/' };
-	if (from === 'history') return { label: 'History', href: '/history' };
+	if (from === 'continue') return { label: m.series_page_back_continue(), href: '/' };
+	if (from === 'history') return { label: m.history_label(), href: '/history' };
 	// From a person or tag page: back to it, named by the person.
 	if (from?.startsWith('tag:')) {
 		const tag = from.slice(4);
@@ -236,13 +237,13 @@ function backTo(from: string | null, seriesId: number, shelves: { key: string; n
 		const id = Number(from.slice(5));
 		const work = Number.isInteger(id) && id > 0 ? workOfSeries(seriesId) : null;
 		if (work && work.id === id) return { label: work.name, href: `/work/${work.id}` };
-		return { label: 'Library', href: '/' };
+		return { label: m.nav_library_label(), href: '/' };
 	}
 	const shelf = from ? shelves.find((s) => s.key === from) : undefined;
 	if (shelf && shelf.key !== 'all') {
 		return { label: shelf.name, href: `/?shelf=${encodeURIComponent(shelf.key)}` };
 	}
-	return { label: 'Library', href: '/' };
+	return { label: m.nav_library_label(), href: '/' };
 }
 
 /**
@@ -523,7 +524,10 @@ function twinBand(seriesId: number, p: Pair | undefined) {
 		key: p.key,
 		title: other.title,
 		conf: p.conf,
-		pages: `${matched} OF ${Math.max(p.a.pages, p.b.pages)} PAGES MATCH`
+		pages: m.series_page_twin_pages({
+			matched: num(matched),
+			total: num(Math.max(p.a.pages, p.b.pages))
+		})
 	};
 }
 
@@ -596,7 +600,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const to = String((await request.formData()).get('kind') ?? '');
 		if (!kindSwitchTargets(s.kind).includes(to as Kind))
-			return fail(400, { message: 'not a kind it can be' });
+			return fail(400, { message: m.series_page_not_a_kind() });
 		let done: Awaited<ReturnType<typeof switchKind>>;
 		try {
 			done = await switchKind(s.id, to as Kind);
@@ -612,7 +616,7 @@ export const actions: Actions = {
 	declineOffer: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const offer = String((await request.formData()).get('offer') ?? '');
-		if (!/^season:\d+$/.test(offer)) return fail(400, { message: 'which offer' });
+		if (!/^season:\d+$/.test(offer)) return fail(400, { message: m.series_page_which_offer() });
 		declineOffer(s.id, offer);
 		return { declined: offer };
 	},
@@ -660,10 +664,10 @@ export const actions: Actions = {
 	language: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const eds = bookEditions(s.id);
-		if (!eds) return fail(400, { message: 'not a folded book' });
+		if (!eds) return fail(400, { message: m.series_page_not_folded() });
 		const l = String((await request.formData()).get('language') ?? '');
 		if (l && !eds.editions.some((e) => e.language === l))
-			return fail(400, { message: 'no edition in that language' });
+			return fail(400, { message: m.series_page_no_edition() });
 		setBookLanguage(s.id, l || null);
 		// Its tile wears the opening edition's cover.
 		recover([s.id]);
@@ -687,7 +691,7 @@ export const actions: Actions = {
 	rate: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const rating = parseRating((await request.formData()).get('rating'));
-		if (rating === undefined) return fail(400, { message: 'rating must be 0-10' });
+		if (rating === undefined) return fail(400, { message: m.library_rating_range() });
 		setRating([s.id], rating);
 		return { ok: true };
 	},
@@ -701,7 +705,7 @@ export const actions: Actions = {
 	direction: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const direction = parseDirection((await request.formData()).get('direction'), s.kind);
-		if (!direction) return fail(400, { message: 'no such direction for this kind' });
+		if (!direction) return fail(400, { message: m.series_page_no_direction_kind() });
 		setDirection(s.id, direction);
 		return { ok: true };
 	},
@@ -712,13 +716,13 @@ export const actions: Actions = {
 	 */
 	ocr: async ({ params, cookies }) => {
 		const s = target(params, cookies);
-		if (!runsOcr(edition())) return fail(400, { message: 'nothing here reads pages' });
+		if (!runsOcr(edition())) return fail(400, { message: m.series_page_nothing_reads() });
 		if (kindFacts(s.kind).medium === 'text')
-			return fail(400, { message: 'novels are text already' });
+			return fail(400, { message: m.series_page_novels_text() });
 		if (kindFacts(s.kind).medium === 'video')
-			return fail(400, { message: 'an episode has no pages' });
+			return fail(400, { message: m.series_page_episode_no_pages() });
 		const pack = offeredPack(s.id);
-		if (!pack) return fail(400, { message: 'no language reads pages' });
+		if (!pack) return fail(400, { message: m.series_page_no_language_reads() });
 		setSeriesOcr(pack, s.id, true);
 		return { ok: true };
 	},
@@ -741,7 +745,7 @@ export const actions: Actions = {
 		try {
 			answer = await decide(pair, 'both', null, isRevealed(cookies));
 		} catch {
-			return fail(409, { message: 'that pair is settled already' });
+			return fail(409, { message: m.series_page_pair_settled() });
 		}
 		return { ok: true, refused: answer.refused, failed: answer.failed };
 	},
@@ -757,7 +761,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const name = String((await request.formData()).get('scanlator') ?? '');
 		if (name !== '' && !s.scanlators.some((x) => x.name === name))
-			return fail(400, { message: 'no chapters from that scanlator' });
+			return fail(400, { message: m.series_page_no_scanlator() });
 		setScanlator(s.id, name === '' ? null : name);
 		return { ok: true };
 	},
@@ -769,7 +773,8 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const form = await request.formData();
 		const status = String(form.get('status') ?? '');
-		if (!(STATUSES as string[]).includes(status)) return fail(400, { message: 'no such status' });
+		if (!(STATUSES as string[]).includes(status))
+			return fail(400, { message: m.series_page_no_status() });
 		const where = seasonOf(form);
 		if (editTracking(s.id, { status: status as Status }, Date.now(), where) > 0)
 			await sendPending({ seriesId: s.id });
@@ -820,7 +825,7 @@ export const actions: Actions = {
 	undoUnlink: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const facts = parseUnlinkFacts(String((await request.formData()).get('facts') ?? ''), s.id);
-		if (!facts) return fail(400, { message: 'NOTHING TO UNDO' });
+		if (!facts) return fail(400, { message: m.edit_nothing_to_undo() });
 		try {
 			undoUnlink(facts);
 		} catch (e) {
@@ -865,8 +870,7 @@ export const actions: Actions = {
 		// ?/hidePart (take out, then hide) or ?/showWork. No screen offers this
 		// action for a part, and a hand-posted one would leave it hidden among
 		// visible parts, so it refuses here too.
-		if (workOfSeries(s.id))
-			return fail(400, { message: 'A WORK IS HIDDEN WHOLE · HIDE ALL OR TAKE OUT' });
+		if (workOfSeries(s.id)) return fail(400, { message: m.series_page_work_hidden_whole() });
 		setHidden([s.id], hide);
 		// Hidden with reveal off, this screen no longer exists for the viewer.
 		if (hide && !isRevealed(cookies)) redirect(303, '/');
@@ -888,7 +892,7 @@ export const actions: Actions = {
 	hideWork: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const work = workOfSeries(s.id);
-		if (!work) return fail(400, { message: 'THIS SERIES IS IN NO WORK', stale: true });
+		if (!work) return fail(400, { message: m.series_page_in_no_work(), stale: true });
 		let ids: number[];
 		try {
 			ids = hideWork(work.id, true, madeOf(await request.formData())).ids;
@@ -961,7 +965,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		// Malformed facts, or a HIDE that was not this series', undo nothing.
 		const facts = hideFacts(parsePosted((await request.formData()).get('facts')), s.id);
-		if (!facts) return fail(400, { message: 'NOTHING TO UNDO' });
+		if (!facts) return fail(400, { message: m.edit_nothing_to_undo() });
 		try {
 			undoHideWhole(facts);
 		} catch (e) {
@@ -978,7 +982,7 @@ export const actions: Actions = {
 	showWork: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const work = workOfSeries(s.id);
-		if (!work) return fail(400, { message: 'THIS SERIES IS IN NO WORK', stale: true });
+		if (!work) return fail(400, { message: m.series_page_in_no_work(), stale: true });
 		try {
 			const { ids } = hideWork(work.id, false, madeOf(await request.formData()));
 			return { shown: { ids } };
@@ -996,17 +1000,17 @@ export const actions: Actions = {
 	moveWork: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const work = workOfSeries(s.id);
-		if (!work) return fail(400, { message: 'THIS SERIES IS IN NO WORK', stale: true });
+		if (!work) return fail(400, { message: m.series_page_in_no_work(), stale: true });
 		const form = await request.formData();
 		const dir = String(form.get('dir') ?? '');
-		if (dir !== 'up' && dir !== 'down') return fail(400, { message: 'NO SUCH DIRECTION' });
+		if (dir !== 'up' && dir !== 'down') return fail(400, { message: m.series_page_no_direction() });
 		const order = workParts(work.id, true)
 			.slice()
 			.sort((a, b) => a.position - b.position || a.seriesId - b.seriesId)
 			.map((p) => p.seriesId);
 		const i = order.indexOf(s.id);
 		const j = dir === 'up' ? i - 1 : i + 1;
-		if (i < 0 || j < 0 || j >= order.length) return fail(400, { message: 'NO PART THAT WAY' });
+		if (i < 0 || j < 0 || j >= order.length) return fail(400, { message: m.series_page_no_part() });
 		[order[i], order[j]] = [order[j], order[i]];
 		try {
 			reorder(work.id, order, madeOf(form));
@@ -1025,7 +1029,7 @@ export const actions: Actions = {
 	takeOutWork: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const work = workOfSeries(s.id);
-		if (!work) return fail(400, { message: 'THIS SERIES IS IN NO WORK', stale: true });
+		if (!work) return fail(400, { message: m.series_page_in_no_work(), stale: true });
 		let facts: ReturnType<typeof takeOutPart>;
 		try {
 			facts = takeOutPart(work.id, s.id, madeOf(await request.formData()));
@@ -1045,7 +1049,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		// Malformed facts, or another series' take-out, undo nothing.
 		const facts = takeOutFacts(parsePosted((await request.formData()).get('facts')), s.id);
-		if (!facts) return fail(400, { message: 'NOTHING TO UNDO' });
+		if (!facts) return fail(400, { message: m.edit_nothing_to_undo() });
 		try {
 			undoTakeOut(facts);
 		} catch (e) {
@@ -1066,12 +1070,13 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const form = await request.formData();
 		const workId = Number(form.get('work'));
-		if (!Number.isInteger(workId) || workId <= 0) return fail(400, { workMessage: 'PICK A WORK' });
+		if (!Number.isInteger(workId) || workId <= 0)
+			return fail(400, { workMessage: m.library_pick_work() });
 		const ids = form.getAll('series').map(Number);
 		// From this screen the sheet's one tickable row is this series: anything
 		// else is not this screen's to add.
 		if (ids.length !== 1 || ids[0] !== s.id)
-			return fail(400, { workMessage: 'ONLY THIS SERIES CAN BE ADDED FROM ITS SCREEN' });
+			return fail(400, { workMessage: m.series_page_only_this_series() });
 		// `works.id` is reused once the newest Work ends, so the posted id alone
 		// may name an unrelated Work by now. The offer's key names the Work by
 		// its moment of making and this series; the add goes through only while
@@ -1080,7 +1085,7 @@ export const actions: Actions = {
 		const key = parseWorkDismissalKey(String(form.get('key') ?? ''));
 		const now = workOfferFor(s.id, isRevealed(cookies));
 		if (!key || !key.endsWith(`:${s.id}`) || now?.workId !== workId || now.key !== key)
-			return fail(400, { workMessage: 'THAT WORK HAS CHANGED · LOOK AGAIN', stale: true });
+			return fail(400, { workMessage: m.series_page_work_changed(), stale: true });
 		try {
 			const facts = addSeries(workId, s.id, now.createdAt);
 			return { workJoined: facts };
@@ -1097,7 +1102,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		// This screen undoes its own series' add, never one the facts name elsewhere.
 		const facts = addFacts(parsePosted((await request.formData()).get('facts')), s.id);
-		if (!facts) return fail(400, { message: 'NOTHING TO UNDO' });
+		if (!facts) return fail(400, { message: m.edit_nothing_to_undo() });
 		try {
 			undoAdds([facts]);
 		} catch (e) {
@@ -1111,7 +1116,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const key = parseWorkDismissalKey(String((await request.formData()).get('key') ?? ''));
 		// The key names the series it was offered to: this screen dismisses its own.
-		if (!key || !key.endsWith(`:${s.id}`)) return fail(400, { message: 'NO SUCH OFFER' });
+		if (!key || !key.endsWith(`:${s.id}`)) return fail(400, { message: m.series_page_no_offer() });
 		return { workOfferDismissed: dismissWorkOffer(key) };
 	},
 
@@ -1124,7 +1129,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const key = String((await request.formData()).get('seasonKey') ?? '');
 		const now = seasonOfferFor(s.id, isRevealed(cookies));
-		if (!now || now.key !== key) return fail(400, { message: 'NO SUCH OFFER' });
+		if (!now || now.key !== key) return fail(400, { message: m.series_page_no_offer() });
 		declineSeasonOffer(s.id, key);
 		return { seasonOfferDismissed: key };
 	},
@@ -1133,7 +1138,7 @@ export const actions: Actions = {
 	undoSeasonOffer: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const key = String((await request.formData()).get('seasonKey') ?? '');
-		if (!/^show:.{1,480}$/.test(key)) return fail(400, { message: 'NO SUCH OFFER' });
+		if (!/^show:.{1,480}$/.test(key)) return fail(400, { message: m.series_page_no_offer() });
 		undoSeasonDecline(s.id, key);
 		return { ok: true };
 	},
@@ -1142,7 +1147,7 @@ export const actions: Actions = {
 	undoWorkOffer: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const key = parseWorkDismissalKey(String((await request.formData()).get('key') ?? ''));
-		if (!key || !key.endsWith(`:${s.id}`)) return fail(400, { message: 'NO SUCH OFFER' });
+		if (!key || !key.endsWith(`:${s.id}`)) return fail(400, { message: m.series_page_no_offer() });
 		undoWorkOffer(key);
 		return { ok: true };
 	},
@@ -1153,7 +1158,7 @@ export const actions: Actions = {
 		const name = String(form.get('name') ?? '').trim();
 		const collection = name !== '' ? createCollection(name) : Number(form.get('collection'));
 		if (!Number.isInteger(collection) || !collectionExists(collection)) {
-			return fail(400, { message: 'no such shelf' });
+			return fail(400, { message: m.browse_no_such_shelf() });
 		}
 		setInCollection([s.id], collection, form.get('on') !== '0');
 		return { ok: true };
@@ -1166,7 +1171,7 @@ export const actions: Actions = {
 		// `tag`; it must win, or tapping "isekai" while "ise" is typed would store
 		// "ise" -- a second spelling, the thing suggestions exist to prevent.
 		const tag = parseTag(String(form.get('pick') ?? form.get('tag') ?? ''));
-		if (!tag) return fail(400, { tagMessage: 'TYPE A TAG AS NAMESPACE:VALUE' });
+		if (!tag) return fail(400, { tagMessage: m.series_page_type_tag() });
 		addTag(s.id, tag);
 		return { ok: true };
 	},
@@ -1188,9 +1193,9 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const form = await request.formData();
 		const tag = parseTag(String(form.get('pick') ?? form.get('tag') ?? ''));
-		if (!tag) return fail(400, { tagMessage: 'TYPE A TAG AS NAMESPACE:VALUE' });
+		if (!tag) return fail(400, { tagMessage: m.series_page_type_tag() });
 		if (!addBookTag(s.id, Number(form.get('entry')), tag))
-			return fail(400, { tagMessage: 'THAT BOOK IS NOT IN THIS SERIES' });
+			return fail(400, { tagMessage: m.series_page_book_not_here() });
 		return { ok: true };
 	},
 
@@ -1208,7 +1213,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const form = await request.formData();
 		const rating = parseRating(form.get('rating'));
-		if (rating === undefined) return fail(400, { message: 'rating must be 0-10' });
+		if (rating === undefined) return fail(400, { message: m.library_rating_range() });
 		setBookRating(s.id, Number(form.get('entry')), rating);
 		return { ok: true };
 	},
@@ -1235,7 +1240,7 @@ export const actions: Actions = {
 		const position = s.entries.findIndex((e) => e.id === entry);
 		const title = s.entries[position]?.title;
 		const [single] = takeOut(s.id, [entry]);
-		if (!single) return fail(400, { message: 'that book is not in this series' });
+		if (!single) return fail(400, { message: m.series_page_book_not_here_lower() });
 		recover([s.id, single]);
 		if (s.entries.length === 1) redirect(303, `/series/${single}`);
 		return { takenOut: { single, title, position } };
@@ -1288,7 +1293,7 @@ export const actions: Actions = {
 		// A newcomer the viewer cannot see is no series, as on its own screen.
 		for (const id of seriesIds)
 			if (!visibleSeries(getDb(), id, isRevealed(cookies)))
-				return fail(400, { groupMessage: 'A SEASON NO LONGER EXISTS' });
+				return fail(400, { groupMessage: m.series_page_season_gone() });
 		let made;
 		try {
 			made = appendSeasons({ showId: s.id, seriesIds });
@@ -1314,10 +1319,9 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const season = Number((await request.formData()).get('season'));
 		const seasons = showSeasons(s.id);
-		if (seasons.length < 3)
-			return fail(400, { message: 'TWO SEASONS ARE ONE SHOW OR NONE: UNGROUP SPLITS THEM' });
+		if (seasons.length < 3) return fail(400, { message: m.series_page_two_seasons() });
 		const out = seasons.find((x) => x.number === season);
-		if (!out) return fail(400, { message: 'NO SUCH SEASON' });
+		if (!out) return fail(400, { message: m.series_page_no_season() });
 		try {
 			takeOutSeason(s.id, season);
 		} catch (e) {
@@ -1343,7 +1347,7 @@ export const actions: Actions = {
 		const to = form.get('dir') === 'up' ? season - 1 : season + 1;
 		const n = showSeasons(s.id).length;
 		if (!Number.isInteger(season) || season < 1 || season > n || to < 1 || to > n)
-			return fail(400, { message: 'NO SUCH SEASON' });
+			return fail(400, { message: m.series_page_no_season() });
 		const order = Array.from({ length: n }, (_, i) => i + 1);
 		[order[season - 1], order[to - 1]] = [order[to - 1], order[season - 1]];
 		try {
@@ -1370,10 +1374,10 @@ export const actions: Actions = {
 			.split(',')
 			.map(Number);
 		if (ids[0] !== s.id || ids.length < 2 || ids.some((id) => !Number.isInteger(id) || id <= 0))
-			return fail(400, { message: 'NOTHING TO GROUP AGAIN' });
+			return fail(400, { message: m.series_page_nothing_to_regroup() });
 		const reveal = isRevealed(cookies);
 		if (ids.some((id) => !visibleSeries(getDb(), id, reveal)))
-			return fail(400, { message: 'A SEASON NO LONGER EXISTS ON ITS OWN' });
+			return fail(400, { message: m.series_page_season_not_alone() });
 		try {
 			mergeSeasons({ seriesIds: ids, name: String(form.get('name') ?? '') });
 		} catch (e) {
@@ -1390,7 +1394,7 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const id = Number(form.get('series'));
 		if (!visibleSeries(getDb(), id, isRevealed(cookies)))
-			return fail(400, { message: 'THAT SEASON NO LONGER EXISTS' });
+			return fail(400, { message: m.series_page_that_season_gone() });
 		try {
 			putSeasonBack(s.id, id, Number(form.get('season')));
 		} catch (e) {
@@ -1456,7 +1460,7 @@ export const actions: Actions = {
 				);
 			} else {
 				return fail(400, {
-					message: 'only a series of books or a merged show can ungroup'
+					message: m.series_page_only_ungroup()
 				});
 			}
 		} catch (e) {
@@ -1578,7 +1582,7 @@ export const actions: Actions = {
 			if (isDownloadsError(e)) return fail(503, { message: (e as Error).message });
 			throw e;
 		}
-		if (!result) return fail(400, { message: 'this series has nothing to download from' });
+		if (!result) return fail(400, { message: m.series_page_nothing_to_download() });
 		return { downloaded: result };
 	},
 
@@ -1589,7 +1593,7 @@ export const actions: Actions = {
 	 */
 	removeFiles: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
-		if (hasDisk(edition())) return fail(400, { message: 'the files are the folder’s' });
+		if (hasDisk(edition())) return fail(400, { message: m.series_page_folder_files() });
 		return { filesRemoved: await removeDownloaded(s.id, entryIds(await request.formData())) };
 	},
 
@@ -1640,7 +1644,7 @@ export const actions: Actions = {
 			if (isDownloadsError(e)) return fail(503, { message: (e as Error).message });
 			throw e;
 		}
-		if (!undone) return fail(409, { message: 'something of it is downloaded or read now' });
+		if (!undone) return fail(409, { message: m.browse_undo_refused() });
 		// Its own `from` goes back too, or the preview's ← says SOURCES after UNDO.
 		const origin = sourceOrigin(String(form.get('origin') ?? url.searchParams.get('from') ?? ''));
 		// A search's query goes back as `q` as well: the preview
@@ -1664,7 +1668,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const through = Number((await request.formData()).get('through'));
 		const entry = s.entries.find((e) => e.id === through);
-		if (!entry) return fail(400, { message: 'no such chapter in this series' });
+		if (!entry) return fail(400, { message: m.series_page_no_chapter() });
 		const facts = markReadThrough(s.id, entry.id);
 		afterReading(s.id);
 		return {
@@ -1687,7 +1691,7 @@ export const actions: Actions = {
 		const s = target(params, cookies);
 		const posted = parsePosted((await request.formData()).get('facts'));
 		const facts = markThroughFacts(posted, new Set(s.entries.map((e) => e.id)));
-		if (!facts) return fail(400, { message: 'NOTHING TO UNDO' });
+		if (!facts) return fail(400, { message: m.edit_nothing_to_undo() });
 		const undoneThrough = undoMarkReadThrough(s.id, facts);
 		// As `?/mark`'s unmark: a read tsundoku sent is taken back (doc/RANOBE.md).
 		if (undoneThrough.undone > 0) ranobeAfterReading(s.id);
@@ -1702,10 +1706,9 @@ export const actions: Actions = {
 	 */
 	moveBack: async ({ params, cookies }) => {
 		const s = target(params, cookies);
-		if (!moveState(s.id).former)
-			return fail(400, { message: 'the way back has closed · move again' });
+		if (!moveState(s.id).former) return fail(400, { message: m.series_page_way_back_closed() });
 		const candidate = await formerCandidate(s.id);
-		if (!candidate) return fail(400, { message: 'there is no source to move back to' });
+		if (!candidate) return fail(400, { message: m.series_page_no_source_back() });
 		let result: Awaited<ReturnType<typeof applyMoveBack>>;
 		try {
 			result = applyMoveBack(s.id, candidate.chapters);
@@ -1719,10 +1722,9 @@ export const actions: Actions = {
 	/** UNDO on the MOVED band: the same move back, before the band goes. */
 	undoMove: async ({ params, cookies }) => {
 		const s = target(params, cookies);
-		if (!moveState(s.id).former)
-			return fail(400, { message: 'the way back has closed · move again' });
+		if (!moveState(s.id).former) return fail(400, { message: m.series_page_way_back_closed() });
 		const candidate = await formerCandidate(s.id);
-		if (!candidate) return fail(400, { message: 'there is no source to move back to' });
+		if (!candidate) return fail(400, { message: m.series_page_no_source_back() });
 		let result: Awaited<ReturnType<typeof applyMoveBack>>;
 		try {
 			result = applyMoveBack(s.id, candidate.chapters);

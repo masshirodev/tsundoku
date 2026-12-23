@@ -5,6 +5,7 @@
 	import { count } from '$lib/library/labels';
 	import type { SeriesEntry } from '$lib/library/series';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * SEASONS · EDIT (doc/WORKS.md, "SEASONS · EDIT"): a merged show's seasons
@@ -32,7 +33,7 @@
 	function line(n: number): string {
 		const own = entries.filter((e) => e.episode?.season === n);
 		const watched = own.filter((e) => e.readAt !== null).length;
-		return `${count(own.length)} EP. · ${count(watched)} WATCHED`;
+		return m.series_seasons_line({ eps: count(own.length), watched: count(watched) });
 	}
 
 	const press: SubmitFunction = () => {
@@ -49,45 +50,51 @@
 
 	const canTakeOut = $derived(seasons.length > 2);
 	const NUDGES = [
-		{ dir: 'up', glyph: '↑', word: 'earlier' },
-		{ dir: 'down', glyph: '↓', word: 'later' }
+		{ dir: 'up', glyph: '↑', word: m.series_seasons_earlier },
+		{ dir: 'down', glyph: '↓', word: m.series_seasons_later }
 	] as const;
 </script>
 
-<Sheet {open} {onclose} label="Edit seasons">
+<Sheet {open} {onclose} label={m.series_seasons_label()}>
 	<div class="seasons">
 		<div class="head sheet-head">
-			<div class="h-title">SEASONS · {seasons.length}</div>
-			<button type="button" class="cancel" onclick={onclose}>CANCEL</button>
+			<div class="h-title">{m.series_seasons_head({ n: String(seasons.length) })}</div>
+			<button type="button" class="cancel" onclick={onclose}>{m.chrome_cancel()}</button>
 		</div>
 		<div class="sl">
-			<span>SEASONS · {seasons.length}</span><span>THE ORDER IS THE NUMBERING</span>
+			<span>{m.series_seasons_head({ n: String(seasons.length) })}</span><span
+				>{m.series_seasons_order()}</span
+			>
 		</div>
 		<ol class="rows">
 			{#each seasons as s (s.seriesId)}
 				<li class="row">
-					<span class="num">S{s.number}</span>
+					<span class="num">{m.series_seasons_num({ n: String(s.number) })}</span>
 					<span class="t"
 						><span class="a">{s.title}</span><span class="b">{line(s.number)}</span></span
 					>
-					{#each NUDGES as m (m.dir)}
-						{@const none = m.dir === 'up' ? s.number === 1 : s.number === seasons.length}
+					{#each NUDGES as nudge (nudge.dir)}
+						{@const none = nudge.dir === 'up' ? s.number === 1 : s.number === seasons.length}
 						<form method="POST" action="?/renumberSeasons" use:enhance={press}>
 							<input type="hidden" name="season" value={s.number} />
-							<input type="hidden" name="dir" value={m.dir} />
+							<input type="hidden" name="dir" value={nudge.dir} />
 							<button
 								type="submit"
 								class="nudge"
 								disabled={busy || none}
-								aria-label="Move {s.title} {m.word}">{m.glyph}</button
+								aria-label={m.series_seasons_move({ title: s.title, where: nudge.word() })}
+								>{nudge.glyph}</button
 							>
 						</form>
 					{/each}
 					{#if canTakeOut}
 						<form method="POST" action="?/takeOutSeason" use:enhance={press}>
 							<input type="hidden" name="season" value={s.number} />
-							<button type="submit" class="out" disabled={busy} aria-label="Take {s.title} out"
-								>✕</button
+							<button
+								type="submit"
+								class="out"
+								disabled={busy}
+								aria-label={m.series_seasons_take_out({ title: s.title })}>✕</button
 							>
 						</form>
 					{/if}
@@ -96,17 +103,20 @@
 		</ol>
 		<div class="keeps">
 			{#if canTakeOut}
-				↑ ↓ RENUMBER. ✕ MAKES A SEASON <span class="ink">A SERIES OF ITS OWN</span> AGAIN, WITH ITS SOURCE,
-				LINK, FILES AND WHAT'S WATCHED. EACH HAS AN UNDO.
+				{m.series_seasons_keeps_a()} <span class="ink">{m.series_seasons_keeps_b()}</span>
+				{m.series_seasons_keeps_c()}
 			{:else}
-				↑ ↓ RENUMBER. TWO SEASONS ARE ONE SHOW OR NONE: <span class="ink">UNGROUP</span> PUTS BOTH BACK.
+				{m.series_seasons_pair_a()} <span class="ink">{m.series_seasons_pair_b()}</span>
+				{m.series_seasons_pair_c()}
 			{/if}
 		</div>
 		<form method="POST" action="?/ungroup" class="foot" use:enhance={press}>
 			<input type="hidden" name="show" value="1" />
 			<input type="hidden" name="edit" value="1" />
 			<button type="submit" class="ungroup" disabled={busy}
-				>UNGROUP · {seasons.length} SERIES<span class="m">EACH ITS OWN AGAIN</span></button
+				>{m.series_seasons_ungroup({ n: String(seasons.length) })}<span class="m"
+					>{m.series_seasons_ungroup_m()}</span
+				></button
 			>
 		</form>
 	</div>

@@ -4,14 +4,18 @@
  * the screen says at each step, and what a failure was. The screens themselves are drawn in a real browser by
  * web/tests/start.e2e.ts.
  */
+import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { tabLocale } from '../../src/lib/i18n/locale';
 import {
+	FAIL_WORDS,
 	OPENED_KEY,
 	REVEAL_MS,
 	START_KEY,
 	START_MARKUP,
 	START_STYLE,
+	START_WORDS,
 	STEPS,
 	TSUMIKO_BLOCK,
 	TSUMIKO_STYLE,
@@ -22,11 +26,24 @@ import {
 	failScreen,
 	missingFeatures,
 	paintTheStart,
+	relabelStart,
+	startLocale,
 	startView,
+	startWordsFor,
+	startWordsOf,
 	themeBeforePaint,
 	type Probe,
 	type StartView
 } from '../../web/start.js';
+
+/** Both message files, parsed, and the screens' words out of them as the adapter takes them. */
+const messages = Object.fromEntries(
+	(['en', 'pt-BR'] as const).map((lang) => [
+		lang,
+		JSON.parse(readFileSync(new URL(`../../messages/${lang}.json`, import.meta.url), 'utf8'))
+	])
+) as Record<'en' | 'pt-BR', Record<string, unknown>>;
+const WORDS = startWordsOf(messages) as Record<'en' | 'pt-BR', Record<string, string>>;
 
 const UA = {
 	chrome:
@@ -153,8 +170,12 @@ function screen() {
 		querySelectorAll: () => rows
 	};
 	const doc = { getElementById: (id: string) => (id === 'web-start' ? root : null) };
-	const draw = (v: StartView) =>
-		new Function('document', 'view', `(${drawStart})(document, view);`)(doc, v);
+	const draw = (v: StartView, words?: Record<string, string>) =>
+		new Function('document', 'view', 'words', `(${drawStart})(document, view, words);`)(
+			doc,
+			v,
+			words
+		);
 	const read = () => ({
 		left: (parts['.ws-label-left'] as { textContent: string }).textContent,
 		right: (parts['.ws-label-right'] as { textContent: string }).textContent,
@@ -468,5 +489,259 @@ describe('Tsumiko, on the starting screens', () => {
 		const own = TSUMIKO_BLOCK.replace(TSUMIKO_SVG, '');
 		expect(Buffer.byteLength(TSUMIKO_SVG)).toBeLessThan(8 * 1024);
 		expect(gzipSync(TSUMIKO_SVG + TSUMIKO_STYLE + own).length).toBeLessThan(3 * 1024);
+	});
+});
+
+describe('the screens’ words, in English and Portuguese', () => {
+	const pt = WORDS['pt-BR'];
+
+	it('are messages: the English drawn without words is messages/en.json’s, word for word', () => {
+		expect({ ...START_WORDS, ...FAIL_WORDS }).toEqual(WORDS.en);
+		// Two tables, no word in both: boot.js takes the failures’ alone.
+		const shared = Object.keys(START_WORDS).filter((k) => k in FAIL_WORDS);
+		expect(shared).toEqual([]);
+		expect(Object.keys(pt).sort()).toEqual(Object.keys(WORDS.en).sort());
+		// The markup is built in them: each step, its note, the prose, and Tsumiko’s lines.
+		for (const st of STEPS) expect(st.label).toBe(START_WORDS[`step_${st.id}` as 'step_ready']);
+		for (const [, key, text] of START_MARKUP.matchAll(/data-w="([^"]+)">([^<]+)</g))
+			expect(text, key).toBe(START_WORDS[key as keyof typeof START_WORDS]);
+		expect([...START_MARKUP.matchAll(/data-w="/g)]).toHaveLength(7);
+		for (const [, key, text] of TSUMIKO_BLOCK.matchAll(
+			/<p class="ws-she-line" data-for="([^"]+)">([^<]+)<\/p>/g
+		))
+			expect(text, key).toBe(START_WORDS[`she_${key}` as keyof typeof START_WORDS]);
+	});
+
+	it('take only the screens’ messages, and refuse one that is not a plain string', () => {
+		expect(Object.keys(WORDS)).toEqual(['en', 'pt-BR']);
+		expect(WORDS.en.step_ready).toBe('GETTING READY');
+		expect(Object.keys(WORDS.en).every((k) => !k.startsWith('web_start_'))).toBe(true);
+		expect(
+			startWordsOf({ en: { web_start_a: 'A', name_library: 'LIBRARY', $schema: 'x' } })
+		).toEqual({ en: { a: 'A' } });
+		expect(() => startWordsOf({ en: { web_start_n: [{ match: {} }] } })).toThrow(
+			'must be a plain string'
+		);
+	});
+
+	it('draw the starting screen in Portuguese, and in English without words', () => {
+		const english = screen();
+		const listed = screen();
+		const portuguese = screen();
+		for (const v of [
+			{ first: false, done: 2, since: 0, revealed: false },
+			{ first: true, done: 0, since: 0, revealed: false },
+			{ first: true, done: 1, since: 0, revealed: true },
+			{ first: true, done: 4, since: 0, revealed: true }
+		]) {
+			english.draw(v);
+			listed.draw(v, WORDS.en);
+			expect(listed.read()).toEqual(english.read());
+			// A word missing from what is handed in is drawn in English.
+			listed.draw(v, {});
+			expect(listed.read()).toEqual(english.read());
+		}
+		portuguese.draw({ first: true, done: 1, since: 0, revealed: true }, pt);
+		expect(portuguese.read()).toMatchObject({
+			left: pt.label_first,
+			right: `2/4 · ${pt.step_server}`
+		});
+		expect(portuguese.read().rows).toEqual([`done:${pt.done}`, `now:${pt.now}`, 'todo:', 'todo:']);
+		portuguese.draw({ first: false, done: 2, since: 0, revealed: false }, pt);
+		expect(portuguese.read()).toMatchObject({
+			left: pt.label_starting,
+			right: pt.step_library
+		});
+	});
+
+	it('draw each could-not-start screen in Portuguese, the host and the parts filled in', () => {
+		const ctx = { host: 'library.example', userAgent: UA.firefox, build: '2026.11.25' };
+		const of = (kind: 'private' | 'storage' | 'old' | 'unknown', missing: string[] = []) =>
+			failScreen({ kind, missing, at: 'starting the server', text: 'Error: boom' }, ctx, pt);
+		expect(of('private')).toMatchObject({
+			right: pt.private_right,
+			title: pt.private_title,
+			primary: { label: pt.copy_address, act: 'copy-address' },
+			more: { label: pt.private_more },
+			foot: pt.private_foot,
+			report: null
+		});
+		expect(of('private').body).toBe(pt.private_body.replace('{host}', 'library.example'));
+		expect(of('storage')).toMatchObject({
+			title: pt.storage_title.replace('{host}', 'library.example'),
+			primary: { label: pt.try_again, act: 'reload' },
+			foot: pt.storage_foot
+		});
+		// The parts keep the platform's own names.
+		expect(of('old', ['MODULE WORKERS', 'WEB LOCKS']).foot).toBe(
+			'FALTANDO · MODULE WORKERS · WEB LOCKS'
+		);
+		const unknown = of('unknown');
+		expect(unknown).toMatchObject({ right: pt.unknown_right, foot: pt.unknown_foot });
+		// The report is what is sent with a bug report: English in every language.
+		expect(unknown.report).toBe(
+			'At: starting the server\nError: boom\nFirefox 133 · Linux · tsundoku 2026.11.25'
+		);
+		for (const s of [of('private'), of('storage'), of('old', ['WEB LOCKS']), unknown])
+			expect(JSON.stringify(s)).not.toMatch(/\{(host|features)\}/);
+		// Without words, the English, as the English cases above read it.
+		expect(failScreen({ kind: 'storage', missing: [], at: '', text: '' }, ctx).title).toBe(
+			'This browser isn’t letting library.example keep anything.'
+		);
+	});
+});
+
+describe('the words boot.js picks as its module is evaluated', () => {
+	it('picks the cookie’s, then the browser’s, then English', () => {
+		expect(startWordsFor(WORDS, 'tsundoku_lang=pt-BR', ['en-US'])).toBe(WORDS['pt-BR']);
+		expect(startWordsFor(WORDS, '', ['pt-BR'])).toBe(WORDS['pt-BR']);
+		expect(startWordsFor(WORDS, '', ['fr'])).toBe(WORDS.en);
+		expect(startWordsFor(null, 'tsundoku_lang=pt-BR', ['pt-BR'])).toBeUndefined();
+	});
+
+	it('gives English for a cookie that cannot be decoded, and never throws', () => {
+		expect(() => tabLocale('tsundoku_lang=%E0', ['en-US'])).toThrow();
+		expect(startWordsFor(WORDS, 'tsundoku_lang=%E0', ['en-US'])).toBe(WORDS.en);
+	});
+});
+
+describe('the shell’s copy of tabLocale’s rule', () => {
+	const locales = Object.keys(WORDS);
+	const table: [string, string[] | undefined][] = [
+		['tsundoku_lang=pt-BR', ['en-US']],
+		['tsundoku_lang=en', ['pt-BR']],
+		['', ['pt-PT']],
+		['', ['pt']],
+		['', ['fr', 'pt-BR']],
+		['', ['fr']],
+		['', []],
+		['', undefined],
+		['', ['PT-br']],
+		['', [' en-GB ', 'pt-BR']],
+		['theme=dark; tsundoku_lang=pt-BR; other=1', ['en']],
+		['tsundoku_lang=pt-BR', ['fr']],
+		['tsundoku_lang=auto', ['pt-BR']],
+		['tsundoku_lang=fr', ['fr', 'pt-BR']],
+		['tsundoku_lang=pt-br', ['en']],
+		['tsundoku_lang=pt%2DBR', ['en']],
+		['tsundoku_lang=', ['pt-BR']],
+		['xtsundoku_lang=pt-BR', ['en']]
+	];
+
+	it('answers what tabLocale answers, the cookie first', () => {
+		for (const [cookie, languages] of table)
+			expect(startLocale(cookie, languages, locales), `${cookie} ${languages}`).toBe(
+				tabLocale(cookie, languages)
+			);
+		// The table reaches both answers, and a cookie that disagrees with the languages wins.
+		expect(startLocale('tsundoku_lang=pt-BR', ['en-US'], locales)).toBe('pt-BR');
+		expect(startLocale('tsundoku_lang=en', ['pt-BR'], locales)).toBe('en');
+		expect(startLocale('', ['fr', 'pt-BR'], locales)).toBe('pt-BR');
+	});
+
+	it('takes a cookie it cannot decode for no choice, where tabLocale would throw', () => {
+		expect(startLocale('tsundoku_lang=%E0', ['pt-BR'], locales)).toBe('pt-BR');
+		expect(() => tabLocale('tsundoku_lang=%E0', ['pt-BR'])).toThrow();
+	});
+});
+
+/** A document for the shell's script: the words element, the screen's
+ * relabelled parts, and what drawStart reads, as plain objects. */
+function shellDoc(html: string, cookie: string) {
+	const carried = /<script type="application\/json" id="web-start-words">(.*?)<\/script>/.exec(
+		html
+	);
+	const el = (dataset: Record<string, string>, textContent = '') => ({ dataset, textContent });
+	const relabelled = [
+		el({ w: 'title' }),
+		el({ w: 'step_setup_note' }),
+		el({ for: 'storage' }),
+		el({ w: 'missing_word' }, 'kept')
+	];
+	const label = { left: el({}), right: el({}) };
+	const root = {
+		dataset: {} as Record<string, string>,
+		toggleAttribute: () => {},
+		querySelector: (sel: string) =>
+			sel === '.ws-label-left' ? label.left : sel === '.ws-label-right' ? label.right : null,
+		querySelectorAll: (sel: string) =>
+			sel === '[data-w]'
+				? relabelled.filter((e) => e.dataset.w)
+				: sel === '.ws-she-line[data-for]'
+					? relabelled.filter((e) => e.dataset.for)
+					: []
+	};
+	const doc = {
+		cookie,
+		documentElement: { lang: 'en', dataset: {} },
+		getElementById: (id: string) =>
+			id === 'web-start'
+				? root
+				: id === 'web-start-words' && carried
+					? { textContent: carried[1] }
+					: null
+	};
+	return { doc, relabelled, label };
+}
+
+describe('the shell, in the tab’s language', () => {
+	const shell =
+		'<!doctype html><html><head><title>t</title></head><body><div style="display: contents"></div></body></html>';
+	const script = (html: string) =>
+		/<body><div id="web-start"[\s\S]*?<\/div>\s*<\/div>\s*<script>([\s\S]*?)<\/script>/.exec(
+			html
+		)![1];
+	const run = (html: string, cookie: string, languages: string[]) => {
+		const d = shellDoc(html, cookie);
+		const window = { localStorage: storage(), sessionStorage: storage() };
+		new Function('document', 'navigator', 'window', script(html))(d.doc, { languages }, window);
+		return d;
+	};
+
+	it('carries every language’s words inert in the head, nothing able to close it', () => {
+		const html = paintTheStart(shell, {
+			build: '1',
+			words: { ...WORDS, en: { ...WORDS.en, title: '</script><b>x' } }
+		});
+		const head = html.slice(0, html.indexOf('</head>'));
+		const carried = /<script type="application\/json" id="web-start-words">(.*?)<\/script>/.exec(
+			head
+		);
+		expect(carried).not.toBeNull();
+		expect(JSON.parse(carried![1]).en.title).toBe('</script><b>x');
+		expect(JSON.parse(carried![1])['pt-BR']).toEqual(WORDS['pt-BR']);
+		// Without words, the shell is as it was: no element, English.
+		expect(paintTheStart(shell, { build: '1' })).not.toContain('id="web-start-words"');
+	});
+
+	it('puts the screen into the cookie’s language, else the browser’s, before drawing', () => {
+		const html = paintTheStart(shell, { build: '1', words: WORDS });
+		const pt = run(html, 'tsundoku_lang=pt-BR', ['en-US']);
+		expect(pt.doc.documentElement.lang).toBe('pt-BR');
+		expect(pt.relabelled.map((e) => e.textContent)).toEqual([
+			WORDS['pt-BR'].title,
+			WORDS['pt-BR'].step_setup_note,
+			WORDS['pt-BR'].she_storage,
+			'kept'
+		]);
+		expect(pt.label.left.textContent).toBe(WORDS['pt-BR'].label_first);
+		const browser = run(html, '', ['fr', 'pt-BR']);
+		expect(browser.doc.documentElement.lang).toBe('pt-BR');
+		expect(browser.label.right.textContent).toBe(WORDS['pt-BR'].step_ready);
+		const english = run(html, 'tsundoku_lang=en', ['pt-BR']);
+		expect(english.doc.documentElement.lang).toBe('en');
+		expect(english.relabelled[0].textContent).toBe(START_WORDS.title);
+		expect(english.label.left.textContent).toBe('00 — FIRST VISIT');
+		// A shell without words draws its English and leaves <html lang> alone.
+		const bare = run(paintTheStart(shell, { build: '1' }), 'tsundoku_lang=pt-BR', ['pt-BR']);
+		expect(bare.doc.documentElement.lang).toBe('en');
+		expect(bare.label.left.textContent).toBe('00 — FIRST VISIT');
+	});
+
+	it('relabels nothing without words', () => {
+		const d = shellDoc('', '');
+		relabelStart(d.doc as unknown as Document, 'pt-BR', undefined);
+		expect(d.doc.documentElement.lang).toBe('en');
+		expect(d.relabelled.map((e) => e.textContent)).toEqual(['', '', '', 'kept']);
 	});
 });

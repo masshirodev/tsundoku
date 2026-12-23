@@ -7,6 +7,16 @@ import {
 	overwriteGetLocale
 } from '$lib/paraglide/runtime';
 import { m } from '$lib/paraglide/messages';
+import { saves } from '../src/lib/saves.svelte';
+import { useOutboxStore, type OutboxItem } from '../src/lib/cache/outbox';
+import { queueSave } from '../src/lib/cache/pending-saves';
+import { CLIP_REFUSED, CLIP_WHY } from '../src/routes/read/[entry]/clip-marks.svelte';
+import { listsRow, type ListsInput } from '../src/routes/series/[id]/lists';
+import { detailsLine, listsMarks, sentWord } from '../src/routes/series/[id]/details';
+import { listedWords, seasonOut } from '../src/routes/series/[id]/show-words';
+import type { ShowSeasonLine } from '../src/routes/series/[id]/show-seasons.server';
+import type { TrackFacts } from '$lib/library/tracking';
+import type { LinkState } from '$lib/server/catalogue';
 import {
 	browserLanguages,
 	chosenLocale,
@@ -2626,3 +2636,182 @@ describe('sizes and days in the reader’s language', () => {
 		});
 	});
 }
+
+describe('a waiting save’s band and a clip’s refusals in Portuguese', () => {
+	it('names a list’s status and a setting that wait in the reader’s language', async () => {
+		const items = new Map<string, OutboxItem>();
+		useOutboxStore({
+			all: async () => [...items.values()],
+			get: async (k) => items.get(k),
+			put: async (i) => void items.set(i.key, structuredClone(i)),
+			remove: async (k) => void items.delete(k)
+		});
+		try {
+			await queueSave('tracking:5:all', '/series/5?/tracking', { form: { status: 'reading' } }, {});
+			await queueSave(
+				'setting:anime.audio',
+				'/settings?/set',
+				{ form: { id: 'anime.audio', v: '"ja"' } },
+				{}
+			);
+			overwriteGetLocale(() => 'pt-BR');
+			await saves.reread();
+			const what = (k: string) => saves.bands.find((b) => b.key === k)?.what;
+			expect(what('tracking:5:all')).toBe('STATUS DA LISTA NÃO SALVO');
+			expect(what('setting:anime.audio')).toBe('CONFIGURAÇÃO NÃO SALVA');
+		} finally {
+			items.clear();
+			await saves.reread();
+		}
+	});
+
+	it('counts the settings refused, and reads a clip’s failure and refusal when drawn', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(m.save_settings_refused({ count: 1, n: num(1), reason: 'X' })).toBe(
+			'1 CONFIGURAÇÃO NÃO SALVA · X'
+		);
+		expect(m.save_settings_refused({ count: 1200, n: num(1200), reason: 'X' })).toBe(
+			'1.200 CONFIGURAÇÕES NÃO SALVAS · X'
+		);
+		expect([CLIP_WHY.stream, CLIP_WHY.disk, CLIP_WHY.file, CLIP_WHY.gone]).toEqual([
+			'O STREAM PAROU DE RESPONDER',
+			'SEM ESPAÇO NO DISCO',
+			'NÃO DEU PARA LER O ARQUIVO',
+			'O EPISÓDIO SUMIU'
+		]);
+		expect([400, 403, 404, 409, 501].map((s) => CLIP_REFUSED[s])).toEqual([
+			'ESSE TRECHO NÃO PODE SER GUARDADO',
+			'O ANÔNIMO NÃO GUARDA CLIPES',
+			'O EPISÓDIO SUMIU',
+			'NÃO GUARDADO AQUI',
+			'NÃO NESTE CELULAR'
+		]);
+		// The same tables, read again in English: nothing was kept from the first read.
+		overwriteGetLocale(() => 'en');
+		expect(CLIP_REFUSED[400]).toBe("THAT RANGE CAN'T BE KEPT");
+		expect(CLIP_WHY.gone).toBe('THE EPISODE IS GONE');
+		expect(m.save_settings_refused({ count: 2, n: num(2), reason: 'X' })).toBe(
+			'2 SETTINGS NOT SAVED · X'
+		);
+	});
+});
+
+describe('the series screen’s LISTS and DETAILS in Portuguese', () => {
+	const NOW = Date.UTC(2026, 10, 4, 12, 0);
+	const reading = { status: 'reading' as const, progress: 214, score: 9 };
+	const fact = (service: 'anilist' | 'mal', o: Partial<TrackFacts> = {}): TrackFacts => ({
+		service,
+		signedIn: true,
+		linked: true,
+		state: reading,
+		waiting: null,
+		sentAt: NOW - 12 * 60_000,
+		...o
+	});
+	const link = (linked: LinkState['linked']): LinkState => ({
+		linked,
+		decision: null,
+		candidates: 0,
+		searched: true,
+		queued: false,
+		hidden: false,
+		cover: { a: '', b: '' }
+	});
+	const input = (o: Partial<ListsInput>): ListsInput => ({
+		seriesId: 7,
+		kind: 'manhwa',
+		link: null,
+		tracking: null,
+		ranobe: null,
+		seasons: null,
+		neverTracked: false,
+		expanded: false,
+		offline: false,
+		privacy: {},
+		now: NOW,
+		linksHref: '/links',
+		settingsHref: '/settings',
+		...o
+	});
+	const sent = () =>
+		input({
+			link: link({
+				anilistId: 1,
+				malId: 2,
+				title: 'A Made-Up Tower',
+				via: 'list',
+				ids: 'ANILIST 1 · MAL 2',
+				resolving: false,
+				coverOnly: false,
+				wrongKind: false,
+				kind: 'manhwa',
+				format: 'MANGA',
+				country: null,
+				year: null
+			}),
+			tracking: {
+				facts: [fact('anilist'), fact('mal')],
+				hidden: false,
+				neverTracked: false,
+				coverOnly: false,
+				catalogueTracks: true,
+				links: []
+			}
+		});
+
+	it('says what was sent from the line itself, never from its English words', () => {
+		expect(sentWord(listsRow(sent()))).toBe('SENT CH. 214');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(sentWord(listsRow(sent()))).toBe('ENVIADO CAP. 214');
+	});
+
+	it('marks a list not linked, and counts the marks, in Portuguese', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(listsMarks(listsRow(input({ link: link(null) })))).toEqual([
+			{ tag: 'ANILIST', text: 'ANILIST SEM LINK · NADA É ENVIADO' }
+		]);
+		const marks = [
+			{ tag: 'MAL', text: 'x' },
+			{ tag: 'ANILIST', text: 'y' }
+		];
+		expect(detailsLine({ names: [], marks, quiet: [], running: null }).state).toBe(
+			'2 PARA VER · MAL · ANILIST'
+		);
+	});
+});
+
+describe('a merged show’s SOURCE row in Portuguese', () => {
+	const line = (o: Partial<ShowSeasonLine>): ShowSeasonLine => ({
+		number: 1,
+		seriesId: 3,
+		title: 'Season One',
+		source: 'A Source',
+		listed: '28 EP. LISTED',
+		n: 28,
+		of: null,
+		followed: false,
+		...o
+	});
+	const out = line({ listed: '2 OF 12 OUT', n: 2, of: 12 });
+
+	it('says what a season lists in English, byte for byte', () => {
+		expect(listedWords(line({}))).toBe('28 EP. LISTED');
+		expect(listedWords(out)).toBe('2 OF 12 OUT');
+		expect(seasonOut(out)).toBe(true);
+		expect(seasonOut(line({}))).toBe(false);
+	});
+
+	it('says it in Portuguese from the counts', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(listedWords(line({}))).toBe('28 EP. LISTADOS');
+		expect(listedWords(out)).toBe('2 DE 12 LANÇADOS');
+		expect(listedWords(line({ n: 1200, listed: '1200 EP. LISTED' }))).toBe('1.200 EP. LISTADOS');
+	});
+
+	it('draws a copy kept before the counts as its English', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const old = { ...out, n: undefined, of: undefined };
+		expect(listedWords(old)).toBe('2 OF 12 OUT');
+		expect(seasonOut(old)).toBe(true);
+	});
+});

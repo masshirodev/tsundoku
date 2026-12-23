@@ -18,7 +18,7 @@
 		entryTitle,
 		findByNumber,
 		formatNumber,
-		listCount,
+		chaptersOf,
 		listRows,
 		railTicks,
 		rowsUnderHead,
@@ -29,6 +29,8 @@
 		type SeriesEntry,
 		type SeriesPage
 	} from '$lib/library/series';
+	import { m } from '$lib/paraglide/messages';
+	import { num } from '$lib/i18n/format';
 
 	/**
 	 * The chapter list in reading order, with the fold, the scrub rail and #.
@@ -273,6 +275,26 @@
 		return null;
 	}
 
+	/** `entryStatus`' words are series.ts' English; the few that are words are drawn in the reader's language. */
+	const STATUS: Record<string, () => string> = {
+		READ: m.series_list_read,
+		'NO FILE': m.series_list_no_file,
+		'NOT DOWNLOADED': m.series_list_not_downloaded
+	};
+	const statusWords = (said: string) => STATUS[said]?.() ?? said;
+
+	/** The head's count: entries and how many are read, or entries and chapters when matter is among them. */
+	function listWords(entries: SeriesEntry[]): string {
+		const chapters = chaptersOf(entries);
+		if (chapters.length < entries.length)
+			return m.series_list_count_entries({
+				n: num(entries.length),
+				chapters: num(chapters.length)
+			});
+		const read = chapters.filter((e) => e.readAt !== null).length;
+		return m.series_list_count({ n: num(entries.length), read: num(read) });
+	}
+
 	/** The words a kept entry's status adds: · KEPT, · COPYING, · WAITING, or why it didn't copy. */
 	function keepWords(id: number): string {
 		const k = kept?.get(id);
@@ -302,11 +324,14 @@
 		hidden
 	></form>{/if}
 
-<section class="list" aria-label={novel ? 'Contents' : 'Chapters'}>
+<section
+	class="list"
+	aria-label={novel ? m.series_list_label_contents() : m.series_list_label_chapters()}
+>
 	<div class="head" bind:this={headBar}>
 		{#if jumping}
 			<form class="jump" onsubmit={submitJump}>
-				<label for="jump-to">GO TO #</label>
+				<label for="jump-to">{m.series_list_go_to()}</label>
 				<input
 					id="jump-to"
 					bind:this={jumpInput}
@@ -319,13 +344,18 @@
 			</form>
 		{:else}
 			<div class="title">
-				<span>{sheet ? '' : '01 — '}{novel ? 'CONTENTS' : 'CHAPTERS'}</span>
-				<span class="long">{listCount(series.entries)}</span>
-				<span class="short">{series.entries.length}</span>
+				<span
+					>{sheet ? '' : '01 — '}{novel ? m.series_list_contents() : m.series_list_chapters()}</span
+				>
+				<span class="long">{listWords(series.entries)}</span>
+				<span class="short">{num(series.entries.length)}</span>
 			</div>
 			{#if !selecting && tools}
-				<button type="button" class="tool" onclick={openJump} aria-label="Go to chapter number"
-					>#</button
+				<button
+					type="button"
+					class="tool"
+					onclick={openJump}
+					aria-label={m.series_list_go_to_label()}>#</button
 				>
 				<button type="button" class="tool sort" onclick={() => (descending = !descending)}>
 					{descending
@@ -334,11 +364,14 @@
 				</button>
 			{/if}
 			{#if sheet}
-				<button type="button" class="tool close" onclick={onclose} aria-label="Close contents"
-					>✕</button
+				<button
+					type="button"
+					class="tool close"
+					onclick={onclose}
+					aria-label={m.series_list_close()}>✕</button
 				>
 			{:else if !selecting}
-				<button type="button" class="tool" onclick={onselect}>SELECT</button>
+				<button type="button" class="tool" onclick={onselect}>{m.series_list_select()}</button>
 			{/if}
 		{/if}
 	</div>
@@ -359,7 +392,7 @@
 							     them; an image, when the EPUB has one, covers it. -->
 							<span class="vnum"><span>{row.number}</span></span>
 							{#if !offline.online && volumeCached(row.entries, cached)}
-								<span class="vd" aria-label="Cached on this device">↓</span>
+								<span class="vd" aria-label={m.series_list_cached()}>↓</span>
 							{/if}
 							{#if row.available && row.entry > 0}
 								<img
@@ -379,9 +412,9 @@
 								<span>{row.label}</span>
 								<span class="vst"
 									>{row.state === 'read'
-										? 'READ ✓'
+										? m.series_list_vol_read()
 										: row.state === 'reading'
-											? 'READING'
+											? m.series_list_vol_reading()
 											: ''}</span
 								>
 							</span>
@@ -397,8 +430,9 @@
 						<!-- The stripes are a stylesheet picture: the hover tint must not replace them (doc/MOTION.md). -->
 						<button type="button" data-picture onclick={() => (expanded = true)}>
 							<span>↑ {formatNumber(row.from)} – {formatNumber(row.to)}</span>
-							<span class="long">{row.count} READ · SHOW</span>
-							<span class="short">READ</span>
+							<span class="long">{m.series_list_fold({ count: row.count, n: num(row.count) })}</span
+							>
+							<span class="short">{m.series_list_fold_short()}</span>
 						</button>
 					</li>
 				{:else}
@@ -431,9 +465,9 @@
 							name={rowQueues ? 'entry' : undefined}
 							value={rowQueues ? String(e.id) : undefined}
 							aria-label={rowQueues && act === 'queue'
-								? `Download ${entryTitle(e, series.kind)}`
+								? m.series_list_download_label({ title: entryTitle(e, series.kind) })
 								: rowQueues && act === 'retry'
-									? `Retry ${entryTitle(e, series.kind)}`
+									? m.series_list_retry_label({ title: entryTitle(e, series.kind) })
 									: undefined}
 							class="entry-btn"
 							aria-disabled={!opens && !rowQueues}
@@ -467,24 +501,26 @@
 									<!-- A chapter kept from the source the series left (doc/MOVE.md). -->
 									<span class="src">{e.originSource.toUpperCase()}</span>
 								{:else if later}
-									<span class="long">NOT READ YET</span>
-									<span class="short">NOT READ YET</span>
+									<span class="long">{m.opds_not_read_yet()}</span>
+									<span class="short">{m.opds_not_read_yet()}</span>
 								{:else}
 									<span class="long"
 										>{downloadStatus(dl) ??
 											(online && row.state !== 'read'
 												? offline.online
-													? 'ONLINE'
-													: '○ ONLINE ONLY'
-												: entryStatus(e, row.state, series.kind))}{keepWords(e.id)}</span
+													? m.series_list_online()
+													: m.series_list_online_only()
+												: statusWords(entryStatus(e, row.state, series.kind)))}{keepWords(
+											e.id
+										)}</span
 									>
 									<span class="short"
 										>{downloadStatus(dl, true) ??
 											(online && row.state !== 'read'
 												? offline.online
-													? 'ONLINE'
-													: 'ONLINE ONLY'
-												: entryStatus(e, row.state, series.kind, true))}</span
+													? m.series_list_online()
+													: m.series_list_online_only_short()
+												: statusWords(entryStatus(e, row.state, series.kind, true)))}</span
 									>
 								{/if}
 							</span>
@@ -501,9 +537,9 @@
 									value={String(e.id)}
 									class="dl-cell"
 									aria-label={act === 'retry'
-										? `Retry ${entryTitle(e, series.kind)}`
-										: `Download ${entryTitle(e, series.kind)}`}
-									>{act === 'retry' ? 'RETRY' : '↓'}</button
+										? m.series_list_retry_label({ title: entryTitle(e, series.kind) })
+										: m.series_list_download_label({ title: entryTitle(e, series.kind) })}
+									>{act === 'retry' ? m.series_list_retry() : '↓'}</button
 								>
 							{:else}
 								{#if kept?.get(e.id)}
@@ -528,7 +564,7 @@
 					role="slider"
 					tabindex="0"
 					data-focus-off
-					aria-label="Scrub through {series.entries.length} entries"
+					aria-label={m.series_list_scrub({ n: num(series.entries.length) })}
 					aria-valuemin={first}
 					aria-valuemax={last}
 					aria-valuenow={thumb?.number ?? first}
@@ -569,8 +605,10 @@
 				{#if dragging}
 					<div class="bubble" style:top="{fractionOf(dragging.number) * 100}%" aria-live="polite">
 						<div class="b-label">
-							{draggingVolume ? `VOL. ${draggingVolume} · ` : ''}DRAGGING ·
-							{dragging.readAt !== null ? 'READ' : 'UNREAD'}
+							{(draggingVolume ? m.series_list_dragging_vol : m.series_list_dragging)({
+								vol: String(draggingVolume),
+								state: dragging.readAt !== null ? m.series_list_read() : m.series_list_unread()
+							})}
 						</div>
 						<div class="b-num">{formatNumber(dragging.number)}</div>
 						<div class="b-title">{entryTitle(dragging, series.kind)}</div>

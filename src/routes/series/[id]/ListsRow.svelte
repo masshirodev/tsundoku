@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { Cell, Lists, SheetAt } from './lists';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 
 	/**
 	 * LISTS (doc/SERIES.md): one row, a line per list. Each line is the entry
@@ -57,10 +59,10 @@
 {/snippet}
 
 <div class="lists-row" data-row="lists">
-	<div class="lab">LISTS</div>
+	<div class="lab">{m.edit_lists()}</div>
 	<div class="lists">
 		<div class="strip" class:noted={!!lists.note}>
-			<span class="strip-l">LISTS</span>
+			<span class="strip-l">{m.edit_lists()}</span>
 			{#if lists.note}<span class="note">{lists.note}</span>{/if}
 		</div>
 		{#each lists.items as item (item.type === 'line' ? item.line.key : item.type === 'fold' ? `f${item.above ? 'up' : 'down'}${item.tag}` : 'toggle')}
@@ -95,13 +97,13 @@
 				<button type="button" class="fold" class:ink={item.ink} onclick={onexpand}>
 					<span class="ft">{item.tag}</span>
 					<span class="fb">{item.above ? '↑' : '↓'} {item.word}</span>
-					<span class="go">SHOW</span>
+					<span class="go">{m.settings_show()}</span>
 				</button>
 			{:else}
 				<button type="button" class="fold" onclick={onexpand}>
-					<span class="ft">ALL {item.count}</span>
-					<span class="fb">{item.expanded ? '↑' : '↓'} SEASONS</span>
-					<span class="go">{item.expanded ? 'HIDE' : 'SHOW'}</span>
+					<span class="ft">{m.series_lists_all({ count: item.count, n: num(item.count) })}</span>
+					<span class="fb">{item.expanded ? '↑' : '↓'} {m.library_group_noun_seasons()}</span>
+					<span class="go">{item.expanded ? m.update_hide() : m.settings_show()}</span>
 				</button>
 			{/if}
 		{/each}

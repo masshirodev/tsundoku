@@ -20,7 +20,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { nodeStubs } from './node-stubs.js';
-import { paintTheStart } from './start.js';
+import { paintTheStart, startWordsOf } from './start.js';
 
 const here = (/** @type {string} */ f) => fileURLToPath(new URL(f, import.meta.url));
 
@@ -125,9 +125,20 @@ export default function webAdapter({ out = 'build-web', define = {} } = {}) {
 			await builder.generateFallback(join(out, 'index.html'));
 			writeFileSync(
 				join(out, 'index.html'),
-				// The starting screen is the shell's own first paint (web/start.js).
+				// The starting screen is the shell's own first paint (web/start.js),
+				// carrying its words in every language messages/ has.
 				paintTheStart(holdTheStart(readFileSync(join(out, 'index.html'), 'utf8')), {
-					build: builder.config.kit.version.name
+					build: builder.config.kit.version.name,
+					words: startWordsOf(
+						Object.fromEntries(
+							readdirSync(here('../messages'))
+								.filter((f) => f.endsWith('.json'))
+								.map((f) => [
+									f.slice(0, -'.json'.length),
+									JSON.parse(readFileSync(here(`../messages/${f}`), 'utf8'))
+								])
+						)
+					)
 				})
 			);
 

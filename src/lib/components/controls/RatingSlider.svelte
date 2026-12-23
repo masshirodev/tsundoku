@@ -121,7 +121,7 @@
 	const labelTop = $derived(
 		unsaved
 			? waits
-				? 'WAITING TO SEND'
+				? m.save_waiting_to_send()
 				: m.save_not_saved()
 			: bulk || named === null
 				? (named ?? '')
