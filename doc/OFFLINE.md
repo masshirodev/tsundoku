@@ -577,6 +577,8 @@ NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 | a SHELVES row                            | the series screen's EDIT sheet                               | `?/shelf`                                         | `shelf:<series>:<shelf>`           |
 | + SHELF over a selection                 | the bulk bar                                                 | `/?/shelf`, one item per series                   | `shelf:<series>:<shelf>`           |
 | a list's STATUS                          | the series screen's TRACKING sheet, one season at a time     | `?/tracking`                                      | `tracking:<series>:<season\|all>`  |
+| a setting kept on the workstation        | SETTINGS: an ALL DEVICES or DEFAULT row, RESET (SECTION)     | `/settings?/set`, one item per value              | `setting:<id>`                     |
+| another device's setting                 | SETTINGS with that device shown                              | `/settings?/device`                               | `setting:<device>:<key>`           |
 | HIDE                                     | the series screen (a series in no Work), the library's sheet | `?/hide`, `/?/hide`                               | `hide:<series>`                    |
 | HIDE ALL n and TAKE OUT on a Work's part | the series screen's HIDE sheet                               | `?/hideWork`, `?/hidePart`                        | `hide:<series>`                    |
 | HIDE ALL and TAKE OUT over a selection   | the bulk bar's HIDE sheet                                    | `/?/hideAll`, `/?/hideParts`, one item per series | `hide:<series>`                    |

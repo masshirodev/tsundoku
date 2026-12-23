@@ -1617,3 +1617,163 @@ test('a list’s STATUS that waited for a series hidden since is refused and tol
 		setHidden(id, 1);
 	}
 });
+
+// SETTINGS kept on the workstation: a library value, one item per value.
+
+const settingRow = (page: Page, label: string) =>
+	page.locator('.row', { has: page.locator('.label', { hasText: new RegExp(`^${label}$`) }) });
+const storedSetting = (key: string) =>
+	sql<{ value: string }>('SELECT value FROM settings WHERE key = ?', key)[0]?.value ?? null;
+function unsetSetting(key: string) {
+	const db = new Database(dbPath);
+	try {
+		db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+	} finally {
+		db.close();
+	}
+}
+const SET = (u: URL) => u.pathname === '/settings' && u.search.startsWith('?/set');
+
+test('a setting the workstation keeps waits with nobody answering, and a second tab sends it', async ({
+	page,
+	context
+}) => {
+	unsetSetting('anime_download_quality');
+	try {
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await expect(at.getByRole('button', { name: '1080P' })).toHaveAttribute('aria-pressed', 'true');
+		await page.route(SET, (route) => route.abort());
+		await at.getByRole('button', { name: '720P' }).click();
+		// Pressed and dashed: not stored yet.
+		await expect(at.getByRole('button', { name: '720P' })).toHaveAttribute('aria-pressed', 'true');
+		await expect(at.getByRole('button', { name: '720P' })).toHaveClass(/waits/);
+		await expect.poll(() => savesWaiting(page)).toEqual(['save:setting:dl.quality']);
+		await expect(saveBands(page).filter({ hasText: 'SETTING NOT SAVED' })).toContainText(
+			'WAITS ON THIS DEVICE'
+		);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		// Reloaded, the page draws what waits, not what is stored.
+		await page.reload();
+		await expect(settingRow(page, 'EPISODES AT').getByRole('button', { name: '720P' })).toHaveClass(
+			/waits/
+		);
+		// The other tab still reaches the workstation: its outbox sends it.
+		const other = await context.newPage();
+		await other.goto('/settings');
+		await expect
+			.poll(() => storedSetting('anime_download_quality'), { timeout: RETRY_MS * 2 })
+			.toMatch(/720/);
+		await expect(
+			settingRow(page, 'EPISODES AT').getByRole('button', { name: '720P' })
+		).not.toHaveClass(/waits/);
+		await expect(
+			settingRow(page, 'EPISODES AT').getByRole('button', { name: '720P' })
+		).toHaveAttribute('aria-pressed', 'true');
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await other.close();
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('a setting refused after it waited is told on a band of its own, not as a series’ change', async ({
+	page
+}) => {
+	unsetSetting('anime_download_quality');
+	try {
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await page.route(SET, (route) => route.abort());
+		await at.getByRole('button', { name: '360P' }).click();
+		await expect.poll(() => savesWaiting(page)).toEqual(['save:setting:dl.quality']);
+		// The workstation answers the send with an action's fail(400).
+		await page.unroute(SET);
+		await page.route(SET, (route) =>
+			route.fulfill({
+				status: 200,
+				json: { type: 'failure', status: 400, data: '[{"message":1},"dl.quality can\'t be that"]' }
+			})
+		);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'SETTING NOT SAVED' });
+		await expect(told).toHaveText(/1 SETTING NOT SAVED · THE WORKSTATION REFUSED IT/, {
+			timeout: RETRY_MS * 2
+		});
+		await expect(saveBands(page).filter({ hasText: 'CHANGE NOT SAVED' })).toHaveCount(0);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		await expect(
+			settingRow(page, 'EPISODES AT').getByRole('button', { name: '1080P' })
+		).toHaveAttribute('aria-pressed', 'true');
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect(told).toHaveCount(0);
+		await expect.poll(() => queued(page)).toEqual([]);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('another device’s setting set from here waits with nobody answering, and goes to that device', async ({
+	page
+}) => {
+	const id = 'e2e0aaaa-0000-4000-8000-00000000cafe';
+	const db = new Database(dbPath);
+	try {
+		db.prepare(
+			`INSERT OR REPLACE INTO devices (id, kind, label, seen_at, settings) VALUES (?, 'phone', 'Queue Phone', ?, '{}')`
+		).run(id, Date.now());
+	} finally {
+		db.close();
+	}
+	const kept = () =>
+		JSON.parse(
+			sql<{ settings: string }>('SELECT settings FROM devices WHERE id = ?', id)[0].settings
+		) as Record<string, { v: unknown }>;
+	const DEVICE = (u: URL) => u.pathname === '/settings' && u.search.startsWith('?/device');
+	try {
+		await page.goto('/settings');
+		await page
+			.locator('.row.device', { has: page.locator('.name', { hasText: /^Queue Phone$/ }) })
+			.getByRole('button', { name: 'SHOW', exact: true })
+			.click();
+		await expect(page.locator('.topband.stays')).toBeVisible();
+		const spreads = settingRow(page, 'SPREADS');
+		await expect(spreads.getByRole('button', { name: 'OFF' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await page.route(DEVICE, (route) => route.abort());
+		await spreads.getByRole('button', { name: 'ON' }).click();
+		// That device's value, drawn pressed and dashed here; this device's own is untouched.
+		await expect(spreads.getByRole('button', { name: 'ON' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await expect(spreads.getByRole('button', { name: 'ON' })).toHaveClass(/waits/);
+		await expect
+			.poll(() => savesWaiting(page))
+			.toEqual([`save:setting:${id}:tsundoku.reader.spreads`]);
+		expect(kept()['tsundoku.reader.spreads']).toBeUndefined();
+		expect(await page.evaluate(() => localStorage.getItem('tsundoku.reader.spreads'))).not.toBe(
+			'true'
+		);
+		await page.unroute(DEVICE);
+		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+		expect(kept()['tsundoku.reader.spreads']?.v).toBe(true);
+		await expect(spreads.getByRole('button', { name: 'ON' })).not.toHaveClass(/waits/);
+		await expect(spreads.getByRole('button', { name: 'ON' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		const d = new Database(dbPath);
+		try {
+			d.prepare('DELETE FROM devices WHERE id = ?').run(id);
+		} finally {
+			d.close();
+		}
+	}
+});

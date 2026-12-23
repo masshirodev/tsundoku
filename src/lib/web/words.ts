@@ -122,9 +122,10 @@ export const waitsToGo = (on: Edition): string =>
  * have one answer.
  */
 export const SERVER_OUT = {
-	all: '○ ALL DEVICES · NEEDS THE WORKSTATION',
-	default: '○ DEFAULT · NEEDS THE WORKSTATION',
-	rows: "'S ROWS STILL CHANGE, AND REACH THE WORKSTATION WHEN IT'S BACK",
+	/** SETTINGS' scope cells: the value still changes, and waits on this device (doc/SETTINGS.md, "Offline"). */
+	all: '○ ALL DEVICES · WAITS HERE FOR THE WORKSTATION',
+	default: '○ DEFAULT · WAITS HERE FOR THE WORKSTATION',
+	rows: "'S ROWS STILL CHANGE: WHAT THE WORKSTATION KEEPS WAITS ON THIS DEVICE UNTIL IT'S BACK",
 	linking: '○ OFFLINE · LINKING NEEDS THE WORKSTATION',
 	lists: '○ OFFLINE · CHANGES NEED THE WORKSTATION',
 	/** The series screen's LISTS strip: STATUS waits on this device (doc/OFFLINE.md, "Saves on it"). */

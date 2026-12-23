@@ -440,9 +440,9 @@ describe('a sentence about the server', () => {
 
 	it('that only a computer’s app is out of reach of, word for word', () => {
 		expect(words.SERVER_OUT).toEqual({
-			all: '○ ALL DEVICES · NEEDS THE WORKSTATION',
-			default: '○ DEFAULT · NEEDS THE WORKSTATION',
-			rows: "'S ROWS STILL CHANGE, AND REACH THE WORKSTATION WHEN IT'S BACK",
+			all: '○ ALL DEVICES · WAITS HERE FOR THE WORKSTATION',
+			default: '○ DEFAULT · WAITS HERE FOR THE WORKSTATION',
+			rows: "'S ROWS STILL CHANGE: WHAT THE WORKSTATION KEEPS WAITS ON THIS DEVICE UNTIL IT'S BACK",
 			linking: '○ OFFLINE · LINKING NEEDS THE WORKSTATION',
 			lists: '○ OFFLINE · CHANGES NEED THE WORKSTATION',
 			listsWait: '○ OFFLINE · STATUS WAITS ON THIS DEVICE · THE REST NEEDS THE WORKSTATION',

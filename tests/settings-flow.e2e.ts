@@ -399,7 +399,7 @@ test('another device’s settings, shown and changed from here', async ({ page }
 	);
 });
 
-test('offline: what the workstation keeps dims and says so; this device’s rows still change', async ({
+test('offline: every row still changes; what the workstation keeps says it waits here', async ({
 	page,
 	context
 }) => {
@@ -411,14 +411,18 @@ test('offline: what the workstation keeps dims and says so; this device’s rows
 	await context.setOffline(true);
 	try {
 		await expect(page.locator('.topband')).toContainText('○ OFFLINE');
-		await expect(row(page, 'EPISODES AT')).toHaveClass(/dim/);
+		await expect(page.locator('.topband')).toContainText(
+			"'S ROWS STILL CHANGE: WHAT THE WORKSTATION KEEPS WAITS ON THIS DEVICE UNTIL IT'S BACK"
+		);
+		// A row the workstation keeps no longer dims: its value waits on the device.
+		await expect(row(page, 'EPISODES AT')).not.toHaveClass(/dim/);
 		await expect(row(page, 'EPISODES AT').locator('.scope .sa')).toHaveText(
-			'○ ALL DEVICES · NEEDS THE WORKSTATION'
+			'○ ALL DEVICES · WAITS HERE FOR THE WORKSTATION'
 		);
 		await expect(row(page, 'AUDIO').locator('.scope .sa')).toHaveText(
-			'○ DEFAULT · NEEDS THE WORKSTATION'
+			'○ DEFAULT · WAITS HERE FOR THE WORKSTATION'
 		);
-		await expect(row(page, 'EPISODES AT').getByRole('button', { name: '720P' })).toBeDisabled();
+		await expect(row(page, 'EPISODES AT').getByRole('button', { name: '720P' })).toBeEnabled();
 		await row(page, 'SPREADS').getByRole('button', { name: 'ON' }).click();
 		expect(await page.evaluate(() => localStorage.getItem('tsundoku.reader.spreads'))).toBe('true');
 	} finally {

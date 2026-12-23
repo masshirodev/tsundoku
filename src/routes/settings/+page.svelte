@@ -65,6 +65,7 @@
 		type Values
 	} from '$lib/settings/catalog';
 	import { deviceValues, plain, writeValue } from '$lib/settings/stamped';
+	import { saveActions, saveKeys, saves, type SaveItem } from '$lib/saves.svelte';
 	import {
 		deviceId,
 		onLocalChange,
@@ -523,7 +524,16 @@
 	const deviceIds = (Object.keys(VALUES) as ValueId[]).filter(
 		(id) => valueDef(id).where === 'device'
 	);
-	const values = $derived<Values>({ ...data.values, ...deviceValues(deviceIds, store) });
+	/**
+	 * What the page draws: the stored values with what waits on this device to
+	 * be sent over them (doc/SETTINGS.md, "Offline"), so a row, its RESET and a
+	 * second step all start from the value last set.
+	 */
+	const values = $derived<Values>({
+		...data.values,
+		...waitingLibrary(),
+		...deviceValues(deviceIds, waitingStore())
+	});
 	const shownKind = $derived(other ? other.kind : myKind);
 	const devName = $derived(deviceName(shownKind, !other));
 
@@ -630,37 +640,98 @@
 		}
 	}
 
+	/** Who may leave a setting waiting on this device: reveal and incognito keep nothing. */
+	const settingFacts = () => ({
+		reveal: page.data.reveal === true,
+		incognito: page.data.incognito === true
+	});
+	/**
+	 * A value kept on the workstation, posted as `act` posts it. On the
+	 * self-hosted app one nobody answered waits on the device, an item per
+	 * value (doc/SETTINGS.md, "Offline"), and the page is not read again: with
+	 * nobody answering, that read would put the error page up.
+	 */
+	async function saveSettings(
+		name: 'set' | 'device',
+		fields: [string, string][],
+		items: Omit<SaveItem, 'url' | 'facts'>[]
+	) {
+		const url = `${resolve('/settings')}?/${name}`;
+		const facts = settingFacts();
+		const r = await saveActions(
+			url,
+			fields,
+			items.map((i) => ({ ...i, url, facts }))
+		);
+		if (r !== 'queued') await refreshUnlessLeaving();
+	}
+	/**
+	 * The store the page draws and writes from: this device's, or the one shown
+	 * with what waits for it on this device over it, so a field set while
+	 * another of its key waits keeps the waiting one.
+	 */
+	function waitingStore(): Record<string, Json> {
+		if (!other) return store;
+		const st: Record<string, Json> = { ...store };
+		for (const key of new Set(deviceIds.map((id) => valueDef(id).key))) {
+			const w = saves.waitingValue(saveKeys.deviceSetting(other.id, key));
+			if (w && 'v' in w) st[key] = JSON.parse(w.v) as Json;
+		}
+		return st;
+	}
+	/** The library's values waiting on this device: a reset is an id with no value. */
+	function waitingLibrary(): Values {
+		const out: Values = {};
+		for (const id of Object.keys(VALUES) as ValueId[]) {
+			if (valueDef(id).where !== 'library') continue;
+			const w = saves.waitingValue(saveKeys.setting(id));
+			if (w) out[id] = 'v' in w ? (JSON.parse(w.v) as Json) : undefined;
+		}
+		return out;
+	}
+	/** Whether [id]'s value waits on this device to be sent. */
+	function waitsFor(id: ValueId): boolean {
+		const d = valueDef(id);
+		if (d.where === 'library') return saves.waits(saveKeys.setting(id));
+		return !!other && saves.waits(saveKeys.deviceSetting(other.id, d.key));
+	}
+
 	/** Set or reset (undefined) several values at once: the library's in one request. */
 	async function setValues(changes: { id: ValueId; v: Json | undefined }[]) {
 		const lib = changes.filter((c) => valueDef(c.id).where === 'library');
 		const dev = changes.filter((c) => valueDef(c.id).where === 'device');
-		let st = { ...store };
+		let st = waitingStore();
 		for (const c of dev) {
 			const key = valueDef(c.id).key;
 			const v = writeValue(c.id, st, c.v);
 			st = { ...st, [key]: v };
-			if (other)
-				await act('device', [
-					['device', other.id],
-					['key', key],
-					['v', JSON.stringify(v)]
+			if (other) {
+				const fields = { device: other.id, key, v: JSON.stringify(v) };
+				await saveSettings('device', Object.entries(fields), [
+					{ key: saveKeys.deviceSetting(other.id, key), fields }
 				]);
-			else writeLocal(key, v === null ? undefined : v);
+			} else writeLocal(key, v === null ? undefined : v);
 		}
 		const sets = lib.filter((c) => c.v !== undefined);
 		const resets = lib.filter((c) => c.v === undefined);
+		// A reset is an id with no value: the one request, or each item, says so.
 		if (sets.length)
-			await act(
+			await saveSettings(
 				'set',
 				sets.flatMap((c): [string, string][] => [
 					['id', c.id],
 					['v', JSON.stringify(c.v)]
-				])
+				]),
+				sets.map((c) => ({
+					key: saveKeys.setting(c.id),
+					fields: { id: c.id, v: JSON.stringify(c.v) }
+				}))
 			);
 		if (resets.length)
-			await act(
+			await saveSettings(
 				'set',
-				resets.map((c): [string, string] => ['id', c.id])
+				resets.map((c): [string, string] => ['id', c.id]),
+				resets.map((c) => ({ key: saveKeys.setting(c.id), fields: { id: c.id } }))
 			);
 	}
 	const set = (id: ValueId, v: Json) =>
@@ -755,12 +826,20 @@
 		if (phone.current && row.id === 'look') return m.settings_meta_look_phone();
 		return row.meta ?? '';
 	}
-	/** The value a segment shows pressed: the set one, else what stands in for an unset default. */
+	/**
+	 * The value a segment shows pressed: the set one (or the one waiting on
+	 * this device to be sent: `values`), else what stands in for an unset default.
+	 */
 	function shown(id: ValueId): Json {
 		const v = values[id];
 		if (v !== undefined) return v;
 		return valueDef(id).def;
 	}
+	/**
+	 * A row the workstation keeps, with it out of reach. Its value still
+	 * changes and waits on this device; only the series that differ (their
+	 * list and CLEAR) need the workstation.
+	 */
 	const needsWorkstation = (row: RowDef) => off && (row.where === 'all' || row.where === 'default');
 	function scopeOf(row: RowDef): string {
 		if (needsWorkstation(row)) return row.where === 'all' ? SERVER_OUT.all : SERVER_OUT.default;
@@ -1359,7 +1438,7 @@
 			<span class="sb plain">{differ(n, 'BOOK').replace(' →', '')}</span>
 		{/if}
 	{/if}
-	{#if rowChanged(row, values) && !needsWorkstation(row)}
+	{#if rowChanged(row, values)}
 		<button
 			type="button"
 			class="reset"
@@ -1371,7 +1450,6 @@
 
 {#snippet settingRow(row: RowDef)}
 	{@const c = row.control}
-	{@const dim = needsWorkstation(row)}
 	{@const tall =
 		(c.type === 'seg' && c.groups.length > 1) ||
 		c.type === 'zoom' ||
@@ -1380,7 +1458,7 @@
 		open === row.id}
 	{@const meta = metaOf(row)}
 	{@const list = open === row.id ? itemsOf(row) : null}
-	<div class="row" class:changed={rowChanged(row, values)} class:dim data-row={row.id}>
+	<div class="row" class:changed={rowChanged(row, values)} data-row={row.id}>
 		<div class="label" class:tall data-short={row.short}><span class="full">{row.label}</span></div>
 		<div class="ctl">
 			{#if c.type === 'seg'}
@@ -1393,7 +1471,7 @@
 								type="button"
 								aria-pressed={on}
 								class:on
-								disabled={dim}
+								class:waits={on && waitsFor(g.value)}
 								onclick={() => set(g.value, o.value)}
 								>{phone.current && o.short ? o.short : o.label}</button
 							>
@@ -1411,7 +1489,7 @@
 							type="button"
 							aria-pressed={on}
 							class:on
-							disabled={dim}
+							class:waits={on && waitsFor('dl.audio')}
 							onclick={() => toggleKept(l)}>{on ? `✓ ${l}` : l}</button
 						>
 					{/each}
@@ -1455,7 +1533,7 @@
 					<button type="button" disabled={size >= SIZE_MAX} onclick={() => stepSize(1)}>A +</button>
 				</div>
 			{:else if c.type === 'look'}
-				{@render lookControl(dim)}
+				{@render lookControl()}
 			{:else if c.type === 'info'}
 				<div class="info">
 					{c.value === 'speed' ? '1×' : valueLabel(c.value, values[c.value])}
@@ -1505,7 +1583,7 @@
 	frame, redrawn on each press, then SIZE and the four groups. On a phone
 	each group's label is a line above its cells.
 -->
-{#snippet lookControl(dim: boolean)}
+{#snippet lookControl()}
 	<div class="lprev" aria-hidden="true">
 		{#each ['bright', 'dark'] as scene (scene)}
 			<div class="lframe {scene}">
@@ -1531,14 +1609,14 @@
 			<button
 				type="button"
 				aria-label={m.settings_smaller()}
-				disabled={dim || look.size === SUB_STEPS[0]}
+				disabled={look.size === SUB_STEPS[0]}
 				onclick={() => stepLookRow(-1)}>−</button
 			>
 			<div class="lnow"><span>{look.size}%</span><span class="px">{lookPx}</span></div>
 			<button
 				type="button"
 				aria-label={m.settings_larger()}
-				disabled={dim || look.size === SUB_STEPS[SUB_STEPS.length - 1]}
+				disabled={look.size === SUB_STEPS[SUB_STEPS.length - 1]}
 				onclick={() => stepLookRow(1)}>+</button
 			>
 		</div>
@@ -1553,7 +1631,6 @@
 					class="lsw"
 					class:on
 					aria-pressed={on}
-					disabled={dim}
 					onclick={() => pressLookRow('color', c as SubLook['color'])}
 					><i style:background={hex} aria-hidden="true"></i>{COLOR_WORD[c as SubColor]()}</button
 				>
@@ -1570,8 +1647,7 @@
 						type="button"
 						class:on
 						aria-pressed={on}
-						disabled={dim ||
-							(g.field === 'outline' && !outlineAllowed(look.bg, o.v as SubLook['outline']))}
+						disabled={g.field === 'outline' && !outlineAllowed(look.bg, o.v as SubLook['outline'])}
 						onclick={() => pressLookRow(g.field, o.v as never)}>{o.t()}</button
 					>
 				{/each}
@@ -3648,6 +3724,12 @@
 	.chips button.on {
 		background: var(--surface-inverse);
 		color: var(--text-inverse);
+	}
+	/* Waiting on this device to be sent: pressed, and dashed, Index's "not stored yet". */
+	.seg button.on.waits,
+	.chips button.on.waits {
+		outline: 1px dashed var(--text-inverse);
+		outline-offset: -5px;
 	}
 	.chips {
 		display: flex;
