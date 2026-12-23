@@ -28,6 +28,7 @@
 		incognito,
 		rating,
 		favourite,
+		favUnsaved = false,
 		mode,
 		page,
 		total,
@@ -58,6 +59,8 @@
 		incognito: boolean;
 		rating: number;
 		favourite: boolean;
+		/** FAV is not stored (failed, or waiting on the device): drawn dashed, "not stored yet". */
+		favUnsaved?: boolean;
 		mode: Mode;
 		/** 0-based page the scrubber shows, and how many. */
 		page: number;
@@ -193,6 +196,7 @@
 			class="fav"
 			class:folded={languages.length > 1}
 			class:on={favourite}
+			class:waits={favUnsaved}
 			aria-pressed={favourite}
 			data-focus-mark="in"
 			onclick={onfav}>FAV</button
@@ -472,6 +476,14 @@
 		background: var(--accent);
 		color: var(--on-accent);
 		border-left-color: var(--accent);
+	}
+	/* Not stored yet (waiting on the device, or failed): a dashed outline inside the cell. */
+	.fav.waits {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: -5px;
+	}
+	.fav.on.waits {
+		outline-color: var(--on-accent);
 	}
 	.bottom {
 		bottom: 0;

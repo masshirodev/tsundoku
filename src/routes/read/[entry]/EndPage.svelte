@@ -59,6 +59,9 @@
 		nextCached = false,
 		rating,
 		favourite,
+		ratingUnsaved = false,
+		ratingWaits = false,
+		favUnsaved = false,
 		incognito,
 		mode,
 		lastPage,
@@ -92,6 +95,14 @@
 		nextCached?: boolean;
 		rating: number;
 		favourite: boolean;
+		/**
+		 * The rating is not stored: NOT SAVED, or, with `ratingWaits`, WAITING
+		 * TO SEND while it waits on the device (doc/OFFLINE.md, "Saves on it").
+		 */
+		ratingUnsaved?: boolean;
+		ratingWaits?: boolean;
+		/** FAV is not stored (failed, or waiting on the device): drawn dashed, "not stored yet". */
+		favUnsaved?: boolean;
 		incognito: boolean;
 		mode: Mode;
 		/** "P. 22 OF 22" */
@@ -598,6 +609,8 @@
 					phonePad={0}
 					phoneLabelWidth={72}
 					borderTop={false}
+					unsaved={ratingUnsaved}
+					waits={ratingWaits}
 					onchange={onrate}
 				/>
 				<div class="rrow">
@@ -609,7 +622,9 @@
 						aria-checked={favourite}
 						onclick={onfav}
 					>
-						<span class="track" class:on={favourite}><span class="knob"></span></span>
+						<span class="track" class:on={favourite} class:waits={favUnsaved}
+							><span class="knob"></span></span
+						>
 						<span>{favourite ? 'ON' : 'OFF'}</span>
 					</button>
 				</div>
@@ -1170,6 +1185,15 @@
 	.track.on .knob {
 		left: 22px;
 		background: var(--on-accent);
+	}
+	/* Not stored yet (waiting on the device, or failed): dashed, as the shelf chips. */
+	.track.waits {
+		border-style: dashed;
+	}
+	/* On, the track's border is its fill: the dash goes just outside it. */
+	.track.on.waits {
+		outline: 1.5px dashed var(--accent);
+		outline-offset: 2px;
 	}
 	.note {
 		font: 400 12px var(--font-mono);

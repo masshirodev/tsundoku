@@ -1981,3 +1981,203 @@ test('the library sheet stays open when a waiting FAV is replaced with the works
 	expect(stored(id).favourite).toBe(0);
 	await expect(sheet).toBeVisible();
 });
+
+// The readers' rating and FAV: the series screen's keys, posted to its
+// actions, so a value set in a reader and one set on the series screen
+// offline are one waiting item.
+
+const seriesNamed = (title: string) =>
+	sql<{ id: number }>('SELECT id FROM series WHERE title = ?', title)[0].id;
+const lastEntryOf = (id: number) =>
+	sql<{ id: number }>(
+		'SELECT id FROM entries WHERE series_id = ? ORDER BY position DESC LIMIT 1',
+		id
+	)[0].id;
+/** What a waiting save posts, read from the device: its fields, by the screens' key. */
+const waitingFields = async (page: Page) =>
+	Object.fromEntries(
+		(await queued(page))
+			.filter((i) => i.key.startsWith('save:') && !i.refused)
+			.map((i) => [i.key, (i as unknown as { body: Record<string, string> }).body])
+	);
+/** Every POST [page] makes to [match], by its form's fields. */
+function postsTo(page: Page, match: (u: URL) => boolean) {
+	const sent: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && match(new URL(r.url()))) sent.push(r.postData() ?? '');
+	});
+	return sent;
+}
+/** The image reader's end page of the series' last chapter, where it is rated. */
+async function endOf(page: Page, id: number) {
+	await page.goto(`/read/${lastEntryOf(id)}?p=last`);
+	await readerReady(page);
+	await page.waitForLoadState('networkidle');
+	const end = page.locator('[data-end-page]');
+	const vp = page.viewportSize()!;
+	await expect(async () => {
+		// A manga reads right to left: forward is a tap on the left.
+		if (!(await end.isVisible())) await page.touchscreen.tap(vp.width * 0.05, vp.height / 2);
+		await expect(end.locator('.rate-block')).toBeVisible({ timeout: 2_000 });
+	}).toPass();
+	return end;
+}
+const endLabel = (end: ReturnType<Page['locator']>) => end.locator('.rate-block .lab-top');
+
+test('the image reader: a rating and FAV made offline wait, WAITING TO SEND on the end page, and are sent when it is back online', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Sousou no Frieren');
+	const was = stored(id);
+	const end = await endOf(page, id);
+	const rating = was.rating === 6 ? 5 : 6;
+	await context.setOffline(true);
+	await end.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await end.getByRole('switch').click();
+	await expect(end.getByRole('switch')).toHaveAttribute('aria-checked', String(!was.favourite));
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual({
+			[`save:rating:${id}`]: { rating: String(rating) },
+			[`save:fav:${id}`]: { on: was.favourite ? '0' : '1' }
+		});
+	await expect(endLabel(page.locator('[data-end-page]'))).toHaveText('WAITING TO SEND');
+	await expect(end.locator('.rate-block .num')).toHaveText(String(rating));
+	await expect(end.locator('.track.waits')).toHaveCount(1);
+	expect(stored(id)).toEqual(was);
+	await context.setOffline(false);
+	await expect
+		.poll(() => stored(id), { timeout: RETRY_MS * 2 })
+		.toEqual({ rating, favourite: was.favourite ? 0 : 1 });
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	// Sent: the end page draws the stored value, unmarked.
+	await expect(endLabel(end)).not.toHaveText('WAITING TO SEND');
+	await expect(end.locator('.rate-block .num')).toHaveText(String(rating));
+	await expect(end.locator('.track.waits')).toHaveCount(0);
+	await expect(end.getByRole('switch')).toHaveAttribute('aria-checked', String(!was.favourite));
+});
+
+test('the image reader’s rating, only its POST lost, is one item with the series screen’s: a second tab’s rating replaces it, and only that is sent', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Drawing: Saikyou Mangaka wa Oekaki Skill de Isekai Musou Suru');
+	const was = stored(id);
+	const [first, last] = was.rating === 3 ? [4, 9] : [3, 9];
+	const end = await endOf(page, id);
+	const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	await page.route(lose, (route) => route.abort());
+	await end.getByRole('button', { name: `Rate ${first} of 10` }).click();
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual({ [`save:rating:${id}`]: { rating: String(first) } });
+	await expect(endLabel(end)).toHaveText('WAITING TO SEND');
+	expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+	const other = await context.newPage();
+	await other.route(lose, (route) => route.abort());
+	await other.goto(`/series/${id}`);
+	await other.waitForLoadState('networkidle');
+	await expect(aboutPanel(other).getByRole('button', { name: /^FAV/ })).toBeVisible();
+	await aboutPanel(other)
+		.getByRole('button', { name: `Rate ${last} of 10` })
+		.click();
+	await expect
+		.poll(() => waitingFields(other))
+		.toEqual({ [`save:rating:${id}`]: { rating: String(last) } });
+	const sent = [...[page, other].map((p) => postsTo(p, lose))];
+	await page.unroute(lose);
+	await other.unroute(lose);
+	await expect.poll(() => stored(id).rating, { timeout: RETRY_MS * 2 }).toBe(last);
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+	expect(sent.flat()).toHaveLength(1);
+	expect(sent.flat()[0]).toMatch(new RegExp(`name="rating"\\r\\n\\r\\n${last}\\r\\n`));
+	// The reader, read again once it went, draws what the workstation has.
+	await expect(end.locator('.rate-block .num')).toHaveText(String(last));
+	await expect(endLabel(end)).not.toHaveText('WAITING TO SEND');
+	await other.close();
+});
+
+test('the text reader: FAV made offline waits, and the next open sends it after the app was closed', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Honzuki no Gekokujou');
+	const was = stored(id).favourite;
+	await page.goto(`/read/${firstEntry('Honzuki no Gekokujou')}`);
+	await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+	await page.waitForLoadState('networkidle');
+	const fav = page.locator('header button.fav');
+	await expect(async () => {
+		const v = page.viewportSize()!;
+		if (!(await fav.isVisible())) await page.mouse.click(v.width / 2, 30);
+		await expect(fav).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+	await context.setOffline(true);
+	await fav.click();
+	await expect(fav).toHaveAttribute('aria-pressed', String(!was));
+	await expect(fav).toHaveClass(/waits/);
+	await expect
+		.poll(() => waitingFields(page))
+		.toEqual({ [`save:fav:${id}`]: { on: was ? '0' : '1' } });
+	await page.close();
+	await context.setOffline(false);
+	const next = await context.newPage();
+	await next.goto('/settings');
+	await expect.poll(() => stored(id).favourite, { timeout: RETRY_MS * 2 }).toBe(was ? 0 : 1);
+	await expect.poll(() => savesWaiting(next)).toEqual([]);
+});
+
+test('a rating from the reader refused after it waited is told by the next screen out of the reader, once', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Dungeon Meshi');
+	const was = stored(id);
+	const rating = was.rating === 2 ? 1 : 2;
+	const end = await endOf(page, id);
+	await context.setOffline(true);
+	await end.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await expect(endLabel(end)).toHaveText('WAITING TO SEND');
+	// The workstation answers the resend as for a series deleted or hidden since.
+	const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	await page.route(rate, (route) => route.fulfill({ status: 404, body: '' }));
+	await context.setOffline(false);
+	await expect
+		.poll(async () => (await queued(page)).map((i) => [i.key, i.refused]), {
+			timeout: RETRY_MS * 2
+		})
+		.toEqual([[`save:rating:${id}`, 'gone']]);
+	// The reader has no band: the refusal waits on the device to be told.
+	await expect(saveBands(page)).toHaveCount(0);
+	await page.unroute(rate);
+	await page.goto('/');
+	const told = saveBands(page).filter({ hasText: 'NOT SAVED · THE SERIES IS GONE OR HIDDEN' });
+	await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/);
+	await told.getByRole('button', { name: 'OK' }).click();
+	await expect(told).toHaveCount(0);
+	await expect.poll(() => queued(page)).toEqual([]);
+	expect(stored(id)).toEqual(was);
+});
+
+test('incognito, the reader’s rating with no answer leaves nothing waiting and says NOT SAVED', async ({
+	page,
+	context
+}) => {
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	const id = seriesNamed('Sousou no Frieren');
+	const was = stored(id);
+	const rating = was.rating === 4 ? 3 : 4;
+	const end = await endOf(page, id);
+	const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	const sent = postsTo(page, rate);
+	await page.route(rate, (route) => route.abort());
+	await end.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+	await expect(endLabel(end)).toHaveText('NOT SAVED');
+	// Pressed, and not dropped: the POST left, and nothing was kept.
+	expect(sent).toHaveLength(1);
+	await page.waitForTimeout(300);
+	expect(await queued(page)).toEqual([]);
+	expect(stored(id)).toEqual(was);
+	await context.clearCookies({ name: 'tsundoku_incognito' });
+});

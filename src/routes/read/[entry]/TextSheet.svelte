@@ -50,6 +50,8 @@
 		dim,
 		cursor,
 		rating,
+		ratingUnsaved = false,
+		ratingWaits = false,
 		onlayout,
 		onremember,
 		ondirection,
@@ -78,6 +80,12 @@
 		/** CURSOR: the device's, shared with the image reader. */
 		cursor: boolean;
 		rating: number;
+		/**
+		 * The rating is not stored: NOT SAVED, or, with `ratingWaits`, WAITING
+		 * TO SEND while it waits on the device (doc/OFFLINE.md, "Saves on it").
+		 */
+		ratingUnsaved?: boolean;
+		ratingWaits?: boolean;
 		onlayout: (l: Layout) => void;
 		onremember: () => void;
 		ondirection: (d: TextDirection) => void;
@@ -425,7 +433,14 @@
 	</div>
 
 	<!-- Ratings out of 10: the blocky slider, as on the series screen. -->
-	<RatingSlider value={rating} borderTop={false} fontSize={15} onchange={onrate} />
+	<RatingSlider
+		value={rating}
+		borderTop={false}
+		fontSize={15}
+		unsaved={ratingUnsaved}
+		waits={ratingWaits}
+		onchange={onrate}
+	/>
 	<!-- ALL SETTINGS →: the page, at this sheet's section (readerSheet). -->
 	<a class="all-settings" href="{resolve('/settings')}?section=novels"
 		><span>ALL SETTINGS →</span><span class="n">DEFAULTS, AND WHAT EACH ROW KEEPS</span></a
