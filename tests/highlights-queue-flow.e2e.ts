@@ -1936,3 +1936,48 @@ test('incognito, a list’s STATUS cannot wait: offline it is off and the line o
 		setHidden(id, 1);
 	}
 });
+
+test('the library sheet stays open when a waiting FAV is replaced with the workstation out, and only the last is sent', async ({
+	page
+}) => {
+	const id = looseNovel(0);
+	const db = new Database(dbPath);
+	try {
+		db.prepare('UPDATE series SET favourite = 0 WHERE id = ?').run(id);
+	} finally {
+		db.close();
+	}
+	await openShelfOf(page, [id], 'Fav twice');
+	const sheet = await holdOnly(page);
+	// Read with the workstation up; now it answers nothing, the sheet's read included.
+	const fav = libraryPost('favourite');
+	const READ = (u: URL) => u.pathname.startsWith('/api/series/');
+	await page.route(fav, (route) => route.abort());
+	await page.route(READ, (route) => route.abort());
+	const toggle = sheet.getByRole('switch');
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-checked', 'true');
+	await expect.poll(() => savesWaiting(page)).toEqual([`save:fav:${id}`]);
+	// The second press takes the first item back as it leaves: the sheet must not read then.
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-checked', 'false');
+	await expect
+		.poll(async () =>
+			(await queued(page))
+				.filter((i) => i.key.startsWith('save:'))
+				.map((i) => [i.key, (i as unknown as { body: { on: string } }).body.on])
+		)
+		.toEqual([[`save:fav:${id}`, '0']]);
+	await expect(sheet).toBeVisible();
+	await expect(toggle).toBeVisible();
+	const sent: string[] = [];
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && fav(new URL(r.url()))) sent.push(r.postData() ?? '');
+	});
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+	await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
+	expect(sent).toHaveLength(1);
+	expect(sent[0]).toMatch(/name="on"\r\n\r\n0/);
+	expect(stored(id).favourite).toBe(0);
+	await expect(sheet).toBeVisible();
+});

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { forget } from '$lib/cache/sweep';
+	import { onOutboxChange } from '$lib/cache/outbox';
 	import {
 		formSave,
 		partsKnown,
@@ -87,6 +88,19 @@
 			onclose();
 		}
 	}
+	/**
+	 * Read again what the sheet already shows. One that fails keeps what was
+	 * read and the sheet open: the workstation went out between the send and
+	 * the read, and the next one tells.
+	 */
+	async function reload(target: number) {
+		try {
+			const res = await fetch(`/api/series/${target}`);
+			if (res.ok && id === target) detail = await res.json();
+		} catch {
+			// Kept as it was.
+		}
+	}
 
 	$effect(() => {
 		adding = false;
@@ -108,22 +122,21 @@
 
 	/**
 	 * A value of this series that waited was sent or refused (here, or by
-	 * another tab): what the sheet read is stale, so it reads again. Not on a
-	 * value that starts to wait: offline, the read fails and would close it.
+	 * another tab): what the sheet read is stale, so it reads again. Only on
+	 * the outbox's word that it went: a waiting value also leaves the device
+	 * when a newer press of its field takes it back, and with the workstation
+	 * out a read then would fail.
 	 */
-	let waited = new Set<string>();
-	$effect(() => {
-		const sid = detail?.id;
-		const now = new Set(
-			[...saves.waiting.keys()].filter((k) => {
-				const [field, of] = k.split(':');
-				return ['rating', 'fav', 'shelf'].includes(field) && Number(of) === sid;
-			})
-		);
-		const left = [...waited].some((k) => !now.has(k));
-		waited = now;
-		if (left && id !== null) untrack(() => void load(id));
-	});
+	const ownSave = (key: string, sid: number) =>
+		new RegExp(`^save:(rating|fav|shelf):${sid}(:|$)`).test(key);
+	$effect(() =>
+		onOutboxChange((c) => {
+			const sid = untrack(() => detail?.id);
+			if (sid === undefined || id === null) return;
+			const went = [...c.sent.map((x) => x.item), ...c.refused].some((i) => ownSave(i.key, sid));
+			if (went) void reload(id);
+		})
+	);
 
 	/** Who may leave a save waiting on this device, taken at the press: never a hidden series, reveal or incognito. */
 	const facts = () => ({

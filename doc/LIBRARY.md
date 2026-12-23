@@ -741,7 +741,12 @@ waiting from another.
   TO SEND and its blocks in the dashed outline, the FAV switch outlined, a
   shelf chip dashed. Each press is settled before SvelteKit's `update`, which
   would put the error page up for a POST nobody answered. When a value of the
-  series that waited is sent or refused, the sheet reads the series again.
+  series that waited is sent or refused (the outbox says so, here or in
+  another tab), the sheet reads the series again; a read that fails then
+  keeps what it showed and stays open. A newer press of a waiting field takes
+  the older item off the device as it leaves, and that is not a send: the
+  sheet reads nothing then, so FAV on and off with the workstation out leaves
+  it open, with the last value waiting.
   The sheet opens only when its read of `/api/series/N` answers, which the
   device does not keep, so offline it does not open at all: its saves wait
   only when the device thought the workstation was there.
