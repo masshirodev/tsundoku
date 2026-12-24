@@ -766,4 +766,118 @@ describe('a chapter’s keep pass', () => {
 		expect(held).not.toContain('/read/107/__data.json');
 		expect(held).not.toContain(marker(107));
 	});
+
+	/** A kept chapter's reader copies as `keptAt` puts them, untouched. */
+	async function copiesAsKept(id: number) {
+		expect(await text(`/read/${id}`)).toBe('<!doctype html><p>kept</p>');
+		expect(JSON.parse((await text(`/read/${id}/__data.json`))!)).toEqual({
+			type: 'data',
+			kept: true
+		});
+	}
+	/** A body whose headers came and whose bytes break off, as a dropped link's does. */
+	const broken = () =>
+		new Response(
+			new ReadableStream({
+				start(c) {
+					c.enqueue(new TextEncoder().encode('{"blocks":['));
+					c.error(new TypeError('network error'));
+				}
+			}),
+			{ headers: { 'content-type': 'application/json' } }
+		);
+
+	it('a kept chapter whose pass fails at its OCR text, before its marker is read, keeps its reader copies', async () => {
+		await keptAt(109, 'v1');
+		chapter(109, 'v1');
+		answers.set('/api/entries/109/text', broken);
+		expect(await device.cacheEntry(SERIES, 109)).toBe(false);
+		// The pass did reach the text, and broke there: never the reader copies.
+		expect(asked.map((a) => a.url)).toContain('/api/entries/109/text');
+		expect(askedFor(109)).toEqual([]);
+		await copiesAsKept(109);
+		expect(await markerVersion(109)).toBe('v1');
+	});
+
+	it('a kept chapter whose OCR text cannot be put, before its marker is read, keeps its reader copies', async () => {
+		await keptAt(110, 'v1');
+		chapter(110, 'v1');
+		answers.set('/api/entries/110/text', () => data({ blocks: [] }));
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		const full = vi
+			.spyOn(cache, 'put')
+			.mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+				if (String(url) === '/api/entries/110/text')
+					throw new DOMException('full', 'QuotaExceededError');
+				return put(url, res);
+			});
+		expect(await device.cacheEntry(SERIES, 110)).toBe(false);
+		expect(full.mock.calls.map(([url]) => String(url))).toContain('/api/entries/110/text');
+		await copiesAsKept(110);
+		expect(await markerVersion(110)).toBe('v1');
+	});
+
+	it('a kept chapter whose manifest is a 200 that is not JSON keeps its reader copies', async () => {
+		await keptAt(111, 'v1');
+		chapter(111, 'v1');
+		answers.set('/api/entries/111/pages', page('<!doctype html><p>a portal page</p>'));
+		expect(await device.cacheEntry(SERIES, 111)).toBe(false);
+		expect(asked.map((a) => a.url)).toContain('/api/entries/111/pages');
+		await copiesAsKept(111);
+		expect(await markerVersion(111)).toBe('v1');
+	});
+
+	it('a kept chapter whose marker cannot be put again keeps the copies its pass refreshed', async () => {
+		// Kept at an older version, so the pass goes on to the pages and a new marker.
+		await keptAt(112, 'v0');
+		chapter(112, 'v1');
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		vi.spyOn(cache, 'put').mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+			if (String(url) === marker(112)) throw new DOMException('full', 'QuotaExceededError');
+			return put(url, res);
+		});
+		expect(await device.cacheEntry(SERIES, 112)).toBe(false);
+		// Its marker is still there, so the copies are a kept chapter's, refreshed.
+		expect(await markerVersion(112)).toBe('v0');
+		expect(await text('/read/112')).toBe('<!doctype html><p>reader</p>');
+		expect(JSON.parse((await text('/read/112/__data.json'))!)).toEqual(READER_DATA);
+	});
+
+	it('a kept chapter let go by another pass while its copies are asked for, then unable to put its marker, leaves no reader copy', async () => {
+		await keptAt(113, 'v1');
+		chapter(113, 'v1');
+		const workstation = fetch;
+		let dropped = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/113' && !dropped) {
+					dropped = true;
+					await device.dropEntry(113);
+				}
+				return workstation(url, init);
+			})
+		);
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		vi.spyOn(cache, 'put').mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+			if (String(url) === marker(113)) throw new DOMException('full', 'QuotaExceededError');
+			return put(url, res);
+		});
+		expect(await device.cacheEntry(SERIES, 113)).toBe(false);
+		expect(dropped).toBe(true);
+		// Kept again as a first keep, so its copies came again after the pages.
+		expect(askedFor(113)).toEqual([
+			'/read/113',
+			'/read/113/__data.json',
+			'/read/113',
+			'/read/113/__data.json'
+		]);
+		const held = entries().held();
+		expect(held).not.toContain('/read/113');
+		expect(held).not.toContain('/read/113/__data.json');
+		expect(held).not.toContain(marker(113));
+	});
 });

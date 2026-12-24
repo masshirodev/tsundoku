@@ -107,8 +107,10 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 	const cache = await open();
 	if (!cache || inFlight.has(entryId)) return false;
 	inFlight.add(entryId);
-	// The marker as last read: null while the chapter is kept for the first time.
-	let had: Marker | null = null;
+	// Set only once the marker was read and there was none: from then on the
+	// reader copies are this pass's own, and the catch takes them off. Until
+	// that read it stays false, so a throw before it leaves a kept chapter's.
+	let first = false;
 	const dropCopies = async () => {
 		await cache.delete(`/read/${entryId}`);
 		await cache.delete(`/read/${entryId}/__data.json`);
@@ -133,15 +135,17 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// drop names it and the budget never counts it. Only this chapter's
 		// reader replaces a kept copy (`readerCopy`).
 		const marker = markerPath(seriesId, entryId);
-		had = await readMarker<Marker>(cache, marker);
-		if (had) {
+		let had = await readMarker<Marker>(cache, marker);
+		const keptBefore = had !== null;
+		if (keptBefore) {
 			await readerPages(cache, entryId);
 			// Read again, since another keep pass may have let this chapter go
 			// while its copies were asked for, and what the refresh put after
 			// that drop would be copies with no marker: then it is a first keep.
 			had = await readMarker<Marker>(cache, marker);
-			if (!had) await dropCopies();
 		}
+		first = !had;
+		if (keptBefore && first) await dropCopies();
 		if (entryBucket.kept(had, { version: manifest.version })) return true;
 
 		let bytes = 0;
@@ -169,8 +173,10 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// Offline, or the workstation went away mid-way: the marker is written
 		// last, so a half-cached entry is never counted as cached. A new one's
 		// reader copies go too, since a put can still fail after them (storage
-		// full at the data or the marker) and the worker would serve them.
-		if (!had) await dropCopies().catch(() => {});
+		// full at the data or the marker) and the worker would serve them; a
+		// kept one's stay, whether the throw came before its marker was read
+		// or after.
+		if (first) await dropCopies().catch(() => {});
 		return false;
 	} finally {
 		inFlight.delete(entryId);

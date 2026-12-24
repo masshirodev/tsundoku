@@ -110,7 +110,11 @@ kept. The marker is read again after that refresh: another keep pass (one per
 chapter opened, none waiting for another) may have let the chapter go while
 its copies were asked for, and what the refresh put after the drop would be
 copies with no marker. Then those copies go and the chapter is kept as a first
-keep, whole. A copy is replaced only by this chapter's own reader
+keep, whole. Only a chapter the pass read no marker for (kept for the first
+time, or let go during the refresh) has its copies taken off when a put fails:
+a pass that fails before it reads the marker (an OCR text whose body breaks
+off, storage full at the text, a manifest that is not JSON) leaves a kept
+chapter's copies as they were. A copy is replaced only by this chapter's own reader
 (`readerCopy` in `src/lib/cache/buckets/base.ts`), so a failed pass never costs the
 device what it had: the page must be `ok` and not redirected (`fetch`
 follows a sign-in, or the load sending a folded book or a shadowed chapter on,
@@ -961,8 +965,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   its version (asking no page) or at an older one (even when the pass is cut,
   its marker kept), and asked for once. A kept chapter another pass lets go
   while its copies are asked for is kept again whole, or, cut at a page, left
-  with no copy; a first keep whose marker can't be put (storage full) leaves
-  no copy either.
+  with no copy, or, its marker unable to be put, left with none either; a
+  first keep whose marker can't be put (storage full) leaves no copy either.
+  A kept chapter whose pass fails before its marker is read (its OCR text
+  breaking off or unable to be put, a manifest that is not JSON) keeps its
+  copies, and so does one whose new marker can't be put after its refresh.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing
