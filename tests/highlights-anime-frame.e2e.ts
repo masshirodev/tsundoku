@@ -34,7 +34,9 @@ const dbPath = join(scratch, 'library.sqlite');
 let server: ChildProcess | null = null;
 let entry = 0;
 
-test.use({ baseURL: base, viewport: { width: 1280, height: 720 } });
+// The episode's videos are answered with page.route, which the service
+// worker would answer past the route once it controls the page.
+test.use({ baseURL: base, viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' });
 test.describe.configure({ mode: 'serial' });
 
 test.beforeEach(() => {

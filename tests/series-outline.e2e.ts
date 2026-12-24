@@ -7,6 +7,10 @@ import { expect, test } from './fixtures';
  * SHELVES; in the fold (a phone, a TV) it comes after them. The outline is
  * one snippet drawn in both orders' places, and drew the fold's order in both.
  */
+
+// The series' __data.json is held with page.route, which the service worker
+// would answer past the route once it controls the page.
+test.use({ serviceWorkers: 'block' });
 test('the loading outline draws its rows in the order the screen lands them', async ({ page }) => {
 	await page.goto('/?sort=title');
 	await page.waitForLoadState('networkidle');

@@ -4,6 +4,7 @@ import {
 	LIBRARY_KEYS,
 	VALUES,
 	sections,
+	deviceChanged,
 	deviceKind,
 	deviceLabel,
 	deviceName,
@@ -243,6 +244,7 @@ describe('the player’s CURSOR beside the readers’ key', () => {
 	async function open(storage: Record<string, unknown>) {
 		vi.resetModules();
 		vi.doMock('$lib/settings/local', () => ({
+			CURSOR_CARRIED_KEY: CARRIED,
 			readLocal: <T>(k: string, fallback: T) => (k in storage ? (storage[k] as T) : fallback),
 			writeLocal: (k: string, v: unknown) => {
 				if (v === undefined || v === null) delete storage[k];
@@ -299,6 +301,50 @@ describe('the player’s CURSOR beside the readers’ key', () => {
 		const storage: Record<string, unknown> = { [CARRIED]: true, [SHARED]: false };
 		expect(await open(storage)).toBe(true);
 		expect(storage[OWN]).toBe(true);
+	});
+
+	it('on a device an older build carried nothing for, SETTINGS’ row and MORE’s count read ON over the readers’ OFF, as the player plays', async () => {
+		// The real modules over a storage of their own, so whatever `settings/local.ts`
+		// does when it loads runs, as it does on the page before any store is built.
+		const kept = new Map<string, string>([
+			[CARRIED, 'true'],
+			[SHARED, 'false']
+		]);
+		vi.stubGlobal('localStorage', {
+			get length() {
+				return kept.size;
+			},
+			key: (i: number) => [...kept.keys()][i] ?? null,
+			getItem: (k: string) => kept.get(k) ?? null,
+			setItem: (k: string, v: string) => void kept.set(k, v),
+			removeItem: (k: string) => void kept.delete(k)
+		});
+		try {
+			vi.resetModules();
+			const { readLocal } = await import('$lib/settings/local');
+			const { playerCursorOn } = await import('$lib/reader/cursor');
+			/** What SETTINGS' `readAll` and MORE's mount build: every device key stored here. */
+			const store = () =>
+				Object.fromEntries(
+					DEVICE_KEYS.flatMap((k) => {
+						const v = readLocal<unknown>(k, undefined);
+						return v === undefined ? [] : [[k, v]];
+					})
+				) as Parameters<typeof readValue>[1];
+			const deviceIds = (Object.keys(VALUES) as ValueId[]).filter(
+				(id) => VALUES[id].where === 'device'
+			);
+			// Read before the player opens, as SETTINGS and MORE do.
+			const before = store();
+			expect(readValue('anime.cursor', before)).toBe(true);
+			// The readers' OFF is their default, so nothing on this device is CHANGED.
+			expect(deviceChanged(deviceValues(deviceIds, before))).toBe(0);
+			expect(playerCursorOn()).toBe(true);
+			expect(readValue('anime.cursor', store())).toBe(true);
+			expect(kept.get(SHARED)).toBe('false');
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it('a fallback reaches no other value: a reset of any other device key still removes it', () => {
