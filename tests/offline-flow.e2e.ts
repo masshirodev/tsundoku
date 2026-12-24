@@ -589,6 +589,62 @@ test.describe('a keep pass and a reader data answer that is not the chapter’s'
 	});
 });
 
+// ---- A keep pass cut off mid-way ---------------------------------------------
+//
+// The service worker serves a kept reader page whenever the workstation can't
+// be reached, so a chapter kept for the first time gets its reader copies only
+// after its pages, just before its marker (`cacheEntry`): a pass cut off at a
+// page leaves no copy to open a reader whose pages fail. The worker is blocked
+// here, as above, so `page.route` sees the pass's own requests.
+test.describe('a keep pass cut off mid-way', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	test('a first keep cut off at a page leaves no reader copy for the worker to serve offline', async ({
+		page
+	}) => {
+		test.setTimeout(180_000);
+		const series = await seriesUrl(page);
+		const seriesId = Number(series.match(/\/series\/(\d+)/)![1]);
+		const href = await page.getByRole('link', { name: /▶/ }).first().getAttribute('href');
+		const entry = Number(href!.match(/\/read\/(\d+)/)![1]);
+		// The pass keeps CONTINUE's chapter and the two after it, or the three
+		// after it once it is read: the next two are in it either way.
+		const cut = entry + 1;
+		const after = entry + 2;
+		// Every page image of the chapter to cut, whatever its `?v=`, never its
+		// manifest: the pass reaches its pages and fails there.
+		let hits = 0;
+		await page.route(
+			(u) => new RegExp(`^/api/entries/${cut}/pages/\\d+$`).test(u.pathname),
+			(r) => {
+				hits++;
+				return r.abort();
+			}
+		);
+		const held = () =>
+			page.evaluate(async () =>
+				(await (await caches.open('tsundoku-entries')).keys()).map((r) => new URL(r.url).pathname)
+			);
+		await page.goto(`/read/${entry}?p=1`);
+		await readerReady(page);
+		// The pass is one chapter after another: the one after the cut kept
+		// whole means the cut chapter's attempt is over.
+		const markerOf = (id: number) => `/__cache/series/${seriesId}/entries/${id}`;
+		await expect
+			.poll(async () => (await held()).includes(markerOf(after)), { timeout: 60000 })
+			.toBe(true);
+		expect(hits).toBeGreaterThan(0);
+		const kept = await held();
+		expect(kept).not.toContain(markerOf(cut));
+		expect(kept).not.toContain(`/read/${cut}`);
+		expect(kept).not.toContain(`/read/${cut}/__data.json`);
+		// A first keep that finishes still writes its copies.
+		expect(kept).toContain(`/read/${after}`);
+		expect(kept).toContain(`/read/${after}/__data.json`);
+		await page.unrouteAll({ behavior: 'wait' });
+	});
+});
+
 // ---- A screen kept under an older build -------------------------------------
 //
 // A kept copy is HTML naming its build's files; after an update the server no

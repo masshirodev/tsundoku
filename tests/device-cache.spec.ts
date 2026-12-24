@@ -596,3 +596,368 @@ describe('a reader copy kept before migration 83', () => {
 		expect(asked).toEqual([]);
 	});
 });
+
+describe('a chapter’s keep pass', () => {
+	const SERIES = 1;
+	const marker = (id: number) => `/__cache/series/${SERIES}/entries/${id}`;
+	/** The workstation's chapter [id] at [version]: a manifest of two pages, both answered. */
+	function chapter(id: number, version: string) {
+		answers.set(`/api/entries/${id}/pages`, data({ version, pages: [{}, {}] }));
+		for (const n of [0, 1])
+			answers.set(`/api/entries/${id}/pages/${n}?v=${version}`, new Response(bytes(4)));
+		reader(id);
+	}
+	/** A chapter kept at [version], with a reader copy that says so. */
+	async function keptAt(id: number, version: string) {
+		const cache = await caches.open('tsundoku-entries');
+		await cache.put(`/api/entries/${id}/pages/0?v=${version}`, new Response(bytes(4)));
+		await cache.put(`/read/${id}`, page('<!doctype html><p>kept</p>'));
+		await cache.put(`/read/${id}/__data.json`, data({ type: 'data', kept: true }));
+		await cache.put(
+			marker(id),
+			data({ seriesId: SERIES, entryId: id, at: 0, bytes: 4, version, pages: 2 })
+		);
+	}
+	const text = async (url: string) => (await (await entries().match(url))?.text()) ?? null;
+	const markerVersion = async (id: number) =>
+		((await (await entries().match(marker(id)))?.json()) as { version: string } | undefined)
+			?.version;
+	const askedFor = (id: number) =>
+		asked.map((a) => a.url).filter((u) => u.startsWith(`/read/${id}`));
+
+	it('a first keep cut off at a page leaves no reader copy and no marker', async () => {
+		chapter(101, 'v1');
+		// The second page never comes: the stand-in answers 404, as a missing page does.
+		answers.delete('/api/entries/101/pages/1?v=v1');
+		expect(await device.cacheEntry(SERIES, 101)).toBe(false);
+		const held = entries().held();
+		// The service worker serves a kept reader page offline: one with no marker
+		// would open a reader whose pages fail.
+		expect(held).not.toContain('/read/101');
+		expect(held).not.toContain('/read/101/__data.json');
+		expect(held).not.toContain(marker(101));
+		// The pass did reach the pages: the one before the cut is what it leaves.
+		expect(held).toContain('/api/entries/101/pages/0?v=v1');
+	});
+
+	it('a first keep that finishes puts its reader copies after its pages and manifest, then the marker', async () => {
+		chapter(102, 'v1');
+		const cache = await caches.open('tsundoku-entries');
+		const put = vi.spyOn(cache, 'put');
+		expect(await device.cacheEntry(SERIES, 102)).toBe(true);
+		expect(put.mock.calls.map(([url]) => String(url))).toEqual([
+			'/api/entries/102/pages/0?v=v1',
+			'/api/entries/102/pages/1?v=v1',
+			'/api/entries/102/pages',
+			'/read/102',
+			'/read/102/__data.json',
+			marker(102)
+		]);
+		// Asked once each, after the last page.
+		const urls = asked.map((a) => a.url);
+		expect(askedFor(102)).toEqual(['/read/102', '/read/102/__data.json']);
+		expect(urls.indexOf('/read/102')).toBeGreaterThan(
+			urls.indexOf('/api/entries/102/pages/1?v=v1')
+		);
+		expect(await markerVersion(102)).toBe('v1');
+	});
+
+	it('a kept chapter at the manifest’s version has its reader copies replaced, and no page asked', async () => {
+		await keptAt(103, 'v1');
+		chapter(103, 'v1');
+		expect(await device.cacheEntry(SERIES, 103)).toBe(true);
+		expect(askedFor(103)).toEqual(['/read/103', '/read/103/__data.json']);
+		expect(asked.some((a) => a.url.startsWith('/api/entries/103/pages/'))).toBe(false);
+		expect(await text('/read/103')).toBe('<!doctype html><p>reader</p>');
+		expect(JSON.parse((await text('/read/103/__data.json'))!)).toEqual(READER_DATA);
+		expect(await markerVersion(103)).toBe('v1');
+	});
+
+	it('a kept chapter at an older version has its reader copies replaced even when its pass is cut', async () => {
+		await keptAt(104, 'v0');
+		chapter(104, 'v1');
+		answers.delete('/api/entries/104/pages/1?v=v1');
+		expect(await device.cacheEntry(SERIES, 104)).toBe(false);
+		expect(await text('/read/104')).toBe('<!doctype html><p>reader</p>');
+		expect(JSON.parse((await text('/read/104/__data.json'))!)).toEqual(READER_DATA);
+		// Still kept at the version it had: the pages of v1 never all came.
+		expect(await markerVersion(104)).toBe('v0');
+	});
+
+	it('a kept chapter at an older version that finishes asks for its reader copies once', async () => {
+		await keptAt(105, 'v0');
+		chapter(105, 'v1');
+		expect(await device.cacheEntry(SERIES, 105)).toBe(true);
+		expect(askedFor(105)).toEqual(['/read/105', '/read/105/__data.json']);
+		expect(await markerVersion(105)).toBe('v1');
+	});
+
+	it('a kept chapter let go by another pass while its copies are asked for is kept again whole, never as copies alone', async () => {
+		await keptAt(106, 'v1');
+		chapter(106, 'v1');
+		// Another keep pass drops it (outside its keep set) while this one's
+		// refresh waits for the reader page.
+		const workstation = fetch;
+		let dropped = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/106' && !dropped) {
+					dropped = true;
+					await device.dropEntry(106);
+				}
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 106)).toBe(true);
+		expect(dropped).toBe(true);
+		const held = entries().held();
+		expect(held).toContain(marker(106));
+		expect(await markerVersion(106)).toBe('v1');
+		expect(held).toEqual(
+			expect.arrayContaining([
+				'/api/entries/106/pages/0?v=v1',
+				'/api/entries/106/pages/1?v=v1',
+				'/api/entries/106/pages',
+				'/read/106',
+				'/read/106/__data.json'
+			])
+		);
+	});
+
+	it('a kept chapter let go by another pass while its copies are asked for, then cut at a page, leaves no reader copy', async () => {
+		await keptAt(108, 'v1');
+		chapter(108, 'v1');
+		answers.delete('/api/entries/108/pages/1?v=v1');
+		const workstation = fetch;
+		let dropped = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/108' && !dropped) {
+					dropped = true;
+					await device.dropEntry(108);
+				}
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 108)).toBe(false);
+		expect(dropped).toBe(true);
+		const held = entries().held();
+		expect(held).not.toContain('/read/108');
+		expect(held).not.toContain('/read/108/__data.json');
+		expect(held).not.toContain(marker(108));
+	});
+
+	it('a first keep whose marker cannot be put leaves no reader copy', async () => {
+		chapter(107, 'v1');
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		// Storage full at the last put: the browser throws, it answers nothing.
+		vi.spyOn(cache, 'put').mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+			if (String(url) === marker(107)) throw new DOMException('full', 'QuotaExceededError');
+			return put(url, res);
+		});
+		expect(await device.cacheEntry(SERIES, 107)).toBe(false);
+		// The copies were put, just before the marker that never came.
+		expect(askedFor(107)).toEqual(['/read/107', '/read/107/__data.json']);
+		const held = entries().held();
+		expect(held).not.toContain('/read/107');
+		expect(held).not.toContain('/read/107/__data.json');
+		expect(held).not.toContain(marker(107));
+	});
+
+	/** A kept chapter's reader copies as `keptAt` puts them, untouched. */
+	async function copiesAsKept(id: number) {
+		expect(await text(`/read/${id}`)).toBe('<!doctype html><p>kept</p>');
+		expect(JSON.parse((await text(`/read/${id}/__data.json`))!)).toEqual({
+			type: 'data',
+			kept: true
+		});
+	}
+	/** A body whose headers came and whose bytes break off, as a dropped link's does. */
+	const broken = () =>
+		new Response(
+			new ReadableStream({
+				start(c) {
+					c.enqueue(new TextEncoder().encode('{"blocks":['));
+					c.error(new TypeError('network error'));
+				}
+			}),
+			{ headers: { 'content-type': 'application/json' } }
+		);
+
+	it('a kept chapter whose pass fails at its OCR text, before its marker is read, keeps its reader copies', async () => {
+		await keptAt(109, 'v1');
+		chapter(109, 'v1');
+		answers.set('/api/entries/109/text', broken);
+		expect(await device.cacheEntry(SERIES, 109)).toBe(false);
+		// The pass did reach the text, and broke there: never the reader copies.
+		expect(asked.map((a) => a.url)).toContain('/api/entries/109/text');
+		expect(askedFor(109)).toEqual([]);
+		await copiesAsKept(109);
+		expect(await markerVersion(109)).toBe('v1');
+	});
+
+	it('a kept chapter whose OCR text cannot be put, before its marker is read, keeps its reader copies', async () => {
+		await keptAt(110, 'v1');
+		chapter(110, 'v1');
+		answers.set('/api/entries/110/text', () => data({ blocks: [] }));
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		const full = vi
+			.spyOn(cache, 'put')
+			.mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+				if (String(url) === '/api/entries/110/text')
+					throw new DOMException('full', 'QuotaExceededError');
+				return put(url, res);
+			});
+		expect(await device.cacheEntry(SERIES, 110)).toBe(false);
+		expect(full.mock.calls.map(([url]) => String(url))).toContain('/api/entries/110/text');
+		await copiesAsKept(110);
+		expect(await markerVersion(110)).toBe('v1');
+	});
+
+	it('a kept chapter whose manifest is a 200 that is not JSON keeps its reader copies', async () => {
+		await keptAt(111, 'v1');
+		chapter(111, 'v1');
+		answers.set('/api/entries/111/pages', page('<!doctype html><p>a portal page</p>'));
+		expect(await device.cacheEntry(SERIES, 111)).toBe(false);
+		expect(asked.map((a) => a.url)).toContain('/api/entries/111/pages');
+		await copiesAsKept(111);
+		expect(await markerVersion(111)).toBe('v1');
+	});
+
+	it('a kept chapter whose marker cannot be put again keeps the copies its pass refreshed', async () => {
+		// Kept at an older version, so the pass goes on to the pages and a new marker.
+		await keptAt(112, 'v0');
+		chapter(112, 'v1');
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		vi.spyOn(cache, 'put').mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+			if (String(url) === marker(112)) throw new DOMException('full', 'QuotaExceededError');
+			return put(url, res);
+		});
+		expect(await device.cacheEntry(SERIES, 112)).toBe(false);
+		// Its marker is still there, so the copies are a kept chapter's, refreshed.
+		expect(await markerVersion(112)).toBe('v0');
+		expect(await text('/read/112')).toBe('<!doctype html><p>reader</p>');
+		expect(JSON.parse((await text('/read/112/__data.json'))!)).toEqual(READER_DATA);
+	});
+
+	it('a kept chapter let go by another pass while its copies are asked for, then unable to put its marker, leaves no reader copy', async () => {
+		await keptAt(113, 'v1');
+		chapter(113, 'v1');
+		const workstation = fetch;
+		let dropped = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/113' && !dropped) {
+					dropped = true;
+					await device.dropEntry(113);
+				}
+				return workstation(url, init);
+			})
+		);
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		vi.spyOn(cache, 'put').mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+			if (String(url) === marker(113)) throw new DOMException('full', 'QuotaExceededError');
+			return put(url, res);
+		});
+		expect(await device.cacheEntry(SERIES, 113)).toBe(false);
+		expect(dropped).toBe(true);
+		// Kept again as a first keep, so its copies came again after the pages.
+		expect(askedFor(113)).toEqual([
+			'/read/113',
+			'/read/113/__data.json',
+			'/read/113',
+			'/read/113/__data.json'
+		]);
+		const held = entries().held();
+		expect(held).not.toContain('/read/113');
+		expect(held).not.toContain('/read/113/__data.json');
+		expect(held).not.toContain(marker(113));
+	});
+
+	/**
+	 * The workstation gone from the first ask for [from] on: every ask after
+	 * it throws, as `fetch` does offline. [before] runs on each ask first.
+	 */
+	function cutFrom(from: string, before?: (url: string) => Promise<void>) {
+		const workstation = fetch;
+		let gone = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				await before?.(url);
+				if (url === from) gone = true;
+				if (gone) throw new TypeError('Failed to fetch');
+				return workstation(url, init);
+			})
+		);
+	}
+
+	it('a first keep cut off at its reader page is not marked, and leaves no reader copy', async () => {
+		chapter(114, 'v1');
+		cutFrom('/read/114');
+		expect(await device.cacheEntry(SERIES, 114)).toBe(false);
+		const held = entries().held();
+		expect(held).not.toContain(marker(114));
+		expect(held).not.toContain('/read/114');
+		expect(held).not.toContain('/read/114/__data.json');
+		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(114);
+		// The pass did reach the pages, and the cut came after them.
+		expect(held).toEqual(
+			expect.arrayContaining(['/api/entries/114/pages/0?v=v1', '/api/entries/114/pages/1?v=v1'])
+		);
+	});
+
+	it('a first keep cut off at its reader data is not marked, and the page copy it put goes', async () => {
+		chapter(115, 'v1');
+		cutFrom('/read/115/__data.json');
+		const put = vi.spyOn(await caches.open('tsundoku-entries'), 'put');
+		expect(await device.cacheEntry(SERIES, 115)).toBe(false);
+		// The page copy was put, just before the cut.
+		expect(put.mock.calls.map(([url]) => String(url))).toContain('/read/115');
+		const held = entries().held();
+		expect(held).not.toContain(marker(115));
+		expect(held).not.toContain('/read/115');
+		expect(held).not.toContain('/read/115/__data.json');
+		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(115);
+	});
+
+	it('a kept chapter let go by another pass while its copies are asked for, then cut off at its reader asks, is not marked', async () => {
+		await keptAt(116, 'v1');
+		chapter(116, 'v1');
+		let reads = 0;
+		const workstation = fetch;
+		// The first ask for its reader page: another pass drops it. The second,
+		// after the pages: the workstation is gone.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/116' && ++reads === 1) await device.dropEntry(116);
+				if (reads >= 2) throw new TypeError('Failed to fetch');
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 116)).toBe(false);
+		expect(reads).toBe(2);
+		const held = entries().held();
+		expect(held).not.toContain(marker(116));
+		expect(held).not.toContain('/read/116');
+		expect(held).not.toContain('/read/116/__data.json');
+		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(116);
+	});
+
+	it('a kept chapter whose refresh is cut off at its reader page stays kept, its copies as they were', async () => {
+		await keptAt(117, 'v1');
+		chapter(117, 'v1');
+		cutFrom('/read/117');
+		expect(await device.cacheEntry(SERIES, 117)).toBe(true);
+		expect(await markerVersion(117)).toBe('v1');
+		await copiesAsKept(117);
+	});
+});

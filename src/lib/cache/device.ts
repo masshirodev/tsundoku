@@ -107,6 +107,14 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 	const cache = await open();
 	if (!cache || inFlight.has(entryId)) return false;
 	inFlight.add(entryId);
+	// Set only once the marker was read and there was none: from then on the
+	// reader copies are this pass's own, and the catch takes them off. Until
+	// that read it stays false, so a throw before it leaves a kept chapter's.
+	let first = false;
+	const dropCopies = async () => {
+		await cache.delete(`/read/${entryId}`);
+		await cache.delete(`/read/${entryId}/__data.json`);
+	};
 	try {
 		const manifestRes = await ask(`/api/entries/${entryId}/pages`);
 		if (!apiCopy(manifestRes)) return false;
@@ -116,15 +124,29 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		const text = await ask(`/api/entries/${entryId}/text`, { credentials: 'same-origin' });
 		if (apiCopy(text)) await cache.put(`/api/entries/${entryId}/text`, text);
 		// The reader's own page and data, so it opens without the workstation.
-		// Refreshed every pass too, before the version check: the pages keep
-		// their version, but what the reader is given changes with releases
-		// (migration 83 made `ocr.japanese` `ocr.pack`), and a copy kept before
-		// one would outlive it. Only this chapter's reader replaces a kept copy
-		// (`readerCopy`).
-		await readerPages(cache, entryId);
+		// A chapter already kept has them refreshed on every pass, before the
+		// version check: the pages keep their version, but what the reader is
+		// given changes with releases (migration 83 made `ocr.japanese`
+		// `ocr.pack`), and a copy kept before one would outlive it. A chapter
+		// kept for the first time gets them only after its pages, just before
+		// the marker: the service worker serves a kept reader page whenever the
+		// workstation can't be reached, so a copy left by a pass cut off
+		// mid-way would open a reader whose pages fail, and with no marker no
+		// drop names it and the budget never counts it. Only this chapter's
+		// reader replaces a kept copy (`readerCopy`).
 		const marker = markerPath(seriesId, entryId);
-		if (entryBucket.kept(await readMarker<Marker>(cache, marker), { version: manifest.version }))
-			return true;
+		let had = await readMarker<Marker>(cache, marker);
+		const keptBefore = had !== null;
+		if (keptBefore) {
+			await readerPages(cache, entryId);
+			// Read again, since another keep pass may have let this chapter go
+			// while its copies were asked for, and what the refresh put after
+			// that drop would be copies with no marker: then it is a first keep.
+			had = await readMarker<Marker>(cache, marker);
+		}
+		first = !had;
+		if (keptBefore && first) await dropCopies();
+		if (entryBucket.kept(had, { version: manifest.version })) return true;
 
 		let bytes = 0;
 		for (let n = 0; n < manifest.pages.length; n++) {
@@ -136,6 +158,13 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			await cache.put(url, new Response(body, { headers: res.headers }));
 		}
 		await cache.put(`/api/entries/${entryId}/pages`, manifestRes);
+		// A first keep's copies are its last asks, so a cut there must not end in
+		// a marker: unanswered (or a 5xx, which may answer later), what it put
+		// goes and the next pass keeps the chapter whole.
+		if (!had && (await readerPages(cache, entryId)) === 'unanswered') {
+			await dropCopies();
+			return false;
+		}
 		const m: Marker = {
 			seriesId,
 			entryId,
@@ -148,7 +177,12 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		return true;
 	} catch {
 		// Offline, or the workstation went away mid-way: the marker is written
-		// last, so a half-cached entry is never counted as cached.
+		// last, so a half-cached entry is never counted as cached. A new one's
+		// reader copies go too, since a put can still fail after them (storage
+		// full at the data or the marker) and the worker would serve them; a
+		// kept one's stay, whether the throw came before its marker was read
+		// or after.
+		if (first) await dropCopies().catch(() => {});
 		return false;
 	} finally {
 		inFlight.delete(entryId);
