@@ -435,8 +435,9 @@ export type StreamQuality = {
 	 * Set only on a downloaded file whose audio tracks switch: the track the
 	 * file plays by itself (its first, which a browser plays). That track's
 	 * `src` is the file's own; every other track's is its copy's playlist
-	 * (repack.ts), which hls.js plays. A file without it is played as it is,
-	 * whatever its tracks say.
+	 * (repack.ts), which hls.js plays. A file without it offers no choice of
+	 * track; `holds` decides whether it plays as it is or from its copy with
+	 * the sound converted.
 	 */
 	fileTrack?: number;
 	/**

@@ -1096,6 +1096,79 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			await expect(player(page).locator('.cells .grow')).toContainText('JA');
 		});
 
+		test('a seek while playing waits for a converted copy the workstation is still writing, and keeps the download', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			const { STALL_S } = await import('../src/lib/library/player');
+			await choose(page, 'JA');
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			const fresh = () =>
+				asked.filter(
+					(u) =>
+						u.pathname === `/api/anime/episode/${converted}/videos` && u.searchParams.has('fresh')
+				);
+			// The piece holding 22 s (cut at 20 s) is not written yet, as a far
+			// second of a 5.1 track's converted copy is not for half a minute or
+			// more: each ask held 8 s and answered 503, as the server does, for
+			// 50 s. That long, hls.js waits 8 s before an ask that is held 8 s:
+			// 16 s from one answer to the next, past the stall clock.
+			let first = 0;
+			let refused = 0;
+			await page.route(`**/api/anime/file/${converted}/audio/0/*.5.m4s`, async (route) => {
+				first ||= Date.now();
+				if (Date.now() - first >= 50_000) return route.continue();
+				refused++;
+				await new Promise((ok) => setTimeout(ok, 8_000));
+				return route.fulfill({
+					status: 503,
+					headers: { 'retry-after': '1', 'cache-control': 'no-store' },
+					body: 'not written yet'
+				});
+			});
+			await page.goto(`/read/${converted}?t=4`);
+			await playingFrom(page);
+			await press(page);
+			expect((await state(page)).paused).toBe(false);
+			const seeked = page.evaluate(
+				() =>
+					new Promise<number>((ok) => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						v.addEventListener('seeked', () => ok(v.currentTime), { once: true });
+						v.currentTime = 22;
+					})
+			);
+			// Past the stall clock, still waiting on the copy: the download was not
+			// dropped for the source, and nothing else was asked.
+			await page.waitForTimeout((STALL_S + 4) * 1000);
+			expect(fresh()).toEqual([]);
+			expect(refused).toBeGreaterThanOrEqual(2);
+			// And past the longest gap between two answers: the 503 at about 39 s,
+			// the next at about 55 s (an 8 s wait, then an ask held 8 s), whose
+			// stall would end at about 54 s. The piece comes at about 63 s.
+			await page.waitForTimeout(Math.max(0, first + 58_000 - Date.now()));
+			expect(fresh()).toEqual([]);
+			expect(refused).toBeGreaterThanOrEqual(5);
+			const waiting = await state(page);
+			expect(waiting.src).toMatch(/^blob:/);
+			expect(waiting.paused).toBe(false);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac']);
+			const where = await seeked;
+			expect(where - 22).toBeGreaterThanOrEqual(-0.25);
+			expect(where - 22).toBeLessThan(1);
+			await expect
+				.poll(async () => (await state(page)).at, { timeout: 10_000 })
+				.toBeGreaterThan(22.5);
+			expect((await state(page)).src).toMatch(/^blob:/);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac']);
+			expect(fresh()).toEqual([]);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${refused} answers 503 over ${Date.now() - first} ms, landed at ${where.toFixed(3)} s`
+			});
+		});
+
 		test('a converted copy still being written is stopped when the player leaves', async ({
 			page
 		}) => {

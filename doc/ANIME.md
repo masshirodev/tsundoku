@@ -1392,7 +1392,7 @@ pure parts in `src/lib/library/anime-files.ts`).
   streams, never its language. The file keeps its address, its kind and its
   bytes, since a device keeps the episode by them ("Offline"); a file with
   one track, or none, answers as it always did (`audio: []`).
-  - **What the file holds** (`holds`, `FileHolds` in `streams.ts`): the
+  - **What the file holds** (`holds`, `FileHolds` in `src/lib/library/player.ts`, which `streams.ts` writes): the
     container and every codec as a browser's `canPlayType` and
     `isTypeSupported` take them (`containerType`, `codecString` in
     `repack.ts`; RFC 6381, `avc1.640028`, `vp09.00.40.08`, `mp4a.40.2`,
@@ -1454,8 +1454,11 @@ pure parts in `src/lib/library/anime-files.ts`).
     waits for it. Nor does another track asked for stop it (two tabs, two
     tracks). ffmpeg failing (a full disk) fails the copy whole: its pieces go,
     and its pieces and its init answer 502 (its playlist still answers, from
-    the key frames) until it has gone two minutes unasked; an ask after that
-    starts a new ffmpeg. What a crash left in `repack/` goes at the first copy
+    the key frames) only while a player holds it, or until it has gone two
+    minutes unasked: the player that met the 502 attaches the file, and that
+    attach lets go of the copy (below), so the failed copy is dropped at once
+    and the next ask (a track picked by hand, another tab) starts a new
+    ffmpeg. What a crash left in `repack/` goes at the first copy
     after a start, never at import.
   - **A player holds the copy it plays, and lets go when it leaves**
     (`letGo` in `repack.ts`). Each attach that takes a copy makes an id of
@@ -1544,7 +1547,10 @@ pure parts in `src/lib/library/anime-files.ts`).
     a playing player's stall clock (15 s) would drop the download for the
     source first (measured: the file asked again 105 to 110 ms after the
     copy's playlist, and the source never asked). A 503, a piece not written yet, is left to
-    hls.js's asking again; anything else counts once hls.js gives up. A
+    hls.js's asking again, and is no stall: the stall clock starts again at
+    each 503 and at each ask hls.js sends after it, so it runs only between
+    them (8 s at most) and never drops the download while the workstation
+    writes ("Limits"); anything else counts once hls.js gives up. A
     converted copy that fails is left the same way, and the file plays as it
     can (silent, for a sound this device cannot decode): the copy is not
     asked again, by the start or a switch, until a track is picked by hand,
@@ -1973,16 +1979,27 @@ the fixture clip).
   and AAC. Firefox's were measured by hand, the same answers but FLAC (as
   above) and HEVC (it plays it), and are not under test; no phone, TV or
   Safari was asked.
-- **A converted copy is slower to reach a far second than the 8 s a piece
-  is waited for**: encoding the sound is ffmpeg's whole cost, so a start or
-  a seek 20 minutes into a 24-minute 1080p file waited 13.6 s here for an
-  AC-3 track (8.9 s for Opus; the plain copy 1 s). The first ask answers
-  503 at 8 s and hls.js asks again a second later, which waits again and is
-  answered: the piece comes about 14 s after the seek, inside the player's
-  stall clock (15 s) with nothing to spare on a slower machine or disk (the
-  player itself was not timed against it). ffmpeg's `-aac_coder fast` was
-  slower here (32.7 s), so the default coder stays. One ffmpeg writes from the
-  start in either mode, so a far seek never starts a second.
+- **A converted copy is slow to reach a far second, the more so the more
+  channels it has**: encoding the sound is ffmpeg's whole cost, so a start, a
+  seek, or a switch back to a converted track (whose copy was let go, and is
+  written again from 0) far into the episode waits for it. Measured here
+  (ffmpeg 9.0.2, a 24-minute file, time to 20:00): a stereo AC-3 track
+  14.1-14.3 s (about 84 times real time), a 5.1 AC-3 track 31.4-31.6 s (about
+  38 times), a 7.1 track downmixed to 5.1 51.7-56.6 s (about 22 times); Opus
+  stereo 8.9 s; the plain copy 1 s. So the 15 s of the player's stall clock
+  are passed from about minute 21 of a stereo track, minute 9.5 of a 5.1
+  one, and minute 5.5 of a 7.1 one. The player waits for it, not counting
+  the wait as a stall (`attach`: the clock starts again at each 503 and at
+  each ask after it), with the panel's BUFFERING showing, and keeps the
+  download. What bounds the wait is hls.js's own tries: six after the first
+  ask, 1, 2, 4, 8, 8 and 8 s apart, each ask held 8 s by the server: 87.6 s
+  measured, after which the error is final and the file plays at the same
+  second as it is (silent, for a sound the device cannot decode). That is
+  past 20:00 for every layout here, and about minute 55 of a 5.1 track and
+  minute 32 of a 7.1 one: a longer film's far second plays silent. ffmpeg's
+  `-aac_coder fast` was slower (32.7 s for stereo), so the default coder
+  stays. One ffmpeg writes from the start in either mode, so a far seek never
+  starts a second.
 - **A converted copy's sound starts 23 ms before its picture**: the AAC
   encoder's priming (1024 samples) puts the picture's first time at
   0.023 s and the sound's at 0, in the pieces as ffmpeg writes them. The
@@ -1995,8 +2012,9 @@ the fixture clip).
   disk only**: a 1.1 GB file's copy reached 20 minutes in 1 to 4 s on this
   repository's WSL2 virtual disk, the page cache possibly warm. A library on a spinning disk reads the file and writes the copy on
   it at once, and nothing has measured how long a start far into an episode
-  waits there: past hls.js's 10 s a piece is asked again, and the player's
-  stall clock (15 s) may move on before it comes. The copy's paths are built with
+  waits there: past the server's 8 s a piece is answered 503 and asked again,
+  which the player waits for without counting it a stall, up to hls.js's
+  tries (87.6 s here), and then plays the file as it is. The copy's paths are built with
   `fspath.ts`, as the server's are, and have not been run on Windows or
   macOS.
 - **The size of a real episode's seek-preview sprite has not been measured.**
