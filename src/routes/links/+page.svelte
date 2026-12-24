@@ -1771,6 +1771,11 @@
 		min-height: 100dvh;
 		display: flex;
 		flex-direction: column;
+		/* A failed save's stack keeps its own room under the actions, which end
+		   the page; border-box, so where the frame is the window's height
+		   (1200px up) this takes the stack off what it holds, once
+		   (doc/WAITING.md, "The stack covers nothing"). */
+		padding-bottom: var(--save-band-h, 0px);
 		background: var(--surface-page);
 		color: var(--text-1);
 		font-family: var(--font-sans);
@@ -1788,6 +1793,7 @@
 		}
 	}
 	@media (min-width: 1200px) {
+		/* The window's height, of which its padding above keeps the stack's. */
 		.review {
 			--cover-w: 120px;
 			height: 100dvh;
@@ -2572,14 +2578,16 @@
 		border-top: 1px solid var(--line-1);
 		background: var(--surface-page);
 	}
+	/* Both on a failed save's stack, not under it: the actions on its top, the
+	   tools over the actions. */
 	.tools {
 		grid-template-columns: 1fr 1fr;
 		position: sticky;
-		bottom: 64px;
+		bottom: calc(64px + var(--save-band-h, 0px));
 	}
 	.actions {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 	}
 	.tools button,
 	.actions button {
