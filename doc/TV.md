@@ -298,8 +298,11 @@ half.
     `tests/focus-keys.spec.ts`).
 - **MENU** (`ContextMenu`) sends the same event at once.
 - **BACK** is Escape, `BrowserBack` and `GoBack`. It closes the open sheet or
-  panel first (a scope closes itself; the player, the reader, the page menu and
-  a history row's REMOVE register a step instead), then climbs — a grid's
+  panel first (a scope closes itself; the player, the reader, the page menu, a
+  history row's REMOVE, the series screen's SELECT, the extensions' SELECT,
+  MORE's server views and the cover picker register a step instead: BACK ends
+  the series screen's SELECT, never under an open sheet, and a pad on its
+  header or bulk bar lands on the row last selected), then climbs — a grid's
   tiles to the KIND band's chosen cell, anything else to `[data-focus-start]`
   (the first CONTINUE card, the series' ▶ CONTINUE, the bar on a player; the
   climb is the TV's only, a keyboard's Escape is not taken for it) — and at

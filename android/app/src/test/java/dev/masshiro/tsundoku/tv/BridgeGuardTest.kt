@@ -358,10 +358,11 @@ class BridgeGuardTest {
 			BridgeGuard.refusesAssetRequest("\u0001" + BridgeGuard.ASSET + "?t=$token", true, "GET", token)
 		)
 		assertEquals("zen.local", BridgeGuard.hostOf("\u0001https://zen.local/"))
-		// What trim() stripped before is still stripped: a no-break space is
+		// What trim() stripped before is still stripped: a no-break space
+		// (U+00A0), an em space (U+2003) or an ideographic space (U+3000) is
 		// not a C0 control, and a URL behind one still names our host, so it
 		// is refused rather than let through (the guard fails closed).
-		for (space in listOf(" ", " ", "　")) {
+		for (space in listOf("\u00a0", "\u2003", "\u3000")) {
 			val url = space + BridgeGuard.ASSET
 			assertTrue(url, BridgeGuard.isAssetHost(url))
 			assertTrue(url, BridgeGuard.refusesNavigation(url))

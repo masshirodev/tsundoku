@@ -7,6 +7,7 @@ import { type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { animationsDone } from './helpers/settled';
 import { startPreview } from './highlights-preview';
 
 /**
@@ -211,7 +212,7 @@ async function toHighlights(page: Page, wide: boolean) {
 /** Where the stack is, read once `el` has finished rising (a read mid-rise is the animation's). */
 async function stackAndBox(page: Page, el: Locator) {
 	await el.evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)));
-	await settled(page);
+	await animationsDone(page);
 	const box = (await el.boundingBox())!;
 	const got = await page.evaluate((sel) => {
 		const s = document.querySelector(sel)!.getBoundingClientRect();
@@ -223,26 +224,10 @@ async function stackAndBox(page: Page, el: Locator) {
 	return { box, stack: got };
 }
 
-/**
- * Every finite animation in the document done: the screen's own arrival
- * slides it in (`[data-arrive]`, motion.css), and a box read mid-slide is
- * off by the slide (the disk line read 65px high, once in six on the desktop).
- */
-async function settled(page: Page) {
-	await page.evaluate(() =>
-		Promise.all(
-			document
-				.getAnimations()
-				.filter((a) => a.effect?.getComputedTiming().endTime !== Infinity)
-				.map((a) => a.finished.catch(() => undefined))
-		)
-	);
-}
-
 /** Scrolled to the document's end once the page is idle and still. */
 async function scrollToEnd(page: Page) {
 	await page.waitForLoadState('networkidle');
-	await settled(page);
+	await animationsDone(page);
 	await expect
 		.poll(() =>
 			page.evaluate(() => {

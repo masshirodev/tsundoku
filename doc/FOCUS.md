@@ -271,10 +271,15 @@ a tablet stack is not a column, and a desktop's browser scrolls for itself):
   left** (`outsideRows`, keyed by the band's stop, carried along the band's
   own cells by ← →), because the geometry cannot find that row: a row the band
   covers is not above the band. A row that can no longer take focus is refused
-  and the ordinary rule used. **When the band goes from under the pad** (PUT
-  BACK, or a RETRY that stores), the pad goes back on the row ↓ left, with the
-  mark and no further press, rather than falling to the page with none: the
-  layer watches the stop ↓ reached while the pad is on it (and the cells the
+  and the ordinary rule used. The way back lasts while the pad stays on the
+  bands' stops: once focus lands anywhere else, ↑ from a stop reached again
+  another way (Tab, a tap, a script's `focus()`) takes the ordinary rule, since
+  the row ↓ left may have scrolled far off by then. The next ↓ out of a section
+  writes it again. Between two bands it holds: ↓ from the upper to the lower,
+  ↑ back to the upper, and ↑ again gives the row. **When the band goes from
+  under the pad** (PUT BACK, or a RETRY that stores), the pad goes back on the
+  row ↓ left, with the mark and no further press, rather than falling to the
+  page with none: the layer watches the stop ↓ reached while the pad is on it (and the cells the
   pad then walks to along the bands), and on its removal, a frame later, takes
   the row if focus is still on nothing and no sheet is open. That holds for the
   upper of two bands too: the pad goes to the row, not to the band that stays.
@@ -616,15 +621,24 @@ tiles; the reader's first key, tap, wheel or finger
 scroll ends it (each held frame scrolls the tile into view, so a wheel left
 running would be pulled back).
 
-**One restore at a time.** Leaving the screen (`saveFocus`, run on every
-navigation) or a newer trip back (another `restoreFocus`) ends the one still
-running. The TV's BACK arrives as `tsundokuBack()` and the browser's own back
-as a popstate, neither of them a key the restore listens for, so without this a
-restore still waiting for its tile (a list whose answer has moved on, a slow
-source) outlived them for up to its minute and took focus on the next screen
-wherever the same id stood there: the catalog's `result-<id>` is the same on
-POPULAR, LATEST and a search, and it fought that screen's own restore frame by
-frame.
+**One restore at a time.** Leaving the screen or a newer trip back (another
+`restoreFocus`) ends the one still running. Leaving is told by `saveFocus`, run
+on every navigation: a step through history (a popstate), or a navigation to
+another path. The TV's BACK arrives as `tsundokuBack()` and the browser's own
+back as a popstate, neither of them a key the restore listens for, so without
+this a restore still waiting for its tile (a list whose answer has moved on, a
+slow source) outlived them for up to its minute and took focus on the next
+screen wherever the same id stood there: the catalog's `result-<id>` is the
+same on POPULAR, LATEST and a search, and it fought that screen's own restore
+frame by frame.
+
+A navigation that keeps the path keeps the screen, and the restore goes on
+across it: the catalog's next page, which the scroll-on asks for by a `goto`
+with `replaceState` and no press, may be the very page the tile waits for (a
+list whose fresh answer moved it on by a page). Everything else that navigates
+on the same path starts with a key or a pointer (a tab, FILTER, a band's ✕, the
+stalled band's ← BACK, a search typed), and those end the restore by
+themselves. A whole load ends it with the document.
 
 **Only after a keyboard.** Focus is saved only when the last input before
 leaving was a key (a remote, a desktop keyboard). A tablet's tap also focuses
@@ -785,7 +799,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   list's last row that ends above it, that it covers by 8 px, from a list of
   six and of seven rows, from a long list's last row wholly under it, and from
   `SHELVES` under it in the details column, never the list; ↑ from it back on
-  the row left each time, the column unmoved; two bands taken upper first.
+  the row left each time, the column unmoved; two bands taken upper first,
+  and ↑ from the lower to the upper and on to the row ↓ left. PUT BACK reached
+  again by a focus after the pad left the bands (↓ to it from the long list's
+  last row, ↑ back, fifteen rows up, then focus on PUT BACK): ↑ lands on the
+  row the ordinary rule gives, not the last row, and the list keeps its scroll.
   The band leaving under the pad: PUT BACK, a RETRY that stores (reached by →
   along the band), PUT BACK on the upper of two bands and PUT BACK reached from
   `SHELVES` each give the pad back to the row ↓ left, with the mark; a RETRY
@@ -825,7 +843,13 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   restore waits for a tile that is gone, then `tsundokuBack()` (no DOM key)
   onto POPULAR, where the same `result-` tile stands: POPULAR's own
   `catalog-latest` keeps the pad, and focus never lands on that tile (180
-  times without ending the old restore).
+  times without ending the old restore). A way back whose tile the list's
+  fresh answer moved on to page 3: the scroll-on's `replaceState` goto to
+  `?pages=3` keeps the restore, and the tile takes the pad once that page
+  draws (at the base the goto ended it and nothing did). A push to another
+  path ends it: during POPULAR's hold on `catalog-latest`, a script's click
+  to the other source's catalog, and that catalog's own `catalog-latest`
+  never takes focus.
 - `tests/tv-library-top.e2e.ts` also has the forgetting: left by a key from
   SERIES TO LINK's REVIEW →, which has no id, BACK brings back no CONTINUE
   card an earlier visit left from, for 30 frames.

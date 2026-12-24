@@ -197,17 +197,50 @@ const where = (page: Page) =>
 		};
 	});
 
+/**
+ * The focused control's words, or null while focus is on no control of its
+ * own: `<body>`'s text holds every row's, and so does a focused column or
+ * sheet, so a poll on their words would pass with the pad on nothing. A
+ * control is a link, a button, a field, a widget's role or a focus id (a list
+ * row's button carries `entry-<id>`).
+ */
 const row = (page: Page) =>
-	page.evaluate(() =>
-		(document.activeElement as HTMLElement | null)?.innerText?.trim().replace(/\s+/g, ' ')
-	);
-
-/** The focused row's words, or null while focus is on nothing: `<body>`'s own text holds every row's. */
-const heldRow = (page: Page) =>
 	page.evaluate(() => {
 		const a = document.activeElement as HTMLElement | null;
-		return a && a !== document.body ? a.innerText.trim().replace(/\s+/g, ' ') : null;
+		const control = [
+			'a[href]',
+			'button',
+			'input',
+			'select',
+			'textarea',
+			'[data-focus-id]',
+			...[
+				'button',
+				'link',
+				'menuitem',
+				'menuitemcheckbox',
+				'menuitemradio',
+				'option',
+				'tab',
+				'checkbox',
+				'radio',
+				'switch',
+				'slider',
+				'spinbutton',
+				'treeitem',
+				'gridcell'
+			].map((r) => `[role="${r}"]`)
+		].join(', ');
+		if (!a || a === document.body || !a.matches(control)) return null;
+		return a.innerText.trim().replace(/\s+/g, ' ');
 	});
+
+/** `row`, taken to compare with later: it fails here, as a null would equal a null there. */
+async function rowNow(page: Page): Promise<string> {
+	const words = await row(page);
+	expect(words, 'the pad is on a control').not.toBeNull();
+	return words!;
+}
 
 /**
  * Whether the focused thing can really be seen: what is drawn at its top edge,
@@ -418,7 +451,7 @@ test('← and → cross, and crossing back lands on the row left', async ({ page
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('ArrowDown');
-	const left = await row(page);
+	const left = await rowNow(page);
 	expect((await where(page)).col).toBe('list');
 
 	await page.keyboard.press('ArrowLeft');
@@ -436,7 +469,7 @@ test('← then ← again at a panel row with nothing left of it keeps the way ba
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('ArrowDown');
-	const left = await row(page);
+	const left = await rowNow(page);
 	expect((await where(page)).col).toBe('list');
 
 	await page.keyboard.press('ArrowLeft');
@@ -453,7 +486,7 @@ test('a row that is gone is forgotten: the way back takes the nearest', async ({
 	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
-	const left = await row(page);
+	const left = await rowNow(page);
 	await page.keyboard.press('ArrowLeft');
 	// The chapters' `invalidate` is what really replaces a row; the element is what the layer holds.
 	await page.evaluate((text) => {
@@ -463,7 +496,8 @@ test('a row that is gone is forgotten: the way back takes the nearest', async ({
 	await page.keyboard.press('ArrowRight');
 	const now = await where(page);
 	expect(now.col, 'the pad still lands in the list').toBe('list');
-	expect(now.text, 'on a row that exists').not.toBe(left);
+	// The whole words: `where`'s are cut to 30 characters, and would differ from any longer row's.
+	expect(await rowNow(page), 'on a row that exists').not.toBe(left);
 });
 
 /*
@@ -480,7 +514,7 @@ test('MORE closing with the focus inside lands on MORE, and the column’s way b
 	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
-	const listRow = await row(page);
+	const listRow = await rowNow(page);
 	expect((await where(page)).col).toBe('list');
 	await page.keyboard.press('ArrowLeft');
 	await expect.poll(() => row(page), 'back to the row left in the panel').toBe('SHELVES');
@@ -493,7 +527,7 @@ test('MORE closing with the focus inside lands on MORE, and the column’s way b
 		.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-tv-panel="more"]')))
 		.toBe(true);
 	for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
-	const inside = await row(page);
+	const inside = await rowNow(page);
 	expect(
 		await page.evaluate(() => !!document.activeElement?.closest('[data-tv-panel="more"]')),
 		'the pad is on a row inside MORE'
@@ -509,7 +543,9 @@ test('MORE closing with the focus inside lands on MORE, and the column’s way b
 	await expect
 		.poll(() => page.evaluate(() => document.activeElement?.matches('[data-more]') ?? false))
 		.toBe(true);
-	expect(await row(page), 'not the row inside the closed sheet').not.toBe(inside);
+	const after = await row(page);
+	expect(after, 'on a control').not.toBeNull();
+	expect(after, 'not the row inside the closed sheet').not.toBe(inside);
 	// The column's crossing memory was never MORE's: SHELVES → the list row left.
 	await page.locator('.tv-block [data-tb="shelves"]').focus();
 	await page.keyboard.press('ArrowRight');
@@ -521,7 +557,7 @@ test('a sheet owns ↑ ↓ over a section, and leaves the memory alone', async (
 	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	await page.keyboard.press('ArrowDown');
-	const left = await row(page);
+	const left = await rowNow(page);
 	expect((await where(page)).col).toBe('list');
 	await page.keyboard.press('ArrowLeft');
 	await expect.poll(() => row(page)).toBe('SHELVES');
@@ -530,14 +566,16 @@ test('a sheet owns ↑ ↓ over a section, and leaves the memory alone', async (
 	await expect
 		.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')))
 		.toBe(true);
-	const first = await row(page);
+	const first = await rowNow(page);
 	await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('ArrowDown');
 	expect(
 		await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')),
 		'↓ stayed in the sheet'
 	).toBe(true);
-	expect(await row(page), 'and moved inside it').not.toBe(first);
+	const moved = await row(page);
+	expect(moved, 'on a control').not.toBeNull();
+	expect(moved, 'and moved inside it').not.toBe(first);
 	await page.keyboard.press('Escape');
 	await expect(sheet).toBeHidden();
 	await expect.poll(() => row(page), 'the sheet gave focus back').toBe('EDIT');
@@ -608,16 +646,18 @@ test('a reload, and the next series, start with no row remembered', async ({ pag
 	await open(page);
 	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
-	const nearest = await row(page);
+	const nearest = await rowNow(page);
 	for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
-	const deep = await row(page);
+	const deep = await rowNow(page);
 	expect(deep, 'the row left is not the nearest one').not.toBe(nearest);
 	await page.keyboard.press('ArrowLeft');
 	await page.reload();
 	await expect(page.locator('.list-col .entry').first()).toBeVisible();
 	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
-	expect(await row(page), 'a reload forgot it').not.toBe(deep);
+	const fresh = await row(page);
+	expect(fresh, 'on a control').not.toBeNull();
+	expect(fresh, 'a reload forgot it').not.toBe(deep);
 
 	// The next series, on the same route: Svelte keeps the same elements.
 	for (let i = 0; i < 12; i++) await page.keyboard.press('ArrowDown');
@@ -671,7 +711,7 @@ for (const [name, offset] of [
 		await padToShelves(page);
 		await page.keyboard.press('ArrowRight');
 		for (let i = 0; i < 20; i++) await page.keyboard.press('ArrowDown');
-		const left = await row(page);
+		const left = await rowNow(page);
 		expect(left).toMatch(/^\d+ Chapter /);
 		await page.keyboard.press('ArrowLeft');
 		await expect.poll(() => row(page)).toBe('SHELVES');
@@ -774,7 +814,7 @@ test('a row the column clips at its bottom, with no bar over it, is brought whol
 	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
 	for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
-	const left = await row(page);
+	const left = await rowNow(page);
 	expect(left).toMatch(/^\d+ Chapter /);
 	await page.keyboard.press('ArrowLeft');
 	await expect.poll(() => row(page)).toBe('SHELVES');
@@ -856,14 +896,12 @@ test('in SELECT ↓ alone reaches the bulk bar, past the last row, and ↑ comes
 
 test('when SELECT ends the columns are two sections again', async ({ page }) => {
 	await selectOneRow(page);
-	const chosen = await heldRow(page);
+	const chosen = await rowNow(page);
 	// OK on ✕: the header goes with the pad on it, and the row last selected takes it.
 	await page.getByRole('button', { name: 'Stop selecting' }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.series.selecting')).toHaveCount(0);
-	await expect
-		.poll(() => heldRow(page), 'on the row last selected')
-		.toBe(chosen!.replace(/^✓ /, ''));
+	await expect.poll(() => row(page), 'on the row last selected').toBe(chosen.replace(/^✓ /, ''));
 	await expect(page.locator('.panel-col')).toHaveAttribute('data-focus-section', 'details');
 	await expect(page.locator('.list-col')).toHaveAttribute('data-focus-section', 'list');
 
@@ -905,7 +943,7 @@ test('BACK from the bulk bar ends SELECT, and the pad lands on the row last sele
 	page
 }) => {
 	await selectOneRow(page);
-	const chosen = (await heldRow(page))!.replace(/^✓ /, '');
+	const chosen = (await rowNow(page)).replace(/^✓ /, '');
 	for (let i = 0; i < 75 && !(await inBulk(page)); i++) await page.keyboard.press('ArrowDown');
 	expect(await inBulk(page), 'the pad is on the bulk bar').toBe(true);
 	// The remote's BACK, as the layer hears it: a GoBack key.
@@ -913,16 +951,16 @@ test('BACK from the bulk bar ends SELECT, and the pad lands on the row last sele
 		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
 	);
 	await expect.poll(() => isSelecting(page)).toBe(0);
-	await expect.poll(() => heldRow(page), 'back on the row it chose').toBe(chosen);
+	await expect.poll(() => row(page), 'back on the row it chose').toBe(chosen);
 	expect(new URL(page.url()).pathname, 'GoBack did not leave').toBe(`/series/${world.id}`);
 
 	// And by a real key, which the browser draws the mark for: Escape is BACK too.
 	await selectOneRow(page);
-	const again = (await heldRow(page))!.replace(/^✓ /, '');
+	const again = (await rowNow(page)).replace(/^✓ /, '');
 	for (let i = 0; i < 75 && !(await inBulk(page)); i++) await page.keyboard.press('ArrowDown');
 	await page.keyboard.press('Escape');
 	await expect.poll(() => isSelecting(page)).toBe(0);
-	await expect.poll(() => heldRow(page)).toBe(again);
+	await expect.poll(() => row(page)).toBe(again);
 	expect(await page.evaluate(() => document.activeElement?.matches(':focus-visible'))).toBe(true);
 	expect(await seen(page), 'drawn whole').toMatchObject({ whole: true });
 });
@@ -1215,7 +1253,7 @@ test('the band leaving under the pad puts it back on the row it left, and the co
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.stack .band')).toHaveCount(0);
 	// No further press: the row the pad left holds focus, and wears the mark.
-	await expect.poll(() => heldRow(page), 'back on the row it left').toContain('Chapter 3');
+	await expect.poll(() => row(page), 'back on the row it left').toContain('Chapter 3');
 	expect(await page.evaluate(() => document.activeElement?.matches(':focus-visible'))).toBe(true);
 	expect(await seen(page), 'drawn whole').toMatchObject({ whole: true });
 
@@ -1244,7 +1282,7 @@ test('RETRY that stores takes the band away and the pad back to its row; one tha
 	await page.keyboard.press('Enter');
 	await refused;
 	await expect(page.locator('.stack .band')).toHaveCount(1);
-	await expect.poll(() => heldRow(page), 'the band kept its element, and the pad').toBe('RETRY');
+	await expect.poll(() => row(page), 'the band kept its element, and the pad').toBe('RETRY');
 	// A frame past the failure's own re-render, the pad is still on the same cell.
 	await page.evaluate(
 		() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
@@ -1260,7 +1298,7 @@ test('RETRY that stores takes the band away and the pad back to its row; one tha
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.stack .band')).toHaveCount(0);
 	await expect
-		.poll(() => heldRow(page), 'carried along the band, back to the row')
+		.poll(() => row(page), 'carried along the band, back to the row')
 		.toContain('Chapter 3');
 	// What RETRY stored, put back for the next case.
 	await expect(favOf(page)).not.toHaveText(was);
@@ -1290,7 +1328,7 @@ test('PUT BACK on the upper of two bands puts the pad back on the row, not on th
 	const left = walk.rows.at(-1)!;
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.stack .band')).toHaveCount(1);
-	await expect.poll(() => heldRow(page), 'the row ↓ left, though a band is still up').toBe(left);
+	await expect.poll(() => row(page), 'the row ↓ left, though a band is still up').toBe(left);
 	expect(await inBand(page)).toBe(false);
 	await page.unroute(lostRate);
 });
@@ -1310,7 +1348,7 @@ test('PUT BACK reached from the details column’s last stop gives the pad back 
 	expect(walk.rows.at(-1)).toBe('SHELVES');
 	await page.keyboard.press('Enter');
 	await expect(page.locator('.stack .band')).toHaveCount(0);
-	await expect.poll(() => heldRow(page)).toBe('SHELVES');
+	await expect.poll(() => row(page)).toBe('SHELVES');
 	expect((await where(page)).col).toBe('panel');
 });
 
@@ -1346,6 +1384,47 @@ test('a long list keeps ↓ with a band up, and from its last row, under the ban
 	expect(await row(page)).toMatch(/^PUT BACK/);
 	await page.keyboard.press('ArrowUp');
 	expect(await where(page), '↑ is back on the last row, the column where it was').toEqual(end);
+});
+
+test('PUT BACK reached again another way: ↑ takes the ordinary rule, not the row ↓ left long before', async ({
+	page
+}) => {
+	await open(page);
+	await failFav(page);
+	await page.keyboard.press('ArrowRight');
+	for (let i = 0; i < 80 && !(await row(page))?.includes('Chapter 60'); i++)
+		await page.keyboard.press('ArrowDown');
+	expect(await row(page)).toContain('Chapter 60');
+	expect((await downToBand(page, 4)).reached, '↓ reaches the band').toBe(true);
+	await page.keyboard.press('ArrowUp');
+	const end = await where(page);
+	expect(end.text, 'the way back, the once').toContain('Chapter 60');
+	// Up the list until the last row has scrolled out of the column.
+	for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowUp');
+	const up = await where(page);
+	expect(up.list.top, 'the list scrolled up').toBeLessThan(end.list.top);
+	expect(
+		await page.evaluate(() => {
+			const last = [...document.querySelectorAll<HTMLElement>('.list-col .entry-btn')].find(
+				(e) => e.innerText.trim().replace(/\s+/g, ' ') === '60 Chapter 60'
+			)!;
+			return (
+				last.getBoundingClientRect().top >=
+				document.querySelector('.list-col')!.getBoundingClientRect().bottom
+			);
+		}),
+		'Chapter 60 is out of sight'
+	).toBe(true);
+	// Back on PUT BACK with no press on it (a click would put the save back): to
+	// the layer a tap's focus is only a focusin, as this is.
+	await page.locator('.stack .put').focus();
+	expect(await row(page)).toMatch(/^PUT BACK/);
+	await page.keyboard.press('ArrowUp');
+	const now = await where(page);
+	expect(now.text, 'not the row ↓ left long before').not.toContain('Chapter 60');
+	expect(now.list.top, 'the list did not scroll back to its end').toBe(up.list.top);
+	// What ↑ from PUT BACK gives with no way back: the nearest row above it, as drawn.
+	expect(await rowNow(page), 'the row the ordinary rule gives').toBe('50 Chapter 50');
 });
 
 test('the band covers the details column’s last stop: ↓ there reaches the band, never the list, and ↑ comes back', async ({
@@ -1432,4 +1511,46 @@ test('two failed saves: ↓ reaches the upper band first, then the lower', async
 	await page.keyboard.press('ArrowDown');
 	expect(await band(), 'then the lower one').toBe(1);
 	expect(await row(page)).toMatch(/^PUT BACK/);
+});
+
+test('two failed saves: ↑ from the lower band reaches the upper, and ↑ again the row ↓ left', async ({
+	page
+}) => {
+	// The one world here where ↓ reaches the upper band first; ↓ from a row the
+	// bands cover (the longer lists, the details column's foot) reaches the lower.
+	await open(page, world.short);
+	const lostRate = (u: URL) => /^\/series\/\d+$/.test(u.pathname) && u.search === '?/rate';
+	await page.route(lostRate, (route) => route.fulfill({ status: 500 }));
+	try {
+		await failFav(page);
+		await page
+			.getByRole('region', { name: 'About this series' })
+			.getByRole('button', { name: 'Rate 3 of 10' })
+			.focus();
+		await page.keyboard.press('ArrowRight');
+		await expect(page.locator('.stack .band')).toHaveCount(2);
+		await page.locator('.panel .cta').focus();
+		await page.keyboard.press('ArrowRight');
+		const walk = await downToBand(page);
+		expect(walk.reached).toBe(true);
+		const left = walk.rows.at(-1)!;
+		const band = () =>
+			page.evaluate(() => {
+				const a = document.activeElement as HTMLElement;
+				return [...document.querySelectorAll('.stack .band')].indexOf(a.closest('.band')!);
+			});
+		expect(await band(), 'the upper one').toBe(0);
+		await page.keyboard.press('ArrowDown');
+		expect(await band(), 'then the lower one').toBe(1);
+		// Between the bands the pad never left their stops: the way back holds.
+		await page.keyboard.press('ArrowUp');
+		expect(await band(), '↑ is the upper band again').toBe(0);
+		expect(await row(page)).toMatch(/^PUT BACK/);
+		await page.keyboard.press('ArrowUp');
+		expect(await inBand(page), '↑ leaves the bands').toBe(false);
+		expect((await where(page)).text, 'for the row ↓ left').toBe(left);
+		expect(await rowNow(page)).toMatch(/Chapter 3$/);
+	} finally {
+		await page.unroute(lostRate);
+	}
 });

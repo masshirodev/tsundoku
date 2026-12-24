@@ -375,7 +375,7 @@
 		// Which thing on this screen has focus, so a back returns to it
 		// (doc/FOCUS.md, "Going back"). The screen is still the
 		// one being left, whatever the URL now says.
-		saveFocus(nav.from?.url ?? null);
+		saveFocus(nav.from?.url ?? null, { url: nav.to.url, type: nav.type });
 		// How it comes, for the series' loading outline's ← (src/lib/back.ts).
 		noteNavigation(nav.type);
 		const seq = ++navSeq;
@@ -398,12 +398,18 @@
 			() => seq === navSeq && waiting.end()
 		);
 	});
+	/** SvelteKit's index of the window's history entry, which a shallow `replaceState` keeps. */
+	const entryIndex = (): unknown =>
+		(history.state as Record<string, unknown> | null)?.['sveltekit:history'];
+	/** The index of the entry the drawn screen arrived on, for the stalled band's stay. */
+	let drawnEntry: unknown;
 	afterNavigate((navigation) => {
 		// The new screen is in the page and not yet painted: it moves in now. A
 		// screen whose outline already slid in only fades over it.
 		if (navigation.type !== 'enter') arrived = cover !== null && arriving ? 'fade' : arriving;
 		// Where this history entry is, so a back link can go back to it (src/lib/back.ts).
 		noteVisit();
+		drawnEntry = entryIndex();
 		noteNavigation(null);
 		// A trip back puts focus on what the screen was left from (src/lib/focus).
 		if (navigation.type === 'popstate') restoreFocus(page.url.pathname, page.url.search);
@@ -453,10 +459,20 @@
 		readCount: 0,
 		cover: null
 	});
-	/** ← BACK while not answering: stay here, which ends the wait. */
+	/**
+	 * ← BACK while not answering: stay here, which ends the wait. Here is the
+	 * address the window shows, not `page.url`: a screen that took a parameter
+	 * off its own address (the search's `go=1`, by `replaceState`) moved the
+	 * window and not `page`, and a stay on `page.url` put it back. But once the
+	 * window has moved to another entry (a back or forward trip, even one taken
+	 * during the wait, which runs no `beforeNavigate` while the stalled
+	 * navigation is in flight), it shows where it is going, and `page.url` is
+	 * all that is left of the screen.
+	 */
 	function stay() {
+		const here = entryIndex() === drawnEntry ? location.href : page.url.href;
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL
-		void goto(page.url.href, { replaceState: true, noScroll: true, keepFocus: true });
+		void goto(here, { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
 	const activeShelf = $derived(page.url.searchParams.get('shelf') ?? (data.scan ? 'new' : 'all'));
