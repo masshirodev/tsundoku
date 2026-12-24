@@ -1375,6 +1375,53 @@ pure parts in `src/lib/library/anime-files.ts`).
   (`…/subtitle/<n>`, through ffmpeg; in a tab, its sidecars), without asking
   the source at all, so it
   plays while the engine is down. If the file fails, TRY AGAIN streams.
+- **A downloaded file's audio tracks** (`fileTracks`, `localServer` in
+  `streams.ts`; `src/lib/server/anime/repack.ts`): a file with two audio
+  tracks or more lists them in its answer, coded from their tags as a
+  stream's are (`trackCodes`: JA, EN, and two `spa` as ES and ES-2), and
+  marks the quality with `fileTrack`, the track the file plays by itself.
+  That is its first: a `<video>` plays a file's first audio track and
+  offers no dependable way to pick another (measured, Chromium and Firefox,
+  on two tones), and a download puts the original first (`keptTracks`).
+  That track's address is the file's own; every other track's is its copy,
+  `/api/anime/file/<entry>/audio/<n>`, with `n` its place among the audio
+  streams, never its language. The file keeps its address, its kind and its
+  bytes, since a device keeps the episode by them ("Offline"); a file with
+  one track, or none, answers as it always did (`audio: []`).
+  - **The copy** is the picture stream-copied with that one track into fMP4
+    HLS pieces, nothing encoded (`copyArgs`), made by one ffmpeg when its
+    playlist is first asked for. The playlist is tsundoku's own, written
+    whole before the copy starts, from the file's key frames (ffprobe over
+    the video's packets, once per file version: 0.5 s for a 1 GB file here)
+    and the cut ffmpeg's muxer makes, the first key frame at or past each
+    4 s (`cutsOf`). So a start or a seek anywhere names its piece at once,
+    and a piece ffmpeg has not reached yet is waited for, up to 8 s (inside
+    hls.js's 10 s to a first byte; then a 503, which hls.js asks again). The
+    init segment is answered once the first piece is whole: ffmpeg opens it
+    empty and fills it then. Measured here, the copy of a 1.1 GB, 24-minute
+    file reached 20 minutes in 1 to 4 s.
+  - **Its pieces** go under the data folder's `repack/`, a folder to a copy
+    (never the library, which a scan reads, nor the temp folder, memory on
+    many servers), named by the file's version, its size and time as the
+    file route's `etag`: a piece of the file as it was is a 404 for the file
+    there is now. At most three copies keep pieces (`KEPT_COPIES`; a copy is
+    about the file's size, so three is two tabs on two tracks and one more),
+    the least recently asked going first.
+  - **When its ffmpeg stops**, always by the child the server holds: when no
+    piece of it was asked for in two minutes (`IDLE_MS`; nothing tells the
+    server a player left, and a paused one with its buffer full asks for
+    nothing, so a piece asked after that starts the copy again and is
+    answered); when the file is downloaded again or deleted (checked at every
+    ask and every 15 s); past the three; when the server stops (SIGTERM,
+    SIGINT, `sveltekit:shutdown`). A seek past what is written does not
+    stop it, nor does another track asked for (two tabs, two tracks).
+    ffmpeg failing (a full disk) fails the copy whole: its pieces go, and its
+    asks answer 502. What a crash left in `repack/` goes at the first copy
+    after a start, never at import.
+  - **Every route asks the guard** (`seenEntryOr404`, then the episode row),
+    pieces included, and reads its parameters by fixed patterns before any
+    path is made. In a tab and on THIS PHONE they are a 404 before anything
+    starts.
 
 - **In a tab, with no ffmpeg** (`keepWithoutFfmpeg` in `anime/download.ts`,
   `src/lib/server/media/`): the web edition keeps an episode too, into the
@@ -1429,7 +1476,12 @@ ffmpeg: a broken server passed over, VP9 and Opus and SubRip in one MKV with
 its languages, the NFOs, the import, the file played first, the hidden
 folder, a deleted file streaming again) and the download test in
 `tests/browse-anime.e2e.ts` (FIRST 4 on the series screen, the episode lane,
-the import, played from the file).
+the import, played from the file). A file's audio tracks and their copies
+are `tests/anime-repack-db.spec.ts`, with the real ffmpeg on files `muxArgs`
+makes: the listing, a copy holding the picture and its one track, the
+playlist against the one ffmpeg writes on uneven key frames, a piece waited
+for, one child for two asks, each way a child ends (judged by its pid) and
+its pieces go, and the guards.
 
 ## In a tab and on THIS PHONE
 
@@ -1451,14 +1503,17 @@ same player.
 | The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
 | Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
 | Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
+| A downloaded file's audio tracks                         | yes, through a copy           | no: no ffmpeg to make the copy                         | no                                         |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in
 `src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
 `sprites.ts` and `streams.ts`). Each of those doors used to ask the source for
 the episode's videos first and find out afterwards: opening a series asked once
 for every episode without a picture, and playing one asked for the next two.
-An episode that has a file lists it with no subtitle tracks and no height, since
-ffprobe reads those, and with no error. `tests/anime-editions-db.spec.ts` counts what the
+An episode that has a file lists it with no height and no audio tracks, which
+ffprobe reads, and with no error; its subtitle tracks are the ones kept beside
+it, read by their names. A tab's kept file has one audio track anyway: an HLS
+with its audio in a playlist apart is NOT YET kept ("Downloading"). `tests/anime-editions-db.spec.ts` counts what the
 source is asked.
 
 **How a video travels.** The source's videos, their tracks and every address in
@@ -1771,4 +1826,12 @@ the fixture clip).
   To check: on an Android TV, turn on Accessibility > Captions with a yellow
   text style, open an episode with subtitles, and confirm only one line
   shows.
+- **A downloaded file's track copy was measured on this repository's
+  disk only**: a 1.1 GB file's copy reached 20 minutes in 1 to 4 s on an
+  NVMe. A library on a spinning disk reads the file and writes the copy on
+  it at once, and nothing has measured how long a start far into an episode
+  waits there: past hls.js's 10 s a piece is asked again, and the player's
+  stall clock (15 s) may move on before it comes. The copy's paths are built with
+  `fspath.ts`, as the server's are, and have not been run on Windows or
+  macOS.
 - **The size of a real episode's seek-preview sprite has not been measured.**

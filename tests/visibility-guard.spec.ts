@@ -37,6 +37,8 @@ const WRAPPERS: Record<string, { file: string; calls: string }> = {
 const GUARDED: Record<string, string> = {
 	'api/anime/episode/[entry]/videos/+server.ts': ENTRY,
 	'api/anime/file/[entry]/+server.ts': ENTRY,
+	'api/anime/file/[entry]/audio/[n]/+server.ts': ENTRY,
+	'api/anime/file/[entry]/audio/[n]/[piece]/+server.ts': ENTRY,
 	'api/anime/file/[entry]/subtitle/[n]/+server.ts': ENTRY,
 	'api/anime/series/[id]/choice/+server.ts': SERIES,
 	'api/anime/series/[id]/sizes/+server.ts': SERIES,
