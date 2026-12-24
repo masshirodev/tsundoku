@@ -787,7 +787,8 @@ screen but the video, and the subtitles, until a tap.
 - **The settings sheet**, the middle cell ("JA · EN SUBS · 1080P · 1×"): a
   520px side sheet with the picture playing beside it. QUALITY (this
   server's), SERVER (the hosters by name, the one playing and the ones that
-  stopped), AUDIO where there's a choice, SUBTITLES (OFF, each language, and
+  stopped), AUDIO where there's a choice (a stream's separate audio, or a
+  downloaded file's tracks: "A downloaded copy always wins"), SUBTITLES (OFF, each language, and
   the LOOK cell, below; "IN THE PICTURE" where there are no tracks, with a
   second line saying the look is set where a track plays, or in SETTINGS),
   SPEED, DIM. Qualities are
@@ -1170,7 +1171,10 @@ STAY, WATCHED on the series; portrait), with the portrait scrubber's tap,
 drag, hit area and tip at a 390×844 touch phone in
 `tests/browse-player-portrait.e2e.ts`, and the sheet's languages (11 audio
 and 30 subtitles, MORE, a pick remembered on the next episode) in
-`tests/browse-player-languages.e2e.ts`, at the TV's 420px panel by D-pad in
+`tests/browse-player-languages.e2e.ts` (and, on a preview of its own, a
+downloaded episode's two tracks: listed, switched at the same second and
+heard, the pick kept and the next episode started on its copy, a copy that
+fails), at the TV's 420px panel by D-pad in
 `tests/tv-player.e2e.ts`, and their codes in `tests/streams.spec.ts`. A
 host's reason, and CHOOSE by the keyboard, are in
 `tests/browse-player-host-refused.e2e.ts`, and by a remote in
@@ -1422,6 +1426,28 @@ pure parts in `src/lib/library/anime-files.ts`).
     pieces included, and reads its parameters by fixed patterns before any
     path is made. In a tab and on THIS PHONE they are a 404 before anything
     starts.
+  - **In the player** (`whatPlays` in `src/lib/library/player.ts`): the
+    file's own track plays from the file, any other from its copy through
+    hls.js. A pick in the sheet attaches again at the same second, as a
+    quality does (measured: the copy and the file both start on the very
+    second the picture was at, 12.000 s and 20.639 s, since hls.js starts at
+    the second it is given and a file is set to it), and is kept as a stream's is
+    (`series_player`, and the last on any anime), so the next episode
+    starts on it: its first attach already takes the copy, at its saved
+    place, and the file is never loaded first. Only a quality the
+    workstation marked (`fileTrack`) switches; a file whose tracks come
+    without the mark plays as it is, its tracks only chosen. The bar's
+    label and the AUDIO row name the track heard.
+  - **A copy that fails leaves the file as it is**, at the same second, and
+    its own track is named from then on: hls.js giving up on the copy (the
+    workstation out of reach, a full disk, a track this browser cannot
+    decode) is not the file failing, and the file is right there. A track
+    picked by hand tries its copy again. The file failing is what it always
+    was (TRY AGAIN streams).
+  - **Offline the file plays as it is**, whatever the choice: a device keeps
+    the file and the answer naming it ("Offline"), and only the workstation
+    makes a copy. The label and the row name the file's own track, and no
+    other track is attempted.
 
 - **In a tab, with no ffmpeg** (`keepWithoutFfmpeg` in `anime/download.ts`,
   `src/lib/server/media/`): the web edition keeps an episode too, into the
@@ -1768,7 +1794,10 @@ Offline, a kept episode plays under ○ OFFLINE · CACHED STILL PLAYS; one that
 isn't says NOT ON THIS DEVICE · ○ NOT CACHED; the next cell reads EP. 8 · NOT
 CACHED and is dimmed; the NEXT page never counts into an episode that can't
 play. On the series screen, the rows the device doesn't keep read NOT CACHED
-and dim.
+and dim. A kept episode whose file has two audio tracks plays its file's own
+track offline, whatever the choice: the others play from copies only the
+workstation makes ("A downloaded copy always wins"), and the device keeps no
+copy (they are not under any address it caches).
 
 **A watch while the workstation is out of reach is not lost**: its FINISH and
 the time it played wait on the device and are sent when the workstation
@@ -1826,6 +1855,9 @@ the fixture clip).
   To check: on an Android TV, turn on Accessibility > Captions with a yellow
   text style, open an episode with subtitles, and confirm only one line
   shows.
+- **A downloaded file's track that a browser cannot decode** is copied as
+  it is (nothing is converted), so it fails in the player as it would in the
+  file, and the file plays with its own track.
 - **A downloaded file's track copy was measured on this repository's
   disk only**: a 1.1 GB file's copy reached 20 minutes in 1 to 4 s on an
   NVMe. A library on a spinning disk reads the file and writes the copy on

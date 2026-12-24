@@ -29,7 +29,7 @@
 	import { leave } from '$lib/motion';
 	import { readLocal, writeLocal } from '$lib/settings/local';
 	import type { Json } from '$lib/settings/catalog';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto, replaceState } from '$app/navigation';
 	import { leavingReader } from '$lib/reader/leaving';
 	import { backLink, goBackTo } from '$lib/back';
@@ -61,6 +61,7 @@
 		playingLabel,
 		pictureClick,
 		startTracks,
+		whatPlays,
 		type TrackChoice,
 		RESUME_MS,
 		seekFor,
@@ -173,6 +174,12 @@
 		subtitles: Track[];
 		/** A downloaded file's seek preview, once the workstation has made it. */
 		sprite?: Sprite | null;
+		/**
+		 * A downloaded file whose tracks switch: the track the file plays by
+		 * itself. Any other track plays from its copy (`whatPlays`); a file
+		 * without it plays as it is.
+		 */
+		fileTrack?: number;
 	};
 	type Server = { n: number; name: string; qualities: Quality[] };
 	type Streams = {
@@ -624,9 +631,22 @@
 			.filter((r): r is { start: number; end: number } => !!r && duration > 0)
 			.flatMap((r) => [r.start / duration, r.end / duration])
 	);
+	/**
+	 * A copy of this episode's file failed: the file plays as it is from then
+	 * on, and its own track is the one named, until a track is picked by hand.
+	 */
+	let copyRefused = $state(false);
+	/**
+	 * What plays now, and the track heard: a downloaded file's copy, or the file
+	 * as it is offline and after a copy failed (`whatPlays`). The label and the
+	 * AUDIO row name the track heard, not only the one chosen.
+	 */
+	const plays = $derived(
+		quality ? whatPlays(quality, audioLang, !offline.serverOut && !copyRefused) : null
+	);
 	const playing = $derived(
 		playingLabel({
-			audio: quality?.audio.length ? (audioLang ?? quality.audio[0].lang) : null,
+			audio: plays?.heard ?? null,
 			subtitles: subLang,
 			burnedIn: !!quality && quality.subtitles.length === 0,
 			quality: quality ? qualityName(quality) : null,
@@ -1024,19 +1044,42 @@
 	// ---- playing -----------------------------------------------------------------------------------
 	/** When the stream now in the player was asked for (`performance.now()`). */
 	let attachedAt = 0;
+	/**
+	 * The quality `attach` last put in the player and the address it took from
+	 * it: a track picked while that quality is on knows whether what plays
+	 * moves (`switchTrack`). A new list or another server attaches for itself.
+	 */
+	let attachedQuality: Quality | null = null;
+	let attachedSrc: string | null = null;
 	async function attach(at: number) {
 		if (!video || !quality) return;
 		attachedAt = performance.now();
 		reloadingTo = at;
 		detach();
-		const src = quality.src;
+		// The address comes from the track as much as the quality: a downloaded
+		// file's other tracks play from their copies, through hls.js.
+		const on = whatPlays(quality, audioLang, !offline.serverOut && !copyRefused);
+		const src = on.src;
+		const copy = src !== quality.src;
+		attachedQuality = quality;
+		attachedSrc = src;
 		const { default: HlsClass } = await import('hls.js');
 		// A file a hoster links to plays as it is; HLS through hls.js, or the browser's own.
-		if (quality.kind === 'hls' && HlsClass.isSupported()) {
+		if (on.hls && HlsClass.isSupported()) {
 			const h = new HlsClass(hlsConfig(at, __WEB_EDITION__));
 			hls = h;
 			h.on(HlsClass.Events.ERROR, (_e, d) => {
-				if (d.fatal) fail();
+				if (!d.fatal) return;
+				// A track's copy that fails (the workstation out of reach, a full
+				// disk, a track this browser cannot decode) leaves the file, which is
+				// right here, as it is at the same second: its own track beats
+				// dropping the download for the source. The file failing is `fail`'s.
+				if (copy) {
+					copyRefused = true;
+					void attach(position());
+					return;
+				}
+				fail();
 			});
 			h.on(HlsClass.Events.AUDIO_TRACKS_UPDATED, () => pickAudio());
 			h.loadSource(src);
@@ -2088,8 +2131,22 @@
 	function setAudio(lang: string) {
 		chosenHere = true;
 		audioLang = lang;
+		// A track picked by hand tries its copy again, after one failed.
+		copyRefused = false;
 		choose('audio', lang);
 		pickAudio();
+		switchTrack();
+	}
+	/**
+	 * A downloaded file's track picked, or worked out, while it plays: the file
+	 * or that track's copy is attached again at the same second, as a quality
+	 * is (`setQuality`). Only while the quality attached is the one on: a list
+	 * or a server that is new attaches itself, once, already on the track.
+	 */
+	function switchTrack() {
+		if (!quality || attachedQuality !== quality) return;
+		const want = whatPlays(quality, audioLang, !offline.serverOut && !copyRefused).src;
+		if (want !== attachedSrc) void attach(position());
 	}
 	function setSub(lang: string | null) {
 		chosenHere = true;
@@ -2106,8 +2163,7 @@
 	let moreOf = $state<'audio' | 'subs' | null>(null);
 	let device = $state<string | undefined>(undefined);
 	const fullName = (t: Track) => t.name ?? langName(t.lang);
-	const audioOn = (lang: string | null) =>
-		!!quality && (audioLang ?? quality.audio[0]?.lang) === lang;
+	const audioOn = (lang: string | null) => !!quality && (plays?.heard ?? audioLang) === lang;
 	const subOn = (lang: string | null) => subLang === lang;
 	const audioRow = $derived.by(() => {
 		const all = quality?.audio ?? [];
@@ -2496,6 +2552,10 @@
 		void loadSubtitles();
 		audioLang = start.audio;
 		pickAudio();
+		// A file has no track event to wait for: its first attach (`start`, after
+		// this effect has run in its `tick`) already takes the track worked out
+		// here. A later answer that changes it moves what plays.
+		untrack(switchTrack);
 	});
 	$effect(() => {
 		void paused;

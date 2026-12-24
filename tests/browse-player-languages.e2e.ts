@@ -1,6 +1,16 @@
 import { test, expect } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
+import Database from 'better-sqlite3';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createServer as httpServer, type Server } from 'node:http';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { langName, trackCodes } from '../src/lib/library/streams';
+import { muxArgs } from '../src/lib/library/anime-files';
+import { E2E_TOKEN } from '../playwright.config';
+import { startPreview } from './highlights-preview';
 
 /**
  * The settings sheet's AUDIO and SUBTITLES rows with many languages
@@ -271,5 +281,410 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
 			});
 			expect(put.ok()).toBe(true);
 		}
+	});
+});
+
+/**
+ * A downloaded episode with two audio tracks (doc/ANIME.md, "A downloaded copy
+ * always wins"): the AUDIO row lists them, a pick plays from the same second,
+ * the file's own track from the file and the other from the copy the
+ * workstation makes, through hls.js, and the pick carries to the next episode.
+ * The choice is written where a stream's is, which the browse server's other
+ * cases read, so this runs on a seeded preview of its own, on an OS port (as
+ * offline-flow's hide case does), with two episodes muxed by a download's own
+ * arguments (`muxArgs`, its inputs over loopback): VP9 at a key frame every
+ * 2 s, JA at 440 Hz and EN at 660 Hz, 30 s. What is heard is read off the
+ * element by an AnalyserNode.
+ */
+test.describe('a downloaded episode with two audio tracks, on a seed of its own', () => {
+	const work = join(tmpdir(), `tsundoku-e2e-audio-${process.pid}`);
+	const show = join(work, 'library', 'anime', 'Two Tracks');
+	let preview: ChildProcess | null = null;
+	let base = '';
+	let seriesId = 0;
+	let first = 0;
+	let second = 0;
+
+	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
+	test.use({ baseURL: async ({}, use) => use(base) });
+	// The request counts and the copy's refusal are page.route's to see, not the worker's.
+	test.use({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+	test.describe.configure({ mode: 'serial' });
+
+	const freePort = () =>
+		new Promise<number>((ok, no) => {
+			const probe = createServer();
+			probe.once('error', no);
+			probe.listen(0, '127.0.0.1', () => {
+				const { port } = probe.address() as AddressInfo;
+				probe.close(() => ok(port));
+			});
+		});
+
+	test.beforeAll(async () => {
+		test.setTimeout(180_000);
+		rmSync(work, { recursive: true, force: true });
+		const parts = join(work, 'parts');
+		mkdirSync(parts, { recursive: true });
+		mkdirSync(show, { recursive: true });
+		const ffmpeg = (...args: string[]) =>
+			execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args]);
+		ffmpeg(
+			...['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=12:duration=30'],
+			...['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '200k', '-g', '24'],
+			join(parts, 'video.webm')
+		);
+		for (const [name, hz] of [
+			['ja', 440],
+			['en', 660]
+		] as const)
+			ffmpeg(
+				...['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=30`],
+				...['-c:a', 'libopus', join(parts, `${name}.webm`)]
+			);
+		// The inputs as a download has them: over HTTP, never a local path
+		// (ffmpeg 9 refuses muxArgs' -headers before a file).
+		const site: Server = httpServer((req, res) => {
+			const p = join(parts, (req.url ?? '/').slice(1));
+			if (!/^\/[a-z]+\.webm$/.test(req.url ?? '') || !existsSync(p))
+				return res.writeHead(404).end();
+			res.writeHead(200, { 'content-type': 'video/webm', 'content-length': statSync(p).size });
+			createReadStream(p).pipe(res);
+		});
+		await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+		const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+		try {
+			for (const n of [1, 2]) {
+				const args = muxArgs({
+					video: `${from}/video.webm`,
+					videoKind: 'file',
+					audio: [
+						{ url: `${from}/ja.webm`, lang: 'Japanese' },
+						{ url: `${from}/en.webm`, lang: 'English' }
+					],
+					subtitles: [],
+					header: 'X-Made-Up: 1',
+					out: join(show, `${n}.mkv`),
+					title: `Two Tracks ${n}`,
+					hlsReader: []
+				});
+				await new Promise<void>((ok, no) => {
+					const p = spawn('ffmpeg', args, { stdio: 'ignore' });
+					p.once('error', no);
+					p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux ${n}: ${code}`))));
+				});
+			}
+		} finally {
+			site.closeAllConnections();
+			await new Promise((ok) => site.close(ok));
+		}
+
+		const port = await freePort();
+		base = `http://localhost:${port}`;
+		const env = {
+			...process.env,
+			DATABASE_PATH: join(work, 'library.sqlite'),
+			TSUNDOKU_HOME: join(work, 'home'),
+			LIBRARY_ROOT: join(work, 'library')
+		};
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...env, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		const db = new Database(env.DATABASE_PATH);
+		try {
+			const root = Number(
+				db
+					.prepare(`INSERT INTO roots (name, path) VALUES ('Made', ?)`)
+					.run(join(work, 'library', 'anime')).lastInsertRowid
+			);
+			seriesId = Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, hue, added_at, path, origin_key, source)
+						VALUES (?, 'Two Tracks', 'anime', 40, ?, ?, 'aniyomi:7000:/show/two-tracks', 'Made Up Source')`
+					)
+					.run(root, Date.now(), show).lastInsertRowid
+			);
+			const episode = (n: number, place: number | null) =>
+				Number(
+					db
+						.prepare(
+							`INSERT INTO entries (series_id, position, label, title, added_at, available, file, source_url, season, episode_number, duration_s, last_position)
+							VALUES (?, ?, ?, '', 0, 1, ?, ?, 1, ?, 30, ?)`
+						)
+						.run(seriesId, n, `Ep. ${n}`, `${n}.mkv`, `/ep/two-tracks/${n}`, n, place)
+						.lastInsertRowid
+				);
+			first = episode(1, null);
+			// The next episode was left past its middle.
+			second = episode(2, 20);
+		} finally {
+			db.close();
+		}
+		// vite itself, not npx: its pid is the server's, and SIGTERM reaches it.
+		preview = await startPreview(
+			() =>
+				spawn(
+					process.execPath,
+					['node_modules/vite/bin/vite.js', 'preview', '--port', String(port), '--strictPort'],
+					{
+						env: { ...env, TSUNDOKU_TOKEN: E2E_TOKEN, TSUNDOKU_ANILIST: 'off' },
+						stdio: 'ignore'
+					}
+				),
+			base,
+			'the two-track preview'
+		);
+	});
+
+	test.afterAll(async () => {
+		const pid = preview?.pid;
+		// The copies' ffmpegs, by pid: the server's own children named ffmpeg.
+		const copies = pid ? ffmpegsOf(pid) : [];
+		preview?.kill('SIGTERM');
+		if (pid) await expect.poll(() => alive(pid), { timeout: 15_000 }).toBe(false);
+		await expect.poll(() => copies.filter(alive), { timeout: 15_000 }).toEqual([]);
+		preview = null;
+		rmSync(work, { recursive: true, force: true });
+	});
+
+	/** The children of [pid] that are ffmpeg, read from /proc by pid alone. */
+	function ffmpegsOf(pid: number): number[] {
+		if (!existsSync(`/proc/${pid}/task`)) return [];
+		const kids: number[] = [];
+		for (const t of execFileSync('ls', [`/proc/${pid}/task`])
+			.toString()
+			.split('\n')
+			.filter(Boolean)) {
+			try {
+				kids.push(
+					...readFileSync(`/proc/${pid}/task/${t}/children`, 'utf8')
+						.split(' ')
+						.filter(Boolean)
+						.map(Number)
+				);
+			} catch {
+				// A thread gone since.
+			}
+		}
+		return kids.filter((k) => {
+			try {
+				return readFileSync(`/proc/${k}/comm`, 'utf8').trim() === 'ffmpeg';
+			} catch {
+				return false;
+			}
+		});
+	}
+	function alive(pid: number): boolean {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch (e) {
+			return (e as NodeJS.ErrnoException).code !== 'ESRCH';
+		}
+	}
+
+	const player = (page: Page) => page.locator('.player');
+	const fileOf = (id: number) => `${base}/api/anime/file/${id}`;
+	const copyOf = (id: number, n: number) => `/api/anime/file/${id}/audio/${n}`;
+
+	/** What the element plays: the file's address, or a blob of hls.js's, and where. */
+	const state = (page: Page) =>
+		page.evaluate(() => {
+			const v = document.querySelector<HTMLVideoElement>('.player video')!;
+			return { src: v.currentSrc, at: v.currentTime, ready: v.readyState, paused: v.paused };
+		});
+
+	/** The loudest pitch the element sends out, in Hz, over half a second of play. */
+	const heard = (page: Page) =>
+		page.evaluate(async () => {
+			const v = document.querySelector<HTMLVideoElement>('.player video')!;
+			const w = window as unknown as { an?: AnalyserNode; ac?: AudioContext };
+			if (!w.an) {
+				w.ac = new AudioContext();
+				w.an = w.ac.createAnalyser();
+				w.an.fftSize = 8192;
+				w.ac.createMediaElementSource(v).connect(w.an);
+				w.an.connect(w.ac.destination);
+			}
+			await w.ac!.resume();
+			v.muted = false;
+			v.volume = 1;
+			await new Promise((ok) => setTimeout(ok, 600));
+			const bins = new Float32Array(w.an.frequencyBinCount);
+			w.an.getFloatFrequencyData(bins);
+			let best = 0;
+			for (let i = 1; i < bins.length; i++) if (bins[i] > bins[best]) best = i;
+			if (best === 0)
+				throw new Error(
+					`nothing heard: context ${w.ac!.state}, paused ${v.paused}, muted ${v.muted}, at ${v.currentTime}`
+				);
+			return Math.round((best * w.ac!.sampleRate) / w.an.fftSize);
+		});
+	/** 440 Hz is JA, 660 Hz EN, give or take a bin. */
+	const tone = (hz: number) =>
+		Math.abs(hz - 440) < 15 ? 'JA' : Math.abs(hz - 660) < 15 ? 'EN' : `${hz} Hz`;
+
+	async function playingFrom(page: Page) {
+		await expect(player(page).locator('.cells .grow')).toContainText('240P', { timeout: 30_000 });
+		await expect
+			.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+			.toBeGreaterThanOrEqual(3);
+	}
+
+	/**
+	 * PLAY pressed, as a viewer does: headless Chromium refuses a start with
+	 * sound before the page has had a press, and after one it lets every later
+	 * attach of this page start by itself.
+	 */
+	async function press(page: Page) {
+		if (!(await state(page)).paused) return;
+		await page.mouse.move(120, 120);
+		await page.mouse.move(640, 300 + Math.random() * 10);
+		await player(page)
+			.locator('.cluster')
+			.getByRole('button', { name: 'Play', exact: true })
+			.click();
+		await expect.poll(async () => (await state(page)).paused).toBe(false);
+	}
+
+	/** Where the picture lands once the next source plays, caught by the element's own event. */
+	const landing = (page: Page) =>
+		page.evaluate(() => {
+			const v = document.querySelector<HTMLVideoElement>('.player video')!;
+			const w = window as unknown as { landed?: Promise<number> };
+			w.landed = new Promise<number>((ok) => {
+				const seen = () => {
+					v.removeEventListener('emptied', armed);
+					v.addEventListener('playing', () => ok(v.currentTime), { once: true });
+				};
+				const armed = () => seen();
+				v.addEventListener('emptied', armed, { once: true });
+			});
+		});
+	const landed = (page: Page) =>
+		page.evaluate(() => (window as unknown as { landed: Promise<number> }).landed);
+
+	async function pick(page: Page, name: string) {
+		await page.mouse.move(120, 120);
+		await page.mouse.move(640, 300 + Math.random() * 10);
+		await player(page).locator('.cells .grow').click();
+		const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+		await expect(sheet).toBeVisible();
+		const audio = sheet.getByRole('group', { name: 'Audio' }).getByRole('button');
+		await expect(audio).toHaveText(['JA', 'EN']);
+		await sheet
+			.getByRole('group', { name: 'Audio' })
+			.getByRole('button', { name, exact: true })
+			.click();
+		await expect(
+			sheet.getByRole('group', { name: 'Audio' }).getByRole('button', { name, exact: true })
+		).toHaveClass(/on/);
+		await sheet.getByRole('button', { name: 'Close' }).click();
+		await expect(sheet).toBeHidden();
+	}
+
+	test('lists both tracks, switches at the same second, keeps the pick, and starts the next episode on it', async ({
+		page
+	}) => {
+		test.setTimeout(150_000);
+		const asked: string[] = [];
+		page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+
+		// Episode 1 starts on the file and its own track: no choice is kept yet.
+		await page.goto(`/read/${first}`);
+		await playingFrom(page);
+		await press(page);
+		expect((await state(page)).src).toBe(fileOf(first));
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		expect(tone(await heard(page))).toBe('JA');
+
+		// At 12 s, EN: the copy, through hls.js, from the second the picture was at.
+		await page.evaluate(async () => {
+			const v = document.querySelector<HTMLVideoElement>('.player video')!;
+			v.currentTime = 12;
+			await new Promise((ok) => v.addEventListener('seeked', ok, { once: true }));
+			v.pause();
+		});
+		const at = (await state(page)).at;
+		expect(at).toBeGreaterThanOrEqual(11.9);
+		await landing(page);
+		const kept = page.waitForResponse(
+			(r) =>
+				r.url().includes(`/api/anime/series/${seriesId}/choice`) && r.request().method() === 'POST'
+		);
+		await pick(page, 'English');
+		// The pick is kept as a stream's is.
+		const post = await kept;
+		expect(post.request().postDataJSON()).toEqual({ what: 'audio', v: 'EN' });
+		expect(post.ok()).toBe(true);
+		const where = await landed(page);
+		expect(where - at).toBeGreaterThanOrEqual(-0.25);
+		expect(where - at).toBeLessThan(1);
+		const now = await state(page);
+		expect(now.src).toMatch(/^blob:/);
+		expect(asked.filter((p) => p === copyOf(first, 1))).toHaveLength(1);
+		await expect(player(page).locator('.cells .grow')).toContainText('EN');
+		expect(tone(await heard(page))).toBe('EN');
+
+		// The next episode, left at 20 s: EN through its copy, at its place,
+		// loaded once, and never the file first.
+		asked.length = 0;
+		await page.goto(`/read/${second}`);
+		await expect(player(page).locator('.cells .grow')).toContainText('EN', { timeout: 30_000 });
+		await expect
+			.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+			.toBeGreaterThanOrEqual(3);
+		const start = await state(page);
+		expect(start.src).toMatch(/^blob:/);
+		expect(start.at).toBeGreaterThanOrEqual(19.9);
+		expect(start.at).toBeLessThan(22);
+		expect(asked.filter((p) => p === copyOf(second, 1))).toHaveLength(1);
+		expect(asked.filter((p) => p === `/api/anime/file/${second}`)).toEqual([]);
+		await press(page);
+		expect(tone(await heard(page))).toBe('EN');
+
+		// JA again: the file itself, at the same second.
+		await page.evaluate(() => document.querySelector<HTMLVideoElement>('.player video')!.pause());
+		const back = (await state(page)).at;
+		await landing(page);
+		await pick(page, 'Japanese');
+		const there = await landed(page);
+		expect(there - back).toBeGreaterThanOrEqual(-0.25);
+		expect(there - back).toBeLessThan(1);
+		expect((await state(page)).src).toBe(fileOf(second));
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		expect(tone(await heard(page))).toBe('JA');
+	});
+
+	test('a copy that fails leaves the file as it is, at the same second, and names its track', async ({
+		page
+	}) => {
+		test.setTimeout(90_000);
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'EN' }
+		});
+		expect(put.ok()).toBe(true);
+		// The workstation's copy answers nothing it can play.
+		let refused = 0;
+		await page.route(`**/api/anime/file/${first}/audio/**`, (route) => {
+			refused++;
+			return route.fulfill({ status: 500, body: 'no' });
+		});
+		// Opened at 8 s by a link: the copy is asked for there, and fails.
+		await page.goto(`/read/${first}?t=8`);
+		await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(0);
+		await expect.poll(async () => (await state(page)).src, { timeout: 30_000 }).toBe(fileOf(first));
+		await expect
+			.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+			.toBeGreaterThanOrEqual(3);
+		// At the second the copy was to start from.
+		const at = (await state(page)).at;
+		expect(at).toBeGreaterThanOrEqual(7.9);
+		expect(at).toBeLessThan(9);
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		await press(page);
+		expect(tone(await heard(page))).toBe('JA');
 	});
 });
