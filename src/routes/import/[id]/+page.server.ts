@@ -54,9 +54,12 @@ export const load: PageServerLoad = async ({ params, cookies, request }) => {
 		lacking: sourcesLacking(id, reveal),
 		// The one Mihon folder tsundoku reads downloads from (doc/IMPORT-MIHON.md):
 		// a folder of the computer's, so nothing to copy into where a browser or
-		// the phone is all there is.
+		// the phone is all there is. It reads Mihon's layout alone: another app's
+		// result says its entries came in listed, to read online.
 		downloads:
-			edition() === 'self' ? join(libraryRoot(), 'devices', 'tsundoku', 'Mihon', 'downloads') : null
+			edition() === 'self' && row.app === 'mihon'
+				? join(libraryRoot(), 'devices', 'tsundoku', 'Mihon', 'downloads')
+				: null
 	};
 };
 

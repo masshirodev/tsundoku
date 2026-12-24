@@ -1,6 +1,8 @@
 import type { Kind } from '../library/types.ts';
-import type { MihonBackup } from './mihon-backup.ts';
-import { categoryEffect, type MihonPlan } from './mihon-plan.ts';
+import { keyFamily, sourceOfKey } from '../library/downloads.ts';
+import { kindUnit, type SourceFamily } from '../library/kinds.ts';
+import type { MihonBackup, MihonCategory } from './mihon-backup.ts';
+import { categoryEffect, planMihon } from './mihon-plan.ts';
 import type { PlannedSeries } from './plan.ts';
 import { bytes, clockWord, dateWords, foldFinds, num } from '../i18n/format.ts';
 
@@ -14,7 +16,7 @@ import { bytes, clockWord, dateWords, foldFinds, num } from '../i18n/format.ts';
  * included: nothing on it says a series would be hidden.
  */
 
-/** Which app a file came from. Only Mihon's is read today; the others say NOT YET. */
+/** Which app a file came from. */
 export type BackupApp = 'mihon' | 'aniyomi' | 'lnreader';
 
 export const APP_NAMES: Record<BackupApp, string> = {
@@ -26,18 +28,38 @@ export const APP_NAMES: Record<BackupApp, string> = {
 /**
  * What a backup's job is called on the band and in the log. A job with this
  * label counts series in `bytes_done`/`bytes_total`, not bytes (import/index.ts,
- * `Source.counts`).
+ * `Source.counts`). Mihon's; each app's job is labelled its own way
+ * (`backupLabelOf`), and a reader that tells a backup's job by its label asks
+ * `isBackupLabel`, or `BACKUP_LABELS` in SQL, never this alone.
  */
 export const BACKUP_LABEL = 'MIHON BACKUP';
 
+/** An app's job: MIHON BACKUP, ANIYOMI BACKUP, LNREADER BACKUP, as the log and SETTINGS spell them. */
+export const backupLabelOf = (app: BackupApp): string => `${APP_NAMES[app]} BACKUP`;
+
+/** Every app's job label: the library's band and RESCAN's last-scan time leave all three out of a scan's. */
+export const BACKUP_LABELS: readonly string[] = (Object.keys(APP_NAMES) as BackupApp[]).map(
+	backupLabelOf
+);
+
+/** Whether a job is a backup's import, counting series, whichever app wrote the file. */
+export const isBackupLabel = (label: string | null | undefined): boolean =>
+	label != null && BACKUP_LABELS.includes(label);
+
 /** A source the file names: an extension provides it, a repository lists it, or neither. */
 export type MissingSource = {
+	/** As `sourceIdOf` reads it from a key: a source's number, or `ln:<plugin>` for a novel's. */
 	id: string;
 	name: string;
 	/** Series of the file from it. */
 	series: number;
 	/** The extension an added repository lists for it, when one does. */
 	found: { pkg: string; extension: string; repo: string } | null;
+	/**
+	 * EXTENSIONS' tab for it (its `kind` parameter): `anime` for an Aniyomi
+	 * source, `novels` for an LNReader plugin, null for Mihon's own.
+	 */
+	tab: 'anime' | 'novels' | null;
 };
 
 export type CategoryChip = {
@@ -77,6 +99,17 @@ export type SameLibrary = {
 	gone: number;
 };
 
+/**
+ * Entries read and listed, counted by the unit their kind is counted in
+ * (`kindUnit`: CHAPTER READ, EPISODE WATCHED…), largest first: one file can hold
+ * manga and anime. The registry's English; the page draws it in the reader's language.
+ */
+export type UnitCount = {
+	unit: { short: string; long: string; done: string };
+	read: number;
+	of: number;
+};
+
 export type BackupPreview = {
 	app: BackupApp;
 	series: number;
@@ -85,13 +118,49 @@ export type BackupPreview = {
 	withReading: number;
 	chaptersRead: number;
 	chapters: number;
+	/** `chaptersRead` and `chapters` by unit. */
+	units: UnitCount[];
 	alreadyHere: number;
 	newerReading: number;
 	same: SameLibrary | null;
 	missing: MissingSource[];
 	categories: CategoryChip[];
-	leftOut: { browsed: number; local: number; damaged: string[] };
+	leftOut: { browsed: number; local: number; damaged: string[]; unkeyed: string[] };
 	rows: PreviewRow[];
+};
+
+/**
+ * A file read and planned, whichever app wrote it: what the preview, IMPORT and
+ * its outcome read. Each app's reader makes one (`mihonRead` here,
+ * `aniyomiRead`, `lnreaderRead`), so one preview serves all three.
+ */
+export type BackupRead = {
+	app: BackupApp;
+	/** The library series, planned as IMPORT writes them. */
+	series: PlannedSeries[];
+	/** A planned series' categories by its key, as the file names them. */
+	categoriesOf: Map<string, string[]>;
+	/**
+	 * The file's categories, one chip per name, in the file's order: the library
+	 * series in each. A name two of the file's lists share (an Aniyomi file's manga
+	 * and anime categories) is one chip counting both.
+	 */
+	categories: { name: string; series: number }[];
+	/** Source names by the id `sourceIdOf` reads from a key. */
+	sourceNames: Map<string, string>;
+	/**
+	 * Every source the file names, by that id and its name, but a local one: what
+	 * IMPORT records as lacking when nothing provides it (`ImportOutcome.noSource`).
+	 */
+	sourcesNamed: { id: string; name: string }[];
+	/** Only browsed in the app, never in its library: left out. */
+	browsed: number;
+	/** From the app's local folder, whose files stayed on the phone: left out. */
+	local: number;
+	/** Titles of series that could not be read ('' for untitled). */
+	damaged: string[];
+	/** Titles of novels whose plugin id no key can carry (`parseNovelKey`): left out. */
+	unkeyed: string[];
 };
 
 /** What the server knows about the library, for one file. */
@@ -111,8 +180,12 @@ export type LibraryFacts = {
 	earlier: { id: number; at: number; keys: Set<string> }[];
 };
 
-/** `mihon:<source id>:<url>`'s source id. */
-export const sourceIdOf = (key: string): string => key.split(':')[1] ?? '';
+/**
+ * A key's source, as BROWSE knows it (`sourceOfKey`): `mihon:<source id>:<url>`'s
+ * and `aniyomi:<source id>:<url>`'s number, `ln:<plugin>` for
+ * `lnreader:<plugin>:<path>`. A key no family reads gives its second part.
+ */
+export const sourceIdOf = (key: string): string => sourceOfKey(key) ?? key.split(':')[1] ?? '';
 
 /**
  * Which earlier import was the same library (doc/IMPORT-BACKUP.md, "The same
@@ -134,16 +207,74 @@ export function sameLibraryAs(
 	return null;
 }
 
+/** EXTENSIONS' tab for a family's sources (browse/extensions, its `kind` parameter). */
+const EXTENSIONS_TAB: Record<SourceFamily, MissingSource['tab']> = {
+	mihon: null,
+	aniyomi: 'anime',
+	lnreader: 'novels'
+};
+
+/** EXTENSIONS at a tab (`available`, `repos`), on a family's own when it has one. */
+export const extensionsQuery = (tab: string, kind: MissingSource['tab'] | undefined): string =>
+	kind ? `?kind=${kind}&tab=${tab}` : `?tab=${tab}`;
+
 /** The planned series in a file whose source the importer reads as a library series. */
 const isLibrary = (m: MihonBackup['manga'][number]) => m.favorite && m.source !== '0';
 
-export function previewBackup(
+/**
+ * A list of categories as chips, merged into `into` by name: each category's
+ * library series by the `order` they name it by, in the list's own order.
+ * `ordersOf` gives a library series' category orders, which name categories of
+ * this list alone.
+ */
+export function addChips<T>(
+	into: { name: string; series: number }[],
+	categories: MihonCategory[],
+	library: T[],
+	ordersOf: (x: T) => number[]
+): void {
+	for (const c of categories.slice().sort((a, b) => a.order - b.order)) {
+		const n = library.filter((x) => ordersOf(x).includes(c.order)).length;
+		const had = into.find((x) => x.name === c.name);
+		if (had) had.series += n;
+		else into.push({ name: c.name, series: n });
+	}
+}
+
+/** A Mihon backup read for the preview and IMPORT: `planMihon`'s plan, and what it leaves out. */
+export function mihonRead(
 	backup: MihonBackup,
-	plan: MihonPlan,
-	facts: LibraryFacts,
-	damaged: string[] = []
-): BackupPreview {
-	const series = plan.series;
+	damaged: string[] = [],
+	now = Date.now(),
+	leaveOut: ReadonlySet<string> = new Set()
+): BackupRead {
+	const inLibrary = backup.manga.filter(isLibrary);
+	const names = new Map(backup.categories.map((c) => [c.order, c.name]));
+	const categories: BackupRead['categories'] = [];
+	addChips(categories, backup.categories, inLibrary, (m) => m.categories);
+	return {
+		app: 'mihon',
+		series: planMihon(backup, [], now, leaveOut).series,
+		categoriesOf: new Map(
+			inLibrary.map((m) => [
+				`mihon:${m.source}:${m.url}`,
+				m.categories.map((o) => names.get(o)).filter((n): n is string => !!n)
+			])
+		),
+		categories,
+		sourceNames: backup.sources,
+		sourcesNamed: [...new Set(backup.manga.map((m) => m.source))]
+			.filter((k) => k !== '0')
+			.map((k) => ({ id: k, name: backup.sources.get(k) ?? `Source ${k}` })),
+		browsed: backup.manga.filter((m) => !m.favorite && m.source !== '0').length,
+		local: backup.manga.filter((m) => m.source === '0').length,
+		damaged,
+		unkeyed: []
+	};
+}
+
+export function previewBackup(read: BackupRead, facts: LibraryFacts): BackupPreview {
+	const series = read.series;
 	const kinds = new Map<Kind, number>();
 	for (const s of series) kinds.set(s.kind, (kinds.get(s.kind) ?? 0) + 1);
 
@@ -159,9 +290,11 @@ export function previewBackup(
 	}
 
 	const bySource = new Map<string, number>();
+	const tabOf = new Map<string, MissingSource['tab']>();
 	for (const s of series) {
 		const id = sourceIdOf(s.originKey);
 		bySource.set(id, (bySource.get(id) ?? 0) + 1);
+		if (!tabOf.has(id)) tabOf.set(id, EXTENSIONS_TAB[keyFamily(s.originKey) ?? 'mihon']);
 	}
 	const missing: MissingSource[] = [...bySource]
 		.filter(([id]) => !facts.installed.has(id))
@@ -169,27 +302,24 @@ export function previewBackup(
 			const l = facts.listings.find((x) => x.sources.includes(id));
 			return {
 				id,
-				name: backup.sources.get(id) ?? `Source ${id}`,
+				name: read.sourceNames.get(id) ?? `Source ${id}`,
 				series: n,
-				found: l ? { pkg: l.pkg, extension: l.name, repo: l.repo } : null
+				found: l ? { pkg: l.pkg, extension: l.name, repo: l.repo } : null,
+				tab: tabOf.get(id) ?? null
 			};
 		})
 		.sort((a, b) => Number(b.found !== null) - Number(a.found !== null) || b.series - a.series);
 
-	const inLibrary = backup.manga.filter(isLibrary);
-	const categories: CategoryChip[] = backup.categories
-		.slice()
-		.sort((a, b) => a.order - b.order)
-		.map((c) => {
-			const effect = categoryEffect(c.name);
-			return {
-				name: c.name,
-				series: inLibrary.filter((m) => m.categories.includes(c.order)).length,
-				effect:
-					effect.rating > 0 ? 'rates' : facts.shelves.has(effect.shelf ?? '') ? 'adds' : 'shelf',
-				rating: effect.rating
-			};
-		});
+	const categories: CategoryChip[] = read.categories.map((c) => {
+		const effect = categoryEffect(c.name);
+		return {
+			name: c.name,
+			series: c.series,
+			effect:
+				effect.rating > 0 ? 'rates' : facts.shelves.has(effect.shelf ?? '') ? 'adds' : 'shelf',
+			rating: effect.rating
+		};
+	});
 
 	const earlier = sameLibraryAs(keys, facts.earlier);
 	const same: SameLibrary | null = earlier
@@ -203,43 +333,51 @@ export function previewBackup(
 			}
 		: null;
 
-	const categoryNames = new Map(backup.categories.map((c) => [c.order, c.name]));
-	const byKey = new Map(inLibrary.map((m) => [`mihon:${m.source}:${m.url}`, m]));
 	const rows: PreviewRow[] = series.map((s) => {
 		const id = sourceIdOf(s.originKey);
-		const m = byKey.get(s.originKey);
 		return {
 			title: s.title,
 			kind: s.kind,
-			source: backup.sources.get(id) ?? '',
+			source: read.sourceNames.get(id) ?? '',
 			sourceId: id,
 			read: readOf(s).length,
 			chapters: s.entries.length,
-			categories: (m?.categories ?? [])
-				.map((o) => categoryNames.get(o))
-				.filter((n): n is string => !!n),
+			categories: read.categoriesOf.get(s.originKey) ?? [],
 			here: facts.here.has(s.originKey),
 			missing: !facts.installed.has(id)
 		};
 	});
 
+	const units: UnitCount[] = [];
+	for (const s of series) {
+		const unit = kindUnit(s.kind);
+		const had = units.find((u) => u.unit.long === unit.long && u.unit.done === unit.done);
+		const u = had ?? { unit, read: 0, of: 0 };
+		if (!had) units.push(u);
+		u.read += readOf(s).length;
+		u.of += s.entries.length;
+	}
+	units.sort((a, b) => b.of - a.of);
+
 	return {
-		app: 'mihon',
+		app: read.app,
 		series: series.length,
 		sources: bySource.size,
 		kinds: [...kinds].map(([kind, n]) => ({ kind, series: n })).sort((a, b) => b.series - a.series),
 		withReading: series.filter((s) => readOf(s).length > 0).length,
 		chaptersRead: series.reduce((a, s) => a + readOf(s).length, 0),
 		chapters: series.reduce((a, s) => a + s.entries.length, 0),
+		units,
 		alreadyHere,
 		newerReading,
 		same,
 		missing,
 		categories,
 		leftOut: {
-			browsed: backup.manga.filter((m) => !m.favorite && m.source !== '0').length,
-			local: backup.manga.filter((m) => m.source === '0').length,
-			damaged
+			browsed: read.browsed,
+			local: read.local,
+			damaged: read.damaged,
+			unkeyed: read.unkeyed
 		},
 		rows
 	};

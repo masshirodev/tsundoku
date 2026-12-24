@@ -347,9 +347,10 @@ export function malLinkOf(m: MihonManga): { id: number; score: number } | undefi
 /**
  * A category's effect when the reader left it out on IMPORT A BACKUP's
  * preview: no shelf and no rating, but a "+" still hides. Unticking a chip is
- * a choice about shelves, never a way to show what the category hides.
+ * a choice about shelves, never a way to show what the category hides. Every
+ * app's categories follow it (aniyomi-backup.ts, lnreader-backup.ts).
  */
-function leftOutEffect(name: string): ReturnType<typeof categoryEffect> {
+export function leftOutEffect(name: string): ReturnType<typeof categoryEffect> {
 	return { rating: 0, shelf: null, adult: categoryEffect(name).adult };
 }
 

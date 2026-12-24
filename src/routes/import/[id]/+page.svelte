@@ -10,17 +10,23 @@
 	import TopBar from '$lib/components/chrome/TopBar.svelte';
 	import StartTrail from '$lib/components/start/StartTrail.svelte';
 	import {
+		APP_NAMES,
 		clock,
 		dayMonth,
+		extensionsQuery,
 		n,
 		refusalLines,
 		seeAll,
 		SEE_ALL_PAGE,
 		sizeWords,
 		took,
-		type MissingSource
+		type BackupApp,
+		type MissingSource,
+		type UnitCount
 	} from '$lib/import/backup-preview';
 	import type { Kind } from '$lib/library/types';
+	import { kindUnit } from '$lib/library/kinds';
+	import { unitWord } from '$lib/i18n/kinds';
 	import { m } from '$lib/paraglide/messages';
 
 	/**
@@ -86,6 +92,41 @@
 	);
 	const kindWord = (k: Kind) => k.toUpperCase();
 
+	/** MIHON BACKUP, ANIYOMI BACKUP, LNREADER BACKUP: the app the file came from. */
+	const appName = (app: string) => APP_NAMES[app as BackupApp] ?? app.toUpperCase();
+	const backupTitle = (app: string) => m.import_backup_title({ app: appName(app) });
+	/** A unit's plural, by the registry's English: CHAPTERS, EPISODES, VOLUMES. */
+	const PLURAL: Record<string, () => string> = {
+		CHAPTER: m.import_units_chapters,
+		EPISODE: m.import_units_episodes,
+		VOLUME: m.import_units_volumes
+	};
+	const units = (u: UnitCount['unit']) => PLURAL[u.long]?.() ?? unitWord(u.long);
+	/** 12 CHAPTERS READ · 3 EPISODES WATCHED: what the file has read, by unit. */
+	const unitsDone = (list: UnitCount[]) =>
+		list
+			.map((u) =>
+				m.import_units_done({ n: n(u.read), units: units(u.unit), done: unitWord(u.unit.done) })
+			)
+			.join(' · ');
+	/** 40 CHAPTERS · NO CHAPTER FILES, or, for several units, each counted and NO FILES. */
+	const noFiles = (list: UnitCount[]) => {
+		const counts = list
+			.map((u) => m.import_units_count({ n: n(u.of), units: units(u.unit) }))
+			.join(' · ');
+		return list.length === 1
+			? m.import_no_files_of({ counts, unit: unitWord(list[0].unit.long) })
+			: m.import_no_files({ counts });
+	};
+	/** CH. 3 OF 40 READ, EP. 2 OF 12 WATCHED. */
+	const rowRead = (kind: Kind, read: number, of: number) =>
+		m.import_row_read({
+			short: unitWord(kindUnit(kind).short),
+			n: n(read),
+			of: n(of),
+			done: unitWord(kindUnit(kind).done)
+		});
+
 	// ---- following a run ---------------------------------------------------------
 	$effect(() => {
 		if (data.view !== 'progress') return;
@@ -143,7 +184,7 @@
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">
-				<h1 class="t">MIHON BACKUP</h1>
+				<h1 class="t">{backupTitle(data.row.app)}</h1>
 				<div class="s">
 					{data.row.fileName} · {sizeWords(data.row.fileBytes)}{data.row.madeAt
 						? ` · MADE ${dayMonth(data.row.madeAt)}, ${clock(data.row.madeAt)}`
@@ -175,7 +216,7 @@
 			{/each}
 			<div>
 				<div class="v acc">{n(p.withReading)}</div>
-				<div class="t">WITH READING · {n(p.chaptersRead)} CHAPTERS READ</div>
+				<div class="t">{m.import_with_reading({ units: unitsDone(p.units) })}</div>
 			</div>
 			<!-- Four cells always, as the board draws them: fewer kinds leave a blank cell, not a gap. -->
 			{#each [0, 1, 2].slice(Math.min(3, p.kinds.length)) as i (i)}<div
@@ -187,7 +228,9 @@
 			<div class="same">
 				<div class="band top">
 					<div class="bt">
-						<div class="a">THE SAME MIHON LIBRARY CAME IN ON {dayMonth(p.same.at)}</div>
+						<div class="a">
+							{m.import_same_library({ app: appName(p.app), date: dayMonth(p.same.at) })}
+						</div>
 						<div class="b">THIS ONE ADDS AND UPDATES · NOTHING IS REMOVED</div>
 					</div>
 					<a class="bc" href={resolve('/import/log')}>LOG →</a>
@@ -266,7 +309,7 @@
 								<div class="a one">{r.title}</div>
 								<div class="b">
 									{kindWord(r.kind)} · {r.source.toUpperCase() || 'NO NAME'} · {r.read > 0
-										? `CH. ${n(r.read)} OF ${n(r.chapters)} READ`
+										? rowRead(r.kind, r.read, r.chapters)
 										: 'NOT STARTED'}{r.categories.length
 										? ` · ${r.categories.join(' · ').toUpperCase()}`
 										: ''}
@@ -292,9 +335,7 @@
 				</div>
 			{/if}
 		</div>
-		<div class="note">
-			{n(p.chapters)} CHAPTERS · NO CHAPTER FILES: A BACKUP NEVER HOLDS THEM
-		</div>
+		<div class="note">{noFiles(p.units)}</div>
 
 		<div class="lab">
 			<span>02 — SOURCES IT NEEDS</span><span class="r"
@@ -342,11 +383,17 @@
 						{:else}
 							<div class="cl wide">SKIP: NO NEW CHAPTERS</div>
 							{#if st === 'untrusted'}
-								<a class="ac" href="{resolve('/browse/extensions')}?tab=available">REVIEW…</a>
+								<a
+									class="ac"
+									href="{resolve('/browse/extensions')}{extensionsQuery('available', s.tab)}"
+									>REVIEW…</a
+								>
 							{:else if s.found}
 								<button type="button" class="ac fill" onclick={() => install([s])}>INSTALL</button>
 							{:else}
-								<a class="ac go" href="{resolve('/browse/extensions')}?tab=repos"
+								<a
+									class="ac go"
+									href="{resolve('/browse/extensions')}{extensionsQuery('repos', s.tab)}"
 									>ADD A REPOSITORY</a
 								>
 							{/if}
@@ -489,7 +536,7 @@
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">
-				<h1 class="t">MIHON BACKUP</h1>
+				<h1 class="t">{backupTitle(r.app)}</h1>
 				<div class="s">
 					{r.state === 'waiting'
 						? 'WAITING ITS TURN'
@@ -568,7 +615,7 @@
 		{/snippet}
 		{#snippet middle()}
 			<div class="bar-title">
-				<h1 class="t">MIHON BACKUP</h1>
+				<h1 class="t">{backupTitle(e.app)}</h1>
 				<div class="s">
 					{failed ? 'STOPPED' : 'IMPORTED'}
 					{dayMonth(e.at)}, {clock(e.at)} · KEPT IN THE IMPORT LOG
@@ -639,7 +686,13 @@
 							UNTIL IT'S INSTALLED
 						</div>
 					</div>
-					<a class="ac go" href="{resolve('/browse/extensions')}?tab=repos">ADD A REPOSITORY</a>
+					<a
+						class="ac go"
+						href="{resolve('/browse/extensions')}{extensionsQuery(
+							'repos',
+							e.app === 'lnreader' ? 'novels' : null
+						)}">ADD A REPOSITORY</a
+					>
 				</div>
 			{/if}
 			<!-- The one row that names the categories left out, so it is drawn for them
