@@ -16,6 +16,7 @@ import { entryOriginSql } from '../season-facts.ts';
 import { chosenMarks, saveSourceMarks } from './marks.ts';
 import { lookupAniSkip } from './aniskip.ts';
 import { currentSprite } from './sprites.ts';
+import { copyRoute } from './repack.ts';
 import type { Sprite } from '../../library/player.ts';
 import {
 	chaptersOf,
@@ -411,7 +412,9 @@ export async function serveSubtitle(token: string): Promise<Response> {
 /**
  * A track: [lang] its code, which the sheet shows and a choice keeps
  * (langCode), and [name] the language in full, for the cell's title
- * and MORE's list. A downloaded file's tracks have codes alone.
+ * and MORE's list. A downloaded file's tracks have codes alone. A stream's
+ * audio [src] is its own playlist; a downloaded file's is what plays that
+ * track (`fileTrack`).
  */
 export type Track = { lang: string; name?: string; src: string };
 export type StreamQuality = {
@@ -422,6 +425,14 @@ export type StreamQuality = {
 	src: string;
 	audio: Track[];
 	subtitles: Track[];
+	/**
+	 * Set only on a downloaded file whose audio tracks switch: the track the
+	 * file plays by itself (its first, which a browser plays). That track's
+	 * `src` is the file's own; every other track's is its copy's playlist
+	 * (repack.ts), which hls.js plays. A file without it is played as it is,
+	 * whatever its tracks say.
+	 */
+	fileTrack?: number;
 	/**
 	 * A downloaded file's seek preview, once the workstation has made it for
 	 * the file there is now (sprites.ts). A stream has none: its
@@ -502,13 +513,20 @@ export function episodeFile(entryId: number): string | null {
 }
 
 /**
- * A file's subtitle tracks, by their place among its subtitle streams, and its
- * picture's height. Without ffprobe the file plays with neither told.
+ * A file's audio and subtitle tracks, each by its place among its own kind's
+ * streams, and its picture's height. Without ffprobe the file plays with none
+ * of them told but its subtitles beside it.
  */
-async function fileTracks(path: string): Promise<{ subtitles: string[]; height: number | null }> {
+async function fileTracks(
+	path: string
+): Promise<{ audio: string[]; subtitles: string[]; height: number | null }> {
 	// Kept with no ffmpeg (a tab): its subtitles are beside it, by name.
 	if (!runsFfmpeg(edition()))
-		return { subtitles: sidecarsOf(path, namesBeside(path)).map((t) => t.lang), height: null };
+		return {
+			audio: [],
+			subtitles: sidecarsOf(path, namesBeside(path)).map((t) => t.lang),
+			height: null
+		};
 	const out = await new Promise<string>((ok) => {
 		const p = spawn(process.env.FFPROBE ?? 'ffprobe', [
 			'-v',
@@ -529,6 +547,11 @@ async function fileTracks(path: string): Promise<{ subtitles: string[]; height: 
 	};
 	const streams = j.streams ?? [];
 	return {
+		// A download tags each track with its three letters (iso3): two
+		// Spanish are ES and ES-2, and an untagged one UND.
+		audio: trackCodes(
+			streams.filter((s) => s.codec_type === 'audio').map((s) => s.tags?.language ?? '')
+		),
 		// Matroska's three letters ("eng", "ger") are read as any source's
 		// label is (langCode knows ISO 639-2), each its own code.
 		subtitles: trackCodes(
@@ -544,6 +567,13 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 	if (!path) return null;
 	const t = await fileTracks(path);
 	const sprite = await currentSprite(entryId).catch(() => null);
+	const src = `/api/anime/file/${entryId}`;
+	// Two tracks or more switch: the first plays from the file as it is (a
+	// browser plays a file's first), every other from its copy. One track is
+	// no choice, and the answer stays as it was: no AUDIO row, no code in the
+	// bar's label. Only a workstation lists them: fileTracks reads none
+	// elsewhere, where nothing could make a copy.
+	const switches = t.audio.length >= 2;
 	return {
 		n: 0,
 		name: 'DOWNLOADED',
@@ -552,8 +582,11 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 				label: t.height ? `${t.height}p` : 'Downloaded',
 				height: t.height,
 				kind: 'file',
-				src: `/api/anime/file/${entryId}`,
-				audio: [],
+				src,
+				audio: switches
+					? t.audio.map((lang, i) => ({ lang, src: i === 0 ? src : copyRoute(entryId, i) }))
+					: [],
+				...(switches ? { fileTrack: 0 } : {}),
 				subtitles: t.subtitles.map((lang, i) => ({
 					lang,
 					src: `/api/anime/file/${entryId}/subtitle/${i}`
