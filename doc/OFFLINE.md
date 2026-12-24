@@ -95,8 +95,11 @@ just before the marker: the service worker serves a kept reader page whenever
 the workstation can't be reached, so a copy written before a pass that was
 then cut off would open a reader whose pages fail instead of the offline
 fallback, and a copy with no marker is one no drop names and the budget never
-counts. A put that fails after the copies (storage full at the data or the
-marker) takes them back off too. What such a pass does leave, its OCR text and
+counts. Since those copies are the pass's last asks, a first keep whose reader
+asks go unanswered (the workstation gone after the last page, or a 5xx) is not
+marked either: whatever copy it put goes, the pass fails, and the next one
+keeps the chapter whole. A put that fails after the copies (storage full at the
+data or the marker) takes them back off too. What such a pass does leave, its OCR text and
 the pages it put before the cut, opens nothing offline (the worker serves the
 text only to a reader, and a page only when that page of that chapter is asked
 for); a later pass that finishes keeps them, and the hide sweep lets them go by
@@ -970,6 +973,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   A kept chapter whose pass fails before its marker is read (its OCR text
   breaking off or unable to be put, a manifest that is not JSON) keeps its
   copies, and so does one whose new marker can't be put after its refresh.
+  A first keep cut off at its reader page, or at its data after the page copy
+  was put, is not marked or listed and keeps no copy; so is a kept chapter let
+  go during its refresh and then cut off at its reader asks. A kept chapter
+  whose refresh is cut off at its reader page stays kept with its copies as
+  they were.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing

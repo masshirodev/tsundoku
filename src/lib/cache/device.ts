@@ -158,7 +158,13 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			await cache.put(url, new Response(body, { headers: res.headers }));
 		}
 		await cache.put(`/api/entries/${entryId}/pages`, manifestRes);
-		if (!had) await readerPages(cache, entryId);
+		// A first keep's copies are its last asks, so a cut there must not end in
+		// a marker: unanswered (or a 5xx, which may answer later), what it put
+		// goes and the next pass keeps the chapter whole.
+		if (!had && (await readerPages(cache, entryId)) === 'unanswered') {
+			await dropCopies();
+			return false;
+		}
 		const m: Marker = {
 			seriesId,
 			entryId,

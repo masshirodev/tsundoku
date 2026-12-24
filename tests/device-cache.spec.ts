@@ -880,4 +880,84 @@ describe('a chapter’s keep pass', () => {
 		expect(held).not.toContain('/read/113/__data.json');
 		expect(held).not.toContain(marker(113));
 	});
+
+	/**
+	 * The workstation gone from the first ask for [from] on: every ask after
+	 * it throws, as `fetch` does offline. [before] runs on each ask first.
+	 */
+	function cutFrom(from: string, before?: (url: string) => Promise<void>) {
+		const workstation = fetch;
+		let gone = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				await before?.(url);
+				if (url === from) gone = true;
+				if (gone) throw new TypeError('Failed to fetch');
+				return workstation(url, init);
+			})
+		);
+	}
+
+	it('a first keep cut off at its reader page is not marked, and leaves no reader copy', async () => {
+		chapter(114, 'v1');
+		cutFrom('/read/114');
+		expect(await device.cacheEntry(SERIES, 114)).toBe(false);
+		const held = entries().held();
+		expect(held).not.toContain(marker(114));
+		expect(held).not.toContain('/read/114');
+		expect(held).not.toContain('/read/114/__data.json');
+		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(114);
+		// The pass did reach the pages, and the cut came after them.
+		expect(held).toEqual(
+			expect.arrayContaining(['/api/entries/114/pages/0?v=v1', '/api/entries/114/pages/1?v=v1'])
+		);
+	});
+
+	it('a first keep cut off at its reader data is not marked, and the page copy it put goes', async () => {
+		chapter(115, 'v1');
+		cutFrom('/read/115/__data.json');
+		const put = vi.spyOn(await caches.open('tsundoku-entries'), 'put');
+		expect(await device.cacheEntry(SERIES, 115)).toBe(false);
+		// The page copy was put, just before the cut.
+		expect(put.mock.calls.map(([url]) => String(url))).toContain('/read/115');
+		const held = entries().held();
+		expect(held).not.toContain(marker(115));
+		expect(held).not.toContain('/read/115');
+		expect(held).not.toContain('/read/115/__data.json');
+		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(115);
+	});
+
+	it('a kept chapter let go by another pass while its copies are asked for, then cut off at its reader asks, is not marked', async () => {
+		await keptAt(116, 'v1');
+		chapter(116, 'v1');
+		let reads = 0;
+		const workstation = fetch;
+		// The first ask for its reader page: another pass drops it. The second,
+		// after the pages: the workstation is gone.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/116' && ++reads === 1) await device.dropEntry(116);
+				if (reads >= 2) throw new TypeError('Failed to fetch');
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 116)).toBe(false);
+		expect(reads).toBe(2);
+		const held = entries().held();
+		expect(held).not.toContain(marker(116));
+		expect(held).not.toContain('/read/116');
+		expect(held).not.toContain('/read/116/__data.json');
+		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(116);
+	});
+
+	it('a kept chapter whose refresh is cut off at its reader page stays kept, its copies as they were', async () => {
+		await keptAt(117, 'v1');
+		chapter(117, 'v1');
+		cutFrom('/read/117');
+		expect(await device.cacheEntry(SERIES, 117)).toBe(true);
+		expect(await markerVersion(117)).toBe('v1');
+		await copiesAsKept(117);
+	});
 });
