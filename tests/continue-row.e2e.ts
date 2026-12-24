@@ -308,10 +308,8 @@ test.describe('the band opens the entry, ▶ the reader', () => {
 /**
  * The describe's own server: a fresh seed on a preview on an OS port, as the
  * frames do (`tests/works-library-frame.e2e.ts`). On the shared database the
- * row's series is Drawing's, and the flow files use it: one hides it for a
- * moment (`offline-flow.e2e.ts`, HIDE), and the sheet's read then answers 404 and
- * none opens. Others read more, and what was read last is the first row. `only` is
- * the one project to run in.
+ * row's series is Drawing's, and the flow files use it: they read more, and what
+ * was read last is the first row. `only` is the one project to run in.
  */
 function ownWorld(name: string, only?: string) {
 	const work = join(tmpdir(), `tsundoku-e2e-continue-${name}-${process.pid}`);

@@ -313,7 +313,8 @@ SELECT's reloads its data), and so does opening the app on a device after the
 series was hidden from another one. Offline, nothing is asked and nothing
 goes: nothing can have been hidden from there. `tests/cache-sweep.spec.ts`
 and `tests/device-cache-db.spec.ts` hold the rules; `tests/offline-flow.e2e.ts`
-caches two chapters, hides the series and sees them go.
+caches two chapters, hides the series and sees them go, on a preview of its
+own.
 
 ## Reading offline doesn't lose stats
 
@@ -953,7 +954,8 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/offline-flow.e2e.ts`: the production service worker end to end. It
   caches ahead, reads the next chapter with the network cut, queues the
   events, replays them when back online, and checks ↓ CACHE / REMOVE CACHE
-  and the `no-store` rule. A chapter whose kept reader page and data are
+  and the `no-store` rule. On a seeded preview of its own, it caches two
+  chapters, hides the series and sees what was kept of it go. A chapter whose kept reader page and data are
   rewritten to the shape before migration 83 is brought to today's by the
   sweep of the next online open, at the library, and then opens offline with
   its blocks and LOOK UP (by a link, from `__data.json`, and by a load, from

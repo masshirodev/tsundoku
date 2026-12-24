@@ -1,4 +1,11 @@
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, rmSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { E2E_TOKEN } from '../playwright.config';
+import { startPreview } from './highlights-preview';
 import { expect, readerReady, test } from './helpers/hydrated';
 import { revealOn } from './helpers/reveal';
 
@@ -6,6 +13,9 @@ import { revealOn } from './helpers/reveal';
  * The device cache and offline reading (doc/OFFLINE.md), with the service
  * worker of the production build. Serial, tablet-portrait only. This file
  * owns Drawing: Saikyou Mangaka (paged R→L, with chapters ahead) and its reading.
+ * The case that hides Drawing does it on a seeded preview of its own, so
+ * nothing on the shared database is hidden by this file: `japanese-flow` and
+ * others read Drawing there at the same time.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -137,53 +147,105 @@ test('↓ CACHE and REMOVE CACHE act on the selection, with counts', async ({ pa
 	await expect(page.locator('.entry .cache', { hasText: '↓' })).toHaveCount(0);
 });
 
-test('hiding a series takes what the tablet kept of it off the tablet', async ({ page }) => {
-	// 90 s for the worker, then two chapters and the sweep.
-	test.setTimeout(180_000);
-	const series = await seriesUrl(page);
-	const id = Number(series.match(/\/series\/(\d+)/)![1]);
-	const origin = new URL(series).origin;
-	await controlled(page);
-	// The service worker keeps this screen's copy once it is in charge.
-	await page.goto(series);
-	await page.getByRole('button', { name: 'SELECT', exact: true }).click();
-	const rows = page.locator('.entry .entry-btn');
-	await rows.nth(0).click();
-	await rows.nth(1).click();
-	await page.getByRole('button', { name: /↓ CACHE/ }).click();
-	await expect(page.locator('.entry .cache', { hasText: '↓' })).toHaveCount(2, { timeout: 20000 });
+/**
+ * The hide case's own server: a fresh seed on a preview on an OS port, as
+ * `continue-row.e2e.ts`' `ownWorld` does. On the shared database Drawing is
+ * read by other flow files at the same moment, and a hidden Drawing is a
+ * series screen that answers 404 and a tile that is not there for them.
+ */
+test.describe('hiding, on a seed of its own', () => {
+	const work = join(tmpdir(), `tsundoku-e2e-offline-hide-${process.pid}`);
+	let server: ChildProcess | null = null;
+	let base = '';
 
-	const held = () =>
-		page.evaluate(async (id) => {
-			const of = async (name: string) =>
-				(await caches.has(name))
-					? (await (await caches.open(name)).keys()).map((k) => new URL(k.url).pathname)
-					: [];
-			const entries = await of('tsundoku-entries');
-			return {
-				markers: entries.filter((p) => p.startsWith(`/__cache/series/${id}/`)).length,
-				pages: entries.filter((p) => /^\/api\/entries\/\d+\/pages\/\d+$/.test(p)).length,
-				screen: (await of('tsundoku-screens')).some((p) => p.startsWith(`/series/${id}`))
-			};
-		}, id);
-	expect(await held()).toMatchObject({ markers: 2, screen: true });
-	expect((await held()).pages).toBeGreaterThan(0);
+	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
+	test.use({ baseURL: async ({}, use) => use(base) });
 
-	const hide = (on: boolean) =>
-		page.request.post(`${series}?/hide`, {
-			headers: { origin, 'x-sveltekit-action': 'true' },
-			form: { on: on ? '1' : '0' }
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		const port = await new Promise<number>((resolve, reject) => {
+			const probe = createServer();
+			probe.once('error', reject);
+			probe.listen(0, '127.0.0.1', () => {
+				const { port } = probe.address() as AddressInfo;
+				probe.close(() => resolve(port));
+			});
 		});
-	try {
-		expect((await hide(true)).ok()).toBe(true);
+		base = `http://localhost:${port}`;
+		rmSync(work, { recursive: true, force: true });
+		mkdirSync(join(work, 'library'), { recursive: true });
+		const env = {
+			...process.env,
+			DATABASE_PATH: join(work, 'library.sqlite'),
+			TSUNDOKU_HOME: join(work, 'home'),
+			LIBRARY_ROOT: join(work, 'library')
+		};
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...env, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		server = await startPreview(
+			() =>
+				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+					env: { ...env, TSUNDOKU_TOKEN: E2E_TOKEN, TSUNDOKU_ANILIST: 'off' },
+					stdio: 'ignore'
+				}),
+			base,
+			'the hide case’s preview'
+		);
+	});
+
+	test.afterAll(() => {
+		server?.kill();
+		server = null;
+		rmSync(work, { recursive: true, force: true });
+	});
+
+	test('hiding a series takes what the tablet kept of it off the tablet', async ({ page }) => {
+		// 90 s for the worker, then two chapters and the sweep.
+		test.setTimeout(180_000);
+		const series = await seriesUrl(page);
+		expect(new URL(series).origin).toBe(base);
+		const id = Number(series.match(/\/series\/(\d+)/)![1]);
+		const origin = new URL(series).origin;
+		await controlled(page);
+		// The service worker keeps this screen's copy once it is in charge.
+		await page.goto(series);
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		const rows = page.locator('.entry .entry-btn');
+		await rows.nth(0).click();
+		await rows.nth(1).click();
+		await page.getByRole('button', { name: /↓ CACHE/ }).click();
+		await expect(page.locator('.entry .cache', { hasText: '↓' })).toHaveCount(2, {
+			timeout: 20000
+		});
+
+		const held = () =>
+			page.evaluate(async (id) => {
+				const of = async (name: string) =>
+					(await caches.has(name))
+						? (await (await caches.open(name)).keys()).map((k) => new URL(k.url).pathname)
+						: [];
+				const entries = await of('tsundoku-entries');
+				return {
+					markers: entries.filter((p) => p.startsWith(`/__cache/series/${id}/`)).length,
+					pages: entries.filter((p) => /^\/api\/entries\/\d+\/pages\/\d+$/.test(p)).length,
+					screen: (await of('tsundoku-screens')).some((p) => p.startsWith(`/series/${id}`))
+				};
+			}, id);
+		expect(await held()).toMatchObject({ markers: 2, screen: true });
+		expect((await held()).pages).toBeGreaterThan(0);
+
+		// Hidden for good: nothing puts it back, since the world goes with this describe.
+		const hide = await page.request.post(`${series}?/hide`, {
+			headers: { origin, 'x-sveltekit-action': 'true' },
+			form: { on: '1' }
+		});
+		expect(hide.ok()).toBe(true);
 		// The library, as the series screen's own HIDE ends with reveal off.
 		await page.goto('/');
 		await expect.poll(held, { timeout: 15000 }).toEqual({ markers: 0, pages: 0, screen: false });
-	} finally {
-		await revealOn(page.context());
-		expect((await hide(false)).ok()).toBe(true);
-		await page.context().clearCookies({ name: 'tsundoku_reveal' });
-	}
+	});
 });
 
 test('nothing is kept while reveal is on', async ({ page, request }) => {
