@@ -63,6 +63,7 @@
 		pictureClick,
 		startTracks,
 		deviceDecodes,
+		burnOf,
 		whatPlays,
 		type Decodes,
 		type FileHolds,
@@ -684,9 +685,13 @@
 		}
 		return d;
 	}
-	/** The one rule, as everything here asks it: the copies allowed now, and this device's answers. */
+	/**
+	 * The one rule, as everything here asks it: the copies allowed now, this
+	 * device's answers, and a subtitle track that is pictures chosen, drawn
+	 * into a converted copy (doc/ANIME.md, "A subtitle track drawn as pictures").
+	 */
 	const playsNow = (q: Quality) =>
-		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q));
+		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q), burnOf(q, subLang));
 	/**
 	 * The track heard, which the label names and the AUDIO row lights where it
 	 * offers it (offline, a marked file's own track alone): for a marked
@@ -1255,8 +1260,11 @@
 
 	async function loadSubtitles() {
 		cues = [];
-		const track = quality?.subtitles.find((t) => t.lang === subLang) ?? null;
-		if (!track) return;
+		const i = quality?.subtitles.findIndex((t) => t.lang === subLang) ?? -1;
+		const track = quality?.subtitles[i] ?? null;
+		// A track that is pictures has no WebVTT (the server's answer is a 404):
+		// a converted copy draws it, or nothing does.
+		if (!track || quality?.holds?.burns?.includes(i)) return;
 		try {
 			const r = await fetch(track.src);
 			if (r.ok) cues = parseVtt(await r.text());
@@ -2301,8 +2309,13 @@
 	function setSub(lang: string | null) {
 		chosenHere = true;
 		subLang = lang;
+		// A track that is pictures picked by hand tries its copy again, after one failed.
+		if (quality && burnOf(quality, lang) !== null) copyRefused = false;
 		choose('subs', lang);
 		void loadSubtitles();
+		// One drawn into a converted copy, and a text one or OFF after it, move
+		// what plays: the copy, or the file, at the same second.
+		switchTrack();
 	}
 	/**
 	 * The AUDIO and SUBTITLES rows (doc/ANIME.md, "The settings sheet"):

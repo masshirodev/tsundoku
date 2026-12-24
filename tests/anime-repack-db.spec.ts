@@ -52,6 +52,7 @@ const repack = await import('$lib/server/anime/repack');
 const convert = await import('$lib/server/anime/convert');
 const playlistRoute = await import('../src/routes/api/anime/file/[entry]/audio/[n]/+server');
 const pieceRoute = await import('../src/routes/api/anime/file/[entry]/audio/[n]/[piece]/+server');
+const subtitleRoute = await import('../src/routes/api/anime/file/[entry]/subtitle/[n]/+server');
 
 const parts = join(work, 'parts');
 const show = join(library, 'Anime', 'Made Up Show');
@@ -145,6 +146,86 @@ const hd = episode(shown, 'hd.mkv');
 const small = episode(shown, 'small.mkv');
 /** HEVC Main 10 tagged PQ (HDR10), one track: tone-mapped in its converted copy. */
 const hdr = episode(shown, 'hdr.mkv');
+/** 320x240, one track, an SRT subtitle track then a PGS one: a track drawn as pictures. */
+const pgs = episode(shown, 'pgs.mkv');
+
+/** The box the PGS track draws, and the spot read in it: green, opaque. */
+const BOX = { x: 40, y: 160, w: 240, h: 40 };
+/**
+ * A PGS (`.sup`) stream written by hand, as no ffmpeg encodes one: [BOX] in
+ * one opaque green, shown over each [on, off) span of seconds on a [W]x[H]
+ * canvas. Each display set is its segments, PCS, WDS, PDS, ODS and END; one
+ * with an empty PCS clears it.
+ */
+function sup(W: number, H: number, spans: [number, number][]): Buffer {
+	const seg = (at: number, kind: number, body: Buffer) => {
+		const head = Buffer.alloc(13);
+		const t = Math.round(at * 90000);
+		head.write('PG', 0, 'latin1');
+		head.writeUInt32BE(t, 2);
+		head.writeUInt32BE(t, 6);
+		head.writeUInt8(kind, 10);
+		head.writeUInt16BE(body.length, 11);
+		return Buffer.concat([head, body]);
+	};
+	const u16 = (...v: number[]) => Buffer.from(v.flatMap((n) => [n >> 8, n & 255]));
+	const window = Buffer.concat([Buffer.from([1, 0]), u16(BOX.x, BOX.y, BOX.w, BOX.h)]);
+	let n = 0;
+	const clear = (at: number) => [
+		seg(
+			at,
+			0x16,
+			Buffer.concat([u16(W, H), Buffer.from([0x10]), u16(n++), Buffer.from([0, 0, 0, 0])])
+		),
+		seg(at, 0x17, window),
+		seg(at, 0x80, Buffer.alloc(0))
+	];
+	// An empty display set at 0: an input's clock starts at its first time,
+	// and without it the first one shown would move to 0 (measured).
+	const out: Buffer[] = clear(0);
+	for (const [on, off] of spans) {
+		// Shown: one object at the box's corner, from palette 0.
+		const pcs = Buffer.concat([
+			u16(W, H),
+			Buffer.from([0x10]),
+			u16(n++),
+			Buffer.from([0x80, 0, 0, 1]),
+			u16(0),
+			Buffer.from([0, 0]),
+			u16(BOX.x, BOX.y)
+		]);
+		// Palette entry 1: Y 145, Cr 34, Cb 54, opaque, a pure green.
+		const pds = Buffer.from([0, 0, 1, 145, 34, 54, 255]);
+		// Each line one run of colour 1, BOX.w long, then its end.
+		const line = Buffer.concat([Buffer.from([0]), u16(0xc000 | BOX.w), Buffer.from([1, 0, 0])]);
+		const data = Buffer.concat(Array.from({ length: BOX.h }, () => line));
+		const size = data.length + 4;
+		const ods = Buffer.concat([
+			u16(0),
+			Buffer.from([0, 0xc0, (size >> 16) & 255, (size >> 8) & 255, size & 255]),
+			u16(BOX.w, BOX.h),
+			data
+		]);
+		out.push(
+			seg(on, 0x16, pcs),
+			seg(on, 0x17, window),
+			seg(on, 0x14, pds),
+			seg(on, 0x15, ods),
+			seg(on, 0x80, Buffer.alloc(0))
+		);
+		out.push(...clear(off));
+	}
+	return Buffer.concat(out);
+}
+
+/** The colour at ([x], [y]) of the frame at [t] seconds of [file], as RGB. */
+const pixelAt = (file: string, t: number, x: number, y: number) => [
+	...execFileSync('ffmpeg', [
+		...['-nostdin', '-v', 'error', '-ss', String(t), '-i', file, '-frames:v', '1'],
+		// In RGB before the crop: a 1x1 crop of 4:2:0 rounds to nothing.
+		...['-vf', `format=rgb24,crop=1:1:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']
+	])
+];
 
 /** Waits on ffmpeg's own pace: `-re` reads the file as fast as it plays. */
 const SLOW = join(tools, 'slow-ffmpeg');
@@ -251,6 +332,22 @@ beforeAll(async () => {
 		...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=10'],
 		...['-c:v', 'libx264', '-profile:v', 'high', '-level', '1.2', '-pix_fmt', 'yuv420p'],
 		...['-c:a', 'aac', '-ac', '2', join(show, 'avc.mp4')]
+	);
+	// A text track, then the picture-based one: the second subtitle stream.
+	writeFileSync(
+		join(parts, 'pgs.sup'),
+		sup(320, 240, [
+			[1, 3],
+			[5, 7]
+		])
+	);
+	writeFileSync(join(parts, 'pgs.srt'), '1\n00:00:01,000 --> 00:00:02,000\nA line\n');
+	ffmpeg(
+		...['-i', join(parts, 'video.webm'), '-i', join(parts, 'ja.webm')],
+		...['-i', join(parts, 'pgs.srt'), '-i', join(parts, 'pgs.sup')],
+		...['-map', '0:v', '-map', '1:a', '-map', '2:s', '-map', '3:s', '-c:v', 'copy', '-c:a', 'copy'],
+		...['-c:s:0', 'srt', '-c:s:1', 'copy', '-metadata:s:s:0', 'language=eng'],
+		...['-metadata:s:s:1', 'language=eng', join(show, 'pgs.mkv')]
 	);
 	writeFileSync(PROBES, `#!/bin/sh\necho "$@" >> "${PROBED}"\nexec ffprobe "$@"\n`);
 	chmodSync(PROBES, 0o755);
@@ -1331,6 +1428,142 @@ describe('a copy whose picture is converted', () => {
 	}, 20_000);
 });
 
+describe('a subtitle track drawn as pictures', () => {
+	const A = holderOf('a');
+	/** The converted copy's playlist with subtitle track [burn] drawn in, as the player asks for it. */
+	const askBurned = (burn: string | number = 1, h = 240, holder?: string) =>
+		ask(
+			pgs,
+			'0',
+			undefined,
+			undefined,
+			`?picture=${h}&burn=${burn}${holder ? `&holder=${holder}` : ''}`
+		);
+	/** The colour at the box's middle at [t] seconds, read off the init and piece 0 of [playlist]. */
+	async function colourAt(playlist: string, t: number[]) {
+		const names = piecesOf(playlist);
+		const init = await ask(pgs, '0', names[0]);
+		const first = await ask(pgs, '0', names[1]);
+		expect([init.status, first.status]).toEqual([200, 200]);
+		const out = join(work, `probe-burn-${t.join('-')}.mp4`);
+		writeFileSync(
+			out,
+			Buffer.concat([Buffer.from(await init.arrayBuffer()), Buffer.from(await first.arrayBuffer())])
+		);
+		try {
+			return t.map((at) => pixelAt(out, at, BOX.x + BOX.w / 2, BOX.y + BOX.h / 2));
+		} finally {
+			rmSync(out, { force: true });
+		}
+	}
+	const green = ([r, g, b]: number[]) => g > 200 && r < 60 && b < 60;
+
+	it('names the track in what the file holds, lists it as a subtitle as before, and no other file has one', async () => {
+		expect(
+			execFileSync('ffprobe', [
+				...['-v', 'error', '-select_streams', 's', '-show_entries', 'stream=codec_name'],
+				...['-of', 'csv=p=0', join(show, 'pgs.mkv')]
+			])
+				.toString()
+				.trim()
+				.split('\n')
+		).toEqual(['subrip', 'hdmv_pgs_subtitle']);
+		const q = (await streams.episodeStreams(pgs, false))!.servers[0].qualities[0];
+		expect(q.subtitles).toEqual([
+			{ lang: 'EN', src: `/api/anime/file/${pgs}/subtitle/0` },
+			{ lang: 'EN-2', src: `/api/anime/file/${pgs}/subtitle/1` }
+		]);
+		expect(q.holds?.burns).toEqual([1]);
+		expect(q.holds?.pictures?.map((p) => p.height)).toEqual([240]);
+		// As WebVTT, as at the base: the text track reads, the pictures are a 404
+		// (ffmpeg's "only possible from text to text or bitmap to bitmap"), and
+		// the player never asks it.
+		const vtt = async (n: number) => {
+			const url = new URL(`http://tsundoku.test/api/anime/file/${pgs}/subtitle/${n}`);
+			const event = {
+				params: { entry: String(pgs), n: String(n) },
+				cookies: { get: () => undefined },
+				url
+			};
+			try {
+				return (
+					await subtitleRoute.GET(event as unknown as Parameters<typeof subtitleRoute.GET>[0])
+				).status;
+			} catch (e) {
+				if (isHttpError(e)) return e.status;
+				throw e;
+			}
+		};
+		expect([await vtt(0), await vtt(1)]).toEqual([200, 404]);
+		for (const id of [two, hd, avc])
+			expect(
+				(await streams.episodeStreams(id, false))!.servers[0].qualities[0].holds?.burns,
+				String(id)
+			).toBeUndefined();
+		expect(repack.repackCopies()).toEqual([]);
+	});
+
+	it('draws it into the converted copy: green where a display set shows, the picture as it is where none does', async () => {
+		process.env.FFMPEG = COUNTED;
+		rmSync(RAN, { force: true });
+		const res = await askBurned();
+		expect(res.status).toBe(200);
+		const playlist = await res.text();
+		expect(piecesOf(playlist).every((n) => n.includes('.p240.b1.'))).toBe(true);
+		// Shown from 1 s to 3 s: at 2 s the box is the track's green, before it the test picture's.
+		const [before, shown] = await colourAt(playlist, [0.5, 2]);
+		expect(green(shown), String(shown)).toBe(true);
+		expect(green(before), String(before)).toBe(false);
+		const runs = readFileSync(RAN, 'utf8')
+			.split('\n')
+			.filter((l) => l.includes('hls_segment_filename'));
+		expect(runs).toHaveLength(1);
+		expect(runs[0]).toContain('[pic][0:s:1]overlay=eof_action=pass[drawn]');
+		expect(repack.repackCopies()).toMatchObject([{ entry: pgs, picture: 240, burn: 1 }]);
+		// The same height with nothing drawn is a copy of its own, and never green there.
+		await repack.stopRepacks();
+		const [plain] = await colourAt(
+			await (await ask(pgs, '0', undefined, undefined, '?picture=240')).text(),
+			[2]
+		);
+		expect(green(plain), String(plain)).toBe(false);
+	}, 40_000);
+
+	it('is a copy of its own, held and let go by its own address', async () => {
+		process.env.FFMPEG = SLOW;
+		const burned = piecesOf(await (await askBurned(1, 240, A)).text());
+		const plain = piecesOf(
+			await (await ask(pgs, '0', undefined, undefined, `?picture=240&holder=${A}`)).text()
+		);
+		expect(burned.some((n) => plain.includes(n))).toBe(false);
+		expect(
+			repack
+				.repackCopies()
+				.map((c) => c.burn)
+				.sort()
+		).toEqual([1, null]);
+		// The plain one's let-go leaves the burned one, and the burned one's stops it.
+		expect((await letGoOf(pgs, '0', `?picture=240&holder=${A}`)).status).toBe(204);
+		expect(repack.repackCopies().map((c) => c.burn)).toEqual([1]);
+		expect((await letGoOf(pgs, '0', `?picture=240&burn=1&holder=${A}`)).status).toBe(204);
+		expect(repack.repackCopies()).toEqual([]);
+		expect((await letGoOf(pgs, '0', `?picture=240&burn=x&holder=${A}`)).status).toBe(404);
+	}, 20_000);
+
+	it('answers 404 for a text track, one the file does not have, one written another way, or no converted picture, with nothing started', async () => {
+		for (const b of ['0', '2', '31', '32', '01', '-1', 'x', ''])
+			expect((await askBurned(b)).status, b).toBe(404);
+		expect((await ask(pgs, '0', undefined, undefined, '?burn=1')).status).toBe(404);
+		// A file with no such track at all.
+		expect((await ask(long, '0', undefined, undefined, '?picture=240&burn=0')).status).toBe(404);
+		const version = piecesOf(await (await askBurned()).text())[0].split('.')[0];
+		await repack.stopRepacks();
+		expect((await ask(pgs, '0', `${version}.p240.b0.0.m4s`)).status).toBe(404);
+		expect((await ask(pgs, '0', `${version}.p240.b2.init.mp4`)).status).toBe(404);
+		expect(repack.repackCopies()).toEqual([]);
+	});
+});
+
 describe('the copy’s routes', () => {
 	it('answer 404 for a hidden series’ episode with reveal off, playlist and piece alike, with nothing started', async () => {
 		// The hidden file's own pieces, by its own version: a name the guard alone refuses.
@@ -1493,6 +1726,91 @@ describe('the pure parts', () => {
 			'ab-cd.P720.1.m4s'
 		])
 			expect(repack.pieceName(bad), bad).toBeNull();
+	});
+
+	it('writes a drawn track into a converted copy’s address and names alone, after its height, and reads no other', () => {
+		expect(repack.copyRoute(4, 1, 'copy', 720, 2)).toBe(
+			'/api/anime/file/4/audio/1?picture=720&burn=2'
+		);
+		expect(repack.copyRoute(4, 1, 'aac', 720, 0)).toBe(
+			'/api/anime/file/4/audio/1?sound=aac&picture=720&burn=0'
+		);
+		// No picture converted, nothing drawn.
+		expect(repack.copyRoute(4, 1, 'copy', null, 2)).toBe('/api/anime/file/4/audio/1');
+		expect(repack.burnParam(null)).toBeNull();
+		for (const [raw, n] of [
+			['0', 0],
+			['9', 9],
+			['31', 31]
+		] as const)
+			expect(repack.burnParam(raw)).toBe(n);
+		for (const bad of ['', '32', '01', '-1', '1.0', 'b1', ' 1'])
+			expect(repack.burnParam(bad), bad).toBeUndefined();
+		const cuts = { starts: [0, 4], end: 6 };
+		const h = holderOf('7');
+		expect(piecesOf(repack.playlistOf(cuts, '/x', 'ab-cd', 'copy', h, 480, 3))).toEqual([
+			`ab-cd.p480.b3.${h}.init.mp4`,
+			`ab-cd.p480.b3.${h}.0.m4s`,
+			`ab-cd.p480.b3.${h}.1.m4s`
+		]);
+		expect(repack.pieceName(`ab-cd.aac.p480.b3.${h}.1.m4s`)).toEqual({
+			version: 'ab-cd',
+			sound: 'aac',
+			picture: 480,
+			burn: 3,
+			holder: h,
+			index: 1
+		});
+		expect(repack.pieceName('ab-cd.p480.b31.init.mp4')).toMatchObject({ burn: 31 });
+		for (const bad of [
+			'ab-cd.b3.1.m4s',
+			'ab-cd.b3.p480.1.m4s',
+			'ab-cd.p480.b32.1.m4s',
+			'ab-cd.p480.b03.1.m4s',
+			`ab-cd.p480.${h}.b3.1.m4s`,
+			'ab-cd.p480.B3.1.m4s'
+		])
+			expect(repack.pieceName(bad), bad).toBeNull();
+	});
+
+	it('draws a track after the tone-map and before the scale, onto the picture alone', () => {
+		const picture = {
+			encoder: 'libx264' as const,
+			height: 720,
+			width: 1920,
+			own: 1080,
+			tonemap: false,
+			threads: 5
+		};
+		const at = (flag: string, args: string[]) => args[args.indexOf(flag) + 1];
+		const drawn = convert.pictureArgs({ ...picture, burn: 2 }, 0, 0);
+		expect(drawn).not.toContain('-vf');
+		expect(at('-filter_complex', drawn)).toBe(
+			'[0:v:0]null[pic];[pic][0:s:2]overlay=eof_action=pass[drawn];' +
+				'[drawn]scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p[v]'
+		);
+		expect(at('-map', drawn)).toBe('[v]');
+		const toned = convert.pictureArgs({ ...picture, height: 1080, tonemap: true, burn: 0 }, 0, 0);
+		expect(at('-filter_complex', toned)).toMatch(
+			/^\[0:v:0\]zscale=t=linear:npl=100,.*,zscale=t=bt709:m=bt709:r=tv,null\[pic\];\[pic\]\[0:s:0\]overlay=eof_action=pass\[drawn\];\[drawn\]format=yuv420p\[v\]$/
+		);
+		// Nothing drawn: the filters as they were.
+		for (const burn of [undefined, null])
+			expect(at('-vf', convert.pictureArgs({ ...picture, burn }, 0, 0))).toBe(
+				'scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p'
+			);
+		// A run carries it, and the track's own clock is seeked with the picture.
+		const far = convert.convertArgs({
+			input: 'in.mkv',
+			picture: { ...picture, burn: 1 },
+			track: 0,
+			sound: ['-c:a', 'copy'],
+			dir: 'd',
+			index: 3,
+			start: 12
+		});
+		expect(far.indexOf('-ss')).toBeLessThan(far.indexOf('-i'));
+		expect(at('-filter_complex', far)).toContain('[pic][0:s:1]overlay');
 	});
 
 	it('converts at the file’s own height where it fits 1080p, else 1080, then each lower one of the ladder', () => {

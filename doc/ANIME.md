@@ -1573,6 +1573,46 @@ pure parts in `src/lib/library/anime-files.ts`).
       pickers see them all: the `picture` verdict's own copy then starts at
       the device's cap, and a stall steps down among the converted ones,
       then plays the file.
+  - **A subtitle track drawn as pictures** (`PICTURE_SUBTITLES` in
+    `repack.ts`; `burnOf`, `playsAs` in `src/lib/library/player.ts`): a
+    Blu-ray's PGS, a DVD's VobSub, DVB's and DivX's tracks are pictures, and
+    no WebVTT can carry them. ffmpeg refuses to write one as text ("only
+    possible from text to text or bitmap to bitmap"), so the subtitle route
+    answers 404 for one, as it did before, and the player draws nothing from
+    it. Such a track is drawn into a converted copy instead.
+    - **Named in what the file holds**: the answer's `holds.burns` lists each
+      such track by its place in the quality's subtitles (an embedded
+      track's place is its place among the file's subtitle streams), read
+      from the one ffprobe an open already runs, by codec name. A codec
+      that is neither text nor one of those (closed captions, ARIB) is left
+      as it was: ffmpeg cannot overlay it. There is no `burns` where no
+      picture can be converted. The track stays in SUBTITLES under its own
+      code, as before.
+    - **Choosing one attaches a converted copy with it drawn** (`?burn=<n>`
+      after `?picture=<height>` on the copy's address, `.b<n>` in its
+      pieces' names: a copy of its own, held and let go by that address).
+      Its picture is the file's own at the best height offered, tone-mapped
+      first where HDR, the track overlaid (`[0:v][0:s:<n>]overlay`), then
+      scaled (`pictureArgs` in `convert.ts`). That is so even for a file the
+      device decodes as it is: a copy is the only way the track is seen. Its
+      sound is copied where MediaSource takes it, AAC where not. A lower
+      quality draws it into its own copy. The player asks no WebVTT for it.
+      Choosing a text track or OFF after it attaches the file, or what plays
+      without it, again, at the same second (`setSub` asks `switchTrack`). A
+      track that is pictures picked by hand tries its copy again after one
+      failed, as a picked audio track does.
+    - **A choice carried, or the default, starts its encode**: the subtitle
+      choice is carried to the next episode as any is (`startTracks`), and
+      where none was made the device's language, else the first track, is
+      on. When that track is pictures, the next episode opens on its
+      converted copy, and the automatic pickers then see the lower
+      qualities as for any encode wanted. This is the reader's choice, or
+      the player's default, kept as it is for a text track: OFF or a text
+      track stops it.
+    - **Where no copy can be made or taken** (offline, after a copy failed,
+      no H.264 in this ffmpeg, a device that refuses the converted picture,
+      unknown codecs, a tab), the episode plays as it would without the
+      track, and the track is not drawn ("Limits").
   - **The copy** is the picture stream-copied with that one track into fMP4
     HLS pieces, nothing encoded (`copyArgs`), made by one ffmpeg when its
     playlist is first asked for. The playlist is tsundoku's own, written
@@ -2195,6 +2235,17 @@ the fixture clip).
   encoding that is neither UTF-8, UTF-16 nor Windows-1252 is read
   wrongly. Each ask of a subtitle runs one ffprobe on the episode to
   count its own tracks.
+- **A subtitle track that is pictures is drawn only into a converted copy**:
+  offline, after a copy failed, where this ffmpeg makes no H.264, where the
+  device refuses the converted picture, and in a tab, it is not drawn at all.
+  Each pick of one costs an encode, at the file's own height, even for a file
+  the device decodes. A restart (a far seek) loses a line on screen across
+  it: with the seek before the input, a display set shown before the
+  restart point is not drawn until the next one, as a clip's in point loses
+  it ([`HIGHLIGHTS.md`](HIGHLIGHTS.md)). The browser's own
+  picture-in-picture `<track>` still asks the track as WebVTT and gets a 404,
+  which draws nothing (the converted picture carries the line into PiP
+  anyway).
 - **Offline, a sound the device cannot decode plays silent**: the device
   keeps the file alone, and only the workstation makes a converted copy.
 - **The device's answers under test are Chromium's alone**: the browse

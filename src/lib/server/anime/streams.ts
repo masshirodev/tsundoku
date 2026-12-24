@@ -21,6 +21,7 @@ import {
 	containerType,
 	copyRoute,
 	MOST_CHANNELS,
+	PICTURE_SUBTITLES,
 	type ProbedStream
 } from './repack.ts';
 import { pictureHeights } from './convert.ts';
@@ -542,11 +543,16 @@ export function episodeFile(entryId: number): string | null {
 	}
 }
 
-/** What `fileTracks` reads of a file's codecs, before the copies' addresses are written. */
+/**
+ * What `fileTracks` reads of a file's codecs, before the copies' addresses are
+ * written; [drawn], its subtitle tracks that are pictures (`PICTURE_SUBTITLES`),
+ * by their place among its subtitle streams.
+ */
 type FileCodecs = {
 	type: string | null;
 	video: string | null;
 	audio: { codec: string | null; channels: number | null }[];
+	drawn: number[];
 };
 
 /**
@@ -620,7 +626,10 @@ async function fileTracks(path: string): Promise<{
 						.map((s) => ({
 							codec: codecString(s),
 							channels: Number.isInteger(s.channels) ? s.channels! : null
-						}))
+						})),
+					drawn: streams
+						.filter((s) => s.codec_type === 'subtitle')
+						.flatMap((s, i) => (PICTURE_SUBTITLES.has(s.codec_name ?? '') ? [i] : []))
 				}
 			: null
 	};
@@ -630,7 +639,9 @@ async function fileTracks(path: string): Promise<{
  * What the file holds, with each track's copies written by the server; and
  * the heights its picture can be converted at, each with its tracks' copies
  * at that height and the codec the device is asked about (doc/ANIME.md, "A
- * picture the device cannot take"). Named without asking whether this ffmpeg
+ * picture the device cannot take"); and the subtitle tracks that are
+ * pictures, which only a converted picture can draw (doc/ANIME.md, "A
+ * subtitle track drawn as pictures"). Named without asking whether this ffmpeg
  * has an H.264 encoder: the answer starts nothing, and the playlist's ask
  * finds out (a 502 where it has none, which the player takes as a copy that
  * failed).
@@ -659,7 +670,9 @@ function holdsOf(
 			copy: copyOf(a.channels, i, null),
 			aac: copyRoute(entryId, i, 'aac')
 		})),
-		...(pictures.length ? { pictures } : {})
+		...(pictures.length ? { pictures } : {}),
+		// Drawn only into a converted picture: none where none can be made.
+		...(pictures.length && codecs.drawn.length ? { burns: codecs.drawn } : {})
 	};
 }
 

@@ -38,6 +38,8 @@ import {
 	startTracks,
 	whatPlays,
 	playsAs,
+	burnOf,
+	burnedSrc,
 	deviceDecodes,
 	type Decodes,
 	type FileHolds,
@@ -997,6 +999,184 @@ describe('how a downloaded file plays on this device', () => {
 				...(encoded !== undefined ? { encoded } : {})
 			});
 		}
+	});
+
+	describe('a subtitle track that is pictures, drawn into a converted copy', () => {
+		const pat = (n: number, h: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=${h}`;
+		const ladder = (h: number) => ({
+			height: h,
+			codec: 'avc1.64002A',
+			audio: [
+				{ copy: pat(0, h), aac: pat(0, h, true) },
+				{ copy: pat(1, h), aac: pat(1, h, true) }
+			]
+		});
+		/** An English SRT, then a PGS track: the second is drawn, the first read as WebVTT. */
+		const subtitles = [
+			{ lang: 'EN', src: '/api/anime/file/7/subtitle/0' },
+			{ lang: 'EN-2', src: '/api/anime/file/7/subtitle/1' }
+		];
+		const withPgs = {
+			...marked,
+			subtitles,
+			holds: { ...holds, pictures: [ladder(1080), ladder(720)], burns: [1] }
+		};
+		const taken = (d: Decodes, picture = true): Decodes => ({ ...d, copy: { ...d.copy, picture } });
+		const hevc: Decodes = {
+			file: { video: false, audio: [false, false] },
+			copy: { video: false, audio: [false, true], aac: true, picture: true }
+		};
+		const burned = (src: string, heard = 'JA', encoded = 1080): Plays => ({
+			src: `${src}&burn=1`,
+			hls: true,
+			heard,
+			verdict: 'burn',
+			encoded
+		});
+
+		it('names the chosen track where it is one, and writes its address after the height', () => {
+			expect(burnOf(withPgs, 'EN-2')).toBe(1);
+			for (const lang of ['EN', null, 'FR']) expect(burnOf(withPgs, lang), String(lang)).toBeNull();
+			expect(burnOf({ subtitles }, 'EN-2')).toBeNull();
+			expect(burnOf({ ...withPgs, holds }, 'EN-2')).toBeNull();
+			expect(burnedSrc(pat(0, 720), 1)).toBe('/api/anime/file/7/audio/0?picture=720&burn=1');
+			expect(burnedSrc(pat(1, 480, true), 0)).toBe(
+				'/api/anime/file/7/audio/1?sound=aac&picture=480&burn=0'
+			);
+		});
+
+		it('is the whole table: the converted copy at the best height whatever the device takes of the file, else as before, undrawn', () => {
+			const rows: [
+				string,
+				typeof withPgs,
+				string | null,
+				boolean,
+				Decodes | null,
+				number | null,
+				Plays
+			][] = [
+				// A file that plays as it is still converts: a copy is the only way the track is seen.
+				['decodable, its own track', withPgs, 'JA', true, taken(all), 1, burned(pat(0, 1080))],
+				[
+					'decodable, another track',
+					withPgs,
+					'EN',
+					true,
+					taken(all),
+					1,
+					burned(pat(1, 1080), 'EN')
+				],
+				['AC-3 refused', withPgs, 'JA', true, taken(noAc3), 1, burned(pat(0, 1080, true))],
+				['no choice', withPgs, null, true, taken(noAc3), 1, burned(pat(0, 1080, true))],
+				['a picture no copy takes', withPgs, 'JA', true, hevc, 1, burned(pat(0, 1080, true))],
+				// Nothing to draw: as before.
+				['no track drawn', withPgs, 'JA', true, taken(all), null, plays(FILE, 'file')],
+				['a text track named', withPgs, 'JA', true, taken(all), 0, plays(FILE, 'file')],
+				// No copy to draw it into: as before, the track undrawn.
+				['offline', withPgs, 'JA', false, taken(all), 1, plays(FILE, 'file')],
+				[
+					'the converted picture refused',
+					withPgs,
+					'JA',
+					true,
+					taken(all, false),
+					1,
+					plays(FILE, 'file')
+				],
+				['nothing asked yet', withPgs, 'JA', true, null, 1, plays(FILE, 'file')],
+				[
+					'no picture offered',
+					{ ...withPgs, holds: { ...withPgs.holds, pictures: [] } },
+					'JA',
+					true,
+					taken(all),
+					1,
+					plays(FILE, 'file')
+				],
+				[
+					'no AAC, AC-3 refused',
+					withPgs,
+					'JA',
+					true,
+					taken(device([true, [false, true]], [true, [false, true]], false)),
+					1,
+					plays(FILE, 'file')
+				],
+				// A picture no copy takes, undrawn: converted as it was.
+				[
+					'a picture no copy takes, the converted one refused',
+					withPgs,
+					'JA',
+					true,
+					{ ...hevc, copy: { ...hevc.copy, picture: false } },
+					1,
+					plays(FILE, 'picture')
+				]
+			];
+			for (const [name, q, chosen, copies, decodes, burn, want] of rows) {
+				expect(playsAs(q, chosen, copies, decodes, burn), name).toEqual(want);
+				const { src, hls, heard, encoded } = want;
+				expect(whatPlays(q, chosen, copies, decodes, burn), name).toEqual({
+					src,
+					hls,
+					heard,
+					...(encoded !== undefined ? { encoded } : {})
+				});
+			}
+		});
+
+		it('draws it into a lower quality’s copy too, and plays the file undrawn where that copy is out of reach', () => {
+			const lower = {
+				...withPgs,
+				src: pat(0, 720),
+				audio: [
+					{ lang: 'JA', src: pat(0, 720) },
+					{ lang: 'EN', src: pat(1, 720) }
+				],
+				picture: 720,
+				from: FILE
+			};
+			expect(playsAs(lower, 'JA', true, taken(all), 1)).toEqual({
+				...burned(pat(0, 720), 'JA', 720),
+				verdict: 'copy'
+			});
+			expect(playsAs(lower, 'JA', true, taken(noAc3), 1)).toEqual({
+				...burned(pat(0, 720, true), 'JA', 720),
+				verdict: 'aac'
+			});
+			expect(playsAs(lower, 'JA', true, taken(all), null).src).toBe(pat(0, 720));
+			expect(playsAs(lower, 'JA', true, taken(all), 0).src).toBe(pat(0, 720));
+			expect(playsAs(lower, 'JA', false, taken(all), 1)).toEqual(plays(FILE, 'file'));
+		});
+
+		it('starts the next episode drawn where the track carried to it is one: the reader’s choice starts its encode', () => {
+			// Chosen on one episode, carried as the series' choice to the next.
+			const start = startTracks({
+				audio: ['JA', 'EN'],
+				subs: ['EN', 'EN-2'],
+				series: { subs: 'EN-2' },
+				defaults: {},
+				last: {},
+				device: 'EN'
+			});
+			expect(start.subs).toBe('EN-2');
+			const burn = burnOf(withPgs, start.subs);
+			expect(burn).toBe(1);
+			expect(whatPlays(withPgs, start.audio, true, taken(all), burn)).toEqual({
+				src: `${pat(0, 1080)}&burn=1`,
+				hls: true,
+				heard: 'JA',
+				encoded: 1080
+			});
+			// The same choice on an episode whose EN-2 is text: read as WebVTT, nothing encoded.
+			const text = { ...withPgs, holds: { ...withPgs.holds, burns: [] } };
+			expect(whatPlays(text, start.audio, true, taken(all), burnOf(text, start.subs))).toEqual({
+				src: FILE,
+				hls: false,
+				heard: 'JA'
+			});
+		});
 	});
 
 	it('leaves a stream as it is, whatever the device says', () => {

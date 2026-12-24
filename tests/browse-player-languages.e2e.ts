@@ -1098,8 +1098,9 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 
 		/**
 		 * The copies' playlists asked for of [id] (GETs: a let-go is a DELETE),
-		 * each as its track and sound, and the height its picture is converted
-		 * at where it is: a picture this browser takes is never converted.
+		 * each as its track and sound, the height its picture is converted at
+		 * where it is (a picture this browser takes is never converted), and the
+		 * subtitle track drawn into it where one is.
 		 */
 		const listsAsked = (asked: URL[], id: number) =>
 			asked
@@ -1107,7 +1108,8 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				.map(
 					(u) =>
 						`${u.pathname.split('/').at(-1)} ${u.searchParams.get('sound') ?? 'copy'}` +
-						(u.searchParams.has('picture') ? ` p${u.searchParams.get('picture')}` : '')
+						(u.searchParams.has('picture') ? ` p${u.searchParams.get('picture')}` : '') +
+						(u.searchParams.has('burn') ? ` b${u.searchParams.get('burn')}` : '')
 				);
 		/**
 		 * The ffmpeg children of [pid] writing a copy (into the data folder's
@@ -1959,6 +1961,225 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				expect(copiesAsked(asked)).toEqual([]);
 				expect(writers()).toEqual([]);
 				await release();
+			});
+		});
+
+		test.describe('a subtitle track that is pictures, drawn into a converted copy', () => {
+			let drawn = 0;
+			let pid = 0;
+			/** The box the PGS track draws, on a 640x360 picture: opaque green. */
+			const BOX = { x: 40, y: 280, w: 560, h: 40 };
+
+			/**
+			 * A PGS (`.sup`) stream written by hand, as no ffmpeg encodes one: [BOX]
+			 * in one opaque green, shown over each [on, off) span. Each display set
+			 * is its segments, PCS, WDS, PDS, ODS and END; one with an empty PCS
+			 * clears it, and one at 0 keeps the track's clock where it is (an
+			 * input's clock starts at its first time).
+			 */
+			function sup(W: number, H: number, spans: [number, number][]): Buffer {
+				const seg = (at: number, kind: number, body: Buffer) => {
+					const head = Buffer.alloc(13);
+					const t = Math.round(at * 90000);
+					head.write('PG', 0, 'latin1');
+					head.writeUInt32BE(t, 2);
+					head.writeUInt32BE(t, 6);
+					head.writeUInt8(kind, 10);
+					head.writeUInt16BE(body.length, 11);
+					return Buffer.concat([head, body]);
+				};
+				const u16 = (...v: number[]) => Buffer.from(v.flatMap((n) => [n >> 8, n & 255]));
+				const window = Buffer.concat([Buffer.from([1, 0]), u16(BOX.x, BOX.y, BOX.w, BOX.h)]);
+				let n = 0;
+				const clear = (at: number) => [
+					seg(
+						at,
+						0x16,
+						Buffer.concat([u16(W, H), Buffer.from([0x10]), u16(n++), Buffer.from([0, 0, 0, 0])])
+					),
+					seg(at, 0x17, window),
+					seg(at, 0x80, Buffer.alloc(0))
+				];
+				const out: Buffer[] = clear(0);
+				for (const [on, off] of spans) {
+					const pcs = Buffer.concat([
+						u16(W, H),
+						Buffer.from([0x10]),
+						u16(n++),
+						Buffer.from([0x80, 0, 0, 1]),
+						u16(0),
+						Buffer.from([0, 0]),
+						u16(BOX.x, BOX.y)
+					]);
+					// Palette entry 1: Y 145, Cr 34, Cb 54, opaque, a pure green.
+					const pds = Buffer.from([0, 0, 1, 145, 34, 54, 255]);
+					const line = Buffer.concat([
+						Buffer.from([0]),
+						u16(0xc000 | BOX.w),
+						Buffer.from([1, 0, 0])
+					]);
+					const data = Buffer.concat(Array.from({ length: BOX.h }, () => line));
+					const size = data.length + 4;
+					const ods = Buffer.concat([
+						u16(0),
+						Buffer.from([0, 0xc0, (size >> 16) & 255, (size >> 8) & 255, size & 255]),
+						u16(BOX.w, BOX.h),
+						data
+					]);
+					out.push(
+						seg(on, 0x16, pcs),
+						seg(on, 0x17, window),
+						seg(on, 0x14, pds),
+						seg(on, 0x15, ods),
+						seg(on, 0x80, Buffer.alloc(0)),
+						...clear(off)
+					);
+				}
+				return Buffer.concat(out);
+			}
+
+			test.beforeAll(async () => {
+				test.setTimeout(120_000);
+				const parts = join(work, 'parts');
+				const own = join(work, 'library', 'anime', 'Drawn Subtitles');
+				mkdirSync(own, { recursive: true });
+				const { writeFileSync } = await import('node:fs');
+				const ffmpeg = (...args: string[]) =>
+					execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args]);
+				// A flat grey picture, so the box's green is the track's alone; then an
+				// English SRT, the first subtitle, and the PGS track, the second.
+				writeFileSync(join(parts, 'drawn.sup'), sup(640, 360, [[0.5, 60]]));
+				writeFileSync(
+					join(parts, 'drawn.srt'),
+					'1\n00:00:00,000 --> 00:01:00,000\nA line read as text\n'
+				);
+				ffmpeg(
+					...['-f', 'lavfi', '-i', 'color=c=0x606060:size=640x360:rate=24:duration=60'],
+					...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=60'],
+					...['-i', join(parts, 'drawn.srt'), '-i', join(parts, 'drawn.sup')],
+					...['-map', '0:v', '-map', '1:a', '-map', '2:s', '-map', '3:s'],
+					...['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '200k', '-g', '48'],
+					...['-c:a', 'libopus', '-c:s:0', 'srt', '-c:s:1', 'copy'],
+					...['-metadata:s:a:0', 'language=jpn', '-metadata:s:s:0', 'language=eng'],
+					...['-metadata:s:s:1', 'language=eng', join(own, 'drawn.mkv')]
+				);
+				const db = new Database(join(work, 'library.sqlite'));
+				try {
+					const root = (
+						db.prepare(`SELECT id FROM roots WHERE name = 'Made'`).get() as { id: number }
+					).id;
+					const s = Number(
+						db
+							.prepare(
+								`INSERT INTO series (root_id, title, kind, hue, added_at, path, origin_key, source)
+								VALUES (?, 'Drawn Subtitles', 'anime', 200, ?, ?, 'aniyomi:7000:/show/drawn-subtitles', 'Made Up Source')`
+							)
+							.run(root, Date.now(), own).lastInsertRowid
+					);
+					drawn = Number(
+						db
+							.prepare(
+								`INSERT INTO entries (series_id, position, label, title, added_at, available, file, source_url, season, episode_number, duration_s)
+								VALUES (?, 1, 'Ep. 1', '', 0, 1, 'drawn.mkv', '/ep/drawn-subtitles/1', 1, 1, 60)`
+							)
+							.run(s).lastInsertRowid
+					);
+				} finally {
+					db.close();
+				}
+				pid = preview!.pid!;
+			});
+
+			const writers = () => copyRunsOf(pid);
+			test.afterEach(async ({ page }) => {
+				await page.goto('about:blank');
+				await expect.poll(writers, { timeout: 10_000 }).toEqual([]);
+			});
+
+			/** The colour the element shows at the box's middle, read off a canvas. */
+			const boxColour = (page: Page) =>
+				page.evaluate(
+					({ x, y }) => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						const c = document.createElement('canvas');
+						c.width = v.videoWidth;
+						c.height = v.videoHeight;
+						const g = c.getContext('2d')!;
+						g.drawImage(v, 0, 0);
+						return [...g.getImageData(x, y, 1, 1).data.slice(0, 3)];
+					},
+					{ x: BOX.x + BOX.w / 2, y: BOX.y + BOX.h / 2 }
+				);
+			const green = ([r, g, b]: number[]) => g > 200 && r < 60 && b < 60;
+			/** A subtitle track pressed in the sheet's SUBTITLES row, by its code. */
+			async function subtitle(page: Page, code: string) {
+				await page.mouse.move(120, 120);
+				await page.mouse.move(640, 300 + Math.random() * 10);
+				await player(page).locator('.cells .grow').click();
+				const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+				await expect(sheet).toBeVisible();
+				const subs = sheet.getByRole('group', { name: 'Subtitles' }).getByRole('button');
+				await expect(subs).toHaveText(['OFF', 'EN', 'EN-2']);
+				await subs.filter({ hasText: new RegExp(`^${code}$`) }).click();
+				await sheet.getByRole('button', { name: 'Close' }).click();
+				await expect(sheet).toBeHidden();
+			}
+
+			test('picking it attaches the converted copy with it drawn, at the same second, and no WebVTT is asked; the text track again plays the file', async ({
+				page
+			}) => {
+				test.setTimeout(120_000);
+				const asked: URL[] = [];
+				/** The player's own reads of a track as WebVTT: its fetch, not the PiP `<track>`'s. */
+				const fetched: string[] = [];
+				page.on('request', (r) => {
+					if (r.method() !== 'GET') return;
+					asked.push(new URL(r.url()));
+					if (r.resourceType() === 'fetch') fetched.push(new URL(r.url()).pathname);
+				});
+				const vtt = (n: number) =>
+					fetched.filter((p) => p === `/api/anime/file/${drawn}/subtitle/${n}`).length;
+				await page.goto(`/read/${drawn}?t=10`);
+				// EN, the text track: the file plays as it is, its line read as WebVTT. Picked
+				// here, not left to the default: an earlier case's OFF is the last choice made.
+				await expect
+					.poll(async () => (await state(page)).src, { timeout: 30_000 })
+					.toBe(`${base}/api/anime/file/${drawn}`);
+				await expect
+					.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+					.toBeGreaterThanOrEqual(2);
+				await press(page);
+				await subtitle(page, 'EN');
+				await expect(page.locator('.player .subs .line')).toHaveText('A line read as text');
+				expect(green(await boxColour(page))).toBe(false);
+				expect(listsAsked(asked, drawn)).toEqual([]);
+				const read = vtt(0);
+				expect(read).toBeGreaterThan(0);
+				// EN-2, the pictures: the copy at the file's own height with the track drawn.
+				const at = (await state(page)).at;
+				await landing(page);
+				await subtitle(page, 'EN-2');
+				const there = await landed(page);
+				expect(there - at).toBeGreaterThanOrEqual(-0.25);
+				expect(there - at).toBeLessThan(1);
+				expect(listsAsked(asked, drawn)).toEqual(['0 copy p360 b1']);
+				expect((await state(page)).src).toMatch(/^blob:/);
+				await expect.poll(async () => green(await boxColour(page)), { timeout: 15_000 }).toBe(true);
+				await expect(page.locator('.player .subs')).toHaveCount(0);
+				expect(vtt(1)).toBe(0);
+				expect(writers()).toHaveLength(1);
+				// EN again: the file at the same second, its copy let go and its encode stopped.
+				const back = (await state(page)).at;
+				await landing(page);
+				await subtitle(page, 'EN');
+				const again = await landed(page);
+				expect(again - back).toBeGreaterThanOrEqual(-0.25);
+				expect(again - back).toBeLessThan(1);
+				expect((await state(page)).src).toBe(`${base}/api/anime/file/${drawn}`);
+				await expect(page.locator('.player .subs .line')).toHaveText('A line read as text');
+				await expect.poll(writers, { timeout: 5_000 }).toEqual([]);
+				expect(vtt(0)).toBeGreaterThan(read);
+				expect(vtt(1)).toBe(0);
 			});
 		});
 	});

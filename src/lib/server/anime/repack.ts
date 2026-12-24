@@ -39,8 +39,10 @@ import { convertArgs, isHdr, pictureHeights, trialArgs } from './convert.ts';
  * cannot take the file's picture even in a copy: convert.ts) has pieces of
  * its own, on forced key frames every `PIECE_S`, and is written by runs, not
  * one ffmpeg: a piece far ahead of every run, or behind where one started and
- * not written, starts a run there (`serveConverted`). A plain or a sound copy
- * keeps one ffmpeg writing from the start.
+ * not written, starts a run there (`serveConverted`). With `&burn=<n>` its
+ * picture has subtitle track n, one that is pictures (`PICTURE_SUBTITLES`),
+ * drawn in: a copy of its own. A plain or a sound copy keeps one ffmpeg
+ * writing from the start.
  *
  * Nothing here runs at import: the web build stubs every Node built-in to
  * throw when called (web/node-stubs.js), and a tab never asks for a copy.
@@ -81,17 +83,21 @@ export type Sound = 'copy' | 'aac';
 /**
  * A track's copy, as the player is told of it: its playlist. [picture]: the
  * height its picture is encoded at, for a converted copy; absent, the picture
- * is copied. The query's order is fixed, so one copy has one address.
+ * is copied. [burn]: a converted copy's picture-based subtitle track drawn
+ * into it, by its place among the subtitle streams. The query's order is
+ * fixed, so one copy has one address.
  */
 export const copyRoute = (
 	entry: number,
 	track: number,
 	sound: Sound = 'copy',
-	picture: number | null = null
+	picture: number | null = null,
+	burn: number | null = null
 ) => {
 	const q = [
 		...(sound === 'aac' ? ['sound=aac'] : []),
-		...(picture !== null ? [`picture=${picture}`] : [])
+		...(picture !== null ? [`picture=${picture}`] : []),
+		...(picture !== null && burn !== null ? [`burn=${burn}`] : [])
 	];
 	return `/api/anime/file/${entry}/audio/${track}${q.length ? `?${q.join('&')}` : ''}`;
 };
@@ -117,6 +123,29 @@ export const soundParam = (raw: string | null): Sound | null =>
  */
 export const pictureParam = (raw: string | null): number | null | undefined =>
 	raw === null ? null : /^[1-9]\d{1,3}$/.test(raw) ? Number(raw) : undefined;
+
+/**
+ * The playlist's `?burn=`, as it came: absent is no track drawn (null), a
+ * subtitle stream's place `0` to `31` the track drawn in, anything else
+ * undefined, a 404. Only a converted copy draws one: whether the file has
+ * such a track is the playlist's to say.
+ */
+export const burnParam = (raw: string | null): number | null | undefined =>
+	raw === null ? null : /^(0|[1-9]|[12]\d|3[01])$/.test(raw) ? Number(raw) : undefined;
+
+/**
+ * The subtitle codecs drawn as pictures, which ffmpeg overlays onto a picture
+ * (its `sub2video`) and never reads as text: Blu-ray's PGS, DVD's VobSub,
+ * DVB's and DivX's. Named, not "anything not text" as the clip's export
+ * decides: a codec that is neither (closed captions, ARIB) cannot be
+ * overlaid, and its encode would fail.
+ */
+export const PICTURE_SUBTITLES: ReadonlySet<string> = new Set([
+	'hdmv_pgs_subtitle',
+	'dvd_subtitle',
+	'dvb_subtitle',
+	'xsub'
+]);
 
 /**
  * A file's version: its size and its time, as the file route's etag says it.
@@ -204,9 +233,11 @@ export function playlistOf(
 	version: string,
 	sound: Sound = 'copy',
 	holder?: string,
-	picture: number | null = null
+	picture: number | null = null,
+	burn: number | null = null
 ): string {
-	const named = `${base}/${version}${sound === 'aac' ? '.aac' : ''}${picture !== null ? `.p${picture}` : ''}${holder ? `.${holder}` : ''}`;
+	const drawn = picture !== null ? `.p${picture}${burn !== null ? `.b${burn}` : ''}` : '';
+	const named = `${base}/${version}${sound === 'aac' ? '.aac' : ''}${drawn}${holder ? `.${holder}` : ''}`;
 	const lengths = pieceLengths(cuts);
 	let longest = 1;
 	for (const l of lengths) longest = Math.max(longest, l);
@@ -230,19 +261,21 @@ export const trackParam = (raw: string): number | null =>
 
 /**
  * A piece's name as the playlist writes it: the file's version, `.aac` for a
- * copy whose sound is converted, `.p<height>` for one whose picture is,
- * `.<holder>` for the player that asked, then `init.mp4` or `<n>.m4s`.
+ * copy whose sound is converted, `.p<height>` for one whose picture is, and
+ * after it `.b<n>` for one with subtitle track n drawn in, `.<holder>` for
+ * the player that asked, then `init.mp4` or `<n>.m4s`.
  */
 export type PieceName = {
 	version: string;
 	sound: Sound;
 	picture?: number;
+	burn?: number;
 	holder?: string;
 	index: number | 'init';
 };
 export function pieceName(raw: string): PieceName | null {
 	const m =
-		/^([0-9a-z]{1,14}-[0-9a-z]{1,14})(\.aac)?(?:\.p([1-9]\d{1,3}))?(?:\.([0-9a-f]{32}))?\.(?:(init)\.mp4|(0|[1-9]\d{0,5})\.m4s)$/.exec(
+		/^([0-9a-z]{1,14}-[0-9a-z]{1,14})(\.aac)?(?:\.p([1-9]\d{1,3})(?:\.b(0|[1-9]|[12]\d|3[01]))?)?(?:\.([0-9a-f]{32}))?\.(?:(init)\.mp4|(0|[1-9]\d{0,5})\.m4s)$/.exec(
 			raw
 		);
 	if (!m) return null;
@@ -250,8 +283,9 @@ export function pieceName(raw: string): PieceName | null {
 		version: m[1],
 		sound: m[2] ? 'aac' : 'copy',
 		...(m[3] ? { picture: Number(m[3]) } : {}),
-		...(m[4] ? { holder: m[4] } : {}),
-		index: m[5] ? 'init' : Number(m[6])
+		...(m[4] ? { burn: Number(m[4]) } : {}),
+		...(m[5] ? { holder: m[5] } : {}),
+		index: m[6] ? 'init' : Number(m[7])
 	};
 }
 
@@ -390,9 +424,11 @@ export const MOST_CHANNELS = 6;
 /**
  * What a copy needs to know of its file: each audio track's channels (null
  * where unread), and where the pieces fall; for a converted copy, its own
- * cuts ([grid]), the picture's size, and its transfer, which says whether it
- * is HDR (tone-mapped in the copy). Read when a copy is asked for, never by
- * the file's answer, which acts on no colour.
+ * cuts ([grid]), the picture's size, its transfer, which says whether it
+ * is HDR (tone-mapped in the copy), and [drawn], the subtitle streams' places
+ * whose tracks are pictures (`PICTURE_SUBTITLES`), the only ones it draws in.
+ * Read when a copy is asked for, never by the file's answer, which acts on
+ * no colour.
  */
 export type FileFacts = {
 	audio: number;
@@ -402,6 +438,7 @@ export type FileFacts = {
 	width: number | null;
 	height: number | null;
 	transfer: string | null;
+	drawn: number[];
 };
 
 /** One read per file version: an episode's open, picture and size asks never wait on it. */
@@ -443,7 +480,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				'-v',
 				'error',
 				'-show_entries',
-				'stream=codec_type,channels,width,height,color_transfer:format=start_time',
+				'stream=codec_type,codec_name,channels,width,height,color_transfer:format=start_time',
 				'-of',
 				'json',
 				path
@@ -451,6 +488,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 		) as {
 			streams?: {
 				codec_type?: string;
+				codec_name?: string;
 				channels?: number;
 				width?: number;
 				height?: number;
@@ -486,7 +524,10 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 			grid: gridOf(packets, from),
 			width: picture?.width ?? null,
 			height: picture?.height ?? null,
-			transfer: picture?.color_transfer ?? null
+			transfer: picture?.color_transfer ?? null,
+			drawn: (head.streams ?? [])
+				.filter((s) => s.codec_type === 'subtitle')
+				.flatMap((s, i) => (PICTURE_SUBTITLES.has(s.codec_name ?? '') ? [i] : []))
 		};
 	})();
 	facts.set(key, read);
@@ -584,6 +625,8 @@ export type Copy = {
 	sound: Sound;
 	/** The height its picture is encoded at, for a converted copy; null for a copy of the picture as it is. */
 	picture: number | null;
+	/** A converted copy's picture-based subtitle track drawn in, by its place among the subtitle streams; null for none. */
+	burn: number | null;
 	/** Its pieces: a folder of its own each run, so a copy started again never meets the old one's removal. */
 	dir: string;
 	/** The ffmpeg writing it, until it ends. A converted copy's are its runs'. */
@@ -606,7 +649,14 @@ export type Copy = {
 
 /** A converted copy's own state (`serveConverted`). */
 type Converted = {
-	input: { encoder: H264; tonemap: boolean; width: number; own: number; channels: number | null };
+	input: {
+		encoder: H264;
+		tonemap: boolean;
+		width: number;
+		own: number;
+		channels: number | null;
+		burn: number | null;
+	};
 	grid: Cuts;
 	runs: Run[];
 	/** The init every run writes (measured byte-equal), read once the first run's first piece is whole. */
@@ -636,7 +686,8 @@ type Run = {
 };
 
 /**
- * The copies, by entry, file version, track, sound and picture: one each,
+ * The copies, by entry, file version, track, sound, picture and the track
+ * drawn in: one each,
  * however many requests ask at once (the map is written before anything is
  * awaited).
  */
@@ -656,7 +707,9 @@ const keyOf = (c: {
 	track: number;
 	sound: Sound;
 	picture: number | null;
-}) => `${c.entry}:${c.version}:${c.track}:${c.sound}:${c.picture ?? 'as-is'}`;
+	burn: number | null;
+}) =>
+	`${c.entry}:${c.version}:${c.track}:${c.sound}:${c.picture ?? 'as-is'}${c.burn !== null ? `:b${c.burn}` : ''}`;
 
 /** Where the pieces go: the data folder's own, never the library (a scan reads it) and never tmpdir (RAM on many servers). */
 export const repackRoot = () => join(dataPaths().home, 'repack');
@@ -728,8 +781,8 @@ function stopCopy(c: Copy): Promise<void> {
  * entry's file goes first, and past `KEPT_COPIES` (of any sound or picture)
  * the least recently asked. [channels]: the track's, for a converted copy's
  * downmix. [converted]: for a copy whose picture is encoded at [picture],
- * how; such a copy starts no ffmpeg here: its pieces' asks start its runs
- * (`serveConverted`).
+ * how (and the subtitle track drawn in, [burn], its own copy); such a copy
+ * starts no ffmpeg here: its pieces' asks start its runs (`serveConverted`).
  */
 export function copyFor(o: {
 	entry: number;
@@ -748,7 +801,9 @@ export function copyFor(o: {
 		if (c.entry === o.entry && c.version !== o.version) void stopCopy(c);
 	const sound = o.sound ?? 'copy';
 	const picture = o.picture ?? null;
-	const key = keyOf({ ...o, sound, picture });
+	// Only a converted copy draws a track: its input says which.
+	const burn = picture !== null ? (o.converted?.input.burn ?? null) : null;
+	const key = keyOf({ ...o, sound, picture, burn });
 	const had = copies.get(key);
 	if (had) {
 		had.askedAt = now;
@@ -759,7 +814,7 @@ export function copyFor(o: {
 	while (kept.length >= KEPT_COPIES) void stopCopy(kept.shift()!);
 	const dir = join(
 		repackRoot(),
-		`${o.entry}-${o.version}-${o.track}-${sound}${picture !== null ? `-p${picture}` : ''}-${++runs}`
+		`${o.entry}-${o.version}-${o.track}-${sound}${picture !== null ? `-p${picture}` : ''}${burn !== null ? `-b${burn}` : ''}-${++runs}`
 	);
 	let ended!: () => void;
 	const c: Copy = {
@@ -769,6 +824,7 @@ export function copyFor(o: {
 		track: o.track,
 		sound,
 		picture,
+		burn,
 		dir,
 		child: null,
 		pid: null,
@@ -985,7 +1041,8 @@ function startRun(c: Copy, index: number, who: string, now: number): Run | null 
 					height: c.picture!,
 					width: input.width,
 					own: input.own,
-					tonemap: input.tonemap
+					tonemap: input.tonemap,
+					burn: input.burn
 				},
 				track: c.track,
 				sound: soundArgs(c.sound, input.channels),
@@ -1135,7 +1192,7 @@ export async function sweepRepacks(now = Date.now()): Promise<void> {
 }
 
 /**
- * A player let go of its copy of [track] with its [sound] and [picture] (it
+ * A player let go of its copy of [track] with its [sound], [picture] and [burn] (it
  * left, or attached something else): its hold is dropped, and a copy nobody
  * holds any more is stopped by its child, its pieces with it. Another tab
  * holding the same copy keeps it; a converted copy's run that only this
@@ -1147,12 +1204,19 @@ export async function letGo(
 	track: number,
 	sound: Sound,
 	holder: string,
-	picture: number | null = null
+	picture: number | null = null,
+	burn: number | null = null
 ): Promise<void> {
 	const freed: Copy[] = [];
 	const given: Run[] = [];
 	for (const c of copies.values()) {
-		if (c.entry !== entry || c.track !== track || c.sound !== sound || c.picture !== picture)
+		if (
+			c.entry !== entry ||
+			c.track !== track ||
+			c.sound !== sound ||
+			c.picture !== picture ||
+			c.burn !== burn
+		)
 			continue;
 		if (!c.holders.delete(holder)) continue;
 		if (c.holders.size === 0) freed.push(c);
@@ -1205,6 +1269,7 @@ export const repackCopies = () =>
 		track: c.track,
 		sound: c.sound,
 		picture: c.picture,
+		burn: c.burn,
 		version: c.version,
 		state: c.state,
 		pid: c.child ? c.pid : null,
@@ -1274,16 +1339,19 @@ async function converter(): Promise<{ encoder: H264; tonemaps: boolean } | null>
 
 /**
  * What a converted copy of the file at [path] needs, or a refusal: null where
- * the file is not offered at [picture] (404); 'none' where this ffmpeg makes
- * no H.264 (502, which the player takes as a copy that failed, and plays the
+ * the file is not offered at [picture], or [burn] is not one of its
+ * picture-based subtitle tracks (404); 'none' where this ffmpeg makes no
+ * H.264 (502, which the player takes as a copy that failed, and plays the
  * file at the same second).
  */
 async function convertedOf(
 	f: FileFacts,
 	track: number,
-	picture: number
+	picture: number,
+	burn: number | null = null
 ): Promise<{ grid: Cuts; input: Converted['input'] } | null | 'none'> {
 	if (!f.grid || !pictureHeights(f.width, f.height).includes(picture)) return null;
+	if (burn !== null && !f.drawn.includes(burn)) return null;
 	const how = await converter();
 	if (!how) return 'none';
 	return {
@@ -1295,7 +1363,8 @@ async function convertedOf(
 			tonemap: how.tonemaps && isHdr(f.transfer),
 			width: f.width!,
 			own: f.height!,
-			channels: f.channels[track]
+			channels: f.channels[track],
+			burn
 		}
 	};
 }
@@ -1318,15 +1387,18 @@ export async function answerPlaylist(
 	path: string,
 	sound: Sound = 'copy',
 	holder?: string,
-	picture: number | null = null
+	picture: number | null = null,
+	burn: number | null = null
 ): Promise<Response | null> {
 	const version = fileVersion(path);
 	if (!version) return null;
 	const f = await fileFacts(path, version);
 	if (track >= f.audio || !f.cuts) return null;
+	// A track is drawn only into a converted picture.
+	if (burn !== null && picture === null) return null;
 	let cuts = f.cuts;
 	if (picture !== null) {
-		const conv = await convertedOf(f, track, picture);
+		const conv = await convertedOf(f, track, picture, burn);
 		if (conv === null) return null;
 		if (conv === 'none') return noEncoder();
 		cuts = conv.grid;
@@ -1335,7 +1407,7 @@ export async function answerPlaylist(
 		// The playlist's ask starts the copy: hls.js asks for the first piece next.
 		copyFor({ entry, path, version, track, sound, channels: f.channels[track], holder });
 	const base = copyRoute(entry, track);
-	return new Response(playlistOf(cuts, base, version, sound, holder, picture), {
+	return new Response(playlistOf(cuts, base, version, sound, holder, picture, burn), {
 		headers: {
 			'content-type': 'application/vnd.apple.mpegurl',
 			'cache-control': 'private, no-store'
@@ -1357,7 +1429,7 @@ export async function answerPiece(
 	const f = await fileFacts(path, version);
 	if (track >= f.audio || !f.cuts) return null;
 	if (name.picture !== undefined) {
-		const conv = await convertedOf(f, track, name.picture);
+		const conv = await convertedOf(f, track, name.picture, name.burn ?? null);
 		if (conv === null) return null;
 		if (conv === 'none') return noEncoder();
 		if (name.index !== 'init' && name.index >= conv.grid.starts.length) return null;
