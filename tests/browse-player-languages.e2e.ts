@@ -755,4 +755,47 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			description: `the file asked again ${back} ms after the copy's playlist, ${refused} refused asks, at ${where.toFixed(3)} s for ${at.toFixed(3)} s`
 		});
 	});
+
+	test('the label and the AUDIO row name the track playing when the connection goes', async ({
+		page
+	}) => {
+		test.setTimeout(90_000);
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'EN' }
+		});
+		expect(put.ok()).toBe(true);
+		await page.goto(`/read/${first}?t=4`);
+		await playingFrom(page);
+		await press(page);
+		expect((await state(page)).src).toMatch(/^blob:/);
+		await expect(player(page).locator('.cells .grow')).toContainText('EN');
+		try {
+			await page.context().setOffline(true);
+			// The copy plays on from what it has loaded: what is named is what is
+			// heard, read beside the element's source, again and again.
+			const seen = await page.evaluate(async () => {
+				const v = document.querySelector<HTMLVideoElement>('.player video')!;
+				const label = document.querySelector('.player .cells .grow')!;
+				const out: string[] = [];
+				for (let i = 0; i < 20; i++) {
+					await new Promise((ok) => setTimeout(ok, 100));
+					out.push(
+						`${v.currentSrc.startsWith('blob:') ? 'copy' : v.currentSrc} ${label.textContent}`
+					);
+				}
+				return out;
+			});
+			expect(seen.filter((s) => !/^copy .*\bEN\b/.test(s) || /\bJA\b/.test(s))).toEqual([]);
+			expect(tone(await heard(page))).toBe('EN');
+			await page.mouse.move(120, 120);
+			await page.mouse.move(640, 300);
+			await player(page).locator('.cells .grow').click();
+			const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+			await expect(sheet).toBeVisible();
+			await expect(sheet.locator('.langs[data-which="audio"] .on')).toHaveText('EN');
+			expect((await state(page)).src).toMatch(/^blob:/);
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
 });

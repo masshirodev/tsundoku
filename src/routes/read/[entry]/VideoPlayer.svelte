@@ -637,16 +637,27 @@
 	 */
 	let copyRefused = $state(false);
 	/**
-	 * What plays now, and the track heard: a downloaded file's copy, or the file
-	 * as it is offline and after a copy failed (`whatPlays`). The label and the
-	 * AUDIO row name the track heard, not only the one chosen.
+	 * The track `attach` put in the element for a downloaded file that
+	 * switches, with the quality it was for. A connection that comes or goes
+	 * moves nothing by itself, so the rule worked out again now would name a
+	 * track the element does not play.
 	 */
-	const plays = $derived(
-		quality ? whatPlays(quality, audioLang, !offline.serverOut && !copyRefused) : null
-	);
+	let attachedHeard = $state.raw<{ quality: Quality; heard: string | null } | null>(null);
+	/**
+	 * The track heard, which the label and the AUDIO row name: for a marked
+	 * file, the one attached (its copy's, or its own offline and after a copy
+	 * failed); for a stream, whose track hls.js switches in place, and an
+	 * unmarked file, the one chosen (`whatPlays`).
+	 */
+	const heard = $derived.by(() => {
+		if (!quality) return null;
+		if (quality.fileTrack !== undefined && attachedHeard?.quality === quality)
+			return attachedHeard.heard;
+		return whatPlays(quality, audioLang, !offline.serverOut && !copyRefused).heard;
+	});
 	const playing = $derived(
 		playingLabel({
-			audio: plays?.heard ?? null,
+			audio: heard,
 			subtitles: subLang,
 			burnedIn: !!quality && quality.subtitles.length === 0,
 			quality: quality ? qualityName(quality) : null,
@@ -1058,12 +1069,15 @@
 		detach();
 		// The address comes from the track as much as the quality: a downloaded
 		// file's other tracks play from their copies, through hls.js.
-		const on = whatPlays(quality, audioLang, !offline.serverOut && !copyRefused);
+		const q = quality;
+		const on = whatPlays(q, audioLang, !offline.serverOut && !copyRefused);
 		const src = on.src;
-		const copy = src !== quality.src;
-		attachedQuality = quality;
+		const copy = src !== q.src;
+		attachedQuality = q;
 		attachedSrc = src;
 		const { default: HlsClass } = await import('hls.js');
+		// Named as the source goes in, so the label never runs ahead of the element.
+		attachedHeard = { quality: q, heard: on.heard };
 		// A file a hoster links to plays as it is; HLS through hls.js, or the browser's own.
 		if (on.hls && HlsClass.isSupported()) {
 			const h = new HlsClass(hlsConfig(at, __WEB_EDITION__));
@@ -2168,7 +2182,7 @@
 	let moreOf = $state<'audio' | 'subs' | null>(null);
 	let device = $state<string | undefined>(undefined);
 	const fullName = (t: Track) => t.name ?? langName(t.lang);
-	const audioOn = (lang: string | null) => !!quality && (plays?.heard ?? audioLang) === lang;
+	const audioOn = (lang: string | null) => !!quality && (heard ?? audioLang) === lang;
 	const subOn = (lang: string | null) => subLang === lang;
 	const audioRow = $derived.by(() => {
 		const all = quality?.audio ?? [];

@@ -1439,7 +1439,12 @@ pure parts in `src/lib/library/anime-files.ts`).
     place, and the file is never loaded first. Only a quality the
     workstation marked (`fileTrack`) switches; a file whose tracks come
     without the mark plays as it is, its tracks only chosen. The bar's
-    label and the AUDIO row name the track heard.
+    label and the AUDIO row name the track heard: the one the last attach
+    put in the element, so a connection that comes or goes changes neither
+    what plays nor what is named. Going offline, the copy plays on from what
+    it has loaded (hls.js holds up to a minute ahead) rather than leaving it
+    for a file the device may not hold; coming back, the file's own track
+    plays on until a track is picked.
   - **A copy that fails leaves the file as it is**, at the same second, and
     its own track is named from then on: the copy failing (the workstation
     out of reach, a full disk, a track this browser cannot decode) is not
