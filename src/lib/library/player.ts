@@ -741,6 +741,39 @@ export function startTracks(o: {
 	};
 }
 
+/**
+ * What plays for a quality and the audio track chosen (doc/ANIME.md, "A
+ * downloaded copy always wins"): the address to attach, whether hls.js plays
+ * it, and the track heard, which the bar's label and the AUDIO row name.
+ *
+ * A stream plays its own address, and hls.js switches its audio, so the track
+ * heard is the one chosen, else the first. A file plays as it is, whatever its
+ * tracks say, unless the workstation marked it (`fileTrack`): then the file's
+ * own track plays from the file, and any other from that track's copy, while
+ * [copies] holds. [copies] is false offline, where only the workstation could
+ * make a copy and the device keeps the file alone, and once a copy of this
+ * episode failed: the file plays as it is then, and its own track is the one
+ * named. A choice no track carries is the file's own.
+ */
+export function whatPlays(
+	q: {
+		kind: 'hls' | 'file';
+		src: string;
+		audio: { lang: string; src: string }[];
+		fileTrack?: number;
+	},
+	chosen: string | null,
+	copies: boolean
+): { src: string; hls: boolean; heard: string | null } {
+	const named = q.audio.length ? (chosen ?? q.audio[0].lang) : null;
+	if (q.kind === 'hls') return { src: q.src, hls: true, heard: named };
+	const own = q.fileTrack === undefined ? undefined : q.audio[q.fileTrack];
+	if (!own) return { src: q.src, hls: false, heard: named };
+	const pick = q.audio.find((t) => t.lang === chosen) ?? own;
+	if (pick === own || !copies) return { src: q.src, hls: false, heard: own.lang };
+	return { src: pick.src, hls: true, heard: pick.lang };
+}
+
 /** The device's language as the sheet names tracks: `en-GB` is EN. */
 export const deviceLang = (tag: string | undefined) =>
 	tag ? tag.slice(0, 2).toUpperCase() : undefined;

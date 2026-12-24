@@ -1093,6 +1093,47 @@ mid-step in a case that passes alone. So:
   in the URL 800 ms after the previous turn, so a URL read as "this turn
   happened" moves with no click at all. `waitForTimeout` is for asserting that
   nothing happens in a while, and nothing else.
+- **A red only load makes is forced at rest, not waited for.** Throttle the
+  page's CPU through a CDP session, which only Chromium has (every project but
+  the Firefox files), at the case's start, before its first `goto`, then run
+  it by title with `--repeat-each=3`:
+
+  ```ts
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 8 });
+  ```
+
+  It slows the page and not the server or the service worker, which is the
+  load that loses races: wave 57's `tv-player` held → (c1267) was green at
+  rest, red 3 of 3 at 8x, and green at 8x once its describe blocked the
+  worker. For a stub on the worker's path, force the claim itself first, just
+  before the step that sends the stubbed request (after a `goto('/')` when
+  the stub meets the page's first load):
+
+  ```ts
+  await page.evaluate(async () => {
+  	await navigator.serviceWorker.ready;
+  	if (!navigator.serviceWorker.controller)
+  		await new Promise((r) =>
+  			navigator.serviceWorker.addEventListener('controllerchange', r, { once: true })
+  		);
+  });
+  ```
+
+  Then log `response.fromServiceWorker()` on the stubbed path beside the
+  route's own count of calls (a second `page.route` on the same matcher,
+  registered after the case's so it runs first, that counts and calls
+  `route.fallback()`). A red is the race only with that witness true, or the
+  route's count at 0 while the page asked. With the worker blocked the wait
+  never settles, so the block's own proof is the throttle alone: green 3 of
+  3, and no response from the worker. A hold of every `/_app/immutable/`
+  script from before the first `goto` cannot lose at any rate (the worker
+  registers on `load`, after every held request), so its 8x run proves
+  nothing: open `/` in a first page of the same context, wait for that page's
+  controller, close it and clear the cookie its hydration set
+  (`tsundoku_js`, which the case reads as "hydrated" and would pass on), and
+  run the case in a second page. These patches are scratch, never committed.
+
 - **Don't wait for the answer you expect before acting**: wait on the app's
   state, then act as the user would, then assert.
 - **Never `pauseAt` the clock's own install time.** `install({ time: at })`
@@ -1180,23 +1221,62 @@ mid-step in a case that passes alone. So:
   right after a turn can be the old screen's. Wait for the stage to hold one
   screen, then read it, and open the page a case is about by `?p=`, not by
   where a seed left the series.
-- **The service worker is allowed everywhere it isn't in the way.** Every fresh
-  context registers it, and it precaches the whole build (about 1,400 files)
-  from the shared preview: six contexts doing only that took 10-16 s each at a
-  load average of 25. Blocking it for every other spec saved under a minute on
-  the four device projects and would split the projects around two files, so
-  it is not done. The specs that stub requests the worker would answer block
-  it themselves (`serviceWorkers: 'block'`, as `browse-player-*`, `tv-player`,
-  `text-reader-flow`, `reader-flow`, `motion` and `waiting-flow` do): once the
-  worker controls the page, `page.route` never sees a request the worker sends.
-  The worker answers the app shell, page images
-  (`/api/entries/<id>/pages/<n>`), a novel's whole EPUB
-  (`/api/series/<id>/epub`), an episode's file, subtitles and videos, a
-  chapter's `pages` and `text`, `/read/<id>`, every navigation and every
-  `__data.json` (`src/service-worker.ts`); every other `/api/` request goes
-  straight to the network, where `page.route` sees it. A stub on one of the
-  worker's paths with the worker allowed is a race the worker wins once it has
-  installed.
+- **The service worker is allowed everywhere it isn't in the way, and
+  blocked around every stub on its path.** Every fresh context registers it,
+  and it precaches the whole build (about 1,400 files) from the shared
+  preview: six contexts doing only that took 10-16 s each at a load average
+  of 25. Blocking it for every other spec saved under a minute on the four
+  device projects and would split the projects around two files, so it is not
+  done. Once it controls the page, a request it answers never reaches
+  `page.route` or `context.route`, and neither does its own fetch to the
+  network. So:
+  - **What the self-hosted worker answers** (the `fetch` handler in
+    `src/service-worker.ts`), for a GET to its own origin: the build's files,
+    the static files and `/_app/immutable/`, from its cache first; page images
+    (`/api/entries/<id>/pages/<n>`), a novel's whole EPUB
+    (`/api/series/<id>/epub`), an episode's file (`/api/anime/file/<id>`),
+    its subtitles and its videos (`/api/anime/episode/<id>/videos`), a
+    chapter's `pages` and `text`, `/read/<id>` and its `__data.json`; and,
+    network first, every navigation and every `__data.json`.
+  - **What it leaves to the network**, where a stub always sees the request:
+    any request that is not a GET (a form action, every POST), another
+    origin, every other `/api/` path (`/api/library`, `/api/command`,
+    `/api/series/<id>`, …), a route's own endpoint or an image outside
+    `/api/` that the page fetches (`/links/season`, `/settings/tv`,
+    `/series/volume-cover/<id>`), and `/_app/version.json`, which is not in
+    the build's list.
+  - **A case that stubs one of the worker's paths sits in a describe with
+    `test.use({ serviceWorkers: 'block' })`**, or under the file's own
+    `test.use` when every case in the file does, whatever its timing today.
+    The race starts when the worker _claims_ the page, not when it installs:
+    SvelteKit registers it on the window's `load`, and it claims only after
+    its precache, so a request sent before the claim stays on the page's own
+    path and a stub on the first load looks safe. A second navigation, a
+    client-side navigation's `__data.json` or a refetch goes after the claim,
+    and under load the page is slow while the worker is not. A stub that only
+    delays an answer is no safer for passing: bypassed, it delays nothing,
+    and the case passes without reaching the state it is about.
+  - **Block the narrowest scope.** `test.use` belongs to a describe or a file,
+    never a case, so one case takes a describe of its own; adjacent cases
+    share one; a case in an existing describe takes a nested one (its `use`
+    merges with the outer one's). The rest of the file keeps meeting the
+    worker. A one-line comment above the block names the stub the worker would
+    answer past. A case on `@playwright/test`'s own `test` (`library-top-bar`'s
+    `plain`, above) takes `plain.describe` and `plain.use`: Playwright refuses
+    a case inside a describe of another test type.
+  - **`serviceWorkers` is a context option.** A page from the fixtures'
+    context, `page` or `context.newPage()`, takes the describe's; a context
+    made with `browser.newContext()` passes `{ serviceWorkers: 'block' }`
+    itself, as `deploy-reload` does.
+  - **Finding the cases is not a line grep.** `rg -n '\.route\(' tests/*.e2e.ts`
+    lists the stubs; for each, ask whether its matcher can match one of the
+    worker's paths, and whether a block covers where it runs. A file-level
+    block can sit below the helpers (`browse-strip-guess`), and a describe's
+    `test.use` can carry it in a const (`browse-player-stall`'s `DESKTOP`);
+    a stub inside a helper runs wherever the helper is called, so follow
+    every call (`tv-player-host-refused`'s `play()`).
+  - **A block is proved by forcing the worker's claim, then at 8x** ("Load",
+    "A red only load makes is forced at rest").
 - **A press held for the app's timer lets go on the app's state.** The reader's
   long press opens the page menu from a 450 ms timer that the release cancels;
   a `hold()` that lets go after 600 ms of the runner's time is handled first by
@@ -1381,6 +1461,7 @@ not news; a red elsewhere is.
 | `tv-series-lists`           | "LISTS’ EDIT sheet over MORE keeps the screen’s 48px margin, and no label is cut"                                               | Red once in a loaded run, error not kept.                                                                                                    | Green alone. Open: the next red should keep its error.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `tv-library-top`            | "left by a key from something with no focus id, BACK does not bring back a card an earlier visit left from"                     | OK on SERIES TO LINK's REVIEW → goes nowhere: `waitForURL('/links')` runs out the test's 30 s.                                               | Not load: red 10 of 15 by title at two workers, load about 4 (2026-12-19), green in some whole runs. The press comes right after a BACK. Open: find what takes the focus, or the press, between `review.focus()` and Enter.                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `offline-flow`              | "a kept screen whose files no cache holds is never the answer, and an update keeps only the shells kept screens name"           | Red 2 in 20 on tablet-portrait: the service worker registered again never says it is activated, and the test runs out its 180 s.             | Seen in two batches with `continue-row` and `deploy-reload` at two workers (2026-12-19). The case waits for `activated` alone, so a worker that ended `redundant` would hang it just so: not checked. Open.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `browse-online`             | "on a slow source, what lands above the page being read waits for a still strip, and nothing walks back"                        | `near its end, not at its start`: the screen's middle is page 0 of the chapter scrolled up into, not one of its last five.                   | Red 1 of 5 by title at `ca4feef3` at two workers (2026-12-24); 2 of 5 with its describe blocking the service worker, and 1 of 5 blocked with its image stub's delay at 0: not the block, and not the images' lateness alone. Until the block its image stub was never met (every image came from the worker, 9 to 15 a run). The symptom is the one the case is about (c1158: the strip back at the chapter's first page). Open: trace one red.                                                                                                                                                                                                                                    |
 
 **Ports.** A run that needs fixed ports (a CI gate, a second run beside the
 first) assigns the eight `PLAYWRIGHT_*_PORT` variables (`PLAYWRIGHT_PORT` and

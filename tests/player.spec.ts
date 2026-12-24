@@ -35,6 +35,7 @@ import {
 	streamCellName,
 	preferredLang,
 	startTracks,
+	whatPlays,
 	seekFor,
 	stallStep,
 	stallClock,
@@ -342,6 +343,103 @@ describe('the tracks an anime starts on', () => {
 			startTracks({ ...offered, series: { audio: 'ES' }, defaults: { audio: 'EN' }, last: {} })
 				.audio
 		).toBe('EN');
+	});
+});
+
+describe('what plays for a quality and the chosen track', () => {
+	const FILE = '/api/anime/file/7';
+	const COPY = '/api/anime/file/7/audio/1';
+	/** A downloaded file the workstation marked: JA in the file, EN through its copy. */
+	const marked = {
+		kind: 'file' as const,
+		src: FILE,
+		audio: [
+			{ lang: 'JA', src: FILE },
+			{ lang: 'EN', src: COPY }
+		],
+		fileTrack: 0
+	};
+	/** A file's tracks with no mark, as a stub or another source may list them: only chosen, never switched. */
+	const unmarked = {
+		kind: 'file' as const,
+		src: '/api/anime/media/clip',
+		audio: [
+			{ lang: 'JA', src: '/api/anime/media/fake-audio-0' },
+			{ lang: 'EN', src: '/api/anime/media/fake-audio-1' }
+		]
+	};
+	const stream = {
+		kind: 'hls' as const,
+		src: '/api/anime/media/master',
+		audio: [
+			{ lang: 'JA', src: '/api/anime/media/ja' },
+			{ lang: 'EN', src: '/api/anime/media/en' }
+		]
+	};
+	const file = (src: string, heard: string | null) => ({ src, hls: false, heard });
+
+	it('is the whole table: marked and unmarked, the file’s own track and another, copies or none', () => {
+		const rows: [
+			typeof marked | typeof unmarked,
+			string | null,
+			boolean,
+			ReturnType<typeof whatPlays>
+		][] = [
+			// Marked, online: the file for its own track, the copy for another.
+			[marked, 'JA', true, file(FILE, 'JA')],
+			[marked, 'EN', true, { src: COPY, hls: true, heard: 'EN' }],
+			[marked, null, true, file(FILE, 'JA')],
+			// A choice no track carries is the file's own track.
+			[marked, 'FR', true, file(FILE, 'JA')],
+			// Offline, or once a copy failed: the file as it is, and its own track named.
+			[marked, 'JA', false, file(FILE, 'JA')],
+			[marked, 'EN', false, file(FILE, 'JA')],
+			[marked, null, false, file(FILE, 'JA')],
+			// Unmarked: the file, whatever is chosen, named as it always was.
+			[unmarked, 'JA', true, file(unmarked.src, 'JA')],
+			[unmarked, 'EN', true, file(unmarked.src, 'EN')],
+			[unmarked, null, true, file(unmarked.src, 'JA')],
+			[unmarked, 'EN', false, file(unmarked.src, 'EN')]
+		];
+		for (const [q, chosen, copies, want] of rows)
+			expect(whatPlays(q, chosen, copies), `${q.src} ${chosen} ${copies}`).toEqual(want);
+	});
+
+	it('plays a stream through hls.js on any track, which hls.js switches itself', () => {
+		for (const copies of [true, false]) {
+			expect(whatPlays(stream, 'EN', copies)).toEqual({ src: stream.src, hls: true, heard: 'EN' });
+			expect(whatPlays(stream, null, copies)).toEqual({ src: stream.src, hls: true, heard: 'JA' });
+		}
+	});
+
+	it('names no track where there are none, as the label always did', () => {
+		const one = { kind: 'file' as const, src: FILE, audio: [] };
+		expect(whatPlays(one, 'EN', true)).toEqual(file(FILE, null));
+		expect(whatPlays({ ...stream, audio: [] }, 'EN', true)).toEqual({
+			src: stream.src,
+			hls: true,
+			heard: null
+		});
+	});
+
+	it('takes a track by its code, so ES-2 is the second Spanish’s copy', () => {
+		const three = {
+			...marked,
+			audio: [
+				{ lang: 'JA', src: FILE },
+				{ lang: 'ES', src: '/api/anime/file/7/audio/1' },
+				{ lang: 'ES-2', src: '/api/anime/file/7/audio/2' }
+			]
+		};
+		expect(whatPlays(three, 'ES-2', true)).toEqual({
+			src: '/api/anime/file/7/audio/2',
+			hls: true,
+			heard: 'ES-2'
+		});
+	});
+
+	it('reads a mark past the tracks as no mark: the file plays as it is', () => {
+		expect(whatPlays({ ...marked, fileTrack: 5 }, 'EN', true)).toEqual(file(FILE, 'EN'));
 	});
 });
 

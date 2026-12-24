@@ -7,6 +7,10 @@ import { expect, test } from './fixtures';
  * database.
  */
 
+// /help's __data.json is held with page.route, which the service worker
+// would answer past the route once it controls the page.
+test.use({ serviceWorkers: 'block' });
+
 test('a page command tapped within the beat opens its page, however slowly it loads', async ({
 	page
 }) => {

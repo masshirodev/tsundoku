@@ -422,18 +422,24 @@ test.describe('into an empty library', () => {
 		await expect(page.locator('.entry').first()).toContainText('LIBRARY FILE · NOT READ');
 	});
 
-	test('while it opens, the page follows it and ← leaves it', async ({ page }) => {
-		// Held by its own data, so the state is there to look at.
-		await page.route(/\/import\/\d+\/__data\.json/, async (route) => {
-			await new Promise((r) => setTimeout(r, 300));
-			await route.continue();
+	test.describe('its own data held', () => {
+		// /import/<id>/__data.json is delayed with page.route, which the service
+		// worker would answer past the route.
+		test.use({ serviceWorkers: 'block' });
+
+		test('while it opens, the page follows it and ← leaves it', async ({ page }) => {
+			// Held by its own data, so the state is there to look at.
+			await page.route(/\/import\/\d+\/__data\.json/, async (route) => {
+				await new Promise((r) => setTimeout(r, 300));
+				await route.continue();
+			});
+			await choose(page, await saved());
+			await openButton(page).click();
+			await expect(heading(page, /series opened into this library\.$/)).toBeVisible({
+				timeout: 30_000
+			});
+			await undoIt(page);
 		});
-		await choose(page, await saved());
-		await openButton(page).click();
-		await expect(heading(page, /series opened into this library\.$/)).toBeVisible({
-			timeout: 30_000
-		});
-		await undoIt(page);
 	});
 });
 
