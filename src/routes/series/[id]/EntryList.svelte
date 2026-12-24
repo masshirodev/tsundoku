@@ -138,7 +138,8 @@
 			expanded = true;
 			await tick();
 		}
-		document.getElementById(`entry-${entry.id}`)?.scrollIntoView({ block: 'start' });
+		const row = document.getElementById(`entry-${entry.id}`);
+		if (row) scrollToRow(row);
 		if (flashIt) {
 			flash = entry.id;
 			setTimeout(() => (flash = null), 1200);
@@ -264,6 +265,28 @@
 			const scroller = scrollerOf(row);
 			(scroller ?? window).scrollBy({ top: by, behavior: 'instant' });
 		});
+	}
+
+	/**
+	 * The row at the top of its own scroller, clear of the list's sticky head
+	 * (its `scroll-margin-top`), and nothing else moved. `scrollIntoView`
+	 * scrolls every ancestor that can bring the row into view, and the text
+	 * reader's CONTENTS mounts below the screen and rises: that scrolled the
+	 * reader's root under the sheet too, fixed and overflow hidden as it is,
+	 * and the page visibly moved while the sheet came up. Both rects carry the
+	 * sheet's translate as it rises, so their difference is the row's place in
+	 * its list throughout.
+	 */
+	function scrollToRow(row: HTMLElement) {
+		const margin = parseFloat(getComputedStyle(row).scrollMarginTop) || 0;
+		const top = row.getBoundingClientRect().top - margin;
+		const scroller = scrollerOf(row);
+		if (!scroller) {
+			window.scrollBy({ top, behavior: 'instant' });
+			return;
+		}
+		const edge = scroller.getBoundingClientRect().top + scroller.clientTop;
+		scroller.scrollBy({ top: top - edge, behavior: 'instant' });
 	}
 
 	/** What moves a row vertically: its nearest scroller, else the page. */

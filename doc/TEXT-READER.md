@@ -686,8 +686,17 @@ reload, SCROLL untouched, vertical Japanese's row),
     DARK").
 - **CONTENTS** is the series screen's own list (`EntryList`, in its sheet
   mode). It's headed CONTENTS with a ✕, has `#` and the rail only from 60
-  entries, and opens on the chapter being read. A book's front and back matter
-  are listed under their own labels in 44px rows and never count as chapters.
+  entries, and opens on the series' current chapter (the unread one opened
+  last, else the first unread; with none it opens at its top). It gets there
+  by scrolling only its own list as it mounts, so nothing under the sheet
+  moves while it rises: `scrollIntoView` scrolled every ancestor, the
+  reader's fixed root among them, up to 1160 px on a 1280 px screen before it
+  settled back (`text-reader-flow`'s 'CONTENTS rises already on the current
+  chapter, and nothing under it scrolls' reads every frame of the rise).
+  Opened by a key, the focus layer's own reveal of that row still moves the
+  root, some 110 px, and it settles back the same way ("Limits"). A book's
+  front and back matter are listed under their own labels in 44px rows and
+  never count as chapters.
 
 **The rating and FAV** (the top bar's FAV, the READING sheet's RATING, the
 end of what is downloaded and the end page) save as the image reader's do,
@@ -749,6 +758,12 @@ downloading, and that is the offline DID NOT OPEN.
 - **Scroll doesn't carry back into the previous chapter.** Scrolling up past
   the top (or past the end a crossing kept, which isn't the chapter) stops
   there, and `← CH.` goes back.
+- **CONTENTS opened by a key moves the page under it for a moment.** The
+  focus layer hands the sheet's row focus as the sheet rises, and its reveal
+  (`scrollIntoView({ block: 'nearest' })` on a row still below the screen)
+  scrolls the reader's fixed root with the list: about 110 px, back to 0 by
+  the rise's end, the reader's place unmoved. A tap moves nothing. The reveal
+  is the focus layer's ([`FOCUS.md`](FOCUS.md)).
 - **A very short last chapter drops as it is crossed into.** Nothing is
   under the book's last chapter (no END, no next chapter, so no room), and
   the crossing's own scroll clamps: the line moves down for the moment before

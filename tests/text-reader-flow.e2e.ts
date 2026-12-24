@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
 import { Zip } from '../src/lib/epub/unzip';
@@ -243,6 +244,102 @@ test('CONTENTS lists the book and opens a chapter', async ({ page }) => {
 	await sheet.getByRole('button', { name: /↑ 1 – / }).click();
 	await sheet.locator('.entry-btn', { hasText: 'Vol. 5' }).click();
 	await expect(page.locator('.blocks h1')).toHaveText('Vol. 5');
+});
+
+/**
+ * CONTENTS mounts below the screen and rises, and its list opens on the
+ * series' current chapter by scrolling to it. Only the list's own scroller
+ * may move: the reader's root is fixed with its overflow hidden, but a
+ * script can still scroll it, and it moved under the rising sheet. Every
+ * frame of the rise is read, not where it ends.
+ */
+test('CONTENTS rises already on the current chapter, and nothing under it scrolls', async ({
+	page
+}) => {
+	// The book is read to its end, so the list would open on nothing: one
+	// chapter is made unread here, put back however the case ends. The fold
+	// takes the chapters read before it but two, so the list must scroll.
+	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { timeout: 30_000 });
+	const entries = db
+		.prepare(
+			`SELECT e.id, e.read_at AS readAt, e.last_opened_at AS openedAt, e.last_position AS at
+				FROM entries e JOIN series s ON s.id = e.series_id WHERE s.title = ? ORDER BY e.position`
+		)
+		.all(TITLE) as {
+		id: number;
+		readAt: number | null;
+		openedAt: number | null;
+		at: number | null;
+	}[];
+	expect(entries.length).toBeGreaterThan(20);
+	expect(entries.every((e) => e.readAt !== null)).toBe(true);
+	const current = entries[12];
+	db.prepare('UPDATE entries SET read_at = NULL WHERE id = ?').run(current.id);
+	try {
+		await openBook(page);
+		await middle(page);
+		const button = page.getByRole('button', { name: 'CONTENTS' });
+		await expect(button).toBeVisible();
+		await page.evaluate(() => {
+			// Every scroll offset outside the sheet that is not 0, the page's own first.
+			const outside = () => {
+				const sheet = document.querySelector('.contents');
+				const all = [document.scrollingElement as HTMLElement, ...document.querySelectorAll('*')];
+				return all
+					.filter((el): el is HTMLElement => el instanceof HTMLElement && !sheet?.contains(el))
+					.filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0)
+					.map((el) => `${el.tagName}.${el.className}: ${el.scrollTop},${el.scrollLeft}`);
+			};
+			const rise = { before: outside(), frames: [] as string[][], root: 0, done: false };
+			(window as unknown as { rise: typeof rise }).rise = rise;
+			let last: number | null = null;
+			let still = 0;
+			const frame = () => {
+				rise.frames.push(outside());
+				const root = document.querySelector<HTMLElement>('.text-reader');
+				rise.root = Math.max(rise.root, root?.scrollTop ?? 0);
+				const sheet = document.querySelector('.contents');
+				if (sheet) {
+					const top = sheet.getBoundingClientRect().top;
+					still = top === last ? still + 1 : 0;
+					last = top;
+				}
+				// Until the sheet has stopped rising: its box unmoved for a few frames.
+				if ((sheet && still >= 5) || rise.frames.length > 600) rise.done = true;
+				else requestAnimationFrame(frame);
+			};
+			requestAnimationFrame(frame);
+		});
+		await button.click();
+		const rise = () =>
+			page.evaluate(
+				() =>
+					(
+						window as unknown as {
+							rise: { before: string[]; frames: string[][]; root: number; done: boolean };
+						}
+					).rise
+			);
+		await expect.poll(async () => (await rise()).done).toBe(true);
+		const { before, frames, root } = await rise();
+		expect(frames.length).toBeLessThan(600);
+		expect(frames.filter((f) => JSON.stringify(f) !== JSON.stringify(before))).toEqual([]);
+		expect(root).toBe(0);
+		// And the list did jump: scrolled, the chapter's row just under its head.
+		const sheet = page.locator('.contents');
+		const landed = await sheet.evaluate((c, id) => {
+			const row = document.getElementById(`entry-${id}`)!.getBoundingClientRect();
+			const head = c.querySelector('.head')!.getBoundingClientRect();
+			return { scrolled: c.scrollTop, gap: row.top - head.bottom };
+		}, current.id);
+		expect(landed.scrolled).toBeGreaterThan(0);
+		expect(Math.abs(landed.gap)).toBeLessThanOrEqual(1);
+	} finally {
+		db.prepare(
+			'UPDATE entries SET read_at = ?, last_opened_at = ?, last_position = ? WHERE id = ?'
+		).run(current.readAt, current.openedAt, current.at, current.id);
+		db.close();
+	}
 });
 
 test('a wide block opens whole, and an illustration full screen', async ({ page }) => {
