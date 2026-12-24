@@ -238,6 +238,8 @@ export function sidecarsOf(episode: string, names: string[]): { name: string; la
 const READER_SUBTITLE = /^(srt|ass|ssa|vtt)$/i;
 /** The flags a player reads in such a name, after the language or alone. */
 const READER_FLAG = /^(forced|sdh|cc|hi|default|full|signs)$/i;
+/** A video beside an episode: another episode, whose own subtitle files these are not. */
+const BESIDE_VIDEO = /\.(mkv|mp4|m4v|webm|avi|mov)$/i;
 
 /**
  * A reader's own subtitle files beside an episode, among [names] (its
@@ -248,9 +250,13 @@ const READER_FLAG = /^(forced|sdh|cc|hi|default|full|signs)$/i;
  * its extension, whatever the
  * extension is. Each with the language its name gives ('' where it gives
  * none) and its flag, in a stable order (by name), so an index into it
- * names one file while the folder holds the same files. Apart from
- * `sidecarsOf` on purpose: a tab's re-keep deletes every match of that one,
- * and these are the reader's.
+ * names one file while the folder holds the same files. Not another
+ * episode's: a titleless fractional episode is named with the whole one's
+ * stem and `.5` (`Show S01E07.mkv`, `Show S01E07.5.mkv`: `episodePath`), so a
+ * first part that is all digits (a number is never a language) or that
+ * makes a video beside it (`<stem>.<first>.mkv`) is that episode's. Apart
+ * from `sidecarsOf` on purpose: a tab's re-keep deletes every match of that
+ * one, and these are the reader's.
  */
 export function readerSubtitles(
 	episode: string,
@@ -260,12 +266,18 @@ export function readerSubtitles(
 	const dot = file.lastIndexOf('.');
 	const stem = dot > 0 ? file.slice(0, dot) : file;
 	const out: { name: string; lang: string; flag: string | null }[] = [];
+	const others = new Set(
+		names
+			.filter((n) => n !== file && BESIDE_VIDEO.test(n))
+			.map((n) => n.slice(0, n.lastIndexOf('.')))
+	);
 	for (const name of names) {
 		if (!name.startsWith(`${stem}.`) || name === file) continue;
 		const parts = name.slice(stem.length + 1).split('.');
 		if (parts.length > 3 || !READER_SUBTITLE.test(parts[parts.length - 1])) continue;
 		const [first, second] = parts.slice(0, -1);
 		if ([first, second].some((p) => p !== undefined && !/^[A-Za-z0-9_-]{1,32}$/.test(p))) continue;
+		if (first !== undefined && (/^\d+$/.test(first) || others.has(`${stem}.${first}`))) continue;
 		// `<stem>.forced.srt` is a flag with no language, not a language "FOR".
 		const flagOnly = second === undefined && first !== undefined && READER_FLAG.test(first);
 		out.push({

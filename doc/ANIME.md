@@ -1393,7 +1393,12 @@ pure parts in `src/lib/library/anime-files.ts`).
     (`forced`, `sdh`, `cc`, `hi`, `default`, `full` or `signs`, as in
     `Ep 01.forced.srt`) gives no language. Each part is letters, digits,
     `-` or `_`, so `Ep 010.en.srt` is not `Ep 01`'s, and neither is
-    `Ep 01.en.srt.bak`.
+    `Ep 01.en.srt.bak`. Nor is another episode's whose name starts with
+    the stem: a titleless 7 and 7.5 are `Show S01E07.mkv` and
+    `Show S01E07.5.mkv`, so a first part that is all digits (a number is
+    never a language) or that names a video beside it (`<stem>.<first>.mkv`,
+    `.mp4` and the like) leaves the file out: `Show S01E07.5.en.srt` is
+    7.5's, kept or not yet.
   - **How they are listed**: by name, after the file's own tracks, each
     coded by the language its name gives, with the file's own tracks in
     one `trackCodes` pass, so no two share a code (`en` beside an English

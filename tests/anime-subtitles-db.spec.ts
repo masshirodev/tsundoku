@@ -244,6 +244,41 @@ describe('the pure parts', () => {
 		expect(readerSubtitles('Ep 01.mkv', [])).toEqual([]);
 	});
 
+	it('leaves out a fractional episode’s files beside the whole one, whose stem starts its name', () => {
+		// A titleless 7 and 7.5, as `episodePath` names them.
+		const folder = [
+			'Show S01E07.mkv',
+			'Show S01E07.5.mkv',
+			'Show S01E07.en.srt',
+			'Show S01E07.5.en.srt',
+			'Show S01E07.5.srt'
+		];
+		expect(readerSubtitles('Season 01/Show S01E07.mkv', folder)).toEqual([
+			{ name: 'Show S01E07.en.srt', lang: 'en', flag: null }
+		]);
+		expect(readerSubtitles('Season 01/Show S01E07.5.mkv', folder)).toEqual([
+			{ name: 'Show S01E07.5.en.srt', lang: 'en', flag: null },
+			{ name: 'Show S01E07.5.srt', lang: '', flag: null }
+		]);
+		// 7.5 not kept yet: its files are still not 7's (a number is never a language).
+		expect(
+			readerSubtitles('Show S01E07.mkv', [
+				'Show S01E07.mkv',
+				'Show S01E07.5.en.srt',
+				'Show S01E07.5.srt'
+			])
+		).toEqual([]);
+		// Another video named past the stem by a word, not a number: its files are its own.
+		expect(
+			readerSubtitles('Show S01E07.mkv', [
+				'Show S01E07.mkv',
+				'Show S01E07.v2.mkv',
+				'Show S01E07.v2.en.srt',
+				'Show S01E07.ja.srt'
+			])
+		).toEqual([{ name: 'Show S01E07.ja.srt', lang: 'ja', flag: null }]);
+	});
+
 	it('leaves sidecarsOf reading exactly what it read: a tab’s own `<stem>.<lang>[.<k>].vtt`', () => {
 		const names = [
 			'Ep 01.en.vtt',
