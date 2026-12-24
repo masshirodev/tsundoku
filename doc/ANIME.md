@@ -1503,6 +1503,13 @@ pure parts in `src/lib/library/anime-files.ts`).
       24 s long), so one init serves every run, read once from the first
       run's first piece and kept; a later run whose init differs fails the
       copy rather than serve a piece under an init it was not written for.
+      A run past piece 0 whose sound is copied also takes
+      `-copypriorss:a 0`: a copied stream otherwise keeps its packets from
+      where the seek lands, the source's key frame before the cut, so the
+      first piece's sound would start up to a whole GOP before its picture
+      (measured: 5.7 s, a cut at 16 s after a key frame at 10.4 s), and
+      hls.js, which starts an instance on whichever track begins first,
+      would place every piece of that attach that much late.
       The playlist's ask starts nothing; the first piece asked starts the
       first run, where it is asked (hls.js asks the init first, which starts
       a run at 0, and a first piece far from it then restarts at once: a
@@ -2267,9 +2274,12 @@ the fixture clip).
   for a slow connection, and the workstation's speed is what bounds it.
 - **A restart shifts a converted copy's sound a little**: each run's AAC
   starts one frame early (its priming), so across a restart the sound's
-  frames are 10.7 to 12 ms off the first run's grid; a copied sound's first
-  piece in a restarted run starts at the packet the seek lands on, up to
-  1.8 s before its picture, overlapping the piece before it.
+  frames are 10.7 to 12 ms off the first run's grid. A copied sound's first
+  piece in a restarted run starts within one of its frames after the cut
+  (`-copypriorss:a 0`; measured: 16.014 s for a cut at 16.000 with Opus,
+  where without it the seek's key frame put it at 10.294), and every later
+  piece's sound is the run from 0's to the millisecond. The init stays byte
+  for byte the run from 0's.
 - **A reader's subtitle file can move the ones after it**: a file added
   or removed beside an episode shifts every `…/subtitle/<n>` after it, and
   a player or device that cached an answer (`max-age` of an hour) may

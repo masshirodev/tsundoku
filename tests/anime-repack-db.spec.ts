@@ -148,6 +148,12 @@ const small = episode(shown, 'small.mkv');
 const hdr = episode(shown, 'hdr.mkv');
 /** 320x240, one track, an SRT subtitle track then a PGS one: a track drawn as pictures. */
 const pgs = episode(shown, 'pgs.mkv');
+/**
+ * 60 s at 24 fps, a key frame every 10.417 s (0, 10.4, 20.8, 31.3, 41.7, 52.1),
+ * off the 4 s grid as a release's usually are, and an Opus track the copy
+ * carries as it is: a far run's seek lands seconds before its cut.
+ */
+const offGrid = episode(shown, 'off-grid.mkv');
 
 /** The box the PGS track draws, and the spot read in it: green, opaque. */
 const BOX = { x: 40, y: 160, w: 240, h: 40 };
@@ -326,6 +332,13 @@ beforeAll(async () => {
 	await mux(join(show, 'hd.mkv'), 'hd.webm', [ja, en]);
 	await mux(join(show, 'small.mkv'), 'small.webm', [ja]);
 	await mux(join(show, 'hdr.mkv'), 'hdr-video.mka', [ja]);
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=24:duration=60'],
+		...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=60'],
+		...['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
+		...['-x264-params', 'keyint=250:min-keyint=250:scenecut=0', '-c:a', 'libopus'],
+		join(show, 'off-grid.mkv')
+	);
 	// High profile at level 1.2 (avc1.64000C), AAC LC in stereo.
 	ffmpeg(
 		...['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=12:duration=10'],
@@ -1257,6 +1270,46 @@ describe('a copy whose picture is converted', () => {
 		expect(running(long, 0).map((r) => r.pid)).toEqual([far]);
 	}, 60_000);
 
+	it('starts a far run’s copied sound at its cut, not at the key frame its seek lands on, with the same init', async () => {
+		const names = piecesOf(await (await askPicture(offGrid, '0', 240, A)).text());
+		const at = (i: number) => ask(offGrid, '0', names[i + 1]);
+		// The first piece asked is 48 s in, 6.3 s past the source's key frame at 41.7 s.
+		const far = await at(12);
+		expect(far.status).toBe(200);
+		const init = await ask(offGrid, '0', names[0]);
+		expect(init.status).toBe(200);
+		const both = join(work, 'probe-off-grid.mp4');
+		writeFileSync(
+			both,
+			Buffer.concat([Buffer.from(await init.arrayBuffer()), Buffer.from(await far.arrayBuffer())])
+		);
+		const firstOf = (kind: 'v' | 'a') =>
+			Number(
+				execFileSync('ffprobe', [
+					...['-v', 'error', '-select_streams', `${kind}:0`, '-show_entries', 'packet=pts_time'],
+					...['-of', 'csv=p=0', '-read_intervals', '%+#1', both]
+				])
+					.toString()
+					.trim()
+					.split('\n')[0]
+			);
+		const [picture, sound] = [firstOf('v'), firstOf('a')];
+		rmSync(both, { force: true });
+		expect(picture).toBeCloseTo(48, 2);
+		// Within one Opus frame (20 ms) of the picture: hls.js starts an
+		// instance on whichever track begins first.
+		expect(Math.abs(sound - picture)).toBeLessThan(0.021);
+		// A run from the start, asked next, writes the same init.
+		expect((await at(0)).status).toBe(200);
+		const c = converted(offGrid, 0)!;
+		expect(c.runs.map((r) => r.from)).toEqual([12, 0]);
+		expect(
+			readFileSync(join(c.dir, 'r2', 'init.mp4')).equals(
+				readFileSync(join(c.dir, 'r1', 'init.mp4'))
+			)
+		).toBe(true);
+	}, 60_000);
+
 	it('makes a far run’s init whole at that run’s first piece, with no run from the start', async () => {
 		process.env.FFMPEG = SLOW;
 		const names = await namesFor(A);
@@ -1940,6 +1993,27 @@ describe('the pure parts', () => {
 		expect(at('-output_ts_offset', far)).toBe('48.048');
 		expect(at('-start_number', far)).toBe('12');
 		expect(at('-force_key_frames', far)).toBe('expr:gte(t+48.048+0.0005,(n_forced+13)*4)');
+		// A copied sound is cut at the seek too: an output option, after the
+		// sound's own. Not from 0 (no seek, nothing before it), nor for a sound
+		// encoded to AAC, which the seek already cuts.
+		expect(far.slice(far.indexOf('-c:a'), far.indexOf('-c:a') + 4)).toEqual([
+			'-c:a',
+			'copy',
+			'-copypriorss:a',
+			'0'
+		]);
+		expect(far.indexOf('-copypriorss:a')).toBeGreaterThan(far.indexOf('-i'));
+		expect(at0).not.toContain('-copypriorss:a');
+		const aac = convert.convertArgs({
+			input: 'in.mkv',
+			picture,
+			track: 1,
+			sound: ['-c:a', 'aac', '-b:a', '128k'],
+			dir: 'd',
+			index: 12,
+			start: 48.048
+		});
+		expect(aac).not.toContain('-copypriorss:a');
 		// At its own size, an even one, nothing is scaled; an odd one is made even.
 		const own = convert.pictureArgs({ ...picture, height: 1080 }, 0, 0);
 		expect(at('-vf', own)).toBe('format=yuv420p');

@@ -1102,6 +1102,32 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		 * where it is (a picture this browser takes is never converted), and the
 		 * subtitle track drawn into it where one is.
 		 */
+		/**
+		 * The second of its 30 s clip the picture shows, against the one
+		 * `currentTime` says: both looped sources draw a box in their top
+		 * left whose grey is 16 + 7 × the clip's second (luma), read off a
+		 * canvas at its middle. A copy whose sound started before its picture
+		 * makes hls.js place the whole attach late, and the picture then shows
+		 * an earlier second than the clock: a clock alone cannot see it.
+		 */
+		const secondShown = (page: Page) =>
+			page.evaluate(() => {
+				const v = document.querySelector<HTMLVideoElement>('.player video')!;
+				const c = document.createElement('canvas');
+				c.width = v.videoWidth;
+				c.height = v.videoHeight;
+				const g = c.getContext('2d')!;
+				g.drawImage(v, 0, 0);
+				const [r] = g.getImageData(c.width / 16, c.height / 16, 1, 1).data;
+				return { clock: v.currentTime % 30, shown: r / (255 / 219) / 7 };
+			});
+		/** The picture is the second the clock says, within one (a frame on its way). */
+		async function showsItsSecond(page: Page) {
+			await page.waitForTimeout(500);
+			const { clock, shown } = await secondShown(page);
+			const apart = ((((shown - clock) % 30) + 45) % 30) - 15;
+			expect(Math.abs(apart), `the clock says ${clock}, the picture ${shown}`).toBeLessThan(1.5);
+		}
 		const listsAsked = (asked: URL[], id: number) =>
 			asked
 				.filter((u) => /\/audio\/\d+$/.test(u.pathname) && u.pathname.includes(`/file/${id}/`))
@@ -1363,11 +1389,17 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args]);
 				// HEVC 8-bit at 720p, which this Chromium takes neither in Matroska nor
 				// in MediaSource: 30 s encoded, then copied forty times over, so the
-				// encode is still far behind when the player seeks.
+				// encode is still far behind when the player seeks. A key frame every
+				// 250 frames (10.4 s), off the 4 s grid as a release's are, so a run
+				// started far in seeks to seconds before its cut; and the clip's
+				// second drawn in its corner (`secondShown`).
 				ffmpeg(
 					...['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=30'],
+					...['-f', 'lavfi', '-i', 'nullsrc=size=160x90:rate=24:duration=30'],
+					...['-filter_complex', "[1]geq=lum='16+7*floor(T)':cb=128:cr=128[b];[0][b]overlay=0:0"],
 					...['-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
-					...['-x265-params', 'log-level=error:keyint=48', join(parts, 'hevc.mkv')]
+					...['-x265-params', 'log-level=error:keyint=250:min-keyint=250:scenecut=0'],
+					join(parts, 'hevc.mkv')
 				);
 				ffmpeg(
 					...['-stream_loop', '39', '-i', join(parts, 'hevc.mkv')],
@@ -1536,6 +1568,8 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				const there = await landed(page);
 				expect(there - at).toBeGreaterThanOrEqual(-0.25);
 				expect(there - at).toBeLessThan(1);
+				// A run started 8 s past the source's key frame at 300 s, its Opus copied.
+				await showsItsSecond(page);
 				// Opus is taken in a copy: the picture converted, the sound as it is.
 				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720', '1 copy p720']);
 				await expect(player(page).locator('.cells .grow')).toContainText('EN');
@@ -1549,6 +1583,7 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				const again = await landed(page);
 				expect(again - back).toBeGreaterThanOrEqual(-0.25);
 				expect(again - back).toBeLessThan(1);
+				await showsItsSecond(page);
 				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720', '1 copy p720', '0 aac p720']);
 				expect(tone(await heard(page))).toBe('JA');
 			});
@@ -1677,10 +1712,15 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args]);
 				// VP9 at 1080p, which this Chromium decodes: 30 s encoded, then copied
 				// twenty times over, so a far seek asks the file for bytes it has not read.
+				// A key frame every 250 frames, off the grid: a lower quality's run
+				// started far in seeks to seconds before its cut. The clip's second
+				// drawn in its corner (`secondShown`).
 				ffmpeg(
 					...['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=24:duration=30'],
+					...['-f', 'lavfi', '-i', 'nullsrc=size=240x135:rate=24:duration=30'],
+					...['-filter_complex', "[1]geq=lum='16+7*floor(T)':cb=128:cr=128[b];[0][b]overlay=0:0"],
 					...['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8'],
-					...['-b:v', '1M', '-g', '48', join(parts, 'hd30.webm')]
+					...['-b:v', '1M', '-g', '250', '-keyint_min', '250', join(parts, 'hd30.webm')]
 				);
 				ffmpeg(
 					...['-stream_loop', '19', '-i', join(parts, 'hd30.webm')],
@@ -1847,12 +1887,15 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				await playingFile(page);
 				await press(page);
 				expect(copiesAsked(asked)).toEqual([]);
-				const at = await seekTo(page, 30);
+				// Past a new run's reach (8 pieces), so the copy's run starts there,
+				// at piece 17 (68 s), 8 s past the source's key frame at 60 s, its Opus copied.
+				const at = await seekTo(page, 70);
 				await landing(page);
 				await quality(page, '480P');
 				const there = await landed(page);
 				expect(there - at).toBeGreaterThanOrEqual(-0.25);
 				expect(there - at).toBeLessThan(1);
+				await showsItsSecond(page);
 				expect(listsAsked(asked, hd)).toEqual(['0 copy p480']);
 				expect((await state(page)).src).toMatch(/^blob:/);
 				expect(await drawn(page)).toBe(854);

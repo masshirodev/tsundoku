@@ -160,6 +160,17 @@ export function convertArgs(o: {
 	const f = H264_FLAGS[o.picture.encoder];
 	const threads = String(o.picture.threads ?? threadsEach());
 	const at = o.index > 0 ? ['-ss', o.start.toFixed(3)] : [];
+	// A copied sound keeps its packets from where the seek lands, the source's
+	// key frame before the cut: up to a GOP of sound ahead of the picture
+	// (measured: 5.7 s, a cut at 16 s after a key frame at 10.4 s). hls.js
+	// starts an instance on whichever track begins first, so an attach whose
+	// first piece came from such a run would play that much late throughout.
+	// `-copypriorss 0` drops the copied packets before the cut (the first
+	// sound then 14 ms after the picture, the init unchanged). A run from 0
+	// has no seek, so nothing before it to drop; an encoded sound is cut at
+	// the seek already.
+	const copied = o.sound[o.sound.indexOf('-c:a') + 1] === 'copy';
+	const prior = o.index > 0 && copied ? ['-copypriorss:a', '0'] : [];
 	return [
 		'-nostdin',
 		'-v',
@@ -174,6 +185,7 @@ export function convertArgs(o: {
 		'-map',
 		`0:a:${o.track}`,
 		...o.sound,
+		...prior,
 		...(o.index > 0 ? ['-output_ts_offset', o.start.toFixed(3)] : []),
 		'-avoid_negative_ts',
 		'disabled',
