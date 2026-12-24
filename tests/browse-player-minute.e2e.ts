@@ -287,8 +287,16 @@ for (const width of [390, 360]) {
 			await expect(cell).toHaveText('ZH-HANT-2');
 			// No tooltip on a phone, so no title: the cell names the track in its
 			// accessible name, and opens the sheet on that track, the second of
-			// the two (the sheet cuts the code too at this width).
-			await expect(cell).not.toHaveAttribute('title');
+			// the two (the sheet cuts the code too at this width). One read of
+			// the text and the title together, not a retrying `not.`, which
+			// passes on any moment without a title: this sample is one where the
+			// cell shows the track.
+			expect(
+				await cell.evaluate((el) => ({
+					text: el.textContent?.trim(),
+					title: el.getAttribute('title')
+				}))
+			).toEqual({ text: 'ZH-HANT-2', title: null });
 			await expect(cell).toHaveAccessibleName(
 				/^Playback settings, Chinese \(Traditional\) subtitles, /
 			);
