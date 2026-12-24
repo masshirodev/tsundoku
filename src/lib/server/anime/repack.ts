@@ -13,8 +13,8 @@ import {
 import { Readable } from 'node:stream';
 import { join } from '../fspath.ts';
 import { dataPaths } from '../data-dirs.ts';
-import { playerH264, stopEncoders, type H264 } from '../encoders.ts';
-import { convertArgs, pictureHeights, trialArgs } from './convert.ts';
+import { listedFilters, playerH264, stopEncoders, type H264 } from '../encoders.ts';
+import { convertArgs, isHdr, pictureHeights, trialArgs } from './convert.ts';
 
 /**
  * A downloaded episode's other audio tracks, and its sound a device cannot
@@ -390,7 +390,9 @@ export const MOST_CHANNELS = 6;
 /**
  * What a copy needs to know of its file: each audio track's channels (null
  * where unread), and where the pieces fall; for a converted copy, its own
- * cuts ([grid]) and the picture's size.
+ * cuts ([grid]), the picture's size, and its transfer, which says whether it
+ * is HDR (tone-mapped in the copy). Read when a copy is asked for, never by
+ * the file's answer, which acts on no colour.
  */
 export type FileFacts = {
 	audio: number;
@@ -399,6 +401,7 @@ export type FileFacts = {
 	grid: Cuts | null;
 	width: number | null;
 	height: number | null;
+	transfer: string | null;
 };
 
 /** One read per file version: an episode's open, picture and size asks never wait on it. */
@@ -440,7 +443,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				'-v',
 				'error',
 				'-show_entries',
-				'stream=codec_type,channels,width,height:format=start_time',
+				'stream=codec_type,channels,width,height,color_transfer:format=start_time',
 				'-of',
 				'json',
 				path
@@ -451,6 +454,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				channels?: number;
 				width?: number;
 				height?: number;
+				color_transfer?: string;
 			}[];
 			format?: { start_time?: string };
 		};
@@ -481,7 +485,8 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 			cuts: cutsOf(packets, from),
 			grid: gridOf(packets, from),
 			width: picture?.width ?? null,
-			height: picture?.height ?? null
+			height: picture?.height ?? null,
+			transfer: picture?.color_transfer ?? null
 		};
 	})();
 	facts.set(key, read);
@@ -1254,12 +1259,18 @@ export async function servePiece(
 }
 
 /**
- * The encoder a converted copy is made with here: the one `playerH264`
- * picked (a card whose trial passed, else libx264, else libopenh264), or null
- * where this ffmpeg makes no H.264. Asked once per binary, when a converted
- * copy is first wanted: never by a file's answer.
+ * How a converted copy is made here: the encoder `playerH264` picked (a card
+ * whose trial passed, else libx264, else libopenh264), and whether this
+ * ffmpeg can tone-map an HDR picture (`zscale` and `tonemap`, from the one
+ * listing of its filters). Null where it makes no H.264. Asked once per
+ * binary, when a converted copy is first wanted: never by a file's answer.
  */
-const converter = (): Promise<H264 | null> => playerH264(trialArgs);
+async function converter(): Promise<{ encoder: H264; tonemaps: boolean } | null> {
+	const encoder = await playerH264(trialArgs);
+	if (!encoder) return null;
+	const filters = await listedFilters();
+	return { encoder, tonemaps: !!filters?.has('zscale') && !!filters.has('tonemap') };
+}
 
 /**
  * What a converted copy of the file at [path] needs, or a refusal: null where
@@ -1273,13 +1284,15 @@ async function convertedOf(
 	picture: number
 ): Promise<{ grid: Cuts; input: Converted['input'] } | null | 'none'> {
 	if (!f.grid || !pictureHeights(f.width, f.height).includes(picture)) return null;
-	const encoder = await converter();
-	if (!encoder) return 'none';
+	const how = await converter();
+	if (!how) return 'none';
 	return {
 		grid: f.grid,
 		input: {
-			encoder,
-			tonemap: false,
+			encoder: how.encoder,
+			// Without zscale an HDR picture is converted as it is: flat colours
+			// beat no picture (doc/ANIME.md, "Limits").
+			tonemap: how.tonemaps && isHdr(f.transfer),
 			width: f.width!,
 			own: f.height!,
 			channels: f.channels[track]

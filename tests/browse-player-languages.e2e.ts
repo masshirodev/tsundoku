@@ -1109,6 +1109,22 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 						`${u.pathname.split('/').at(-1)} ${u.searchParams.get('sound') ?? 'copy'}` +
 						(u.searchParams.has('picture') ? ` p${u.searchParams.get('picture')}` : '')
 				);
+		/**
+		 * The ffmpeg children of [pid] writing a copy (into the data folder's
+		 * `repack/`), by pid and their own command line: the preview's other
+		 * ffmpegs (a seek preview, an episode picture, a fingerprint) are not
+		 * an encode a player asked for.
+		 */
+		const copyRunsOf = (pid: number) =>
+			ffmpegsOf(pid)
+				.filter((k) => {
+					try {
+						return readFileSync(`/proc/${k}/cmdline`, 'utf8').includes(repack);
+					} catch {
+						return false;
+					}
+				})
+				.sort();
 		const choose = async (page: Page, v: string) => {
 			const put = await page.request.post(`${base}/api/anime/series/${held}/choice`, {
 				data: { what: 'audio', v }
@@ -1448,8 +1464,8 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					.poll(async () => (await state(page)).ready, { timeout: 60_000 })
 					.toBeGreaterThanOrEqual(3);
 			}
-			/** The ffmpeg children of the preview: one per run of a copy now writing. */
-			const writers = () => ffmpegsOf(pid).sort();
+			/** The ffmpeg children of the preview writing a copy: one per run now writing. */
+			const writers = () => copyRunsOf(pid);
 
 			test('plays from its copy with the picture converted, never the file, and the tone of its track', async ({
 				page
@@ -1564,18 +1580,18 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				expect(writers()).toEqual([]);
 			});
 
-			test('an encode slower than the picture plays leaves its copy for the file at the same second, never the source', async ({
+			test('an encode slower than the picture plays steps down to the lower copy, then leaves for the file at the same second, never the source', async ({
 				page
 			}) => {
-				test.setTimeout(150_000);
+				test.setTimeout(180_000);
 				const { STALL_S } = await import('../src/lib/library/player');
 				const asked: URL[] = [];
 				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
-				// Every piece from 40 s on held 8 s and answered 503, as the server
-				// answers a piece an encode below real time has not reached: it never
-				// catches up. The pieces before it come as they are written.
+				// Every piece from 40 s on, at either height, held 8 s and answered
+				// 503, as the server answers a piece an encode below real time has not
+				// reached: it never catches up. The pieces before it come as written.
 				let refused = 0;
-				await page.route(`**/api/anime/file/${hevc}/audio/0/*.p720.*.m4s`, async (route) => {
+				await page.route(`**/api/anime/file/${hevc}/audio/0/*.p*.m4s`, async (route) => {
 					const n = Number(/\.(\d+)\.m4s$/.exec(route.request().url())![1]);
 					if (n < 10) return route.continue();
 					refused++;
@@ -1595,7 +1611,11 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				await page.evaluate(() => {
 					document.querySelector<HTMLVideoElement>('.player video')!.currentTime = 60;
 				});
-				// The stall clock, then the file: the copy is not waited for as a plain one is.
+				// The stall clock, then the 480 copy (an encode is wanted already),
+				// then the file: a converted copy is not waited for as a plain one is.
+				await expect(player(page).locator('.cells .grow')).toContainText('480P', {
+					timeout: (STALL_S + 15) * 1000
+				});
 				await expect
 					.poll(async () => (await state(page)).src, { timeout: (STALL_S + 30) * 1000 })
 					.toBe(`${base}/api/anime/file/${hevc}`);
@@ -1608,7 +1628,7 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 						(u) => u.pathname === `/api/anime/episode/${hevc}/videos` && u.searchParams.has('fresh')
 					)
 				).toEqual([]);
-				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720']);
+				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720', '0 aac p480']);
 			});
 
 			test('a second tab far from the first on the same copy: each its own run, and both play on', async ({
@@ -1638,6 +1658,274 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				expect(writers()).toEqual(runs);
 				await other.goto('about:blank');
 				await other.close();
+			});
+		});
+
+		test.describe('a downloaded file’s lower qualities, attached only by a press', () => {
+			let hd = 0;
+			let hdSeries = 0;
+			let pid = 0;
+
+			test.beforeAll(async () => {
+				test.setTimeout(240_000);
+				const parts = join(work, 'parts');
+				const own = join(work, 'library', 'anime', 'Lower Qualities');
+				mkdirSync(own, { recursive: true });
+				const ffmpeg = (...args: string[]) =>
+					execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args]);
+				// VP9 at 1080p, which this Chromium decodes: 30 s encoded, then copied
+				// twenty times over, so a far seek asks the file for bytes it has not read.
+				ffmpeg(
+					...['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=24:duration=30'],
+					...['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8'],
+					...['-b:v', '1M', '-g', '48', join(parts, 'hd30.webm')]
+				);
+				ffmpeg(
+					...['-stream_loop', '19', '-i', join(parts, 'hd30.webm')],
+					...['-c', 'copy', join(parts, 'hd.webm')]
+				);
+				ffmpeg(
+					...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=600'],
+					...['-c:a', 'libopus', join(parts, 'ja-long.webm')]
+				);
+				const site: Server = httpServer((req, res) => {
+					const p = join(parts, (req.url ?? '/').slice(1));
+					if (!/^\/[a-z0-9-]+\.webm$/.test(req.url ?? '') || !existsSync(p))
+						return res.writeHead(404).end();
+					res.writeHead(200, { 'content-length': statSync(p).size });
+					createReadStream(p).pipe(res);
+				});
+				await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+				const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+				try {
+					await new Promise<void>((ok, no) => {
+						const p = spawn(
+							'ffmpeg',
+							muxArgs({
+								video: `${from}/hd.webm`,
+								videoKind: 'file',
+								audio: [{ url: `${from}/ja-long.webm`, lang: 'Japanese' }],
+								subtitles: [],
+								header: 'X-Made-Up: 1',
+								out: join(own, 'hd.mkv'),
+								title: 'hd.mkv',
+								hlsReader: []
+							}),
+							{ stdio: 'ignore' }
+						);
+						p.once('error', no);
+						p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux hd: ${code}`))));
+					});
+				} finally {
+					site.closeAllConnections();
+					await new Promise((ok) => site.close(ok));
+				}
+				const db = new Database(join(work, 'library.sqlite'));
+				try {
+					const root = (
+						db.prepare(`SELECT id FROM roots WHERE name = 'Made'`).get() as { id: number }
+					).id;
+					hdSeries = Number(
+						db
+							.prepare(
+								`INSERT INTO series (root_id, title, kind, hue, added_at, path, origin_key, source)
+								VALUES (?, 'Lower Qualities', 'anime', 120, ?, ?, 'aniyomi:7000:/show/lower-qualities', 'Made Up Source')`
+							)
+							.run(root, Date.now(), own).lastInsertRowid
+					);
+					hd = Number(
+						db
+							.prepare(
+								`INSERT INTO entries (series_id, position, label, title, added_at, available, file, source_url, season, episode_number, duration_s)
+								VALUES (?, 1, 'Ep. 1', '', 0, 1, 'hd.mkv', '/ep/lower-qualities/1', 1, 1, 600)`
+							)
+							.run(hdSeries).lastInsertRowid
+					);
+				} finally {
+					db.close();
+				}
+				pid = preview!.pid!;
+			});
+
+			const writers = () => copyRunsOf(pid);
+			test.beforeEach(async () => {
+				await expect.poll(writers, { timeout: 20_000 }).toEqual([]);
+			});
+			test.afterEach(async ({ page }) => {
+				await page.goto('about:blank');
+				await expect.poll(writers, { timeout: 10_000 }).toEqual([]);
+			});
+
+			/** Anything asked under the file's `/audio/`: a copy of any kind. */
+			const copiesAsked = (asked: URL[]) =>
+				asked.filter((u) => u.pathname.startsWith(`/api/anime/file/${hd}/audio/`));
+			const drawn = (page: Page) =>
+				page.evaluate(() => document.querySelector<HTMLVideoElement>('.player video')!.videoWidth);
+			async function playingFile(page: Page) {
+				await expect
+					.poll(async () => (await state(page)).src, { timeout: 30_000 })
+					.toBe(`${base}/api/anime/file/${hd}`);
+				await expect
+					.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+					.toBeGreaterThanOrEqual(3);
+			}
+			/** A quality pressed in the sheet's QUALITY row, by its name. */
+			async function quality(page: Page, name: string) {
+				await page.mouse.move(120, 120);
+				await page.mouse.move(640, 300 + Math.random() * 10);
+				await player(page).locator('.cells .grow').click();
+				const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+				await expect(sheet).toBeVisible();
+				const row = sheet
+					.locator('.srow2')
+					.filter({ has: page.locator('.lab', { hasText: /^QUALITY$/ }) });
+				await expect(row.getByRole('button')).toHaveText(['1080P', '720P', '480P']);
+				await row.getByRole('button', { name, exact: true }).click();
+				await sheet.getByRole('button', { name: 'Close' }).click();
+				await expect(sheet).toBeHidden();
+			}
+
+			test.describe('on a phone', () => {
+				test.use({ viewport: { width: 390, height: 844 } });
+
+				test('a phone, capped at 720, opens the 1080p file it decodes as it is: nothing is encoded', async ({
+					page
+				}) => {
+					test.setTimeout(90_000);
+					const asked: URL[] = [];
+					page.on('request', (r) => asked.push(new URL(r.url())));
+					await page.goto(`/read/${hd}`);
+					await playingFile(page);
+					await page.waitForTimeout(3_000);
+					expect(copiesAsked(asked)).toEqual([]);
+					expect(writers()).toEqual([]);
+				});
+			});
+
+			test('the QUALITY row’s 480P attaches its converted copy at the same second, and 1080P the file again', async ({
+				page
+			}) => {
+				test.setTimeout(120_000);
+				const asked: URL[] = [];
+				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+				await page.goto(`/read/${hd}?t=20`);
+				await playingFile(page);
+				await press(page);
+				expect(copiesAsked(asked)).toEqual([]);
+				const at = await seekTo(page, 30);
+				await landing(page);
+				await quality(page, '480P');
+				const there = await landed(page);
+				expect(there - at).toBeGreaterThanOrEqual(-0.25);
+				expect(there - at).toBeLessThan(1);
+				expect(listsAsked(asked, hd)).toEqual(['0 copy p480']);
+				expect((await state(page)).src).toMatch(/^blob:/);
+				expect(await drawn(page)).toBe(854);
+				await expect(player(page).locator('.cells .grow')).toContainText('480P');
+				expect(writers()).toHaveLength(1);
+				// Back to the file: the copy is let go, and its encode stops.
+				await page.evaluate(() =>
+					document.querySelector<HTMLVideoElement>('.player video')!.pause()
+				);
+				const back = (await state(page)).at;
+				await landing(page);
+				await quality(page, '1080P');
+				const again = await landed(page);
+				expect(again - back).toBeGreaterThanOrEqual(-0.25);
+				expect(again - back).toBeLessThan(1);
+				expect((await state(page)).src).toBe(`${base}/api/anime/file/${hd}`);
+				await expect.poll(writers, { timeout: 5_000 }).toEqual([]);
+			});
+
+			test('a lower quality whose copy fails plays the file at the same second, and is not asked again', async ({
+				page
+			}) => {
+				test.setTimeout(120_000);
+				const asked: URL[] = [];
+				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+				let refused = 0;
+				const fails = (route: import('@playwright/test').Route) => {
+					refused++;
+					return route.fulfill({ status: 502, body: 'the copy failed' });
+				};
+				await page.route(`**/api/anime/file/${hd}/audio/0/*.p480.*`, fails);
+				await page.goto(`/read/${hd}?t=20`);
+				await playingFile(page);
+				await press(page);
+				const at = await seekTo(page, 30);
+				await quality(page, '480P');
+				await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(0);
+				await expect
+					.poll(async () => (await state(page)).src, { timeout: 30_000 })
+					.toBe(`${base}/api/anime/file/${hd}`);
+				await expect
+					.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+					.toBeGreaterThanOrEqual(1);
+				const now = (await state(page)).at;
+				expect(now - at).toBeGreaterThanOrEqual(-0.25);
+				expect(now - at).toBeLessThan(2);
+				await page.waitForTimeout(3_000);
+				expect(listsAsked(asked, hd)).toEqual(['0 copy p480']);
+			});
+
+			/**
+			 * The file stalled far in: every ask of the file from now on held, as a
+			 * link that stopped carrying it would. What was held is let go at the end.
+			 */
+			async function stallFile(page: Page) {
+				const held: import('@playwright/test').Route[] = [];
+				let hold = false;
+				await page.route(`**/api/anime/file/${hd}`, (route) =>
+					hold ? void held.push(route) : route.continue()
+				);
+				await page.goto(`/read/${hd}?t=20`);
+				await playingFile(page);
+				await press(page);
+				hold = true;
+				await page.evaluate(() => {
+					document.querySelector<HTMLVideoElement>('.player video')!.currentTime = 540;
+				});
+				return async () => {
+					hold = false;
+					for (const r of held) await r.abort().catch(() => undefined);
+				};
+			}
+
+			test('the BUFFERING panel names a lower quality, and its press attaches that copy at the same second', async ({
+				page
+			}) => {
+				test.setTimeout(120_000);
+				const asked: URL[] = [];
+				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+				const release = await stallFile(page);
+				const button = page.getByRole('button', { name: '720P NOW →' });
+				await expect(button).toBeVisible({ timeout: 10_000 });
+				expect(copiesAsked(asked)).toEqual([]);
+				await landing(page);
+				await button.click();
+				const there = await landed(page);
+				expect(there - 540).toBeGreaterThanOrEqual(-0.25);
+				expect(there - 540).toBeLessThan(1);
+				expect(listsAsked(asked, hd)).toEqual(['0 copy p720']);
+				await expect(player(page).locator('.cells .grow')).toContainText('720P');
+				await release();
+			});
+
+			test('the stall timer never takes a lower quality by itself: nothing is encoded past the stall clock', async ({
+				page
+			}) => {
+				test.setTimeout(120_000);
+				const { STALL_S } = await import('../src/lib/library/player');
+				const asked: URL[] = [];
+				page.on('request', (r) => asked.push(new URL(r.url())));
+				const release = await stallFile(page);
+				await expect(page.getByRole('button', { name: '720P NOW →' })).toBeVisible({
+					timeout: 10_000
+				});
+				await page.waitForTimeout((STALL_S + 4) * 1000);
+				expect(copiesAsked(asked)).toEqual([]);
+				expect(writers()).toEqual([]);
+				await release();
 			});
 		});
 	});

@@ -859,6 +859,8 @@ export function playsAs(
 		audio: { lang: string; src: string }[];
 		fileTrack?: number;
 		holds?: FileHolds;
+		picture?: number;
+		from?: string;
 	},
 	chosen: string | null,
 	copies: boolean,
@@ -866,6 +868,8 @@ export function playsAs(
 ): Plays {
 	const named = q.audio.length ? (chosen ?? q.audio[0].lang) : null;
 	if (q.kind === 'hls') return { src: q.src, hls: true, heard: named, verdict: 'file' };
+	if (q.picture !== undefined)
+		return lowerPlays({ ...q, picture: q.picture }, chosen, copies, decodes);
 	const own = q.fileTrack === undefined ? undefined : q.audio[q.fileTrack];
 	const pick = own ? (q.audio.find((t) => t.lang === chosen) ?? own) : undefined;
 	const base = (): Plays => {
@@ -908,6 +912,72 @@ export function playsAs(
 	if (track.copy && copyTakes) return { src: track.copy, hls: true, heard, verdict: 'copy' };
 	if (decodes.copy.aac) return { src: track.aac, hls: true, heard, verdict: 'aac' };
 	return base();
+}
+
+/**
+ * A downloaded file's lower quality (`picture`, doc/ANIME.md, "Lower
+ * qualities"): always its converted copy at that height, of the track chosen
+ * (a lone one is chosen), its sound copied where MediaSource takes it and
+ * converted to AAC where not, or where nothing was asked (AAC-LC is what
+ * every MediaSource takes). The verdict is the sound's, `copy` or `aac`, and
+ * [encoded] the height. Where the copy is out of reach (offline, once a copy
+ * failed) or the device refuses the converted picture, the file plays as it
+ * is at its own address ([from]), its own track named: a lower quality is a
+ * choice of picture, not of whether the episode plays.
+ */
+function lowerPlays(
+	q: {
+		src: string;
+		audio: { lang: string; src: string }[];
+		fileTrack?: number;
+		holds?: FileHolds;
+		picture: number;
+		from?: string;
+	},
+	chosen: string | null,
+	copies: boolean,
+	decodes: Decodes | null
+): Plays {
+	const own = q.fileTrack === undefined ? undefined : q.audio[q.fileTrack];
+	const pick = own ? (q.audio.find((t) => t.lang === chosen) ?? own) : undefined;
+	const file: Plays = {
+		src: q.from ?? q.src,
+		hls: false,
+		heard: own ? own.lang : null,
+		verdict: 'file'
+	};
+	const p = q.holds?.pictures?.find((x) => x.height === q.picture);
+	const t = pick ? q.audio.indexOf(pick) : 0;
+	const at = p?.audio[t];
+	if (!copies || !p || !at || decodes?.copy.picture === false) return file;
+	const heard = pick ? pick.lang : null;
+	const copyTakes = decodes?.copy.audio[t];
+	if (at.copy && copyTakes)
+		return { src: at.copy, hls: true, heard, verdict: 'copy', encoded: q.picture };
+	if (!decodes || decodes.copy.aac)
+		return { src: at.aac, hls: true, heard, verdict: 'aac', encoded: q.picture };
+	return file;
+}
+
+/**
+ * The qualities the automatic pickers choose from (the start, NEVER LOWER's
+ * fresh list and its move, a failover onto a server, a server picked by
+ * hand, and the stall timer's step): a downloaded file's lower qualities,
+ * which start an encode, are left out, unless one already plays or the file
+ * itself plays converted ([encoding]): then that encode is wanted, and the
+ * device's cap picks its height. A phone opening a 1080p file the device
+ * decodes so plays the file, and nothing is encoded for it. Only a press
+ * attaches a lower quality otherwise: the QUALITY row, or the BUFFERING
+ * panel's button. Lower qualities come after the file's own, so what is left
+ * is a prefix, and every index the pickers give is the server's own.
+ */
+export function autoQualities<Q extends { picture?: number }>(
+	qualities: Q[],
+	encoding: boolean
+): Q[] {
+	if (encoding) return qualities;
+	const i = qualities.findIndex((q) => q.picture !== undefined);
+	return i < 0 ? qualities : qualities.slice(0, i);
 }
 
 /**

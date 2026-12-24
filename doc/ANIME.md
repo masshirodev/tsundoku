@@ -1501,6 +1501,44 @@ pure parts in `src/lib/library/anime-files.ts`).
       runs (15 s), and its end leaves the copy for the file at the same
       second, as a copy that failed does, never the server failover: the
       download is right here.
+    - **An HDR picture is tone-mapped** in its converted copy (a PQ or HLG
+      transfer, `isHdr`; read by the copy's own head probe when it is asked
+      for, never by the file's answer, which acts on no colour): to linear
+      light, BT.709 primaries, Hable's curve, back to BT.709 in TV range
+      (`zscale` and `tonemap`), after the scale, since the float chain is the
+      costly part (1080p from 9.9 to 5.1 times real time, measured), and the
+      copy tagged BT.709. Whether this ffmpeg has `zscale` and `tonemap` is
+      read once per binary from its own listing (`listedFilters` in
+      `encoders.ts`); without them the picture is converted as it is
+      ("Limits"). A file the device decodes is never converted because its
+      screen is not HDR (`matchMedia('(dynamic-range: high)')`): that would be
+      the costliest thing the player does, for colours a browser may tone-map
+      itself.
+  - **Lower qualities** (`localServer` in `streams.ts`; `autoQualities` in
+    `src/lib/library/player.ts`): DOWNLOADED lists the file first, as it
+    always did (`qualities[0]`, which a device keeps and the service worker
+    answers), then each height of `pictureHeights` below the file's own, each
+    a converted copy with an address of its own (its first track's
+    converted playlist: the QUALITY row keys its cells by address) and the
+    file's tracks, `holds` and subtitles. A 1080p file offers 720 and 480; a
+    2160p one 1080, 720 and 480; a 480p one, or a 320x180 one, nothing. A
+    lower quality always plays from its copy at that height (`playsAs`),
+    its sound copied where MediaSource takes it and AAC where not, and a
+    track switch attaches that track's copy at the height, as the file's
+    copies do; offline, once a copy failed, or where the device refuses the
+    converted picture, it plays the file at the same second instead.
+    - **Only a press starts an encode.** The automatic pickers (the start on
+      the device's QUALITY or a phone's 720, NEVER LOWER's fresh list and its
+      move, a failover onto DOWNLOADED, a server picked by hand, the stall
+      timer's step) see the file alone (`autoQualities`), so a phone that
+      opens a 1080p file it decodes plays the file, and no 720 is encoded for
+      it. A lower quality attaches when picked in the QUALITY row, or by the
+      BUFFERING panel's button, which names the next lower quality while the
+      timer will not take it. Once an encode is wanted (the quality playing
+      is converted, or the file's picture is one the device cannot take) the
+      pickers see them all: the `picture` verdict's own copy then starts at
+      the device's cap, and a stall steps down among the converted ones,
+      then plays the file.
   - **The copy** is the picture stream-copied with that one track into fMP4
     HLS pieces, nothing encoded (`copyArgs`), made by one ffmpeg when its
     playlist is first asked for. The playlist is tsundoku's own, written
@@ -2098,8 +2136,17 @@ the fixture clip).
   Media Foundation (`h264_mf`) and VideoToolbox (`h264_videotoolbox`) make
   of their sets, is unchecked. Without libx264 and a card, libopenh264's
   Constrained Baseline at the same rate is a softer picture.
-- **An HDR picture is converted without a tone-map**: its colours come out
-  flat and pale, as 8-bit SDR read as if it were.
+- **An HDR picture is converted as it is where this ffmpeg has no
+  `zscale`** (the release's build is unchecked for it): its colours come out
+  flat and pale, as 8-bit SDR read as if it were, which beats no picture.
+- **Dolby Vision profile 5 converts in the wrong colours**: it has no HDR10
+  base layer, its picture is in its own colour space (IPTPQc2), and neither
+  ffmpeg's decoder nor `zscale` reads it, so its converted copy is green and
+  purple. Nothing detects it; a profile 8 file (with an HDR10 base) converts
+  as HDR10.
+- **A lower quality's encode was measured at 720 and 480 alone** (the
+  table above), and two at once share the box: a lower quality is a press
+  for a slow connection, and the workstation's speed is what bounds it.
 - **A restart shifts a converted copy's sound a little**: each run's AAC
   starts one frame early (its priming), so across a restart the sound's
   frames are 10.7 to 12 ms off the first run's grid; a copied sound's first

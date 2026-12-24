@@ -458,6 +458,17 @@ export type StreamQuality = {
 	 * preview is the player's hidden second picture.
 	 */
 	sprite?: Sprite | null;
+	/**
+	 * Set only on a downloaded file's lower quality: the height its picture
+	 * is converted at (doc/ANIME.md, "Lower qualities"). It is the file's
+	 * own quality with another picture, so it is `file` and carries the
+	 * file's tracks, `holds` and subtitles; its `src` is its first track's
+	 * converted copy, an address of its own, and [from] is the file's, which
+	 * plays where the copy cannot (offline, or once a copy failed). Only a
+	 * choice by hand attaches one: no automatic pick starts an encode.
+	 */
+	picture?: number;
+	from?: string;
 };
 export type StreamServer = { n: number; name: string; qualities: StreamQuality[] };
 export type EpisodeStreams = {
@@ -660,28 +671,42 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 	// bar's label. Only a workstation lists them: fileTracks reads none
 	// elsewhere, where nothing could make a copy.
 	const switches = t.audio.length >= 2;
-	return {
-		n: 0,
-		name: 'DOWNLOADED',
-		qualities: [
-			{
-				label: t.height ? `${t.height}p` : 'Downloaded',
-				height: t.height,
-				kind: 'file',
-				src,
-				audio: switches
-					? t.audio.map((lang, i) => ({ lang, src: i === 0 ? src : copyRoute(entryId, i) }))
-					: [],
-				...(switches ? { fileTrack: 0 } : {}),
-				...(t.codecs ? { holds: holdsOf(entryId, t.codecs, t.width, t.height) } : {}),
-				subtitles: t.subtitles.map((lang, i) => ({
-					lang,
-					src: `/api/anime/file/${entryId}/subtitle/${i}`
-				})),
-				sprite
-			}
-		]
+	const holds = t.codecs ? holdsOf(entryId, t.codecs, t.width, t.height) : undefined;
+	const subtitles = t.subtitles.map((lang, i) => ({
+		lang,
+		src: `/api/anime/file/${entryId}/subtitle/${i}`
+	}));
+	const file: StreamQuality = {
+		label: t.height ? `${t.height}p` : 'Downloaded',
+		height: t.height,
+		kind: 'file',
+		src,
+		audio: switches
+			? t.audio.map((lang, i) => ({ lang, src: i === 0 ? src : copyRoute(entryId, i) }))
+			: [],
+		...(switches ? { fileTrack: 0 } : {}),
+		...(holds ? { holds } : {}),
+		subtitles,
+		sprite
 	};
+	// Below the file, each height it can be converted at: its own first
+	// (`qualities[0]`, which a device keeps and the service worker answers),
+	// then each lower one, each a converted copy with an address of its own.
+	// None for a file at the bottom of the ladder, or whose picture was not read.
+	const lower = (holds?.pictures ?? [])
+		.filter((p) => t.height !== null && p.height < t.height)
+		.map((p): StreamQuality => ({
+			...file,
+			label: `${p.height}p`,
+			height: p.height,
+			src: copyRoute(entryId, 0, 'copy', p.height),
+			audio: switches
+				? t.audio.map((lang, i) => ({ lang, src: copyRoute(entryId, i, 'copy', p.height) }))
+				: [],
+			picture: p.height,
+			from: src
+		}));
+	return { n: 0, name: 'DOWNLOADED', qualities: [file, ...lower] };
 }
 
 // Resolving takes seconds (minutes through a challenge), and a player asks

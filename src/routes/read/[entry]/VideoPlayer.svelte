@@ -83,6 +83,7 @@
 		keptHeight,
 		capIndex,
 		keepPick,
+		autoQualities,
 		type StallStep,
 		cleanVolume,
 		verticalFraction,
@@ -191,6 +192,13 @@
 		 * copy, or from a copy with its sound converted (`whatPlays`).
 		 */
 		holds?: FileHolds;
+		/**
+		 * A downloaded file's lower quality: the height its picture is
+		 * converted at, and the file's address, which plays where the copy
+		 * cannot. Only a press attaches one (`autoQualities`).
+		 */
+		picture?: number;
+		from?: string;
 	};
 	type Server = { n: number; name: string; qualities: Quality[] };
 	type Streams = {
@@ -394,7 +402,7 @@
 	/** The height the words name: the one being kept, or the one playing. */
 	const keeping = $derived(keptAt ?? chosenHeight);
 	const serverSizes = $derived(
-		(streams?.servers ?? []).map((s) => ({ n: s.n, heights: s.qualities.map((q) => q.height) }))
+		(streams?.servers ?? []).map((s) => ({ n: s.n, heights: autoOf(s).map((q) => q.height) }))
 	);
 
 	// ---- settings: audio and subtitles per series, kept on the workstation ---------
@@ -1028,7 +1036,7 @@
 		let pick = { n: got.servers[0].n, i: startIndex(got.servers[0]) };
 		if (keepAtLeast !== null) {
 			const keeps = keepPick(
-				got.servers.map((s) => ({ n: s.n, heights: s.qualities.map((q) => q.height) })),
+				got.servers.map((s) => ({ n: s.n, heights: autoOf(s).map((q) => q.height) })),
 				qualityCap(),
 				keepAtLeast
 			);
@@ -1084,9 +1092,26 @@
 	/** The quality a server starts on: this episode's choice, else the device's, else the best, 720 on a phone. */
 	function startIndex(s: Server): number {
 		return capIndex(
-			s.qualities.map((q) => q.height),
+			autoOf(s).map((q) => q.height),
 			qualityCap()
 		);
+	}
+
+	/**
+	 * A server's qualities as the automatic pickers see them (`autoQualities`):
+	 * a downloaded file's lower ones only where an encode is already wanted,
+	 * because the quality attached on it plays converted, or because the file
+	 * itself does (its picture this device cannot take), so the cap picks the
+	 * height of the encode it starts anyway.
+	 */
+	function autoOf(s: Server): Quality[] {
+		const first = s.qualities[0];
+		const encoding =
+			(attachedEncoded && s.n === serverN) ||
+			(first?.kind === 'file' &&
+				first.picture === undefined &&
+				playsNow(first).encoded !== undefined);
+		return autoQualities(s.qualities, encoding);
 	}
 
 	// ---- playing -----------------------------------------------------------------------------------
@@ -1106,8 +1131,12 @@
 	 * stream holds nothing.
 	 */
 	let heldCopy: string | null = null;
-	/** Whether the last attach plays a copy whose picture is encoded: a stall on it leaves it for the file. */
-	let attachedEncoded = false;
+	/**
+	 * Whether the last attach plays a copy whose picture is encoded: a stall
+	 * on it steps down among the converted qualities, then leaves it for the
+	 * file.
+	 */
+	let attachedEncoded = $state(false);
 	/** Lets go of [held] on the workstation: kept alive past the page, whose answer nobody waits for. */
 	const letGo = (held: string) =>
 		void fetch(held, { method: 'DELETE', keepalive: true }).catch(() => undefined);
@@ -1376,7 +1405,7 @@
 		if (!s) return;
 		const height = quality?.height ?? null;
 		// Nothing current (a list NEVER LOWER refused): the device's own start.
-		const same = quality ? s.qualities.findIndex((q) => q.height === height) : -1;
+		const same = quality ? autoOf(s).findIndex((q) => q.height === height) : -1;
 		serverN = n;
 		qualityIndex = index ?? (same >= 0 ? same : quality ? 0 : startIndex(s));
 		onStall('reset');
@@ -1402,7 +1431,7 @@
 	 */
 	function handIndex(s: Server): number {
 		const height = quality?.height ?? null;
-		const same = quality ? s.qualities.findIndex((q) => q.height === height) : -1;
+		const same = quality ? autoOf(s).findIndex((q) => q.height === height) : -1;
 		return same >= 0 ? same : startIndex(s);
 	}
 
@@ -1446,7 +1475,7 @@
 				order,
 				serverN,
 				failed,
-				(server?.qualities ?? []).map((q) => q.height),
+				(server ? autoOf(server) : []).map((q) => q.height),
 				qualityIndex
 			);
 		const to = keepTo();
@@ -3357,6 +3386,19 @@
 			{@const keepAt = keepQuality ? keepTo() : null}
 			{@const manual =
 				to ?? (keepQuality ? nextServer(order, serverN, new Set([...failed, serverN])) : null)}
+			<!-- A lower quality the timer does not take (it starts an encode) is
+			     still a press away, by name. -->
+			{@const pressed =
+				manual === null && !down && server
+					? stallStep(
+							[],
+							serverN,
+							failed,
+							server.qualities.map((q) => q.height),
+							qualityIndex
+						)
+					: null}
+			{@const byPress = pressed && 'quality' in pressed ? pressed.quality : null}
 			<div class="panel buffer" role="status">
 				<div class="body">
 					<div class="head">
@@ -3387,6 +3429,13 @@
 					{@const i = step.quality}
 					<button type="button" onclick={() => stepDown(i)}
 						>{m.player_screen_quality_now({ quality: qualityName(down) })}</button
+					>
+				{:else if byPress !== null && server?.qualities[byPress]}
+					{@const i = byPress}
+					<button type="button" onclick={() => stepDown(i)}
+						>{m.player_screen_quality_now({
+							quality: qualityName(server.qualities[i])
+						})}</button
 					>
 				{/if}
 			</div>

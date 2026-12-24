@@ -44,6 +44,7 @@ import {
 	type Plays,
 	seekFor,
 	stallStep,
+	autoQualities,
 	stallClock,
 	stallElapsed,
 	NO_STALL,
@@ -912,6 +913,92 @@ describe('how a downloaded file plays on this device', () => {
 		);
 	});
 
+	it('plays a lower quality from its copy at that height, and the file where the copy is out of reach', () => {
+		const pat = (n: number, h: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=${h}`;
+		const at480 = {
+			height: 480,
+			codec: 'avc1.64002A',
+			audio: [
+				{ copy: pat(0, 480), aac: pat(0, 480, true) },
+				{ copy: pat(1, 480), aac: pat(1, 480, true) }
+			]
+		};
+		const lower = {
+			...marked,
+			src: pat(0, 480),
+			audio: [
+				{ lang: 'JA', src: pat(0, 480) },
+				{ lang: 'EN', src: pat(1, 480) }
+			],
+			holds: { ...holds, pictures: [{ ...at480, height: 720 }, at480] },
+			picture: 480,
+			from: FILE
+		};
+		const loneLower = {
+			...lone,
+			src: pat(0, 480),
+			holds: { ...lone.holds, pictures: [{ ...at480, audio: [at480.audio[0]] }] },
+			picture: 480,
+			from: FILE
+		};
+		const taken = (d: Decodes, picture = true): Decodes => ({ ...d, copy: { ...d.copy, picture } });
+		const enc = (src: string, verdict: 'copy' | 'aac', heard: string | null = 'JA'): Plays => ({
+			src,
+			hls: true,
+			heard,
+			verdict,
+			encoded: 480
+		});
+		const rows: [
+			string,
+			Parameters<typeof playsAs>[0],
+			string | null,
+			boolean,
+			Decodes | null,
+			Plays
+		][] = [
+			['decodable, its own track', lower, 'JA', true, taken(all), enc(pat(0, 480), 'copy')],
+			['decodable, another track', lower, 'EN', true, taken(all), enc(pat(1, 480), 'copy', 'EN')],
+			['AC-3, its own track', lower, 'JA', true, taken(noAc3), enc(pat(0, 480, true), 'aac')],
+			['AC-3, the Opus track', lower, 'EN', true, taken(noAc3), enc(pat(1, 480), 'copy', 'EN')],
+			['no choice', lower, null, true, taken(noAc3), enc(pat(0, 480, true), 'aac')],
+			// Nothing asked yet: AAC, which every MediaSource takes.
+			['no answers', lower, 'EN', true, null, enc(pat(1, 480, true), 'aac', 'EN')],
+			['one track', loneLower, null, true, taken(noAc3), enc(pat(0, 480, true), 'aac', null)],
+			// Out of reach, or a picture the device refuses: the file, its own track named.
+			['offline', lower, 'EN', false, taken(all), plays(FILE, 'file')],
+			['offline, one track', loneLower, null, false, taken(all), plays(FILE, 'file', null)],
+			['the converted picture refused', lower, 'JA', true, taken(all, false), plays(FILE, 'file')],
+			[
+				'no AAC, AC-3 refused',
+				lower,
+				'JA',
+				true,
+				taken(device([true, [false, true]], [true, [false, true]], false)),
+				plays(FILE, 'file')
+			],
+			[
+				'no such height offered',
+				{ ...lower, holds: { ...holds, pictures: [] } },
+				'JA',
+				true,
+				taken(all),
+				plays(FILE, 'file')
+			]
+		];
+		for (const [name, q, chosen, copies, decodes, want] of rows) {
+			expect(playsAs(q, chosen, copies, decodes), name).toEqual(want);
+			const { src, hls, heard, encoded } = want;
+			expect(whatPlays(q, chosen, copies, decodes), name).toEqual({
+				src,
+				hls,
+				heard,
+				...(encoded !== undefined ? { encoded } : {})
+			});
+		}
+	});
+
 	it('leaves a stream as it is, whatever the device says', () => {
 		const stream = { ...marked, kind: 'hls' as const, src: '/api/anime/media/master' };
 		expect(playsAs(stream, 'JA', true, noAc3)).toEqual({
@@ -1461,5 +1548,56 @@ describe('an edition with no Node', () => {
 		} finally {
 			overwriteGetLocale(() => 'en');
 		}
+	});
+});
+
+describe('the pickers never start an encode by themselves', () => {
+	/** DOWNLOADED: the 1080p file, then its two lower qualities, each a converted copy. */
+	const downloaded = [
+		{ height: 1080 },
+		{ height: 720, picture: 720 },
+		{ height: 480, picture: 480 }
+	];
+	const heights = (encoding: boolean) => autoQualities(downloaded, encoding).map((q) => q.height);
+
+	it('leave the lower qualities out unless an encode is already wanted', () => {
+		expect(heights(false)).toEqual([1080]);
+		expect(heights(true)).toEqual([1080, 720, 480]);
+		// A stream's or a file's with none: all of them, either way.
+		const stream: { height: number; picture?: number }[] = [{ height: 1080 }, { height: 720 }];
+		expect(autoQualities(stream, false)).toEqual(stream);
+		expect(autoQualities([], false)).toEqual([]);
+	});
+
+	it('start a phone, or a device capped at 720, on the file it decodes, and the file it cannot take on the cap', () => {
+		// 720 on a phone: the 1080p file plays as it is, no 720 encode.
+		expect(capIndex(heights(false), 720)).toBe(0);
+		expect(capIndex(heights(false), 480)).toBe(0);
+		expect(capIndex(heights(false), null)).toBe(0);
+		// Its picture this device cannot take: the encode is wanted, at the cap.
+		expect(capIndex(heights(true), 720)).toBe(1);
+		expect(capIndex(heights(true), 480)).toBe(2);
+		expect(capIndex(heights(true), null)).toBe(0);
+	});
+
+	it('keep NEVER LOWER’s fresh list and its moves off the lower qualities', () => {
+		const sizes = (encoding: boolean) => [
+			{ n: 1, heights: [1080, 720] },
+			{ n: 0, heights: heights(encoding) }
+		];
+		// A fresh list under a 720 cap keeping 720: a stream's own 720, never an encode.
+		expect(keepPick(sizes(false), 720, 720)).toEqual({ n: 1, i: 1 });
+		// DOWNLOADED alone keeps 720 by its file, at 1080, never its 720 copy.
+		expect(keepPick([{ n: 0, heights: heights(false) }], 720, 720)).toEqual({ n: 0, i: 0 });
+		expect(keepServer([1, 0], 1, new Set(), sizes(false), 720, 720)).toEqual({ n: 0, i: 0 });
+	});
+
+	it('step a stall down among converted qualities only once one plays', () => {
+		// The file stalls with no server left: no step to an encode; the panel's button names one.
+		expect(stallStep([0], 0, new Set(), heights(false), 0)).toBeNull();
+		expect(stallStep([], 0, new Set(), heights(true), 0)).toEqual({ quality: 1 });
+		// The 720 copy plays and stalls: the 480 copy, then nothing.
+		expect(stallStep([0], 0, new Set(), heights(true), 1)).toEqual({ quality: 2 });
+		expect(stallStep([0], 0, new Set(), heights(true), 2)).toBeNull();
 	});
 });

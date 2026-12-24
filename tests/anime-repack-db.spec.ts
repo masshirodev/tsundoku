@@ -139,6 +139,12 @@ const wide = episode(shown, 'wide.mkv');
 const avc = episode(shown, 'avc.mp4');
 /** 120 s at 23.976 fps, AC-3 then Opus: a picture whose converted copy restarts far from its start. */
 const long = episode(shown, 'long.mkv');
+/** 1280x720, JA and EN: a file with a lower quality, 480. */
+const hd = episode(shown, 'hd.mkv');
+/** 320x180: the bottom of the ladder, no lower quality. */
+const small = episode(shown, 'small.mkv');
+/** HEVC Main 10 tagged PQ (HDR10), one track: tone-mapped in its converted copy. */
+const hdr = episode(shown, 'hdr.mkv');
 
 /** Waits on ffmpeg's own pace: `-re` reads the file as fast as it plays. */
 const SLOW = join(tools, 'slow-ffmpeg');
@@ -152,6 +158,8 @@ const COUNTED = join(tools, 'counted-ffmpeg');
 const RAN = join(work, 'ran');
 /** `SLOW`, each run of a copy written down in `RAN`: how many encodes were started. */
 const SLOW_COUNTED = join(tools, 'slow-counted-ffmpeg');
+/** The real ffmpeg with `zscale` left out of its filters, each run written down in `RAN`. */
+const NO_ZSCALE = join(tools, 'no-zscale-ffmpeg');
 /** The real ffmpeg's listings, and a run that fails as `FULL`'s does: an encode that fails. */
 const FULL_RUN = join(tools, 'full-run-ffmpeg');
 /** An ffmpeg that lists no encoder at all: no H.264 to convert a picture with. */
@@ -215,6 +223,28 @@ beforeAll(async () => {
 		{ file: 'long-ja.mka', lang: 'Japanese' },
 		{ file: 'long-en.webm', lang: 'English' }
 	]);
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=12:duration=8'],
+		...['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '300k', '-g', '24'],
+		join(parts, 'hd.webm')
+	);
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=12:duration=8'],
+		...['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '100k', '-g', '24'],
+		join(parts, 'small.webm')
+	);
+	// HDR10 as a release has it: HEVC Main 10 tagged PQ, BT.2020. Tagged on
+	// the frames: ffmpeg 9 takes the frames' own colour over `-color_trc`.
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=12:duration=8'],
+		...['-vf', 'setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc'],
+		...['-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le'],
+		...['-x265-params', 'log-level=error:keyint=24'],
+		...['-f', 'matroska', join(parts, 'hdr-video.mka')]
+	);
+	await mux(join(show, 'hd.mkv'), 'hd.webm', [ja, en]);
+	await mux(join(show, 'small.mkv'), 'small.webm', [ja]);
+	await mux(join(show, 'hdr.mkv'), 'hdr-video.mka', [ja]);
 	// High profile at level 1.2 (avc1.64000C), AAC LC in stereo.
 	ffmpeg(
 		...['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=12:duration=10'],
@@ -248,6 +278,11 @@ beforeAll(async () => {
 		`#!/bin/sh\ncase "$*" in *hls_segment_filename*) echo "$@" >> "${RAN}";; esac\nexec ffmpeg -re "$@"\n`
 	);
 	chmodSync(SLOW_COUNTED, 0o755);
+	writeFileSync(
+		NO_ZSCALE,
+		`#!/bin/sh\ncase "$*" in *-filters*) ffmpeg "$@" | grep -v ' zscale '; exit 0;; *hls_segment_filename*) echo "$@" >> "${RAN}";; esac\nexec ffmpeg "$@"\n`
+	);
+	chmodSync(NO_ZSCALE, 0o755);
 }, 120_000);
 
 afterEach(async () => {
@@ -454,6 +489,34 @@ describe('a downloaded file’s answer', () => {
 		expect(existsSync(RAN)).toBe(false);
 		expect(repack.repackCopies()).toEqual([]);
 		expect(existsSync(REPACK) ? readdirSync(REPACK) : []).toEqual([]);
+	});
+
+	it('lists each lower height after the file, a converted copy with an address of its own, and none at the bottom of the ladder', async () => {
+		const qs = (await streams.episodeStreams(hd, false))!.servers[0].qualities;
+		expect(qs.map((q) => [q.label, q.height, q.kind, q.picture ?? null])).toEqual([
+			['720p', 720, 'file', null],
+			['480p', 480, 'file', 480]
+		]);
+		const [file, lower] = qs;
+		const at = (n: number) => `/api/anime/file/${hd}/audio/${n}?picture=480`;
+		expect(lower).toMatchObject({ src: at(0), from: file.src, fileTrack: 0 });
+		expect(lower.audio).toEqual([
+			{ lang: 'JA', src: at(0) },
+			{ lang: 'EN', src: at(1) }
+		]);
+		// The file's own tracks, holds and subtitles: a choice of picture, not of file.
+		expect(lower.holds).toEqual(file.holds);
+		expect(lower.subtitles).toEqual(file.subtitles);
+		// The file's own stays first and as it was: what a device keeps and the worker answers.
+		expect('picture' in file).toBe(false);
+		expect(file.src).toBe(`/api/anime/file/${hd}`);
+		for (const id of [small, two, avc])
+			expect(
+				(await streams.episodeStreams(id, false))!.servers[0].qualities,
+				String(id)
+			).toHaveLength(1);
+		// Listing starts nothing.
+		expect(repack.repackCopies()).toEqual([]);
 	});
 
 	it('names two tracks of one language by their place: ES and ES-2', async () => {
@@ -1173,6 +1236,64 @@ describe('a copy whose picture is converted', () => {
 		expect(converted(long, 0)?.runs ?? []).toEqual([]);
 		expect(runsStarted()).toBe(1);
 	}, 40_000);
+
+	it('tone-maps an HDR picture where this ffmpeg has zscale, and the copy reads back as BT.709', async () => {
+		process.env.FFMPEG = COUNTED;
+		rmSync(RAN, { force: true });
+		const source = execFileSync('ffprobe', [
+			...['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=color_transfer'],
+			...['-of', 'csv=p=0', join(show, 'hdr.mkv')]
+		])
+			.toString()
+			.trim();
+		expect(source).toBe('smpte2084');
+		const names = piecesOf(
+			await (await ask(hdr, '0', undefined, undefined, '?picture=240')).text()
+		);
+		const init = await ask(hdr, '0', names[0]);
+		const first = await ask(hdr, '0', names[1]);
+		expect([init.status, first.status]).toEqual([200, 200]);
+		const out = join(work, 'probe-hdr.mp4');
+		writeFileSync(
+			out,
+			Buffer.concat([Buffer.from(await init.arrayBuffer()), Buffer.from(await first.arrayBuffer())])
+		);
+		const read = execFileSync('ffprobe', [
+			...['-v', 'error', '-select_streams', 'v:0'],
+			...['-show_entries', 'stream=codec_name,pix_fmt,color_transfer,color_primaries'],
+			...['-of', 'csv=p=0', out]
+		])
+			.toString()
+			.trim();
+		rmSync(out, { force: true });
+		expect(read).toBe('h264,yuv420p,bt709,bt709');
+		const runs = readFileSync(RAN, 'utf8')
+			.split('\n')
+			.filter((l) => l.includes('hls_segment_filename'));
+		expect(runs).toHaveLength(1);
+		expect(runs[0]).toContain('zscale=t=linear');
+		expect(runs[0]).toContain('tonemap=tonemap=hable');
+	}, 30_000);
+
+	it('converts an HDR picture as it is where this ffmpeg has no zscale, and never tone-maps an SDR one', async () => {
+		process.env.FFMPEG = NO_ZSCALE;
+		rmSync(RAN, { force: true });
+		const names = piecesOf(
+			await (await ask(hdr, '0', undefined, undefined, '?picture=240')).text()
+		);
+		expect((await ask(hdr, '0', names[1])).status).toBe(200);
+		await repack.stopRepacks();
+		process.env.FFMPEG = COUNTED;
+		const sdr = await namesFor();
+		expect((await piece(sdr, 0)).status).toBe(200);
+		const runs = readFileSync(RAN, 'utf8')
+			.split('\n')
+			.filter((l) => l.includes('hls_segment_filename'));
+		expect(runs).toHaveLength(2);
+		for (const r of runs) expect(r).not.toContain('zscale');
+		expect(runs[0]).toContain(join(show, 'hdr.mkv'));
+		expect(runs[1]).toContain(join(show, 'long.mkv'));
+	}, 30_000);
 
 	it('fails as a whole when a run fails: its pieces go, and asks answer 502', async () => {
 		process.env.FFMPEG = FULL_RUN;
