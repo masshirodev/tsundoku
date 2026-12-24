@@ -82,7 +82,8 @@ export type MihonBackup = {
 	sources: Map<string, string>;
 };
 
-function chapter(m: Message): MihonChapter {
+/** A chapter (BackupChapter), and in an Aniyomi backup an episode, which mirrors it (aniyomi-backup.ts). */
+export function readChapter(m: Message): MihonChapter {
 	return {
 		url: m.str(1),
 		name: m.str(2),
@@ -97,7 +98,7 @@ function chapter(m: Message): MihonChapter {
 	};
 }
 
-function tracker(t: Message): MihonTracker {
+export function readTracker(t: Message): MihonTracker {
 	return {
 		service: t.num(1),
 		// media_id (100) replaced the 32-bit media_id_int (3).
@@ -110,7 +111,8 @@ function tracker(t: Message): MihonTracker {
 	};
 }
 
-function manga(m: Message): MihonManga {
+/** A manga (BackupManga), and in an Aniyomi backup an anime, which mirrors it (aniyomi-backup.ts). */
+export function readManga(m: Message): MihonManga {
 	return {
 		source: m.big(1).toString(),
 		url: m.str(2),
@@ -124,7 +126,7 @@ function manga(m: Message): MihonManga {
 		dateAdded: m.has(13) ? m.num(13) : null,
 		// viewer_flags (103) replaced viewer (14); older backups have only 14.
 		viewer: (m.has(103) ? m.num(103) : m.num(14)) & 0x7,
-		chapters: m.messages(16).map(chapter),
+		chapters: m.messages(16).map(readChapter),
 		categories: m.nums(17),
 		// proto2 default true: absent means in the library.
 		favorite: m.bool(100, true),
@@ -133,14 +135,14 @@ function manga(m: Message): MihonManga {
 			lastRead: h.num(2),
 			readDuration: h.num(3)
 		})),
-		trackers: m.messages(18).map(tracker)
+		trackers: m.messages(18).map(readTracker)
 	};
 }
 
 export function decodeBackup(raw: Uint8Array): MihonBackup {
 	const root = new Message(raw);
 	return {
-		manga: root.messages(1).map(manga),
+		manga: root.messages(1).map(readManga),
 		categories: root.messages(2).map((c) => ({ name: c.str(1), order: c.num(2) })),
 		sources: new Map(root.messages(101).map((s) => [s.big(2).toString(), s.str(1)]))
 	};
@@ -160,10 +162,32 @@ export function readBackupLenient(raw: Uint8Array): {
 	fields: Set<number>;
 } {
 	const root = new Message(raw);
+	const { list, damaged } = readRecords(root, 1, readManga);
+	return {
+		backup: {
+			manga: list,
+			categories: readCategories(root, 2),
+			sources: readSources(root, [101])
+		},
+		damaged,
+		fields: new Set(root.fields.map((f) => f.no))
+	};
+}
+
+/**
+ * A top-level list of series (field `no`), each decoded on its own: one whose
+ * bytes don't decode is refused by its title (3; '' when even that is
+ * unreadable) and the rest still come in.
+ */
+export function readRecords<T>(
+	root: Message,
+	no: number,
+	decode: (m: Message) => T
+): { list: T[]; damaged: string[] } {
 	const damaged: string[] = [];
-	const list: MihonManga[] = [];
+	const list: T[] = [];
 	for (const f of root.fields) {
-		if (f.no !== 1 || f.wire !== 2) continue;
+		if (f.no !== no || f.wire !== 2) continue;
 		let m: Message;
 		try {
 			m = new Message(f.value);
@@ -172,7 +196,7 @@ export function readBackupLenient(raw: Uint8Array): {
 			continue;
 		}
 		try {
-			list.push(manga(m));
+			list.push(decode(m));
 		} catch {
 			let title = '';
 			try {
@@ -183,23 +207,43 @@ export function readBackupLenient(raw: Uint8Array): {
 			damaged.push(title);
 		}
 	}
-	const categories: MihonCategory[] = [];
-	const sources = new Map<string, string>();
+	return { list, damaged };
+}
+
+/** A top-level list of categories (name 1, order 2): one that doesn't read is left out, and its series still come in. */
+export function readCategories(root: Message, no: number): MihonCategory[] {
+	const out: MihonCategory[] = [];
 	for (const f of root.fields) {
-		if (f.wire !== 2 || (f.no !== 2 && f.no !== 101)) continue;
+		if (f.wire !== 2 || f.no !== no) continue;
 		try {
 			const m = new Message(f.value);
-			if (f.no === 2) categories.push({ name: m.str(1), order: m.num(2) });
-			else sources.set(m.big(2).toString(), m.str(1));
+			out.push({ name: m.str(1), order: m.num(2) });
 		} catch {
-			// A category or source name that doesn't read is left out; its series still come in.
+			// Left out.
 		}
 	}
-	return {
-		backup: { manga: list, categories, sources },
-		damaged,
-		fields: new Set(root.fields.map((f) => f.no))
-	};
+	return out;
+}
+
+/**
+ * Top-level lists of sources (name 1, the id 2 as a varint), id -> name. One
+ * that doesn't read is left out. `whole`: keep only an entry that has both,
+ * where the schema the repository knows does not say which list holds names
+ * (Aniyomi's 102 and 103).
+ */
+export function readSources(root: Message, nos: number[], whole = false): Map<string, string> {
+	const out = new Map<string, string>();
+	for (const f of root.fields) {
+		if (f.wire !== 2 || !nos.includes(f.no)) continue;
+		try {
+			const m = new Message(f.value);
+			if (whole && (!m.has(1) || !m.has(2))) continue;
+			out.set(m.big(2).toString(), m.str(1));
+		} catch {
+			// A source name that doesn't read is left out; its series still come in.
+		}
+	}
+	return out;
 }
 
 // ---- writing ---------------------------------------------------------------------------

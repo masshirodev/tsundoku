@@ -2,7 +2,9 @@
 
 The shapes of the files each importer reads, measured from real data copied
 off an Android phone (Mihon, Hentoid, Moon+ Reader). A tablet library of about
-166 GB in the same apps uses the same layouts. What each importer makes of
+166 GB in the same apps uses the same layouts. **The Aniyomi section is not
+measured**: no Aniyomi backup was at hand, and it says where each of its
+numbers comes from instead. What each importer makes of
 them is in [`IMPORT.md`](IMPORT.md) and the documents it lists.
 
 The samples are copyrighted and partly explicit. **They stay outside the
@@ -46,6 +48,33 @@ Decode with Mihon's published `Backup` proto schema. Categories are read as a
 rating scale with "+" twins for adult series, so they become ratings, shelves
 and hiding, not plain tags.
 [`IMPORT-MIHON.md`](IMPORT-MIHON.md) has the mapping and every other rule.
+
+## Aniyomi (not measured)
+
+**Nothing here was checked against a real Aniyomi backup or Aniyomi's
+source.** Each line says where it comes from.
+
+### Backup (`.tachibk`, chosen on OPEN A FILE)
+
+Gzip-compressed protobuf, as Mihon's: Aniyomi is a fork of Mihon.
+
+- **Fields 1, 2 and 101**: manga, categories and sources, Mihon's schema as
+  `mihon-backup.ts` reads it (checked on a real Mihon backup).
+- **Fields 3, 4, 102 and 103**: anime, anime categories, and anime sources.
+  These four numbers are the ones the repository already named as Aniyomi's
+  (`ANIYOMI_FIELDS`); which of 102 and 103 holds names is not known, so both
+  are read alike, and an entry is kept only with both a name and an id.
+- **An anime, assumed to mirror a manga number for number**: its episodes at
+  16, its categories (orders of the anime categories, never the manga's) at
+  17, its trackers at 18, its history at 104.
+- **An episode, assumed to mirror a chapter**: URL 1, name 2, scanlator 3,
+  seen 4 (where Mihon has read), bookmark 5, the place watched 6 (where Mihon
+  has the last page), fetched 7, uploaded 8, the number 9 as a 32-bit float,
+  the source's order 10 (0 the newest).
+- **The place watched is taken to be milliseconds**, from the planning read's
+  recollection of Aniyomi, not from a file.
+
+[`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md) has the mapping and every rule.
 
 ## Hentoid
 

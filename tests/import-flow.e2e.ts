@@ -10,6 +10,7 @@ import type { Page } from '@playwright/test';
 import { expect, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { backup } from './helpers/mihon-fixture';
+import { encode } from './helpers/protobuf-writer';
 
 /**
  * IMPORT A BACKUP end to end (doc/IMPORT-BACKUP.md), and START SCAN on a
@@ -566,4 +567,104 @@ test.describe('the progress view, left by its ←', () => {
 		await expect(page).toHaveURL(/\/import$/);
 		expect((await entry(page)).index).toBe(pick);
 	});
+});
+
+/**
+ * An Aniyomi backup, made up from the notes its importer was written from
+ * (doc/IMPORT-ANIYOMI.md): Mihon's fixture, whose manga are Aniyomi's too,
+ * with an anime half appended (protobuf messages concatenate). One show of
+ * two episodes, one of them watched, from an invented source.
+ */
+function aniyomiFile(name: string): string {
+	const half = encode([
+		[
+			3,
+			[
+				[1, 7300000000000000021n],
+				[2, '/anime/harbour-lights'],
+				[3, 'Harbour Lights After Rain'],
+				[
+					16,
+					[
+						[1, '/anime/harbour-lights/1'],
+						[2, 'Episode 1'],
+						[4, true],
+						[9, { f32: 1 }],
+						[10, 1]
+					]
+				],
+				[
+					16,
+					[
+						[1, '/anime/harbour-lights/2'],
+						[2, 'Episode 2'],
+						[9, { f32: 2 }],
+						[10, 0]
+					]
+				]
+			]
+		],
+		[
+			103,
+			[
+				[1, 'Made-Up Shows'],
+				[2, 7300000000000000021n]
+			]
+		]
+	]);
+	const manga = backup();
+	const out = new Uint8Array(manga.length + half.length);
+	out.set(manga);
+	out.set(half, manga.length);
+	const path = join(files, name);
+	writeFileSync(path, gzipSync(out));
+	return path;
+}
+
+test('the pick screen draws each app whose backup it reads as a live row', async ({ page }) => {
+	await page.goto('/import');
+	const where = page.locator('.r', { has: page.locator('.tx .a', { hasText: /^Aniyomi$/ }) });
+	await expect(where).toContainText('MANGA, ANIME');
+	await expect(where).not.toHaveClass(/later/);
+	await expect(where).not.toContainText('NOT YET');
+});
+
+test('an Aniyomi backup previews its anime beside its manga, imports, and lands in the log', async ({
+	page
+}) => {
+	const file = aniyomiFile('aniyomi_2026-11-09_10-00.tachibk');
+	await page.goto('/import');
+	await page.getByLabel('The backup file').setInputFiles(file);
+	await page.waitForURL(/\/import\/\d+$/);
+	await expect(page.getByRole('heading', { name: 'ANIYOMI BACKUP' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: '5 series, from 3 sources.' })).toBeVisible();
+	const holds = page.getByLabel('What it holds', { exact: true });
+	await expect(holds).toContainText('ANIME');
+	await expect(holds).toContainText(/1 CHAPTERS? READ · 1 EPISODES? WATCHED/);
+	// The anime's source is an extension's, on EXTENSIONS' anime tab.
+	await expect(page.getByLabel('Missing sources')).toContainText('Made-Up Shows');
+	// Mihon's imports are another app's: no SAME LIBRARY band for Aniyomi's first.
+	await expect(page.getByText(/THE SAME ANIYOMI LIBRARY CAME IN/)).toHaveCount(0);
+
+	await page.getByRole('button', { name: 'IMPORT 5 SERIES →' }).click();
+	// With reveal off the "+" manga is hidden: 4 of the 5.
+	await expect(page.getByRole('heading', { name: '4 series came in.' })).toBeVisible({
+		timeout: 20_000
+	});
+	await expect(page.getByRole('heading', { name: 'ANIYOMI BACKUP' })).toBeVisible();
+
+	// The anime, as anime, in the Anime root, every episode NOT DOWNLOADED.
+	const db = new Database(dbPath, { readonly: true });
+	const show = db
+		.prepare(
+			`SELECT s.kind, r.name AS root, (SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.available = 0) AS listed,
+				(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.read_at IS NOT NULL) AS seen
+			FROM series s JOIN roots r ON r.id = s.root_id WHERE s.title = 'Harbour Lights After Rain'`
+		)
+		.get();
+	db.close();
+	expect(show).toEqual({ kind: 'anime', root: 'Anime', listed: 2, seen: 1 });
+
+	await page.goto('/import/log');
+	await expect(page.getByText('ANIYOMI BACKUP · 4 SERIES')).toBeVisible();
 });

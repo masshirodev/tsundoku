@@ -25,6 +25,13 @@ import {
 	type LibraryFacts
 } from '../../import/backup-preview.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
+import {
+	aniyomiLibrary,
+	aniyomiRead,
+	isAniyomi,
+	readAniyomiLenient,
+	type AniyomiBackup
+} from '../../import/aniyomi-backup.ts';
 import { keyFamily } from '../../library/downloads.ts';
 import { storageOf, type SourceFamily } from '../../library/kinds.ts';
 import { sourceKindOfKey } from '../engine/source-kind.ts';
@@ -179,6 +186,7 @@ export function importRow(id: number, db: Database.Database = getDb()): ImportRo
 /** What a file is, read before anything is written: each app's file, decoded. */
 export type Reading =
 	| { ok: true; app: 'mihon'; backup: MihonBackup; damaged: string[] }
+	| { ok: true; app: 'aniyomi'; backup: AniyomiBackup; damaged: string[] }
 	| { ok: false; app: BackupApp | ''; reason: string };
 
 /**
@@ -191,19 +199,13 @@ export function plannedOf(
 	now: number,
 	leaveOut: ReadonlySet<string> = new Set()
 ): BackupRead {
-	return mihonRead(reading.backup, reading.damaged, now, leaveOut);
+	switch (reading.app) {
+		case 'mihon':
+			return mihonRead(reading.backup, reading.damaged, now, leaveOut);
+		case 'aniyomi':
+			return aniyomiRead(reading.backup, reading.damaged, now, leaveOut);
+	}
 }
-
-/**
- * Top-level fields only Aniyomi's backup has: its anime (3), their categories
- * (4), and their sources (102, 103), beside the manga fields it shares with
- * Mihon (1, 2, 101). Mihon's schema has none of them (its 100 is broken
- * sources, 104-106 preferences and repositories), and decodeBackup reads only
- * 1, 2 and 101, so without this an Aniyomi file would read as Mihon with its
- * anime silently dropped. Not measured against a real Aniyomi backup: none
- * was at hand (doc/IMPORT-BACKUP.md, "Which app").
- */
-const ANIYOMI_FIELDS = [3, 4, 102, 103];
 
 /** Mihon names its backups `app.mihon_2026-11-02_03-14.tachibk`: when it was made. */
 export function madeAtOf(name: string): number | null {
@@ -251,8 +253,28 @@ export async function readBackupFile(
 		if (e instanceof ProtobufError) return notOne('ITS CONTENTS DON’T READ AS A BACKUP');
 		throw e;
 	}
-	if (ANIYOMI_FIELDS.some((f) => read.fields.has(f)))
-		return notOne('AN ANIYOMI BACKUP · ANIYOMI IS NOT READ YET', 'aniyomi');
+	// Any of Aniyomi's own top-level fields: its anime would otherwise be
+	// dropped by a read as Mihon's (doc/IMPORT-BACKUP.md, "Which app").
+	if (isAniyomi(read.fields)) {
+		const ani = readAniyomiLenient(raw, read);
+		const b = ani.backup;
+		if (
+			b.manga.manga.length === 0 &&
+			b.manga.categories.length === 0 &&
+			b.anime.length === 0 &&
+			b.animeCategories.length === 0 &&
+			ani.damaged.length === 0
+		)
+			return notOne('NO LIBRARY IN IT: NOT AN ANIYOMI BACKUP');
+		const { library, browsed } = aniyomiLibrary(b);
+		if (library === 0)
+			return {
+				ok: false,
+				app: 'aniyomi',
+				reason: `NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+			};
+		return { ok: true, app: 'aniyomi', backup: b, damaged: ani.damaged };
+	}
 	const { backup, damaged } = read;
 	if (backup.manga.length === 0 && backup.categories.length === 0 && damaged.length === 0)
 		return notOne('NO LIBRARY IN IT: NOT A MIHON BACKUP');

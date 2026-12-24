@@ -306,7 +306,7 @@
 		{@render webRest()}
 	{:else if id === 'library'}
 		<!-- A library file first, since it brings everything at once (doc/LIBRARY-FILE.md).
-		     Then the three backups, IMPORT A BACKUP on the one that is read today; Aniyomi and LNReader stay NOT YET until their importers land.
+		     Then the three backups, IMPORT A BACKUP on each one read today; LNReader stays NOT YET until its importer lands.
 		     The folder and START SCAN drop below them, as the way for files. -->
 		<p>{m.start_file_body()}</p>
 		<div class="backups" data-library-file>
@@ -326,12 +326,14 @@
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a fixed app path -->
 				<a class="go" href={resolve('/import')} onclick={go('library')}>{m.start_import_go()}</a>
 			</div>
-			<div class="later">
+			<div>
 				<span class="tx"
-					><span class="a">{m.start_library_aniyomi_backup()}</span><span class="b">.tachibk</span
+					><span class="a">{m.start_library_aniyomi_backup()}</span><span class="b"
+						>{m.start_library_aniyomi({ path: '.tachibk' })}</span
 					></span
 				>
-				<span class="cl">{m.start_not_yet_anime()}</span>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a fixed app path -->
+				<a class="go" href={resolve('/import')} onclick={go('library')}>{m.start_import_go()}</a>
 			</div>
 			<div class="later">
 				<span class="tx"

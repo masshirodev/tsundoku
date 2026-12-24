@@ -26,12 +26,19 @@ folder's sources too, one mount per service, through `startCloudScan`
 
 ## A phone app's backup
 
-A Mihon `.tachibk` chosen on the computer or a phone, uploaded in pieces,
-previewed (what it holds, the sources it needs, its categories) and brought in
-on IMPORT. It lives at `/import`, reached from GET STARTED's step 03 and from
-SETTINGS › 05 — LIBRARY › OPEN A FILE; `/import/log` keeps every import
-and scan. Aniyomi and LNReader backups are recognised and refused. Read
+A Mihon or Aniyomi `.tachibk` chosen on the computer or a phone, uploaded in
+pieces, previewed (what it holds, the sources it needs, its categories) and
+brought in on IMPORT. It lives at `/import`, reached from GET STARTED's step
+03 and from SETTINGS › 05 — LIBRARY › OPEN A FILE; `/import/log` keeps every
+import and scan. An LNReader backup is recognised and refused. Read
 [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md).
+
+## Aniyomi
+
+An Aniyomi backup chosen on OPEN A FILE: its manga come in exactly as a Mihon
+backup's, and its anime as anime series, planned as BROWSE's ADD plans one,
+every episode NOT DOWNLOADED, with what was watched. Read
+[`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md).
 
 ## Mihon
 

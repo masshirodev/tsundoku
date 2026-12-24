@@ -82,8 +82,8 @@ series`, and only a backup that came first names itself. The count is the
   import's line draws, its quiet link is **IMPORT LOG →**, which opens that
   import's entry in the log, already open (`/import/log?open=backup:<id>`).
 - **03's body** is a tsundoku library file first, with OPEN A FILE →, because it brings
-  everything at once. Then the three backups: Mihon backup with IMPORT A BACKUP → to `/import`, Aniyomi
-  and LNReader dimmed, NOT YET. Under them, FILES INSTEAD · EPUBS, AND
+  everything at once. Then the three backups: Mihon backup and Aniyomi backup, each with IMPORT A
+  BACKUP → to `/import`, and LNReader dimmed, NOT YET. Under them, FILES INSTEAD · EPUBS, AND
   DOWNLOADED CHAPTERS: the library folder with START SCAN beside it, the way
   for files. Its tick line says an import or a scan.
 - **05 counts browsing records**, written on the first chapter or episode
@@ -220,7 +220,7 @@ download ticks it without a reload.
 
 ## Limits
 
-- The Aniyomi and LNReader backup rows are drawn dimmed, NOT YET: only Mihon
+- The LNReader backup row is drawn dimmed, NOT YET: only Mihon and Aniyomi
   backups import.
 - 05's search field and source rows are the first day's; a source that never
   answers still lists.

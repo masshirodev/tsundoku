@@ -12,6 +12,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { gzipSync } from 'node:zlib';
 import { backup } from '../../tests/helpers/mihon-fixture';
+import { encode, type Msg } from '../../tests/helpers/protobuf-writer';
 
 const NAME = 'app.mihon_2026-11-02_03-14.tachibk';
 /** The series the fixture has in its library, beside the ones made here, and how many of them are hidden. */
@@ -177,4 +178,71 @@ test('a tab closed while it imports: STOPPED on the next visit, and the same fil
 	expect(fresh + merged).toBe(seen);
 	expect(merged - wrote).toBeGreaterThanOrEqual(0);
 	expect(merged - wrote).toBeLessThanOrEqual(1);
+});
+
+/**
+ * An Aniyomi backup (doc/IMPORT-ANIYOMI.md): Mihon's fixture, which its manga
+ * are, with an invented show of two episodes appended, the first watched.
+ * Protobuf messages concatenate, so the two are one top level.
+ */
+function aniyomiFile(): Buffer {
+	const show = 7300000000000000031n;
+	const half = encode([
+		[
+			3,
+			[
+				[1, show],
+				[2, '/anime/kite-season'],
+				[3, 'Kite Season on the Hill'],
+				...[1, 2].map((n): Msg[number] => [
+					16,
+					[
+						[1, `/anime/kite-season/${n}`],
+						[2, `Episode ${n}`],
+						[4, n === 1],
+						[9, { f32: n }],
+						[10, 2 - n]
+					]
+				])
+			]
+		],
+		[
+			103,
+			[
+				[1, 'Made-Up Shows'],
+				[2, show]
+			]
+		]
+	]);
+	return gzipSync(Buffer.concat([backup(), half]));
+}
+
+test('an Aniyomi backup picked in the browser is read, previewed and imported, its anime as anime', async ({
+	context,
+	page,
+	baseURL
+}) => {
+	const net = await alone(context, baseURL!);
+	const all = FIXTURE + 1;
+	await open(page, '/import');
+	await choose(page, aniyomiFile(), 'aniyomi_2026-11-09_10-00.tachibk');
+	await expect(page.getByRole('heading', { name: 'ANIYOMI BACKUP' })).toBeVisible({
+		timeout: 30_000
+	});
+	await expect(page.getByRole('heading', { name: `${all} series, from 3 sources.` })).toBeVisible();
+	await expect(page.getByLabel('What it holds', { exact: true })).toContainText(
+		/1 EPISODES? WATCHED/
+	);
+	await page.getByRole('button', { name: `IMPORT ${all} SERIES →` }).click();
+	await expect(page.getByRole('heading', { name: `${all - HIDDEN} series came in.` })).toBeVisible({
+		timeout: 60_000
+	});
+	// No folder on a computer to copy downloads into: every episode came in listed.
+	await expect(page.getByText('it is read online, from its source')).toBeVisible();
+	await expect(page.locator('.path')).toHaveCount(0);
+
+	await open(page, '/?shelf=all&sort=title');
+	const tile = page.locator('.grid .tile:visible', { hasText: 'Kite Season on the Hill' }).first();
+	await expect(tile).toBeVisible({ timeout: 30_000 });
+	expect(net.left).toEqual([]);
 });

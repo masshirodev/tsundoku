@@ -183,18 +183,6 @@ describe('a file that is not a backup it reads', () => {
 				'mihon'
 			],
 			[gz(new Uint8Array([0xff, 0xff, 0xff])), 'odd.tachibk', /DON’T READ AS A BACKUP/, ''],
-			// Aniyomi's anime (field 3) beside its manga.
-			[
-				gz(
-					encode([
-						[3, [[3, 'An anime']]],
-						[1, [[3, 'A manga']]]
-					])
-				),
-				'ani.tachibk',
-				/AN ANIYOMI BACKUP · ANIYOMI IS NOT READ YET/,
-				'aniyomi'
-			],
 			[new Uint8Array(), 'empty.tachibk', /AN EMPTY FILE/, '']
 		];
 		for (const [bytes, name, reason, app] of cases) {
@@ -206,6 +194,38 @@ describe('a file that is not a backup it reads', () => {
 		}
 		expect(readdirSync(area).filter((n) => !n.startsWith('1-'))).toEqual([]);
 		expect((db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n).toBe(series0);
+	});
+
+	it('an Aniyomi file, its anime (field 3) beside its manga, is read as Aniyomi’s', async () => {
+		const r = await upload(
+			gz(
+				encode([
+					[
+						3,
+						[
+							[1, 7n],
+							[2, '/an-anime'],
+							[3, 'An anime']
+						]
+					],
+					[
+						1,
+						[
+							[1, 8n],
+							[2, '/a-manga'],
+							[3, 'A manga']
+						]
+					]
+				])
+			),
+			'ani.tachibk'
+		);
+		expect(r.state).toBe('read');
+		expect(b.importRow(r.state === 'read' ? r.id : -1)).toMatchObject({
+			state: 'read',
+			app: 'aniyomi',
+			seriesTotal: 2
+		});
 	});
 
 	it('a small file that unpacks past the cap is refused with a sentence', async () => {

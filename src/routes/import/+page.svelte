@@ -276,12 +276,12 @@
 				</div>
 				<div class="cl wide">{m.import_where_mihon_what()}</div>
 			</div>
-			<div class="r later">
+			<div class="r">
 				<div class="tx">
 					<div class="a">Aniyomi</div>
 					<div class="b">{m.import_where_aniyomi_path()}</div>
 				</div>
-				<div class="cl">{m.import_where_not_yet()}</div>
+				<div class="cl wide">{m.import_where_aniyomi_what()}</div>
 			</div>
 			<div class="r later">
 				<div class="tx">
