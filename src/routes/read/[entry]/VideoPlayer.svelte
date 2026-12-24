@@ -46,6 +46,7 @@
 		bufferedTo,
 		cueAt,
 		deviceLang,
+		tracksOffered,
 		HIDE_MOUSE_MS,
 		HIDE_TOUCH_MS,
 		isTap,
@@ -679,7 +680,8 @@
 	const playsNow = (q: Quality) =>
 		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q));
 	/**
-	 * The track heard, which the label and the AUDIO row name: for a marked
+	 * The track heard, which the label names and the AUDIO row lights where it
+	 * offers it (offline, a marked file's own track alone): for a marked
 	 * file, the one attached (its copy's, or its own offline and after a copy
 	 * failed); for a stream, whose track hls.js switches in place, and an
 	 * unmarked file, the one chosen (`whatPlays`).
@@ -2268,7 +2270,10 @@
 	const audioOn = (lang: string | null) => !!quality && (heard ?? audioLang) === lang;
 	const subOn = (lang: string | null) => subLang === lang;
 	const audioRow = $derived.by(() => {
-		const all = quality?.audio ?? [];
+		// Offline a downloaded file plays its own track, and only the workstation
+		// makes another's copy: the row offers that one alone (`tracksOffered`).
+		// MORE's list is this one too, so the two cannot offer different tracks.
+		const all = quality ? tracksOffered(quality, offline.serverOut) : [];
 		const r = langRow(
 			all.map((t) => t.lang),
 			[
@@ -2281,7 +2286,7 @@
 				'EN'
 			]
 		);
-		return { shown: all.filter((t) => r.shown.includes(t.lang)), more: r.more };
+		return { all, shown: all.filter((t) => r.shown.includes(t.lang)), more: r.more };
 	});
 	const subRow = $derived.by(() => {
 		const all = quality?.subtitles ?? [];
@@ -4138,7 +4143,7 @@
 							<div class="val">
 								{@render langGrid(
 									'audio',
-									quality.audio,
+									audioRow.all,
 									audioRow,
 									audioOn,
 									(l) => l && setAudio(l)
