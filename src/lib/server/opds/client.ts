@@ -27,9 +27,17 @@ import {
 export class ServerAway extends Error {
 	/** The fetcher refused it: the reader's own network, not allowed in the fetcher. */
 	readonly refused: boolean;
-	constructor(message: string, refused = false) {
+	/**
+	 * The server took longer than it was given (`within`): the server's doing,
+	 * where any other `ServerAway` from `askServer` is a fetch that threw before
+	 * it answered, which in a tab says nothing of the server (covers.ts). A
+	 * field, not a name: the name is what logs print, and readers ask `instanceof`.
+	 */
+	readonly timedOut: boolean;
+	constructor(message: string, refused = false, timedOut = false) {
 		super(message);
 		this.refused = refused;
+		this.timedOut = timedOut;
 		this.name = 'ServerAway';
 	}
 }
@@ -73,7 +81,7 @@ function within<T>(ms: number, work: Promise<T>, what: string): Promise<T> {
 		work,
 		new Promise<T>((_, reject) => {
 			timer = setTimeout(
-				() => reject(new ServerAway(`${what} did not answer in ${ms / 1000} s`)),
+				() => reject(new ServerAway(`${what} did not answer in ${ms / 1000} s`, false, true)),
 				ms
 			);
 		})

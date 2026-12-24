@@ -1232,10 +1232,15 @@ refuses other pages failed, and installing the fetcher the next day changed
 nothing for a week. Now a cover's fetch that _throws_ in a tab (no fetcher, or
 no network) sets no week, and the next pass asks again; a site's status, a
 picture that is not one, a timeout, an address that is not public and a
-picture too big still do (`refusedByTab`, `src/lib/server/covers.ts`). THIS
-PHONE asks through the app's own client, where a throw is the site's, so it
-counts there as on a server. Rows an earlier build set this way still wait
-out their week: nothing clears them when a fetcher first answers.
+picture too big still do (`refusedByTab`, `src/lib/server/covers.ts`). A
+cover on an OPDS server of the reader's own counts the same: a fetch that
+throws on its way there (no fetcher, no network, the fetcher refusing the
+reader's own network) costs it no week, and the server's status, its sign-in
+refused and its 15 s still do (`ServerAway.timedOut`,
+`src/lib/server/opds/client.ts`). THIS PHONE asks through the app's own
+client, where a throw is the site's, so it counts there as on a server. Rows
+an earlier build set this way still wait out their week: nothing clears them
+when a fetcher first answers.
 
 The headers go as they were given, so a video's host gets the `Referer` the source
 asked for: a `Request` made in a browser drops that one, `Origin` and `Cookie`

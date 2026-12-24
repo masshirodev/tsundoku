@@ -316,6 +316,114 @@ describe('a cover the tab could not ask for', () => {
 			expect(fetch).toHaveBeenCalledTimes(1);
 		}
 	});
+
+	describe('on a server of the reader’s own', () => {
+		// serverFor asks the catalog's origin: a cover there is asked with askServer, its sign-in on.
+		const SERVER = 'https://shelf.example';
+		db.prepare(
+			`INSERT INTO opds_servers (name, catalog, version, sign_in, added_at) VALUES ('Shelf', ?, '1.2', 'none', 0)`
+		).run(`${SERVER}/opds/catalog`);
+		const served = (title: string) =>
+			series({
+				title,
+				available: false,
+				coverUrl: `${SERVER}/opds/cover/${title}?apikey=s3cret`
+			});
+		let logged: string[];
+		beforeEach(() => {
+			logged = [];
+			vi.spyOn(console, 'log').mockImplementation(
+				(line: unknown) => void logged.push(String(line))
+			);
+		});
+		afterEach(() => vi.mocked(console.log).mockRestore());
+
+		it('in a tab, a fetch that throws costs the server nothing: the next pass asks again', async () => {
+			on.edition = 'web';
+			const id = served('tab-thrown');
+			const fetch = refused();
+			vi.stubGlobal('fetch', fetch);
+			await refreshCovers({ ids: [id], remote: true, now: 110_000 });
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(row(id).cover_failed_at).toBeNull();
+			// One line, with the host alone: the path carries the server's key.
+			expect(logged).toEqual([`covers: series ${id}: shelf.example failed: ServerAway`]);
+			const answered = vi.fn(async () => new Response(new Uint8Array(png), { status: 200 }));
+			vi.stubGlobal('fetch', answered);
+			await refreshCovers({ ids: [id], remote: true, now: 120_000 });
+			expect(answered).toHaveBeenCalledTimes(1);
+			expect(row(id).cover_key).toBe(`url:${SERVER}/opds/cover/tab-thrown?apikey=s3cret`);
+			expect(row(id).cover_failed_at).toBeNull();
+		});
+
+		it.each([401, 403, 500])(
+			'in a tab, a server that answers %i is left for a week',
+			async (status) => {
+				on.edition = 'web';
+				const id = served(`tab-${status}`);
+				const fetch = vi.fn(async () => new Response('no', { status }));
+				vi.stubGlobal('fetch', fetch);
+				await refreshCovers({ ids: [id], remote: true, now: 130_000 });
+				expect(fetch).toHaveBeenCalledTimes(1);
+				expect(row(id).cover_failed_at).toBe(130_000);
+				expect(logged).toEqual([
+					`covers: series ${id}: shelf.example ${status === 500 ? 'answered 500' : 'failed: SignInRefused'}`
+				]);
+				await refreshCovers({ ids: [id], remote: true, now: 140_000 });
+				expect(fetch).toHaveBeenCalledTimes(1);
+			}
+		);
+
+		it('in a tab, a server that does not answer in 15 s is left for a week', async () => {
+			on.edition = 'web';
+			const id = served('tab-silent');
+			const fetch = vi.fn(() => new Promise<Response>(() => {}));
+			vi.stubGlobal('fetch', fetch);
+			vi.useFakeTimers();
+			try {
+				const pass = refreshCovers({ ids: [id], remote: true, now: 150_000 });
+				await vi.advanceTimersByTimeAsync(15_000);
+				await pass;
+			} finally {
+				vi.useRealTimers();
+			}
+			expect(fetch).toHaveBeenCalledTimes(1);
+			expect(row(id).cover_failed_at).toBe(150_000);
+			expect(logged).toEqual([
+				`covers: series ${id}: shelf.example failed: ServerAway (no answer in 15 s)`
+			]);
+		});
+
+		it('in a tab, a picture too big is the server’s, as a site’s is', async () => {
+			on.edition = 'web';
+			const id = served('tab-big');
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					async () =>
+						new Response(new Uint8Array(png), {
+							status: 200,
+							headers: { 'content-length': String(21 * 1024 * 1024) }
+						})
+				)
+			);
+			await refreshCovers({ ids: [id], remote: true, now: 160_000 });
+			expect(row(id).cover_failed_at).toBe(160_000);
+		});
+
+		it('on THIS PHONE and on a server, a fetch that throws is the server’s, as before', async () => {
+			for (const edition of ['local', 'self'] as const) {
+				on.edition = edition;
+				const id = served(`thrown-${edition}`);
+				const fetch = refused();
+				vi.stubGlobal('fetch', fetch);
+				await refreshCovers({ ids: [id], remote: true, now: 170_000 });
+				expect(row(id).cover_failed_at).toBe(170_000);
+				await refreshCovers({ ids: [id], remote: true, now: 180_000 });
+				expect(fetch).toHaveBeenCalledTimes(1);
+			}
+		});
+	});
 });
 
 describe('a first page is only a pages kind’s cover', () => {
