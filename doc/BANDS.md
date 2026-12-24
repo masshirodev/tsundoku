@@ -200,6 +200,7 @@ waiting as it was: leaving still carries it out.
 
 A failed save's bands (`SaveBand`, [`WAITING.md`](WAITING.md), "Writes that
 fail") are pinned to the bottom of every screen, over the scrim, and every
-sheet and the bulk bar sit above them by their height (`--save-band-h`), so the
-stack covers nothing and stays pressable while a sheet is open. Which pinned
+sheet, the bulk bar and every footer pinned at a screen's foot sit above them
+by their height (`--save-band-h`), so the stack covers nothing and stays
+pressable while a sheet is open. Which pinned
 things follow it, and why a CSS variable, is `WAITING.md`'s.
