@@ -170,9 +170,17 @@ NEXT ROW`: a series keeps a track, never a look.
   bring the readers' OFF back, and an ON written out still counts as unchanged.
   A device an older build already carried nothing for (its
   `tsundoku:anime:cursor.carried` flag set, this key absent) opens ON, as it
-  did. The flag is not a setting, so this page cannot see it: on such a
-  device whose readers' key holds OFF, this row reads OFF until the player's
-  first open there writes ON.
+  did, whatever the readers' key holds. The flag is not a setting, and no
+  store holds it, so `settings/local.ts` settles it when it loads, before
+  this page, MORE, the player or the check-in reads anything: it writes ON
+  into this key, unstamped (stamp 0, as a value kept before the first
+  check-in), so a choice made for the device on another device's page still
+  wins over it. This row, MORE's count and every other device's SHOW then
+  read ON there, as the player plays. The flag stays, for the player's own
+  carry. A removal the workstation still holds for this key (an older build's
+  RESET) is newer than stamp 0 and comes back at the check-in: the row reads
+  the readers' key again until the player's first open there writes ON,
+  stamped now.
 
 ## 04 — Downloading
 

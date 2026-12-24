@@ -1,4 +1,4 @@
-import { DEVICE_KEYS, deviceKind, type DeviceKind, type Json } from './catalog.ts';
+import { DEVICE_KEYS, deviceKind, valueDef, type DeviceKind, type Json } from './catalog.ts';
 import type { Stamped } from './stamped.ts';
 
 /**
@@ -33,6 +33,37 @@ function put(key: string, v: string | null): void {
 	}
 }
 
+/**
+ * Set by older builds once they had carried the readers' cursor answer over to
+ * the player, whether there was one or not (src/lib/reader/cursor.ts). Not a
+ * setting: no row shows it and the check-in never sends it.
+ */
+export const CURSOR_CARRIED_KEY = 'tsundoku:anime:cursor.carried';
+
+/**
+ * A device an older build carried for, with no player's key, plays ON
+ * (`playerCursorOn`), while the player's key, absent, would read the readers'
+ * (`fallbackKey`): their OFF there made SETTINGS' row, MORE's count and every
+ * other device's view of this one say OFF. So the ON is written here, once per
+ * load, when this module is first read: before SETTINGS, MORE, the player or
+ * the check-in reads a store (doc/SETTINGS.md, "03"). Stamp 0, as a value kept
+ * before the first check-in: it is nobody's choice, so a choice made for this
+ * device elsewhere wins over it. Written straight to storage, without a
+ * check-in of its own (the load's check-in carries it) and before anyone can
+ * be listening. A removal the workstation still holds for the key (an older
+ * build's RESET) is newer, and comes back at that check-in: the row then reads
+ * the readers' key again, as before this settle, until the player's first open
+ * writes ON stamped now, which outlives the removal.
+ */
+function settleCursorCarry(): void {
+	const key = valueDef('anime.cursor').key;
+	// Read as `playerCursorOn` reads them, so the two decide this one way.
+	if (!readLocal<boolean>(CURSOR_CARRIED_KEY, false)) return;
+	if (readLocal<boolean | null>(key, null) !== null) return;
+	put(key, 'true');
+	put(STAMPS_KEY, JSON.stringify({ ...stamps(), [key]: 0 }));
+}
+
 export function readLocal<T>(key: string, fallback: T): T {
 	const v = get(key);
 	if (v === null) return fallback;
@@ -46,6 +77,8 @@ export function readLocal<T>(key: string, fallback: T): T {
 function stamps(): Record<string, number> {
 	return readLocal<Record<string, number>>(STAMPS_KEY, {});
 }
+
+settleCursorCarry();
 
 type Listener = (key: string) => void;
 const listeners = new Set<Listener>();

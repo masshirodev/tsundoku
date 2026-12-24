@@ -121,7 +121,9 @@ test('hovering the picture leaves it untinted, and a visible control still tints
  * The player's own key. SETTINGS says what the player does on a device
  * that never touched it, an OFF already stored on the readers' key is carried
  * once, and after that the two are apart: ON does not bring the old OFF
- * back, and the readers' key no longer moves the player. Through SETTINGS' own
+ * back, and the readers' key no longer moves the player. A device an older
+ * build carried for reads ON before any open, as its player plays
+ * (settings/local.ts settles it when it loads). Through SETTINGS' own
  * row. A context of its own each, because the keys are this browser's storage.
  * The states SETTINGS reads before any open are `tests/settings-domain.spec.ts`'s.
  */
@@ -200,6 +202,22 @@ test.describe('the player’s CURSOR has its own key', () => {
 		// And the reverse: the player's row left the readers' key alone.
 		expect(await local(page, SHARED)).toBe('false');
 		expect(await cursorWhilePlaying(page)).toBe('auto');
+	});
+
+	test('a device an older build carried nothing for: the row reads ON over the readers’ OFF before any open, as the player plays', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		await incognito(page);
+		// The old carry's flag, the readers' OFF and no player's key, as such a build left them.
+		await setLocal(page, 'tsundoku:anime:cursor.carried', 'true');
+		await setLocal(page, SHARED, 'false');
+		await settings(page);
+		await expect(pressed(page, 'player-cursor')).toHaveText('ON');
+		expect(await cursorWhilePlaying(page)).toBe('none');
+		await settings(page);
+		await expect(pressed(page, 'player-cursor')).toHaveText('ON');
+		expect(await local(page, SHARED)).toBe('false');
 	});
 });
 
