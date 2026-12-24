@@ -768,7 +768,11 @@ made is lost to a restart without a word: the owner marks it again.
   on a keyframe. (The handoff's Main 05 says the clip copies the video; the two
   cannot both hold, and exact won. It costs a few seconds per clip.) The release bundles an **LGPL ffmpeg with no libx264**
   (`ops/release/versions.json`), so the encoder is chosen at run time: libx264 if
-  this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9. The
+  this ffmpeg has it, else libopenh264 (the bundle's), else libvpx-vp9. What
+  this ffmpeg has is read in one place, `src/lib/server/encoders.ts`, which the
+  player's converted copy reads too (doc/ANIME.md, "A downloaded
+  copy always wins"); the lane keeps its own pick and settings, and never takes an encoder
+  on a graphics card, which is the player's alone. The
   lane's spec (`tests/highlights-clips-db.spec.ts`) runs on either binary by
   `FFMPEG` and `FFPROBE`, and has been run whole on n8.1.3-25, the earlier pin,
   and on n8.1.3-1018, the pin since (each extracted from its archive): every case

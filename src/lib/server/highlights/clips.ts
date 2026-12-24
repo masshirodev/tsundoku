@@ -21,6 +21,7 @@ import { episodeFile, episodeRow, episodeStreams } from '../anime/streams.ts';
 import { EngineError } from '../engine/client.ts';
 import { foundNoRoom, roomFor } from '../engine/lane.ts';
 import { drawsFrames, edition, runsFfmpeg } from '../edition.ts';
+import { forgetEncoders, listedEncoders } from '../encoders.ts';
 import { inTurn } from '../media/turn.ts';
 import { fits } from '../../web/room.ts';
 import { iso3, progressSeconds, sidecarsOf, subtitleSidecar } from '../../library/anime-files.ts';
@@ -276,32 +277,23 @@ const CUT_AS_TEXT = new Set(['mov_text', 'subrip', 'srt', 'webvtt', 'text']);
 const KEPT_AS_ASS = new Set(['ass', 'ssa']);
 
 /**
- * The video encoder this ffmpeg has. The release bundles an LGPL build
- * (`ops/release/versions.json`), which has no libx264; it has libopenh264, so that
- * is what a real install cuts with. A distro's ffmpeg usually has x264, which is
- * the better encoder at the same size. Asked once per binary.
+ * The video encoder this ffmpeg has, as the one place says it (`listedEncoders`,
+ * server/encoders.ts, which the player's converted copy asks too). The release
+ * bundles an LGPL build (`ops/release/versions.json`), which has no libx264; it
+ * has libopenh264, so that is what a real install cuts with. A distro's ffmpeg
+ * usually has x264, which is the better encoder at the same size. Asked once
+ * per binary. A clip is never cut on a graphics card: its encoders are the
+ * player's alone.
  */
-const encoders = new Map<string, Promise<string[]>>();
 const AUDIO_ARGS = ['-c:a', 'aac', '-b:a', '192k'];
 const X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p'];
 const OPENH264 = ['-c:v', 'libopenh264', '-b:v', '8M', '-pix_fmt', 'yuv420p'];
 const VP9 = ['-c:v', 'libvpx-vp9', '-crf', '24', '-b:v', '0', '-pix_fmt', 'yuv420p'];
-/** The video half of `encodeArgs`: the one rule, which the MP4 export reads too. */
-function videoArgs(): Promise<string[]> {
-	const bin = FFMPEG();
-	let known = encoders.get(bin);
-	if (!known) {
-		known = new Promise<string[]>((ok) => {
-			const p = spawn(bin, ['-hide_banner', '-encoders'], { stdio: ['ignore', 'pipe', 'ignore'] });
-			let out = '';
-			p.stdout.on('data', (d) => (out += String(d)));
-			const has = (name: string) => new RegExp(`\\s${name}\\s`).test(out);
-			p.on('error', () => ok(X264));
-			p.on('close', () => ok(has('libx264') ? X264 : has('libopenh264') ? OPENH264 : VP9));
-		});
-		encoders.set(bin, known);
-	}
-	return known;
+/** The video half of `encodeArgs`: the one rule, which the MP4 export reads too. A binary that cannot be asked is taken to have libx264, as always. */
+async function videoArgs(): Promise<string[]> {
+	const has = await listedEncoders(FFMPEG());
+	if (!has) return X264;
+	return has.has('libx264') ? X264 : has.has('libopenh264') ? OPENH264 : VP9;
 }
 async function encodeArgs(): Promise<string[]> {
 	return [...(await videoArgs()), ...AUDIO_ARGS];
@@ -1413,7 +1405,7 @@ export function forgetClips(): void {
 	jobs.clear();
 	queue.length = 0;
 	swept = false;
-	encoders.clear();
+	forgetEncoders();
 }
 
 /** The boxes on the scrubber for one episode: kept clips, hidden means hidden. */
