@@ -14,7 +14,8 @@ import {
 	toTheTop,
 	isDownloadsError
 } from '$lib/server/downloads';
-import { queueRows, waitsForRoom } from '$lib/server/engine/queue';
+import { queueRows } from '$lib/server/engine/queue';
+import { roomSaid } from '$lib/server/downloads-watch';
 import { downloadsHere, edition, hasDisk } from '$lib/server/edition';
 import { phoneAnswered, phoneQueue } from '$lib/server/engine/worker';
 import { keyFamily, queueView, type QueueView } from '$lib/library/downloads';
@@ -149,10 +150,11 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
  * network is the device's, so neither is said here.
  *
  * On THIS PHONE a novel is this server's to download, into the browser's
- * storage, so it can wait for room the app knows nothing of. Where the app
- * gives no reason the band says (none, its network or its PAUSE), that wait is
- * said as a tab says it, whatever the network; the app's own reason wins
- * otherwise. downloads-watch.ts' `besides` tells a screen when either moves.
+ * storage, so it can wait for room the app knows nothing of. The app's own
+ * reason wins; otherwise that wait is said as a tab says it, but only while the
+ * app's queue stands still too (downloads-watch.ts' `roomSaid`, which tells why),
+ * so NO ROOM LEFT never stands over the app's live download. downloads-watch.ts'
+ * `besides` tells a screen when either moves.
  */
 function waits(
 	phone: ReturnType<typeof phoneQueue>
@@ -160,7 +162,7 @@ function waits(
 	const why = phone?.waiting;
 	if (phone && (why === 'full' || why === 'limit' || why === 'wifi'))
 		return { why, limit: phone.limit };
-	return waitsForRoom() ? { why: 'full', limit: 0 } : null;
+	return roomSaid(phone) ? { why: 'full', limit: 0 } : null;
 }
 
 /** The queue as the viewer may act on it, asked again: never a cached copy. */

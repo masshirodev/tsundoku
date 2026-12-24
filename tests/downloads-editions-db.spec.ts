@@ -891,6 +891,8 @@ describe('on the phone, where the app downloads', () => {
 			items: [] as Item[],
 			paused: false,
 			waiting: null as string | null,
+			/** The chapter the app is copying now, if any. */
+			copying: null as number | null,
 			said: [] as string[],
 			refreshes: 0,
 			/** Chapter `id` lands: a whole file, and out of the app's queue. */
@@ -929,7 +931,7 @@ describe('on the phone, where the app downloads', () => {
 					return JSON.stringify({
 						items: app.items.map((i) => ({
 							id: i.id,
-							s: i.tries > 3 ? 'failed' : 'waiting',
+							s: i.id === app.copying ? 'copying' : i.tries > 3 ? 'failed' : 'waiting',
 							tries: i.tries,
 							nextAt: 0,
 							reason: i.reason,
@@ -1448,9 +1450,43 @@ describe('on the phone, where the app downloads', () => {
 				url: new URL('http://localhost/downloads')
 			})) as {
 				space: { used: number; left: number | null } | null;
-				view: { queued: number; waits: { why: string; limit: number } | null };
+				view: {
+					queued: number;
+					waits: { why: string; limit: number } | null;
+					downloading: { chapterId: number } | null;
+				};
 			};
 		};
+
+		// The novel's mark outlives the moment it was put on: only a novel that fits takes it off.
+		it('with the app copying a manga chapter: its progress, not NO ROOM LEFT', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1), idOf(2)]);
+			await round(app);
+			expect(worker.phoneQueue()?.waiting).toBeNull();
+			queue.waitFor(novelWaiting(), 'full');
+			app.copying = idOf(1);
+			await round(app);
+			expect(row(1)?.state).toBe('downloading');
+			const { view } = await shown();
+			expect(view.waits).toBeNull();
+			expect(view.downloading?.chapterId).toBe(idOf(1));
+		});
+
+		it('with the app offline and manga in its queue: NO ROOM LEFT still', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1), idOf(2)]);
+			await round(app);
+			app.waiting = 'offline';
+			for (const i of app.items) i.reason = 'offline';
+			await round(app);
+			expect([row(1), row(2)].map((r) => [r?.state, r?.failure])).toEqual([
+				['queued', 'down'],
+				['queued', 'down']
+			]);
+			queue.waitFor(novelWaiting(), 'full');
+			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
+		});
 
 		it.each([null, 'offline', 'paused'])(
 			'with the app saying %s: NO ROOM LEFT, as a tab says it',
@@ -1501,6 +1537,41 @@ describe('on the phone, where the app downloads', () => {
 				expect(await hears()).not.toBe(before);
 			}
 		);
+
+		// What the band says moves with the app's manga, and a hidden series' chapter moves no count
+		// a viewer without reveal is told: the version still moves when the band would.
+		it('a screen listening hears the app’s manga take NO ROOM LEFT off, a hidden one’s too', async () => {
+			const { listen } = await import('$lib/server/downloads-watch');
+			const hears = async () => {
+				const heard: string[] = [];
+				const stop = listen(false, (m) => void heard.push(m.version));
+				await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0));
+				stop();
+				return heard[0];
+			};
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(seriesId);
+			const app = theApp();
+			await round(app);
+			queue.waitFor(novelWaiting(), 'full');
+			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
+			const standing = await hears();
+			queue.enqueue([idOf(1)]);
+			await round(app);
+			expect((await shown()).view.waits).toBeNull();
+			const moving = await hears();
+			expect(moving).not.toBe(standing);
+			// Copying it changes nothing the band says: a chapter queued was already moving.
+			app.copying = idOf(1);
+			await round(app);
+			expect(row(1)?.state).toBe('downloading');
+			expect(await hears()).toBe(moving);
+			// It lands: the app has nothing moving, and the novel still waits.
+			app.land(idOf(1));
+			await round(app);
+			expect(row(1)).toBeUndefined();
+			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
+			expect(await hears()).toBe(standing);
+		});
 	});
 });
 

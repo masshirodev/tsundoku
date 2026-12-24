@@ -151,11 +151,18 @@ a write found no room anyway. The rule:
   says `NO ROOM LEFT · 2 WAIT` with `NOTHING KEPT IS REMOVED TO MAKE ROOM`
   under it, and no numbers: the disk is not the screen's business. On THIS
   PHONE the band says the app's own reason (MOBILE DATA, the LIMIT, its NO
-  ROOM LEFT) when it gives one; when it gives none the band says, or says only
-  that it is offline or paused, a novel waiting for the browser's room is said
-  as a tab says it, `NO ROOM LEFT · 1 WAIT` (`waits`,
-  `src/routes/downloads/+page.server.ts`). The numbers under it stay the
-  app's, not the browser's room the novel waits for.
+  ROOM LEFT) when it gives one. Otherwise a novel waiting for the browser's
+  room is said as a tab says it, `NO ROOM LEFT · 1 WAIT`, but only while the
+  app's queue stands still too: the app says it is offline or paused, or no
+  manga chapter moves (none downloading, none queued for anything but room,
+  the test `runPass` makes before it marks a novel). While the app downloads,
+  its progress line shows instead: a novel's mark outlives the moment it was
+  put on, since only a novel that fits takes it off and the manga lane that
+  clears it in a tab never runs on THIS PHONE (`waits`,
+  `src/routes/downloads/+page.server.ts`, and `roomSaid`,
+  `src/lib/server/downloads-watch.ts`, which also moves a listening screen's
+  version when it changes). The numbers under it stay the app's, not the
+  browser's room the novel waits for.
 - PAUSE, CANCEL and RETRY work over the wait.
 - **One reader of the room for every lane** (`roomFor`,
   `src/lib/server/engine/lane.ts`): the browser's share in a tab and on THIS
