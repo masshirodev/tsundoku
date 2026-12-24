@@ -11,7 +11,7 @@ import { engineMedia, engineMediaPath, EngineError } from '../engine/client.ts';
 import { callSource } from '../engine/backend.ts';
 import { USER_AGENT } from '../engine/protocol.ts';
 import { parseAnimeKey } from '../../library/downloads.ts';
-import { sidecarsOf } from '../../library/anime-files.ts';
+import { readerSubtitles, sidecarsOf } from '../../library/anime-files.ts';
 import { entryOriginSql } from '../season-facts.ts';
 import { chosenMarks, saveSourceMarks } from './marks.ts';
 import { lookupAniSkip } from './aniskip.ts';
@@ -552,7 +552,9 @@ type FileCodecs = {
 /**
  * A file's audio and subtitle tracks, each by its place among its own kind's
  * streams, its picture's height, and its codecs: all from the one ffprobe an
- * open already ran, so a file played as it is costs nothing more. Without
+ * open already ran, so a file played as it is costs nothing more. After its
+ * own subtitle tracks, the reader's own subtitle files beside it, by name
+ * (`readerSubtitles`; the subtitle route counts on into them). Without
  * ffprobe the file plays with none of them told but its subtitles beside it.
  */
 async function fileTracks(path: string): Promise<{
@@ -599,10 +601,13 @@ async function fileTracks(path: string): Promise<{
 			streams.filter((s) => s.codec_type === 'audio').map((s) => s.tags?.language ?? '')
 		),
 		// Matroska's three letters ("eng", "ger") are read as any source's
-		// label is (langCode knows ISO 639-2), each its own code.
-		subtitles: trackCodes(
-			streams.filter((s) => s.codec_type === 'subtitle').map((s) => s.tags?.language ?? '')
-		),
+		// label is (langCode knows ISO 639-2), each its own code; then the
+		// reader's own files beside it (`readerSubtitles`), by the language
+		// their names give, coded with them so no two share a code.
+		subtitles: trackCodes([
+			...streams.filter((s) => s.codec_type === 'subtitle').map((s) => s.tags?.language ?? ''),
+			...readerSubtitles(path, namesBeside(path)).map((t) => t.lang)
+		]),
 		height: video?.height ?? null,
 		width: video?.width ?? null,
 		// No picture read, nothing to decide on: the file plays as it is.

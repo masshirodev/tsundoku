@@ -1378,9 +1378,43 @@ pure parts in `src/lib/library/anime-files.ts`).
   waiting on a scan.
 - **A downloaded copy always wins**: the player plays the file
   (`/api/anime/file/<entry>`, Range and all) and its subtitles out of it
-  (`…/subtitle/<n>`, through ffmpeg; in a tab, its sidecars), without asking
-  the source at all, so it
+  (`…/subtitle/<n>`, through ffmpeg, and the reader's own files beside it;
+  in a tab, its sidecars), without asking the source at all, so it
   plays while the engine is down. If the file fails, TRY AGAIN streams.
+- **A reader's subtitle files** (`readerSubtitles` in `anime-files.ts`;
+  `fileTracks` in `streams.ts`; the `subtitle/[n]` route): subtitle files
+  someone put beside a downloaded episode, as Jellyfin and most players
+  find them, are listed after the file's own tracks.
+  - **Which files**: `<stem>.<ext>`, `<stem>.<lang>.<ext>` and
+    `<stem>.<lang>.<flag>.<ext>`, where `<stem>` is the episode's file name
+    without its extension, `<ext>` is `srt`, `ass`, `ssa` or `vtt` in any
+    case, and `<flag>` is any one part after the language (`forced`,
+    `sdh`, a release's name), read and not shown. A known flag alone
+    (`forced`, `sdh`, `cc`, `hi`, `default`, `full` or `signs`, as in
+    `Ep 01.forced.srt`) gives no language. Each part is letters, digits,
+    `-` or `_`, so `Ep 010.en.srt` is not `Ep 01`'s, and neither is
+    `Ep 01.en.srt.bak`.
+  - **How they are listed**: by name, after the file's own tracks, each
+    coded by the language its name gives, with the file's own tracks in
+    one `trackCodes` pass, so no two share a code (`en` beside an English
+    track is EN-2, and a file with no language is UND).
+  - **How they are read**: `…/subtitle/<n>` keeps its one shape, which the
+    service worker answers and a device keeps. Past the file's own tracks,
+    `n` counts on into the reader's files: the route counts the file's own
+    subtitle tracks with one ffprobe and reads the rest from the folder.
+    Each file goes through ffmpeg to WebVTT, so a `.vtt` is checked just
+    as an `.srt` is converted, and styled ASS is drawn as plain lines, as
+    an embedded track is.
+  - **The encoding**: ffmpeg reads subtitle text as UTF-8 and silently
+    drops a line that is not UTF-8 (measured: a Windows-1252 SRT's
+    accented line vanished and ffmpeg exited 0). So a file that is not
+    valid UTF-8 and has no UTF-16 mark is read as Windows-1252
+    (`-sub_charenc CP1252`), which is what such files most often are. A
+    file over 16 MB beside an episode is not a subtitle, and gets a 404.
+  - **Apart from the tab's sidecars on purpose**: `sidecarsOf` is what a
+    tab writes and reads, and its re-keep deletes every match. The
+    reader's files are the reader's, so a tab lists nothing new
+    ("In a tab and on THIS PHONE").
 - **A downloaded file's audio tracks** (`fileTracks`, `localServer` in
   `streams.ts`; `src/lib/server/anime/repack.ts`): a file with two audio
   tracks or more lists them in its answer, coded from their tags as a
@@ -2152,6 +2186,15 @@ the fixture clip).
   frames are 10.7 to 12 ms off the first run's grid; a copied sound's first
   piece in a restarted run starts at the packet the seek lands on, up to
   1.8 s before its picture, overlapping the piece before it.
+- **A reader's subtitle file can move the ones after it**: a file added
+  or removed beside an episode shifts every `…/subtitle/<n>` after it, and
+  a player or device that cached an answer (`max-age` of an hour) may
+  draw the old file's lines under the new place until it asks again.
+  A RENAME of the episode leaves the reader's files on the old stem, so
+  they are no longer listed. A file in Shift-JIS, GBK or any other
+  encoding that is neither UTF-8, UTF-16 nor Windows-1252 is read
+  wrongly. Each ask of a subtitle runs one ffprobe on the episode to
+  count its own tracks.
 - **Offline, a sound the device cannot decode plays silent**: the device
   keeps the file alone, and only the workstation makes a converted copy.
 - **The device's answers under test are Chromium's alone**: the browse

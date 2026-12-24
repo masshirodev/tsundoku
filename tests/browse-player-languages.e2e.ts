@@ -1720,6 +1720,12 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					site.closeAllConnections();
 					await new Promise((ok) => site.close(ok));
 				}
+				// The reader's own subtitle file beside it, as another player would
+				// find it: one line over the whole ten minutes.
+				(await import('node:fs')).writeFileSync(
+					join(own, 'hd.en.srt'),
+					'1\r\n00:00:00,000 --> 00:10:00,000\r\nA line from the reader’s own file\r\n'
+				);
 				const db = new Database(join(work, 'library.sqlite'));
 				try {
 					const root = (
@@ -1784,6 +1790,33 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				await sheet.getByRole('button', { name: 'Close' }).click();
 				await expect(sheet).toBeHidden();
 			}
+
+			test('the reader’s own subtitle file beside it is listed in SUBTITLES and drawn', async ({
+				page
+			}) => {
+				test.setTimeout(90_000);
+				const read = page.waitForResponse((r) =>
+					r.url().endsWith(`/api/anime/file/${hd}/subtitle/0`)
+				);
+				await page.goto(`/read/${hd}?t=20`);
+				await playingFile(page);
+				const answer = await read;
+				expect(answer.status()).toBe(200);
+				expect(await answer.text()).toMatch(/^WEBVTT/);
+				// The first track is on by default, and the file has none of its own.
+				await expect(page.locator('.player .subs .line')).toHaveText(
+					'A line from the reader’s own file'
+				);
+				await page.mouse.move(120, 120);
+				await page.mouse.move(640, 300);
+				await player(page).locator('.cells .grow').click();
+				const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+				const subs = sheet.getByRole('group', { name: 'Subtitles' }).getByRole('button');
+				await expect(subs).toHaveText(['OFF', 'EN']);
+				await expect(subs.nth(1)).toHaveAttribute('aria-pressed', 'true');
+				await subs.nth(0).click();
+				await expect(page.locator('.player .subs')).toHaveCount(0);
+			});
 
 			test.describe('on a phone', () => {
 				test.use({ viewport: { width: 390, height: 844 } });
