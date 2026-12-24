@@ -13,6 +13,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { gzipSync } from 'node:zlib';
 import { backup } from '../../tests/helpers/mihon-fixture';
 import { encode, type Msg } from '../../tests/helpers/protobuf-writer';
+import { zip } from '../../tests/helpers/zip-writer';
 
 const NAME = 'app.mihon_2026-11-02_03-14.tachibk';
 /** The series the fixture has in its library, beside the ones made here, and how many of them are hidden. */
@@ -243,6 +244,58 @@ test('an Aniyomi backup picked in the browser is read, previewed and imported, i
 
 	await open(page, '/?shelf=all&sort=title');
 	const tile = page.locator('.grid .tile:visible', { hasText: 'Kite Season on the Hill' }).first();
+	await expect(tile).toBeVisible({ timeout: 30_000 });
+	expect(net.left).toEqual([]);
+});
+
+/**
+ * An LNReader backup (doc/IMPORT-LNREADER.md): a zip of JSON, inflated in the
+ * tab by web/zlib.js. One invented novel of two chapters, the first read.
+ */
+function lnreaderFile(): Buffer {
+	const novel = {
+		id: 1,
+		path: 'novel/paper-cranes',
+		pluginId: 'madeup.novels',
+		name: 'A Thousand Paper Cranes Later',
+		inLibrary: true,
+		isLocal: false,
+		chapters: [1, 2].map((n) => ({
+			path: `novel/paper-cranes/${n}`,
+			name: `Chapter ${n}`,
+			position: n,
+			unread: n !== 1
+		}))
+	};
+	return zip([
+		{ name: 'Version.json', data: '{"version":"2.0.0"}', deflate: true },
+		{ name: 'NovelAndChapters/1.json', data: JSON.stringify(novel), deflate: true }
+	]);
+}
+
+test('an LNReader backup picked in the browser is read, previewed and imported, its novel as a novel', async ({
+	context,
+	page,
+	baseURL
+}) => {
+	const net = await alone(context, baseURL!);
+	await open(page, '/import');
+	await choose(page, lnreaderFile(), 'lnreader_backup_2026-11-09_11-00.zip');
+	await expect(page.getByRole('heading', { name: 'LNREADER BACKUP' })).toBeVisible({
+		timeout: 30_000
+	});
+	await expect(page.getByRole('heading', { name: '1 series, from 1 source.' })).toBeVisible();
+	await page.getByRole('button', { name: 'IMPORT 1 SERIES →' }).click();
+	await expect(page.getByRole('heading', { name: '1 series came in.' })).toBeVisible({
+		timeout: 60_000
+	});
+	await expect(page.getByText('it is read online, from its source')).toBeVisible();
+	await expect(page.locator('.path')).toHaveCount(0);
+
+	await open(page, '/?shelf=all&sort=title');
+	const tile = page
+		.locator('.grid .tile:visible', { hasText: 'A Thousand Paper Cranes Later' })
+		.first();
 	await expect(tile).toBeVisible({ timeout: 30_000 });
 	expect(net.left).toEqual([]);
 });

@@ -175,7 +175,8 @@
 	{@const p = data.preview}
 	{@const found = p.missing.filter((x) => x.found && !installing[x.id])}
 	{@const without = p.missing.reduce((a, x) => a + x.series, 0)}
-	{@const left = p.leftOut.browsed + p.leftOut.local + p.leftOut.damaged.length}
+	{@const left =
+		p.leftOut.browsed + p.leftOut.local + p.leftOut.damaged.length + p.leftOut.unkeyed.length}
 	<TopBar label="Import a backup">
 		{#snippet left()}
 			<a class="cellx back" href={resolve('/import')} use:backLink
@@ -343,15 +344,29 @@
 			>
 		</div>
 		{#if p.missing.length === 0}
-			<p class="prose">Every source in it comes from an extension you have.</p>
-		{:else}
-			<p class="prose before">
-				{p.sources - p.missing.length} sources come from extensions you have. {p.missing.length ===
-				1
-					? "This one doesn't."
-					: `These ${p.missing.length} don't.`} Install them now, or bring their series in without a source
-				and install later.
+			<p class="prose">
+				{p.app === 'lnreader'
+					? m.import_plugins_all()
+					: 'Every source in it comes from an extension you have.'}
 			</p>
+		{:else}
+			{#if p.app === 'lnreader'}
+				<!-- An LNReader file's sources are plugins, which EXTENSIONS' novels tab installs; only the words differ. -->
+				<p class="prose before">
+					{m.import_plugins_some({
+						have: n(p.sources - p.missing.length),
+						missing: n(p.missing.length)
+					})}
+				</p>
+			{:else}
+				<p class="prose before">
+					{p.sources - p.missing.length} sources come from extensions you have. {p.missing
+						.length === 1
+						? "This one doesn't."
+						: `These ${p.missing.length} don't.`} Install them now, or bring their series in without a
+					source and install later.
+				</p>
+			{/if}
 			<div class="blk" aria-label="Missing sources">
 				{#if found.length > 0}
 					<div class="band">
@@ -465,6 +480,19 @@
 							</div>
 						</div>
 						<div class="cl">REFUSED</div>
+					</div>
+				{/if}
+				{#if p.leftOut.unkeyed.length > 0}
+					<div class="r ruled">
+						<div class="tx">
+							<div class="a">{m.import_left_unkeyed({ n: n(p.leftOut.unkeyed.length) })}</div>
+							<div class="b">
+								{m.import_left_unkeyed_why({
+									titles: p.leftOut.unkeyed.map((t) => t || 'UNTITLED').join(' · ')
+								})}
+							</div>
+						</div>
+						<div class="cl">{m.import_left_out()}</div>
 					</div>
 				{/if}
 			</div>
@@ -605,7 +633,8 @@
 {:else}
 	{@const e = data.entry}
 	{@const o = e.outcome}
-	{@const leftOut = (o.browsed ?? 0) + (o.local ?? 0) + (o.refused?.length ?? 0)}
+	{@const leftOut =
+		(o.browsed ?? 0) + (o.local ?? 0) + (o.refused?.length ?? 0) + (o.unkeyed?.length ?? 0)}
 	{@const failed = e.state === 'failed'}
 	<TopBar label="Import a backup">
 		{#snippet left()}
@@ -752,6 +781,19 @@
 							</div>
 						</div>
 						<div class="cl">REFUSED</div>
+					</div>
+				{/if}
+				{#if o.unkeyed?.length}
+					<div class="r ruled">
+						<div class="tx">
+							<div class="a">{m.import_left_unkeyed({ n: n(o.unkeyed.length) })}</div>
+							<div class="b">
+								{m.import_left_unkeyed_why({
+									titles: o.unkeyed.map((t) => t || 'UNTITLED').join(' · ')
+								})}
+							</div>
+						</div>
+						<div class="cl">{m.import_left_out()}</div>
 					</div>
 				{/if}
 			</div>

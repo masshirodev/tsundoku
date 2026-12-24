@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, type FileHandle } from 'node:fs/promises';
 import { getDb } from '../db.ts';
 import { seriesHolding } from '../season-facts.ts';
 import { visibleWhere } from '../visibility.ts';
@@ -10,6 +10,7 @@ import { importArea } from '../data-dirs.ts';
 import { libraryRoot, runQueued, type Source } from './index.ts';
 import { gunzipTo } from './mihon.ts';
 import { ensureNamedRoot } from './write.ts';
+import { listZip, readMember, ZipError, type ZipMember } from '../zip.ts';
 import {
 	MAX_UNPACKED_BACKUP_BYTES,
 	readBackupLenient,
@@ -32,6 +33,13 @@ import {
 	readAniyomiLenient,
 	type AniyomiBackup
 } from '../../import/aniyomi-backup.ts';
+import {
+	lnMemberOf,
+	lnreaderLibrary,
+	lnreaderRead,
+	readLnBackup,
+	type LnBackup
+} from '../../import/lnreader-backup.ts';
 import { keyFamily } from '../../library/downloads.ts';
 import { storageOf, type SourceFamily } from '../../library/kinds.ts';
 import { sourceKindOfKey } from '../engine/source-kind.ts';
@@ -187,6 +195,7 @@ export function importRow(id: number, db: Database.Database = getDb()): ImportRo
 export type Reading =
 	| { ok: true; app: 'mihon'; backup: MihonBackup; damaged: string[] }
 	| { ok: true; app: 'aniyomi'; backup: AniyomiBackup; damaged: string[] }
+	| { ok: true; app: 'lnreader'; backup: LnBackup; damaged: string[] }
 	| { ok: false; app: BackupApp | ''; reason: string };
 
 /**
@@ -197,14 +206,126 @@ export type Reading =
 export function plannedOf(
 	reading: Extract<Reading, { ok: true }>,
 	now: number,
-	leaveOut: ReadonlySet<string> = new Set()
+	leaveOut: ReadonlySet<string> = new Set(),
+	db: Database.Database = getDb()
 ): BackupRead {
 	switch (reading.app) {
 		case 'mihon':
 			return mihonRead(reading.backup, reading.damaged, now, leaveOut);
 		case 'aniyomi':
 			return aniyomiRead(reading.backup, reading.damaged, now, leaveOut);
+		case 'lnreader':
+			return lnreaderRead(reading.backup, reading.damaged, pluginNamesOf(db), now, leaveOut);
 	}
+}
+
+/**
+ * A plugin's name by its id, for a novel's `source:` tag and the preview: the
+ * installed plugin's (`novel_plugins`), else what an added repository lists it
+ * as (`novel_listings`). A plugin neither knows is named by its id
+ * (`lnreaderRead`).
+ */
+function pluginNamesOf(db: Database.Database): Map<string, string> {
+	const names = new Map<string, string>();
+	for (const r of db
+		.prepare(
+			`SELECT l.plugin, l.listing FROM novel_listings l JOIN novel_repos r ON r.id = l.repo_id
+			ORDER BY r.failed_at IS NOT NULL DESC, r.id DESC`
+		)
+		.all() as { plugin: string; listing: string }[]) {
+		try {
+			const name = (JSON.parse(r.listing) as { name?: unknown }).name;
+			if (typeof name === 'string' && name) names.set(r.plugin, name);
+		} catch {
+			// A listing that doesn't parse names nothing.
+		}
+	}
+	for (const r of db.prepare(`SELECT id, name FROM novel_plugins`).all() as {
+		id: string;
+		name: string;
+	}[])
+		if (r.name) names.set(r.id, r.name);
+	return names;
+}
+
+/**
+ * The bytes already held, as the handle `listZip` and `readMember` read
+ * (`read` at a position, and `stat`). Not a second handle on the upload's
+ * file: CANCEL may delete it meanwhile, and a file still open can't be removed
+ * everywhere (`dropUpload`). The bytes are whole in memory already, under the
+ * upload's 100 MB.
+ */
+function bytesHandle(bytes: Uint8Array): FileHandle {
+	const handle = {
+		read: async (buf: Uint8Array, offset: number, length: number, position: number) => {
+			const part = bytes.subarray(position, Math.min(bytes.length, position + length));
+			buf.set(part, offset);
+			return { bytesRead: part.length, buffer: buf };
+		},
+		stat: async () => ({ size: bytes.length })
+	};
+	return handle as unknown as FileHandle;
+}
+
+const decoder = new TextDecoder('utf-8');
+
+/**
+ * A zip, read as LNReader's backup (doc/IMPORT-LNREADER.md): its members found
+ * by base name, the ones it reads capped together before any is inflated, and
+ * each novel read on its own. `notOne` words a refusal as every other is.
+ */
+async function readLnZip(
+	bytes: Uint8Array,
+	maxRaw: number,
+	notOne: (why: string, app?: BackupApp | '') => Reading
+): Promise<Reading> {
+	const fh = bytesHandle(bytes);
+	let members: ZipMember[];
+	try {
+		members = await listZip(fh, bytes.length);
+	} catch (e) {
+		// ZIP64 among them: a refusal with a sentence, never a crash.
+		if (e instanceof ZipError) return notOne('A ZIP THAT DOESN’T READ');
+		throw e;
+	}
+	const wanted = members.filter((m) => {
+		const part = lnMemberOf(m.name);
+		return part === 'novel' || part === 'category';
+	});
+	const novels = wanted.filter((m) => lnMemberOf(m.name) === 'novel');
+	// A CBZ, an EPUB or any other zip chosen by mistake: no novel, and no
+	// Version.json to say it is a backup of an empty library.
+	if (novels.length === 0 && !members.some((m) => lnMemberOf(m.name) === 'version'))
+		return notOne('A ZIP WITH NO LNREADER NOVEL IN IT');
+	// zip.ts caps each member at its own claimed size; many small members each
+	// claiming a lot still add up, so the ones read are capped together, as
+	// the gzip's limit caps a .tachibk.
+	const claimed = wanted.reduce((a, m) => a + m.size, 0);
+	if (claimed > maxRaw)
+		return notOne(
+			`IT UNPACKS TO MORE THAN THE ${maxRaw / 1024 / 1024} MB A BACKUP MAY HOLD`,
+			'lnreader'
+		);
+	const texts: { name: string; text: string }[] = [];
+	const unread: string[] = [];
+	for (const m of wanted) {
+		try {
+			texts.push({ name: m.name, text: decoder.decode(await readMember(fh, m)) });
+		} catch (e) {
+			if (!(e instanceof ZipError)) throw e;
+			// A novel whose bytes don't inflate is refused untitled; its name is inside them.
+			if (lnMemberOf(m.name) === 'novel') unread.push('');
+		}
+	}
+	const { backup, damaged } = readLnBackup(texts);
+	const { library, browsed } = lnreaderLibrary(backup);
+	if (library === 0)
+		return {
+			ok: false,
+			app: 'lnreader',
+			reason: `NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+		};
+	return { ok: true, app: 'lnreader', backup, damaged: [...damaged, ...unread] };
 }
 
 /** Mihon names its backups `app.mihon_2026-11-02_03-14.tachibk`: when it was made. */
@@ -230,9 +351,8 @@ export async function readBackupFile(
 		reason: `${upper} · ${why} · NOTHING CHANGED`
 	});
 	if (bytes.length === 0) return notOne('AN EMPTY FILE');
-	// A zip: what LNReader writes. Its importer isn't built.
-	if (bytes[0] === 0x50 && bytes[1] === 0x4b)
-		return notOne('A ZIP · LNREADER BACKUPS ARE NOT READ YET', 'lnreader');
+	// A zip: what LNReader writes.
+	if (bytes[0] === 0x50 && bytes[1] === 0x4b) return readLnZip(bytes, maxRaw, notOne);
 	if (bytes[0] !== 0x1f || bytes[1] !== 0x8b)
 		return notOne('NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS');
 	let raw: Uint8Array;

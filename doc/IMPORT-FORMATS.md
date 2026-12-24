@@ -2,9 +2,9 @@
 
 The shapes of the files each importer reads, measured from real data copied
 off an Android phone (Mihon, Hentoid, Moon+ Reader). A tablet library of about
-166 GB in the same apps uses the same layouts. **The Aniyomi section is not
-measured**: no Aniyomi backup was at hand, and it says where each of its
-numbers comes from instead. What each importer makes of
+166 GB in the same apps uses the same layouts. **The Aniyomi and LNReader
+sections are not measured**: no backup of either app was at hand, and each
+says where its numbers and names come from instead. What each importer makes of
 them is in [`IMPORT.md`](IMPORT.md) and the documents it lists.
 
 The samples are copyrighted and partly explicit. **They stay outside the
@@ -75,6 +75,38 @@ Gzip-compressed protobuf, as Mihon's: Aniyomi is a fork of Mihon.
   recollection of Aniyomi, not from a file.
 
 [`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md) has the mapping and every rule.
+
+## LNReader (not measured)
+
+**Nothing here was seen.** No LNReader backup, schema or source was at hand;
+every name is the planning read's recollection of LNReader.
+
+### Backup (`.zip`, chosen on OPEN A FILE)
+
+A zip of JSON:
+
+```
+Version.json                     ← present; its contents are not read
+Category.json                    ← [{ id, name, sort, novelIds }]
+Setting.json                     ← not read
+NovelAndChapters/<novel id>.json ← one novel each, with its chapters
+```
+
+- **A novel** is LNReader's novel row: `id`, `path`, `pluginId`, `name`,
+  `cover`, `summary`, `author`, `artist`, `status`, `genres` (one
+  comma-separated string), `inLibrary`, `isLocal`, and its `chapters`.
+- **A chapter**: `path`, `name`, `releaseTime`, `readTime`, `bookmark`,
+  `unread`, `chapterNumber`, `progress`, `position`.
+- **A category names its novels by LNReader's own `id`**, not by path, and
+  there is a built-in default one every uncategorised novel sits in.
+- Booleans may be SQLite's `0` and `1`; `readTime` may be SQLite's
+  `YYYY-MM-DD HH:MM:SS`.
+- The app may hand over a folder holding a data zip and a download zip
+  rather than one file.
+
+These are close to the shapes tsundoku already reads from LNReader's plugins
+(`LnNovel`, `LnChapter`), which is all that backs them.
+[`IMPORT-LNREADER.md`](IMPORT-LNREADER.md) has the mapping and every rule.
 
 ## Hentoid
 

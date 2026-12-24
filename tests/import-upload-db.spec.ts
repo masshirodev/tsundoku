@@ -26,6 +26,7 @@ const b = await import('$lib/server/import/backup');
 const log = await import('$lib/server/import/log');
 const { backup, CATEGORIES } = await import('./helpers/mihon-fixture');
 const { encode } = await import('./helpers/protobuf-writer');
+const { zip } = await import('./helpers/zip-writer');
 const mihonBackup = await import('$lib/import/mihon-backup');
 const { encodeBackup } = mihonBackup;
 const { setRating, setFavourite, setInCollection, setHidden } = await import('$lib/server/library');
@@ -171,10 +172,11 @@ describe('a file that is not a backup it reads', () => {
 				''
 			],
 			[
-				new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]),
+				// A zip, and no LNReader novel in it.
+				new Uint8Array(zip([{ name: 'notes.txt', data: 'just some notes' }])),
 				'Notes.zip',
-				/LNREADER BACKUPS ARE NOT READ YET/,
-				'lnreader'
+				/A ZIP WITH NO LNREADER NOVEL IN IT/,
+				''
 			],
 			[
 				gz(backup()).subarray(0, 200),

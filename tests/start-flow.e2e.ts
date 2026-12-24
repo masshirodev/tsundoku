@@ -186,7 +186,7 @@ test('leaving the screen any other way ends the trip', async ({ page }) => {
 	await expect(page.getByRole('navigation', { name: 'Get started' })).toHaveCount(0);
 });
 
-test('03 offers a library file first, then Mihon’s and Aniyomi’s backups, NOT YET for LNReader’s, and the folder below', async ({
+test('03 offers a library file first, then each app’s backup with IMPORT A BACKUP →, and the folder below', async ({
 	page
 }) => {
 	await page.goto('/');
@@ -198,20 +198,20 @@ test('03 offers a library file first, then Mihon’s and Aniyomi’s backups, NO
 	);
 	await expect(body).toContainText('A tsundoku library file');
 	const row = (app: string) => body.locator('.backups > div', { hasText: `${app} backup` });
-	// Two live importers of an app's backup: LNReader stays NOT YET until its importer lands.
-	await expect(body.getByRole('link', { name: 'IMPORT A BACKUP →' })).toHaveCount(2);
-	await expect(row('Mihon').getByRole('link', { name: 'IMPORT A BACKUP →' })).toBeVisible();
+	// Every app's backup is read: three live rows, none NOT YET.
+	await expect(body.getByRole('link', { name: 'IMPORT A BACKUP →' })).toHaveCount(3);
+	await expect(row('Mihon')).toContainText('MANGA, MANHWA · .tachibk');
 	await expect(row('Aniyomi')).toContainText('MANGA, ANIME · .tachibk');
-	await expect(row('Aniyomi').getByRole('link', { name: 'IMPORT A BACKUP →' })).toHaveAttribute(
-		'href',
-		'/import'
-	);
-	await expect(body).not.toContainText('ANIME · NOT YET');
-	await expect(row('LNReader')).toContainText('NOVELS · NOT YET');
-	await expect(row('LNReader').getByRole('link')).toHaveCount(0);
+	await expect(row('LNReader')).toContainText('NOVELS · .zip');
+	for (const app of ['Mihon', 'Aniyomi', 'LNReader'])
+		await expect(row(app).getByRole('link', { name: 'IMPORT A BACKUP →' })).toHaveAttribute(
+			'href',
+			'/import'
+		);
+	await expect(body).not.toContainText('NOT YET');
 	await expect(body).toContainText('FILES INSTEAD · EPUBS, AND DOWNLOADED CHAPTERS');
 	await expect(body.getByRole('button', { name: 'START SCAN' })).toBeVisible();
-	await row('Aniyomi').getByRole('link', { name: 'IMPORT A BACKUP →' }).click();
+	await row('LNReader').getByRole('link', { name: 'IMPORT A BACKUP →' }).click();
 	await expect(page).toHaveURL(/\/import$/);
 	await expect(page.getByRole('heading', { name: 'OPEN A FILE' })).toBeVisible();
 });

@@ -10,7 +10,14 @@ import {
 	secondsOf
 } from '$lib/import/aniyomi-backup';
 import { mihonRead, previewBackup, type LibraryFacts } from '$lib/import/backup-preview';
-import { animeKeyOf } from '$lib/library/downloads';
+import {
+	lnMemberOf,
+	lnreaderRead,
+	lnTimeOf,
+	readLnBackup,
+	isDefaultCategory
+} from '$lib/import/lnreader-backup';
+import { animeKeyOf, novelKeyOf } from '$lib/library/downloads';
 
 /**
  * Aniyomi's and LNReader's backups, decoded and planned (doc/IMPORT-ANIYOMI.md,
@@ -401,5 +408,243 @@ describe('a Mihon backup’s preview', () => {
 			['Bunk Beds', 'Asura Scans', 0, 1, 'Good+'],
 			['Myst, Might, Mayhem', 'Asura Scans', 0, 1, 'To Read']
 		]);
+	});
+});
+
+// ---- LNReader ------------------------------------------------------------------
+
+/**
+ * An LNReader backup's members as the server hands them over: the zip's
+ * names and their text. Shapes from the planning read's recollection of
+ * LNReader (doc/IMPORT-LNREADER.md), every title, plugin and path invented.
+ */
+const lnChapter = (path: string, name: string, position: number, extra = {}) => ({
+	id: position + 100,
+	path,
+	name,
+	releaseTime: `2026-0${1 + (position % 8)}-01T00:00:00.000Z`,
+	readTime: null,
+	bookmark: false,
+	unread: true,
+	chapterNumber: position,
+	progress: 0,
+	position,
+	...extra
+});
+
+const lnNovels = () => [
+	{
+		id: 11,
+		path: 'novel/moonlit-ferry',
+		pluginId: 'madeup.novels',
+		name: 'The Moonlit Ferry',
+		cover: 'https://novels.example/moonlit.jpg',
+		summary: 'A made-up novel.',
+		author: 'A. Writer',
+		artist: null,
+		status: 'Ongoing',
+		genres: 'Fantasy, Drama',
+		inLibrary: true,
+		isLocal: false,
+		// Listed out of order in the file: `position` is the source's order.
+		chapters: [
+			lnChapter('novel/moonlit-ferry/3', 'Chapter 3', 3),
+			lnChapter('novel/moonlit-ferry/1', 'Chapter 1', 1, {
+				unread: false,
+				readTime: '2026-11-02 10:30:00'
+			}),
+			lnChapter('novel/moonlit-ferry/2', 'Chapter 2', 2, {
+				unread: 0,
+				readTime: null,
+				progress: 40
+			})
+		]
+	},
+	// In "Okay+": hidden and rated; SQLite's 1 for true.
+	{
+		id: 12,
+		path: 'novel/glass-orchard',
+		pluginId: 'madeup_two',
+		name: 'Glass Orchard',
+		inLibrary: 1,
+		isLocal: 0,
+		chapters: [lnChapter('novel/glass-orchard/1', 'Chapter 1', 1)]
+	},
+	// Only browsed.
+	{
+		id: 13,
+		path: 'novel/passing',
+		pluginId: 'madeup.novels',
+		name: 'Passing By',
+		inLibrary: false,
+		chapters: []
+	},
+	// LNReader's local folder.
+	{
+		id: 14,
+		path: 'local/own-book',
+		pluginId: 'local',
+		name: 'My Own Book',
+		isLocal: true,
+		chapters: []
+	},
+	// A plugin id no key can carry.
+	{ id: 15, path: 'novel/odd', pluginId: 'made up!', name: 'Odd Plugin Tale', chapters: [] }
+];
+
+const lnMembers = (
+	novels: unknown[] = lnNovels(),
+	extra: { name: string; text: string }[] = []
+) => [
+	{ name: 'Version.json', text: JSON.stringify({ version: '2.0.0' }) },
+	{
+		name: 'Category.json',
+		text: JSON.stringify([
+			// LNReader's default: every novel with no other, never a shelf.
+			{ id: 1, name: 'Default', sort: 1, novelIds: [11, 12, 13, 15] },
+			{ id: 2, name: 'Reading Now', sort: 2, novelIds: [11] },
+			{ id: 3, name: 'Okay+', sort: 3, novelIds: [12] }
+		])
+	},
+	{ name: 'Setting.json', text: '{}' },
+	...novels.map((n, i) => ({
+		// Any folder, any case: found by base name.
+		name:
+			i === 0 ? 'NovelAndChapters/11.json' : `novelandchapters/${(n as { id: number }).id}.JSON`,
+		text: '\uFEFF' + JSON.stringify(n)
+	})),
+	...extra
+];
+
+describe('an LNReader backup', () => {
+	it('finds its members by base name, whatever the case or folder', () => {
+		expect(lnMemberOf('Version.json')).toBe('version');
+		expect(lnMemberOf('backup/CATEGORY.JSON')).toBe('category');
+		expect(lnMemberOf('x\\Setting.json')).toBe('setting');
+		expect(lnMemberOf('NovelAndChapters/42.json')).toBe('novel');
+		expect(lnMemberOf('deep/folder/7.Json')).toBe('novel');
+		expect(lnMemberOf('NovelAndChapters/cover.json')).toBeNull();
+		expect(lnMemberOf('page-001.jpg')).toBeNull();
+	});
+
+	it('reads every novel it can, and refuses one that doesn’t read by its name', () => {
+		const { backup: b, damaged } = readLnBackup(
+			lnMembers(lnNovels(), [
+				{ name: 'NovelAndChapters/20.json', text: '{ not json' },
+				{
+					name: 'NovelAndChapters/21.json',
+					text: JSON.stringify({ name: 'No Path Here', pluginId: 'x' })
+				},
+				{ name: 'NovelAndChapters/22.json', text: JSON.stringify([1, 2]) }
+			])
+		);
+		expect(b.novels.map((n) => n.name)).toEqual([
+			'The Moonlit Ferry',
+			'Glass Orchard',
+			'Passing By',
+			'My Own Book',
+			'Odd Plugin Tale'
+		]);
+		expect(damaged).toEqual(['', 'No Path Here', '']);
+		expect(b.categories.map((c) => [c.name, c.novelIds])).toEqual([
+			['Default', [11, 12, 13, 15]],
+			['Reading Now', [11]],
+			['Okay+', [12]]
+		]);
+		expect(b.novels[1]).toMatchObject({ inLibrary: true, isLocal: false });
+	});
+
+	it('LNReader’s default category is no shelf, no chip and no tag', () => {
+		const { backup: b } = readLnBackup(lnMembers());
+		expect(b.categories.filter(isDefaultCategory).map((c) => c.name)).toEqual(['Default']);
+		// Told by its id too, whatever the app named it.
+		expect(isDefaultCategory({ id: 1, name: 'Padrão', sort: 0, novelIds: [] })).toBe(true);
+		const read = lnreaderRead(b, [], new Map(), NOW);
+		expect(read.categories.map((c) => c.name)).toEqual(['Reading Now', 'Okay+']);
+		const ferry = read.series.find((s) => s.title === 'The Moonlit Ferry')!;
+		expect(ferry.shelves).toEqual(['Reading Now']);
+		expect(ferry.tags.filter((t) => t.namespace === 'lnreader').map((t) => t.value)).toEqual([
+			'Reading Now'
+		]);
+		const glass = read.series.find((s) => s.title === 'Glass Orchard')!;
+		expect(glass).toMatchObject({ hidden: true, rating: 6, shelves: [] });
+	});
+
+	it('plans each novel as ADD would, in the source’s order, with what was read and no place', () => {
+		const { backup: b } = readLnBackup(lnMembers());
+		const read = lnreaderRead(b, [], new Map([['madeup.novels', 'Made-Up Novels']]), NOW);
+		const ferry = read.series[0];
+		expect(ferry).toMatchObject({
+			originKey: novelKeyOf('madeup.novels', 'novel/moonlit-ferry'),
+			kind: 'novel',
+			title: 'The Moonlit Ferry'
+		});
+		expect(ferry.tags).toContainEqual({ namespace: 'source', value: 'Made-Up Novels' });
+		expect(ferry.tags).toContainEqual({ namespace: 'genre', value: 'fantasy' });
+		expect(ferry.entries.map((e) => [e.position, e.label, e.sourceUrl])).toEqual([
+			[1, 'Ch. 1', 'novel/moonlit-ferry/1'],
+			[2, 'Ch. 2', 'novel/moonlit-ferry/2'],
+			[3, 'Ch. 3', 'novel/moonlit-ferry/3']
+		]);
+		expect(ferry.entries.every((e) => !e.available && e.lastPosition === null)).toBe(true);
+		const opened = lnTimeOf('2026-11-02 10:30:00');
+		expect(opened).toBe(new Date(2026, 10, 2, 10, 30).getTime());
+		expect(ferry.entries.map((e) => [e.readAt, e.lastOpenedAt])).toEqual([
+			[opened, opened],
+			// Read (SQLite's 0 for unread), with no time: when it came in.
+			[NOW, NOW],
+			[null, null]
+		]);
+		// A plugin no name is known for is named by its id.
+		expect(read.sourceNames.get('ln:madeup_two')).toBe('madeup_two');
+	});
+
+	it('leaves out the browsed, the local folder’s, and a novel whose plugin id no key can carry', () => {
+		const { backup: b, damaged } = readLnBackup(lnMembers());
+		const read = lnreaderRead(b, damaged, new Map(), NOW);
+		expect(read.series.map((s) => s.title)).toEqual(['The Moonlit Ferry', 'Glass Orchard']);
+		expect(read).toMatchObject({
+			app: 'lnreader',
+			browsed: 1,
+			local: 1,
+			unkeyed: ['Odd Plugin Tale']
+		});
+		// Every series written is under a key a family owns.
+		expect(read.series.every((s) => s.originKey.startsWith('lnreader:'))).toBe(true);
+		expect(read.sourcesNamed.map((s) => s.id)).toEqual(['ln:madeup.novels', 'ln:madeup_two']);
+	});
+
+	it('previews its novels, missing plugins on EXTENSIONS’ novels tab, INSTALL by `ln:<id>`', () => {
+		const { backup: b, damaged } = readLnBackup(lnMembers());
+		const p = previewBackup(
+			lnreaderRead(b, damaged, new Map([['madeup.novels', 'Made-Up Novels']]), NOW),
+			facts({
+				installed: new Set(['ln:madeup_two']),
+				listings: [
+					{
+						pkg: 'ln:madeup.novels',
+						name: 'Made-Up Novels',
+						repo: 'Made-Up Repo',
+						sources: ['ln:madeup.novels']
+					}
+				]
+			})
+		);
+		expect(p).toMatchObject({ app: 'lnreader', series: 2, sources: 2 });
+		expect(p.kinds).toEqual([{ kind: 'novel', series: 2 }]);
+		expect(p.units.map((u) => [u.unit.long, u.unit.done, u.read, u.of])).toEqual([
+			// The registry's unit for a novel (kindUnit), as the series screen counts it.
+			['VOLUME', 'READ', 2, 4]
+		]);
+		expect(p.missing).toEqual([
+			{
+				id: 'ln:madeup.novels',
+				name: 'Made-Up Novels',
+				series: 1,
+				found: { pkg: 'ln:madeup.novels', extension: 'Made-Up Novels', repo: 'Made-Up Repo' },
+				tab: 'novels'
+			}
+		]);
+		expect(p.leftOut).toEqual({ browsed: 1, local: 1, damaged: [], unkeyed: ['Odd Plugin Tale'] });
 	});
 });

@@ -209,7 +209,9 @@
 				<button type="button" class="btn primary lg" onclick={() => input?.click()}>
 					<span class="wide">{m.pick_go()}</span><span class="narrow">{m.pick_go_short()}</span>
 				</button>
-				<div class="sm wide">{m.pick_takes({ file: '.tsundoku', backup: '.tachibk' })}</div>
+				<div class="sm wide">
+					{m.pick_takes({ file: '.tsundoku', backup: '.tachibk', zip: '.zip' })}
+				</div>
 			</div>
 			<div class="note narrow">
 				{m.import_picker_note({
@@ -283,15 +285,14 @@
 				</div>
 				<div class="cl wide">{m.import_where_aniyomi_what()}</div>
 			</div>
-			<div class="r later">
+			<div class="r">
 				<div class="tx">
 					<div class="a">LNReader</div>
 					<div class="b">{m.import_where_lnreader_path()}</div>
 				</div>
-				<div class="cl">{m.import_where_not_yet()}</div>
+				<div class="cl wide">{m.import_where_lnreader_what()}</div>
 			</div>
 		</div>
-		<div class="note">{m.import_where_later()}</div>
 
 		<div class="two wide" class:alone={data.edition === 'local'}>
 			<!-- Inside the app the file is on this device already, and nothing pairs with a browser's library. -->
@@ -365,9 +366,6 @@
 	}
 	.refused {
 		margin-top: 28px;
-	}
-	.later .tx {
-		opacity: 0.55;
 	}
 	/* Two ruled cells: 1px gap on the hairline colour. */
 	.two {

@@ -56,6 +56,7 @@ One document per feature, screen or piece of the system. Start with
 - [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md): uploading a phone app's backup at `/import`.
 - [`IMPORT-MIHON.md`](IMPORT-MIHON.md): reading a Mihon backup and its downloads.
 - [`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md): reading an Aniyomi backup's anime, beside its manga.
+- [`IMPORT-LNREADER.md`](IMPORT-LNREADER.md): reading an LNReader backup's novels, each a novel of its plugin.
 - [`IMPORT-HENTOID.md`](IMPORT-HENTOID.md): reading a Hentoid folder into a hidden root.
 - [`IMPORT-EPUB.md`](IMPORT-EPUB.md): reading EPUB files from the library folder.
 - [`IMPORT-FORMATS.md`](IMPORT-FORMATS.md): the shapes of the files each importer reads.

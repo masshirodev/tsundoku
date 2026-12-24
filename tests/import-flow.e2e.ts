@@ -11,6 +11,7 @@ import { expect, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { backup } from './helpers/mihon-fixture';
 import { encode } from './helpers/protobuf-writer';
+import { zip } from './helpers/zip-writer';
 
 /**
  * IMPORT A BACKUP end to end (doc/IMPORT-BACKUP.md), and START SCAN on a
@@ -623,10 +624,18 @@ function aniyomiFile(name: string): string {
 
 test('the pick screen draws each app whose backup it reads as a live row', async ({ page }) => {
 	await page.goto('/import');
-	const where = page.locator('.r', { has: page.locator('.tx .a', { hasText: /^Aniyomi$/ }) });
-	await expect(where).toContainText('MANGA, ANIME');
-	await expect(where).not.toHaveClass(/later/);
-	await expect(where).not.toContainText('NOT YET');
+	const where = (app: string) =>
+		page.locator('.r', { has: page.locator('.tx .a', { hasText: new RegExp(`^${app}$`) }) });
+	await expect(where('Mihon')).toContainText('MANGA, MANHWA');
+	await expect(where('Aniyomi')).toContainText('MANGA, ANIME');
+	await expect(where('LNReader')).toContainText('NOVELS');
+	for (const app of ['Aniyomi', 'LNReader']) await expect(where(app)).not.toHaveClass(/later/);
+	// Nothing is NOT YET, and the line that said so is gone.
+	await expect(page.getByText('NOT YET')).toHaveCount(0);
+	await expect(page.getByText(/NOT READ YET/)).toHaveCount(0);
+	await expect(
+		page.getByText('.tsundoku · MIHON’S OR ANIYOMI’S .tachibk, LNREADER’S .zip')
+	).toBeVisible();
 });
 
 test('an Aniyomi backup previews its anime beside its manga, imports, and lands in the log', async ({
@@ -667,4 +676,89 @@ test('an Aniyomi backup previews its anime beside its manga, imports, and lands 
 
 	await page.goto('/import/log');
 	await expect(page.getByText('ANIYOMI BACKUP · 4 SERIES')).toBeVisible();
+});
+
+/**
+ * An LNReader backup, made up from the notes its importer was written from
+ * (doc/IMPORT-LNREADER.md): a zip of JSON, two novels from an invented
+ * plugin, the first chapter of one read.
+ */
+function lnreaderFile(name: string): string {
+	const novel = (id: number, path: string, title: string, read: boolean) => ({
+		id,
+		path,
+		pluginId: 'madeup.novels',
+		name: title,
+		inLibrary: true,
+		isLocal: false,
+		chapters: [1, 2].map((n) => ({
+			path: `${path}/${n}`,
+			name: `Chapter ${n}`,
+			position: n,
+			unread: !(read && n === 1),
+			readTime: read && n === 1 ? '2026-11-02 10:30:00' : null
+		}))
+	});
+	const path = join(files, name);
+	writeFileSync(
+		path,
+		zip([
+			{ name: 'Version.json', data: '{"version":"2.0.0"}', deflate: true },
+			{
+				name: 'NovelAndChapters/1.json',
+				data: JSON.stringify(novel(1, 'novel/tidewater-letters', 'Tidewater Letters', true)),
+				deflate: true
+			},
+			{
+				name: 'NovelAndChapters/2.json',
+				data: JSON.stringify(novel(2, 'novel/salt-and-lanterns', 'Salt and Lanterns', false)),
+				deflate: true
+			}
+		])
+	);
+	return path;
+}
+
+test('an LNReader backup previews its novels, imports them into the novels’ root, and lands in the log', async ({
+	page
+}) => {
+	const file = lnreaderFile('lnreader_backup_2026-11-09_11-00.zip');
+	await page.goto('/import');
+	await page.getByLabel('The backup file').setInputFiles(file);
+	await page.waitForURL(/\/import\/\d+$/);
+	await expect(page.getByRole('heading', { name: 'LNREADER BACKUP' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: '2 series, from 1 source.' })).toBeVisible();
+	await expect(page.getByLabel('What it holds', { exact: true })).toContainText('NOVEL');
+	// Its plugin is missing, and said as a plugin.
+	await expect(page.getByText('Plugins you have: 0. Missing: 1.')).toBeVisible();
+	await expect(page.getByLabel('Missing sources')).toContainText('madeup.novels');
+
+	await page.getByRole('button', { name: 'IMPORT 2 SERIES →' }).click();
+	await expect(page.getByRole('heading', { name: '2 series came in.' })).toBeVisible({
+		timeout: 20_000
+	});
+	const db = new Database(dbPath, { readonly: true });
+	const novels = db
+		.prepare(
+			`SELECT s.title, s.kind, r.name AS root,
+				(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.available = 0) AS listed,
+				(SELECT COUNT(*) FROM entries e WHERE e.series_id = s.id AND e.read_at IS NOT NULL) AS read
+			FROM series s JOIN roots r ON r.id = s.root_id WHERE s.origin_key LIKE 'lnreader:madeup.novels:%'
+			ORDER BY s.title`
+		)
+		.all();
+	db.close();
+	// The root named Library, as ADD's: the library's own, whatever its path.
+	const root = 'Library';
+	expect(novels).toEqual([
+		{ title: 'Salt and Lanterns', kind: 'novel', root, listed: 2, read: 0 },
+		{ title: 'Tidewater Letters', kind: 'novel', root, listed: 2, read: 1 }
+	]);
+
+	await page.goto('/import/log');
+	await expect(page.getByText('LNREADER BACKUP · 2 SERIES')).toBeVisible();
+	// Newest first: this import's entry.
+	await page.getByRole('button', { name: 'OPEN ↓' }).first().click();
+	await expect(page.getByText('NONE INSTALLED FOR MADEUP.NOVELS')).toBeVisible();
+	await expect(page.locator('.kv .k', { hasText: /^PLUGINS$/ })).toBeVisible();
 });

@@ -33,7 +33,8 @@ const { lastScanTook } = await import('$lib/server/library');
 const { setSourceKind } = await import('$lib/server/engine/source-kind');
 const { runImport } = await import('$lib/server/import');
 const { tvshowNfo, episodeNfo } = await import('$lib/library/anime-files');
-const { animeKeyOf } = await import('$lib/library/downloads');
+const { animeKeyOf, novelKeyOf } = await import('$lib/library/downloads');
+const { zip } = await import('./helpers/zip-writer');
 
 const db = () => getDb();
 const gz = (raw: Uint8Array) => new Uint8Array(gzipSync(raw));
@@ -328,5 +329,319 @@ describe('an Aniyomi backup', () => {
 		} finally {
 			rmSync(join(library, 'Anime'), { recursive: true, force: true });
 		}
+	});
+});
+
+// ---- LNReader --------------------------------------------------------------------
+
+const FERRY_NOVEL = novelKeyOf('madeup.novels', 'novel/moonlit-ferry');
+const GLASS = novelKeyOf('madeXup', 'novel/glass-orchard');
+
+const lnChapter = (path: string, n: number, read = false) => ({
+	path,
+	name: `Chapter ${n}`,
+	position: n,
+	chapterNumber: n,
+	unread: !read,
+	readTime: read ? '2026-11-02 10:30:00' : null,
+	releaseTime: null
+});
+
+/**
+ * An LNReader backup: a zip of JSON, as the planning read recalled it
+ * (doc/IMPORT-LNREADER.md). Two novels in the library: one from a plugin
+ * whose id holds a `.`, one from `madeXup`, which a LIKE with an installed
+ * `made_up` would take for that plugin's.
+ */
+function lnFile(title = 'The Moonlit Ferry', more: object[] = []): Uint8Array {
+	const novels = [
+		{
+			id: 11,
+			path: 'novel/moonlit-ferry',
+			pluginId: 'madeup.novels',
+			name: title,
+			inLibrary: true,
+			isLocal: false,
+			chapters: [lnChapter('novel/moonlit-ferry/1', 1, true), lnChapter('novel/moonlit-ferry/2', 2)]
+		},
+		{
+			id: 12,
+			path: 'novel/glass-orchard',
+			pluginId: 'madeXup',
+			name: 'Glass Orchard',
+			inLibrary: true,
+			isLocal: false,
+			chapters: [lnChapter('novel/glass-orchard/1', 1)]
+		},
+		...more
+	];
+	return new Uint8Array(
+		zip([
+			{ name: 'Version.json', data: JSON.stringify({ version: '2.0.0' }), deflate: true },
+			{
+				name: 'Category.json',
+				data: JSON.stringify([
+					{ id: 1, name: 'Default', sort: 1, novelIds: [12] },
+					{ id: 2, name: 'Reading Now', sort: 2, novelIds: [11] }
+				]),
+				deflate: true
+			},
+			...novels.map((n) => ({
+				name: `NovelAndChapters/${(n as { id: number }).id}.json`,
+				data: JSON.stringify(n),
+				deflate: true
+			}))
+		])
+	);
+}
+
+const installPlugin = (id: string, name: string) =>
+	db()
+		.prepare(
+			`INSERT INTO novel_plugins (id, name, version, hash, installed_at, updated_at) VALUES (?, ?, '1.0.0', 'h', 0, 0)`
+		)
+		.run(id, name);
+
+describe('an LNReader backup', () => {
+	let first: number;
+	beforeAll(async () => {
+		// An added repository lists one of the plugins: its name, and INSTALL.
+		const repo = Number(
+			db()
+				.prepare(
+					`INSERT INTO novel_repos (url, name, added_at) VALUES ('https://repo.example/plugins.min.json', 'Made-Up Repo', 0)`
+				)
+				.run().lastInsertRowid
+		);
+		db()
+			.prepare(
+				`INSERT INTO novel_listings (repo_id, plugin, listing) VALUES (?, 'madeup.novels', ?)`
+			)
+			.run(repo, JSON.stringify({ id: 'madeup.novels', name: 'Made-Up Novels', version: '1.0.0' }));
+		const r = await upload(lnFile(), 'lnreader_backup_2026-12-01_10-00.zip', 'phone');
+		expect(r.state).toBe('read');
+		first = r.state === 'read' ? r.id : -1;
+	});
+
+	it('is read as LNReader’s, and previews its novels with the plugins they need', async () => {
+		expect(b.importRow(first)).toMatchObject({ state: 'read', app: 'lnreader', seriesTotal: 2 });
+		const p = (await b.previewImport(first, true))!;
+		expect(p.ok).toBe(true);
+		if (!p.ok) return;
+		expect(p.preview).toMatchObject({ app: 'lnreader', series: 2, sources: 2, alreadyHere: 0 });
+		expect(p.preview.missing).toEqual([
+			{
+				id: 'ln:madeup.novels',
+				name: 'Made-Up Novels',
+				series: 1,
+				found: { pkg: 'ln:madeup.novels', extension: 'Made-Up Novels', repo: 'Made-Up Repo' },
+				tab: 'novels'
+			},
+			{ id: 'ln:madeXup', name: 'madeXup', series: 1, found: null, tab: 'novels' }
+		]);
+		// LNReader's default category is no chip.
+		expect(p.preview.categories.map((c) => c.name)).toEqual(['Reading Now']);
+	});
+
+	it('IMPORT lands each novel where ADD would, NOT DOWNLOADED, with what was read', async () => {
+		expect(await b.startBackupImport(first)).toEqual({ started: true });
+		await b.settled();
+		const row = b.importRow(first)!;
+		expect(row).toMatchObject({ state: 'done', seriesTotal: 2, seriesDone: 2 });
+		const job = db().prepare(`SELECT * FROM scan_jobs WHERE id = ?`).get(row.jobId) as {
+			source_label: string;
+		};
+		expect(job.source_label).toBe('LNREADER BACKUP');
+		expect(seriesBy(FERRY_NOVEL)).toMatchObject({
+			title: 'The Moonlit Ferry',
+			kind: 'novel',
+			root: join(library, 'devices', 'tsundoku', 'Library')
+		});
+		expect(entriesOf(seriesBy(FERRY_NOVEL)!.id)).toEqual([
+			{
+				source_url: 'novel/moonlit-ferry/1',
+				available: 0,
+				read_at: new Date(2026, 10, 2, 10, 30).getTime(),
+				last_position: null
+			},
+			{ source_url: 'novel/moonlit-ferry/2', available: 0, read_at: null, last_position: null }
+		]);
+		// Not installed: the name an added repository lists it by.
+		expect(
+			db()
+				.prepare(
+					`SELECT t.value FROM series_tags st JOIN tags t ON t.id = st.tag_id
+					WHERE st.series_id = ? AND t.namespace = 'source'`
+				)
+				.pluck()
+				.all(seriesBy(FERRY_NOVEL)!.id)
+		).toEqual(['Made-Up Novels']);
+		expect(row.outcome.noSource!.map((s) => s.name).sort()).toEqual(['Made-Up Novels', 'madeXup']);
+	});
+
+	it('counts NO SOURCE by family, a plugin id’s prefix compared exactly', () => {
+		expect(log.importCounts(first, true)).toEqual({ fresh: 2, merged: 0, noSource: 2 });
+		// `made_up` would match `madeXup` as a LIKE pattern.
+		installPlugin('made_up', 'Made Up');
+		installPlugin('madeup.novels', 'Made-Up Novels');
+		try {
+			expect(log.importCounts(first, true)).toEqual({ fresh: 2, merged: 0, noSource: 1 });
+			expect(log.sourcesLacking(first, true)).toEqual(['madeXup']);
+		} finally {
+			db().prepare(`DELETE FROM novel_plugins WHERE id IN ('made_up', 'madeup.novels')`).run();
+		}
+	});
+
+	it('a second backup is the same library: its novels are ALREADY HERE, and its words speak', async () => {
+		const r = await upload(
+			lnFile('The Moonlit Ferry Home'),
+			'lnreader_backup_2026-12-08_10-00.zip'
+		);
+		const second = r.state === 'read' ? r.id : -1;
+		const p = (await b.previewImport(second, true))!;
+		expect(p.ok && p.preview).toMatchObject({
+			alreadyHere: 2,
+			same: { importId: first, fresh: 0, here: 2, gone: 0 }
+		});
+		expect(await b.startBackupImport(second)).toEqual({ started: true });
+		await b.settled();
+		expect(log.importCounts(second, true)).toMatchObject({ fresh: 0, merged: 2 });
+		// Its root is tsundoku's own device folder, and it still speaks: the file says it is a phone app's.
+		expect(seriesBy(FERRY_NOVEL)!.title).toBe('The Moonlit Ferry Home');
+		expect(seriesBy(GLASS)!.title).toBe('Glass Orchard');
+	});
+
+	it('a damaged novel is refused by its name, and the rest come in', async () => {
+		const bytes = new Uint8Array(
+			zip([
+				{ name: 'NovelAndChapters/31.json', data: '{ "name": "Torn Page", "pluginId": 7 }' },
+				{
+					name: 'NovelAndChapters/32.json',
+					data: JSON.stringify({
+						id: 32,
+						path: 'novel/whole',
+						pluginId: 'madeup.novels',
+						name: 'A Whole One',
+						chapters: []
+					})
+				},
+				{ name: 'NovelAndChapters/33.json', data: '{ cut' }
+			])
+		);
+		const r = await b.readBackupFile(bytes, 'damaged.zip');
+		expect(r).toMatchObject({ ok: true, app: 'lnreader', damaged: ['Torn Page', ''] });
+	});
+
+	it('a zip that isn’t LNReader’s is refused with a sentence, and nothing is kept', async () => {
+		const cbz = new Uint8Array(zip([{ name: 'page-001.jpg', data: Buffer.alloc(32, 7) }]));
+		const r = await upload(cbz, 'Some Chapter.cbz');
+		expect(r).toMatchObject({
+			state: 'refused',
+			reason: 'SOME CHAPTER.CBZ · A ZIP WITH NO LNREADER NOVEL IN IT · NOTHING CHANGED'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({ app: '', stored: '' });
+		const broken = await b.readBackupFile(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]), 'cut.zip');
+		expect(broken).toEqual({
+			ok: false,
+			app: '',
+			reason: 'CUT.ZIP · A ZIP THAT DOESN’T READ · NOTHING CHANGED'
+		});
+	});
+
+	it('an LNReader backup of an empty library says there is nothing to bring in', async () => {
+		const empty = new Uint8Array(
+			zip([
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				{
+					name: 'NovelAndChapters/41.json',
+					data: JSON.stringify({
+						id: 41,
+						path: 'n/a',
+						pluginId: 'madeup.novels',
+						name: 'Browsed',
+						inLibrary: false
+					})
+				}
+			])
+		);
+		expect(await b.readBackupFile(empty, 'empty.zip')).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason: 'NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
+		});
+	});
+
+	it('members whose claimed sizes add up past the cap are refused before any is read', async () => {
+		// Each well under the cap alone, deflated to almost nothing; together past it.
+		const big = (id: number) => ({
+			name: `NovelAndChapters/${id}.json`,
+			data: JSON.stringify({
+				id,
+				path: `n/${id}`,
+				pluginId: 'madeup.novels',
+				name: 'x'.repeat(600_000)
+			}),
+			deflate: true
+		});
+		const bomb = new Uint8Array(zip([big(51), big(52)]));
+		expect(bomb.length).toBeLessThan(20_000);
+		expect(await b.readBackupFile(bomb, 'bomb.zip', 1024 * 1024)).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason: 'BOMB.ZIP · IT UNPACKS TO MORE THAN THE 1 MB A BACKUP MAY HOLD · NOTHING CHANGED'
+		});
+		// One of them alone is read.
+		expect(
+			await b.readBackupFile(new Uint8Array(zip([big(51)])), 'one.zip', 1024 * 1024)
+		).toMatchObject({
+			ok: true
+		});
+	});
+});
+
+describe('what can happen while a zip is being read', () => {
+	const rows = () => (db().prepare(`SELECT COUNT(*) n FROM imports`).get() as { n: number }).n;
+	/** An LNReader zip whose first piece is in, and what sends its last. */
+	async function almost(name: string) {
+		const file = lnFile('Almost Read');
+		const head = { name, size: file.length, origin: 'desktop' as const };
+		const cut = file.length - 10;
+		const first = await b.receiveChunk({ ...head, token: null, offset: 0 }, file.subarray(0, cut));
+		if (first.state !== 'more') throw new Error(first.state);
+		const last = () =>
+			b.receiveChunk({ ...head, token: first.token, offset: cut }, file.subarray(cut));
+		return { token: first.token, last };
+	}
+
+	it('the last piece sent twice makes one row, and the file it completed is kept', async () => {
+		const { last } = await almost('lnreader_backup_2026-12-10_01-00.zip');
+		const before = rows();
+		const [one, two] = await Promise.all([last(), last()]);
+		expect(one.state).toBe('read');
+		expect(two).toMatchObject({ state: 'refused', id: null });
+		expect(rows() - before).toBe(1);
+		const p = await b.previewImport(one.state === 'read' ? one.id : -1, true);
+		expect(p?.ok).toBe(true);
+	});
+
+	it('CANCEL while it is read keeps neither the file nor a row', async () => {
+		const { token, last } = await almost('lnreader_backup_2026-12-10_02-00.zip');
+		const before = rows();
+		const files = b.storedFiles().length;
+		const answer = last();
+		await b.cancelUpload(token);
+		expect(await answer).toMatchObject({ state: 'refused', id: null });
+		expect(rows()).toBe(before);
+		expect(b.storedFiles().length).toBe(files - 1);
+	});
+
+	it('a press refused because its file is gone can be pressed again', async () => {
+		const r = await upload(lnFile('Gone Away'), 'lnreader_backup_2026-12-10_03-00.zip');
+		const id = r.state === 'read' ? r.id : -1;
+		rmSync(b.importRow(id)!.stored);
+		const gone = { started: false, reason: 'THE FILE IS GONE · CHOOSE IT AGAIN' };
+		expect(await b.startBackupImport(id)).toEqual(gone);
+		expect(b.importRow(id)!.state).toBe('read');
+		expect(await b.startBackupImport(id)).toEqual(gone);
 	});
 });
