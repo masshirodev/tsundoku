@@ -537,14 +537,29 @@ function highlightPass() {
 					.catch(() => undefined);
 				remember(later);
 			} else {
-				// A join covers the waiting quotes it took in: a
-				// refusal of the join must not lose them, notes included. Put each
-				// back as `queueHighlight` would (which clears the record its
-				// take-back left) before the join is stored refused. A cover under
-				// the item's own key is the press itself, not something it covers.
+				// A join covers the waiting quotes it took in: a refusal of the join
+				// must not lose them, notes included. Each goes back as
+				// `queueHighlight` puts it (which clears the record its take-back
+				// left), and only once every one is on the device is the join stored
+				// refused, its covers gone with its body. A device that will not
+				// write one, or the refused join, keeps the join as it was, waiting
+				// and carrying them all, and the next pass meets the refusal again;
+				// what this pass put back is taken off again, so no words wait twice.
+				// A cover under the item's own key is the press itself, not
+				// something it covers.
+				const putBack: { key: string; had: QueuedHighlight | undefined }[] = [];
+				let kept = true;
 				for (const c of latest.covers ?? []) {
 					if (c.key === item.key) continue;
-					await queueHighlight(c).catch(() => false);
+					const had = await store()
+						.get(c.key)
+						.catch(() => undefined);
+					if (!(await queueHighlight(c).catch(() => false))) {
+						kept = false;
+						break;
+					}
+					// One already waiting there is not this pass's to take off.
+					if (!had || had.refused) putBack.push({ key: c.key, had });
 				}
 				// Nothing to resend, and a quote's body is the book's words: gone with the refusal.
 				const marked: QueuedHighlight = {
@@ -554,9 +569,22 @@ function highlightPass() {
 					revised: undefined,
 					refused: a.why
 				};
-				await store()
+				kept &&= await store()
 					.put(marked)
-					.catch(() => undefined);
+					.then(
+						() => true,
+						() => false
+					);
+				if (!kept) {
+					for (const { key, had } of putBack) {
+						if (had)
+							await store()
+								.put(had)
+								.catch(() => undefined);
+						else await takeBackHighlight(key);
+					}
+					return 'moved';
+				}
 				remembered.delete(item.key);
 				refused.push(marked);
 			}

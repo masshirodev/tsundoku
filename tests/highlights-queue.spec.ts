@@ -1183,6 +1183,127 @@ describe('a quote waits like a page', () => {
 			expect(supersededKeys()).toEqual([]);
 		});
 
+		/** Storage that refuses the writes of [keys] (a full quota) and keeps everything else. */
+		function refuseWritesOf(...keys: string[]) {
+			const put = store.put;
+			store.put = async (item) => {
+				if (keys.includes(item.key)) throw new DOMException('full', 'QuotaExceededError');
+				return put(item);
+			};
+			return () => (store.put = put);
+		}
+
+		it('refused while the device will not write what it covered: the join waits on, carrying it', async () => {
+			const press = await waitingJoin();
+			const told: string[][] = [];
+			const stop = onQueueChange(({ refused }) => told.push(refused.map((i) => i.key)));
+			// The cover's own write is refused; the smaller refused join would be kept.
+			const restore = refuseWritesOf(covered.key);
+			fetchMock.mockImplementationOnce(async () => answer(400));
+			await flushHighlights();
+			restore();
+			// Its words and note are still on the device, on the join, which waits as it was.
+			let waiting = await waitingHighlights();
+			expect(waiting.map((i) => i.key)).toEqual([press.key]);
+			expect(waiting[0].body).toEqual(press.body);
+			expect(waiting[0].covers).toEqual([covered]);
+			expect(await refusedHighlights()).toEqual([]);
+			expect(told.flat()).toEqual([]);
+			// Written again, the next refusal ends as one always does.
+			fetchMock.mockImplementationOnce(async () => answer(400));
+			await flushHighlights();
+			stop();
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			waiting = await waitingHighlights();
+			expect(waiting.map((i) => i.key)).toEqual([covered.key]);
+			expect(waiting[0].body).toEqual(covered.body);
+			expect(await refusedHighlights()).toEqual([
+				expect.objectContaining({ key: press.key, refused: 'refused', body: {} })
+			]);
+			expect(told.flat()).toEqual([press.key]);
+		});
+
+		it('refused, with the second of two covers not written: the first is taken back, and the join waits on', async () => {
+			const second: NewHighlight = {
+				...covered,
+				key: 'quote:9:0.4-0.6',
+				body: {
+					...covered.body,
+					offset: 4,
+					endOffset: 6,
+					quote: 'four',
+					note: 'the second note the refusal must keep'
+				}
+			};
+			await queueHighlight(covered, 1);
+			await queueHighlight(second, 1);
+			await supersedeHighlight(covered.key);
+			await supersedeHighlight(second.key);
+			const press = join([covered, second]);
+			await queueHighlight(press, 2);
+			const restore = refuseWritesOf(second.key);
+			fetchMock.mockImplementationOnce(async () => answer(400));
+			await flushHighlights();
+			restore();
+			// Nothing beside the join over the same words: it is on the device as it was.
+			let waiting = await waitingHighlights();
+			expect(waiting.map((i) => i.key)).toEqual([press.key]);
+			expect(waiting[0].covers).toEqual([covered, second]);
+			expect(await refusedHighlights()).toEqual([]);
+			fetchMock.mockImplementationOnce(async () => answer(400));
+			await flushHighlights();
+			waiting = await waitingHighlights();
+			expect(waiting.map((i) => i.key).sort()).toEqual([covered.key, second.key].sort());
+			expect(waiting.find((i) => i.key === second.key)?.body).toEqual(second.body);
+			expect(await refusedHighlights()).toEqual([
+				expect.objectContaining({ key: press.key, refused: 'refused', body: {} })
+			]);
+		});
+
+		it('refused with a cover not written: one already waiting before the refusal is left waiting', async () => {
+			const second: NewHighlight = {
+				...covered,
+				key: 'quote:9:0.4-0.6',
+				body: { ...covered.body, offset: 4, endOffset: 6, quote: 'four' }
+			};
+			await queueHighlight(second, 1);
+			await supersedeHighlight(second.key);
+			const press = join([covered, second]);
+			await queueHighlight(press, 2);
+			// The first is on the device on its own already, pressed again after
+			// the join (another tab's press of the same words, say): this pass
+			// did not put it there. Its own POST, after the join's, gets no answer.
+			await queueHighlight(covered, 3);
+			const restore = refuseWritesOf(second.key);
+			fetchMock.mockImplementationOnce(async () => answer(400));
+			fetchMock.mockImplementationOnce(async () => {
+				throw new TypeError('Failed to fetch');
+			});
+			await flushHighlights();
+			restore();
+			expect(fetchMock).toHaveBeenCalledTimes(2);
+			const waiting = await waitingHighlights();
+			expect(waiting.map((i) => i.key).sort()).toEqual([covered.key, press.key].sort());
+			expect(waiting.find((i) => i.key === covered.key)?.at).toBe(3);
+		});
+
+		it('refused while the device will not write the join refused: it waits on as it was, and nothing is told', async () => {
+			const press = await waitingJoin();
+			const told: string[][] = [];
+			const stop = onQueueChange(({ refused }) => told.push(refused.map((i) => i.key)));
+			const restore = refuseWritesOf(press.key);
+			fetchMock.mockImplementationOnce(async () => answer(400));
+			await flushHighlights();
+			restore();
+			stop();
+			// The cover put back is taken off again: its words wait once, on the join.
+			const waiting = await waitingHighlights();
+			expect(waiting.map((i) => i.key)).toEqual([press.key]);
+			expect(waiting[0].covers).toEqual([covered]);
+			expect(await refusedHighlights()).toEqual([]);
+			expect(told.flat()).toEqual([]);
+		});
+
 		it('sent: what it covered stays taken back', async () => {
 			await waitingJoin();
 			fetchMock.mockImplementationOnce(async () => answer(201, made()));
