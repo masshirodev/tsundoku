@@ -176,11 +176,24 @@ asked (`NetworkError`), and SvelteKit posts every form that way. So with the
 network off no edit, rating or shelf change saved in Firefox, though the server
 is in the tab. The same wrapper sends such a write to the app's own origin
 with the browser's default cache mode: a POST is never taken from the HTTP
-cache. A read keeps its `no-store`, since some go to the host and not to the
-tab's server (`/_app/version.json`), and the HTTP cache would answer those with
-an old build's version. Another site's request keeps its mode. `web/tests/series-edit.e2e.ts` edits and
+cache. A read keeps its `no-store`, but for the few the tab's server answers
+that a screen asks with it (`OWN_READS`, matched on the path alone): SAVE
+THIS LIBRARY's progress (`/api/library-file/<id>`), asked twice a second while
+a save runs, offline too; and SETTINGS' TV code (`/settings/tv`) and UPDATE's
+loop (`/api/updates`), which no tab or THIS PHONE asks today. Those go with
+the default as well, GET or HEAD, and the service worker answers them, with no
+HTTP cache in front. Every other read keeps it, and nothing under `/_app/` is
+ever listed: some reads go to the host and not to the tab's server
+(`/_app/version.json`, which the service worker leaves to the network), and
+the HTTP cache would answer those with an old build's version. The rest of
+the tab's `no-store` reads ask a source (DOWNLOADS' and MOVE's searches and
+their comparison, a site's check, the engine's WebView) or a panel a tab never
+draws (WI-FI's), so they have nothing to say offline. Another site's request
+keeps its mode. `web/tests/series-edit.e2e.ts` edits and
 saves offline in both browsers; it lifts its own route first, because while a
 context routes, Firefox sends the page's own requests past the service worker.
+`web/tests/web-edition.e2e.ts` asks the listed reads offline, with no route,
+and the version too, which is still not reached.
 
 **Reading is kept until the server has it.** The tab that leads is the
 server, so closing or reloading it right after a chapter's last page took the
