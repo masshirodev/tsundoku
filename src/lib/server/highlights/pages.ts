@@ -37,7 +37,9 @@ import type { KeptPage } from '../../library/highlights.ts';
  *   restore; after the window it is a new highlight (the old row and its
  *   copy are purged first, and the revive never reaches past the window).
  * - **The copy fits WebP**: a side past 16383 px (a long strip page, a wide
- *   BOTH) is scaled to fit, keeping the aspect.
+ *   BOTH) is scaled to fit, keeping the aspect. A spread that must be fitted
+ *   is fitted page by page before it is composited, so in a tab, where every
+ *   step is a canvas (web/sharp.js), nothing larger than the copy is drawn.
  * - **A page's kind is `page`**, never the series' kind: what the series is
  *   called comes from the snapshot's `series_kind` and the registry.
  * - **Hidden is copied from the series and kept** (Main 02), and a hidden
@@ -257,33 +259,65 @@ export async function pageCopy(
 		return { webp: data, width: info.width, height: info.height };
 	}
 	const drawn = rtl ? [...images].reverse() : images;
-	const upright = await Promise.all(
-		drawn.map((b) => sharp(b).rotate().png().toBuffer({ resolveWithObject: true }))
+	// Each page's upright size first, read without drawing it (the browser's
+	// stand-in keeps what it decoded for the draw after): the spread's size
+	// decides whether it is drawn whole or fitted page by page.
+	const pages = drawn.map((b) => sharp(b).rotate());
+	const sizes = await Promise.all(pages.map(async (p) => (await p.metadata()).autoOrient));
+	const height = Math.max(...sizes.map((z) => z.height));
+	// Each page's width once the shorter is scaled to the taller, rounded as sharp's resize rounds it.
+	const widths = sizes.map((z) =>
+		z.height === height ? z.width : Math.max(1, Math.round((z.width * height) / z.height))
 	);
-	const height = Math.max(...upright.map((u) => u.info.height));
-	const scaled = await Promise.all(
-		upright.map((u) =>
-			u.info.height === height
-				? Promise.resolve(u)
-				: sharp(u.data).resize({ height }).png().toBuffer({ resolveWithObject: true })
-		)
-	);
-	const width = scaled.reduce((w, s) => w + s.info.width, 0);
+	const k = Math.min(1, WEBP_MAX / widths.reduce((a, b) => a + b, 0), WEBP_MAX / height);
+	const scaled =
+		k === 1
+			? // It fits: upright, the shorter scaled to the taller, at full size.
+				await Promise.all(
+					pages.map(async (p) => {
+						const u = await p.png().toBuffer({ resolveWithObject: true });
+						return u.info.height === height
+							? u
+							: sharp(u.data).resize({ height }).png().toBuffer({ resolveWithObject: true });
+					})
+				)
+			: // Too large for WebP: each page drawn straight at its share of the fitted spread,
+				// so no picture past the copy's size is made, which a browser's canvas may
+				// refuse. Each page ends where the whole spread, fitted, would put its edge,
+				// so the widths add up to the fitted width; both sides are given, or a page
+				// whose height rounds to itself would keep its width.
+				await Promise.all(
+					pages.map((p, i) => {
+						const before = widths.slice(0, i).reduce((a, b) => a + b, 0);
+						const w = Math.round((before + widths[i]) * k) - Math.round(before * k);
+						return p
+							.resize({
+								width: Math.max(1, w),
+								height: Math.max(1, Math.round(height * k)),
+								fit: 'fill'
+							})
+							.png()
+							.toBuffer({ resolveWithObject: true });
+					})
+				);
+	const width = scaled.reduce((w, z) => w + z.info.width, 0);
+	const tall = Math.max(...scaled.map((z) => z.info.height));
 	let left = 0;
-	const composite = scaled.map((s) => {
-		const at = { input: s.data, left, top: 0 };
-		left += s.info.width;
+	const composite = scaled.map((z) => {
+		const at = { input: z.data, left, top: 0 };
+		left += z.info.width;
 		return at;
 	});
 	// sharp resizes before it composites in one pipeline, so the spread is
-	// flattened first and then fitted.
+	// flattened first; fitted after, it is the net for a spread already drawn
+	// at its share (a page rounded up to a pixel).
 	const flat = await sharp({
-		create: { width, height, channels: 3, background: { r: 0, g: 0, b: 0 } }
+		create: { width, height: tall, channels: 3, background: { r: 0, g: 0, b: 0 } }
 	})
 		.composite(composite)
 		.png()
 		.toBuffer();
-	const { data, info } = await fitWebp(sharp(flat), width, height)
+	const { data, info } = await fitWebp(sharp(flat), width, tall)
 		.webp({ quality: 90 })
 		.toBuffer({ resolveWithObject: true });
 	return { webp: data, width: info.width, height: info.height };

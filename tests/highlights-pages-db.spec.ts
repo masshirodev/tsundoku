@@ -466,6 +466,48 @@ describe('a spread kept as BOTH (Manga M2)', () => {
 		const meta = await sharp(join(work, 'highlights', `pages/${highlight.id}.webp`)).metadata();
 		expect([meta.width, meta.height]).toEqual([r.copy_width, r.copy_height]);
 	});
+
+	it('a BOTH of mixed heights past 16383 px is the size composited-then-fitted gives, each page where it is drawn', async () => {
+		const s = await downloaded('Wide Mixed Spread', {
+			sizes: [
+				[9000, 400],
+				[4000, 200]
+			]
+		});
+		const { highlight } = await keepPage(
+			{ entryId: s.entry, page: 0, pageEnd: 1, rtl: true },
+			false
+		);
+		// What sharp makes of the spread drawn whole, then fitted: the size the copy must have.
+		const whole = await sharp({
+			create: { width: 17000, height: 400, channels: 3, background: { r: 0, g: 0, b: 0 } }
+		})
+			.composite([
+				{ input: await png(8000, 400, BLUE), left: 0, top: 0 },
+				{ input: await png(9000, 400, RED), left: 8000, top: 0 }
+			])
+			.png()
+			.toBuffer();
+		const fitted = await sharp(whole)
+			.resize({ width: 16383, height: 16383, fit: 'inside' })
+			.toBuffer({ resolveWithObject: true });
+		const [r] = rows(s.entry);
+		expect(r.copy_width).toBe(16383);
+		expect(Math.abs((r.copy_height as number) - fitted.info.height)).toBeLessThanOrEqual(1);
+		const { data, info } = await sharp(join(work, 'highlights', `pages/${highlight.id}.webp`))
+			.raw()
+			.toBuffer({ resolveWithObject: true });
+		expect([info.width, info.height]).toEqual([r.copy_width, r.copy_height]);
+		const at = (x: number) => [
+			...data.subarray((100 * info.width + x) * 3, (100 * info.width + x) * 3 + 3)
+		];
+		// R→L: page 2 (blue, the shorter, scaled to 400 high) on the left, to where 8000 of 17000 ends.
+		const edge = Math.round((8000 * 16383) / 17000);
+		expect(at(10)[2]).toBeGreaterThan(150);
+		expect(at(edge - 3)[2]).toBeGreaterThan(150);
+		expect(at(edge + 3)[0]).toBeGreaterThan(150);
+		expect(at(info.width - 10)[0]).toBeGreaterThan(150);
+	});
 });
 
 describe('a page read online (Manga M7: MAKING)', () => {
