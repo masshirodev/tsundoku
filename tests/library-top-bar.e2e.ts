@@ -57,33 +57,39 @@ test('every pair of cells in the top bar has one hairline between them, FILTER a
 	await expect(desk).toHaveCSS('border-right-style', 'solid');
 });
 
-// The plain runner's goto, not the fixture's: that one waits for the network
-// to go quiet, which is exactly the hydration this case must beat.
-plain('FILTER tapped before the page hydrates stays open', async ({ page }) => {
-	// Hold the app's scripts back, so the server's markup is all there is.
-	let release!: () => void;
-	const held = new Promise<void>((r) => (release = r));
-	await page.route('**/_app/immutable/**/*.js', async (route) => {
-		await held;
-		await route.continue();
-	});
-	await page.goto('/', { waitUntil: 'commit' });
-	const cell = page.locator('summary', { hasText: 'FILTER' }).filter({ visible: true });
-	// Until the stylesheet lands, the desktop draws both FILTERs (the tabs' too).
-	await expect(cell).toHaveCount(1);
-	await cell.click();
-	const panel = page.getByRole('group', { name: 'Filters' }).filter({ visible: true });
-	await expect(panel).toBeVisible();
-	expect(await page.evaluate(() => document.cookie.includes('tsundoku_js=1'))).toBe(false);
+plain.describe('the app’s scripts held', () => {
+	// The app's scripts are held with page.route, and the service worker
+	// answers /_app/immutable/ from its cache, past the route.
+	plain.use({ serviceWorkers: 'block' });
 
-	release();
-	await page.waitForFunction(() => document.cookie.includes('tsundoku_js=1'));
-	await page.waitForLoadState('networkidle');
-	// Hydrated, the panel is still open, and the page knows it is (the caret).
-	await expect(panel).toBeVisible();
-	await expect(cell).toContainText('▴');
-	// And it still closes the way it always did.
-	await panel.getByRole('button', { name: 'DONE' }).click();
-	await expect(panel).toBeHidden();
-	await expect(cell).toContainText('▾');
+	// The plain runner's goto, not the fixture's: that one waits for the network
+	// to go quiet, which is exactly the hydration this case must beat.
+	plain('FILTER tapped before the page hydrates stays open', async ({ page }) => {
+		// Hold the app's scripts back, so the server's markup is all there is.
+		let release!: () => void;
+		const held = new Promise<void>((r) => (release = r));
+		await page.route('**/_app/immutable/**/*.js', async (route) => {
+			await held;
+			await route.continue();
+		});
+		await page.goto('/', { waitUntil: 'commit' });
+		const cell = page.locator('summary', { hasText: 'FILTER' }).filter({ visible: true });
+		// Until the stylesheet lands, the desktop draws both FILTERs (the tabs' too).
+		await expect(cell).toHaveCount(1);
+		await cell.click();
+		const panel = page.getByRole('group', { name: 'Filters' }).filter({ visible: true });
+		await expect(panel).toBeVisible();
+		expect(await page.evaluate(() => document.cookie.includes('tsundoku_js=1'))).toBe(false);
+
+		release();
+		await page.waitForFunction(() => document.cookie.includes('tsundoku_js=1'));
+		await page.waitForLoadState('networkidle');
+		// Hydrated, the panel is still open, and the page knows it is (the caret).
+		await expect(panel).toBeVisible();
+		await expect(cell).toContainText('▴');
+		// And it still closes the way it always did.
+		await panel.getByRole('button', { name: 'DONE' }).click();
+		await expect(panel).toBeHidden();
+		await expect(cell).toContainText('▾');
+	});
 });

@@ -19,7 +19,9 @@ import { ANIME_SOURCE, BROWSE_PORT, hostsRefuse } from './browse-world';
  * `/__hostfail` again as each list of its videos is asked for.
  */
 const BROWSE = `http://localhost:${BROWSE_PORT}`;
-test.use({ baseURL: BROWSE });
+// play()'s stub on the episode's videos is what makes the hosts refuse, and
+// the service worker would answer the videos past the route.
+test.use({ baseURL: BROWSE, serviceWorkers: 'block' });
 // As tv-player.e2e.ts: a loaded box spends 30 s on the player's own waits.
 test.describe.configure({ timeout: 90_000 });
 
