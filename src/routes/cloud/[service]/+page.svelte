@@ -379,11 +379,19 @@
 </div>
 
 <style>
-	/* The frame (Drive-Pick, Drive-Back): a 72px bar, the body, a 60px foot pinned. */
+	/*
+	 * The frame (Drive-Pick, Drive-Back): a 72px bar, the body, a 60px foot
+	 * pinned. A failed save's band takes its room off the frame's foot, so on a
+	 * short page the foot ends on the band rather than under it, with no scroll
+	 * (border-box: the padding comes out of the 100dvh), and on a long one the
+	 * body's last row scrolls clear of the lifted foot (doc/WAITING.md, "The
+	 * stack covers nothing").
+	 */
 	.cloud-page {
 		display: flex;
 		flex-direction: column;
 		min-height: 100dvh;
+		padding-bottom: var(--save-band-h, 0px);
 	}
 	.bar {
 		flex-shrink: 0;
@@ -552,7 +560,7 @@
 	}
 	.foot {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		display: flex;
 		border-top: var(--rule-strong);
 		background: var(--surface-page);

@@ -418,7 +418,9 @@ GOOGLE’S WINDOW` with SHOW IT AGAIN and CANCEL.
   the picker, then what came back by folder, folders picked without their
   files flagged with SELECT ITS FILES →, the files not read named, and HOW TO
   KEEP THEM (COPY IN only when it fits). Its foot is ADD MORE and READ THE N
-  FILES →.
+  FILES →, pinned at the window's foot, or on a failed save's band when one is
+  up, with the band's room under the frame so the last row scrolls clear of it
+  (doc/WAITING.md, "The stack covers nothing").
 - **The sidebar** (`CloudRow.svelte`): each service the library reads, under
   the folder's row: its series, when it was read and RESCAN, or what stops
   it (`○ 3 FILES GONE · SHOW`, `○ SIGN IN AGAIN · ASKED ON THE NEXT ▶`).
@@ -592,7 +594,12 @@ building it:
 - `web/tests/cloud.e2e.ts`, in Chromium and Firefox: sign in, pick, read,
   a chapter downloaded once and drawn; refused; the popup blocked and SIGN
   IN IN THIS TAB; the scan's end, SETTINGS, SIGN OUT and REMOVE; RESCAN
-  finding a file gone; a sign-in that ran out. `web/tests/cloud-dropbox.e2e.ts`,
+  finding a file gone; a sign-in that ran out; the Drive foot on a failed
+  save's band, on Drive-Pick's short page and pinned over Drive-Back, and
+  clear of it at the end. That band is stood in for (`--save-band-h` written
+  by hand and a fixed element of its height), since a save fails here only in
+  the tab's own server, which the page reaches through its service worker,
+  out of `page.route`'s reach. `web/tests/cloud-dropbox.e2e.ts`,
   in both browsers: sign in with PKCE (the code traded with the verifier,
   no secret), browse past a page, choose a folder and a file, the choice
   kept across a reload, read by id and range, a chapter downloaded and drawn;
