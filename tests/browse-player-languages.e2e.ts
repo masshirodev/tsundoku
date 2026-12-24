@@ -549,18 +549,27 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		await expect.poll(async () => (await state(page)).paused).toBe(false);
 	}
 
-	/** Where the picture lands once the next source plays, caught by the element's own event. */
+	/**
+	 * Where the picture lands once the next source plays, caught by the
+	 * element's own event. A pick that attaches nothing says so in 20 s, not as
+	 * the test's timeout.
+	 */
 	const landing = (page: Page) =>
 		page.evaluate(() => {
 			const v = document.querySelector<HTMLVideoElement>('.player video')!;
 			const w = window as unknown as { landed?: Promise<number> };
-			w.landed = new Promise<number>((ok) => {
-				const seen = () => {
-					v.removeEventListener('emptied', armed);
-					v.addEventListener('playing', () => ok(v.currentTime), { once: true });
+			w.landed = new Promise<number>((ok, no) => {
+				const late = setTimeout(
+					() => no(new Error('no new source played within 20 s of the pick')),
+					20_000
+				);
+				const played = () => {
+					clearTimeout(late);
+					ok(v.currentTime);
 				};
-				const armed = () => seen();
-				v.addEventListener('emptied', armed, { once: true });
+				v.addEventListener('emptied', () => v.addEventListener('playing', played, { once: true }), {
+					once: true
+				});
 			});
 		});
 	const landed = (page: Page) =>

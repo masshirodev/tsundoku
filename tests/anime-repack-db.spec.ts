@@ -577,11 +577,12 @@ describe('the copy’s child and its pieces', () => {
 
 describe('the copy’s routes', () => {
 	it('answer 404 for a hidden series’ episode with reveal off, playlist and piece alike, with nothing started', async () => {
-		const names = piecesOf(await (await ask(two, '1')).text());
-		await repack.stopRepacks();
+		// The hidden file's own pieces, by its own version: a name the guard alone refuses.
+		const version = repack.fileVersion(join(secretShow, 'two.mkv'))!;
+		expect(version).not.toBe(repack.fileVersion(join(show, 'two.mkv')));
 		expect((await ask(hidden, '1')).status).toBe(404);
-		expect((await ask(hidden, '1', names[0])).status).toBe(404);
-		expect((await ask(hidden, '1', names[1])).status).toBe(404);
+		expect((await ask(hidden, '1', `${version}.init.mp4`)).status).toBe(404);
+		expect((await ask(hidden, '1', `${version}.0.m4s`)).status).toBe(404);
 		expect(repack.repackCopies()).toEqual([]);
 	});
 

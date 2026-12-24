@@ -2554,7 +2554,10 @@
 		pickAudio();
 		// A file has no track event to wait for: its first attach (`start`, after
 		// this effect has run in its `tick`) already takes the track worked out
-		// here. A later answer that changes it moves what plays.
+		// here. Worked out again over the quality already attached (the page's
+		// data reloaded with another series choice), it moves what plays, or
+		// the label would name a track the element does not play. A new list
+		// is a new quality, which attaches itself.
 		untrack(switchTrack);
 	});
 	$effect(() => {
