@@ -252,6 +252,24 @@ export function lnTimeOf(t: string | null): number {
 }
 
 /**
+ * LNReader's "no cover" picture (@libs/defaultCover), which its plugins store
+ * for a novel whose site gives none. The twin of `DEFAULT_COVER` in
+ * `src/lib/server/novels/source.ts`, which a pure module can't import: change
+ * both together.
+ */
+const LN_DEFAULT_COVER = /lnreader-plugins\/.*coverNotAvailable\./;
+
+/**
+ * A novel's cover as ADD keeps one (`publicCover`, `novels/source.ts`): an
+ * http(s) address that isn't LNReader's blank, else none, so the writer keeps
+ * whatever cover the series already has. A cover the reader set in LNReader is
+ * a path on the phone, which no one here can fetch. Whether the address is
+ * public is the covers pass's to check (`publicFetch`), not a pure module's.
+ */
+const lnCoverOf = (url: string | null): string | null =>
+	url && /^https?:\/\//.test(url) && !LN_DEFAULT_COVER.test(url) ? url : null;
+
+/**
  * One novel as a series: planned by `planNovel`, the planner ADD uses, so its
  * key is `lnreader:<plugin>:<path>` and a novel added from BROWSE is the same
  * series. Every chapter NOT DOWNLOADED. The backup's read state is laid on
@@ -275,7 +293,7 @@ export function planLnNovel(
 		{
 			name: n.name,
 			path: n.path,
-			cover: n.cover,
+			cover: lnCoverOf(n.cover),
 			author: n.author,
 			artist: n.artist,
 			status: n.status,

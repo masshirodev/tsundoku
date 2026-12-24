@@ -35,6 +35,8 @@ const { runImport } = await import('$lib/server/import');
 const { tvshowNfo, episodeNfo } = await import('$lib/library/anime-files');
 const { animeKeyOf, novelKeyOf } = await import('$lib/library/downloads');
 const { zip } = await import('./helpers/zip-writer');
+const { planNovel } = await import('$lib/import/novel-plan');
+const { ensureNamedRoot, writeSeries } = await import('$lib/server/import/write');
 
 const db = () => getDb();
 const gz = (raw: Uint8Array) => new Uint8Array(gzipSync(raw));
@@ -569,6 +571,55 @@ describe('an LNReader backup', () => {
 			app: 'lnreader',
 			reason: 'NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
 		});
+	});
+
+	it('a novel ADD made keeps its cover when the backup holds LNReader’s blank for it', async () => {
+		// Written as ADD writes it: planNovel's plan, the cover publicCover dropped.
+		const path = 'novel/blank-cover';
+		const key = novelKeyOf('madeup.novels', path);
+		const plan = planNovel(
+			{
+				name: 'Lantern Without a Picture',
+				path,
+				chapters: [{ name: 'Chapter 1', path: `${path}/1` }]
+			},
+			{ plugin: 'madeup.novels', name: 'Made-Up Novels' },
+			Date.now()
+		);
+		plan.coverUrl = undefined;
+		const rootId = ensureNamedRoot(
+			db(),
+			'Library',
+			join(library, 'devices', 'tsundoku', 'Library'),
+			false
+		);
+		writeSeries(plan, { rootId, jobId: null, now: Date.now(), asked: 'add' });
+		const coverOf = () =>
+			db().prepare(`SELECT cover_url FROM series WHERE origin_key = ?`).pluck().get(key);
+		expect(coverOf()).toBe('');
+
+		const r = await upload(
+			lnFile('The Moonlit Ferry', [
+				{
+					id: 13,
+					path,
+					pluginId: 'madeup.novels',
+					name: 'Lantern Without a Picture',
+					cover:
+						'https://github.com/LNReader/lnreader-plugins/blob/master/icons/coverNotAvailable.webp?raw=true',
+					inLibrary: true,
+					chapters: [lnChapter(`${path}/1`, 1, true)]
+				}
+			]),
+			'lnreader_backup_2026-12-15_10-00.zip'
+		);
+		const id = r.state === 'read' ? r.id : -1;
+		expect(await b.startBackupImport(id)).toEqual({ started: true });
+		await b.settled();
+		expect(b.importRow(id)).toMatchObject({ state: 'done', seriesDone: 3 });
+		// The read state came in; the blank did not.
+		expect(entriesOf(seriesBy(key)!.id)[0].read_at).not.toBeNull();
+		expect(coverOf()).toBe('');
 	});
 
 	it('members whose claimed sizes add up past the cap are refused before any is read', async () => {

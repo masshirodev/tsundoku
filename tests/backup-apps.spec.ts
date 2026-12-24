@@ -14,6 +14,7 @@ import {
 	lnMemberOf,
 	lnreaderRead,
 	lnTimeOf,
+	planLnNovel,
 	readLnBackup,
 	isDefaultCategory
 } from '$lib/import/lnreader-backup';
@@ -597,6 +598,25 @@ describe('an LNReader backup', () => {
 		]);
 		// A plugin no name is known for is named by its id.
 		expect(read.sourceNames.get('ln:madeup_two')).toBe('madeup_two');
+	});
+
+	it('keeps a novel’s cover as ADD keeps one: an http(s) address, never LNReader’s blank or a phone path', () => {
+		const { backup: b } = readLnBackup(lnMembers());
+		const coverOf = (cover: string) =>
+			planLnNovel({ ...b.novels[0], cover }, b, 'Made-Up Novels', NOW).coverUrl;
+		// LNReader's "no cover" picture, as its plugins store it.
+		expect(
+			coverOf(
+				'https://github.com/LNReader/lnreader-plugins/blob/master/icons/coverNotAvailable.webp?raw=true'
+			)
+		).toBeUndefined();
+		// A cover the reader set in LNReader: a file on the phone.
+		expect(
+			coverOf('file:///storage/emulated/0/Android/data/com.rajarsheechatterjee.LNReader/cover.jpg')
+		).toBeUndefined();
+		expect(coverOf('https://novels.example/moonlit.jpg')).toBe(
+			'https://novels.example/moonlit.jpg'
+		);
 	});
 
 	it('leaves out the browsed, the local folder’s, and a novel whose plugin id no key can carry', () => {

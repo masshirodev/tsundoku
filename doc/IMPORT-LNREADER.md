@@ -104,6 +104,7 @@ the novels uncategorised.
 | categories                                | rating, shelves, hiding and an `lnreader:` tag, by Mihon's convention (below)                   |
 | the plugin                                | a `source:` tag with its name                                                                   |
 | title, synopsis, status, genres, people   | as BROWSE's ADD writes them (`planNovel`)                                                       |
+| `cover`                                   | kept only as ADD keeps one: an http(s) address, never LNReader's blank or a path (below)        |
 
 **Each novel is planned by `planNovel`** (`src/lib/import/novel-plan.ts`), the
 planner ADD uses (`addNovel`, `novels/source.ts`), so its key is the one ADD
@@ -124,6 +125,15 @@ series. `novel-plan.ts` is called, never changed; the importer wraps it:
 - **The plugin's name**, for the `source:` tag and the preview: the installed
   plugin's (`novel_plugins.name`), else what an added repository lists it as
   (`novel_listings`), else its id (`pluginNamesOf`, `backup.ts`).
+- **A novel's cover is kept as ADD keeps one** (`publicCover`, `novels/source.ts`):
+  only an `http://` or `https://` address that isn't LNReader's "cover not
+  available" picture (`lnCoverOf`; its pattern is the twin of `DEFAULT_COVER`
+  in `novels/source.ts`). LNReader's plugins store that picture for a novel
+  whose site gives none, and a cover the reader set in LNReader is a path on
+  the phone, which nothing here can fetch. Either would be written as the
+  series' site cover, which beats a linked one (`automaticCover`,
+  `covers.ts`), so the plan carries none and the series keeps what it has.
+  Whether an address is public is the covers pass's to check (`publicFetch`).
 - **A plugin id must parse.** `parseNovelKey` (`library/downloads.ts`) takes
   `[A-Za-z0-9._-]+` only, and a key that doesn't parse is no family's: nothing
   would download it, follow it or read it online. Such a novel is left out by
