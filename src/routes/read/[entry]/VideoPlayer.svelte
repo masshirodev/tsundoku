@@ -61,7 +61,10 @@
 		playingLabel,
 		pictureClick,
 		startTracks,
+		deviceDecodes,
 		whatPlays,
+		type Decodes,
+		type FileHolds,
 		type TrackChoice,
 		RESUME_MS,
 		seekFor,
@@ -180,6 +183,12 @@
 		 * without it plays as it is.
 		 */
 		fileTrack?: number;
+		/**
+		 * What a downloaded file holds, where the workstation read it: what
+		 * this device is asked about before the file plays as it is, from a
+		 * copy, or from a copy with its sound converted (`whatPlays`).
+		 */
+		holds?: FileHolds;
 	};
 	type Server = { n: number; name: string; qualities: Quality[] };
 	type Streams = {
@@ -644,6 +653,31 @@
 	 */
 	let attachedHeard = $state.raw<{ quality: Quality; heard: string | null } | null>(null);
 	/**
+	 * What this device decodes of each file it opens, asked once in this open
+	 * and kept nowhere else: a browser is updated between two (`deviceDecodes`).
+	 */
+	const decodesAsked = new WeakMap<FileHolds, Decodes | null>();
+	function decodesOf(q: Quality): Decodes | null {
+		if (!q.holds || typeof document === 'undefined') return null;
+		let d = decodesAsked.get(q.holds);
+		if (d === undefined) {
+			const el = document.createElement('video');
+			// hls.js takes either; an iPhone has the managed one alone.
+			const source =
+				globalThis.MediaSource ??
+				(globalThis as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+			d = deviceDecodes(q.holds, {
+				canPlay: (type) => el.canPlayType(type) !== '',
+				mse: (type) => source?.isTypeSupported(type) ?? false
+			});
+			decodesAsked.set(q.holds, d);
+		}
+		return d;
+	}
+	/** The one rule, as everything here asks it: the copies allowed now, and this device's answers. */
+	const playsNow = (q: Quality) =>
+		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q));
+	/**
 	 * The track heard, which the label and the AUDIO row name: for a marked
 	 * file, the one attached (its copy's, or its own offline and after a copy
 	 * failed); for a stream, whose track hls.js switches in place, and an
@@ -653,7 +687,7 @@
 		if (!quality) return null;
 		if (quality.fileTrack !== undefined && attachedHeard?.quality === quality)
 			return attachedHeard.heard;
-		return whatPlays(quality, audioLang, !offline.serverOut && !copyRefused).heard;
+		return playsNow(quality).heard;
 	});
 	const playing = $derived(
 		playingLabel({
@@ -1077,10 +1111,11 @@
 		attachedAt = performance.now();
 		reloadingTo = at;
 		detach();
-		// The address comes from the track as much as the quality: a downloaded
-		// file's other tracks play from their copies, through hls.js.
+		// The address comes from the track and the device as much as the
+		// quality: a downloaded file's other tracks, and a track this device
+		// cannot play in the file, play from copies, through hls.js.
 		const q = quality;
-		const on = whatPlays(q, audioLang, !offline.serverOut && !copyRefused);
+		const on = playsNow(q);
 		const src = on.src;
 		const copy = src !== q.src;
 		attachedQuality = q;
@@ -2186,7 +2221,7 @@
 	 */
 	function switchTrack() {
 		if (!quality || attachedQuality !== quality) return;
-		const want = whatPlays(quality, audioLang, !offline.serverOut && !copyRefused).src;
+		const want = playsNow(quality).src;
 		if (want !== attachedSrc) void attach(position());
 	}
 	function setSub(lang: string | null) {

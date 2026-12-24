@@ -1500,6 +1500,41 @@ pure parts in `src/lib/library/anime-files.ts`).
     it has loaded (hls.js holds up to a minute ahead) rather than leaving it
     for a file the device may not hold; coming back, the file's own track
     plays on until a track is picked.
+  - **What this device decodes decides how the file plays** (`playsAs`,
+    `deviceDecodes` in `src/lib/library/player.ts`; `whatPlays` is it
+    without its verdict, so the attach, a track switch and the label ask one
+    rule). Where the answer says what the file holds, the player asks the
+    device once per open, in the browser, never on the server and never kept
+    (a browser is updated between two opens): `canPlayType` of the file's
+    container with each of its codecs, exactly as named (measured, Chromium
+    153 and Firefox 155: "" exactly where a Matroska played silent or without
+    a picture, and a bare `avc1` answers "maybe"), and MediaSource's
+    `isTypeSupported` of the same codecs in fMP4, and of AAC-LC. Then the
+    chosen track (a lone one is chosen) plays the cheapest way the device
+    takes, cheapest first:
+    - **`file`**, the file as it is, at its own address, with nothing started
+      on the workstation: its picture and that track both play in its
+      container, and the track is the file's own (the first).
+    - **`copy`**, the track's plain copy: MediaSource takes its picture and
+      its sound in fMP4. Every other track of a decodable file, as before,
+      and a file whose container alone is refused (FLAC in Matroska, which
+      Firefox plays silent and plays in fMP4: measured).
+    - **`aac`**, the copy with its sound converted: MediaSource takes the
+      picture but not the sound (AC-3, E-AC-3, DTS, TrueHD; measured, AC-3
+      in either browser plays its picture silent, with no error at all), or
+      the track is past 5.1 and lists no plain copy.
+    - **`picture`**, a file whose picture no copy can carry here (HEVC in
+      Chromium, which MediaSource refuses and whose Matroska plays the sound
+      with no picture): it plays as it did before the device was asked, and
+      a copy of its picture converted is not built.
+
+    The rule is as it was, and the file plays as it always has, where a codec or
+    the container could not be named, where the answer says nothing (a tab,
+    THIS PHONE, an answer kept from before), offline, once a copy failed, and
+    for a stream. A converted track is named as a plain copy's is: a lone
+    track names no code, a chosen one its own. The AUDIO row offers what it
+    did: no track becomes one the player cannot play that it played before.
+
   - **A copy that fails leaves the file as it is**, at the same second, and
     its own track is named from then on: the copy failing (the workstation
     out of reach, a full disk, a track this browser cannot decode) is not
@@ -1510,8 +1545,11 @@ pure parts in `src/lib/library/anime-files.ts`).
     source first (measured: the file asked again 105 to 110 ms after the
     copy's playlist, and the source never asked). A 503, a piece not written yet, is left to
     hls.js's asking again; anything else counts once hls.js gives up. A
-    track picked by hand tries its copy again. The file failing is what it
-    always was (TRY AGAIN streams).
+    converted copy that fails is left the same way, and the file plays as it
+    can (silent, for a sound this device cannot decode): the copy is not
+    asked again, by the start or a switch, until a track is picked by hand,
+    which tries its copy again. The file failing is what it always was (TRY
+    AGAIN streams).
   - **Offline the file plays as it is**, whatever the choice: a device keeps
     the file and the answer naming it ("Offline"), and only the workstation
     makes a copy. The label and the row name the file's own track, and no
@@ -1598,6 +1636,7 @@ same player.
 | Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
 | Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
 | A downloaded file's audio tracks                         | yes, through a copy           | no: no ffmpeg to make the copy                         | no                                         |
+| A downloaded file's sound converted where it can't play  | yes, its copy's               | no: the file plays as it is                            | no                                         |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in
 `src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
@@ -1923,9 +1962,17 @@ the fixture clip).
   To check: on an Android TV, turn on Accessibility > Captions with a yellow
   text style, open an episode with subtitles, and confirm only one line
   shows.
-- **A downloaded file's track that a browser cannot decode** is copied as
-  it is (nothing is converted), so it fails in the player as it would in the
-  file, and the file plays with its own track.
+- **A downloaded file whose picture a browser cannot decode plays as it
+  did**: its picture is never converted (the `picture` verdict), so an HEVC
+  file in Chromium plays its sound with no picture, as it always has.
+  Neither is a graphics card used, nor any encoder but the native AAC one.
+- **Offline, a sound the device cannot decode plays silent**: the device
+  keeps the file alone, and only the workstation makes a converted copy.
+- **The device's answers under test are Chromium's alone**: the browse
+  project's, on the Playwright build these tests run, which decodes H.264
+  and AAC. Firefox's were measured by hand, the same answers but FLAC (as
+  above) and HEVC (it plays it), and are not under test; no phone, TV or
+  Safari was asked.
 - **A converted copy is slower to reach a far second than the 8 s a piece
   is waited for**: encoding the sound is ffmpeg's whole cost, so a start or
   a seek 20 minutes into a 24-minute 1080p file waited 13.6 s here for an

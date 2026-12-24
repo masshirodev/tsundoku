@@ -23,7 +23,7 @@ import {
 	MOST_CHANNELS,
 	type ProbedStream
 } from './repack.ts';
-import type { Sprite } from '../../library/player.ts';
+import type { FileHolds, Sprite } from '../../library/player.ts';
 import {
 	chaptersOf,
 	headersOf,
@@ -444,7 +444,9 @@ export type StreamQuality = {
 	 * player asks the device about before it picks the file as it is, a copy,
 	 * or a copy with its sound encoded to AAC (`whatPlays`). Every track is
 	 * here, the first and a lone one included, whatever `audio` lists: one
-	 * track is no choice, but its sound may still need converting.
+	 * track is no choice, but its sound may still need converting. Every
+	 * address in it is the server's (`FileHolds`, in the player's module, which
+	 * the browser reads it with).
 	 */
 	holds?: FileHolds;
 	/**
@@ -453,18 +455,6 @@ export type StreamQuality = {
 	 * preview is the player's hidden second picture.
 	 */
 	sprite?: Sprite | null;
-};
-/**
- * A downloaded file's container and codecs as a browser names them
- * (`codecString`, `containerType`), null where one cannot be named exactly,
- * and each audio track's copies: [copy] the plain one (null past
- * `MOST_CHANNELS`, which a plain copy cannot carry), [aac] the one whose sound
- * is encoded to AAC. The server writes every address.
- */
-export type FileHolds = {
-	type: string | null;
-	video: string | null;
-	audio: { codec: string | null; channels: number | null; copy: string | null; aac: string }[];
 };
 export type StreamServer = { n: number; name: string; qualities: StreamQuality[] };
 export type EpisodeStreams = {

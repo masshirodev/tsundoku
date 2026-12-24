@@ -36,6 +36,11 @@ import {
 	preferredLang,
 	startTracks,
 	whatPlays,
+	playsAs,
+	deviceDecodes,
+	type Decodes,
+	type FileHolds,
+	type Plays,
 	seekFor,
 	stallStep,
 	stallClock,
@@ -440,6 +445,256 @@ describe('what plays for a quality and the chosen track', () => {
 
 	it('reads a mark past the tracks as no mark: the file plays as it is', () => {
 		expect(whatPlays({ ...marked, fileTrack: 5 }, 'EN', true)).toEqual(file(FILE, 'EN'));
+	});
+});
+
+describe('how a downloaded file plays on this device', () => {
+	const FILE = '/api/anime/file/7';
+	const at = (n: number, aac = false) => `/api/anime/file/7/audio/${n}${aac ? '?sound=aac' : ''}`;
+	/** JA as AC-3 in the file, EN as Opus: what the workstation's answer says of it. */
+	const holds: FileHolds = {
+		type: 'video/x-matroska',
+		video: 'vp09.00.21.08',
+		audio: [
+			{ codec: 'ac-3', channels: 2, copy: at(0), aac: at(0, true) },
+			{ codec: 'opus', channels: 2, copy: at(1), aac: at(1, true) }
+		]
+	};
+	const marked = {
+		kind: 'file' as const,
+		src: FILE,
+		audio: [
+			{ lang: 'JA', src: FILE },
+			{ lang: 'EN', src: at(1) }
+		],
+		fileTrack: 0,
+		holds
+	};
+	/** One track, as the answer lists it: no AUDIO row, its codecs in `holds` alone. */
+	const lone = {
+		kind: 'file' as const,
+		src: FILE,
+		audio: [],
+		holds: { ...holds, audio: [holds.audio[0]] }
+	};
+	/** A device's answers: the file's picture and tracks, the copy's, and AAC in a copy. */
+	const device = (
+		file: [boolean, (boolean | null)[]],
+		copy: [boolean, (boolean | null)[]],
+		aac = true
+	): Decodes => ({
+		file: { video: file[0], audio: file[1] },
+		copy: { video: copy[0], audio: copy[1], aac }
+	});
+	/** Plays everything: VP9 and Opus, and here AC-3 too. */
+	const all = device([true, [true, true]], [true, [true, true]]);
+	/** Chromium and Firefox as measured: AC-3 neither in Matroska nor in fMP4. */
+	const noAc3 = device([true, [false, true]], [true, [false, true]]);
+	const plays = (src: string, verdict: Plays['verdict'], heard: string | null = 'JA'): Plays => ({
+		src,
+		hls: src !== FILE,
+		heard,
+		verdict
+	});
+
+	it('is the whole table, cheapest first: the file, its plain copy, its sound converted', () => {
+		const rows: [
+			string,
+			Parameters<typeof playsAs>[0],
+			string | null,
+			boolean,
+			Decodes | null,
+			Plays
+		][] = [
+			// Untouched: the file plays as it did, at its own address; another track from its copy.
+			['decodable, its own track', marked, 'JA', true, all, plays(FILE, 'file')],
+			['decodable, no choice', marked, null, true, all, plays(FILE, 'file')],
+			['decodable, another track', marked, 'EN', true, all, plays(at(1), 'copy', 'EN')],
+			// The sound the device cannot decode: its copy, converted.
+			['AC-3, its own track', marked, 'JA', true, noAc3, plays(at(0, true), 'aac')],
+			['AC-3, no choice', marked, null, true, noAc3, plays(at(0, true), 'aac')],
+			['AC-3, a choice no track carries', marked, 'FR', true, noAc3, plays(at(0, true), 'aac')],
+			// Its other track is decodable: a plain copy, as before.
+			['AC-3, the Opus track', marked, 'EN', true, noAc3, plays(at(1), 'copy', 'EN')],
+			// The container alone refused (FLAC in Matroska, in Firefox): the plain copy.
+			[
+				'a track refused in the file, taken in a copy',
+				marked,
+				'JA',
+				true,
+				device([true, [false, true]], [true, [true, true]]),
+				plays(at(0), 'copy')
+			],
+			[
+				'a picture refused in the file, taken in a copy',
+				marked,
+				'JA',
+				true,
+				device([false, [true, true]], [true, [true, true]]),
+				plays(at(0), 'copy')
+			],
+			// A picture no copy can carry (HEVC in Chromium): the rule as it was.
+			[
+				'no copy takes the picture, its own track',
+				marked,
+				'JA',
+				true,
+				device([false, [false, true]], [false, [false, true]]),
+				plays(FILE, 'picture')
+			],
+			[
+				'no copy takes the picture, another track',
+				marked,
+				'EN',
+				true,
+				device([false, [false, true]], [false, [false, true]]),
+				plays(at(1), 'picture', 'EN')
+			],
+			// Nothing takes AAC either: the rule as it was.
+			[
+				'no AAC in a copy',
+				marked,
+				'JA',
+				true,
+				device([true, [false, true]], [true, [false, true]], false),
+				plays(FILE, 'file')
+			],
+			// Offline, or once a copy failed: the file, its own track named.
+			['AC-3, offline', marked, 'JA', false, noAc3, plays(FILE, 'file')],
+			['AC-3, offline, the Opus track', marked, 'EN', false, noAc3, plays(FILE, 'file')],
+			['decodable, offline, another track', marked, 'EN', false, all, plays(FILE, 'file')],
+			// Unknown: nothing asked, the rule as it was.
+			['no answers', marked, 'JA', true, null, plays(FILE, 'file')],
+			['no answers, another track', marked, 'EN', true, null, plays(at(1), 'copy', 'EN')],
+			[
+				'a codec not named',
+				{
+					...marked,
+					holds: { ...holds, audio: [{ ...holds.audio[0], codec: null }, holds.audio[1]] }
+				},
+				'JA',
+				true,
+				device([true, [null, true]], [true, [null, true]]),
+				plays(FILE, 'file')
+			],
+			['no holds', { ...marked, holds: undefined }, 'JA', true, noAc3, plays(FILE, 'file')],
+			[
+				'holds that list other tracks',
+				{ ...marked, holds: lone.holds },
+				'JA',
+				true,
+				device([true, [false]], [true, [false]]),
+				plays(FILE, 'file')
+			],
+			// One track: no choice, but its sound converted all the same, and no code named.
+			[
+				'one AC-3 track',
+				lone,
+				null,
+				true,
+				device([true, [false]], [true, [false]]),
+				plays(at(0, true), 'aac', null)
+			],
+			[
+				'one AC-3 track, chosen EN',
+				lone,
+				'EN',
+				true,
+				device([true, [false]], [true, [false]]),
+				plays(at(0, true), 'aac', null)
+			],
+			[
+				'one decodable track',
+				lone,
+				null,
+				true,
+				device([true, [true]], [true, [true]]),
+				plays(FILE, 'file', null)
+			],
+			[
+				'one AC-3 track, offline',
+				lone,
+				null,
+				false,
+				device([true, [false]], [true, [false]]),
+				plays(FILE, 'file', null)
+			],
+			// More than 5.1: no plain copy is listed, so the converted one.
+			[
+				'a 7.1 track refused in the file',
+				{
+					...lone,
+					holds: { ...lone.holds, audio: [{ ...lone.holds.audio[0], codec: 'flac', copy: null }] }
+				},
+				null,
+				true,
+				device([true, [false]], [true, [true]]),
+				plays(at(0, true), 'aac', null)
+			],
+			[
+				'a file with no sound',
+				{ ...lone, holds: { ...holds, audio: [] } },
+				null,
+				true,
+				device([false, []], [true, []]),
+				plays(FILE, 'file', null)
+			]
+		];
+		for (const [name, q, chosen, copies, decodes, want] of rows) {
+			expect(playsAs(q, chosen, copies, decodes), name).toEqual(want);
+			// whatPlays is the same rule, without its verdict.
+			const { src, hls, heard } = want;
+			expect(whatPlays(q, chosen, copies, decodes), name).toEqual({ src, hls, heard });
+		}
+	});
+
+	it('leaves a stream as it is, whatever the device says', () => {
+		const stream = { ...marked, kind: 'hls' as const, src: '/api/anime/media/master' };
+		expect(playsAs(stream, 'JA', true, noAc3)).toEqual({
+			src: stream.src,
+			hls: true,
+			heard: 'JA',
+			verdict: 'file'
+		});
+	});
+
+	it('asks the device each codec exactly, the file in its container and the copy in fMP4', () => {
+		const asked: string[] = [];
+		const yes = (where: string, no: string[]) => (t: string) => (
+			asked.push(`${where} ${t}`),
+			!no.some((n) => t.includes(n))
+		);
+		const d = deviceDecodes(holds, {
+			canPlay: yes('file', ['ac-3']),
+			mse: yes('mse', ['ac-3'])
+		});
+		expect(d).toEqual(noAc3);
+		expect(asked).toEqual([
+			'file video/x-matroska; codecs="vp09.00.21.08"',
+			'file video/x-matroska; codecs="ac-3"',
+			'file video/x-matroska; codecs="opus"',
+			'mse video/mp4; codecs="vp09.00.21.08"',
+			'mse audio/mp4; codecs="ac-3"',
+			'mse audio/mp4; codecs="opus"',
+			'mse audio/mp4; codecs="mp4a.40.2"'
+		]);
+	});
+
+	it('asks nothing where the container or the picture is not named, and nothing of an unnamed track', () => {
+		const never = () => {
+			throw new Error('asked');
+		};
+		for (const h of [
+			{ ...holds, type: null },
+			{ ...holds, video: null }
+		])
+			expect(deviceDecodes(h, { canPlay: never, mse: never })).toBeNull();
+		const d = deviceDecodes(
+			{ ...holds, audio: [{ ...holds.audio[0], codec: null }, holds.audio[1]] },
+			{ canPlay: () => true, mse: () => true }
+		);
+		expect(d?.file.audio).toEqual([null, true]);
+		expect(d?.copy.audio).toEqual([null, true]);
 	});
 });
 
