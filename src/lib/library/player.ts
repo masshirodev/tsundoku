@@ -902,6 +902,26 @@ export const deviceLang = (tag: string | undefined) =>
 	tag ? tag.slice(0, 2).toUpperCase() : undefined;
 
 /**
+ * The audio tracks the settings sheet's AUDIO row offers (doc/ANIME.md, "A
+ * downloaded copy always wins"): every track, except [offline], where a
+ * downloaded file the workstation marked plays its own track whatever the
+ * choice (`playsAs`) and only the workstation makes another's copy: that one
+ * alone. A mark the list does not hold is no mark, as `playsAs` reads it, and
+ * a stream switches its own tracks. The tracks come back as themselves, since
+ * the row keys its cells by their address.
+ *
+ * [offline] is the workstation out of reach, not `whatPlays`' [copies]: after
+ * a copy failed online, a press on another track is what tries it again.
+ */
+export function tracksOffered<T extends { lang: string; src: string }>(
+	q: { kind: 'hls' | 'file'; audio: T[]; fileTrack?: number },
+	offline: boolean
+): T[] {
+	const own = q.kind === 'file' && q.fileTrack !== undefined ? q.audio[q.fileTrack] : undefined;
+	return offline && own ? [own] : q.audio;
+}
+
+/**
  * How far the buffer reaches from [t]: the end of the buffered range [t] is
  * in, else [t] itself. Not the last range's end: after a seek back that's
  * somewhere else in the episode, and the bar would draw a buffer the playhead
