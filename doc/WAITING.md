@@ -275,7 +275,13 @@ Readers:
   TO TOP itself.
 - `NewShelfSheet.svelte`, the library's one sheet that is not a `Sheet`.
 - The series screen (`src/routes/series/[id]/+page.svelte`): its bulk bar's
-  `bottom`, and the 76px room it keeps under the list while selecting.
+  `bottom`, and the room it keeps under the list while selecting, which is the
+  bar's measured height plus the stack. The bar is 76px, but its KEEP line in
+  the phone app (`.noted`) or, under 600px, its second row of cells (`.wrap`,
+  with DOWNLOAD or REMOVE FILE) makes it taller and `height: auto`, so the
+  screen measures it (`bind:offsetHeight`) and publishes it as `--bulk-h` on
+  `.series`, the bar's ancestor, never on the root; until it is measured the
+  room is 76px.
 - `PageMenu.svelte`, the PAGES grid's page menu on the series screen: its
   sheet's `bottom` and `max-height` (90dvh less the stack), and on a TV the
   panel's `bottom`. Its layers sit under the stack as a `Sheet`'s do: the
@@ -316,8 +322,11 @@ same for the series screen's bar and room, its page menu (with PUT BACK
 pressed while it is open) and `/highlights`' open item, EXPORT and SAVE
 CLIP's sheet (on a desktop also on a short list, with one band and two, and
 after PUT BACK with no scroll; `tests/panel-fit.spec.ts` holds panelFit's
-arithmetic), and `tests/browse-save-band.e2e.ts` for BROWSE's bars and
-rooms, with the band carried in from the library.
+arithmetic; and SELECT's bar with its KEEP line, through a stand-in for the
+phone app's keeper, on a tablet and a phone, with the band and without), and
+`tests/browse-save-band.e2e.ts` for BROWSE's bars and rooms, with the band
+carried in from the library, and for the series screen's two-row bar on a
+phone (DOWNLOAD among its cells, from the world's own source).
 
 ## The reader
 

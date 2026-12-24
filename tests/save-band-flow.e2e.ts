@@ -7,6 +7,7 @@ import { type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { withAppBridge } from './app-bridge-stub';
 import { animationsDone } from './helpers/settled';
 import { startPreview } from './highlights-preview';
 
@@ -391,6 +392,100 @@ test.describe('the series screen', () => {
 	test.describe('on a phone', () => {
 		test.use({ viewport: { width: 412, height: 915 } });
 		seriesCases();
+	});
+});
+
+/**
+ * The phone app's keeper, answering that nothing is kept (phone-app-keep's
+ * `keeper`, copied): in SELECT the bar then carries its KEEP line under its
+ * cells (`.bulk.noted`), taller than a row. Nothing here is kept: KEEP is
+ * never pressed.
+ */
+async function keeper(page: Page) {
+	await page.addInitScript(() => {
+		const meter = () => ({
+			limit: 16_000_000_000,
+			reserve: 2_000_000_000,
+			kept: 0,
+			free: 41_000_000_000,
+			data: 'no',
+			queue: { items: 0, done: 0, network: 'wifi' }
+		});
+		(window as unknown as { TsundokuTV: Record<string, unknown> }).TsundokuTV = {
+			keepState: () => JSON.stringify({ ...meter(), series: {} }),
+			keepList: () => JSON.stringify({ ...meter(), series: [] }),
+			keep: () => '1',
+			unkeep: () => '1',
+			keepControl: () => '',
+			keepSet: () => '',
+			keepSweep: () => '0',
+			holds: () => undefined,
+			named: () => undefined
+		};
+	});
+	await withAppBridge(page);
+}
+
+/**
+ * The room under the list, as the browser resolved it, holds the bar and
+ * whatever stack is under it, and at the scroll's end the last row ends
+ * above the bar.
+ */
+async function roomHoldsBar(page: Page, rows: Locator, bar: Locator) {
+	const room = await page
+		.locator('.series.selecting')
+		.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
+	const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
+	// Soft, so a short room also shows what it does: the last row under the bar.
+	expect.soft(room, 'the room holds the bar and the stack').toBeGreaterThanOrEqual(under - 1);
+	await scrollToEnd(page);
+	const lastRow = rows.last();
+	await expect(lastRow).toBeInViewport();
+	const row = (await lastRow.boundingBox())!;
+	const barBox = (await bar.boundingBox())!;
+	expect(row.y + row.height, 'the last row ends above the bar').toBeLessThanOrEqual(barBox.y + 1);
+	return lastRow;
+}
+
+function tallBarCases() {
+	test('a bar taller than its row, with its KEEP line, keeps its own height under the list, band or not', async ({
+		page
+	}) => {
+		await keeper(page);
+		await openSeries(page, 'Return of the Mount Hua Sect');
+		await raiseRating(page);
+		// The list's own SELECT: in the app, the PHONE row offers one too.
+		await page
+			.getByRole('region', { name: 'Chapters' })
+			.getByRole('button', { name: 'SELECT', exact: true })
+			.click();
+		const rows = page.locator('.entry .entry-btn');
+		await rows.first().click();
+		const bar = page.locator('form.bulk');
+		await expect(bar.locator('[data-keep-line]')).toBeVisible();
+		await expect(bar).toHaveClass(/\bnoted\b/);
+		const tall = await bar.evaluate((n) => n.getBoundingClientRect().height);
+		expect(tall).toBeGreaterThan(76);
+		await sitsOnStack(page, bar);
+		// With the band: the bar's height and the stack's under the list.
+		const last = await roomHoldsBar(page, rows, bar);
+		await last.click({ timeout: 5_000 });
+		await expect(last).toHaveAttribute('aria-pressed', 'true');
+		// Without it the room is still the bar's own height, older than the band.
+		await lowerBand(page);
+		await expect(bar).toHaveClass(/\bnoted\b/);
+		const again = await roomHoldsBar(page, rows, bar);
+		await again.click({ timeout: 5_000 });
+		await expect(again).toHaveAttribute('aria-pressed', 'false');
+	});
+}
+
+test.describe('SELECT’s bar in the phone app', () => {
+	tallBarCases();
+
+	test.describe('on a phone', () => {
+		test.use({ viewport: { width: 412, height: 915 } });
+		tallBarCases();
 	});
 });
 

@@ -1,4 +1,5 @@
 import { type Locator, type Page } from '@playwright/test';
+import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { PAPER, TITLES, startSelectWorld, type SelectWorld } from './helpers/select-world';
 
@@ -265,4 +266,65 @@ cases();
 test.describe('on a phone', () => {
 	test.use({ viewport: { width: 412, height: 915 } });
 	cases();
+});
+
+/**
+ * Chapters for the world's series IN LIBRARY, listed at its source and not
+ * downloaded: its source has an extension, so the series screen's SELECT
+ * offers DOWNLOAD, and under 600px its five cells take two rows. Written
+ * into this world's own database, once, before the screen reads it.
+ */
+function chaptersAtSource() {
+	const db = new Database(world.db);
+	try {
+		const id = db
+			.prepare(`SELECT id FROM series WHERE origin_key = ?`)
+			.pluck()
+			.get(`mihon:${PAPER.id}:/a/1`) as number;
+		const put = db.prepare(
+			`INSERT INTO entries (series_id, position, label, title, added_at, available, source_url)
+			 SELECT ?, ?, ?, ?, 0, 0, ? WHERE NOT EXISTS
+			   (SELECT 1 FROM entries WHERE series_id = ? AND source_url = ?)`
+		);
+		for (let i = 1; i <= 30; i++) {
+			const at = `/a/1/c${i}`;
+			put.run(id, i, `Ch. ${i}`, `Chapter ${i}`, at, id, at);
+		}
+	} finally {
+		db.close();
+	}
+}
+
+test.describe('the series screen’s SELECT on a phone', () => {
+	test.use({ viewport: { width: 412, height: 915 } });
+
+	test('a bar of two rows, DOWNLOAD among its cells, keeps its height under the list, band or not', async ({
+		page
+	}) => {
+		chaptersAtSource();
+		await raiseBand(page);
+		// The series by a click on its tile, so the band comes along.
+		await page.locator('.grid .tile', { hasText: TITLES['/a/1'] }).first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		await page.waitForLoadState('networkidle');
+		await expect(band(page)).toHaveCount(1);
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		const rows = page.locator('.entry .entry-btn');
+		await rows.first().click();
+		const bar = page.locator('form.bulk');
+		await expect(bar.getByRole('button', { name: /^DOWNLOAD/ })).toBeVisible();
+		await expect(bar).toHaveClass(/\bwrap\b/);
+		expect(await bar.evaluate((n) => n.getBoundingClientRect().height)).toBeGreaterThan(76);
+		await sitsOnStack(page, bar);
+		const screen = page.locator('.series.selecting');
+		// With the band: the bar's two rows and the stack under the list.
+		await endClearsBar(page, screen, rows.last(), bar);
+		await rows.last().click({ timeout: 5_000 });
+		await expect(rows.last()).toHaveAttribute('aria-pressed', 'true');
+		// Without it, still the bar's own height: the room is older than the band.
+		await lowerBand(page);
+		await endClearsBar(page, screen, rows.last(), bar);
+		await rows.last().click({ timeout: 5_000 });
+		await expect(rows.last()).toHaveAttribute('aria-pressed', 'false');
+	});
 });
