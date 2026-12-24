@@ -63,8 +63,6 @@ import {
 	TooManySourcesError,
 	applyFlag,
 	bandQuery,
-	decodeFacts,
-	encodeFacts,
 	flagsBand,
 	installedPackages,
 	listParam,
@@ -77,6 +75,7 @@ import {
 	undoFlagPress,
 	undoRefusal
 } from './select.server';
+import { PACKAGE_ID, decodeFacts, encodeFacts } from './select-band';
 
 /**
  * EXTENSIONS, BROWSE's back room (Index-Extensions: installed, remove,
@@ -97,7 +96,7 @@ function guard() {
 /** An extension's package, or an LNReader plugin as `ln:<id>` (doc/NOVELS.md). */
 const pkgOf = (form: FormData) => {
 	const pkg = String(form.get('pkg') ?? '');
-	if (!/^(ln:)?[A-Za-z0-9._-]{1,200}$/.test(pkg)) error(400, m.ext_r_no_such_extension());
+	if (!PACKAGE_ID.test(pkg)) error(400, m.ext_r_no_such_extension());
 	return pkg;
 };
 

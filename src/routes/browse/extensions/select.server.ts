@@ -11,6 +11,7 @@ import {
 	type FlagFact,
 	type SourceFlag
 } from '$lib/server/engine/source-flags';
+import { FACTS_MAX, PACKAGE_ID, decodeFacts, type BandParam } from './select-band';
 
 /**
  * EXTENSIONS' SELECT: a press on the bulk bar sets one of
@@ -60,19 +61,9 @@ export function sourcesOfPackage(pkg: string, grouped = packageSources()): strin
 /** The packages a form ticked, in the order given, each once, whatever the row's state. */
 export function tickedPackages(form: FormData): string[] {
 	const seen = new Set<string>();
-	for (const raw of form.getAll('pkg').map(String))
-		if (/^(ln:)?[A-Za-z0-9._-]{1,200}$/.test(raw)) seen.add(raw);
+	for (const raw of form.getAll('pkg').map(String)) if (PACKAGE_ID.test(raw)) seen.add(raw);
 	return [...seen];
 }
-
-/**
- * How many facts `decodeFacts` will read from a band's URL: a ceiling on the
- * work a hand-made link can ask for, not a bound on the URL's length. The
- * length is `LOCATION_BUDGET`'s (below), on the whole redirect, because Node
- * refuses a request head past 16 KB and the band would arrive after the press
- * was already written.
- */
-export const FACTS_MAX = 2000;
 
 /**
  * The most a press's whole `Location` may cost, in bytes, before it is
@@ -94,27 +85,6 @@ export class TooManySourcesError extends Error {
 		super(`more than ${FACTS_MAX} sources`);
 		this.name = 'TooManySourcesError';
 	}
-}
-
-/** The facts as one compact URL value: `id|1,id|0`, where `|` is in neither kind of id. */
-export const encodeFacts = (facts: readonly FlagFact[]) =>
-	facts.map((f) => `${f.sourceId}|${f.previous ? 1 : 0}`).join(',');
-
-/** A band's facts, ignoring anything malformed; an empty answer is no undo. */
-export function decodeFacts(raw: string | null | undefined): FlagFact[] {
-	if (!raw) return [];
-	return raw
-		.split(',')
-		.slice(0, FACTS_MAX)
-		.flatMap((part) => {
-			const at = part.lastIndexOf('|');
-			if (at <= 0) return [];
-			const sourceId = part.slice(0, at);
-			const value = part.slice(at + 1);
-			if (!/^(ln:)?[A-Za-z0-9._-]{1,200}$/.test(sourceId)) return [];
-			if (value !== '0' && value !== '1') return [];
-			return [{ sourceId, previous: value === '1' }];
-		});
 }
 
 /**
@@ -225,17 +195,25 @@ export function undoFlagPress(flag: SourceFlag, facts: readonly FlagFact[], db =
 	);
 }
 
-/** A band's own URL parameters, as the action writes them: one band, replaced by the next press. */
+/**
+ * A band's own URL parameters, as the action writes them: one band, replaced by
+ * the next press. Its keys are `BAND_PARAMS`' (`select-band.ts`), so a name a
+ * press writes is one the band's ✕ clears; `band` is left out because this
+ * writes it itself.
+ */
 export function bandQuery(
 	kind: string,
-	values: Record<string, string | string[] | number>
+	values: { [K in Exclude<BandParam, 'band'>]?: string | string[] | number }
 ): string {
 	const q = new URLSearchParams({ band: kind });
 	// An empty value is left out, except inside a list: a list is positional
 	// (UPDATE's `ver`, one per `done`), and dropping one would shift the rest.
-	for (const [key, value] of Object.entries(values))
+	// An absent key is left out too, or `String(undefined)` would write it.
+	for (const [key, value] of Object.entries(values)) {
+		if (value === undefined) continue;
 		if (Array.isArray(value)) for (const v of value) q.append(key, String(v));
 		else if (value !== '') q.append(key, String(value));
+	}
 	return q.toString();
 }
 
@@ -248,7 +226,7 @@ export function selectQuery(pkgs: readonly string[], extra = ''): string {
 
 /** A band's package lists, as carried. */
 export const listOf = (raw: string | null | undefined) =>
-	(raw ?? '').split(',').filter((p) => /^(ln:)?[A-Za-z0-9._-]{1,200}$/.test(p));
+	(raw ?? '').split(',').filter((p) => PACKAGE_ID.test(p));
 
 /**
  * A band's repeated parameter as one list. `bandQuery` writes `done=a&done=b`,
