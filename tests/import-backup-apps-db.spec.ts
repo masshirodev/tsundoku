@@ -1,0 +1,698 @@
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+/**
+ * IMPORT A BACKUP for the phone apps that aren't Mihon (doc/IMPORT-ANIYOMI.md,
+ * doc/IMPORT-LNREADER.md), through the functions the routes call, as
+ * tests/import-upload-db.spec.ts does for Mihon's: the upload, the preview,
+ * IMPORT as a job, the roots each series lands in, a second backup merging
+ * and speaking, the log's counts by family, and the job's label. The files are
+ * made up from the notes the importers were written from: none was checked
+ * against a real backup, and every title, source and plugin is invented.
+ */
+
+const home = mkdtempSync(join(tmpdir(), 'tsundoku-import-apps-'));
+const library = join(home, 'library');
+const area = join(home, 'imports');
+mkdirSync(library);
+// Before anything imports db.ts or data-dirs.ts: both read these once.
+process.env.DATABASE_PATH = ':memory:';
+process.env.LIBRARY_ROOT = library;
+process.env.IMPORT_DIR = area;
+
+const { getDb } = await import('$lib/server/db');
+const b = await import('$lib/server/import/backup');
+const log = await import('$lib/server/import/log');
+const { backup, WEEB } = await import('./helpers/mihon-fixture');
+const { encode } = await import('./helpers/protobuf-writer');
+type Msg = import('./helpers/protobuf-writer').Msg;
+const { lastScanTook } = await import('$lib/server/library');
+const { setSourceKind } = await import('$lib/server/engine/source-kind');
+const { runImport } = await import('$lib/server/import');
+const { tvshowNfo, episodeNfo } = await import('$lib/library/anime-files');
+const { animeKeyOf, novelKeyOf } = await import('$lib/library/downloads');
+const { zip } = await import('./helpers/zip-writer');
+const { planNovel } = await import('$lib/import/novel-plan');
+const { ensureNamedRoot, writeSeries } = await import('$lib/server/import/write');
+
+const db = () => getDb();
+const gz = (raw: Uint8Array) => new Uint8Array(gzipSync(raw));
+
+/** The browser's side: the file in pieces of CHUNK_BYTES, as /import/upload takes them. */
+async function upload(bytes: Uint8Array, name: string, origin: 'desktop' | 'phone' = 'desktop') {
+	let token: string | null = null;
+	let offset = 0;
+	for (;;) {
+		const piece = bytes.subarray(offset, offset + b.CHUNK_BYTES);
+		const a = await b.receiveChunk({ token, name, size: bytes.length, offset, origin }, piece);
+		if (a.state !== 'more') return a;
+		token = a.token;
+		offset = a.written;
+	}
+}
+
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+// ---- Aniyomi ---------------------------------------------------------------------
+
+const SHOWS = 7300000000000000011n;
+const FILMS = 7300000000000000012n;
+const LANTERN = animeKeyOf(String(SHOWS), '/anime/lantern-keepers');
+const FERRY = animeKeyOf(String(FILMS), '/film/last-ferry');
+
+const episode = (url: string, n: number, order: number, extra: Msg = []): Msg => [
+	[1, url],
+	[2, `Episode ${n}`],
+	[7, 1_700_000_000_000 + n],
+	[9, { f32: n }],
+	[10, order],
+	...extra
+];
+
+/** One anime as Aniyomi's backup holds it: a manga's numbers, episodes at 16. */
+const anime = (source: bigint, url: string, title: string, fields: Msg = []): Msg[number] => [
+	3,
+	[[1, source], [2, url], [3, title], ...fields]
+];
+
+/**
+ * Mihon's fixture with an anime half appended: protobuf messages
+ * concatenate, so the two are one Aniyomi top level. A show of three
+ * episodes (one seen, one half watched: 754.4 s, kept in milliseconds), a film
+ * from a source set to serve films, and one only browsed.
+ */
+function aniyomiFile(title = 'Lantern Keepers of the Tide', withManga = true): Uint8Array {
+	const half = encode([
+		anime(SHOWS, '/anime/lantern-keepers', title, [
+			[16, episode('/anime/lantern-keepers/1', 1, 2, [[4, true]])],
+			[16, episode('/anime/lantern-keepers/2', 2, 1, [[6, 754_400]])],
+			[16, episode('/anime/lantern-keepers/3', 3, 0)],
+			[17, 1]
+		]),
+		anime(FILMS, '/film/last-ferry', 'The Last Ferry Home', [
+			[16, episode('/film/last-ferry', 1, 0)]
+		]),
+		anime(SHOWS, '/anime/passing-glance', 'Passing Glance', [[100, false]]),
+		[
+			4,
+			[
+				[1, 'Watching'],
+				[2, 1]
+			]
+		],
+		[
+			103,
+			[
+				[1, 'Made-Up Shows'],
+				[2, SHOWS]
+			]
+		],
+		[
+			103,
+			[
+				[1, 'Made-Up Films'],
+				[2, FILMS]
+			]
+		]
+	]);
+	const manga = withManga ? backup() : new Uint8Array();
+	const out = new Uint8Array(manga.length + half.length);
+	out.set(manga);
+	out.set(half, manga.length);
+	return gz(out);
+}
+
+const seriesBy = (key: string) =>
+	db()
+		.prepare(
+			`SELECT s.id, s.title, s.kind, s.hidden, r.path AS root FROM series s
+			JOIN roots r ON r.id = s.root_id WHERE s.origin_key = ?`
+		)
+		.get(key) as
+		{ id: number; title: string; kind: string; hidden: number; root: string } | undefined;
+
+const entriesOf = (id: number) =>
+	db()
+		.prepare(
+			`SELECT source_url, available, read_at, last_position FROM entries WHERE series_id = ? ORDER BY position`
+		)
+		.all(id) as {
+		source_url: string;
+		available: number;
+		read_at: number | null;
+		last_position: number | null;
+	}[];
+
+function installAnimeSource(id: bigint, name: string) {
+	db()
+		.prepare(
+			`INSERT OR IGNORE INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
+			VALUES ('apps.anime', 'Made-Up Anime', 'anime', 1, '1', '1.5', 'h', 0, 0, '')`
+		)
+		.run();
+	db()
+		.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES (?, 'apps.anime', ?, 'en', 'https://shows.example')`
+		)
+		.run(String(id), name);
+}
+
+describe('an Aniyomi backup', () => {
+	let first: number;
+	beforeAll(async () => {
+		// A source set to serve films: its anime lands as a film, in Movies.
+		setSourceKind(String(FILMS), 'aniyomi', 'movie', db());
+		const r = await upload(aniyomiFile(), 'aniyomi_2026-12-01_10-00.tachibk', 'phone');
+		expect(r.state).toBe('read');
+		first = r.state === 'read' ? r.id : -1;
+	});
+
+	it('is read as Aniyomi’s, and previews its manga and anime as one file', async () => {
+		expect(b.importRow(first)).toMatchObject({ state: 'read', app: 'aniyomi', seriesTotal: 6 });
+		const p = (await b.previewImport(first, true))!;
+		expect(p.ok).toBe(true);
+		if (!p.ok) return;
+		expect(p.preview).toMatchObject({
+			app: 'aniyomi',
+			series: 6,
+			alreadyHere: 0,
+			same: null,
+			leftOut: { browsed: 2, local: 1, damaged: [] }
+		});
+		expect(p.preview.kinds).toEqual([
+			{ kind: 'manhwa', series: 3 },
+			{ kind: 'anime', series: 2 },
+			{ kind: 'manga', series: 1 }
+		]);
+		expect(p.preview.units.map((u) => [u.unit.long, u.read, u.of])).toEqual([
+			['CHAPTER', 1, 8],
+			['EPISODE', 1, 4]
+		]);
+		expect(p.preview.missing.map((m) => [m.name, m.tab])).toEqual([
+			['Asura Scans', null],
+			['Weeb Central', null],
+			['Made-Up Shows', 'anime'],
+			['Made-Up Films', 'anime']
+		]);
+		expect(p.preview.categories.find((c) => c.name === 'Watching')).toMatchObject({
+			series: 1,
+			effect: 'shelf'
+		});
+		expect((db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n).toBe(0);
+	});
+
+	it('an Aniyomi file with anime and no manga is not refused as empty', async () => {
+		const r = await upload(aniyomiFile('Lantern Keepers of the Tide', false), 'anime-only.tachibk');
+		expect(r).toMatchObject({ state: 'read' });
+		const row = b.importRow(r.state === 'read' ? r.id : -1)!;
+		expect(row).toMatchObject({ app: 'aniyomi', seriesTotal: 2 });
+	});
+
+	it('one with only browsed anime says so, as ANIYOMI’s', async () => {
+		const r = await upload(
+			gz(encode([anime(SHOWS, '/anime/passing-glance', 'Passing Glance', [[100, false]])])),
+			'browsed.tachibk'
+		);
+		expect(r).toMatchObject({
+			state: 'refused',
+			reason: 'NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
+		});
+	});
+
+	it('IMPORT lands each anime where ADD would, as its kind, and its manga in Mihon’s root', async () => {
+		expect(await b.startBackupImport(first)).toEqual({ started: true });
+		await b.settled();
+		const row = b.importRow(first)!;
+		expect(row).toMatchObject({ state: 'done', seriesTotal: 6, seriesDone: 6 });
+		const job = db().prepare(`SELECT * FROM scan_jobs WHERE id = ?`).get(row.jobId) as {
+			source_label: string;
+		};
+		expect(job.source_label).toBe('ANIYOMI BACKUP');
+		expect(seriesBy(LANTERN)).toMatchObject({
+			title: 'Lantern Keepers of the Tide',
+			kind: 'anime',
+			root: join(library, 'Anime')
+		});
+		expect(seriesBy(FERRY)).toMatchObject({ kind: 'movie', root: join(library, 'Movies') });
+		const drawing = db()
+			.prepare(
+				`SELECT r.path FROM series s JOIN roots r ON r.id = s.root_id WHERE s.origin_key LIKE ?`
+			)
+			.get(`mihon:${WEEB}:%`) as { path: string };
+		expect(drawing.path).toBe(join(library, 'Mihon'));
+		// Every episode NOT DOWNLOADED, with what was watched: the place in seconds.
+		expect(entriesOf(seriesBy(LANTERN)!.id)).toEqual([
+			{
+				source_url: '/anime/lantern-keepers/1',
+				available: 0,
+				read_at: 1_700_000_000_001,
+				last_position: null
+			},
+			{ source_url: '/anime/lantern-keepers/2', available: 0, read_at: null, last_position: 754 },
+			{ source_url: '/anime/lantern-keepers/3', available: 0, read_at: null, last_position: null }
+		]);
+		// Nothing is written into the library folder: a backup brings no files.
+		expect(readdirSync(library)).toEqual([]);
+		expect(row.outcome.noSource!.map((s) => s.name).sort()).toEqual([
+			'Asura Scans',
+			'Made-Up Films',
+			'Made-Up Shows',
+			'Weeb Central'
+		]);
+	});
+
+	it('the job is a backup’s, not a scan’s, to RESCAN’s last-scan time', () => {
+		expect(lastScanTook()).toBeNull();
+	});
+
+	it('counts NO SOURCE by family: an anime against the extensions’ sources', () => {
+		expect(log.importCounts(first, true)).toEqual({ fresh: 6, merged: 0, noSource: 6 });
+		installAnimeSource(SHOWS, 'Made-Up Shows');
+		try {
+			expect(log.importCounts(first, true)).toEqual({ fresh: 6, merged: 0, noSource: 5 });
+			expect(log.sourcesLacking(first, true).sort()).toEqual([
+				'Asura Scans',
+				'Made-Up Films',
+				'Weeb Central'
+			]);
+		} finally {
+			db().prepare(`DELETE FROM engine_extensions WHERE pkg = 'apps.anime'`).run();
+		}
+	});
+
+	it('a second backup is the same library: its anime are ALREADY HERE, and its words speak', async () => {
+		const r = await upload(aniyomiFile('Lantern Keepers'), 'aniyomi_2026-12-08_10-00.tachibk');
+		const second = r.state === 'read' ? r.id : -1;
+		const p = (await b.previewImport(second, true))!;
+		expect(p.ok && p.preview).toMatchObject({
+			alreadyHere: 6,
+			same: { importId: first, fresh: 0, here: 6, gone: 0 }
+		});
+		expect(await b.startBackupImport(second)).toEqual({ started: true });
+		await b.settled();
+		expect(log.importCounts(second, true)).toMatchObject({ fresh: 0, merged: 6 });
+		// A title not set here follows the app (doc/SERIES.md, "Who speaks for the source").
+		expect(seriesBy(LANTERN)!.title).toBe('Lantern Keepers');
+	});
+
+	it('a scan of the anime folder whose NFO says another title does not speak', async () => {
+		const show = join(library, 'Anime', 'Lantern Keepers');
+		mkdirSync(join(show, 'Season 1'), { recursive: true });
+		writeFileSync(
+			join(show, 'tvshow.nfo'),
+			tvshowNfo({
+				key: LANTERN,
+				title: 'A Title tsundoku Wrote',
+				plot: '',
+				status: '',
+				genres: [],
+				source: 'Made-Up Shows'
+			})
+		);
+		writeFileSync(join(show, 'Season 1', 'S01E01.mkv'), Buffer.alloc(64, 1));
+		writeFileSync(
+			join(show, 'Season 1', 'S01E01.nfo'),
+			episodeNfo({
+				sourceUrl: '/anime/lantern-keepers/1',
+				title: '',
+				season: 1,
+				number: 1,
+				position: 1,
+				durationS: 1440,
+				note: ''
+			})
+		);
+		try {
+			await runImport(library, { now: 1_800_002_000_000 });
+			expect(seriesBy(LANTERN)!.title).toBe('Lantern Keepers');
+		} finally {
+			rmSync(join(library, 'Anime'), { recursive: true, force: true });
+		}
+	});
+});
+
+// ---- LNReader --------------------------------------------------------------------
+
+const FERRY_NOVEL = novelKeyOf('madeup.novels', 'novel/moonlit-ferry');
+const GLASS = novelKeyOf('madeXup', 'novel/glass-orchard');
+
+const lnChapter = (path: string, n: number, read = false) => ({
+	path,
+	name: `Chapter ${n}`,
+	position: n,
+	chapterNumber: n,
+	unread: !read,
+	readTime: read ? '2026-11-02 10:30:00' : null,
+	releaseTime: null
+});
+
+/**
+ * An LNReader backup: a zip of JSON, as the planning read recalled it
+ * (doc/IMPORT-LNREADER.md). Two novels in the library: one from a plugin
+ * whose id holds a `.`, one from `madeXup`, which a LIKE with an installed
+ * `made_up` would take for that plugin's.
+ */
+function lnFile(title = 'The Moonlit Ferry', more: object[] = []): Uint8Array {
+	const novels = [
+		{
+			id: 11,
+			path: 'novel/moonlit-ferry',
+			pluginId: 'madeup.novels',
+			name: title,
+			inLibrary: true,
+			isLocal: false,
+			chapters: [lnChapter('novel/moonlit-ferry/1', 1, true), lnChapter('novel/moonlit-ferry/2', 2)]
+		},
+		{
+			id: 12,
+			path: 'novel/glass-orchard',
+			pluginId: 'madeXup',
+			name: 'Glass Orchard',
+			inLibrary: true,
+			isLocal: false,
+			chapters: [lnChapter('novel/glass-orchard/1', 1)]
+		},
+		...more
+	];
+	return new Uint8Array(
+		zip([
+			{ name: 'Version.json', data: JSON.stringify({ version: '2.0.0' }), deflate: true },
+			{
+				name: 'Category.json',
+				data: JSON.stringify([
+					{ id: 1, name: 'Default', sort: 1, novelIds: [12] },
+					{ id: 2, name: 'Reading Now', sort: 2, novelIds: [11] }
+				]),
+				deflate: true
+			},
+			...novels.map((n) => ({
+				name: `NovelAndChapters/${(n as { id: number }).id}.json`,
+				data: JSON.stringify(n),
+				deflate: true
+			}))
+		])
+	);
+}
+
+const installPlugin = (id: string, name: string) =>
+	db()
+		.prepare(
+			`INSERT INTO novel_plugins (id, name, version, hash, installed_at, updated_at) VALUES (?, ?, '1.0.0', 'h', 0, 0)`
+		)
+		.run(id, name);
+
+describe('an LNReader backup', () => {
+	let first: number;
+	beforeAll(async () => {
+		// An added repository lists one of the plugins: its name, and INSTALL.
+		const repo = Number(
+			db()
+				.prepare(
+					`INSERT INTO novel_repos (url, name, added_at) VALUES ('https://repo.example/plugins.min.json', 'Made-Up Repo', 0)`
+				)
+				.run().lastInsertRowid
+		);
+		db()
+			.prepare(
+				`INSERT INTO novel_listings (repo_id, plugin, listing) VALUES (?, 'madeup.novels', ?)`
+			)
+			.run(repo, JSON.stringify({ id: 'madeup.novels', name: 'Made-Up Novels', version: '1.0.0' }));
+		const r = await upload(lnFile(), 'lnreader_backup_2026-12-01_10-00.zip', 'phone');
+		expect(r.state).toBe('read');
+		first = r.state === 'read' ? r.id : -1;
+	});
+
+	it('is read as LNReader’s, and previews its novels with the plugins they need', async () => {
+		expect(b.importRow(first)).toMatchObject({ state: 'read', app: 'lnreader', seriesTotal: 2 });
+		const p = (await b.previewImport(first, true))!;
+		expect(p.ok).toBe(true);
+		if (!p.ok) return;
+		expect(p.preview).toMatchObject({ app: 'lnreader', series: 2, sources: 2, alreadyHere: 0 });
+		expect(p.preview.missing).toEqual([
+			{
+				id: 'ln:madeup.novels',
+				name: 'Made-Up Novels',
+				series: 1,
+				found: { pkg: 'ln:madeup.novels', extension: 'Made-Up Novels', repo: 'Made-Up Repo' },
+				tab: 'novels'
+			},
+			{ id: 'ln:madeXup', name: 'madeXup', series: 1, found: null, tab: 'novels' }
+		]);
+		// LNReader's default category is no chip.
+		expect(p.preview.categories.map((c) => c.name)).toEqual(['Reading Now']);
+	});
+
+	it('IMPORT lands each novel where ADD would, NOT DOWNLOADED, with what was read', async () => {
+		expect(await b.startBackupImport(first)).toEqual({ started: true });
+		await b.settled();
+		const row = b.importRow(first)!;
+		expect(row).toMatchObject({ state: 'done', seriesTotal: 2, seriesDone: 2 });
+		const job = db().prepare(`SELECT * FROM scan_jobs WHERE id = ?`).get(row.jobId) as {
+			source_label: string;
+		};
+		expect(job.source_label).toBe('LNREADER BACKUP');
+		expect(seriesBy(FERRY_NOVEL)).toMatchObject({
+			title: 'The Moonlit Ferry',
+			kind: 'novel',
+			root: join(library, 'devices', 'tsundoku', 'Library')
+		});
+		expect(entriesOf(seriesBy(FERRY_NOVEL)!.id)).toEqual([
+			{
+				source_url: 'novel/moonlit-ferry/1',
+				available: 0,
+				read_at: new Date(2026, 10, 2, 10, 30).getTime(),
+				last_position: null
+			},
+			{ source_url: 'novel/moonlit-ferry/2', available: 0, read_at: null, last_position: null }
+		]);
+		// Not installed: the name an added repository lists it by.
+		expect(
+			db()
+				.prepare(
+					`SELECT t.value FROM series_tags st JOIN tags t ON t.id = st.tag_id
+					WHERE st.series_id = ? AND t.namespace = 'source'`
+				)
+				.pluck()
+				.all(seriesBy(FERRY_NOVEL)!.id)
+		).toEqual(['Made-Up Novels']);
+		expect(row.outcome.noSource!.map((s) => s.name).sort()).toEqual(['Made-Up Novels', 'madeXup']);
+	});
+
+	it('counts NO SOURCE by family, a plugin id’s prefix compared exactly', () => {
+		expect(log.importCounts(first, true)).toEqual({ fresh: 2, merged: 0, noSource: 2 });
+		// `made_up` would match `madeXup` as a LIKE pattern.
+		installPlugin('made_up', 'Made Up');
+		installPlugin('madeup.novels', 'Made-Up Novels');
+		try {
+			expect(log.importCounts(first, true)).toEqual({ fresh: 2, merged: 0, noSource: 1 });
+			expect(log.sourcesLacking(first, true)).toEqual(['madeXup']);
+		} finally {
+			db().prepare(`DELETE FROM novel_plugins WHERE id IN ('made_up', 'madeup.novels')`).run();
+		}
+	});
+
+	it('a second backup is the same library: its novels are ALREADY HERE, and its words speak', async () => {
+		const r = await upload(
+			lnFile('The Moonlit Ferry Home'),
+			'lnreader_backup_2026-12-08_10-00.zip'
+		);
+		const second = r.state === 'read' ? r.id : -1;
+		const p = (await b.previewImport(second, true))!;
+		expect(p.ok && p.preview).toMatchObject({
+			alreadyHere: 2,
+			same: { importId: first, fresh: 0, here: 2, gone: 0 }
+		});
+		expect(await b.startBackupImport(second)).toEqual({ started: true });
+		await b.settled();
+		expect(log.importCounts(second, true)).toMatchObject({ fresh: 0, merged: 2 });
+		// Its root is tsundoku's own device folder, and it still speaks: the file says it is a phone app's.
+		expect(seriesBy(FERRY_NOVEL)!.title).toBe('The Moonlit Ferry Home');
+		expect(seriesBy(GLASS)!.title).toBe('Glass Orchard');
+	});
+
+	it('a damaged novel is refused by its name, and the rest come in', async () => {
+		const bytes = new Uint8Array(
+			zip([
+				{ name: 'NovelAndChapters/31.json', data: '{ "name": "Torn Page", "pluginId": 7 }' },
+				{
+					name: 'NovelAndChapters/32.json',
+					data: JSON.stringify({
+						id: 32,
+						path: 'novel/whole',
+						pluginId: 'madeup.novels',
+						name: 'A Whole One',
+						chapters: []
+					})
+				},
+				{ name: 'NovelAndChapters/33.json', data: '{ cut' }
+			])
+		);
+		const r = await b.readBackupFile(bytes, 'damaged.zip');
+		expect(r).toMatchObject({ ok: true, app: 'lnreader', damaged: ['Torn Page', ''] });
+	});
+
+	it('a zip that isn’t LNReader’s is refused with a sentence, and nothing is kept', async () => {
+		const cbz = new Uint8Array(zip([{ name: 'page-001.jpg', data: Buffer.alloc(32, 7) }]));
+		const r = await upload(cbz, 'Some Chapter.cbz');
+		expect(r).toMatchObject({
+			state: 'refused',
+			reason: 'SOME CHAPTER.CBZ · A ZIP WITH NO LNREADER NOVEL IN IT · NOTHING CHANGED'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({ app: '', stored: '' });
+		const broken = await b.readBackupFile(new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]), 'cut.zip');
+		expect(broken).toEqual({
+			ok: false,
+			app: '',
+			reason: 'CUT.ZIP · A ZIP THAT DOESN’T READ · NOTHING CHANGED'
+		});
+	});
+
+	it('an LNReader backup of an empty library says there is nothing to bring in', async () => {
+		const empty = new Uint8Array(
+			zip([
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				{
+					name: 'NovelAndChapters/41.json',
+					data: JSON.stringify({
+						id: 41,
+						path: 'n/a',
+						pluginId: 'madeup.novels',
+						name: 'Browsed',
+						inLibrary: false
+					})
+				}
+			])
+		);
+		expect(await b.readBackupFile(empty, 'empty.zip')).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason: 'NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
+		});
+	});
+
+	it('a novel ADD made keeps its cover when the backup holds LNReader’s blank for it', async () => {
+		// Written as ADD writes it: planNovel's plan, the cover publicCover dropped.
+		const path = 'novel/blank-cover';
+		const key = novelKeyOf('madeup.novels', path);
+		const plan = planNovel(
+			{
+				name: 'Lantern Without a Picture',
+				path,
+				chapters: [{ name: 'Chapter 1', path: `${path}/1` }]
+			},
+			{ plugin: 'madeup.novels', name: 'Made-Up Novels' },
+			Date.now()
+		);
+		plan.coverUrl = undefined;
+		const rootId = ensureNamedRoot(
+			db(),
+			'Library',
+			join(library, 'devices', 'tsundoku', 'Library'),
+			false
+		);
+		writeSeries(plan, { rootId, jobId: null, now: Date.now(), asked: 'add' });
+		const coverOf = () =>
+			db().prepare(`SELECT cover_url FROM series WHERE origin_key = ?`).pluck().get(key);
+		expect(coverOf()).toBe('');
+
+		const r = await upload(
+			lnFile('The Moonlit Ferry', [
+				{
+					id: 13,
+					path,
+					pluginId: 'madeup.novels',
+					name: 'Lantern Without a Picture',
+					cover:
+						'https://github.com/LNReader/lnreader-plugins/blob/master/icons/coverNotAvailable.webp?raw=true',
+					inLibrary: true,
+					chapters: [lnChapter(`${path}/1`, 1, true)]
+				}
+			]),
+			'lnreader_backup_2026-12-15_10-00.zip'
+		);
+		const id = r.state === 'read' ? r.id : -1;
+		expect(await b.startBackupImport(id)).toEqual({ started: true });
+		await b.settled();
+		expect(b.importRow(id)).toMatchObject({ state: 'done', seriesDone: 3 });
+		// The read state came in; the blank did not.
+		expect(entriesOf(seriesBy(key)!.id)[0].read_at).not.toBeNull();
+		expect(coverOf()).toBe('');
+	});
+
+	it('members whose claimed sizes add up past the cap are refused before any is read', async () => {
+		// Each well under the cap alone, deflated to almost nothing; together past it.
+		const big = (id: number) => ({
+			name: `NovelAndChapters/${id}.json`,
+			data: JSON.stringify({
+				id,
+				path: `n/${id}`,
+				pluginId: 'madeup.novels',
+				name: 'x'.repeat(600_000)
+			}),
+			deflate: true
+		});
+		const bomb = new Uint8Array(zip([big(51), big(52)]));
+		expect(bomb.length).toBeLessThan(20_000);
+		expect(await b.readBackupFile(bomb, 'bomb.zip', 1024 * 1024)).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason: 'BOMB.ZIP · IT UNPACKS TO MORE THAN THE 1 MB A BACKUP MAY HOLD · NOTHING CHANGED'
+		});
+		// One of them alone is read.
+		expect(
+			await b.readBackupFile(new Uint8Array(zip([big(51)])), 'one.zip', 1024 * 1024)
+		).toMatchObject({
+			ok: true
+		});
+	});
+});
+
+describe('what can happen while a zip is being read', () => {
+	const rows = () => (db().prepare(`SELECT COUNT(*) n FROM imports`).get() as { n: number }).n;
+	/** An LNReader zip whose first piece is in, and what sends its last. */
+	async function almost(name: string) {
+		const file = lnFile('Almost Read');
+		const head = { name, size: file.length, origin: 'desktop' as const };
+		const cut = file.length - 10;
+		const first = await b.receiveChunk({ ...head, token: null, offset: 0 }, file.subarray(0, cut));
+		if (first.state !== 'more') throw new Error(first.state);
+		const last = () =>
+			b.receiveChunk({ ...head, token: first.token, offset: cut }, file.subarray(cut));
+		return { token: first.token, last };
+	}
+
+	it('the last piece sent twice makes one row, and the file it completed is kept', async () => {
+		const { last } = await almost('lnreader_backup_2026-12-10_01-00.zip');
+		const before = rows();
+		const [one, two] = await Promise.all([last(), last()]);
+		expect(one.state).toBe('read');
+		expect(two).toMatchObject({ state: 'refused', id: null });
+		expect(rows() - before).toBe(1);
+		const p = await b.previewImport(one.state === 'read' ? one.id : -1, true);
+		expect(p?.ok).toBe(true);
+	});
+
+	it('CANCEL while it is read keeps neither the file nor a row', async () => {
+		const { token, last } = await almost('lnreader_backup_2026-12-10_02-00.zip');
+		const before = rows();
+		const files = b.storedFiles().length;
+		const answer = last();
+		await b.cancelUpload(token);
+		expect(await answer).toMatchObject({ state: 'refused', id: null });
+		expect(rows()).toBe(before);
+		expect(b.storedFiles().length).toBe(files - 1);
+	});
+
+	it('a press refused because its file is gone can be pressed again', async () => {
+		const r = await upload(lnFile('Gone Away'), 'lnreader_backup_2026-12-10_03-00.zip');
+		const id = r.state === 'read' ? r.id : -1;
+		rmSync(b.importRow(id)!.stored);
+		const gone = { started: false, reason: 'THE FILE IS GONE · CHOOSE IT AGAIN' };
+		expect(await b.startBackupImport(id)).toEqual(gone);
+		expect(b.importRow(id)!.state).toBe('read');
+		expect(await b.startBackupImport(id)).toEqual(gone);
+	});
+});

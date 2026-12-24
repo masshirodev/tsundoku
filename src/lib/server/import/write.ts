@@ -170,15 +170,24 @@ function setPages(db: Database.Database, entryId: number, e: PlannedEntry): void
 }
 
 /**
- * Whether a run's plan is a series of another app's backup: the folder the run
- * reads (`deviceRoot`) is the library's `Mihon/`, or the one an imported file
- * stands for, and never tsundoku's own device, whose backup names each series by
- * what its folder is called.
+ * Whether a run's plan is a series of another app's backup. A file chosen on
+ * OPEN A FILE says so (`phoneApp`): an Aniyomi anime's `aniyomi:` key and an
+ * LNReader novel's `lnreader:` one, whose root is tsundoku's own device folder,
+ * speak as a Mihon manga's do. Otherwise a scan's: the folder the run reads
+ * (`deviceRoot`) is the library's `Mihon/`, and never tsundoku's own device,
+ * whose backup names each series by what its folder is called. The rule is not
+ * widened to those keys: the video folders' NFOs and tsundoku's own EPUBs carry
+ * them too, and a file tsundoku wrote never speaks.
  */
-const fromBackup = (s: PlannedSeries, deviceRoot: string | undefined): boolean =>
-	deviceRoot !== undefined &&
-	/^mihon:\d+:/.test(s.originKey) &&
-	!dirname(deviceRoot).endsWith(join('devices', TSUNDOKU_DEVICE));
+const fromBackup = (
+	s: PlannedSeries,
+	deviceRoot: string | undefined,
+	phoneApp: boolean | undefined
+): boolean =>
+	phoneApp === true ||
+	(deviceRoot !== undefined &&
+		/^mihon:\d+:/.test(s.originKey) &&
+		!dirname(deviceRoot).endsWith(join('devices', TSUNDOKU_DEVICE)));
 
 export type WriteResult = {
 	created: boolean;
@@ -203,6 +212,11 @@ export function writeSeries(
 		 * A series whose files are outside it has them on another device too.
 		 */
 		deviceRoot?: string;
+		/**
+		 * The plan is another app's backup, a file chosen on OPEN A FILE: it
+		 * speaks for the source, whatever its key or root (`fromBackup`).
+		 */
+		phoneApp?: boolean;
 		/**
 		 * Write a series that doesn't exist yet as a browsing record (doc/READING-ONLINE.md):
 		 * opened from a source without ADD, on no shelf. One that exists keeps
@@ -467,7 +481,8 @@ export function writeSeries(
 					).run(ensureShelf(db, shelf), seriesId);
 			}
 
-			if (fromBackup(s, opts.deviceRoot)) backupSays(seriesId, s.originKey, s, opts.now, db);
+			if (fromBackup(s, opts.deviceRoot, opts.phoneApp))
+				backupSays(seriesId, s.originKey, s, opts.now, db);
 
 			const seriesPath = (
 				db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as { path: string }

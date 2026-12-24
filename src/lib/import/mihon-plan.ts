@@ -339,7 +339,9 @@ function tagsFor(p: {
 /** Mihon's MyAnimeList tracker (id 1). The others aren't catalogues tsundoku links to. */
 const MAL_TRACKER = 1;
 
-export function malLinkOf(m: MihonManga): { id: number; score: number } | undefined {
+export function malLinkOf(
+	m: Pick<MihonManga, 'trackers'>
+): { id: number; score: number } | undefined {
 	const t = m.trackers.find((x) => x.service === MAL_TRACKER && x.mediaId > 0);
 	return t ? { id: t.mediaId, score: t.score > 0 ? t.score : 0 } : undefined;
 }
@@ -347,9 +349,10 @@ export function malLinkOf(m: MihonManga): { id: number; score: number } | undefi
 /**
  * A category's effect when the reader left it out on IMPORT A BACKUP's
  * preview: no shelf and no rating, but a "+" still hides. Unticking a chip is
- * a choice about shelves, never a way to show what the category hides.
+ * a choice about shelves, never a way to show what the category hides. Every
+ * app's categories follow it (aniyomi-backup.ts, lnreader-backup.ts).
  */
-function leftOutEffect(name: string): ReturnType<typeof categoryEffect> {
+export function leftOutEffect(name: string): ReturnType<typeof categoryEffect> {
 	return { rating: 0, shelf: null, adult: categoryEffect(name).adult };
 }
 

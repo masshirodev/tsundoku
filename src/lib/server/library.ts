@@ -16,7 +16,7 @@ import {
 	type Filters
 } from '../library/filters.ts';
 import { naturalDir, type Dir, type Sort } from '../library/labels.ts';
-import { BACKUP_LABEL } from '../import/backup-preview.ts';
+import { BACKUP_LABELS } from '../import/backup-preview.ts';
 import { FILE_LABEL } from '../library-file/name.ts';
 import {
 	continuePart,
@@ -1698,17 +1698,19 @@ export function currentScan(): ScanJob | null {
 
 /**
  * How long the last finished scan took, in ms, for RESCAN's question:
- * a library scan's job, not a backup's import nor a library file's open, which
- * run as jobs too and say so in their label. Null when none has finished.
+ * a library scan's job, not a backup's import (any app's, `BACKUP_LABELS`) nor a
+ * library file's open, which run as jobs too and say so in their label. Null
+ * when none has finished.
  */
 export function lastScanTook(): number | null {
 	const row = getDb()
 		.prepare(
 			`SELECT finished_at - started_at AS ms FROM scan_jobs
-			WHERE finished_at IS NOT NULL AND finished_at >= started_at AND source_label NOT IN (?, ?)
+			WHERE finished_at IS NOT NULL AND finished_at >= started_at
+				AND source_label NOT IN (${BACKUP_LABELS.map(() => '?').join(', ')}, ?)
 			ORDER BY id DESC LIMIT 1`
 		)
-		.get(BACKUP_LABEL, FILE_LABEL) as { ms: number } | undefined;
+		.get(...BACKUP_LABELS, FILE_LABEL) as { ms: number } | undefined;
 	return row ? row.ms : null;
 }
 

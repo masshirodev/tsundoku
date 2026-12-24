@@ -306,7 +306,7 @@
 		{@render webRest()}
 	{:else if id === 'library'}
 		<!-- A library file first, since it brings everything at once (doc/LIBRARY-FILE.md).
-		     Then the three backups, IMPORT A BACKUP on the one that is read today; Aniyomi and LNReader stay NOT YET until their importers land.
+		     Then the three backups, each with IMPORT A BACKUP: every app's is read.
 		     The folder and START SCAN drop below them, as the way for files. -->
 		<p>{m.start_file_body()}</p>
 		<div class="backups" data-library-file>
@@ -326,19 +326,23 @@
 				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a fixed app path -->
 				<a class="go" href={resolve('/import')} onclick={go('library')}>{m.start_import_go()}</a>
 			</div>
-			<div class="later">
+			<div>
 				<span class="tx"
-					><span class="a">{m.start_library_aniyomi_backup()}</span><span class="b">.tachibk</span
+					><span class="a">{m.start_library_aniyomi_backup()}</span><span class="b"
+						>{m.start_library_aniyomi({ path: '.tachibk' })}</span
 					></span
 				>
-				<span class="cl">{m.start_not_yet_anime()}</span>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a fixed app path -->
+				<a class="go" href={resolve('/import')} onclick={go('library')}>{m.start_import_go()}</a>
 			</div>
-			<div class="later">
+			<div>
 				<span class="tx"
-					><span class="a">{m.start_library_lnreader_backup()}</span><span class="b">.zip</span
+					><span class="a">{m.start_library_lnreader_backup()}</span><span class="b"
+						>{m.start_library_lnreader({ path: '.zip' })}</span
 					></span
 				>
-				<span class="cl">{m.start_not_yet_novels()}</span>
+				<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a fixed app path -->
+				<a class="go" href={resolve('/import')} onclick={go('library')}>{m.start_import_go()}</a>
 			</div>
 		</div>
 		<div class="folder">
@@ -727,9 +731,6 @@
 		color: var(--text-2);
 		text-align: right;
 	}
-	.holds .later {
-		opacity: 0.4;
-	}
 	.seek {
 		display: flex;
 		flex-wrap: wrap;
@@ -991,8 +992,7 @@
 		font: 400 13px/1.4 var(--font-mono);
 		color: var(--text-2);
 	}
-	.backups .go,
-	.backups .cl {
+	.backups .go {
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -1001,17 +1001,7 @@
 		font: 500 14px var(--font-mono);
 		white-space: nowrap;
 		text-decoration: none;
-	}
-	.backups .go {
 		color: var(--accent);
-	}
-	.backups .cl {
-		color: var(--text-2);
-		font-weight: 400;
-		font-size: 13px;
-	}
-	.backups .later .tx {
-		opacity: 0.4;
 	}
 	.path-row {
 		display: flex;

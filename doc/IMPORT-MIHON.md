@@ -4,7 +4,9 @@ Reads a Mihon backup in place and writes the library from it: every series in
 Mihon's library with its chapters, read state and history, plus whatever
 tsundoku's own downloader wrote into its folder. Nothing on disk is moved or
 renamed. The formats themselves are in [`IMPORT-FORMATS.md`](IMPORT-FORMATS.md);
-the other importers are listed in [`IMPORT.md`](IMPORT.md).
+the other importers are listed in [`IMPORT.md`](IMPORT.md). **An Aniyomi
+backup's manga follow every rule here exactly**, read by the same functions;
+its anime are [`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md)'s.
 
 ## Where it reads from
 
@@ -426,19 +428,20 @@ library of 166 GB took about 35 seconds:
 
 ## Code
 
-| Part                                   | File                                                                                                                                 |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| protobuf, no dependency                | `src/lib/import/protobuf.ts`                                                                                                         |
-| the backup's schema                    | `src/lib/import/mihon-backup.ts`                                                                                                     |
-| ComicInfo.xml                          | `src/lib/import/comicinfo.ts`                                                                                                        |
-| every rule above, pure                 | `src/lib/import/mihon-plan.ts`                                                                                                       |
-| CBZ reading                            | `src/lib/server/zip.ts`                                                                                                              |
-| walking the disk                       | `src/lib/server/import/mihon.ts`                                                                                                     |
-| the one writer, shared with Hentoid    | `src/lib/server/import/write.ts`                                                                                                     |
-| a folder's series once a backup knows  | `src/lib/server/import/fold.ts`, tested in `tests/fold-db.spec.ts` and `tests/devices-import-db.spec.ts`                             |
-| the job, START SCAN / RESCAN / `/scan` | `src/lib/server/import/index.ts`                                                                                                     |
-| CLI                                    | `scripts/import.ts`                                                                                                                  |
-| tests                                  | `tests/mihon-plan.spec.ts`, `tests/zip.spec.ts`, `tests/import-db.spec.ts`; fixtures synthesised by `tests/helpers/mihon-fixture.ts` |
+| Part                                   | File                                                                                                                                           |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| protobuf, no dependency                | `src/lib/import/protobuf.ts`                                                                                                                   |
+| the backup's schema                    | `src/lib/import/mihon-backup.ts`; its readers (`readManga`, `readChapter`, `readRecords`, `readCategories`, `readSources`) also read Aniyomi's |
+| Aniyomi's backup: its anime            | `src/lib/import/aniyomi-backup.ts` ([`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md))                                                                  |
+| ComicInfo.xml                          | `src/lib/import/comicinfo.ts`                                                                                                                  |
+| every rule above, pure                 | `src/lib/import/mihon-plan.ts`                                                                                                                 |
+| CBZ reading                            | `src/lib/server/zip.ts`                                                                                                                        |
+| walking the disk                       | `src/lib/server/import/mihon.ts`                                                                                                               |
+| the one writer, shared with Hentoid    | `src/lib/server/import/write.ts`                                                                                                               |
+| a folder's series once a backup knows  | `src/lib/server/import/fold.ts`, tested in `tests/fold-db.spec.ts` and `tests/devices-import-db.spec.ts`                                       |
+| the job, START SCAN / RESCAN / `/scan` | `src/lib/server/import/index.ts`                                                                                                               |
+| CLI                                    | `scripts/import.ts`                                                                                                                            |
+| tests                                  | `tests/mihon-plan.spec.ts`, `tests/zip.spec.ts`, `tests/import-db.spec.ts`; fixtures synthesised by `tests/helpers/mihon-fixture.ts`           |
 
 Real backups and downloads are copyrighted and partly explicit, and are never
 committed. The fixtures copy their shape, not their content.

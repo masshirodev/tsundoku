@@ -11,12 +11,16 @@ it reads the file before writing anything, says what it holds, and on IMPORT
 brings it in through the same writer a scan uses. The IMPORT LOG keeps every
 import and every scan.
 
-Mihon backups are read. Aniyomi and LNReader are shown as NOT YET: their
-backups are recognised and refused with a sentence (see "Limits").
+Mihon's, Aniyomi's and LNReader's backups are read: Aniyomi's manga exactly
+as Mihon's and its anime as anime series, and LNReader's novels as novels of
+their plugins.
 
 How a Mihon backup becomes series, chapters, reading and shelves is
-[`IMPORT-MIHON.md`](IMPORT-MIHON.md); this document is the page in front of
-it, the upload and the log. [`IMPORT.md`](IMPORT.md) lists every importer.
+[`IMPORT-MIHON.md`](IMPORT-MIHON.md), an Aniyomi backup's anime
+[`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md), and an LNReader backup's novels
+[`IMPORT-LNREADER.md`](IMPORT-LNREADER.md); this document is the page in front
+of them, the upload and the log. [`IMPORT.md`](IMPORT.md) lists every
+importer.
 
 ## The screens
 
@@ -48,10 +52,11 @@ apart.
 
 - **GET STARTED, step 03** (`src/lib/components/start/StartList.svelte`; on
   the empty library and on `/start`): a tsundoku library file with **OPEN A
-  FILE →**, then Mihon backup with **IMPORT A BACKUP →**, both to the same pick
-  screen, which start GET STARTED's trip (`← GET STARTED · 03 OF 07`, drawn on
-  `/import` and `/import/<id>`; [`ONBOARDING.md`](ONBOARDING.md), "The way
-  back"), Aniyomi and LNReader dimmed with **NOT YET**. Under them, FILES
+  FILE →**, then Mihon backup, Aniyomi backup and LNReader backup, each with
+  **IMPORT A BACKUP →**, all to the same pick screen, which start GET
+  STARTED's trip (`← GET STARTED · 03 OF 07`, drawn on `/import` and
+  `/import/<id>`; [`ONBOARDING.md`](ONBOARDING.md), "The way back"). Under
+  them, FILES
   INSTEAD: the library folder and **START SCAN**, for EPUBs and downloaded
   chapters. The step ticks when an import or a scan brings in a series (its
   rule: any series in the library). Done by an import, its row on `/start`
@@ -135,22 +140,23 @@ edition, so other requests run while it is read. What may arrive meanwhile:
 Nothing is written while a file is read. `readBackupFile`
 (`src/lib/server/import/backup.ts`) answers, in this order:
 
-| The file                             | The reason                                                                    |
-| ------------------------------------ | ----------------------------------------------------------------------------- |
-| empty                                | AN EMPTY FILE                                                                 |
-| a zip (`PK`)                         | A ZIP · LNREADER BACKUPS ARE NOT READ YET                                     |
-| not gzipped                          | NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS                                 |
-| gzip that does not end               | A .tachibk THAT ISN'T WHOLE (CUT OFF IN THE COPY)                             |
-| gzip that unpacks past 1000 MB       | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD                         |
-| gzip whose contents are not protobuf | ITS CONTENTS DON'T READ AS A BACKUP                                           |
-| Aniyomi's (see below)                | AN ANIYOMI BACKUP · ANIYOMI IS NOT READ YET                                   |
-| no manga and no categories           | NO LIBRARY IN IT: NOT A MIHON BACKUP                                          |
-| nothing in the app's library         | NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED |
-| a Mihon backup                       | its preview                                                                   |
+| The file                             | The reason                                                                      |
+| ------------------------------------ | ------------------------------------------------------------------------------- |
+| empty                                | AN EMPTY FILE                                                                   |
+| a zip (`PK`)                         | LNReader's: [`IMPORT-LNREADER.md`](IMPORT-LNREADER.md), "Reading the zip"       |
+| not gzipped                          | NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS                                   |
+| gzip that does not end               | A .tachibk THAT ISN'T WHOLE (CUT OFF IN THE COPY)                               |
+| gzip that unpacks past 1000 MB       | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD                           |
+| gzip whose contents are not protobuf | ITS CONTENTS DON'T READ AS A BACKUP                                             |
+| Aniyomi's (see below), holding none  | NO LIBRARY IN IT: NOT AN ANIYOMI BACKUP                                         |
+| Aniyomi's, nothing in its library    | NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED |
+| an Aniyomi backup                    | its preview                                                                     |
+| no manga and no categories           | NO LIBRARY IN IT: NOT A MIHON BACKUP                                            |
+| nothing in the app's library         | NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED   |
+| a Mihon backup                       | its preview                                                                     |
 
-The server's sentence for every refusal but the last starts with the file's
-name in capitals and ends NOTHING CHANGED (`LIBRARY.ZIP · A ZIP · LNREADER
-BACKUPS ARE NOT READ YET · NOTHING CHANGED`); NOTHING TO BRING IN is a backup
+The server's sentence for every refusal but NOTHING TO BRING IN starts with the file's
+name in capitals and ends NOTHING CHANGED (`NOTES.ZIP · A ZIP WITH NO LNREADER NOVEL IN IT · NOTHING CHANGED`); NOTHING TO BRING IN is a backup
 with an empty library, said as such. The refused row on the pick screen
 (`refusalLines`, `backup-preview.ts`) draws two lines, a heading (NOT A BACKUP
 TSUNDOKU READS, TOO LARGE TO BE A BACKUP, THE FILE DID NOT ARRIVE, or NOTHING
@@ -159,21 +165,36 @@ everywhere.
 
 The unpacked size is capped (`MAX_RAW_BYTES`, ten times the upload's 100 MB):
 the upload is foreign input, and a small gzip of zeros would otherwise inflate
-to gigabytes in the server's memory on every preview.
+to gigabytes in the server's memory on every preview. A zip's members are
+capped together by the sizes they claim, before any is inflated
+([`IMPORT-LNREADER.md`](IMPORT-LNREADER.md), "Reading the zip").
 
 ### Which app
 
 Mihon and Aniyomi both write `.tachibk`. `decodeBackup`
 (`src/lib/import/mihon-backup.ts`) reads only the top-level fields 1 (manga),
-2 (categories) and 101 (sources), so an Aniyomi backup would read as Mihon with
-its anime silently dropped. Aniyomi's `Backup` adds anime (3), anime
-categories (4) and anime sources (102, 103); Mihon's schema has none of them
-(its 100 is broken sources, 104-106 preferences and repositories). **A file
-with any of 3, 4, 102 or 103 at its top level is Aniyomi's**, and is refused
-with a sentence rather than read as Mihon. The field numbers are Aniyomi's
-published schema, not checked against a real Aniyomi backup. An Aniyomi
-backup with no anime in it at all carries none of those fields and reads as
-Mihon, which is what its manga are.
+2 (categories) and 101 (sources), so an Aniyomi backup read as Mihon's would
+lose its anime silently. Aniyomi's `Backup` adds anime (3), anime categories
+(4) and anime sources (102, 103); Mihon's schema has none of them (its 100 is
+broken sources, 104-106 preferences and repositories). **A file with any of
+3, 4, 102 or 103 at its top level is Aniyomi's** (`isAniyomi`,
+`src/lib/import/aniyomi-backup.ts`), and is read by Aniyomi's importer
+([`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md)): its manga as Mihon's are, its
+anime beside them. The field numbers are the ones the repository already
+named, not checked against a real Aniyomi backup or Aniyomi's source.
+
+**LNReader writes a zip of JSON**, told from every other file by its first
+two bytes (`PK`), and from any other zip by holding a novel member or
+`Version.json` ([`IMPORT-LNREADER.md`](IMPORT-LNREADER.md)). A library file
+(`.tsundoku`) never gets there: it is told apart on its first piece
+(`isLibraryFile`).
+
+**An Aniyomi backup with no anime in it at all** carries none of those fields,
+reads as Mihon's, and its row, its job and its log entry say MIHON. That is
+what its manga are, and nothing in such a file says otherwise: the importer
+does not guess harder. Its sentences say ANIYOMI only once anime is in it,
+and an Aniyomi file with anime and no manga is not refused as empty: the
+empty-library checks count both lists.
 
 ### Damaged series
 
@@ -185,13 +206,25 @@ result's 02 list them, REFUSED.
 ## The preview
 
 `previewBackup` (`src/lib/import/backup-preview.ts`, pure) from the file's
-plan (`planMihon`, as an import plans it) and the library's facts
-(`libraryFacts`). **It counts the file, hidden series included**: the file is
+reading and the library's facts (`libraryFacts`). **One preview serves every
+app**: each app's file is read into one shape (`BackupRead`, by `plannedOf`
+in `src/lib/server/import/backup.ts`): its planned series, as an import plans
+them (`planMihon` for Mihon's manga, `aniyomiRead` for Aniyomi's,
+`lnreaderRead` for LNReader's), each
+series' category names and the chips merged by name, the sources by the id a
+key gives, and what it leaves out. The library's facts read the key families
+the app's series are written in (`mihon:` for Mihon's; `mihon:` and `aniyomi:`
+for Aniyomi's; `lnreader:` for LNReader's), so ALREADY HERE and the same
+library hold for anime and novels too. A novel's source is its plugin, by
+`ln:<plugin id>`: installed when `novel_plugins` has it, unfailed, and found
+when an added repository lists it (`novel_listings`), whose INSTALL
+EXTENSIONS' own action takes as `ln:<plugin id>`. **It counts the file, hidden series included**: the file is
 in the hand of whoever chose it, and nothing on the preview says a series
 would be hidden.
 
 - **01 — WHAT IT HOLDS**: series and sources; up to three kinds, then WITH
-  READING with the chapters read. Below, how many are already here (by origin
+  READING with what was read in each unit, asked of the kind (`kindUnit`):
+  `12 CHAPTERS READ · 30 EPISODES WATCHED` for an Aniyomi file. Below, how many are already here (by origin
   key: a series' own, or a book's in a group, whose own key is on the book,
   [`BOOKS.md`](BOOKS.md), "Where a book's origin lives") and SEE ALL n →,
   which opens the list in place: a search, a tab per
@@ -199,11 +232,13 @@ would be hidden.
   ALREADY HERE or NO SOURCE. The list is for checking, not choosing: there are
   no per-series checkboxes.
 - **The same library**, shown when an earlier import was the same library:
-  `THE SAME MIHON LIBRARY CAME IN ON 28 OCT`, with NEW, ALREADY HERE, WITH
+  `THE SAME MIHON LIBRARY CAME IN ON 28 OCT` (the app's name: THE SAME ANIYOMI
+  LIBRARY…), with NEW, ALREADY HERE, WITH
   NEWER READING (here, with chapters the file has read that are unread here)
   and GONE FROM THE APP · STAY HERE.
 - **02 — SOURCES IT NEEDS**: each source the file names that no installed
-  extension provides, with its series. FOUND IN <repository> when an added
+  extension provides, with its series; an anime's on EXTENSIONS' anime tab, and
+  an LNReader file's plugins, said as plugins, on its novels tab. FOUND IN <repository> when an added
   repository lists it, with **INSTALL** and INSTALL ALL FOUND; otherwise NO
   REPOSITORY YOU'VE ADDED LISTS IT with ADD A REPOSITORY. A missing source
   never blocks IMPORT. The row says SKIP: NO NEW CHAPTERS rather than offering
@@ -251,9 +286,18 @@ says one exists.
 
 `startBackupImport` runs the stored file as **a scan job of one step**
 (`runQueued`, `src/lib/server/import/index.ts`), through `writeSeries`, the
-writer every importer uses, into the `Mihon` root at `<library>/Mihon`
-(whether that folder exists or not), so a backup later dropped in
-`Mihon/autobackup` finds these series by their keys.
+writer every importer uses. Its manga go into the `Mihon` root at
+`<library>/Mihon` (whether that folder exists or not), so a backup later
+dropped in `Mihon/autobackup` finds these series by their keys. **An anime
+lands where BROWSE's ADD puts one**: in its kind's storage root, found by
+name with ADD's own call (`ensureNamedRoot`), the source's kind first, so a
+series from a source set to serve films lands in `Movies` as a film, and a
+library whose `Anime` root sits elsewhere gets its anime there (`seriesRoot`
+in `backup.ts`, as `Source.rootFor`; `writeAnime`,
+`src/lib/server/engine/anime-source.ts`). **A novel lands in the `Library`
+root at tsundoku's own device folder**, as `addNovel` puts one
+(`novels/source.ts`). It is still one job, one Source and one `imports` row,
+so the band counts the whole file.
 
 - **One import or scan at a time.** An import chosen while a scan or another
   import runs waits (`waiting`), and says so on its page, on the confirm bar
@@ -302,7 +346,13 @@ LIBRARY’S OWN RECORDS COULD NOT BE READ · SEE THE SERVER’S LOG`), drawn as
   hand, all survive a second import; a series gone from the app stays. A
   title, a synopsis or a status set here is never written over; one that
   isn't follows the backup's when it says other words
-  ([`SERIES.md`](SERIES.md), "Who speaks for the source"). The writer never
+  ([`SERIES.md`](SERIES.md), "Who speaks for the source"). A file chosen
+  here says so to the writer (`Source.phoneApp`, `writeSeries`' `phoneApp`),
+  so an Aniyomi anime, whose key is `aniyomi:`, and an LNReader novel, whose
+  root is tsundoku's own device folder, speak as a Mihon manga does.
+  A scan's series are told by the writer's own rule, which this never widens:
+  the anime folders' NFOs carry `aniyomi:` keys too, and a file tsundoku wrote
+  never speaks (`tests/import-backup-apps-db.spec.ts`). The writer never
   touches a kind: it changes only by SAVE on its edit page
   (`src/lib/server/series-edit.ts`) or by the plan that moves a video's files
   (`src/lib/server/kind-switch.ts`).
@@ -310,13 +360,16 @@ LIBRARY’S OWN RECORDS COULD NOT BE READ · SEE THE SERVER’S LOG`), drawn as
   scan: a new series from a source with the switch on arrives hidden, and one
   already here is left as it is ([`BROWSE.md`](BROWSE.md), "A source's own
   switches").
-- **The library's band** follows it: `IMPORTING · MIHON BACKUP`,
+- **The library's band** follows it: `IMPORTING · MIHON BACKUP` (each app's
+  job is labelled with its app: `ANIYOMI BACKUP`, `LNREADER BACKUP`, `backupLabelOf`),
   `162 OF 384 SERIES`, the count of arrivals on NEW, and **LOG →** to the
   job's own entry in IMPORT LOG (the band knows the job:
   `/import/log?job=<id>`). A backup's job counts **series written** in
-  `scan_jobs.bytes_done`/`bytes_total` (its label, MIHON BACKUP, says so;
-  `Source.counts`), because the file is read whole before anything is written
-  and bytes would sit at 0 until the end. When it finishes with files refused,
+  `scan_jobs.bytes_done`/`bytes_total` (its label says so: the band, and
+  RESCAN's last-scan time, which leaves a backup's import out, tell every
+  app's label by `isBackupLabel` and `BACKUP_LABELS` in
+  `backup-preview.ts`; `Source.counts`), because the file is read whole before
+  anything is written and bytes would sit at 0 until the end. When it finishes with files refused,
   the band's `N FILES FAILED · SEE LOG` is the link to that entry too. The band
   and `Banner` are the library's own (`src/routes/+page.svelte`,
   `src/lib/components/chrome/Banner.svelte`).
@@ -338,6 +391,8 @@ differs:
 - **The words** (`edition` in both loads). The file stays in this browser or on
   this phone; the progress page says to keep tsundoku open; the pick screen
   offers no pairing, and the result no folder to copy Mihon's downloads into.
+  The result offers that folder for a Mihon backup alone in any edition: it
+  reads Mihon's layout, and another app's chapters came in listed, read online.
 - **Closing the tab stops it**, as a server's restart does: the next visit says
   STOPPED with what it wrote, and the same file imported again merges those and
   brings in the rest.
@@ -349,7 +404,8 @@ differs:
   after it, so its own backups read the same in both.
 
 `web/tests/import.e2e.ts` picks, previews and imports one in Chromium and
-Firefox, with every other site refused; closes the tab in the middle of 120
+Firefox, with every other site refused, and an Aniyomi and an LNReader one
+the same way; closes the tab in the middle of 120
 series; and refuses a file cut short.
 
 The result page's merged row says READING ONLY MOVED FORWARD with no count:
@@ -520,10 +576,14 @@ so they needed no migration.
 
 ## Limits
 
-- **Aniyomi and LNReader backups are not read.** They are drawn NOT YET on
-  GET STARTED's 03 and on the pick screen, and a file of either is refused by
-  name (see "Reading the file"). Their preview numbers and their download
-  folders do not exist.
+- **No app's downloads but Mihon's** come in from a folder after an import:
+  Aniyomi's episodes and LNReader's chapters come in NOT DOWNLOADED, and the
+  result page offers no folder to copy them into.
+- **Neither Aniyomi's backup nor LNReader's was ever measured.** Aniyomi's
+  numbers are the ones the repository named and a mirror of Mihon's, and
+  LNReader's names a recollection, not a real file
+  ([`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md), "Where each number comes from";
+  [`IMPORT-LNREADER.md`](IMPORT-LNREADER.md), "Where each name comes from").
 - **ADD A REPOSITORY leaves the page** for EXTENSIONS' repositories tab, and
   there is no ADD AND INSTALL in one go.
 - **There is no REPLACE**, by design: a second backup always merges.

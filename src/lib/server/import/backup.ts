@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, type FileHandle } from 'node:fs/promises';
 import { getDb } from '../db.ts';
 import { seriesHolding } from '../season-facts.ts';
 import { visibleWhere } from '../visibility.ts';
@@ -9,19 +9,41 @@ import { join } from '../fspath.ts';
 import { importArea } from '../data-dirs.ts';
 import { libraryRoot, runQueued, type Source } from './index.ts';
 import { gunzipTo } from './mihon.ts';
+import { ensureNamedRoot } from './write.ts';
+import { listZip, readMember, ZipError, type ZipMember } from '../zip.ts';
 import {
 	MAX_UNPACKED_BACKUP_BYTES,
 	readBackupLenient,
 	type MihonBackup
 } from '../../import/mihon-backup.ts';
-import { planMihon } from '../../import/mihon-plan.ts';
 import {
-	BACKUP_LABEL,
+	backupLabelOf,
+	mihonRead,
 	previewBackup,
 	type BackupApp,
 	type BackupPreview,
+	type BackupRead,
 	type LibraryFacts
 } from '../../import/backup-preview.ts';
+import type { PlannedSeries } from '../../import/plan.ts';
+import {
+	aniyomiLibrary,
+	aniyomiRead,
+	isAniyomi,
+	readAniyomiLenient,
+	type AniyomiBackup
+} from '../../import/aniyomi-backup.ts';
+import {
+	lnMemberOf,
+	lnreaderLibrary,
+	lnreaderRead,
+	readLnBackup,
+	type LnBackup
+} from '../../import/lnreader-backup.ts';
+import { keyFamily } from '../../library/downloads.ts';
+import { storageOf, type SourceFamily } from '../../library/kinds.ts';
+import { sourceKindOfKey } from '../engine/source-kind.ts';
+import { TSUNDOKU_DEVICE } from '../engine/device.ts';
 import { ProtobufError } from '../../import/protobuf.ts';
 import { LibraryFileRefused, type Refusal } from '../../library-file/refusal.ts';
 import { isLibraryFile, keep, readHolds } from '../library-file/kept.ts';
@@ -71,6 +93,8 @@ export type ImportOutcome = {
 	local?: number;
 	/** Titles of series in the file that could not be read. */
 	refused?: string[];
+	/** Titles of LNReader novels whose plugin id no key can carry: left out (doc/IMPORT-LNREADER.md). */
+	unkeyed?: string[];
 	/** Sources the file needs that no extension provided when it ran: id and the file's name for it. */
 	noSource?: { id: string; name: string }[];
 	/** Extensions installed from the preview (by name). */
@@ -167,21 +191,142 @@ export function importRow(id: number, db: Database.Database = getDb()): ImportRo
 
 // ---- reading a file ------------------------------------------------------------
 
-/** What a file is, read before anything is written. */
+/** What a file is, read before anything is written: each app's file, decoded. */
 export type Reading =
 	| { ok: true; app: 'mihon'; backup: MihonBackup; damaged: string[] }
+	| { ok: true; app: 'aniyomi'; backup: AniyomiBackup; damaged: string[] }
+	| { ok: true; app: 'lnreader'; backup: LnBackup; damaged: string[] }
 	| { ok: false; app: BackupApp | ''; reason: string };
 
 /**
- * Top-level fields only Aniyomi's backup has: its anime (3), their categories
- * (4), and their sources (102, 103), beside the manga fields it shares with
- * Mihon (1, 2, 101). Mihon's schema has none of them (its 100 is broken
- * sources, 104-106 preferences and repositories), and decodeBackup reads only
- * 1, 2 and 101, so without this an Aniyomi file would read as Mihon with its
- * anime silently dropped. Not measured against a real Aniyomi backup: none
- * was at hand (doc/IMPORT-BACKUP.md, "Which app").
+ * A file read, planned as IMPORT plans it (`BackupRead`): the one shape the
+ * preview, IMPORT and its outcome read, whichever app wrote the file.
+ * `leaveOut`: the categories left out on the preview, by name.
  */
-const ANIYOMI_FIELDS = [3, 4, 102, 103];
+export function plannedOf(
+	reading: Extract<Reading, { ok: true }>,
+	now: number,
+	leaveOut: ReadonlySet<string> = new Set(),
+	db: Database.Database = getDb()
+): BackupRead {
+	switch (reading.app) {
+		case 'mihon':
+			return mihonRead(reading.backup, reading.damaged, now, leaveOut);
+		case 'aniyomi':
+			return aniyomiRead(reading.backup, reading.damaged, now, leaveOut);
+		case 'lnreader':
+			return lnreaderRead(reading.backup, reading.damaged, pluginNamesOf(db), now, leaveOut);
+	}
+}
+
+/**
+ * A plugin's name by its id, for a novel's `source:` tag and the preview: the
+ * installed plugin's (`novel_plugins`), else what an added repository lists it
+ * as (`novel_listings`). A plugin neither knows is named by its id
+ * (`lnreaderRead`).
+ */
+function pluginNamesOf(db: Database.Database): Map<string, string> {
+	const names = new Map<string, string>();
+	for (const r of db
+		.prepare(
+			`SELECT l.plugin, l.listing FROM novel_listings l JOIN novel_repos r ON r.id = l.repo_id
+			ORDER BY r.failed_at IS NOT NULL DESC, r.id DESC`
+		)
+		.all() as { plugin: string; listing: string }[]) {
+		try {
+			const name = (JSON.parse(r.listing) as { name?: unknown }).name;
+			if (typeof name === 'string' && name) names.set(r.plugin, name);
+		} catch {
+			// A listing that doesn't parse names nothing.
+		}
+	}
+	for (const r of db.prepare(`SELECT id, name FROM novel_plugins`).all() as {
+		id: string;
+		name: string;
+	}[])
+		if (r.name) names.set(r.id, r.name);
+	return names;
+}
+
+/**
+ * The bytes already held, as the handle `listZip` and `readMember` read
+ * (`read` at a position, and `stat`). Not a second handle on the upload's
+ * file: CANCEL may delete it meanwhile, and a file still open can't be removed
+ * everywhere (`dropUpload`). The bytes are whole in memory already, under the
+ * upload's 100 MB.
+ */
+function bytesHandle(bytes: Uint8Array): FileHandle {
+	const handle = {
+		read: async (buf: Uint8Array, offset: number, length: number, position: number) => {
+			const part = bytes.subarray(position, Math.min(bytes.length, position + length));
+			buf.set(part, offset);
+			return { bytesRead: part.length, buffer: buf };
+		},
+		stat: async () => ({ size: bytes.length })
+	};
+	return handle as unknown as FileHandle;
+}
+
+const decoder = new TextDecoder('utf-8');
+
+/**
+ * A zip, read as LNReader's backup (doc/IMPORT-LNREADER.md): its members found
+ * by base name, the ones it reads capped together before any is inflated, and
+ * each novel read on its own. `notOne` words a refusal as every other is.
+ */
+async function readLnZip(
+	bytes: Uint8Array,
+	maxRaw: number,
+	notOne: (why: string, app?: BackupApp | '') => Reading
+): Promise<Reading> {
+	const fh = bytesHandle(bytes);
+	let members: ZipMember[];
+	try {
+		members = await listZip(fh, bytes.length);
+	} catch (e) {
+		// ZIP64 among them: a refusal with a sentence, never a crash.
+		if (e instanceof ZipError) return notOne('A ZIP THAT DOESN’T READ');
+		throw e;
+	}
+	const wanted = members.filter((m) => {
+		const part = lnMemberOf(m.name);
+		return part === 'novel' || part === 'category';
+	});
+	const novels = wanted.filter((m) => lnMemberOf(m.name) === 'novel');
+	// A CBZ, an EPUB or any other zip chosen by mistake: no novel, and no
+	// Version.json to say it is a backup of an empty library.
+	if (novels.length === 0 && !members.some((m) => lnMemberOf(m.name) === 'version'))
+		return notOne('A ZIP WITH NO LNREADER NOVEL IN IT');
+	// zip.ts caps each member at its own claimed size; many small members each
+	// claiming a lot still add up, so the ones read are capped together, as
+	// the gzip's limit caps a .tachibk.
+	const claimed = wanted.reduce((a, m) => a + m.size, 0);
+	if (claimed > maxRaw)
+		return notOne(
+			`IT UNPACKS TO MORE THAN THE ${maxRaw / 1024 / 1024} MB A BACKUP MAY HOLD`,
+			'lnreader'
+		);
+	const texts: { name: string; text: string }[] = [];
+	const unread: string[] = [];
+	for (const m of wanted) {
+		try {
+			texts.push({ name: m.name, text: decoder.decode(await readMember(fh, m)) });
+		} catch (e) {
+			if (!(e instanceof ZipError)) throw e;
+			// A novel whose bytes don't inflate is refused untitled; its name is inside them.
+			if (lnMemberOf(m.name) === 'novel') unread.push('');
+		}
+	}
+	const { backup, damaged } = readLnBackup(texts);
+	const { library, browsed } = lnreaderLibrary(backup);
+	if (library === 0)
+		return {
+			ok: false,
+			app: 'lnreader',
+			reason: `NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+		};
+	return { ok: true, app: 'lnreader', backup, damaged: [...damaged, ...unread] };
+}
 
 /** Mihon names its backups `app.mihon_2026-11-02_03-14.tachibk`: when it was made. */
 export function madeAtOf(name: string): number | null {
@@ -206,9 +351,8 @@ export async function readBackupFile(
 		reason: `${upper} · ${why} · NOTHING CHANGED`
 	});
 	if (bytes.length === 0) return notOne('AN EMPTY FILE');
-	// A zip: what LNReader writes. Its importer isn't built.
-	if (bytes[0] === 0x50 && bytes[1] === 0x4b)
-		return notOne('A ZIP · LNREADER BACKUPS ARE NOT READ YET', 'lnreader');
+	// A zip: what LNReader writes.
+	if (bytes[0] === 0x50 && bytes[1] === 0x4b) return readLnZip(bytes, maxRaw, notOne);
 	if (bytes[0] !== 0x1f || bytes[1] !== 0x8b)
 		return notOne('NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS');
 	let raw: Uint8Array;
@@ -229,8 +373,28 @@ export async function readBackupFile(
 		if (e instanceof ProtobufError) return notOne('ITS CONTENTS DON’T READ AS A BACKUP');
 		throw e;
 	}
-	if (ANIYOMI_FIELDS.some((f) => read.fields.has(f)))
-		return notOne('AN ANIYOMI BACKUP · ANIYOMI IS NOT READ YET', 'aniyomi');
+	// Any of Aniyomi's own top-level fields: its anime would otherwise be
+	// dropped by a read as Mihon's (doc/IMPORT-BACKUP.md, "Which app").
+	if (isAniyomi(read.fields)) {
+		const ani = readAniyomiLenient(raw, read);
+		const b = ani.backup;
+		if (
+			b.manga.manga.length === 0 &&
+			b.manga.categories.length === 0 &&
+			b.anime.length === 0 &&
+			b.animeCategories.length === 0 &&
+			ani.damaged.length === 0
+		)
+			return notOne('NO LIBRARY IN IT: NOT AN ANIYOMI BACKUP');
+		const { library, browsed } = aniyomiLibrary(b);
+		if (library === 0)
+			return {
+				ok: false,
+				app: 'aniyomi',
+				reason: `NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+			};
+		return { ok: true, app: 'aniyomi', backup: b, damaged: ani.damaged };
+	}
 	const { backup, damaged } = read;
 	if (backup.manga.length === 0 && backup.categories.length === 0 && damaged.length === 0)
 		return notOne('NO LIBRARY IN IT: NOT A MIHON BACKUP');
@@ -424,7 +588,7 @@ async function finish(token: string, u: Upload, now: number): Promise<ChunkAnswe
 				u.origin,
 				r.ok ? 'read' : 'refused',
 				r.ok ? '' : r.reason,
-				r.ok ? planMihon(r.backup, [], now).series.length : 0
+				r.ok ? plannedOf(r, now).series.length : 0
 			).lastInsertRowid
 	);
 	if (!r.ok) {
@@ -514,7 +678,11 @@ function clearStale(db: Database.Database, now: number): void {
 /** The stored file read again: a preview is cheap next to an import. */
 async function readStored(row: ImportRow): Promise<Reading> {
 	if (!row.stored || !existsSync(row.stored))
-		return { ok: false, app: 'mihon', reason: 'THE FILE IS GONE · CHOOSE IT AGAIN' };
+		return {
+			ok: false,
+			app: row.app === 'tsundoku' ? '' : row.app,
+			reason: 'THE FILE IS GONE · CHOOSE IT AGAIN'
+		};
 	return readBackupFile(new Uint8Array(await readFile(row.stored)), row.fileName);
 }
 
@@ -541,6 +709,13 @@ export function shelfNames(db: Database.Database, reveal: boolean): string[] {
  * off, a hidden series is neither ALREADY HERE nor GONE, and a shelf only such
  * series are on isn't here, so nothing on the preview says one exists.
  */
+/** The key families an app's file brings series in: Aniyomi's manga are Mihon's. */
+const FAMILIES: Record<BackupApp, SourceFamily[]> = {
+	mihon: ['mihon'],
+	aniyomi: ['mihon', 'aniyomi'],
+	lnreader: ['lnreader']
+};
+
 export function libraryFacts(
 	app: BackupApp,
 	exceptImport: number,
@@ -550,16 +725,21 @@ export function libraryFacts(
 	const here = new Map<string, Set<string>>();
 	// A series by its key, and a book of a group by its own (`entry_origins`):
 	// a group has no key, and each book is the manga it was at its source.
+	// The families the app's series are keyed in: an anime from Aniyomi is
+	// `aniyomi:`, a novel from LNReader `lnreader:`, and Aniyomi's manga are Mihon's.
+	const families = FAMILIES[app];
+	const ofFamily = (col: string) =>
+		`(${families.map((f) => `substr(${col}, 1, ${f.length + 1}) = '${f}:'`).join(' OR ')})`;
 	const rows = db
 		.prepare(
 			`SELECT s.origin_key AS k, e.source_url AS u FROM series s JOIN roots r ON r.id = s.root_id
 			LEFT JOIN entries e ON e.series_id = s.id AND e.read_at IS NOT NULL
-			WHERE s.origin_key LIKE 'mihon:%' AND ${visibleWhere(reveal)}
+			WHERE ${ofFamily('s.origin_key')} AND ${visibleWhere(reveal)}
 			UNION ALL
 			SELECT eo.origin_key, CASE WHEN e.read_at IS NOT NULL THEN e.source_url END
 			FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
 			JOIN series s ON s.id = e.series_id JOIN roots r ON r.id = s.root_id
-			WHERE eo.origin_key LIKE 'mihon:%' AND ${visibleWhere(reveal)}`
+			WHERE ${ofFamily('eo.origin_key')} AND ${visibleWhere(reveal)}`
 		)
 		.all() as { k: string; u: string | null }[];
 	for (const r of rows) {
@@ -568,15 +748,22 @@ export function libraryFacts(
 		here.set(r.k, set);
 	}
 	const shelves = new Set(shelfNames(db, reveal));
-	const installed = new Set(
-		(
+	// An extension's sources by their number; an LNReader plugin as `ln:<id>`,
+	// the id a novel's key gives (`sourceIdOf`), installed as an extension is:
+	// loaded, not failed.
+	const installed = new Set([
+		...(
 			db
 				.prepare(
 					`SELECT s.id FROM engine_sources s JOIN engine_extensions e ON e.pkg = s.pkg WHERE e.failed = ''`
 				)
 				.all() as { id: string }[]
-		).map((r) => r.id)
-	);
+		).map((r) => r.id),
+		...(families.includes('lnreader')
+			? (db.prepare(`SELECT id FROM novel_plugins WHERE failed = ''`).all() as { id: string }[])
+			: []
+		).map((r) => `ln:${r.id}`)
+	]);
 	// What an added repository lists, read as EXTENSIONS reads it (engine_listings).
 	const listings = (
 		db
@@ -589,6 +776,18 @@ export function libraryFacts(
 		const l = JSON.parse(r.listing) as { pkg: string; name: string; sources: { id: string }[] };
 		return { pkg: l.pkg, name: l.name, repo: r.repo, sources: l.sources.map((x) => x.id) };
 	});
+	// A plugin an added repository lists: EXTENSIONS' INSTALL takes it as
+	// `ln:<id>` (`pluginOf`, browse/extensions/select.server.ts).
+	if (families.includes('lnreader'))
+		for (const r of db
+			.prepare(
+				`SELECT l.listing, r.name AS repo FROM novel_listings l JOIN novel_repos r ON r.id = l.repo_id
+				ORDER BY r.failed_at IS NOT NULL, r.id`
+			)
+			.all() as { listing: string; repo: string }[]) {
+			const l = JSON.parse(r.listing) as { id: string; name: string };
+			listings.push({ pkg: `ln:${l.id}`, name: l.name, repo: r.repo, sources: [`ln:${l.id}`] });
+		}
 	const earlier = (
 		db
 			.prepare(
@@ -633,16 +832,10 @@ export async function previewImport(
 	if (row.state === 'refused') return { ok: false, row, reason: row.refusal };
 	const r = await readStored(row);
 	if (!r.ok) return { ok: false, row, reason: r.reason };
-	const plan = planMihon(r.backup, [], now);
 	return {
 		ok: true,
 		row,
-		preview: previewBackup(
-			r.backup,
-			plan,
-			libraryFacts('mihon', row.id, getDb(), reveal),
-			r.damaged
-		)
+		preview: previewBackup(plannedOf(r, now), libraryFacts(r.app, row.id, getDb(), reveal))
 	};
 }
 
@@ -692,6 +885,31 @@ export async function startBackupImport(
 /** Why an IMPORT that threw before its run failed; the error itself is in the server's log. */
 export const COULD_NOT_START = 'THE LIBRARY’S OWN RECORDS COULD NOT BE READ · SEE THE SERVER’S LOG';
 
+/**
+ * Where a backup's series lands, found as ADD finds it, by its own call: a
+ * manga in the Source's own root (`Mihon`); an anime in its kind's storage
+ * root by name, the source's kind first, as `writeAnime` does
+ * (engine/anime-source.ts), so a films source's entry is the Movies root's; a
+ * novel in the `Library` root at tsundoku's own device folder, as `addNovel`
+ * does (novels/source.ts, `novelRoot`). A library whose `Anime` root sits
+ * elsewhere gets its anime there.
+ */
+function seriesRoot(db: Database.Database, s: PlannedSeries): number | null {
+	const family = keyFamily(s.originKey);
+	if (family === 'aniyomi') {
+		const st = storageOf(sourceKindOfKey(s.originKey, db) ?? s.kind);
+		return ensureNamedRoot(db, st.folder, join(libraryRoot(), st.folder), false);
+	}
+	if (family === 'lnreader')
+		return ensureNamedRoot(
+			db,
+			'Library',
+			join(libraryRoot(), 'devices', TSUNDOKU_DEVICE, 'Library'),
+			false
+		);
+	return null;
+}
+
 function queueBackupImport(
 	id: number,
 	row: NonNullable<ReturnType<typeof importRow>>,
@@ -701,7 +919,6 @@ function queueBackupImport(
 	covers: boolean | undefined
 ): { started: true } {
 	const db = getDb();
-	const backup = reading.backup;
 	set(
 		`UPDATE imports SET state = 'running', started_at = ?, outcome = ? WHERE id = ?`,
 		Date.now(),
@@ -711,25 +928,32 @@ function queueBackupImport(
 	const shelves = new Set<string>();
 	let rated = 0;
 	let done = 0;
-	const installedAtStart = libraryFacts('mihon', id, db).installed;
+	const installedAtStart = libraryFacts(reading.app, id, db).installed;
+	// What the outcome says it left out does not depend on when it is planned;
+	// the series IMPORT writes are planned at the run's own time, below.
+	const read = plannedOf(reading, Date.now(), leaveOut);
 	const source: Source = {
 		name: 'Mihon',
-		label: BACKUP_LABEL,
+		label: backupLabelOf(reading.app),
 		device: null,
 		// The root a `Mihon/` folder's backup writes to, whether the folder
 		// exists or not: one Mihon root, so a later scan of a backup dropped
-		// there finds these series by their keys.
+		// there finds these series by their keys. An anime or a novel lands
+		// where ADD puts one (`seriesRoot`).
 		root: join(library, 'Mihon'),
 		mihonRootAt: join(library, 'Mihon'),
+		rootFor: seriesRoot,
+		// Another app's file: its words speak for the source (doc/SERIES.md).
+		phoneApp: true,
 		hidden: false,
 		markMissing: false,
 		// Progress counts series written, not bytes: the file is read whole first.
 		counts: 'series',
 		bytes: async () => 0,
 		plan: async (_progress, now) => {
-			const plan = planMihon(backup, [], now, leaveOut);
+			const plan = plannedOf(reading, now, leaveOut);
 			db.prepare(`UPDATE imports SET series_total = ? WHERE id = ?`).run(plan.series.length, id);
-			return { series: plan.series, skipped: plan.skipped, backup: row.stored };
+			return { series: plan.series, skipped: plan.browsed, backup: row.stored };
 		},
 		started: (d, jobId) =>
 			d
@@ -750,17 +974,15 @@ function queueBackupImport(
 			d.prepare(`UPDATE imports SET series_done = ? WHERE id = ?`).run(done, id);
 		}
 	};
-	const keys = new Set(backup.manga.map((m) => m.source));
 	const outcome = (): ImportOutcome => ({
 		leftOut: [...leaveOut],
 		shelves: [...shelves],
 		rated,
-		browsed: backup.manga.filter((m) => !m.favorite && m.source !== '0').length,
-		local: backup.manga.filter((m) => m.source === '0').length,
-		refused: reading.damaged,
-		noSource: [...keys]
-			.filter((k) => k !== '0' && !installedAtStart.has(k))
-			.map((k) => ({ id: k, name: backup.sources.get(k) ?? `Source ${k}` }))
+		browsed: read.browsed,
+		local: read.local,
+		refused: read.damaged,
+		...(read.unkeyed.length > 0 ? { unkeyed: read.unkeyed } : {}),
+		noSource: read.sourcesNamed.filter((s) => !installedAtStart.has(s.id))
 	});
 	void runQueued(source, {
 		covers,
