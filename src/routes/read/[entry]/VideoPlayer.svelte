@@ -1069,17 +1069,22 @@
 			const h = new HlsClass(hlsConfig(at, __WEB_EDITION__));
 			hls = h;
 			h.on(HlsClass.Events.ERROR, (_e, d) => {
-				if (!d.fatal) return;
+				if (hls !== h) return;
 				// A track's copy that fails (the workstation out of reach, a full
 				// disk, a track this browser cannot decode) leaves the file, which is
 				// right here, as it is at the same second: its own track beats
 				// dropping the download for the source. The file failing is `fail`'s.
-				if (copy) {
+				// A 502 is the server's word for a copy whose ffmpeg failed, and is
+				// taken on the first ask: hls.js would ask each piece again for half
+				// a minute, and a playing player's stall clock (15 s) would drop the
+				// download for the source first. A 503 (not written yet) is left to
+				// hls.js's own asking again.
+				if (copy && (d.fatal || d.response?.code === 502)) {
 					copyRefused = true;
 					void attach(position());
 					return;
 				}
-				fail();
+				if (d.fatal) fail();
 			});
 			h.on(HlsClass.Events.AUDIO_TRACKS_UPDATED, () => pickAudio());
 			h.loadSource(src);

@@ -1420,7 +1420,9 @@ pure parts in `src/lib/library/anime-files.ts`).
     SIGINT, `sveltekit:shutdown`). A seek past what is written does not
     stop it, nor does another track asked for (two tabs, two tracks).
     ffmpeg failing (a full disk) fails the copy whole: its pieces go, and its
-    asks answer 502. What a crash left in `repack/` goes at the first copy
+    pieces and its init answer 502 (its playlist still answers, from the key
+    frames) until it has gone two minutes unasked; an ask after that starts
+    a new ffmpeg. What a crash left in `repack/` goes at the first copy
     after a start, never at import.
   - **Every route asks the guard** (`seenEntryOr404`, then the episode row),
     pieces included, and reads its parameters by fixed patterns before any
@@ -1439,11 +1441,17 @@ pure parts in `src/lib/library/anime-files.ts`).
     without the mark plays as it is, its tracks only chosen. The bar's
     label and the AUDIO row name the track heard.
   - **A copy that fails leaves the file as it is**, at the same second, and
-    its own track is named from then on: hls.js giving up on the copy (the
-    workstation out of reach, a full disk, a track this browser cannot
-    decode) is not the file failing, and the file is right there. A track
-    picked by hand tries its copy again. The file failing is what it always
-    was (TRY AGAIN streams).
+    its own track is named from then on: the copy failing (the workstation
+    out of reach, a full disk, a track this browser cannot decode) is not
+    the file failing, and the file is right there. A 502 on any of the
+    copy's asks, the server's word for a copy whose ffmpeg failed, is taken
+    at once: hls.js would ask each piece again for about half a minute, and
+    a playing player's stall clock (15 s) would drop the download for the
+    source first (measured: the file asked again 105 to 110 ms after the
+    copy's playlist, and the source never asked). A 503, a piece not written yet, is left to
+    hls.js's asking again; anything else counts once hls.js gives up. A
+    track picked by hand tries its copy again. The file failing is what it
+    always was (TRY AGAIN streams).
   - **Offline the file plays as it is**, whatever the choice: a device keeps
     the file and the answer naming it ("Offline"), and only the workstation
     makes a copy. The label and the row name the file's own track, and no
@@ -1859,8 +1867,8 @@ the fixture clip).
   it is (nothing is converted), so it fails in the player as it would in the
   file, and the file plays with its own track.
 - **A downloaded file's track copy was measured on this repository's
-  disk only**: a 1.1 GB file's copy reached 20 minutes in 1 to 4 s on an
-  NVMe. A library on a spinning disk reads the file and writes the copy on
+  disk only**: a 1.1 GB file's copy reached 20 minutes in 1 to 4 s on this
+  repository's WSL2 virtual disk, the page cache possibly warm. A library on a spinning disk reads the file and writes the copy on
   it at once, and nothing has measured how long a start far into an episode
   waits there: past hls.js's 10 s a piece is asked again, and the player's
   stall clock (15 s) may move on before it comes. The copy's paths are built with

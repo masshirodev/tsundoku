@@ -696,4 +696,63 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		await press(page);
 		expect(tone(await heard(page))).toBe('JA');
 	});
+
+	test('a copy whose pieces fail while the episode plays leaves the file at once, never the source', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'JA' }
+		});
+		expect(put.ok()).toBe(true);
+		const fresh: string[] = [];
+		const asks: { at: number; path: string }[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			asks.push({ at: Date.now(), path: u.pathname });
+			if (u.pathname.endsWith('/videos') && u.searchParams.has('fresh')) fresh.push(u.href);
+		});
+		await page.goto(`/read/${first}?t=4`);
+		await playingFrom(page);
+		await press(page);
+		expect((await state(page)).src).toBe(fileOf(first));
+
+		// The copy's playlist is the workstation's; its ffmpeg failed, so every
+		// piece, the init with them, answers what the server answers then.
+		let refused = 0;
+		const fails = (route: import('@playwright/test').Route) => {
+			refused++;
+			return route.fulfill({ status: 502, body: 'the copy failed' });
+		};
+		await page.route(`**/api/anime/file/${first}/audio/1/*.m4s`, fails);
+		await page.route(`**/api/anime/file/${first}/audio/1/*.init.mp4`, fails);
+
+		// EN picked while the picture moves: no pause, so a stall would count.
+		await landing(page);
+		const at = (await state(page)).at;
+		await pick(page, 'English');
+		await expect.poll(async () => (await state(page)).src, { timeout: 10_000 }).toBe(fileOf(first));
+		expect(refused).toBeGreaterThan(0);
+		// From the copy's playlist to the file asked again: well inside the
+		// stall clock's 15 s, on the first refused ask.
+		const copyAsked = asks.find((a) => a.path === copyOf(first, 1))!.at;
+		const back =
+			asks.find((a) => a.path === `/api/anime/file/${first}` && a.at >= copyAsked)!.at - copyAsked;
+		expect(back).toBeLessThan(5_000);
+		const where = await landed(page);
+		expect(where - at).toBeGreaterThanOrEqual(-0.25);
+		expect(where - at).toBeLessThan(2);
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		expect(tone(await heard(page))).toBe('JA');
+		// Past the stall clock, the download is still what plays: the source
+		// was never asked afresh.
+		await page.waitForTimeout(Math.max(0, 16_000 - (Date.now() - copyAsked)));
+		expect((await state(page)).src).toBe(fileOf(first));
+		expect((await state(page)).paused).toBe(false);
+		expect(fresh).toEqual([]);
+		test.info().annotations.push({
+			type: 'measured',
+			description: `the file asked again ${back} ms after the copy's playlist, ${refused} refused asks, at ${where.toFixed(3)} s for ${at.toFixed(3)} s`
+		});
+	});
 });
