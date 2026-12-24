@@ -2033,4 +2033,84 @@ test.describe('a one-line chapter in SCROLL', () => {
 		await expect(kept).toHaveAttribute('inert', '');
 		expect(await kept.evaluate((k) => k.querySelectorAll('[data-b], [id], .mk').length)).toBe(0);
 	});
+
+	/**
+	 * Into it: the column ends with the next chapter, so a chapter this short
+	 * stood low on the screen with the page scrolled to its end, its start never
+	 * passing the middle, and the crossing never came. The room under it is a
+	 * screen, so the reader's own scroll carries its start past the middle, the
+	 * crossing keeps its line where it was, and the line can go on to the top.
+	 */
+	test('into it from the chapter before, its start crosses the middle, and its line reaches the top', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		// Taller than the project's screen: as the crossing scrolls, what stands
+		// under the line without the room (END, the crossed chapter's copy, the
+		// flow's margin) is some 650 px, so only a screen taller than about
+		// 1300 px shows whether the room is there at that moment. Before the
+		// chapter is opened, so it is laid out for this screen.
+		await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+		await middle(page);
+		await page.getByRole('button', { name: /^PAGED · / }).click();
+		await page.getByRole('radio', { name: 'SCROLL' }).click();
+		await page.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.text-reader')).toHaveClass(/scroll/);
+		// The Interlude's entry, read off its row, for the URL the crossing writes.
+		await middle(page);
+		await page.getByRole('button', { name: 'CONTENTS' }).click();
+		const sheet = page.locator('.contents');
+		const earlier = sheet.getByRole('button', { name: /↑ 1 – / });
+		if (await earlier.count()) await earlier.click();
+		const rowOf = (label: string) =>
+			sheet
+				.locator('li.entry')
+				.filter({ has: page.locator('.t').getByText(label, { exact: true }) });
+		const interlude = (await rowOf('Vol. 3').getAttribute('id'))!.replace(/^entry-/, '');
+		await sheet.getByRole('button', { name: 'Close contents' }).click();
+		await expect(sheet).toHaveCount(0);
+		await openFromContents(page, 'Vol. 2');
+		await expect(page.locator('.blocks.next > *')).toHaveText(['Interlude']);
+		const lastOfBefore = await page
+			.locator('.blocks:not(.next) > *')
+			.last()
+			.evaluate((b) => b.textContent ?? '');
+		const before = chapterOf(page.url());
+		expect(before).not.toBe(`/read/${interlude}`);
+
+		const crossing = await crossOnce(page);
+		expect(crossing.heading).toBe('Interlude');
+		// Reached from below the middle by a scroll, not opened at the margin.
+		expect(crossing.firstBefore).toBeGreaterThan(200);
+		// The crossing's own scroll keeps the line where it crossed: it has the
+		// room under it at that moment too, before the chapter after it loads.
+		expect(Math.abs(crossing.firstAfter - (crossing.firstBefore - 10))).toBeLessThanOrEqual(3);
+		const kept = page.locator('.kept');
+		await expect(kept.locator('.sband')).toHaveCount(1);
+		expect(await kept.locator('.kept-text > *').last().textContent()).toBe(lastOfBefore);
+		await expect.poll(() => chapterOf(page.url())).toBe(`/read/${interlude}`);
+
+		// On, the reader's own way, until its line is at the top of the page. The
+		// chapter after it is long, and its start passes the middle on the way,
+		// so that crossing comes too: the line stays where the scroll put it,
+		// kept above the chapter after it, as any chapter's end is.
+		const after = await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			const line = () =>
+				[...n.querySelectorAll<HTMLElement>('.blocks:not(.next) > *, .kept-text > *')].find(
+					(b) => b.textContent === 'Interlude'
+				)!;
+			const head = () => n.querySelector<HTMLElement>('.blocks:not(.next) > *')?.textContent;
+			n.scrollTop += line().getBoundingClientRect().top - n.getBoundingClientRect().top;
+			for (let i = 0; i < 240 && head() === 'Interlude'; i++) await frame();
+			await frame();
+			await frame();
+			return {
+				top: line().getBoundingClientRect().top - n.getBoundingClientRect().top,
+				heading: head()
+			};
+		});
+		expect(after.heading).toBe('Chapter 4: Vol. 4');
+		expect(Math.abs(after.top)).toBeLessThanOrEqual(1);
+	});
 });

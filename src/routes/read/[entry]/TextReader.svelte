@@ -3844,6 +3844,19 @@
 	.volume-room {
 		height: 100dvh;
 	}
+	/*
+	 * The next chapter is the column's end, so one shorter than the screen
+	 * would stand low with the page scrolled as far as it goes: a screen of room
+	 * under its start, as the next volume has, lets it cross the middle and its
+	 * first line reach the top. Keyed on what the column holds, not on
+	 * `nextChapter`: a crossing empties that at once, and its own scroll, which
+	 * keeps the line where it crossed, needs the room under it then, while the
+	 * crossed chapter's copy is still here and the chapter after it loads.
+	 * Empty (that chapter can't be read offline), there is nothing to make room for.
+	 */
+	.blocks.next:not(:empty) {
+		min-height: 100dvh;
+	}
 	.sband .rule {
 		height: 1px;
 		background: var(--pl1);
