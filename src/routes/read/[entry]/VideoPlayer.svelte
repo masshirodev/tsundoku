@@ -64,6 +64,8 @@
 		startTracks,
 		deviceDecodes,
 		burnOf,
+		cannotPlay,
+		cannotLine,
 		whatPlays,
 		type Decodes,
 		type FileHolds,
@@ -690,6 +692,11 @@
 	 * device's answers, and a subtitle track that is pictures chosen, drawn
 	 * into a converted copy (doc/ANIME.md, "A subtitle track drawn as pictures").
 	 */
+	/**
+	 * What this browser cannot play of the kept file on, where nothing can make
+	 * a copy (a tab): said in the band over the picture (`cannotPlay`).
+	 */
+	const cannot = $derived(quality ? cannotPlay(quality, decodesOf(quality)) : null);
 	const playsNow = (q: Quality) =>
 		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q), burnOf(q, subLang));
 	/**
@@ -3509,6 +3516,13 @@
 				<div class="mut">
 					{__WEB_EDITION__ ? m.words_loaded_plays() : m.player_screen_cached_plays()}
 				</div>
+			</div>
+		{:else if cannot}
+			<!-- What this browser cannot play of a kept file no copy can mend (a tab),
+			     in the band the offline line uses (doc/ANIME.md, "In a tab and on THIS
+			     PHONE"): over the picture it is about, for as long as it plays. -->
+			<div class="offband" data-cannot={cannot}>
+				<div>{cannotLine(cannot)}</div>
 			</div>
 		{/if}
 

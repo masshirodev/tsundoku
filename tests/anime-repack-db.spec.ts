@@ -541,6 +541,31 @@ describe('a downloaded file’s answer', () => {
 		expect(repack.repackCopies()).toEqual([]);
 	});
 
+	it('names no copy, no lower picture and no drawn track where nothing makes one', () => {
+		const codecs = {
+			type: 'video/x-matroska',
+			video: 'vp09.01.20.08',
+			audio: [
+				{ codec: 'ac-3', channels: 2 },
+				{ codec: 'opus', channels: 1 }
+			],
+			drawn: [1]
+		};
+		expect(streams.holdsOf(ac3Opus, codecs, 320, 240, false)).toEqual({
+			type: 'video/x-matroska',
+			video: 'vp09.01.20.08',
+			audio: [
+				{ codec: 'ac-3', channels: 2, copy: null, aac: null },
+				{ codec: 'opus', channels: 1, copy: null, aac: null }
+			]
+		});
+		// The same file where ffmpeg runs: every address, the picture, the drawn track.
+		const made = streams.holdsOf(ac3Opus, codecs, 320, 240, true);
+		expect(made.audio.every((a) => a.copy && a.aac)).toBe(true);
+		expect(made.pictures?.map((p) => p.height)).toEqual([240]);
+		expect(made.burns).toEqual([1]);
+	});
+
 	it('says what a one-track file holds, and an MP4’s H.264 and AAC by their profile and level', async () => {
 		const lone = (await streams.episodeStreams(ac3One, false))!.servers[0].qualities[0];
 		expect(lone.audio).toEqual([]);
@@ -639,8 +664,19 @@ describe('a downloaded file’s answer', () => {
 		const q = (await streams.episodeStreams(two, false))!.servers[0].qualities[0];
 		expect(q.audio).toEqual([]);
 		expect('fileTrack' in q).toBe(false);
-		// Nothing read of the file, so nothing to decide on: it plays as it is.
-		expect('holds' in q).toBe(false);
+		// What it holds, read by mediabunny, with no copy's address, no lower
+		// picture and no drawn track: it plays as it is, and the player says
+		// what this browser cannot play of it.
+		expect(q.holds).toMatchObject({
+			type: 'video/x-matroska',
+			video: expect.stringMatching(/^vp09\./)
+		});
+		expect(q.holds?.audio.map((a) => [a.codec, a.copy, a.aac])).toEqual([
+			['opus', null, null],
+			['opus', null, null]
+		]);
+		expect(q.holds?.pictures).toBeUndefined();
+		expect(q.holds?.burns).toBeUndefined();
 		expect((await askAac(two, '1')).status).toBe(404);
 		on.edition = 'self';
 		const playlist = await (await ask(two, '1')).text();

@@ -40,6 +40,8 @@ import {
 	playsAs,
 	burnOf,
 	burnedSrc,
+	cannotPlay,
+	cannotLine,
 	deviceDecodes,
 	type Decodes,
 	type FileHolds,
@@ -1176,6 +1178,74 @@ describe('how a downloaded file plays on this device', () => {
 				hls: false,
 				heard: 'JA'
 			});
+		});
+	});
+
+	describe('a kept file in a tab, where nothing makes a copy', () => {
+		/** What a tab's answer holds: the same codecs, no copy's address. */
+		const tabHolds: FileHolds = {
+			...holds,
+			audio: holds.audio.map((a) => ({ ...a, copy: null, aac: null }))
+		};
+		const kept = { kind: 'file' as const, src: FILE, audio: [], holds: tabHolds };
+		const hevc = device([false, [false, true]], [false, [false, true]]);
+
+		it('plays the file as it is, whatever the device says: no address, no copy', () => {
+			const lone = { ...kept, holds: { ...tabHolds, audio: [tabHolds.audio[0]] } };
+			for (const q of [kept, lone])
+				for (const d of [all, noAc3, hevc, { ...noAc3, copy: { ...noAc3.copy, aac: true } }]) {
+					const p = playsAs(q, null, true, d);
+					expect([p.src, p.hls], JSON.stringify(d)).toEqual([FILE, false]);
+				}
+		});
+
+		it('says what this browser cannot play of it: its picture, its sound, both, or nothing', () => {
+			const rows: [string, Parameters<typeof cannotPlay>[0], Decodes | null, string | null][] = [
+				['plays both', kept, all, null],
+				[
+					'the picture refused',
+					kept,
+					device([false, [true, true]], [false, [true, true]]),
+					'picture'
+				],
+				['its sound refused', kept, noAc3, 'sound'],
+				['both refused', kept, hevc, 'both'],
+				// The file's own track is the one a <video> plays: the second is no matter.
+				['another track refused', kept, device([true, [true, false]], [true, [true, false]]), null],
+				// Unknown is not refused: a codec not named was never asked.
+				[
+					'its sound unknown',
+					kept,
+					device([false, [null, true]], [false, [null, true]]),
+					'picture'
+				],
+				['nothing asked', kept, null, null],
+				['no holds', { kind: 'file' }, hevc, null],
+				// A stream, and a file the workstation makes copies of, say nothing.
+				['a stream', { ...kept, kind: 'hls' }, hevc, null],
+				['a computer’s answer', { kind: 'file', holds }, hevc, null]
+			];
+			for (const [name, q, d, want] of rows) expect(cannotPlay(q, d), name).toBe(want);
+		});
+
+		it('says it in this browser’s language, naming no workstation', () => {
+			const en = (['picture', 'sound', 'both'] as const).map(cannotLine);
+			expect(en).toEqual([
+				'THIS BROWSER CAN’T SHOW THIS FILE’S PICTURE',
+				'THIS BROWSER CAN’T PLAY THIS FILE’S SOUND',
+				'THIS BROWSER CAN’T PLAY THIS FILE’S PICTURE OR ITS SOUND'
+			]);
+			overwriteGetLocale(() => 'pt-BR');
+			try {
+				expect((['picture', 'sound', 'both'] as const).map(cannotLine)).toEqual([
+					'ESTE NAVEGADOR NÃO MOSTRA A IMAGEM DESTE ARQUIVO',
+					'ESTE NAVEGADOR NÃO TOCA O SOM DESTE ARQUIVO',
+					'ESTE NAVEGADOR NÃO REPRODUZ A IMAGEM NEM O SOM DESTE ARQUIVO'
+				]);
+			} finally {
+				overwriteGetLocale(() => 'en');
+			}
+			for (const line of en) expect(line).not.toMatch(/WORKSTATION|COMPUTER/);
 		});
 	});
 

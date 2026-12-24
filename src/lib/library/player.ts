@@ -747,6 +747,10 @@ export function startTracks(o: {
  * about them, null where they cannot be named exactly, and each audio
  * track's two copies, written by the server: [copy] the plain one (null where
  * none can carry the track), [aac] the one with its sound encoded to AAC.
+ * A tab's answer (no ffmpeg, so no copy) has no address for either: both
+ * null, and it holds what the tab read of the file itself
+ * (`src/lib/server/media/holds.ts`), so the player can say what this browser
+ * cannot play (`cannotPlay`).
  * [pictures]: the heights its picture can be converted at, best first, each
  * with the codec the converted picture is asked as and each track's two
  * copies at that height (doc/ANIME.md, "A picture the device cannot take");
@@ -759,7 +763,12 @@ export function startTracks(o: {
 export type FileHolds = {
 	type: string | null;
 	video: string | null;
-	audio: { codec: string | null; channels: number | null; copy: string | null; aac: string }[];
+	audio: {
+		codec: string | null;
+		channels: number | null;
+		copy: string | null;
+		aac: string | null;
+	}[];
 	pictures?: ConvertedPicture[];
 	burns?: number[];
 };
@@ -955,9 +964,40 @@ export function playsAs(
 		return { ...base(), verdict: 'picture' };
 	}
 	if (track.copy && copyTakes) return { src: track.copy, hls: true, heard, verdict: 'copy' };
-	if (decodes.copy.aac) return { src: track.aac, hls: true, heard, verdict: 'aac' };
+	// No address, no copy: a tab's answer names none.
+	if (decodes.copy.aac && track.aac) return { src: track.aac, hls: true, heard, verdict: 'aac' };
 	return base();
 }
+
+/**
+ * What this browser cannot play of a kept file that no copy can mend: its
+ * picture, its sound, or both, by the device's own answers about the file as
+ * it is ([decodes]); null where it plays both, where they are not known (no
+ * `holds`, an unnamed codec), for a stream, and wherever the workstation
+ * makes copies (its answer names their addresses), which play what the file
+ * cannot. So a tab, which has no ffmpeg, says so plainly (`cannotLine`). The
+ * sound is the file's first track, the one a `<video>` plays: a tab lists no
+ * other, and where another can be chosen a copy plays it.
+ */
+export function cannotPlay(
+	q: { kind: 'hls' | 'file'; holds?: FileHolds },
+	decodes: Decodes | null
+): 'picture' | 'sound' | 'both' | null {
+	const h = q.holds;
+	if (q.kind !== 'file' || !h || !decodes) return null;
+	if (h.audio.some((a) => a.copy !== null || a.aac !== null)) return null;
+	const picture = !decodes.file.video;
+	const sound = decodes.file.audio[0] === false;
+	return picture && sound ? 'both' : picture ? 'picture' : sound ? 'sound' : null;
+}
+
+/** The words for what `cannotPlay` found, in this browser's language: they name no workstation, which a tab has none of. */
+export const cannotLine = (c: 'picture' | 'sound' | 'both') =>
+	c === 'both'
+		? say.player_cannot_both()
+		: c === 'picture'
+			? say.player_cannot_picture()
+			: say.player_cannot_sound();
 
 /**
  * A downloaded file's lower quality (`picture`, doc/ANIME.md, "Lower

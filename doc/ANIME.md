@@ -1441,7 +1441,10 @@ pure parts in `src/lib/library/anime-files.ts`).
     `avc1.640028` is taken, and Chromium and Firefox answer MP3's names
     differently: measured), as is a container other than Matroska or MP4;
     the player asks nothing about a null and plays the file as it always
-    has. In a tab and on THIS PHONE there is no ffprobe, so no `holds`.
+    has. In a tab there is no ffprobe: mediabunny reads `holds` instead,
+    with no copy's address, and the player says plainly what the browser
+    cannot play ("In a tab and on THIS PHONE"). THIS PHONE keeps no
+    episode, so no file answers there.
   - **A copy whose sound is converted** (`?sound=aac` on the track's
     address, its pieces named `<version>.aac.<n>.m4s`): the picture
     stream-copied as in the plain copy, so it is cut at the same key frames
@@ -1855,9 +1858,10 @@ same player.
 | An episode's picture from a frame                        | yes                           | a kept file's, drawn here; a stream's: no              | no: nothing is kept there                  |
 | The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
 | Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
-| Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
+| Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | no: it keeps no episode                    |
 | A downloaded file's audio tracks                         | yes, through a copy           | no: no ffmpeg to make the copy                         | no                                         |
 | A downloaded file's sound converted where it can't play  | yes, its copy's               | no: the file plays as it is                            | no                                         |
+| Saying what of a kept file the browser can't play        | no need: a copy plays it      | yes, over the picture                                  | no: nothing is kept there                  |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in
 `src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
@@ -1869,6 +1873,39 @@ ffprobe reads, and with no error; its subtitle tracks are the ones kept beside
 it, read by their names. A tab's kept file has one audio track anyway: an HLS
 with its audio in a playlist apart is NOT YET kept ("Downloading"). `tests/anime-editions-db.spec.ts` counts what the
 source is asked.
+
+**What a tab can't play, said plainly** (`keptCodecs` in
+`src/lib/server/media/holds.ts`; `cannotPlay` and `cannotLine` in
+`src/lib/library/player.ts`). With no ffprobe, a kept file's container and
+codecs are read by mediabunny, which reads the headers and each track's own
+configuration and never a frame, so the answer's `holds` names them as a
+workstation's does, with no copy's address (`holdsOf` writes none, no lower
+picture and no drawn track where nothing makes a copy). The player asks the
+browser about them as it would anywhere; where it refuses the picture, the
+sound, or both, the file still plays as it is (what a `<video>` makes of it is
+the browser's), and the band over the picture, where the offline line goes,
+says which: `THIS BROWSER CAN’T SHOW THIS FILE’S PICTURE`, `… CAN’T PLAY THIS
+FILE’S SOUND`, or `… CAN’T PLAY THIS FILE’S PICTURE OR ITS SOUND`. The words
+name no workstation: a tab has none to send a reader to. A self-hosted server
+never says them, since a copy plays what the file cannot, and neither a stream
+nor a file whose codec has no name does: unknown is not refused.
+
+- **The names, measured** (mediabunny 1.66.7 against ffprobe's fields and
+  `codecString`, ffmpeg 9.0.2, on files made here): AV1 is named alike. The
+  rest differ in form, not in what they name: H.264's constraint byte
+  (`avc1.4d400d` for `avc1.4D000D`), HEVC's sample entry and flags
+  (`hev1.1.6.L60.90` for `hvc1.1.6.L60.B0`), VP9's colour fields, which the
+  short form leaves out (`vp09.00.20.08.01.02.02.02.00` for `vp09.00.20.08`).
+  Both forms of every pair got the same answer from `canPlayType` in Chromium
+  153 and Firefox 155, so the picture's string is the file's own, taken as it
+  is. A sound is named by the workstation's table (`ac-3`, `ec-3`, `opus`,
+  `flac`, `vorbis`, AAC by its own `mp4a.40.n`); MP3, which the two browsers
+  answer differently in Matroska, is null, as on a computer. WebM is
+  `video/x-matroska`, as ffprobe reads it (`matroska,webm`).
+- **Only where it is read**: mediabunny is loaded by `await import` in the tab's
+  branch of `fileTracks`, so the self-hosted server never loads it. A file it
+  cannot read, one with no picture, or any failure gives no `holds`, and the
+  file plays as it always has, saying nothing.
 
 **How a video travels.** The source's videos, their tracks and every address in
 their playlists come back from the engine as its own `/video/` addresses, so a
@@ -1951,7 +1988,14 @@ player's next request fails and it asks for the list afresh, at the same second.
 
 `web/tests/anime.e2e.ts` plays, seeks, subtitles and resumes an HLS and an MP4
 episode in Chromium and Firefox, counts the bytes, and walks it once as the phone
-app sees it; `tests/web/engine.spec.ts` holds the slices.
+app sees it; `tests/web/engine.spec.ts` holds the slices. It also keeps an episode
+whose VP9 picture the browser is made to refuse (`canPlayType` and
+`isTypeSupported` answering no for `vp09`), which says `THIS BROWSER CAN’T SHOW
+THIS FILE’S PICTURE` over it, while the same file the browser takes and a stream
+say nothing ("What a tab can't play, said plainly"). `tests/web-media.spec.ts`
+reads `keptCodecs` on files ffmpeg makes here, `tests/player.spec.ts` holds
+`cannotPlay`'s table and the words in both languages, and
+`tests/anime-repack-db.spec.ts` holds `holdsOf` with no copy.
 
 ## Episode pictures
 
@@ -2248,6 +2292,11 @@ the fixture clip).
   anyway).
 - **Offline, a sound the device cannot decode plays silent**: the device
   keeps the file alone, and only the workstation makes a converted copy.
+- **Only a tab says what it can't play, and only what it was asked**: a
+  self-hosted server offline, or after a copy failed, plays a file the device
+  cannot decode silent (or with no picture) and says nothing. In a tab, an
+  MP3 track is not named, so Firefox, which refuses MP3 in Matroska, plays a
+  kept Matroska file with one silent and says nothing either.
 - **The device's answers under test are Chromium's alone**: the browse
   project's, on the Playwright build these tests run, which decodes H.264
   and AAC. Firefox's were measured by hand, the same answers but FLAC (as

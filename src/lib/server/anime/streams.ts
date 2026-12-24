@@ -561,7 +561,10 @@ type FileCodecs = {
  * open already ran, so a file played as it is costs nothing more. After its
  * own subtitle tracks, the reader's own subtitle files beside it, by name
  * (`readerSubtitles`; the subtitle route counts on into them). Without
- * ffprobe the file plays with none of them told but its subtitles beside it.
+ * ffprobe (a tab) the file plays with none of its tracks told but its
+ * subtitles beside it, and its codecs as mediabunny reads them
+ * (`media/holds.ts`, loaded only there), so the player can say what this
+ * browser cannot play.
  */
 async function fileTracks(path: string): Promise<{
 	audio: string[];
@@ -571,14 +574,17 @@ async function fileTracks(path: string): Promise<{
 	codecs: FileCodecs | null;
 }> {
 	// Kept with no ffmpeg (a tab): its subtitles are beside it, by name.
-	if (!runsFfmpeg(edition()))
+	if (!runsFfmpeg(edition())) {
+		const { keptCodecs } = await import('../media/holds.ts');
+		const kept = await keptCodecs(path);
 		return {
 			audio: [],
 			subtitles: sidecarsOf(path, namesBeside(path)).map((t) => t.lang),
 			height: null,
 			width: null,
-			codecs: null
+			codecs: kept ? { ...kept, drawn: [] } : null
 		};
+	}
 	const out = await new Promise<string>((ok) => {
 		const p = spawn(process.env.FFPROBE ?? 'ffprobe', [
 			'-v',
@@ -644,17 +650,21 @@ async function fileTracks(path: string): Promise<{
  * subtitle track drawn as pictures"). Named without asking whether this ffmpeg
  * has an H.264 encoder: the answer starts nothing, and the playlist's ask
  * finds out (a 502 where it has none, which the player takes as a copy that
- * failed).
+ * failed). Where nothing makes a copy ([copies] false: a tab, with no ffmpeg)
+ * no address is written, no lower picture is offered and no track is drawn.
  */
-function holdsOf(
+export function holdsOf(
 	entryId: number,
 	codecs: FileCodecs,
 	width: number | null,
-	height: number | null
+	height: number | null,
+	copies: boolean
 ): FileHolds {
 	const copyOf = (channels: number | null, i: number, picture: number | null) =>
-		channels !== null && channels > MOST_CHANNELS ? null : copyRoute(entryId, i, 'copy', picture);
-	const pictures = pictureHeights(width, height).map((h) => ({
+		!copies || (channels !== null && channels > MOST_CHANNELS)
+			? null
+			: copyRoute(entryId, i, 'copy', picture);
+	const pictures = (copies ? pictureHeights(width, height) : []).map((h) => ({
 		height: h,
 		codec: HIGH_42,
 		audio: codecs.audio.map((a, i) => ({
@@ -668,7 +678,7 @@ function holdsOf(
 		audio: codecs.audio.map((a, i) => ({
 			...a,
 			copy: copyOf(a.channels, i, null),
-			aac: copyRoute(entryId, i, 'aac')
+			aac: copies ? copyRoute(entryId, i, 'aac') : null
 		})),
 		...(pictures.length ? { pictures } : {}),
 		// Drawn only into a converted picture: none where none can be made.
@@ -689,7 +699,9 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 	// bar's label. Only a workstation lists them: fileTracks reads none
 	// elsewhere, where nothing could make a copy.
 	const switches = t.audio.length >= 2;
-	const holds = t.codecs ? holdsOf(entryId, t.codecs, t.width, t.height) : undefined;
+	const holds = t.codecs
+		? holdsOf(entryId, t.codecs, t.width, t.height, runsFfmpeg(edition()))
+		: undefined;
 	const subtitles = t.subtitles.map((lang, i) => ({
 		lang,
 		src: `/api/anime/file/${entryId}/subtitle/${i}`
