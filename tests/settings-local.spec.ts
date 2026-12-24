@@ -194,14 +194,32 @@ describe('the old cursor carry, settled when the module loads', () => {
 		expect(local.localStamped()[OWN]).toEqual({ v: false, at: 400 });
 	});
 
-	it('settles once per load: a removal the workstation hands back is not written over, nor sent again, until the next load', async () => {
+	it('leaves a removal this device holds stamped, so it reaches the workstation and the player’s first open writes ON', async () => {
+		flagged();
+		// An older build's RESET a minute ago, not yet checked in, over an OFF the workstation kept an hour ago.
+		const reset = Date.now() - 60_000;
+		storage.setItem(STAMPS, JSON.stringify({ [OWN]: reset }));
+		const local = await load();
+		const { playerCursorOn } = await import('$lib/reader/cursor');
+		const kept: Stamped = { [OWN]: { v: false, at: Date.now() - 3_600_000 } };
+		await workstation(kept);
+		expect(await local.syncDevice()).toBe(true);
+		expect(kept[OWN]).toEqual({ v: null, at: reset });
+		expect(storage.getItem(OWN)).toBeNull();
+		expect(playerCursorOn()).toBe(true);
+		expect(await local.syncDevice()).toBe(true);
+		expect(kept[OWN].v).toBe(true);
+		expect(kept[OWN].at).toBeGreaterThan(reset);
+	});
+
+	it('settles once per load: a removal the workstation hands back is not written over, nor sent again, in that load or the next', async () => {
 		vi.useFakeTimers();
 		// syncSoon's check-in runs only in a page.
 		vi.stubGlobal('window', globalThis);
 		flagged();
 		const local = await load();
 		const { readValue } = await import('$lib/settings/stamped');
-		// An older build's RESET removed the player's key and stamped it (before c876's ON was written out).
+		// An older build's RESET removed the player's key and stamped it (before resets wrote the default out).
 		const removal = { v: null, at: Date.now() - 60_000 };
 		const kept: Stamped = { [OWN]: removal };
 		const asked = await workstation(kept);
@@ -238,11 +256,12 @@ describe('the old cursor carry, settled when the module loads', () => {
 			stop();
 			storage.setItem = setItem;
 		}
-		// The next load settles it again, at stamp 0, and its check-in hands the removal back once more.
+		// The next load finds the removal's stamp held: nothing to settle, and nothing sent that beats it.
 		const next = await load();
-		expect(next.readLocal(OWN, null)).toBe(true);
-		await workstation(kept);
+		expect(next.readLocal(OWN, null)).toBeNull();
+		const sent = await workstation(kept);
 		expect(await next.syncDevice()).toBe(true);
+		expect(sent[0][OWN]).toEqual(removal);
 		expect(storage.getItem(OWN)).toBeNull();
 		expect(kept[OWN]).toEqual(removal);
 	});

@@ -177,10 +177,13 @@ NEXT ROW`: a series keeps a track, never a look.
   check-in), so a choice made for the device on another device's page still
   wins over it. This row, MORE's count and every other device's SHOW then
   read ON there, as the player plays. The flag stays, for the player's own
-  carry. A removal the workstation still holds for this key (an older build's
-  RESET) is newer than stamp 0 and comes back at the check-in: the row reads
-  the readers' key again until the player's first open there writes ON,
-  stamped now.
+  carry. Only a key with no stamp at all is settled: an absent key with a
+  stamp is a removal (an older build's RESET, or one the workstation handed
+  back), somebody's choice, and stamp 0 written over it would lose to an older
+  value the workstation holds. A held removal is left as it is: the check-in
+  takes it to the workstation, or takes back the workstation's own, and the
+  row reads the readers' key until the player's first open there writes ON,
+  stamped now, which outlives the removal.
 
 ## 04 — Downloading
 

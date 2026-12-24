@@ -50,16 +50,23 @@ export const CURSOR_CARRIED_KEY = 'tsundoku:anime:cursor.carried';
  * before the first check-in: it is nobody's choice, so a choice made for this
  * device elsewhere wins over it. Written straight to storage, without a
  * check-in of its own (the load's check-in carries it) and before anyone can
- * be listening. A removal the workstation still holds for the key (an older
- * build's RESET) is newer, and comes back at that check-in: the row then reads
- * the readers' key again, as before this settle, until the player's first open
- * writes ON stamped now, which outlives the removal.
+ * be listening.
+ *
+ * Only a key with no stamp at all is settled. An absent key with a stamp is a
+ * removal (an older build's RESET, or one the workstation handed back), and a
+ * removal is somebody's choice: stamp 0 written over it would lose to an older
+ * value the workstation holds. It is left to the check-in, which sends it or
+ * takes the workstation's, and the row reads the readers' key until the
+ * player's first open writes ON stamped now, which outlives the removal. Nor is
+ * ON written under the removal's own stamp: the workstation keeps its removal
+ * on that tie and hands nothing back, so this device alone would read ON.
  */
 function settleCursorCarry(): void {
 	const key = valueDef('anime.cursor').key;
 	// Read as `playerCursorOn` reads them, so the two decide this one way.
 	if (!readLocal<boolean>(CURSOR_CARRIED_KEY, false)) return;
 	if (readLocal<boolean | null>(key, null) !== null) return;
+	if (stamps()[key] !== undefined) return;
 	put(key, 'true');
 	put(STAMPS_KEY, JSON.stringify({ ...stamps(), [key]: 0 }));
 }

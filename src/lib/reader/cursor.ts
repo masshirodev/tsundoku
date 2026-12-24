@@ -21,9 +21,11 @@ import { CURSOR_KEY } from './reader';
  * those: it carried nothing, or was RESET before resets wrote the default out,
  * and either way its player was ON and apart from the readers, so it takes ON,
  * not the readers' answer of today. `settings/local.ts` writes that ON when it
- * loads, before anything reads a store, so SETTINGS says it before any open;
- * the carry below still answers it if the player's key is absent again (a
- * removal the workstation handed back) by the time the player opens.
+ * loads, before anything reads a store, where the key has no stamp at all, so
+ * SETTINGS says it before any open. Where a removal is held instead (an older
+ * build's RESET, or one the workstation handed back), the load leaves it to
+ * the check-in, and the carry below answers it when the player opens: ON,
+ * stamped now, which outlives the removal.
  */
 export const PLAYER_CURSOR_KEY = valueDef('anime.cursor').key;
 
