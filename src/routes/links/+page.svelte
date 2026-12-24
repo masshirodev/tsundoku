@@ -1772,9 +1772,7 @@
 		display: flex;
 		flex-direction: column;
 		/* A failed save's stack keeps its own room under the actions, which end
-		   the page; border-box, so where the frame is the window's height
-		   (1200px up) this takes the stack off what it holds, once
-		   (doc/WAITING.md, "The stack covers nothing"). */
+		   the page (doc/WAITING.md, "The stack covers nothing"). */
 		padding-bottom: var(--save-band-h, 0px);
 		background: var(--surface-page);
 		color: var(--text-1);
@@ -1793,7 +1791,9 @@
 		}
 	}
 	@media (min-width: 1200px) {
-		/* The window's height, of which its padding above keeps the stack's. */
+		/* `flex: 1` in a column as tall as its content wins over this height,
+		   so the review is as tall as what it holds or the window, whichever
+		   is more, and its room above still ends it. */
 		.review {
 			--cover-w: 120px;
 			height: 100dvh;

@@ -911,6 +911,18 @@ function footerCases() {
 		const actions = page.locator('.review > .actions');
 		const tools = page.locator('.review > .tools');
 		await expect(tools).toBeVisible();
+		// Pinned, in a window the review runs past, the tools sit on the actions.
+		const size = page.viewportSize()!;
+		await page.setViewportSize({ width: size.width, height: 480 });
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await animationsDone(page);
+		await sitsOnStack(page, actions);
+		const pinned = { t: (await tools.boundingBox())!, a: (await actions.boundingBox())! };
+		expect(
+			Math.abs(pinned.t.y + pinned.t.height - pinned.a.y),
+			'the tools on the actions'
+		).toBeLessThanOrEqual(1);
+		await page.setViewportSize(size);
 		const last = await footerOnStack(page, actions, false);
 		// LINK is dimmed until a candidate is tapped: the hit test is its press.
 		await expect(last).toHaveText('TAP ONE TO LINK');
@@ -940,6 +952,54 @@ const keptList = (n: number) =>
 
 test.describe('footers pinned at the foot', () => {
 	footerCases();
+
+	test.describe('/links on a desktop', () => {
+		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
+
+		test('the review keeps the band’s room: its actions sit on the stack while pinned, and clear it at the end', async ({
+			page
+		}) => {
+			await raiseFav(page);
+			await page.getByRole('link', { name: 'Review the series to link' }).click();
+			await page.waitForURL(/\/links$/);
+			await expect(band(page)).toHaveCount(1);
+			const actions = page.locator('.review > .actions');
+			const tools = page.locator('.review > .tools');
+			await expect(tools).toBeVisible();
+			// `height: 100dvh` here is a flex item's in a column as tall as its
+			// content, so the review is as tall as what it holds or the window,
+			// whichever is more: with its room, the page runs past the window by
+			// at most the stack, and the actions pin on the stack's top.
+			await page.evaluate(() => window.scrollTo(0, 0));
+			const stack = await page.evaluate(
+				(sel) => document.querySelector(sel)!.getBoundingClientRect().height,
+				STACK
+			);
+			const runs = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+			expect(runs).toBeLessThanOrEqual(stack + 1);
+			await sitsOnStack(page, actions);
+			await scrollToEnd(page);
+			await clearOfStack(page, actions);
+			const t = (await tools.boundingBox())!;
+			const a = (await actions.boundingBox())!;
+			expect(Math.abs(t.y + t.height - a.y), 'the tools on the actions').toBeLessThanOrEqual(1);
+			const above = (await tools.locator('xpath=preceding-sibling::*[1]').boundingBox())!;
+			expect(above.y + above.height, 'the body ends above the tools').toBeLessThanOrEqual(t.y + 1);
+			const last = lastControl(actions);
+			await clearOfStack(page, last);
+			await hitsItself(last);
+			// The band goes: the room with it, and the actions are on the window's foot.
+			await lowerBand(page);
+			await expect
+				.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
+				.toBe(0);
+			await expect
+				.poll(() =>
+					actions.evaluate((n) => Math.round(innerHeight - n.getBoundingClientRect().bottom))
+				)
+				.toBe(0);
+		});
+	});
 
 	test.describe('on a phone', () => {
 		test.use({ viewport: { width: 412, height: 915 } });
