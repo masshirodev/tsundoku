@@ -176,11 +176,24 @@ asked (`NetworkError`), and SvelteKit posts every form that way. So with the
 network off no edit, rating or shelf change saved in Firefox, though the server
 is in the tab. The same wrapper sends such a write to the app's own origin
 with the browser's default cache mode: a POST is never taken from the HTTP
-cache. A read keeps its `no-store`, since some go to the host and not to the
-tab's server (`/_app/version.json`), and the HTTP cache would answer those with
-an old build's version. Another site's request keeps its mode. `web/tests/series-edit.e2e.ts` edits and
+cache. A read keeps its `no-store`, but for the few the tab's server answers
+that a screen asks with it (`OWN_READS`, matched on the path alone): SAVE
+THIS LIBRARY's progress (`/api/library-file/<id>`), asked twice a second while
+a save runs, offline too; and SETTINGS' TV code (`/settings/tv`) and UPDATE's
+loop (`/api/updates`), which no tab or THIS PHONE asks today. Those go with
+the default as well, GET or HEAD, and the service worker answers them, with no
+HTTP cache in front. Every other read keeps it, and nothing under `/_app/` is
+ever listed: some reads go to the host and not to the tab's server
+(`/_app/version.json`, which the service worker leaves to the network), and
+the HTTP cache would answer those with an old build's version. The rest of
+the tab's `no-store` reads ask a source (DOWNLOADS' and MOVE's searches and
+their comparison, a site's check, the engine's WebView) or a panel a tab never
+draws (WI-FI's), so they have nothing to say offline. Another site's request
+keeps its mode. `web/tests/series-edit.e2e.ts` edits and
 saves offline in both browsers; it lifts its own route first, because while a
 context routes, Firefox sends the page's own requests past the service worker.
+`web/tests/web-edition.e2e.ts` asks the listed reads offline, with no route,
+and the version too, which is still not reached.
 
 **Reading is kept until the server has it.** The tab that leads is the
 server, so closing or reloading it right after a chapter's last page took the
@@ -502,15 +515,23 @@ TypeScript. Each part is checked against the real thing in
     comes from ffmpeg, which is never asked for one here
     ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
   - **a page's copy** for HIGHLIGHT on a page (`highlights/pages.ts`,
-    `pageCopy`): `rotate().png()`, then for a spread a picture made with
-    `sharp({ create })`, the pages drawn over it by `composite()`, and
-    `resize({ fit: 'inside' })` to WebP's 16383 px before `webp()`.
-    `toBuffer({ resolveWithObject: true })` answers `{ data, info }`, its
-    `format` the one the browser really encoded: a canvas hands back PNG for a
-    WebP past 16383 px. The spread is drawn whole before it is fitted, so one
-    past the browser's canvas is not kept (measured: Chromium drew 16384 ×
-    16384 and refused 20000 × 20000 at `convertToBlob`; Firefox drew 20000 ×
-    20000 and refused 20000 × 30000).
+    `pageCopy`): `rotate().png()`, then for a spread each page's upright size
+    by `rotate().metadata()` (the picture it decoded is the one drawn next), a
+    picture made with `sharp({ create })`, the pages drawn over it by
+    `composite()`, and `resize({ fit: 'inside' })` to WebP's 16383 px before
+    `webp()`. `toBuffer({ resolveWithObject: true })` answers `{ data, info }`,
+    its `format` the one the browser really encoded: a canvas hands back PNG
+    for a WebP past 16383 px. A spread wider than WebP allows is fitted page by
+    page first, each drawn straight at its share by `resize()` with both sides
+    and `fit: 'fill'`, and only then composited, so no canvas is larger than the
+    copy and one past the browser's canvas is kept (the limits measured:
+    Chromium drew 16384 × 16384 and refused 20000 × 20000 at `convertToBlob`;
+    Firefox drew 20000 × 20000 and refused 20000 × 30000; the fitted spread is
+    at most 16383 × 16383, under both). Each page is still decoded whole by
+    `createImageBitmap`: whether a browser decodes one page past its canvas's
+    limit (two pages of 10000 × 30000, 300 million pixels each) was not
+    measured. `tests/web-edition.spec.ts` holds it on a canvas stood in for,
+    with a limit scaled down.
   - **`trim({ threshold })`**, a page's plain border for CROP BORDERS
     (`pages/crops.ts`), by `trimBox`: sharp 0.34's rule, the top-left pixel as
     the background, each channel smoothed by a 3 × 3 median first (the edges
@@ -1232,10 +1253,15 @@ refuses other pages failed, and installing the fetcher the next day changed
 nothing for a week. Now a cover's fetch that _throws_ in a tab (no fetcher, or
 no network) sets no week, and the next pass asks again; a site's status, a
 picture that is not one, a timeout, an address that is not public and a
-picture too big still do (`refusedByTab`, `src/lib/server/covers.ts`). THIS
-PHONE asks through the app's own client, where a throw is the site's, so it
-counts there as on a server. Rows an earlier build set this way still wait
-out their week: nothing clears them when a fetcher first answers.
+picture too big still do (`refusedByTab`, `src/lib/server/covers.ts`). A
+cover on an OPDS server of the reader's own counts the same: a fetch that
+throws on its way there (no fetcher, no network, the fetcher refusing the
+reader's own network) costs it no week, and the server's status, its sign-in
+refused and its 15 s still do (`ServerAway.timedOut`,
+`src/lib/server/opds/client.ts`). THIS PHONE asks through the app's own
+client, where a throw is the site's, so it counts there as on a server. Rows
+an earlier build set this way still wait out their week: nothing clears them
+when a fetcher first answers.
 
 The headers go as they were given, so a video's host gets the `Referer` the source
 asked for: a `Request` made in a browser drops that one, `Origin` and `Cookie`

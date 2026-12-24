@@ -74,17 +74,23 @@ A fetch that fails (a 403, a timeout, a site that's gone) is remembered in
 import, `yarn run covers`, LINK) the week begins at once. For a series just
 added it begins after its own tries that day ("Right after ADD"), from the last
 one. In a tab, a fetch the browser itself refused (no fetcher, no network) is
-not remembered: the next pass asks again. The first page stands in meanwhile, if
-there is one.
+not remembered: the next pass asks again. A cover on an OPDS server of the
+reader's own counts the same: a fetch that throws in a tab costs it no week,
+and the server's status, its sign-in refused (401, 403) and its 15 s still
+do (`ServerAway.timedOut`, `src/lib/server/opds/client.ts`). The first page
+stands in meanwhile, if there is one.
 
-A site gets 15 s to answer, and the engine's `/image/` proxy a minute, as its
-route does (`SITE_COVER_MS`, `ENGINE_COVER_MS`; "Why an anime's cover can
-fail"). Each failure leaves one line in the server's log, with the host alone
-and never the path, which carries the engine's token:
+A site gets 15 s to answer, an OPDS server 15 s, and the engine's `/image/`
+proxy a minute, as its route does (`SITE_COVER_MS`, `ENGINE_COVER_MS`; "Why an
+anime's cover can fail"). Each failure leaves one line in the server's log,
+with the host alone and never the path, which carries the engine's token or an
+OPDS server's key:
 
 ```
 covers: series 412: 127.0.0.1:4567 answered 404
 covers: series 413: img.example failed: TimeoutError
+covers: series 414: shelf.example failed: SignInRefused
+covers: series 415: shelf.example failed: ServerAway (no answer in 15 s)
 ```
 
 ## When covers are made

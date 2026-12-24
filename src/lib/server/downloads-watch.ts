@@ -1,9 +1,10 @@
 import { configured, queue } from './downloads.ts';
 import { edition, hasDisk } from './edition.ts';
-import { waitsForRoom } from './engine/queue.ts';
+import { queueOf, waitsForRoom } from './engine/queue.ts';
 import { phoneQueue, syncPhone } from './engine/worker.ts';
 import { arrivedSince, seriesForKey } from './library-sources.ts';
 import { queueView, type QueueItem } from '../library/downloads.ts';
+import { SOURCE_KINDS } from '../library/kinds.ts';
 
 /**
  * Watching the queue (doc/DOWNLOADS.md, "Live"): one look at the engine's
@@ -36,12 +37,40 @@ const STARTED = Date.now();
  * ends there and is opened again every few seconds (STREAM_MS), so a chapter can
  * be queued and land in between and leave the queue as it was last heard: what
  * has arrived is told too, as the viewer may see it. And the whole queue can
- * stand still with nothing in it changed: no room, or the app's reason.
+ * stand still with nothing in it changed: no room, or the app's reason. Both
+ * are told, each whatever the other is: on THIS PHONE a novel's want of room
+ * is said beside an app's reason the band does not say (downloads/+page.server.ts,
+ * `waits`), so the version moves when either does. What is told of the room is
+ * whether it is said (`roomSaid`), not the mark: on THIS PHONE a hidden
+ * series' chapter coming into the app's queue moves no count a viewer without
+ * reveal is told, yet takes NO ROOM LEFT off the band, and its landing puts it
+ * back. (Its copying moves neither: a chapter queued is already moving.)
  */
 const besides = (reveal: boolean): string =>
 	hasDisk(edition())
 		? ''
-		: `|${arrivedSince(STARTED, reveal)}|${phoneQueue()?.waiting ?? (waitsForRoom() ? 'full' : '')}`;
+		: `|${arrivedSince(STARTED, reveal)}|${phoneQueue()?.waiting ?? ''}|${roomSaid(phoneQueue()) ? 'full' : ''}`;
+
+/**
+ * Whether the queue is said to wait for room (doc/DOWNLOADS.md, "DOWNLOADS
+ * says so"), [phone] being the app's last answer on THIS PHONE, null in a tab.
+ * In a tab, whenever a chapter is marked so. On THIS PHONE that chapter is a
+ * novel, this server's to download into the browser's storage, and its mark
+ * outlives the moment it was put on: only a novel that fits takes it off, and
+ * the manga lane that clears it in a tab never runs there. So it is said only
+ * while the app's queue stands still too: its network or its PAUSE holds it,
+ * or no manga chapter moves, none downloading and none queued for anything but
+ * room (novels/downloader.ts' `runPass` asks the same before it marks a novel).
+ * Otherwise NO ROOM LEFT would stand over the app's live download and hide its
+ * progress. The app's own reasons are the caller's to put first.
+ */
+export function roomSaid(phone: ReturnType<typeof phoneQueue>): boolean {
+	if (!waitsForRoom()) return false;
+	if (!phone || phone.waiting === 'offline' || phone.waiting === 'paused') return true;
+	return !queueOf(SOURCE_KINDS.mihon).some(
+		(r) => r.state === 'downloading' || (r.state === 'queued' && r.failure !== 'full')
+	);
+}
 
 /** What one viewer can see of the queue, reduced to a version and the chapter downloading. */
 function messageFor(items: QueueItem[], running: boolean, reveal: boolean): LiveMessage {
