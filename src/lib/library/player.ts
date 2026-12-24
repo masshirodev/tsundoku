@@ -742,36 +742,159 @@ export function startTracks(o: {
 }
 
 /**
- * What plays for a quality and the audio track chosen (doc/ANIME.md, "A
- * downloaded copy always wins"): the address to attach, whether hls.js plays
- * it, and the track heard, which the bar's label and the AUDIO row name.
- *
- * A stream plays its own address, and hls.js switches its audio, so the track
- * heard is the one chosen, else the first. A file plays as it is, whatever its
- * tracks say, unless the workstation marked it (`fileTrack`): then the file's
- * own track plays from the file, and any other from that track's copy, while
- * [copies] holds. [copies] is false offline, where only the workstation could
- * make a copy and the device keeps the file alone, and once a copy of this
- * episode failed: the file plays as it is then, and its own track is the one
- * named. A choice no track carries is the file's own.
+ * What a downloaded file holds, as the workstation's answer says it (doc/ANIME.md,
+ * "What the file holds"): its container and codecs as a browser is asked
+ * about them, null where they cannot be named exactly, and each audio
+ * track's two copies, written by the server: [copy] the plain one (null where
+ * none can carry the track), [aac] the one with its sound encoded to AAC.
  */
-export function whatPlays(
+export type FileHolds = {
+	type: string | null;
+	video: string | null;
+	audio: { codec: string | null; channels: number | null; copy: string | null; aac: string }[];
+};
+
+/**
+ * What this device answers about a file's codecs, asked once per open and
+ * never kept (a device updates its browser): [file] the file as it is, its
+ * picture and each track in its own container (`canPlayType`, which predicted
+ * every Matroska's fate where it was measured: "" exactly where the file
+ * played silent or without a picture); [copy] the same codecs in fMP4 through
+ * MediaSource (`isTypeSupported`, what hls.js asks), and [aac] whether AAC-LC
+ * is taken there. A track whose codec could not be named is null: unknown.
+ */
+export type Decodes = {
+	file: { video: boolean; audio: (boolean | null)[] };
+	copy: { video: boolean; audio: (boolean | null)[]; aac: boolean };
+};
+
+/** AAC-LC, the sound a converted copy carries (`aacRate` in the server's repack.ts). */
+export const AAC_LC = 'mp4a.40.2';
+
+/**
+ * The device's answers about [h], from its own two questions: [canPlay] a
+ * media type the element plays (`canPlayType(t) !== ''`), [mse] one
+ * MediaSource takes. Null where the file's container or picture could not be
+ * named: nothing is asked, and the file plays as it always has.
+ */
+export function deviceDecodes(
+	h: FileHolds,
+	ask: { canPlay: (type: string) => boolean; mse: (type: string) => boolean }
+): Decodes | null {
+	if (!h.type || !h.video) return null;
+	const inFile = (codec: string) => ask.canPlay(`${h.type}; codecs="${codec}"`);
+	const inCopy = (codec: string) => ask.mse(`audio/mp4; codecs="${codec}"`);
+	return {
+		file: {
+			video: inFile(h.video),
+			audio: h.audio.map((a) => (a.codec ? inFile(a.codec) : null))
+		},
+		copy: {
+			video: ask.mse(`video/mp4; codecs="${h.video}"`),
+			audio: h.audio.map((a) => (a.codec ? inCopy(a.codec) : null)),
+			aac: inCopy(AAC_LC)
+		}
+	};
+}
+
+/**
+ * How a quality plays: what `whatPlays` says, and the verdict that led there,
+ * cheapest first: `file` the file as it is (or a stream, as it is), `copy`
+ * a track's plain copy, `aac` its copy with the sound encoded to AAC, and
+ * `picture`, a file whose picture this device cannot take in a copy either,
+ * which plays as it did before anything was asked (its picture converted is
+ * not built).
+ */
+export type Plays = {
+	src: string;
+	hls: boolean;
+	heard: string | null;
+	verdict: 'file' | 'copy' | 'aac' | 'picture';
+};
+
+/**
+ * The one rule (doc/ANIME.md, "A downloaded copy always wins"): what plays
+ * for a quality, the audio track chosen, whether copies can be made at all
+ * ([copies]: false offline, and once a copy of this episode failed), and the
+ * device's answers about what the file holds ([decodes], `deviceDecodes`).
+ *
+ * A stream plays its own address, and hls.js switches its audio. A file
+ * plays as it is unless the workstation marked it (`fileTrack`): then its own
+ * track plays from the file and any other from that track's copy, while
+ * [copies] holds. That is the whole rule where the file's codecs are unknown
+ * (no `holds`, no answers, a codec not named) or no copy can be made. Where
+ * they are known, the chosen track (a lone track is chosen) is played the
+ * cheapest way this device takes: the file as it is, where its picture and
+ * that track both play in its container and the track is the file's own;
+ * else that track's plain copy, where MediaSource takes both codecs in fMP4
+ * (a container the browser refuses, and any track but the first); else its
+ * copy with the sound encoded to AAC. A copy MediaSource cannot take the
+ * picture of is `picture`: the rule as it was.
+ */
+export function playsAs(
 	q: {
 		kind: 'hls' | 'file';
 		src: string;
 		audio: { lang: string; src: string }[];
 		fileTrack?: number;
+		holds?: FileHolds;
 	},
 	chosen: string | null,
-	copies: boolean
-): { src: string; hls: boolean; heard: string | null } {
+	copies: boolean,
+	decodes: Decodes | null = null
+): Plays {
 	const named = q.audio.length ? (chosen ?? q.audio[0].lang) : null;
-	if (q.kind === 'hls') return { src: q.src, hls: true, heard: named };
+	if (q.kind === 'hls') return { src: q.src, hls: true, heard: named, verdict: 'file' };
 	const own = q.fileTrack === undefined ? undefined : q.audio[q.fileTrack];
-	if (!own) return { src: q.src, hls: false, heard: named };
-	const pick = q.audio.find((t) => t.lang === chosen) ?? own;
-	if (pick === own || !copies) return { src: q.src, hls: false, heard: own.lang };
-	return { src: pick.src, hls: true, heard: pick.lang };
+	const pick = own ? (q.audio.find((t) => t.lang === chosen) ?? own) : undefined;
+	const base = (): Plays => {
+		if (!own || !pick) return { src: q.src, hls: false, heard: named, verdict: 'file' };
+		if (pick === own || !copies)
+			return { src: q.src, hls: false, heard: own.lang, verdict: 'file' };
+		return { src: pick.src, hls: true, heard: pick.lang, verdict: 'copy' };
+	};
+	const h = q.holds;
+	if (!h || !decodes || !copies) return base();
+	// The track asked for, by its place: a marked file lists every track in
+	// order, and a file of one track has no choice to make.
+	const t = pick
+		? q.audio.indexOf(pick)
+		: !own && q.audio.length === 0 && h.audio.length === 1
+			? 0
+			: -1;
+	const track = h.audio[t];
+	const heard = pick ? pick.lang : named;
+	const fileTakes = decodes.file.audio[t];
+	const copyTakes = decodes.copy.audio[t];
+	if (
+		!track ||
+		(pick && q.audio.length !== h.audio.length) ||
+		fileTakes == null ||
+		copyTakes == null
+	)
+		return base();
+	if (t === (q.fileTrack ?? 0) && decodes.file.video && fileTakes)
+		return { src: q.src, hls: false, heard, verdict: 'file' };
+	if (!decodes.copy.video) return { ...base(), verdict: 'picture' };
+	if (track.copy && copyTakes) return { src: track.copy, hls: true, heard, verdict: 'copy' };
+	if (decodes.copy.aac) return { src: track.aac, hls: true, heard, verdict: 'aac' };
+	return base();
+}
+
+/**
+ * What plays for a quality and the audio track chosen: the address to
+ * attach, whether hls.js plays it, and the track heard, which the bar's label
+ * and the AUDIO row name. `playsAs` without its verdict: the one rule, which
+ * `attach`, a track switch and the label all ask.
+ */
+export function whatPlays(
+	q: Parameters<typeof playsAs>[0],
+	chosen: string | null,
+	copies: boolean,
+	decodes: Decodes | null = null
+): { src: string; hls: boolean; heard: string | null } {
+	const { src, hls, heard } = playsAs(q, chosen, copies, decodes);
+	return { src, hls, heard };
 }
 
 /** The device's language as the sheet names tracks: `en-GB` is EN. */

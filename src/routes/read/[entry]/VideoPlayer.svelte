@@ -61,7 +61,10 @@
 		playingLabel,
 		pictureClick,
 		startTracks,
+		deviceDecodes,
 		whatPlays,
+		type Decodes,
+		type FileHolds,
 		type TrackChoice,
 		RESUME_MS,
 		seekFor,
@@ -176,10 +179,17 @@
 		sprite?: Sprite | null;
 		/**
 		 * A downloaded file whose tracks switch: the track the file plays by
-		 * itself. Any other track plays from its copy (`whatPlays`); a file
-		 * without it plays as it is.
+		 * itself. Any other track plays from its copy (`whatPlays`). A file
+		 * without it offers no choice of track; `holds` decides whether it
+		 * plays as it is or from its copy with the sound converted.
 		 */
 		fileTrack?: number;
+		/**
+		 * What a downloaded file holds, where the workstation read it: what
+		 * this device is asked about before the file plays as it is, from a
+		 * copy, or from a copy with its sound converted (`whatPlays`).
+		 */
+		holds?: FileHolds;
 	};
 	type Server = { n: number; name: string; qualities: Quality[] };
 	type Streams = {
@@ -644,6 +654,31 @@
 	 */
 	let attachedHeard = $state.raw<{ quality: Quality; heard: string | null } | null>(null);
 	/**
+	 * What this device decodes of each file it opens, asked once in this open
+	 * and kept nowhere else: a browser is updated between two (`deviceDecodes`).
+	 */
+	const decodesAsked = new WeakMap<FileHolds, Decodes | null>();
+	function decodesOf(q: Quality): Decodes | null {
+		if (!q.holds || typeof document === 'undefined') return null;
+		let d = decodesAsked.get(q.holds);
+		if (d === undefined) {
+			const el = document.createElement('video');
+			// hls.js takes either; an iPhone has the managed one alone.
+			const source =
+				globalThis.MediaSource ??
+				(globalThis as { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource;
+			d = deviceDecodes(q.holds, {
+				canPlay: (type) => el.canPlayType(type) !== '',
+				mse: (type) => source?.isTypeSupported(type) ?? false
+			});
+			decodesAsked.set(q.holds, d);
+		}
+		return d;
+	}
+	/** The one rule, as everything here asks it: the copies allowed now, and this device's answers. */
+	const playsNow = (q: Quality) =>
+		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q));
+	/**
 	 * The track heard, which the label and the AUDIO row name: for a marked
 	 * file, the one attached (its copy's, or its own offline and after a copy
 	 * failed); for a stream, whose track hls.js switches in place, and an
@@ -653,7 +688,7 @@
 		if (!quality) return null;
 		if (quality.fileTrack !== undefined && attachedHeard?.quality === quality)
 			return attachedHeard.heard;
-		return whatPlays(quality, audioLang, !offline.serverOut && !copyRefused).heard;
+		return playsNow(quality).heard;
 	});
 	const playing = $derived(
 		playingLabel({
@@ -1062,19 +1097,39 @@
 	 */
 	let attachedQuality: Quality | null = null;
 	let attachedSrc: string | null = null;
+	/**
+	 * The copy the last attach holds, by the address its let-go goes to: its
+	 * playlist with this attach's holder. The workstation stops a copy once
+	 * nobody holds it (doc/ANIME.md, "When its ffmpeg stops"); a file or a
+	 * stream holds nothing.
+	 */
+	let heldCopy: string | null = null;
+	/** Lets go of [held] on the workstation: kept alive past the page, whose answer nobody waits for. */
+	const letGo = (held: string) =>
+		void fetch(held, { method: 'DELETE', keepalive: true }).catch(() => undefined);
 	async function attach(at: number) {
 		if (!video || !quality) return;
 		attachedAt = performance.now();
 		reloadingTo = at;
 		detach();
-		// The address comes from the track as much as the quality: a downloaded
-		// file's other tracks play from their copies, through hls.js.
+		// The address comes from the track and the device as much as the
+		// quality: a downloaded file's other tracks, and a track this device
+		// cannot play in the file, play from copies, through hls.js.
 		const q = quality;
-		const on = whatPlays(q, audioLang, !offline.serverOut && !copyRefused);
+		const on = playsNow(q);
 		const src = on.src;
 		const copy = src !== q.src;
 		attachedQuality = q;
 		attachedSrc = src;
+		// Each attach holds its copy by an id of its own, which the workstation
+		// writes into every piece's name: another tab on the same copy has another.
+		if (copy) {
+			const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+				b.toString(16).padStart(2, '0')
+			).join('');
+			heldCopy = `${src}${src.includes('?') ? '&' : '?'}holder=${id}`;
+		}
+		const load = heldCopy ?? src;
 		const { default: HlsClass } = await import('hls.js');
 		// Named as the source goes in, so the label never runs ahead of the element.
 		attachedHeard = { quality: q, heard: on.heard };
@@ -1082,8 +1137,32 @@
 		if (on.hls && HlsClass.isSupported()) {
 			const h = new HlsClass(hlsConfig(at, __WEB_EDITION__));
 			hls = h;
+			/**
+			 * The workstation is still writing the copy's piece asked for: it
+			 * answered 503 (not written yet), and hls.js asks again. A converted
+			 * copy reaches a far second slowly (about 38 times real time for a 5.1
+			 * track here: 31 s to 20:00), and that is no stall, so the count starts
+			 * again at each answer and each ask again, and runs only between them
+			 * (an ask is held 8 s at most, `PIECE_WAIT_MS`, and hls.js waits at
+			 * most 8 s before the next). hls.js's own tries bound it: once they run
+			 * out the error is fatal, and the file plays at the same second.
+			 */
+			let writing = false;
+			const stillWriting = () => {
+				onStall('reset');
+				if (video && !video.paused && video.readyState < HAVE_FUTURE_DATA) onStall('waiting');
+			};
+			h.on(HlsClass.Events.FRAG_LOADING, () => {
+				if (hls === h && writing) stillWriting();
+			});
+			h.on(HlsClass.Events.FRAG_LOADED, () => (writing = false));
 			h.on(HlsClass.Events.ERROR, (_e, d) => {
 				if (hls !== h) return;
+				if (copy && !d.fatal && d.response?.code === 503) {
+					writing = true;
+					stillWriting();
+					return;
+				}
 				// A track's copy that fails (the workstation out of reach, a full
 				// disk, a track this browser cannot decode) leaves the file, which is
 				// right here, as it is at the same second: its own track beats
@@ -1092,7 +1171,7 @@
 				// taken on the first ask: hls.js would ask each piece again for half
 				// a minute, and a playing player's stall clock (15 s) would drop the
 				// download for the source first. A 503 (not written yet) is left to
-				// hls.js's own asking again.
+				// hls.js's own asking again, and is no stall (above).
 				if (copy && (d.fatal || d.response?.code === 502)) {
 					copyRefused = true;
 					void attach(position());
@@ -1101,10 +1180,11 @@
 				if (d.fatal) fail();
 			});
 			h.on(HlsClass.Events.AUDIO_TRACKS_UPDATED, () => pickAudio());
-			h.loadSource(src);
+			h.loadSource(load);
 			h.attachMedia(video);
 		} else {
-			video.src = src;
+			// The browser's own HLS asks with the hold too, so its let-go names it.
+			video.src = load;
 			video.currentTime = at;
 		}
 		video.playbackRate = speed;
@@ -1115,6 +1195,9 @@
 	function detach() {
 		hls?.destroy();
 		hls = null;
+		// A switch, NEXT and leaving all come through here: the copy is let go.
+		if (heldCopy) letGo(heldCopy);
+		heldCopy = null;
 		// What was being waited for is gone with the stream it was on.
 		onStall('reset');
 	}
@@ -2164,7 +2247,7 @@
 	 */
 	function switchTrack() {
 		if (!quality || attachedQuality !== quality) return;
-		const want = whatPlays(quality, audioLang, !offline.serverOut && !copyRefused).src;
+		const want = playsNow(quality).src;
 		if (want !== attachedSrc) void attach(position());
 	}
 	function setSub(lang: string | null) {
@@ -2519,10 +2602,16 @@
 			void sendKept().catch(() => undefined);
 		}
 		const close = () => opened && void send('close', true);
+		// A page closed or left without the component's end (a reload, another
+		// site) still lets its copy go. The hold is kept: a page that comes back
+		// from the back-forward cache asks on with it, which holds the copy again.
+		const release = () => heldCopy && letGo(heldCopy);
 		addEventListener('pagehide', close);
+		addEventListener('pagehide', release);
 		return () => {
 			gone = true;
 			removeEventListener('pagehide', close);
+			removeEventListener('pagehide', release);
 			// NEXT and leaving the page destroy the player: the picture comes back
 			// first, and the floating window goes with it rather than staying
 			// empty. Here and not in onDestroy, which runs on the server too.

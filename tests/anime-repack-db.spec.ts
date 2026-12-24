@@ -66,6 +66,12 @@ const tone = (name: string, hz: number, channels = 1) =>
 		...['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=30`],
 		...['-ac', String(channels), '-c:a', 'libopus', join(parts, name)]
 	);
+/** A tone of [hz] as a track a browser may not decode: AC-3, or FLAC [channels] wide, in Matroska audio. */
+const track = (name: string, hz: number, codec: 'ac3' | 'flac', channels = 2) =>
+	ffmpeg(
+		...['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=30`],
+		...['-ac', String(channels), '-c:a', codec, join(parts, name)]
+	);
 /** 30 s of VP9 at 12 fps, a key frame every 2 s, or only where [keys] says. */
 const picture = (name: string, keys?: string) =>
 	ffmpeg(
@@ -123,9 +129,19 @@ const none = episode(shown, 'none.mkv');
 const uneven = episode(shown, 'uneven.mkv');
 const three = episode(shown, 'three.mkv');
 const hidden = episode(secret, 'two.mkv');
+/** AC-3 then Opus: the sound a browser cannot decode first, one it can second. */
+const ac3Opus = episode(shown, 'ac3-opus.mkv');
+const ac3One = episode(shown, 'ac3.mkv');
+/** Opus, then FLAC in 7.1: more channels than a plain copy carries. */
+const wide = episode(shown, 'wide.mkv');
+/** H.264 and AAC in MP4, as a file brought into the library is. */
+const avc = episode(shown, 'avc.mp4');
 
 /** Waits on ffmpeg's own pace: `-re` reads the file as fast as it plays. */
 const SLOW = join(tools, 'slow-ffmpeg');
+/** ffprobe, each run written down in `PROBED`: what an answer costs. */
+const PROBES = join(tools, 'counted-ffprobe');
+const PROBED = join(work, 'probed');
 /** Writes one piece, then fails as a full disk makes ffmpeg fail. */
 const FULL = join(tools, 'full-ffmpeg');
 
@@ -141,10 +157,14 @@ beforeAll(async () => {
 	tone('en.webm', 660);
 	tone('es.webm', 880);
 	tone('es-stereo.webm', 990, 2);
+	track('ac3.mka', 330, 'ac3');
+	track('wide.mka', 550, 'flac', 8);
 	site = createServer((req, res) => {
 		const p = join(parts, (req.url ?? '/').slice(1));
-		if (!/^\/[a-z-]+\.webm$/.test(req.url ?? '') || !existsSync(p)) return res.writeHead(404).end();
-		res.writeHead(200, { 'content-type': 'video/webm', 'content-length': statSync(p).size });
+		if (!/^\/[a-z0-9-]+\.(webm|mka)$/.test(req.url ?? '') || !existsSync(p))
+			return res.writeHead(404).end();
+		const type = p.endsWith('.mka') ? 'audio/x-matroska' : 'video/webm';
+		res.writeHead(200, { 'content-type': type, 'content-length': statSync(p).size });
 		createReadStream(p).pipe(res);
 	});
 	await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
@@ -162,6 +182,19 @@ beforeAll(async () => {
 		{ file: 'es-stereo.webm', lang: 'Spanish' }
 	]);
 	await mux(join(secretShow, 'two.mkv'), 'video.webm', [ja, en]);
+	const ac3 = { file: 'ac3.mka', lang: 'Japanese' };
+	await mux(join(show, 'ac3-opus.mkv'), 'video.webm', [ac3, en]);
+	await mux(join(show, 'ac3.mkv'), 'video.webm', [ac3]);
+	await mux(join(show, 'wide.mkv'), 'video.webm', [ja, { file: 'wide.mka', lang: 'English' }]);
+	// High profile at level 1.2 (avc1.64000C), AAC LC in stereo.
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=12:duration=10'],
+		...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=10'],
+		...['-c:v', 'libx264', '-profile:v', 'high', '-level', '1.2', '-pix_fmt', 'yuv420p'],
+		...['-c:a', 'aac', '-ac', '2', join(show, 'avc.mp4')]
+	);
+	writeFileSync(PROBES, `#!/bin/sh\necho "$@" >> "${PROBED}"\nexec ffprobe "$@"\n`);
+	chmodSync(PROBES, 0o755);
 	writeFileSync(SLOW, `#!/bin/sh\nexec ffmpeg -re "$@"\n`);
 	writeFileSync(
 		FULL,
@@ -174,6 +207,7 @@ beforeAll(async () => {
 afterEach(async () => {
 	on.edition = 'self';
 	delete process.env.FFMPEG;
+	delete process.env.FFPROBE;
 	await repack.stopRepacks();
 	// Every case leaves no ffmpeg of its own and no piece behind.
 	expect(repack.repackCopies()).toEqual([]);
@@ -192,12 +226,15 @@ async function ask(
 	entry: number,
 	n: string,
 	piece?: string,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	query = ''
 ): Promise<Response> {
+	const url = new URL(`http://tsundoku.test/api/anime/file/${entry}/audio/${n}${query}`);
 	const event = {
 		params: { entry: String(entry), n, ...(piece === undefined ? {} : { piece }) },
 		cookies: { get: () => undefined },
-		request: new Request(`http://tsundoku.test/api/anime/file/${entry}/audio/${n}`, { signal })
+		url,
+		request: new Request(url, { signal })
 	};
 	try {
 		return piece === undefined
@@ -208,6 +245,27 @@ async function ask(
 		throw e;
 	}
 }
+
+/** The DELETE a player sends when it lets go of a copy, as the server calls it; a thrown 404 as its answer. */
+async function letGoOf(entry: number, n: string, query: string): Promise<Response> {
+	const url = new URL(`http://tsundoku.test/api/anime/file/${entry}/audio/${n}${query}`);
+	const event = {
+		params: { entry: String(entry), n },
+		cookies: { get: () => undefined },
+		url,
+		request: new Request(url, { method: 'DELETE' })
+	};
+	try {
+		return await playlistRoute.DELETE(
+			event as unknown as Parameters<typeof playlistRoute.DELETE>[0]
+		);
+	} catch (e) {
+		if (isHttpError(e)) return new Response(null, { status: e.status });
+		throw e;
+	}
+}
+/** A holder's id, as a player's attach makes one. */
+const holderOf = (c: string) => c.repeat(32);
 
 /** The piece names a playlist lists, its init first. */
 function piecesOf(playlist: string): string[] {
@@ -229,10 +287,12 @@ function alive(pid: number): boolean {
 }
 const pidOf = (entry: number, track: number) =>
 	repack.repackCopies().find((c) => c.entry === entry && c.track === track)?.pid ?? null;
-const copyOf = (entry: number, track: number) =>
-	repack.repackCopies().find((c) => c.entry === entry && c.track === track);
-const done = (entry: number, track: number) =>
-	expect.poll(() => copyOf(entry, track)?.state, { timeout: 20_000 }).toBe('done');
+const copyOf = (entry: number, track: number, sound: 'copy' | 'aac' = 'copy') =>
+	repack.repackCopies().find((c) => c.entry === entry && c.track === track && c.sound === sound);
+const done = (entry: number, track: number, sound: 'copy' | 'aac' = 'copy') =>
+	expect.poll(() => copyOf(entry, track, sound)?.state, { timeout: 30_000 }).toBe('done');
+/** A converted copy's playlist, as the player asks for it. */
+const askAac = (entry: number, n: string) => ask(entry, n, undefined, undefined, '?sound=aac');
 
 /** What ffprobe reads of a copy: its init and one piece, as hls.js would join them. */
 async function probeCopy(entry: number, track: number, playlist: string, piece = 1) {
@@ -273,6 +333,67 @@ describe('a downloaded file’s answer', () => {
 		expect(repack.repackCopies()).toEqual([]);
 	});
 
+	it('says what the file holds, as a browser names it, with each track’s two copies', async () => {
+		const q = (await streams.episodeStreams(ac3Opus, false))!.servers[0].qualities[0];
+		const at = (n: number, aac = false) =>
+			`/api/anime/file/${ac3Opus}/audio/${n}${aac ? '?sound=aac' : ''}`;
+		expect(q.holds).toEqual({
+			type: 'video/x-matroska',
+			// testsrc is RGB, so libvpx keeps 4:4:4 (profile 1); 320×240 is past level 1.1's largest picture.
+			video: 'vp09.01.20.08',
+			audio: [
+				{ codec: 'ac-3', channels: 2, copy: at(0), aac: at(0, true) },
+				{ codec: 'opus', channels: 1, copy: at(1), aac: at(1, true) }
+			]
+		});
+		// The first track is still the file, at its own address.
+		expect(q).toMatchObject({ kind: 'file', src: `/api/anime/file/${ac3Opus}`, fileTrack: 0 });
+		expect(q.audio.map((t) => t.src)).toEqual([`/api/anime/file/${ac3Opus}`, at(1)]);
+		expect(repack.repackCopies()).toEqual([]);
+	});
+
+	it('says what a one-track file holds, and an MP4’s H.264 and AAC by their profile and level', async () => {
+		const lone = (await streams.episodeStreams(ac3One, false))!.servers[0].qualities[0];
+		expect(lone.audio).toEqual([]);
+		expect(lone.holds?.audio).toEqual([
+			{
+				codec: 'ac-3',
+				channels: 2,
+				copy: `/api/anime/file/${ac3One}/audio/0`,
+				aac: `/api/anime/file/${ac3One}/audio/0?sound=aac`
+			}
+		]);
+		const mp4 = (await streams.episodeStreams(avc, false))!.servers[0].qualities[0];
+		expect(mp4.holds).toMatchObject({
+			type: 'video/mp4',
+			video: 'avc1.64000C',
+			audio: [{ codec: 'mp4a.40.2', channels: 2 }]
+		});
+		const silent = (await streams.episodeStreams(none, false))!.servers[0].qualities[0];
+		expect(silent.holds).toMatchObject({ type: 'video/x-matroska', audio: [] });
+	});
+
+	it('lists no plain copy of a track wider than 5.1: only its converted one', async () => {
+		const q = (await streams.episodeStreams(wide, false))!.servers[0].qualities[0];
+		expect(q.holds?.audio[1]).toEqual({
+			codec: 'flac',
+			channels: 8,
+			copy: null,
+			aac: `/api/anime/file/${wide}/audio/1?sound=aac`
+		});
+		expect(q.holds?.audio[0].copy).toBe(`/api/anime/file/${wide}/audio/0`);
+	});
+
+	it('answers a file at the cost it always had: one ffprobe, no ffmpeg', async () => {
+		process.env.FFPROBE = PROBES;
+		rmSync(PROBED, { force: true });
+		const q = (await streams.episodeStreams(two, false))!.servers[0].qualities[0];
+		expect(q.holds?.video).toBe('vp09.01.20.08');
+		expect(readFileSync(PROBED, 'utf8').trim().split('\n')).toHaveLength(1);
+		expect(repack.repackCopies()).toEqual([]);
+		expect(existsSync(REPACK) ? readdirSync(REPACK) : []).toEqual([]);
+	});
+
 	it('names two tracks of one language by their place: ES and ES-2', async () => {
 		const q = (await streams.episodeStreams(three, false))!.servers[0].qualities[0];
 		expect(q.audio.map((t) => [t.lang, t.src])).toEqual([
@@ -296,6 +417,9 @@ describe('a downloaded file’s answer', () => {
 		const q = (await streams.episodeStreams(two, false))!.servers[0].qualities[0];
 		expect(q.audio).toEqual([]);
 		expect('fileTrack' in q).toBe(false);
+		// Nothing read of the file, so nothing to decide on: it plays as it is.
+		expect('holds' in q).toBe(false);
+		expect((await askAac(two, '1')).status).toBe(404);
 		on.edition = 'self';
 		const playlist = await (await ask(two, '1')).text();
 		const init = piecesOf(playlist)[0];
@@ -355,6 +479,77 @@ describe('a track’s copy', () => {
 		const theirs = readFileSync(join(copyOf(two, 1)!.dir, 'ffmpeg.m3u8'), 'utf8');
 		expect(lengthsOf(ours).slice(0, -1)).toEqual(lengthsOf(theirs).slice(0, -1));
 		expect(lengthsOf(ours)).toHaveLength(8);
+	});
+});
+
+describe('a copy whose sound is converted', () => {
+	it('holds the picture as it is and that one track as AAC', async () => {
+		const playlist = await (await askAac(ac3Opus, '0')).text();
+		expect(playlist).toContain('#EXT-X-ENDLIST');
+		expect(piecesOf(playlist).every((n) => n.includes('.aac.'))).toBe(true);
+		const got = await probeCopy(ac3Opus, 0, playlist);
+		expect(got.map((s) => [s.codec_type, s.codec_name, s.channels ?? null])).toEqual([
+			['video', 'vp9', null],
+			['audio', 'aac', 2]
+		]);
+		expect(copyOf(ac3Opus, 0, 'aac')).toMatchObject({ sound: 'aac' });
+		expect(copyOf(ac3Opus, 0)).toBeUndefined();
+	}, 30_000);
+
+	it('converts a lone track, and one wider than 5.1 down to 5.1', async () => {
+		const lone = await probeCopy(ac3One, 0, await (await askAac(ac3One, '0')).text());
+		expect(lone[1]).toMatchObject({ codec_type: 'audio', codec_name: 'aac' });
+		const wider = await probeCopy(wide, 1, await (await askAac(wide, '1')).text());
+		expect(wider[1]).toMatchObject({ codec_name: 'aac', channels: 6 });
+	}, 40_000);
+
+	it('lists the pieces ffmpeg cuts, on key frames that fall unevenly', async () => {
+		const ours = await (await askAac(uneven, '1')).text();
+		await done(uneven, 1, 'aac');
+		const dir = copyOf(uneven, 1, 'aac')!.dir;
+		const theirs = readFileSync(join(dir, 'ffmpeg.m3u8'), 'utf8');
+		const a = lengthsOf(ours);
+		const b = lengthsOf(theirs);
+		// Encoding the sound moves no cut: the picture alone places them.
+		expect(a.slice(0, -1)).toEqual([7.25, 0.75, 5, 7, 6]);
+		expect(a).toHaveLength(b.length);
+		expect(a.slice(0, -1)).toEqual(b.slice(0, -1));
+		expect(Math.abs(a.at(-1)! - b.at(-1)!)).toBeLessThan(0.05);
+		expect(readdirSync(dir).filter((n) => n.endsWith('.m4s'))).toHaveLength(a.length);
+	}, 40_000);
+
+	it('is a copy of its own: the plain and the converted one never answer for each other', async () => {
+		const plain = piecesOf(await (await ask(ac3Opus, '1')).text());
+		const aac = piecesOf(await (await askAac(ac3Opus, '1')).text());
+		expect(aac).toEqual(plain.map((n) => n.replace(/^([^.]+)\./, '$1.aac.')));
+		const both = repack.repackCopies().filter((c) => c.entry === ac3Opus && c.track === 1);
+		expect(both.map((c) => c.sound).sort()).toEqual(['aac', 'copy']);
+		expect(both[0].dir).not.toBe(both[1].dir);
+		const read = async (names: string[]) => {
+			const init = Buffer.from(await (await ask(ac3Opus, '1', names[0])).arrayBuffer());
+			const part = Buffer.from(await (await ask(ac3Opus, '1', names[1])).arrayBuffer());
+			const out = join(work, 'which.mp4');
+			writeFileSync(out, Buffer.concat([init, part]));
+			try {
+				return execFileSync('ffprobe', [
+					...['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_name'],
+					...['-of', 'csv=p=0', out]
+				])
+					.toString()
+					.trim();
+			} finally {
+				rmSync(out, { force: true });
+			}
+		};
+		expect(await read(plain)).toBe('opus');
+		expect(await read(aac)).toBe('aac');
+	}, 40_000);
+
+	it('answers 404 for a sound it does not make, with nothing started', async () => {
+		for (const q of ['?sound=copy', '?sound=', '?sound=AAC', '?sound=opus', '?sound=aac%20'])
+			expect((await ask(ac3Opus, '1', undefined, undefined, q)).status, q).toBe(404);
+		expect(repack.repackCopies()).toEqual([]);
+		expect(existsSync(REPACK) ? readdirSync(REPACK) : []).toEqual([]);
 	});
 });
 
@@ -575,6 +770,128 @@ describe('the copy’s child and its pieces', () => {
 	}, 30_000);
 });
 
+describe('letting go of a copy', () => {
+	const A = holderOf('a');
+	const B = holderOf('b');
+
+	it('keeps the copy while another holder holds it, and stops it when the last lets go', async () => {
+		process.env.FFMPEG = SLOW;
+		const a = await (await ask(two, '1', undefined, undefined, `?holder=${A}`)).text();
+		await ask(two, '1', undefined, undefined, `?holder=${B}`);
+		// Every piece carries the holder that asked for the playlist.
+		expect(piecesOf(a).every((n) => n.includes(`.${A}.`))).toBe(true);
+		const pid = pidOf(two, 1)!;
+		const dir = copyOf(two, 1)!.dir;
+		expect(repack.repackCopies()).toHaveLength(1);
+		expect(copyOf(two, 1)!.holders.sort()).toEqual([A, B]);
+		// One tab leaves: the other still plays.
+		expect((await letGoOf(two, '1', `?holder=${A}`)).status).toBe(204);
+		expect(alive(pid)).toBe(true);
+		expect(copyOf(two, 1)!.holders).toEqual([B]);
+		// The last one leaves: its child and its pieces go at once, not in two minutes.
+		expect((await letGoOf(two, '1', `?holder=${B}`)).status).toBe(204);
+		expect(alive(pid)).toBe(false);
+		expect(existsSync(dir)).toBe(false);
+		expect(repack.repackCopies()).toEqual([]);
+	}, 30_000);
+
+	it('changes nothing for a holder it does not know, or another track’s or sound’s', async () => {
+		process.env.FFMPEG = SLOW;
+		await ask(two, '1', undefined, undefined, `?holder=${A}`);
+		const pid = pidOf(two, 1)!;
+		for (const q of [`?holder=${B}`, `?holder=${A}&sound=aac`])
+			expect((await letGoOf(two, '1', q)).status, q).toBe(204);
+		expect((await letGoOf(three, '1', `?holder=${A}`)).status).toBe(204);
+		expect(alive(pid)).toBe(true);
+		expect(copyOf(two, 1)!.holders).toEqual([A]);
+	}, 30_000);
+
+	it('keeps a holder by its pieces, and the sweep drops one that stopped asking', async () => {
+		const names = piecesOf(
+			await (await ask(two, '1', undefined, undefined, `?holder=${A}`)).text()
+		);
+		await done(two, 1);
+		// B asks a piece of the copy two minutes on, while A has asked nothing since.
+		const later = Date.now() + repack.IDLE_MS + 5_000;
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+		try {
+			const piece = names[2].replace(A, B);
+			expect((await ask(two, '1', piece)).status).toBe(200);
+			expect(copyOf(two, 1)!.holders.sort()).toEqual([A, B]);
+			await repack.sweepRepacks(later + 1_000);
+		} finally {
+			clock.mockRestore();
+		}
+		// The copy is in use, so it stays; A is gone from it.
+		expect(copyOf(two, 1)!.holders).toEqual([B]);
+		const dir = copyOf(two, 1)!.dir;
+		// So B letting go is the last hold: the copy goes.
+		await letGoOf(two, '1', `?holder=${B}`);
+		expect(repack.repackCopies()).toEqual([]);
+		expect(existsSync(dir)).toBe(false);
+	}, 30_000);
+
+	it('starts the copy again for a piece asked by a holder after it let go', async () => {
+		const names = piecesOf(
+			await (await ask(two, '1', undefined, undefined, `?holder=${A}`)).text()
+		);
+		await done(two, 1);
+		await letGoOf(two, '1', `?holder=${A}`);
+		expect(repack.repackCopies()).toEqual([]);
+		// A page back from the back-forward cache asks on with the hold it had.
+		const res = await ask(two, '1', names[3]);
+		expect(res.status).toBe(200);
+		expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+		expect(copyOf(two, 1)!.holders).toEqual([A]);
+	}, 30_000);
+
+	it('keeps an ask with no holder to the two minutes, and a converted copy’s holders to it', async () => {
+		process.env.FFMPEG = SLOW;
+		await ask(ac3Opus, '1');
+		await ask(ac3Opus, '1', undefined, undefined, `?sound=aac&holder=${A}`);
+		const plain = copyOf(ac3Opus, 1)!;
+		const aac = copyOf(ac3Opus, 1, 'aac')!;
+		expect(plain.holders).toEqual([]);
+		expect(aac.holders).toEqual([A]);
+		// Letting go names the sound: the plain copy is not A's.
+		await letGoOf(ac3Opus, '1', `?holder=${A}`);
+		expect(alive(aac.pid!)).toBe(true);
+		await letGoOf(ac3Opus, '1', `?sound=aac&holder=${A}`);
+		expect(alive(aac.pid!)).toBe(false);
+		expect(alive(plain.pid!)).toBe(true);
+		expect(repack.repackCopies().map((c) => c.sound)).toEqual(['copy']);
+	}, 30_000);
+
+	it('keeps at most sixteen holders on a copy, the least recently seen dropped', async () => {
+		process.env.FFMPEG = SLOW;
+		const ids = [...'0123456789abcdef', 'ab'].map((c) => holderOf(c).slice(0, 32));
+		for (const id of ids) await ask(two, '1', undefined, undefined, `?holder=${id}`);
+		const held = copyOf(two, 1)!.holders;
+		expect(held).toHaveLength(repack.HOLDERS_KEPT);
+		expect(held).not.toContain(ids[0]);
+		expect(held).toContain(ids.at(-1));
+	}, 30_000);
+
+	it('answers 404 for a let-go with no holder or a bad one, a hidden episode or a tab, with nothing stopped', async () => {
+		process.env.FFMPEG = SLOW;
+		await ask(two, '1', undefined, undefined, `?holder=${A}`);
+		const pid = pidOf(two, 1)!;
+		for (const q of ['', '?holder=', `?holder=${A.toUpperCase()}`, `?holder=${A}0`, '?holder=a'])
+			expect((await letGoOf(two, '1', q)).status, q).toBe(404);
+		expect((await letGoOf(two, 'x', `?holder=${A}`)).status).toBe(404);
+		expect((await letGoOf(two, '1', `?holder=${A}&sound=copy`)).status).toBe(404);
+		expect((await letGoOf(hidden, '1', `?holder=${A}`)).status).toBe(404);
+		on.edition = 'web';
+		expect((await letGoOf(two, '1', `?holder=${A}`)).status).toBe(404);
+		on.edition = 'self';
+		expect(alive(pid)).toBe(true);
+		expect(copyOf(two, 1)!.holders).toEqual([A]);
+		// A bad holder on the playlist is a 404 too, before anything starts.
+		expect((await ask(three, '1', undefined, undefined, '?holder=nope')).status).toBe(404);
+		expect(repack.repackCopies()).toHaveLength(1);
+	}, 30_000);
+});
+
 describe('the copy’s routes', () => {
 	it('answer 404 for a hidden series’ episode with reveal off, playlist and piece alike, with nothing started', async () => {
 		// The hidden file's own pieces, by its own version: a name the guard alone refuses.
@@ -626,10 +943,174 @@ describe('the pure parts', () => {
 		expect(repack.cutsOf([])).toBeNull();
 	});
 
-	it('names a piece by the file’s version and nothing else', () => {
-		expect(repack.pieceName('ab-cd.init.mp4')).toEqual({ version: 'ab-cd', index: 'init' });
-		expect(repack.pieceName('ab-cd.12.m4s')).toEqual({ version: 'ab-cd', index: 12 });
-		for (const bad of ['ab-cd.012.m4s', 'abcd.1.m4s', 'ab-cd.1.mp4', 'AB-cd.1.m4s', 'ab-cd.1.m4s/'])
+	it('names a piece by the file’s version and the copy’s sound, and nothing else', () => {
+		expect(repack.pieceName('ab-cd.init.mp4')).toEqual({
+			version: 'ab-cd',
+			sound: 'copy',
+			index: 'init'
+		});
+		expect(repack.pieceName('ab-cd.12.m4s')).toEqual({
+			version: 'ab-cd',
+			sound: 'copy',
+			index: 12
+		});
+		expect(repack.pieceName('ab-cd.aac.init.mp4')).toEqual({
+			version: 'ab-cd',
+			sound: 'aac',
+			index: 'init'
+		});
+		expect(repack.pieceName('ab-cd.aac.3.m4s')).toEqual({
+			version: 'ab-cd',
+			sound: 'aac',
+			index: 3
+		});
+		const h = holderOf('7');
+		expect(repack.pieceName(`ab-cd.aac.${h}.3.m4s`)).toEqual({
+			version: 'ab-cd',
+			sound: 'aac',
+			holder: h,
+			index: 3
+		});
+		expect(repack.pieceName(`ab-cd.${h}.init.mp4`)).toEqual({
+			version: 'ab-cd',
+			sound: 'copy',
+			holder: h,
+			index: 'init'
+		});
+		for (const bad of [
+			'ab-cd.012.m4s',
+			'abcd.1.m4s',
+			'ab-cd.1.mp4',
+			'AB-cd.1.m4s',
+			'ab-cd.1.m4s/',
+			'ab-cd.aac.aac.1.m4s',
+			'ab-cd.copy.1.m4s',
+			'ab-cd.mp3.1.m4s',
+			'ab-cd.aac1.m4s',
+			'ab-cd.aac.init.m4s',
+			`ab-cd.${holderOf('A')}.1.m4s`,
+			`ab-cd.${holderOf('a').slice(1)}.1.m4s`,
+			`ab-cd.${holderOf('a')}.aac.1.m4s`,
+			`ab-cd.${holderOf('a')}.${holderOf('b')}.1.m4s`
+		])
 			expect(repack.pieceName(bad), bad).toBeNull();
+	});
+
+	it('writes the converted copy’s address apart from the plain one, and reads no other sound', () => {
+		expect(repack.copyRoute(4, 1)).toBe('/api/anime/file/4/audio/1');
+		expect(repack.copyRoute(4, 0, 'aac')).toBe('/api/anime/file/4/audio/0?sound=aac');
+		expect(repack.soundParam(null)).toBe('copy');
+		expect(repack.soundParam('aac')).toBe('aac');
+		// One address per copy: the plain one is never also `?sound=copy`.
+		for (const bad of ['', 'copy', 'AAC', 'opus', 'aac '])
+			expect(repack.soundParam(bad), bad).toBeNull();
+		const cuts = { starts: [0, 4], end: 6 };
+		const plain = repack.playlistOf(cuts, '/x', 'ab-cd');
+		const aac = repack.playlistOf(cuts, '/x', 'ab-cd', 'aac');
+		expect(piecesOf(plain)).toEqual(['ab-cd.init.mp4', 'ab-cd.0.m4s', 'ab-cd.1.m4s']);
+		expect(piecesOf(aac)).toEqual(['ab-cd.aac.init.mp4', 'ab-cd.aac.0.m4s', 'ab-cd.aac.1.m4s']);
+		// The same cuts either way: the picture is copied in both.
+		expect(lengthsOf(aac)).toEqual(lengthsOf(plain));
+		for (const n of piecesOf(aac)) expect(repack.pieceName(n)?.sound, n).toBe('aac');
+	});
+
+	it('encodes a converted track with the native AAC encoder, at 64 kb/s a channel, 5.1 at most', () => {
+		const at = (o: Partial<Parameters<typeof repack.copyArgs>[0]>) => {
+			const a = repack.copyArgs({ input: 'in.mkv', track: 1, dir: 'd', ...o });
+			return a.slice(a.indexOf('-c:v'), a.indexOf('-f'));
+		};
+		expect(at({})).toEqual(['-c:v', 'copy', '-c:a', 'copy']);
+		expect(at({ sound: 'copy', channels: 8 })).toEqual(['-c:v', 'copy', '-c:a', 'copy']);
+		expect(at({ sound: 'aac', channels: 2 })).toEqual([
+			'-c:v',
+			'copy',
+			'-c:a',
+			'aac',
+			'-b:a',
+			'128k'
+		]);
+		// A mono track still gets a clean stereo's rate; an unread one is taken as stereo.
+		expect(at({ sound: 'aac', channels: 1 })).toContain('128k');
+		expect(at({ sound: 'aac', channels: null })).toContain('128k');
+		expect(at({ sound: 'aac', channels: 6 })).toEqual([
+			'-c:v',
+			'copy',
+			'-c:a',
+			'aac',
+			'-b:a',
+			'384k'
+		]);
+		expect(at({ sound: 'aac', channels: 8 })).toEqual([
+			...['-c:v', 'copy', '-c:a', 'aac', '-b:a', '384k'],
+			...['-ac', '6']
+		]);
+		// The rest is the plain copy's, the track by its place.
+		const a = repack.copyArgs({ input: 'in.mkv', track: 2, dir: 'd', sound: 'aac', channels: 2 });
+		expect(a.slice(a.indexOf('-map'), a.indexOf('-map') + 4)).toEqual([
+			...['-map', '0:v:0'],
+			...['-map', '0:a:2']
+		]);
+		const plain = repack.copyArgs({ input: 'in.mkv', track: 2, dir: 'd' });
+		expect(a.slice(a.indexOf('-f'))).toEqual(plain.slice(plain.indexOf('-f')));
+	});
+
+	it('names a codec exactly as a browser is asked about it, or not at all', () => {
+		const table: [Parameters<typeof repack.codecString>[0], string | null][] = [
+			[{ codec_name: 'h264', profile: 'High', level: 40 }, 'avc1.640028'],
+			[{ codec_name: 'h264', profile: 'Main', level: 31 }, 'avc1.4D001F'],
+			[{ codec_name: 'h264', profile: 'Constrained Baseline', level: 30 }, 'avc1.42401E'],
+			[{ codec_name: 'h264', profile: 'Baseline', level: 12 }, 'avc1.42000C'],
+			[{ codec_name: 'h264', profile: 'High 10', level: 51 }, 'avc1.6E0033'],
+			[{ codec_name: 'h264', profile: 'High 4:4:4 Predictive', level: 50 }, 'avc1.F40032'],
+			[{ codec_name: 'h264', profile: 'Progressive High', level: 40 }, null],
+			[{ codec_name: 'h264', profile: 'High', level: -99 }, null],
+			[{ codec_name: 'h264', profile: 'High' }, null],
+			[{ codec_name: 'hevc', profile: 'Main', level: 120 }, 'hvc1.1.6.L120.B0'],
+			[{ codec_name: 'hevc', profile: 'Main 10', level: 153 }, 'hvc1.2.4.L153.B0'],
+			[{ codec_name: 'hevc', profile: 'Rext', level: 120 }, null],
+			[
+				{ codec_name: 'vp9', profile: 'Profile 0', width: 1920, height: 1080, pix_fmt: 'yuv420p' },
+				'vp09.00.40.08'
+			],
+			[
+				{
+					codec_name: 'vp9',
+					profile: 'Profile 2',
+					width: 3840,
+					height: 2160,
+					pix_fmt: 'yuv420p10le'
+				},
+				'vp09.02.50.10'
+			],
+			[{ codec_name: 'vp9', profile: 'Profile 0', width: 320, height: 240 }, 'vp09.00.20.08'],
+			[{ codec_name: 'vp9', profile: 'Profile 0' }, null],
+			[{ codec_name: 'vp9', profile: 'Profile 0', width: 9000, height: 9000 }, null],
+			[{ codec_name: 'av1', profile: 'Main', level: 8, pix_fmt: 'yuv420p10le' }, 'av01.0.08M.10'],
+			[{ codec_name: 'av1', profile: 'Main', level: 0, pix_fmt: 'yuv420p' }, 'av01.0.00M.08'],
+			[{ codec_name: 'av1', profile: 'Main', level: 32 }, null],
+			[{ codec_name: 'aac', profile: 'LC' }, 'mp4a.40.2'],
+			[{ codec_name: 'aac', profile: 'HE-AAC' }, 'mp4a.40.5'],
+			[{ codec_name: 'aac', profile: 'HE-AACv2' }, 'mp4a.40.29'],
+			[{ codec_name: 'aac', profile: 'Main' }, null],
+			[{ codec_name: 'opus' }, 'opus'],
+			[{ codec_name: 'flac' }, 'flac'],
+			[{ codec_name: 'vorbis' }, 'vorbis'],
+			[{ codec_name: 'ac3' }, 'ac-3'],
+			[{ codec_name: 'eac3' }, 'ec-3'],
+			[{ codec_name: 'dts', profile: 'DTS-HD MA' }, 'dtsc'],
+			[{ codec_name: 'truehd' }, 'mlpa'],
+			// Two browsers answer MP3's names differently (measured): no dependable question.
+			[{ codec_name: 'mp3' }, null],
+			[{ codec_name: 'pcm_s16le' }, null],
+			[{}, null]
+		];
+		for (const [st, want] of table) expect(repack.codecString(st), JSON.stringify(st)).toBe(want);
+	});
+
+	it('names a container as a browser is asked about it, or not at all', () => {
+		expect(repack.containerType('matroska,webm')).toBe('video/x-matroska');
+		expect(repack.containerType('mov,mp4,m4a,3gp,3g2,mj2')).toBe('video/mp4');
+		for (const bad of ['avi', 'mpegts', '', undefined])
+			expect(repack.containerType(bad)).toBeNull();
 	});
 });

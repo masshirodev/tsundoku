@@ -1392,6 +1392,34 @@ pure parts in `src/lib/library/anime-files.ts`).
   streams, never its language. The file keeps its address, its kind and its
   bytes, since a device keeps the episode by them ("Offline"); a file with
   one track, or none, answers as it always did (`audio: []`).
+  - **What the file holds** (`holds`, `FileHolds` in `src/lib/library/player.ts`, which `streams.ts` writes): the
+    container and every codec as a browser's `canPlayType` and
+    `isTypeSupported` take them (`containerType`, `codecString` in
+    `repack.ts`; RFC 6381, `avc1.640028`, `vp09.00.40.08`, `mp4a.40.2`,
+    `ac-3`), each track's channels, and each track's two copies' addresses,
+    the first track and a lone one included: one track is no choice, but its
+    sound may still be one the browser cannot decode. It comes from the one
+    ffprobe the answer already ran, so a file that plays as it is costs no
+    more than it did: same address, no ffmpeg, no second ffprobe. A codec
+    that cannot be named exactly is null (a bare `avc1` is refused where
+    `avc1.640028` is taken, and Chromium and Firefox answer MP3's names
+    differently: measured), as is a container other than Matroska or MP4;
+    the player asks nothing about a null and plays the file as it always
+    has. In a tab and on THIS PHONE there is no ffprobe, so no `holds`.
+  - **A copy whose sound is converted** (`?sound=aac` on the track's
+    address, its pieces named `<version>.aac.<n>.m4s`): the picture
+    stream-copied as in the plain copy, so it is cut at the same key frames
+    and the same playlist lengths (`tests/anime-repack-db.spec.ts` compares
+    both against ffmpeg's own), and that one track encoded to AAC by
+    ffmpeg's native `aac` encoder, at 64 kb/s a channel (128k for stereo or
+    less, 384k for 5.1; `aacRate`). It is for a device that decodes the
+    picture but not the sound (AC-3, E-AC-3, DTS, TrueHD), or a track no
+    plain copy can carry: past 5.1 (`MOST_CHANNELS`) the track is downmixed
+    to 5.1 and lists no plain copy (`copy: null`), since 7.1 AAC appends
+    nothing in Chromium's MediaSource though it says it would (measured;
+    Firefox plays it). A plain and a converted copy of one track are two
+    copies, each with its own ffmpeg, folder and names, and never answer
+    for each other; any other `sound` is a 404 before anything starts.
   - **The copy** is the picture stream-copied with that one track into fMP4
     HLS pieces, nothing encoded (`copyArgs`), made by one ffmpeg when its
     playlist is first asked for. The playlist is tsundoku's own, written
@@ -1410,23 +1438,53 @@ pure parts in `src/lib/library/anime-files.ts`).
     file route's `etag`: a piece of the file as it was is a 404 for the file
     there is now. At most three copies keep pieces (`KEPT_COPIES`; a copy is
     about the file's size, so three is two tabs on two tracks and one more),
-    the least recently asked going first.
-  - **When its ffmpeg stops**, always by the child the server holds: when no
-    piece of it was asked for in two minutes (`IDLE_MS`; nothing tells the
-    server a player left, and a paused one with its buffer full asks for
-    nothing, so a piece asked after that starts the copy again and is
-    answered); when the file is downloaded again or deleted (checked at every
-    ask and every 15 s); past the three; when the server stops (SIGTERM,
-    SIGINT, `sveltekit:shutdown`). A seek past what is written does not
-    stop it, nor does another track asked for (two tabs, two tracks).
-    ffmpeg failing (a full disk) fails the copy whole: its pieces go, and its
-    pieces and its init answer 502 (its playlist still answers, from the key
-    frames) until it has gone two minutes unasked; an ask after that starts
-    a new ffmpeg. What a crash left in `repack/` goes at the first copy
+    the least recently asked going first. The three count copies of either
+    sound, and three still holds: a copy is about its picture's size in
+    either mode (the sound, AAC at 384k at most, is a small part of it), and
+    a player plays one copy at a time.
+  - **When its ffmpeg stops**, always by the child the server holds: when
+    the last player holding it lets go (below); when no piece of it was asked
+    for in two minutes (`IDLE_MS`, the backstop for a player that could not
+    say it left: a crash, a killed tab, a lost connection; a paused one with
+    its buffer full asks for nothing, so a piece asked after that starts the
+    copy again and is answered); when the file is downloaded again or deleted
+    (checked at every ask and every 15 s); past the three; when the server
+    stops (SIGTERM, SIGINT, `sveltekit:shutdown`). A seek never starts a
+    second child: one writes from the start, and a seek past what is written
+    waits for it. Nor does another track asked for stop it (two tabs, two
+    tracks). ffmpeg failing (a full disk) fails the copy whole: its pieces go,
+    and its pieces and its init answer 502 (its playlist still answers, from
+    the key frames) only while a player holds it, or until it has gone two
+    minutes unasked: the player that met the 502 attaches the file, and that
+    attach lets go of the copy (below), so the failed copy is dropped at once
+    and the next ask (a track picked by hand, another tab) starts a new
+    ffmpeg. What a crash left in `repack/` goes at the first copy
     after a start, never at import.
+  - **A player holds the copy it plays, and lets go when it leaves**
+    (`letGo` in `repack.ts`). Each attach that takes a copy makes an id of
+    its own (16 random bytes, in hex: `crypto.randomUUID` needs a secure
+    context, which a workstation on a LAN address is not) and asks for the
+    playlist with `?holder=<id>`; the server writes that id into every
+    piece's name (`<version>[.aac].<id>.<n>.m4s`), so each piece asked keeps
+    the hold, and a hold not asked through in two minutes is dropped. The
+    id is in the name and not a query since an address is matched by its
+    path (a test's route, a cache's key); a piece's cache is so per attach.
+    `detach` (a track or quality switch, NEXT, the player's end) and
+    `pagehide` (a reload, another site, the tab closed) send `DELETE` to the
+    playlist's address with the id, through `fetch(…, { keepalive: true })`,
+    which outlives the page (`sendBeacon` can only POST). The server drops
+    that hold and stops the copy by its child once nobody holds it: another
+    tab on the same copy keeps it playing. An unknown id changes nothing and
+    answers the same 204. A page back from the back-forward cache asks on
+    with its id, which holds the copy again, started again if it had gone.
+    An ask with no holder holds nothing, and such a copy stops at
+    `IDLE_MS`: a player from before this, still open, loses its copy when
+    another tab lets go of the same one, and its next piece starts it again.
+    A copy keeps at most sixteen holds (`HOLDERS_KEPT`), the least recently
+    seen dropped.
   - **Every route asks the guard** (`seenEntryOr404`, then the episode row),
-    pieces included, and reads its parameters by fixed patterns before any
-    path is made. In a tab and on THIS PHONE they are a 404 before anything
+    pieces and the let-go included, and reads its parameters by fixed
+    patterns before any path is made. In a tab and on THIS PHONE they are a 404 before anything
     starts.
   - **In the player** (`whatPlays` in `src/lib/library/player.ts`): the
     file's own track plays from the file, any other from its copy through
@@ -1445,6 +1503,41 @@ pure parts in `src/lib/library/anime-files.ts`).
     it has loaded (hls.js holds up to a minute ahead) rather than leaving it
     for a file the device may not hold; coming back, the file's own track
     plays on until a track is picked.
+  - **What this device decodes decides how the file plays** (`playsAs`,
+    `deviceDecodes` in `src/lib/library/player.ts`; `whatPlays` is it
+    without its verdict, so the attach, a track switch and the label ask one
+    rule). Where the answer says what the file holds, the player asks the
+    device once per open, in the browser, never on the server and never kept
+    (a browser is updated between two opens): `canPlayType` of the file's
+    container with each of its codecs, exactly as named (measured, Chromium
+    153 and Firefox 155: "" exactly where a Matroska played silent or without
+    a picture, and a bare `avc1` answers "maybe"), and MediaSource's
+    `isTypeSupported` of the same codecs in fMP4, and of AAC-LC. Then the
+    chosen track (a lone one is chosen) plays the cheapest way the device
+    takes, cheapest first:
+    - **`file`**, the file as it is, at its own address, with nothing started
+      on the workstation: its picture and that track both play in its
+      container, and the track is the file's own (the first).
+    - **`copy`**, the track's plain copy: MediaSource takes its picture and
+      its sound in fMP4. Every other track of a decodable file, as before,
+      and a file whose container alone is refused (FLAC in Matroska, which
+      Firefox plays silent and plays in fMP4: measured).
+    - **`aac`**, the copy with its sound converted: MediaSource takes the
+      picture but not the sound (AC-3, E-AC-3, DTS, TrueHD; measured, AC-3
+      in either browser plays its picture silent, with no error at all), or
+      the track is past 5.1 and lists no plain copy.
+    - **`picture`**, a file whose picture no copy can carry here (HEVC in
+      Chromium, which MediaSource refuses and whose Matroska plays the sound
+      with no picture): it plays as it did before the device was asked, and
+      a copy of its picture converted is not built.
+
+    The rule is as it was, and the file plays as it always has, where a codec or
+    the container could not be named, where the answer says nothing (a tab,
+    THIS PHONE, an answer kept from before), offline, once a copy failed, and
+    for a stream. A converted track is named as a plain copy's is: a lone
+    track names no code, a chosen one its own. The AUDIO row offers what it
+    did: no track becomes one the player cannot play that it played before.
+
   - **A copy that fails leaves the file as it is**, at the same second, and
     its own track is named from then on: the copy failing (the workstation
     out of reach, a full disk, a track this browser cannot decode) is not
@@ -1454,9 +1547,15 @@ pure parts in `src/lib/library/anime-files.ts`).
     a playing player's stall clock (15 s) would drop the download for the
     source first (measured: the file asked again 105 to 110 ms after the
     copy's playlist, and the source never asked). A 503, a piece not written yet, is left to
-    hls.js's asking again; anything else counts once hls.js gives up. A
-    track picked by hand tries its copy again. The file failing is what it
-    always was (TRY AGAIN streams).
+    hls.js's asking again, and is no stall: the stall clock starts again at
+    each 503 and at each ask hls.js sends after it, so it runs only between
+    them (8 s at most) and never drops the download while the workstation
+    writes ("Limits"); anything else counts once hls.js gives up. A
+    converted copy that fails is left the same way, and the file plays as it
+    can (silent, for a sound this device cannot decode): the copy is not
+    asked again, by the start or a switch, until a track is picked by hand,
+    which tries its copy again. The file failing is what it always was (TRY
+    AGAIN streams).
   - **Offline the file plays as it is**, whatever the choice: a device keeps
     the file and the answer naming it ("Offline"), and only the workstation
     makes a copy. The label and the row name the file's own track, and no
@@ -1543,6 +1642,7 @@ same player.
 | Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
 | Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
 | A downloaded file's audio tracks                         | yes, through a copy           | no: no ffmpeg to make the copy                         | no                                         |
+| A downloaded file's sound converted where it can't play  | yes, its copy's               | no: the file plays as it is                            | no                                         |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in
 `src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
@@ -1868,15 +1968,53 @@ the fixture clip).
   To check: on an Android TV, turn on Accessibility > Captions with a yellow
   text style, open an episode with subtitles, and confirm only one line
   shows.
-- **A downloaded file's track that a browser cannot decode** is copied as
-  it is (nothing is converted), so it fails in the player as it would in the
-  file, and the file plays with its own track.
+- **A downloaded file whose picture a browser cannot decode plays as it
+  did**: its picture is never converted (the `picture` verdict), so an HEVC
+  file in Chromium plays its sound with no picture, as it always has.
+  Neither is a graphics card used, nor any encoder but the native AAC one.
+- **Offline, a sound the device cannot decode plays silent**: the device
+  keeps the file alone, and only the workstation makes a converted copy.
+- **The device's answers under test are Chromium's alone**: the browse
+  project's, on the Playwright build these tests run, which decodes H.264
+  and AAC. Firefox's were measured by hand, the same answers but FLAC (as
+  above) and HEVC (it plays it), and are not under test; no phone, TV or
+  Safari was asked.
+- **A converted copy is slow to reach a far second, the more so the more
+  channels it has**: encoding the sound is ffmpeg's whole cost, so a start, a
+  seek, or a switch back to a converted track (whose copy was let go, and is
+  written again from 0) far into the episode waits for it. Measured here
+  (ffmpeg 9.0.2, a 24-minute file, time to 20:00): a stereo AC-3 track
+  14.1-14.3 s (about 84 times real time), a 5.1 AC-3 track 31.4-31.6 s (about
+  38 times), a 7.1 track downmixed to 5.1 51.7-56.6 s (about 22 times); Opus
+  stereo 8.9 s; the plain copy 1 s. So the 15 s of the player's stall clock
+  are passed from about minute 21 of a stereo track, minute 9.5 of a 5.1
+  one, and minute 5.5 of a 7.1 one. The player waits for it, not counting
+  the wait as a stall (`attach`: the clock starts again at each 503 and at
+  each ask after it), with the panel's BUFFERING showing, and keeps the
+  download. What bounds the wait is hls.js's own tries: six after the first
+  ask, 1, 2, 4, 8, 8 and 8 s apart, each ask held 8 s by the server: 87.6 s
+  measured, after which the error is final and the file plays at the same
+  second as it is (silent, for a sound the device cannot decode). That is
+  past 20:00 for every layout here, and about minute 55 of a 5.1 track and
+  minute 32 of a 7.1 one: a longer film's far second plays silent. ffmpeg's
+  `-aac_coder fast` was slower (32.7 s for stereo), so the default coder
+  stays. One ffmpeg writes from the start in either mode, so a far seek never
+  starts a second.
+- **A converted copy's sound starts 23 ms before its picture**: the AAC
+  encoder's priming (1024 samples) puts the picture's first time at
+  0.023 s and the sound's at 0, in the pieces as ffmpeg writes them. The
+  cuts are the picture's, so the playlist is unchanged; 23 ms is below
+  what a viewer sees as out of sync.
+- **Only the native AAC encoder of this repository's ffmpeg (9.0.2) was
+  run**: the build the install pins has not been checked for it, nor
+  Windows' or macOS' ffmpeg.
 - **A downloaded file's track copy was measured on this repository's
   disk only**: a 1.1 GB file's copy reached 20 minutes in 1 to 4 s on this
   repository's WSL2 virtual disk, the page cache possibly warm. A library on a spinning disk reads the file and writes the copy on
   it at once, and nothing has measured how long a start far into an episode
-  waits there: past hls.js's 10 s a piece is asked again, and the player's
-  stall clock (15 s) may move on before it comes. The copy's paths are built with
+  waits there: past the server's 8 s a piece is answered 503 and asked again,
+  which the player waits for without counting it a stall, up to hls.js's
+  tries (87.6 s here), and then plays the file as it is. The copy's paths are built with
   `fspath.ts`, as the server's are, and have not been run on Windows or
   macOS.
 - **The size of a real episode's seek-preview sprite has not been measured.**

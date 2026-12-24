@@ -600,12 +600,19 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		test.setTimeout(150_000);
 		const asked: string[] = [];
 		page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+		// Every track here decodes: nothing is ever converted.
+		const converting: string[] = [];
+		page.on('request', (r) => {
+			if (new URL(r.url()).searchParams.has('sound')) converting.push(r.url());
+		});
 
 		// Episode 1 starts on the file and its own track: no choice is kept yet.
 		await page.goto(`/read/${first}`);
 		await playingFrom(page);
 		await press(page);
 		expect((await state(page)).src).toBe(fileOf(first));
+		// Untouched: the file's own address, and no copy asked.
+		expect(asked.filter((p) => p.includes('/audio/'))).toEqual([]);
 		await expect(player(page).locator('.cells .grow')).toContainText('JA');
 		expect(tone(await heard(page))).toBe('JA');
 
@@ -665,6 +672,7 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		expect((await state(page)).src).toBe(fileOf(second));
 		await expect(player(page).locator('.cells .grow')).toContainText('JA');
 		expect(tone(await heard(page))).toBe('JA');
+		expect(converting).toEqual([]);
 	});
 
 	test('a copy that fails leaves the file as it is, at the same second, and names its track', async ({
@@ -797,5 +805,390 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		} finally {
 			await page.context().setOffline(false);
 		}
+	});
+
+	/**
+	 * Episodes of a series of their own, on the same preview, so what another
+	 * case left held (a page closed without its pagehide) holds none of
+	 * these: each is muxed as a download is, from the parts above and an AC-3
+	 * track, which neither browser here decodes, in Matroska or in fMP4
+	 * (measured): JA is AC-3 at 440 Hz, EN Opus at 660 Hz. The long one is 20
+	 * minutes, so its converted copy is still being written (14 s here) when
+	 * the player leaves.
+	 */
+	test.describe('the copies a player holds, and a sound the browser cannot decode', () => {
+		let held = 0;
+		let leaving = 0;
+		let converted = 0;
+		let lone = 0;
+		let long = 0;
+		const repack = join(work, 'home', 'repack');
+		/** The piece folders of [id]'s copies, read from the preview's data folder by name. */
+		const foldersOf = (id: number) =>
+			existsSync(repack)
+				? execFileSync('ls', [repack])
+						.toString()
+						.split('\n')
+						.filter((d) => d.startsWith(`${id}-`))
+				: [];
+
+		test.beforeAll(async () => {
+			test.setTimeout(120_000);
+			const parts = join(work, 'parts');
+			const own = join(work, 'library', 'anime', 'Held Copies');
+			mkdirSync(own, { recursive: true });
+			const ffmpeg = (...args: string[]) =>
+				execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args]);
+			const ac3 = (name: string, seconds: number) =>
+				ffmpeg(
+					...['-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`],
+					...['-ac', '2', '-c:a', 'ac3', join(parts, name)]
+				);
+			ac3('ac3.mka', 30);
+			ac3('long-ac3.mka', 1200);
+			// The picture forty times over, copied: 20 minutes in a moment.
+			ffmpeg(
+				...['-stream_loop', '39', '-i', join(parts, 'video.webm')],
+				...['-c', 'copy', join(parts, 'long.webm')]
+			);
+			const site: Server = httpServer((req, res) => {
+				const p = join(parts, (req.url ?? '/').slice(1));
+				if (!/^\/[a-z0-9-]+\.(webm|mka)$/.test(req.url ?? '') || !existsSync(p))
+					return res.writeHead(404).end();
+				res.writeHead(200, { 'content-length': statSync(p).size });
+				createReadStream(p).pipe(res);
+			});
+			await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+			const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+			const mux = (out: string, audio: { file: string; lang: string }[], video = 'video.webm') =>
+				new Promise<void>((ok, no) => {
+					const p = spawn(
+						'ffmpeg',
+						muxArgs({
+							video: `${from}/${video}`,
+							videoKind: 'file',
+							audio: audio.map((a) => ({ url: `${from}/${a.file}`, lang: a.lang })),
+							subtitles: [],
+							header: 'X-Made-Up: 1',
+							out: join(own, out),
+							title: out,
+							hlsReader: []
+						}),
+						{ stdio: 'ignore' }
+					);
+					p.once('error', no);
+					p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux ${out}: ${code}`))));
+				});
+			try {
+				const ja = { file: 'ac3.mka', lang: 'Japanese' };
+				await mux('leaving.mkv', [
+					{ file: 'ja.webm', lang: 'Japanese' },
+					{ file: 'en.webm', lang: 'English' }
+				]);
+				await mux('converted.mkv', [ja, { file: 'en.webm', lang: 'English' }]);
+				await mux('lone.mkv', [ja]);
+				await mux('long.mkv', [{ file: 'long-ac3.mka', lang: 'Japanese' }], 'long.webm');
+			} finally {
+				site.closeAllConnections();
+				await new Promise((ok) => site.close(ok));
+			}
+			const db = new Database(join(work, 'library.sqlite'));
+			try {
+				const root = (
+					db.prepare(`SELECT id FROM roots WHERE name = 'Made'`).get() as { id: number }
+				).id;
+				held = Number(
+					db
+						.prepare(
+							`INSERT INTO series (root_id, title, kind, hue, added_at, path, origin_key, source)
+							VALUES (?, 'Held Copies', 'anime', 200, ?, ?, 'aniyomi:7000:/show/held-copies', 'Made Up Source')`
+						)
+						.run(root, Date.now(), own).lastInsertRowid
+				);
+				const episode = (n: number, file: string, seconds = 30) =>
+					Number(
+						db
+							.prepare(
+								`INSERT INTO entries (series_id, position, label, title, added_at, available, file, source_url, season, episode_number, duration_s)
+								VALUES (?, ?, ?, '', 0, 1, ?, ?, 1, ?, ?)`
+							)
+							.run(held, n, `Ep. ${n}`, file, `/ep/held-copies/${n}`, n, seconds).lastInsertRowid
+					);
+				leaving = episode(1, 'leaving.mkv');
+				converted = episode(2, 'converted.mkv');
+				lone = episode(3, 'lone.mkv');
+				long = episode(4, 'long.mkv', 1200);
+			} finally {
+				db.close();
+			}
+		});
+
+		test('leaving the player lets go of its copy: no ffmpeg of the preview and no pieces are left', async ({
+			page
+		}) => {
+			test.setTimeout(90_000);
+			const pid = preview!.pid!;
+			// EN from the start: the copy is what plays.
+			const put = await page.request.post(`${base}/api/anime/series/${held}/choice`, {
+				data: { what: 'audio', v: 'EN' }
+			});
+			expect(put.ok()).toBe(true);
+			const letGo: number[] = [];
+			page.on('response', (r) => {
+				if (r.request().method() === 'DELETE' && r.url().includes(`/file/${leaving}/audio/1?`))
+					letGo.push(r.status());
+			});
+			const playing = async () => {
+				await page.goto(`/read/${leaving}?t=4`);
+				await playingFrom(page);
+				await press(page);
+				expect((await state(page)).src).toMatch(/^blob:/);
+				await expect(player(page).locator('.cells .grow')).toContainText('EN');
+				expect(foldersOf(leaving)).toHaveLength(1);
+			};
+
+			// By the player's own way back: the page stays, the player ends.
+			await playing();
+			await page.mouse.move(120, 120);
+			await page.mouse.move(640, 300);
+			await player(page).locator('header.top a.back').click();
+			await expect(page).toHaveURL(/\/series\//);
+			await expect.poll(() => letGo, { timeout: 5_000 }).toEqual([204]);
+			await expect.poll(() => foldersOf(leaving), { timeout: 5_000 }).toEqual([]);
+			expect(ffmpegsOf(pid)).toEqual([]);
+
+			// By leaving the page itself, as a reload or another site does.
+			await playing();
+			await page.goto('about:blank');
+			await expect.poll(() => foldersOf(leaving), { timeout: 5_000 }).toEqual([]);
+			expect(ffmpegsOf(pid)).toEqual([]);
+		});
+
+		/** The copies' playlists asked for of [id] (GETs: a let-go is a DELETE), each as its track and sound. */
+		const listsAsked = (asked: URL[], id: number) =>
+			asked
+				.filter((u) => /\/audio\/\d+$/.test(u.pathname) && u.pathname.includes(`/file/${id}/`))
+				.map((u) => `${u.pathname.split('/').at(-1)} ${u.searchParams.get('sound') ?? 'copy'}`);
+		const choose = async (page: Page, v: string) => {
+			const put = await page.request.post(`${base}/api/anime/series/${held}/choice`, {
+				data: { what: 'audio', v }
+			});
+			expect(put.ok()).toBe(true);
+		};
+		const seekTo = (page: Page, t: number) =>
+			page.evaluate(async (t) => {
+				const v = document.querySelector<HTMLVideoElement>('.player video')!;
+				v.pause();
+				v.currentTime = t;
+				await new Promise((ok) => v.addEventListener('seeked', ok, { once: true }));
+				return v.currentTime;
+			}, t);
+
+		test('a file whose sound the browser cannot decode plays through its converted copy, and seeks', async ({
+			page
+		}) => {
+			test.setTimeout(90_000);
+			await choose(page, 'JA');
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			await page.goto(`/read/${converted}`);
+			await playingFrom(page);
+			await press(page);
+			// The first track's copy with its sound converted: never the file, which plays silent.
+			expect((await state(page)).src).toMatch(/^blob:/);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac']);
+			expect(asked.filter((u) => u.pathname === `/api/anime/file/${converted}`)).toEqual([]);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+			expect(tone(await heard(page))).toBe('JA');
+			const from = (await state(page)).at;
+			await expect.poll(async () => (await state(page)).at).toBeGreaterThan(from + 1);
+			// Far ahead, paused: it lands there, and one ffmpeg wrote it all along.
+			const where = await seekTo(page, 22);
+			expect(where - 22).toBeGreaterThanOrEqual(-0.25);
+			expect(where - 22).toBeLessThan(1);
+			await expect.poll(async () => (await state(page)).ready).toBeGreaterThanOrEqual(2);
+			expect(foldersOf(converted)).toHaveLength(1);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac']);
+		});
+
+		test('switches from the AC-3 track to the Opus one and back at the same second, and the tone heard changes', async ({
+			page
+		}) => {
+			test.setTimeout(120_000);
+			await choose(page, 'JA');
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			await page.goto(`/read/${converted}?t=4`);
+			await playingFrom(page);
+			await press(page);
+			expect(tone(await heard(page))).toBe('JA');
+
+			// EN, Opus: its plain copy, as before.
+			const at = await seekTo(page, 10);
+			await landing(page);
+			await pick(page, 'English');
+			const there = await landed(page);
+			expect(there - at).toBeGreaterThanOrEqual(-0.25);
+			expect(there - at).toBeLessThan(1);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac', '1 copy']);
+			await expect(player(page).locator('.cells .grow')).toContainText('EN');
+			expect(tone(await heard(page))).toBe('EN');
+
+			// JA again: its converted copy, at the same second.
+			await page.evaluate(() => document.querySelector<HTMLVideoElement>('.player video')!.pause());
+			const back = (await state(page)).at;
+			await landing(page);
+			await pick(page, 'Japanese');
+			const again = await landed(page);
+			expect(again - back).toBeGreaterThanOrEqual(-0.25);
+			expect(again - back).toBeLessThan(1);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac', '1 copy', '0 aac']);
+			expect((await state(page)).src).toMatch(/^blob:/);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+			expect(tone(await heard(page))).toBe('JA');
+		});
+
+		test('a one-track AC-3 file plays through its converted copy, its track named as a lone one is', async ({
+			page
+		}) => {
+			test.setTimeout(90_000);
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			await page.goto(`/read/${lone}`);
+			await playingFrom(page);
+			await press(page);
+			expect((await state(page)).src).toMatch(/^blob:/);
+			expect(listsAsked(asked, lone)).toEqual(['0 aac']);
+			// One track is no choice: no code in the label, as before.
+			await expect(player(page).locator('.cells .grow')).not.toContainText('JA');
+			expect(Math.abs((await heard(page)) - 440)).toBeLessThan(15);
+		});
+
+		test('a converted copy that fails leaves the file at the same second, and is not asked again', async ({
+			page
+		}) => {
+			test.setTimeout(90_000);
+			await choose(page, 'JA');
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			let refused = 0;
+			const fails = (route: import('@playwright/test').Route) => {
+				refused++;
+				return route.fulfill({ status: 502, body: 'the copy failed' });
+			};
+			await page.route(`**/api/anime/file/${converted}/audio/0/*.m4s`, fails);
+			await page.route(`**/api/anime/file/${converted}/audio/0/*.init.mp4`, fails);
+			await page.goto(`/read/${converted}?t=8`);
+			await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(0);
+			await expect
+				.poll(async () => (await state(page)).src, { timeout: 30_000 })
+				.toBe(`${base}/api/anime/file/${converted}`);
+			await expect
+				.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+				.toBeGreaterThanOrEqual(1);
+			const at = (await state(page)).at;
+			expect(at).toBeGreaterThanOrEqual(7.9);
+			expect(at).toBeLessThan(9);
+			// The file plays its own track as it can; the copy is not tried again until a pick.
+			await page.waitForTimeout(3_000);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac']);
+			expect((await state(page)).src).toBe(`${base}/api/anime/file/${converted}`);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		});
+
+		test('a seek while playing waits for a converted copy the workstation is still writing, and keeps the download', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			const { STALL_S } = await import('../src/lib/library/player');
+			await choose(page, 'JA');
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			const fresh = () =>
+				asked.filter(
+					(u) =>
+						u.pathname === `/api/anime/episode/${converted}/videos` && u.searchParams.has('fresh')
+				);
+			// The piece holding 22 s (cut at 20 s) is not written yet, as a far
+			// second of a 5.1 track's converted copy is not for half a minute or
+			// more: each ask held 8 s and answered 503, as the server does, for
+			// 50 s. That long, hls.js waits 8 s before an ask that is held 8 s:
+			// 16 s from one answer to the next, past the stall clock.
+			let first = 0;
+			let refused = 0;
+			await page.route(`**/api/anime/file/${converted}/audio/0/*.5.m4s`, async (route) => {
+				first ||= Date.now();
+				if (Date.now() - first >= 50_000) return route.continue();
+				refused++;
+				await new Promise((ok) => setTimeout(ok, 8_000));
+				return route.fulfill({
+					status: 503,
+					headers: { 'retry-after': '1', 'cache-control': 'no-store' },
+					body: 'not written yet'
+				});
+			});
+			await page.goto(`/read/${converted}?t=4`);
+			await playingFrom(page);
+			await press(page);
+			expect((await state(page)).paused).toBe(false);
+			const seeked = page.evaluate(
+				() =>
+					new Promise<number>((ok) => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						v.addEventListener('seeked', () => ok(v.currentTime), { once: true });
+						v.currentTime = 22;
+					})
+			);
+			// Past the stall clock, still waiting on the copy: the download was not
+			// dropped for the source, and nothing else was asked.
+			await page.waitForTimeout((STALL_S + 4) * 1000);
+			expect(fresh()).toEqual([]);
+			expect(refused).toBeGreaterThanOrEqual(2);
+			// And past the longest gap between two answers: the 503 at about 39 s,
+			// the next at about 55 s (an 8 s wait, then an ask held 8 s), whose
+			// stall would end at about 54 s. The piece comes at about 63 s.
+			await page.waitForTimeout(Math.max(0, first + 58_000 - Date.now()));
+			expect(fresh()).toEqual([]);
+			expect(refused).toBeGreaterThanOrEqual(5);
+			const waiting = await state(page);
+			expect(waiting.src).toMatch(/^blob:/);
+			expect(waiting.paused).toBe(false);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac']);
+			const where = await seeked;
+			expect(where - 22).toBeGreaterThanOrEqual(-0.25);
+			expect(where - 22).toBeLessThan(1);
+			await expect
+				.poll(async () => (await state(page)).at, { timeout: 10_000 })
+				.toBeGreaterThan(22.5);
+			expect((await state(page)).src).toMatch(/^blob:/);
+			expect(listsAsked(asked, converted)).toEqual(['0 aac']);
+			expect(fresh()).toEqual([]);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${refused} answers 503 over ${Date.now() - first} ms, landed at ${where.toFixed(3)} s`
+			});
+		});
+
+		test('a converted copy still being written is stopped when the player leaves', async ({
+			page
+		}) => {
+			test.setTimeout(90_000);
+			const pid = preview!.pid!;
+			await page.goto(`/read/${long}`);
+			await playingFrom(page);
+			await press(page);
+			expect((await state(page)).src).toMatch(/^blob:/);
+			// Twenty minutes of sound to encode: its ffmpeg is still at it.
+			const writing = ffmpegsOf(pid);
+			expect(writing).toHaveLength(1);
+			expect(foldersOf(long)).toHaveLength(1);
+			await page.mouse.move(120, 120);
+			await page.mouse.move(640, 300);
+			await player(page).locator('header.top a.back').click();
+			await expect(page).toHaveURL(/\/series\//);
+			await expect.poll(() => writing.filter(alive), { timeout: 5_000 }).toEqual([]);
+			await expect.poll(() => foldersOf(long), { timeout: 5_000 }).toEqual([]);
+			expect(ffmpegsOf(pid)).toEqual([]);
+		});
 	});
 });

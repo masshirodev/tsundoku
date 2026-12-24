@@ -16,8 +16,14 @@ import { entryOriginSql } from '../season-facts.ts';
 import { chosenMarks, saveSourceMarks } from './marks.ts';
 import { lookupAniSkip } from './aniskip.ts';
 import { currentSprite } from './sprites.ts';
-import { copyRoute } from './repack.ts';
-import type { Sprite } from '../../library/player.ts';
+import {
+	codecString,
+	containerType,
+	copyRoute,
+	MOST_CHANNELS,
+	type ProbedStream
+} from './repack.ts';
+import type { FileHolds, Sprite } from '../../library/player.ts';
 import {
 	chaptersOf,
 	headersOf,
@@ -429,10 +435,21 @@ export type StreamQuality = {
 	 * Set only on a downloaded file whose audio tracks switch: the track the
 	 * file plays by itself (its first, which a browser plays). That track's
 	 * `src` is the file's own; every other track's is its copy's playlist
-	 * (repack.ts), which hls.js plays. A file without it is played as it is,
-	 * whatever its tracks say.
+	 * (repack.ts), which hls.js plays. A file without it offers no choice of
+	 * track; `holds` decides whether it plays as it is or from its copy with
+	 * the sound converted.
 	 */
 	fileTrack?: number;
+	/**
+	 * What a downloaded file holds, where a workstation read it: what the
+	 * player asks the device about before it picks the file as it is, a copy,
+	 * or a copy with its sound encoded to AAC (`whatPlays`). Every track is
+	 * here, the first and a lone one included, whatever `audio` lists: one
+	 * track is no choice, but its sound may still need converting. Every
+	 * address in it is the server's (`FileHolds`, in the player's module, which
+	 * the browser reads it with).
+	 */
+	holds?: FileHolds;
 	/**
 	 * A downloaded file's seek preview, once the workstation has made it for
 	 * the file there is now (sprites.ts). A stream has none: its
@@ -512,27 +529,39 @@ export function episodeFile(entryId: number): string | null {
 	}
 }
 
+/** What `fileTracks` reads of a file's codecs, before the copies' addresses are written. */
+type FileCodecs = {
+	type: string | null;
+	video: string | null;
+	audio: { codec: string | null; channels: number | null }[];
+};
+
 /**
  * A file's audio and subtitle tracks, each by its place among its own kind's
- * streams, and its picture's height. Without ffprobe the file plays with none
- * of them told but its subtitles beside it.
+ * streams, its picture's height, and its codecs: all from the one ffprobe an
+ * open already ran, so a file played as it is costs nothing more. Without
+ * ffprobe the file plays with none of them told but its subtitles beside it.
  */
-async function fileTracks(
-	path: string
-): Promise<{ audio: string[]; subtitles: string[]; height: number | null }> {
+async function fileTracks(path: string): Promise<{
+	audio: string[];
+	subtitles: string[];
+	height: number | null;
+	codecs: FileCodecs | null;
+}> {
 	// Kept with no ffmpeg (a tab): its subtitles are beside it, by name.
 	if (!runsFfmpeg(edition()))
 		return {
 			audio: [],
 			subtitles: sidecarsOf(path, namesBeside(path)).map((t) => t.lang),
-			height: null
+			height: null,
+			codecs: null
 		};
 	const out = await new Promise<string>((ok) => {
 		const p = spawn(process.env.FFPROBE ?? 'ffprobe', [
 			'-v',
 			'error',
 			'-show_entries',
-			'stream=codec_type,height:stream_tags=language',
+			'stream=codec_type,codec_name,profile,level,pix_fmt,width,height,channels:stream_tags=language:format=format_name',
 			'-of',
 			'json',
 			path
@@ -543,9 +572,11 @@ async function fileTracks(
 		p.on('close', () => ok(text || '{}'));
 	});
 	const j = JSON.parse(out) as {
-		streams?: { codec_type: string; height?: number; tags?: { language?: string } }[];
+		streams?: (ProbedStream & { codec_type: string; tags?: { language?: string } })[];
+		format?: { format_name?: string };
 	};
 	const streams = j.streams ?? [];
+	const video = streams.find((s) => s.codec_type === 'video');
 	return {
 		// A download tags each track with its three letters (iso3): two
 		// Spanish are ES and ES-2, and an untagged one UND.
@@ -557,7 +588,20 @@ async function fileTracks(
 		subtitles: trackCodes(
 			streams.filter((s) => s.codec_type === 'subtitle').map((s) => s.tags?.language ?? '')
 		),
-		height: streams.find((s) => s.codec_type === 'video')?.height ?? null
+		height: video?.height ?? null,
+		// No picture read, nothing to decide on: the file plays as it is.
+		codecs: video
+			? {
+					type: containerType(j.format?.format_name),
+					video: codecString(video),
+					audio: streams
+						.filter((s) => s.codec_type === 'audio')
+						.map((s) => ({
+							codec: codecString(s),
+							channels: Number.isInteger(s.channels) ? s.channels! : null
+						}))
+				}
+			: null
 	};
 }
 
@@ -587,6 +631,22 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 					? t.audio.map((lang, i) => ({ lang, src: i === 0 ? src : copyRoute(entryId, i) }))
 					: [],
 				...(switches ? { fileTrack: 0 } : {}),
+				...(t.codecs
+					? {
+							holds: {
+								type: t.codecs.type,
+								video: t.codecs.video,
+								audio: t.codecs.audio.map((a, i) => ({
+									...a,
+									copy:
+										a.channels !== null && a.channels > MOST_CHANNELS
+											? null
+											: copyRoute(entryId, i),
+									aac: copyRoute(entryId, i, 'aac')
+								}))
+							}
+						}
+					: {}),
 				subtitles: t.subtitles.map((lang, i) => ({
 					lang,
 					src: `/api/anime/file/${entryId}/subtitle/${i}`
