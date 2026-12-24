@@ -24,7 +24,14 @@
  * Series titles are invented; CBZs come from the zip writer, their pages are
  * real PNGs, and a chapter counts as read only when its image has drawn.
  */
-import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+import {
+	expect,
+	test,
+	type BrowserContext,
+	type Locator,
+	type Page,
+	type Route
+} from '@playwright/test';
 import { CLOUD_TEST_ENV } from '../../playwright.web.config';
 import {
 	ACCOUNT,
@@ -305,6 +312,97 @@ test.describe('Google Drive', () => {
 		expect(g.reads.filter((r) => r.id === whole.at(-1)!.id).length).toBe(
 			g.reads.slice(0, asked).filter((r) => r.id === whole.at(-1)!.id).length
 		);
+	});
+
+	/*
+	 * A failed save's band over the Drive screens. The stack is stood in for: a
+	 * save fails in this edition only when the server in this tab refuses it,
+	 * and the tab's requests to it go through its service worker, which
+	 * `page.route` does not reach. So `--save-band-h` is written on the root by
+	 * hand, as SaveBand.svelte writes it, and a fixed element of that height
+	 * sits at the bottom with the stack's z-index, so a press under it lands on
+	 * it and the hit test is real (doc/WAITING.md, "The stack covers nothing").
+	 */
+	test('a failed save’s band, stood in for: the foot sits on it, short page or pinned, and its buttons are pressed', async ({
+		page
+	}) => {
+		test.setTimeout(180_000);
+		const BAND = 76;
+		const standIn = () =>
+			page.evaluate((h) => {
+				document.documentElement.style.setProperty('--save-band-h', `${h}px`);
+				const band = document.createElement('div');
+				band.setAttribute('data-stand-in', '');
+				band.style.cssText = `position: fixed; left: 0; right: 0; bottom: 0; height: ${h}px; z-index: 45; background: #000;`;
+				document.body.append(band);
+			}, BAND);
+		const foot = page.locator('[data-cloud-page] .foot');
+		const footEnd = async () => (await foot.boundingBox())!.y + (await foot.boundingBox())!.height;
+		const innerHeight = () => page.evaluate(() => innerHeight);
+		const hitsItself = async (button: Locator) => {
+			const hit = await button.evaluate((n) => {
+				const r = n.getBoundingClientRect();
+				const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+				return at ? n.contains(at) : false;
+			});
+			expect(hit, 'a press on its middle reaches it').toBe(true);
+			await button.click({ trial: true });
+		};
+
+		await page.goto('/');
+		await ready(page);
+		await signInToDrive(page, g);
+		await expect(page.locator('[data-drive-pick]')).toBeVisible();
+
+		// Drive-Pick: a page shorter than the window, so the foot ends the frame.
+		await standIn();
+		expect(await page.evaluate(() => scrollY)).toBe(0);
+		expect(Math.abs((await footEnd()) - ((await innerHeight()) - BAND))).toBeLessThanOrEqual(1);
+		expect(
+			await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+			'the band’s room makes no scroll'
+		).toBeLessThanOrEqual(0);
+		await hitsItself(page.locator('[data-open-picker]'));
+
+		// Drive-Back, in a window it runs past: pinned on the band, then clear of it at the end.
+		await page.evaluate(
+			(p) => {
+				(window as unknown as { __nextPick: unknown }).__nextPick = p;
+			},
+			pickOf(['hl1', 'hl2', 'tk1', 'pdf'])
+		);
+		await page.locator('[data-open-picker]').click();
+		await expect(page.locator('[data-drive-picked]')).toBeVisible();
+		await page.setViewportSize({ width: 1440, height: 480 });
+		await page.evaluate(() => window.scrollTo(0, 0));
+		expect(
+			await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+			'the page runs past the window'
+		).toBeGreaterThan(0);
+		expect(Math.abs((await footEnd()) - ((await innerHeight()) - BAND))).toBeLessThanOrEqual(1);
+		await expect
+			.poll(() =>
+				page.evaluate(() => {
+					window.scrollTo(0, document.documentElement.scrollHeight);
+					return document.documentElement.scrollHeight - (scrollY + innerHeight);
+				})
+			)
+			.toBeLessThanOrEqual(1);
+		expect(await footEnd()).toBeLessThanOrEqual((await innerHeight()) - BAND + 1);
+		const body = (await page.locator('[data-cloud-page] .body').boundingBox())!;
+		expect(body.y + body.height, 'the body ends on or above the foot').toBeLessThanOrEqual(
+			(await foot.boundingBox())!.y + 1
+		);
+		await hitsItself(page.locator('[data-open-picker]'));
+		await hitsItself(page.locator('[data-cloud-read]'));
+
+		// The band gone: the foot is back on the window's foot.
+		await page.evaluate(() => {
+			document.documentElement.style.removeProperty('--save-band-h');
+			document.querySelector('[data-stand-in]')?.remove();
+		});
+		await page.evaluate(() => window.scrollTo(0, 0));
+		expect(Math.abs((await footEnd()) - (await innerHeight()))).toBeLessThanOrEqual(1);
 	});
 
 	test('refused in Google’s window: the band says so and nothing is kept', async ({ page }) => {

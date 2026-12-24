@@ -1302,13 +1302,14 @@
 			display: none;
 		}
 		/* The open item stays beside the list while the list scrolls, in the room
-		   it really has: under the header until the page scrolls (panelFit), less
-		   a failed save's stack, which the bar would otherwise sit under. */
+		   it really has: under the header until the page scrolls, and above a
+		   failed save's stack, which the bar would otherwise sit under (panelFit
+		   takes both off, and hears the stack change). */
 		.open {
 			position: sticky;
 			top: 64px;
 			align-self: flex-start;
-			height: calc(var(--panel-room, 100dvh) - var(--save-band-h, 0px));
+			height: var(--panel-room, 100dvh);
 		}
 		.title {
 			border-left: 0;

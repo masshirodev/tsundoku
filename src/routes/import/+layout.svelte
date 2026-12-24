@@ -301,9 +301,12 @@
 		color: var(--on-accent);
 		border-left: 0;
 	}
+	/* On a failed save's stack, not under it, and keeping the stack's room
+	   under itself where it ends the page (doc/WAITING.md, "The stack covers
+	   nothing"). */
 	.imp :global(.confirm) {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		/* Over the rows it is pinned in front of. */
 		z-index: 1;
 		flex-shrink: 0;
@@ -311,6 +314,7 @@
 		align-items: stretch;
 		height: 72px;
 		margin-top: auto;
+		margin-bottom: var(--save-band-h, 0px);
 		border-top: var(--rule-strong);
 		background: var(--surface-page);
 	}

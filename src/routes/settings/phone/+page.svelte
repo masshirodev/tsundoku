@@ -326,6 +326,9 @@
 		display: flex;
 		flex-direction: column;
 		min-height: 100%;
+		/* A failed save's stack keeps its own room under the footer that ends the
+		   page (doc/WAITING.md, "The stack covers nothing"). */
+		padding-bottom: var(--save-band-h, 0px);
 	}
 	.back,
 	.cell-btn {
@@ -518,9 +521,10 @@
 		color: inherit;
 		opacity: 0.7;
 	}
+	/* On a failed save's stack, not under it. */
 	.foot {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		margin-top: auto;
 		border-top: var(--hairline);
 		background: var(--surface-page);

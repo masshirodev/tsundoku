@@ -1,12 +1,15 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { withAppBridge } from './app-bridge-stub';
+import { backup } from './helpers/mihon-fixture';
 import { animationsDone } from './helpers/settled';
 import { startPreview } from './highlights-preview';
 
@@ -101,6 +104,21 @@ test.beforeAll(async () => {
 				`An older line, ${i}, in its paragraph.`,
 				Date.now() - i * 3_600_000
 			]);
+		// Two lines one search finds alone: a list shorter than a desktop's
+		// window, whose column ends above the window (and above the stack's room).
+		for (const i of [1, 2])
+			put('quote', '', [
+				i,
+				i,
+				null,
+				null,
+				'Tide Ledger',
+				'novel',
+				`Ch. ${i}`,
+				`A saltmarsh line, ${i}`,
+				`A saltmarsh line, ${i}, in its paragraph.`,
+				Date.now() - (60 + i) * 86_400_000
+			]);
 		// A clip kept with a copy: the open item offers SAVE CLIP, and its sheet.
 		clipId = put('clip', 'clips/0123abcd.mkv', [
 			7,
@@ -114,6 +132,8 @@ test.beforeAll(async () => {
 			'',
 			Date.now() - 60_000
 		]);
+		manyWorld(db);
+		wordsWaiting(db);
 	} finally {
 		db.close();
 	}
@@ -141,6 +161,85 @@ test.beforeAll(async () => {
 		'the save-band-flow preview'
 	);
 });
+
+/**
+ * Twelve pairs of books, each a doujin and its copy, as dupes-many seeds
+ * them (no files: the list reads the pairs, and SETTLE is never carried out
+ * here): /duplicates/many is then longer than the window. Added beside the
+ * seed's own pairs, which /duplicates reviews.
+ */
+function manyWorld(db: Database.Database) {
+	const root = db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).pluck().get() as number;
+	const now = Date.UTC(2026, 10, 6, 12, 0);
+	db.prepare(
+		`INSERT INTO tags (namespace, value) VALUES ('language', 'english') ON CONFLICT DO NOTHING`
+	).run();
+	const book = (title: string) => {
+		const s = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, hue, path, added_at, indexed_at, origin_key, in_library, cover_key, rating)
+					VALUES (?, ?, 'doujin', 'hentoid', 0, '', ?, ?, ?, 1, '', 0)`
+				)
+				.run(root, title, now, now, `hentoid:${title}`).lastInsertRowid
+		);
+		db.prepare(
+			`INSERT INTO series_tags (series_id, tag_id) SELECT ?, id FROM tags WHERE namespace = 'language' AND value = 'english'`
+		).run(s);
+		return Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, title, language, added_at, file, bytes, page_count, available)
+					VALUES (?, 1, 'Book', '', 'english', ?, ?, 40000000, 3, 1)`
+				)
+				.run(s, now, title).lastInsertRowid
+		);
+	};
+	for (let i = 1; i <= 12; i++) {
+		const n = String(i).padStart(2, '0');
+		const [a, b] = [book(`Twin Book ${n}`), book(`Twin Book ${n} copy`)];
+		db.prepare(`INSERT INTO dupe_pairs (a, b, bits, rows, found_at) VALUES (?, ?, 1, ?, ?)`).run(
+			a,
+			b,
+			JSON.stringify({
+				rows: [1, 2, 3].map((p) => ({ a: p, b: p })),
+				sizes: { [a]: [1600, 2318], [b]: [1200, 1739] }
+			}),
+			now
+		);
+	}
+}
+
+/** Words looked up and waiting for review (japanese-flow's lookup), enough that /words runs past the window. */
+function wordsWaiting(db: Database.Database) {
+	const series = db
+		.prepare(`SELECT id FROM series WHERE title = 'Hoshi no Umi no Tabibito'`)
+		.pluck()
+		.get() as number;
+	const words = [
+		'東門',
+		'西門',
+		'南門',
+		'北門',
+		'山道',
+		'川岸',
+		'海辺',
+		'空港',
+		'駅前',
+		'橋下',
+		'森林',
+		'野原',
+		'雪国',
+		'花畑'
+	];
+	const put = db.prepare(
+		`INSERT INTO lookups (at, series_id, entry_id, place, lemma, surface, reading, pos, sentence)
+		 VALUES (?, ?, NULL, 'P. 14', ?, ?, NULL, '名詞', ?)`
+	);
+	words.forEach((w, i) =>
+		put.run(Date.now() - i * 60_000, series, w, w, `明後日の十時に、${w}へ。`)
+	);
+}
 
 test.afterAll(() => {
 	server?.kill();
@@ -174,6 +273,14 @@ async function raiseFav(page: Page) {
 	await expect(band(page)).toHaveCount(1);
 }
 
+/** Two FAVs lost on two tiles: two bands, a stack twice as tall. */
+async function raiseTwoFavs(page: Page) {
+	await raiseFav(page);
+	const tile = page.locator('.grid .tile', { hasText: 'Dungeon Meshi' });
+	await tile.getByRole('button', { name: 'Favourite' }).evaluate((b: HTMLElement) => b.click());
+	await expect(band(page)).toHaveCount(2);
+}
+
 /** PUT BACK, and the lost writes let through again. */
 async function lowerBand(page: Page) {
 	await band(page)
@@ -195,7 +302,7 @@ async function openSeries(page: Page, title: string) {
  * /highlights as a person reaches it, by a click, so the band comes along:
  * MORE's row below the desktop, the sidebar's on it.
  */
-async function toHighlights(page: Page, wide: boolean) {
+async function toHighlights(page: Page, wide: boolean, bands = 1) {
 	if (wide) {
 		await page.locator('.side-foot > a', { hasText: /^HIGHLIGHTS/ }).click();
 	} else {
@@ -206,7 +313,7 @@ async function toHighlights(page: Page, wide: boolean) {
 			.click();
 	}
 	await expect(page).toHaveURL(/\/highlights$/);
-	await expect(band(page)).toHaveCount(1);
+	await expect(band(page)).toHaveCount(bands);
 }
 
 /** Where the stack is, read once `el` has finished rising (a read mid-rise is the animation's). */
@@ -372,6 +479,101 @@ test.describe('the series screen', () => {
 });
 
 /**
+ * The phone app's keeper (phone-app-keep's `keeper`, copied), answering that
+ * nothing of this computer's is kept and that `list` is kept on the phone: in
+ * SELECT the bar then carries its KEEP line under its cells (`.bulk.noted`),
+ * taller than a row, and ON THIS PHONE lists `list`. Nothing here is kept or
+ * removed: KEEP and REMOVE are never pressed.
+ */
+async function keeper(page: Page, list: Record<string, unknown>[] = []) {
+	await page.addInitScript((list) => {
+		const meter = () => ({
+			limit: 16_000_000_000,
+			reserve: 2_000_000_000,
+			kept: list.reduce((n, s) => n + Number(s.bytes), 0),
+			free: 41_000_000_000,
+			data: 'no',
+			queue: { items: 0, done: 0, network: 'wifi' }
+		});
+		(window as unknown as { TsundokuTV: Record<string, unknown> }).TsundokuTV = {
+			keepState: () => JSON.stringify({ ...meter(), series: {} }),
+			keepList: () => JSON.stringify({ ...meter(), series: list }),
+			keep: () => '1',
+			unkeep: () => '1',
+			keepControl: () => '',
+			keepSet: () => '',
+			keepSweep: () => '0',
+			holds: () => undefined,
+			named: () => undefined
+		};
+	}, list);
+	await withAppBridge(page);
+}
+
+/**
+ * The room under the list, as the browser resolved it, holds the bar and
+ * whatever stack is under it, and at the scroll's end the last row ends
+ * above the bar.
+ */
+async function roomHoldsBar(page: Page, rows: Locator, bar: Locator) {
+	const room = await page
+		.locator('.series.selecting')
+		.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
+	const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
+	// Soft, so a short room also shows what it does: the last row under the bar.
+	expect.soft(room, 'the room holds the bar and the stack').toBeGreaterThanOrEqual(under - 1);
+	await scrollToEnd(page);
+	const lastRow = rows.last();
+	await expect(lastRow).toBeInViewport();
+	const row = (await lastRow.boundingBox())!;
+	const barBox = (await bar.boundingBox())!;
+	expect(row.y + row.height, 'the last row ends above the bar').toBeLessThanOrEqual(barBox.y + 1);
+	return lastRow;
+}
+
+function tallBarCases() {
+	test('a bar taller than its row, with its KEEP line, keeps its own height under the list, band or not', async ({
+		page
+	}) => {
+		await keeper(page);
+		await openSeries(page, 'Return of the Mount Hua Sect');
+		await raiseRating(page);
+		// The list's own SELECT: in the app, the PHONE row offers one too.
+		await page
+			.getByRole('region', { name: 'Chapters' })
+			.getByRole('button', { name: 'SELECT', exact: true })
+			.click();
+		const rows = page.locator('.entry .entry-btn');
+		await rows.first().click();
+		const bar = page.locator('form.bulk');
+		await expect(bar.locator('[data-keep-line]')).toBeVisible();
+		await expect(bar).toHaveClass(/\bnoted\b/);
+		const tall = await bar.evaluate((n) => n.getBoundingClientRect().height);
+		expect(tall).toBeGreaterThan(76);
+		await sitsOnStack(page, bar);
+		// With the band: the bar's height and the stack's under the list.
+		const last = await roomHoldsBar(page, rows, bar);
+		await last.click({ timeout: 5_000 });
+		await expect(last).toHaveAttribute('aria-pressed', 'true');
+		// Without it the room is still the bar's own height, older than the band.
+		await lowerBand(page);
+		await expect(bar).toHaveClass(/\bnoted\b/);
+		const again = await roomHoldsBar(page, rows, bar);
+		await again.click({ timeout: 5_000 });
+		await expect(again).toHaveAttribute('aria-pressed', 'false');
+	});
+}
+
+test.describe('SELECT’s bar in the phone app', () => {
+	tallBarCases();
+
+	test.describe('on a phone', () => {
+		test.use({ viewport: { width: 412, height: 915 } });
+		tallBarCases();
+	});
+});
+
+/**
  * Hold a cell of the PAGES grid until the page menu shows, then let go: the
  * long press (cover-menu-flow's). The cell may be under where the stack is,
  * so it is held where the grid's first row is on screen.
@@ -459,5 +661,348 @@ test.describe('/highlights', () => {
 	test.describe('on a desktop', () => {
 		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
 		highlightsCases(true);
+
+		test('on a short list, the open item ends on the disk line, and the disk line on the band', async ({
+			page
+		}) => {
+			await raiseFav(page);
+			await toHighlights(page, true);
+			const open = await shortList(page);
+			await panelOnDiskLine(page);
+			const bar = open.locator('.bar.b');
+			await clearOfStack(page, bar);
+			await expect(lastControl(bar)).toHaveText('DELETE');
+			await bar
+				.getByRole('button', { name: 'DELETE', exact: true })
+				.click({ trial: true, timeout: 5_000 });
+			await lowerBand(page);
+		});
+
+		test('PUT BACK on a short list gives the open item the band’s room back, with no scroll', async ({
+			page
+		}) => {
+			await raiseFav(page);
+			await toHighlights(page, true);
+			await shortList(page);
+			await panelOnDiskLine(page);
+			const scrolled = await page.evaluate(() => scrollY);
+			await lowerBand(page);
+			// Nothing scrolled or resized: the band's going alone is what is heard.
+			expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+			await panelOnDiskLine(page);
+		});
+
+		test('two bands: the open item is still drawn on the stack, and follows it when one goes', async ({
+			page
+		}) => {
+			await raiseTwoFavs(page);
+			await toHighlights(page, true, 2);
+			const open = await shortList(page);
+			await panelOnDiskLine(page);
+			const tall = await stackAndBox(page, open);
+			expect(tall.stack.height).toBeGreaterThanOrEqual(152);
+			await clearOfStack(page, open.locator('.bar.b'));
+			// One band goes: the stack shrinks, and the panel grows by as much.
+			await band(page)
+				.first()
+				.getByRole('button', { name: /PUT BACK/ })
+				.click();
+			await expect(band(page)).toHaveCount(1);
+			await panelOnDiskLine(page);
+			const one = await stackAndBox(page, open);
+			expect(one.box.height).toBeGreaterThan(tall.box.height + 60);
+			await lowerBand(page);
+		});
+	});
+});
+
+/**
+ * Two lines one search finds alone, opened: the search field submits as a
+ * person types, so the band, which lives in memory, comes along.
+ */
+async function shortList(page: Page) {
+	await page.locator('#hl-search').fill('saltmarsh');
+	await expect(page).toHaveURL(/[?&]q=saltmarsh/);
+	const rows = page.locator('a.hl');
+	await expect(rows).toHaveCount(2);
+	await rows.first().click();
+	const open = page.locator('aside.open');
+	await expect(open).toBeVisible();
+	await expect(page).toHaveURL(/[?&]open=\d+/);
+	return open;
+}
+
+/**
+ * On a list shorter than the window, the open item ends where its column and
+ * the disk line do, and the disk line where the stack starts, or on the
+ * window's foot with no band: the stack is taken off the panel once.
+ */
+async function panelOnDiskLine(page: Page) {
+	await animationsDone(page);
+	await expect
+		.poll(() =>
+			page.evaluate((sel) => {
+				const box = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+				const open = box('aside.open');
+				const body = box('.hl-page .body');
+				const disk = box('footer.disk');
+				const stack = document.querySelector(sel);
+				const foot = stack ? stack.getBoundingClientRect().top : innerHeight;
+				const gap = (a: number, b: number) => (Math.abs(a - b) <= 1 ? 0 : Math.round(a - b));
+				return {
+					openToColumn: gap(open.bottom, body.bottom),
+					openToDisk: gap(open.bottom, disk.top),
+					diskToFoot: gap(disk.bottom, foot)
+				};
+			}, STACK)
+		)
+		.toEqual({ openToColumn: 0, openToDisk: 0, diskToFoot: 0 });
+}
+
+/**
+ * A plain link to `path`, clicked (import-flow's `follow`): SvelteKit takes it
+ * as a client navigation, so the band, which lives in memory, comes along to a
+ * screen the library has no single link to.
+ */
+const follow = (page: Page, path: string) =>
+	page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, path);
+
+/**
+ * A footer pinned to the window's foot (`position: sticky`) with a band up.
+ * While the page runs past the window, it sits on the stack; at the scroll's
+ * end it is still clear of the stack, and the block above it (its previous
+ * sibling) ends at or above its top: the screen keeps the stack's room under
+ * the footer, so lifting it covers nothing. Then its last control is reached
+ * by a press (the hit test; `trial` for the ones that write).
+ *
+ * A page shorter than the window (`long` false) never pins its footer there,
+ * so the pinned half is read in a window 480px tall, which it runs past.
+ */
+async function footerOnStack(page: Page, footer: Locator, long: boolean) {
+	await page.waitForLoadState('networkidle');
+	await expect(footer).toBeVisible();
+	const size = page.viewportSize()!;
+	if (!long) await page.setViewportSize({ width: size.width, height: 480 });
+	await page.evaluate(() => window.scrollTo(0, 0));
+	const runs = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+	expect(runs, 'the page runs past the window').toBeGreaterThan(0);
+	await sitsOnStack(page, footer);
+	if (!long) await page.setViewportSize(size);
+	await scrollToEnd(page);
+	await clearOfStack(page, footer);
+	const above = footer.locator('xpath=preceding-sibling::*[1]');
+	const end = (await above.boundingBox())!;
+	const foot = (await footer.boundingBox())!;
+	expect(end.y + end.height, 'the block above the footer ends on or above it').toBeLessThanOrEqual(
+		foot.y + 1
+	);
+	const last = lastControl(footer);
+	await clearOfStack(page, last);
+	await hitsItself(last);
+	return last;
+}
+
+/** From the library, with a FAV's band up, to `path` by a plain link. */
+async function carryTo(page: Page, path: string, at: RegExp) {
+	await raiseFav(page);
+	await follow(page, path);
+	await page.waitForURL(at);
+	await expect(band(page)).toHaveCount(1);
+}
+
+function footerCases() {
+	test('/words: SEND’s bar sits on the band, and its last row clears it at the end', async ({
+		page
+	}) => {
+		await carryTo(page, '/words', /\/words$/);
+		await expect(page.locator('.rows .row')).toHaveCount(14);
+		const last = await footerOnStack(page, page.locator('form.actions'), true);
+		// SEND writes; with nothing approved it is dimmed, so the hit test above is its press.
+		await expect(last).toContainText(/SEND/);
+		await lowerBand(page);
+	});
+
+	test('/duplicates: the actions sit on the band, and the pair’s end clears them', async ({
+		page
+	}) => {
+		await carryTo(page, '/duplicates', /\/duplicates(\?.*)?$/);
+		const last = await footerOnStack(page, page.locator('.review > .actions'), true);
+		await last.click({ trial: true, timeout: 5_000 });
+		await lowerBand(page);
+	});
+
+	test('/duplicates/many: SETTLE’s bar sits on the band; its question is a sheet, already on it', async ({
+		page
+	}) => {
+		await carryTo(page, '/duplicates/many', /\/duplicates\/many$/);
+		const bar = page.locator('.settle');
+		const settle = await footerOnStack(page, bar, true);
+		await expect(settle).toHaveText(/^SETTLE \d+…$/);
+		// SETTLE asks first, which writes nothing.
+		await settle.click({ timeout: 5_000 });
+		const ask = page.getByRole('dialog');
+		await expect(ask).toBeVisible();
+		// Its foot sticks to the bottom of the sheet, and the sheet sits on the
+		// stack: lifted once, not twice.
+		await sitsOnStack(page, ask);
+		const two = ask.locator('.two');
+		await clearOfStack(page, two);
+		const end = await two.evaluate((n) => n.getBoundingClientRect().bottom);
+		const sheetEnd = await ask.evaluate((n) => n.getBoundingClientRect().bottom);
+		expect(Math.abs(end - sheetEnd), 'its foot ends at the sheet’s end').toBeLessThanOrEqual(1);
+		// Its last button carries the settling out: trial.
+		await lastControl(two).click({ trial: true, timeout: 5_000 });
+		await page.keyboard.press('Escape');
+		await expect(ask).toHaveCount(0);
+		await lowerBand(page);
+	});
+
+	test('/settings/save: SAVE’s bar sits on the band, and the file’s block clears it', async ({
+		page
+	}) => {
+		await carryTo(page, '/settings/save', /\/settings\/save$/);
+		const last = await footerOnStack(page, page.locator('.save > .confirm'), false);
+		// SAVE writes a file and a setting: trial.
+		await last.click({ trial: true, timeout: 5_000 });
+		await lowerBand(page);
+	});
+
+	test('ON THIS PHONE: its foot sits on the band, and the kept list clears it', async ({
+		page
+	}) => {
+		await keeper(page, keptList(30));
+		await carryTo(page, '/settings/phone', /\/settings\/phone$/);
+		await expect(page.locator('[data-phone-kept] li')).toHaveCount(30);
+		const last = await footerOnStack(page, page.locator('.phone-list > .foot'), true);
+		// REMOVE ALL asks first, but the asking is the app's: trial.
+		await last.click({ trial: true, timeout: 5_000 });
+		await lowerBand(page);
+	});
+
+	test('a backup’s preview: IMPORT’s bar sits on the band, and the preview clears it', async ({
+		page
+	}) => {
+		const file = join(scratch, 'app.mihon_2026-11-04_09-00.tachibk');
+		writeFileSync(file, gzipSync(backup(), { level: 0 }));
+		await carryTo(page, '/import', /\/import$/);
+		await page.getByLabel('The backup file').setInputFiles(file);
+		await page.waitForURL(/\/import\/\d+$/);
+		await expect(band(page)).toHaveCount(1);
+		const last = await footerOnStack(page, page.locator('form.confirm'), false);
+		// IMPORT writes the library: trial. CANCEL beside it writes nothing.
+		await expect(last).toHaveText(/^IMPORT \d+ SERIES →$/);
+		await last.click({ trial: true, timeout: 5_000 });
+		await lowerBand(page);
+	});
+
+	test('/links: the actions sit on the band and the tools on them, and the candidates clear both', async ({
+		page
+	}) => {
+		await raiseFav(page);
+		await page.getByRole('link', { name: 'Review the series to link' }).click();
+		await page.waitForURL(/\/links$/);
+		await expect(band(page)).toHaveCount(1);
+		const actions = page.locator('.review > .actions');
+		const tools = page.locator('.review > .tools');
+		await expect(tools).toBeVisible();
+		// Pinned, in a window the review runs past, the tools sit on the actions.
+		const size = page.viewportSize()!;
+		await page.setViewportSize({ width: size.width, height: 480 });
+		await page.evaluate(() => window.scrollTo(0, 0));
+		await animationsDone(page);
+		await sitsOnStack(page, actions);
+		const pinned = { t: (await tools.boundingBox())!, a: (await actions.boundingBox())! };
+		expect(
+			Math.abs(pinned.t.y + pinned.t.height - pinned.a.y),
+			'the tools on the actions'
+		).toBeLessThanOrEqual(1);
+		await page.setViewportSize(size);
+		const last = await footerOnStack(page, actions, false);
+		// LINK is dimmed until a candidate is tapped: the hit test is its press.
+		await expect(last).toHaveText('TAP ONE TO LINK');
+		// The tools sit on the actions, and the candidates end above the tools.
+		const t = (await tools.boundingBox())!;
+		const a = (await actions.boundingBox())!;
+		expect(Math.abs(t.y + t.height - a.y)).toBeLessThanOrEqual(1);
+		const above = (await tools.locator('xpath=preceding-sibling::*[1]').boundingBox())!;
+		expect(above.y + above.height).toBeLessThanOrEqual(t.y + 1);
+		await clearOfStack(page, lastControl(tools));
+		await lastControl(tools).click({ trial: true, timeout: 5_000 });
+		await lowerBand(page);
+	});
+}
+
+/** What ON THIS PHONE lists: `n` series kept from one computer, largest first. */
+const keptList = (n: number) =>
+	Array.from({ length: n }, (_, i) => ({
+		origin: 'http://a:1',
+		server: 'A',
+		id: i + 1,
+		title: `Kept ${i + 1}`,
+		kind: 'manga',
+		kept: 3,
+		bytes: (n - i) * 100_000_000
+	}));
+
+test.describe('footers pinned at the foot', () => {
+	footerCases();
+
+	test.describe('/links on a desktop', () => {
+		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
+
+		test('the review keeps the band’s room: its actions sit on the stack while pinned, and clear it at the end', async ({
+			page
+		}) => {
+			await raiseFav(page);
+			await page.getByRole('link', { name: 'Review the series to link' }).click();
+			await page.waitForURL(/\/links$/);
+			await expect(band(page)).toHaveCount(1);
+			const actions = page.locator('.review > .actions');
+			const tools = page.locator('.review > .tools');
+			await expect(tools).toBeVisible();
+			// `height: 100dvh` here is a flex item's in a column as tall as its
+			// content, so the review is as tall as what it holds or the window,
+			// whichever is more: with its room, the page runs past the window by
+			// at most the stack, and the actions pin on the stack's top.
+			await page.evaluate(() => window.scrollTo(0, 0));
+			const stack = await page.evaluate(
+				(sel) => document.querySelector(sel)!.getBoundingClientRect().height,
+				STACK
+			);
+			const runs = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+			expect(runs).toBeLessThanOrEqual(stack + 1);
+			await sitsOnStack(page, actions);
+			await scrollToEnd(page);
+			await clearOfStack(page, actions);
+			const t = (await tools.boundingBox())!;
+			const a = (await actions.boundingBox())!;
+			expect(Math.abs(t.y + t.height - a.y), 'the tools on the actions').toBeLessThanOrEqual(1);
+			const above = (await tools.locator('xpath=preceding-sibling::*[1]').boundingBox())!;
+			expect(above.y + above.height, 'the body ends above the tools').toBeLessThanOrEqual(t.y + 1);
+			const last = lastControl(actions);
+			await clearOfStack(page, last);
+			await hitsItself(last);
+			// The band goes: the room with it, and the actions are on the window's foot.
+			await lowerBand(page);
+			await expect
+				.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
+				.toBe(0);
+			await expect
+				.poll(() =>
+					actions.evaluate((n) => Math.round(innerHeight - n.getBoundingClientRect().bottom))
+				)
+				.toBe(0);
+		});
+	});
+
+	test.describe('on a phone', () => {
+		test.use({ viewport: { width: 412, height: 915 } });
+		footerCases();
 	});
 });

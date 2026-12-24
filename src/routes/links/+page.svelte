@@ -1771,6 +1771,9 @@
 		min-height: 100dvh;
 		display: flex;
 		flex-direction: column;
+		/* A failed save's stack keeps its own room under the actions, which end
+		   the page (doc/WAITING.md, "The stack covers nothing"). */
+		padding-bottom: var(--save-band-h, 0px);
 		background: var(--surface-page);
 		color: var(--text-1);
 		font-family: var(--font-sans);
@@ -1788,6 +1791,9 @@
 		}
 	}
 	@media (min-width: 1200px) {
+		/* `flex: 1` in a column as tall as its content wins over this height,
+		   so the review is as tall as what it holds or the window, whichever
+		   is more, and its room above still ends it. */
 		.review {
 			--cover-w: 120px;
 			height: 100dvh;
@@ -2572,14 +2578,16 @@
 		border-top: 1px solid var(--line-1);
 		background: var(--surface-page);
 	}
+	/* Both on a failed save's stack, not under it: the actions on its top, the
+	   tools over the actions. */
 	.tools {
 		grid-template-columns: 1fr 1fr;
 		position: sticky;
-		bottom: 64px;
+		bottom: calc(64px + var(--save-band-h, 0px));
 	}
 	.actions {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 	}
 	.tools button,
 	.actions button {
