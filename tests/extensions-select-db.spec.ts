@@ -41,6 +41,8 @@ vi.mock('$lib/server/engine/extensions', async (original) => {
 const { getDb } = await import('$lib/server/db');
 const flags = await import('$lib/server/engine/source-flags');
 const band = await import('../src/routes/browse/extensions/select.server');
+const { BAND_PARAMS, FACTS_MAX, decodeFacts, encodeFacts } =
+	await import('../src/routes/browse/extensions/select-band');
 // Reveal is a value only the server makes (prefs.ts), never a bare '1'.
 const { revealValue } = await import('$lib/server/prefs');
 
@@ -1127,5 +1129,135 @@ describe('an empty press, and the ticks a refusal answers with', () => {
 	it('REMOVE’s question with no ticks answers the page’s refusal band', async () => {
 		const out = await loadAt('/browse/extensions?select=1&removeSel=1');
 		expect(out.removeRefusal).toBe('NOTHING TICKED');
+	});
+});
+
+/**
+ * The band's ✕ clears `BAND_PARAMS` (`select-band.ts`), and the presses write
+ * their band through `bandQuery`, whose keys the list types. The type pins
+ * only a fresh object literal, so this reads what the real presses redirect
+ * to: a name a press writes that the list does not hold would stay in the
+ * address after ✕.
+ */
+describe('the band’s parameters are said once', () => {
+	it('every name a press writes into its redirect is one the band’s ✕ clears', async () => {
+		const written = new Set<string>();
+		const bandKeys = (location: string | undefined) => {
+			expect(location).toBeDefined();
+			const keys = [...new URL(location!, 'http://localhost').searchParams.keys()].filter(
+				(k) => k !== 'select' && k !== 'pkg'
+			);
+			// An empty query would pass the check below for nothing.
+			expect(keys).toContain('band');
+			expect(keys.length).toBeGreaterThan(1);
+			for (const k of keys) {
+				expect(BAND_PARAMS as readonly string[], `?${k}= is not in BAND_PARAMS`).toContain(k);
+				written.add(k);
+			}
+		};
+
+		// A switch press with a row whose sources are not known (`miss`) and one
+		// removed since it was ticked (`gone`).
+		extension('x.bpflag', [{ id: '911', lang: 'en' }]);
+		extension('x.bpnone', []);
+		const press = await act('flags', {
+			pkg: ['x.bpflag', 'x.bpnone', 'x.bpgone'],
+			flag: 'neverTracked',
+			value: 'true'
+		});
+		expect(press.status).toBe(303);
+		bandKeys(press.location);
+
+		// A bulk UPDATE with one row done, one failed, one untrusted, one held by
+		// another extension (so `by` is written) and one with no update (`no`).
+		for (const [pkg, id] of [
+			['x.bpdone', '912'],
+			['x.bpfail', '913'],
+			['x.bpuntr', '914'],
+			['x.bpheld', '915']
+		] as const) {
+			extension(pkg, [{ id, lang: 'en' }]);
+			listAt(pkg, 9);
+		}
+		extension('x.bpcur', [{ id: '916', lang: 'en' }]);
+		installs.fail.add('x.bpfail');
+		installs.untrusted.add('x.bpuntr');
+		installs.held.set('x.bpheld', 'The Holder');
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const update = await act('updateSome', {
+			pkg: ['x.bpdone', 'x.bpfail', 'x.bpuntr', 'x.bpheld', 'x.bpcur']
+		});
+		log.mockRestore();
+		expect(update.status).toBe(303);
+		bandKeys(update.location);
+
+		// Its UNDO, with the updated row's old version kept: the BACK TO band.
+		const until = Date.now() + 86_400_000;
+		db.prepare(
+			`UPDATE engine_extensions SET previous_handle = 'prev-bp', previous_version = '0.9',
+				previous_until = ? WHERE pkg = 'x.bpdone'`
+		).run(until);
+		writeFileSync(join(process.env.ENGINE_STORE!, 'prev-bp.apk'), 'x');
+		const updated = new URL(update.location!, 'http://localhost').searchParams;
+		const undo = await act('undoUpdate', {
+			pkg: updated.getAll('done'),
+			ver: updated.getAll('ver')
+		});
+		expect(undo.status).toBe(303);
+		bandKeys(undo.location);
+
+		// A bulk REMOVE with one row removed and one OBSOLETE that stays.
+		extension('x.bprm', [{ id: '917', lang: 'en' }]);
+		listAt('x.bprm', 1);
+		extension('x.bpold', [{ id: '918', lang: 'en' }]);
+		const remove = await act('removeSome', { pkg: ['x.bprm', 'x.bpold'] });
+		expect(remove.status).toBe(303);
+		bandKeys(remove.location);
+
+		// The presses above reach every name the list holds, so each was checked.
+		expect([...written].sort()).toEqual([...BAND_PARAMS].sort());
+
+		dropPackages(
+			'x.bpflag',
+			'x.bpnone',
+			'x.bpdone',
+			'x.bpfail',
+			'x.bpuntr',
+			'x.bpheld',
+			'x.bpcur',
+			'x.bprm',
+			'x.bpold'
+		);
+		rmSync(join(process.env.ENGINE_STORE!, 'prev-bp.apk'), { force: true });
+		flags.setSourceFlag('911', 'neverTracked', false);
+	});
+
+	it('bandQuery takes no name the band’s ✕ does not clear', () => {
+		// @ts-expect-error `nope` is not in BAND_PARAMS, so ✕ would leave it behind
+		expect(band.bandQuery('flags', { nope: '1' })).toBe('band=flags&nope=1');
+		// An absent key writes nothing, never `of=undefined`.
+		expect(band.bandQuery('flags', { of: undefined, chg: 2 })).toBe('band=flags&chg=2');
+	});
+
+	it('the facts read back as written', () => {
+		const facts = [
+			{ sourceId: '100', previous: true },
+			{ sourceId: 'ln:some.plugin', previous: false },
+			{ sourceId: 'a_b-c.9', previous: true }
+		];
+		expect(encodeFacts(facts)).toBe('100|1,ln:some.plugin|0,a_b-c.9|1');
+		expect(decodeFacts(encodeFacts(facts))).toEqual(facts);
+		expect(decodeFacts('')).toEqual([]);
+		expect(decodeFacts(null)).toEqual([]);
+		// A malformed part is dropped, and the parts around it are kept.
+		expect(decodeFacts('100|1,nobar,200|2,|1,bad id|1,300|0')).toEqual([
+			{ sourceId: '100', previous: true },
+			{ sourceId: '300', previous: false }
+		]);
+		// Past FACTS_MAX parts, exactly FACTS_MAX are read.
+		const many = Array.from({ length: FACTS_MAX + 5 }, (_, i) => `${i}|1`).join(',');
+		const read = decodeFacts(many);
+		expect(read).toHaveLength(FACTS_MAX);
+		expect(read.at(-1)).toEqual({ sourceId: String(FACTS_MAX - 1), previous: true });
 	});
 });

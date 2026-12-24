@@ -537,6 +537,53 @@ test('a band from its URL keeps every row of every list, and UPDATE’s UNDO pos
 	await expect(band.locator('input[name=pkg]').nth(1)).toHaveValue('ln:shelf');
 });
 
+// ✕ takes out the names `BAND_PARAMS` (select-band.ts) lists, and the server
+// writes its band through `bandQuery`, which takes only those. Each address
+// carries every name its press writes; what is left must be SELECT and its
+// ticks, read against a literal set so the case fails when the list falls short.
+test('the band’s ✕ takes every parameter its press wrote, and leaves SELECT and its ticks', async ({
+	page
+}) => {
+	const band = page.locator('.band');
+	const left = async () => {
+		await expect(band).toHaveCount(0);
+		const params = new URL(page.url()).searchParams;
+		expect(new Set(params.keys())).toEqual(new Set(['select', 'pkg']));
+		return params.getAll('pkg');
+	};
+	const selection = 'select=1&pkg=e2e.open&pkg=ln:shelf';
+	for (const query of [
+		'band=flags&flag=neverTracked&to=1&from=e2e.open%7C0&of=3&chg=1&miss=e2e.hidden&gone=x.gone',
+		'band=update&done=e2e.open&ver=1.1&miss=e2e.hidden&untrusted=x.untrusted&held=x.held&by=The%20Holder&of=4&no=1',
+		'band=remove&done=e2e.open&stayed=ln:shelf&series=1&queued=1&followed=1',
+		'band=back&done=e2e.open'
+	]) {
+		await page.goto(`/browse/extensions?${selection}&${query}`);
+		await expect(band).toBeVisible();
+		await band.getByRole('button', { name: 'Dismiss this band' }).click();
+		expect(await left()).toEqual(['e2e.open', 'ln:shelf']);
+		await expect(page.locator('.bulk')).toBeVisible();
+		await expect(page.locator('.cell.count')).toHaveText('2 SELECTED');
+		await page.reload();
+		await expect(page.locator('.bulk')).toBeVisible();
+		await expect(band).toHaveCount(0);
+	}
+
+	// A real press's band, reached by a push rather than a whole load.
+	await page.goto('/browse/extensions');
+	await startSelect(page);
+	await row(page, 'Shelf Novels').click();
+	await cell(page, 'NEVER TRACKED').click();
+	await expect(band).toContainText('NEVER TRACKED · ON FOR 1');
+	expect(new URL(page.url()).searchParams.get('band')).toBe('flags');
+	await band.getByRole('button', { name: 'Dismiss this band' }).click();
+	expect(await left()).toEqual(['ln:shelf']);
+	await expect(page.locator('.cell.count')).toHaveText('1 SELECTED');
+	await page.reload();
+	await expect(page.locator('.bulk')).toBeVisible();
+	await expect(band).toHaveCount(0);
+});
+
 test('320 real-length ticked rows reach the refusal band, not the error page', async ({ page }) => {
 	bigSeeded = seedBig(BIG);
 	await page.goto('/browse/extensions');

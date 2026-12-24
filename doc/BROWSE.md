@@ -1322,6 +1322,17 @@ after SELECT's ✕; an UNDO pressed then undoes and lands on EXTENSIONS as it wa
 left, out of SELECT (it carries `select=1` and the ticks only while
 selecting).
 
+**The band's names are said once.** Its URL parameters (`BAND_PARAMS`), the
+facts' shape (`encodeFacts`, `decodeFacts`, `FACTS_MAX`) and the id a package
+or source may have are in `select-band.ts`, beside the route, which imports
+nothing of the server's, so the band and the server both read it. `bandQuery`
+takes only those names: a new one goes into the list, or `yarn run check`
+refuses the press that writes it, and so ✕ clears every name a press wrote
+(`tests/extensions-select-db.spec.ts` reads the real presses' redirects
+against the list). The budget (`LOCATION_BUDGET`, `pressFits`) is the
+server's alone, in `select.server.ts` beside the actions it measures: no page
+code measures a redirect.
+
 **Every press's redirect is budgeted before it is written.** The guard is on the
 whole `Location` — `/browse/extensions`, `select=1`, one `pkg` per ticked
 package and the band's facts — not on the band alone, because Node answers a

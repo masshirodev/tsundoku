@@ -3,6 +3,7 @@
 	import { enhance } from '$app/forms';
 	import { num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
+	import { BAND_PARAMS, encodeFacts } from './select-band';
 
 	/**
 	 * SELECT's band, under EXTENSIONS' tabs: one per press, what it set and how
@@ -65,31 +66,7 @@
 		names?: Record<string, string>;
 	} = $props();
 
-	// The band's own URL parameters, said once: what bandQuery (select.server.ts) writes.
-	const PARAMS = [
-		'band',
-		'flag',
-		'to',
-		'from',
-		'of',
-		'chg',
-		'miss',
-		'gone',
-		'done',
-		'ver',
-		'stayed',
-		'untrusted',
-		'held',
-		'by',
-		'series',
-		'queued',
-		'followed',
-		// ?/updateSome's rows that had no update.
-		'no'
-	] as const;
-	const dismiss = () => clearBandUrl(PARAMS);
-	// `encodeFacts`' shape (select.server.ts), said here so the client need not
-	// import the server module; `|` is in neither kind of source id.
+	const dismiss = () => clearBandUrl(BAND_PARAMS);
 	/**
 	 * UNDO's action. While selecting it carries the selection, so a no-script
 	 * refusal lands still selecting; after ✕ it carries nothing, and UNDO lands
@@ -103,9 +80,7 @@
 		p.set('/undoFlags', '');
 		return `${base}?${p}`;
 	});
-	const factsUrl = $derived(
-		(flags?.facts ?? []).map((f) => `${f.sourceId}|${f.previous ? 1 : 0}`).join(',')
-	);
+	const factsUrl = $derived(encodeFacts(flags?.facts ?? []));
 
 	const FLAG_NAMES = {
 		hidden: m.ext_flag_hidden,
