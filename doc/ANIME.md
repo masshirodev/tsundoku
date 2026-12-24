@@ -1392,6 +1392,34 @@ pure parts in `src/lib/library/anime-files.ts`).
   streams, never its language. The file keeps its address, its kind and its
   bytes, since a device keeps the episode by them ("Offline"); a file with
   one track, or none, answers as it always did (`audio: []`).
+  - **What the file holds** (`holds`, `FileHolds` in `streams.ts`): the
+    container and every codec as a browser's `canPlayType` and
+    `isTypeSupported` take them (`containerType`, `codecString` in
+    `repack.ts`; RFC 6381, `avc1.640028`, `vp09.00.40.08`, `mp4a.40.2`,
+    `ac-3`), each track's channels, and each track's two copies' addresses,
+    the first track and a lone one included: one track is no choice, but its
+    sound may still be one the browser cannot decode. It comes from the one
+    ffprobe the answer already ran, so a file that plays as it is costs no
+    more than it did: same address, no ffmpeg, no second ffprobe. A codec
+    that cannot be named exactly is null (a bare `avc1` is refused where
+    `avc1.640028` is taken, and Chromium and Firefox answer MP3's names
+    differently: measured), as is a container other than Matroska or MP4;
+    the player asks nothing about a null and plays the file as it always
+    has. In a tab and on THIS PHONE there is no ffprobe, so no `holds`.
+  - **A copy whose sound is converted** (`?sound=aac` on the track's
+    address, its pieces named `<version>.aac.<n>.m4s`): the picture
+    stream-copied as in the plain copy, so it is cut at the same key frames
+    and the same playlist lengths (`tests/anime-repack-db.spec.ts` compares
+    both against ffmpeg's own), and that one track encoded to AAC by
+    ffmpeg's native `aac` encoder, at 64 kb/s a channel (128k for stereo or
+    less, 384k for 5.1; `aacRate`). It is for a device that decodes the
+    picture but not the sound (AC-3, E-AC-3, DTS, TrueHD), or a track no
+    plain copy can carry: past 5.1 (`MOST_CHANNELS`) the track is downmixed
+    to 5.1 and lists no plain copy (`copy: null`), since 7.1 AAC appends
+    nothing in Chromium's MediaSource though it says it would (measured;
+    Firefox plays it). A plain and a converted copy of one track are two
+    copies, each with its own ffmpeg, folder and names, and never answer
+    for each other; any other `sound` is a 404 before anything starts.
   - **The copy** is the picture stream-copied with that one track into fMP4
     HLS pieces, nothing encoded (`copyArgs`), made by one ffmpeg when its
     playlist is first asked for. The playlist is tsundoku's own, written
@@ -1410,7 +1438,10 @@ pure parts in `src/lib/library/anime-files.ts`).
     file route's `etag`: a piece of the file as it was is a 404 for the file
     there is now. At most three copies keep pieces (`KEPT_COPIES`; a copy is
     about the file's size, so three is two tabs on two tracks and one more),
-    the least recently asked going first.
+    the least recently asked going first. The three count copies of either
+    sound, and three still holds: a copy is about its picture's size in
+    either mode (the sound, AAC at 384k at most, is a small part of it), and
+    a player plays one copy at a time.
   - **When its ffmpeg stops**, always by the child the server holds: when no
     piece of it was asked for in two minutes (`IDLE_MS`; nothing tells the
     server a player left, and a paused one with its buffer full asks for
@@ -1871,6 +1902,24 @@ the fixture clip).
 - **A downloaded file's track that a browser cannot decode** is copied as
   it is (nothing is converted), so it fails in the player as it would in the
   file, and the file plays with its own track.
+- **A converted copy is slower to reach a far second than the 8 s a piece
+  is waited for**: encoding the sound is ffmpeg's whole cost, so a start or
+  a seek 20 minutes into a 24-minute 1080p file waited 13.6 s here for an
+  AC-3 track (8.9 s for Opus; the plain copy 1 s). The first ask answers
+  503 at 8 s and hls.js asks again a second later, which waits again and is
+  answered: the piece comes about 14 s after the seek, inside the player's
+  stall clock (15 s) with nothing to spare on a slower machine or disk (the
+  player itself was not timed against it). ffmpeg's `-aac_coder fast` was
+  slower here (32.7 s), so the default coder stays. One ffmpeg writes from the
+  start in either mode, so a far seek never starts a second.
+- **A converted copy's sound starts 23 ms before its picture**: the AAC
+  encoder's priming (1024 samples) puts the picture's first time at
+  0.023 s and the sound's at 0, in the pieces as ffmpeg writes them. The
+  cuts are the picture's, so the playlist is unchanged; 23 ms is below
+  what a viewer sees as out of sync.
+- **Only the native AAC encoder of this repository's ffmpeg (9.0.2) was
+  run**: the build the install pins has not been checked for it, nor
+  Windows' or macOS' ffmpeg.
 - **A downloaded file's track copy was measured on this repository's
   disk only**: a 1.1 GB file's copy reached 20 minutes in 1 to 4 s on this
   repository's WSL2 virtual disk, the page cache possibly warm. A library on a spinning disk reads the file and writes the copy on

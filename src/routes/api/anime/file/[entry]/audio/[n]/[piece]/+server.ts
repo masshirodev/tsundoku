@@ -8,8 +8,9 @@ import { edition, runsFfmpeg } from '$lib/server/edition';
 
 /**
  * A piece of a downloaded episode's track copy (`../+server.ts`): its init
- * segment or a numbered piece, named by the file's version, waited for while
- * ffmpeg has not written it. Every piece asks the guard, as the playlist does.
+ * segment or a numbered piece, named by the file's version and the copy's
+ * sound, waited for while ffmpeg has not written it. Every piece asks the
+ * guard, as the playlist does.
  */
 export const GET: RequestHandler = async ({ params, cookies, request }) => {
 	seenEntryOr404(params.entry, isRevealed(cookies));
