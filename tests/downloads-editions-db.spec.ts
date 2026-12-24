@@ -83,6 +83,7 @@ const { zip } = await import('$lib/server/zip-write');
 const { listZip, readMember } = await import('$lib/server/zip');
 const { open } = await import('node:fs/promises');
 const { roomLeft } = await import('$lib/web/room');
+const { novelKeyOf } = await import('$lib/library/downloads');
 
 const SOURCE = '7301';
 const db = getDb();
@@ -890,6 +891,8 @@ describe('on the phone, where the app downloads', () => {
 			items: [] as Item[],
 			paused: false,
 			waiting: null as string | null,
+			/** The chapter the app is copying now, if any. */
+			copying: null as number | null,
 			said: [] as string[],
 			refreshes: 0,
 			/** Chapter `id` lands: a whole file, and out of the app's queue. */
@@ -928,7 +931,7 @@ describe('on the phone, where the app downloads', () => {
 					return JSON.stringify({
 						items: app.items.map((i) => ({
 							id: i.id,
-							s: i.tries > 3 ? 'failed' : 'waiting',
+							s: i.id === app.copying ? 'copying' : i.tries > 3 ? 'failed' : 'waiting',
 							tries: i.tries,
 							nextAt: 0,
 							reason: i.reason,
@@ -1374,6 +1377,201 @@ describe('on the phone, where the app downloads', () => {
 		writeFileSync(folder, '');
 		await expect(settleDownloaded()).rejects.toMatchObject({ code: 'ENOTDIR' });
 		expect(entryOf(1).available).toBe(1);
+	});
+
+	describe('a novel waiting for room, which this server downloads', () => {
+		// DOWNLOADS' load waits for the app's first answer (phoneAnswered, 3 s at most): heard once here.
+		beforeAll(async () => {
+			const stop = worker.startPhone(library, theApp().bridge, () => {});
+			await worker.phoneAnswered(10_000);
+			await stop();
+		});
+		/** A novel's chapter in the queue, marked as its lane marks it when the browser is full. */
+		function novelWaiting(): number {
+			const key = novelKeyOf('made', '/n/comet');
+			writeSeries(
+				{
+					originKey: key,
+					source: 'lnreader',
+					title: 'Paper Comet',
+					kind: 'novel',
+					rating: 0,
+					favourite: false,
+					hidden: false,
+					shelves: [],
+					tags: [],
+					description: '',
+					status: '',
+					direction: null,
+					addedAt: 1,
+					sourceUrl: '/n/comet',
+					path: '',
+					entries: [
+						{
+							position: 1,
+							label: 'Ch. 1',
+							title: '',
+							sourceUrl: '/n/comet/1',
+							scanlator: '',
+							available: false,
+							file: '',
+							bytes: 0,
+							pageCount: 0,
+							addedAt: 1,
+							readAt: null,
+							lastPosition: null,
+							lastOpenedAt: null,
+							history: null
+						}
+					]
+				},
+				{
+					rootId: ensureRoot(db, 'LNReader', join(library, 'LNReader'), false),
+					jobId: null,
+					now: 1,
+					markMissing: false
+				},
+				db
+			);
+			const id = (
+				db
+					.prepare(
+						`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id WHERE s.origin_key = ?`
+					)
+					.get(key) as { id: number }
+			).id;
+			expect(queue.enqueue([id])).toBe(1);
+			return id;
+		}
+		const shown = async () => {
+			const { load } = await import('../src/routes/downloads/+page.server');
+			return (await (load as (e: unknown) => unknown)({
+				cookies: { get: () => undefined },
+				url: new URL('http://localhost/downloads')
+			})) as {
+				space: { used: number; left: number | null } | null;
+				view: {
+					queued: number;
+					waits: { why: string; limit: number } | null;
+					downloading: { chapterId: number } | null;
+				};
+			};
+		};
+
+		// The novel's mark outlives the moment it was put on: only a novel that fits takes it off.
+		it('with the app copying a manga chapter: its progress, not NO ROOM LEFT', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1), idOf(2)]);
+			await round(app);
+			expect(worker.phoneQueue()?.waiting).toBeNull();
+			queue.waitFor(novelWaiting(), 'full');
+			app.copying = idOf(1);
+			await round(app);
+			expect(row(1)?.state).toBe('downloading');
+			const { view } = await shown();
+			expect(view.waits).toBeNull();
+			expect(view.downloading?.chapterId).toBe(idOf(1));
+		});
+
+		it('with the app offline and manga in its queue: NO ROOM LEFT still', async () => {
+			const app = theApp();
+			queue.enqueue([idOf(1), idOf(2)]);
+			await round(app);
+			app.waiting = 'offline';
+			for (const i of app.items) i.reason = 'offline';
+			await round(app);
+			expect([row(1), row(2)].map((r) => [r?.state, r?.failure])).toEqual([
+				['queued', 'down'],
+				['queued', 'down']
+			]);
+			queue.waitFor(novelWaiting(), 'full');
+			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
+		});
+
+		it.each([null, 'offline', 'paused'])(
+			'with the app saying %s: NO ROOM LEFT, as a tab says it',
+			async (said) => {
+				const app = theApp();
+				app.waiting = said;
+				await round(app);
+				expect(worker.phoneQueue()?.waiting).toBe(said);
+				const id = novelWaiting();
+				expect((await shown()).view.waits).toBeNull();
+				queue.waitFor(id, 'full');
+				const out = await shown();
+				expect(out.view).toMatchObject({ queued: 1, waits: { why: 'full', limit: 0 } });
+				// The line under it is still the app's numbers, not the browser's room the novel waits for.
+				expect(out.space).toEqual({ used: 3500, left: 500 });
+			}
+		);
+
+		it.each(['wifi', 'limit', 'full'])(
+			'with the app saying %s: the app’s reason and its limit, over the novel’s',
+			async (said) => {
+				const app = theApp();
+				app.waiting = said;
+				await round(app);
+				queue.waitFor(novelWaiting(), 'full');
+				expect((await shown()).view.waits).toEqual({ why: said, limit: 4000 });
+			}
+		);
+
+		it.each([null, 'offline'])(
+			'with the app saying %s, a screen listening hears the mark come',
+			async (said) => {
+				const { listen } = await import('$lib/server/downloads-watch');
+				const hears = async () => {
+					const heard: string[] = [];
+					const stop = listen(true, (m) => void heard.push(m.version));
+					await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0));
+					stop();
+					return heard[0];
+				};
+				const app = theApp();
+				app.waiting = said;
+				await round(app);
+				const id = novelWaiting();
+				const before = await hears();
+				queue.waitFor(id, 'full');
+				expect(worker.phoneQueue()?.waiting).toBe(said);
+				expect(await hears()).not.toBe(before);
+			}
+		);
+
+		// What the band says moves with the app's manga, and a hidden series' chapter moves no count
+		// a viewer without reveal is told: the version still moves when the band would.
+		it('a screen listening hears the app’s manga take NO ROOM LEFT off, a hidden one’s too', async () => {
+			const { listen } = await import('$lib/server/downloads-watch');
+			const hears = async () => {
+				const heard: string[] = [];
+				const stop = listen(false, (m) => void heard.push(m.version));
+				await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0));
+				stop();
+				return heard[0];
+			};
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(seriesId);
+			const app = theApp();
+			await round(app);
+			queue.waitFor(novelWaiting(), 'full');
+			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
+			const standing = await hears();
+			queue.enqueue([idOf(1)]);
+			await round(app);
+			expect((await shown()).view.waits).toBeNull();
+			const moving = await hears();
+			expect(moving).not.toBe(standing);
+			// Copying it changes nothing the band says: a chapter queued was already moving.
+			app.copying = idOf(1);
+			await round(app);
+			expect(row(1)?.state).toBe('downloading');
+			expect(await hears()).toBe(moving);
+			// It lands: the app has nothing moving, and the novel still waits.
+			app.land(idOf(1));
+			await round(app);
+			expect(row(1)).toBeUndefined();
+			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
+			expect(await hears()).toBe(standing);
+		});
 	});
 });
 

@@ -617,6 +617,9 @@
 		min-height: 100dvh;
 		display: flex;
 		flex-direction: column;
+		/* A failed save's stack keeps its own room under the footer that ends the
+		   page (doc/WAITING.md, "The stack covers nothing"). */
+		padding-bottom: var(--save-band-h, 0px);
 		background: var(--surface-page);
 		color: var(--text-1);
 		font-family: var(--font-sans);
@@ -787,9 +790,10 @@
 		background: var(--accent);
 		color: var(--on-accent);
 	}
+	/* On a failed save's stack, not under it. */
 	.settle {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 5;
 		min-height: 64px;
 		padding-bottom: env(safe-area-inset-bottom);
@@ -1083,9 +1087,10 @@
 		.rail .short {
 			display: inline;
 		}
+		/* Where SETTLE's bar is elsewhere, so on the stack as it is. */
 		.hint {
 			position: sticky;
-			bottom: 0;
+			bottom: var(--save-band-h, 0px);
 			z-index: 5;
 			display: flex;
 			align-items: center;

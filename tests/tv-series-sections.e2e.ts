@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
+import { animationsDone } from './helpers/settled';
 import { freePort } from './helpers/tag-world';
 
 /**
@@ -27,6 +28,7 @@ let world: {
 	short: number;
 	six: number;
 	seven: number;
+	one: number;
 	stop: () => Promise<void>;
 };
 
@@ -39,6 +41,7 @@ function seed(dbPath: string): {
 	short: number;
 	six: number;
 	seven: number;
+	one: number;
 } {
 	rmSync(dbPath, { force: true });
 	execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
@@ -112,7 +115,13 @@ function seed(dbPath: string): {
 		for (let i = 1; i <= 6; i++) entry.run(six, i, `Chapter ${i}`, now);
 		const seven = series('Seven Rows');
 		for (let i = 1; i <= 7; i++) entry.run(seven, i, `Chapter ${i}`, now);
-		return { id, other, worked, pages, book: first, short, six, seven };
+		// A doujin of one book: its own screen draws the details column (FAV) and
+		// the PAGES grid side by side, so a band is raised and a page held on one screen.
+		const one = series('One Book', 'doujin');
+		db.prepare(
+			`INSERT INTO entries (series_id, position, label, title, added_at, file, bytes, page_count, available) VALUES (?, 1, 'Book 1', 'The Only Book', ?, '', 0, 12, 1)`
+		).run(one, now);
+		return { id, other, worked, pages, book: first, short, six, seven, one };
 	} finally {
 		db.close();
 	}
@@ -121,7 +130,7 @@ function seed(dbPath: string): {
 async function start() {
 	const work = mkdtempSync(join(tmpdir(), 'tsundoku-e2e-tv-series-sections-'));
 	const dbPath = join(work, 'library.sqlite');
-	const { id, other, worked, pages, book, short, six, seven } = seed(dbPath);
+	const { id, other, worked, pages, book, short, six, seven, one } = seed(dbPath);
 	const port = await freePort();
 	const base = `http://localhost:${port}`;
 	const preview: ChildProcess = spawn(
@@ -160,6 +169,7 @@ async function start() {
 		short,
 		six,
 		seven,
+		one,
 		stop: async () => {
 			preview.kill();
 			rmSync(work, { recursive: true, force: true });
@@ -1553,4 +1563,100 @@ test('two failed saves: ↑ from the lower band reaches the upper, and ↑ again
 	} finally {
 		await page.unroute(lostRate);
 	}
+});
+
+/** Whether the pad is on a page of the PAGES grid. */
+const onCell = (page: Page) =>
+	page.evaluate(() => !!document.activeElement?.closest('[data-cell]'));
+
+/**
+ * The page menu's sheet, its last control and a failed save's stack, read once
+ * every finite animation is done (the sheet rises): save-band-flow's
+ * `stackAndBox`, in this file's own words, since a tv file imports from no flow
+ * file.
+ */
+async function menuOnStack(page: Page) {
+	await animationsDone(page);
+	return page.evaluate(() => {
+		const sheet = document.querySelector('.sheet[role="dialog"]')!;
+		const controls = [...sheet.querySelectorAll<HTMLElement>('button, a[href]')].filter(
+			(c) => c.getClientRects().length > 0
+		);
+		const last = controls.at(-1)!;
+		const stack = document.querySelector('.stack:has(> .band[role="alert"])')!;
+		const box = (e: Element) => {
+			const r = e.getBoundingClientRect();
+			return { top: r.top, bottom: r.bottom, height: r.height };
+		};
+		return {
+			sheet: box(sheet),
+			last: { ...box(last), text: last.innerText.trim().replace(/\s+/g, ' ') },
+			stack: box(stack),
+			vh: innerHeight
+		};
+	});
+}
+
+/**
+ * Last, as the file is serial: it ends with the band put back. A band on the
+ * screen, and OK held on a page: the menu's panel ends on the stack, not under
+ * it. The menu is a scope (`focusScope`, `force`), so the pad walks only it
+ * while it is open: its last control is reached by ↓ inside it, and BACK
+ * closes it before ↓ can reach PUT BACK (doc/FOCUS.md, "Scopes").
+ */
+test('a failed save’s band lifts the page menu, and its last control and PUT BACK are each reached with the remote', async ({
+	page
+}) => {
+	// `open` waits on list rows; this column is a grid of pages.
+	await page.goto(`${world.base}/series/${world.one}`);
+	await expect(page.locator('.panel-col').first()).toBeVisible();
+	await expect(page.locator('.list-col [data-cell="0"] a.open')).toBeVisible();
+	await failFav(page);
+	await page.keyboard.press('ArrowRight');
+	for (let i = 0; i < 8 && !(await onCell(page)); i++) await page.keyboard.press('ArrowDown');
+	expect(await onCell(page), 'the pad is on a page').toBe(true);
+
+	// OK held: the menu opens on the page's state, not on a clock, and the
+	// release chooses nothing.
+	const at = page.url();
+	const menu = page.getByRole('dialog', { name: /^Page \d+$/ });
+	await page.keyboard.down('Enter');
+	await expect(menu).toBeVisible();
+	await page.keyboard.up('Enter');
+	await expect(menu).toBeVisible();
+	expect(page.url(), 'the release opened nothing').toBe(at);
+	await expect(page.locator('.stack .band')).toHaveCount(1);
+
+	const got = await menuOnStack(page);
+	// The stack is up, a band tall, and whole on screen.
+	expect(got.stack.height).toBeGreaterThanOrEqual(76);
+	expect(Math.abs(got.stack.bottom - got.vh)).toBeLessThanOrEqual(1);
+	// The panel ends on the stack's top, and its last control above it.
+	expect(
+		Math.abs(got.sheet.bottom - got.stack.top),
+		'the panel ends on the stack'
+	).toBeLessThanOrEqual(1);
+	expect(got.last.bottom).toBeLessThanOrEqual(got.stack.top + 1);
+	expect(got.last.top).toBeGreaterThanOrEqual(0);
+
+	// ↓ inside the menu reaches its last control.
+	for (let i = 0; i < 12 && (await row(page)) !== got.last.text; i++)
+		await page.keyboard.press('ArrowDown');
+	expect(await row(page), 'the menu’s last control').toBe(got.last.text);
+	// And no further: the open menu keeps the pad, so ↓ never reaches the band.
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('ArrowDown');
+	expect(await inBand(page), 'the band is not reached from inside the menu').toBe(false);
+	expect(await row(page)).toBe(got.last.text);
+
+	// BACK closes the menu onto the page it was held on; then ↓ reaches PUT BACK.
+	expect(await page.evaluate(() => window.tsundokuBack?.())).toBe(true);
+	await expect(menu).toHaveCount(0);
+	expect(await onCell(page), 'back on the page').toBe(true);
+	const walk = await downToBand(page);
+	expect(walk.reached, `↓ reached the band, past ${walk.rows.join(' | ')}`).toBe(true);
+	expect(await row(page)).toMatch(/^PUT BACK/);
+	await page.unroute(lostFav);
+	await page.keyboard.press('Enter');
+	await expect(page.locator('.stack .band')).toHaveCount(0);
 });

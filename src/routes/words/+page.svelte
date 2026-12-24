@@ -233,6 +233,9 @@
 		display: flex;
 		flex-direction: column;
 		min-height: 100dvh;
+		/* A failed save's stack keeps its own room under the footer that ends the
+		   page (doc/WAITING.md, "The stack covers nothing"). */
+		padding-bottom: var(--save-band-h, 0px);
 	}
 	.back {
 		display: flex;
@@ -447,9 +450,10 @@
 	.row.rejected .mark.x {
 		opacity: 1;
 	}
+	/* On a failed save's stack, not under it. */
 	.actions {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		display: flex;
 		align-items: stretch;
 		height: 76px;

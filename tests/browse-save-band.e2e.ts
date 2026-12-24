@@ -1,6 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
+import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
-import { PAPER, TITLES, startSelectWorld, type SelectWorld } from './helpers/select-world';
+import { PAPER, SECOND, TITLES, startSelectWorld, type SelectWorld } from './helpers/select-world';
 
 /**
  * A failed save's band stack covers none of BROWSE's bulk bars (doc/WAITING.md,
@@ -265,4 +266,221 @@ cases();
 test.describe('on a phone', () => {
 	test.use({ viewport: { width: 412, height: 915 } });
 	cases();
+});
+
+/**
+ * Chapters for the world's series IN LIBRARY, listed at its source and not
+ * downloaded: its source has an extension, so the series screen's SELECT
+ * offers DOWNLOAD, and under 600px its five cells take two rows. Written
+ * into this world's own database, once, before the screen reads it.
+ */
+function chaptersAtSource() {
+	const db = new Database(world.db);
+	try {
+		const id = db
+			.prepare(`SELECT id FROM series WHERE origin_key = ?`)
+			.pluck()
+			.get(`mihon:${PAPER.id}:/a/1`) as number;
+		const put = db.prepare(
+			`INSERT INTO entries (series_id, position, label, title, added_at, available, source_url)
+			 SELECT ?, ?, ?, ?, 0, 0, ? WHERE NOT EXISTS
+			   (SELECT 1 FROM entries WHERE series_id = ? AND source_url = ?)`
+		);
+		for (let i = 1; i <= 30; i++) {
+			const at = `/a/1/c${i}`;
+			put.run(id, i, `Ch. ${i}`, `Chapter ${i}`, at, id, at);
+		}
+	} finally {
+		db.close();
+	}
+}
+
+test.describe('the series screen’s SELECT on a phone', () => {
+	test.use({ viewport: { width: 412, height: 915 } });
+
+	test('a bar of two rows, DOWNLOAD among its cells, keeps its height under the list, band or not', async ({
+		page
+	}) => {
+		chaptersAtSource();
+		await raiseBand(page);
+		// The series by a click on its tile, so the band comes along.
+		await page.locator('.grid .tile', { hasText: TITLES['/a/1'] }).first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		await page.waitForLoadState('networkidle');
+		await expect(band(page)).toHaveCount(1);
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		const rows = page.locator('.entry .entry-btn');
+		await rows.first().click();
+		const bar = page.locator('form.bulk');
+		await expect(bar.getByRole('button', { name: /^DOWNLOAD/ })).toBeVisible();
+		await expect(bar).toHaveClass(/\bwrap\b/);
+		expect(await bar.evaluate((n) => n.getBoundingClientRect().height)).toBeGreaterThan(76);
+		await sitsOnStack(page, bar);
+		const screen = page.locator('.series.selecting');
+		// With the band: the bar's two rows and the stack under the list.
+		await endClearsBar(page, screen, rows.last(), bar);
+		await rows.last().click({ timeout: 5_000 });
+		await expect(rows.last()).toHaveAttribute('aria-pressed', 'true');
+		// Without it, still the bar's own height: the room is older than the band.
+		await lowerBand(page);
+		await endClearsBar(page, screen, rows.last(), bar);
+		await rows.last().click({ timeout: 5_000 });
+		await expect(rows.last()).toHaveAttribute('aria-pressed', 'false');
+	});
+});
+
+/**
+ * A plain link to `path`, clicked (import-flow's `follow`): SvelteKit takes it
+ * as a client navigation, so the band, which lives in memory, comes along.
+ */
+const follow = (page: Page, path: string) =>
+	page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, path);
+
+/** The world's twin, whose source is the second: MOVE offers the first. */
+function twinId() {
+	const db = new Database(world.db, { readonly: true });
+	try {
+		return db
+			.prepare(`SELECT id FROM series WHERE origin_key = ?`)
+			.pluck()
+			.get(`mihon:${SECOND.id}:/b/twin`) as number;
+	} finally {
+		db.close();
+	}
+}
+
+/**
+ * MOVE's comparison with the band carried in: the twin's screen by a plain
+ * link, its MOVE →, a search the stand-in engine answers ("solo"), and a
+ * candidate picked.
+ */
+async function moveComparing(page: Page) {
+	await raiseBand(page);
+	await follow(page, `/series/${twinId()}`);
+	await page.waitForURL(/\/series\/\d+$/);
+	await page.waitForLoadState('networkidle');
+	// On a phone the SOURCE row is folded behind DETAILS.
+	const details = page.locator('[data-row="details"]');
+	if ((await details.isVisible()) && (await details.getAttribute('aria-expanded')) === 'false')
+		await details.click();
+	await page
+		.getByRole('region', { name: 'About this series' })
+		.getByRole('link', { name: 'MOVE →' })
+		.click();
+	await page.waitForURL(/\/move/);
+	const q = page.locator('form.qform input[name="q"]');
+	await q.fill('solo');
+	await q.press('Enter');
+	await page.waitForURL(/q=solo/);
+	await page.locator('a.cand', { hasText: TITLES['/a/s1'] }).first().click();
+	await page.waitForURL(/to=/);
+	const confirm = page.locator('form.confirm');
+	await expect(confirm).toBeVisible();
+	await page.waitForLoadState('networkidle');
+	await expect(band(page)).toHaveCount(1);
+	return confirm;
+}
+
+function moveCases() {
+	test('MOVE’s comparison ends clear of the band, its MOVE is pressed, and CANCEL', async ({
+		page
+	}) => {
+		const confirm = await moveComparing(page);
+		// One pane: the confirm ends the comparison and the page (it is sticky
+		// inside a box that never scrolls, so it pins to no window), and the
+		// page keeps the stack's room under it.
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		await clearOfStack(page, confirm);
+		const body = (await page.locator('.cmp-body').boundingBox())!;
+		const c = (await confirm.boundingBox())!;
+		expect(body.y + body.height, 'the comparison ends above the confirm').toBeLessThanOrEqual(
+			c.y + 1
+		);
+		const go = confirm.getByRole('button', { name: /^MOVE TO / });
+		await expect(confirm.locator('button:visible, a:visible').last()).toHaveText(/^MOVE TO /);
+		await clearOfStack(page, go);
+		// MOVE moves the series: trial. CANCEL writes nothing, and is pressed.
+		await go.click({ trial: true, timeout: 5_000 });
+		await confirm.getByRole('link', { name: /CANCEL/ }).click({ timeout: 5_000 });
+		await expect(page).not.toHaveURL(/to=/);
+		await expect(band(page)).toHaveCount(1);
+		await lowerBand(page);
+	});
+}
+
+test.describe('MOVE', () => {
+	moveCases();
+
+	test.describe('on a phone', () => {
+		test.use({ viewport: { width: 412, height: 915 } });
+		moveCases();
+	});
+
+	test.describe('on a desktop', () => {
+		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
+
+		test('MOVE’s two panes end on the band, once, and on the window’s foot when it goes', async ({
+			page
+		}) => {
+			const confirm = await moveComparing(page);
+			// The frame is the window's height less the stack: both panes and
+			// the confirm end on the stack's top, and the page does not scroll.
+			const frame = page.locator('.frame');
+			await sitsOnStack(page, frame);
+			await sitsOnStack(page, page.locator('.cands'));
+			await sitsOnStack(page, confirm);
+			expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(
+				0
+			);
+			const go = confirm.getByRole('button', { name: /^MOVE TO / });
+			await clearOfStack(page, go);
+			await go.click({ trial: true, timeout: 5_000 });
+			// The band goes: the frame is the window's again, to its foot.
+			await lowerBand(page);
+			await expect
+				.poll(() =>
+					frame.evaluate((n) => Math.round(innerHeight - n.getBoundingClientRect().bottom))
+				)
+				.toBe(0);
+		});
+	});
+});
+
+/**
+ * The world's FILTER panel is one group of two rows, so in any real window
+ * it ends well above the window's foot and its foot never pins: a real
+ * source's panel runs past the window. A window 340px tall puts this panel's
+ * foot where a band's top is, which a longer panel does at any height.
+ */
+test.describe('a catalog’s FILTER panel, in a window it runs past', () => {
+	test.use({ viewport: { width: 800, height: 340 } });
+
+	test('its foot sits on the band, and APPLY is pressed', async ({ page }) => {
+		await raiseBand(page);
+		await follow(page, `/browse/${PAPER.id}`);
+		await expect(page).toHaveURL(new RegExp(`/browse/${PAPER.id}`));
+		await page
+			.getByRole('link', { name: /FILTER/ })
+			.first()
+			.click();
+		const foot = page.locator('form .foot');
+		await expect(foot).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		await expect(band(page)).toHaveCount(1);
+		await sitsOnStack(page, foot);
+		const apply = foot.getByRole('button', { name: /^APPLY/ });
+		await expect(foot.locator('button:visible, a:visible').last()).toHaveText(/^APPLY/);
+		await clearOfStack(page, apply);
+		// APPLY is a GET: pressed for real, and the band rides along.
+		await apply.click({ timeout: 5_000 });
+		await expect(page).toHaveURL(/tab=filtered|mode=filtered|filtered/);
+		await expect(band(page)).toHaveCount(1);
+		await lowerBand(page);
+	});
 });

@@ -244,17 +244,24 @@ false of it.
 The stack is pinned to the bottom of every screen but the readers (the
 layout mounts `SaveBand` outside `/read`), at `z-index` 45, over every sheet.
 **The owner's rule (2026-11-30): the band pushes sheets up.** While a save
-band is up, every sheet and the bulk bar sit above it by the stack's height,
-so the band stays visible on every screen and covers nothing: a sheet's last
-row (the long-press sheet's HIDE on a tablet) and the bar's last row are
-pressed as they are without it.
+band is up, every sheet, the bulk bar and every footer pinned at a screen's
+foot sit above it by the stack's height, so the band stays visible on every
+screen and covers nothing: a sheet's last row (the long-press sheet's HIDE on
+a tablet), the bar's last row and a footer's last control are pressed as they
+are without it.
 
 How: `SaveBand` observes its stack's height with a `ResizeObserver` (it
 changes with every band, the two-line clamp and the 60dvh cap) and publishes it
 as `--save-band-h` on the document root, removing it when the stack goes. It
-is a CSS variable, not a store, because every reader is a stylesheet: the
-media queries and the first paint stay in CSS. Readers write
-`var(--save-band-h, 0px)`:
+is a CSS variable, not a store, because every reader but one is a stylesheet:
+the media queries and the first paint stay in CSS. Those readers write
+`var(--save-band-h, 0px)`. The one reader in script is `panelFit`
+(`src/lib/panel-fit.ts`, below): it reads the variable from the root's computed
+style, and hears it change through a `MutationObserver` on the root's `style`
+attribute, measuring again only when the height differs from the one it last
+used (a sheet's scroll lock writes the root's style too). So `SaveBand` stays
+the one writer, and the removal when the stack goes is heard the same way.
+Readers:
 
 - `Sheet.svelte`: `bottom` and `max-height` (92dvh less the stack), and on a
   TV the right-hand panel's `bottom` and `height`. The scrim stays the whole
@@ -269,7 +276,13 @@ media queries and the first paint stay in CSS. Readers write
   TO TOP itself.
 - `NewShelfSheet.svelte`, the library's one sheet that is not a `Sheet`.
 - The series screen (`src/routes/series/[id]/+page.svelte`): its bulk bar's
-  `bottom`, and the 76px room it keeps under the list while selecting.
+  `bottom`, and the room it keeps under the list while selecting, which is the
+  bar's measured height plus the stack. The bar is 76px, but its KEEP line in
+  the phone app (`.noted`) or, under 600px, its second row of cells (`.wrap`,
+  with DOWNLOAD or REMOVE FILE) makes it taller and `height: auto`, so the
+  screen measures it (`bind:offsetHeight`) and publishes it as `--bulk-h` on
+  `.series`, the bar's ancestor, never on the root; until it is measured the
+  room is 76px.
 - `PageMenu.svelte`, the PAGES grid's page menu on the series screen: its
   sheet's `bottom` and `max-height` (90dvh less the stack), and on a TV the
   panel's `bottom`. Its layers sit under the stack as a `Sheet`'s do: the
@@ -284,11 +297,52 @@ media queries and the first paint stay in CSS. Readers write
   `/browse/extensions`' bar and its two rooms (64px, 192px on a phone).
   BROWSE saves nothing itself: the band there is one carried in.
 - `/highlights`: the open item (the whole screen but the stack below the
-  desktop; on the desktop its height is panelFit's room less the stack),
+  desktop; on the desktop its height is panelFit's `--panel-room`, which ends
+  at its column or at the stack's top, whichever comes first: a short list's
+  column already ends above the stack, so the stack is taken off once, and a
+  band coming or going is measured again with no scroll),
   EXPORT's panel (top to the stack), and the page's own end, so the disk
   line's EXPORT → clears the stack; and `SaveClipSheet.svelte`'s `bottom` and
   `max-height` (90dvh less the stack). Each scrim stays the whole screen,
   under the stack.
+- The sticky footers pinned at the foot, each now at
+  `bottom: var(--save-band-h, 0px)`, and, where the footer ends the page, a
+  room of the stack's height under it (on the screen's own block,
+  `padding-bottom`, or on the footer itself, `margin-bottom`), so at the
+  page's end its last row and its own controls scroll clear of the stack and a
+  short page ends on it with no scroll: `/words`' `.actions` (room on
+  `.words`); `/duplicates`' `.actions` (room on `.review`);
+  `/duplicates/many`' SETTLE bar `.settle`, and on a TV its `.hint` (room on
+  `.many`); `/settings/save`'s `.confirm` (room on
+  `.save`); ON THIS PHONE's `.foot` (room on `.phone-list`); the import
+  preview's `.imp :global(.confirm)` in `import/+layout.svelte` (its own
+  `margin-bottom`); `/links`' `.actions`, with the tools pinned over them at
+  `calc(64px + var(--save-band-h, 0px))` (room on `.review`, at every width);
+  a catalog's FILTER panel's `.foot` (`FilterForm.svelte`, no room: the
+  results follow the panel, so the page's end is already the results'); and
+  the web edition's `/cloud/[service]` `.foot`, Drive-Pick's and Drive-Back's
+  and the browse screens' (room on `.cloud-page`, whose 100dvh is border-box,
+  so the room comes out of it).
+- MOVE (`src/routes/series/[id]/move/+page.svelte`): from 1024px its two panes
+  are a frame of the window's height, so the frame is that height less the
+  stack, and the candidates, the comparison and MOVE's bar end on it; when the
+  band goes the frame is the window's again. Below 1024px the comparison's
+  `.confirm` is sticky, but its nearest clipping ancestor (`.cmp`,
+  `overflow: hidden`) never scrolls, so it pins to no window: it ends the
+  page, and what keeps it off the stack is its own `margin-bottom` of the
+  stack's height. Its `bottom` follows the stack too, for wherever it does
+  pin.
+
+`/links`' review on a desktop is not such a frame, though its stylesheet gives
+it the window's height from 1200px: it is a column's `flex: 1` item, and in a
+content-sized column the flex basis wins over the `height`, so it is as tall
+as what it holds. It keeps the room under it like the narrower widths, rather
+than a height less the stack.
+
+`duplicates/many/Confirm.svelte`'s `.two` footer, at `bottom: 0`, is exempt:
+it is sticky inside a `Sheet`, which already sits on the stack, so its foot
+is the sheet's and lifting it as well would take the stack off twice.
+`tests/save-band-flow.e2e.ts` pins that (its foot ends at the sheet's end).
 
 The readers' own sheets and menus (`ImageReader`, `TextReader`,
 `ReadingSheet`, `ReaderPageMenu` and the rest under `src/routes/read/`) are
@@ -305,8 +359,34 @@ the bulk bar up") presses HIDE on the long-press sheet and on the bulk bar with
 a band up, on a tablet and a phone. `tests/save-band-flow.e2e.ts` does the
 same for the series screen's bar and room, its page menu (with PUT BACK
 pressed while it is open) and `/highlights`' open item, EXPORT and SAVE
-CLIP's sheet, and `tests/browse-save-band.e2e.ts` for BROWSE's bars and
-rooms, with the band carried in from the library.
+CLIP's sheet (on a desktop also on a short list, with one band and two, and
+after PUT BACK with no scroll; `tests/panel-fit.spec.ts` holds panelFit's
+arithmetic; and SELECT's bar with its KEEP line, through a stand-in for the
+phone app's keeper, on a tablet and a phone, with the band and without), and
+`tests/browse-save-band.e2e.ts` for BROWSE's bars and rooms, with the band
+carried in from the library, and for the series screen's two-row bar on a
+phone (DOWNLOAD among its cells, from the world's own source).
+The footers: `tests/save-band-flow.e2e.ts` carries a FAV's band from the
+library by a plain link to `/words`, `/duplicates`, `/duplicates/many` (SETTLE
+pressed for real, and its Confirm sheet on the stack), `/settings/save`, ON
+THIS PHONE, the import preview and `/links`, on a tablet and a phone, and
+reads each footer on the stack while pinned (in a 480px window where the page
+would not otherwise run past), then at the scroll's end the block above it
+ending on or above it, and its last control clear of the stack and reached by
+a press; and `/links` on a desktop with its tools on its actions, and back on
+the window's foot when the band goes. `tests/browse-save-band.e2e.ts` does
+MOVE's comparison on a tablet and a phone (MOVE pressed, and CANCEL), MOVE's
+two panes on a desktop (on the stack once, then on the window's foot when it
+goes), and a catalog's FILTER panel in a window it runs past (APPLY pressed).
+`web/tests/cloud.e2e.ts` does the Drive foot, in Chromium and Firefox, with
+the stack stood in for (the variable written by hand and a fixed element of
+its height): a save fails in the web edition only in the tab's own server,
+which the page reaches through its service worker, out of `page.route`'s reach.
+`tests/tv-series-sections.e2e.ts` runs PageMenu's TV panel with the remote
+(the `tv` project, `pointer: none`): a band raised by a refused FAV, OK held on
+a page of the PAGES grid, the panel ending on the stack's top, ↓ reaching its
+last control inside it, and, since the open menu is a scope that keeps the pad
+(doc/FOCUS.md), BACK closing it before ↓ reaches PUT BACK.
 
 ## The reader
 

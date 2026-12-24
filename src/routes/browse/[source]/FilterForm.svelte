@@ -520,9 +520,12 @@
 		border-bottom: var(--hairline);
 		height: 12px;
 	}
+	/* Pinned once the panel runs past the window: on a failed save's stack,
+	   not under it. No room of its own: the results follow the panel, so the
+	   page scrolls its end above the stack. */
 	.foot {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 6;
 		display: flex;
 		height: 56px;

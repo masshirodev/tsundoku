@@ -918,11 +918,12 @@
 		letter-spacing: 0.04em;
 	}
 	/* The page under the top bar. Beside the comparison (1024px and up) it is
-	   exactly the viewport's height, so the candidates' list and the
-	   comparison scroll on their own and the page never does: the
-	   app's frame is only min-height 100dvh, which let .mv grow with the list
-	   and the whole page scroll the comparison away. One pane keeps the
-	   page's own scroll and its pinned MOVE bar. */
+	   exactly the viewport's height, less a failed save's stack, so the
+	   candidates' list and the comparison scroll on their own and the page
+	   never does, and both end on the stack rather than under it
+	   (doc/WAITING.md, "The stack covers nothing"): the app's frame is only
+	   min-height 100dvh, which let .mv grow with the list and the whole page
+	   scroll the comparison away. One pane keeps the page's own scroll. */
 	.frame {
 		flex: 1;
 		min-height: 0;
@@ -932,7 +933,7 @@
 	@media (min-width: 1024px) {
 		.frame {
 			flex: none;
-			height: calc(100dvh - var(--header-h) - var(--banner-h, 0px));
+			height: calc(100dvh - var(--header-h) - var(--banner-h, 0px) - var(--save-band-h, 0px));
 		}
 	}
 	.mv {
@@ -1550,9 +1551,14 @@
 		.mv:not(.comparing) .cmp {
 			display: none;
 		}
+		/* Sticky inside .cmp, which clips and never scrolls, so it pins to no
+		   window: it ends the comparison, and the page. Its own room under it
+		   keeps a failed save's stack off it at the page's end; the offset
+		   follows the stack too, for wherever it does pin. */
 		.confirm {
 			position: sticky;
-			bottom: 0;
+			bottom: var(--save-band-h, 0px);
+			margin-bottom: var(--save-band-h, 0px);
 			background: var(--surface-page);
 		}
 		.cmp-body {

@@ -523,6 +523,9 @@
 		display: flex;
 		flex-direction: column;
 		min-height: calc(100dvh - var(--banner-h, 0px));
+		/* A failed save's stack keeps its own room under the footer that ends the
+		   page (doc/WAITING.md, "The stack covers nothing"). */
+		padding-bottom: var(--save-band-h, 0px);
 		background: var(--surface-page);
 		color: var(--text-1);
 	}
@@ -729,10 +732,10 @@
 		border-color: var(--text-1);
 	}
 	/* Over the rows that scroll under it: without a place of its own a positioned
-	   row would take its press. */
+	   row would take its press. On a failed save's stack, not under it. */
 	.confirm {
 		position: sticky;
-		bottom: 0;
+		bottom: var(--save-band-h, 0px);
 		z-index: 7;
 		flex-shrink: 0;
 		display: flex;

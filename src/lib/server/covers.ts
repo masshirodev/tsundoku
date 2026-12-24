@@ -33,7 +33,7 @@ import { edition } from './edition.ts';
 import { dataPaths } from './data-dirs.ts';
 import { kindFacts, type Kind } from '../library/kinds.ts';
 import { serverFor } from './opds/servers.ts';
-import { askServer } from './opds/client.ts';
+import { askServer, ServerAway } from './opds/client.ts';
 
 /**
  * Covers (doc/COVERS.md). One thumbnail per series, made once and kept on the
@@ -66,7 +66,10 @@ const RETRY_FAILED_MS = 7 * 24 * 3600_000;
  * a site that refuses other pages, and so does one with no network: neither
  * says anything of the site, so neither may cost it a week (the next pass,
  * with a fetcher or the network back, asks again). A timeout, an address
- * that isn't public and a picture too big are the site's. THIS PHONE asks
+ * that isn't public and a picture too big are the site's. A reader's own
+ * OPDS server counts the same: `remoteSource` lets only a fetch that threw
+ * reach here, and keeps the server's status, its sign-in refused and its
+ * 15 s as the server's (`ServerAway.timedOut`). THIS PHONE asks
  * through the app's own client, and the self-hosted server through Node's, so
  * a throw there is the site's too (series-covers.ts tells the same apart for
  * a series' pictures).
@@ -454,19 +457,40 @@ function remoteSource(s: SeriesRow): Source | null {
 	return {
 		key: `url:${url}`,
 		read: async () => {
+			// The host alone: an engine's address carries its token in the path,
+			// and a server's can carry its key.
+			const said = (what: string) =>
+				console.log(`covers: series ${s.id}: ${new URL(url).host} ${what}`);
 			// A cover on a server of the reader's own carries its sign-in, and
 			// goes only to that server (opds/client.ts).
 			const server = serverFor(url);
 			if (server) {
+				let res: Response;
 				try {
-					const res = await askServer(server, url, {
+					res = await askServer(server, url, {
 						accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
 						timeoutMs: 15_000
 					});
-					return res.ok ? readCapped(res, MAX_COVER_BYTES) : null;
-				} catch {
+				} catch (e) {
+					const timedOut = e instanceof ServerAway && e.timedOut;
+					said(
+						`failed: ${(e as Error | null)?.name ?? 'Error'}${timedOut ? ' (no answer in 15 s)' : ''}`
+					);
+					// A fetch that threw (no network, no fetcher, the fetcher refusing
+					// the reader's own network) goes on to make(), which tells a tab's
+					// refusal from the server's as it does for any site (`refusedByTab`).
+					// The server's own say is the server's: its sign-in refused, an
+					// address not its own, and its 15 s.
+					if (e instanceof ServerAway && !e.timedOut) throw e;
 					return null;
 				}
+				if (!res.ok) {
+					said(`answered ${res.status}`);
+					await res.body?.cancel().catch(() => undefined);
+					return null;
+				}
+				// Returned, not awaited here: a picture too big reaches make() as the server's.
+				return readCapped(res, MAX_COVER_BYTES);
 			}
 			// Sites that guard their images against hotlinking accept their own
 			// origin as the referrer.
@@ -477,9 +501,6 @@ function remoteSource(s: SeriesRow): Source | null {
 			// from a source (a backup, a plugin), and stays on the internet.
 			const get = auth.authorization ? fetch : publicFetch;
 			const wait = deadline(auth.authorization ? ENGINE_COVER_MS : SITE_COVER_MS);
-			// The host alone: an engine's address carries its token in the path.
-			const said = (what: string) =>
-				console.log(`covers: series ${s.id}: ${new URL(url).host} ${what}`);
 			try {
 				const res = await get(url, {
 					headers: {

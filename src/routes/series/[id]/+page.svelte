@@ -475,6 +475,14 @@
 
 	let selecting = $state(false);
 	/**
+	 * The bulk bar's drawn height, published on `.series` as `--bulk-h` for the
+	 * room it keeps under the list: a line under the cells (`.noted`) or a
+	 * second row of them (`.wrap`) is `height: auto`, which CSS can't add up.
+	 * On `.series`, the bar's ancestor, so it goes with the screen and SELECT,
+	 * never on the root. 0 before the bar is measured: the room is then 76px.
+	 */
+	let bulkH = $state(0);
+	/**
 	 * Whether the details column is drawn beside the list. Only then are the two
 	 * focus sections (doc/FOCUS.md, "Sections"): a lone list has nothing to be
 	 * kept apart from, and as a section it would strand SELECT's fixed bulk bar,
@@ -1111,7 +1119,7 @@
 
 <svelte:head><title>{series.title} · tsundoku</title></svelte:head>
 
-<div class="series" class:selecting>
+<div class="series" class:selecting style:--bulk-h={selecting && bulkH ? `${bulkH}px` : null}>
 	{#if selecting}
 		<header class="bar inverse" aria-label={m.browse_selection_label()}>
 			<button
@@ -1809,6 +1817,7 @@
 			class="bulk"
 			class:wrap={(keepsIt && !!dlStates) || !!removable?.size}
 			class:noted={(noCache && !keepOn) || (keepOn && !!keepLine)}
+			bind:offsetHeight={bulkH}
 		>
 			{#each [...selected] as id (id)}<input type="hidden" name="entry" value={id} />{/each}
 			{#if keepsIt && dlStates}
@@ -2260,9 +2269,11 @@
 		flex: 1;
 		--list-top: var(--header-h);
 	}
-	/* The bulk bar's room, and a failed save's stack under it (doc/WAITING.md). */
+	/* The bulk bar's room, as tall as the bar really is (a line under its
+	   cells or a second row of them makes it taller than 76px), and a failed
+	   save's stack under it (doc/WAITING.md). */
 	.series.selecting {
-		padding-bottom: calc(76px + var(--save-band-h, 0px));
+		padding-bottom: calc(var(--bulk-h, 76px) + var(--save-band-h, 0px));
 	}
 
 	/* ---- top bar ---- */
