@@ -101,6 +101,21 @@ test.beforeAll(async () => {
 				`An older line, ${i}, in its paragraph.`,
 				Date.now() - i * 3_600_000
 			]);
+		// Two lines one search finds alone: a list shorter than a desktop's
+		// window, whose column ends above the window (and above the stack's room).
+		for (const i of [1, 2])
+			put('quote', '', [
+				i,
+				i,
+				null,
+				null,
+				'Tide Ledger',
+				'novel',
+				`Ch. ${i}`,
+				`A saltmarsh line, ${i}`,
+				`A saltmarsh line, ${i}, in its paragraph.`,
+				Date.now() - (60 + i) * 86_400_000
+			]);
 		// A clip kept with a copy: the open item offers SAVE CLIP, and its sheet.
 		clipId = put('clip', 'clips/0123abcd.mkv', [
 			7,
@@ -174,6 +189,14 @@ async function raiseFav(page: Page) {
 	await expect(band(page)).toHaveCount(1);
 }
 
+/** Two FAVs lost on two tiles: two bands, a stack twice as tall. */
+async function raiseTwoFavs(page: Page) {
+	await raiseFav(page);
+	const tile = page.locator('.grid .tile', { hasText: 'Dungeon Meshi' });
+	await tile.getByRole('button', { name: 'Favourite' }).evaluate((b: HTMLElement) => b.click());
+	await expect(band(page)).toHaveCount(2);
+}
+
 /** PUT BACK, and the lost writes let through again. */
 async function lowerBand(page: Page) {
 	await band(page)
@@ -195,7 +218,7 @@ async function openSeries(page: Page, title: string) {
  * /highlights as a person reaches it, by a click, so the band comes along:
  * MORE's row below the desktop, the sidebar's on it.
  */
-async function toHighlights(page: Page, wide: boolean) {
+async function toHighlights(page: Page, wide: boolean, bands = 1) {
 	if (wide) {
 		await page.locator('.side-foot > a', { hasText: /^HIGHLIGHTS/ }).click();
 	} else {
@@ -206,7 +229,7 @@ async function toHighlights(page: Page, wide: boolean) {
 			.click();
 	}
 	await expect(page).toHaveURL(/\/highlights$/);
-	await expect(band(page)).toHaveCount(1);
+	await expect(band(page)).toHaveCount(bands);
 }
 
 /** Where the stack is, read once `el` has finished rising (a read mid-rise is the animation's). */
@@ -459,5 +482,100 @@ test.describe('/highlights', () => {
 	test.describe('on a desktop', () => {
 		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
 		highlightsCases(true);
+
+		test('on a short list, the open item ends on the disk line, and the disk line on the band', async ({
+			page
+		}) => {
+			await raiseFav(page);
+			await toHighlights(page, true);
+			const open = await shortList(page);
+			await panelOnDiskLine(page);
+			const bar = open.locator('.bar.b');
+			await clearOfStack(page, bar);
+			await expect(lastControl(bar)).toHaveText('DELETE');
+			await bar
+				.getByRole('button', { name: 'DELETE', exact: true })
+				.click({ trial: true, timeout: 5_000 });
+			await lowerBand(page);
+		});
+
+		test('PUT BACK on a short list gives the open item the band’s room back, with no scroll', async ({
+			page
+		}) => {
+			await raiseFav(page);
+			await toHighlights(page, true);
+			await shortList(page);
+			await panelOnDiskLine(page);
+			const scrolled = await page.evaluate(() => scrollY);
+			await lowerBand(page);
+			// Nothing scrolled or resized: the band's going alone is what is heard.
+			expect(await page.evaluate(() => scrollY)).toBe(scrolled);
+			await panelOnDiskLine(page);
+		});
+
+		test('two bands: the open item is still drawn on the stack, and follows it when one goes', async ({
+			page
+		}) => {
+			await raiseTwoFavs(page);
+			await toHighlights(page, true, 2);
+			const open = await shortList(page);
+			await panelOnDiskLine(page);
+			const tall = await stackAndBox(page, open);
+			expect(tall.stack.height).toBeGreaterThanOrEqual(152);
+			await clearOfStack(page, open.locator('.bar.b'));
+			// One band goes: the stack shrinks, and the panel grows by as much.
+			await band(page)
+				.first()
+				.getByRole('button', { name: /PUT BACK/ })
+				.click();
+			await expect(band(page)).toHaveCount(1);
+			await panelOnDiskLine(page);
+			const one = await stackAndBox(page, open);
+			expect(one.box.height).toBeGreaterThan(tall.box.height + 60);
+			await lowerBand(page);
+		});
 	});
 });
+
+/**
+ * Two lines one search finds alone, opened: the search field submits as a
+ * person types, so the band, which lives in memory, comes along.
+ */
+async function shortList(page: Page) {
+	await page.locator('#hl-search').fill('saltmarsh');
+	await expect(page).toHaveURL(/[?&]q=saltmarsh/);
+	const rows = page.locator('a.hl');
+	await expect(rows).toHaveCount(2);
+	await rows.first().click();
+	const open = page.locator('aside.open');
+	await expect(open).toBeVisible();
+	await expect(page).toHaveURL(/[?&]open=\d+/);
+	return open;
+}
+
+/**
+ * On a list shorter than the window, the open item ends where its column and
+ * the disk line do, and the disk line where the stack starts, or on the
+ * window's foot with no band: the stack is taken off the panel once.
+ */
+async function panelOnDiskLine(page: Page) {
+	await animationsDone(page);
+	await expect
+		.poll(() =>
+			page.evaluate((sel) => {
+				const box = (q: string) => document.querySelector(q)!.getBoundingClientRect();
+				const open = box('aside.open');
+				const body = box('.hl-page .body');
+				const disk = box('footer.disk');
+				const stack = document.querySelector(sel);
+				const foot = stack ? stack.getBoundingClientRect().top : innerHeight;
+				const gap = (a: number, b: number) => (Math.abs(a - b) <= 1 ? 0 : Math.round(a - b));
+				return {
+					openToColumn: gap(open.bottom, body.bottom),
+					openToDisk: gap(open.bottom, disk.top),
+					diskToFoot: gap(disk.bottom, foot)
+				};
+			}, STACK)
+		)
+		.toEqual({ openToColumn: 0, openToDisk: 0, diskToFoot: 0 });
+}

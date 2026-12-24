@@ -252,9 +252,15 @@ pressed as they are without it.
 How: `SaveBand` observes its stack's height with a `ResizeObserver` (it
 changes with every band, the two-line clamp and the 60dvh cap) and publishes it
 as `--save-band-h` on the document root, removing it when the stack goes. It
-is a CSS variable, not a store, because every reader is a stylesheet: the
-media queries and the first paint stay in CSS. Readers write
-`var(--save-band-h, 0px)`:
+is a CSS variable, not a store, because every reader but one is a stylesheet:
+the media queries and the first paint stay in CSS. Those readers write
+`var(--save-band-h, 0px)`. The one reader in script is `panelFit`
+(`src/lib/panel-fit.ts`, below): it reads the variable from the root's computed
+style, and hears it change through a `MutationObserver` on the root's `style`
+attribute, measuring again only when the height differs from the one it last
+used (a sheet's scroll lock writes the root's style too). So `SaveBand` stays
+the one writer, and the removal when the stack goes is heard the same way.
+Readers:
 
 - `Sheet.svelte`: `bottom` and `max-height` (92dvh less the stack), and on a
   TV the right-hand panel's `bottom` and `height`. The scrim stays the whole
@@ -284,7 +290,10 @@ media queries and the first paint stay in CSS. Readers write
   `/browse/extensions`' bar and its two rooms (64px, 192px on a phone).
   BROWSE saves nothing itself: the band there is one carried in.
 - `/highlights`: the open item (the whole screen but the stack below the
-  desktop; on the desktop its height is panelFit's room less the stack),
+  desktop; on the desktop its height is panelFit's `--panel-room`, which ends
+  at its column or at the stack's top, whichever comes first: a short list's
+  column already ends above the stack, so the stack is taken off once, and a
+  band coming or going is measured again with no scroll),
   EXPORT's panel (top to the stack), and the page's own end, so the disk
   line's EXPORT → clears the stack; and `SaveClipSheet.svelte`'s `bottom` and
   `max-height` (90dvh less the stack). Each scrim stays the whole screen,
@@ -305,7 +314,9 @@ the bulk bar up") presses HIDE on the long-press sheet and on the bulk bar with
 a band up, on a tablet and a phone. `tests/save-band-flow.e2e.ts` does the
 same for the series screen's bar and room, its page menu (with PUT BACK
 pressed while it is open) and `/highlights`' open item, EXPORT and SAVE
-CLIP's sheet, and `tests/browse-save-band.e2e.ts` for BROWSE's bars and
+CLIP's sheet (on a desktop also on a short list, with one band and two, and
+after PUT BACK with no scroll; `tests/panel-fit.spec.ts` holds panelFit's
+arithmetic), and `tests/browse-save-band.e2e.ts` for BROWSE's bars and
 rooms, with the band carried in from the library.
 
 ## The reader
