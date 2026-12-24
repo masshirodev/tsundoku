@@ -39,12 +39,16 @@ import { dataPaths } from '../data-dirs.ts';
 /** A piece's length, as ffmpeg's `-hls_time`: the cut is at the first key frame past it. */
 export const PIECE_S = 4;
 /**
- * A copy no piece was asked of for this long is stopped and its pieces go.
- * Nothing tells the server that a player left, closed or crashed, and a
- * paused one with its buffer full (60 s, hlsConfig) asks for nothing at all:
- * after a pause this long, the next piece asked for starts the copy again.
+ * A copy no piece was asked of for this long is stopped and its pieces go,
+ * and a holder that asked nothing for this long is dropped. A player that
+ * leaves lets go of its copy (`letGo`); this is for one that could not say
+ * so (a crash, a killed tab, a lost connection), and a paused one with its
+ * buffer full (60 s, hlsConfig) asks for nothing at all: after a pause this
+ * long, the next piece asked for starts the copy again and holds it again.
  */
 export const IDLE_MS = 2 * 60 * 1000;
+/** The most holders one copy keeps, the least recently seen dropped first: each is a tab's attach. */
+export const HOLDERS_KEPT = 16;
 /**
  * At most this many copies keep pieces on disk; the least recently asked goes
  * first. A copy is about as large as the file it comes from (the picture is
@@ -67,6 +71,15 @@ export type Sound = 'copy' | 'aac';
 /** A track's copy, as the player is told of it: its playlist. */
 export const copyRoute = (entry: number, track: number, sound: Sound = 'copy') =>
 	`/api/anime/file/${entry}/audio/${track}${sound === 'aac' ? '?sound=aac' : ''}`;
+
+/**
+ * A player's hold on a copy (`?holder=` on the playlist, and in the name of
+ * every piece it lists): 16 random bytes in hex, made by the player at each
+ * attach. Absent is undefined, an ask that holds nothing; anything but the
+ * pattern is null, a 404.
+ */
+export const holderParam = (raw: string | null): string | null | undefined =>
+	raw === null ? undefined : /^[0-9a-f]{32}$/.test(raw) ? raw : null;
 
 /** The playlist's `?sound=`, as it came: absent is the plain copy, `aac` the converted one, anything else nothing. */
 export const soundParam = (raw: string | null): Sound | null =>
@@ -131,15 +144,18 @@ export const pieceLengths = (cuts: Cuts) =>
  * converted copy of one track never answer for each other, here or in a
  * browser's cache. hls.js never sees ffmpeg's own (written only when it ends,
  * and naming the track `audio_1`). [base]: the playlist's path, without its
- * query.
+ * query. [holder]: the player's that asked, in every piece's name so each
+ * ask keeps its hold (`letGo`). In the name, not a query: an address is its
+ * path to everything that matches one (a test's route, a cache's key).
  */
 export function playlistOf(
 	cuts: Cuts,
 	base: string,
 	version: string,
-	sound: Sound = 'copy'
+	sound: Sound = 'copy',
+	holder?: string
 ): string {
-	const named = `${base}/${version}${sound === 'aac' ? '.aac' : ''}`;
+	const named = `${base}/${version}${sound === 'aac' ? '.aac' : ''}${holder ? `.${holder}` : ''}`;
 	const lengths = pieceLengths(cuts);
 	let longest = 1;
 	for (const l of lengths) longest = Math.max(longest, l);
@@ -161,14 +177,29 @@ export function playlistOf(
 export const trackParam = (raw: string): number | null =>
 	/^(0|[1-9]|[12]\d|3[01])$/.test(raw) ? Number(raw) : null;
 
-/** A piece's name as the playlist writes it: the file's version, `.aac` for a converted copy, then `init.mp4` or `<n>.m4s`. */
-export type PieceName = { version: string; sound: Sound; index: number | 'init' };
+/**
+ * A piece's name as the playlist writes it: the file's version, `.aac` for a
+ * converted copy, `.<holder>` for the player that asked, then `init.mp4` or
+ * `<n>.m4s`.
+ */
+export type PieceName = {
+	version: string;
+	sound: Sound;
+	holder?: string;
+	index: number | 'init';
+};
 export function pieceName(raw: string): PieceName | null {
-	const m = /^([0-9a-z]{1,14}-[0-9a-z]{1,14})(\.aac)?\.(?:(init)\.mp4|(0|[1-9]\d{0,5})\.m4s)$/.exec(
-		raw
-	);
+	const m =
+		/^([0-9a-z]{1,14}-[0-9a-z]{1,14})(\.aac)?(?:\.([0-9a-f]{32}))?\.(?:(init)\.mp4|(0|[1-9]\d{0,5})\.m4s)$/.exec(
+			raw
+		);
 	if (!m) return null;
-	return { version: m[1], sound: m[2] ? 'aac' : 'copy', index: m[3] ? 'init' : Number(m[4]) };
+	return {
+		version: m[1],
+		sound: m[2] ? 'aac' : 'copy',
+		...(m[3] ? { holder: m[3] } : {}),
+		index: m[4] ? 'init' : Number(m[5])
+	};
 }
 
 // ---- what a file holds, as a browser names it ------------------------------------------------------
@@ -474,6 +505,11 @@ export type Copy = {
 	state: 'running' | 'done' | 'failed';
 	/** When a piece or its playlist was last asked for (a wall clock, ms). */
 	askedAt: number;
+	/**
+	 * The players holding it, each by its id and when it last asked (`letGo`).
+	 * An ask with no holder holds nothing: such a copy stops at `IDLE_MS`.
+	 */
+	holders: Map<string, number>;
 	/** Resolves once its ffmpeg has ended. */
 	ended: Promise<void>;
 };
@@ -520,6 +556,14 @@ function removeDir(dir: string): void {
 	}
 }
 
+/** [holder] asked of [c] at [now]: it holds the copy, the most recently seen last. */
+function hold(c: Copy, holder: string | undefined, now: number): void {
+	if (!holder) return;
+	c.holders.delete(holder);
+	c.holders.set(holder, now);
+	while (c.holders.size > HOLDERS_KEPT) c.holders.delete(c.holders.keys().next().value!);
+}
+
 /** Stops a copy's ffmpeg by the child it holds, and its pieces go once it has ended. */
 function stopCopy(c: Copy): Promise<void> {
 	const key = keyOf(c);
@@ -547,6 +591,7 @@ export function copyFor(o: {
 	track: number;
 	sound?: Sound;
 	channels?: number | null;
+	holder?: string;
 }): Copy {
 	firstUse();
 	const now = Date.now();
@@ -557,6 +602,7 @@ export function copyFor(o: {
 	const had = copies.get(key);
 	if (had) {
 		had.askedAt = now;
+		hold(had, o.holder, now);
 		return had;
 	}
 	const kept = [...copies.values()].sort((a, b) => a.askedAt - b.askedAt);
@@ -574,8 +620,10 @@ export function copyFor(o: {
 		pid: null,
 		state: 'running',
 		askedAt: now,
+		holders: new Map(),
 		ended: new Promise<void>((ok) => (ended = ok))
 	};
+	hold(c, o.holder, now);
 	copies.set(key, c);
 	const failed = () => {
 		c.state = 'failed';
@@ -619,15 +667,37 @@ export function copyFor(o: {
 
 /**
  * Stops what nobody asked for in `IDLE_MS`, and what was made from a file
- * downloaded again or deleted since. On a timer from the first use; [now] for
- * the tests.
+ * downloaded again or deleted since, and drops a holder that asked nothing in
+ * that time. On a timer from the first use; [now] for the tests.
  */
 export async function sweepRepacks(now = Date.now()): Promise<void> {
+	for (const c of copies.values())
+		for (const [holder, at] of c.holders) if (now - at > IDLE_MS) c.holders.delete(holder);
 	await Promise.all(
 		[...copies.values()]
 			.filter((c) => now - c.askedAt > IDLE_MS || fileVersion(c.path) !== c.version)
 			.map(stopCopy)
 	);
+}
+
+/**
+ * A player let go of its copy of [track] with its [sound] (it left, or
+ * attached something else): its hold is dropped, and a copy nobody holds any
+ * more is stopped by its child, its pieces with it. Another tab holding the
+ * same copy keeps it. A holder the server does not know changes nothing.
+ */
+export async function letGo(
+	entry: number,
+	track: number,
+	sound: Sound,
+	holder: string
+): Promise<void> {
+	const freed: Copy[] = [];
+	for (const c of copies.values()) {
+		if (c.entry !== entry || c.track !== track || c.sound !== sound) continue;
+		if (c.holders.delete(holder) && c.holders.size === 0) freed.push(c);
+	}
+	await Promise.all(freed.map(stopCopy));
 }
 
 /** The entry's file is gone: every copy of it goes. */
@@ -669,7 +739,8 @@ export const repackCopies = () =>
 		version: c.version,
 		state: c.state,
 		pid: c.child ? c.pid : null,
-		dir: c.dir
+		dir: c.dir,
+		holders: [...c.holders.keys()]
 	}));
 
 /**
@@ -734,15 +805,17 @@ export async function answerPlaylist(
 	entry: number,
 	track: number,
 	path: string,
-	sound: Sound = 'copy'
+	sound: Sound = 'copy',
+	holder?: string
 ): Promise<Response | null> {
 	const version = fileVersion(path);
 	if (!version) return null;
 	const f = await fileFacts(path, version);
 	if (track >= f.audio || !f.cuts) return null;
 	// The playlist's ask starts the copy: hls.js asks for the first piece next.
-	copyFor({ entry, path, version, track, sound, channels: f.channels[track] });
-	return new Response(playlistOf(f.cuts, copyRoute(entry, track), version, sound), {
+	copyFor({ entry, path, version, track, sound, channels: f.channels[track], holder });
+	const base = copyRoute(entry, track);
+	return new Response(playlistOf(f.cuts, base, version, sound, holder), {
 		headers: {
 			'content-type': 'application/vnd.apple.mpegurl',
 			'cache-control': 'private, no-store'
@@ -770,7 +843,8 @@ export async function answerPiece(
 		version,
 		track,
 		sound: name.sound,
-		channels: f.channels[track]
+		channels: f.channels[track],
+		holder: name.holder
 	});
 	return servePiece(copy, name.index, signal);
 }

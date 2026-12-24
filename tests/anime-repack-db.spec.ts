@@ -246,6 +246,27 @@ async function ask(
 	}
 }
 
+/** The DELETE a player sends when it lets go of a copy, as the server calls it; a thrown 404 as its answer. */
+async function letGoOf(entry: number, n: string, query: string): Promise<Response> {
+	const url = new URL(`http://tsundoku.test/api/anime/file/${entry}/audio/${n}${query}`);
+	const event = {
+		params: { entry: String(entry), n },
+		cookies: { get: () => undefined },
+		url,
+		request: new Request(url, { method: 'DELETE' })
+	};
+	try {
+		return await playlistRoute.DELETE(
+			event as unknown as Parameters<typeof playlistRoute.DELETE>[0]
+		);
+	} catch (e) {
+		if (isHttpError(e)) return new Response(null, { status: e.status });
+		throw e;
+	}
+}
+/** A holder's id, as a player's attach makes one. */
+const holderOf = (c: string) => c.repeat(32);
+
 /** The piece names a playlist lists, its init first. */
 function piecesOf(playlist: string): string[] {
 	const init = /#EXT-X-MAP:URI="([^"]+)"/.exec(playlist)![1];
@@ -749,6 +770,128 @@ describe('the copy’s child and its pieces', () => {
 	}, 30_000);
 });
 
+describe('letting go of a copy', () => {
+	const A = holderOf('a');
+	const B = holderOf('b');
+
+	it('keeps the copy while another holder holds it, and stops it when the last lets go', async () => {
+		process.env.FFMPEG = SLOW;
+		const a = await (await ask(two, '1', undefined, undefined, `?holder=${A}`)).text();
+		await ask(two, '1', undefined, undefined, `?holder=${B}`);
+		// Every piece carries the holder that asked for the playlist.
+		expect(piecesOf(a).every((n) => n.includes(`.${A}.`))).toBe(true);
+		const pid = pidOf(two, 1)!;
+		const dir = copyOf(two, 1)!.dir;
+		expect(repack.repackCopies()).toHaveLength(1);
+		expect(copyOf(two, 1)!.holders.sort()).toEqual([A, B]);
+		// One tab leaves: the other still plays.
+		expect((await letGoOf(two, '1', `?holder=${A}`)).status).toBe(204);
+		expect(alive(pid)).toBe(true);
+		expect(copyOf(two, 1)!.holders).toEqual([B]);
+		// The last one leaves: its child and its pieces go at once, not in two minutes.
+		expect((await letGoOf(two, '1', `?holder=${B}`)).status).toBe(204);
+		expect(alive(pid)).toBe(false);
+		expect(existsSync(dir)).toBe(false);
+		expect(repack.repackCopies()).toEqual([]);
+	}, 30_000);
+
+	it('changes nothing for a holder it does not know, or another track’s or sound’s', async () => {
+		process.env.FFMPEG = SLOW;
+		await ask(two, '1', undefined, undefined, `?holder=${A}`);
+		const pid = pidOf(two, 1)!;
+		for (const q of [`?holder=${B}`, `?holder=${A}&sound=aac`])
+			expect((await letGoOf(two, '1', q)).status, q).toBe(204);
+		expect((await letGoOf(three, '1', `?holder=${A}`)).status).toBe(204);
+		expect(alive(pid)).toBe(true);
+		expect(copyOf(two, 1)!.holders).toEqual([A]);
+	}, 30_000);
+
+	it('keeps a holder by its pieces, and the sweep drops one that stopped asking', async () => {
+		const names = piecesOf(
+			await (await ask(two, '1', undefined, undefined, `?holder=${A}`)).text()
+		);
+		await done(two, 1);
+		// B asks a piece of the copy two minutes on, while A has asked nothing since.
+		const later = Date.now() + repack.IDLE_MS + 5_000;
+		const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+		try {
+			const piece = names[2].replace(A, B);
+			expect((await ask(two, '1', piece)).status).toBe(200);
+			expect(copyOf(two, 1)!.holders.sort()).toEqual([A, B]);
+			await repack.sweepRepacks(later + 1_000);
+		} finally {
+			clock.mockRestore();
+		}
+		// The copy is in use, so it stays; A is gone from it.
+		expect(copyOf(two, 1)!.holders).toEqual([B]);
+		const dir = copyOf(two, 1)!.dir;
+		// So B letting go is the last hold: the copy goes.
+		await letGoOf(two, '1', `?holder=${B}`);
+		expect(repack.repackCopies()).toEqual([]);
+		expect(existsSync(dir)).toBe(false);
+	}, 30_000);
+
+	it('starts the copy again for a piece asked by a holder after it let go', async () => {
+		const names = piecesOf(
+			await (await ask(two, '1', undefined, undefined, `?holder=${A}`)).text()
+		);
+		await done(two, 1);
+		await letGoOf(two, '1', `?holder=${A}`);
+		expect(repack.repackCopies()).toEqual([]);
+		// A page back from the back-forward cache asks on with the hold it had.
+		const res = await ask(two, '1', names[3]);
+		expect(res.status).toBe(200);
+		expect((await res.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+		expect(copyOf(two, 1)!.holders).toEqual([A]);
+	}, 30_000);
+
+	it('keeps an ask with no holder to the two minutes, and a converted copy’s holders to it', async () => {
+		process.env.FFMPEG = SLOW;
+		await ask(ac3Opus, '1');
+		await ask(ac3Opus, '1', undefined, undefined, `?sound=aac&holder=${A}`);
+		const plain = copyOf(ac3Opus, 1)!;
+		const aac = copyOf(ac3Opus, 1, 'aac')!;
+		expect(plain.holders).toEqual([]);
+		expect(aac.holders).toEqual([A]);
+		// Letting go names the sound: the plain copy is not A's.
+		await letGoOf(ac3Opus, '1', `?holder=${A}`);
+		expect(alive(aac.pid!)).toBe(true);
+		await letGoOf(ac3Opus, '1', `?sound=aac&holder=${A}`);
+		expect(alive(aac.pid!)).toBe(false);
+		expect(alive(plain.pid!)).toBe(true);
+		expect(repack.repackCopies().map((c) => c.sound)).toEqual(['copy']);
+	}, 30_000);
+
+	it('keeps at most sixteen holders on a copy, the least recently seen dropped', async () => {
+		process.env.FFMPEG = SLOW;
+		const ids = [...'0123456789abcdef', 'ab'].map((c) => holderOf(c).slice(0, 32));
+		for (const id of ids) await ask(two, '1', undefined, undefined, `?holder=${id}`);
+		const held = copyOf(two, 1)!.holders;
+		expect(held).toHaveLength(repack.HOLDERS_KEPT);
+		expect(held).not.toContain(ids[0]);
+		expect(held).toContain(ids.at(-1));
+	}, 30_000);
+
+	it('answers 404 for a let-go with no holder or a bad one, a hidden episode or a tab, with nothing stopped', async () => {
+		process.env.FFMPEG = SLOW;
+		await ask(two, '1', undefined, undefined, `?holder=${A}`);
+		const pid = pidOf(two, 1)!;
+		for (const q of ['', '?holder=', `?holder=${A.toUpperCase()}`, `?holder=${A}0`, '?holder=a'])
+			expect((await letGoOf(two, '1', q)).status, q).toBe(404);
+		expect((await letGoOf(two, 'x', `?holder=${A}`)).status).toBe(404);
+		expect((await letGoOf(two, '1', `?holder=${A}&sound=copy`)).status).toBe(404);
+		expect((await letGoOf(hidden, '1', `?holder=${A}`)).status).toBe(404);
+		on.edition = 'web';
+		expect((await letGoOf(two, '1', `?holder=${A}`)).status).toBe(404);
+		on.edition = 'self';
+		expect(alive(pid)).toBe(true);
+		expect(copyOf(two, 1)!.holders).toEqual([A]);
+		// A bad holder on the playlist is a 404 too, before anything starts.
+		expect((await ask(three, '1', undefined, undefined, '?holder=nope')).status).toBe(404);
+		expect(repack.repackCopies()).toHaveLength(1);
+	}, 30_000);
+});
+
 describe('the copy’s routes', () => {
 	it('answer 404 for a hidden series’ episode with reveal off, playlist and piece alike, with nothing started', async () => {
 		// The hidden file's own pieces, by its own version: a name the guard alone refuses.
@@ -821,6 +964,19 @@ describe('the pure parts', () => {
 			sound: 'aac',
 			index: 3
 		});
+		const h = holderOf('7');
+		expect(repack.pieceName(`ab-cd.aac.${h}.3.m4s`)).toEqual({
+			version: 'ab-cd',
+			sound: 'aac',
+			holder: h,
+			index: 3
+		});
+		expect(repack.pieceName(`ab-cd.${h}.init.mp4`)).toEqual({
+			version: 'ab-cd',
+			sound: 'copy',
+			holder: h,
+			index: 'init'
+		});
 		for (const bad of [
 			'ab-cd.012.m4s',
 			'abcd.1.m4s',
@@ -831,7 +987,11 @@ describe('the pure parts', () => {
 			'ab-cd.copy.1.m4s',
 			'ab-cd.mp3.1.m4s',
 			'ab-cd.aac1.m4s',
-			'ab-cd.aac.init.m4s'
+			'ab-cd.aac.init.m4s',
+			`ab-cd.${holderOf('A')}.1.m4s`,
+			`ab-cd.${holderOf('a').slice(1)}.1.m4s`,
+			`ab-cd.${holderOf('a')}.aac.1.m4s`,
+			`ab-cd.${holderOf('a')}.${holderOf('b')}.1.m4s`
 		])
 			expect(repack.pieceName(bad), bad).toBeNull();
 	});

@@ -1442,22 +1442,46 @@ pure parts in `src/lib/library/anime-files.ts`).
     sound, and three still holds: a copy is about its picture's size in
     either mode (the sound, AAC at 384k at most, is a small part of it), and
     a player plays one copy at a time.
-  - **When its ffmpeg stops**, always by the child the server holds: when no
-    piece of it was asked for in two minutes (`IDLE_MS`; nothing tells the
-    server a player left, and a paused one with its buffer full asks for
-    nothing, so a piece asked after that starts the copy again and is
-    answered); when the file is downloaded again or deleted (checked at every
-    ask and every 15 s); past the three; when the server stops (SIGTERM,
-    SIGINT, `sveltekit:shutdown`). A seek past what is written does not
-    stop it, nor does another track asked for (two tabs, two tracks).
-    ffmpeg failing (a full disk) fails the copy whole: its pieces go, and its
-    pieces and its init answer 502 (its playlist still answers, from the key
-    frames) until it has gone two minutes unasked; an ask after that starts
-    a new ffmpeg. What a crash left in `repack/` goes at the first copy
+  - **When its ffmpeg stops**, always by the child the server holds: when
+    the last player holding it lets go (below); when no piece of it was asked
+    for in two minutes (`IDLE_MS`, the backstop for a player that could not
+    say it left: a crash, a killed tab, a lost connection; a paused one with
+    its buffer full asks for nothing, so a piece asked after that starts the
+    copy again and is answered); when the file is downloaded again or deleted
+    (checked at every ask and every 15 s); past the three; when the server
+    stops (SIGTERM, SIGINT, `sveltekit:shutdown`). A seek never starts a
+    second child: one writes from the start, and a seek past what is written
+    waits for it. Nor does another track asked for stop it (two tabs, two
+    tracks). ffmpeg failing (a full disk) fails the copy whole: its pieces go,
+    and its pieces and its init answer 502 (its playlist still answers, from
+    the key frames) until it has gone two minutes unasked; an ask after that
+    starts a new ffmpeg. What a crash left in `repack/` goes at the first copy
     after a start, never at import.
+  - **A player holds the copy it plays, and lets go when it leaves**
+    (`letGo` in `repack.ts`). Each attach that takes a copy makes an id of
+    its own (16 random bytes, in hex: `crypto.randomUUID` needs a secure
+    context, which a workstation on a LAN address is not) and asks for the
+    playlist with `?holder=<id>`; the server writes that id into every
+    piece's name (`<version>[.aac].<id>.<n>.m4s`), so each piece asked keeps
+    the hold, and a hold not asked through in two minutes is dropped. The
+    id is in the name and not a query since an address is matched by its
+    path (a test's route, a cache's key); a piece's cache is so per attach.
+    `detach` (a track or quality switch, NEXT, the player's end) and
+    `pagehide` (a reload, another site, the tab closed) send `DELETE` to the
+    playlist's address with the id, through `fetch(…, { keepalive: true })`,
+    which outlives the page (`sendBeacon` can only POST). The server drops
+    that hold and stops the copy by its child once nobody holds it: another
+    tab on the same copy keeps it playing. An unknown id changes nothing and
+    answers the same 204. A page back from the back-forward cache asks on
+    with its id, which holds the copy again, started again if it had gone.
+    An ask with no holder holds nothing, and such a copy stops at
+    `IDLE_MS`: a player from before this, still open, loses its copy when
+    another tab lets go of the same one, and its next piece starts it again.
+    A copy keeps at most sixteen holds (`HOLDERS_KEPT`), the least recently
+    seen dropped.
   - **Every route asks the guard** (`seenEntryOr404`, then the episode row),
-    pieces included, and reads its parameters by fixed patterns before any
-    path is made. In a tab and on THIS PHONE they are a 404 before anything
+    pieces and the let-go included, and reads its parameters by fixed
+    patterns before any path is made. In a tab and on THIS PHONE they are a 404 before anything
     starts.
   - **In the player** (`whatPlays` in `src/lib/library/player.ts`): the
     file's own track plays from the file, any other from its copy through

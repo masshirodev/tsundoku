@@ -798,4 +798,134 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			await page.context().setOffline(false);
 		}
 	});
+
+	/**
+	 * Episodes of a series of their own, on the same preview, so what another
+	 * case left held (a page closed without its pagehide) holds none of
+	 * these: each is muxed as a download is, from the parts above.
+	 */
+	test.describe('the copies a player holds', () => {
+		let held = 0;
+		let leaving = 0;
+		const repack = join(work, 'home', 'repack');
+		/** The piece folders of [id]'s copies, read from the preview's data folder by name. */
+		const foldersOf = (id: number) =>
+			existsSync(repack)
+				? execFileSync('ls', [repack])
+						.toString()
+						.split('\n')
+						.filter((d) => d.startsWith(`${id}-`))
+				: [];
+
+		test.beforeAll(async () => {
+			test.setTimeout(120_000);
+			const parts = join(work, 'parts');
+			const own = join(work, 'library', 'anime', 'Held Copies');
+			mkdirSync(own, { recursive: true });
+			const site: Server = httpServer((req, res) => {
+				const p = join(parts, (req.url ?? '/').slice(1));
+				if (!/^\/[a-z0-9-]+\.(webm|mka)$/.test(req.url ?? '') || !existsSync(p))
+					return res.writeHead(404).end();
+				res.writeHead(200, { 'content-length': statSync(p).size });
+				createReadStream(p).pipe(res);
+			});
+			await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+			const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+			const mux = (out: string, audio: { file: string; lang: string }[]) =>
+				new Promise<void>((ok, no) => {
+					const p = spawn(
+						'ffmpeg',
+						muxArgs({
+							video: `${from}/video.webm`,
+							videoKind: 'file',
+							audio: audio.map((a) => ({ url: `${from}/${a.file}`, lang: a.lang })),
+							subtitles: [],
+							header: 'X-Made-Up: 1',
+							out: join(own, out),
+							title: out,
+							hlsReader: []
+						}),
+						{ stdio: 'ignore' }
+					);
+					p.once('error', no);
+					p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux ${out}: ${code}`))));
+				});
+			try {
+				await mux('leaving.mkv', [
+					{ file: 'ja.webm', lang: 'Japanese' },
+					{ file: 'en.webm', lang: 'English' }
+				]);
+			} finally {
+				site.closeAllConnections();
+				await new Promise((ok) => site.close(ok));
+			}
+			const db = new Database(join(work, 'library.sqlite'));
+			try {
+				const root = (
+					db.prepare(`SELECT id FROM roots WHERE name = 'Made'`).get() as { id: number }
+				).id;
+				held = Number(
+					db
+						.prepare(
+							`INSERT INTO series (root_id, title, kind, hue, added_at, path, origin_key, source)
+							VALUES (?, 'Held Copies', 'anime', 200, ?, ?, 'aniyomi:7000:/show/held-copies', 'Made Up Source')`
+						)
+						.run(root, Date.now(), own).lastInsertRowid
+				);
+				const episode = (n: number, file: string) =>
+					Number(
+						db
+							.prepare(
+								`INSERT INTO entries (series_id, position, label, title, added_at, available, file, source_url, season, episode_number, duration_s)
+								VALUES (?, ?, ?, '', 0, 1, ?, ?, 1, ?, 30)`
+							)
+							.run(held, n, `Ep. ${n}`, file, `/ep/held-copies/${n}`, n).lastInsertRowid
+					);
+				leaving = episode(1, 'leaving.mkv');
+			} finally {
+				db.close();
+			}
+		});
+
+		test('leaving the player lets go of its copy: no ffmpeg of the preview and no pieces are left', async ({
+			page
+		}) => {
+			test.setTimeout(90_000);
+			const pid = preview!.pid!;
+			// EN from the start: the copy is what plays.
+			const put = await page.request.post(`${base}/api/anime/series/${held}/choice`, {
+				data: { what: 'audio', v: 'EN' }
+			});
+			expect(put.ok()).toBe(true);
+			const letGo: number[] = [];
+			page.on('response', (r) => {
+				if (r.request().method() === 'DELETE' && r.url().includes(`/file/${leaving}/audio/1?`))
+					letGo.push(r.status());
+			});
+			const playing = async () => {
+				await page.goto(`/read/${leaving}?t=4`);
+				await playingFrom(page);
+				await press(page);
+				expect((await state(page)).src).toMatch(/^blob:/);
+				await expect(player(page).locator('.cells .grow')).toContainText('EN');
+				expect(foldersOf(leaving)).toHaveLength(1);
+			};
+
+			// By the player's own way back: the page stays, the player ends.
+			await playing();
+			await page.mouse.move(120, 120);
+			await page.mouse.move(640, 300);
+			await player(page).locator('header.top a.back').click();
+			await expect(page).toHaveURL(/\/series\//);
+			await expect.poll(() => letGo, { timeout: 5_000 }).toEqual([204]);
+			await expect.poll(() => foldersOf(leaving), { timeout: 5_000 }).toEqual([]);
+			expect(ffmpegsOf(pid)).toEqual([]);
+
+			// By leaving the page itself, as a reload or another site does.
+			await playing();
+			await page.goto('about:blank');
+			await expect.poll(() => foldersOf(leaving), { timeout: 5_000 }).toEqual([]);
+			expect(ffmpegsOf(pid)).toEqual([]);
+		});
+	});
 });

@@ -1062,6 +1062,16 @@
 	 */
 	let attachedQuality: Quality | null = null;
 	let attachedSrc: string | null = null;
+	/**
+	 * The copy the last attach holds, by the address its let-go goes to: its
+	 * playlist with this attach's holder. The workstation stops a copy once
+	 * nobody holds it (doc/ANIME.md, "When its ffmpeg stops"); a file or a
+	 * stream holds nothing.
+	 */
+	let heldCopy: string | null = null;
+	/** Lets go of [held] on the workstation: kept alive past the page, whose answer nobody waits for. */
+	const letGo = (held: string) =>
+		void fetch(held, { method: 'DELETE', keepalive: true }).catch(() => undefined);
 	async function attach(at: number) {
 		if (!video || !quality) return;
 		attachedAt = performance.now();
@@ -1075,6 +1085,15 @@
 		const copy = src !== q.src;
 		attachedQuality = q;
 		attachedSrc = src;
+		// Each attach holds its copy by an id of its own, which the workstation
+		// writes into every piece's name: another tab on the same copy has another.
+		if (copy) {
+			const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+				b.toString(16).padStart(2, '0')
+			).join('');
+			heldCopy = `${src}${src.includes('?') ? '&' : '?'}holder=${id}`;
+		}
+		const load = heldCopy ?? src;
 		const { default: HlsClass } = await import('hls.js');
 		// Named as the source goes in, so the label never runs ahead of the element.
 		attachedHeard = { quality: q, heard: on.heard };
@@ -1101,7 +1120,7 @@
 				if (d.fatal) fail();
 			});
 			h.on(HlsClass.Events.AUDIO_TRACKS_UPDATED, () => pickAudio());
-			h.loadSource(src);
+			h.loadSource(load);
 			h.attachMedia(video);
 		} else {
 			video.src = src;
@@ -1115,6 +1134,9 @@
 	function detach() {
 		hls?.destroy();
 		hls = null;
+		// A switch, NEXT and leaving all come through here: the copy is let go.
+		if (heldCopy) letGo(heldCopy);
+		heldCopy = null;
 		// What was being waited for is gone with the stream it was on.
 		onStall('reset');
 	}
@@ -2519,10 +2541,16 @@
 			void sendKept().catch(() => undefined);
 		}
 		const close = () => opened && void send('close', true);
+		// A page closed or left without the component's end (a reload, another
+		// site) still lets its copy go. The hold is kept: a page that comes back
+		// from the back-forward cache asks on with it, which holds the copy again.
+		const release = () => heldCopy && letGo(heldCopy);
 		addEventListener('pagehide', close);
+		addEventListener('pagehide', release);
 		return () => {
 			gone = true;
 			removeEventListener('pagehide', close);
+			removeEventListener('pagehide', release);
 			// NEXT and leaving the page destroy the player: the picture comes back
 			// first, and the floating window goes with it rather than staying
 			// empty. Here and not in onDestroy, which runs on the server too.
