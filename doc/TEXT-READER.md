@@ -111,7 +111,19 @@ made of.
   start was that chapter and its bands, copied whole. Either way the next
   chapter does not move as it is crossed into (measured with a one-line
   chapter at 1280 px: 580 px kept, the next chapter's first line 10 px up,
-  by the scroll alone). A next volume keeps nothing: it is crossed as an empty room
+  by the scroll alone). A next chapter shorter than the screen has a screen
+  of room under it, as the next volume has (below), so its start crosses the
+  middle as any chapter's does and its first line can go on to the top: the
+  column ends with the next chapter, and without the room one line long
+  stood at 1114 px with the page scrolled as far as it went, and was never
+  crossed into. The room is there while `.blocks.next` holds anything, the
+  crossed chapter's copy included, because the crossing's own scroll needs
+  it before the chapter after loads (measured with a one-line next chapter
+  at 1800 px, `text-reader-flow`'s 'into it from the chapter before, its
+  start crosses the middle, and its line reaches the top': crossed with its
+  line 10 px up by the scroll alone, then at the top of the page; with the
+  room kept only while the next chapter is loaded, the line dropped 230 px).
+  A next volume keeps nothing: it is crossed as an empty room
   under OPENING, nothing on screen runs on into it, and it opens at its own
   top. The kept part is not the chapter: it carries no `data-b` and is
   `inert`, so it isn't a position, a lookup or a press; the progress, `?at=`
@@ -674,8 +686,17 @@ reload, SCROLL untouched, vertical Japanese's row),
     DARK").
 - **CONTENTS** is the series screen's own list (`EntryList`, in its sheet
   mode). It's headed CONTENTS with a ✕, has `#` and the rail only from 60
-  entries, and opens on the chapter being read. A book's front and back matter
-  are listed under their own labels in 44px rows and never count as chapters.
+  entries, and opens on the series' current chapter (the unread one opened
+  last, else the first unread; with none it opens at its top). It gets there
+  by scrolling only its own list as it mounts, so nothing under the sheet
+  moves while it rises: `scrollIntoView` scrolled every ancestor, the
+  reader's fixed root among them, up to 1160 px on a 1280 px screen before it
+  settled back (`text-reader-flow`'s 'CONTENTS rises already on the current
+  chapter, and nothing under it scrolls' reads every frame of the rise).
+  Opened by a key, the focus layer's own reveal of that row still moves the
+  root, some 110 px, and it settles back the same way ("Limits"). A book's
+  front and back matter are listed under their own labels in 44px rows and
+  never count as chapters.
 
 **The rating and FAV** (the top bar's FAV, the READING sheet's RATING, the
 end of what is downloaded and the end page) save as the image reader's do,
@@ -737,12 +758,21 @@ downloading, and that is the offline DID NOT OPEN.
 - **Scroll doesn't carry back into the previous chapter.** Scrolling up past
   the top (or past the end a crossing kept, which isn't the chapter) stops
   there, and `← CH.` goes back.
-- **Scroll can't reach a very short next chapter.** The column ends with the
-  next chapter, so one shorter than about half a screen never has its start
-  carried past the middle: the scroll stops with it in view below the middle,
-  and no crossing comes (measured with a one-line chapter at 1280 px: its
-  heading stops at 1114 px). CONTENTS opens it. The next volume's
-  empty room (above) is the shape a fix would take for a chapter too.
+- **CONTENTS opened by a key moves the page under it for a moment.** The
+  focus layer hands the sheet's row focus as the sheet rises, and its reveal
+  (`scrollIntoView({ block: 'nearest' })` on a row still below the screen)
+  scrolls the reader's fixed root with the list: about 110 px, back to 0 by
+  the rise's end, the reader's place unmoved. A tap moves nothing. The reveal
+  is the focus layer's ([`FOCUS.md`](FOCUS.md)).
+- **A very short last chapter drops as it is crossed into.** Nothing is
+  under the book's last chapter (no END, no next chapter, so no room), and
+  the crossing's own scroll clamps: the line moves down for the moment before
+  the end page comes over it, after the scroll's settle (measured with a
+  one-line last chapter at 1280 px: from 634 to 1114 px, where it stood
+  before the room, when the series could not be ended by scrolling at all;
+  then the end page). Room there would
+  move the end of the series from its last line at the foot of the screen to
+  its first line at the top, so there is none.
 - **The budget ignores books' weight after the first marker,** and letting go
   of an entry's marker doesn't delete the EPUB from the device cache.
 - **Pasted web-novel chapters** are not read here ([`ARCHITECTURE.md`](ARCHITECTURE.md),

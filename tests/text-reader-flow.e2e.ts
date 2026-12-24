@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
 import { Zip } from '../src/lib/epub/unzip';
@@ -243,6 +244,102 @@ test('CONTENTS lists the book and opens a chapter', async ({ page }) => {
 	await sheet.getByRole('button', { name: /↑ 1 – / }).click();
 	await sheet.locator('.entry-btn', { hasText: 'Vol. 5' }).click();
 	await expect(page.locator('.blocks h1')).toHaveText('Vol. 5');
+});
+
+/**
+ * CONTENTS mounts below the screen and rises, and its list opens on the
+ * series' current chapter by scrolling to it. Only the list's own scroller
+ * may move: the reader's root is fixed with its overflow hidden, but a
+ * script can still scroll it, and it moved under the rising sheet. Every
+ * frame of the rise is read, not where it ends.
+ */
+test('CONTENTS rises already on the current chapter, and nothing under it scrolls', async ({
+	page
+}) => {
+	// The book is read to its end, so the list would open on nothing: one
+	// chapter is made unread here, put back however the case ends. The fold
+	// takes the chapters read before it but two, so the list must scroll.
+	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { timeout: 30_000 });
+	const entries = db
+		.prepare(
+			`SELECT e.id, e.read_at AS readAt, e.last_opened_at AS openedAt, e.last_position AS at
+				FROM entries e JOIN series s ON s.id = e.series_id WHERE s.title = ? ORDER BY e.position`
+		)
+		.all(TITLE) as {
+		id: number;
+		readAt: number | null;
+		openedAt: number | null;
+		at: number | null;
+	}[];
+	expect(entries.length).toBeGreaterThan(20);
+	expect(entries.every((e) => e.readAt !== null)).toBe(true);
+	const current = entries[12];
+	db.prepare('UPDATE entries SET read_at = NULL WHERE id = ?').run(current.id);
+	try {
+		await openBook(page);
+		await middle(page);
+		const button = page.getByRole('button', { name: 'CONTENTS' });
+		await expect(button).toBeVisible();
+		await page.evaluate(() => {
+			// Every scroll offset outside the sheet that is not 0, the page's own first.
+			const outside = () => {
+				const sheet = document.querySelector('.contents');
+				const all = [document.scrollingElement as HTMLElement, ...document.querySelectorAll('*')];
+				return all
+					.filter((el): el is HTMLElement => el instanceof HTMLElement && !sheet?.contains(el))
+					.filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0)
+					.map((el) => `${el.tagName}.${el.className}: ${el.scrollTop},${el.scrollLeft}`);
+			};
+			const rise = { before: outside(), frames: [] as string[][], root: 0, done: false };
+			(window as unknown as { rise: typeof rise }).rise = rise;
+			let last: number | null = null;
+			let still = 0;
+			const frame = () => {
+				rise.frames.push(outside());
+				const root = document.querySelector<HTMLElement>('.text-reader');
+				rise.root = Math.max(rise.root, root?.scrollTop ?? 0);
+				const sheet = document.querySelector('.contents');
+				if (sheet) {
+					const top = sheet.getBoundingClientRect().top;
+					still = top === last ? still + 1 : 0;
+					last = top;
+				}
+				// Until the sheet has stopped rising: its box unmoved for a few frames.
+				if ((sheet && still >= 5) || rise.frames.length > 600) rise.done = true;
+				else requestAnimationFrame(frame);
+			};
+			requestAnimationFrame(frame);
+		});
+		await button.click();
+		const rise = () =>
+			page.evaluate(
+				() =>
+					(
+						window as unknown as {
+							rise: { before: string[]; frames: string[][]; root: number; done: boolean };
+						}
+					).rise
+			);
+		await expect.poll(async () => (await rise()).done).toBe(true);
+		const { before, frames, root } = await rise();
+		expect(frames.length).toBeLessThan(600);
+		expect(frames.filter((f) => JSON.stringify(f) !== JSON.stringify(before))).toEqual([]);
+		expect(root).toBe(0);
+		// And the list did jump: scrolled, the chapter's row just under its head.
+		const sheet = page.locator('.contents');
+		const landed = await sheet.evaluate((c, id) => {
+			const row = document.getElementById(`entry-${id}`)!.getBoundingClientRect();
+			const head = c.querySelector('.head')!.getBoundingClientRect();
+			return { scrolled: c.scrollTop, gap: row.top - head.bottom };
+		}, current.id);
+		expect(landed.scrolled).toBeGreaterThan(0);
+		expect(Math.abs(landed.gap)).toBeLessThanOrEqual(1);
+	} finally {
+		db.prepare(
+			'UPDATE entries SET read_at = ?, last_opened_at = ?, last_position = ? WHERE id = ?'
+		).run(current.readAt, current.openedAt, current.at, current.id);
+		db.close();
+	}
 });
 
 test('a wide block opens whole, and an illustration full screen', async ({ page }) => {
@@ -2032,5 +2129,85 @@ test.describe('a one-line chapter in SCROLL', () => {
 		const kept = page.locator('.kept');
 		await expect(kept).toHaveAttribute('inert', '');
 		expect(await kept.evaluate((k) => k.querySelectorAll('[data-b], [id], .mk').length)).toBe(0);
+	});
+
+	/**
+	 * Into it: the column ends with the next chapter, so a chapter this short
+	 * stood low on the screen with the page scrolled to its end, its start never
+	 * passing the middle, and the crossing never came. The room under it is a
+	 * screen, so the reader's own scroll carries its start past the middle, the
+	 * crossing keeps its line where it was, and the line can go on to the top.
+	 */
+	test('into it from the chapter before, its start crosses the middle, and its line reaches the top', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		// Taller than the project's screen: as the crossing scrolls, what stands
+		// under the line without the room (END, the crossed chapter's copy, the
+		// flow's margin) is some 650 px, so only a screen taller than about
+		// 1300 px shows whether the room is there at that moment. Before the
+		// chapter is opened, so it is laid out for this screen.
+		await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+		await middle(page);
+		await page.getByRole('button', { name: /^PAGED · / }).click();
+		await page.getByRole('radio', { name: 'SCROLL' }).click();
+		await page.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.text-reader')).toHaveClass(/scroll/);
+		// The Interlude's entry, read off its row, for the URL the crossing writes.
+		await middle(page);
+		await page.getByRole('button', { name: 'CONTENTS' }).click();
+		const sheet = page.locator('.contents');
+		const earlier = sheet.getByRole('button', { name: /↑ 1 – / });
+		if (await earlier.count()) await earlier.click();
+		const rowOf = (label: string) =>
+			sheet
+				.locator('li.entry')
+				.filter({ has: page.locator('.t').getByText(label, { exact: true }) });
+		const interlude = (await rowOf('Vol. 3').getAttribute('id'))!.replace(/^entry-/, '');
+		await sheet.getByRole('button', { name: 'Close contents' }).click();
+		await expect(sheet).toHaveCount(0);
+		await openFromContents(page, 'Vol. 2');
+		await expect(page.locator('.blocks.next > *')).toHaveText(['Interlude']);
+		const lastOfBefore = await page
+			.locator('.blocks:not(.next) > *')
+			.last()
+			.evaluate((b) => b.textContent ?? '');
+		const before = chapterOf(page.url());
+		expect(before).not.toBe(`/read/${interlude}`);
+
+		const crossing = await crossOnce(page);
+		expect(crossing.heading).toBe('Interlude');
+		// Reached from below the middle by a scroll, not opened at the margin.
+		expect(crossing.firstBefore).toBeGreaterThan(200);
+		// The crossing's own scroll keeps the line where it crossed: it has the
+		// room under it at that moment too, before the chapter after it loads.
+		expect(Math.abs(crossing.firstAfter - (crossing.firstBefore - 10))).toBeLessThanOrEqual(3);
+		const kept = page.locator('.kept');
+		await expect(kept.locator('.sband')).toHaveCount(1);
+		expect(await kept.locator('.kept-text > *').last().textContent()).toBe(lastOfBefore);
+		await expect.poll(() => chapterOf(page.url())).toBe(`/read/${interlude}`);
+
+		// On, the reader's own way, until its line is at the top of the page. The
+		// chapter after it is long, and its start passes the middle on the way,
+		// so that crossing comes too: the line stays where the scroll put it,
+		// kept above the chapter after it, as any chapter's end is.
+		const after = await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			const line = () =>
+				[...n.querySelectorAll<HTMLElement>('.blocks:not(.next) > *, .kept-text > *')].find(
+					(b) => b.textContent === 'Interlude'
+				)!;
+			const head = () => n.querySelector<HTMLElement>('.blocks:not(.next) > *')?.textContent;
+			n.scrollTop += line().getBoundingClientRect().top - n.getBoundingClientRect().top;
+			for (let i = 0; i < 240 && head() === 'Interlude'; i++) await frame();
+			await frame();
+			await frame();
+			return {
+				top: line().getBoundingClientRect().top - n.getBoundingClientRect().top,
+				heading: head()
+			};
+		});
+		expect(after.heading).toBe('Chapter 4: Vol. 4');
+		expect(Math.abs(after.top)).toBeLessThanOrEqual(1);
 	});
 });

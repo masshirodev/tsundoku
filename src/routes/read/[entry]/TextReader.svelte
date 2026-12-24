@@ -624,6 +624,7 @@
 		// Nothing of the last chapter's may be read against this one's numbers.
 		quotes = [];
 		goneHere.clear();
+		takenBackHere.clear();
 		openId = null;
 		// The blocks container is empty as far as Svelte knows: it only ever holds
 		// the book's text, rebuilt by text-dom.ts, which Svelte never renders.
@@ -1361,6 +1362,17 @@
 	/** Rows this chapter has since lost, so a list asked for before that can't bring them back. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
 	const goneHere = new Set<number>();
+	/**
+	 * The words of waiting quotes this chapter took back, by `spanOf`. The
+	 * queue's POST of one can already have made a row when it goes, which that
+	 * POST's end takes back (`landed`) without a word to the page, and a list
+	 * read in between still names it, by an id this page never had: so a row
+	 * over exactly these words is left undrawn. A row someone else made there
+	 * is left undrawn too, until UNDO puts the words back (`putBack`), a press
+	 * covers them (`keepSpan`), or the chapter opens again.
+	 */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
+	const takenBackHere = new Map<string, TextSpan>();
 	/** A chapter's quotes fetched ahead of its opening (the first with the page, the next in SCROLL). */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a cache read once per chapter opening
 	const quotesOf = new Map<number, KeptQuote[]>();
@@ -1418,7 +1430,9 @@
 		// Likewise a waiting quote a press took in: it stays on the device until the
 		// press is kept, and the press is what is drawn over its words.
 		const covering = new Set([...joinedWaiting.keys()].flatMap((id) => waitingKeysOf(id)));
-		const fresh = anchored(list, id).filter((q) => !goneHere.has(q.id) && !joining.has(q.id));
+		const fresh = anchored(list, id).filter(
+			(q) => !goneHere.has(q.id) && !joining.has(q.id) && !takenBackHere.has(spanOf(q))
+		);
 		// Made while this list was out: `quotes` was emptied as the chapter opened, so all of it is this chapter's.
 		const pressed = quotes.filter((q) => !fresh.some((f) => f.id === q.id));
 		const drawn = new Set(pressed.map((q) => q.waiting));
@@ -1438,6 +1452,11 @@
 	}
 
 	const spanOf = (q: TextSpan) => `${q.block}.${q.offset}-${q.endBlock}.${q.endOffset}`;
+	/** Whether [inner]'s words all lie inside [outer]'s. */
+	const within = (inner: TextSpan, outer: TextSpan) =>
+		(outer.block < inner.block || (outer.block === inner.block && outer.offset <= inner.offset)) &&
+		(inner.endBlock < outer.endBlock ||
+			(inner.endBlock === outer.endBlock && inner.endOffset <= outer.endOffset));
 
 	/** Rows the workstation holds for chapter [id] that the page doesn't draw yet. */
 	async function redrawNewer(id: number, load: number) {
@@ -1447,7 +1466,8 @@
 		const joining = new Set([...joinedBy.values()].flat().map((j) => j.id));
 		const fresh = newer.filter((q) => !have.has(q.id) && !goneHere.has(q.id) && !joining.has(q.id));
 		if (fresh.length === 0) return;
-		const added = anchored(fresh, id);
+		const added = anchored(fresh, id).filter((r) => !takenBackHere.has(spanOf(r)));
+		if (added.length === 0) return;
 		// A press still out over exactly a row's words is that row: its POST's
 		// answer settles the temp into it (`settleQuote`), so the row is not drawn
 		// beside it, where a DELETE of the temp would leave the row's copy drawn.
@@ -1867,6 +1887,8 @@
 		const parts = quoteParts(flat, toWords(covered));
 		if (!parts) return;
 		const place = toFull(parts.span);
+		// Words this press covers are this press's again: its row may stand exactly there.
+		for (const [key, gone] of takenBackHere) if (within(gone, place)) takenBackHere.delete(key);
 		const oldest = joined[0];
 		// What joined was waiting too stays on the device until this press is kept
 		// somewhere: the queue's own write (`queueCovering`) or the
@@ -2311,6 +2333,7 @@
 	function putBack(q: Shown, of: number) {
 		if (of !== entry?.id) return;
 		goneHere.delete(q.id);
+		takenBackHere.delete(spanOf(q));
 		quotes = [...quotes.filter((x) => x.id !== q.id), q];
 		drawMarks();
 	}
@@ -2359,6 +2382,7 @@
 		drawMarks();
 		// Deleted before it was sent: nothing was asked of the workstation.
 		if (q.waiting) {
+			takenBackHere.set(spanOf(q), q);
 			// The take-back hands back what the item was: the UNDO puts all of it back.
 			const taken = await takeBackHighlight(q.waiting);
 			offerRequeue(q, of, { covers: taken?.covers, revised: taken?.revised });
@@ -3843,6 +3867,19 @@
 	/* As tall as the screen, so the room's top can reach the middle of it. */
 	.volume-room {
 		height: 100dvh;
+	}
+	/*
+	 * The next chapter is the column's end, so one shorter than the screen
+	 * would stand low with the page scrolled as far as it goes: a screen of room
+	 * under its start, as the next volume has, lets it cross the middle and its
+	 * first line reach the top. Keyed on what the column holds, not on
+	 * `nextChapter`: a crossing empties that at once, and its own scroll, which
+	 * keeps the line where it crossed, needs the room under it then, while the
+	 * crossed chapter's copy is still here and the chapter after it loads.
+	 * Empty (that chapter can't be read offline), there is nothing to make room for.
+	 */
+	.blocks.next:not(:empty) {
+		min-height: 100dvh;
 	}
 	.sband .rule {
 		height: 1px;

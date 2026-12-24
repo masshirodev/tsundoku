@@ -459,14 +459,23 @@ change the waiting item (`reviseHighlight`). Three ends:
 - **Sent**: the marker stays, with the workstation's id; an open sheet follows it.
 - **Refused on arrival** (its entry gone, hidden since): the marker goes, and
   the band says `¶ 4 NOT KEPT · ITS SERIES OR CHAPTER IS GONE`, `2 HIGHLIGHTS
-NOT KEPT` when several, with DISMISS. The row keeps no words (`sendAll` drops
-  the body), and no title, ever.
+NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's
+  pass, `highlightPass` in `pending-highlights.ts`, drops the body), and no
+  title, ever.
 - **Deleted before it was sent** (`DELETE`, `takeBackHighlight`): nothing is
   asked; UNDO puts it back in the queue. **Deleted while its POST is out** is the
   same promise kept the hard way: a POST that fails isn't queued, and one that
   succeeded has its row set aside (the reader's own POST by DELETE; the queue's,
   only when that POST `made` the row, so a press answered by an existing row
-  leaves that row alone).
+  leaves that row alone). Nor is that row drawn again on the page that
+  deleted the quote: the opened chapter's re-read (`redrawNewer`) can answer
+  between the queue's POST and the DELETE its end sends, naming the row by an
+  id the page never had. So the reader keeps the words of each waiting quote
+  it took back (`takenBackHere`), and a re-read leaves a row over exactly those
+  words undrawn, until UNDO puts them back, a press covers them, or the
+  chapter opens again. The cost: a row over the same words that this page did
+  not make (another device's, or one that stood there already, which `landed`
+  leaves standing) stays undrawn until then too.
 
 **A waiting quote joined by a selection is superseded, not deleted, and only
 once the join is kept.** The join's own press is what is sent (`keepSpan`), but
@@ -490,8 +499,13 @@ fold; only a second tab holding the queue still sends it.
 device is written, the quotes it covered leave the device, so if the join is
 later refused the covered quote would exist nowhere. The join's queue item
 therefore carries each covered quote (key, body, entry, label, and what the
-reader changed of it while it waited) and `sendAll` puts every one back, with
-its note, **before** it records the join refused. A refusal of the join is
+reader changed of it while it waited) and the queue's pass (`highlightPass`)
+puts every one back, with its note, **before** it records the join refused,
+and records it refused only once every one is on the device. A device that
+will not write one (storage full), or will not write the refused join, keeps
+the join waiting as it was, carrying them all; what that pass had put back is
+taken off again, so no words wait twice, and nothing is told as refused. The
+next pass, a `RETRY_MS` later, meets the refusal again. A refusal of the join is
 reachable without a reader bug: the workstation caps a quote at 20,000
 characters and its paragraph and context at 40,000 (`quotes.ts`), and a join
 covers the union of every span it took in. Sent, the join absorbs them; DON'T
@@ -518,8 +532,10 @@ What's typed or chosen while its POST is out is not lost either: the queue reads
 the row again just before the POST and just after, and sends the difference to
 the row the answer named (`landed`). If that can't be sent the item goes on
 waiting, and the next pass carries it. A note written in the moment the item
-left the queue finds the row by its own id; if nothing took it, the sheet says
-`NOTE NOT SAVED` rather than claiming it.
+left the queue finds the row by its own id, or, when the chapter's re-read
+had already drawn the row in the waiting copy's place, through the copy's map
+to that row (`settledAs`), since no answer settles a copy no longer drawn; if
+nothing took it, the sheet says `NOTE NOT SAVED` rather than claiming it.
 
 **Every way of closing the sheet sends the draft**: ✕, the scrim and DELETE wait
 for it, and Escape, BACK and a chapter's opening send it on the sheet's way out,
@@ -1095,12 +1111,17 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   swipe, a mouse's drag and H, HOLD TO TURN, the marker in both themes, the
   sheet, DELETE and UNDO, NOTE with a late answer, joining at every entry
   point, DETACHED, incognito, a crossing's kept copy, offline and its three
-  ends, Japanese.
+  ends, Japanese; a waiting quote deleted as its send lands, which the
+  chapter's re-read does not draw again and UNDO puts back; and a note saved
+  on a waiting quote whose send lands while the save reaches the device,
+  which goes to the row the re-read drew (its device opening held).
 - `tests/highlights-novel-frame.e2e.ts`: the phone's selection and sheet, and
   the desktop's panel.
 - `tests/tv-highlights-novel.e2e.ts`: a TV shows and makes none.
 - `tests/highlights-queue.spec.ts` and `tests/highlights-queue-flow.e2e.ts`:
-  the offline queue's rules, and a page kept offline end to end, from the
+  the offline queue's rules (among them a join refused on a device that will
+  not write what it covered, or the join refused: it waits on, carrying its
+  covers, with nothing of them waiting twice), and a page kept offline end to end, from the
   cell and from the page menu's row; an open `/highlights` shows a page
   another tab sent with no reload, and a chip tapped while a send lands
   still lands; a chapter come back to without a reload draws a page another

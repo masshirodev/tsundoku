@@ -2975,7 +2975,8 @@ async function holdReReadAndPress(page: Page) {
  * being ready are waited on instead.
  */
 async function openWithReReadHeld(page: Page, id: number) {
-	await page.evaluate((u) => location.assign(u), `/read/${id}?at=2.0`);
+	// Whole, so it opens from a page of another origin too (`about:blank`).
+	await page.evaluate((u) => location.assign(u), `${base}/read/${id}?at=2.0`);
 	await page.waitForURL(new RegExp(`/read/${id}\\?at=2\\.0$`));
 	await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
 	await expect(page.locator('.flow')).toHaveCSS('column-gap', /px/);
@@ -3041,6 +3042,159 @@ test('a waiting quote whose row the opened chapter’s re-read brings: its open 
 	await expect.poll(() => quotesOf(id)[0]?.note, { timeout: 10_000 }).toBe('saved on the row');
 	await expect.poll(async () => (await queued(page)).length).toBe(0);
 	expect(quotesOf(id)).toHaveLength(1);
+});
+
+/**
+ * A waiting quote deleted here while the queue's POST of it is out: that POST
+ * has made a row, which its end takes back (`landed`), and the opened
+ * chapter's re-read can answer in between. The row's id is not the one this
+ * page took back, so the re-read leaves it undrawn by its words.
+ */
+test('a waiting quote deleted as its send lands is not drawn again by the opened chapter’s re-read, and UNDO puts it back', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdReReadAndPress(page);
+	let posts = 0;
+	await page.route(QUOTES_POST, (r) => {
+		if (r.request().method() === 'POST') posts++;
+		return r.fallback();
+	});
+	// Off the reader while the device goes online: a POST that page sent would
+	// lose its answer to the opening below, and the next would find its row
+	// already made (`made: false`), which that POST's end leaves standing.
+	await page.goto('about:blank');
+	await page.context().setOffline(false);
+	await openWithReReadHeld(page, id);
+	// The queue's POST has made the row; its answer is held, so the quote still waits.
+	await expect.poll(held.made, { timeout: 30_000 }).toBe(true);
+	expect(posts).toBe(1);
+	expect(quotesOf(id)).toHaveLength(1);
+	await page.evaluate(() => ((window as unknown as { stayed?: boolean }).stayed = true));
+	await page.locator('.mk').first().click();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	const deleted = band(page, 'HIGHLIGHT DELETED');
+	await expect(deleted).toBeVisible();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The re-read answers with the row that POST made.
+	const reRead = page.waitForResponse((r) => /\/api\/highlights\/quotes\?entry=/.test(r.url()));
+	held.release();
+	await reRead;
+	await page.evaluate(
+		() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
+	);
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The POST's end finds the quote gone and takes back the row it made.
+	held.answer();
+	await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+	await expect.poll(() => quotesOf(id).length).toBe(0);
+	await expect(page.locator('.mk')).toHaveCount(0);
+	expect(await queued(page)).toEqual([]);
+	// Not by a reload: the page is the one the DELETE was pressed on.
+	expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+	// UNDO waits it on the device again, and once sent it is drawn as its row.
+	await deleted.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await expect.poll(() => quotesOf(id).length, { timeout: 30_000 }).toBe(1);
+	expect(quotesOf(id)[0].note).toBe(w.note);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	await expect(page.locator(SETTLED)).toHaveText(w.word);
+	await expect(page.locator('.mk')).toHaveCount(1);
+});
+
+/**
+ * The device's next opening of the queue's database, held from `arm` until
+ * `release`: one opening only, so a read or write after it goes as usual.
+ * `opens` counts the openings since `arm`, the held one first.
+ */
+async function holdNextOpen(page: Page) {
+	await page.addInitScript(() => {
+		const w = window as unknown as {
+			__holdNext?: Promise<void>;
+			__opens?: number;
+		};
+		const open = IDBFactory.prototype.open;
+		IDBFactory.prototype.open = function (name: string, version?: number) {
+			const r = open.call(this, name, version);
+			if (name !== 'tsundoku.highlights-queue' || w.__opens === undefined) return r;
+			w.__opens++;
+			const gate = w.__holdNext;
+			if (!gate) return r;
+			w.__holdNext = undefined;
+			// The app's own handler runs only once the gate opens.
+			let handler: ((e: Event) => void) | null = null;
+			Object.defineProperty(r, 'onsuccess', {
+				configurable: true,
+				get: () => handler,
+				set: (f) => (handler = f)
+			});
+			r.addEventListener('success', (e) => void gate.then(() => handler?.call(r, e)));
+			return r;
+		};
+	});
+	type Held = { __holdNext?: Promise<void>; __release?: () => void; __opens?: number };
+	return {
+		arm: () =>
+			page.evaluate(() => {
+				const w = window as unknown as Held;
+				w.__opens = 0;
+				w.__holdNext = new Promise<void>((ok) => (w.__release = ok));
+			}),
+		opens: () => page.evaluate(() => (window as unknown as Held).__opens ?? 0),
+		release: () => page.evaluate(() => (window as unknown as Held).__release?.())
+	};
+}
+
+/**
+ * The state `settledAs` is for: the sheet closed before the re-read lands, and
+ * its note's save reaching the device only after the queue has sent the quote.
+ * The re-read drops the waiting copy for its row; the queue's answer then
+ * finds no copy drawn waiting, so nothing settles it; and the save, finding
+ * the device's item gone, goes to the row only through that map.
+ */
+test('a note saved on a waiting quote whose send lands while it reaches the device goes to the row the re-read brought', async ({
+	page
+}) => {
+	const id = chapterId();
+	const device = await holdNextOpen(page);
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdReReadAndPress(page);
+	const patches: string[] = [];
+	await page.route(HIGHLIGHT_ROW, (r) => {
+		if (r.request().method() === 'PATCH') patches.push(r.request().postData() ?? '');
+		return r.fallback();
+	});
+	await page.context().setOffline(false);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.made, { timeout: 30_000 }).toBe(true);
+	await page.locator('.mk').first().click();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+	// The note's save waits at the device's door: its revise has not read the item.
+	await device.arm();
+	await sheet(page).getByLabel('NOTE').fill('the note the row must get');
+	await page.keyboard.press('Escape');
+	await expect(sheet(page)).toHaveCount(0);
+	await expect.poll(device.opens).toBe(1);
+	// The re-read drops the waiting copy for the row the queue's POST made.
+	await markRepaint(page, held.release);
+	await expect(page.locator(SETTLED)).toHaveText(w.word);
+	// The POST's answer: the item, still as it was, leaves the device.
+	held.answer();
+	await expect.poll(async () => (await queued(page)).length, { timeout: 10_000 }).toBe(0);
+	// Nothing reached the row yet: the queue had no new note to send after its POST.
+	expect(patches).toEqual([]);
+	await device.release();
+	await expect
+		.poll(() => quotesOf(id)[0]?.note, { timeout: 10_000 })
+		.toBe('the note the row must get');
+	// Escape's save and the sheet's own on its way out: the same words, to the row.
+	expect([...new Set(patches)]).toEqual([JSON.stringify({ note: 'the note the row must get' })]);
+	expect(quotesOf(id)).toHaveLength(1);
+	expect(await queued(page)).toEqual([]);
 });
 
 /**
