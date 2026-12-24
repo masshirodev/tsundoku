@@ -49,6 +49,7 @@ const { getDb } = await import('$lib/server/db');
 const { ensureNamedRoot } = await import('$lib/server/import/write');
 const streams = await import('$lib/server/anime/streams');
 const repack = await import('$lib/server/anime/repack');
+const convert = await import('$lib/server/anime/convert');
 const playlistRoute = await import('../src/routes/api/anime/file/[entry]/audio/[n]/+server');
 const pieceRoute = await import('../src/routes/api/anime/file/[entry]/audio/[n]/[piece]/+server');
 
@@ -136,6 +137,8 @@ const ac3One = episode(shown, 'ac3.mkv');
 const wide = episode(shown, 'wide.mkv');
 /** H.264 and AAC in MP4, as a file brought into the library is. */
 const avc = episode(shown, 'avc.mp4');
+/** 120 s at 23.976 fps, AC-3 then Opus: a picture whose converted copy restarts far from its start. */
+const long = episode(shown, 'long.mkv');
 
 /** Waits on ffmpeg's own pace: `-re` reads the file as fast as it plays. */
 const SLOW = join(tools, 'slow-ffmpeg');
@@ -144,6 +147,15 @@ const PROBES = join(tools, 'counted-ffprobe');
 const PROBED = join(work, 'probed');
 /** Writes one piece, then fails as a full disk makes ffmpeg fail. */
 const FULL = join(tools, 'full-ffmpeg');
+/** ffmpeg, each run written down in `RAN`: an answer that starts one shows here. */
+const COUNTED = join(tools, 'counted-ffmpeg');
+const RAN = join(work, 'ran');
+/** `SLOW`, each run of a copy written down in `RAN`: how many encodes were started. */
+const SLOW_COUNTED = join(tools, 'slow-counted-ffmpeg');
+/** The real ffmpeg's listings, and a run that fails as `FULL`'s does: an encode that fails. */
+const FULL_RUN = join(tools, 'full-run-ffmpeg');
+/** An ffmpeg that lists no encoder at all: no H.264 to convert a picture with. */
+const NO_H264 = join(tools, 'no-h264-ffmpeg');
 
 beforeAll(async () => {
 	mkdirSync(parts, { recursive: true });
@@ -186,6 +198,23 @@ beforeAll(async () => {
 	await mux(join(show, 'ac3-opus.mkv'), 'video.webm', [ac3, en]);
 	await mux(join(show, 'ac3.mkv'), 'video.webm', [ac3]);
 	await mux(join(show, 'wide.mkv'), 'video.webm', [ja, { file: 'wide.mka', lang: 'English' }]);
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24000/1001:duration=120'],
+		...['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '200k', '-g', '48'],
+		join(parts, 'long.webm')
+	);
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'sine=frequency=330:duration=120'],
+		...['-ac', '2', '-c:a', 'ac3', join(parts, 'long-ja.mka')]
+	);
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'sine=frequency=660:duration=120'],
+		...['-c:a', 'libopus', join(parts, 'long-en.webm')]
+	);
+	await mux(join(show, 'long.mkv'), 'long.webm', [
+		{ file: 'long-ja.mka', lang: 'Japanese' },
+		{ file: 'long-en.webm', lang: 'English' }
+	]);
 	// High profile at level 1.2 (avc1.64000C), AAC LC in stereo.
 	ffmpeg(
 		...['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=12:duration=10'],
@@ -200,8 +229,25 @@ beforeAll(async () => {
 		FULL,
 		`#!/bin/sh\nfor a; do last="$a"; done\necho piece > "$(dirname "$last")/0.m4s"\necho 'No space left on device' >&2\nexit 1\n`
 	);
+	writeFileSync(COUNTED, `#!/bin/sh\necho "$@" >> "${RAN}"\nexec ffmpeg "$@"\n`);
+	writeFileSync(
+		NO_H264,
+		`#!/bin/sh\ncase "$*" in *-encoders*) echo ' V....D libvpx-vp9  VP9'; exit 0;; esac\nexec ffmpeg "$@"\n`
+	);
 	chmodSync(SLOW, 0o755);
 	chmodSync(FULL, 0o755);
+	chmodSync(COUNTED, 0o755);
+	chmodSync(NO_H264, 0o755);
+	writeFileSync(
+		FULL_RUN,
+		`#!/bin/sh\ncase "$*" in *-encoders*|*-filters*|*lavfi*) exec ffmpeg "$@";; esac\nexec "${FULL}" "$@"\n`
+	);
+	chmodSync(FULL_RUN, 0o755);
+	writeFileSync(
+		SLOW_COUNTED,
+		`#!/bin/sh\ncase "$*" in *hls_segment_filename*) echo "$@" >> "${RAN}";; esac\nexec ffmpeg -re "$@"\n`
+	);
+	chmodSync(SLOW_COUNTED, 0o755);
 }, 120_000);
 
 afterEach(async () => {
@@ -344,6 +390,17 @@ describe('a downloaded file’s answer', () => {
 			audio: [
 				{ codec: 'ac-3', channels: 2, copy: at(0), aac: at(0, true) },
 				{ codec: 'opus', channels: 1, copy: at(1), aac: at(1, true) }
+			],
+			// Its picture converted at its own height (nothing lower: 240 is the bottom).
+			pictures: [
+				{
+					height: 240,
+					codec: 'avc1.64002A',
+					audio: [
+						{ copy: `${at(0)}?picture=240`, aac: `${at(0, true)}&picture=240` },
+						{ copy: `${at(1)}?picture=240`, aac: `${at(1, true)}&picture=240` }
+					]
+				}
 			]
 		});
 		// The first track is still the file, at its own address.
@@ -386,10 +443,15 @@ describe('a downloaded file’s answer', () => {
 
 	it('answers a file at the cost it always had: one ffprobe, no ffmpeg', async () => {
 		process.env.FFPROBE = PROBES;
+		process.env.FFMPEG = COUNTED;
 		rmSync(PROBED, { force: true });
+		rmSync(RAN, { force: true });
 		const q = (await streams.episodeStreams(two, false))!.servers[0].qualities[0];
 		expect(q.holds?.video).toBe('vp09.01.20.08');
 		expect(readFileSync(PROBED, 'utf8').trim().split('\n')).toHaveLength(1);
+		// Its converted copy is named without asking for an encoder: no listing, no trial.
+		expect(q.holds?.pictures?.map((p) => p.height)).toEqual([240]);
+		expect(existsSync(RAN)).toBe(false);
 		expect(repack.repackCopies()).toEqual([]);
 		expect(existsSync(REPACK) ? readdirSync(REPACK) : []).toEqual([]);
 	});
@@ -892,6 +954,262 @@ describe('letting go of a copy', () => {
 	}, 30_000);
 });
 
+describe('a copy whose picture is converted', () => {
+	const A = holderOf('a');
+	const B = holderOf('b');
+	const C = holderOf('c');
+	/** The playlist a player asks for a picture this device cannot take: converted at [h]. */
+	const askPicture = (entry: number, n: string, h: string | number = 240, holder?: string) =>
+		ask(entry, n, undefined, undefined, `?picture=${h}${holder ? `&holder=${holder}` : ''}`);
+	const converted = (entry: number, track: number) =>
+		repack.repackCopies().find((c) => c.entry === entry && c.track === track && c.picture !== null);
+	const running = (entry: number, track: number) =>
+		(converted(entry, track)?.runs ?? []).filter((r) => r.state === 'running');
+	/** The names [holder]'s playlist lists, its init first. */
+	const namesFor = async (holder?: string) =>
+		piecesOf(await (await askPicture(long, '0', 240, holder)).text());
+	/** Piece [i] of [names], as hls.js asks it: the init is [0]. */
+	const piece = (names: string[], i: number) => ask(long, '0', names[i + 1]);
+
+	it('lists its own pieces on a 4 s grid, and its playlist starts nothing', async () => {
+		const res = await askPicture(long, '0');
+		expect(res.status).toBe(200);
+		const playlist = await res.text();
+		const names = piecesOf(playlist);
+		expect(names.every((n) => n.includes('.p240.'))).toBe(true);
+		// 23.976 fps: each piece starts at the first frame at or past n × 4 s,
+		// 96 frames after the last (4.004 s) or, as the drift catches up, 95
+		// (3.962 s), to the millisecond Matroska keeps.
+		const lengths = lengthsOf(playlist);
+		expect(lengths).toHaveLength(30);
+		let start = 0;
+		for (const [n, l] of lengths.slice(0, -1).entries()) {
+			expect(Math.min(Math.abs(l - 4.004), Math.abs(l - 3.9624)), `piece ${n}`).toBeLessThan(
+				0.0015
+			);
+			start += l;
+			expect(start).toBeGreaterThanOrEqual(4 * (n + 1));
+			expect(start).toBeLessThan(4 * (n + 1) + 1001 / 24000);
+		}
+		// The playlist starts no run: the first piece asked does, where it is asked.
+		expect(converted(long, 0)).toMatchObject({ picture: 240, pid: null, runs: [] });
+	});
+
+	it('writes H.264 High 4.2 in 8-bit 4:2:0 with the track copied, cut where ffmpeg’s own playlist cuts', async () => {
+		const playlist = await (await askPicture(long, '0')).text();
+		const names = piecesOf(playlist);
+		const init = await ask(long, '0', names[0]);
+		const first = await piece(names, 0);
+		expect([init.status, first.status]).toEqual([200, 200]);
+		const out = join(work, 'probe-picture.mp4');
+		writeFileSync(
+			out,
+			Buffer.concat([Buffer.from(await init.arrayBuffer()), Buffer.from(await first.arrayBuffer())])
+		);
+		const streamsIn = JSON.parse(
+			execFileSync('ffprobe', [
+				...['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,profile,level,pix_fmt'],
+				...['-of', 'json', out]
+			]).toString()
+		).streams as {
+			codec_type: string;
+			codec_name: string;
+			profile?: string;
+			level?: number;
+			pix_fmt?: string;
+		}[];
+		rmSync(out, { force: true });
+		expect(streamsIn.map((s) => [s.codec_type, s.codec_name])).toEqual([
+			['video', 'h264'],
+			['audio', 'ac3']
+		]);
+		expect(streamsIn[0]).toMatchObject({ profile: 'High', level: 42, pix_fmt: 'yuv420p' });
+		// The run from the start ends, and its own playlist says where it cut.
+		await expect.poll(() => converted(long, 0)?.runs[0]?.state, { timeout: 30_000 }).toBe('done');
+		const own = readFileSync(join(converted(long, 0)!.dir, 'r1', 'ffmpeg.m3u8'), 'utf8');
+		// To the millisecond: the file's times are Matroska's, in whole milliseconds.
+		const mine = lengthsOf(playlist);
+		const its = lengthsOf(own);
+		expect(its).toHaveLength(mine.length);
+		for (const [n, l] of its.slice(0, -1).entries())
+			expect(Math.abs(l - mine[n]), `piece ${n}`).toBeLessThan(0.001);
+		expect(its.at(-1)).toBeCloseTo(mine.at(-1)!, 1);
+	}, 40_000);
+
+	it('restarts at a piece far ahead, the old run gone by its pid, with the same init; a seek back starts nothing', async () => {
+		process.env.FFMPEG = SLOW;
+		const names = await namesFor(A);
+		const init = await ask(long, '0', names[0]);
+		expect(init.status).toBe(200);
+		const initBytes = Buffer.from(await init.arrayBuffer());
+		const [first] = running(long, 0);
+		expect(first.from).toBe(0);
+		expect(alive(first.pid!)).toBe(true);
+		expect((await piece(names, 12)).status).toBe(200);
+		expect(alive(first.pid!)).toBe(false);
+		const c = converted(long, 0)!;
+		expect(c.runs.map((r) => [r.from, r.state])).toEqual([
+			[0, 'stopped'],
+			[12, 'running']
+		]);
+		// Stopped for the restart, not failed: the copy answers on, and the far run's init is the one answered.
+		expect(c.state).toBe('running');
+		expect(readFileSync(join(c.dir, 'r2', 'init.mp4')).equals(initBytes)).toBe(true);
+		const far = running(long, 0)[0].pid!;
+		expect((await piece(names, 0)).status).toBe(200);
+		expect(converted(long, 0)!.runs).toHaveLength(2);
+		expect(running(long, 0).map((r) => r.pid)).toEqual([far]);
+	}, 60_000);
+
+	it('makes a far run’s init whole at that run’s first piece, with no run from the start', async () => {
+		process.env.FFMPEG = SLOW;
+		const names = await namesFor(A);
+		expect((await piece(names, 12)).status).toBe(200);
+		const t0 = Date.now();
+		const init = await ask(long, '0', names[0]);
+		expect(init.status).toBe(200);
+		expect(Date.now() - t0).toBeLessThan(1000);
+		expect(
+			Buffer.from(await init.arrayBuffer())
+				.subarray(4, 8)
+				.toString()
+		).toBe('ftyp');
+		expect(converted(long, 0)!.runs.map((r) => r.from)).toEqual([12]);
+	}, 40_000);
+
+	it('keeps a run for each of two players far apart, and neither restarts the other', async () => {
+		process.env.FFMPEG = SLOW;
+		const [a, b] = await Promise.all([namesFor(A), namesFor(B)]);
+		const [atA, atB] = await Promise.all([piece(a, 0), piece(b, 12)]);
+		expect([atA.status, atB.status]).toEqual([200, 200]);
+		const pids = running(long, 0).map((r) => r.pid!);
+		expect(running(long, 0).map((r) => r.from)).toEqual([0, 12]);
+		// Each plays on from its own run: the next piece is waited for, not restarted.
+		const [nextA, nextB] = await Promise.all([piece(a, 1), piece(b, 13)]);
+		expect([nextA.status, nextB.status]).toEqual([200, 200]);
+		expect(running(long, 0).map((r) => r.pid)).toEqual(pids);
+		for (const pid of pids) expect(alive(pid)).toBe(true);
+	}, 60_000);
+
+	it('runs at most two encodes at once: a third waits, then takes the run nobody read from', async () => {
+		process.env.FFMPEG = SLOW;
+		const [a, b, c] = await Promise.all([namesFor(A), namesFor(B), namesFor(C)]);
+		await Promise.all([piece(a, 0), piece(b, 12)]);
+		const pids = running(long, 0).map((r) => r.pid!);
+		// Both players read on while the third asks: no run is free to give.
+		const [third] = await Promise.all([
+			piece(c, 24),
+			piece(a, 1).then(() => piece(a, 2)),
+			piece(b, 13).then(() => piece(b, 14))
+		]);
+		expect(third.status).toBe(503);
+		expect(running(long, 0).map((r) => r.pid)).toEqual(pids);
+		// Nobody reads either run for longer than a piece is waited for: the third takes one.
+		await new Promise((ok) => setTimeout(ok, repack.PIECE_WAIT_MS + 500));
+		expect((await piece(c, 24)).status).toBe(200);
+		const now = running(long, 0);
+		expect(now).toHaveLength(2);
+		expect(now.map((r) => r.from)).toContain(24);
+		expect(pids.filter((pid) => alive(pid))).toHaveLength(1);
+	}, 90_000);
+
+	it('answers 503 for an encode slower than the picture plays, and starts nothing more', async () => {
+		process.env.FFMPEG = SLOW;
+		const names = await namesFor(A);
+		expect((await ask(long, '0', names[0])).status).toBe(200);
+		const pid = running(long, 0)[0].pid;
+		// `-re` writes piece 3 sixteen seconds in: near enough to wait for, too slow to come.
+		const t0 = Date.now();
+		expect((await piece(names, 3)).status).toBe(503);
+		expect(Date.now() - t0).toBeGreaterThanOrEqual(repack.PIECE_WAIT_MS - 100);
+		expect(running(long, 0).map((r) => r.pid)).toEqual([pid]);
+	}, 40_000);
+
+	it('stops a run with the last player reading it, and the copy with the last player, by the child each holds', async () => {
+		process.env.FFMPEG = SLOW;
+		const [a, b] = await Promise.all([namesFor(A), namesFor(B)]);
+		await Promise.all([piece(a, 0), piece(b, 12)]);
+		const runA = running(long, 0).find((r) => r.from === 0)!;
+		const runB = running(long, 0).find((r) => r.from === 12)!;
+		const dir = converted(long, 0)!.dir;
+		// Another mode's let-go is not this copy's.
+		expect((await letGoOf(long, '0', `?holder=${B}`)).status).toBe(204);
+		expect(alive(runB.pid!)).toBe(true);
+		expect((await letGoOf(long, '0', `?picture=240&holder=${B}`)).status).toBe(204);
+		expect(alive(runB.pid!)).toBe(false);
+		expect(alive(runA.pid!)).toBe(true);
+		expect(converted(long, 0)!.holders).toEqual([A]);
+		expect((await letGoOf(long, '0', `?picture=240&holder=${A}`)).status).toBe(204);
+		expect(alive(runA.pid!)).toBe(false);
+		expect(existsSync(dir)).toBe(false);
+		expect(repack.repackCopies()).toEqual([]);
+	}, 40_000);
+
+	it('starts nothing for an ask still waiting when its copy is let go, or when its player gives up', async () => {
+		process.env.FFMPEG = SLOW_COUNTED;
+		rmSync(RAN, { force: true });
+		const runsStarted = () =>
+			existsSync(RAN) ? readFileSync(RAN, 'utf8').trim().split('\n').length : 0;
+		const names = await namesFor(A);
+		expect((await ask(long, '0', names[0])).status).toBe(200);
+		const dir = converted(long, 0)!.dir;
+		const [run] = running(long, 0);
+		// Piece 3 is near enough to wait for: the player leaves while it waits.
+		const waiting = piece(names, 3);
+		await new Promise((ok) => setTimeout(ok, 500));
+		expect((await letGoOf(long, '0', `?picture=240&holder=${A}`)).status).toBe(204);
+		expect((await waiting).status).toBe(502);
+		expect(alive(run.pid!)).toBe(false);
+		await new Promise((ok) => setTimeout(ok, 300));
+		expect(existsSync(dir)).toBe(false);
+		expect(repack.repackCopies()).toEqual([]);
+		// The run the init's ask started, and no other.
+		expect(runsStarted()).toBe(1);
+		// A far ask its player gave up on before the wait: no run there.
+		const b = await namesFor(B);
+		const gaveUp = new AbortController();
+		gaveUp.abort();
+		expect((await ask(long, '0', b[13], gaveUp.signal)).status).toBe(499);
+		expect(converted(long, 0)?.runs ?? []).toEqual([]);
+		expect(runsStarted()).toBe(1);
+	}, 40_000);
+
+	it('fails as a whole when a run fails: its pieces go, and asks answer 502', async () => {
+		process.env.FFMPEG = FULL_RUN;
+		const names = await namesFor();
+		expect((await ask(long, '0', names[0])).status).toBe(502);
+		expect((await piece(names, 0)).status).toBe(502);
+		const dir = converted(long, 0)!.dir;
+		await expect.poll(() => existsSync(dir), { timeout: 5000 }).toBe(false);
+	}, 20_000);
+
+	it('answers 502 where this ffmpeg makes no H.264, with nothing started', async () => {
+		process.env.FFMPEG = NO_H264;
+		expect((await askPicture(long, '0')).status).toBe(502);
+		expect(repack.repackCopies()).toEqual([]);
+	});
+
+	it('answers 404 for a height it does not offer, or one written another way, with nothing started', async () => {
+		for (const h of ['480', '1080', '0240', '24', '24000', 'abc', '', '240p'])
+			expect((await askPicture(long, '0', h)).status, h).toBe(404);
+		const version = piecesOf(await (await ask(long, '0')).text())[0].split('.')[0];
+		await repack.stopRepacks();
+		expect((await ask(long, '0', `${version}.p480.0.m4s`)).status).toBe(404);
+		expect((await ask(long, '0', `${version}.p240.30.m4s`)).status).toBe(404);
+		expect(repack.repackCopies()).toEqual([]);
+	});
+
+	it('is a copy of its own: the plain and the converted one never answer for each other', async () => {
+		process.env.FFMPEG = SLOW;
+		const plain = piecesOf(await (await ask(long, '1')).text());
+		const conv = piecesOf(await (await askPicture(long, '1')).text());
+		expect(plain.some((n) => conv.includes(n))).toBe(false);
+		const all = repack.repackCopies();
+		expect(all.map((c) => c.picture).sort()).toEqual([240, null]);
+		expect(new Set(all.map((c) => c.dir)).size).toBe(2);
+	}, 20_000);
+});
+
 describe('the copy’s routes', () => {
 	it('answer 404 for a hidden series’ episode with reveal off, playlist and piece alike, with nothing started', async () => {
 		// The hidden file's own pieces, by its own version: a name the guard alone refuses.
@@ -1012,6 +1330,167 @@ describe('the pure parts', () => {
 		// The same cuts either way: the picture is copied in both.
 		expect(lengthsOf(aac)).toEqual(lengthsOf(plain));
 		for (const n of piecesOf(aac)) expect(repack.pieceName(n)?.sound, n).toBe('aac');
+	});
+
+	it('writes a converted picture’s address and names apart from every other copy’s, and reads no other height', () => {
+		expect(repack.copyRoute(4, 1, 'copy', 720)).toBe('/api/anime/file/4/audio/1?picture=720');
+		expect(repack.copyRoute(4, 1, 'aac', 720)).toBe(
+			'/api/anime/file/4/audio/1?sound=aac&picture=720'
+		);
+		expect(repack.pictureParam(null)).toBeNull();
+		expect(repack.pictureParam('720')).toBe(720);
+		expect(repack.pictureParam('2160')).toBe(2160);
+		for (const bad of ['', '0', '7', '0720', '72O', '12345', '720 ', '-720', '720p'])
+			expect(repack.pictureParam(bad), bad).toBeUndefined();
+		const cuts = { starts: [0, 4], end: 6 };
+		const h = holderOf('7');
+		expect(piecesOf(repack.playlistOf(cuts, '/x', 'ab-cd', 'aac', h, 720))).toEqual([
+			`ab-cd.aac.p720.${h}.init.mp4`,
+			`ab-cd.aac.p720.${h}.0.m4s`,
+			`ab-cd.aac.p720.${h}.1.m4s`
+		]);
+		expect(repack.pieceName(`ab-cd.aac.p720.${h}.1.m4s`)).toEqual({
+			version: 'ab-cd',
+			sound: 'aac',
+			picture: 720,
+			holder: h,
+			index: 1
+		});
+		expect(repack.pieceName('ab-cd.p180.init.mp4')).toEqual({
+			version: 'ab-cd',
+			sound: 'copy',
+			picture: 180,
+			index: 'init'
+		});
+		for (const bad of [
+			'ab-cd.p0720.1.m4s',
+			'ab-cd.p7.1.m4s',
+			'ab-cd.p12345.1.m4s',
+			'ab-cd.p720.aac.1.m4s',
+			`ab-cd.${h}.p720.1.m4s`,
+			'ab-cd.p720p.1.m4s',
+			'ab-cd.P720.1.m4s'
+		])
+			expect(repack.pieceName(bad), bad).toBeNull();
+	});
+
+	it('converts at the file’s own height where it fits 1080p, else 1080, then each lower one of the ladder', () => {
+		const rows: [number | null, number | null, number[]][] = [
+			[1920, 1080, [1080, 720, 480]],
+			[3840, 2160, [1080, 720, 480]],
+			[1920, 800, [800, 720, 480]],
+			[1440, 1080, [1080, 720, 480]],
+			[1280, 720, [720, 480]],
+			[854, 480, [480]],
+			[640, 360, [360]],
+			// A small file is converted at its own size, and nothing lower is offered.
+			[320, 180, [180]],
+			[2048, 1080, [1080, 720, 480]],
+			[null, 1080, []],
+			[1920, null, []],
+			[0, 0, []]
+		];
+		for (const [w, h, want] of rows)
+			expect(convert.pictureHeights(w, h), `${w}x${h}`).toEqual(want);
+		expect([1080, 800, 720, 600, 480, 180].map(convert.rateFor)).toEqual([
+			'6M',
+			'6M',
+			'3M',
+			'3M',
+			'1.5M',
+			'1.5M'
+		]);
+		expect([20, 8, 4, 3, 1].map((n) => convert.threadsEach(n))).toEqual([5, 2, 1, 1, 1]);
+		expect(convert.isHdr('smpte2084')).toBe(true);
+		expect(convert.isHdr('arib-std-b67')).toBe(true);
+		for (const t of ['bt709', 'bt2020-10', null, undefined]) expect(convert.isHdr(t)).toBe(false);
+	});
+
+	it('writes a converted run’s arguments: a seek and the same clock from a far piece, key frames on the grid alone', () => {
+		const picture = {
+			encoder: 'libx264' as const,
+			height: 720,
+			width: 1920,
+			own: 1080,
+			tonemap: false,
+			threads: 5
+		};
+		const sound = ['-c:a', 'copy'];
+		const at0 = convert.convertArgs({
+			input: 'in.mkv',
+			picture,
+			track: 1,
+			sound,
+			dir: 'd',
+			index: 0,
+			start: 0
+		});
+		const at = (flag: string, args: string[]) => args[args.indexOf(flag) + 1];
+		expect(at0.slice(0, 7)).toEqual(['-nostdin', '-v', 'error', '-threads', '5', '-i', 'in.mkv']);
+		expect(at0).not.toContain('-ss');
+		expect(at0).not.toContain('-output_ts_offset');
+		expect(at('-vf', at0)).toBe(
+			'scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p'
+		);
+		expect(at('-force_key_frames', at0)).toBe('expr:gte(t+0.000+0.0005,(n_forced+1)*4)');
+		expect(at('-c:v', at0)).toBe('libx264');
+		expect(at('-maxrate', at0)).toBe('3M');
+		expect(at('-bufsize', at0)).toBe('6M');
+		expect(at('-g', at0)).toBe('100000');
+		expect(at('-sc_threshold', at0)).toBe('0');
+		expect(at('-map', at0)).toBe('0:v:0');
+		expect(
+			at0.slice(
+				at0.indexOf('-map', at0.indexOf('-map') + 1),
+				at0.indexOf('-map', at0.indexOf('-map') + 1) + 4
+			)
+		).toEqual(['-map', '0:a:1', '-c:a', 'copy']);
+		expect(at('-hls_time', at0)).toBe('1');
+		expect(at('-hls_segment_options', at0)).toBe('movflags=+frag_discont');
+		expect(at('-avoid_negative_ts', at0)).toBe('disabled');
+		expect(at('-start_number', at0)).toBe('0');
+		expect(at0.at(-1)).toBe(join('d', 'ffmpeg.m3u8'));
+		const far = convert.convertArgs({
+			input: 'in.mkv',
+			picture,
+			track: 1,
+			sound,
+			dir: 'd',
+			index: 12,
+			start: 48.048
+		});
+		// The seek is before the input, and the pieces keep the clock of a run from the start.
+		expect(far.indexOf('-ss')).toBeLessThan(far.indexOf('-i'));
+		expect(at('-ss', far)).toBe('48.048');
+		expect(at('-output_ts_offset', far)).toBe('48.048');
+		expect(at('-start_number', far)).toBe('12');
+		expect(at('-force_key_frames', far)).toBe('expr:gte(t+48.048+0.0005,(n_forced+13)*4)');
+		// At its own size, an even one, nothing is scaled; an odd one is made even.
+		const own = convert.pictureArgs({ ...picture, height: 1080 }, 0, 0);
+		expect(at('-vf', own)).toBe('format=yuv420p');
+		expect(at('-maxrate', own)).toBe('6M');
+		expect(
+			at('-vf', convert.pictureArgs({ ...picture, width: 853, own: 479, height: 479 }, 0, 0))
+		).toBe('scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2,format=yuv420p');
+	});
+
+	it('trials an encoder on the copy’s own picture arguments, into nothing', () => {
+		const args = convert.trialArgs('h264_vaapi');
+		expect(args.slice(0, 5)).toEqual([
+			'-nostdin',
+			'-v',
+			'error',
+			'-vaapi_device',
+			'/dev/dri/renderD128'
+		]);
+		expect(args.slice(args.indexOf('-i') - 2, args.indexOf('-i') + 2)).toEqual([
+			'-f',
+			'lavfi',
+			'-i',
+			'testsrc2=s=1280x720:r=24:d=1'
+		]);
+		expect(args).toContain('h264_vaapi');
+		expect(args.slice(-4)).toEqual(['-an', '-f', 'null', '-']);
 	});
 
 	it('encodes a converted track with the native AAC encoder, at 64 kb/s a channel, 5.1 at most', () => {

@@ -23,6 +23,8 @@ import {
 	MOST_CHANNELS,
 	type ProbedStream
 } from './repack.ts';
+import { pictureHeights } from './convert.ts';
+import { HIGH_42 } from '../encoders.ts';
 import type { FileHolds, Sprite } from '../../library/player.ts';
 import {
 	chaptersOf,
@@ -546,6 +548,7 @@ async function fileTracks(path: string): Promise<{
 	audio: string[];
 	subtitles: string[];
 	height: number | null;
+	width: number | null;
 	codecs: FileCodecs | null;
 }> {
 	// Kept with no ffmpeg (a tab): its subtitles are beside it, by name.
@@ -554,6 +557,7 @@ async function fileTracks(path: string): Promise<{
 			audio: [],
 			subtitles: sidecarsOf(path, namesBeside(path)).map((t) => t.lang),
 			height: null,
+			width: null,
 			codecs: null
 		};
 	const out = await new Promise<string>((ok) => {
@@ -589,6 +593,7 @@ async function fileTracks(path: string): Promise<{
 			streams.filter((s) => s.codec_type === 'subtitle').map((s) => s.tags?.language ?? '')
 		),
 		height: video?.height ?? null,
+		width: video?.width ?? null,
 		// No picture read, nothing to decide on: the file plays as it is.
 		codecs: video
 			? {
@@ -602,6 +607,43 @@ async function fileTracks(path: string): Promise<{
 						}))
 				}
 			: null
+	};
+}
+
+/**
+ * What the file holds, with each track's copies written by the server; and
+ * the heights its picture can be converted at, each with its tracks' copies
+ * at that height and the codec the device is asked about (doc/ANIME.md, "A
+ * picture the device cannot take"). Named without asking whether this ffmpeg
+ * has an H.264 encoder: the answer starts nothing, and the playlist's ask
+ * finds out (a 502 where it has none, which the player takes as a copy that
+ * failed).
+ */
+function holdsOf(
+	entryId: number,
+	codecs: FileCodecs,
+	width: number | null,
+	height: number | null
+): FileHolds {
+	const copyOf = (channels: number | null, i: number, picture: number | null) =>
+		channels !== null && channels > MOST_CHANNELS ? null : copyRoute(entryId, i, 'copy', picture);
+	const pictures = pictureHeights(width, height).map((h) => ({
+		height: h,
+		codec: HIGH_42,
+		audio: codecs.audio.map((a, i) => ({
+			copy: copyOf(a.channels, i, h),
+			aac: copyRoute(entryId, i, 'aac', h)
+		}))
+	}));
+	return {
+		type: codecs.type,
+		video: codecs.video,
+		audio: codecs.audio.map((a, i) => ({
+			...a,
+			copy: copyOf(a.channels, i, null),
+			aac: copyRoute(entryId, i, 'aac')
+		})),
+		...(pictures.length ? { pictures } : {})
 	};
 }
 
@@ -631,22 +673,7 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 					? t.audio.map((lang, i) => ({ lang, src: i === 0 ? src : copyRoute(entryId, i) }))
 					: [],
 				...(switches ? { fileTrack: 0 } : {}),
-				...(t.codecs
-					? {
-							holds: {
-								type: t.codecs.type,
-								video: t.codecs.video,
-								audio: t.codecs.audio.map((a, i) => ({
-									...a,
-									copy:
-										a.channels !== null && a.channels > MOST_CHANNELS
-											? null
-											: copyRoute(entryId, i),
-									aac: copyRoute(entryId, i, 'aac')
-								}))
-							}
-						}
-					: {}),
+				...(t.codecs ? { holds: holdsOf(entryId, t.codecs, t.width, t.height) } : {}),
 				subtitles: t.subtitles.map((lang, i) => ({
 					lang,
 					src: `/api/anime/file/${entryId}/subtitle/${i}`

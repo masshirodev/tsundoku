@@ -747,11 +747,23 @@ export function startTracks(o: {
  * about them, null where they cannot be named exactly, and each audio
  * track's two copies, written by the server: [copy] the plain one (null where
  * none can carry the track), [aac] the one with its sound encoded to AAC.
+ * [pictures]: the heights its picture can be converted at, best first, each
+ * with the codec the converted picture is asked as and each track's two
+ * copies at that height (doc/ANIME.md, "A picture the device cannot take");
+ * absent where the server cannot convert it.
  */
 export type FileHolds = {
 	type: string | null;
 	video: string | null;
 	audio: { codec: string | null; channels: number | null; copy: string | null; aac: string }[];
+	pictures?: ConvertedPicture[];
+};
+
+/** One height a file's picture is converted at: its codec, and each audio track's copies at it. */
+export type ConvertedPicture = {
+	height: number;
+	codec: string;
+	audio: { copy: string | null; aac: string }[];
 };
 
 /**
@@ -760,12 +772,14 @@ export type FileHolds = {
  * picture and each track in its own container (`canPlayType`, which predicted
  * every Matroska's fate where it was measured: "" exactly where the file
  * played silent or without a picture); [copy] the same codecs in fMP4 through
- * MediaSource (`isTypeSupported`, what hls.js asks), and [aac] whether AAC-LC
- * is taken there. A track whose codec could not be named is null: unknown.
+ * MediaSource (`isTypeSupported`, what hls.js asks), [aac] whether AAC-LC
+ * is taken there, and [picture] whether the converted picture is, asked only
+ * where the file has one (`FileHolds.pictures`). A track whose codec could
+ * not be named is null: unknown.
  */
 export type Decodes = {
 	file: { video: boolean; audio: (boolean | null)[] };
-	copy: { video: boolean; audio: (boolean | null)[]; aac: boolean };
+	copy: { video: boolean; audio: (boolean | null)[]; aac: boolean; picture?: boolean };
 };
 
 /** AAC-LC, the sound a converted copy carries (`aacRate` in the server's repack.ts). */
@@ -792,7 +806,10 @@ export function deviceDecodes(
 		copy: {
 			video: ask.mse(`video/mp4; codecs="${h.video}"`),
 			audio: h.audio.map((a) => (a.codec ? inCopy(a.codec) : null)),
-			aac: inCopy(AAC_LC)
+			aac: inCopy(AAC_LC),
+			...(h.pictures?.length
+				? { picture: ask.mse(`video/mp4; codecs="${h.pictures[0].codec}"`) }
+				: {})
 		}
 	};
 }
@@ -801,15 +818,17 @@ export function deviceDecodes(
  * How a quality plays: what `whatPlays` says, and the verdict that led there,
  * cheapest first: `file` the file as it is (or a stream, as it is), `copy`
  * a track's plain copy, `aac` its copy with the sound encoded to AAC, and
- * `picture`, a file whose picture this device cannot take in a copy either,
- * which plays as it did before anything was asked (its picture converted is
- * not built).
+ * `picture`, a file whose picture this device cannot take in a copy either:
+ * it plays from a copy with its picture converted to H.264 where the server
+ * offers one and the device takes it ([encoded], the height it is converted
+ * at), else as it did before anything was asked.
  */
 export type Plays = {
 	src: string;
 	hls: boolean;
 	heard: string | null;
 	verdict: 'file' | 'copy' | 'aac' | 'picture';
+	encoded?: number;
 };
 
 /**
@@ -829,7 +848,9 @@ export type Plays = {
  * else that track's plain copy, where MediaSource takes both codecs in fMP4
  * (a container the browser refuses, and any track but the first); else its
  * copy with the sound encoded to AAC. A copy MediaSource cannot take the
- * picture of is `picture`: the rule as it was.
+ * picture of is `picture`: the copy with the picture converted, at the best
+ * height offered, its sound copied where MediaSource takes it and encoded to
+ * AAC where not; with none offered or taken, the rule as it was.
  */
 export function playsAs(
 	q: {
@@ -875,7 +896,15 @@ export function playsAs(
 		return base();
 	if (t === (q.fileTrack ?? 0) && decodes.file.video && fileTakes)
 		return { src: q.src, hls: false, heard, verdict: 'file' };
-	if (!decodes.copy.video) return { ...base(), verdict: 'picture' };
+	if (!decodes.copy.video) {
+		const p = decodes.copy.picture ? h.pictures?.[0] : undefined;
+		const at = p?.audio[t];
+		if (p && at && at.copy && copyTakes)
+			return { src: at.copy, hls: true, heard, verdict: 'picture', encoded: p.height };
+		if (p && at && decodes.copy.aac)
+			return { src: at.aac, hls: true, heard, verdict: 'picture', encoded: p.height };
+		return { ...base(), verdict: 'picture' };
+	}
 	if (track.copy && copyTakes) return { src: track.copy, hls: true, heard, verdict: 'copy' };
 	if (decodes.copy.aac) return { src: track.aac, hls: true, heard, verdict: 'aac' };
 	return base();
@@ -883,18 +912,20 @@ export function playsAs(
 
 /**
  * What plays for a quality and the audio track chosen: the address to
- * attach, whether hls.js plays it, and the track heard, which the bar's label
- * and the AUDIO row name. `playsAs` without its verdict: the one rule, which
- * `attach`, a track switch and the label all ask.
+ * attach, whether hls.js plays it, the track heard, which the bar's label
+ * and the AUDIO row name, and [encoded] for a copy whose picture is
+ * converted (its height), which is slower to come than one copied. `playsAs`
+ * without its verdict: the one rule, which `attach`, a track switch and the
+ * label all ask.
  */
 export function whatPlays(
 	q: Parameters<typeof playsAs>[0],
 	chosen: string | null,
 	copies: boolean,
 	decodes: Decodes | null = null
-): { src: string; hls: boolean; heard: string | null } {
-	const { src, hls, heard } = playsAs(q, chosen, copies, decodes);
-	return { src, hls, heard };
+): { src: string; hls: boolean; heard: string | null; encoded?: number } {
+	const { src, hls, heard, encoded } = playsAs(q, chosen, copies, decodes);
+	return { src, hls, heard, ...(encoded !== undefined ? { encoded } : {}) };
 }
 
 /** The device's language as the sheet names tracks: `en-GB` is EN. */

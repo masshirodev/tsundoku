@@ -785,6 +785,133 @@ describe('how a downloaded file plays on this device', () => {
 		}
 	});
 
+	it('plays a picture no copy takes from its copy with the picture converted, at the best height offered', () => {
+		const pat = (n: number, h: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=${h}`;
+		const ladder = (h: number) => ({
+			height: h,
+			codec: 'avc1.64002A',
+			audio: [
+				{ copy: pat(0, h), aac: pat(0, h, true) },
+				{ copy: pat(1, h), aac: pat(1, h, true) }
+			]
+		});
+		const offered = { ...marked, holds: { ...holds, pictures: [ladder(1080), ladder(720)] } };
+		const oneOffered = {
+			...lone,
+			holds: { ...lone.holds, pictures: [{ ...ladder(1080), audio: [ladder(1080).audio[0]] }] }
+		};
+		/** HEVC in Chromium: no copy of the picture taken; [picture] the converted one. */
+		const hevc = (copyAudio: (boolean | null)[], picture = true, aac = true): Decodes => ({
+			file: { video: false, audio: copyAudio.map(() => false) },
+			copy: { video: false, audio: copyAudio, aac, picture }
+		});
+		const encoded = (src: string, heard: string | null = 'JA'): Plays => ({
+			src,
+			hls: true,
+			heard,
+			verdict: 'picture',
+			encoded: 1080
+		});
+		const rows: [
+			string,
+			Parameters<typeof playsAs>[0],
+			string | null,
+			boolean,
+			Decodes | null,
+			Plays
+		][] = [
+			[
+				'its own track, AC-3 refused',
+				offered,
+				'JA',
+				true,
+				hevc([false, true]),
+				encoded(pat(0, 1080, true))
+			],
+			[
+				'its own track, taken in a copy',
+				offered,
+				'JA',
+				true,
+				hevc([true, true]),
+				encoded(pat(0, 1080))
+			],
+			['another track', offered, 'EN', true, hevc([false, true]), encoded(pat(1, 1080), 'EN')],
+			['no choice', offered, null, true, hevc([false, true]), encoded(pat(0, 1080, true))],
+			['one track', oneOffered, null, true, hevc([false]), encoded(pat(0, 1080, true), null)],
+			// The converted picture refused too, or nothing to carry the sound: as it was.
+			[
+				'the converted picture refused',
+				offered,
+				'JA',
+				true,
+				hevc([false, true], false),
+				plays(FILE, 'picture')
+			],
+			[
+				'no AAC, AC-3 refused',
+				offered,
+				'JA',
+				true,
+				hevc([false, true], true, false),
+				plays(FILE, 'picture')
+			],
+			['none offered', marked, 'JA', true, hevc([false, true]), plays(FILE, 'picture')],
+			// Offline, or once a copy failed: the file at its own address, as before.
+			['offline', offered, 'JA', false, hevc([false, true]), plays(FILE, 'file')],
+			['offline, another track', offered, 'EN', false, hevc([false, true]), plays(FILE, 'file')],
+			// A picture the device takes in a copy never converts: the plain copy wins.
+			[
+				'a copy takes the picture',
+				offered,
+				'JA',
+				true,
+				device([false, [false, true]], [true, [false, true]]),
+				plays(at(0, true), 'aac')
+			],
+			[
+				'the file plays as it is',
+				offered,
+				'JA',
+				true,
+				device([true, [true, true]], [true, [true, true]]),
+				plays(FILE, 'file')
+			]
+		];
+		for (const [name, q, chosen, copies, decodes, want] of rows) {
+			expect(playsAs(q, chosen, copies, decodes), name).toEqual(want);
+			const { src, hls, heard, encoded } = want;
+			expect(whatPlays(q, chosen, copies, decodes), name).toEqual({
+				src,
+				hls,
+				heard,
+				...(encoded !== undefined ? { encoded } : {})
+			});
+		}
+	});
+
+	it('asks MediaSource the converted picture’s codec only where the file offers one', () => {
+		const asked: string[] = [];
+		const d = deviceDecodes(
+			{
+				...holds,
+				video: 'hvc1.1.6.L93.B0',
+				pictures: [{ height: 1080, codec: 'avc1.64002A', audio: [] }]
+			},
+			{
+				canPlay: (t) => (asked.push(`file ${t}`), false),
+				mse: (t) => (asked.push(`mse ${t}`), t.includes('avc1'))
+			}
+		);
+		expect(d?.copy).toMatchObject({ video: false, picture: true });
+		expect(asked.at(-1)).toBe('mse video/mp4; codecs="avc1.64002A"');
+		expect(asked.filter((a) => a.includes('avc1'))).toHaveLength(1);
+		expect('picture' in deviceDecodes(holds, { canPlay: () => true, mse: () => true })!.copy).toBe(
+			false
+		);
+	});
+
 	it('leaves a stream as it is, whatever the device says', () => {
 		const stream = { ...marked, kind: 'hls' as const, src: '/api/anime/media/master' };
 		expect(playsAs(stream, 'JA', true, noAc3)).toEqual({

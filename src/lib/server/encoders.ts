@@ -104,8 +104,14 @@ export type H264Flags = {
 	 */
 	string: string;
 };
-/** High at level 4.2: 1080p at 60 frames a second fits it, and every lower size. */
-const HIGH_42 = 'avc1.64002A';
+/**
+ * High at level 4.2: 1080p at 60 frames a second fits it, and every lower
+ * size. The codec a converted copy's picture is asked as, whatever encoder
+ * writes it: the most any set here asks of a decoder. OpenH264's Constrained Baseline is a part of it, so
+ * a device that takes this takes every encoder's; the device is asked before
+ * any encoder is picked (`FileHolds.pictures`), never after.
+ */
+export const HIGH_42 = 'avc1.64002A';
 const high = ['-profile:v', 'high', '-level', '4.2'];
 export const H264_FLAGS: Record<H264, H264Flags> = {
 	/** The best software encoder at a size, where a distro's build has it; the copy's speed was measured with it. */

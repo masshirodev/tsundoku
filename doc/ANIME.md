@@ -1422,6 +1422,85 @@ pure parts in `src/lib/library/anime-files.ts`).
     Firefox plays it). A plain and a converted copy of one track are two
     copies, each with its own ffmpeg, folder and names, and never answer
     for each other; any other `sound` is a 404 before anything starts.
+  - **A picture the device cannot take** (`?picture=<height>` on the
+    track's address, with or without `sound=aac`, its pieces named
+    `<version>[.aac].p<height>[.<holder>].<n>.m4s`; `convert.ts`, and the
+    runs in `repack.ts`): a copy of the track whose picture is encoded to
+    H.264, 8-bit 4:2:0 (`yuv420p`) whatever the source, High profile at level
+    4.2. Not the source's depth: a Main 10 picture encoded at 10 bits is
+    High 10, which Firefox's MediaSource refuses (Chromium takes it:
+    measured), and 8-bit is what both take. The answer names it under
+    `holds.pictures`: each height offered, best first (the file's own where
+    it fits 1920x1080, else 1080, then 720 and 480 below it, `pictureHeights`;
+    a 320x180 file is offered at 180 alone), the codec the device is asked
+    about (`avc1.64002A`, whatever encoder writes it: the most any of them
+    asks of a decoder), and each track's two copies at that height. The
+    answer names them without asking whether this ffmpeg has an encoder: it
+    starts no ffmpeg at all, a listing or a trial included
+    (`tests/anime-repack-db.spec.ts` counts them). The playlist's ask finds
+    out, once per binary (`playerH264` in `src/lib/server/encoders.ts`: a
+    graphics card whose trial passed, else libx264, else libopenh264), and
+    answers **502** where there is none, the status a player already takes
+    as a copy that failed: the file plays at the same second. A height the
+    file is not offered at, or written any other way, is a 404 with nothing
+    started.
+    - **Its pieces are its own**, not the file's: key frames are forced on a
+      4 s grid, the first frame at or past each n × 4 s, and nowhere else
+      (`-g 100000 -sc_threshold 0`), and ffmpeg cuts at each one
+      (`-hls_time 1`). So the playlist is written whole from the start, from
+      every frame's time (`gridOf`: `cutsOf` over every frame taken as a key
+      frame, in the order they are shown), and the cases hold it against the
+      playlist ffmpeg writes itself to the millisecond, on 23.976 fps where a
+      piece is 96 frames or 95.
+    - **Runs, not one ffmpeg.** Encoding is slower than a copy by far (a
+      1080p picture about 10 times real time here: 20:00 from 0 took 133.8 s
+      for VP9 and 247.4 s tone-mapped), so a far second is never waited for
+      from the start. The copy is written by runs, each an ffmpeg into a
+      folder of its own (`r1`, `r2`, …, under the copy's), started at the
+      piece asked: `-ss` before the input, `-output_ts_offset` to keep the
+      clock of a run from 0, `-avoid_negative_ts disabled`,
+      `movflags=+frag_discont` and `-start_number`. With those flags a run
+      from any piece writes the same init byte for byte and the same picture
+      times as a run from 0 (measured; without them the HLS muxer rebases
+      each run to 0, and `-copyts` makes the restarted run's first piece
+      24 s long), so one init serves every run, read once from the first
+      run's first piece and kept; a later run whose init differs fails the
+      copy rather than serve a piece under an init it was not written for.
+      The playlist's ask starts nothing; the first piece asked starts the
+      first run, where it is asked (hls.js asks the init first, which starts
+      a run at 0, and a first piece far from it then restarts at once: a
+      restart's first piece comes in 0.3 to 1.2 s, measured).
+    - **What a piece asked gets** (`serveConverted`): a piece any run wrote
+      is answered from disk, so a seek back starts nothing; a piece a running
+      run will reach soon is waited for, up to 8 s, as a plain copy's is
+      ("soon": what that run writes in 8 s, by its own speed once it has
+      written two pieces, else 8 pieces); anything else starts a run there.
+      A killed run is no failure: its pieces stay and are served. A run that
+      reaches a piece another already wrote stops, the rest being written.
+    - **Two players on one copy, far apart**, each keep a run of their own: a
+      run is the asker's to restart only while nobody else reads from it, so
+      a tab at minute 2 and a tab seeking to minute 40 never restart each
+      other. A player reading what a run wrote ahead of it holds that run;
+      one asking where another's run writes shares it.
+    - **At most two encodes run at once** on the workstation, over every copy
+      (`MOST_ENCODES`), each with a quarter of its cores (`threadsEach`: 5
+      threads on this 20-core box, where two at once wrote a 1080p picture at
+      4.5 and 4.8 times real time, against 7.5 alone at 5 threads), since the
+      owner's own install shares the box (the MP4 export runs one at a time).
+      A third asker waits up to 8 s for one, then is answered 503; a run
+      nobody read from for 8 s (a player gone without a word, or paused with
+      its buffer full) is given to the next asker, its pieces kept.
+    - **Letting go** stops by its child the run only the leaving player read
+      from, and the whole copy with its last holder (`letGo` matches the
+      height too: a let-go of another mode's copy changes nothing). A run
+      nobody read from in two minutes gives its encode back (`IDLE_MS`).
+    - **An encode slower than the picture plays never catches up**, so a
+      converted copy's 503 is a stall to the player, unlike a plain one's: a
+      restart's first piece comes in about a second, and a piece not written
+      8 s after it was asked is an encode below real time. The stall clock
+      runs (15 s), and its end leaves the copy for the file at the same
+      second, as a copy that failed does, never the server failover: the
+      download is right here.
   - **The copy** is the picture stream-copied with that one track into fMP4
     HLS pieces, nothing encoded (`copyArgs`), made by one ffmpeg when its
     playlist is first asked for. The playlist is tsundoku's own, written
@@ -1440,10 +1519,14 @@ pure parts in `src/lib/library/anime-files.ts`).
     file route's `etag`: a piece of the file as it was is a 404 for the file
     there is now. At most three copies keep pieces (`KEPT_COPIES`; a copy is
     about the file's size, so three is two tabs on two tracks and one more),
-    the least recently asked going first. The three count copies of either
-    sound, and three still holds: a copy is about its picture's size in
-    either mode (the sound, AAC at 384k at most, is a small part of it), and
-    a player plays one copy at a time.
+    the least recently asked going first. The three count copies of every
+    sound and picture, and three still holds: a copy is about its picture's
+    size in either sound mode (the sound, AAC at 384k at most, is a small
+    part of it), a converted picture's is bounded by its rate (6 Mb/s at
+    1080, 3 at 720, 1.5 at 480: at most 1.1 GB, 540 MB and 270 MB for 24
+    minutes, less than most files it stands for), a player plays one copy
+    at a time, and the encoders a converted copy holds are bounded on their
+    own (two at once, above).
   - **When its ffmpeg stops**, always by the child the server holds: when
     the last player holding it lets go (below); when no piece of it was asked
     for in two minutes (`IDLE_MS`, the backstop for a player that could not
@@ -1534,8 +1617,12 @@ pure parts in `src/lib/library/anime-files.ts`).
       the track is past 5.1 and lists no plain copy.
     - **`picture`**, a file whose picture no copy can carry here (HEVC in
       Chromium, which MediaSource refuses and whose Matroska plays the sound
-      with no picture): it plays as it did before the device was asked, and
-      a copy of its picture converted is not built.
+      with no picture): it plays from the copy with its picture converted
+      ("A picture the device cannot take"), its sound copied where
+      MediaSource takes it and converted to AAC where not, where the answer
+      offers one and MediaSource takes its codec. Without one (no height
+      offered, the converted codec refused, no AAC for a sound that needs
+      it) it plays as it did before the device was asked.
 
     The rule is as it was, and the file plays as it always has, where a codec or
     the container could not be named, where the answer says nothing (a tab,
@@ -1985,10 +2072,39 @@ the fixture clip).
   To check: on an Android TV, turn on Accessibility > Captions with a yellow
   text style, open an episode with subtitles, and confirm only one line
   shows.
-- **A downloaded file whose picture a browser cannot decode plays as it
-  did**: its picture is never converted (the `picture` verdict), so an HEVC
-  file in Chromium plays its sound with no picture, as it always has.
-  Neither is a graphics card used, nor any encoder but the native AAC one.
+- **A converted picture's speed, measured here** (libx264 `veryfast`,
+  `-threads 10`, ffmpeg 9.0.2, a 1080p test pattern with light grain, times
+  real time between the 3rd and the 20th piece; the first piece from a cold
+  start 0.3 to 0.7 s, from 20:00 the same):
+
+  | source                              | 1080  | 720   | 480   |
+  | ----------------------------------- | ----- | ----- | ----- |
+  | HEVC Main 10                        | 9.9x  | 17.2x | 26.9x |
+  | H.264 High                          | 10.5x | 18.0x | 23.9x |
+  | VP9                                 | 8.8x  | 14.5x | 19.4x |
+  | HEVC Main 10 HDR, tone-mapped       | 5.1x  | 9.2x  | 13.5x |
+  | HEVC Main 10, a PGS track burned in | 8.8x  | 10.2x | 12.1x |
+
+  Real film grain is harder than a test pattern, and two encodes at once
+  share the box (4.5 to 4.8 times at 5 threads each). A box several times
+  slower than this one meets the stall clock at 1080p.
+
+- **No graphics card has encoded a converted copy**: every hardware
+  encoder's arguments (`H264_FLAGS` in `src/lib/server/encoders.ts`) are
+  unrun on real hardware. On this box each one listed failed its trial
+  (no device under WSL2), and libx264 encoded every copy here.
+- **The release's ffmpeg, and Windows' and macOS', were not run**: whether
+  the build the install pins has libx264 or only libopenh264, and what
+  Media Foundation (`h264_mf`) and VideoToolbox (`h264_videotoolbox`) make
+  of their sets, is unchecked. Without libx264 and a card, libopenh264's
+  Constrained Baseline at the same rate is a softer picture.
+- **An HDR picture is converted without a tone-map**: its colours come out
+  flat and pale, as 8-bit SDR read as if it were.
+- **A restart shifts a converted copy's sound a little**: each run's AAC
+  starts one frame early (its priming), so across a restart the sound's
+  frames are 10.7 to 12 ms off the first run's grid; a copied sound's first
+  piece in a restarted run starts at the packet the seek lands on, up to
+  1.8 s before its picture, overlapping the piece before it.
 - **Offline, a sound the device cannot decode plays silent**: the device
   keeps the file alone, and only the workstation makes a converted copy.
 - **The device's answers under test are Chromium's alone**: the browse

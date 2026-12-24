@@ -1106,6 +1106,8 @@
 	 * stream holds nothing.
 	 */
 	let heldCopy: string | null = null;
+	/** Whether the last attach plays a copy whose picture is encoded: a stall on it leaves it for the file. */
+	let attachedEncoded = false;
 	/** Lets go of [held] on the workstation: kept alive past the page, whose answer nobody waits for. */
 	const letGo = (held: string) =>
 		void fetch(held, { method: 'DELETE', keepalive: true }).catch(() => undefined);
@@ -1120,7 +1122,10 @@
 		const q = quality;
 		const on = playsNow(q);
 		const src = on.src;
-		const copy = src !== q.src;
+		// A copy by what the rule says, not by its address: a file played
+		// through hls.js is one the workstation writes for this attach.
+		const copy = q.kind === 'file' && on.hls;
+		attachedEncoded = on.encoded !== undefined;
 		attachedQuality = q;
 		attachedSrc = src;
 		// Each attach holds its copy by an id of its own, which the workstation
@@ -1148,6 +1153,12 @@
 			 * (an ask is held 8 s at most, `PIECE_WAIT_MS`, and hls.js waits at
 			 * most 8 s before the next). hls.js's own tries bound it: once they run
 			 * out the error is fatal, and the file plays at the same second.
+			 *
+			 * A copy whose picture is encoded is not waited for so: a restart's
+			 * first piece comes in about a second (measured), so a piece still
+			 * not written after that is an encode slower than the picture plays,
+			 * which never catches up. Its 503s count as a stall, and the stall
+			 * leaves it for the file at the same second (the stall timer below).
 			 */
 			let writing = false;
 			const stillWriting = () => {
@@ -1160,7 +1171,7 @@
 			h.on(HlsClass.Events.FRAG_LOADED, () => (writing = false));
 			h.on(HlsClass.Events.ERROR, (_e, d) => {
 				if (hls !== h) return;
-				if (copy && !d.fatal && d.response?.code === 503) {
+				if (copy && !on.encoded && !d.fatal && d.response?.code === 503) {
 					writing = true;
 					stillWriting();
 					return;
@@ -1513,7 +1524,13 @@
 			onStall('reset');
 			const step = stallNext();
 			if (step && 'quality' in step) stepDown(step.quality);
-			else void fail();
+			else if (attachedEncoded) {
+				// An encode slower than the picture plays: the file, at the same
+				// second, as a copy that failed leaves it. Not `fail()`: the
+				// download is right here, and the server list moves on from it.
+				copyRefused = true;
+				void attach(position());
+			} else void fail();
 		}, 500);
 	}
 

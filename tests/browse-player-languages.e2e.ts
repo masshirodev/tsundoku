@@ -1096,11 +1096,19 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			expect(ffmpegsOf(pid)).toEqual([]);
 		});
 
-		/** The copies' playlists asked for of [id] (GETs: a let-go is a DELETE), each as its track and sound. */
+		/**
+		 * The copies' playlists asked for of [id] (GETs: a let-go is a DELETE),
+		 * each as its track and sound, and the height its picture is converted
+		 * at where it is: a picture this browser takes is never converted.
+		 */
 		const listsAsked = (asked: URL[], id: number) =>
 			asked
 				.filter((u) => /\/audio\/\d+$/.test(u.pathname) && u.pathname.includes(`/file/${id}/`))
-				.map((u) => `${u.pathname.split('/').at(-1)} ${u.searchParams.get('sound') ?? 'copy'}`);
+				.map(
+					(u) =>
+						`${u.pathname.split('/').at(-1)} ${u.searchParams.get('sound') ?? 'copy'}` +
+						(u.searchParams.has('picture') ? ` p${u.searchParams.get('picture')}` : '')
+				);
 		const choose = async (page: Page, v: string) => {
 			const put = await page.request.post(`${base}/api/anime/series/${held}/choice`, {
 				data: { what: 'audio', v }
@@ -1321,6 +1329,316 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			await expect.poll(() => writing.filter(alive), { timeout: 5_000 }).toEqual([]);
 			await expect.poll(() => foldersOf(long), { timeout: 5_000 }).toEqual([]);
 			expect(ffmpegsOf(pid)).toEqual([]);
+		});
+
+		test.describe('a picture the browser cannot take, through its copy with the picture converted', () => {
+			let hevc = 0;
+			let pictureSeries = 0;
+			let pid = 0;
+
+			test.beforeAll(async () => {
+				test.setTimeout(240_000);
+				const parts = join(work, 'parts');
+				const own = join(work, 'library', 'anime', 'Converted Picture');
+				mkdirSync(own, { recursive: true });
+				const ffmpeg = (...args: string[]) =>
+					execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y', ...args]);
+				// HEVC 8-bit at 720p, which this Chromium takes neither in Matroska nor
+				// in MediaSource: 30 s encoded, then copied forty times over, so the
+				// encode is still far behind when the player seeks.
+				ffmpeg(
+					...['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=30'],
+					...['-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
+					...['-x265-params', 'log-level=error:keyint=48', join(parts, 'hevc.mkv')]
+				);
+				ffmpeg(
+					...['-stream_loop', '39', '-i', join(parts, 'hevc.mkv')],
+					...['-c', 'copy', join(parts, 'hevc-long.mkv')]
+				);
+				ffmpeg(
+					...['-f', 'lavfi', '-i', 'sine=frequency=660:duration=1200'],
+					...['-c:a', 'libopus', join(parts, 'long-en.webm')]
+				);
+				const site: Server = httpServer((req, res) => {
+					const p = join(parts, (req.url ?? '/').slice(1));
+					if (!/^\/[a-z0-9-]+\.(webm|mka|mkv)$/.test(req.url ?? '') || !existsSync(p))
+						return res.writeHead(404).end();
+					res.writeHead(200, { 'content-length': statSync(p).size });
+					createReadStream(p).pipe(res);
+				});
+				await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
+				const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+				try {
+					await new Promise<void>((ok, no) => {
+						const p = spawn(
+							'ffmpeg',
+							muxArgs({
+								video: `${from}/hevc-long.mkv`,
+								videoKind: 'file',
+								audio: [
+									{ url: `${from}/long-ac3.mka`, lang: 'Japanese' },
+									{ url: `${from}/long-en.webm`, lang: 'English' }
+								],
+								subtitles: [],
+								header: 'X-Made-Up: 1',
+								out: join(own, 'hevc.mkv'),
+								title: 'hevc.mkv',
+								hlsReader: []
+							}),
+							{ stdio: 'ignore' }
+						);
+						p.once('error', no);
+						p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux hevc: ${code}`))));
+					});
+				} finally {
+					site.closeAllConnections();
+					await new Promise((ok) => site.close(ok));
+				}
+				const db = new Database(join(work, 'library.sqlite'));
+				try {
+					const root = (
+						db.prepare(`SELECT id FROM roots WHERE name = 'Made'`).get() as { id: number }
+					).id;
+					pictureSeries = Number(
+						db
+							.prepare(
+								`INSERT INTO series (root_id, title, kind, hue, added_at, path, origin_key, source)
+								VALUES (?, 'Converted Picture', 'anime', 280, ?, ?, 'aniyomi:7000:/show/converted-picture', 'Made Up Source')`
+							)
+							.run(root, Date.now(), own).lastInsertRowid
+					);
+					hevc = Number(
+						db
+							.prepare(
+								`INSERT INTO entries (series_id, position, label, title, added_at, available, file, source_url, season, episode_number, duration_s)
+								VALUES (?, 1, 'Ep. 1', '', 0, 1, 'hevc.mkv', '/ep/converted-picture/1', 1, 1, 1200)`
+							)
+							.run(pictureSeries).lastInsertRowid
+					);
+				} finally {
+					db.close();
+				}
+				pid = preview!.pid!;
+			});
+
+			/**
+			 * Each case starts on JA with no ffmpeg of the preview running (the last
+			 * case's player let go when its page left), and leaves the same way.
+			 */
+			test.beforeEach(async ({ page }) => {
+				const put = await page.request.post(`${base}/api/anime/series/${pictureSeries}/choice`, {
+					data: { what: 'audio', v: 'JA' }
+				});
+				expect(put.ok()).toBe(true);
+				await expect.poll(writers, { timeout: 20_000 }).toEqual([]);
+			});
+			test.afterEach(async ({ page }) => {
+				await page.goto('about:blank');
+				await expect.poll(writers, { timeout: 10_000 }).toEqual([]);
+			});
+
+			/** The picture the element draws: its width, 0 where it decodes none. */
+			const drawn = (page: Page) =>
+				page.evaluate(() => document.querySelector<HTMLVideoElement>('.player video')!.videoWidth);
+			async function playingAt(page: Page) {
+				await expect(player(page).locator('.cells .grow')).toContainText('720P', {
+					timeout: 30_000
+				});
+				await expect
+					.poll(async () => (await state(page)).ready, { timeout: 60_000 })
+					.toBeGreaterThanOrEqual(3);
+			}
+			/** The ffmpeg children of the preview: one per run of a copy now writing. */
+			const writers = () => ffmpegsOf(pid).sort();
+
+			test('plays from its copy with the picture converted, never the file, and the tone of its track', async ({
+				page
+			}) => {
+				test.setTimeout(120_000);
+				const asked: URL[] = [];
+				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+				await page.goto(`/read/${hevc}`);
+				await playingAt(page);
+				await press(page);
+				expect((await state(page)).src).toMatch(/^blob:/);
+				// AC-3 is not taken in a copy either: the picture converted, the sound to AAC.
+				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720']);
+				expect(asked.filter((u) => u.pathname === `/api/anime/file/${hevc}`)).toEqual([]);
+				expect(await drawn(page)).toBeGreaterThan(0);
+				await expect(player(page).locator('.cells .grow')).toContainText('JA');
+				expect(tone(await heard(page))).toBe('JA');
+				const from = (await state(page)).at;
+				await expect.poll(async () => (await state(page)).at).toBeGreaterThan(from + 1);
+			});
+
+			test('seeks far past what is written by a run started there, and back to a written piece starting nothing', async ({
+				page
+			}) => {
+				test.setTimeout(150_000);
+				await page.goto(`/read/${hevc}`);
+				await playingAt(page);
+				await press(page);
+				const before = writers();
+				expect(before).toHaveLength(1);
+				// Fifteen minutes in: far past what one encode wrote in these seconds.
+				const where = await seekTo(page, 900);
+				expect(where - 900).toBeGreaterThanOrEqual(-0.25);
+				expect(where - 900).toBeLessThan(1);
+				await expect.poll(writers, { timeout: 15_000 }).not.toEqual(before);
+				const after = writers();
+				expect(after).toHaveLength(1);
+				expect(before.filter(alive)).toEqual([]);
+				await expect
+					.poll(async () => (await state(page)).ready, { timeout: 30_000 })
+					.toBeGreaterThanOrEqual(2);
+				expect(await drawn(page)).toBeGreaterThan(0);
+				// Back to the start, written before the seek: served from disk.
+				const back = await seekTo(page, 2);
+				expect(back - 2).toBeGreaterThanOrEqual(-0.25);
+				expect(back - 2).toBeLessThan(1);
+				await expect
+					.poll(async () => (await state(page)).ready, { timeout: 15_000 })
+					.toBeGreaterThanOrEqual(2);
+				expect(writers()).toEqual(after);
+			});
+
+			test('switches from the AC-3 track to the Opus one and back at the same second, the tone changing', async ({
+				page
+			}) => {
+				test.setTimeout(150_000);
+				const asked: URL[] = [];
+				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+				await page.goto(`/read/${hevc}?t=300`);
+				await playingAt(page);
+				await press(page);
+				expect(tone(await heard(page))).toBe('JA');
+				const at = await seekTo(page, 310);
+				await landing(page);
+				await pick(page, 'English');
+				const there = await landed(page);
+				expect(there - at).toBeGreaterThanOrEqual(-0.25);
+				expect(there - at).toBeLessThan(1);
+				// Opus is taken in a copy: the picture converted, the sound as it is.
+				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720', '1 copy p720']);
+				await expect(player(page).locator('.cells .grow')).toContainText('EN');
+				expect(tone(await heard(page))).toBe('EN');
+				await page.evaluate(() =>
+					document.querySelector<HTMLVideoElement>('.player video')!.pause()
+				);
+				const back = (await state(page)).at;
+				await landing(page);
+				await pick(page, 'Japanese');
+				const again = await landed(page);
+				expect(again - back).toBeGreaterThanOrEqual(-0.25);
+				expect(again - back).toBeLessThan(1);
+				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720', '1 copy p720', '0 aac p720']);
+				expect(tone(await heard(page))).toBe('JA');
+			});
+
+			test('leaving mid-encode stops its ffmpeg and its pieces go, by the back link and by leaving the page', async ({
+				page
+			}) => {
+				test.setTimeout(120_000);
+				const playing = async () => {
+					await page.goto(`/read/${hevc}`);
+					await playingAt(page);
+					await press(page);
+					expect(writers()).toHaveLength(1);
+					expect(foldersOf(hevc)).toHaveLength(1);
+				};
+				await playing();
+				const first = writers();
+				await page.mouse.move(120, 120);
+				await page.mouse.move(640, 300);
+				await player(page).locator('header.top a.back').click();
+				await expect(page).toHaveURL(/\/series\//);
+				await expect.poll(() => first.filter(alive), { timeout: 5_000 }).toEqual([]);
+				await expect.poll(() => foldersOf(hevc), { timeout: 5_000 }).toEqual([]);
+				expect(writers()).toEqual([]);
+
+				await playing();
+				const second = writers();
+				await page.goto('about:blank');
+				await expect.poll(() => second.filter(alive), { timeout: 5_000 }).toEqual([]);
+				await expect.poll(() => foldersOf(hevc), { timeout: 5_000 }).toEqual([]);
+				expect(writers()).toEqual([]);
+			});
+
+			test('an encode slower than the picture plays leaves its copy for the file at the same second, never the source', async ({
+				page
+			}) => {
+				test.setTimeout(150_000);
+				const { STALL_S } = await import('../src/lib/library/player');
+				const asked: URL[] = [];
+				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+				// Every piece from 40 s on held 8 s and answered 503, as the server
+				// answers a piece an encode below real time has not reached: it never
+				// catches up. The pieces before it come as they are written.
+				let refused = 0;
+				await page.route(`**/api/anime/file/${hevc}/audio/0/*.p720.*.m4s`, async (route) => {
+					const n = Number(/\.(\d+)\.m4s$/.exec(route.request().url())![1]);
+					if (n < 10) return route.continue();
+					refused++;
+					await new Promise((ok) => setTimeout(ok, 8_000));
+					return route
+						.fulfill({
+							status: 503,
+							headers: { 'retry-after': '1', 'cache-control': 'no-store' },
+							body: 'not written yet'
+						})
+						.catch(() => undefined);
+				});
+				await page.goto(`/read/${hevc}?t=4`);
+				await playingAt(page);
+				await press(page);
+				expect((await state(page)).src).toMatch(/^blob:/);
+				await page.evaluate(() => {
+					document.querySelector<HTMLVideoElement>('.player video')!.currentTime = 60;
+				});
+				// The stall clock, then the file: the copy is not waited for as a plain one is.
+				await expect
+					.poll(async () => (await state(page)).src, { timeout: (STALL_S + 30) * 1000 })
+					.toBe(`${base}/api/anime/file/${hevc}`);
+				expect(refused).toBeGreaterThanOrEqual(1);
+				const at = (await state(page)).at;
+				expect(at).toBeGreaterThanOrEqual(59.9);
+				expect(at).toBeLessThan(61);
+				expect(
+					asked.filter(
+						(u) => u.pathname === `/api/anime/episode/${hevc}/videos` && u.searchParams.has('fresh')
+					)
+				).toEqual([]);
+				expect(listsAsked(asked, hevc)).toEqual(['0 aac p720']);
+			});
+
+			test('a second tab far from the first on the same copy: each its own run, and both play on', async ({
+				page,
+				context
+			}) => {
+				test.setTimeout(150_000);
+				await page.goto(`/read/${hevc}`);
+				await playingAt(page);
+				await press(page);
+				const other = await context.newPage();
+				await other.goto(`/read/${hevc}?t=900`);
+				await playingAt(other);
+				await press(other);
+				await expect.poll(writers, { timeout: 15_000 }).toHaveLength(2);
+				// One copy, two runs: neither restarts the other.
+				expect(foldersOf(hevc)).toHaveLength(1);
+				const runs = writers();
+				const [a, b] = [(await state(page)).at, (await state(other)).at];
+				expect(b).toBeGreaterThan(890);
+				await expect
+					.poll(async () => (await state(page)).at, { timeout: 20_000 })
+					.toBeGreaterThan(a + 4);
+				await expect
+					.poll(async () => (await state(other)).at, { timeout: 20_000 })
+					.toBeGreaterThan(b + 4);
+				expect(writers()).toEqual(runs);
+				await other.goto('about:blank');
+				await other.close();
+			});
 		});
 	});
 });
