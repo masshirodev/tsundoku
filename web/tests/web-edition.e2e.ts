@@ -128,6 +128,59 @@ test('static files stay static: the server answers only the app’s own requests
 	expect(api).toBe(404);
 });
 
+/**
+ * The app's own files are in the browser, so a screen never opened yet opens
+ * offline (copied from words.e2e.ts, whose helper this file must not import).
+ */
+const keptForOffline = (page: Page) =>
+	expect
+		.poll(
+			() =>
+				page.evaluate(async () => {
+					const own = (await (await fetch('/server/files.json')).json()) as string[];
+					for (const name of await caches.keys()) {
+						if (!name.startsWith('tsundoku-shell-')) continue;
+						const there = new Set(
+							(await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname)
+						);
+						if (own.every((f) => there.has(f))) return true;
+					}
+					return false;
+				}),
+			{ timeout: 120_000 }
+		)
+		.toBe(true);
+
+test('offline, a no-store read of the tab’s own server is answered by it, and the host’s version is not', async ({
+	page,
+	context
+}) => {
+	// No route in this file: while a context routes, Firefox sends the page's own
+	// requests past the service worker, and the case would pass or fail for that.
+	await open(page);
+	await keptForOffline(page);
+	await context.setOffline(true);
+	expect(await page.evaluate(() => navigator.onLine)).toBe(false);
+	/** The page's own fetch (web/keepalive.js over it), as a screen asks: its status, or that it was refused. */
+	const ask = (path: string, method = 'GET') =>
+		page.evaluate(
+			([p, m]) =>
+				fetch(p, { cache: 'no-store', method: m }).then(
+					(r) => r.status,
+					(e: Error) => `refused: ${e.name}`
+				),
+			[path, method] as const
+		);
+	// SAVE THIS LIBRARY's progress, for a save nobody made: the tab's server says so.
+	expect(await ask(`/api/library-file/${'0'.repeat(32)}?got=0`)).toBe(404);
+	expect(await ask(`/api/library-file/${'0'.repeat(32)}`, 'HEAD')).toBe(404);
+	// Updates are off in a tab, and the TV block is not drawn: answered all the same.
+	expect(await ask('/api/updates')).toBe(404);
+	expect(await ask('/settings/tv')).toBe(200);
+	// The build's version is the host's, and no-store keeps the HTTP cache from answering it.
+	expect(await ask('/_app/version.json')).toMatch(/^refused: /);
+});
+
 test('with no engine in the build, the tab says so and the library works without it', async ({
 	page
 }) => {

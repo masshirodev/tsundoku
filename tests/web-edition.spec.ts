@@ -694,9 +694,15 @@ describe('a page’s copy and its border, on a canvas stood in for', () => {
 	 * An OffscreenCanvas that really holds pixels, drawn nearest-neighbour, and
 	 * encodes through real sharp: as a browser, past 16383 px it hands back
 	 * PNG for a WebP. createImageBitmap decodes through real sharp, upright.
+	 * With a `cap`, a canvas of more pixels than that is refused where
+	 * Chromium refuses one past its limit, at `convertToBlob`, with an
+	 * IndexSizeError (doc/WEB-EDITION.md: it drew 16384 x 16384 and refused
+	 * 20000 x 20000), scaled down so the pixels stay few.
 	 */
-	function canvasBrowser() {
+	function canvasBrowser({ cap = Infinity }: { cap?: number } = {}) {
 		const encoded: string[] = [];
+		/** Every canvas made, as `w x h`. */
+		const made: string[] = [];
 		class Canvas implements Pixels {
 			data: Uint8ClampedArray;
 			constructor(
@@ -704,6 +710,7 @@ describe('a page’s copy and its border, on a canvas stood in for', () => {
 				public height: number
 			) {
 				this.data = new Uint8ClampedArray(width * height * 4);
+				made.push(`${width}x${height}`);
 			}
 			getContext() {
 				// The pixels this canvas holds, for the context to draw into.
@@ -745,6 +752,8 @@ describe('a page’s copy and its border, on a canvas stood in for', () => {
 				};
 			}
 			async convertToBlob({ type }: { type: string }) {
+				if (this.width * this.height > cap)
+					throw new DOMException('The canvas is too large.', 'IndexSizeError');
 				const webp = type === 'image/webp' && Math.max(this.width, this.height) <= 16383;
 				const raw = realSharp(Buffer.from(this.data), {
 					raw: { width: this.width, height: this.height, channels: 4 }
@@ -769,7 +778,7 @@ describe('a page’s copy and its border, on a canvas stood in for', () => {
 				close: () => {}
 			};
 		});
-		return { encoded };
+		return { encoded, made };
 	}
 	afterEach(() => vi.unstubAllGlobals());
 
@@ -814,6 +823,85 @@ describe('a page’s copy and its border, on a canvas stood in for', () => {
 		expect(copy.info).toMatchObject({ format: 'webp', width: 180, height: 60 });
 		expect((await realSharp(copy.data).metadata()).format).toBe('webp');
 		expect(encoded.at(-1)).toBe('image/webp->webp');
+	});
+
+	describe('a spread wider than WebP allows, past the canvas the browser draws', () => {
+		/** pages.ts itself, on the stand-in: its chains as they are, not as a case re-types them. */
+		async function pageCopyInATab() {
+			vi.doMock('sharp', () => ({ default: webSharp }));
+			vi.resetModules();
+			return (await import('$lib/server/highlights/pages')).pageCopy;
+		}
+		afterEach(() => {
+			vi.doUnmock('sharp');
+			vi.resetModules();
+		});
+		const page = (width: number, height: number, background: string) =>
+			realSharp({ create: { width, height, channels: 3, background } })
+				.png()
+				.toBuffer();
+		/** The colour at (x, y) of a copy, as real sharp reads it. */
+		async function colourAt(webp: Buffer, x: number, y: number) {
+			const { data, info } = await realSharp(webp)
+				.removeAlpha()
+				.raw()
+				.toBuffer({ resolveWithObject: true });
+			const at = (y * info.width + x) * 3;
+			return [...data.subarray(at, at + 3)];
+		}
+		const red = (c: number[]) => c[0] > 150 && c[2] < 100;
+		const blue = (c: number[]) => c[2] > 150 && c[0] < 100;
+		// 18000 x 20 drawn whole is past it; each page, and the spread fitted to 16383 x 18, are not.
+		const CAP = 16384 * 20;
+
+		it('is fitted page by page before it is composited, so it is kept', async () => {
+			const { made, encoded } = canvasBrowser({ cap: CAP });
+			const pageCopy = await pageCopyInATab();
+			const copy = await pageCopy(
+				[await page(9000, 20, '#dc1414'), await page(9000, 20, '#1414dc')],
+				false
+			);
+			expect([copy.width, copy.height]).toEqual([16383, Math.round((20 * 16383) / 18000)]);
+			expect((await realSharp(copy.webp).metadata()).format).toBe('webp');
+			expect(encoded.at(-1)).toBe('image/webp->webp');
+			// No canvas larger than the copy, and each page drawn at its share.
+			expect(Math.max(...made.map((m) => m.split('x').reduce((a, b) => a * Number(b), 1)))).toBe(
+				16383 * 18
+			);
+			expect(made).toEqual(expect.arrayContaining(['8192x18', '8191x18', '16383x18']));
+			// L→R: the first page on the left, up to where it ends.
+			expect(red(await colourAt(copy.webp, 8190, 9))).toBe(true);
+			expect(blue(await colourAt(copy.webp, 8193, 9))).toBe(true);
+		});
+
+		it('R→L, with the shorter page scaled to the taller, each where the reader draws it', async () => {
+			const { made } = canvasBrowser({ cap: CAP });
+			const pageCopy = await pageCopyInATab();
+			const copy = await pageCopy(
+				[await page(9000, 20, '#dc1414'), await page(4500, 10, '#1414dc')],
+				true
+			);
+			expect([copy.width, copy.height]).toEqual([16383, 18]);
+			expect(made).not.toContain('18000x20');
+			// R→L: the later page, the shorter one, on the left, as tall as the first.
+			expect(blue(await colourAt(copy.webp, 10, 1))).toBe(true);
+			expect(blue(await colourAt(copy.webp, 8190, 16))).toBe(true);
+			expect(red(await colourAt(copy.webp, 8193, 1))).toBe(true);
+			expect(red(await colourAt(copy.webp, 16380, 16))).toBe(true);
+		});
+
+		it('a spread that fits is drawn as before, whole and at its size', async () => {
+			const { made } = canvasBrowser({ cap: CAP });
+			const pageCopy = await pageCopyInATab();
+			const copy = await pageCopy(
+				[await page(400, 20, '#dc1414'), await page(200, 10, '#1414dc')],
+				false
+			);
+			expect([copy.width, copy.height]).toEqual([800, 20]);
+			expect(made).toEqual(expect.arrayContaining(['400x20', '200x10', '400x20', '800x20']));
+			expect(red(await colourAt(copy.webp, 390, 10))).toBe(true);
+			expect(blue(await colourAt(copy.webp, 410, 10))).toBe(true);
+		});
 	});
 
 	it('says PNG when the browser handed back PNG for a WebP too large for it', async () => {

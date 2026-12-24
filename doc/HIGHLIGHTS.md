@@ -222,8 +222,11 @@ off.
 **In a tab and on THIS PHONE** the server is in the browser, so a press with no
 network goes straight to it ([`OFFLINE.md`](OFFLINE.md), "Two questions"): a
 passage is kept at once. A page is kept too: its copy is made in the browser by
-the `sharp` stand-in (`web/sharp.js`), except a spread larger than the browser's canvas,
-which the band refuses ([`PARITY.md`](PARITY.md)). The lines
+the `sharp` stand-in (`web/sharp.js`). A spread wider than WebP allows is fitted
+page by page before it is composited, so no canvas larger than the copy is
+drawn and a spread past the browser's canvas is kept; each page is still
+decoded whole, and whether a browser decodes a single page past its canvas's
+limit was not measured ([`WEB-EDITION.md`](WEB-EDITION.md), "The stand-ins"). The lines
 here that name the workstation say this browser or this device there
 (`src/lib/web/words.ts`), and SAVE CLIP saves the MKV as kept, since no ffmpeg makes
 an MP4.
@@ -240,7 +243,11 @@ up). A BOTH is one image, the two pages side by side as the reader draws them
 manhwa or webtoon strip page, an unsplit chapter) or a BOTH wider than that is
 scaled to fit inside 16383 × 16383, keeping its aspect; `copy_width` and
 `copy_height` are the copy's real size. Below the limit the copy is at the
-page's own size.
+page's own size. A BOTH that must be fitted is drawn page by page at each
+page's share of the fitted spread, its widths adding up to the fitted width,
+and only then composited, so it is the size the whole spread fitted would be
+(`pageCopy`, `src/lib/server/highlights/pages.ts`); one that fits is drawn
+whole, as before.
 
 - **No row without its copy.** The copy is written under a scratch name first;
   the row is inserted and the copy renamed to `<id>.webp` in one transaction,

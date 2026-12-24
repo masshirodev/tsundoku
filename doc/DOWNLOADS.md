@@ -19,7 +19,7 @@ downloads](#where-each-edition-downloads) says.
 
 |                        | Self-hosted                                  | In a tab (the web edition)                                        | THIS PHONE (LOCAL)                                                                     |
 | ---------------------- | -------------------------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| What                   | manga, novels, episodes                      | manga, novels, episodes                                           | manga                                                                                  |
+| What                   | manga, novels, episodes                      | manga, novels, episodes                                           | manga, by the app; novels, by LOCAL itself as in a tab                                 |
 | Where the bytes go     | `$LIBRARY_ROOT/devices/tsundoku/`            | the browser's own storage, a file each (`web/kept-files.js`)      | the app's storage, real files ([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone") |
 | Who runs the queue     | the server, always                           | the tab that leads, while it is open                              | the app, with LOCAL closed too                                                         |
 | What stops it          | PAUSE                                        | PAUSE; no tab open; no network or no engine; no room              | PAUSE; the LIMIT; mobile data; no network; six hours a day in the background           |
@@ -149,7 +149,20 @@ a write found no room anyway. The rule:
   the same two numbers. They are the whole site's, the app and its library
   included, and the browser rounds them, hence ABOUT. On a computer the band
   says `NO ROOM LEFT · 2 WAIT` with `NOTHING KEPT IS REMOVED TO MAKE ROOM`
-  under it, and no numbers: the disk is not the screen's business.
+  under it, and no numbers: the disk is not the screen's business. On THIS
+  PHONE the band says the app's own reason (MOBILE DATA, the LIMIT, its NO
+  ROOM LEFT) when it gives one. Otherwise a novel waiting for the browser's
+  room is said as a tab says it, `NO ROOM LEFT · 1 WAIT`, but only while the
+  app's queue stands still too: the app says it is offline or paused, or no
+  manga chapter moves (none downloading, none queued for anything but room,
+  the test `runPass` makes before it marks a novel). While the app downloads,
+  its progress line shows instead: a novel's mark outlives the moment it was
+  put on, since only a novel that fits takes it off and the manga lane that
+  clears it in a tab never runs on THIS PHONE (`waits`,
+  `src/routes/downloads/+page.server.ts`, and `roomSaid`,
+  `src/lib/server/downloads-watch.ts`, which also moves a listening screen's
+  version when it changes). The numbers under it stay the app's, not the
+  browser's room the novel waits for.
 - PAUSE, CANCEL and RETRY work over the wait.
 - **One reader of the room for every lane** (`roomFor`,
   `src/lib/server/engine/lane.ts`): the browser's share in a tab and on THIS

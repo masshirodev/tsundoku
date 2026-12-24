@@ -8,7 +8,7 @@
  * novel plugin's, as in tests/novel-download-db.spec.ts; titles are invented.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Room } from '$lib/web/room';
@@ -62,6 +62,8 @@ const MB = 1024 * 1024;
 let online = true;
 let room: Room | null;
 let asked: string[] = [];
+/** Chapters the source lists after its four, as FOLLOW finds them. */
+let extra: { name: string; path: string }[] = [];
 /** Run as a chapter is asked for: the network going, the reader pressing. */
 let during: (path: string) => void = () => {};
 const PLATE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -85,10 +87,13 @@ const fakeHost = {
 			genres: 'Fantasy',
 			status: 'Ongoing',
 			summary: 'Made up.',
-			chapters: ['1', '2', '3', 'broken'].map((n, i) => ({
-				name: `Chapter ${i + 1}`,
-				path: `${args[0]}/${n}`
-			}))
+			chapters: [
+				...['1', '2', '3', 'broken'].map((n, i) => ({
+					name: `Chapter ${i + 1}`,
+					path: `${args[0]}/${n}`
+				})),
+				...extra
+			]
 		};
 	}
 };
@@ -108,6 +113,7 @@ const source = await import('$lib/server/novels/source');
 const { attachWritten } = await import('$lib/server/import/index');
 const { readEpub } = await import('$lib/server/import/epub');
 const { runNovelOnce, bookFile } = await import('$lib/server/novels/downloader');
+const { checkNovel } = await import('$lib/server/novels/follow');
 
 const db = getDb();
 for (const id of ['good', 'fine'])
@@ -158,6 +164,7 @@ beforeEach(async () => {
 	on.refuse = '';
 	on.disk = null;
 	online = true;
+	extra = [];
 	during = () => {};
 	plate = () => PLATE;
 	written = [];
@@ -375,6 +382,39 @@ describe('a refused write', () => {
 		expect(await runNovelOnce(tab)).toBe(0);
 		expect(row(n.entry(1))).toMatchObject({ state: 'queued', tries: 1, failure: 'disk' });
 	});
+});
+
+describe('FOLLOW rewriting a book whose places moved', () => {
+	it.each(['web', 'local'] as const)(
+		'in %s: a rewrite refused for room leaves no half book beside the book, which stays as it was',
+		async (edition) => {
+			on.edition = edition;
+			const n = await novel();
+			queue.enqueue([n.entry(1)], now, db);
+			expect(await runNovelOnce(tab)).toBe(1);
+			expect(await attachWritten(library, written, now)).toEqual([]);
+			// Unnumbered, after Chapter 4: new, so nothing moves and the book is not rewritten.
+			extra = [{ name: 'Interlude', path: `${n.path}/inter` }];
+			expect(await checkNovel(n.id, (now += 1000), db)).toEqual({ added: 1, queued: 0 });
+			const was = readFileSync(n.book());
+			// A side story before it: the two share the gap, and the interlude moves.
+			extra = [{ name: 'Aside', path: `${n.path}/aside` }, ...extra];
+			on.refuse = 'SQLITE_FULL';
+			await expect(checkNovel(n.id, (now += 1000), db)).rejects.toThrow(
+				'The book couldn’t be written'
+			);
+			expect(existsSync(`${n.book()}.partial`)).toBe(false);
+			expect(readFileSync(n.book()).equals(was)).toBe(true);
+			// The rows took the new place before the write was refused.
+			expect(
+				(
+					db.prepare(`SELECT position FROM entries WHERE id = ?`).get(n.entry('inter')) as {
+						position: number;
+					}
+				).position
+			).toBeCloseTo(4.002);
+		}
+	);
 });
 
 describe('a database too full even to say a chapter waits', () => {
