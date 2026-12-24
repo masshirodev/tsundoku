@@ -327,6 +327,11 @@ phone app's keeper, on a tablet and a phone, with the band and without), and
 `tests/browse-save-band.e2e.ts` for BROWSE's bars and rooms, with the band
 carried in from the library, and for the series screen's two-row bar on a
 phone (DOWNLOAD among its cells, from the world's own source).
+`tests/tv-series-sections.e2e.ts` runs PageMenu's TV panel with the remote
+(the `tv` project, `pointer: none`): a band raised by a refused FAV, OK held on
+a page of the PAGES grid, the panel ending on the stack's top, ↓ reaching its
+last control inside it, and, since the open menu is a scope that keeps the pad
+(doc/FOCUS.md), BACK closing it before ↓ reaches PUT BACK.
 
 ## The reader
 
