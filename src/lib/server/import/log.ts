@@ -4,6 +4,7 @@ import { HIDDEN_SQL, visibleWhere } from '../visibility.ts';
 import { droppedLine, type Dropped } from './fold.ts';
 import type { StartImport } from '../../library/start.ts';
 import { FILE_LABEL } from '../../library-file/name.ts';
+import { sourceOfKey } from '../../library/downloads.ts';
 import { whatIsHere } from '../library-file/here.ts';
 import { tidyOpens } from '../library-file/open.ts';
 import { fileEntry, type FileEntry } from '../library-file/opened.ts';
@@ -52,6 +53,21 @@ export type ImportCounts = {
 	noSource: number;
 };
 
+/**
+ * SQL: series `alias` has a source nothing installed provides, by its key's
+ * family: a `mihon:` or an `aniyomi:` key against the extensions' sources
+ * (one table holds both), an `lnreader:` one against the plugins, each loaded
+ * and not failed. A key no family reads has none. The prefix is compared
+ * exactly: a plugin id may hold `_`, which LIKE reads as any one character.
+ */
+export const lacksSource = (alias: string): string => `(NOT EXISTS (
+	SELECT 1 FROM engine_sources es JOIN engine_extensions e ON e.pkg = es.pkg
+	WHERE e.failed = '' AND (substr(${alias}.origin_key, 1, length(es.id) + 7) = 'mihon:' || es.id || ':'
+		OR substr(${alias}.origin_key, 1, length(es.id) + 9) = 'aniyomi:' || es.id || ':'))
+	AND NOT EXISTS (
+		SELECT 1 FROM novel_plugins np WHERE np.failed = ''
+			AND substr(${alias}.origin_key, 1, length(np.id) + 10) = 'lnreader:' || np.id || ':'))`;
+
 export function importCounts(
 	id: number,
 	reveal: boolean,
@@ -62,10 +78,7 @@ export function importCounts(
 			`SELECT
 				COALESCE(SUM(i.created), 0) AS fresh,
 				COALESCE(SUM(1 - i.created), 0) AS merged,
-				COALESCE(SUM(NOT EXISTS (
-					SELECT 1 FROM engine_sources es JOIN engine_extensions e ON e.pkg = es.pkg
-					WHERE e.failed = '' AND s.origin_key LIKE 'mihon:' || es.id || ':%'
-				)), 0) AS noSource
+				COALESCE(SUM(${lacksSource('s')}), 0) AS noSource
 			FROM import_series i JOIN series s ON s.id = i.series_id JOIN roots r ON r.id = s.root_id
 			WHERE i.import_id = ? AND ${visibleWhere(reveal)}`
 		)
@@ -173,20 +186,21 @@ function lackingSources(
 	reveal: boolean,
 	db: Database.Database
 ): { id: string; name: string }[] {
-	const id = row.id;
+	// Each key's source as the outcome names it (`sourceIdOf`): a number, or `ln:<plugin>`.
 	const ids = new Set(
 		(
 			db
 				.prepare(
-					`SELECT DISTINCT substr(s.origin_key, 7, instr(substr(s.origin_key, 7), ':') - 1) AS id
+					`SELECT DISTINCT s.origin_key
 					FROM import_series i JOIN series s ON s.id = i.series_id JOIN roots r ON r.id = s.root_id
-					WHERE i.import_id = ? AND s.origin_key LIKE 'mihon:%' AND ${visibleWhere(reveal)}
-						AND NOT EXISTS (
-							SELECT 1 FROM engine_sources es JOIN engine_extensions e ON e.pkg = es.pkg
-							WHERE e.failed = '' AND s.origin_key LIKE 'mihon:' || es.id || ':%')`
+					WHERE i.import_id = ? AND s.origin_key IS NOT NULL AND ${visibleWhere(reveal)}
+						AND ${lacksSource('s')}`
 				)
-				.all(id) as { id: string }[]
-		).map((r) => r.id)
+				.pluck()
+				.all(row.id) as string[]
+		)
+			.map(sourceOfKey)
+			.filter((x): x is string => x !== null)
 	);
 	return (row.outcome.noSource ?? []).filter((x) => ids.has(x.id));
 }

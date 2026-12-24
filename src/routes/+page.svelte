@@ -54,7 +54,7 @@
 	import NewShelfSheet from './NewShelfSheet.svelte';
 	import MoreSheet from './MoreSheet.svelte';
 	import { inUseOf, pageOrigin } from './servers-in-use';
-	import { BACKUP_LABEL } from '$lib/import/backup-preview';
+	import { isBackupLabel } from '$lib/import/backup-preview';
 	import { FILE_LABEL } from '$lib/library-file/name';
 	import {
 		activeCount,
@@ -2420,14 +2420,14 @@
 			cell={m.open_band_log()}
 			cellHref="/import/log?job={data.scan.id}"
 		/>
-	{:else if data.scan && scanning && data.scan.sourceLabel === BACKUP_LABEL}
+	{:else if data.scan && scanning && isBackupLabel(data.scan.sourceLabel)}
 		<!-- A backup importing:
 		     the scan's band, named, counting series rather than bytes. LOG → opens
 		     the job's own entry in IMPORT LOG, which the band knows by its
 		     id (`?job=`). -->
 		<Banner
 			kind="progress"
-			title={m.library_importing({ what: BACKUP_LABEL })}
+			title={m.library_importing({ what: data.scan.sourceLabel })}
 			detail={m.library_import_of({
 				n: count(data.scan.bytesDone),
 				total: count(data.scan.bytesTotal)

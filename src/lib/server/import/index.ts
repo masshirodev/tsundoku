@@ -81,6 +81,19 @@ export type Source = {
 	 * its path (the library folder's) or by name at its own folder (a device's).
 	 */
 	mihonRootAt?: string;
+	/**
+	 * A series' own root, when it isn't the Source's: IMPORT A BACKUP's anime
+	 * and novels land where ADD puts them, its manga in Mihon's root (null).
+	 * One job and one Source still, so the band counts the whole file.
+	 */
+	rootFor?(db: Database.Database, series: PlannedSeries): number | null;
+	/**
+	 * The plan is a phone app's backup file, chosen on OPEN A FILE: its words
+	 * speak for the source whatever the key or the root (`writeSeries`'
+	 * `phoneApp`, doc/SERIES.md, "Who speaks for the source"). A scan's are
+	 * told by the writer's own rule.
+	 */
+	phoneApp?: boolean;
 	/** The Hentoid root is hidden: its books show only with /reveal. */
 	hidden: boolean;
 	bytes(): Promise<number>;
@@ -682,12 +695,13 @@ async function run(
 				const r = writeSeries(
 					series,
 					{
-						rootId,
+						rootId: source.rootFor?.(db, series) ?? rootId,
 						jobId,
 						now,
 						markMissing: source.markMissing,
 						deviceRoot: source.root,
-						addedHidden: true
+						addedHidden: true,
+						phoneApp: source.phoneApp
 					},
 					db
 				);

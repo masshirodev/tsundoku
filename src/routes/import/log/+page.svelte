@@ -325,7 +325,10 @@
 									{/if}
 									{#if e.outcome.noSource?.length}
 										<div class="kv">
-											<div class="k">EXTENSIONS</div>
+											<!-- An LNReader file's sources are plugins. -->
+											<div class="k">
+												{e.app === 'lnreader' ? m.import_log_plugins() : 'EXTENSIONS'}
+											</div>
 											<div>
 												NONE INSTALLED FOR {e.outcome.noSource
 													.map((x) => x.name)
