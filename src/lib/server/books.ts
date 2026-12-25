@@ -14,7 +14,7 @@ import { setKey, suggestionSets, type Candidate, type Suggestion } from '../libr
 import type { Rating } from '../library/types.ts';
 import { KINDS, kindFacts, kindsGrouped, type Kind } from '../library/kinds.ts';
 import { keyFamily, parseKey, sourceOfKey } from '../library/downloads.ts';
-import { resequenceAnime, seasonFacts } from './season-facts.ts';
+import { entryOriginSql, resequenceAnime, seasonFacts } from './season-facts.ts';
 import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
 import { keepName } from '../library/series-edit.ts';
 import { hasOwnFile, sameVolume, type VolumeFacts } from '../library/series.ts';
@@ -467,12 +467,18 @@ type VolumeEntry = {
 	available: number;
 	source_url: string;
 	locator: string;
+	originKey: string | null;
 };
 
 function volumeEntries(db: Database.Database, seriesId: number): VolumeEntry[] {
 	return db
 		.prepare(
-			`SELECT id, file, volume, available, source_url, locator FROM entries WHERE series_id = ? ORDER BY position, id`
+			// The novel each volume's entry came from, as the screen reads it
+			// (`seriesPage`), so UNGROUP takes out the volumes the screen shows.
+			`SELECT e.id, e.file, e.volume, e.available, e.source_url, e.locator,
+				CASE WHEN e.volume <> '' THEN ${entryOriginSql('e', 's')} END AS originKey
+			FROM entries e JOIN series s ON s.id = e.series_id
+			WHERE e.series_id = ? ORDER BY e.position, e.id`
 		)
 		.all(seriesId) as VolumeEntry[];
 }

@@ -612,6 +612,57 @@ describe('volumes of a novel', () => {
 		expect(runs([row(1, '', '', false), row(2, '', 'a.epub', true)])).toEqual([[1, 2]]);
 	});
 
+	it('tells two books of one title apart by the novel each came from, where both know it', () => {
+		const row = (
+			id: number,
+			file: string,
+			available: boolean,
+			originKey?: string | null
+		): SeriesEntry => ({
+			...chapters(1, 0)[0],
+			id,
+			volume: 'Same',
+			file,
+			available,
+			...(originKey === undefined ? {} : { originKey })
+		});
+		const runs = (entries: SeriesEntry[]) => volumesIn(entries).map((v) => v.map((e) => e.id));
+		// Two online novels a source names alike, nothing downloaded: two volumes.
+		expect(
+			runs([row(1, '', false, 'ln:a'), row(2, '', false, 'ln:a'), row(3, '', false, 'ln:b')])
+		).toEqual([[1, 2], [3]]);
+		// The first downloaded whole and the next not: its last entry has a file, the next none.
+		expect(
+			runs([
+				row(1, 'a.epub', true, 'ln:a'),
+				row(2, 'a.epub', true, 'ln:a'),
+				row(3, '', false, 'ln:b'),
+				row(4, '', false, 'ln:b')
+			])
+		).toEqual([
+			[1, 2],
+			[3, 4]
+		]);
+		// Some of one book downloaded and the rest not is still one book.
+		expect(runs([row(1, '', false, 'ln:a'), row(2, 'a.epub', true, 'ln:a')])).toEqual([[1, 2]]);
+		// With no keys (a group made before they were kept) the title decides, as it always did.
+		expect(runs([row(1, '', false), row(2, '', false, null), row(3, 'a.epub', true)])).toEqual([
+			[1, 2, 3]
+		]);
+		// A key on one side only never splits: the chapter is told by its title.
+		expect(runs([row(1, '', false, 'ln:a'), row(2, '', false)])).toEqual([[1, 2]]);
+		expect(runs([row(1, '', false), row(2, '', false, 'ln:b')])).toEqual([[1, 2]]);
+		// One key and two titles stay two: a series with a key of its own lends it to every
+		// entry that has none, so a shared key never joins what the titles keep apart.
+		expect(
+			runs([row(1, '', false, 'ln:a'), { ...row(2, 'b.epub', true, 'ln:a'), volume: 'Other' }])
+		).toEqual([[1], [2]]);
+		// Two files keep the file rule, whatever their keys say.
+		expect(runs([row(1, 'a.epub', true, 'ln:a'), row(2, 'a.epub', true, 'ln:b')])).toEqual([
+			[1, 2]
+		]);
+	});
+
 	it('CONTINUE names the volume and counts the chapter inside it, not across the series', () => {
 		const entries = volumes();
 		// The 15th entry: the second volume's second chapter, three pages into 54.
