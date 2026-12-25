@@ -1632,7 +1632,10 @@ pure parts in `src/lib/library/anime-files.ts`).
       scaled (`pictureArgs` in `convert.ts`). That is so even for a file the
       device decodes as it is: a copy is the only way the track is seen. Its
       sound is copied where MediaSource takes it, AAC where not. A lower
-      quality draws it into its own copy. The player asks no WebVTT for it.
+      quality draws it into its own copy. The player asks no WebVTT for it,
+      and gives the browser's own PiP no `<track>` of it (`pipTrack`): the
+      converted picture carries it into PiP, and the subtitle route would
+      answer 404. The e2e case counts every ask of it, the `<track>`'s too.
       Choosing a text track or OFF after it attaches the file, or what plays
       without it, again, at the same second (`setSub` asks `switchTrack`). A
       track that is pictures picked by hand tries its copy again after one

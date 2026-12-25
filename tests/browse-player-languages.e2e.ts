@@ -2263,15 +2263,14 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			}) => {
 				test.setTimeout(120_000);
 				const asked: URL[] = [];
-				/** The player's own reads of a track as WebVTT: its fetch, not the PiP `<track>`'s. */
-				const fetched: string[] = [];
-				page.on('request', (r) => {
-					if (r.method() !== 'GET') return;
-					asked.push(new URL(r.url()));
-					if (r.resourceType() === 'fetch') fetched.push(new URL(r.url()).pathname);
-				});
+				/**
+				 * Every read of a track as WebVTT: the player's own fetch, and the
+				 * `<track>` the browser's own PiP draws, which a drawn track must
+				 * never be given (it has no WebVTT, and the picture carries it).
+				 */
 				const vtt = (n: number) =>
-					fetched.filter((p) => p === `/api/anime/file/${drawn}/subtitle/${n}`).length;
+					asked.filter((u) => u.pathname === `/api/anime/file/${drawn}/subtitle/${n}`).length;
+				page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
 				await page.goto(`/read/${drawn}?t=10`);
 				// EN, the text track: the file plays as it is, its line read as WebVTT. Picked
 				// here, not left to the default: an earlier case's OFF is the last choice made.

@@ -1902,8 +1902,16 @@
 	/** The <video> alone is in the browser's own picture-in-picture: the native track shows. */
 	let inNativePip = $state(false);
 	let pipable = $state(false);
-	/** The subtitles chosen, as a native track for the browser's own PiP to draw. */
-	const pipTrack = $derived(quality?.subtitles.find((t) => t.lang === subLang) ?? null);
+	/**
+	 * The subtitles chosen, as a native track for the browser's own PiP to
+	 * draw. Not a track that is pictures: it has no WebVTT, and the converted
+	 * picture it is drawn into carries it into PiP itself.
+	 */
+	const pipTrack = $derived(
+		quality && burnOf(quality, subLang) === null
+			? (quality.subtitles.find((t) => t.lang === subLang) ?? null)
+			: null
+	);
 	let trackEl = $state<HTMLTrackElement | null>(null);
 	$effect(() => {
 		// Showing always, for whichever PiP window reads it, whether or not
