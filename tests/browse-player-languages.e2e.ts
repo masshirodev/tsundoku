@@ -1588,6 +1588,96 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				expect(tone(await heard(page))).toBe('JA');
 			});
 
+			// A seam between two runs, crossed in playback: opened at 309 s, the
+			// first piece asked (77, from 308 s, 8 s past the source's key frame
+			// at 300 s) restarts the encode there; a seek back to 298 s, where
+			// nothing is written, starts a run at 74, which stops at the first
+			// run's 77. (Opened at 308 s, hls.js asks 76 first: a start on a
+			// piece's edge takes the one before.)
+			// Playing on crosses from that run's piece 76 into the other's 77,
+			// whose sound must start where 76's ends: a hole splits `buffered`,
+			// the element waits, and hls.js skips past it by moving the clock (a
+			// `seeking` nobody asked for), picture and speech lost. The clock
+			// cannot say where it is, so the end is read off the picture. JA's
+			// sound is encoded to AAC, EN's copied.
+			for (const [lang, sound] of [
+				['JA', 'encoded'],
+				['EN', 'copied']
+			] as const)
+				test(`plays across a seam between two runs, its sound ${sound}: one buffered range, no wait and no skip, the picture its second`, async ({
+					page
+				}) => {
+					test.setTimeout(150_000);
+					const put = await page.request.post(`${base}/api/anime/series/${pictureSeries}/choice`, {
+						data: { what: 'audio', v: lang }
+					});
+					expect(put.ok()).toBe(true);
+					await page.goto(`/read/${hevc}?t=309`);
+					await playingAt(page);
+					await press(page);
+					await expect(player(page).locator('.cells .grow')).toContainText(lang);
+					await expect
+						.poll(async () => (await state(page)).at, { timeout: 30_000 })
+						.toBeGreaterThan(309.5);
+					const started = writers();
+					expect(started).toHaveLength(1);
+					const back = await seekTo(page, 298);
+					expect(back - 298).toBeGreaterThanOrEqual(-0.25);
+					expect(back - 298).toBeLessThan(1);
+					// The seek back started a run of its own in the far one's place.
+					await expect.poll(writers, { timeout: 15_000 }).not.toEqual(started);
+					await page.evaluate(() =>
+						document.querySelector<HTMLVideoElement>('.player video')!.play()
+					);
+					await expect
+						.poll(async () => (await state(page)).at, { timeout: 30_000 })
+						.toBeGreaterThan(298.5);
+					// From the landing on: every wait and every seek the element meets.
+					await page.evaluate(() => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						const w = window as unknown as { met: string[] };
+						w.met = [];
+						for (const e of ['waiting', 'seeking'])
+							v.addEventListener(e, () => w.met.push(`${e} at ${v.currentTime.toFixed(3)}`));
+					});
+					// Past the seam at 308 s: the clip's second 10 (310 s), from its 28 (298 s).
+					await expect
+						.poll(
+							async () => {
+								const { shown } = await secondShown(page);
+								return shown >= 10 && shown < 20;
+							},
+							{ timeout: 30_000 }
+						)
+						.toBe(true);
+					const seen = await page.evaluate(() => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						const b = v.buffered;
+						return {
+							met: (window as unknown as { met: string[] }).met,
+							ranges: Array.from({ length: b.length }, (_, i) => [b.start(i), b.end(i)])
+						};
+					});
+					expect(seen.met).toEqual([]);
+					expect(seen.ranges, JSON.stringify(seen.ranges)).toHaveLength(1);
+					expect(seen.ranges[0][0]).toBeLessThanOrEqual(306);
+					expect(seen.ranges[0][1]).toBeGreaterThanOrEqual(310);
+					await showsItsSecond(page);
+					// The seam was where it is said to be: one run's pieces end at 76, and
+					// another's start at 77.
+					const [copy] = foldersOf(hevc);
+					const ls = (dir: string) => execFileSync('ls', [dir]).toString().split('\n');
+					const runs = ls(join(repack, copy))
+						.filter((r) => /^r\d+$/.test(r))
+						.map((r) =>
+							ls(join(repack, copy, r))
+								.filter((f) => /^\d+\.m4s$/.test(f))
+								.map((f) => Number.parseInt(f))
+						);
+					expect(runs.some((p) => p.includes(76) && !p.includes(77))).toBe(true);
+					expect(runs.some((p) => Math.min(...p) === 77)).toBe(true);
+				});
+
 			test('leaving mid-encode stops its ffmpeg and its pieces go, by the back link and by leaving the page', async ({
 				page
 			}) => {

@@ -1508,13 +1508,34 @@ pure parts in `src/lib/library/anime-files.ts`).
       24 s long), so one init serves every run, read once from the first
       run's first piece and kept; a later run whose init differs fails the
       copy rather than serve a piece under an init it was not written for.
-      A run past piece 0 whose sound is copied also takes
-      `-copypriorss:a 0`: a copied stream otherwise keeps its packets from
-      where the seek lands, the source's key frame before the cut, so the
-      first piece's sound would start up to a whole GOP before its picture
-      (measured: 5.7 s, a cut at 16 s after a key frame at 10.4 s), and
-      hls.js, which starts an instance on whichever track begins first,
-      would place every piece of that attach that much late.
+      **A run past piece 0 reads its sound by a second input** (`soundFrom`,
+      `convertArgs`), which seeks on its own, so its first piece meets the
+      piece before it, which another run may have written. The HLS muxer
+      splits a piece's sound at its key frame's decode time, the encoder's
+      reorder delay before the cut (libx264's two frames: 83 ms at 24 fps,
+      167 ms at 12; none for libopenh264), so a piece's sound starts at the
+      first packet at or past that point and the piece before ends there.
+      The second input seeks to that point, worked out per copy from the
+      encoder's depth (`reorder` in `H264_FLAGS`) and the file's frame time:
+      a copied sound drops what comes before it (`-copypriorss:a 0`) and so
+      starts on the very packet a run from 0's piece does; an encoded one
+      is sought to the first point of a run from 0's AAC frame grid (1024
+      samples from the track's start) at or past it, and its priming packet
+      dropped (`noise=drop=not(n)`), so its packets fall where a run from
+      0's do. `setts` moves them back onto the picture's clock. Measured at
+      24 and 12 fps, Opus, FLAC and AAC copied, AC-3, FLAC and Opus encoded:
+      no hole and no overlap at the first piece, the sound ahead of the
+      picture by exactly what a run from 0's own piece has (66 ms for Opus
+      at 24 fps, 166 at 12), and every later piece's packets the run from
+      0's to the millisecond. Without the second input a copied stream keeps
+      its packets from where the seek lands, the source's key frame before
+      the cut, up to a whole GOP before its picture (measured: 5.7 s), and
+      hls.js, which places an attach by whichever track begins first, would
+      play it all that late; cut at the cut instead, the first piece's sound
+      started 14 ms after it while the piece before ended 66 ms before (an
+      80 ms hole at every seam, 43 ms encoded, where hls.js skipped 0.3 to
+      0.6 s). The picture's input and arguments are a run from 0's but for
+      the cut, and a run from 0 has one input and its arguments as before.
       The playlist's ask starts nothing; the first piece asked starts the
       first run, where it is asked (hls.js asks the init first, which starts
       a run at 0, and a first piece far from it then restarts at once: a
@@ -2277,14 +2298,23 @@ the fixture clip).
 - **A lower quality's encode was measured at 720 and 480 alone** (the
   table above), and two at once share the box: a lower quality is a press
   for a slow connection, and the workstation's speed is what bounds it.
-- **A restart shifts a converted copy's sound a little**: each run's AAC
-  starts one frame early (its priming), so across a restart the sound's
-  frames are 10.7 to 12 ms off the first run's grid. A copied sound's first
-  piece in a restarted run starts within one of its frames after the cut
-  (`-copypriorss:a 0`; measured: 16.014 s for a cut at 16.000 with Opus,
-  where without it the seek's key frame put it at 10.294), and every later
-  piece's sound is the run from 0's to the millisecond. The init stays byte
-  for byte the run from 0's.
+- **A seam between runs is heard, a little, when the sound is encoded.**
+  Every seam a player crosses (a restarted run's first piece after another
+  run's piece, the middle of a run after another run's last piece, a run
+  stopped idle and taken over) meets with no hole and no overlap: a run
+  past piece 0 starts its sound where the piece before ends its own and on
+  a run from 0's packet times, copied or encoded (the runs paragraph
+  above). A copied sound's packets are the same packets, so the seam is
+  not there to hear. An encoded one's are two encodings of the same sound
+  at the same times, and the frame across the seam is the two overlapped
+  (measured on a 440 Hz tone: one 21 ms frame 0.5 dB loud, no dip). The
+  first piece's sound is ahead of its picture by the encoder's reorder
+  delay, as a run from 0's own pieces are (66 ms at 24 fps); on a graphics
+  card that delay is a bound, not a measurement (`reorder` in
+  `H264_FLAGS`: three frames for every one unrun here), so a card with
+  fewer B-frames starts its restarted sound up to a frame or two earlier
+  still, and an attach that starts there is placed that much late. The
+  init stays byte for byte the run from 0's.
 - **A reader's subtitle file can move the ones after it**: a file added
   or removed beside an episode shifts every `…/subtitle/<n>` after it, and
   a player or device that cached an answer (`max-age` of an hour) may

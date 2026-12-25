@@ -14,7 +14,7 @@ import { Readable } from 'node:stream';
 import { join } from '../fspath.ts';
 import { dataPaths } from '../data-dirs.ts';
 import { listedFilters, playerH264, stopEncoders, type H264 } from '../encoders.ts';
-import { convertArgs, isHdr, pictureHeights, trialArgs } from './convert.ts';
+import { convertArgs, isHdr, pictureHeights, trialArgs, type SoundClock } from './convert.ts';
 
 /**
  * A downloaded episode's other audio tracks, and its sound a device cannot
@@ -212,6 +212,25 @@ export const gridOf = (packets: Packet[], origin = 0, pieceS = PIECE_S): Cuts | 
 		origin,
 		pieceS
 	);
+
+/**
+ * The picture's frame time: the middle of its first frames' distances, in
+ * the order they are shown, so one odd first frame does not decide it.
+ * What an encoder's decode clock is behind by counts these (`soundFrom`).
+ */
+export function frameOf(packets: Packet[]): number {
+	const pts = packets
+		.map((p) => p.pts)
+		.filter(Number.isFinite)
+		.sort((a, b) => a - b)
+		.slice(0, 25);
+	const steps = pts
+		.slice(1)
+		.map((t, i) => t - pts[i])
+		.filter((d) => d > 0)
+		.sort((a, b) => a - b);
+	return steps.length ? steps[Math.floor(steps.length / 2)] : 0;
+}
 
 /** Each piece's length, in seconds. */
 export const pieceLengths = (cuts: Cuts) =>
@@ -433,6 +452,11 @@ export const MOST_CHANNELS = 6;
 export type FileFacts = {
 	audio: number;
 	channels: (number | null)[];
+	/** Each audio track's sample rate (null where unread) and where it starts on ffmpeg's clock: a far run's sound (`soundFrom`). */
+	rates: (number | null)[];
+	origins: number[];
+	/** The picture's frame time in seconds, 0 where unread: a far run's sound (`soundFrom`). */
+	frame: number;
 	cuts: Cuts | null;
 	grid: Cuts | null;
 	width: number | null;
@@ -480,7 +504,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				'-v',
 				'error',
 				'-show_entries',
-				'stream=codec_type,codec_name,channels,width,height,color_transfer:format=start_time',
+				'stream=codec_type,codec_name,channels,sample_rate,start_time,width,height,color_transfer:format=start_time',
 				'-of',
 				'json',
 				path
@@ -490,6 +514,8 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				codec_type?: string;
 				codec_name?: string;
 				channels?: number;
+				sample_rate?: string;
+				start_time?: string;
 				width?: number;
 				height?: number;
 				color_transfer?: string;
@@ -520,6 +546,15 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 		return {
 			audio: tracks.length,
 			channels: tracks.map((t) => (Number.isInteger(t.channels) ? t.channels! : null)),
+			rates: tracks.map((t) => {
+				const r = Number(t.sample_rate);
+				return Number.isInteger(r) && r > 0 ? r : null;
+			}),
+			origins: tracks.map((t) => {
+				const at = Number(t.start_time);
+				return Number.isFinite(at) ? Math.max(0, at - from) : 0;
+			}),
+			frame: frameOf(packets),
 			cuts: cutsOf(packets, from),
 			grid: gridOf(packets, from),
 			width: picture?.width ?? null,
@@ -656,6 +691,8 @@ type Converted = {
 		own: number;
 		channels: number | null;
 		burn: number | null;
+		/** Where a far run takes its sound from (`soundFrom`). */
+		clock: SoundClock;
 	};
 	grid: Cuts;
 	runs: Run[];
@@ -1048,7 +1085,8 @@ function startRun(c: Copy, index: number, who: string, now: number): Run | null 
 				sound: soundArgs(c.sound, input.channels),
 				dir,
 				index,
-				start: conv.grid.starts[index]
+				start: conv.grid.starts[index],
+				clock: input.clock
 			}),
 			{ stdio: 'ignore' }
 		);
@@ -1364,7 +1402,8 @@ async function convertedOf(
 			width: f.width!,
 			own: f.height!,
 			channels: f.channels[track],
-			burn
+			burn,
+			clock: { frame: f.frame, rate: f.rates[track] ?? null, origin: f.origins[track] ?? 0 }
 		}
 	};
 }

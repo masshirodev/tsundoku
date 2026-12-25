@@ -154,6 +154,8 @@ const pgs = episode(shown, 'pgs.mkv');
  * carries as it is: a far run's seek lands seconds before its cut.
  */
 const offGrid = episode(shown, 'off-grid.mkv');
+/** The same at 12 fps, a key frame every 125 frames (10.417 s): an encoder's reorder delay doubles in time. */
+const offGrid12 = episode(shown, 'off-grid-12.mkv');
 
 /** The box the PGS track draws, and the spot read in it: green, opaque. */
 const BOX = { x: 40, y: 160, w: 240, h: 40 };
@@ -338,6 +340,13 @@ beforeAll(async () => {
 		...['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
 		...['-x264-params', 'keyint=250:min-keyint=250:scenecut=0', '-c:a', 'libopus'],
 		join(show, 'off-grid.mkv')
+	);
+	ffmpeg(
+		...['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=12:duration=60'],
+		...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=60'],
+		...['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
+		...['-x264-params', 'keyint=125:min-keyint=125:scenecut=0', '-c:a', 'libopus'],
+		join(show, 'off-grid-12.mkv')
 	);
 	// High profile at level 1.2 (avc1.64000C), AAC LC in stereo.
 	ffmpeg(
@@ -1270,45 +1279,71 @@ describe('a copy whose picture is converted', () => {
 		expect(running(long, 0).map((r) => r.pid)).toEqual([far]);
 	}, 60_000);
 
-	it('starts a far run’s copied sound at its cut, not at the key frame its seek lands on, with the same init', async () => {
-		const names = piecesOf(await (await askPicture(offGrid, '0', 240, A)).text());
-		const at = (i: number) => ask(offGrid, '0', names[i + 1]);
-		// The first piece asked is 48 s in, 6.3 s past the source's key frame at 41.7 s.
-		const far = await at(12);
-		expect(far.status).toBe(200);
-		const init = await ask(offGrid, '0', names[0]);
-		expect(init.status).toBe(200);
-		const both = join(work, 'probe-off-grid.mp4');
-		writeFileSync(
-			both,
-			Buffer.concat([Buffer.from(await init.arrayBuffer()), Buffer.from(await far.arrayBuffer())])
-		);
-		const firstOf = (kind: 'v' | 'a') =>
-			Number(
-				execFileSync('ffprobe', [
-					...['-v', 'error', '-select_streams', `${kind}:0`, '-show_entries', 'packet=pts_time'],
-					...['-of', 'csv=p=0', '-read_intervals', '%+#1', both]
-				])
-					.toString()
-					.trim()
-					.split('\n')[0]
-			);
-		const [picture, sound] = [firstOf('v'), firstOf('a')];
+	/**
+	 * Piece [piece]'s first picture, and its sound's first and last packets
+	 * (the last one's end), read off [init] and the piece's bytes together.
+	 */
+	const timesOf = (init: Buffer, piece: Buffer) => {
+		const both = join(work, 'probe-seam.mp4');
+		writeFileSync(both, Buffer.concat([init, piece]));
+		const packets = (kind: 'v' | 'a') =>
+			execFileSync('ffprobe', [
+				...['-v', 'error', '-select_streams', `${kind}:0`],
+				...['-show_entries', 'packet=pts_time,duration_time', '-of', 'csv=p=0', both]
+			])
+				.toString()
+				.trim()
+				.split('\n')
+				.map((l) => l.split(',').map(Number));
+		const [v, a] = [packets('v'), packets('a')];
 		rmSync(both, { force: true });
-		expect(picture).toBeCloseTo(48, 2);
-		// Within one Opus frame (20 ms) of the picture: hls.js starts an
-		// instance on whichever track begins first.
-		expect(Math.abs(sound - picture)).toBeLessThan(0.021);
-		// A run from the start, asked next, writes the same init.
-		expect((await at(0)).status).toBe(200);
-		const c = converted(offGrid, 0)!;
-		expect(c.runs.map((r) => r.from)).toEqual([12, 0]);
-		expect(
-			readFileSync(join(c.dir, 'r2', 'init.mp4')).equals(
-				readFileSync(join(c.dir, 'r1', 'init.mp4'))
-			)
-		).toBe(true);
-	}, 60_000);
+		const last = a.at(-1)!;
+		return { picture: Math.min(...v.map(([t]) => t)), first: a[0][0], end: last[0] + last[1] };
+	};
+
+	// A far run's first piece meets the piece before it, which a run from the
+	// start wrote: its sound starts where that piece's ends, so playing across
+	// the seam finds no hole (a hole splits `buffered`, and hls.js skips past
+	// it). And it starts no more than the encoder's reorder delay (libx264:
+	// two frames) before its picture, as a run from the start's own piece
+	// does: hls.js places a whole attach by whichever track starts first.
+	// Each sound, copied and encoded, at 24 fps and at 12 (the delay doubled).
+	for (const [fps, file] of [
+		[24, offGrid],
+		[12, offGrid12]
+	] as const)
+		for (const sound of ['copy', 'aac'] as const)
+			it(`starts a far run’s ${sound === 'copy' ? 'copied' : 'encoded'} sound where the piece before it from a run from the start ends its own, two frames before its picture at most, with the same init (${fps} fps)`, async () => {
+				const query = `?picture=240&holder=${A}${sound === 'aac' ? '&sound=aac' : ''}`;
+				const names = piecesOf(await (await ask(file, '0', undefined, undefined, query)).text());
+				const at = (i: number) => ask(file, '0', names[i + 1]);
+				// The first piece asked is 48 s in, 6.3 s past the source's key frame at 41.7 s.
+				const far = await at(12);
+				expect(far.status).toBe(200);
+				const init = Buffer.from(await (await ask(file, '0', names[0])).arrayBuffer());
+				// A run from the start, asked next, writes 0 to 11 and stops at the far run's 12.
+				expect((await at(0)).status).toBe(200);
+				const c = repack.repackCopies().find((x) => x.entry === file && x.picture !== null)!;
+				expect(c.sound).toBe(sound);
+				expect(c.runs.map((r) => r.from)).toEqual([12, 0]);
+				const before = join(c.dir, 'r2', '11.m4s');
+				await expect.poll(() => existsSync(before), { timeout: 30_000 }).toBe(true);
+				const cut = timesOf(init, Buffer.from(await far.arrayBuffer()));
+				const prior = timesOf(init, readFileSync(before));
+				expect(cut.picture).toBeCloseTo(48, 2);
+				// No hole: the far run's sound starts at or before the piece before ends its own…
+				expect(cut.first).toBeLessThanOrEqual(prior.end + 0.0005);
+				// …and on the same packet, not seconds into it.
+				expect(cut.first).toBeGreaterThanOrEqual(prior.end - 0.0005);
+				// Not ahead of its picture by more than the reorder delay (and a ms of rounding).
+				expect(cut.picture - cut.first).toBeLessThanOrEqual(2 / fps + 0.0015);
+				expect(cut.picture - cut.first).toBeGreaterThan(0);
+				expect(
+					readFileSync(join(c.dir, 'r2', 'init.mp4')).equals(
+						readFileSync(join(c.dir, 'r1', 'init.mp4'))
+					)
+				).toBe(true);
+			}, 60_000);
 
 	it('makes a far run’s init whole at that run’s first piece, with no run from the start', async () => {
 		process.env.FFMPEG = SLOW;
@@ -1896,10 +1931,13 @@ describe('the pure parts', () => {
 			sound: ['-c:a', 'copy'],
 			dir: 'd',
 			index: 3,
-			start: 12
+			start: 12,
+			clock: { frame: 1 / 24, rate: 48000, origin: 0 }
 		});
 		expect(far.indexOf('-ss')).toBeLessThan(far.indexOf('-i'));
+		// The track drawn is the picture's input's, seeked to the cut, not the sound's.
 		expect(at('-filter_complex', far)).toContain('[pic][0:s:1]overlay');
+		expect(at('-map', far.slice(far.indexOf('-map', far.indexOf('[v]'))))).toBe('1:a:0');
 	});
 
 	it('converts at the file’s own height where it fits 1080p, else 1080, then each lower one of the ladder', () => {
@@ -1944,6 +1982,8 @@ describe('the pure parts', () => {
 			threads: 5
 		};
 		const sound = ['-c:a', 'copy'];
+		// 23.976 fps, a 48 kHz track from the file's start.
+		const clock = { frame: 1001 / 24000, rate: 48000, origin: 0 };
 		const at0 = convert.convertArgs({
 			input: 'in.mkv',
 			picture,
@@ -1951,11 +1991,15 @@ describe('the pure parts', () => {
 			sound,
 			dir: 'd',
 			index: 0,
-			start: 0
+			start: 0,
+			clock
 		});
 		const at = (flag: string, args: string[]) => args[args.indexOf(flag) + 1];
 		expect(at0.slice(0, 7)).toEqual(['-nostdin', '-v', 'error', '-threads', '5', '-i', 'in.mkv']);
 		expect(at0).not.toContain('-ss');
+		// A run from the start reads the file once, its sound as it was: nothing before it to meet.
+		expect(at0.filter((a) => a === '-i')).toHaveLength(1);
+		expect(at0).not.toContain('-bsf:a');
 		expect(at0).not.toContain('-output_ts_offset');
 		expect(at('-vf', at0)).toBe(
 			'scale=w=1280:h=720:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p'
@@ -1985,7 +2029,8 @@ describe('the pure parts', () => {
 			sound,
 			dir: 'd',
 			index: 12,
-			start: 48.048
+			start: 48.048,
+			clock
 		});
 		// The seek is before the input, and the pieces keep the clock of a run from the start.
 		expect(far.indexOf('-ss')).toBeLessThan(far.indexOf('-i'));
@@ -1993,17 +2038,27 @@ describe('the pure parts', () => {
 		expect(at('-output_ts_offset', far)).toBe('48.048');
 		expect(at('-start_number', far)).toBe('12');
 		expect(at('-force_key_frames', far)).toBe('expr:gte(t+48.048+0.0005,(n_forced+13)*4)');
-		// A copied sound is cut at the seek too: an output option, after the
-		// sound's own. Not from 0 (no seek, nothing before it), nor for a sound
-		// encoded to AAC, which the seek already cuts.
-		expect(far.slice(far.indexOf('-c:a'), far.indexOf('-c:a') + 4)).toEqual([
+		// The picture's arguments are a run from the start's, but for the cut.
+		expect(at('-vf', far)).toBe(at('-vf', at0));
+		// The sound has an input of its own, seeked to where the piece before
+		// ends its sound: the key frame's decode time, libx264's two frames
+		// before the cut (83 ms), to the whole millisecond at or before it.
+		// Copied, it drops what comes before that, and its packets go back
+		// onto the picture's clock by the seeks' distance.
+		const second = far.indexOf('-i', far.indexOf('-i') + 1);
+		expect(far.slice(second - 2, second + 2)).toEqual(['-ss', '47.964000', '-i', 'in.mkv']);
+		expect(second).toBeLessThan(far.indexOf('-map'));
+		const sounds = (args: string[]) => args.slice(args.indexOf('-map', args.indexOf('-map') + 1));
+		expect(sounds(far).slice(0, 8)).toEqual([
+			'-map',
+			'1:a:1',
 			'-c:a',
 			'copy',
 			'-copypriorss:a',
-			'0'
+			'0',
+			'-bsf:a',
+			'setts=ts=TS-0.084000/TB'
 		]);
-		expect(far.indexOf('-copypriorss:a')).toBeGreaterThan(far.indexOf('-i'));
-		expect(at0).not.toContain('-copypriorss:a');
 		const aac = convert.convertArgs({
 			input: 'in.mkv',
 			picture,
@@ -2011,9 +2066,48 @@ describe('the pure parts', () => {
 			sound: ['-c:a', 'aac', '-b:a', '128k'],
 			dir: 'd',
 			index: 12,
-			start: 48.048
+			start: 48.048,
+			clock
 		});
+		// Encoded, it starts on a run from the start's AAC frame grid (1024
+		// samples), at its first point past the decode time (2249 frames,
+		// 47.978667 s); the seek cuts it there, and the encoder's priming packet
+		// is dropped, so every packet is at one of a run from the start's.
+		const second2 = aac.indexOf('-i', aac.indexOf('-i') + 1);
+		expect(aac.slice(second2 - 2, second2 + 2)).toEqual(['-ss', '47.978667', '-i', 'in.mkv']);
+		expect(sounds(aac).slice(0, 8)).toEqual([
+			'-map',
+			'1:a:1',
+			'-c:a',
+			'aac',
+			'-b:a',
+			'128k',
+			'-bsf:a',
+			'noise=drop=not(n),setts=ts=TS-0.069333/TB'
+		]);
 		expect(aac).not.toContain('-copypriorss:a');
+		expect(at0).not.toContain('-copypriorss:a');
+		// The margin is worked out per copy: twice the time at 12 fps, none
+		// for an encoder with no B-frames, and off the grid with no rate read.
+		const from = (o: Partial<Parameters<typeof convert.soundFrom>[0]>) =>
+			convert.soundFrom({
+				start: 48,
+				encoder: 'libx264',
+				encoded: false,
+				clock: { frame: 1 / 24, rate: 48000, origin: 0 },
+				...o
+			});
+		expect(from({})).toBe(47.916);
+		expect(from({ clock: { frame: 1 / 12, rate: 48000, origin: 0 } })).toBe(47.832);
+		expect(from({ encoder: 'libopenh264' })).toBe(47.999);
+		expect(from({ encoded: true })).toBeCloseTo(2247 * (1024 / 48000), 6);
+		expect(from({ encoded: true, clock: { frame: 1 / 24, rate: null, origin: 0 } })).toBe(
+			47.916166
+		);
+		// A track that starts 37 ms in has its grid from there.
+		expect(
+			from({ encoded: true, clock: { frame: 1 / 24, rate: 48000, origin: 0.037 } })
+		).toBeCloseTo(0.037 + 2245 * (1024 / 48000), 4);
 		// At its own size, an even one, nothing is scaled; an odd one is made even.
 		const own = convert.pictureArgs({ ...picture, height: 1080 }, 0, 0);
 		expect(at('-vf', own)).toBe('format=yuv420p');

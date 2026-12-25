@@ -103,7 +103,22 @@ export type H264Flags = {
 	 * it will be given (a bare `avc1` is refused where `avc1.640028` is taken).
 	 */
 	string: string;
+	/**
+	 * How many frames its decode clock runs behind its picture (`has_b_frames`):
+	 * a piece's sound starts that much before the piece's picture, so a run
+	 * started far in starts its own sound there too (`soundFrom` in
+	 * anime/convert.ts). Too many costs that many frames of sound ahead of the
+	 * picture; too few, a hole at the seam with the piece before.
+	 */
+	reorder: number;
 };
+/**
+ * The reorder depth of an encoder that has not run here: none of the
+ * hardware ones has, and their B-frames are each driver's default. Three is
+ * past what B-pyramids write (two), so a guess costs a frame of lead, never
+ * a hole.
+ */
+const UNMEASURED_REORDER = 3;
 /**
  * High at level 4.2: 1080p at 60 frames a second fits it, and every lower
  * size. The codec a converted copy's picture is asked as, whatever encoder
@@ -137,7 +152,9 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: HIGH_42
+		string: HIGH_42,
+		// Measured: `has_b_frames` 2 (veryfast's three B-frames in a pyramid).
+		reorder: 2
 	},
 	/**
 	 * The release's: its LGPL build has this and no libx264. Unrun here (this
@@ -160,7 +177,9 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: 'avc1.42E02A'
+		string: 'avc1.42E02A',
+		// Constrained Baseline has no B-frames: decode order is picture order.
+		reorder: 0
 	},
 	// Unrun on real hardware, each one (above).
 	h264_nvenc: {
@@ -183,7 +202,8 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: HIGH_42
+		string: HIGH_42,
+		reorder: UNMEASURED_REORDER
 	},
 	h264_qsv: {
 		input: [],
@@ -203,7 +223,8 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: HIGH_42
+		string: HIGH_42,
+		reorder: UNMEASURED_REORDER
 	},
 	h264_vaapi: {
 		input: ['-vaapi_device', '/dev/dri/renderD128'],
@@ -219,7 +240,8 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: HIGH_42
+		string: HIGH_42,
+		reorder: UNMEASURED_REORDER
 	},
 	h264_amf: {
 		input: [],
@@ -237,7 +259,8 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: HIGH_42
+		string: HIGH_42,
+		reorder: UNMEASURED_REORDER
 	},
 	/** macOS: a self-hoster's own ffmpeg (the release ships Linux and Windows only). */
 	h264_videotoolbox: {
@@ -254,7 +277,8 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: HIGH_42
+		string: HIGH_42,
+		reorder: UNMEASURED_REORDER
 	},
 	/** Windows' Media Foundation, whatever card is in. */
 	h264_mf: {
@@ -272,14 +296,16 @@ export const H264_FLAGS: Record<H264, H264Flags> = {
 			'-g',
 			'100000'
 		],
-		string: HIGH_42
+		string: HIGH_42,
+		reorder: UNMEASURED_REORDER
 	},
 	/** A single-board computer's, where one is the server. */
 	h264_v4l2m2m: {
 		input: [],
 		upload: ['format=yuv420p'],
 		codec: (rate) => ['-c:v', 'h264_v4l2m2m', ...high, '-b:v', rate, '-g', '100000'],
-		string: HIGH_42
+		string: HIGH_42,
+		reorder: UNMEASURED_REORDER
 	}
 };
 

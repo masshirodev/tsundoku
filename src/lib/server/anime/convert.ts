@@ -141,13 +141,57 @@ export function pictureArgs(p: PictureOf, index: number, start: number): string[
 /** A piece's length, as repack.ts' (kept here so this file needs nothing of it). */
 export const PIECE_S = 4;
 
+/** What a far run reads of its file to start its sound where the piece before it ends its own (`soundFrom`). */
+export type SoundClock = {
+	/** The picture's frame time, in seconds (0 where unread). */
+	frame: number;
+	/** The track's sample rate (null where unread). */
+	rate: number | null;
+	/** Where the track starts, in seconds on ffmpeg's clock (which starts at the file's earliest time). */
+	origin: number;
+};
+
 /**
- * The whole run of a converted copy from piece [index], which starts at
- * [start] seconds: the picture (`pictureArgs`), audio track [track] with
- * [sound] (the copy's sound arguments, repack.ts' `soundArgs`), into fMP4
- * pieces numbered from [index] in [dir]. `-hls_time 1` with key frames only
- * on the grid: the muxer cuts at every key frame, so the pieces are the grid's.
+ * Where a run started at [start] (a cut past 0) takes its sound from, so its
+ * first piece meets the piece before it, which another run may have written,
+ * with no hole and no more sound ahead of the picture than a run from 0's
+ * own piece has (doc/ANIME.md, "Runs, not one ffmpeg").
+ *
+ * The HLS muxer splits the sound at the key frame's decode time, which is
+ * the encoder's reorder depth in frames before the cut (`reorder`; measured,
+ * libx264: 83 ms at 24 fps, 167 ms at 12), so a piece's sound starts at the
+ * first packet at or past that point, and the piece before ends there. So
+ * the margin is that depth, worked out per copy from the encoder and the
+ * file's frame time, never one number: 12 fps doubles it and an encoder with
+ * no B-frames has none.
+ * - A copied sound starts at its first packet at or past that point
+ *   (`-copypriorss 0`): the very packet a run from 0's piece starts with, so
+ *   the two runs meet packet for packet, whatever the packets' length (Opus
+ *   20 ms, FLAC 85). Whole milliseconds, as Matroska keeps its packets'
+ *   times, so moving them back onto the picture's clock is exact.
+ * - An encoded sound starts on a run from 0's AAC frame grid (1024 samples
+ *   from the track's start): at the grid's first point at or past that point,
+ *   which is where a run from 0's piece starts its sound. The encoder's first
+ *   packet, its priming, is dropped, so every packet after it is at a run
+ *   from 0's frame's time, the first piece and every seam later in the run.
+ *   With no rate read, at that point: no hole, a frame of overlap at most.
+ * Half a millisecond earlier in both, for the packet whose time rounds to it.
  */
+export function soundFrom(o: {
+	start: number;
+	encoder: H264;
+	encoded: boolean;
+	clock: SoundClock;
+}): number {
+	const decode = o.start - H264_FLAGS[o.encoder].reorder * o.clock.frame - 0.0005;
+	if (!o.encoded) return Math.floor(decode * 1000) / 1000;
+	if (!o.clock.rate) return Math.floor(decode * 1e6) / 1e6;
+	const frame = 1024 / o.clock.rate;
+	// The grid's frames, counted from the track's start, rounded to a sample.
+	const n = Math.ceil((decode - o.clock.origin) / frame);
+	return Math.round((o.clock.origin + n * frame) * o.clock.rate) / o.clock.rate;
+}
+
 export function convertArgs(o: {
 	input: string;
 	picture: PictureOf;
@@ -156,21 +200,33 @@ export function convertArgs(o: {
 	dir: string;
 	index: number;
 	start: number;
+	clock: SoundClock;
 }): string[] {
 	const f = H264_FLAGS[o.picture.encoder];
 	const threads = String(o.picture.threads ?? threadsEach());
 	const at = o.index > 0 ? ['-ss', o.start.toFixed(3)] : [];
-	// A copied sound keeps its packets from where the seek lands, the source's
-	// key frame before the cut: up to a GOP of sound ahead of the picture
-	// (measured: 5.7 s, a cut at 16 s after a key frame at 10.4 s). hls.js
-	// starts an instance on whichever track begins first, so an attach whose
-	// first piece came from such a run would play that much late throughout.
-	// `-copypriorss 0` drops the copied packets before the cut (the first
-	// sound then 14 ms after the picture, the init unchanged). A run from 0
-	// has no seek, so nothing before it to drop; an encoded sound is cut at
-	// the seek already.
-	const copied = o.sound[o.sound.indexOf('-c:a') + 1] === 'copy';
-	const prior = o.index > 0 && copied ? ['-copypriorss:a', '0'] : [];
+	// A seek lands on the source's key frame before it: a copied sound would
+	// keep up to a GOP of packets ahead of the picture (measured: 5.7 s), and
+	// hls.js places a whole attach by whichever track starts first. So the
+	// sound is read by an input of its own, seeking to `soundFrom`; a copied
+	// one drops the packets before that (`-copypriorss 0`), an encoded one is
+	// cut there by the seek and drops its priming (`noise=drop`). `setts`
+	// moves its packets back onto the picture's clock, by the seeks' distance.
+	// A run from 0 has no seek, so nothing before it to drop nor meet.
+	const encoded = o.sound[o.sound.indexOf('-c:a') + 1] !== 'copy';
+	const from =
+		o.index > 0
+			? soundFrom({ start: o.start, encoder: o.picture.encoder, encoded, clock: o.clock })
+			: null;
+	const second = from === null ? [] : ['-ss', from.toFixed(6), '-i', o.input];
+	const back =
+		from === null
+			? []
+			: [
+					...(encoded ? [] : ['-copypriorss:a', '0']),
+					'-bsf:a',
+					`${encoded ? 'noise=drop=not(n),' : ''}setts=ts=TS-${(o.start - from).toFixed(6)}/TB`
+				];
 	return [
 		'-nostdin',
 		'-v',
@@ -181,11 +237,12 @@ export function convertArgs(o: {
 		...at,
 		'-i',
 		o.input,
+		...second,
 		...pictureArgs(o.picture, o.index, o.start),
 		'-map',
-		`0:a:${o.track}`,
+		`${from === null ? 0 : 1}:a:${o.track}`,
 		...o.sound,
-		...prior,
+		...back,
 		...(o.index > 0 ? ['-output_ts_offset', o.start.toFixed(3)] : []),
 		'-avoid_negative_ts',
 		'disabled',
