@@ -9,7 +9,9 @@ import type { ComicInfo } from '$lib/import/comicinfo';
 import {
 	folderSeriesKey,
 	groupLoose,
+	isArchive,
 	notReadByName,
+	outsideWhy,
 	planFolderSeries,
 	seriesOfName,
 	type FolderChapter
@@ -153,10 +155,44 @@ describe('files the scan does not read', () => {
 		expect(notReadByName('Vol 1.cbr')).toBe('cbr');
 		expect(notReadByName('Vol 1.RAR')).toBe('cbr');
 		expect(notReadByName('artbook.pdf')).toBe('pdf');
-		expect(notReadByName('x.cb7')).toBe('cb7');
 		expect(notReadByName('app.mihon_2026-01-01_00-00.tachibk')).toBe('backup');
-		for (const read of ['1.cbz', '1.zip', 'book.epub', '001.jpg', 'notes.txt', 'ComicInfo.xml'])
+		for (const read of [
+			'1.cbz',
+			'1.zip',
+			'x.cb7',
+			'x.7Z',
+			'x.cbt',
+			'book.epub',
+			'001.jpg',
+			'notes.txt',
+			'ComicInfo.xml'
+		])
 			expect(notReadByName(read)).toBeNull();
+	});
+
+	it('a 7z and a tar are chapters, as a CBZ is, and named under Mihon/ where nothing reads', () => {
+		for (const name of ['1.cbz', '1.ZIP', '1.cb7', '1.7z', '1.cbt'])
+			expect([name, isArchive(name), outsideWhy(name)]).toEqual([
+				name,
+				true,
+				/cbz|zip/i.test(name) ? null : 'outside'
+			]);
+		for (const name of ['1.cbr', '1.pdf', '1.epub', '1.tar', '1.png'])
+			expect([name, isArchive(name), outsideWhy(name)]).toEqual([name, false, null]);
+	});
+
+	it('a 7z chapter is labelled without its extension', () => {
+		const s = planFolderSeries(
+			{
+				folder: 'F',
+				rel: 'S',
+				title: 'S',
+				path: '/p',
+				chapters: [ch('Side Story.cb7'), ch('Extra.7z'), ch('Notes.cbt')]
+			},
+			1
+		);
+		expect(s.entries.map((e) => e.label)).toEqual(['Extra', 'Notes', 'Side Story']);
 	});
 });
 

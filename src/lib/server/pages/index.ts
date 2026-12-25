@@ -7,7 +7,7 @@ import { listZip, pageMembers, readMember, type ZipMember } from '../zip.ts';
 import { imageSize, imageType } from './image-size.ts';
 import { ComicError } from '../archive/cache.ts';
 import { formatOfFile } from '../archive/format.ts';
-import { unpacked } from '../rar.ts';
+import { comicPages, isPacked } from '../archive/comic.ts';
 import { SAMPLE_PREFIX, samplePage, sampleSize } from './sample.ts';
 
 /**
@@ -17,9 +17,9 @@ import { SAMPLE_PREFIX, samplePage, sampleSize } from './sample.ts';
  * - `entry_pages` rows: a folder of loose images in a stored order (Hentoid,
  *   where one folder can hold several entries);
  * - a ZIP (`.cbz`, `.zip`): its images, in Mihon's natural order;
- * - a RAR (`.cbr`): unpacked once to a cache and read as a folder (archive/cache.ts).
- *   Either one is told by how the file starts, whichever of those it is called
- *   (archive/format.ts);
+ * - a RAR (`.cbr`), a 7z (`.cb7`) or a tar (`.cbt`): unpacked once to a cache
+ *   and read as a folder (archive/comic.ts). Each of these is told by how the
+ *   file starts, whichever of those it is called (archive/format.ts);
  * - a folder: its images, naturally sorted (Mihon without "save as CBZ");
  * - a `sample:` series: generated pages for the seed library.
  *
@@ -43,10 +43,12 @@ export type Manifest = {
 type Source =
 	| { kind: 'sample'; hue: number; count: number }
 	| { kind: 'zip'; path: string }
-	/** `of`: the CBR the folder was unpacked from, whose date and size are the pages' version. */
+	/** `of`: the archive the folder was unpacked from, whose date and size are the pages' version. */
 	| { kind: 'folder'; dir: string; files: string[]; of?: string };
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;
+/** The names an importer takes as a comic's file (comics.ts, folder-plan.ts' `isArchive`); an EPUB is a ZIP too, and not one. */
+const COMIC_FILE = /\.(cbz|zip|cbr|cb7|7z|cbt)$/i;
 const natural = (a: string, b: string) =>
 	a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
 
@@ -82,11 +84,13 @@ async function sourceOf(e: EntryRow): Promise<Source | null> {
 	try {
 		const info = await stat(base);
 		if (info.isFile()) {
-			if (!/\.(cbz|zip|cbr)$/i.test(base)) return null;
+			if (!COMIC_FILE.test(base)) return null;
 			// What it is and not what it's called, as the import counted it: plenty of
-			// files called CBR are a ZIP, and some called CBZ are a RAR.
-			if ((await formatOfFile(base)) !== 'rar') return { kind: 'zip', path: base };
-			return { kind: 'folder', ...(await unpacked(base)), of: base };
+			// files called CBR are a ZIP, and some called CBZ are a RAR or a 7z. A file
+			// of none of them is read as a ZIP, which says it isn't one.
+			const format = await formatOfFile(base);
+			if (!isPacked(format)) return { kind: 'zip', path: base };
+			return { kind: 'folder', ...(await comicPages(base, format)), of: base };
 		}
 		const files = (await readdir(base)).filter((f) => IMAGE.test(f)).sort(natural);
 		return { kind: 'folder', dir: base, files };

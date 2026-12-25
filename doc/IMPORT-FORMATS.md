@@ -152,8 +152,8 @@ fresh.
 
 ## Loose comics
 
-Every `.cbr` and `.cbz` under the library folder's `Library/` (or `Books/`), at
-any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
+Every `.cbr`, `.cbz`, `.cb7` and `.cbt` under the library folder's `Library/`
+(or `Books/`), at any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
 takes. The self-hosted scan only: `src/lib/server/import/comics.ts`.
 
 - **One file is one volume**, and the files of one folder that say one name
@@ -164,8 +164,9 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   standing alone is part of the name. A name with a chapter in it (`c011`,
   `Chapter 12`) is that chapter. With no number at all the file is a series
   of its own.
-- **`ComicInfo.xml`** in a CBZ gives the series and the number before the name
-  does, the kind (its genres) and the summary. A RAR's isn't read.
+- **`ComicInfo.xml`** in a CBZ, a 7z or a tar gives the series and the number
+  before the name does, the kind (its genres) and the summary. A RAR's isn't
+  read.
 - **The kind** is what `kindOf` says of the genres, which without any is the
   registry's plain comic kind. No kind is a western comic's own, so a series
   with no genres is set to read **left to right**; DIRECTION on its screen
@@ -184,7 +185,8 @@ nine before it. So a CBR is unpacked once, by **`bsdtar`** (libarchive's; Arch's
 
 **A comic is read as what it is, not what it is called**, by the scan, the
 reader and the cover alike: a ZIP called `.cbr`, which many are, is read as the
-ZIP it is, and a RAR called `.cbz` is unpacked as a CBR is.
+ZIP it is, a RAR called `.cbz` is unpacked as a CBR is, and a 7z called `.cbz`
+as a 7z is. Its first kilobyte decides (`src/lib/server/archive/format.ts`).
 
 - **The archive is not trusted.** `bsdtar` is started with no shell, on an
   absolute path, only for a file that starts as a RAR does, and **writes no
@@ -208,6 +210,41 @@ Tests: `tests/rar.spec.ts`, `tests/comics-import-db.spec.ts`. Their archives are
 written by hand, with stored members: nothing free makes a RAR, and compressed
 ones were not tried here.
 
+### A 7z or a tar
+
+A `.cb7` (or `.7z`) and a `.cbt` are read in **every edition**, the web
+edition and THIS PHONE included, by libarchive compiled to WebAssembly
+(`libarchive-wasm`, its libarchive 3.7.7 built with zlib, liblzma and bz2lib):
+`src/lib/server/archive/libarchive.ts`. Nothing is started, so there is no
+program to install. The archive is unpacked once to the cache a CBR's goes to,
+under the same limits, and read from there; its ComicInfo.xml, at its top, is
+read as a CBZ's is.
+
+- **What reads:** 7z stored, LZMA, LZMA2, PPMd, BZip2 and Deflate, each tried
+  with a file bsdtar wrote; a ustar or GNU tar, long names included.
+- **The archive is not trusted.** Only regular files are read: a link or a
+  folder is passed over. A page is written under a number, never under the
+  archive's name for it, so `../` and `/` in a name reach nothing.
+- **Limits**, those of a CBR (five minutes, 5,000 pages, 2 GB), counted as the
+  decoder decodes, every member included: a member that isn't a page is
+  decoded all the same, so it counts. The decoder reads the file from its
+  own memory, which stops at 2 GB, so a file that large is refused before it
+  is read.
+- **It shares the server's one thread**, which answers every screen, so it
+  decodes a megabyte at a time and gives the thread back whenever a slice has
+  run 20 ms.
+- **Refused, and why:** one cut short or damaged (a 7z cut short loses its
+  header, which is at its end), one locked with a password (none is asked),
+  one past a limit. The scan counts it as failed, opening it says why with the
+  format's word (`THIS 7Z DOESN’T OPEN: …`), and a picked folder lists it as
+  NOT READ with that why.
+
+Tests: `tests/archive.spec.ts` (every method, the tar, hostile names, cut short,
+each limit, a stop mid-archive), `tests/comics-import-db.spec.ts`,
+`tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for a page that
+draws in a tab. The archives are made by `tests/fixtures/formats/make.ts`
+(its README says what each is).
+
 ## A plain folder of comics
 
 What the web edition reads from a folder its reader picked, for whatever no
@@ -218,7 +255,8 @@ for series.
 
 - **A folder per series**, its name the series' title (ComicInfo.xml's
   `Series` wins when a chapter has one). Inside it, **one chapter or volume
-  per CBZ** (`.cbz`, or a `.zip` of pages) **or per folder of images**. A
+  per archive** (a CBZ or a `.zip` of pages, a `.cb7` or `.7z`, a `.cbt`)
+  **or per folder of images**. A
   folder holding only folders is looked into, so `Comics/Series A/` is a
   series too.
 - **Loose files** at the folder's top, and a phone's files, which have no
@@ -239,9 +277,11 @@ path inside it>` (`folder:<name>//<title>` for a loose group), and a chapter
   `<series key>#<file name>`. Nothing the browser makes up per visit is in it,
   so a RESCAN and a pick of the same folder again, on another visit or after
   REMOVE took the series out, find the same series.
-- **Not read, and named**: a CBR or `.rar`, a PDF, a `.cb7`, `.7z` or `.cbt`,
-  a CBZ that is not a whole zip, and a Mihon backup. Each is listed by its
-  path in the folder and why (NOT READ), never skipped silently.
+- **Not read, and named**: a CBR or `.rar`, a PDF, an archive that is cut
+  short or damaged, locked with a password, or past a limit ("A 7z or a tar",
+  above), a Mihon backup, and a 7z or a tar under `Mihon/` outside its
+  downloads, where no importer looks. Each is listed by its path in the
+  folder and why (NOT READ), never skipped silently.
 - Pictures and text beside the chapters are neither read nor listed.
 
 `src/lib/import/folder-plan.ts` plans a series from its listing;

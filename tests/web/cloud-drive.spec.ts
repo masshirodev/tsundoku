@@ -144,6 +144,9 @@ describe('the files under /cloud/drive', () => {
 		expect(listed('x.CBZ')).toBe(true);
 		expect(listed('x.epub')).toBe(true);
 		expect(listed('x.cbr')).toBe(true);
+		expect(listed('x.cb7')).toBe(true);
+		expect(listed('x.7z')).toBe(true);
+		expect(listed('x.cbt')).toBe(true);
 		expect(listed('x.txt')).toBe(false);
 		expect(bytesOf([{ size: 2 }, { size: 3 }])).toBe(5);
 	});
@@ -151,13 +154,29 @@ describe('the files under /cloud/drive', () => {
 	it('sums Drive-Back by folder, the loose files last, and names what isn’t read', () => {
 		const s = pickSummary([...picks, folder('pE', 'Empty one')], {});
 		expect(s.groups).toEqual([
-			{ folder: 'Series A', files: 2, bytes: 200, epubs: 0, notRead: 0 },
-			{ folder: null, files: 2, bytes: 120, epubs: 1, notRead: 0 }
+			{ folder: 'Series A', files: 2, bytes: 200, formats: { CBZ: 2 }, notRead: 0 },
+			{ folder: null, files: 2, bytes: 120, formats: { EPUB: 1, CBZ: 1 }, notRead: 0 }
 		]);
 		expect(s.empty).toEqual([{ id: 'pE', name: 'Empty one' }]);
 		expect(s.notRead).toEqual({ cbr: 1 });
 		expect(s.files).toBe(4);
 		expect(s.bytes).toBe(320);
+	});
+
+	it('counts a 7z and a tar as what they are, never as a CBZ, and reads them', () => {
+		const s = pickSummary(
+			[
+				file('s1', 'Side.cb7', null, 10),
+				file('s2', 'Extra.7z', null, 10),
+				file('s3', 'Notes.cbt', null, 10),
+				file('s4', 'Pages.zip', null, 10)
+			],
+			{}
+		);
+		expect(s.groups).toEqual([
+			{ folder: null, files: 4, bytes: 40, formats: { '7Z': 2, CBT: 1, CBZ: 1 }, notRead: 0 }
+		]);
+		expect(s.notRead).toEqual({});
 	});
 });
 

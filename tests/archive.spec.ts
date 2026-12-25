@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	truncateSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -109,5 +117,110 @@ describe('the cache', () => {
 		await expect(unpacked(path, fails)).rejects.toMatchObject({ why: 'locked' });
 		expect(existsSync(comicCache()) ? readdirSync(comicCache()) : []).toEqual([]);
 		expect(await keptInfo(join(comicCache(), 'nothing'))).toBeNull();
+	});
+});
+
+describe('the decoder, in Node', async () => {
+	const { comicContents, comicPages } = await import('$lib/server/archive/comic');
+	const { LIMITS } = await import('$lib/server/archive/cache');
+	const { vi } = await import('vitest');
+	const fixtures = join(process.cwd(), 'tests/fixtures/formats');
+	const limits = { ...LIMITS };
+	const fixture = (name: string, as = name) => file(readFileSync(join(fixtures, name)), as);
+	const said = (p: Promise<unknown>) =>
+		p.then(
+			() => 'read',
+			(e: unknown) => (e instanceof ComicError ? e.why : `not ours: ${String(e)}`)
+		);
+	const left = () => (existsSync(comicCache()) ? readdirSync(comicCache()) : []);
+	const { afterEach } = await import('vitest');
+	afterEach(() => {
+		Object.assign(LIMITS, limits);
+		vi.restoreAllMocks();
+	});
+
+	it('unpacks a 7z’s pictures in natural order, and reads its ComicInfo.xml', async () => {
+		const path = fixture('paper-lantern.cb7');
+		const got = await comicContents(path, '7z');
+		expect(got.pages).toBe(3);
+		expect(got.info).toContain('<Series>Paper Lantern</Series>');
+		const pages = await comicPages(path, '7z');
+		expect(pages.files).toEqual(['00001.png', '00002.jpg', '00003.png']);
+		// 1, 2, 10: what each is, by its colour.
+		const sharp = (await import('sharp')).default;
+		const colour = async (f: string) =>
+			[...(await sharp(join(pages.dir, f)).raw().toBuffer())].slice(0, 3);
+		const [one, two, ten] = await Promise.all(pages.files.map(colour));
+		expect(one[2]).toBeGreaterThan(one[0]);
+		expect(two[1]).toBeGreaterThan(two[0]);
+		expect(ten[0]).toBeGreaterThan(ten[2]);
+	});
+
+	it('reads each method a 7z is written with', async () => {
+		for (const method of ['copy', 'deflate', 'bzip2', 'lzma2', 'ppmd'])
+			expect([method, (await comicContents(fixture(`method-${method}.cb7`), '7z')).pages]).toEqual([
+				method,
+				1
+			]);
+	});
+
+	it('reads a tar (.cbt), its long GNU names in order', async () => {
+		const got = await comicContents(fixture('paper-lantern.cbt'), 'tar');
+		expect(got).toMatchObject({ pages: 2 });
+		expect(got.info).toContain('Paper Lantern');
+	});
+
+	it('writes nothing outside its folder, under no name of the archive’s, and no link', async () => {
+		const got = await comicPages(fixture('hostile.cb7'), '7z');
+		// ../../up.png, /tmp/abs.png and ok.png are pages under numbers; the link is not one.
+		expect(got.files).toEqual(['00001.png', '00002.png', '00003.png']);
+		expect(left()).toHaveLength(1);
+		for (const p of [join(dir, '..', 'up.png'), join(dir, 'up.png'), '/tmp/abs.png'])
+			expect(existsSync(p)).toBe(false);
+	});
+
+	it('says one cut short is damaged, and leaves nothing of it', async () => {
+		expect(await said(comicPages(fixture('cut-short.cb7'), '7z'))).toBe('broken');
+		expect(left()).toEqual([]);
+	});
+
+	it('refuses one past its pages or its bytes, counted as they are decoded', async () => {
+		const path = fixture('paper-lantern.cb7');
+		LIMITS.pages = 2;
+		expect(await said(comicPages(path, '7z'))).toBe('large');
+		LIMITS.pages = limits.pages;
+		// Every member counts, pages or not: 149 + 132 + 286 + 132 + 10 + 15 bytes.
+		LIMITS.bytes = 723;
+		expect(await said(comicPages(path, '7z'))).toBe('large');
+		expect(left()).toEqual([]);
+		LIMITS.bytes = 724;
+		expect((await comicPages(path, '7z')).files).toHaveLength(3);
+	});
+
+	it('stops mid-archive at its time limit, and leaves nothing of it', async () => {
+		const path = fixture('paper-lantern.cb7');
+		// The clock passes the limit once the first member is read: what was written goes.
+		let calls = 0;
+		const start = Date.now();
+		vi.spyOn(Date, 'now').mockImplementation(() => start + (++calls > 3 ? 10 * 60_000 : 0));
+		expect(await said(comicPages(path, '7z'))).toBe('large');
+		expect(calls).toBeGreaterThan(3);
+		expect(left()).toEqual([]);
+	});
+
+	it('refuses a file larger than the decoder’s memory before reading it', async () => {
+		// Sparse: 2 GiB of nothing after a 7z's start, which costs no disk. Read,
+		// it would be Node's own refusal of so large a file, not ours.
+		const path = file(Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4]), 'huge.cb7');
+		truncateSync(path, 2 * 1024 ** 3);
+		expect(await said(comicPages(path, '7z'))).toBe('large');
+		expect(left()).toEqual([]);
+		rmSync(path);
+	});
+
+	it('says what isn’t an archive is damaged', async () => {
+		expect(await said(comicPages(file(Buffer.from('7z\xbc\xaf no more'), 'x.cb7'), '7z'))).toBe(
+			'broken'
+		);
 	});
 });

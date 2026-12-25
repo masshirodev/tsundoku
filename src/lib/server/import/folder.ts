@@ -8,10 +8,15 @@ import {
 	groupLoose,
 	isArchive,
 	notReadByName,
+	outsideWhy,
 	planFolderSeries,
 	type FolderChapter,
-	type NotRead
+	type NotRead,
+	type NotReadWhy
 } from '../../import/folder-plan.ts';
+import { ComicError } from '../archive/cache.ts';
+import { comicContents, isPacked } from '../archive/comic.ts';
+import { formatOfFile } from '../archive/format.ts';
 import { planMihon, type DownloadedSeries } from '../../import/mihon-plan.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
 import { hentoidRoot } from './hentoid.ts';
@@ -35,13 +40,15 @@ import { pickedRecord, recordPickedScan, restoreRemembered } from './picked.ts';
  *    is listed as NOT READ, because a folder's scan imports no backup; IMPORT A
  *    BACKUP does, from the file picked there (doc/IMPORT-BACKUP.md).
  * 3. EPUBs, at any depth outside those.
- * 4. The plain folder of comics: whatever is left. A folder holding CBZs or
- *    folders of images is a series; one holding only folders is looked into;
- *    loose files at the top group into series (`groupLoose`).
+ * 4. The plain folder of comics: whatever is left. A folder holding CBZs,
+ *    7z or tar files, or folders of images, is a series; one holding only
+ *    folders is looked into; loose files at the top group into series
+ *    (`groupLoose`).
  *
- * A file none of them reads is NOT READ, named with why: a CBR or a PDF, a
- * CBZ that is not a whole zip. Pictures and text outside a chapter are
- * neither read nor listed: they were never comics.
+ * A file none of them reads is NOT READ, named with why: a CBR or a PDF, an
+ * archive that ends early, is locked or is too large, a 7z left under `Mihon/`
+ * outside its downloads. Pictures and text outside a chapter are neither read
+ * nor listed: they were never comics.
  */
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;
@@ -71,9 +78,15 @@ export type PickedReport = { notRead: NotRead[]; files: number };
 
 type Progress = (p: { bytes: number; failed: boolean }) => void;
 
+/** Why the scan names an archive that doesn't open: what the decoder said, else that it ends early. */
+const refusedWhy = (e: unknown): NotReadWhy =>
+	e instanceof ComicError && (e.why === 'locked' || e.why === 'large') ? e.why : 'broken';
+
 /**
- * One chapter: a CBZ (its pages and ComicInfo.xml) or a folder of images.
- * A CBZ that does not open is NOT READ, never skipped.
+ * One chapter: an archive (its pages and ComicInfo.xml) or a folder of
+ * images. Its bytes decide how an archive is read (src/lib/server/archive/):
+ * a ZIP here, a 7z or a tar by the decoder, whatever it is called. One that
+ * does not open is NOT READ, never skipped.
  */
 async function readChapter(
 	file: Node,
@@ -92,6 +105,18 @@ async function readChapter(
 			report.files += 1;
 			return { file: file.name, bytes, pages: names.filter((n) => IMAGE.test(n)).length, info };
 		}
+		const format = await formatOfFile(file.path);
+		if (isPacked(format) && format !== 'rar') {
+			const got = await comicContents(file.path, format);
+			progress({ bytes: file.size, failed: false });
+			report.files += 1;
+			return {
+				file: file.name,
+				bytes: file.size,
+				pages: got.pages,
+				info: got.info === null ? null : parseComicInfo(got.info)
+			};
+		}
 		const out = await withZip(file.path, async (fh, members) => {
 			const comic = members.find((m) => m.name.toLowerCase() === 'comicinfo.xml');
 			const info: ComicInfo | null = comic
@@ -102,9 +127,9 @@ async function readChapter(
 		progress({ bytes: file.size, failed: false });
 		report.files += 1;
 		return out;
-	} catch {
+	} catch (e) {
 		progress({ bytes: 0, failed: true });
-		report.notRead.push({ path: relative(root, file.path), why: 'broken' });
+		report.notRead.push({ path: relative(root, file.path), why: refusedWhy(e) });
 		return null;
 	}
 }
@@ -115,7 +140,10 @@ async function isImageFolder(node: Node): Promise<boolean> {
 	return (await readdir(node.path)).some((n) => IMAGE.test(n));
 }
 
-/** NOT READ files anywhere under `path`, named relative to the picked folder. */
+/**
+ * NOT READ files anywhere under `path`, named relative to the picked folder:
+ * `Mihon/` outside its downloads, where nothing is read.
+ */
 async function notReadUnder(
 	path: string,
 	root: string,
@@ -126,7 +154,7 @@ async function notReadUnder(
 		if (skip.some((c) => isUnder(n.path, c))) continue;
 		if (n.dir) await notReadUnder(n.path, root, report, skip);
 		else {
-			const why = notReadByName(n.name);
+			const why = notReadByName(n.name) ?? outsideWhy(n.name);
 			if (why) report.notRead.push({ path: relative(root, n.path), why });
 		}
 	}
@@ -224,7 +252,9 @@ async function mihonDownloads(
 			for (const n of await list(series.path)) {
 				const why = n.dir ? null : notReadByName(n.name);
 				if (why) report.notRead.push({ path: relative(root, n.path), why });
-				else if ((n.dir && !n.name.endsWith('_tmp')) || /\.cbz$/i.test(n.name)) {
+				// Mihon writes CBZs and folders; any other archive the plain folder reads
+				// is read here too, never dropped.
+				else if ((n.dir && !n.name.endsWith('_tmp')) || isArchive(n.name)) {
 					const c = await readChapter(n, root, report, progress);
 					if (c) chapters.push(c);
 				}
@@ -320,7 +350,8 @@ export function pickedSources(
 		plan: async (progress, now) => {
 			const series = await plainSeries(root, root, folder, claimed, report, progress, now);
 			// What Mihon's folder holds and no importer here reads: its backup
-			// (IMPORT A BACKUP's), and any CBR or PDF in it.
+			// (IMPORT A BACKUP's), any CBR or PDF in it, and a 7z or a tar outside
+			// its downloads.
 			try {
 				await notReadUnder(mihonDir, root, report, sourceDirs);
 			} catch {

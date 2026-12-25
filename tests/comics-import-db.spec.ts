@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
@@ -262,6 +270,58 @@ describe('reading one', () => {
 			expect(await readCover(series, true)).not.toBeNull();
 		}
 	);
+
+	/** A made-up archive of tests/fixtures/formats/ (its README says what each holds). */
+	const made = (name: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', name));
+	const body = async (id: number, i: number) => {
+		const p = (await readPage(id, i, true))!;
+		const out: Buffer[] = [];
+		for await (const c of p.body as AsyncIterable<Buffer>) out.push(c);
+		return { type: p.type, bytes: Buffer.concat(out) };
+	};
+
+	it('a 7z reads as a CBZ does: its ComicInfo.xml, its pages in order, its cover', async () => {
+		put('Library/Lantern/Paper Lantern 03.cb7', made('paper-lantern.cb7'));
+		await runImport(library);
+		expect(brief()).toEqual(['Paper Lantern | Vol. 3 | 3']);
+		const id = entry('Paper Lantern');
+		const m = (await manifest(id, true))!;
+		expect(m.pages).toEqual([
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 }
+		]);
+		expect((await Promise.all([0, 1, 2].map((i) => body(id, i)))).map((p) => p.type)).toEqual([
+			'image/png',
+			'image/jpeg',
+			'image/png'
+		]);
+		const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+		await refreshSeriesCover(series);
+		expect(await readCover(series, true)).not.toBeNull();
+	});
+
+	it('a 7z called a CBZ, and a tar (.cbt), read as what they are', async () => {
+		put('Library/Odd/Night Kiln v01.cbz', made('method-bzip2.cb7'));
+		put('Library/Odd/Paper Lantern 04.cbt', made('paper-lantern.cbt'));
+		await runImport(library);
+		expect(brief()).toEqual(['Night Kiln | Vol. 1 | 1', 'Paper Lantern | Vol. 3 | 2']);
+		expect((await body(entry('Night Kiln'), 0)).type).toBe('image/png');
+		expect((await manifest(entry('Paper Lantern'), true))!.pages).toHaveLength(2);
+	});
+
+	it('a 7z that doesn’t open is listed, its failure counted, and the reader says why', async () => {
+		put('Library/Ember v01.cb7', made('cut-short.cb7'));
+		const summary = await runImport(library);
+		expect(summary.failedFiles).toBe(1);
+		expect(rows()[0]).toMatchObject({ available: 1, pages: 0 });
+		await expect(manifest(entry('Ember'), false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message: 'THIS 7Z DOESN’T OPEN: IT IS DAMAGED OR CUT SHORT. THE FILE IS STILL THERE.'
+			}
+		});
+	});
 
 	it('with no bsdtar it is listed and here, its failure counted, and the reader says why', async () => {
 		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));

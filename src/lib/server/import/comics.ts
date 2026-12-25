@@ -5,15 +5,15 @@ import { parseComicInfo, type ComicInfo } from '../../import/comicinfo.ts';
 import { formatNumber, kindOf, positions } from '../../import/mihon-plan.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
 import { formatOf, HEAD_BYTES } from '../archive/format.ts';
-import { countPages } from '../rar.ts';
+import { comicContents, isPacked } from '../archive/comic.ts';
 import { listZip, pageMembers, readMember } from '../zip.ts';
 
 /**
  * Loose comics under the library folder's `Library/` (doc/IMPORT-FORMATS.md, "Loose comics"): every
- * `.cbr` and `.cbz` there, at any depth, beside the EPUBs `epub.ts` takes. One file is one
- * volume, and the files of a folder that say one name are one series.
+ * `.cbr`, `.cbz`, `.cb7` and `.cbt` there, at any depth, beside the EPUBs `epub.ts` takes. One file
+ * is one volume, and the files of a folder that say one name are one series.
  */
-const COMIC = /\.(cbr|cbz)$/i;
+const COMIC = /\.(cbr|cbz|cb7|cbt)$/i;
 
 async function comicFiles(dir: string): Promise<Map<string, string[]>> {
 	const out = new Map<string, string[]>();
@@ -50,8 +50,11 @@ async function readComic(path: string): Promise<{ pages: number; info: ComicInfo
 	try {
 		const head = Buffer.alloc(HEAD_BYTES);
 		const { bytesRead } = await fh.read(head, 0, HEAD_BYTES, 0);
-		if (formatOf(head.subarray(0, bytesRead)) === 'rar')
-			return { pages: await countPages(path), info: null };
+		const format = formatOf(head.subarray(0, bytesRead));
+		if (isPacked(format)) {
+			const got = await comicContents(path, format);
+			return { pages: got.pages, info: got.info === null ? null : parseComicInfo(got.info) };
+		}
 		const members = await listZip(fh, (await fh.stat()).size);
 		const xml = members.find((m) => m.name.toLowerCase() === 'comicinfo.xml');
 		return {

@@ -123,7 +123,7 @@
 	class="hidden"
 	type="file"
 	multiple
-	accept=".cbz,.zip,.epub,.cbr,.pdf"
+	accept=".cbz,.zip,.cb7,.7z,.cbt,.epub,.cbr,.pdf"
 	tabindex="-1"
 	aria-hidden="true"
 	data-open-files

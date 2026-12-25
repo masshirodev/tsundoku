@@ -26,7 +26,7 @@ import {
 	type Locator,
 	type Page
 } from '@playwright/test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { zip } from '../../tests/helpers/zip-writer';
@@ -521,6 +521,31 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await expect(ask).toContainText('Choose the folder Comics again to read.');
 		await handFolder(page.locator('[data-choose-again]'), onDisk());
 		await expect(page).toHaveURL(/\/read\/\d+/);
+		await drawn(page);
+	});
+
+	test('a 7z reads as a CBZ does: its page draws, one named .cbz too, and one cut short is NOT READ', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		// Made by tests/fixtures/formats/make.ts: real 7z archives, decoded in the server worker.
+		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
+		const root = join(mkdtempSync(join(scratch, 'sevenz-')), 'Comics');
+		mkdirSync(join(root, 'Paper Lantern'), { recursive: true });
+		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 03.cb7'), made('paper-lantern.cb7'));
+		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 04.cbz'), made('method-lzma2.cb7'));
+		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 05.cb7'), made('cut-short.cb7'));
+		await page.goto('/');
+		await ready(page);
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Paper Lantern');
+		await expect(page.locator('a[href^="/read/"]:visible')).not.toHaveCount(0);
+		await chapterLink(page).click();
 		await drawn(page);
 	});
 

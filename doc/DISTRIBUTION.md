@@ -319,6 +319,16 @@ a build to someone obliges:
 - **FlareSolverr** is MIT, and ships as its own release, unmodified, with
   the Chrome it carries under Chrome's terms. Its archive holds no licence
   file; THIRD-PARTY-NOTICES names it.
+- **libarchive-wasm** is MIT, and is libarchive (BSD-2-Clause) compiled to
+  WebAssembly with zlib (the zlib licence), bzip2 (its BSD-style licence) and
+  liblzma (0BSD) in it, and no crypto library. It reads a 7z or a tar in every
+  edition ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A 7z or a tar"). Its
+  package ships no licence file, only `"license": "MIT"` in its
+  `package.json`, so `THIRD-PARTY-NOTICES` lists it as MIT with `(no licence
+file shipped by the project)`. MIT asks for its text to travel with every
+  copy, so until the release writes that text in for it
+  (`ops/release/release.ts`, `notices`), a bundle that carries it is short
+  of one notice.
 - Every third-party licence in a bundle is collected into
   `THIRD-PARTY-NOTICES.txt` by the release build: the packages the server
   loads, the ones compiled into `build/` (the fonts are OFL), Node, the JRE,

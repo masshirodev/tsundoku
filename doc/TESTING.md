@@ -236,7 +236,8 @@ them.
   worktree's `temp/`; a phone is Chromium with touch and no hover. A handle
   kept in IndexedDB crashes Chromium's off-the-record contexts when it is read
   back, so the kept-folder cases make a persistent context of their own. A
-  page counts as read only once its image has drawn (`naturalWidth`).
+  page counts as read only once its image has drawn (`naturalWidth`), a 7z's
+  page decoded in the server worker among them.
   Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
   `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
 
@@ -469,6 +470,14 @@ the same for `H/.Hentoid/`: a finished book, one read partway, a three-chapter
 book, and a folder with no JSON. `import-db.spec.ts` runs the real importer
 over it. The e2e server gets an empty `LIBRARY_ROOT`, so START SCAN there can
 never import into the database the suite asserts against.
+
+**An archive no free tool writes at test time is committed, made up.** A 7z
+or a tar needs bsdtar to write, which a machine running the specs may lack, so
+`tests/fixtures/formats/make.ts` wrote them once, with invented titles and
+flat-colour pages, and the specs read the committed files
+(`tests/fixtures/formats/README.md` says what each is and how to make them
+again). A tar records its writer's user name, so they are written as
+`reader`.
 
 ## The fetcher extension
 

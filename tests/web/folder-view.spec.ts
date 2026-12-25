@@ -16,6 +16,7 @@ import {
 	readWhen,
 	rowLine,
 	size,
+	whyLine,
 	type FolderAnswer
 } from '$lib/web/folder-view';
 import { wayHere } from '$lib/web/folder';
@@ -112,6 +113,23 @@ describe('the scan’s end and NOT READ', () => {
 			meta: '2 CBR · 1 THE ARCHIVE ENDS EARLY · TRIED AGAIN AT EACH RESCAN'
 		});
 		expect(notReadMeta([])).toEqual({ name: 'None', meta: 'EVERY FILE CHOSEN WAS READ' });
+		expect(
+			notReadMeta([
+				{ path: 'A/v01.cb7', why: 'locked' },
+				{ path: 'A/v02.cb7', why: 'large' },
+				{ path: 'Mihon/local/x.cb7', why: 'outside' }
+			]).meta
+		).toBe(
+			'1 LOCKED WITH A PASSWORD · 1 TOO LARGE TO OPEN · 1 IN MIHON’S FOLDER, OUTSIDE ITS DOWNLOADS · TRIED AGAIN AT EACH RESCAN'
+		);
+	});
+
+	it('has a word for every why, those only a stored list still holds included', () => {
+		const every = ['cbr', 'pdf', 'cb7', 'broken', 'locked', 'large', 'backup', 'outside'] as const;
+		const words = every.map((why) => whyLine(why));
+		expect(new Set(words).size).toBe(every.length);
+		// A 7z an earlier scan stored as not read is read at the next one.
+		expect(whyLine('cb7')).toBe('7Z · READ FROM THE NEXT RESCAN');
 	});
 
 	it('SETTINGS’ FOLDER row says how this browser reads it', () => {

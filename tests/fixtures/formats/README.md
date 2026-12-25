@@ -1,0 +1,22 @@
+# Made-up comics in formats other than ZIP
+
+Small comics that the archive tests read: `tests/archive.spec.ts`, `tests/comics-import-db.spec.ts`,
+`tests/folder-import-db.spec.ts` and `web/tests/folder.e2e.ts`. `make.ts` writes them, using sharp for the pages and
+bsdtar (libarchive) to pack them. The committed files are what the tests read, so a machine without bsdtar can still run
+them. To make them again, run this from the repository's root and commit what it writes:
+
+```sh
+node --experimental-strip-types tests/fixtures/formats/make.ts
+```
+
+The titles are invented. Every page is a flat colour 40 by 60 pixels, the size the web tests wait for an image to draw
+at. The tar headers name `reader` as the owner (`--uid 0 --gid 0 --uname reader --gname reader`), because a tar records
+its writer's user name otherwise.
+
+| File                | What it is                                                                                                                                                                                                            | What reads it for                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `paper-lantern.cb7` | 7z, LZMA (most writers' default). Holds `ComicInfo.xml` (Series Paper Lantern, Number 3, Title The Long Wick), the pages `Paper Lantern 03/10.png`, `2.jpg` and `1.png`, `notes.txt`, and a `__MACOSX` resource fork. | Natural page order, the ComicInfo read as a CBZ's is, and what isn't a page left out. |
+| `method-*.cb7`      | One page under each method this bsdtar writes: `copy`, `deflate`, `bzip2`, `lzma2` and `ppmd`.                                                                                                                        | Every method decodes.                                                                 |
+| `cut-short.cb7`     | The first 60% of `paper-lantern.cb7`, like a copy that stopped partway.                                                                                                                                               | It is refused as damaged, never read as an empty comic.                               |
+| `hostile.cb7`       | Members named `../../up.png` and `/tmp/abs.png`, `link.png` as a symlink to `../../outside.png`, and `ok.png`.                                                                                                        | No name reaches the disk outside the cache folder, and a link is never a page.        |
+| `paper-lantern.cbt` | A GNU tar (`.cbt`) whose folder name is longer than ustar's 100 bytes, with `ComicInfo.xml` and two pages.                                                                                                            | A tar reads as a 7z does, long names included.                                        |

@@ -3,7 +3,7 @@
 The self-hosted app reads library folders on the workstation. The web edition
 ([`WEB-EDITION.md`](WEB-EDITION.md)) has no workstation: its server runs in
 the tab. This is how it reads a folder on the reader's own computer instead,
-or files from a phone or tablet: CBZ, image folders and EPUB, scanned by the
+or files from a phone or tablet: CBZ, 7z, tar, image folders and EPUB, scanned by the
 same importers into the tab's library. Nothing is uploaded and nothing is
 written to the folder.
 
@@ -16,7 +16,8 @@ the designer's four defaults on 2026-11-27:
    fits.
 2. A plain folder of comics (a folder per series, CBZ files or image folders
    inside) is read everywhere. CBR and PDF are not read yet: they are listed by
-   name as NOT READ YET.
+   name as NOT READ YET. (A 7z or a tar reads since, as a CBZ does: "NOT
+   READ", below.)
 3. Downloads into the same folder: not now. The mount is read-only.
 4. Phones and tablets pick files, which are copied in; each says a whole
    folder works on a computer.
@@ -163,9 +164,13 @@ Each file is claimed by exactly one importer, in this order
 1. **Hentoid**: `H/.Hentoid/`, `.Hentoid/` or `Hentoid/` at the folder's top
    ([`IMPORT-HENTOID.md`](IMPORT-HENTOID.md)). Hidden, as everywhere.
 2. **Mihon's downloads**: `<Source> (<LANG>)/<Series>/<Chapter>.cbz` at the
-   top, and `Mihon/downloads*/<Source>/…`. All of `Mihon/` is Mihon's: a
-   backup there is NOT READ: a folder's scan imports no backup, and IMPORT A
-   BACKUP does, from the file picked there ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)).
+   top, and `Mihon/downloads*/<Source>/…`. A chapter is a folder or any
+   archive the plain folder reads (a CBZ, a 7z, a tar), never dropped for its
+   format. All of `Mihon/` is Mihon's: a backup there is NOT READ: a folder's
+   scan imports no backup, and IMPORT A BACKUP does, from the file picked
+   there ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)). So is a 7z or a tar under
+   `Mihon/` outside its downloads (`IN MIHON’S FOLDER, OUTSIDE ITS DOWNLOADS`),
+   which nothing else reads.
 3. **EPUB**, at any depth outside those, keyed `epub:<folder>/<path>`.
 4. **The plain folder of comics** for the rest
    ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A plain folder of comics").
@@ -176,10 +181,24 @@ All but Hentoid's source are named `Folder`: they share the folder's one root
 ### NOT READ
 
 Every file the scan meets and does not read is named, with why, never skipped
-silently: a CBR, a PDF or a 7z (`· NOT READ YET`), a CBZ that is not a whole
-zip (`THE ARCHIVE ENDS EARLY · COPY IT AGAIN`), a Mihon backup. Pictures and
-text outside a chapter are neither read nor listed: they were never comics.
-The list is tried again at each RESCAN.
+silently: a CBR or a PDF (`· NOT READ YET`), an archive that is not whole or
+doesn't open (`THE ARCHIVE ENDS EARLY · COPY IT AGAIN`), one locked with a
+password (`LOCKED WITH A PASSWORD`), one past the limits of pages, bytes or
+time (`TOO LARGE TO OPEN`), a Mihon backup, and a 7z or a tar under `Mihon/`
+outside its downloads. Pictures and text outside a chapter are neither read
+nor listed: they were never comics. The list is tried again at each RESCAN.
+
+A 7z (`.cb7`, `.7z`) or a tar (`.cbt`) is read as a CBZ is, its bytes deciding
+whatever it is called ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A 7z or a
+tar"): the server worker decodes it with libarchive compiled to WebAssembly,
+into the comic cache, which in a tab is in the browser's storage (the tab's
+file system, [`WEB-EDITION.md`](WEB-EDITION.md)), in slices that leave the
+screens answering.
+
+**A list stored by an earlier scan keeps its words.** A NOT READ list is kept
+with the folder's record, and a 7z an earlier scan named is still on it, as
+`7Z · READ FROM THE NEXT RESCAN`, until RESCAN reads it; every why a list
+was ever stored with keeps a line (`whyLine`, `src/lib/web/folder-view.ts`).
 
 ## The screens
 
@@ -305,7 +324,7 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 
 ## What is not here yet
 
-- **CBR, PDF and 7z** are named, not read (decision 2).
+- **CBR and PDF** are named, not read (decision 2).
 - **Video files** (an MP4, an MKV) are neither read nor named: the scan
   builds a Mihon source and an EPUB source (`pickedSources`,
   `src/lib/server/import/folder.ts`) and no anime one, and NOT READ's names
@@ -335,5 +354,6 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 - `tests/web/folder-view.spec.ts`: every line the screens draw, and `wayHere`.
 - `tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`: the plain
   folder, NOT READ, the claim order, RESCAN, REMOVE and the restore.
+- `tests/archive.spec.ts`: the decoder a 7z or a tar is read by, in Node.
 - `web/tests/folder.e2e.ts`: the browser cases ([`TESTING.md`](TESTING.md),
-  "The web edition").
+  "The web edition"), a 7z's page drawing in both browsers among them.

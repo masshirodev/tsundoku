@@ -132,14 +132,21 @@ export function rowLine(f: FolderAnswer, now: number): { line: string; rescan: b
 	}
 }
 
-/** A file the scan did not read, why, as the NOT READ list says it. */
+/**
+ * A file the scan did not read, why, as the NOT READ list says it. Every why
+ * has its word, those a scan no longer says included: a list an earlier scan
+ * stored keeps them until the next RESCAN.
+ */
 export function whyLine(why: NotReadWhy): string {
 	return {
 		cbr: m.folder_why_cbr,
 		pdf: m.folder_why_pdf,
 		cb7: m.folder_why_cb7,
 		broken: m.folder_why_broken,
-		backup: m.folder_why_backup
+		locked: m.folder_why_locked,
+		large: m.folder_why_large,
+		backup: m.folder_why_backup,
+		outside: m.folder_why_outside
 	}[why]();
 }
 
