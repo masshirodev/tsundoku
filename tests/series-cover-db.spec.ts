@@ -844,14 +844,23 @@ describe('a show of seasons', () => {
 		expect(namedPictures(db).has(theirs)).toBe(true);
 		const shows = await bring(id, await bands(270, 290, [BLUE]));
 		await choose(id, picked(shows));
+		expect(await tile(id)).toBe('blue');
 		books.takeOutSeason(id, 1);
 		const next = db
 			.prepare(`SELECT id FROM series WHERE cover_picture = ? AND reserve_at IS NULL`)
 			.all(shows) as { id: number }[];
 		expect(next).toEqual([{ id: b.id }]);
 		expect(choice(a.id).picture).toBe(own);
+		// The show's file stays under the first season's id, made from the show's
+		// choice: a pass makes the first season's own again, and the show's under
+		// the next season's id.
+		await covers.refreshCovers({ ids: [a.id, b.id], remote: false });
+		expect(await tile(a.id)).toBe('red');
+		expect(await tile(b.id)).toBe('blue');
 		books.ungroupSeasons(b.id);
 		expect(choice(b.id).picture).toBe(theirs);
+		await covers.refreshCovers({ ids: [b.id], remote: false });
+		expect(await tile(b.id)).toBe('green');
 	});
 });
 

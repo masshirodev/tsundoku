@@ -354,9 +354,13 @@ so rather than answering 500.
 SEASONS · EDIT's ✕ (below): a season becomes a series of its own again
 with its source, link, files and watched state, and the show keeps the rest,
 renumbered. Taking the **first** season out hands the show to the next
-season's row, under the name it was merged with, and puts the first back as
-the series it was; the show's folder is the first remaining season's that has
-one, so a streaming season beside it does not erase the later files. A season
+season's row, under the name and cover it was merged with, and puts the first
+back as the series it was. The next season's row takes the show's cover
+address and chosen picture but not its `cover_key`, since the file under its
+id is still its own picture: the next pass that may ask the site makes the
+show's ([`COVERS.md`](COVERS.md), "What keeps a choice"). The show's folder
+is the first remaining season's that has one, so a streaming season beside it
+does not erase the later files. A season
 with no folder that holds a file takes the season's live folder where the file
 lies under it (the downloader's `<library>/Anime/<Title>/Season 02/…`, named
 `Season 02/…` from `Anime/<Title>`), else the file's own directory, and its

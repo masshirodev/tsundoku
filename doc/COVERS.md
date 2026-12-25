@@ -345,6 +345,28 @@ waited for a site stands. Beside the passes:
 | GROUP AS ONE SHOW, and its UNGROUP               | the show keeps its first season's; each season has its own back                       |
 | The first season leaves a show                   | the show's goes on with the show                                                      |
 
+**A thumbnail's key names what its file holds.** A pass calls a thumbnail fresh, and
+reads nothing, when the row's `cover_key` is its source's key and the file under its
+id is there. Two moves of a merged show leave a file under an id that another row's
+key would call fresh, so each leaves that row with no key (`''`) instead. No key is
+fresh for nothing, and a pass that can't make the cover clears only a key it holds,
+so the old file stays drawn until a pass that may ask the site makes the right one:
+
+- **The first season leaves a show** (`takeOutSeason`): the next season's row takes
+  the show's address, chosen picture and failure mark, but not its key, since its
+  file is the next season's own picture.
+- **UNGROUP, or any take-out that puts a show's row back** (`restoreAll`): the
+  show's row whose live key differs from the one its snapshot puts back keeps the
+  show's file (a picture chosen for the show, or the show's poster made over a next
+  season's row), so it gets no key. An ordinary merge's show wears its first
+  season's key, which is the snapshot's, and nothing changes.
+
+The route's take-out asks a pass for the taken-out season only, and from this
+computer's files, so the show handed on draws the next season's picture until a
+pass that may ask its site (after an import's scan). A show whose first season was
+taken out before this keeps the old key over the next season's picture until its
+key changes.
+
 An anime's `poster.jpg` in its download folder is written once, from the cover of
 then, and a later choice doesn't change it.
 
