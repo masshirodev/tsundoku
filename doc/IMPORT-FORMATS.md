@@ -257,7 +257,9 @@ read as a CBZ's is.
   decoder decodes, every member included: a member that isn't a page is
   decoded all the same, so it counts. The decoder reads the file from its
   own memory, which stops at 2 GB, so a file that large is refused before it
-  is read.
+  is read. The file goes into that memory straight from its file handle, 4 MB
+  at a time, never whole into a copy beside it, so while it decodes it is held
+  once, not twice. A CBR read by the decoder is read the same way.
 - **It shares the server's one thread**, which answers every screen, so it
   decodes a megabyte at a time and gives the thread back whenever a slice has
   run 20 ms.

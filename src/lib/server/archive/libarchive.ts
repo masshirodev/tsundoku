@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { libarchiveWasm, type LibarchiveWasm } from 'libarchive-wasm';
 import { join } from '../fspath.ts';
 import {
@@ -33,6 +33,8 @@ import { comicWords } from './words.ts';
 export const SLICE_MS = 20;
 /** How much is decoded in one call. */
 const CHUNK = 1024 * 1024;
+/** How much of the file is read into the decoder's memory in one read. */
+const READ = 4 * 1024 * 1024;
 /**
  * The most memory the decoder can grow to (the package's `getHeapMax`). It
  * reads from its own memory, so the whole file has to go there.
@@ -135,18 +137,38 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 	return async (path, dir) => {
 		const deadline = Date.now() + LIMITS.ms;
 		const tick = slicer(deadline, () => comicWords.slow(format));
-		// Refused before it is read: it could never fit.
-		if ((await stat(path)).size >= HEAP_MAX) throw comicWords.large(format);
-		const data = await readFile(path);
-		const lib = await instance();
-		const mod = lib.module;
-		const at = mod._malloc(data.length) as number;
-		const buf = mod._malloc(CHUNK) as number;
-		if (!at || !buf) throw comicWords.large(format);
+		const fh = await open(path, 'r');
+		let lib: LibarchiveWasm | null = null;
+		let at = 0;
+		let buf = 0;
 		let archive = 0;
 		try {
-			(mod.HEAPU8 as Uint8Array).set(data, at);
-			archive = lib.read_new_memory(at, data.length);
+			const length = (await fh.stat()).size;
+			// Refused before it is read: it could never fit.
+			if (length >= HEAP_MAX) throw comicWords.large(format);
+			lib = await instance();
+			const mod = lib.module;
+			at = mod._malloc(length) as number;
+			buf = mod._malloc(CHUNK) as number;
+			if (!at || !buf) throw comicWords.large(format);
+			// Straight into the decoder's memory, a slice at a time, never whole
+			// in a copy of JavaScript's beside it: at its peak the file is held
+			// once, plus a slice. `HEAPU8` is asked again for every read, since a
+			// growth of the module's memory replaces its buffer; nothing runs in
+			// this instance while a read is under way, so none grows it then.
+			for (let got = 0; got < length;) {
+				const { bytesRead } = await fh.read(
+					mod.HEAPU8 as Uint8Array,
+					at + got,
+					Math.min(READ, length - got),
+					got
+				);
+				// The file grew shorter since it was measured: what is left is no archive.
+				if (bytesRead === 0) throw comicWords.broken(format);
+				got += bytesRead;
+				await tick();
+			}
+			archive = lib.read_new_memory(at, length);
 			const names: string[] = [];
 			let total = 0;
 			let members = 0;
@@ -190,13 +212,16 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 		} catch (e) {
 			throw refusal(e, format);
 		} finally {
-			try {
-				if (archive) lib.read_free(archive);
-			} catch {
-				// Its memory goes with the instance either way.
+			if (lib) {
+				try {
+					if (archive) lib.read_free(archive);
+				} catch {
+					// Its memory goes with the instance either way.
+				}
+				if (buf) lib.module._free(buf);
+				if (at) lib.module._free(at);
 			}
-			mod._free(buf);
-			mod._free(at);
+			await fh.close();
 		}
 	};
 }

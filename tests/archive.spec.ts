@@ -17,11 +17,14 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * on the server worker's thread, so the cache must never call it: counted.
  * And every file handle opened and not yet closed, so none is left open, and
  * every one opened, so a case can tell a reader has come and gone. And the
- * most bytes one read through a handle was asked for.
+ * most bytes one read through a handle was asked for. And each file read
+ * whole with `readFile`, by path: a whole archive read so sits in memory
+ * beside the decoder's own copy.
  */
 const web = vi.hoisted(() => ({
 	noUtimes: false,
 	writeFiles: 0,
+	readFiles: new Map<string, number>(),
 	handles: 0,
 	opens: 0,
 	mostRead: 0
@@ -38,6 +41,11 @@ vi.mock('node:fs/promises', async (real) => {
 			web.writeFiles++;
 			return fs.writeFile(...a);
 		},
+		readFile: ((...a: Parameters<typeof fs.readFile>) => {
+			const path = String(a[0]);
+			web.readFiles.set(path, (web.readFiles.get(path) ?? 0) + 1);
+			return fs.readFile(...a);
+		}) as typeof fs.readFile,
 		open: async (...a: Parameters<typeof fs.open>) => {
 			const fh = await fs.open(...a);
 			web.handles++;
@@ -237,6 +245,21 @@ describe('the decoder, in Node', async () => {
 		expect(web.writeFiles).toBe(0);
 	});
 
+	it('reads an archive into its memory through a file handle, never whole by readFile, and closes it, read or refused', async () => {
+		const read = fixture('paper-lantern.cb7', `h${++n}.cb7`);
+		const cut = fixture('cut-short.cb7', `h${++n}.cb7`);
+		const locked = file(rar5([['1.png', latin('1.png')]], { locked: true }), `h${++n}.cbr`);
+		web.handles = 0;
+		expect((await unpacked(read, wasmUnpack('7Z', true))).files).toHaveLength(3);
+		expect(web.handles).toBe(0);
+		expect(await said(unpacked(cut, wasmUnpack('7Z', true)))).toBe('broken');
+		expect(web.handles).toBe(0);
+		expect(await said(unpacked(locked, wasmUnpack('CBR', false)))).toBe('locked');
+		expect(web.handles).toBe(0);
+		// Read, and refused for what they hold, so read all the same: none whole.
+		expect([read, cut, locked].map((p) => web.readFiles.get(p) ?? 0)).toEqual([0, 0, 0]);
+	});
+
 	it('writes nothing outside its folder, under no name of the archive’s, and no link', async () => {
 		const got = await comicPages(fixture('hostile.cb7'), '7z');
 		// ../../up.png, /tmp/abs.png and ok.png are pages under numbers; the link is not one.
@@ -280,8 +303,10 @@ describe('the decoder, in Node', async () => {
 		// it would be Node's own refusal of so large a file, not ours.
 		const path = file(Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4]), 'huge.cb7');
 		truncateSync(path, 2 * 1024 ** 3);
+		web.handles = 0;
 		expect(await said(comicPages(path, '7z'))).toBe('large');
 		expect(left()).toEqual([]);
+		expect(web.handles).toBe(0);
 		rmSync(path);
 	});
 
