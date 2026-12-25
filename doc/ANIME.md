@@ -2317,10 +2317,15 @@ the fixture clip).
 - **A seam between runs is heard, a little, when the sound is encoded.**
   Every seam a player crosses (a restarted run's first piece after another
   run's piece, the middle of a run after another run's last piece, a run
-  stopped idle and taken over) meets with no hole and no overlap: a run
-  past piece 0 starts its sound where the piece before ends its own and on
-  a run from 0's packet times, copied or encoded (the runs paragraph
-  above). A copied sound's packets are the same packets, so the seam is
+  stopped idle and taken over, whose new run starts as any far run does)
+  meets with no hole: a run past piece 0 starts its sound where the piece
+  before ends its own and on a run from 0's packet times, copied or
+  encoded (the runs paragraph above). With libx264 and libopenh264 there
+  is no overlap either (measured). Elsewhere one can come: a graphics
+  card's reorder is a bound (below), and a copied sound's seek point is
+  half a millisecond before the split and floored to a whole one, so a
+  packet that starts in that millisecond and a half is in both pieces;
+  MediaSource keeps the one appended last. A copied sound's packets are the same packets, so the seam is
   not there to hear. An encoded one's are two encodings of the same sound
   at the same times, and the frame across the seam is the two overlapped
   (measured on a 440 Hz tone: one 21 ms frame 0.5 dB loud, no dip). The
