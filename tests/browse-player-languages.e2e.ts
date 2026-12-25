@@ -282,6 +282,56 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
 			expect(put.ok()).toBe(true);
 		}
 	});
+
+	test('offline, the open MORE list offers a downloaded file’s own track alone, as the row does', async ({
+		page
+	}) => {
+		test.setTimeout(90_000);
+		// Thirteen tracks, past the twelve a row shows, with the mark a
+		// workstation puts on a downloaded file whose tracks switch. Another
+		// track's copy, should the start ask for one, fails at once as a copy
+		// whose ffmpeg failed does, and the file plays as it is.
+		const thirteen = [...AUDIO, 'Korean', 'Russian'];
+		const codes = trackCodes(thirteen);
+		await page.route('**/api/anime/media/fake-audio-*', (route) =>
+			route.fulfill({ status: 502, body: 'the copy failed' })
+		);
+		await page.route('**/api/anime/episode/*/videos**', async (route) => {
+			const response = await route.fetch();
+			const body = (await response.json()) as {
+				servers: { qualities: { audio: unknown[]; fileTrack?: number }[] }[];
+			};
+			for (const q of body.servers.flatMap((s) => s.qualities)) {
+				q.audio = thirteen.map((n, i) => ({
+					lang: codes[i],
+					name: langName(n),
+					src: `/api/anime/media/fake-audio-${i}`
+				}));
+				q.fileTrack = 0;
+			}
+			await route.fulfill({ response, json: body });
+		});
+		await openEpisode(page, 'A Letter from Hollin');
+		const sheet = await openSheet(page);
+		const group = sheet.getByRole('group', { name: 'Audio', exact: true });
+		const row = group.getByRole('button');
+		const more = group.getByRole('button', { name: /^MORE · / });
+		await more.click();
+		const list = sheet.getByRole('group', { name: 'Every audio language' }).getByRole('button');
+		await expect(list).toHaveCount(13);
+		try {
+			await page.context().setOffline(true);
+			// The list stays open, and offers what the row offers: JA alone.
+			await expect(list).toHaveCount(1);
+			await expect(list).toContainText('JAPANESE');
+			await expect(row).toHaveText(['JA']);
+			await expect(more).toHaveCount(0);
+			await page.context().setOffline(false);
+			await expect(list).toHaveCount(13);
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
 });
 
 /**
@@ -289,7 +339,8 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
  * always wins"): the AUDIO row lists them, a pick plays from the same second,
  * the file's own track from the file and the other from the copy the
  * workstation makes, through hls.js, and the pick carries to the next episode.
- * The choice is written where a stream's is, which the browse server's other
+ * Offline the row offers the file's own track alone, since only the
+ * workstation makes a copy. The choice is written where a stream's is, which the browse server's other
  * cases read, so this runs on a seeded preview of its own, on an OS port (as
  * offline-flow's hide case does), with two episodes muxed by a download's own
  * arguments (`muxArgs`, its inputs over loopback): VP9 at a key frame every
@@ -764,7 +815,7 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		});
 	});
 
-	test('the label and the AUDIO row name the track playing when the connection goes', async ({
+	test('the label names the copy’s track while it plays on offline, and the AUDIO row offers the file’s own alone', async ({
 		page
 	}) => {
 		test.setTimeout(90_000);
@@ -800,8 +851,89 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			await player(page).locator('.cells .grow').click();
 			const sheet = page.getByRole('dialog', { name: 'Playback settings' });
 			await expect(sheet).toBeVisible();
-			await expect(sheet.locator('.langs[data-which="audio"] .on')).toHaveText('EN');
+			// Offline only the workstation makes EN's copy, so the row offers the
+			// file's own track alone: unlit, since EN is still what plays.
+			const audio = sheet.getByRole('group', { name: 'Audio' }).getByRole('button');
+			await expect(audio).toHaveText(['JA']);
+			await expect(audio).toHaveAttribute('aria-pressed', 'false');
+			await expect(sheet.locator('.langs[data-which="audio"] .on')).toHaveCount(0);
 			expect((await state(page)).src).toMatch(/^blob:/);
+			await expect(player(page).locator('.cells .grow')).toContainText('EN');
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
+
+	test('offline, the AUDIO row offers the file’s own track alone, and a press on it attaches nothing', async ({
+		page
+	}) => {
+		test.setTimeout(90_000);
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'JA' }
+		});
+		expect(put.ok()).toBe(true);
+		const copies: string[] = [];
+		const choices: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (u.pathname.includes('/audio/')) copies.push(u.pathname);
+			if (r.method() === 'POST' && u.pathname.endsWith('/choice')) choices.push(r.postData() ?? '');
+		});
+		await page.goto(`/read/${first}?t=4`);
+		await playingFrom(page);
+		await press(page);
+		expect((await state(page)).src).toBe(fileOf(first));
+		// The whole file in the element, so going offline costs it nothing.
+		await expect
+			.poll(
+				() =>
+					page.evaluate(() => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						const b = v.buffered;
+						return b.length ? v.duration - b.end(b.length - 1) : Infinity;
+					}),
+				{ timeout: 30_000 }
+			)
+			.toBeLessThan(0.5);
+		try {
+			await page.context().setOffline(true);
+			await page.mouse.move(120, 120);
+			await page.mouse.move(640, 300);
+			await player(page).locator('.cells .grow').click();
+			const sheet = page.getByRole('dialog', { name: 'Playback settings' });
+			await expect(sheet).toBeVisible();
+			const audio = sheet.getByRole('group', { name: 'Audio' }).getByRole('button');
+			await expect(audio).toHaveText(['JA']);
+			await expect(audio).toHaveAttribute('aria-pressed', 'true');
+
+			await page.evaluate(() => {
+				const v = document.querySelector<HTMLVideoElement>('.player video')!;
+				const w = window as unknown as { emptied: number };
+				w.emptied = 0;
+				v.addEventListener('emptied', () => w.emptied++);
+			});
+			const asked = copies.length;
+			const from = (await state(page)).at;
+			await audio.click();
+			// The press ran: it sent the choice, which the missing connection refuses.
+			await expect.poll(() => choices.length).toBe(1);
+			expect(JSON.parse(choices[0])).toEqual({ what: 'audio', v: 'JA' });
+			// And attached nothing, over a window rather than at one sample.
+			await page.waitForTimeout(2_000);
+			expect(await page.evaluate(() => (window as unknown as { emptied: number }).emptied)).toBe(0);
+			expect(copies.slice(asked)).toEqual([]);
+			const now = await state(page);
+			expect(now.src).toBe(fileOf(first));
+			expect(now.paused).toBe(false);
+			expect(now.at).toBeGreaterThan(from + 1);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+			expect(tone(await heard(page))).toBe('JA');
+
+			// Coming back offers every track again, and moves nothing by itself.
+			await page.context().setOffline(false);
+			await expect(audio).toHaveText(['JA', 'EN']);
+			await expect(sheet.getByRole('button', { name: 'Japanese', exact: true })).toHaveClass(/on/);
+			expect((await state(page)).src).toBe(fileOf(first));
 		} finally {
 			await page.context().setOffline(false);
 		}

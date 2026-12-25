@@ -1170,13 +1170,15 @@ subtitles, SKIP INTRO, the frame's literals, the sheet, the NEXT page and
 STAY, WATCHED on the series; portrait), with the portrait scrubber's tap,
 drag, hit area and tip at a 390×844 touch phone in
 `tests/browse-player-portrait.e2e.ts`, and the sheet's languages (11 audio
-and 30 subtitles, MORE, a pick remembered on the next episode) in
+and 30 subtitles, MORE, a pick remembered on the next episode, and MORE's
+open list offline offering a downloaded file's own track alone) in
 `tests/browse-player-languages.e2e.ts` (and, on a preview of its own, a
 downloaded episode's two tracks: listed, switched at the same second and
 heard, the pick kept and the next episode started on its copy, a copy that
-fails), at the TV's 420px panel by D-pad in
-`tests/tv-player.e2e.ts`, and their codes in `tests/streams.spec.ts`. A
-host's reason, and CHOOSE by the keyboard, are in
+fails, and offline the row offering the file's own track alone, unlit while
+a copy plays on and attaching nothing when pressed), at the TV's 420px panel
+by D-pad in `tests/tv-player.e2e.ts`, and their codes in
+`tests/streams.spec.ts`. A host's reason, and CHOOSE by the keyboard, are in
 `tests/browse-player-host-refused.e2e.ts`, and by a remote in
 `tests/tv-player-host-refused.e2e.ts`. The
 subtitle look: its domain in `tests/player.spec.ts`, its storage in
@@ -1497,11 +1499,15 @@ pure parts in `src/lib/library/anime-files.ts`).
     place, and the file is never loaded first. Only a quality the
     workstation marked (`fileTrack`) switches; a file whose tracks come
     without the mark plays as it is, its tracks only chosen. The bar's
-    label and the AUDIO row name the track heard: the one the last attach
-    put in the element, so a connection that comes or goes changes neither
-    what plays nor what is named. Going offline, the copy plays on from what
-    it has loaded (hls.js holds up to a minute ahead) rather than leaving it
-    for a file the device may not hold; coming back, the file's own track
+    label names the track heard: the one the last attach put in the
+    element, so a connection that comes or goes changes neither what plays
+    nor what is named. The AUDIO row lights that track where it offers it.
+    Offline it offers a marked file's own track alone (below), so going
+    offline, while the copy plays on from what it has loaded (hls.js holds
+    up to a minute ahead) rather than leaving it for a file the device may
+    not hold, the label names the copy's track and the row offers the
+    file's own, unlit; a press on it attaches the file at the same second.
+    Coming back, the row offers every track again, and the file's own track
     plays on until a track is picked.
   - **What this device decodes decides how the file plays** (`playsAs`,
     `deviceDecodes` in `src/lib/library/player.ts`; `whatPlays` is it
@@ -1535,8 +1541,11 @@ pure parts in `src/lib/library/anime-files.ts`).
     the container could not be named, where the answer says nothing (a tab,
     THIS PHONE, an answer kept from before), offline, once a copy failed, and
     for a stream. A converted track is named as a plain copy's is: a lone
-    track names no code, a chosen one its own. The AUDIO row offers what it
-    did: no track becomes one the player cannot play that it played before.
+    track names no code, a chosen one its own. Online, the AUDIO row offers
+    what it did: no track becomes one the player cannot play that it played
+    before. Offline, a marked file's row offers its own track alone
+    (`tracksOffered` in `src/lib/library/player.ts`, which the row and its
+    MORE list both read).
 
   - **A copy that fails leaves the file as it is**, at the same second, and
     its own track is named from then on: the copy failing (the workstation
@@ -1559,7 +1568,14 @@ pure parts in `src/lib/library/anime-files.ts`).
   - **Offline the file plays as it is**, whatever the choice: a device keeps
     the file and the answer naming it ("Offline"), and only the workstation
     makes a copy. The label and the row name the file's own track, and no
-    other track is attempted.
+    other track is attempted. The row offers that track alone, so no press
+    offline asks for a copy only the workstation makes; pressing it attaches
+    nothing. A mark the list does not hold is no mark, and every track stays
+    offered, as for a file without one. A copy refused online still lists
+    every track, since a press there is what tries the copy again. The
+    rule's table, and that offline the one track offered is the one heard
+    whatever was chosen, are in `tests/player.spec.ts` ('the tracks the
+    AUDIO row offers').
 
 - **In a tab, with no ffmpeg** (`keepWithoutFfmpeg` in `anime/download.ts`,
   `src/lib/server/media/`): the web edition keeps an episode too, into the
@@ -1908,7 +1924,8 @@ isn't says NOT ON THIS DEVICE · ○ NOT CACHED; the next cell reads EP. 8 · NO
 CACHED and is dimmed; the NEXT page never counts into an episode that can't
 play. On the series screen, the rows the device doesn't keep read NOT CACHED
 and dim. A kept episode whose file has two audio tracks plays its file's own
-track offline, whatever the choice: the others play from copies only the
+track offline, whatever the choice, and its AUDIO row offers that one alone:
+the others play from copies only the
 workstation makes ("A downloaded copy always wins"), and the device keeps no
 copy (they are not under any address it caches).
 

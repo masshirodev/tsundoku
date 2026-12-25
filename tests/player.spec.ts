@@ -11,6 +11,7 @@ import {
 	CHROME_MOVE_PX,
 	cueAt,
 	deviceLang,
+	tracksOffered,
 	hostLine,
 	hostLineIn,
 	clipReason,
@@ -445,6 +446,142 @@ describe('what plays for a quality and the chosen track', () => {
 
 	it('reads a mark past the tracks as no mark: the file plays as it is', () => {
 		expect(whatPlays({ ...marked, fileTrack: 5 }, 'EN', true)).toEqual(file(FILE, 'EN'));
+	});
+});
+
+describe('the tracks the AUDIO row offers', () => {
+	const FILE = '/api/anime/file/7';
+	const at = (n: number, aac = false) => `/api/anime/file/7/audio/${n}${aac ? '?sound=aac' : ''}`;
+	/** A downloaded file the workstation marked: JA in the file, EN through its copy. */
+	const marked = {
+		kind: 'file' as const,
+		src: FILE,
+		audio: [
+			{ lang: 'JA', src: FILE },
+			{ lang: 'EN', src: at(1) }
+		],
+		fileTrack: 0
+	};
+	/** The same file marked on its second track: the server writes only 0 today. */
+	const second = {
+		...marked,
+		audio: [
+			{ lang: 'JA', src: at(0) },
+			{ lang: 'EN', src: FILE }
+		],
+		fileTrack: 1
+	};
+	const three = {
+		...marked,
+		audio: [
+			{ lang: 'JA', src: FILE },
+			{ lang: 'ES', src: at(1) },
+			{ lang: 'ES-2', src: at(2) }
+		]
+	};
+	/** A file's tracks with no mark: only chosen, never switched. */
+	const unmarked = {
+		kind: 'file' as const,
+		src: '/api/anime/media/clip',
+		audio: [
+			{ lang: 'JA', src: '/api/anime/media/fake-audio-0' },
+			{ lang: 'EN', src: '/api/anime/media/fake-audio-1' }
+		]
+	};
+	/** A stream, given a mark to show that only a file's is read. */
+	const stream = {
+		kind: 'hls' as const,
+		src: '/api/anime/media/master',
+		audio: [
+			{ lang: 'JA', src: '/api/anime/media/ja' },
+			{ lang: 'EN', src: '/api/anime/media/en' }
+		],
+		fileTrack: 0
+	};
+	const codes = (q: Parameters<typeof tracksOffered>[0], offline: boolean) =>
+		tracksOffered(q, offline).map((t) => t.lang);
+
+	it('is the whole table: offline, a marked file’s own track alone; every track otherwise', () => {
+		const rows: [Parameters<typeof tracksOffered>[0], boolean, string[]][] = [
+			[marked, true, ['JA']],
+			[marked, false, ['JA', 'EN']],
+			[second, true, ['EN']],
+			[second, false, ['JA', 'EN']],
+			[three, true, ['JA']],
+			[three, false, ['JA', 'ES', 'ES-2']],
+			// Unmarked: its tracks are only chosen, and the file plays whatever the choice.
+			[unmarked, true, ['JA', 'EN']],
+			[unmarked, false, ['JA', 'EN']],
+			// A stream switches its own tracks, online or not.
+			[stream, true, ['JA', 'EN']],
+			[stream, false, ['JA', 'EN']],
+			[{ ...marked, audio: [] }, true, []],
+			[{ ...marked, audio: [] }, false, []],
+			// A mark the list does not hold is no mark, as `playsAs` reads it.
+			[{ ...marked, fileTrack: 5 }, true, ['JA', 'EN']],
+			[{ ...marked, fileTrack: -1 }, true, ['JA', 'EN']],
+			[{ ...marked, fileTrack: 2 }, true, ['JA', 'EN']]
+		];
+		for (const [q, offline, want] of rows)
+			expect(codes(q, offline), `${JSON.stringify(q)} offline ${offline}`).toEqual(want);
+	});
+
+	it('offline, a press on the row’s one cell plays what was playing', () => {
+		const holds: FileHolds = {
+			type: 'video/x-matroska',
+			video: 'vp09.00.21.08',
+			audio: [
+				{ codec: 'ac-3', channels: 2, copy: at(0), aac: at(0, true) },
+				{ codec: 'opus', channels: 2, copy: at(1), aac: at(1, true) }
+			]
+		};
+		const holds3: FileHolds = {
+			...holds,
+			audio: [...holds.audio, { codec: 'opus', channels: 2, copy: at(2), aac: at(2, true) }]
+		};
+		const device = (file: (boolean | null)[], copy: (boolean | null)[]): Decodes => ({
+			file: { video: true, audio: file },
+			copy: { video: true, audio: copy, aac: true }
+		});
+		const answers: (Decodes | null)[] = [
+			null,
+			// Plays everything.
+			device([true, true, true], [true, true, true]),
+			// Chromium and Firefox as measured: AC-3 neither in Matroska nor in fMP4.
+			device([false, true, true], [false, true, true])
+		];
+		const qualities = [
+			marked,
+			{ ...marked, holds },
+			second,
+			{ ...second, holds },
+			three,
+			{ ...three, holds: holds3 }
+		];
+		let checked = 0;
+		for (const q of qualities)
+			for (const d of answers) {
+				const offered = tracksOffered(q, true);
+				expect(offered).toHaveLength(1);
+				for (const chosen of ['JA', 'EN', 'FR', null]) {
+					const was = whatPlays(q, chosen, false, d);
+					const label = `${q.audio.map((t) => t.lang)} mark ${q.fileTrack} holds ${!!('holds' in q)} answers ${!!d} chosen ${chosen}`;
+					// The one cell is the track heard, whatever was chosen…
+					expect(offered[0].lang, label).toBe(was.heard);
+					// …and pressing it changes nothing that plays.
+					expect(whatPlays(q, offered[0].lang, false, d), label).toEqual(was);
+					checked++;
+				}
+			}
+		expect(checked).toBe(qualities.length * answers.length * 4);
+	});
+
+	it('gives back the quality’s own tracks, so a cell’s key is the file’s address', () => {
+		expect(tracksOffered(marked, true)[0]).toBe(marked.audio[0]);
+		expect(tracksOffered(marked, true)[0].src).toBe(FILE);
+		expect(tracksOffered(second, true)[0]).toBe(second.audio[1]);
+		expect(tracksOffered(second, true)[0].src).toBe(FILE);
+		tracksOffered(marked, false).forEach((t, i) => expect(t).toBe(marked.audio[i]));
 	});
 });
 
