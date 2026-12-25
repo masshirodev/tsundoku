@@ -418,7 +418,13 @@ So the writer puts several series in one commit (`writeSome`, `import/index.ts`)
 up to twenty or a quarter of a second, and lets other requests in between two.
 Each series is still whole or absent, with its place in the count: one that
 throws leaves those before it written, and a tab closed part-way has lost at most
-the commit it was in.
+the commit it was in. A commit that fails (a tab's storage refusing it, say)
+leaves none of its series and none of their counts: not the band's `OF … SERIES`
+or `SERIES SO FAR`, not the log's rated series or its shelves, and no line in the
+server's log for a Work a fold in it dropped. Those are counted as each series is
+written and put back when the commit throws, or, for the log's rated and shelves
+(`committed`, `import/backup.ts`), counted only once the commit has returned; the
+band's count is still written inside the commit, so it costs no commit of its own.
 
 Two looks through the library were made for each new series, and cost more the
 larger it was: one through every entry for each chapter, to find books grouped

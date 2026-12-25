@@ -65,8 +65,18 @@ export type Source = {
 	 * (MIHON BACKUP): the band reads `162 OF 384 SERIES`.
 	 */
 	counts?: 'series';
-	/** After each series is written: IMPORT A BACKUP keeps which series it brought, and counts. */
+	/**
+	 * After each series is written, inside its commit: IMPORT A BACKUP keeps which series it
+	 * brought, and its place in the count. What it writes rolls back with the series, or with
+	 * the commit, so only the database belongs here.
+	 */
 	written?(db: Database.Database, series: PlannedSeries, created: boolean): void;
+	/**
+	 * Once a commit has returned, with the series it wrote: what a source counts in memory
+	 * (IMPORT A BACKUP's rated series and shelves, which its outcome reports) is counted
+	 * here, so a commit that fails, or a series whose savepoint rolls back, counts nothing.
+	 */
+	committed?(batch: { series: PlannedSeries; created: boolean }[]): void;
 	/**
 	 * Another device's copy (doc/SYNC.md, "Other devices"): `devices/<name>/`
 	 * under the library folder. Null for the library folder's own.
@@ -721,47 +731,83 @@ async function run(
 			 * long it takes"). One that throws leaves those before it written. Nothing is
 			 * awaited here, or another request's writes would join it.
 			 */
-			const writeSome = db.transaction((from: number): { next: number; threw: unknown[] } => {
+			/**
+			 * The counts are bumped as each series is written, so the band's flush inside the
+			 * commit is right the moment it lands, with no commit of its own (a commit is the
+			 * slow part in a tab). What the drop lines and the source's `committed` say waits
+			 * for the commit to return.
+			 */
+			type Batch = {
+				next: number;
+				threw: unknown[];
+				wrote: { series: PlannedSeries; created: boolean }[];
+				dropped: Dropped[];
+			};
+			const writeSome = db.transaction((from: number): Batch => {
 				const since = Date.now();
-				let at = from;
-				while (at < plan.series.length) {
-					const series = plan.series[at];
+				const batch: Batch = { next: from, threw: [], wrote: [], dropped: [] };
+				while (batch.next < plan.series.length) {
+					const series = plan.series[batch.next];
 					let r: ReturnType<typeof writeOne>;
 					try {
 						r = writeOne(series);
 					} catch (e) {
-						return { next: at, threw: [e] };
+						batch.threw.push(e);
+						break;
 					}
-					at += 1;
+					batch.next += 1;
+					batch.wrote.push({ series, created: r.created });
 					if (r.created) out.seriesCreated += 1;
 					else out.seriesUpdated += 1;
 					if (source.counts === 'series') p.bytesDone += 1;
 					out.entriesAdded += r.entriesAdded;
 					out.filesAttached += r.filesAttached;
 					dropping.push(...r.kept);
-					for (const d of r.dropped ?? []) {
-						out.dropped.push(d);
-						console.log(`[import] ${droppedLine(d)}`);
-					}
+					out.dropped.push(...(r.dropped ?? []));
+					batch.dropped.push(...(r.dropped ?? []));
 					// The band counts arrivals ("N SERIES SO FAR") and is shown while
 					// reveal may be off: nothing hidden, by series or by root, counts.
 					// A series its source's ADDED HIDDEN hid is hidden too.
 					if (r.created && !series.hidden && !r.addedHidden && !source.hidden) p.seriesFound += 1;
-					if (at - from >= BATCH || Date.now() - since >= BATCH_MS) break;
+					if (batch.next - from >= BATCH || Date.now() - since >= BATCH_MS) break;
 				}
+				// A series that threw leaves those before it to commit, and the count of them.
 				flush();
-				return { next: at, threw: [] };
+				return batch;
 			});
 			for (let at = 0; at < plan.series.length;) {
-				const kept = dropping.length;
-				let some: ReturnType<typeof writeSome>;
+				// What the batch moves in memory, put back if its commit fails: the database
+				// rolls back by itself (better-sqlite3's transaction, and web/sqlite.js', run
+				// ROLLBACK when COMMIT throws), and the outer catch's flush would otherwise
+				// write a count of series that are not there.
+				const before = {
+					kept: dropping.length,
+					seriesFound: p.seriesFound,
+					bytesDone: p.bytesDone,
+					seriesCreated: out.seriesCreated,
+					seriesUpdated: out.seriesUpdated,
+					entriesAdded: out.entriesAdded,
+					filesAttached: out.filesAttached,
+					dropped: out.dropped.length
+				};
+				let some: Batch;
 				try {
 					some = writeSome.immediate(at);
 				} catch (e) {
-					// The commit itself failed: none of it stands, and the log names no fold of it.
-					dropping.length = kept;
+					// The commit itself failed: none of it stands, nor its place in any count,
+					// and the log names no fold of it.
+					dropping.length = before.kept;
+					p.seriesFound = before.seriesFound;
+					p.bytesDone = before.bytesDone;
+					out.seriesCreated = before.seriesCreated;
+					out.seriesUpdated = before.seriesUpdated;
+					out.entriesAdded = before.entriesAdded;
+					out.filesAttached = before.filesAttached;
+					out.dropped.length = before.dropped;
 					throw e;
 				}
+				for (const d of some.dropped) console.log(`[import] ${droppedLine(d)}`);
+				source.committed?.(some.wrote);
 				if (some.threw.length > 0) throw some.threw[0];
 				at = some.next;
 				// Let requests in between batches: the library polls this job.
