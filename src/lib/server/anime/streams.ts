@@ -11,7 +11,7 @@ import { engineMedia, engineMediaPath, EngineError } from '../engine/client.ts';
 import { callSource } from '../engine/backend.ts';
 import { USER_AGENT } from '../engine/protocol.ts';
 import { parseAnimeKey } from '../../library/downloads.ts';
-import { sidecarsOf } from '../../library/anime-files.ts';
+import { readerSubtitles, sidecarsOf } from '../../library/anime-files.ts';
 import { entryOriginSql } from '../season-facts.ts';
 import { chosenMarks, saveSourceMarks } from './marks.ts';
 import { lookupAniSkip } from './aniskip.ts';
@@ -21,8 +21,11 @@ import {
 	containerType,
 	copyRoute,
 	MOST_CHANNELS,
+	PICTURE_SUBTITLES,
 	type ProbedStream
 } from './repack.ts';
+import { pictureHeights } from './convert.ts';
+import { HIGH_42 } from '../encoders.ts';
 import type { FileHolds, Sprite } from '../../library/player.ts';
 import {
 	chaptersOf,
@@ -456,6 +459,17 @@ export type StreamQuality = {
 	 * preview is the player's hidden second picture.
 	 */
 	sprite?: Sprite | null;
+	/**
+	 * Set only on a downloaded file's lower quality: the height its picture
+	 * is converted at (doc/ANIME.md, "Lower qualities"). It is the file's
+	 * own quality with another picture, so it is `file` and carries the
+	 * file's tracks, `holds` and subtitles; its `src` is its first track's
+	 * converted copy, an address of its own, and [from] is the file's, which
+	 * plays where the copy cannot (offline, or once a copy failed). Only a
+	 * choice by hand attaches one: no automatic pick starts an encode.
+	 */
+	picture?: number;
+	from?: string;
 };
 export type StreamServer = { n: number; name: string; qualities: StreamQuality[] };
 export type EpisodeStreams = {
@@ -529,33 +543,48 @@ export function episodeFile(entryId: number): string | null {
 	}
 }
 
-/** What `fileTracks` reads of a file's codecs, before the copies' addresses are written. */
+/**
+ * What `fileTracks` reads of a file's codecs, before the copies' addresses are
+ * written; [drawn], its subtitle tracks that are pictures (`PICTURE_SUBTITLES`),
+ * by their place among its subtitle streams.
+ */
 type FileCodecs = {
 	type: string | null;
 	video: string | null;
 	audio: { codec: string | null; channels: number | null }[];
+	drawn: number[];
 };
 
 /**
  * A file's audio and subtitle tracks, each by its place among its own kind's
  * streams, its picture's height, and its codecs: all from the one ffprobe an
- * open already ran, so a file played as it is costs nothing more. Without
- * ffprobe the file plays with none of them told but its subtitles beside it.
+ * open already ran, so a file played as it is costs nothing more. After its
+ * own subtitle tracks, the reader's own subtitle files beside it, by name
+ * (`readerSubtitles`; the subtitle route counts on into them). Without
+ * ffprobe (a tab) the file plays with none of its tracks told but its
+ * subtitles beside it, and its codecs as mediabunny reads them
+ * (`media/holds.ts`, loaded only there), so the player can say what this
+ * browser cannot play.
  */
 async function fileTracks(path: string): Promise<{
 	audio: string[];
 	subtitles: string[];
 	height: number | null;
+	width: number | null;
 	codecs: FileCodecs | null;
 }> {
 	// Kept with no ffmpeg (a tab): its subtitles are beside it, by name.
-	if (!runsFfmpeg(edition()))
+	if (!runsFfmpeg(edition())) {
+		const { keptCodecs } = await import('../media/holds.ts');
+		const kept = await keptCodecs(path);
 		return {
 			audio: [],
 			subtitles: sidecarsOf(path, namesBeside(path)).map((t) => t.lang),
 			height: null,
-			codecs: null
+			width: null,
+			codecs: kept ? { ...kept, drawn: [] } : null
 		};
+	}
 	const out = await new Promise<string>((ok) => {
 		const p = spawn(process.env.FFPROBE ?? 'ffprobe', [
 			'-v',
@@ -584,11 +613,15 @@ async function fileTracks(path: string): Promise<{
 			streams.filter((s) => s.codec_type === 'audio').map((s) => s.tags?.language ?? '')
 		),
 		// Matroska's three letters ("eng", "ger") are read as any source's
-		// label is (langCode knows ISO 639-2), each its own code.
-		subtitles: trackCodes(
-			streams.filter((s) => s.codec_type === 'subtitle').map((s) => s.tags?.language ?? '')
-		),
+		// label is (langCode knows ISO 639-2), each its own code; then the
+		// reader's own files beside it (`readerSubtitles`), by the language
+		// their names give, coded with them so no two share a code.
+		subtitles: trackCodes([
+			...streams.filter((s) => s.codec_type === 'subtitle').map((s) => s.tags?.language ?? ''),
+			...readerSubtitles(path, namesBeside(path)).map((t) => t.lang)
+		]),
 		height: video?.height ?? null,
+		width: video?.width ?? null,
 		// No picture read, nothing to decide on: the file plays as it is.
 		codecs: video
 			? {
@@ -599,9 +632,57 @@ async function fileTracks(path: string): Promise<{
 						.map((s) => ({
 							codec: codecString(s),
 							channels: Number.isInteger(s.channels) ? s.channels! : null
-						}))
+						})),
+					drawn: streams
+						.filter((s) => s.codec_type === 'subtitle')
+						.flatMap((s, i) => (PICTURE_SUBTITLES.has(s.codec_name ?? '') ? [i] : []))
 				}
 			: null
+	};
+}
+
+/**
+ * What the file holds, with each track's copies written by the server; and
+ * the heights its picture can be converted at, each with its tracks' copies
+ * at that height and the codec the device is asked about (doc/ANIME.md, "A
+ * picture the device cannot take"); and the subtitle tracks that are
+ * pictures, which only a converted picture can draw (doc/ANIME.md, "A
+ * subtitle track drawn as pictures"). Named without asking whether this ffmpeg
+ * has an H.264 encoder: the answer starts nothing, and the playlist's ask
+ * finds out (a 502 where it has none, which the player takes as a copy that
+ * failed). Where nothing makes a copy ([copies] false: a tab, with no ffmpeg)
+ * no address is written, no lower picture is offered and no track is drawn.
+ */
+export function holdsOf(
+	entryId: number,
+	codecs: FileCodecs,
+	width: number | null,
+	height: number | null,
+	copies: boolean
+): FileHolds {
+	const copyOf = (channels: number | null, i: number, picture: number | null) =>
+		!copies || (channels !== null && channels > MOST_CHANNELS)
+			? null
+			: copyRoute(entryId, i, 'copy', picture);
+	const pictures = (copies ? pictureHeights(width, height) : []).map((h) => ({
+		height: h,
+		codec: HIGH_42,
+		audio: codecs.audio.map((a, i) => ({
+			copy: copyOf(a.channels, i, h),
+			aac: copyRoute(entryId, i, 'aac', h)
+		}))
+	}));
+	return {
+		type: codecs.type,
+		video: codecs.video,
+		audio: codecs.audio.map((a, i) => ({
+			...a,
+			copy: copyOf(a.channels, i, null),
+			aac: copies ? copyRoute(entryId, i, 'aac') : null
+		})),
+		...(pictures.length ? { pictures } : {}),
+		// Drawn only into a converted picture: none where none can be made.
+		...(pictures.length && codecs.drawn.length ? { burns: codecs.drawn } : {})
 	};
 }
 
@@ -618,43 +699,44 @@ async function localServer(entryId: number): Promise<StreamServer | null> {
 	// bar's label. Only a workstation lists them: fileTracks reads none
 	// elsewhere, where nothing could make a copy.
 	const switches = t.audio.length >= 2;
-	return {
-		n: 0,
-		name: 'DOWNLOADED',
-		qualities: [
-			{
-				label: t.height ? `${t.height}p` : 'Downloaded',
-				height: t.height,
-				kind: 'file',
-				src,
-				audio: switches
-					? t.audio.map((lang, i) => ({ lang, src: i === 0 ? src : copyRoute(entryId, i) }))
-					: [],
-				...(switches ? { fileTrack: 0 } : {}),
-				...(t.codecs
-					? {
-							holds: {
-								type: t.codecs.type,
-								video: t.codecs.video,
-								audio: t.codecs.audio.map((a, i) => ({
-									...a,
-									copy:
-										a.channels !== null && a.channels > MOST_CHANNELS
-											? null
-											: copyRoute(entryId, i),
-									aac: copyRoute(entryId, i, 'aac')
-								}))
-							}
-						}
-					: {}),
-				subtitles: t.subtitles.map((lang, i) => ({
-					lang,
-					src: `/api/anime/file/${entryId}/subtitle/${i}`
-				})),
-				sprite
-			}
-		]
+	const holds = t.codecs
+		? holdsOf(entryId, t.codecs, t.width, t.height, runsFfmpeg(edition()))
+		: undefined;
+	const subtitles = t.subtitles.map((lang, i) => ({
+		lang,
+		src: `/api/anime/file/${entryId}/subtitle/${i}`
+	}));
+	const file: StreamQuality = {
+		label: t.height ? `${t.height}p` : 'Downloaded',
+		height: t.height,
+		kind: 'file',
+		src,
+		audio: switches
+			? t.audio.map((lang, i) => ({ lang, src: i === 0 ? src : copyRoute(entryId, i) }))
+			: [],
+		...(switches ? { fileTrack: 0 } : {}),
+		...(holds ? { holds } : {}),
+		subtitles,
+		sprite
 	};
+	// Below the file, each height it can be converted at: its own first
+	// (`qualities[0]`, which a device keeps and the service worker answers),
+	// then each lower one, each a converted copy with an address of its own.
+	// None for a file at the bottom of the ladder, or whose picture was not read.
+	const lower = (holds?.pictures ?? [])
+		.filter((p) => t.height !== null && p.height < t.height)
+		.map((p): StreamQuality => ({
+			...file,
+			label: `${p.height}p`,
+			height: p.height,
+			src: copyRoute(entryId, 0, 'copy', p.height),
+			audio: switches
+				? t.audio.map((lang, i) => ({ lang, src: copyRoute(entryId, i, 'copy', p.height) }))
+				: [],
+			picture: p.height,
+			from: src
+		}));
+	return { n: 0, name: 'DOWNLOADED', qualities: [file, ...lower] };
 }
 
 // Resolving takes seconds (minutes through a challenge), and a player asks

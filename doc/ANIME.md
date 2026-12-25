@@ -1378,9 +1378,48 @@ pure parts in `src/lib/library/anime-files.ts`).
   waiting on a scan.
 - **A downloaded copy always wins**: the player plays the file
   (`/api/anime/file/<entry>`, Range and all) and its subtitles out of it
-  (`…/subtitle/<n>`, through ffmpeg; in a tab, its sidecars), without asking
-  the source at all, so it
+  (`…/subtitle/<n>`, through ffmpeg, and the reader's own files beside it;
+  in a tab, its sidecars), without asking the source at all, so it
   plays while the engine is down. If the file fails, TRY AGAIN streams.
+- **A reader's subtitle files** (`readerSubtitles` in `anime-files.ts`;
+  `fileTracks` in `streams.ts`; the `subtitle/[n]` route): subtitle files
+  someone put beside a downloaded episode, as Jellyfin and most players
+  find them, are listed after the file's own tracks.
+  - **Which files**: `<stem>.<ext>`, `<stem>.<lang>.<ext>` and
+    `<stem>.<lang>.<flag>.<ext>`, where `<stem>` is the episode's file name
+    without its extension, `<ext>` is `srt`, `ass`, `ssa` or `vtt` in any
+    case, and `<flag>` is any one part after the language (`forced`,
+    `sdh`, a release's name), read and not shown. A known flag alone
+    (`forced`, `sdh`, `cc`, `hi`, `default`, `full` or `signs`, as in
+    `Ep 01.forced.srt`) gives no language. Each part is letters, digits,
+    `-` or `_`, so `Ep 010.en.srt` is not `Ep 01`'s, and neither is
+    `Ep 01.en.srt.bak`. Nor is another episode's whose name starts with
+    the stem: a titleless 7 and 7.5 are `Show S01E07.mkv` and
+    `Show S01E07.5.mkv`, so a first part that is all digits (a number is
+    never a language) or that names a video beside it (`<stem>.<first>.mkv`,
+    `.mp4` and the like) leaves the file out: `Show S01E07.5.en.srt` is
+    7.5's, kept or not yet.
+  - **How they are listed**: by name, after the file's own tracks, each
+    coded by the language its name gives, with the file's own tracks in
+    one `trackCodes` pass, so no two share a code (`en` beside an English
+    track is EN-2, and a file with no language is UND).
+  - **How they are read**: `…/subtitle/<n>` keeps its one shape, which the
+    service worker answers and a device keeps. Past the file's own tracks,
+    `n` counts on into the reader's files: the route counts the file's own
+    subtitle tracks with one ffprobe and reads the rest from the folder.
+    Each file goes through ffmpeg to WebVTT, so a `.vtt` is checked just
+    as an `.srt` is converted, and styled ASS is drawn as plain lines, as
+    an embedded track is.
+  - **The encoding**: ffmpeg reads subtitle text as UTF-8 and silently
+    drops a line that is not UTF-8 (measured: a Windows-1252 SRT's
+    accented line vanished and ffmpeg exited 0). So a file that is not
+    valid UTF-8 and has no UTF-16 mark is read as Windows-1252
+    (`-sub_charenc CP1252`), which is what such files most often are. A
+    file over 16 MB beside an episode is not a subtitle, and gets a 404.
+  - **Apart from the tab's sidecars on purpose**: `sidecarsOf` is what a
+    tab writes and reads, and its re-keep deletes every match. The
+    reader's files are the reader's, so a tab lists nothing new
+    ("In a tab and on THIS PHONE").
 - **A downloaded file's audio tracks** (`fileTracks`, `localServer` in
   `streams.ts`; `src/lib/server/anime/repack.ts`): a file with two audio
   tracks or more lists them in its answer, coded from their tags as a
@@ -1407,7 +1446,10 @@ pure parts in `src/lib/library/anime-files.ts`).
     `avc1.640028` is taken, and Chromium and Firefox answer MP3's names
     differently: measured), as is a container other than Matroska or MP4;
     the player asks nothing about a null and plays the file as it always
-    has. In a tab and on THIS PHONE there is no ffprobe, so no `holds`.
+    has. In a tab there is no ffprobe: mediabunny reads `holds` instead,
+    with no copy's address, and the player says plainly what the browser
+    cannot play ("In a tab and on THIS PHONE"). THIS PHONE keeps no
+    episode, so no file answers there.
   - **A copy whose sound is converted** (`?sound=aac` on the track's
     address, its pieces named `<version>.aac.<n>.m4s`): the picture
     stream-copied as in the plain copy, so it is cut at the same key frames
@@ -1422,6 +1464,207 @@ pure parts in `src/lib/library/anime-files.ts`).
     Firefox plays it). A plain and a converted copy of one track are two
     copies, each with its own ffmpeg, folder and names, and never answer
     for each other; any other `sound` is a 404 before anything starts.
+  - **A picture the device cannot take** (`?picture=<height>` on the
+    track's address, with or without `sound=aac`, its pieces named
+    `<version>[.aac].p<height>[.<holder>].<n>.m4s`; `convert.ts`, and the
+    runs in `repack.ts`): a copy of the track whose picture is encoded to
+    H.264, 8-bit 4:2:0 (`yuv420p`) whatever the source, High profile at level
+    4.2. Not the source's depth: a Main 10 picture encoded at 10 bits is
+    High 10, which Firefox's MediaSource refuses (Chromium takes it:
+    measured), and 8-bit is what both take. The answer names it under
+    `holds.pictures`: each height offered, best first (the file's own where
+    it fits 1920x1080, else 1080, then 720 and 480 below it, `pictureHeights`;
+    a 320x180 file is offered at 180 alone), the codec the device is asked
+    about (`avc1.64002A`, whatever encoder writes it: the most any of them
+    asks of a decoder), and each track's two copies at that height. The
+    answer names them without asking whether this ffmpeg has an encoder: it
+    starts no ffmpeg at all, a listing or a trial included
+    (`tests/anime-repack-db.spec.ts` counts them). The playlist's ask finds
+    out, once per binary (`playerH264` in `src/lib/server/encoders.ts`: a
+    graphics card whose trial passed, else libx264, else libopenh264), and
+    answers **502** where there is none, the status a player already takes
+    as a copy that failed: the file plays at the same second. A height the
+    file is not offered at, or written any other way, is a 404 with nothing
+    started.
+    - **Its pieces are its own**, not the file's: key frames are forced on a
+      4 s grid, the first frame at or past each n × 4 s, and nowhere else
+      (`-g 100000 -sc_threshold 0`), and ffmpeg cuts at each one
+      (`-hls_time 1`). So the playlist is written whole from the start, from
+      every frame's time (`gridOf`: `cutsOf` over every frame taken as a key
+      frame, in the order they are shown), and the cases hold it against the
+      playlist ffmpeg writes itself to the millisecond, on 23.976 fps where a
+      piece is 96 frames or 95.
+    - **Runs, not one ffmpeg.** Encoding is slower than a copy by far (a
+      1080p picture about 10 times real time here: 20:00 from 0 took 133.8 s
+      for VP9 and 247.4 s tone-mapped), so a far second is never waited for
+      from the start. The copy is written by runs, each an ffmpeg into a
+      folder of its own (`r1`, `r2`, …, under the copy's), started at the
+      piece asked: `-ss` before the input, `-output_ts_offset` to keep the
+      clock of a run from 0, `-avoid_negative_ts disabled`,
+      `movflags=+frag_discont` and `-start_number`. With those flags a run
+      from any piece writes the same init byte for byte and the same picture
+      times as a run from 0 (measured; without them the HLS muxer rebases
+      each run to 0, and `-copyts` makes the restarted run's first piece
+      24 s long), so one init serves every run, read once from the first
+      run's first piece and kept; a later run whose init differs fails the
+      copy rather than serve a piece under an init it was not written for.
+      **A run past piece 0 reads its sound by a second input** (`soundFrom`,
+      `convertArgs`), which seeks on its own, so its first piece meets the
+      piece before it, which another run may have written. The HLS muxer
+      splits a piece's sound at its key frame's decode time, the encoder's
+      reorder delay before the cut (libx264's two frames: 83 ms at 24 fps,
+      167 ms at 12; none for libopenh264), so a piece's sound starts at the
+      first packet at or past that point and the piece before ends there.
+      The second input seeks to that point, worked out per copy from the
+      encoder's depth (`reorder` in `H264_FLAGS`) and the file's frame time
+      (`frameOf`: one over the frame rate ffprobe reads, which the copy's
+      constant-rate picture is made at, where the first frames' distances
+      agree with it to a millisecond; else their middle, since Matroska
+      writes them in milliseconds and puts 29.97 fps at 33 ms, not 33.367):
+      a copied sound drops what comes before it (`-copypriorss:a 0`) and so
+      starts on the very packet a run from 0's piece does; an encoded one
+      is sought to the first point of a run from 0's AAC frame grid (1024
+      samples from the track's start) at or past it, and its priming packet
+      dropped (`noise=drop=not(n)`), so its packets fall where a run from
+      0's do. `setts` moves them back onto the picture's clock. Measured at
+      24 and 12 fps, Opus, FLAC and AAC copied, AC-3, FLAC and Opus encoded:
+      no hole and no overlap at the first piece, the sound ahead of the
+      picture by exactly what a run from 0's own piece has (66 ms for Opus
+      at 24 fps, 166 at 12), and every later piece's packets the run from
+      0's to the millisecond. Without the second input a copied stream keeps
+      its packets from where the seek lands, the source's key frame before
+      the cut, up to a whole GOP before its picture (measured: 5.7 s), and
+      hls.js, which places an attach by whichever track begins first, would
+      play it all that late; cut at the cut instead, the first piece's sound
+      started 14 ms after it while the piece before ended 66 ms before (an
+      80 ms hole at every seam, 43 ms encoded, where hls.js skipped 0.3 to
+      0.6 s). The picture's input and arguments are a run from 0's but for
+      the cut, and a run from 0 has one input and its arguments as before.
+      The playlist's ask starts nothing; the first piece asked starts the
+      first run, where it is asked (hls.js asks the init first, which starts
+      a run at 0, and a first piece far from it then restarts at once: a
+      restart's first piece comes in 0.3 to 1.2 s, measured).
+    - **What a piece asked gets** (`serveConverted`): a piece any run wrote
+      is answered from disk, so a seek back starts nothing; a piece a running
+      run will reach soon is waited for, up to 8 s, as a plain copy's is
+      ("soon": what that run writes in 8 s, by its own speed once it has
+      written two pieces, else 8 pieces); anything else starts a run there.
+      A killed run is no failure: its pieces stay and are served. A run that
+      reaches a piece another already wrote stops, the rest being written.
+    - **Two players on one copy, far apart**, each keep a run of their own: a
+      run is the asker's to restart only while nobody else reads from it, so
+      a tab at minute 2 and a tab seeking to minute 40 never restart each
+      other. A player reading what a run wrote ahead of it holds that run;
+      one asking where another's run writes shares it.
+    - **At most two encodes run at once** on the workstation, over every copy
+      (`MOST_ENCODES`), each with a quarter of its cores (`threadsEach`: 5
+      threads on this 20-core box, where two at once wrote a 1080p picture at
+      4.5 and 4.8 times real time, against 7.5 alone at 5 threads), since the
+      owner's own install shares the box (the MP4 export runs one at a time).
+      A third asker waits up to 8 s for one, then is answered 503; a run
+      nobody read from for 8 s (a player gone without a word, or paused with
+      its buffer full) is given to the next asker, its pieces kept.
+    - **Letting go** stops by its child the run only the leaving player read
+      from, and the whole copy with its last holder (`letGo` matches the
+      height too: a let-go of another mode's copy changes nothing). A run
+      nobody read from in two minutes gives its encode back (`IDLE_MS`).
+    - **An encode slower than the picture plays never catches up**, so a
+      converted copy's 503 is a stall to the player, unlike a plain one's: a
+      restart's first piece comes in about a second, and a piece not written
+      8 s after it was asked is an encode below real time. The stall clock
+      runs (15 s), and its end leaves the copy for the file at the same
+      second, as a copy that failed does, never the server failover: the
+      download is right here.
+    - **An HDR picture is tone-mapped** in its converted copy (a PQ or HLG
+      transfer, `isHdr`; read by the copy's own head probe when it is asked
+      for, never by the file's answer, which acts on no colour): to linear
+      light, BT.709 primaries, Hable's curve, back to BT.709 in TV range
+      (`zscale` and `tonemap`), after the scale, since the float chain is the
+      costly part (1080p from 9.9 to 5.1 times real time, measured), and the
+      copy tagged BT.709. Whether this ffmpeg has `zscale` and `tonemap` is
+      read once per binary from its own listing (`listedFilters` in
+      `encoders.ts`); without them the picture is converted as it is
+      ("Limits"). A file the device decodes is never converted because its
+      screen is not HDR (`matchMedia('(dynamic-range: high)')`): that would be
+      the costliest thing the player does, for colours a browser may tone-map
+      itself.
+  - **Lower qualities** (`localServer` in `streams.ts`; `autoQualities` in
+    `src/lib/library/player.ts`): DOWNLOADED lists the file first, as it
+    always did (`qualities[0]`, which a device keeps and the service worker
+    answers), then each height of `pictureHeights` below the file's own, each
+    a converted copy with an address of its own (its first track's
+    converted playlist: the QUALITY row keys its cells by address) and the
+    file's tracks, `holds` and subtitles. A 1080p file offers 720 and 480; a
+    2160p one 1080, 720 and 480; a 480p one, or a 320x180 one, nothing. A
+    lower quality always plays from its copy at that height (`playsAs`),
+    its sound copied where MediaSource takes it and AAC where not, and a
+    track switch attaches that track's copy at the height, as the file's
+    copies do; offline, once a copy failed, or where the device refuses the
+    converted picture, it plays the file at the same second instead.
+    - **Only a press starts an encode.** The automatic pickers (the start on
+      the device's QUALITY or a phone's 720, NEVER LOWER's fresh list and its
+      move, a failover onto DOWNLOADED, a server picked by hand, the stall
+      timer's step) see the file alone (`autoQualities`), so a phone that
+      opens a 1080p file it decodes plays the file, and no 720 is encoded for
+      it. A lower quality attaches when picked in the QUALITY row, or by the
+      BUFFERING panel's button, which names the next lower quality while the
+      timer will not take it. Once an encode is wanted (the quality playing
+      is converted, or the file's picture is one the device cannot take) the
+      pickers see them all: the `picture` verdict's own copy then starts at
+      the device's cap, and a stall steps down among the converted ones,
+      then plays the file.
+  - **A subtitle track drawn as pictures** (`PICTURE_SUBTITLES` in
+    `repack.ts`; `burnOf`, `playsAs` in `src/lib/library/player.ts`): a
+    Blu-ray's PGS, a DVD's VobSub, DVB's and DivX's tracks are pictures, and
+    no WebVTT can carry them. ffmpeg refuses to write one as text ("only
+    possible from text to text or bitmap to bitmap"), so the subtitle route
+    answers 404 for one, as it did before, and the player draws nothing from
+    it. Such a track is drawn into a converted copy instead.
+    - **Named in what the file holds**: the answer's `holds.burns` lists each
+      such track by its place in the quality's subtitles (an embedded
+      track's place is its place among the file's subtitle streams), read
+      from the one ffprobe an open already runs, by codec name. A codec
+      that is neither text nor one of those (closed captions, ARIB) is left
+      as it was: ffmpeg cannot overlay it. There is no `burns` where no
+      picture can be converted. The track stays in SUBTITLES under its own
+      code, as before.
+    - **Choosing one attaches a converted copy with it drawn** (`?burn=<n>`
+      after `?picture=<height>` on the copy's address, `.b<n>` in its
+      pieces' names: a copy of its own, held and let go by that address).
+      Its picture is the file's own at the best height offered, tone-mapped
+      first where HDR, the track overlaid (`[0:v][0:s:<n>]overlay`), then
+      scaled (`pictureArgs` in `convert.ts`). That is so even for a file the
+      device decodes as it is: a copy is the only way the track is seen. Its
+      sound is copied where MediaSource takes it, AAC where not. A lower
+      quality draws it into its own copy. The player asks no WebVTT for it,
+      and gives the browser's own PiP no `<track>` of it (`pipTrack`): the
+      converted picture carries it into PiP, and the subtitle route would
+      answer 404. The e2e case counts every ask of it, the `<track>`'s too.
+      Choosing a text track or OFF after it attaches the file, or what plays
+      without it, again, at the same second (`setSub` asks `switchTrack`). A
+      track that is pictures picked by hand tries its copy again after one
+      failed, as a picked audio track does.
+    - **A choice carried starts its encode; the default never does**: the
+      subtitle choice is carried to the next episode as any is
+      (`startTracks`), and when the series', SETTINGS' or the last choice
+      names a track that is pictures, the episode opens on its converted
+      copy, and the automatic pickers then see the lower qualities as for
+      any encode wanted: the reader's choice, kept as it is for a text
+      track (OFF or a text track stops it). Where no choice was made, the
+      device's language, else the first track, is on, among the text
+      tracks only (`drawn`, the start effect's `holds.burns`): an open
+      never starts an encode nobody asked for. Where the device's language
+      is read as a track that is pictures (an English device, `EN` drawn
+      beside a text `EN-2`), its own language's text track is on, even
+      after another language's (`ES`, `EN`, `EN-2` opens on `EN-2`); the
+      first text track only where none is in that language. The cost: a file whose only
+      subtitles are pictures opens with subtitles off until one is picked.
+      A pick is kept for the series and as the last choice on any anime
+      (`choose`), so only the first open of such a series costs the press.
+    - **Where no copy can be made or taken** (offline, after a copy failed,
+      no H.264 in this ffmpeg, a device that refuses the converted picture,
+      unknown codecs, a tab), the episode plays as it would without the
+      track, and the track is not drawn ("Limits").
   - **The copy** is the picture stream-copied with that one track into fMP4
     HLS pieces, nothing encoded (`copyArgs`), made by one ffmpeg when its
     playlist is first asked for. The playlist is tsundoku's own, written
@@ -1440,10 +1683,14 @@ pure parts in `src/lib/library/anime-files.ts`).
     file route's `etag`: a piece of the file as it was is a 404 for the file
     there is now. At most three copies keep pieces (`KEPT_COPIES`; a copy is
     about the file's size, so three is two tabs on two tracks and one more),
-    the least recently asked going first. The three count copies of either
-    sound, and three still holds: a copy is about its picture's size in
-    either mode (the sound, AAC at 384k at most, is a small part of it), and
-    a player plays one copy at a time.
+    the least recently asked going first. The three count copies of every
+    sound and picture, and three still holds: a copy is about its picture's
+    size in either sound mode (the sound, AAC at 384k at most, is a small
+    part of it), a converted picture's is bounded by its rate (6 Mb/s at
+    1080, 3 at 720, 1.5 at 480: at most 1.1 GB, 540 MB and 270 MB for 24
+    minutes, less than most files it stands for), a player plays one copy
+    at a time, and the encoders a converted copy holds are bounded on their
+    own (two at once, above).
   - **When its ffmpeg stops**, always by the child the server holds: when
     the last player holding it lets go (below); when no piece of it was asked
     for in two minutes (`IDLE_MS`, the backstop for a player that could not
@@ -1534,8 +1781,12 @@ pure parts in `src/lib/library/anime-files.ts`).
       the track is past 5.1 and lists no plain copy.
     - **`picture`**, a file whose picture no copy can carry here (HEVC in
       Chromium, which MediaSource refuses and whose Matroska plays the sound
-      with no picture): it plays as it did before the device was asked, and
-      a copy of its picture converted is not built.
+      with no picture): it plays from the copy with its picture converted
+      ("A picture the device cannot take"), its sound copied where
+      MediaSource takes it and converted to AAC where not, where the answer
+      offers one and MediaSource takes its codec. Without one (no height
+      offered, the converted codec refused, no AAC for a sound that needs
+      it) it plays as it did before the device was asked.
 
     The rule is as it was, and the file plays as it always has, where a codec or
     the container could not be named, where the answer says nothing (a tab,
@@ -1656,9 +1907,10 @@ same player.
 | An episode's picture from a frame                        | yes                           | a kept file's, drawn here; a stream's: no              | no: nothing is kept there                  |
 | The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
 | Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
-| Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | not yet                                    |
+| Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | no: it keeps no episode                    |
 | A downloaded file's audio tracks                         | yes, through a copy           | no: no ffmpeg to make the copy                         | no                                         |
 | A downloaded file's sound converted where it can't play  | yes, its copy's               | no: the file plays as it is                            | no                                         |
+| Saying what of a kept file the browser can't play        | no need: a copy plays it      | yes, over the picture                                  | no: nothing is kept there                  |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in
 `src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
@@ -1670,6 +1922,39 @@ ffprobe reads, and with no error; its subtitle tracks are the ones kept beside
 it, read by their names. A tab's kept file has one audio track anyway: an HLS
 with its audio in a playlist apart is NOT YET kept ("Downloading"). `tests/anime-editions-db.spec.ts` counts what the
 source is asked.
+
+**What a tab can't play, said plainly** (`keptCodecs` in
+`src/lib/server/media/holds.ts`; `cannotPlay` and `cannotLine` in
+`src/lib/library/player.ts`). With no ffprobe, a kept file's container and
+codecs are read by mediabunny, which reads the headers and each track's own
+configuration and never a frame, so the answer's `holds` names them as a
+workstation's does, with no copy's address (`holdsOf` writes none, no lower
+picture and no drawn track where nothing makes a copy). The player asks the
+browser about them as it would anywhere; where it refuses the picture, the
+sound, or both, the file still plays as it is (what a `<video>` makes of it is
+the browser's), and the band over the picture, where the offline line goes,
+says which: `THIS BROWSER CAN’T SHOW THIS FILE’S PICTURE`, `… CAN’T PLAY THIS
+FILE’S SOUND`, or `… CAN’T PLAY THIS FILE’S PICTURE OR ITS SOUND`. The words
+name no workstation: a tab has none to send a reader to. A self-hosted server
+never says them, since a copy plays what the file cannot, and neither a stream
+nor a file whose codec has no name does: unknown is not refused.
+
+- **The names, measured** (mediabunny 1.66.7 against ffprobe's fields and
+  `codecString`, ffmpeg 9.0.2, on files made here): AV1 is named alike. The
+  rest differ in form, not in what they name: H.264's constraint byte
+  (`avc1.4d400d` for `avc1.4D000D`), HEVC's sample entry and flags
+  (`hev1.1.6.L60.90` for `hvc1.1.6.L60.B0`), VP9's colour fields, which the
+  short form leaves out (`vp09.00.20.08.01.02.02.02.00` for `vp09.00.20.08`).
+  Both forms of every pair got the same answer from `canPlayType` in Chromium
+  153 and Firefox 155, so the picture's string is the file's own, taken as it
+  is. A sound is named by the workstation's table (`ac-3`, `ec-3`, `opus`,
+  `flac`, `vorbis`, AAC by its own `mp4a.40.n`); MP3, which the two browsers
+  answer differently in Matroska, is null, as on a computer. WebM is
+  `video/x-matroska`, as ffprobe reads it (`matroska,webm`).
+- **Only where it is read**: mediabunny is loaded by `await import` in the tab's
+  branch of `fileTracks`, so the self-hosted server never loads it. A file it
+  cannot read, one with no picture, or any failure gives no `holds`, and the
+  file plays as it always has, saying nothing.
 
 **How a video travels.** The source's videos, their tracks and every address in
 their playlists come back from the engine as its own `/video/` addresses, so a
@@ -1752,7 +2037,14 @@ player's next request fails and it asks for the list afresh, at the same second.
 
 `web/tests/anime.e2e.ts` plays, seeks, subtitles and resumes an HLS and an MP4
 episode in Chromium and Firefox, counts the bytes, and walks it once as the phone
-app sees it; `tests/web/engine.spec.ts` holds the slices.
+app sees it; `tests/web/engine.spec.ts` holds the slices. It also keeps an episode
+whose VP9 picture the browser is made to refuse (`canPlayType` and
+`isTypeSupported` answering no for `vp09`), which says `THIS BROWSER CAN’T SHOW
+THIS FILE’S PICTURE` over it, while the same file the browser takes and a stream
+say nothing ("What a tab can't play, said plainly"). `tests/web-media.spec.ts`
+reads `keptCodecs` on files ffmpeg makes here, `tests/player.spec.ts` holds
+`cannotPlay`'s table and the words in both languages, and
+`tests/anime-repack-db.spec.ts` holds `holdsOf` with no copy.
 
 ## Episode pictures
 
@@ -1985,12 +2277,92 @@ the fixture clip).
   To check: on an Android TV, turn on Accessibility > Captions with a yellow
   text style, open an episode with subtitles, and confirm only one line
   shows.
-- **A downloaded file whose picture a browser cannot decode plays as it
-  did**: its picture is never converted (the `picture` verdict), so an HEVC
-  file in Chromium plays its sound with no picture, as it always has.
-  Neither is a graphics card used, nor any encoder but the native AAC one.
+- **A converted picture's speed, measured here** (libx264 `veryfast`,
+  `-threads 10`, ffmpeg 9.0.2, a 1080p test pattern with light grain, times
+  real time between the 3rd and the 20th piece; the first piece from a cold
+  start 0.3 to 0.7 s, from 20:00 the same):
+
+  | source                              | 1080  | 720   | 480   |
+  | ----------------------------------- | ----- | ----- | ----- |
+  | HEVC Main 10                        | 9.9x  | 17.2x | 26.9x |
+  | H.264 High                          | 10.5x | 18.0x | 23.9x |
+  | VP9                                 | 8.8x  | 14.5x | 19.4x |
+  | HEVC Main 10 HDR, tone-mapped       | 5.1x  | 9.2x  | 13.5x |
+  | HEVC Main 10, a PGS track burned in | 8.8x  | 10.2x | 12.1x |
+
+  Real film grain is harder than a test pattern, and two encodes at once
+  share the box (4.5 to 4.8 times at 5 threads each). A box several times
+  slower than this one meets the stall clock at 1080p.
+
+- **No graphics card has encoded a converted copy**: every hardware
+  encoder's arguments (`H264_FLAGS` in `src/lib/server/encoders.ts`) are
+  unrun on real hardware. On this box each one listed failed its trial
+  (no device under WSL2), and libx264 encoded every copy here.
+- **The release's ffmpeg, and Windows' and macOS', were not run**: whether
+  the build the install pins has libx264 or only libopenh264, and what
+  Media Foundation (`h264_mf`) and VideoToolbox (`h264_videotoolbox`) make
+  of their sets, is unchecked. Without libx264 and a card, libopenh264's
+  Constrained Baseline at the same rate is a softer picture.
+- **An HDR picture is converted as it is where this ffmpeg has no
+  `zscale`** (the release's build is unchecked for it): its colours come out
+  flat and pale, as 8-bit SDR read as if it were, which beats no picture.
+- **Dolby Vision profile 5 converts in the wrong colours**: it has no HDR10
+  base layer, its picture is in its own colour space (IPTPQc2), and neither
+  ffmpeg's decoder nor `zscale` reads it, so its converted copy is green and
+  purple. Nothing detects it; a profile 8 file (with an HDR10 base) converts
+  as HDR10.
+- **A lower quality's encode was measured at 720 and 480 alone** (the
+  table above), and two at once share the box: a lower quality is a press
+  for a slow connection, and the workstation's speed is what bounds it.
+- **A seam between runs is heard, a little, when the sound is encoded.**
+  Every seam a player crosses (a restarted run's first piece after another
+  run's piece, the middle of a run after another run's last piece, a run
+  stopped idle and taken over, whose new run starts as any far run does)
+  meets with no hole: a run past piece 0 starts its sound where the piece
+  before ends its own and on a run from 0's packet times, copied or
+  encoded (the runs paragraph above). With libx264 and libopenh264 there
+  is no overlap either (measured). Elsewhere one can come: a graphics
+  card's reorder is a bound (below), and a copied sound's seek point is
+  half a millisecond before the split and floored to a whole one, so a
+  packet that starts in that millisecond and a half is in both pieces;
+  MediaSource keeps the one appended last. A copied sound's packets are the same packets, so the seam is
+  not there to hear. An encoded one's are two encodings of the same sound
+  at the same times, and the frame across the seam is the two overlapped
+  (measured on a 440 Hz tone: one 21 ms frame 0.5 dB loud, no dip). The
+  first piece's sound is ahead of its picture by the encoder's reorder
+  delay, as a run from 0's own pieces are (66 ms at 24 fps); on a graphics
+  card that delay is a bound, not a measurement (`reorder` in
+  `H264_FLAGS`: three frames for every one unrun here), so a card with
+  fewer B-frames starts its restarted sound up to a frame or two earlier
+  still, and an attach that starts there is placed that much late. The
+  init stays byte for byte the run from 0's.
+- **A reader's subtitle file can move the ones after it**: a file added
+  or removed beside an episode shifts every `…/subtitle/<n>` after it, and
+  a player or device that cached an answer (`max-age` of an hour) may
+  draw the old file's lines under the new place until it asks again.
+  A RENAME of the episode leaves the reader's files on the old stem, so
+  they are no longer listed. A file in Shift-JIS, GBK or any other
+  encoding that is neither UTF-8, UTF-16 nor Windows-1252 is read
+  wrongly. Each ask of a subtitle runs one ffprobe on the episode to
+  count its own tracks.
+- **A subtitle track that is pictures is drawn only into a converted copy**:
+  offline, after a copy failed, where this ffmpeg makes no H.264, where the
+  device refuses the converted picture, and in a tab, it is not drawn at all.
+  Each pick of one costs an encode, at the file's own height, even for a file
+  the device decodes. A restart (a far seek) loses a line on screen across
+  it: with the seek before the input, a display set shown before the
+  restart point is not drawn until the next one, as a clip's in point loses
+  it ([`HIGHLIGHTS.md`](HIGHLIGHTS.md)). The browser's own
+  picture-in-picture `<track>` still asks the track as WebVTT and gets a 404,
+  which draws nothing (the converted picture carries the line into PiP
+  anyway).
 - **Offline, a sound the device cannot decode plays silent**: the device
   keeps the file alone, and only the workstation makes a converted copy.
+- **Only a tab says what it can't play, and only what it was asked**: a
+  self-hosted server offline, or after a copy failed, plays a file the device
+  cannot decode silent (or with no picture) and says nothing. In a tab, an
+  MP3 track is not named, so Firefox, which refuses MP3 in Matroska, plays a
+  kept Matroska file with one silent and says nothing either.
 - **The device's answers under test are Chromium's alone**: the browse
   project's, on the Playwright build these tests run, which decodes H.264
   and AAC. Firefox's were measured by hand, the same answers but FLAC (as

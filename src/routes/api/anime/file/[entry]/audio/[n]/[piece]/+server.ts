@@ -9,9 +9,10 @@ import { edition, runsFfmpeg } from '$lib/server/edition';
 /**
  * A piece of a downloaded episode's track copy (`../+server.ts`): its init
  * segment or a numbered piece, named by the file's version and the copy's
- * sound and the holder of the player that asked, whose hold each piece
- * keeps, waited for while ffmpeg has not written it. Every piece asks the
- * guard, as the playlist does.
+ * sound, the height its picture is encoded at where it is (and the subtitle
+ * track drawn into it, where one is), and the holder of the player that
+ * asked, whose hold each piece keeps, waited for while ffmpeg has not written
+ * it. Every piece asks the guard, as the playlist does.
  */
 export const GET: RequestHandler = async ({ params, cookies, request }) => {
 	seenEntryOr404(params.entry, isRevealed(cookies));

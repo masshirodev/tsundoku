@@ -502,6 +502,55 @@ for (const show of ['hls', 'mp4'] as const)
 			expect(engine.videos.length).toBe(asked);
 		}));
 
+/**
+ * A device that cannot decode VP9, as a Chromium tab cannot decode the HEVC
+ * stream it kept: every question about `vp09` answered no, by the element and
+ * by MediaSource. The picture still plays; only the answers are the device's.
+ */
+const refusesVp9 = (page: Page) =>
+	page.addInitScript(() => {
+		const no = (type: string) => /vp09/i.test(type);
+		const canPlay = HTMLMediaElement.prototype.canPlayType;
+		HTMLMediaElement.prototype.canPlayType = function (type: string) {
+			return no(type) ? '' : canPlay.call(this, type);
+		};
+		const source = window.MediaSource;
+		if (source) {
+			const takes = source.isTypeSupported.bind(source);
+			source.isTypeSupported = (type: string) => !no(type) && takes(type);
+		}
+	});
+
+test('a kept episode whose picture this browser cannot show says so plainly, and one it can, or a stream, says nothing', async ({
+	baseURL,
+	browserName
+}) =>
+	world({ baseURL, browserName }, 'cannot', async ({ page }) => {
+		const { episode } = await keepFirst(page, 'mp4');
+		const said = page.locator('.player .offband[data-cannot]');
+		// As this browser is: it plays the kept VP9, and nothing is said.
+		await page.goto(episode);
+		await expect(page.locator('.player')).toBeVisible({ timeout: 60_000 });
+		await plays(page);
+		await expect(said).toHaveCount(0);
+		// A device that refuses VP9: the same file, said plainly, in the band over the picture.
+		await refusesVp9(page);
+		await page.goto(episode);
+		await expect(said).toHaveText('THIS BROWSER CAN’T SHOW THIS FILE’S PICTURE', {
+			timeout: 60_000
+		});
+		await expect(said).toHaveAttribute('data-cannot', 'picture');
+		// A stream is untouched: the same device, an HLS episode, nothing said.
+		await playFirst(page, 'hls');
+		// Attached: a quality is on, and the rule has been read for it.
+		await expect
+			.poll(() => page.locator('.player video').evaluate((v: HTMLVideoElement) => v.currentSrc), {
+				timeout: 60_000
+			})
+			.toMatch(/^blob:/);
+		await expect(said).toHaveCount(0);
+	}));
+
 /** The paused picture at [seconds], the bar's clock saying so: where a mark lands. */
 async function pausedAt(page: Page, seconds: number) {
 	await page.evaluate((t) => {

@@ -1,6 +1,6 @@
 import { clock, isWatchedAt } from './anime.ts';
 import { formatNumber } from './series.ts';
-import type { HostFailure } from './streams.ts';
+import { matchLang, type HostFailure } from './streams.ts';
 import { m as say } from '../paraglide/messages.js';
 import { num } from '../i18n/format.ts';
 
@@ -720,6 +720,13 @@ export type TrackChoice = { audio?: string; subs?: string | null };
  * PLAYER). Then audio takes the source's first track, which is its original,
  * and subtitles the device's language, else the first offered. Null subtitles
  * are off.
+ *
+ * [drawn]: the subtitle tracks that are pictures, which only a converted copy
+ * shows (doc/ANIME.md, "A subtitle track drawn as pictures"). A choice made
+ * may land on one, as it was made; the default never does, so a file opens
+ * on its text tracks, or with subtitles off, rather than on an encode no one
+ * asked for. Where the device's language names a track that is pictures, a
+ * text track in that language comes before the first offered.
  */
 export function startTracks(o: {
 	audio: string[];
@@ -728,16 +735,27 @@ export function startTracks(o: {
 	defaults: TrackChoice;
 	last: TrackChoice;
 	device?: string;
+	drawn?: string[];
 }): { audio: string | null; subs: string | null } {
 	const chain = [o.series, o.defaults, o.last];
 	const audio = preferredLang(
 		o.audio,
 		chain.map((c) => c.audio)
 	);
-	const subs = preferredLang(o.subs, [...chain.map((c) => c.subs), o.device]);
+	const chosen = preferredLang(
+		o.subs,
+		chain.map((c) => c.subs)
+	);
+	const text = o.subs.filter((l) => !o.drawn?.includes(l));
+	// The device's language may be read as a track that is pictures (`EN`
+	// beside `EN-2`): then a text track of that language, before the list's
+	// first, which may be another language's.
+	const same =
+		o.device !== undefined && o.drawn?.includes(o.device) ? matchLang(o.device, text) : undefined;
+	const subs = chosen !== undefined ? chosen : (preferredLang(text, [o.device]) ?? same);
 	return {
 		audio: audio ?? null,
-		subs: subs === undefined ? (o.subs[0] ?? null) : subs
+		subs: subs === undefined ? (text[0] ?? null) : subs
 	};
 }
 
@@ -747,11 +765,37 @@ export function startTracks(o: {
  * about them, null where they cannot be named exactly, and each audio
  * track's two copies, written by the server: [copy] the plain one (null where
  * none can carry the track), [aac] the one with its sound encoded to AAC.
+ * A tab's answer (no ffmpeg, so no copy) has no address for either: both
+ * null, and it holds what the tab read of the file itself
+ * (`src/lib/server/media/holds.ts`), so the player can say what this browser
+ * cannot play (`cannotPlay`).
+ * [pictures]: the heights its picture can be converted at, best first, each
+ * with the codec the converted picture is asked as and each track's two
+ * copies at that height (doc/ANIME.md, "A picture the device cannot take");
+ * absent where the server cannot convert it. [burns]: the subtitle tracks
+ * that are pictures (PGS, VobSub, DVB), by their place in the quality's
+ * subtitles, which no WebVTT can carry and a converted picture draws in
+ * (doc/ANIME.md, "A subtitle track drawn as pictures"); absent where there
+ * are none, or no picture can be converted.
  */
 export type FileHolds = {
 	type: string | null;
 	video: string | null;
-	audio: { codec: string | null; channels: number | null; copy: string | null; aac: string }[];
+	audio: {
+		codec: string | null;
+		channels: number | null;
+		copy: string | null;
+		aac: string | null;
+	}[];
+	pictures?: ConvertedPicture[];
+	burns?: number[];
+};
+
+/** One height a file's picture is converted at: its codec, and each audio track's copies at it. */
+export type ConvertedPicture = {
+	height: number;
+	codec: string;
+	audio: { copy: string | null; aac: string }[];
 };
 
 /**
@@ -760,12 +804,14 @@ export type FileHolds = {
  * picture and each track in its own container (`canPlayType`, which predicted
  * every Matroska's fate where it was measured: "" exactly where the file
  * played silent or without a picture); [copy] the same codecs in fMP4 through
- * MediaSource (`isTypeSupported`, what hls.js asks), and [aac] whether AAC-LC
- * is taken there. A track whose codec could not be named is null: unknown.
+ * MediaSource (`isTypeSupported`, what hls.js asks), [aac] whether AAC-LC
+ * is taken there, and [picture] whether the converted picture is, asked only
+ * where the file has one (`FileHolds.pictures`). A track whose codec could
+ * not be named is null: unknown.
  */
 export type Decodes = {
 	file: { video: boolean; audio: (boolean | null)[] };
-	copy: { video: boolean; audio: (boolean | null)[]; aac: boolean };
+	copy: { video: boolean; audio: (boolean | null)[]; aac: boolean; picture?: boolean };
 };
 
 /** AAC-LC, the sound a converted copy carries (`aacRate` in the server's repack.ts). */
@@ -792,7 +838,10 @@ export function deviceDecodes(
 		copy: {
 			video: ask.mse(`video/mp4; codecs="${h.video}"`),
 			audio: h.audio.map((a) => (a.codec ? inCopy(a.codec) : null)),
-			aac: inCopy(AAC_LC)
+			aac: inCopy(AAC_LC),
+			...(h.pictures?.length
+				? { picture: ask.mse(`video/mp4; codecs="${h.pictures[0].codec}"`) }
+				: {})
 		}
 	};
 }
@@ -801,16 +850,37 @@ export function deviceDecodes(
  * How a quality plays: what `whatPlays` says, and the verdict that led there,
  * cheapest first: `file` the file as it is (or a stream, as it is), `copy`
  * a track's plain copy, `aac` its copy with the sound encoded to AAC, and
- * `picture`, a file whose picture this device cannot take in a copy either,
- * which plays as it did before anything was asked (its picture converted is
- * not built).
+ * `picture`, a file whose picture this device cannot take in a copy either:
+ * it plays from a copy with its picture converted to H.264 where the server
+ * offers one and the device takes it ([encoded], the height it is converted
+ * at), else as it did before anything was asked; and `burn`, a subtitle track
+ * that is pictures chosen, drawn into such a copy.
  */
 export type Plays = {
 	src: string;
 	hls: boolean;
 	heard: string | null;
-	verdict: 'file' | 'copy' | 'aac' | 'picture';
+	verdict: 'file' | 'copy' | 'aac' | 'picture' | 'burn';
+	encoded?: number;
 };
+
+/**
+ * The subtitle track chosen ([lang]) where it is one a converted picture
+ * draws in (`FileHolds.burns`): its place in the quality's subtitles. Null
+ * for a text track, for none, and where no picture can be converted.
+ */
+export function burnOf(
+	q: { subtitles: { lang: string }[]; holds?: FileHolds },
+	lang: string | null
+): number | null {
+	if (lang === null) return null;
+	const i = q.subtitles.findIndex((t) => t.lang === lang);
+	return i >= 0 && q.holds?.burns?.includes(i) ? i : null;
+}
+
+/** A converted copy's address with subtitle track [n] drawn in: `burn` last, as the server's `copyRoute` writes it. */
+export const burnedSrc = (src: string, n: number) =>
+	`${src}${src.includes('?') ? '&' : '?'}burn=${n}`;
 
 /**
  * The one rule (doc/ANIME.md, "A downloaded copy always wins"): what plays
@@ -829,7 +899,15 @@ export type Plays = {
  * else that track's plain copy, where MediaSource takes both codecs in fMP4
  * (a container the browser refuses, and any track but the first); else its
  * copy with the sound encoded to AAC. A copy MediaSource cannot take the
- * picture of is `picture`: the rule as it was.
+ * picture of is `picture`: the copy with the picture converted, at the best
+ * height offered, its sound copied where MediaSource takes it and encoded to
+ * AAC where not; with none offered or taken, the rule as it was.
+ *
+ * A subtitle track that is pictures chosen ([burn], `burnOf`) is drawn into
+ * that converted copy, at the best height, whatever the device takes of the
+ * file: no WebVTT can carry it, and a copy is the only way it is seen. Where
+ * no such copy can be made or taken, the rule as it was, with the track
+ * undrawn.
  */
 export function playsAs(
 	q: {
@@ -838,13 +916,18 @@ export function playsAs(
 		audio: { lang: string; src: string }[];
 		fileTrack?: number;
 		holds?: FileHolds;
+		picture?: number;
+		from?: string;
 	},
 	chosen: string | null,
 	copies: boolean,
-	decodes: Decodes | null = null
+	decodes: Decodes | null = null,
+	burn: number | null = null
 ): Plays {
 	const named = q.audio.length ? (chosen ?? q.audio[0].lang) : null;
 	if (q.kind === 'hls') return { src: q.src, hls: true, heard: named, verdict: 'file' };
+	if (q.picture !== undefined)
+		return lowerPlays({ ...q, picture: q.picture }, chosen, copies, decodes, burn);
 	const own = q.fileTrack === undefined ? undefined : q.audio[q.fileTrack];
 	const pick = own ? (q.audio.find((t) => t.lang === chosen) ?? own) : undefined;
 	const base = (): Plays => {
@@ -873,28 +956,155 @@ export function playsAs(
 		copyTakes == null
 	)
 		return base();
+	if (burn !== null && h.burns?.includes(burn) && decodes.copy.picture) {
+		const p = h.pictures?.[0];
+		const at = p?.audio[t];
+		if (p && at && at.copy && copyTakes)
+			return {
+				src: burnedSrc(at.copy, burn),
+				hls: true,
+				heard,
+				verdict: 'burn',
+				encoded: p.height
+			};
+		if (p && at && decodes.copy.aac)
+			return { src: burnedSrc(at.aac, burn), hls: true, heard, verdict: 'burn', encoded: p.height };
+	}
 	if (t === (q.fileTrack ?? 0) && decodes.file.video && fileTakes)
 		return { src: q.src, hls: false, heard, verdict: 'file' };
-	if (!decodes.copy.video) return { ...base(), verdict: 'picture' };
+	if (!decodes.copy.video) {
+		const p = decodes.copy.picture ? h.pictures?.[0] : undefined;
+		const at = p?.audio[t];
+		if (p && at && at.copy && copyTakes)
+			return { src: at.copy, hls: true, heard, verdict: 'picture', encoded: p.height };
+		if (p && at && decodes.copy.aac)
+			return { src: at.aac, hls: true, heard, verdict: 'picture', encoded: p.height };
+		return { ...base(), verdict: 'picture' };
+	}
 	if (track.copy && copyTakes) return { src: track.copy, hls: true, heard, verdict: 'copy' };
-	if (decodes.copy.aac) return { src: track.aac, hls: true, heard, verdict: 'aac' };
+	// No address, no copy: a tab's answer names none.
+	if (decodes.copy.aac && track.aac) return { src: track.aac, hls: true, heard, verdict: 'aac' };
 	return base();
 }
 
 /**
+ * What this browser cannot play of a kept file that no copy can mend: its
+ * picture, its sound, or both, by the device's own answers about the file as
+ * it is ([decodes]); null where it plays both, where they are not known (no
+ * `holds`, an unnamed codec), for a stream, and wherever the workstation
+ * makes copies (its answer names their addresses), which play what the file
+ * cannot. So a tab, which has no ffmpeg, says so plainly (`cannotLine`). The
+ * sound is the file's first track, the one a `<video>` plays: a tab lists no
+ * other, and where another can be chosen a copy plays it.
+ */
+export function cannotPlay(
+	q: { kind: 'hls' | 'file'; holds?: FileHolds },
+	decodes: Decodes | null
+): 'picture' | 'sound' | 'both' | null {
+	const h = q.holds;
+	if (q.kind !== 'file' || !h || !decodes) return null;
+	if (h.audio.some((a) => a.copy !== null || a.aac !== null)) return null;
+	const picture = !decodes.file.video;
+	const sound = decodes.file.audio[0] === false;
+	return picture && sound ? 'both' : picture ? 'picture' : sound ? 'sound' : null;
+}
+
+/** The words for what `cannotPlay` found, in this browser's language: they name no workstation, which a tab has none of. */
+export const cannotLine = (c: 'picture' | 'sound' | 'both') =>
+	c === 'both'
+		? say.player_cannot_both()
+		: c === 'picture'
+			? say.player_cannot_picture()
+			: say.player_cannot_sound();
+
+/**
+ * A downloaded file's lower quality (`picture`, doc/ANIME.md, "Lower
+ * qualities"): always its converted copy at that height, of the track chosen
+ * (a lone one is chosen), its sound copied where MediaSource takes it and
+ * converted to AAC where not, or where nothing was asked (AAC-LC is what
+ * every MediaSource takes). The verdict is the sound's, `copy` or `aac`, and
+ * [encoded] the height. Where the copy is out of reach (offline, once a copy
+ * failed) or the device refuses the converted picture, the file plays as it
+ * is at its own address ([from]), its own track named: a lower quality is a
+ * choice of picture, not of whether the episode plays. A subtitle track that
+ * is pictures chosen ([burn]) is drawn into the copy.
+ */
+function lowerPlays(
+	q: {
+		src: string;
+		audio: { lang: string; src: string }[];
+		fileTrack?: number;
+		holds?: FileHolds;
+		picture: number;
+		from?: string;
+	},
+	chosen: string | null,
+	copies: boolean,
+	decodes: Decodes | null,
+	burn: number | null
+): Plays {
+	const own = q.fileTrack === undefined ? undefined : q.audio[q.fileTrack];
+	const pick = own ? (q.audio.find((t) => t.lang === chosen) ?? own) : undefined;
+	const file: Plays = {
+		src: q.from ?? q.src,
+		hls: false,
+		heard: own ? own.lang : null,
+		verdict: 'file'
+	};
+	const p = q.holds?.pictures?.find((x) => x.height === q.picture);
+	const t = pick ? q.audio.indexOf(pick) : 0;
+	const at = p?.audio[t];
+	if (!copies || !p || !at || decodes?.copy.picture === false) return file;
+	const heard = pick ? pick.lang : null;
+	const copyTakes = decodes?.copy.audio[t];
+	const drawn = (src: string) =>
+		burn !== null && q.holds?.burns?.includes(burn) ? burnedSrc(src, burn) : src;
+	if (at.copy && copyTakes)
+		return { src: drawn(at.copy), hls: true, heard, verdict: 'copy', encoded: q.picture };
+	if (!decodes || decodes.copy.aac)
+		return { src: drawn(at.aac), hls: true, heard, verdict: 'aac', encoded: q.picture };
+	return file;
+}
+
+/**
+ * The qualities the automatic pickers choose from (the start, NEVER LOWER's
+ * fresh list and its move, a failover onto a server, a server picked by
+ * hand, and the stall timer's step): a downloaded file's lower qualities,
+ * which start an encode, are left out, unless one already plays or the file
+ * itself plays converted ([encoding]): then that encode is wanted, and the
+ * device's cap picks its height. A phone opening a 1080p file the device
+ * decodes so plays the file, and nothing is encoded for it. Only a press
+ * attaches a lower quality otherwise: the QUALITY row, or the BUFFERING
+ * panel's button. Lower qualities come after the file's own, so what is left
+ * is a prefix, and every index the pickers give is the server's own.
+ */
+export function autoQualities<Q extends { picture?: number }>(
+	qualities: Q[],
+	encoding: boolean
+): Q[] {
+	if (encoding) return qualities;
+	const i = qualities.findIndex((q) => q.picture !== undefined);
+	return i < 0 ? qualities : qualities.slice(0, i);
+}
+
+/**
  * What plays for a quality and the audio track chosen: the address to
- * attach, whether hls.js plays it, and the track heard, which the bar's label
- * and the AUDIO row name. `playsAs` without its verdict: the one rule, which
- * `attach`, a track switch and the label all ask.
+ * attach, whether hls.js plays it, the track heard, which the bar's label
+ * names and the AUDIO row lights where it offers it (`tracksOffered`), and
+ * [encoded] for a copy whose picture is converted (its height), which is
+ * slower to come than one copied. `playsAs` without its verdict: the one
+ * rule, which `attach`, a track switch, a subtitle track that is pictures
+ * chosen ([burn]) and the label all ask.
  */
 export function whatPlays(
 	q: Parameters<typeof playsAs>[0],
 	chosen: string | null,
 	copies: boolean,
-	decodes: Decodes | null = null
-): { src: string; hls: boolean; heard: string | null } {
-	const { src, hls, heard } = playsAs(q, chosen, copies, decodes);
-	return { src, hls, heard };
+	decodes: Decodes | null = null,
+	burn: number | null = null
+): { src: string; hls: boolean; heard: string | null; encoded?: number } {
+	const { src, hls, heard, encoded } = playsAs(q, chosen, copies, decodes, burn);
+	return { src, hls, heard, ...(encoded !== undefined ? { encoded } : {}) };
 }
 
 /** The device's language as the sheet names tracks: `en-GB` is EN. */

@@ -882,6 +882,46 @@ describe('a downloaded episode', () => {
 		expect(r.quality).toBe('mkv vp9');
 	}, 90_000);
 
+	it('never cuts on a graphics card: one whose trial passes is the player’s, and the lane still picks libx264, else libopenh264, else VP9', async () => {
+		const real = process.env.FFMPEG ?? 'ffmpeg';
+		const { playerH264, H264_FLAGS } = await import('$lib/server/encoders');
+		const trialArgs = (name: keyof typeof H264_FLAGS) => [
+			...H264_FLAGS[name].codec('3M'),
+			'-f',
+			'null',
+			'-'
+		];
+		/** An ffmpeg listing [list], whose NVENC trial passes; anything else is the real one. */
+		const listing = (name: string, list: string[]) => {
+			const fake = join(work, name);
+			writeFileSync(
+				fake,
+				[
+					'#!/bin/sh',
+					`for a in "$@"; do [ "$a" = -encoders ] && { printf ' V....D %s  an encoder\\n' ${list.join(' ')}; exit 0; }; done`,
+					'for a in "$@"; do [ "$a" = h264_nvenc ] && exit 0; done',
+					`exec "${real}" "$@"`,
+					''
+				].join('\n')
+			);
+			chmodSync(fake, 0o755);
+			return fake;
+		};
+		for (const [name, list, want] of [
+			['ffmpeg-card-x264', ['h264_nvenc', 'libx264', 'libopenh264'], 'libx264'],
+			['ffmpeg-card-openh264', ['h264_nvenc', 'libopenh264'], 'libopenh264'],
+			['ffmpeg-card-only', ['h264_nvenc', 'libvpx-vp9'], null]
+		] as const) {
+			clips.forgetClips();
+			process.env.FFMPEG = listing(name, [...list]);
+			// The card passes its trial: the player would take it.
+			expect(await playerH264(trialArgs, process.env.FFMPEG)).toBe('h264_nvenc');
+			// The clip lane does not: H.264 by its own rule, or none (VP9).
+			const args = await clips.h264Args();
+			expect(args?.[1] ?? null).toBe(want);
+		}
+	});
+
 	it('no track was showing: none is the default', async () => {
 		const { job: j } = await finished(ask(2, 3, { subtitle: null }).id);
 		const file = join(area, String(row(j.highlightId!).copy_path));

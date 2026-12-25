@@ -5,12 +5,14 @@
  * asked (twice the episode), and the MKV made by copying packets, read back.
  * Then the writer both go through, and a clip cut from a kept episode the same
  * way (doc/HIGHLIGHTS.md, "Clips"): from the key frame before MARK IN, at zero,
- * its length and its room.
+ * its length and its room. And what a kept episode holds, read with no ffmpeg
+ * (`media/holds.ts`), on files ffmpeg makes here.
  * The videos are the web suite's own (web/tests/video/), asked through a stand-in
  * that answers as web/engine-port.js does. Playing it is the browser suite's.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } from 'mediabunny';
@@ -30,6 +32,7 @@ import {
 	cutClip,
 	keyBefore
 } from '../src/lib/server/media/clip';
+import { keptCodecs } from '../src/lib/server/media/holds';
 
 const video = (name: string) => readFileSync(join(process.cwd(), 'web', 'tests', 'video', name));
 const work = mkdtempSync(join(tmpdir(), 'tsundoku-web-media-'));
@@ -427,5 +430,156 @@ describe('a clip cut from a kept episode', () => {
 		await expect(cutClip({ file: notVideo, from: 1, to: 3, path, fits: yes })).rejects.toThrow();
 		rmSync(notVideo);
 		expect(clips()).toEqual([]);
+	});
+});
+
+describe('what a kept episode holds, read with no ffmpeg', () => {
+	/** [name] made by ffmpeg here, [args] its inputs and codecs. */
+	const made = (name: string, ...args: string[]) => {
+		const out = join(work, name);
+		execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-threads', '4', ...args, out]);
+		return out;
+	};
+	const picture = ['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24:duration=1'];
+	const tone = ['-f', 'lavfi', '-i', 'sine=duration=1'];
+
+	it('names what a tab keeps as the workstation’s answer does: its container, its picture and each sound', async () => {
+		// As a tab keeps one: the web suite's MP4, copied into an MKV.
+		const { ask } = server(new Map([['/v.mp4', video('episode.mp4')]]));
+		const path = place();
+		await keep({ src: '/v.mp4', ask, path, fits: async () => true });
+		const kept = await keptCodecs(path);
+		expect(kept).toMatchObject({ type: 'video/x-matroska', audio: [{ codec: 'opus' }] });
+		expect(kept!.video).toMatch(/^vp09\.00\.\d\d\.08/);
+		expect(kept!.audio[0].channels).toBeGreaterThan(0);
+	});
+
+	it('takes the picture’s own string from the file, and names each sound by the workstation’s table', async () => {
+		const rows: [string, string[], Awaited<ReturnType<typeof keptCodecs>>][] = [
+			[
+				'h264-aac.mp4',
+				[
+					...picture,
+					...tone,
+					'-c:v',
+					'libx264',
+					'-profile:v',
+					'main',
+					'-pix_fmt',
+					'yuv420p',
+					'-c:a',
+					'aac',
+					'-ac',
+					'2'
+				],
+				{ type: 'video/mp4', video: 'avc1.4d400d', audio: [{ codec: 'mp4a.40.2', channels: 2 }] }
+			],
+			[
+				'hevc-flac.mkv',
+				[
+					...picture,
+					...tone,
+					'-c:v',
+					'libx265',
+					'-preset',
+					'ultrafast',
+					'-x265-params',
+					'log-level=error',
+					'-pix_fmt',
+					'yuv420p',
+					'-c:a',
+					'flac'
+				],
+				{
+					type: 'video/x-matroska',
+					video: 'hev1.1.6.L60.90',
+					audio: [{ codec: 'flac', channels: 1 }]
+				}
+			],
+			[
+				'h264-ac3-eac3.mkv',
+				[
+					...picture,
+					...tone,
+					...tone,
+					'-map',
+					'0',
+					'-map',
+					'1',
+					'-map',
+					'2',
+					'-c:v',
+					'libx264',
+					'-profile:v',
+					'high',
+					'-pix_fmt',
+					'yuv420p',
+					'-c:a:0',
+					'ac3',
+					'-c:a:1',
+					'eac3'
+				],
+				{
+					type: 'video/x-matroska',
+					video: 'avc1.64000d',
+					audio: [
+						{ codec: 'ac-3', channels: 1 },
+						{ codec: 'ec-3', channels: 1 }
+					]
+				}
+			],
+			// WebM is Matroska, as the workstation's ffprobe reads it.
+			[
+				'vp9-opus.webm',
+				[
+					...picture,
+					...tone,
+					'-c:v',
+					'libvpx-vp9',
+					'-deadline',
+					'realtime',
+					'-pix_fmt',
+					'yuv420p',
+					'-c:a',
+					'libopus'
+				],
+				{
+					type: 'video/x-matroska',
+					video: 'vp09.00.20.08.01.02.02.02.00',
+					audio: [{ codec: 'opus', channels: 1 }]
+				}
+			],
+			// MP3, which two browsers answer differently, is not named: unknown, as on a computer.
+			[
+				'vp9-mp3.mkv',
+				[
+					...picture,
+					...tone,
+					'-c:v',
+					'libvpx-vp9',
+					'-deadline',
+					'realtime',
+					'-pix_fmt',
+					'yuv420p',
+					'-c:a',
+					'libmp3lame'
+				],
+				{
+					type: 'video/x-matroska',
+					video: 'vp09.00.20.08.01.02.02.02.00',
+					audio: [{ codec: null, channels: 1 }]
+				}
+			]
+		];
+		for (const [name, args, want] of rows)
+			expect(await keptCodecs(made(name, ...args)), name).toEqual(want);
+	});
+
+	it('knows nothing of a file it cannot read, or one with no picture, and never throws', async () => {
+		const bytes = join(work, 'a-video.mkv');
+		writeFileSync(bytes, 'a video');
+		expect(await keptCodecs(bytes)).toBeNull();
+		expect(await keptCodecs(made('sound.mka', ...tone, '-c:a', 'libopus'))).toBeNull();
+		expect(await keptCodecs(join(work, 'not-there.mkv'))).toBeNull();
 	});
 });

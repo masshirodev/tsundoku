@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { overwriteGetLocale } from '../src/lib/paraglide/runtime.js';
 import { nearFrame } from '../src/routes/read/[entry]/seek-preview';
+import { matchLang } from '../src/lib/library/streams';
 import {
 	spriteTile,
 	cleanVolume,
@@ -36,14 +37,21 @@ import {
 	streamCellName,
 	preferredLang,
 	startTracks,
+	type TrackChoice,
 	whatPlays,
 	playsAs,
+	burnOf,
+	burnedSrc,
+	cannotPlay,
+	cannotLine,
 	deviceDecodes,
+	type ConvertedPicture,
 	type Decodes,
 	type FileHolds,
 	type Plays,
 	seekFor,
 	stallStep,
+	autoQualities,
 	stallClock,
 	stallElapsed,
 	NO_STALL,
@@ -350,6 +358,96 @@ describe('the tracks an anime starts on', () => {
 				.audio
 		).toBe('EN');
 	});
+
+	// A subtitle track that is pictures shows only through a converted copy:
+	// the default never lands on one, a choice made still does.
+	const pictures = { audio: ['JA'], subs: ['EN', 'EN-2'] };
+	it('never opens on a subtitle track that is pictures by default: the device’s language passes over it to a text track', () => {
+		expect(startTracks({ ...pictures, ...none, device: 'EN', drawn: ['EN'] })).toEqual({
+			audio: null,
+			subs: 'EN-2'
+		});
+		// With no device language, the first text track, not the first track.
+		expect(startTracks({ ...pictures, ...none, drawn: ['EN'] }).subs).toBe('EN-2');
+		// Every track pictures: subtitles off.
+		expect(startTracks({ ...pictures, ...none, device: 'EN', drawn: ['EN', 'EN-2'] }).subs).toBe(
+			null
+		);
+	});
+
+	it('passes over a track that is pictures to a text track in the device’s language, wherever it is in the list', () => {
+		const rows: [string[], string, string | undefined, string | null][] = [
+			// Another language's text track first: the device's own text track still wins.
+			[['ES', 'EN', 'EN-2'], 'EN', 'EN', 'EN-2'],
+			[['EN', 'PT', 'PT-2'], 'PT', 'PT', 'PT-2'],
+			// No text track in the device's language: the first text track.
+			[['ES', 'EN', 'EN-2'], 'EN', 'FR', 'ES'],
+			[['EN', 'PT', 'PT-2'], 'PT', 'FR', 'EN'],
+			[['ES', 'EN', 'EN-2'], 'EN', undefined, 'ES']
+		];
+		for (const [subs, drawn, device, want] of rows)
+			expect(
+				startTracks({ audio: ['JA'], subs, ...none, device, drawn: [drawn] }).subs,
+				`${subs} drawn ${drawn} device ${device}`
+			).toBe(want);
+		// The device's code as the player works it out, over every track (`matchLang`).
+		for (const [nav, subs, want] of [
+			['en-US', ['ES', 'EN', 'EN-2'], 'EN-2'],
+			['pt-BR', ['EN', 'PT', 'PT-2'], 'PT-2']
+		] as const) {
+			const device = matchLang(nav, [...subs]);
+			expect(device, nav).toBe(subs[1]);
+			expect(
+				startTracks({ audio: ['JA'], subs: [...subs], ...none, device, drawn: [subs[1]] }).subs,
+				nav
+			).toBe(want);
+		}
+	});
+
+	it('lands on a subtitle track that is pictures when the series, SETTINGS or the last choice names it', () => {
+		const drawn = ['EN'];
+		for (const at of ['series', 'defaults', 'last'] as const)
+			expect(
+				startTracks({ ...pictures, ...none, [at]: { subs: 'EN' }, device: 'EN-2', drawn }).subs,
+				at
+			).toBe('EN');
+		// A choice of OFF is still off.
+		expect(startTracks({ ...pictures, ...none, last: { subs: null }, drawn }).subs).toBe(null);
+	});
+
+	it('with no track that is pictures, starts where it always did', () => {
+		type Choices = { series: TrackChoice; defaults: TrackChoice; last: TrackChoice };
+		/** The rule as it was before [drawn]: the device's language one more link of the chain. */
+		const before = (o: { audio: string[]; subs: string[]; device?: string } & Choices) => {
+			const chain = [o.series, o.defaults, o.last];
+			const audio = preferredLang(
+				o.audio,
+				chain.map((c) => c.audio)
+			);
+			const subs = preferredLang(o.subs, [...chain.map((c) => c.subs), o.device]);
+			return { audio: audio ?? null, subs: subs === undefined ? (o.subs[0] ?? null) : subs };
+		};
+		const choices: Choices[] = [
+			none,
+			{ series: {}, defaults: {}, last: { audio: 'EN', subs: 'JA' } },
+			{ series: {}, defaults: { audio: 'JA', subs: null }, last: { audio: 'EN', subs: 'JA' } },
+			{ series: { audio: 'ES', subs: 'FR' }, defaults: { audio: 'EN' }, last: {} },
+			{ series: { subs: 'JA' }, defaults: { subs: 'EN' }, last: { subs: null } }
+		];
+		for (const c of choices)
+			for (const device of [undefined, 'JA', 'EN', 'FR'])
+				for (const subs of [['EN', 'JA'], ['JA', 'EN'], ['FR'], []])
+					for (const drawn of [[], undefined])
+						expect(startTracks({ ...offered, subs, ...c, device, drawn })).toEqual(
+							before({ ...offered, subs, ...c, device })
+						);
+		// And the rows above, by value, with an empty list.
+		expect(startTracks({ ...offered, ...none, device: 'JA', drawn: [] })).toEqual({
+			audio: null,
+			subs: 'JA'
+		});
+		expect(startTracks({ ...offered, ...none, drawn: [] })).toEqual({ audio: null, subs: 'EN' });
+	});
 });
 
 describe('what plays for a quality and the chosen track', () => {
@@ -543,20 +641,52 @@ describe('the tracks the AUDIO row offers', () => {
 			file: { video: true, audio: file },
 			copy: { video: true, audio: copy, aac: true }
 		});
+		const all = device([true, true, true], [true, true, true]);
 		const answers: (Decodes | null)[] = [
 			null,
 			// Plays everything.
-			device([true, true, true], [true, true, true]),
+			all,
 			// Chromium and Firefox as measured: AC-3 neither in Matroska nor in fMP4.
-			device([false, true, true], [false, true, true])
+			device([false, true, true], [false, true, true]),
+			// Takes every sound but not the converted picture.
+			{ ...all, copy: { ...all.copy, picture: false } }
 		];
+		const pat = (n: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=480`;
+		const at480 = (tracks: number): ConvertedPicture => ({
+			height: 480,
+			codec: 'avc1.64002A',
+			audio: Array.from({ length: tracks }, (_, i) => ({ copy: pat(i), aac: pat(i, true) }))
+		});
+		/**
+		 * A lower quality as `fileStreams` makes one: the file's quality spread,
+		 * its mark kept, every track at its copy's address at that height, and
+		 * the file it falls back to.
+		 */
+		const lower = (q: typeof marked, h: FileHolds) => ({
+			...q,
+			src: pat(0),
+			audio: q.audio.map((t, i) => ({ lang: t.lang, src: pat(i) })),
+			holds: h,
+			picture: 480,
+			from: FILE
+		});
 		const qualities = [
 			marked,
 			{ ...marked, holds },
 			second,
 			{ ...second, holds },
 			three,
-			{ ...three, holds: holds3 }
+			{ ...three, holds: holds3 },
+			// Offline a lower quality plays the file itself (`lowerPlays`), so
+			// the row offers the file's own track there too, with or without
+			// the height among the pictures.
+			lower(marked, { ...holds, pictures: [at480(2)] }),
+			lower(marked, holds),
+			lower(second, { ...holds, pictures: [at480(2)] }),
+			lower(second, holds),
+			lower(three, { ...holds3, pictures: [at480(3)] }),
+			lower(three, holds3)
 		];
 		let checked = 0;
 		for (const q of qualities)
@@ -565,7 +695,7 @@ describe('the tracks the AUDIO row offers', () => {
 				expect(offered).toHaveLength(1);
 				for (const chosen of ['JA', 'EN', 'FR', null]) {
 					const was = whatPlays(q, chosen, false, d);
-					const label = `${q.audio.map((t) => t.lang)} mark ${q.fileTrack} holds ${!!('holds' in q)} answers ${!!d} chosen ${chosen}`;
+					const label = `${q.audio.map((t) => t.lang)} mark ${q.fileTrack} holds ${!!('holds' in q)} lower ${'picture' in q} pictures ${'holds' in q && !!q.holds.pictures} answers ${JSON.stringify(d)} chosen ${chosen}`;
 					// The one cell is the track heard, whatever was chosen…
 					expect(offered[0].lang, label).toBe(was.heard);
 					// …and pressing it changes nothing that plays.
@@ -783,6 +913,465 @@ describe('how a downloaded file plays on this device', () => {
 			const { src, hls, heard } = want;
 			expect(whatPlays(q, chosen, copies, decodes), name).toEqual({ src, hls, heard });
 		}
+	});
+
+	it('plays a picture no copy takes from its copy with the picture converted, at the best height offered', () => {
+		const pat = (n: number, h: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=${h}`;
+		const ladder = (h: number) => ({
+			height: h,
+			codec: 'avc1.64002A',
+			audio: [
+				{ copy: pat(0, h), aac: pat(0, h, true) },
+				{ copy: pat(1, h), aac: pat(1, h, true) }
+			]
+		});
+		const offered = { ...marked, holds: { ...holds, pictures: [ladder(1080), ladder(720)] } };
+		const oneOffered = {
+			...lone,
+			holds: { ...lone.holds, pictures: [{ ...ladder(1080), audio: [ladder(1080).audio[0]] }] }
+		};
+		/** HEVC in Chromium: no copy of the picture taken; [picture] the converted one. */
+		const hevc = (copyAudio: (boolean | null)[], picture = true, aac = true): Decodes => ({
+			file: { video: false, audio: copyAudio.map(() => false) },
+			copy: { video: false, audio: copyAudio, aac, picture }
+		});
+		const encoded = (src: string, heard: string | null = 'JA'): Plays => ({
+			src,
+			hls: true,
+			heard,
+			verdict: 'picture',
+			encoded: 1080
+		});
+		const rows: [
+			string,
+			Parameters<typeof playsAs>[0],
+			string | null,
+			boolean,
+			Decodes | null,
+			Plays
+		][] = [
+			[
+				'its own track, AC-3 refused',
+				offered,
+				'JA',
+				true,
+				hevc([false, true]),
+				encoded(pat(0, 1080, true))
+			],
+			[
+				'its own track, taken in a copy',
+				offered,
+				'JA',
+				true,
+				hevc([true, true]),
+				encoded(pat(0, 1080))
+			],
+			['another track', offered, 'EN', true, hevc([false, true]), encoded(pat(1, 1080), 'EN')],
+			['no choice', offered, null, true, hevc([false, true]), encoded(pat(0, 1080, true))],
+			['one track', oneOffered, null, true, hevc([false]), encoded(pat(0, 1080, true), null)],
+			// The converted picture refused too, or nothing to carry the sound: as it was.
+			[
+				'the converted picture refused',
+				offered,
+				'JA',
+				true,
+				hevc([false, true], false),
+				plays(FILE, 'picture')
+			],
+			[
+				'no AAC, AC-3 refused',
+				offered,
+				'JA',
+				true,
+				hevc([false, true], true, false),
+				plays(FILE, 'picture')
+			],
+			['none offered', marked, 'JA', true, hevc([false, true]), plays(FILE, 'picture')],
+			// Offline, or once a copy failed: the file at its own address, as before.
+			['offline', offered, 'JA', false, hevc([false, true]), plays(FILE, 'file')],
+			['offline, another track', offered, 'EN', false, hevc([false, true]), plays(FILE, 'file')],
+			// A picture the device takes in a copy never converts: the plain copy wins.
+			[
+				'a copy takes the picture',
+				offered,
+				'JA',
+				true,
+				device([false, [false, true]], [true, [false, true]]),
+				plays(at(0, true), 'aac')
+			],
+			[
+				'the file plays as it is',
+				offered,
+				'JA',
+				true,
+				device([true, [true, true]], [true, [true, true]]),
+				plays(FILE, 'file')
+			]
+		];
+		for (const [name, q, chosen, copies, decodes, want] of rows) {
+			expect(playsAs(q, chosen, copies, decodes), name).toEqual(want);
+			const { src, hls, heard, encoded } = want;
+			expect(whatPlays(q, chosen, copies, decodes), name).toEqual({
+				src,
+				hls,
+				heard,
+				...(encoded !== undefined ? { encoded } : {})
+			});
+		}
+	});
+
+	it('asks MediaSource the converted picture’s codec only where the file offers one', () => {
+		const asked: string[] = [];
+		const d = deviceDecodes(
+			{
+				...holds,
+				video: 'hvc1.1.6.L93.B0',
+				pictures: [{ height: 1080, codec: 'avc1.64002A', audio: [] }]
+			},
+			{
+				canPlay: (t) => (asked.push(`file ${t}`), false),
+				mse: (t) => (asked.push(`mse ${t}`), t.includes('avc1'))
+			}
+		);
+		expect(d?.copy).toMatchObject({ video: false, picture: true });
+		expect(asked.at(-1)).toBe('mse video/mp4; codecs="avc1.64002A"');
+		expect(asked.filter((a) => a.includes('avc1'))).toHaveLength(1);
+		expect('picture' in deviceDecodes(holds, { canPlay: () => true, mse: () => true })!.copy).toBe(
+			false
+		);
+	});
+
+	it('plays a lower quality from its copy at that height, and the file where the copy is out of reach', () => {
+		const pat = (n: number, h: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=${h}`;
+		const at480 = {
+			height: 480,
+			codec: 'avc1.64002A',
+			audio: [
+				{ copy: pat(0, 480), aac: pat(0, 480, true) },
+				{ copy: pat(1, 480), aac: pat(1, 480, true) }
+			]
+		};
+		const lower = {
+			...marked,
+			src: pat(0, 480),
+			audio: [
+				{ lang: 'JA', src: pat(0, 480) },
+				{ lang: 'EN', src: pat(1, 480) }
+			],
+			holds: { ...holds, pictures: [{ ...at480, height: 720 }, at480] },
+			picture: 480,
+			from: FILE
+		};
+		const loneLower = {
+			...lone,
+			src: pat(0, 480),
+			holds: { ...lone.holds, pictures: [{ ...at480, audio: [at480.audio[0]] }] },
+			picture: 480,
+			from: FILE
+		};
+		const taken = (d: Decodes, picture = true): Decodes => ({ ...d, copy: { ...d.copy, picture } });
+		const enc = (src: string, verdict: 'copy' | 'aac', heard: string | null = 'JA'): Plays => ({
+			src,
+			hls: true,
+			heard,
+			verdict,
+			encoded: 480
+		});
+		const rows: [
+			string,
+			Parameters<typeof playsAs>[0],
+			string | null,
+			boolean,
+			Decodes | null,
+			Plays
+		][] = [
+			['decodable, its own track', lower, 'JA', true, taken(all), enc(pat(0, 480), 'copy')],
+			['decodable, another track', lower, 'EN', true, taken(all), enc(pat(1, 480), 'copy', 'EN')],
+			['AC-3, its own track', lower, 'JA', true, taken(noAc3), enc(pat(0, 480, true), 'aac')],
+			['AC-3, the Opus track', lower, 'EN', true, taken(noAc3), enc(pat(1, 480), 'copy', 'EN')],
+			['no choice', lower, null, true, taken(noAc3), enc(pat(0, 480, true), 'aac')],
+			// Nothing asked yet: AAC, which every MediaSource takes.
+			['no answers', lower, 'EN', true, null, enc(pat(1, 480, true), 'aac', 'EN')],
+			['one track', loneLower, null, true, taken(noAc3), enc(pat(0, 480, true), 'aac', null)],
+			// Out of reach, or a picture the device refuses: the file, its own track named.
+			['offline', lower, 'EN', false, taken(all), plays(FILE, 'file')],
+			['offline, one track', loneLower, null, false, taken(all), plays(FILE, 'file', null)],
+			['the converted picture refused', lower, 'JA', true, taken(all, false), plays(FILE, 'file')],
+			[
+				'no AAC, AC-3 refused',
+				lower,
+				'JA',
+				true,
+				taken(device([true, [false, true]], [true, [false, true]], false)),
+				plays(FILE, 'file')
+			],
+			[
+				'no such height offered',
+				{ ...lower, holds: { ...holds, pictures: [] } },
+				'JA',
+				true,
+				taken(all),
+				plays(FILE, 'file')
+			]
+		];
+		for (const [name, q, chosen, copies, decodes, want] of rows) {
+			expect(playsAs(q, chosen, copies, decodes), name).toEqual(want);
+			const { src, hls, heard, encoded } = want;
+			expect(whatPlays(q, chosen, copies, decodes), name).toEqual({
+				src,
+				hls,
+				heard,
+				...(encoded !== undefined ? { encoded } : {})
+			});
+		}
+	});
+
+	describe('a subtitle track that is pictures, drawn into a converted copy', () => {
+		const pat = (n: number, h: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=${h}`;
+		const ladder = (h: number) => ({
+			height: h,
+			codec: 'avc1.64002A',
+			audio: [
+				{ copy: pat(0, h), aac: pat(0, h, true) },
+				{ copy: pat(1, h), aac: pat(1, h, true) }
+			]
+		});
+		/** An English SRT, then a PGS track: the second is drawn, the first read as WebVTT. */
+		const subtitles = [
+			{ lang: 'EN', src: '/api/anime/file/7/subtitle/0' },
+			{ lang: 'EN-2', src: '/api/anime/file/7/subtitle/1' }
+		];
+		const withPgs = {
+			...marked,
+			subtitles,
+			holds: { ...holds, pictures: [ladder(1080), ladder(720)], burns: [1] }
+		};
+		const taken = (d: Decodes, picture = true): Decodes => ({ ...d, copy: { ...d.copy, picture } });
+		const hevc: Decodes = {
+			file: { video: false, audio: [false, false] },
+			copy: { video: false, audio: [false, true], aac: true, picture: true }
+		};
+		const burned = (src: string, heard = 'JA', encoded = 1080): Plays => ({
+			src: `${src}&burn=1`,
+			hls: true,
+			heard,
+			verdict: 'burn',
+			encoded
+		});
+
+		it('names the chosen track where it is one, and writes its address after the height', () => {
+			expect(burnOf(withPgs, 'EN-2')).toBe(1);
+			for (const lang of ['EN', null, 'FR']) expect(burnOf(withPgs, lang), String(lang)).toBeNull();
+			expect(burnOf({ subtitles }, 'EN-2')).toBeNull();
+			expect(burnOf({ ...withPgs, holds }, 'EN-2')).toBeNull();
+			expect(burnedSrc(pat(0, 720), 1)).toBe('/api/anime/file/7/audio/0?picture=720&burn=1');
+			expect(burnedSrc(pat(1, 480, true), 0)).toBe(
+				'/api/anime/file/7/audio/1?sound=aac&picture=480&burn=0'
+			);
+		});
+
+		it('is the whole table: the converted copy at the best height whatever the device takes of the file, else as before, undrawn', () => {
+			const rows: [
+				string,
+				typeof withPgs,
+				string | null,
+				boolean,
+				Decodes | null,
+				number | null,
+				Plays
+			][] = [
+				// A file that plays as it is still converts: a copy is the only way the track is seen.
+				['decodable, its own track', withPgs, 'JA', true, taken(all), 1, burned(pat(0, 1080))],
+				[
+					'decodable, another track',
+					withPgs,
+					'EN',
+					true,
+					taken(all),
+					1,
+					burned(pat(1, 1080), 'EN')
+				],
+				['AC-3 refused', withPgs, 'JA', true, taken(noAc3), 1, burned(pat(0, 1080, true))],
+				['no choice', withPgs, null, true, taken(noAc3), 1, burned(pat(0, 1080, true))],
+				['a picture no copy takes', withPgs, 'JA', true, hevc, 1, burned(pat(0, 1080, true))],
+				// Nothing to draw: as before.
+				['no track drawn', withPgs, 'JA', true, taken(all), null, plays(FILE, 'file')],
+				['a text track named', withPgs, 'JA', true, taken(all), 0, plays(FILE, 'file')],
+				// No copy to draw it into: as before, the track undrawn.
+				['offline', withPgs, 'JA', false, taken(all), 1, plays(FILE, 'file')],
+				[
+					'the converted picture refused',
+					withPgs,
+					'JA',
+					true,
+					taken(all, false),
+					1,
+					plays(FILE, 'file')
+				],
+				['nothing asked yet', withPgs, 'JA', true, null, 1, plays(FILE, 'file')],
+				[
+					'no picture offered',
+					{ ...withPgs, holds: { ...withPgs.holds, pictures: [] } },
+					'JA',
+					true,
+					taken(all),
+					1,
+					plays(FILE, 'file')
+				],
+				[
+					'no AAC, AC-3 refused',
+					withPgs,
+					'JA',
+					true,
+					taken(device([true, [false, true]], [true, [false, true]], false)),
+					1,
+					plays(FILE, 'file')
+				],
+				// A picture no copy takes, undrawn: converted as it was.
+				[
+					'a picture no copy takes, the converted one refused',
+					withPgs,
+					'JA',
+					true,
+					{ ...hevc, copy: { ...hevc.copy, picture: false } },
+					1,
+					plays(FILE, 'picture')
+				]
+			];
+			for (const [name, q, chosen, copies, decodes, burn, want] of rows) {
+				expect(playsAs(q, chosen, copies, decodes, burn), name).toEqual(want);
+				const { src, hls, heard, encoded } = want;
+				expect(whatPlays(q, chosen, copies, decodes, burn), name).toEqual({
+					src,
+					hls,
+					heard,
+					...(encoded !== undefined ? { encoded } : {})
+				});
+			}
+		});
+
+		it('draws it into a lower quality’s copy too, and plays the file undrawn where that copy is out of reach', () => {
+			const lower = {
+				...withPgs,
+				src: pat(0, 720),
+				audio: [
+					{ lang: 'JA', src: pat(0, 720) },
+					{ lang: 'EN', src: pat(1, 720) }
+				],
+				picture: 720,
+				from: FILE
+			};
+			expect(playsAs(lower, 'JA', true, taken(all), 1)).toEqual({
+				...burned(pat(0, 720), 'JA', 720),
+				verdict: 'copy'
+			});
+			expect(playsAs(lower, 'JA', true, taken(noAc3), 1)).toEqual({
+				...burned(pat(0, 720, true), 'JA', 720),
+				verdict: 'aac'
+			});
+			expect(playsAs(lower, 'JA', true, taken(all), null).src).toBe(pat(0, 720));
+			expect(playsAs(lower, 'JA', true, taken(all), 0).src).toBe(pat(0, 720));
+			expect(playsAs(lower, 'JA', false, taken(all), 1)).toEqual(plays(FILE, 'file'));
+		});
+
+		it('starts the next episode drawn where the track carried to it is one: the reader’s choice starts its encode', () => {
+			// Chosen on one episode, carried as the series' choice to the next.
+			const start = startTracks({
+				audio: ['JA', 'EN'],
+				subs: ['EN', 'EN-2'],
+				series: { subs: 'EN-2' },
+				defaults: {},
+				last: {},
+				device: 'EN'
+			});
+			expect(start.subs).toBe('EN-2');
+			const burn = burnOf(withPgs, start.subs);
+			expect(burn).toBe(1);
+			expect(whatPlays(withPgs, start.audio, true, taken(all), burn)).toEqual({
+				src: `${pat(0, 1080)}&burn=1`,
+				hls: true,
+				heard: 'JA',
+				encoded: 1080
+			});
+			// The same choice on an episode whose EN-2 is text: read as WebVTT, nothing encoded.
+			const text = { ...withPgs, holds: { ...withPgs.holds, burns: [] } };
+			expect(whatPlays(text, start.audio, true, taken(all), burnOf(text, start.subs))).toEqual({
+				src: FILE,
+				hls: false,
+				heard: 'JA'
+			});
+		});
+	});
+
+	describe('a kept file in a tab, where nothing makes a copy', () => {
+		/** What a tab's answer holds: the same codecs, no copy's address. */
+		const tabHolds: FileHolds = {
+			...holds,
+			audio: holds.audio.map((a) => ({ ...a, copy: null, aac: null }))
+		};
+		const kept = { kind: 'file' as const, src: FILE, audio: [], holds: tabHolds };
+		const hevc = device([false, [false, true]], [false, [false, true]]);
+
+		it('plays the file as it is, whatever the device says: no address, no copy', () => {
+			const lone = { ...kept, holds: { ...tabHolds, audio: [tabHolds.audio[0]] } };
+			for (const q of [kept, lone])
+				for (const d of [all, noAc3, hevc, { ...noAc3, copy: { ...noAc3.copy, aac: true } }]) {
+					const p = playsAs(q, null, true, d);
+					expect([p.src, p.hls], JSON.stringify(d)).toEqual([FILE, false]);
+				}
+		});
+
+		it('says what this browser cannot play of it: its picture, its sound, both, or nothing', () => {
+			const rows: [string, Parameters<typeof cannotPlay>[0], Decodes | null, string | null][] = [
+				['plays both', kept, all, null],
+				[
+					'the picture refused',
+					kept,
+					device([false, [true, true]], [false, [true, true]]),
+					'picture'
+				],
+				['its sound refused', kept, noAc3, 'sound'],
+				['both refused', kept, hevc, 'both'],
+				// The file's own track is the one a <video> plays: the second is no matter.
+				['another track refused', kept, device([true, [true, false]], [true, [true, false]]), null],
+				// Unknown is not refused: a codec not named was never asked.
+				[
+					'its sound unknown',
+					kept,
+					device([false, [null, true]], [false, [null, true]]),
+					'picture'
+				],
+				['nothing asked', kept, null, null],
+				['no holds', { kind: 'file' }, hevc, null],
+				// A stream, and a file the workstation makes copies of, say nothing.
+				['a stream', { ...kept, kind: 'hls' }, hevc, null],
+				['a computer’s answer', { kind: 'file', holds }, hevc, null]
+			];
+			for (const [name, q, d, want] of rows) expect(cannotPlay(q, d), name).toBe(want);
+		});
+
+		it('says it in this browser’s language, naming no workstation', () => {
+			const en = (['picture', 'sound', 'both'] as const).map(cannotLine);
+			expect(en).toEqual([
+				'THIS BROWSER CAN’T SHOW THIS FILE’S PICTURE',
+				'THIS BROWSER CAN’T PLAY THIS FILE’S SOUND',
+				'THIS BROWSER CAN’T PLAY THIS FILE’S PICTURE OR ITS SOUND'
+			]);
+			overwriteGetLocale(() => 'pt-BR');
+			try {
+				expect((['picture', 'sound', 'both'] as const).map(cannotLine)).toEqual([
+					'ESTE NAVEGADOR NÃO MOSTRA A IMAGEM DESTE ARQUIVO',
+					'ESTE NAVEGADOR NÃO TOCA O SOM DESTE ARQUIVO',
+					'ESTE NAVEGADOR NÃO REPRODUZ A IMAGEM NEM O SOM DESTE ARQUIVO'
+				]);
+			} finally {
+				overwriteGetLocale(() => 'en');
+			}
+			for (const line of en) expect(line).not.toMatch(/WORKSTATION|COMPUTER/);
+		});
 	});
 
 	it('leaves a stream as it is, whatever the device says', () => {
@@ -1334,5 +1923,56 @@ describe('an edition with no Node', () => {
 		} finally {
 			overwriteGetLocale(() => 'en');
 		}
+	});
+});
+
+describe('the pickers never start an encode by themselves', () => {
+	/** DOWNLOADED: the 1080p file, then its two lower qualities, each a converted copy. */
+	const downloaded = [
+		{ height: 1080 },
+		{ height: 720, picture: 720 },
+		{ height: 480, picture: 480 }
+	];
+	const heights = (encoding: boolean) => autoQualities(downloaded, encoding).map((q) => q.height);
+
+	it('leave the lower qualities out unless an encode is already wanted', () => {
+		expect(heights(false)).toEqual([1080]);
+		expect(heights(true)).toEqual([1080, 720, 480]);
+		// A stream's or a file's with none: all of them, either way.
+		const stream: { height: number; picture?: number }[] = [{ height: 1080 }, { height: 720 }];
+		expect(autoQualities(stream, false)).toEqual(stream);
+		expect(autoQualities([], false)).toEqual([]);
+	});
+
+	it('start a phone, or a device capped at 720, on the file it decodes, and the file it cannot take on the cap', () => {
+		// 720 on a phone: the 1080p file plays as it is, no 720 encode.
+		expect(capIndex(heights(false), 720)).toBe(0);
+		expect(capIndex(heights(false), 480)).toBe(0);
+		expect(capIndex(heights(false), null)).toBe(0);
+		// Its picture this device cannot take: the encode is wanted, at the cap.
+		expect(capIndex(heights(true), 720)).toBe(1);
+		expect(capIndex(heights(true), 480)).toBe(2);
+		expect(capIndex(heights(true), null)).toBe(0);
+	});
+
+	it('keep NEVER LOWER’s fresh list and its moves off the lower qualities', () => {
+		const sizes = (encoding: boolean) => [
+			{ n: 1, heights: [1080, 720] },
+			{ n: 0, heights: heights(encoding) }
+		];
+		// A fresh list under a 720 cap keeping 720: a stream's own 720, never an encode.
+		expect(keepPick(sizes(false), 720, 720)).toEqual({ n: 1, i: 1 });
+		// DOWNLOADED alone keeps 720 by its file, at 1080, never its 720 copy.
+		expect(keepPick([{ n: 0, heights: heights(false) }], 720, 720)).toEqual({ n: 0, i: 0 });
+		expect(keepServer([1, 0], 1, new Set(), sizes(false), 720, 720)).toEqual({ n: 0, i: 0 });
+	});
+
+	it('step a stall down among converted qualities only once one plays', () => {
+		// The file stalls with no server left: no step to an encode; the panel's button names one.
+		expect(stallStep([0], 0, new Set(), heights(false), 0)).toBeNull();
+		expect(stallStep([], 0, new Set(), heights(true), 0)).toEqual({ quality: 1 });
+		// The 720 copy plays and stalls: the 480 copy, then nothing.
+		expect(stallStep([0], 0, new Set(), heights(true), 1)).toEqual({ quality: 2 });
+		expect(stallStep([0], 0, new Set(), heights(true), 2)).toBeNull();
 	});
 });

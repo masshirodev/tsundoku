@@ -63,6 +63,9 @@
 		pictureClick,
 		startTracks,
 		deviceDecodes,
+		burnOf,
+		cannotPlay,
+		cannotLine,
 		whatPlays,
 		type Decodes,
 		type FileHolds,
@@ -83,6 +86,7 @@
 		keptHeight,
 		capIndex,
 		keepPick,
+		autoQualities,
 		type StallStep,
 		cleanVolume,
 		verticalFraction,
@@ -191,6 +195,13 @@
 		 * copy, or from a copy with its sound converted (`whatPlays`).
 		 */
 		holds?: FileHolds;
+		/**
+		 * A downloaded file's lower quality: the height its picture is
+		 * converted at, and the file's address, which plays where the copy
+		 * cannot. Only a press attaches one (`autoQualities`).
+		 */
+		picture?: number;
+		from?: string;
 	};
 	type Server = { n: number; name: string; qualities: Quality[] };
 	type Streams = {
@@ -394,7 +405,7 @@
 	/** The height the words name: the one being kept, or the one playing. */
 	const keeping = $derived(keptAt ?? chosenHeight);
 	const serverSizes = $derived(
-		(streams?.servers ?? []).map((s) => ({ n: s.n, heights: s.qualities.map((q) => q.height) }))
+		(streams?.servers ?? []).map((s) => ({ n: s.n, heights: autoOf(s).map((q) => q.height) }))
 	);
 
 	// ---- settings: audio and subtitles per series, kept on the workstation ---------
@@ -676,9 +687,18 @@
 		}
 		return d;
 	}
-	/** The one rule, as everything here asks it: the copies allowed now, and this device's answers. */
+	/**
+	 * What this browser cannot play of the kept file on, where nothing can make
+	 * a copy (a tab): said in the band over the picture (`cannotPlay`).
+	 */
+	const cannot = $derived(quality ? cannotPlay(quality, decodesOf(quality)) : null);
+	/**
+	 * The one rule, as everything here asks it: the copies allowed now, this
+	 * device's answers, and a subtitle track that is pictures chosen, drawn
+	 * into a converted copy (doc/ANIME.md, "A subtitle track drawn as pictures").
+	 */
 	const playsNow = (q: Quality) =>
-		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q));
+		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q), burnOf(q, subLang));
 	/**
 	 * The track heard, which the label names and the AUDIO row lights where it
 	 * offers it (offline, a marked file's own track alone): for a marked
@@ -1028,7 +1048,7 @@
 		let pick = { n: got.servers[0].n, i: startIndex(got.servers[0]) };
 		if (keepAtLeast !== null) {
 			const keeps = keepPick(
-				got.servers.map((s) => ({ n: s.n, heights: s.qualities.map((q) => q.height) })),
+				got.servers.map((s) => ({ n: s.n, heights: autoOf(s).map((q) => q.height) })),
 				qualityCap(),
 				keepAtLeast
 			);
@@ -1084,9 +1104,26 @@
 	/** The quality a server starts on: this episode's choice, else the device's, else the best, 720 on a phone. */
 	function startIndex(s: Server): number {
 		return capIndex(
-			s.qualities.map((q) => q.height),
+			autoOf(s).map((q) => q.height),
 			qualityCap()
 		);
+	}
+
+	/**
+	 * A server's qualities as the automatic pickers see them (`autoQualities`):
+	 * a downloaded file's lower ones only where an encode is already wanted,
+	 * because the quality attached on it plays converted, or because the file
+	 * itself does (its picture this device cannot take), so the cap picks the
+	 * height of the encode it starts anyway.
+	 */
+	function autoOf(s: Server): Quality[] {
+		const first = s.qualities[0];
+		const encoding =
+			(attachedEncoded && s.n === serverN) ||
+			(first?.kind === 'file' &&
+				first.picture === undefined &&
+				playsNow(first).encoded !== undefined);
+		return autoQualities(s.qualities, encoding);
 	}
 
 	// ---- playing -----------------------------------------------------------------------------------
@@ -1106,6 +1143,12 @@
 	 * stream holds nothing.
 	 */
 	let heldCopy: string | null = null;
+	/**
+	 * Whether the last attach plays a copy whose picture is encoded: a stall
+	 * on it steps down among the converted qualities, then leaves it for the
+	 * file.
+	 */
+	let attachedEncoded = $state(false);
 	/** Lets go of [held] on the workstation: kept alive past the page, whose answer nobody waits for. */
 	const letGo = (held: string) =>
 		void fetch(held, { method: 'DELETE', keepalive: true }).catch(() => undefined);
@@ -1120,7 +1163,10 @@
 		const q = quality;
 		const on = playsNow(q);
 		const src = on.src;
-		const copy = src !== q.src;
+		// A copy by what the rule says, not by its address: a file played
+		// through hls.js is one the workstation writes for this attach.
+		const copy = q.kind === 'file' && on.hls;
+		attachedEncoded = on.encoded !== undefined;
 		attachedQuality = q;
 		attachedSrc = src;
 		// Each attach holds its copy by an id of its own, which the workstation
@@ -1148,6 +1194,12 @@
 			 * (an ask is held 8 s at most, `PIECE_WAIT_MS`, and hls.js waits at
 			 * most 8 s before the next). hls.js's own tries bound it: once they run
 			 * out the error is fatal, and the file plays at the same second.
+			 *
+			 * A copy whose picture is encoded is not waited for so: a restart's
+			 * first piece comes in about a second (measured), so a piece still
+			 * not written after that is an encode slower than the picture plays,
+			 * which never catches up. Its 503s count as a stall, and the stall
+			 * leaves it for the file at the same second (the stall timer below).
 			 */
 			let writing = false;
 			const stillWriting = () => {
@@ -1160,7 +1212,7 @@
 			h.on(HlsClass.Events.FRAG_LOADED, () => (writing = false));
 			h.on(HlsClass.Events.ERROR, (_e, d) => {
 				if (hls !== h) return;
-				if (copy && !d.fatal && d.response?.code === 503) {
+				if (copy && !on.encoded && !d.fatal && d.response?.code === 503) {
 					writing = true;
 					stillWriting();
 					return;
@@ -1215,8 +1267,11 @@
 
 	async function loadSubtitles() {
 		cues = [];
-		const track = quality?.subtitles.find((t) => t.lang === subLang) ?? null;
-		if (!track) return;
+		const i = quality?.subtitles.findIndex((t) => t.lang === subLang) ?? -1;
+		const track = quality?.subtitles[i] ?? null;
+		// A track that is pictures has no WebVTT (the server's answer is a 404):
+		// a converted copy draws it, or nothing does.
+		if (!track || quality?.holds?.burns?.includes(i)) return;
 		try {
 			const r = await fetch(track.src);
 			if (r.ok) cues = parseVtt(await r.text());
@@ -1365,7 +1420,7 @@
 		if (!s) return;
 		const height = quality?.height ?? null;
 		// Nothing current (a list NEVER LOWER refused): the device's own start.
-		const same = quality ? s.qualities.findIndex((q) => q.height === height) : -1;
+		const same = quality ? autoOf(s).findIndex((q) => q.height === height) : -1;
 		serverN = n;
 		qualityIndex = index ?? (same >= 0 ? same : quality ? 0 : startIndex(s));
 		onStall('reset');
@@ -1391,7 +1446,7 @@
 	 */
 	function handIndex(s: Server): number {
 		const height = quality?.height ?? null;
-		const same = quality ? s.qualities.findIndex((q) => q.height === height) : -1;
+		const same = quality ? autoOf(s).findIndex((q) => q.height === height) : -1;
 		return same >= 0 ? same : startIndex(s);
 	}
 
@@ -1435,7 +1490,7 @@
 				order,
 				serverN,
 				failed,
-				(server?.qualities ?? []).map((q) => q.height),
+				(server ? autoOf(server) : []).map((q) => q.height),
 				qualityIndex
 			);
 		const to = keepTo();
@@ -1513,7 +1568,13 @@
 			onStall('reset');
 			const step = stallNext();
 			if (step && 'quality' in step) stepDown(step.quality);
-			else void fail();
+			else if (attachedEncoded) {
+				// An encode slower than the picture plays: the file, at the same
+				// second, as a copy that failed leaves it. Not `fail()`: the
+				// download is right here, and the server list moves on from it.
+				copyRefused = true;
+				void attach(position());
+			} else void fail();
 		}, 500);
 	}
 
@@ -1841,8 +1902,16 @@
 	/** The <video> alone is in the browser's own picture-in-picture: the native track shows. */
 	let inNativePip = $state(false);
 	let pipable = $state(false);
-	/** The subtitles chosen, as a native track for the browser's own PiP to draw. */
-	const pipTrack = $derived(quality?.subtitles.find((t) => t.lang === subLang) ?? null);
+	/**
+	 * The subtitles chosen, as a native track for the browser's own PiP to
+	 * draw. Not a track that is pictures: it has no WebVTT, and the converted
+	 * picture it is drawn into carries it into PiP itself.
+	 */
+	const pipTrack = $derived(
+		quality && burnOf(quality, subLang) === null
+			? (quality.subtitles.find((t) => t.lang === subLang) ?? null)
+			: null
+	);
 	let trackEl = $state<HTMLTrackElement | null>(null);
 	$effect(() => {
 		// Showing always, for whichever PiP window reads it, whether or not
@@ -2255,8 +2324,13 @@
 	function setSub(lang: string | null) {
 		chosenHere = true;
 		subLang = lang;
+		// A track that is pictures picked by hand tries its copy again, after one failed.
+		if (quality && burnOf(quality, lang) !== null) copyRefused = false;
 		choose('subs', lang);
 		void loadSubtitles();
+		// One drawn into a converted copy, and a text one or OFF after it, move
+		// what plays: the copy, or the file, at the same second.
+		switchTrack();
 	}
 	/**
 	 * The AUDIO and SUBTITLES rows (doc/ANIME.md, "The settings sheet"):
@@ -2638,9 +2712,10 @@
 
 	// The tracks to start with, once the source says which it has (startTracks:
 	// the series', SETTINGS', the last on any anime, then the original audio and
-	// the device's language). Worked out, not chosen, so nothing is saved; worked
-	// out again for each server the player moves to (the first may have none),
-	// until a choice is made in the sheet.
+	// the device's language, never a subtitle track that is pictures). Worked
+	// out, not chosen, so nothing is saved; worked out again for each server the
+	// player moves to (the first may have none), until a choice is made in the
+	// sheet.
 	let chosenHere = false;
 	$effect(() => {
 		if (!quality || chosenHere) return;
@@ -2659,7 +2734,8 @@
 			series: fit(data.player.series),
 			defaults: fit(data.player.defaults),
 			last: fit(data.player.last),
-			device: matchLang(navigator.language, subs) ?? deviceLang(navigator.language)
+			device: matchLang(navigator.language, subs) ?? deviceLang(navigator.language),
+			drawn: (quality.holds?.burns ?? []).map((i) => subs[i])
 		});
 		subLang = start.subs;
 		void loadSubtitles();
@@ -3340,6 +3416,19 @@
 			{@const keepAt = keepQuality ? keepTo() : null}
 			{@const manual =
 				to ?? (keepQuality ? nextServer(order, serverN, new Set([...failed, serverN])) : null)}
+			<!-- A lower quality the timer does not take (it starts an encode) is
+			     still a press away, by name. -->
+			{@const pressed =
+				manual === null && !down && server
+					? stallStep(
+							[],
+							serverN,
+							failed,
+							server.qualities.map((q) => q.height),
+							qualityIndex
+						)
+					: null}
+			{@const byPress = pressed && 'quality' in pressed ? pressed.quality : null}
 			<div class="panel buffer" role="status">
 				<div class="body">
 					<div class="head">
@@ -3370,6 +3459,13 @@
 					{@const i = step.quality}
 					<button type="button" onclick={() => stepDown(i)}
 						>{m.player_screen_quality_now({ quality: qualityName(down) })}</button
+					>
+				{:else if byPress !== null && server?.qualities[byPress]}
+					{@const i = byPress}
+					<button type="button" onclick={() => stepDown(i)}
+						>{m.player_screen_quality_now({
+							quality: qualityName(server.qualities[i])
+						})}</button
 					>
 				{/if}
 			</div>
@@ -3426,10 +3522,19 @@
 		{#if !offline.online}
 			<div class="offband">
 				<div>{m.reader_image_offline()}</div>
-				<!-- A tab and the phone keep no episode: what plays on is what has loaded. -->
+				<!-- In a tab, an episode the tab kept plays whole, from its own copy, and
+				     a stream plays on from what has loaded; THIS PHONE keeps no episode,
+				     so what has loaded is all that plays there. -->
 				<div class="mut">
 					{__WEB_EDITION__ ? m.words_loaded_plays() : m.player_screen_cached_plays()}
 				</div>
+			</div>
+		{:else if cannot}
+			<!-- What this browser cannot play of a kept file no copy can mend (a tab),
+			     in the band the offline line uses (doc/ANIME.md, "In a tab and on THIS
+			     PHONE"): over the picture it is about, for as long as it plays. -->
+			<div class="offband" data-cannot={cannot}>
+				<div>{cannotLine(cannot)}</div>
 			</div>
 		{/if}
 
