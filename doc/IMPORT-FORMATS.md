@@ -205,7 +205,9 @@ kilobyte decides (`src/lib/server/archive/format.ts`).
   file**: it turns the archive into a tar on its output, and tsundoku writes the
   pictures in it under numbers. No name of the archive's reaches the disk.
 - **Limits:** five minutes, 5,000 pages and 2 GB unpacked. Past one it is
-  refused, and nothing of it stays.
+  refused, and nothing of it stays. The decoder holds the file in its own
+  memory, which stops at 2 GB, so in a tab and on THIS PHONE that is the
+  largest CBR too ("A 7z or a tar", below, has what was measured).
 - **The cache** is `comics/` in the covers folder, a folder a comic, named by
   its path, size and date, so a changed file is unpacked again. It is kept
   under 4 GB, and in a tab and on THIS PHONE under 1 GB (the browser's share
@@ -260,6 +262,15 @@ read as a CBZ's is.
   is read. The file goes into that memory straight from its file handle, 4 MB
   at a time, never whole into a copy beside it, so while it decodes it is held
   once, not twice. A CBR read by the decoder is read the same way.
+  Measured in a tab with stored archives of made-up pages, 256 MB to just
+  under 2 GB: Chromium and Firefox each read a 7z and a CBR of 2,139 MB (130
+  pages, the last one drawn), in 34 s and 32 s in Chromium, 53 s and 56 s in
+  Firefox. With the second copy the same files read on a desktop too, but the
+  browsers held about 6.0 GB (Chromium) and 5.7 GB (Firefox) at the peak,
+  against 2.8 GB and 3.8 GB; a phone, where that copy decides, is not
+  measured. A browser's private window can refuse the pages' writes first:
+  Chromium's refused them past about 1 GB of a 1.5 GB 7z, and the scan then
+  stopped without saying why.
 - **It shares the server's one thread**, which answers every screen, so it
   decodes a megabyte at a time and gives the thread back whenever a slice has
   run 20 ms.
