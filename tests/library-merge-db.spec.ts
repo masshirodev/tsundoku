@@ -598,7 +598,7 @@ describe('a show of the file’s with one season here', () => {
 	);
 
 	it.each([ON, OFF])(
-		'a season that is a flat list here: an episode comes in with no season, and its link stays out (%o)',
+		'a season that is a flat list here: an episode comes in with no season, and its link at season 0 (%o)',
 		async (how) => {
 			const id = here('b');
 			run(`UPDATE entries SET season = NULL WHERE series_id = ?`, id);
@@ -607,9 +607,10 @@ describe('a show of the file’s with one season here', () => {
 				{ at: '/b/1', season: null },
 				{ at: '/b/2', season: null }
 			]);
+			// A flat list is season 0: an anime's own link is that season's.
 			expect(
-				getDb().prepare(`SELECT season FROM series_season_links WHERE series_id = ?`).all(id)
-			).toEqual([]);
+				getDb().prepare(`SELECT season, year FROM series_season_links WHERE series_id = ?`).all(id)
+			).toEqual([{ season: 0, year: 2022 }]);
 		}
 	);
 
@@ -623,6 +624,81 @@ describe('a show of the file’s with one season here', () => {
 			{ at: '/b/9', season: 3 }
 		]);
 	});
+
+	it.each([ON, OFF])(
+		'a key two seasons of the file’s show share is no one season: its episodes keep their numbers (%o)',
+		async (how) => {
+			const id = series(getDb(), { title: 'Here k', kind: 'anime', origin_key: 'mihon:9:/k' });
+			for (const n of [1, 2])
+				entry(getDb(), id, n, { source_url: `/k/1/${n}`, season: 1, episode_number: n });
+			const bytes = await saved(
+				other((db) => {
+					const show = series(db, { title: 'Both k', kind: 'anime', origin_key: 'mihon:9:/k' });
+					for (const season of [1, 2]) {
+						db.prepare(
+							`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, 'mihon:9:/k')`
+						).run(show, season);
+						for (const n of [1, 2])
+							entry(db, show, 2 * season + n, {
+								source_url: `/k/${season}/${n}`,
+								season,
+								episode_number: n
+							});
+					}
+				})
+			);
+			await twice(bytes, how);
+			expect(seasons(id)).toEqual([
+				{ at: '/k/1/1', season: 1 },
+				{ at: '/k/1/2', season: 1 },
+				{ at: '/k/2/1', season: 2 },
+				{ at: '/k/2/2', season: 2 }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'a key two seasons of a show here share is no one season: a reading pairs within its own number (%o)',
+		async (how) => {
+			const id = series(getDb(), { title: 'Here x', kind: 'anime', origin_key: 'mihon:9:/x' });
+			run(
+				`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 1, 'mihon:9:/k'), (?, 2, 'mihon:9:/k')`,
+				id,
+				id
+			);
+			for (const season of [1, 2])
+				entry(getDb(), id, season, {
+					source_url: `/k/${season}/1`,
+					season,
+					episode_number: 1
+				});
+			// No former address says which: only its number in its season does.
+			const bytes = await saved(
+				other((db) => {
+					const its = series(db, { title: 'Just k', kind: 'anime', origin_key: 'mihon:9:/k' });
+					entry(db, its, 1, {
+						source_url: '/k/1/1-moved',
+						season: 1,
+						episode_number: 1,
+						read_at: 777
+					});
+					entry(db, its, 2, { source_url: '/k/1/2', season: 1, episode_number: 2 });
+				})
+			);
+			await twice(bytes, how);
+			expect(
+				getDb()
+					.prepare(
+						`SELECT source_url AS at, season, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+					)
+					.all(id)
+			).toEqual([
+				{ at: '/k/1/1', season: 1, read: 777 },
+				{ at: '/k/1/2', season: 1, read: null },
+				{ at: '/k/2/1', season: 2, read: null }
+			]);
+		}
+	);
 
 	it.each([ON, OFF])(
 		'an episode whose address changed pairs by its number in the season here (%o)',

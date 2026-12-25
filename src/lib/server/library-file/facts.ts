@@ -24,8 +24,10 @@ export type Row = HereFacts & {
 	/** `marks`' entries, by their ids. */
 	entryIds: number[];
 	/**
-	 * Each season's number, by its key (`numbersOf`): its facts row's, else for its own
-	 * key the one number its own episodes carry. `null` is a flat list.
+	 * Each season's number, by its key: the one number that reads it, among its facts
+	 * rows' and, for its own key, the seasons with no facts row its episodes are at.
+	 * A key read by several numbers (two seasons sharing it) has none. `null` is a
+	 * flat list.
 	 */
 	seasons: ReadonlyMap<string, number | null>;
 };
@@ -98,13 +100,22 @@ export function factsOf(
 		(out.get(id)?.[list] as string[] | undefined)?.push(v);
 	};
 	const seasonKey = new Map<string, string>();
+	/** Every number that reads each key of a series: its facts rows', and its own key's episodes'. */
+	const read = new Map<number, Map<string, Set<number | null>>>();
+	const readers = (id: number, key: string) => {
+		const of = read.get(id) ?? new Map<string, Set<number | null>>();
+		read.set(id, of);
+		const numbers = of.get(key) ?? new Set<number | null>();
+		of.set(key, numbers);
+		return numbers;
+	};
 	for (const r of all<{ id: number; season: number; key: string }>(
 		`SELECT series_id AS id, season, origin_key AS key FROM ${schema}.series_season_facts WHERE origin_key IS NOT NULL`
 	)) {
 		onto(r.id, 'partKeys', r.key);
 		onto(r.id, 'seasonKeys', r.key);
 		seasonKey.set(`${r.id} ${r.season}`, r.key);
-		(out.get(r.id)?.seasons as Map<string, number | null> | undefined)?.set(r.key, r.season);
+		readers(r.id, r.key).add(r.season);
 	}
 	for (const r of all<{ id: number; key: string }>(
 		`SELECT series_id AS id, origin_key AS key FROM ${schema}.series_former_keys ORDER BY left_at DESC`
@@ -146,6 +157,9 @@ export function factsOf(
 		const s = out.get(e.series);
 		if (!s) continue;
 		if (e.origin !== null) (s.partKeys as string[]).push(e.origin);
+		// A season with no facts row is read by the series' own key.
+		if (e.origin === null && s.key !== null && !seasonKey.has(`${s.id} ${e.season}`))
+			readers(s.id, s.key).add(e.season);
 		(s.marks as Mark[]).push({
 			url: e.url,
 			formerUrls: [e.former, ...(left.get(e.id) ?? []).map((l) => l.url)].filter((u) => u !== ''),
@@ -162,12 +176,11 @@ export function factsOf(
 		});
 		s.entryIds.push(e.id);
 	}
-	// A series whose own key is one season, and that has no facts row for it.
-	for (const s of out.values()) {
-		if (s.key === null || s.seasons.has(s.key)) continue;
-		const own = numbersOf(s.marks.filter((m) => m.home === s.key));
-		if (own.has(s.key)) (s.seasons as Map<string, number | null>).set(s.key, own.get(s.key)!);
-	}
+	// A key two seasons share, like an own key several seasons fall back to, is no one season.
+	for (const [id, of] of read)
+		for (const [key, numbers] of of)
+			if (numbers.size === 1)
+				(out.get(id)?.seasons as Map<string, number | null> | undefined)?.set(key, [...numbers][0]);
 	return out;
 }
 

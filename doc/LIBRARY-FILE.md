@@ -527,10 +527,13 @@ title, its kind and when it was made.
   the season is, under the number that season has here (`numberHere`, `facts.ts`), with its
   link and its answer. That is its facts row's number, or for a series whose own key it is
   and that has none, the one number its episodes carry; a series whose episodes carry several
-  is no one season, and the file's number stays. A season that is a flat list here takes its
-  chapters with no number, and its link stays out: this library's link is the series' own. A
-  season that comes in as a series of its own keeps the file's numbers, and so does a season
-  found through a key a series here left, whose seasons can be several of the file's.
+  is no one season, and the file's number stays. A key two seasons share is no one season
+  either, here or in the file, so the file's number stays; so does an own key that a season
+  with a facts row and a season without one both read. A season that is a flat list here
+  takes its chapters with no number, and its link and its answer come in at season 0, a flat
+  list's season. A season that comes in as a series of its own keeps the file's numbers, and
+  so does a season found through a key a series here left, whose seasons can be several of
+  the file's.
   Highlights keep the season they were made in: whether two are the same includes it.
 - **A season nobody here holds comes in as a series of its own** (`goes`, `facts.ts`), whether
   one season of the show is here or several. Put into the series that has another season, its

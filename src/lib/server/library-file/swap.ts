@@ -497,18 +497,21 @@ export function takeIn(
 		const seasonal = table.startsWith('series_season_') || table.startsWith('season_');
 		/** A season's link or answer, which goes to the number its season has here (`map_season`). */
 		const mapped = seasonal && !made;
+		/** The number its season's entries are at here, NULL for a flat list. */
 		const season = mapped ? `CASE WHEN n.was IS NULL THEN t.season ELSE n.now END` : 't.season';
+		/** The row's own season: a flat list's is 0, as an anime's own link is read (db.ts). */
+		const row = mapped
+			? `CASE WHEN n.was IS NULL THEN t.season ELSE COALESCE(n.now, 0) END`
+			: 't.season';
 		const answered =
 			instead &&
 			`(m.made = 1 OR NOT EXISTS (SELECT 1 FROM main.${instead} i WHERE i.series_id = m.id
-				${seasonal ? `AND i.season = ${season} AND i.part = t.part` : ''}
+				${seasonal ? `AND i.season = ${row} AND i.part = t.part` : ''}
 				${instead === 'tmdb_link_searches' ? 'AND i.decision IS NOT NULL' : ''}))`;
 		const where = [
 			answered,
 			seasonal &&
 				`((m.made = 1 AND m.part = ${PART.whole}) OR EXISTS (SELECT 1 FROM main.entries e WHERE e.series_id = m.id AND e.season IS ${season}))`,
-			// A season that is a flat list here has no number to link: its link is the series' own.
-			mapped && `(n.was IS NULL OR n.now IS NOT NULL)`,
 			// The same number here can be another season: one that is a series of its own.
 			seasonal &&
 				!made &&
@@ -532,7 +535,7 @@ export function takeIn(
 				db,
 				table,
 				`${from}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`,
-				mapped ? { series_id: 'm.id', season } : { series_id: 'm.id' },
+				mapped ? { series_id: 'm.id', season: row } : { series_id: 'm.id' },
 				'OR IGNORE'
 			)
 		);
