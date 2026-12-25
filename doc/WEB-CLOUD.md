@@ -433,9 +433,10 @@ GOOGLE’S WINDOW` with SHOW IT AGAIN and CANCEL.
   `✓ 38 SERIES · 2 FILES NOT READ`, `FROM GOOGLE DRIVE · READ FROM THE CLOUD
 · 4.2 GB`, SHOW THE 2 →.
 - **The ▶ of a chapter not kept here** (Later-Open) is held: the whole file
-  is downloaded and kept, with its progress, and then the reader opens it. A
-  whole load of the reader (a bookmark) is held the same way, over the
-  reader.
+  is downloaded and kept, with its progress over the reader
+  (`14 OF 38 MB · THE CHAPTER OPENS ONCE IT’S HERE`, the part in the total's
+  unit as every pair is), and then the reader opens it. A whole load of the
+  reader (a bookmark) is held the same way, over the reader.
 - **SIGN IN AGAIN** (Later-SignIn): when the sign-in ran out and can't be
   renewed quietly, the ▶ asks, and SIGN IN AGAIN AND READ → signs in (for
   the account signed in before) and opens the chapter. A library that only

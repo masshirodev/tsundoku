@@ -5,7 +5,8 @@
  * row in each state, SETTINGS' lines, the scan's end, which way a device
  * keeps the files by default, and a popup's answer and a redirect's.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	browseDetail,
 	browseTotal,
@@ -50,6 +51,8 @@ const answer = (o: Partial<CloudAnswer> = {}): CloudAnswer => ({
 	copy: null,
 	...o
 });
+
+afterEach(() => overwriteGetLocale(() => 'en'));
 
 describe('the sidebar’s row', () => {
 	it('says what stops a service first: a folder missing, files gone, a sign-in', () => {
@@ -126,7 +129,25 @@ describe('what each service says', () => {
 		expect(doneDetail(answer({ way: 'copy', service: 'dropbox' }))).toBe(
 			'FROM DROPBOX · COPIED INTO THIS BROWSER · 4.2 GB'
 		);
-		expect(downloadLine(14e6, 38e6)).toMatch(/^14 MB OF 38 MB/);
+	});
+
+	it('counts the download over the reader in the total’s unit, as every pair is', () => {
+		const tail = ' · THE CHAPTER OPENS ONCE IT’S HERE';
+		expect(downloadLine(14e6, 38e6)).toBe(`14 OF 38 MB${tail}`);
+		expect(downloadLine(0, 38e6)).toBe(`0 OF 38 MB${tail}`);
+		// A part in a smaller unit than the total's is cut to the total's.
+		expect(downloadLine(950e3, 38e6)).toBe(`0.9 OF 38 MB${tail}`);
+		// Just under the total is not the total.
+		expect(downloadLine(37.96e6, 38e6)).toBe(`37.9 OF 38 MB${tail}`);
+		// A file that grew since it was listed: all of it reads as the total.
+		expect(downloadLine(38.2e6, 38e6)).toBe(`38 OF 38 MB${tail}`);
+		// A size not listed reads as it always has.
+		expect(downloadLine(14e6, 0)).toBe(`14 MB OF 0 B${tail}`);
+	});
+
+	it('counts the download in the reader’s language', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(downloadLine(950e3, 38e6)).toBe('0,9 DE 38 MB · O CAPÍTULO ABRE ASSIM QUE CHEGAR');
 	});
 });
 

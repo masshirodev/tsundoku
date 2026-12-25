@@ -5,7 +5,7 @@
  * (doc/I18N.md), asked for when a line is made.
  */
 import { m } from '../../paraglide/messages.js';
-import { num } from '../../i18n/format.ts';
+import { bytesOf, num } from '../../i18n/format.ts';
 import { notReadByName, type NotRead } from '../../import/folder-plan.ts';
 import { readWhen, size, whyLine } from '../folder-view.ts';
 import type { BrowseEntry, FolderCount } from './browse.ts';
@@ -192,9 +192,14 @@ export function defaultWay(
 	return touch && copyFits(bytes, share) ? 'copy' : 'cloud';
 }
 
-/** The download's line over the reader (Later-Open): `14 OF 38 MB`. */
+/**
+ * The download's line over the reader (Later-Open): `14 OF 38 MB`, the part
+ * in the total's unit as every pair is (`bytesOf`), so all of it reads as the
+ * total. A total not listed (0) reads `14 MB OF 0 B`.
+ */
 export function downloadLine(done: number, total: number): string {
-	return m.cloud_download_of({ done: size(done), total: size(total) });
+	const { part, total: of } = bytesOf(done, total);
+	return m.cloud_download_of({ done: part, total: of });
 }
 
 /**
