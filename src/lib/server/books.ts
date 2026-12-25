@@ -456,8 +456,8 @@ export function groupIntoSeries(opts: {
  * own, and grouping puts them in one. A volume is every entry from one file;
  * `entries.volume` keeps its book's title for CONTENTS' headings and for
  * UNGROUP. Entry files are relative to the series' path, so the grouped
- * series takes the folder the volumes share and each file is re-expressed
- * from there.
+ * series takes a folder holding every volume's file (`volumesPath`) and each
+ * file is re-expressed from there.
  */
 
 type VolumeEntry = {
@@ -524,6 +524,31 @@ function pathOf(db: Database.Database, seriesId: number): string {
 		.path;
 }
 
+/**
+ * The path a new series of volumes takes. Grouping volumes never widens it
+ * afterwards, as `rehome` does for books, so it must already hold every
+ * volume's file, or a file would be named with `..`:
+ * - every volume in a folder: the folder they share, which is `/` for folders
+ *   that share nothing (two disks). The root's path can't stand in there,
+ *   since it would not hold both;
+ * - a volume with no folder (a novel ADDed online with nothing downloaded,
+ *   `planNovel`) holds no file, so it says nothing about where the files are.
+ *   The series starts from its root's path, as a group of books from
+ *   different folders does, widened over the other volumes' folders. A
+ *   volume downloaded later is written beside the other novels, under this
+ *   device's `Library` folder (`volumeBook`), which is the root's own folder
+ *   when an ADD made it (`novelRoot`), and its file is named from this path.
+ *
+ * Never '': a file named from it (`relative('', …)`) would resolve from the
+ * process's working folder.
+ */
+function volumesPath(db: Database.Database, root: number, paths: string[]): string {
+	const folders = paths.filter((p) => p !== '');
+	if (folders.length === paths.length) return commonDir(folders);
+	const { path } = db.prepare(`SELECT path FROM roots WHERE id = ?`).get(root) as { path: string };
+	return commonDir([path, ...folders]);
+}
+
 function groupVolumes(
 	db: Database.Database,
 	books: SeriesRow[],
@@ -549,10 +574,11 @@ function groupVolumes(
 		if (books.length < 2) throw new GroupingError('a series needs at least two volumes');
 		const name = (opts.name ?? '').trim();
 		if (name === '') throw new GroupingError('a series needs a name');
-		const paths = books.map((b) => pathOf(db, b.id));
-		const path =
-			commonDir(paths) ||
-			(db.prepare(`SELECT path FROM roots WHERE id = ?`).get(root) as { path: string }).path;
+		const path = volumesPath(
+			db,
+			root,
+			books.map((b) => pathOf(db, b.id))
+		);
 		const first = db
 			.prepare(`SELECT direction, description FROM series WHERE id = ?`)
 			.get(books[0].id) as { direction: string | null; description: string };

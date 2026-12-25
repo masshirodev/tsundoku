@@ -250,8 +250,10 @@ Suggestions mark ✓ ON THIS by the book's tags, not the series'.
   source and a visible one, or a hidden book would show in a visible series.
   Books from **different sources that are alike** do group: the same work is
   often in both Mihon's local source and Hentoid, both hidden. The series
-  lives in the first book's source, its path widens to hold every book's
-  folder, and a rescan finds each book in it whichever source it came from;
+  lives in the first book's source. Its path is the books' own when they share
+  one (an importer's books do), else its root's, and it widens to hold every
+  book's folder, so a rescan finds each book in it whichever source it came
+  from;
 - a new series would hold fewer than two books, or has no name;
 - a book is moved (MOVE TO… on its sheet) to a series that's hidden when it
   isn't, or the other way round.
@@ -297,15 +299,30 @@ The model is the same tables again:
 | Volume            | Every entry of one EPUB file, in a `novel` series; a chapter not downloaded, by its volume's title. |
 | Series of volumes | A `novel` whose entries come from two or more files (`isVolumeSeries()`).                           |
 | `entries.volume`  | The title of the book an entry came from, set by grouping (migration 16). `''` in a one-book novel. |
-| An entry's `file` | Relative to the series' path, as always. Grouping takes the folder the volumes share.               |
+| An entry's `file` | Relative to the series' path, as always. Grouping picks a path holding every volume's file (below). |
 
 What grouping does (`groupVolumes` in `src/lib/server/books.ts`):
 
 - every entry moves to the series, keeping its read state, position in the
   book and log rows. Positions run 1…n across the volumes, in the order chosen;
-- each file is re-expressed from the shared folder
+- a new series takes a path that holds every volume's file, since nothing
+  widens it afterwards as a group of books' path is widened (`volumesPath`):
+  - the folder the volumes share, when every volume has one: two folders
+    under the root give the root's path, two below a shared folder that
+    folder;
+  - the root's path, widened over the other volumes' folders, when a volume
+    has no folder: a novel ADDed online with nothing downloaded has none. Two
+    such novels take the root's path, and so does one grouped with an EPUB
+    under the root. A volume downloaded later is written under this device's
+    `Library` folder, which is the root's own when ADD made it, and its file
+    is named from this path;
+  - `/` for folders that share nothing but it (two disks mounted apart): the
+    root's path would not hold both, and a file named from it would climb out
+    with `..`;
+- each file is re-expressed from that path
   (`Light novels/Winter Garden Vol 1.epub`). A chapter not downloaded has none
-  and keeps none;
+  and keeps none. ADD TO EXISTING names the files from the series' own path
+  as it is;
 - the series takes the highest rating of its volumes, FAV if any had it, all
   their tags and shelves, and the first volume's cover (made off the request);
 - the series takes the first volume's layout (`direction`) and page direction
