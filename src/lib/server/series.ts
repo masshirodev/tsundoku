@@ -9,6 +9,7 @@ import { scanlatorsOf } from './duplicates.ts';
 import { getSetting, isSettingKey } from './settings.ts';
 import { sourceOfKey } from '../library/downloads.ts';
 import { namesIn } from './series-edit.ts';
+import { entryOriginSql } from './season-facts.ts';
 import type { Kind } from '../library/types.ts';
 import type { Direction, SeriesEntry, SeriesPage, SeriesTag } from '../library/series.ts';
 
@@ -59,6 +60,7 @@ type EntryRow = {
 	ending_at: number | null;
 	thumb_at: number | null;
 	origin_source: string;
+	origin_key: string | null;
 };
 
 /**
@@ -111,10 +113,15 @@ export function seriesPage(id: number, reveal: boolean): SeriesPage | null {
 		.get(id) as SeriesRow;
 	const raw = db
 		.prepare(
-			`SELECT id, position, label, title, read_at, last_position, last_opened_at, page_count, file, bytes,
-				rating, favourite, added_at, cover_page, available, locator, matter, last_offset, volume,
-				duration_s, season, episode_number, episode_note, ending_at, thumb_at, origin_source
-			FROM entries WHERE series_id = ? AND shadowed = 0 ORDER BY position, id`
+			`SELECT e.id, e.position, e.label, e.title, e.read_at, e.last_position, e.last_opened_at,
+				e.page_count, e.file, e.bytes, e.rating, e.favourite, e.added_at, e.cover_page, e.available,
+				e.locator, e.matter, e.last_offset, e.volume, e.duration_s, e.season, e.episode_number,
+				e.episode_note, e.ending_at, e.thumb_at, e.origin_source,
+				-- Which novel a volume's entry came from (\`sameVolume\`); read only where
+				-- it names one, so a web novel of many chapters pays nothing.
+				CASE WHEN e.volume <> '' THEN ${entryOriginSql('e', 's')} END AS origin_key
+			FROM entries e JOIN series s ON s.id = e.series_id
+			WHERE e.series_id = ? AND e.shadowed = 0 ORDER BY e.position, e.id`
 		)
 		.all(id) as EntryRow[];
 	// A chapter kept from the source the series left says that source's name,
@@ -145,6 +152,7 @@ export function seriesPage(id: number, reveal: boolean): SeriesPage | null {
 		matter: e.matter as SeriesEntry['matter'],
 		lastOffset: e.last_offset,
 		volume: e.volume,
+		...(e.origin_key ? { originKey: e.origin_key } : {}),
 		originSource: names.get(e.origin_source) ?? '',
 		tags: [],
 		// An episode's own (doc/ANIME.md). Its picture is made on the workstation.

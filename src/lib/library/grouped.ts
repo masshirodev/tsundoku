@@ -7,9 +7,10 @@
  *
  * What a volume is, is the series screen's rule (`volumesIn`,
  * `isVolumeSeries`, `volumePlace` in `series.ts`): a run of entries from one
- * file, or of one title where a chapter has none, once some entry names its
- * volume, with a chapter counted inside its volume and front and back matter
- * not counted. The card query says the same
+ * file, or of one title where a chapter has none (and of one novel, where both
+ * entries know the key GROUP kept), once some entry names its volume, with a
+ * chapter counted inside its volume and front and back matter not counted.
+ * The card query says the same
  * in SQL, and `tests/grouped-tile-db.spec.ts` holds the two side by side.
  *
  * What a merged show is, is the app's own test (`showRowFacts`): a series of a

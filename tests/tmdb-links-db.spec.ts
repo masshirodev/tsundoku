@@ -261,6 +261,16 @@ describe('the review', () => {
 		]);
 	});
 
+	it('counts a thumbnail kept with no key as a cover, and none drawn as none', () => {
+		// A merged show handed to its next season keeps that season's file with no
+		// key until a pass that may ask its site (doc/COVERS.md): still drawn.
+		const id = add('Kept Harbour', 'show');
+		db.prepare(`UPDATE series SET cover_key = '', cover_at = ? WHERE id = ?`).run(NOW, id);
+		expect(links.tmdbReviewItem(id)!.hasCover).toBe(true);
+		db.prepare(`UPDATE series SET cover_at = NULL WHERE id = ?`).run(id);
+		expect(links.tmdbReviewItem(id)!.hasCover).toBe(false);
+	});
+
 	it('remembers what a decision replaced, so UNDO alone takes it back', async () => {
 		const id = add('Ember Coast');
 		searches['Ember Coast'] = [film(131, 'Ember Coast', 1999), film(132, 'Ember Coast', 2019)];

@@ -51,6 +51,11 @@ export type SeriesEntry = {
 	 */
 	volume: string;
 	/**
+	 * The key of the novel this entry came from, where it names a volume (`VolumeFacts`):
+	 * what tells two books of one title apart. Absent where none is known.
+	 */
+	originKey?: string | null;
+	/**
 	 * The source a chapter came from, where that isn't the series' own now:
 	 * set by a move, which keeps a chapter the new source lacks (doc/MOVE.md).
 	 * Empty for a chapter from the source the series is on.
@@ -192,7 +197,18 @@ export function entryTitle(e: SeriesEntry, kind: Kind): string {
 }
 
 /** What says which volume an entry is in; `available` is 0 or 1 read straight from a row. */
-export type VolumeFacts = { file: string; volume: string; available: boolean | number };
+export type VolumeFacts = {
+	file: string;
+	volume: string;
+	available: boolean | number;
+	/**
+	 * The key of the novel the entry came from (`entryOriginSql`: its own row in
+	 * `entry_origins`, else its season's, else its series'), read only where it
+	 * names a volume. GROUP keeps each source novel's key on its entries, so two
+	 * books of one title are still told apart. Null or absent where none is known.
+	 */
+	originKey?: string | null;
+};
 
 /**
  * Whether an entry's `file` is a file of its own. A chapter not downloaded from a novel's
@@ -207,12 +223,17 @@ export const OWN_FILE_SQL = `(e.available = 1 OR e.file LIKE '%.epub' OR e.file 
 
 /**
  * Whether two entries beside each other are of one volume: of one file, or, where either
- * has no file of its own, of one title. So a book's chapters not downloaded stay with the
- * ones that are, and apart from the next book's.
+ * has no file of its own, of one title, and of one novel where both know theirs. So a book's
+ * chapters not downloaded stay with the ones that are, and apart from the next book's, even
+ * when the next has the same title (two online novels a source names alike). A key only
+ * ever tells two apart: an entry with none (a group made before keys were kept, a chapter
+ * that came after GROUP) is told by its title alone, and two entries that share a key keep
+ * the title rule, since a series that has its own key lends it to every entry without one.
+ * The card query's `vrows` (`src/lib/server/library.ts`) says the same in SQL.
  */
 export const sameVolume = (a: VolumeFacts, b: VolumeFacts): boolean =>
 	a.volume && b.volume && !(hasOwnFile(a) && hasOwnFile(b))
-		? a.volume === b.volume
+		? a.volume === b.volume && !(a.originKey && b.originKey && a.originKey !== b.originKey)
 		: a.file === b.file;
 
 /** A series' entries by volume: the runs of one volume (`sameVolume`), in reading order. */

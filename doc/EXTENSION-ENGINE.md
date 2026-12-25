@@ -964,7 +964,9 @@ dir>/webview/chromium` (`ENGINE_WEBVIEW_DIR`): 169–186 MB per platform, 359
 
 - **No state but handles.** Image and video proxy tokens, `/challenges` and
   memo caches live in memory; a restart forgets them all, and an old
-  `/image/` URL answers 404.
+  `/image/` URL answers 404. The cover pass asks an anime's source for a new
+  poster address when its stored one answers so; a manga's is not asked again
+  ([`COVERS.md`](COVERS.md), "Why an anime's cover can fail").
 - **Calls into one extension are serialised.** A 30-second search timeout holds
   up every page-list call for that source.
 - **Toonily and Toonily.me search fail** (dex2jar, above). Loading Keiyoushi's

@@ -60,7 +60,7 @@ function screenAgrees(id: number) {
 		expect(card.volumes, 'the screen sees no volumes, and the tile none').toBeUndefined();
 		return { page, card, runs };
 	}
-	expect(card.volumes!.count, 'the count is the screen’s').toBe(runs.length);
+	expect(card.volumes?.count, 'the count is the screen’s').toBe(runs.length);
 	// A cover may be asked of an available EPUB only (`readVolumeCover`).
 	const spot = (run: (typeof runs)[number] | undefined) =>
 		run?.find((e) => e.available && /\.epub$/i.test(e.file))?.id ?? null;
@@ -645,6 +645,120 @@ describe('an online novel grouped from volumes, some not downloaded', () => {
 			throw new Error('undo');
 		});
 		expect(back).toThrow(/^undo$/);
+	});
+});
+
+describe('two online novels a source names alike, grouped, nothing downloaded', () => {
+	// GROUP names each book's entries by its series' title, so two novels the
+	// source calls the same are two runs of one title with no file between
+	// them: only the key GROUP keeps for each (`entry_origins`, or the series'
+	// own for ADD TO EXISTING's target) tells them apart. The writers' own rows.
+	const NAME = 'Lantern Ferry Chronicle';
+	const pathOf = (n: string) => `/novel/alike-${n}`;
+	const write = (n: string) => {
+		const now = Date.UTC(2026, 9, 2);
+		const rootId = (
+			db().prepare(`SELECT id FROM roots ORDER BY id LIMIT 1`).get() as { id: number }
+		).id;
+		const plan = planNovel(
+			{
+				name: NAME,
+				path: pathOf(n),
+				chapters: [1, 2, 3].map((i) => ({ name: `Chapter ${i}`, path: `${pathOf(n)}/c/${i}` }))
+			},
+			{ plugin: 'good', name: 'Good Novels' },
+			now
+		);
+		writeSeries(plan, { rootId, jobId: null, now });
+		return plan.originKey!;
+	};
+	// Every series here has one title, so it is found by its key.
+	const byKey = (key: string) =>
+		(
+			db().prepare(`SELECT id FROM series WHERE origin_key = ?`).get(key) as
+				{ id: number } | undefined
+		)?.id;
+	const chaptersOf = (seriesId: number) =>
+		(
+			db()
+				.prepare(`SELECT source_url FROM entries WHERE series_id = ? ORDER BY position`)
+				.all(seriesId) as { source_url: string }[]
+		).map((r) => r.source_url);
+	const urls = (n: string) => [1, 2, 3].map((i) => `${pathOf(n)}/c/${i}`);
+	const inTransaction = (fn: () => void) => {
+		const run = db().transaction(() => {
+			fn();
+			throw new Error('undo');
+		});
+		expect(run).toThrow(/^undo$/);
+	};
+
+	it('are two volumes on the screen, on the tile, in CONTINUE and at UNGROUP', () => {
+		inTransaction(() => {
+			const [a, b] = [write('a'), write('b')];
+			const { seriesId } = books.groupIntoSeries({
+				seriesIds: [byKey(a)!, byKey(b)!],
+				name: 'Alike Pair'
+			});
+			const { runs, card } = screenAgrees(seriesId);
+			expect(runs.map((r) => r.map((e) => e.volume))).toEqual([
+				Array(3).fill(NAME),
+				Array(3).fill(NAME)
+			]);
+			expect(runs.map((r) => r.length)).toEqual([3, 3]);
+			expect(card.volumes!.count).toBe(2);
+			const last = seriesPage(seriesId, true)!.entries.at(-1)!;
+			open(last.id);
+			const { place, row } = screenAgrees(seriesId);
+			expect(place).toEqual({ volume: 2, chapter: 3, of: 3 });
+			expect(row!.volume).toEqual(place);
+			// UNGROUP makes two novels, each reading online by its own key again.
+			const made = books.takeOutVolumes(seriesId);
+			expect(made).toEqual([byKey(a), byKey(b)]);
+			expect(chaptersOf(byKey(a)!)).toEqual(urls('a'));
+			expect(chaptersOf(byKey(b)!)).toEqual(urls('b'));
+		});
+	});
+
+	it('the first downloaded and the next not are two as well', () => {
+		inTransaction(() => {
+			const [a, b] = [write('a'), write('b')];
+			const { seriesId } = books.groupIntoSeries({
+				seriesIds: [byKey(a)!, byKey(b)!],
+				name: 'Alike Pair'
+			});
+			// The first novel's chapters as a download leaves them: a file each.
+			db()
+				.prepare(
+					`UPDATE entries SET available = 1, file = 'first.epub'
+					WHERE series_id = ? AND position <= 3`
+				)
+				.run(seriesId);
+			const { runs, card } = screenAgrees(seriesId);
+			expect(runs.map((r) => r.length)).toEqual([3, 3]);
+			expect(card.volumes!.count).toBe(2);
+			const made = books.takeOutVolumes(seriesId);
+			expect(made).toHaveLength(2);
+			expect(chaptersOf(byKey(b)!)).toEqual(urls('b'));
+		});
+	});
+
+	it('added to an existing novel of the same name, taken out by its first entry, leaves alone', () => {
+		inTransaction(() => {
+			const [a, b] = [write('a'), write('b')];
+			// ADD TO EXISTING: the target keeps its own key, and writes no row for its own chapters.
+			books.groupIntoSeries({ seriesIds: [byKey(b)!], into: byKey(a)! });
+			const target = byKey(a)!;
+			const { runs, card } = screenAgrees(target);
+			expect(runs.map((r) => r.length)).toEqual([3, 3]);
+			expect(card.volumes!.count).toBe(2);
+			// UNDO of ADD TO EXISTING names the added volume by its first entry (`undoAdd`).
+			const first = seriesPage(target, true)!.entries[3].id;
+			const [out] = books.takeOutVolumes(target, [first]);
+			expect(out).toBe(byKey(b));
+			expect(chaptersOf(out)).toEqual(urls('b'));
+			expect(chaptersOf(target)).toEqual(urls('a'));
+		});
 	});
 });
 

@@ -465,6 +465,20 @@ describe('the COVER row names the source a kind comes from', async () => {
 			);
 	});
 
+	it('says a picture drawn with no key is kept until its source is asked, and NONE with none drawn', () => {
+		for (const kind of KINDS) {
+			expect(coverLines({ ...facts(kind, { key: '' }), drawn: true }).a, kind).toBe(
+				'KEPT UNTIL ITS SOURCE IS ASKED'
+			);
+			expect(coverLines({ ...facts(kind, { key: '' }), drawn: false }).a, kind).toBe('NONE');
+			expect(coverLines(facts(kind, { key: '' })).a, kind).toBe('NONE');
+		}
+		// A key says what it was made from, drawn or not.
+		expect(coverLines({ ...facts('anime', { key: 'url:https://x/c.jpg' }), drawn: true }).a).toBe(
+			'FROM THE SOURCE’S COVER'
+		);
+	});
+
 	it("says THE SOURCE'S cover is dead for an anime, a film or a show, and MIHON'S URL for the rest", () => {
 		for (const kind of KINDS)
 			expect(coverLines(facts(kind, { urlFailed: true })).b, kind).toContain(

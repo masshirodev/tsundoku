@@ -185,8 +185,10 @@ its SETTINGS, search inside it.
   host answers anything else with a Cloudflare 403, and its first posters
   after an engine restart wait out the solve (the cover route and the cover
   pass each allow a minute; [`COVERS.md`](COVERS.md), "Why an anime's cover
-  can fail"). An address is the engine's only when it is the loopback one the
-  engine handed out (`engineImageToken`): KickAssAnime's posters live at
+  can fail"). A stored address whose token the engine forgot in a restart
+  answers 404, and the cover pass asks the anime's source for a new one, once a
+  pass (same section). An address is the engine's only when it is the loopback
+  one the engine handed out (`engineImageToken`): KickAssAnime's posters live at
   `https://kaa.lt/image/poster/…`, which would otherwise read as the engine's
   token "poster". A site's picture an older engine still hands back comes
   through the server (`/api/browse/novel-cover/<token>`, internet only),

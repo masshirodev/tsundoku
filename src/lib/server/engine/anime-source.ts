@@ -11,7 +11,7 @@ import { replanEpisodes } from '../anime/replan.ts';
 import { checkPublic } from '../net-guard.ts';
 import { coverRoute } from '../novels/source.ts';
 import { planAnime, type AnimeEpisode } from '../../import/anime-plan.ts';
-import { animeKeyOf } from '../../library/downloads.ts';
+import { animeKeyOf, parseAnimeKey } from '../../library/downloads.ts';
 import type { SourceManga } from '../download-types.ts';
 import { engineImageToken } from './client.ts';
 import { splitMemo } from './protocol.ts';
@@ -259,6 +259,25 @@ async function writeAnime(
 	if (!browsing) forgetSourceUse();
 	fetchNewCover(row.id);
 	return row.id;
+}
+
+/**
+ * An anime's poster address asked of its source again, as ADD makes it
+ * (`coverAddress`), by the url in its key, as FOLLOW asks it: for the cover
+ * pass, when the engine has forgotten the token in the address it stored (a
+ * restart; covers.ts, `askedAgain`). Undefined where the source gives none;
+ * throws as `callSource` does. Only the details, never the episode list.
+ */
+export async function animeCoverAgain(key: string): Promise<string | undefined> {
+	const k = parseAnimeKey(key);
+	if (!k) return undefined;
+	const details = await callSource<EngineManga>(
+		k.sourceId,
+		'getDetailsManga',
+		{ mangaData: { url: k.url } },
+		60_000
+	);
+	return coverAddress(details?.thumbnail_url);
 }
 
 /**

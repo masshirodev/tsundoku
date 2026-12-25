@@ -14,7 +14,7 @@ import { setKey, suggestionSets, type Candidate, type Suggestion } from '../libr
 import type { Rating } from '../library/types.ts';
 import { KINDS, kindFacts, kindsGrouped, type Kind } from '../library/kinds.ts';
 import { keyFamily, parseKey, sourceOfKey } from '../library/downloads.ts';
-import { resequenceAnime, seasonFacts } from './season-facts.ts';
+import { entryOriginSql, resequenceAnime, seasonFacts } from './season-facts.ts';
 import { factsOfRow, marksOfOldRow, namedHere, readFacts, writeFacts } from './series-edit.ts';
 import { keepName } from '../library/series-edit.ts';
 import { hasOwnFile, sameVolume, type VolumeFacts } from '../library/series.ts';
@@ -467,12 +467,18 @@ type VolumeEntry = {
 	available: number;
 	source_url: string;
 	locator: string;
+	originKey: string | null;
 };
 
 function volumeEntries(db: Database.Database, seriesId: number): VolumeEntry[] {
 	return db
 		.prepare(
-			`SELECT id, file, volume, available, source_url, locator FROM entries WHERE series_id = ? ORDER BY position, id`
+			// The novel each volume's entry came from, as the screen reads it
+			// (`seriesPage`), so UNGROUP takes out the volumes the screen shows.
+			`SELECT e.id, e.file, e.volume, e.available, e.source_url, e.locator,
+				CASE WHEN e.volume <> '' THEN ${entryOriginSql('e', 's')} END AS originKey
+			FROM entries e JOIN series s ON s.id = e.series_id
+			WHERE e.series_id = ? ORDER BY e.position, e.id`
 		)
 		.all(seriesId) as VolumeEntry[];
 }
@@ -2346,6 +2352,11 @@ function applyHidden(db: Database.Database, id: number, hidden: number) {
  * caller deletes the journal once this has committed.
  */
 function restoreAll(db: Database.Database, journal: MergeJournal, tables: ChildTable[]) {
+	// The show's thumbnail as it stands, read before its row goes back: see below.
+	const liveCover = (
+		db.prepare(`SELECT cover_key FROM series WHERE id = ?`).get(journal.target) as
+			{ cover_key: string } | undefined
+	)?.cover_key;
 	const captured = captureTargetRows(db, journal, tables);
 	const index = journalIndex(db, journal);
 	// The show's folder as it stands before the journal restores it: a file
@@ -2377,6 +2388,15 @@ function restoreAll(db: Database.Database, journal: MergeJournal, tables: ChildT
 		insertRow(db, 'series', journal.snapshots[String(id)].series, 'plain');
 	}
 	for (const id of journal.order) restoreSnapshot(db, id, journal.snapshots[String(id)], lostWorks);
+	// The show's file stays under its id, and its passes made it under the show's
+	// key: a picture chosen for the show, or the show's poster made over a next
+	// season's row after its first season left. A key put back that differs from
+	// the one the file was made under would call another's picture fresh, so the
+	// row gets none, and the next pass makes its own. Until then the file stays
+	// drawn. An ordinary merge's show keeps its first season's key: nothing changes.
+	const wasCover = journal.snapshots[String(journal.target)]?.series.cover_key;
+	if (liveCover !== undefined && wasCover !== undefined && liveCover !== wasCover)
+		db.prepare(`UPDATE series SET cover_key = '' WHERE id = ?`).run(journal.target);
 	// A `work_series` row the merge added for the show is the journal's to
 	// remove, and only now that the absorbed seasons' rows are back.
 	removeMergeAddedWorkRows(db, journal, lostWorks);
@@ -3730,9 +3750,13 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 			// the first remaining season's own, whose source speaks for the row now.
 			const next = readFacts(nextTarget, db);
 			if (next) writeFacts(nextTarget, keepName(factsOfRow(live), next, now), db);
+			// Not the show's `cover_key`: the file under this id is the next season's
+			// own picture, and the show's key on it would call that picture fresh, so
+			// no pass would ever make the show's. No key is fresh for nothing: a pass
+			// that may ask the site makes the show's, and until then the file stays
+			// drawn (a pass that can't make it clears only a key it holds).
+			db.prepare(`UPDATE series SET cover_key = '' WHERE id = ?`).run(nextTarget);
 			for (const col of [
-				'cover_key',
-				'cover_at',
 				'cover_url',
 				'cover_failed_at',
 				// A picture chosen for the show is the show's. A page never is one: episodes have none.

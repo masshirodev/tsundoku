@@ -125,18 +125,19 @@ singleton's `engine_series` row (`engine_url`, `engine_title`, `resolved_at`).
 
 Every reader of a key says what it does with a book's:
 
-| Reader                                                             | A book in a group                                                                                                              |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| `seriesDownloads`                                                  | Answers per book (below)                                                                                                       |
-| `readsOnline`, `chapterAtSource`, the queue, `deviceBackup`        | Read the book's key; its source, its address, its folder                                                                       |
-| `resolveBook`                                                      | `resolveSeries` for one book, with the same six-hour keep; matched by URL, else by its source's one chapter, never by its slot |
-| REFRESH                                                            | Asks every book's source; adds nothing: a book is one entry                                                                    |
-| Recognition (`seriesHolding`, `heldByOther`, `libraryIndex`)       | Finds the group by a book's key, so a book is never added twice                                                                |
-| IMPORT A BACKUP (`libraryFacts`, `import_series`), `attachWritten` | A book is ALREADY HERE by its key; IMPORT and an attach name the group                                                         |
-| An extension's REMOVE (`removal`, `removeExtension`)               | Counts a group once per source; takes out only its own books' queued rows                                                      |
-| The novel downloader, reading online, ADD (`novels/*`)             | Each volume of a series of volumes by its own key: its plugin, its own book; FOLLOW off                                        |
-| Deleting a group, or one book                                      | Buries each book's key, as its own series would have                                                                           |
-| A source's switches (`sourceFlagSql`, `concealable`, `ofSource`)   | A book in a group flags the group: a switch still reaches it                                                                   |
+| Reader                                                                | A book in a group                                                                                                              |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `seriesDownloads`                                                     | Answers per book (below)                                                                                                       |
+| `readsOnline`, `chapterAtSource`, the queue, `deviceBackup`           | Read the book's key; its source, its address, its folder                                                                       |
+| `resolveBook`                                                         | `resolveSeries` for one book, with the same six-hour keep; matched by URL, else by its source's one chapter, never by its slot |
+| REFRESH                                                               | Asks every book's source; adds nothing: a book is one entry                                                                    |
+| Recognition (`seriesHolding`, `heldByOther`, `libraryIndex`)          | Finds the group by a book's key, so a book is never added twice                                                                |
+| IMPORT A BACKUP (`libraryFacts`, `import_series`), `attachWritten`    | A book is ALREADY HERE by its key; IMPORT and an attach name the group                                                         |
+| An extension's REMOVE (`removal`, `removeExtension`)                  | Counts a group once per source; takes out only its own books' queued rows                                                      |
+| The novel downloader, reading online, ADD (`novels/*`)                | Each volume of a series of volumes by its own key: its plugin, its own book; FOLLOW off                                        |
+| The volume rule (`sameVolume`, `volumesOf`, the card query's `vrows`) | Tells two same-titled volumes apart by their keys where both have one; a missing key never splits                              |
+| Deleting a group, or one book                                         | Buries each book's key, as its own series would have                                                                           |
+| A source's switches (`sourceFlagSql`, `concealable`, `ofSource`)      | A book in a group flags the group: a switch still reaches it                                                                   |
 
 `seriesDownloads` on a group: `none` when no book is from a source, `elsewhere`
 when no book's source has an extension, `down` when the engine isn't answering,
@@ -329,7 +330,29 @@ either has no file of its own (`hasOwnFile`), of one `entries.volume`
 (`sameVolume` in `src/lib/library/series.ts`; the card query says it in SQL). So a
 volume's missing chapters stay under its head and the next volume has its own. A
 group made before GROUP left their `file` empty holds the folder there, and reads
-the same. Two volumes of one title beside each other, neither with a file, are one.
+the same.
+
+Two volumes of one title beside each other (two online novels the source names
+alike: GROUP names a book's entries by its series' title) are still two, by the
+key of the novel each entry came from: `entryOriginSql`, which is the book's own
+`entry_origins` row (written by GROUP, above), else the series' own key (ADD TO
+EXISTING's target writes no row for its own chapters). Where both entries have a
+key and the keys differ, they are two volumes, nothing downloaded or the first
+downloaded whole and the next not. A key only ever tells two apart, never joins:
+an entry with none is told by its title alone, and two entries with one key but
+two titles stay two (a series with a key of its own lends it to every entry
+without a row, an EPUB grouped into it included). Every reader says the same:
+the screen and the text reader (`seriesPage`'s entries), the tile's count, spots
+and the TV's place (the card query's `vrows`), CONTINUE's place, and GROUP's
+and UNGROUP's runs (`volumesOf`), so UNGROUP gives each its own key back.
+
+- **A group made before migration 76** kept no key on its entries, so two
+  same-titled volumes there, neither with a file, are one, as they always were:
+  nothing can tell after the fact which chapter came from which novel
+  (`db.ts`, migration 76's comment).
+- **A chapter with no key beside a keyed one** is told by its title. One that
+  came after GROUP (the importer's volume path writes no `entry_origins` row)
+  and stands between two same-titled volumes joins them, as before.
 
 **UNGROUP** (`takeOutVolumes`) gives every volume a series of its own again:
 

@@ -46,6 +46,7 @@ import { partialWorks, partsOfWorks, workCovers, workRecords } from './works.ts'
 // ONE-OFF is books.ts's: one rule for the shelf, the device and the
 // binder. A Mihon series with one chapter so far is still a series.
 import { ONE_OFF_SQL } from './books.ts';
+import { entryOriginSql } from './season-facts.ts';
 import type {
 	Kind,
 	Rating,
@@ -173,7 +174,7 @@ function cardQuery(reveal: boolean, where: string, order: string, limit = ''): s
 		-- index range and never sorted below.
 		-- CROSS JOIN keeps SQLite from turning these around: the picked page
 		-- drives, never a walk of every series or every entry in the library.
-		SELECT p.id AS series_id FROM picked p CROSS JOIN series vs ON vs.id = p.id
+		SELECT p.id AS series_id, vs.origin_key FROM picked p CROSS JOIN series vs ON vs.id = p.id
 		WHERE vs.kind IN (${VOLUME_KINDS_SQL})
 			AND EXISTS (SELECT 1 FROM entries t
 				WHERE t.series_id = p.id AND t.shadowed = 0 AND t.volume <> '')
@@ -182,7 +183,8 @@ function cardQuery(reveal: boolean, where: string, order: string, limit = ''): s
 		-- entries, by the series screen's own rule (\`volumesIn\` in
 		-- src/lib/library/series.ts): the entries not set aside, in reading
 		-- order, a volume being a run of one file, or of one title where either
-		-- of two beside each other has no file of its own (\`sameVolume\`).
+		-- of two beside each other has no file of its own, and of one novel
+		-- where both know theirs (\`sameVolume\`: a key only tells two apart).
 		-- Windows, not a read per series: every grouped tile on the page is
 		-- answered from here.
 		SELECT e.series_id, e.id, e.position, e.file, e.available, e.matter, e.last_opened_at,
@@ -190,9 +192,17 @@ function cardQuery(reveal: boolean, where: string, order: string, limit = ''): s
 			CASE WHEN e.volume <> '' AND LAG(e.volume) OVER vbefore <> ''
 				AND NOT (${OWN_FILE_SQL} AND LAG(${OWN_FILE_SQL}) OVER vbefore)
 				THEN e.volume <> LAG(e.volume) OVER vbefore
+					OR COALESCE(e.origin_key <> LAG(e.origin_key) OVER vbefore, 0)
 				ELSE e.file IS NOT LAG(e.file) OVER vbefore END AS head
-		FROM vseries v CROSS JOIN entries e ON e.series_id = v.series_id
-		WHERE e.shadowed = 0
+		FROM (
+			-- Each entry's novel key (\`entryOriginSql\`), once, before the
+			-- windows compare it: one primary-key search in entry_origins each.
+			SELECT e.series_id, e.id, e.position, e.file, e.available, e.matter, e.last_opened_at,
+				e.cover_page, e.cover_picture, e.cover_cut, e.volume,
+				CASE WHEN e.volume <> '' THEN ${entryOriginSql('e', 'v')} END AS origin_key
+			FROM vseries v CROSS JOIN entries e ON e.series_id = v.series_id
+			WHERE e.shadowed = 0
+		) e
 		WINDOW vbefore AS (PARTITION BY e.series_id ORDER BY e.position, e.id)
 	), vruns AS MATERIALIZED (
 		SELECT vrows.*,
@@ -1109,12 +1119,14 @@ export function continueReading(
 	// lists them, so the row and the screen cannot disagree. Read only for a
 	// card that carries volumes: a plain row pays nothing.
 	const volumeEntries = db.prepare(
-		`SELECT id, file, volume, available, matter FROM entries WHERE series_id = ? AND shadowed = 0
-		ORDER BY position, id`
+		`SELECT e.id, e.file, e.volume, e.available, e.matter,
+			CASE WHEN e.volume <> '' THEN ${entryOriginSql('e', 's')} END AS originKey
+		FROM entries e JOIN series s ON s.id = e.series_id
+		WHERE e.series_id = ? AND e.shadowed = 0 ORDER BY e.position, e.id`
 	);
 	function volumeAt(card: GroupedCard, entryId: number): VolumeAt | undefined {
 		if (!card.volumes) return undefined;
-		// `volumePlace` reads only these five fields of an entry.
+		// `volumePlace` reads only these six fields of an entry.
 		const entries = volumeEntries.all(card.id) as (VolumeFacts &
 			Pick<SeriesEntry, 'id' | 'matter'>)[];
 		return (

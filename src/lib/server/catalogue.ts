@@ -1353,7 +1353,7 @@ export function searchable(limit: number): SearchRow[] {
 		.prepare(
 			`SELECT id, title, alt_titles, source_title, kind, query, season FROM (
 				SELECT s.id, s.title, s.alt_titles, s.source_title, s.kind, ls.query, NULL AS season,
-					ls.series_id IS NULL AS fresh, s.cover_key != '' AS covered
+					ls.series_id IS NULL AS fresh, s.cover_at IS NOT NULL AS covered
 				FROM series s JOIN roots r ON r.id = s.root_id
 				LEFT JOIN link_searches ls ON ls.series_id = s.id
 				WHERE ${LINKABLE} AND ${VISIBLE_SQL} AND NOT ${seasonal('s')}
@@ -1361,7 +1361,7 @@ export function searchable(limit: number): SearchRow[] {
 					AND (ls.series_id IS NULL OR ls.searched_at IS NULL)
 				UNION ALL
 				SELECT s.id, s.title, s.alt_titles, s.source_title, s.kind, ss.query, q.season,
-					ss.series_id IS NULL AS fresh, s.cover_key != '' AS covered
+					ss.series_id IS NULL AS fresh, s.cover_at IS NOT NULL AS covered
 				FROM series s JOIN roots r ON r.id = s.root_id
 				JOIN (${SEASONS_SQL}) q ON q.series_id = s.id
 				LEFT JOIN season_link_searches ss
@@ -1941,10 +1941,13 @@ function itemOf(r: ItemRow, part = 1): ReviewItem {
 		source: (r.site ?? '').toUpperCase(),
 		sourceKind: r.source.toUpperCase(),
 		chapters: r.chapters,
-		hasCover: r.cover_key !== '',
+		// Drawn is `cover_at`'s to say, as the tile reads it: a thumbnail kept for a
+		// pass to replace has no key, and is still the picture drawn.
+		hasCover: r.cover_at !== null,
 		coverAt: r.cover_at,
 		cover: coverLines({
 			key: r.cover_key,
+			drawn: r.cover_at !== null,
 			url: r.cover_url !== '',
 			urlFailed: r.cover_url !== '' && r.cover_failed_at !== null,
 			downloaded: r.downloaded,
@@ -1968,7 +1971,7 @@ function itemOf(r: ItemRow, part = 1): ReviewItem {
 }
 
 /** The queue's order: a skipped item last, then nothing found, then a series with a cover. */
-const QUEUE_ORDER = `ORDER BY skipped_at IS NOT NULL, skipped_at, found = 0, cover_key != '', id, season`;
+const QUEUE_ORDER = `ORDER BY skipped_at IS NOT NULL, skipped_at, found = 0, cover_at IS NOT NULL, id, season`;
 
 /**
  * The series to review: searched, not linked, not settled with NONE OF THESE

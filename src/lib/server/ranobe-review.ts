@@ -200,7 +200,8 @@ function itemOf(r: Row): RanobeReviewItem {
 		hue: r.hue,
 		sourceKind: r.source.toUpperCase(),
 		chapters: r.chapters,
-		hasCover: r.cover_key !== '',
+		// Drawn is `cover_at`'s to say: a thumbnail kept with no key is still drawn.
+		hasCover: r.cover_at !== null,
 		coverAt: r.cover_at,
 		query: r.query || cleanTitle(r.title) || r.title,
 		found: r.found ?? 0,

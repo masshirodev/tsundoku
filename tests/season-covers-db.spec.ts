@@ -10,8 +10,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GroupedCard } from '$lib/library/grouped';
+
+// A cover's site is asked only when it's on the internet (net-guard.ts): the
+// test's site is. Every other case here runs a pass that asks no site.
+vi.mock('node:dns/promises', () => ({
+	lookup: async () => [{ address: '93.184.215.14', family: 4 }]
+}));
 
 const work = mkdtempSync(join(tmpdir(), 'tsundoku-season-covers-'));
 const covers = join(work, 'covers');
@@ -27,6 +33,9 @@ const books = await import('$lib/server/books');
 const { readSeasonCover, refreshCovers } = await import('$lib/server/covers');
 const { deleteSeries } = await import('$lib/server/delete');
 const lib = await import('$lib/server/library');
+const { samplePage } = await import('$lib/server/pages/sample');
+const { reviewItem } = await import('$lib/server/catalogue');
+const { editView } = await import('../src/routes/series/[id]/edit/view.server');
 
 /**
  * The cover a season keeps in a merged show: copied when it joins, carried by
@@ -90,6 +99,35 @@ const age = () => {
 	for (const f of readdirSync(kept)) utimesSync(join(kept, f), new Date(0), new Date(0));
 };
 const pass = () => refreshCovers({ remote: false });
+
+afterEach(() => vi.unstubAllGlobals());
+/**
+ * A pass that may ask the site, which answers each address a picture of its own
+ * (the thumbnail is made from real bytes); returns the addresses it was asked.
+ */
+async function remotePass(): Promise<string[]> {
+	const asked: string[] = [];
+	vi.stubGlobal(
+		'fetch',
+		vi.fn(async (url: string | URL) => {
+			asked.push(String(url));
+			const n = Number(/pictures\.example\/(\d+)\.jpg/.exec(String(url))?.[1]);
+			if (!n) return new Response('', { status: 404 });
+			return new Response(new Uint8Array(samplePage(n * 20, 1)), {
+				headers: { 'content-type': 'image/png' }
+			});
+		})
+	);
+	await refreshCovers({ remote: true });
+	vi.unstubAllGlobals();
+	return asked;
+}
+const coverOf = (id: number) =>
+	db.prepare(`SELECT cover_key AS key, cover_url AS url FROM series WHERE id = ?`).get(id) as {
+		key: string;
+		url: string;
+	};
+const thumb = (id: number) => readFileSync(join(covers, `${id}.webp`));
 
 describe('a merge keeps each season’s cover', () => {
 	it('copies it under a name of its own, and the sheets behind the face are the others’', () => {
@@ -161,6 +199,54 @@ describe('a season’s cover goes where the season goes', () => {
 		books.takeOutSeason(show, 1);
 		expect(files(show)).toEqual([]);
 		expect(pictures(TWO)).toEqual(were(TWO, THREE, FOUR));
+	});
+
+	it('the first season taken out: the show’s kept picture still reads as its cover on LINKS', async () => {
+		const show = merge(ONE, TWO, THREE);
+		books.takeOutSeason(show, 1);
+		// The series screen's own pass after a take-out: this computer's files only.
+		await refreshCovers({ ids: [TWO], remote: false });
+		const row = db.prepare(`SELECT cover_key, cover_at FROM series WHERE id = ?`).get(TWO) as {
+			cover_key: string;
+			cover_at: number | null;
+		};
+		// No key, since the file isn't the show's picture; still drawn, as the tile draws it.
+		expect(row.cover_key).toBe('');
+		expect(row.cover_at).not.toBeNull();
+		expect(thumb(TWO).toString()).toBe(picture(TWO));
+		expect(card(TWO).cover).not.toBeNull();
+		const item = reviewItem(TWO, true)!;
+		expect(item.hasCover).toBe(true);
+		expect(item.cover.a).toBe('KEPT UNTIL ITS SOURCE IS ASKED');
+		// The edit page's line for what the tile was made from says the same.
+		expect(editView(TWO, true)!.cover.line).toBe('KEPT UNTIL ITS SOURCE IS ASKED');
+	});
+
+	it('the first season taken out: the show’s new row claims no picture its file lacks', async () => {
+		const show = merge(ONE, TWO, THREE);
+		books.takeOutSeason(show, 1);
+		// The show is the next season's row now, wearing the show's address, while
+		// the file under that id is still the next season's own picture.
+		expect(coverOf(TWO).url).toBe('https://pictures.example/11.jpg');
+		expect(thumb(TWO).toString()).toBe(picture(TWO));
+		const asked = await remotePass();
+		expect(asked).toContain('https://pictures.example/11.jpg');
+		expect(coverOf(TWO).key).toBe('url:https://pictures.example/11.jpg');
+		expect(thumb(TWO).toString()).not.toBe(picture(TWO));
+		// The first season is itself again, with its own picture: nothing to ask.
+		expect(asked).not.toContain('https://pictures.example/12.jpg');
+		expect(thumb(ONE).toString()).toBe(picture(ONE));
+
+		// UNGROUP puts the next season's own row back over the file the show's pass
+		// wrote under its id: that file is no longer its picture, and the pass makes it.
+		const shows = thumb(TWO);
+		books.ungroupSeasons(TWO);
+		expect(coverOf(TWO).url).toBe('https://pictures.example/12.jpg');
+		const again = await remotePass();
+		expect(again).toContain('https://pictures.example/12.jpg');
+		expect(coverOf(TWO).key).toBe('url:https://pictures.example/12.jpg');
+		expect(thumb(TWO).equals(shows)).toBe(false);
+		expect(thumb(THREE).toString()).toBe(picture(THREE));
 	});
 });
 

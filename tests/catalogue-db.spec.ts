@@ -163,6 +163,36 @@ const forgetSerie = (id: number) => {
 	db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
 };
 
+/**
+ * Two series with no key, the lower id drawing a picture kept for a pass to
+ * replace (doc/COVERS.md) and the higher drawing none, so a tie on anything but
+ * "drawn" puts the kept one first. Their covers are put back after `body`, since
+ * the sample is the whole file's.
+ */
+const keptAndBare = async (ids: [number, number], body: () => Promise<void> | void) => {
+	const [kept, bare] = [...ids].sort((a, b) => a - b);
+	const was = ids.map(
+		(id) =>
+			db.prepare(`SELECT id, cover_key, cover_at FROM series WHERE id = ?`).get(id) as {
+				id: number;
+				cover_key: string;
+				cover_at: number | null;
+			}
+	);
+	try {
+		db.prepare(`UPDATE series SET cover_key = '', cover_at = ? WHERE id = ?`).run(NOW, kept);
+		db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(bare);
+		await body();
+	} finally {
+		for (const w of was)
+			db.prepare(`UPDATE series SET cover_key = ?, cover_at = ? WHERE id = ?`).run(
+				w.cover_key,
+				w.cover_at,
+				w.id
+			);
+	}
+};
+
 describe('what the pass searches', () => {
 	it('is manga, manhwa and novels in view: never a hidden series, a doujin or Hentoid’s', () => {
 		const rows = cat.searchable(10_000);
@@ -190,6 +220,22 @@ describe('what the pass searches', () => {
 		cat.queueSearch(frieren, 'Frieren: Beyond Journey’s End');
 		const [first] = cat.searchable(3);
 		expect(first).toMatchObject({ id: frieren, query: 'Frieren: Beyond Journey’s End' });
+	});
+
+	it('searches a series drawing no picture before one drawing a picture kept with no key', async () => {
+		const ids = cat
+			.searchable(10_000)
+			.filter((r) => r.season == null)
+			.map((r) => r.id);
+		const pair: [number, number] = [ids[0], ids[1]];
+		await keptAndBare(pair, () => {
+			// The kept one is the lower id, so only "drawn" can put it second.
+			const order = cat
+				.searchable(10_000)
+				.map((r) => r.id)
+				.filter((id) => pair.includes(id));
+			expect(order).toEqual([Math.max(...pair), Math.min(...pair)]);
+		});
 	});
 });
 
@@ -270,6 +316,20 @@ describe('searching', () => {
 });
 
 describe('an anime', () => {
+	it('searches a season drawing no picture before one drawing a picture kept with no key', async () => {
+		const pair: [number, number] = [animeSeries('Kept Lantern'), animeSeries('Bare Lantern')];
+		try {
+			await keptAndBare(pair, () => {
+				const rows = cat.searchable(10_000).filter((r) => pair.includes(r.id));
+				// Each is searched by its season, against the season's own row.
+				expect(rows.every((r) => r.season != null)).toBe(true);
+				expect(rows.map((r) => r.id)).toEqual([Math.max(...pair), Math.min(...pair)]);
+			});
+		} finally {
+			pair.forEach(forgetSerie);
+		}
+	});
+
 	it('is in the pass, and is searched in AniList’s anime catalogue with its own formats', async () => {
 		const id = animeSeries('Trigun Stampede');
 		try {
@@ -505,6 +565,20 @@ describe('the review', () => {
 		);
 		cat.skip(hua, NOW);
 		expect(cat.linkQueue(false).map((q) => q.seriesId)).toEqual([frieren, hua]);
+	});
+
+	it('puts a series drawing a picture kept with no key behind one drawing none', async () => {
+		const hua = await offer();
+		const frieren = idOf('Sousou no Frieren');
+		searches['Sousou no Frieren'] = [media({ id: 3, english: 'Frieren Elsewhere' })];
+		await cat.searchSeries(
+			cat.searchable(10_000).filter((r) => r.id === frieren),
+			NOW
+		);
+		await keptAndBare([hua, frieren], () => {
+			const order = cat.linkQueue(false).map((q) => q.seriesId);
+			expect(order).toEqual([Math.max(hua, frieren), Math.min(hua, frieren)]);
+		});
 	});
 
 	it('SEARCH AGAIN leaves the review until the next pass; UNDO puts it back', async () => {
