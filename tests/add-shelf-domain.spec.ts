@@ -16,6 +16,8 @@ import {
 /** PUT ON A SHELF in the ADD band (doc/BROWSE.md, "Shelves in the ADD band"): the band's rules. */
 
 const shelf = (id: number, name = `Shelf ${id}`): BandShelf => ({ id, name });
+/** A shelf as the layout lists it, with its count (a shelf from `shelf()` has none). */
+const counted = (id: number, count: number): BandShelf => ({ ...shelf(id), count });
 const ids = (xs: readonly BandShelf[]) => xs.map((s) => s.id);
 const many = (n: number) => Array.from({ length: n }, (_, i) => shelf(i + 1));
 
@@ -34,6 +36,21 @@ describe('the shelves offered', () => {
 			])
 		).toEqual([shelf(7, 'Later'), shelf(2, 'Faves')]);
 		expect(collectionShelves([])).toEqual([]);
+	});
+
+	it('carry the count the layout gives each, and none where it gives none', () => {
+		const got = collectionShelves([
+			{ key: 'all', name: 'All', kind: 'smart', count: 9 },
+			{ key: 'c:7', name: 'Later', kind: 'collection', count: 0 },
+			{ key: 'c:2', name: 'Faves', kind: 'collection', count: 3 }
+		]);
+		expect(got).toEqual([
+			{ id: 7, name: 'Later', count: 0 },
+			{ id: 2, name: 'Faves', count: 3 }
+		]);
+		const none = collectionShelves([{ key: 'c:7', name: 'Later', kind: 'collection' }]);
+		expect(none).toEqual([{ id: 7, name: 'Later' }]);
+		expect('count' in none[0]).toBe(false);
 	});
 });
 
@@ -166,16 +183,87 @@ describe('what a press band keeps across its run', () => {
 		expect(ids(keptShelves(k, [shelf(1), shelf(3)], [], false).list)).toEqual([1, 2, 3]);
 	});
 
-	it('never keeps a shelf put on inside reveal, once reveal is off', () => {
-		let k = keptShelves(null, all, [], true);
-		k = keptShelves(k, all, [shelf(3)], true);
+	it('never keeps a shelf put on inside reveal that one other series are on, once reveal is off', () => {
+		const inReveal = [counted(1, 2), counted(2, 1), counted(3, 1)];
+		let k = keptShelves(null, inReveal, [], true);
+		k = keptShelves(k, inReveal, [shelf(3)], true);
 		expect(k.chosen).toEqual([]);
 		// Reveal off, the layout without it: still on, and not drawn.
-		const off = keptShelves(k, [shelf(1), shelf(2)], [shelf(3)], false);
+		const off = keptShelves(k, [counted(1, 2), counted(2, 1)], [shelf(3)], false);
 		expect(ids(off.list)).toEqual([1, 2]);
 		expect(off.chosen).toEqual([]);
 		// Nor on a later drawing while it stays on.
-		expect(ids(keptShelves(off, [shelf(1), shelf(2)], [shelf(3)], false).list)).toEqual([1, 2]);
+		expect(ids(keptShelves(off, [counted(1, 2), counted(2, 1)], [shelf(3)], false).list)).toEqual([
+			1, 2
+		]);
+	});
+
+	it('keeps a shelf empty at a tap inside reveal once reveal is off, still on or taken off since', () => {
+		const inReveal = [counted(1, 2), counted(2, 0), counted(3, 1)];
+		const outside = [counted(1, 2), counted(3, 1)];
+		let k = keptShelves(null, inReveal, [], true);
+		k = keptShelves(k, inReveal, [shelf(2)], true);
+		expect(k.chosen).toEqual([shelf(2)]);
+		expect(k.inside).toEqual([]);
+		// Reveal off, the layout without it (only the run's hidden series are on it): drawn last.
+		const off = keptShelves(k, outside, [shelf(2)], false);
+		expect(ids(off.list)).toEqual([1, 3, 2]);
+		// Taken off since, inside reveal or out, it stays.
+		const offInside = keptShelves(k, inReveal, [], true);
+		expect(ids(keptShelves(offInside, outside, [], false).list)).toEqual([1, 3, 2]);
+		expect(ids(keptShelves(off, outside, [], false).list)).toEqual([1, 3, 2]);
+		// What is kept is the id and the name, not the count read at the tap.
+		expect(off.list.at(-1)).toEqual(shelf(2));
+		expect(off.chosen).toEqual([shelf(2)]);
+	});
+
+	it('decides at the tap: an empty shelf counted at a later drawing is still kept', () => {
+		let k = keptShelves(null, [counted(1, 2), counted(2, 0)], [], true);
+		k = keptShelves(k, [counted(1, 2), counted(2, 0)], [shelf(2)], true);
+		// The run's end reads the layout again: the shelf now counts the run's own series.
+		k = keptShelves(k, [counted(1, 2), counted(2, 1)], [shelf(2)], true);
+		expect(k.chosen).toEqual([shelf(2)]);
+		expect(ids(keptShelves(k, [counted(1, 2)], [shelf(2)], false).list)).toEqual([1, 2]);
+	});
+
+	it('decides at the tap: a counted shelf that later counts 0 while still on is still not kept', () => {
+		let k = keptShelves(null, [counted(1, 2), counted(2, 1)], [], true);
+		k = keptShelves(k, [counted(1, 2), counted(2, 1)], [shelf(2)], true);
+		// The other series left it since; the chip has not been tapped again.
+		k = keptShelves(k, [counted(1, 2), counted(2, 0)], [shelf(2)], true);
+		expect(k.chosen).toEqual([]);
+		expect(k.inside).toEqual([2]);
+		expect(ids(keptShelves(k, [counted(1, 2)], [shelf(2)], false).list)).toEqual([1]);
+	});
+
+	it('decides again when a shelf is taken off and put on again', () => {
+		// Counted at the first tap, empty at the second: kept.
+		let k = keptShelves(null, [counted(1, 2), counted(2, 1)], [], true);
+		k = keptShelves(k, [counted(1, 2), counted(2, 1)], [shelf(2)], true);
+		k = keptShelves(k, [counted(1, 2), counted(2, 0)], [], true);
+		k = keptShelves(k, [counted(1, 2), counted(2, 0)], [shelf(2)], true);
+		expect(k.chosen).toEqual([shelf(2)]);
+		expect(ids(keptShelves(k, [counted(1, 2)], [shelf(2)], false).list)).toEqual([1, 2]);
+		// Counted at both: not kept.
+		let n = keptShelves(null, [counted(1, 2), counted(2, 1)], [], true);
+		n = keptShelves(n, [counted(1, 2), counted(2, 1)], [shelf(2)], true);
+		n = keptShelves(n, [counted(1, 2), counted(2, 1)], [], true);
+		n = keptShelves(n, [counted(1, 2), counted(2, 1)], [shelf(2)], true);
+		expect(n.chosen).toEqual([]);
+		expect(ids(keptShelves(n, [counted(1, 2)], [shelf(2)], false).list)).toEqual([1]);
+	});
+
+	it('never keeps a shelf tapped inside reveal that the layout does not name, or names with no count', () => {
+		// Not named at the tap (made in another tab since the layout was read).
+		let k = keptShelves(null, [counted(1, 0)], [], true);
+		k = keptShelves(k, [counted(1, 0)], [shelf(5)], true);
+		expect(k.chosen).toEqual([]);
+		expect(ids(keptShelves(k, [counted(1, 0)], [shelf(5)], false).list)).toEqual([1]);
+		// Named with no count: not known to be empty.
+		let n = keptShelves(null, [shelf(1), shelf(2)], [], true);
+		n = keptShelves(n, [shelf(1), shelf(2)], [shelf(2)], true);
+		expect(n.chosen).toEqual([]);
+		expect(ids(keptShelves(n, [shelf(1)], [shelf(2)], false).list)).toEqual([1]);
 	});
 
 	it('starts the list again from the layout’s when reveal turns off', () => {
