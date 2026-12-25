@@ -425,7 +425,8 @@ what the library file's own half does: `kept.ts`, `open.ts`, `swap.ts`,
   else: after a restart, a takeover or the hour, the page asks again.
 - **With reveal off it is the preview of the file reveal off would have saved**
   (`viewOf`): not only the hidden series go, but each shelf, source, extension,
-  repository, server and cloud that is there only for one, by the writer's rule.
+  repository, server and cloud that is there only for one, by the writer's rule. So
+  do the source and the place of a part hidden here ("Hidden, four ways").
 - **SERIES HIDDEN IN THE FILE COME IN HIDDEN** is on every preview, whatever the file
   holds.
 - **The room** is a guess from the counts (`roomToOpen`), with the copy for UNDO. A
@@ -523,7 +524,17 @@ this library moved away from; one the file did. One with no key at all is the sa
 title, its kind and when it was made.
 
 - **A show merged here and not there**, or the other way: each season's chapters go where
-  the season is.
+  the season is, under the number that season has here (`numberHere`, `facts.ts`), with its
+  link and its answer. That is its facts row's number, or for a series whose own key it is
+  and that has none, the one number its episodes carry; a series whose episodes carry several
+  is no one season, and the file's number stays. A key two seasons share is no one season
+  either, here or in the file, so the file's number stays; so does an own key that a season
+  with a facts row and a season without one both read. A season that is a flat list here
+  takes its chapters with no number, and its link and its answer come in at season 0, a flat
+  list's season. A season that comes in as a series of its own keeps the file's numbers, and
+  so does a season found through a key a series here left, whose seasons can be several of
+  the file's.
+  Highlights keep the season they were made in: whether two are the same includes it.
 - **A season nobody here holds comes in as a series of its own** (`goes`, `facts.ts`), whether
   one season of the show is here or several. Put into the series that has another season, its
   chapters would take that season's key, and the next open of the same file would not know
@@ -537,7 +548,9 @@ title, its kind and when it was made.
 - **Only browsed on one side** and in the library on the other: one series, in the library.
 
 **The same chapter** is told by its address, a former one too, else by its file, else by
-number within the same season or book. A chapter this library never listed comes in with its
+number within the same season or book, a season told by its key: an episode of the file's
+season 2 whose address changed is found by its number in that season here, whatever number
+the season has here. A chapter this library never listed comes in with its
 reading, and is not downloaded.
 
 | What                              | After                                                                                                                                    |
@@ -574,7 +587,15 @@ does not.
 **A group or a show with a part hidden here** is told as its shown parts alone. The series
 shown are asked first at each step (`matcher`, `facts.ts`), and a chapter that goes to a
 hidden one is in nothing the viewer is given: no count, no example, no number of REPLACE's,
-neither as this library says it nor as the file does. A chapter nobody has opened goes by its
+neither as this library says it nor as the file does. Nor is what the hidden part is from:
+its source is named neither in SOURCES IT NEEDS nor in FROM N SOURCES, no row's standing
+waits for it, and neither is its extension's repository listed; a group whose first book is
+the hidden one is told by the place of the next, so the hidden book's server or cloud is
+named nowhere, and a show whose own season is hidden is named by the first source left, as
+the file names it.
+That is asked of each key of the file's series (`toldPart`, `opened.ts`), so a part with no
+chapter listed counts too. LEFT TO DO's repositories row still names such a repository,
+since it is written when the open starts, before anything is matched. A chapter nobody has opened goes by its
 book or its season (`unsaid`, over every chapter of the file's: `Chapter`, `holds.ts`), and its
 readings and highlights go with it. **Only the sizes are whole**: what the file weighs and the
 room it takes are the disk's. The hidden part's reading still moves forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One

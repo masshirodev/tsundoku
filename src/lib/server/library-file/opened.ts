@@ -9,9 +9,10 @@ import {
 	type FileSeries,
 	type FileSource,
 	type Holds,
+	type ToldPart,
 	type View
 } from '../../library-file/holds.ts';
-import { placeName, serverOfFeed, type Place } from '../../library-file/places.ts';
+import { placeName, placeOf, serverOfFeed, type Place } from '../../library-file/places.ts';
 import type { Refusal } from '../../library-file/refusal.ts';
 import type { Kind } from '../../library/kinds.ts';
 import { SERVICE_NAME } from '../../web/cloud/services.ts';
@@ -346,6 +347,32 @@ function linesOf(
 	];
 }
 
+/**
+ * What of a series' sources and place a viewer is told of: its own key's and its
+ * parts' that go to no series hidden here (`told`, facts.ts). Asked of keys, not of
+ * chapters, since a series or a season may have no chapter listed. Null when that
+ * is all of them. `own`: whether its own key is one of them, whose source's name it
+ * carries.
+ */
+function toldPart(
+	s: FileSeries,
+	unsaid: (c: Pick<Chapter, 'mark' | 'home'>) => boolean
+): (ToldPart & { own: boolean }) | null {
+	// Each key once: a group's every book is one of its keys.
+	const keys = [...new Set([s.key, ...s.partKeys])].flatMap((k) => (k === null ? [] : [k]));
+	const kept = keys.filter((home) => !unsaid({ mark: null, home }));
+	if (kept.length === keys.length) return null;
+	const ids = kept.flatMap((k) => {
+		const p = placeOf([k]);
+		return p.at === 'source' ? [p.id] : [];
+	});
+	return {
+		sources: [...new Set(ids)],
+		place: placeOf(kept),
+		own: s.key === null || kept.includes(s.key)
+	};
+}
+
 /** One season of a show comes in under that season's name, where the file has it (swap.ts). */
 function titleOf(s: FileSeries, chapters: Chapter[]): string {
 	const seasons = new Set(chapters.map((c) => c.home));
@@ -368,6 +395,8 @@ export function filePreview(
 	const readThere = new Set<number>();
 	/** Shown by the file and hidden here: this viewer is told of it nowhere. */
 	const besides = new Set<FileSeries>();
+	/** With a part hidden here: this viewer is told of the rest. */
+	const parts = new Map<FileSeries, ToldPart & { own: boolean }>();
 	for (const s of holds.series) {
 		const all = factsInFile(s);
 		const found = match(all);
@@ -376,6 +405,8 @@ export function filePreview(
 			if (!s.hidden) besides.add(s);
 			continue;
 		}
+		const part = toldPart(s, t.unsaid);
+		if (part) parts.set(s, part);
 		const tally = tallyOf(s, t.unsaid);
 		whole.set(s, tally);
 		lines.set(s, linesOf(s, t, found, tally, t.unsaid));
@@ -387,12 +418,24 @@ export function filePreview(
 			if (f.readAt !== null && at !== null) readThere.add(m.entries[at].id);
 		});
 	}
-	const v = viewOf(holds, reveal, besides);
+	const v = viewOf(holds, reveal, besides, parts);
+	/**
+	 * A series as this viewer is told of it. A show is named by its own season's
+	 * source; where that season is hidden here, by the first source told of, as the
+	 * file names it. A group's name is its books' one name, which no part has alone.
+	 */
+	const toldOf = (s: FileSeries) => {
+		const p = parts.get(s);
+		if (!p) return s;
+		const first = p.sources[0];
+		const named = first === undefined ? '' : (v.sources.find((x) => x.id === first)?.name ?? '');
+		return { source: p.own ? s.source : named, sources: p.sources, place: p.place };
+	};
 	const all = v.series.flatMap((s) => lines.get(s)!);
 	const here = whatIsHere(db);
 	const kinds = new Map<Kind, number>();
 	for (const { s } of all) kinds.set(s.kind, (kinds.get(s.kind) ?? 0) + 1);
-	const elsewhere = elsewhereOf(v.series, v.servers, here);
+	const elsewhere = elsewhereOf(v.series.map(toldOf), v.servers, here);
 	const at = (what: Elsewhere['at']) => elsewhere.filter((e) => e.at === what).length;
 	// What it weighs is the disk's, and whole; what is counted is the viewer's.
 	const about = weighs(v);
@@ -421,7 +464,7 @@ export function filePreview(
 			.map(([kind, series]) => ({ kind, series }))
 			.sort((a, b) => b.series - a.series || (a.kind < b.kind ? -1 : 1)),
 		from: {
-			sources: new Set(v.series.flatMap((s) => s.sources)).size,
+			sources: new Set(v.series.flatMap((s) => toldOf(s).sources)).size,
 			folders: at('folder'),
 			servers: at('server'),
 			clouds: at('cloud'),
@@ -430,7 +473,7 @@ export function filePreview(
 		withReading: all.filter((x) => x.tally.read > 0).length,
 		chaptersRead: total((t) => t.read),
 		needs: needsOf(
-			v.series,
+			v.series.map(toldOf),
 			{ sources: v.sources, repositories: v.repositories, repoOf: repoOfSource(holds, v) },
 			here
 		),
@@ -463,16 +506,19 @@ export function filePreview(
 			text: rounded(roomToOpen(about, mine, false)),
 			free: freeHere()
 		},
-		rows: all.map(({ s, title, tally, d }) => ({
-			title,
-			kind: s.kind,
-			source: s.source,
-			read: tally.read,
-			chapters: tally.chapters,
-			shelves: s.shelves,
-			standing: standingOf({ place: s.place, sources: s.sources, files: false }, here),
-			what: d.what
-		}))
+		rows: all.map(({ s, title, tally, d }) => {
+			const { source, place, sources } = toldOf(s);
+			return {
+				title,
+				kind: s.kind,
+				source,
+				read: tally.read,
+				chapters: tally.chapters,
+				shelves: s.shelves,
+				standing: standingOf({ place, sources, files: false }, here),
+				what: d.what
+			};
+		})
 	};
 }
 
