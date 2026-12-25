@@ -1388,7 +1388,14 @@ mid-step in a case that passes alone. So:
   each other's writes, and a world set up once per run (the friend install, the
   browse world) carries one copy's state into the next. Repeat such a file with
   `--workers=1`, and read a repeat of a world-sharing file for its first copy
-  only.
+  only. `browse-anime`'s "an episode is watched the moment playback reaches its
+  ending’s start" was filed as red 4 of 5 with `--repeat-each=5`: copies 2 to 5
+  each opened the seeded episode copy 1 had left WATCHED, and the player sends
+  no `finish` for an episode already watched (`finished` starts at
+  `ep.readAt !== null`), so each waited out its 90 s for one. The case plays a
+  show of its own since, made and deleted in the case with an `ownId()`
+  episode, and a repeat of it means something: 10 of 10. A case that must be
+  counted by repeating it, and that writes, makes what it writes.
 - **A flow's writes are a reader's race**: see "Each flow file owns its series"
   and "The readers beside the flows" above.
 - **`duplicates` and `gate` depend on every device project**, so any red in
