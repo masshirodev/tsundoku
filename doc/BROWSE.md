@@ -881,15 +881,26 @@ Like that band, it keeps a shelf it made one only hidden series are on: a
 press from a source that adds hidden, with reveal off, can leave a shelf with
 only its hidden series on it, which the library then names nowhere, and the
 layout read again as the run ends would drop its chip. So the band draws the
-layout's shelves plus every shelf a chip of this run put on **outside
-reveal** (taken off since or not: nothing reads the layout again after a
-chip), each at the place it had in the list the band last drew (`keptShelves`
-and `keepPlaces` in `add-shelf.ts`, kept per run across the browse screens it
-is drawn on). A chip tapped inside reveal is never kept: there the layout
+layout's shelves plus every shelf it keeps (taken off since or not: nothing
+reads the layout again after a chip), each at the place it had in the list
+the band last drew (`keptShelves` and `keepPlaces` in `add-shelf.ts`, kept per
+run across the browse screens it is drawn on). It keeps every shelf a chip of
+this run put on **outside reveal**. A chip tapped **inside reveal** is kept
+only when its shelf was **empty at the tap**, by the layout's count as last
+read, before the tap (inside reveal, every series in the library is counted,
+hidden or not): from then on only the run's own series are on it, which is the
+ADD band's own rule ("The band keeps the shelves only its own series is on",
+below). A shelf other series were on at the tap is not kept: there the layout
 names every shelf, one other hidden series are on among them, and that name
-is theirs once reveal is off; when reveal turns off the band's list starts
-again from the layout's (`tests/browse-select.e2e.ts`, "a press that adds
-hidden").
+is theirs once reveal is off. When reveal turns off the band's list starts
+again from the layout's, so a shelf kept from inside reveal is drawn last.
+The band decides when a chip is tapped, and only then: a shelf it keeps stays
+kept for the run even if another hidden series lands on it later, where the
+ADD band asks who is on a shelf at each load. Tested in
+`tests/add-shelf-domain.spec.ts` ("what a press band keeps across its run")
+and `tests/browse-select.e2e.ts` ("a press that adds hidden", and "a press
+that adds hidden, inside reveal: once reveal is off, a shelf empty at the tap
+keeps its chip, and one another hidden series is on is not named").
 
 **One UNDO for the press** (`POST /api/browse/press/undo`, `undoPress`) takes
 out every series of it with nothing downloaded or read, and its queued

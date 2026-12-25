@@ -15,23 +15,34 @@ export const SHELF_KEY = 'tsundoku:add-shelf';
 /** How many shelves the band draws as chips before the rest go to the SHELVES sheet (`ShelfPicker`). */
 export const BAND_SHELVES = 6;
 
-/** A shelf the band can offer: a library collection, by its id and name. */
-export type BandShelf = { id: number; name: string };
+/**
+ * A shelf the band can offer: a library collection, by its id and name, and
+ * the count the library's list gave it (`Shelf.count`: its tiles this viewer
+ * may count), when the list it came from has one. The press band reads that
+ * count once, at a chip's tap (`keptShelves`); a shelf the band keeps is
+ * stored without it, so a count read at one drawing never rides into another.
+ */
+export type BandShelf = { id: number; name: string; count?: number };
 
 /**
  * The library's collections out of the layout's shelves (`c:<id>` keys,
- * `types.ts`'s `Shelf`), in the order the library lists them. Every other
- * kind of shelf (ALL, NEW, a kind, a root, PEOPLE) is not one a series is
- * put on.
+ * `types.ts`'s `Shelf`), in the order the library lists them, each with its
+ * count when the input has one. Every other kind of shelf (ALL, NEW, a kind,
+ * a root, PEOPLE) is not one a series is put on.
  */
 export function collectionShelves(
-	shelves: readonly { key: string; name: string; kind: string }[]
+	shelves: readonly { key: string; name: string; kind: string; count?: number }[]
 ): BandShelf[] {
 	const out: BandShelf[] = [];
 	for (const s of shelves) {
 		if (s.kind !== 'collection') continue;
 		const m = /^c:(\d+)$/.exec(s.key);
-		if (m) out.push({ id: Number(m[1]), name: s.name });
+		if (!m) continue;
+		out.push(
+			s.count === undefined
+				? { id: Number(m[1]), name: s.name }
+				: { id: Number(m[1]), name: s.name, count: s.count }
+		);
 	}
 	return out;
 }
@@ -95,8 +106,9 @@ export function shelfLine(chips: readonly BandShelf[], on: ReadonlySet<number>):
  * hidden; the band was just showing that name. A kept shelf `before` never
  * held either goes last, so the band never hides that it is on one. What is
  * kept is the caller's to choose, and it must be only a shelf nothing but the
- * band's own series is on (`keptShelves`: one put on outside reveal): a shelf
- * other hidden series are on has a name that is theirs.
+ * band's own series is on (`keptShelves`: one put on outside reveal, or inside
+ * reveal while it was empty): a shelf other hidden series are on has a name
+ * that is theirs. A kept shelf is put back as its id and name alone.
  */
 export function keepPlaces(
 	now: readonly BandShelf[],
@@ -116,7 +128,7 @@ export function keepPlaces(
 				break;
 			}
 		}
-		out.splice(at, 0, s);
+		out.splice(at, 0, { id: s.id, name: s.name });
 	});
 	for (const s of keep) if (!has(s.id)) out.push({ id: s.id, name: s.name });
 	return out;
@@ -124,9 +136,10 @@ export function keepPlaces(
 
 /**
  * What a press band keeps across its run (`PressBand.svelte`): the list it last
- * drew (`list`, for `keepPlaces`' places), the shelves a chip put on while
- * reveal was off (`chosen`, taken off since or not), and those put on inside
- * reveal and still on (`inside`), with the reveal it was drawn under.
+ * drew (`list`, for `keepPlaces`' places), the shelves it keeps (`chosen`, taken
+ * off since or not: each a chip put on while reveal was off, or inside reveal
+ * on a shelf empty at the tap), and those put on inside reveal on a shelf that
+ * was not, still on (`inside`), with the reveal it was drawn under.
  */
 export type KeptShelves = {
 	list: BandShelf[];
@@ -136,13 +149,25 @@ export type KeptShelves = {
 };
 
 /**
- * The record after one drawing: `now` is the layout's shelves, `on` the run's
- * shelves now, `reveal` this viewer's. Only a chip tapped outside reveal is
- * kept: inside reveal the layout names every shelf, including one other
- * hidden series are on, whose name is theirs once reveal is off, so a shelf
- * first put on inside reveal is never kept, until it is taken off and put on
- * again outside. When reveal turns off, the list starts again from the
- * layout's, so nothing drawn inside reveal stays in it.
+ * The record after one drawing: `now` is the layout's shelves with their
+ * counts, `on` the run's shelves now, `reveal` this viewer's. A chip tapped
+ * outside reveal is kept. Inside reveal the layout names every shelf,
+ * including one other hidden series are on, whose name is theirs once reveal
+ * is off, so a chip tapped there is kept only when `now` counts its shelf 0:
+ * nothing in the library was on it, so once the chip has put the run's series
+ * on it, only they are, which is the ADDED band's own rule (`bandShelfList`'s
+ * `alone`, `added.server.ts`). A shelf `now` does not name, or names with no
+ * count, is not known to be empty and is not kept.
+ *
+ * The decision is made once, at the tap: the first drawing that sees a shelf
+ * on (in neither `chosen` nor `inside`) is the tap's, since `run.shelves`
+ * changes before its post, and its `now` is the layout as last read, before
+ * the tap. A later drawing never decides again, for the count it reads then
+ * holds the run's own series: a kept shelf never leaves `chosen`, and one not
+ * kept stays in `inside` while it is on; taken off and put on again, it is
+ * decided again, at the new tap. When reveal turns off, the list starts again
+ * from the layout's, so nothing drawn inside reveal stays in it, and a shelf
+ * kept from inside reveal is drawn last.
  */
 export function keptShelves(
 	before: KeptShelves | null,
@@ -155,10 +180,11 @@ export function keptShelves(
 	const current = new Set(on.map((s) => s.id));
 	const inside = new Set(prev.inside.filter((id) => current.has(id)));
 	const chosen = new Map(prev.chosen.map((s) => [s.id, s]));
+	const emptyNow = new Set(now.filter((s) => s.count === 0).map((s) => s.id));
 	for (const s of on) {
-		if (reveal) {
-			if (!chosen.has(s.id)) inside.add(s.id);
-		} else if (!inside.has(s.id)) chosen.set(s.id, { id: s.id, name: s.name });
+		if (chosen.has(s.id) || inside.has(s.id)) continue;
+		if (!reveal || emptyNow.has(s.id)) chosen.set(s.id, { id: s.id, name: s.name });
+		else inside.add(s.id);
 	}
 	const kept = [...chosen.values()];
 	return { list: keepPlaces(now, base, kept), chosen: kept, inside: [...inside], reveal };
