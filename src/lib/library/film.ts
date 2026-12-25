@@ -2,7 +2,7 @@ import type { SeriesEntry } from './series.ts';
 import { runtimeWords, type TmdbTitle } from './tmdb.ts';
 import { dayWords } from './surroundings.ts';
 import { dayKey } from './history.ts';
-import { bytes } from '../i18n/format.ts';
+import { bytes, bytesOf } from '../i18n/format.ts';
 
 /**
  * A film's screen, the pure part. A film is a series of one entry with no
@@ -109,6 +109,7 @@ export type FilmFile =
 	| { state: 'none'; bytes: number | null; height: number | null }
 	/** `ahead`: the files before it in the queue, when the caller knows; null says nothing of it. */
 	| { state: 'queued'; ahead: number | null; bytes: number | null }
+	/** `done`: the part that has come, 0 to 1, of `bytes` (null or 0 when the size is not known). */
 	| { state: 'downloading'; done: number; bytes: number | null; leftS: number | null }
 	| { state: 'failed'; why: string }
 	| { state: 'here'; bytes: number; height: number | null };
@@ -118,7 +119,9 @@ const size = (b: number | null) => bytes(b ?? 0);
 /**
  * The DOWNLOAD row of a film: one file, so the row says
  * where that file is and nothing else, with one cell. PLAY still streams in
- * every state but `here`.
+ * every state but `here`. A download counts what has come in the total's
+ * unit, as every pair of sizes does (`bytesOf`): "0 OF 1.2 GB", "0.4 OF
+ * 1.2 GB", and no amount at all while the size is not known.
  */
 export function filmDownloadRow(f: FilmFile): { title: string; meta: string; cell: string | null } {
 	switch (f.state) {
@@ -136,7 +139,9 @@ export function filmDownloadRow(f: FilmFile): { title: string; meta: string; cel
 			};
 		case 'downloading': {
 			const pct = Math.round(f.done * 100);
-			const got = f.bytes ? `${size(f.bytes * f.done)} OF ${size(f.bytes)}` : '';
+			// No size, no amount: bytesOf would read a total of nothing as "0 B".
+			const of = f.bytes ? bytesOf(f.bytes * f.done, f.bytes) : null;
+			const got = of ? `${of.part} OF ${of.total}` : '';
 			const left = f.leftS ? `${Math.max(1, Math.round(f.leftS / 60))} MIN LEFT` : '';
 			return {
 				title: `Downloading · ${pct}%`,
