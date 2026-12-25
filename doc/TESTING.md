@@ -237,7 +237,10 @@ them.
   kept in IndexedDB crashes Chromium's off-the-record contexts when it is read
   back, so the kept-folder cases make a persistent context of their own. A
   page counts as read only once its image has drawn (`naturalWidth`), a 7z's
-  and a CBR's pages decoded in the server worker among them.
+  and a CBR's pages decoded in the server worker among them. A PDF's pages
+  are fetched from the server worker and decoded by the browser itself
+  (`createImageBitmap`), so a page drawn blank, which still has a size, is told
+  by the colour it should have.
   Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
   `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
 
@@ -260,10 +263,11 @@ them.
 **Open reds and flakes of the web suite**, by title, as "Open flakes" (under
 "E2E specs") is for the main one:
 
-| File          | Test                                                             | What was seen                                            | What is known                    |
-| ------------- | ---------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------- |
-| `pages`       | not kept (Chromium)                                              | The shell’s boot failed once, before the case began.     | 4 of 4 after. Cause not found.   |
-| `web-edition` | "SETTINGS › SAVE saves the report, not the app’s page" (Firefox) | No `download` event in 2 minutes, once in a 14-file run. | 12 of 12 after. Cause not found. |
+| File             | Test                                                                                         | What was seen                                            | What is known                                                                                       |
+| ---------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `pages`          | not kept (Chromium)                                                                          | The shell’s boot failed once, before the case began.     | 4 of 4 after. Cause not found.                                                                      |
+| `web-edition`    | "SETTINGS › SAVE saves the report, not the app’s page" (Firefox)                             | No `download` event in 2 minutes, once in a 14-file run. | 12 of 12 after. Cause not found.                                                                    |
+| `cloud-onedrive` | "on a phone: sign in by redirect, browse, choose a folder, read; a chapter draws" (Chromium) | `[data-browse-check]` 51.999996 px wide, not 52.         | 2 red in 10 on a branch whose change didn't touch that screen; 5 of 5 on its base. Cause not found. |
 
 `pictures-wait` was red in Chromium behind a proxy named in the environment,
 which took the made-up host past `--host-resolver-rules`. It no longer is: the

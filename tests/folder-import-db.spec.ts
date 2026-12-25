@@ -23,6 +23,7 @@ const { choosePicked, pickedRecord, recordPickedScan, removePicked } =
 	await import('$lib/server/import/picked');
 const { zip } = await import('./helpers/zip-writer');
 const { rar5 } = await import('./fixtures/formats/rar');
+const { writePdf } = await import('./fixtures/formats/pdf');
 const { cbz, comicInfo } = await import('./helpers/mihon-fixture');
 const { book, content, writeHentoidFolder } = await import('./helpers/hentoid-fixture');
 
@@ -85,6 +86,11 @@ const entriesOf = (id: number) =>
 describe('a plain folder of comics', () => {
 	let root = '';
 	beforeAll(async () => {
+		const jpeg = await sharp({
+			create: { width: 40, height: 60, channels: 3, background: '#357' }
+		})
+			.jpeg()
+			.toBuffer();
 		root = folder('Comics', (at) => {
 			// A series of CBZs.
 			writeFileSync(at('Lantern Bay', 'Lantern Bay Ch. 2.cbz'), pages(2));
@@ -93,12 +99,15 @@ describe('a plain folder of comics', () => {
 			// A series of image folders.
 			for (const c of ['Chapter 1', 'Chapter 2'])
 				for (const p of ['001.png', '002.png']) writeFileSync(at('Paper Moths', c, p), png(1));
-			// A mixed one, with a CBR, a PDF, a CBZ that ends early and a CBR cut short.
+			// A mixed one, with a CBR, a PDF of pictures, one called a CBZ, a PDF that
+			// is only its header, a CBZ that ends early and a CBR cut short.
 			writeFileSync(at('Glass Orchard', 'Vol 1.cbz'), pages(4));
 			writeFileSync(at('Glass Orchard', 'Vol 2', '001.jpg'), png(2));
 			writeFileSync(at('Glass Orchard', 'Vol 3.cbr'), rar(2));
 			writeFileSync(at('Glass Orchard', 'Vol 5.cbr'), cutRar());
 			writeFileSync(at('Glass Orchard', 'Art book.pdf'), Buffer.from('%PDF-1.4'));
+			writeFileSync(at('Glass Orchard', 'Vol 6.pdf'), writePdf([{ jpeg }, { jpeg }, { jpeg }]));
+			writeFileSync(at('Glass Orchard', 'Vol 7.cbz'), writePdf([{ jpeg }]));
 			writeFileSync(at('Glass Orchard', 'Vol 4.cbz'), pages(4).subarray(0, 40));
 			// 7z: one with its ComicInfo.xml, one called a CBZ, one cut short.
 			writeFileSync(at('Paper Lantern', 'Vol 3.cb7'), made('paper-lantern.cb7'));
@@ -132,7 +141,9 @@ describe('a plain folder of comics', () => {
 		expect(entriesOf(orchard.id).map((e) => [e.file, e.page_count])).toEqual([
 			['Vol 1.cbz', 4],
 			['Vol 2', 1],
-			['Vol 3.cbr', 2]
+			['Vol 3.cbr', 2],
+			['Vol 6.pdf', 3],
+			['Vol 7.cbz', 1]
 		]);
 	});
 
@@ -148,13 +159,13 @@ describe('a plain folder of comics', () => {
 	it('names every file it did not read, with why', async () => {
 		const again = await scan(root, 'Comics');
 		expect(again.report.notRead.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
-			{ path: 'Glass Orchard/Art book.pdf', why: 'pdf' },
+			{ path: 'Glass Orchard/Art book.pdf', why: 'damaged' },
 			{ path: 'Glass Orchard/Vol 4.cbz', why: 'broken' },
 			{ path: 'Glass Orchard/Vol 5.cbr', why: 'broken' },
 			{ path: 'Paper Lantern/Vol 5.cb7', why: 'broken' }
 		]);
-		// Every chapter it read is counted: 3 + 2 + 3 + 2.
-		expect(again.report.files).toBe(10);
+		// Every chapter it read is counted: 3 + 2 + 5 + 2.
+		expect(again.report.files).toBe(12);
 	});
 
 	it('a RESCAN adds a chapter and keeps what was read', async () => {

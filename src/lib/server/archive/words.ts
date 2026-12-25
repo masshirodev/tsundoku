@@ -12,5 +12,7 @@ export const comicWords = {
 	locked: (format: string) => new ComicError(m.comic_locked({ format }), 'locked'),
 	large: (format: string) => new ComicError(m.comic_large({ format }), 'large'),
 	/** Past the time limit: as far as the reader can tell, too large to open. */
-	slow: (format: string) => new ComicError(m.comic_large({ format }), 'large')
+	slow: (format: string) => new ComicError(m.comic_large({ format }), 'large'),
+	/** A PDF with a page that is not one picture, on a computer, which has nothing to draw it with. */
+	drawn: (format: string) => new ComicError(m.comic_drawn({ format }), 'pictures')
 };

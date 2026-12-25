@@ -1,19 +1,21 @@
 /**
  * Writes the made-up comics in this folder (README.md says what each is).
  * Run from the repository's root, on a machine with bsdtar (libarchive 3.8 made
- * the committed ones), and commit what it writes:
+ * the committed ones), qpdf (11 made them), opj_compress (OpenJPEG 2.5) and
+ * ImageMagick 7, and commit what it writes:
  *
  *     node --experimental-strip-types tests/fixtures/formats/make.ts
  *
  * The pages are pictures sharp draws here; the titles are invented. Nothing
  * runs at test time: the specs read the committed files, so a machine without
- * bsdtar still runs them.
+ * those tools still runs them.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { writePdf } from './pdf.ts';
 
 const here = join(process.cwd(), 'tests/fixtures/formats');
 const work = mkdtempSync(join(tmpdir(), 'tsundoku-formats-'));
@@ -35,6 +37,17 @@ const OWNER = ['--uid', '0', '--gid', '0', '--uname', 'reader', '--gname', 'read
 const bsdtar = (cwd: string, args: string[]) => {
 	const r = spawnSync('bsdtar', [...OWNER, ...args], { cwd, encoding: 'utf8' });
 	if (r.status !== 0) throw new Error(`bsdtar ${args.join(' ')}: ${r.stderr}`);
+};
+
+const run = (program: string, args: string[]) => {
+	const r = spawnSync(program, args, { encoding: 'utf8' });
+	if (r.status !== 0) throw new Error(`${program} ${args.join(' ')}: ${r.stderr}`);
+};
+
+const qpdf = (args: string[]) => {
+	const r = spawnSync('qpdf', args, { encoding: 'utf8' });
+	// 3 is qpdf's "done, with warnings".
+	if (r.status !== 0 && r.status !== 3) throw new Error(`qpdf ${args.join(' ')}: ${r.stderr}`);
 };
 
 const info = `<?xml version="1.0"?>
@@ -108,6 +121,71 @@ async function main() {
 		'ComicInfo.xml',
 		deep
 	]);
+
+	// PDFs, written by hand (pdf.ts): one JPEG over each page, as scanners and
+	// img2pdf write them, three pages of a different colour each.
+	const jpeg = (background: string) => page(background, 'jpeg', 40, 60);
+	const tide = join(here, 'tide-charts.pdf');
+	writeFileSync(
+		tide,
+		writePdf([
+			{ jpeg: await jpeg('#a33'), box: [0, 0, 200, 300] },
+			{ jpeg: await jpeg('#3a3'), box: [0, 0, 200, 300] },
+			{ jpeg: await jpeg('#33a'), box: [0, 0, 200, 300] }
+		])
+	);
+	// The same, its objects in object streams and its cross-reference a stream.
+	qpdf(['--object-streams=generate', tide, join(here, 'tide-charts-objstm.pdf')]);
+	// Locked with a password (`reader`), AES-256.
+	qpdf(['--encrypt', 'reader', 'owner', '256', '--', tide, join(here, 'locked.pdf')]);
+	// Cut short, as a copy that stopped is: its cross-reference is gone.
+	const whole2 = readFileSync(tide);
+	writeFileSync(join(here, 'cut-short.pdf'), whole2.subarray(0, Math.floor(whole2.length * 0.7)));
+	// A page to take, a page of shapes to draw, and a page of a picture turned.
+	writeFileSync(
+		join(here, 'mixed.pdf'),
+		writePdf([
+			{ jpeg: await jpeg('#a3a'), box: [0, 0, 200, 300] },
+			{
+				box: [0, 0, 200, 300],
+				content: '0.2 0.4 0.8 rg 0 0 200 300 re f 0.9 0.8 0.2 rg 40 60 120 180 re f'
+			},
+			{ jpeg: await jpeg('#3aa'), box: [0, 0, 200, 300], rotate: 90 }
+		])
+	);
+	// Pictures pdf.js decodes with its WebAssembly alone: a JPEG 2000 of
+	// yellow (opj_compress), and a CCITT Group 4 fax, black above and white
+	// below (ImageMagick's raw Group 4, whose black is a 1: `/BlackIs1`).
+	const raw = await sharp({ create: { width: 40, height: 60, channels: 3, background: '#dc3' } })
+		.raw()
+		.toBuffer();
+	writeFileSync(join(work, 'yellow.ppm'), Buffer.concat([Buffer.from('P6\n40 60\n255\n'), raw]));
+	run('opj_compress', ['-i', join(work, 'yellow.ppm'), '-o', join(work, 'yellow.jp2')]);
+	const bits = Buffer.alloc(5 * 60);
+	bits.fill(0xff, 0, 5 * 30);
+	writeFileSync(join(work, 'half.pbm'), Buffer.concat([Buffer.from('P4\n40 60\n'), bits]));
+	run('magick', [join(work, 'half.pbm'), `group4:${join(work, 'half.g4')}`]);
+	writeFileSync(
+		join(here, 'fax-and-jpx.pdf'),
+		writePdf([
+			{
+				box: [0, 0, 200, 300],
+				picture: {
+					bytes: readFileSync(join(work, 'yellow.jp2')),
+					dict: '/Width 40 /Height 60 /Filter /JPXDecode'
+				}
+			},
+			{
+				box: [0, 0, 200, 300],
+				picture: {
+					bytes: readFileSync(join(work, 'half.g4')),
+					dict:
+						'/Width 40 /Height 60 /ColorSpace /DeviceGray /BitsPerComponent 1 ' +
+						'/Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 40 /Rows 60 /BlackIs1 true >>'
+				}
+			}
+		])
+	);
 }
 
 try {

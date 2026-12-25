@@ -162,9 +162,6 @@
 				</li>
 				<li><span>{m.folder_holds_epub()}</span><span class="k">{m.folder_holds_read()}</span></li>
 			{/if}
-			<li class="not">
-				<span>{m.folder_holds_not()}</span><span class="k">{m.folder_holds_not_yet()}</span>
-			</li>
 		</ul>
 		<button type="button" class="go" onclick={open} disabled={busy}
 			>{busy
@@ -224,9 +221,6 @@
 	}
 	.holds li + li {
 		border-top: var(--hairline);
-	}
-	.holds li.not span:first-child {
-		color: var(--text-2);
 	}
 	.go {
 		align-self: flex-start;

@@ -292,3 +292,194 @@ describe('the decoder, in Node', async () => {
 		});
 	});
 });
+
+describe('a PDF, by the picture rule', async () => {
+	const { comicContents, comicPages } = await import('$lib/server/archive/comic');
+	const { LIMITS } = await import('$lib/server/archive/cache');
+	const { drawSize, pdfFacts, pdfUnpack, SIDE_MAX } = await import('$lib/server/archive/pdf');
+	type Draw = import('$lib/server/archive/pdf').Draw;
+	const { writePdf } = await import('./fixtures/formats/pdf');
+	const sharp = (await import('sharp')).default;
+	const fixtures = join(process.cwd(), 'tests/fixtures/formats');
+	const limits = { ...LIMITS };
+	const fixture = (name: string) => file(readFileSync(join(fixtures, name)), `p${++n}.pdf`);
+	const said = (p: Promise<unknown>) =>
+		p.then(
+			() => 'read',
+			(e: unknown) => (e instanceof ComicError ? e.why : `not ours: ${String(e)}`)
+		);
+	const left = () => (existsSync(comicCache()) ? readdirSync(comicCache()) : []);
+	const { afterEach } = await import('vitest');
+	afterEach(() => Object.assign(LIMITS, limits));
+	const jpeg = (background: string, channels: 3 | 4 = 3, width = 200, height = 300) => {
+		const s = sharp({ create: { width, height, channels: 3, background } });
+		return (channels === 4 ? s.toColourspace('cmyk') : s).jpeg().toBuffer();
+	};
+	const red = await jpeg('#a33');
+	/** The rest of a JPEG picture's dictionary, as `writePdf` writes it for `jpeg`. */
+	const rgb = '/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode';
+	const grey = await sharp({ create: { width: 200, height: 300, channels: 3, background: '#888' } })
+		.greyscale()
+		.jpeg()
+		.toBuffer();
+	/** What the rule says of each page of a PDF of `pages`. */
+	const whys = async (pages: Parameters<typeof writePdf>[0]) =>
+		(await pdfFacts(file(writePdf(pages), `r${++n}.pdf`))).map((p) => p.why);
+
+	it('takes each page that is one JPEG as its very bytes, in the PDF’s page order', async () => {
+		const pages = [await jpeg('#3a3'), red, grey];
+		const path = file(writePdf(pages.map((j) => ({ jpeg: j }))), 'Tide Charts 01.pdf');
+		const got = await comicPages(path, 'pdf');
+		expect(got.files).toEqual(['00001.jpg', '00002.jpg', '00003.jpg']);
+		got.files.forEach((f, i) => expect(readFileSync(join(got.dir, f)).equals(pages[i])).toBe(true));
+		expect(await comicContents(path, 'pdf')).toEqual({ pages: 3, info: null });
+	});
+
+	it('reads its objects from object streams and a cross-reference stream as from a table', async () => {
+		const plain = await comicPages(fixture('tide-charts.pdf'), 'pdf');
+		const packed = await comicPages(fixture('tide-charts-objstm.pdf'), 'pdf');
+		expect(packed.files).toEqual(['00001.jpg', '00002.jpg', '00003.jpg']);
+		packed.files.forEach((f, i) =>
+			expect(
+				readFileSync(join(packed.dir, f)).equals(readFileSync(join(plain.dir, plain.files[i])))
+			).toBe(true)
+		);
+	});
+
+	it('takes a page whose picture fills it, grey or RGB, compressed content or not, under a CropBox', async () => {
+		expect(await whys([{ jpeg: red }, { jpeg: grey }])).toEqual([null, null]);
+		expect(
+			(await pdfFacts(file(writePdf([{ jpeg: red }], { compress: false }), `u${++n}.pdf`)))[0].why
+		).toBeNull();
+		// Saved by a writer whose page starts elsewhere than 0 0.
+		expect(
+			await whys([
+				{ jpeg: red, box: [10, 20, 210, 320] },
+				{
+					jpeg: red,
+					box: [0, 0, 400, 600],
+					cropBox: [0, 0, 200, 300],
+					content: 'q 200 0 0 300 0 0 cm /Im0 Do Q'
+				}
+			])
+		).toEqual([null, null]);
+	});
+
+	it('refuses, one by one, every page whose picture is not exactly what the page shows', async () => {
+		const cases: [string, Parameters<typeof writePdf>[0][number]][] = [
+			[
+				'anything else painted',
+				{ jpeg: red, content: 'q 400 0 0 600 0 0 cm /Im0 Do Q 1 0 0 rg 0 0 9 9 re f' }
+			],
+			['only shapes', { content: '0 0 1 rg 0 0 400 600 re f' }],
+			['a /Rotate', { jpeg: red, rotate: 90 }],
+			['a picture smaller than the page', { jpeg: red, content: 'q 200 0 0 300 0 0 cm /Im0 Do Q' }],
+			['a picture moved', { jpeg: red, content: 'q 400 0 0 600 30 0 cm /Im0 Do Q' }],
+			['a picture flipped', { jpeg: red, content: 'q 400 0 0 -600 0 600 cm /Im0 Do Q' }],
+			['a picture turned', { jpeg: red, content: 'q 0 600 -400 0 400 0 cm /Im0 Do Q' }],
+			['a picture stretched', { jpeg: red, box: [0, 0, 400, 400] }],
+			// Its corners land on the page's, its sides slanted.
+			['a picture sheared', { jpeg: red, content: 'q 400 0 60 600 0 0 cm /Im0 Do Q' }],
+			[
+				'a JPEG saying another size than its own',
+				{ box: [0, 0, 400, 600], picture: { bytes: red, dict: `/Width 400 /Height 600 ${rgb}` } }
+			],
+			[
+				'a JPEG saying 4 bits a colour',
+				{ picture: { bytes: red, dict: `/Width 200 /Height 300 ${rgb.replace('8', '4')}` } }
+			],
+			[
+				'a form, not a picture',
+				{
+					picture: {
+						bytes: red,
+						dict: `/Subtype /Form /BBox [0 0 1 1] /Width 200 /Height 300 ${rgb}`
+					}
+				}
+			],
+			['an /SMask', { jpeg: red, image: '/SMask 1 0 R' }],
+			['a /Mask', { jpeg: red, image: '/Mask [0 10 0 10 0 10]' }],
+			['an image mask', { jpeg: red, image: '/ImageMask true' }],
+			['a /Decode array', { jpeg: red, image: '/Decode [1 0 1 0 1 0]' }],
+			['a CMYK JPEG', { jpeg: await jpeg('#a33', 4) }],
+			['a CMYK JPEG called RGB', { jpeg: await jpeg('#a33', 4), colorSpace: '/DeviceRGB' }],
+			['colours by an index', { jpeg: red, colorSpace: '[/Indexed /DeviceRGB 0 <000000>]' }],
+			['another filter before the JPEG', { jpeg: red, filter: '[/FlateDecode /DCTDecode]' }],
+			['a JPEG 2000', { jpeg: red, filter: '/JPXDecode' }],
+			[
+				'two pictures',
+				{ jpeg: red, content: 'q 400 0 0 600 0 0 cm /Im0 Do Q q 400 0 0 600 0 0 cm /Im0 Do Q' }
+			],
+			['a picture in an inline image', { content: 'BI /W 1 /H 1 /CS /G /BPC 8 ID \x80 EI' }],
+			[
+				'an annotation that draws itself',
+				{
+					jpeg: red,
+					annots: '[<< /Type /Annot /Subtype /Square /Rect [0 0 9 9] /AP << /N 1 0 R >> >>]'
+				}
+			]
+		];
+		for (const [name, page] of cases) {
+			const [why] = await whys([page]);
+			expect([name, why]).toEqual([name, expect.any(String)]);
+		}
+		// The same page with none of it is taken.
+		expect(await whys([{ jpeg: red }])).toEqual([null]);
+	});
+
+	it('on a computer, which has no canvas, refuses the whole PDF when one page is to be drawn, writing nothing', async () => {
+		expect(await said(comicPages(fixture('mixed.pdf'), 'pdf'))).toBe('pictures');
+		expect(left()).toEqual([]);
+	});
+
+	it('says one with a password is locked, and one cut short is damaged, before anything is written', async () => {
+		expect(await said(comicPages(fixture('locked.pdf'), 'pdf'))).toBe('locked');
+		expect(await said(comicPages(fixture('cut-short.pdf'), 'pdf'))).toBe('broken');
+		// Only its header, as a file that never arrived is.
+		expect(await said(comicPages(file(latin('%PDF-1.4'), 'x.pdf'), 'pdf'))).toBe('broken');
+		expect(left()).toEqual([]);
+	});
+
+	it('in a tab, draws each page the rule refuses at its size, kept under the type the canvas gave', async () => {
+		const asked: [number, { w: number; h: number }][] = [];
+		const draw: Draw = async (_path, index, size) => {
+			asked.push([index, size]);
+			// A canvas that can't encode WebP hands back PNG.
+			return {
+				bytes: Buffer.from(`page ${index}`),
+				type: index === 1 ? 'image/png' : 'image/webp'
+			};
+		};
+		const got = await unpacked(fixture('mixed.pdf'), pdfUnpack(draw));
+		expect(got.files).toEqual(['00001.jpg', '00002.png', '00003.webp']);
+		// The shapes' page at 200 × 300 points; the turned one as it is turned.
+		expect(asked).toEqual([
+			[1, { w: 400, h: 600 }],
+			[2, { w: 600, h: 400 }]
+		]);
+		expect(readFileSync(join(got.dir, '00002.png'), 'utf8')).toBe('page 1');
+	});
+
+	it('holds to the limits: pages, the file’s bytes, the bytes written, and time', async () => {
+		LIMITS.pages = 2;
+		expect(await said(comicPages(fixture('tide-charts.pdf'), 'pdf'))).toBe('large');
+		Object.assign(LIMITS, limits);
+		const size = readFileSync(join(fixtures, 'mixed.pdf')).length;
+		LIMITS.bytes = size - 1;
+		expect(await said(comicPages(fixture('mixed.pdf'), 'pdf'))).toBe('large');
+		// Counted on what is written: a drawn page can outweigh the whole file.
+		LIMITS.bytes = size;
+		const big: Draw = async () => ({ bytes: Buffer.alloc(size), type: 'image/png' });
+		expect(await said(unpacked(fixture('mixed.pdf'), pdfUnpack(big)))).toBe('large');
+		Object.assign(LIMITS, limits);
+		LIMITS.ms = -1;
+		expect(await said(comicPages(fixture('tide-charts.pdf'), 'pdf'))).toBe('large');
+		expect(left()).toEqual([]);
+	});
+
+	it('draws a page at two pixels a point, its longer side at most 16384', () => {
+		expect(drawSize(200, 300)).toEqual({ w: 400, h: 600 });
+		expect(drawSize(10000, 5000)).toEqual({ w: SIDE_MAX, h: 8192 });
+		expect(drawSize(300, 20000)).toEqual({ w: 246, h: SIDE_MAX });
+	});
+});

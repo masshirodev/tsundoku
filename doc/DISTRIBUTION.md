@@ -329,6 +329,19 @@ file shipped by the project)`. MIT asks for its text to travel with every
   copy, so until the release writes that text in for it
   (`ops/release/release.ts`, `notices`), a bundle that carries it is short
   of one notice.
+- **pdfjs-dist** (pdf.js) is Apache-2.0, unmodified. It draws a PDF's pages
+  in the web edition and on THIS PHONE only
+  ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"); a computer's server
+  never imports it, because its optional `@napi-rs/canvas` is native, and the
+  release, which installs what the server imports with `--ignore-platform`,
+  would ship that for every platform. The web build carries its JavaScript and
+  two of its WebAssembly decoders: `openjpeg.wasm` (OpenJPEG, BSD-2-Clause,
+  and Mozilla's wrapper, BSD-2-Clause) and `jbig2.wasm` (PDFium's decoder,
+  BSD-3-Clause, and Mozilla's wrapper, Apache-2.0), whose licences are
+  `wasm/LICENSE_*` in the package, not its top-level `LICENSE`. Not carried:
+  its standard fonts, since pdf.js draws Helvetica from Liberation Sans, which
+  is GPL-2.0 with a font exception; its cMaps (Adobe, BSD-3-Clause), colour
+  profiles and other WebAssembly, which nothing asks for.
 - Every third-party licence in a bundle is collected into
   `THIRD-PARTY-NOTICES.txt` by the release build: the packages the server
   loads, the ones compiled into `build/` (the fonts are OFL), Node, the JRE,

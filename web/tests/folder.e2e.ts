@@ -246,7 +246,7 @@ test.describe('Chromium: a kept folder', () => {
 		await page.getByRole('button', { name: 'SHOW THE 3 →' }).click();
 		const list = page.locator('[data-not-read]');
 		await expect(list).toContainText('Glass Orchard/Art book.pdf');
-		await expect(list).toContainText('PDF · NOT READ YET');
+		await expect(list).toContainText('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
 		await expect(list).toContainText('Glass Orchard/Vol 3.cbz');
 		await expect(list).toContainText('Glass Orchard/Vol 4.cbr');
 		await expect(list).toContainText('THE ARCHIVE ENDS EARLY · COPY IT AGAIN');
@@ -584,6 +584,111 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			.click();
 		await openSeries(page, 'Kiln Road');
 		await expect(page.locator('a[href^="/read/"]:visible')).not.toHaveCount(0);
+		await chapterLink(page).click();
+		await drawn(page);
+	});
+
+	test('a PDF reads in a tab: a page that is a picture as it is, the rest drawn, a JPEG 2000 and a fax decoded, and one cut short or locked is NOT READ', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		// Made by tests/fixtures/formats/make.ts: PDFs written by hand, and qpdf's lock.
+		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
+		const root = join(mkdtempSync(join(scratch, 'pdf-')), 'Comics');
+		mkdirSync(join(root, 'Harbor Charts'), { recursive: true });
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 01.pdf'), made('tide-charts.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 02.pdf'), made('mixed.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 03.pdf'), made('cut-short.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 04.pdf'), made('locked.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 05.pdf'), made('fax-and-jpx.pdf'));
+		await page.goto('/');
+		await ready(page);
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES · 2 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
+		await page.getByRole('button', { name: 'SHOW THE 2 →' }).click();
+		const list = page.locator('[data-not-read]');
+		await expect(list).toContainText('Harbor Charts/Harbor Charts 03.pdf');
+		await expect(list).toContainText('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
+		await expect(list).toContainText('Harbor Charts/Harbor Charts 04.pdf');
+		await expect(list).toContainText('LOCKED WITH A PASSWORD · NOT READ');
+		await list.getByRole('button', { name: 'CLOSE' }).click();
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Harbor Charts');
+		// This case's library is its own and new: its chapters are the entries
+		// the tab answers for, from 1 up.
+		const ids = await page.evaluate(async () => {
+			const out: number[] = [];
+			for (let id = 1; id <= 20; id++)
+				if ((await fetch(`/api/entries/${id}/pages`)).ok) out.push(id);
+			return out;
+		});
+		expect(ids).toHaveLength(3);
+		// Each chapter's pages as the server worker serves them, decoded by this
+		// browser: their size, their type, the colour at their middle, and
+		// whether a quarter down and three quarters down are dark.
+		const served = await page.evaluate(async (ids) => {
+			const out: { pages: number[][]; got: (string | number)[][] }[] = [];
+			for (const id of ids) {
+				const m = (await (await fetch(`/api/entries/${id}/pages`)).json()) as {
+					pages: { w: number; h: number }[];
+				};
+				const got: (string | number)[][] = [];
+				for (let i = 0; i < m.pages.length; i++) {
+					const blob = await (await fetch(`/api/entries/${id}/pages/${i}`)).blob();
+					const bitmap = await createImageBitmap(blob);
+					const c = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+					c.drawImage(bitmap, 0, 0);
+					const at = (y: number) => c.getImageData(bitmap.width >> 1, y, 1, 1).data;
+					const [r, g, b] = at(bitmap.height >> 1);
+					const dark = (y: number) => (at(y)[0] < 60 ? 'dark' : 'light');
+					got.push([
+						bitmap.width,
+						bitmap.height,
+						blob.type,
+						r > 150 && g > 150 && b < 120 ? 'yellow' : '',
+						`${dark(bitmap.height >> 2)} ${dark((bitmap.height * 3) >> 2)}`
+					]);
+				}
+				out.push({ pages: m.pages.map((p) => [p.w, p.h]), got });
+			}
+			return out;
+		}, ids);
+		const pictures = served.find((s) => s.pages.length === 3 && s.got[1][0] === 40)!;
+		const mixed = served.find((s) => s.pages.length === 3 && s !== pictures)!;
+		const decoded = served.find((s) => s.pages.length === 2)!;
+		// Every page of the scanned one is its JPEG, as it is.
+		expect(pictures.got.map((g) => g.slice(0, 3))).toEqual([
+			[40, 60, 'image/jpeg'],
+			[40, 60, 'image/jpeg'],
+			[40, 60, 'image/jpeg']
+		]);
+		// The mixed one: its picture as it is, its shapes drawn at two pixels a
+		// point (the yellow block at the middle), and its turned page drawn turned.
+		expect(mixed.pages).toEqual([
+			[40, 60],
+			[400, 600],
+			[600, 400]
+		]);
+		expect(mixed.got[0].slice(0, 3)).toEqual([40, 60, 'image/jpeg']);
+		expect(mixed.got[1][3]).toBe('yellow');
+		for (const [i, size] of [
+			[1, [400, 600]],
+			[2, [600, 400]]
+		] as const) {
+			expect(mixed.got[i].slice(0, 2)).toEqual(size);
+			expect(['image/webp', 'image/png']).toContain(mixed.got[i][2]);
+		}
+		// Pictures pdf.js decodes with its own WebAssembly, carried by the build:
+		// a JPEG 2000 drawn yellow, and a fax drawn black above and white below.
+		expect(decoded.pages).toEqual([
+			[400, 600],
+			[400, 600]
+		]);
+		expect(decoded.got[0][3]).toBe('yellow');
+		expect(decoded.got[1][4]).toBe('dark light');
 		await chapterLink(page).click();
 		await drawn(page);
 	});

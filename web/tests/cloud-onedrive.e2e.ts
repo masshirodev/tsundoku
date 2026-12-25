@@ -218,7 +218,9 @@ test.describe('OneDrive', () => {
 
 		await row(page, 'Books').locator('[data-browse-open]').click();
 		await expect(page.locator('[data-browse-crumbs]')).toContainText('ONEDRIVE / BOOKS');
-		await expect(row(page, 'Tide Charts.pdf')).toContainText('PDF · NOT READ YET');
+		// A PDF is chosen as a CBZ is.
+		await expect(row(page, 'Tide Charts.pdf')).toContainText('PDF · ');
+		await expect(row(page, 'Tide Charts.pdf').locator('[data-browse-check]')).toHaveCount(1);
 		await row(page, 'Harbor Lights').locator('[data-browse-check]').click();
 		await expect(row(page, 'Harbor Lights')).toContainText('FOLDER · 2 FILES');
 		await expect(page.locator('[data-cloud-read]')).toHaveText('READ IT →');

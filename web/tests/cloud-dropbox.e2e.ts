@@ -18,8 +18,10 @@
  * check cell and a 22px box, the 72px foot.
  *
  * Series titles are invented; CBZs come from the zip writer, the CBR from
- * tests/fixtures/formats/rar.ts.
+ * tests/fixtures/formats/rar.ts, the PDF from tests/fixtures/formats/make.ts.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { CLOUD_TEST_ENV } from '../../playwright.web.config';
 import {
@@ -55,7 +57,12 @@ const tree = (): Item[] => [
 			['002.png', png]
 		])
 	},
-	{ id: 'id:pdf', path: '/Comics/Art Book.pdf', bytes: Buffer.from('%PDF-1.4') },
+	{
+		id: 'id:pdf',
+		path: '/Comics/Art Book.pdf',
+		// Written by hand (tests/fixtures/formats/make.ts): three pages, each a JPEG.
+		bytes: readFileSync(join(process.cwd(), 'tests/fixtures/formats/tide-charts.pdf'))
+	},
 	{ id: 'id:pm', path: '/Paper Moon Vol. 1.cbz', bytes: cbz(2) },
 	{ id: 'id:txt', path: '/Notes.txt', bytes: Buffer.from('notes') }
 ];
@@ -262,14 +269,13 @@ test.describe('Dropbox', () => {
 		await expect(page.locator('[data-browse-foot]')).toContainText('NOTHING CHOSEN YET');
 		await expect(page.locator('[data-cloud-read]')).toBeDisabled();
 
-		// OPEN → goes in; the CBR is chosen as a CBZ is, and the PDF shows, dimmed
-		// and named, with nothing to tick.
+		// OPEN → goes in; the CBR and the PDF are chosen as a CBZ is.
 		await row(page, 'Comics').locator('[data-browse-open]').click();
 		await expect(page.locator('[data-browse-crumbs]')).toContainText('DROPBOX / COMICS');
 		await expect(row(page, 'Old Scan.cbr')).toContainText('CBR · ');
 		await expect(row(page, 'Old Scan.cbr').locator('[data-browse-check]')).toHaveCount(1);
-		await expect(row(page, 'Art Book.pdf')).toContainText('PDF · NOT READ YET');
-		await expect(row(page, 'Art Book.pdf').locator('[data-browse-check]')).toHaveCount(0);
+		await expect(row(page, 'Art Book.pdf')).toContainText('PDF · ');
+		await expect(row(page, 'Art Book.pdf').locator('[data-browse-check]')).toHaveCount(1);
 
 		// A folder chosen is listed whole at once: its row and the foot say what it holds.
 		await row(page, 'Harbor Lights').locator('[data-browse-check]').click();
@@ -290,9 +296,10 @@ test.describe('Dropbox', () => {
 		// ↑ UP twice, a file chosen on its own beside the folder at each level.
 		await page.locator('[data-browse-up]').click();
 		await row(page, 'Old Scan.cbr').locator('[data-browse-check]').click();
+		await row(page, 'Art Book.pdf').locator('[data-browse-check]').click();
 		await page.locator('[data-browse-up]').click();
 		await row(page, 'Paper Moon Vol. 1.cbz').locator('[data-browse-check]').click();
-		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 2 FILES · ');
+		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 3 FILES · ');
 		await expect(page.locator('[data-cloud-read]')).toHaveText('READ THEM →');
 
 		// The choice is kept in this browser: a later visit shows it again.
@@ -302,7 +309,7 @@ test.describe('Dropbox', () => {
 			'aria-pressed',
 			'true'
 		);
-		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 2 FILES · ');
+		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 3 FILES · ');
 
 		await expect(page.locator('[data-way="cloud"]')).toHaveAttribute('aria-checked', 'true');
 		await page.locator('[data-cloud-read]').click();
@@ -315,10 +322,11 @@ test.describe('Dropbox', () => {
 		expect(d.reads.every((r) => r.range !== null)).toBe(true);
 		expect(d.reads.every((r) => r.token === 'Bearer e2e-dropbox-token')).toBe(true);
 		expect(new Set(d.reads.map((r) => r.id))).toEqual(
-			new Set(['id:h1', 'id:h2', 'id:pm', 'id:cbr'])
+			new Set(['id:h1', 'id:h2', 'id:pm', 'id:cbr', 'id:pdf'])
 		);
 
-		// The three series are in the library; a chapter downloads once, then draws.
+		// The four series are in the library; a chapter downloads once, then draws.
+		await openSeries(page, 'Art Book');
 		await openSeries(page, 'Old Scan');
 		await openSeries(page, 'Paper Moon');
 		await openSeries(page, 'Harbor Lights');

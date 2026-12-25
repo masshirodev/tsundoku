@@ -17,8 +17,9 @@ import { SAMPLE_PREFIX, samplePage, sampleSize } from './sample.ts';
  * - `entry_pages` rows: a folder of loose images in a stored order (Hentoid,
  *   where one folder can hold several entries);
  * - a ZIP (`.cbz`, `.zip`): its images, in Mihon's natural order;
- * - a RAR (`.cbr`), a 7z (`.cb7`) or a tar (`.cbt`): unpacked once to a cache
- *   and read as a folder (archive/comic.ts). Each of these is told by how the
+ * - a RAR (`.cbr`), a 7z (`.cb7`), a tar (`.cbt`) or a PDF: unpacked once to
+ *   a cache and read as a folder (archive/comic.ts; a PDF's pages are its
+ *   pictures taken as they are, or drawn). Each of these is told by how the
  *   file starts, whichever of those it is called (archive/format.ts);
  * - a folder: its images, naturally sorted (Mihon without "save as CBZ");
  * - a `sample:` series: generated pages for the seed library.
@@ -48,7 +49,7 @@ type Source =
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;
 /** The names an importer takes as a comic's file (comics.ts, folder-plan.ts' `isArchive`); an EPUB is a ZIP too, and not one. */
-const COMIC_FILE = /\.(cbz|zip|cbr|rar|cb7|7z|cbt)$/i;
+const COMIC_FILE = /\.(cbz|zip|cbr|rar|cb7|7z|cbt|pdf)$/i;
 const natural = (a: string, b: string) =>
 	a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
 

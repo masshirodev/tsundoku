@@ -16,7 +16,7 @@ import {
 } from '../../import/folder-plan.ts';
 import { ComicError } from '../archive/cache.ts';
 import { comicContents, isPacked } from '../archive/comic.ts';
-import { formatOfFile } from '../archive/format.ts';
+import { formatOfFile, type FileFormat } from '../archive/format.ts';
 import { planMihon, type DownloadedSeries } from '../../import/mihon-plan.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
 import { hentoidRoot } from './hentoid.ts';
@@ -41,13 +41,13 @@ import { pickedRecord, recordPickedScan, restoreRemembered } from './picked.ts';
  *    BACKUP does, from the file picked there (doc/IMPORT-BACKUP.md).
  * 3. EPUBs, at any depth outside those.
  * 4. The plain folder of comics: whatever is left. A folder holding CBZs,
- *    CBRs, 7z or tar files, or folders of images, is a series; one holding only
+ *    CBRs, 7z, tar or PDF files, or folders of images, is a series; one holding only
  *    folders is looked into; loose files at the top group into series
  *    (`groupLoose`).
  *
- * A file none of them reads is NOT READ, named with why: a PDF, an archive
- * that ends early, is locked or is too large, a comic left under `Mihon/`
- * outside its downloads. Pictures and text outside a chapter are neither read
+ * A file none of them reads is NOT READ, named with why: an archive that
+ * ends early, a PDF that doesn't open whole, either locked or too large, a
+ * comic left under `Mihon/` outside its downloads. Pictures and text outside a chapter are neither read
  * nor listed: they were never comics.
  */
 
@@ -78,15 +78,23 @@ export type PickedReport = { notRead: NotRead[]; files: number };
 
 type Progress = (p: { bytes: number; failed: boolean }) => void;
 
-/** Why the scan names an archive that doesn't open: what the decoder said, else that it ends early. */
-const refusedWhy = (e: unknown): NotReadWhy =>
-	e instanceof ComicError && (e.why === 'locked' || e.why === 'large') ? e.why : 'broken';
+/**
+ * Why the scan names a chapter file that doesn't open: what its reader said,
+ * else that it ends early, or for a PDF (by its bytes, or by its name when
+ * its bytes are nothing) that it doesn't open whole, since it is no archive.
+ * A page only a canvas draws (`pictures`) never stops a tab, which draws it.
+ */
+const refusedWhy = (e: unknown, name: string, format: FileFormat | null): NotReadWhy => {
+	if (e instanceof ComicError && (e.why === 'locked' || e.why === 'large')) return e.why;
+	if (e instanceof ComicError && e.why === 'pictures') return 'pdf';
+	return format === 'pdf' || (format === null && /\.pdf$/i.test(name)) ? 'damaged' : 'broken';
+};
 
 /**
  * One chapter: an archive (its pages and ComicInfo.xml) or a folder of
  * images. Its bytes decide how an archive is read (src/lib/server/archive/):
- * a ZIP here, a RAR, a 7z or a tar as archive/comic.ts reads it, whatever it
- * is called. One that
+ * a ZIP here, a RAR, a 7z, a tar or a PDF as archive/comic.ts reads it,
+ * whatever it is called. One that
  * does not open is NOT READ, never skipped.
  */
 async function readChapter(
@@ -95,6 +103,7 @@ async function readChapter(
 	report: PickedReport,
 	progress: Progress
 ): Promise<FolderChapter | null> {
+	let format: FileFormat | null = null;
 	try {
 		if (file.dir) {
 			const names = (await readdir(file.path)).sort();
@@ -106,7 +115,7 @@ async function readChapter(
 			report.files += 1;
 			return { file: file.name, bytes, pages: names.filter((n) => IMAGE.test(n)).length, info };
 		}
-		const format = await formatOfFile(file.path);
+		format = await formatOfFile(file.path);
 		if (isPacked(format)) {
 			const got = await comicContents(file.path, format);
 			progress({ bytes: file.size, failed: false });
@@ -130,7 +139,7 @@ async function readChapter(
 		return out;
 	} catch (e) {
 		progress({ bytes: 0, failed: true });
-		report.notRead.push({ path: relative(root, file.path), why: refusedWhy(e) });
+		report.notRead.push({ path: relative(root, file.path), why: refusedWhy(e, file.name, format) });
 		return null;
 	}
 }
@@ -351,8 +360,8 @@ export function pickedSources(
 		plan: async (progress, now) => {
 			const series = await plainSeries(root, root, folder, claimed, report, progress, now);
 			// What Mihon's folder holds and no importer here reads: its backup
-			// (IMPORT A BACKUP's), any PDF in it, and a comic in a format read
-			// elsewhere (a CBR, a 7z, a tar) outside its downloads.
+			// (IMPORT A BACKUP's), and a comic in a format read elsewhere (a CBR, a
+			// 7z, a tar, a PDF) outside its downloads.
 			try {
 				await notReadUnder(mihonDir, root, report, sourceDirs);
 			} catch {

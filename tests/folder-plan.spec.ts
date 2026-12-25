@@ -152,9 +152,10 @@ describe('a series of a plain folder', () => {
 
 describe('files the scan does not read', () => {
 	it('are named by why, and a comic or a picture is not one of them', () => {
-		expect(notReadByName('artbook.pdf')).toBe('pdf');
 		expect(notReadByName('app.mihon_2026-01-01_00-00.tachibk')).toBe('backup');
 		for (const read of [
+			'artbook.pdf',
+			'Vol 2.PDF',
 			'1.cbz',
 			'1.zip',
 			'Vol 1.cbr',
@@ -170,14 +171,14 @@ describe('files the scan does not read', () => {
 			expect(notReadByName(read)).toBeNull();
 	});
 
-	it('a CBR, a 7z and a tar are chapters, as a CBZ is, and named under Mihon/ where nothing reads', () => {
-		for (const name of ['1.cbz', '1.ZIP', '1.cbr', '1.RAR', '1.cb7', '1.7z', '1.cbt'])
+	it('a CBR, a 7z, a tar and a PDF are chapters, as a CBZ is, and named under Mihon/ where nothing reads', () => {
+		for (const name of ['1.cbz', '1.ZIP', '1.cbr', '1.RAR', '1.cb7', '1.7z', '1.cbt', '1.pdf'])
 			expect([name, isArchive(name), outsideWhy(name)]).toEqual([
 				name,
 				true,
 				/cbz|zip/i.test(name) ? null : 'outside'
 			]);
-		for (const name of ['1.pdf', '1.epub', '1.tar', '1.png'])
+		for (const name of ['1.epub', '1.tar', '1.png'])
 			expect([name, isArchive(name), outsideWhy(name)]).toEqual([name, false, null]);
 	});
 

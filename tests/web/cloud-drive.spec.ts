@@ -153,18 +153,23 @@ describe('the files under /cloud/drive', () => {
 
 	it('sums Drive-Back by folder, the loose files last, and names what isn’t read', () => {
 		const s = pickSummary(
-			[...picks, file('p1', 'Art book.pdf', 'pA', 40), folder('pE', 'Empty one')],
+			[
+				...picks,
+				file('p1', 'Art book.pdf', 'pA', 40),
+				file('p2', 'app.mihon.tachibk', 'pA', 5),
+				folder('pE', 'Empty one')
+			],
 			{}
 		);
-		// The CBR reads, and is counted as one; the PDF is named.
+		// The CBR and the PDF read, each counted as what it is; the backup is named.
 		expect(s.groups).toEqual([
-			{ folder: 'Series A', files: 3, bytes: 230, formats: { CBZ: 2, CBR: 1 }, notRead: 0 },
+			{ folder: 'Series A', files: 4, bytes: 270, formats: { CBZ: 2, CBR: 1, PDF: 1 }, notRead: 0 },
 			{ folder: null, files: 2, bytes: 120, formats: { EPUB: 1, CBZ: 1 }, notRead: 0 }
 		]);
 		expect(s.empty).toEqual([{ id: 'pE', name: 'Empty one' }]);
-		expect(s.notRead).toEqual({ pdf: 1 });
-		expect(s.files).toBe(5);
-		expect(s.bytes).toBe(350);
+		expect(s.notRead).toEqual({ backup: 1 });
+		expect(s.files).toBe(6);
+		expect(s.bytes).toBe(390);
 	});
 
 	it('counts a CBR, a 7z and a tar as what they are, never as a CBZ, and reads them', () => {

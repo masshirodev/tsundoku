@@ -20,6 +20,7 @@ import {
 	type FolderAnswer
 } from '$lib/web/folder-view';
 import { wayHere } from '$lib/web/folder';
+import type { NotReadWhy } from '$lib/import/folder-plan';
 import { MOUNT_ROOT as WEB_MOUNT_ROOT } from '../../web/mount.js';
 
 const record = {
@@ -125,12 +126,27 @@ describe('the scan’s end and NOT READ', () => {
 	});
 
 	it('has a word for every why, those only a stored list still holds included', () => {
-		const every = ['cbr', 'pdf', 'cb7', 'broken', 'locked', 'large', 'backup', 'outside'] as const;
+		// Every value of the type: one missing here doesn't compile.
+		const all: Record<NotReadWhy, true> = {
+			cbr: true,
+			pdf: true,
+			cb7: true,
+			broken: true,
+			damaged: true,
+			locked: true,
+			large: true,
+			backup: true,
+			outside: true
+		};
+		const every = Object.keys(all) as NotReadWhy[];
 		const words = every.map((why) => whyLine(why));
 		expect(new Set(words).size).toBe(every.length);
-		// A CBR or a 7z an earlier scan stored as not read is read at the next one.
+		// A CBR, a 7z or a PDF an earlier scan stored as not read is read at the next one.
 		expect(whyLine('cbr')).toBe('CBR · READ FROM THE NEXT RESCAN');
 		expect(whyLine('cb7')).toBe('7Z · READ FROM THE NEXT RESCAN');
+		expect(whyLine('pdf')).toBe('PDF · READ FROM THE NEXT RESCAN');
+		// A PDF is no archive: one that doesn't open says so in its own words.
+		expect(whyLine('damaged')).toBe('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
 	});
 
 	it('SETTINGS’ FOLDER row says how this browser reads it', () => {

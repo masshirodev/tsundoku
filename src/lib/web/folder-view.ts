@@ -143,6 +143,7 @@ export function whyLine(why: NotReadWhy): string {
 		pdf: m.folder_why_pdf,
 		cb7: m.folder_why_cb7,
 		broken: m.folder_why_broken,
+		damaged: m.folder_why_damaged,
 		locked: m.folder_why_locked,
 		large: m.folder_why_large,
 		backup: m.folder_why_backup,

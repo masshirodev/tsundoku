@@ -16,8 +16,8 @@ the designer's four defaults on 2026-11-27:
    fits.
 2. A plain folder of comics (a folder per series, CBZ files or image folders
    inside) is read everywhere. CBR and PDF are not read yet: they are listed by
-   name as NOT READ YET. (A CBR, a 7z and a tar read since, as a CBZ does:
-   "NOT READ", below.)
+   name as NOT READ YET. (A CBR, a 7z, a tar and a PDF read since, as a CBZ
+   does: "NOT READ", below.)
 3. Downloads into the same folder: not now. The mount is read-only.
 4. Phones and tablets pick files, which are copied in; each says a whole
    folder works on a computer.
@@ -181,10 +181,10 @@ All but Hentoid's source are named `Folder`: they share the folder's one root
 ### NOT READ
 
 Every file the scan meets and does not read is named, with why, never skipped
-silently: a PDF (`· NOT READ YET`), an archive that is not whole or
-doesn't open (`THE ARCHIVE ENDS EARLY · COPY IT AGAIN`), one locked with a
-password (`LOCKED WITH A PASSWORD`), one past the limits of pages, bytes or
-time (`TOO LARGE TO OPEN`), a Mihon backup, and a CBR, a 7z or a tar under
+silently: an archive that is not whole or doesn't open (`THE ARCHIVE ENDS
+EARLY · COPY IT AGAIN`), a PDF that doesn't (`THE PDF DOESN’T OPEN WHOLE ·
+COPY IT AGAIN`), one locked with a password (`LOCKED WITH A PASSWORD`), one
+past the limits of pages, bytes or time (`TOO LARGE TO OPEN`), a Mihon backup, and a CBR, a 7z or a tar under
 `Mihon/` outside its downloads. Pictures and text outside a chapter are neither read
 nor listed: they were never comics. The list is tried again at each RESCAN.
 
@@ -197,10 +197,15 @@ file system, [`WEB-EDITION.md`](WEB-EDITION.md)), in slices that leave the
 screens answering. A tab keeps at most 1 GB of comics unpacked there, a
 quarter of a computer's.
 
+A PDF is read the same way ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A
+PDF"): a page that is one JPEG is kept as that JPEG, and every other page is
+drawn by pdf.js in the server worker, all of them the first time the PDF is
+opened.
+
 **A list stored by an earlier scan keeps its words.** A NOT READ list is kept
-with the folder's record, and a CBR or a 7z an earlier scan named is still on
-it, as `CBR · READ FROM THE NEXT RESCAN` or `7Z · READ FROM THE NEXT RESCAN`,
-until RESCAN reads it; every why a list
+with the folder's record, and a CBR, a 7z or a PDF an earlier scan named is
+still on it, as `CBR · READ FROM THE NEXT RESCAN`, `7Z · READ FROM THE NEXT
+RESCAN` or `PDF · READ FROM THE NEXT RESCAN`, until RESCAN reads it; every why a list
 was ever stored with keeps a line (`whyLine`, `src/lib/web/folder-view.ts`).
 
 ## The screens
@@ -327,7 +332,6 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 
 ## What is not here yet
 
-- **PDF** is named, not read (decision 2).
 - **Video files** (an MP4, an MKV) are neither read nor named: the scan
   builds a Mihon source and an EPUB source (`pickedSources`,
   `src/lib/server/import/folder.ts`) and no anime one, and NOT READ's names
