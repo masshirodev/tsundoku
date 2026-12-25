@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { devices, type Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
-import { expect, test } from './fixtures';
+import { expect, test, waitsForHydration } from './fixtures';
 import { resetEngine, SOURCES } from './browse-world';
 import { freePort } from './helpers/tag-world';
 
@@ -126,8 +126,11 @@ for (const v of VIEWPORTS)
 			page,
 			context
 		}) => {
-			// A new tab: no history behind it.
-			const tab = await context.newPage();
+			// A new tab: no history behind it. The fixtures wrap only `page`, so
+			// without the wrap this tab's `goto` returns at `load`, before
+			// hydration, and the ← is the server's plain link: clicked then, it
+			// loads the list as a new document, pushed on top.
+			const tab = waitsForHydration(await context.newPage());
 			await tab.goto(fromList);
 			await expect(tab.getByRole('link', { name: 'Back to EXTENSIONS' })).toHaveAttribute(
 				'href',

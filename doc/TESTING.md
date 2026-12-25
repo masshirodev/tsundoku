@@ -1192,13 +1192,21 @@ mid-step in a case that passes alone. So:
   test's budget, not with `toHaveURL`, which has expect's 5 s: the URL moves
   only once the next screen's data has loaded.
 
-- **A page from a context of the spec's own waits for nothing.** The fixtures'
-  `goto` waits for hydration only on the `page` they give; a page from
+- **A page the fixtures did not give waits for nothing.** The fixtures' `goto`
+  waits for hydration only on the `page` they give; a page from
   `browser.newContext()` (a hook's, a second device's) has Playwright's own
-  `goto`, so call `hydrated(page)` after it before the first tap. Without it the
-  Works frame hooks pressed SELECT before hydration, nothing happened, and the
-  hook waited for GROUP until its budget ran out; with the app's scripts held
-  back 2.5 s it failed every time. The same holds for a file whose `test` is
+  `goto`, and so does a second tab of the fixtures' own context
+  (`context.newPage()`). Wrap such a page as it is made,
+  `waitsForHydration(await context.newPage())` from `./fixtures`, and it has
+  every wait the fixture's page has; or call `hydrated(page)` after its `goto`
+  before the first tap. Without it the Works frame hooks pressed SELECT before
+  hydration, nothing happened, and the hook waited for GROUP until its budget
+  ran out; with the app's scripts held back 2.5 s it failed every time. A
+  server-drawn ← clicked that early is a plain link: `browse-settings-back`'s
+  new-tab case clicked its `use:backLink` ← before it was attached, the list
+  loaded as a new document pushed on top of SETTINGS, and the case read a later
+  history entry than the one it started on, red 19 of 20 at rest by title
+  before its tab was wrapped. The same holds for a file whose `test` is
   `@playwright/test`'s (`series-lists-frame`'s `openByTitle`: a server-drawn
   tile is a `<button>`, there before its handler).
 - **A passing state read from outside the page can be gone before the read.**
