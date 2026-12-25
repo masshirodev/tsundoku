@@ -48,7 +48,7 @@ type Source =
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;
 /** The names an importer takes as a comic's file (comics.ts, folder-plan.ts' `isArchive`); an EPUB is a ZIP too, and not one. */
-const COMIC_FILE = /\.(cbz|zip|cbr|cb7|7z|cbt)$/i;
+const COMIC_FILE = /\.(cbz|zip|cbr|rar|cb7|7z|cbt)$/i;
 const natural = (a: string, b: string) =>
 	a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
 

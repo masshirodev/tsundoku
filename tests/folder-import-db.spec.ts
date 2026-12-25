@@ -18,6 +18,7 @@ const { readFacts, saveSeries } = await import('$lib/server/series-edit');
 const { openedWith } = await import('$lib/library/series-edit');
 const { runImport } = await import('$lib/server/import');
 const { pickedSources } = await import('$lib/server/import/folder');
+const { manifest } = await import('$lib/server/pages');
 const { choosePicked, pickedRecord, recordPickedScan, removePicked } =
 	await import('$lib/server/import/picked');
 const { zip } = await import('./helpers/zip-writer');
@@ -176,6 +177,7 @@ describe('a plain folder of comics', () => {
 			writeFileSync(at('Kiln Road', 'Kiln Road 01.cbr'), rar(3));
 			writeFileSync(at('Kiln Road', 'Kiln Road 02.cbz'), rar(2));
 			writeFileSync(at('Kiln Road', 'Kiln Road 03.cbr'), cutRar());
+			writeFileSync(at('Kiln Road', 'Kiln Road 04.rar'), rar(4));
 		});
 		process.env.BSDTAR = join(base, 'no such program');
 		try {
@@ -183,9 +185,17 @@ describe('a plain folder of comics', () => {
 			const road = seriesOf('folder:Decoded/Kiln Road')!;
 			expect(entriesOf(road.id).map((e) => [e.file, e.page_count])).toEqual([
 				['Kiln Road 01.cbr', 3],
-				['Kiln Road 02.cbz', 2]
+				['Kiln Road 02.cbz', 2],
+				['Kiln Road 04.rar', 4]
 			]);
 			expect(report.notRead).toEqual([{ path: 'Kiln Road/Kiln Road 03.cbr', why: 'broken' }]);
+			// Its pages are served by whatever name it was read under.
+			const ids = db()
+				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position`)
+				.pluck()
+				.all(road.id) as number[];
+			for (const [i, n] of [3, 2, 4].entries())
+				expect((await manifest(ids[i], true))?.pages.length).toBe(n);
 		} finally {
 			delete process.env.BSDTAR;
 		}
