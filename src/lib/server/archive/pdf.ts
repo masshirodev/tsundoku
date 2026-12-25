@@ -772,6 +772,9 @@ export function jpegOrientation(head: Uint8Array): number | null {
 
 /** The Orientation in a TIFF structure's first directory, 1 when it has none, null when it can't be read. */
 function exifOrientation(tiff: Uint8Array): number | null {
+	// The byte order and the first directory's offset: a block cut shorter
+	// can't be followed, and DataView would throw past its end.
+	if (tiff.length < 8) return null;
 	const order = latin1(tiff.subarray(0, 4));
 	const little = order === 'II*\0';
 	if (!little && order !== 'MM\0*') return null;

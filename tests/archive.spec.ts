@@ -365,6 +365,18 @@ describe('a PDF, by the picture rule', async () => {
 		const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0xff, 0xfd]), body]);
 		return Buffer.concat([red.subarray(0, p), app1, red.subarray(p)]);
 	})();
+	/**
+	 * `red` with an `Exif` block before its scan whose TIFF holds its byte
+	 * order (`II*\0` or `MM\0*`) and two bytes more, too short for the offset
+	 * of its first directory.
+	 */
+	const shortExif = (order: string) => {
+		let p = 2;
+		while (!(red[p] === 0xff && red[p + 1] === 0xda)) p += 2 + red.readUInt16BE(p + 2);
+		const body = Buffer.from(`Exif\0\0${order}\0\0`, 'latin1');
+		const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0, body.length + 2]), body]);
+		return Buffer.concat([red.subarray(0, p), app1, red.subarray(p)]);
+	};
 	/** The rest of a JPEG picture's dictionary, as `writePdf` writes it for `jpeg`. */
 	const rgb = '/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode';
 	const grey = await sharp({ create: { width: 200, height: 300, channels: 3, background: '#888' } })
@@ -464,6 +476,8 @@ describe('a PDF, by the picture rule', async () => {
 			['/DecodeParms', { jpeg: red, image: '/DecodeParms << /ColorTransform 0 >>' }],
 			['an EXIF orientation that turns it', { jpeg: await oriented(6) }],
 			['an EXIF block that runs past what is read', { jpeg: longExif }],
+			['an EXIF block cut short, little-endian', { jpeg: shortExif('II*\0') }],
+			['an EXIF block cut short, big-endian', { jpeg: shortExif('MM\0*') }],
 			['a CMYK JPEG', { jpeg: await jpeg('#a33', 4) }],
 			['a CMYK JPEG called RGB', { jpeg: await jpeg('#a33', 4), colorSpace: '/DeviceRGB' }],
 			['colours by an index', { jpeg: red, colorSpace: '[/Indexed /DeviceRGB 0 <000000>]' }],
@@ -493,11 +507,15 @@ describe('a PDF, by the picture rule', async () => {
 			await whys([
 				{ jpeg: red, image: '/DecodeParms << /ColorTransform 0 >>' },
 				{ jpeg: await oriented(6) },
-				{ jpeg: longExif }
+				{ jpeg: longExif },
+				{ jpeg: shortExif('II*\0') },
+				{ jpeg: shortExif('MM\0*') }
 			])
 		).toEqual([
 			'JPEG decode parameters',
 			'a JPEG its EXIF turns',
+			'a JPEG whose orientation this can’t tell',
+			'a JPEG whose orientation this can’t tell',
 			'a JPEG whose orientation this can’t tell'
 		]);
 	});
