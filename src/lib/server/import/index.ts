@@ -725,24 +725,23 @@ async function run(
 					}))
 				};
 			});
-			/**
-			 * Several series in one commit, each whole with its place in the count or not
-			 * there at all. A commit is what is slow in a tab (doc/IMPORT-BACKUP.md, "How
-			 * long it takes"). One that throws leaves those before it written. Nothing is
-			 * awaited here, or another request's writes would join it.
-			 */
-			/**
-			 * The counts are bumped as each series is written, so the band's flush inside the
-			 * commit is right the moment it lands, with no commit of its own (a commit is the
-			 * slow part in a tab). What the drop lines and the source's `committed` say waits
-			 * for the commit to return.
-			 */
+			/** Where a batch stopped, what threw, and what it wrote and dropped, for after its commit. */
 			type Batch = {
 				next: number;
 				threw: unknown[];
 				wrote: { series: PlannedSeries; created: boolean }[];
 				dropped: Dropped[];
 			};
+			/**
+			 * Several series in one commit, each whole with its place in the count or not
+			 * there at all. A commit is what is slow in a tab (doc/IMPORT-BACKUP.md, "How
+			 * long it takes"). One that throws leaves those before it written. Nothing is
+			 * awaited here, or another request's writes would join it.
+			 *
+			 * The counts are bumped as each series is written, so the band's flush inside the
+			 * commit is right the moment it lands, with no commit of its own. What the drop
+			 * lines and the source's `committed` say waits for the commit to return.
+			 */
 			const writeSome = db.transaction((from: number): Batch => {
 				const since = Date.now();
 				const batch: Batch = { next: from, threw: [], wrote: [], dropped: [] };
