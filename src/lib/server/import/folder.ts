@@ -41,12 +41,12 @@ import { pickedRecord, recordPickedScan, restoreRemembered } from './picked.ts';
  *    BACKUP does, from the file picked there (doc/IMPORT-BACKUP.md).
  * 3. EPUBs, at any depth outside those.
  * 4. The plain folder of comics: whatever is left. A folder holding CBZs,
- *    7z or tar files, or folders of images, is a series; one holding only
+ *    CBRs, 7z or tar files, or folders of images, is a series; one holding only
  *    folders is looked into; loose files at the top group into series
  *    (`groupLoose`).
  *
- * A file none of them reads is NOT READ, named with why: a CBR or a PDF, an
- * archive that ends early, is locked or is too large, a 7z left under `Mihon/`
+ * A file none of them reads is NOT READ, named with why: a PDF, an archive
+ * that ends early, is locked or is too large, a comic left under `Mihon/`
  * outside its downloads. Pictures and text outside a chapter are neither read
  * nor listed: they were never comics.
  */
@@ -85,7 +85,8 @@ const refusedWhy = (e: unknown): NotReadWhy =>
 /**
  * One chapter: an archive (its pages and ComicInfo.xml) or a folder of
  * images. Its bytes decide how an archive is read (src/lib/server/archive/):
- * a ZIP here, a 7z or a tar by the decoder, whatever it is called. One that
+ * a ZIP here, a RAR, a 7z or a tar as archive/comic.ts reads it, whatever it
+ * is called. One that
  * does not open is NOT READ, never skipped.
  */
 async function readChapter(
@@ -106,7 +107,7 @@ async function readChapter(
 			return { file: file.name, bytes, pages: names.filter((n) => IMAGE.test(n)).length, info };
 		}
 		const format = await formatOfFile(file.path);
-		if (isPacked(format) && format !== 'rar') {
+		if (isPacked(format)) {
 			const got = await comicContents(file.path, format);
 			progress({ bytes: file.size, failed: false });
 			report.files += 1;
@@ -350,8 +351,8 @@ export function pickedSources(
 		plan: async (progress, now) => {
 			const series = await plainSeries(root, root, folder, claimed, report, progress, now);
 			// What Mihon's folder holds and no importer here reads: its backup
-			// (IMPORT A BACKUP's), any CBR or PDF in it, and a 7z or a tar outside
-			// its downloads.
+			// (IMPORT A BACKUP's), any PDF in it, and a comic in a format read
+			// elsewhere (a CBR, a 7z, a tar) outside its downloads.
 			try {
 				await notReadUnder(mihonDir, root, report, sourceDirs);
 			} catch {

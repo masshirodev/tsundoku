@@ -261,9 +261,10 @@ its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
 - **Part one, YOUR FILES**, is one step: **01 Open a folder** on a computer,
   **Open your own files** on a phone or tablet (by CSS: a coarse pointer and no
   hover). Its body is `OpenFolder.svelte`: what a folder can hold (a folder
-  per series with CBZ, 7Z or CBT files or folders of images inside, Mihon's
-  downloads, Hentoid's folder, EPUB at any depth: READ; CBR · PDF: NOT YET ·
-  LISTED, NOT READ), or on a phone WHAT OPENS (CBZ · 7Z · CBT, EPUB: READ),
+  per series with CBZ, CBR, 7Z or CBT files or folders of images inside,
+  Mihon's downloads, Hentoid's folder, EPUB at any depth: READ; PDF: NOT YET ·
+  LISTED, NOT READ), or on a phone WHAT OPENS (CBZ · CBR · 7Z · CBT, EPUB:
+  READ),
   that nothing is uploaded, and the
   one press, OPEN A FOLDER → or OPEN FILES →. Beside it, when the build
   offers a cloud service, **From your cloud storage** (`CloudStart.svelte`):

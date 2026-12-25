@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { rar5 as rar } from './fixtures/formats/rar';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 const dir = mkdtempSync(join(tmpdir(), 'tsundoku-rar-'));
@@ -21,49 +21,11 @@ const { comicCache, ComicError, countPages, isRar, LIMITS, NoTool, unpacked } =
 	await import('$lib/server/rar');
 
 /**
- * A CBR read through bsdtar (doc/IMPORT-FORMATS.md, "Loose comics"). The archives are written by hand here,
- * of made-up bytes: no tool on this machine makes a RAR, and no real comic is committed.
+ * A CBR read through bsdtar (doc/IMPORT-FORMATS.md, "Loose comics"). The archives are written by hand
+ * (tests/fixtures/formats/rar.ts), of made-up bytes: no tool on this machine makes a RAR, and no real
+ * comic is committed.
  */
 const there = spawnSync('bsdtar', ['--version']).status === 0;
-/** A number as RAR 5 writes it: seven bits a byte, the lowest first. */
-const vint = (n: number): number[] =>
-	n < 0x80 ? [n] : [(n & 0x7f) | 0x80, ...vint(Math.floor(n / 128))];
-const le32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
-/** A RAR 5 of stored members, by hand: nothing here can make one (doc/IMPORT-FORMATS.md, "Loose comics"). */
-const rar = (members: [name: string, data: Uint8Array][]): Buffer => {
-	const block = (type: number, body: number[], data?: Uint8Array) => {
-		const head = [
-			...vint(type),
-			...vint(data ? 2 : 0),
-			...(data ? vint(data.length) : []),
-			...body
-		];
-		const sized = Buffer.from([...vint(head.length), ...head]);
-		return Buffer.concat([Buffer.from(le32(crc32(sized))), sized, data ?? Buffer.alloc(0)]);
-	};
-	return Buffer.concat([
-		Buffer.from('Rar!\x1a\x07\x01\x00', 'latin1'),
-		block(1, vint(0)),
-		...members.map(([name, data]) => {
-			const n = Buffer.from(name);
-			return block(
-				2,
-				[
-					...vint(4),
-					...vint(data.length),
-					...vint(0o100644),
-					...le32(crc32(data)),
-					...vint(0),
-					...vint(1),
-					...vint(n.length),
-					...n
-				],
-				data
-			);
-		}),
-		block(5, vint(0))
-	]);
-};
 
 const limits = { ...LIMITS };
 let n = 0;

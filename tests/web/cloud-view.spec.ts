@@ -269,11 +269,13 @@ describe('the browse screen’s words', () => {
 
 	it('says a file’s kind and size, or why it isn’t read', () => {
 		expect(browseDetail(e('v01.cbz', { size: 64e6 }))).toBe('CBZ · 64 MB');
-		expect(browseDetail(e('old.cbr'))).toBe('CBR · NOT READ YET');
+		expect(browseDetail(e('old.pdf'))).toBe('PDF · NOT READ YET');
 		expect(choosable(e('v01.epub'))).toBe(true);
 		expect(choosable(e('old.pdf'))).toBe(false);
-		// A 7z and a tar read as a CBZ does: chosen, and said by their own name.
-		for (const name of ['v02.cb7', 'v03.7z', 'v04.cbt']) expect(choosable(e(name))).toBe(true);
+		// A CBR, a 7z and a tar read as a CBZ does: chosen, and said by their own name.
+		for (const name of ['old.cbr', 'old.RAR', 'v02.cb7', 'v03.7z', 'v04.cbt'])
+			expect(choosable(e(name))).toBe(true);
+		expect(browseDetail(e('old.cbr', { size: 30e6 }))).toBe('CBR · 30 MB');
 		expect(browseDetail(e('v02.cb7', { size: 64e6 }))).toBe('CB7 · 64 MB');
 		expect(choosable(e('Any', { folder: true }))).toBe(true);
 	});

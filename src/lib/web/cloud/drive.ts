@@ -101,7 +101,7 @@ export type PickGroup = {
 	folder: string | null;
 	files: number;
 	bytes: number;
-	/** Its files by what they are, as a line names them: `CBZ` (a ZIP of pages is one), `7Z`, `CBT`, `EPUB`. */
+	/** Its files by what they are, as a line names them: `CBZ` (a ZIP of pages is one), `CBR` (a RAR too), `7Z`, `CBT`, `EPUB`. */
 	formats: Partial<Record<string, number>>;
 	notRead: number;
 };
@@ -110,7 +110,8 @@ export type PickGroup = {
 const formatWord = (name: string): string => {
 	const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
 	return (
-		({ zip: 'CBZ', cb7: '7Z', '7z': '7Z' } as Record<string, string>)[ext] ?? ext.toUpperCase()
+		({ zip: 'CBZ', rar: 'CBR', cb7: '7Z', '7z': '7Z' } as Record<string, string>)[ext] ??
+		ext.toUpperCase()
 	);
 };
 

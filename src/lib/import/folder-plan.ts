@@ -58,17 +58,17 @@ export type NotRead = { path: string; why: NotReadWhy };
 
 /** A file the importers do not read yet, by its extension; null for one they do or never will (a picture, a text file). */
 export function notReadByName(name: string): NotReadWhy | null {
-	if (/\.(cbr|rar)$/i.test(name)) return 'cbr';
 	if (/\.pdf$/i.test(name)) return 'pdf';
 	if (/\.(tachibk|proto\.gz)$/i.test(name)) return 'backup';
 	return null;
 }
 
 /**
- * What a chapter file is: a CBZ or a ZIP of pages, a 7z (`.cb7`, `.7z`) or a
- * tar (`.cbt`). Its bytes decide how it is read (src/lib/server/archive/).
+ * What a chapter file is: a CBZ or a ZIP of pages, a CBR or a RAR, a 7z
+ * (`.cb7`, `.7z`) or a tar (`.cbt`). Its bytes decide how it is read
+ * (src/lib/server/archive/).
  */
-export const isArchive = (name: string): boolean => /\.(cbz|zip|cb7|7z|cbt)$/i.test(name);
+export const isArchive = (name: string): boolean => /\.(cbz|zip|cbr|rar|cb7|7z|cbt)$/i.test(name);
 
 /**
  * A comic under `Mihon/` outside its downloads, which no importer of a folder
@@ -76,7 +76,7 @@ export const isArchive = (name: string): boolean => /\.(cbz|zip|cb7|7z|cbt)$/i.t
  * elsewhere doesn't make it vanish here. A CBZ there never was named.
  */
 export const outsideWhy = (name: string): NotReadWhy | null =>
-	/\.(cb7|7z|cbt)$/i.test(name) ? 'outside' : null;
+	/\.(cbr|rar|cb7|7z|cbt)$/i.test(name) ? 'outside' : null;
 
 const natural = (a: string, b: string) =>
 	a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });

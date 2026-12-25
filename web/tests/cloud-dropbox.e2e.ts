@@ -17,7 +17,8 @@
  * Browse-Dropbox-Tablet: the 72px bar, the 52px crumbs, 60px rows with a 56px
  * check cell and a 22px box, the 72px foot.
  *
- * Series titles are invented; CBZs come from the zip writer.
+ * Series titles are invented; CBZs come from the zip writer, the CBR from
+ * tests/fixtures/formats/rar.ts.
  */
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { CLOUD_TEST_ENV } from '../../playwright.web.config';
@@ -30,9 +31,11 @@ import {
 	height,
 	minHeight,
 	openSeries,
+	png,
 	ready,
 	width
 } from './cloud-helpers';
+import { rar5 } from '../../tests/fixtures/formats/rar';
 
 type Item = { id: string; path: string; bytes?: Buffer };
 
@@ -44,7 +47,15 @@ const tree = (): Item[] => [
 	{ id: 'id:h2', path: '/Comics/Harbor Lights/Harbor Lights Ch. 2.cbz', bytes: cbz(2) },
 	{ id: 'id:tk', path: '/Comics/Tin Kite' },
 	{ id: 'id:t1', path: '/Comics/Tin Kite/Tin Kite Vol. 1.cbz', bytes: cbz(3) },
-	{ id: 'id:cbr', path: '/Comics/Old Scan.cbr', bytes: Buffer.from('Rar!') },
+	{
+		id: 'id:cbr',
+		path: '/Comics/Old Scan.cbr',
+		bytes: rar5([
+			['001.png', png],
+			['002.png', png]
+		])
+	},
+	{ id: 'id:pdf', path: '/Comics/Art Book.pdf', bytes: Buffer.from('%PDF-1.4') },
 	{ id: 'id:pm', path: '/Paper Moon Vol. 1.cbz', bytes: cbz(2) },
 	{ id: 'id:txt', path: '/Notes.txt', bytes: Buffer.from('notes') }
 ];
@@ -251,11 +262,14 @@ test.describe('Dropbox', () => {
 		await expect(page.locator('[data-browse-foot]')).toContainText('NOTHING CHOSEN YET');
 		await expect(page.locator('[data-cloud-read]')).toBeDisabled();
 
-		// OPEN → goes in; the CBR shows, dimmed and named, with nothing to tick.
+		// OPEN → goes in; the CBR is chosen as a CBZ is, and the PDF shows, dimmed
+		// and named, with nothing to tick.
 		await row(page, 'Comics').locator('[data-browse-open]').click();
 		await expect(page.locator('[data-browse-crumbs]')).toContainText('DROPBOX / COMICS');
-		await expect(row(page, 'Old Scan.cbr')).toContainText('CBR · NOT READ YET');
-		await expect(row(page, 'Old Scan.cbr').locator('[data-browse-check]')).toHaveCount(0);
+		await expect(row(page, 'Old Scan.cbr')).toContainText('CBR · ');
+		await expect(row(page, 'Old Scan.cbr').locator('[data-browse-check]')).toHaveCount(1);
+		await expect(row(page, 'Art Book.pdf')).toContainText('PDF · NOT READ YET');
+		await expect(row(page, 'Art Book.pdf').locator('[data-browse-check]')).toHaveCount(0);
 
 		// A folder chosen is listed whole at once: its row and the foot say what it holds.
 		await row(page, 'Harbor Lights').locator('[data-browse-check]').click();
@@ -273,11 +287,12 @@ test.describe('Dropbox', () => {
 			row(page, 'Harbor Lights Ch. 1.cbz').locator('[data-browse-check]')
 		).toBeDisabled();
 
-		// ↑ UP twice, a file chosen on its own beside the folder.
+		// ↑ UP twice, a file chosen on its own beside the folder at each level.
 		await page.locator('[data-browse-up]').click();
+		await row(page, 'Old Scan.cbr').locator('[data-browse-check]').click();
 		await page.locator('[data-browse-up]').click();
 		await row(page, 'Paper Moon Vol. 1.cbz').locator('[data-browse-check]').click();
-		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 1 FILE · ');
+		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 2 FILES · ');
 		await expect(page.locator('[data-cloud-read]')).toHaveText('READ THEM →');
 
 		// The choice is kept in this browser: a later visit shows it again.
@@ -287,7 +302,7 @@ test.describe('Dropbox', () => {
 			'aria-pressed',
 			'true'
 		);
-		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 1 FILE · ');
+		await expect(page.locator('[data-browse-foot]')).toContainText('1 FOLDER · 2 FILES · ');
 
 		await expect(page.locator('[data-way="cloud"]')).toHaveAttribute('aria-checked', 'true');
 		await page.locator('[data-cloud-read]').click();
@@ -299,9 +314,12 @@ test.describe('Dropbox', () => {
 		expect(d.reads.length).toBeGreaterThan(0);
 		expect(d.reads.every((r) => r.range !== null)).toBe(true);
 		expect(d.reads.every((r) => r.token === 'Bearer e2e-dropbox-token')).toBe(true);
-		expect(new Set(d.reads.map((r) => r.id))).toEqual(new Set(['id:h1', 'id:h2', 'id:pm']));
+		expect(new Set(d.reads.map((r) => r.id))).toEqual(
+			new Set(['id:h1', 'id:h2', 'id:pm', 'id:cbr'])
+		);
 
-		// Both series are in the library; a chapter downloads once, then draws.
+		// The three series are in the library; a chapter downloads once, then draws.
+		await openSeries(page, 'Old Scan');
 		await openSeries(page, 'Paper Moon');
 		await openSeries(page, 'Harbor Lights');
 		const before = d.reads.filter((r) => r.range === null).length;

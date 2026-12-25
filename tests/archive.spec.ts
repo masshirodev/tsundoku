@@ -148,7 +148,8 @@ describe('the cache', () => {
 describe('the decoder, in Node', async () => {
 	const { comicContents, comicPages } = await import('$lib/server/archive/comic');
 	const { LIMITS } = await import('$lib/server/archive/cache');
-	const { vi } = await import('vitest');
+	const { wasmUnpack } = await import('$lib/server/archive/libarchive');
+	const { rar4, rar5 } = await import('./fixtures/formats/rar');
 	const fixtures = join(process.cwd(), 'tests/fixtures/formats');
 	const limits = { ...LIMITS };
 	const fixture = (name: string, as = name) => file(readFileSync(join(fixtures, name)), as);
@@ -247,5 +248,47 @@ describe('the decoder, in Node', async () => {
 		expect(await said(comicPages(file(Buffer.from('7z\xbc\xaf no more'), 'x.cb7'), '7z'))).toBe(
 			'broken'
 		);
+	});
+
+	describe('a RAR, as a tab reads it and a computer with no bsdtar', () => {
+		const page = (name: string): [string, Buffer] => [name, Buffer.from(name)];
+		/** The decoder alone, whatever this machine has: comic.ts picks it in a tab. */
+		const decode = (bytes: Buffer) =>
+			unpacked(file(bytes, `r${++n}.cbr`), wasmUnpack('CBR', false));
+		const bytesOf = (got: { dir: string; files: string[] }) =>
+			got.files.map((f) => readFileSync(join(got.dir, f), 'utf8'));
+
+		it('reads a RAR 5 and a RAR 4, pages in natural order, and keeps no ComicInfo.xml', async () => {
+			const members = [
+				page('Wake/10.png'),
+				page('Wake/2.png'),
+				page('Wake/1.png'),
+				['ComicInfo.xml', Buffer.from('<ComicInfo/>')] as [string, Buffer]
+			];
+			for (const write of [rar5, rar4]) {
+				const got = await decode(write(members));
+				expect(bytesOf(got)).toEqual(['Wake/1.png', 'Wake/2.png', 'Wake/10.png']);
+				expect(await keptInfo(got.dir)).toBeNull();
+			}
+			// A name RAR 4 marks as Unicode, in UTF-8.
+			expect(bytesOf(await decode(rar4([page('Väg 1.png')])))).toEqual(['Väg 1.png']);
+		});
+
+		it('says one with a password is locked, RAR 5 and RAR 4 alike, and leaves nothing', async () => {
+			for (const write of [rar5, rar4])
+				expect(await said(decode(write([page('1.png')], { locked: true })))).toBe('locked');
+			expect(left()).toEqual([]);
+		});
+
+		it('says one cut short is damaged: in a member’s data, or in a RAR 4’s header', async () => {
+			const members = [page('1.png'), page('2.png'), page('3.png')];
+			const whole = rar4(members);
+			// Where the second member's header starts: the first alone, without its end block.
+			const second = rar4(members.slice(0, 1)).length - 7;
+			for (const cut of [second - 3, second + 10])
+				expect(await said(decode(whole.subarray(0, cut)))).toBe('broken');
+			expect(await said(decode(rar5(members).subarray(0, 40)))).toBe('broken');
+			expect(left()).toEqual([]);
+		});
 	});
 });

@@ -32,14 +32,25 @@ export class ComicError extends Error {
 	}
 }
 
+/**
+ * Whether this server is the web edition's, in a tab or on THIS PHONE, where
+ * no program can be started and the cache is the browser's storage. Asked
+ * when it matters, with the guard plain Node's type stripping can run.
+ */
+export const inTab = (): boolean => typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__;
+
 export const LIMITS = {
 	pages: 5000,
 	/** Of one comic, unpacked. */
 	bytes: 2 * 1024 ** 3,
 	/** Of one run of whatever unpacks it. */
 	ms: 5 * 60_000,
-	/** Of every comic kept unpacked: the ones opened longest ago go first. */
-	cache: 4 * 1024 ** 3
+	/**
+	 * Of every comic kept unpacked: the ones opened longest ago go first. A
+	 * tab keeps a quarter of a computer's: the browser's share holds the
+	 * library and any folder copied in as well, and a phone's is small.
+	 */
+	cache: (inTab() ? 1 : 4) * 1024 ** 3
 };
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;

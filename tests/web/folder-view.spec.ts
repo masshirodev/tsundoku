@@ -128,7 +128,8 @@ describe('the scan’s end and NOT READ', () => {
 		const every = ['cbr', 'pdf', 'cb7', 'broken', 'locked', 'large', 'backup', 'outside'] as const;
 		const words = every.map((why) => whyLine(why));
 		expect(new Set(words).size).toBe(every.length);
-		// A 7z an earlier scan stored as not read is read at the next one.
+		// A CBR or a 7z an earlier scan stored as not read is read at the next one.
+		expect(whyLine('cbr')).toBe('CBR · READ FROM THE NEXT RESCAN');
 		expect(whyLine('cb7')).toBe('7Z · READ FROM THE NEXT RESCAN');
 	});
 

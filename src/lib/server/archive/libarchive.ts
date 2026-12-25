@@ -1,12 +1,13 @@
 import { readFile, stat, writeFile } from 'node:fs/promises';
 import { libarchiveWasm, type LibarchiveWasm } from 'libarchive-wasm';
 import { join } from '../fspath.ts';
-import { ComicError, infoPath, isComicInfo, isPage, LIMITS, type Unpack } from './cache.ts';
+import { ComicError, inTab, infoPath, isComicInfo, isPage, LIMITS, type Unpack } from './cache.ts';
 import { comicWords } from './words.ts';
 
 /**
- * A 7z or a tar, in every edition, read by libarchive compiled to
- * WebAssembly (`libarchive-wasm`, doc/IMPORT-FORMATS.md, "A 7z or a tar").
+ * A 7z or a tar in every edition, and a RAR in a tab, on THIS PHONE and on a
+ * computer with no bsdtar, read by libarchive compiled to WebAssembly
+ * (`libarchive-wasm`, doc/IMPORT-FORMATS.md, "A 7z or a tar" and "A CBR").
  * It runs on the server's one thread, which answers every screen, so it
  * decodes in slices: a megabyte at a time, and a turn of the event loop given back
  * whenever a slice has run for `SLICE_MS`.
@@ -32,8 +33,6 @@ const HEAP_MAX = 2 * 1024 ** 3;
 const INFO_MAX = 1024 * 1024;
 const REGULAR = 0o100000;
 const TYPE_MASK = 0o170000;
-
-const inTab = () => typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__;
 
 /** The decoder's WebAssembly, compiled once; each archive gets an instance of its own. */
 let compiled: Promise<WebAssembly.Module> | null = null;
@@ -94,15 +93,16 @@ function slicer(deadline: number, words: () => ComicError) {
 
 /**
  * Whether the archive ended rather than broke. The package's
- * `archive_read_next_entry` answers nothing for both, and leaves no error, so
- * it is asked once more: libarchive then names the state it is in, `eof`
- * after an end and `fatal` after a failure. An archive of no member at all is
+ * `archive_read_next_entry` answers nothing for both, and often leaves no
+ * error, so it is asked once more: after an end libarchive says it is in
+ * state `eof`, and after a failure it says something else or nothing (a RAR 4
+ * cut inside a header says nothing at all). An archive of no member at all is
  * a 7z whose header (at its end) was cut off, or no archive.
  */
 function endedWell(lib: LibarchiveWasm, archive: number, members: number): boolean {
 	if (members === 0) return false;
 	lib.read_next_entry(archive);
-	return !/state 'fatal'/.test(lib.error_string(archive) ?? '');
+	return /state 'eof'/.test(lib.error_string(archive) ?? '');
 }
 
 /** What libarchive said, as a refusal: a passphrase is a locked file, the rest is damage. */
@@ -142,6 +142,8 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 			for (;;) {
 				const entry = lib.read_next_entry(archive);
 				if (!entry) {
+					// A RAR 5 with a password stops at its first header, and says only this.
+					if (lib.read_has_encrypted_entries(archive) > 0) throw comicWords.locked(format);
 					if (!endedWell(lib, archive, members)) throw comicWords.broken(format);
 					break;
 				}

@@ -179,9 +179,20 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
 ### A CBR
 
 RAR has no small reader, and a solid one can't give its tenth page without the
-nine before it. So a CBR is unpacked once, by **`bsdtar`** (libarchive's; Arch's
-`libarchive`, Debian's `libarchive-tools`), to a cache and read from there
-(`src/lib/server/rar.ts`). `BSDTAR` names another one.
+nine before it. So a CBR is unpacked once to a cache and read from there:
+
+- **On a computer, by `bsdtar`** (libarchive's; Arch's `libarchive`, Debian's
+  `libarchive-tools`), in a process of its own (`src/lib/server/rar.ts`).
+  `BSDTAR` names another one.
+- **In the web edition, on THIS PHONE, and on a computer with no `bsdtar`**
+  (Windows ships none under that name), by the decoder a 7z is read with,
+  libarchive compiled to WebAssembly ("A 7z or a tar", below): neither a tab
+  nor the phone can start a program. On a computer it is the fallback only:
+  `bsdtar` missing is the one failure that falls back, so a file `bsdtar` read
+  and refused is not read again another way. Both read RAR 4 and RAR 5.
+
+`bsdtar` stays first on a computer: it runs in a process beside the server,
+where the decoder shares the server's one thread.
 
 **A comic is read as what it is, not what it is called**, by the scan, the
 reader and the cover alike: a ZIP called `.cbr`, which many are, is read as the
@@ -196,20 +207,30 @@ as a 7z is. Its first kilobyte decides (`src/lib/server/archive/format.ts`).
   refused, and nothing of it stays.
 - **The cache** is `comics/` in the covers folder, a folder a comic, named by
   its path, size and date, so a changed file is unpacked again. It is kept
-  under 4 GB: after each comic unpacked the ones opened longest ago go. In a
-  tab, whose files can't be dated again, it is the ones unpacked longest ago.
-  It can be deleted at any time.
-- **With no `bsdtar`**, or for a CBR that is damaged or locked, the comic is
+  under 4 GB, and in a tab and on THIS PHONE under 1 GB (the browser's share
+  holds the library and any folder copied in too, and a phone's is small):
+  after each comic unpacked the ones opened longest ago go. In a tab, whose
+  files can't be dated again, it is the ones unpacked longest ago. It can be
+  deleted at any time.
+- **A CBR that is damaged, locked or past a limit**, by whichever read it, is
   listed and its file is here. The scan counts it as failed and logs why, the
-  pages it was known to have are kept, and opening it says why.
+  pages it was known to have are kept, and opening it says why (`THIS CBR IS
+LOCKED WITH A PASSWORD…`); a picked folder names it as NOT READ.
+- **Its ComicInfo.xml is not read**, by either: `bsdtar` counts the pages from
+  the headers alone, so the decoder leaves it too, and one file has one title
+  on every edition.
 
-**Limits.** The cover unpacks the first volume whole. In the web edition and on
-THIS PHONE a CBR is NOT READ ("A plain folder of comics", below): neither can
-start a program.
+**Limits.** The cover unpacks the first volume whole. A RAR cut short at the
+end of a member reads as a shorter comic, by `bsdtar` and the decoder alike:
+the format has no count of its members to check against. A RAR 5 with a
+password stops at its first header in the decoder, and is said locked.
 
-Tests: `tests/rar.spec.ts`, `tests/comics-import-db.spec.ts`. Their archives are
-written by hand, with stored members: nothing free makes a RAR, and compressed
-ones were not tried here.
+Tests: `tests/rar.spec.ts` (`bsdtar`), `tests/archive.spec.ts` (the decoder: RAR 4
+and RAR 5, locked, cut short), `tests/comics-import-db.spec.ts` (the fallback,
+and both failing), `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts`
+for a page that draws in a tab. Their archives are written by hand
+(`tests/fixtures/formats/rar.ts`), with stored members: nothing free makes a
+RAR, and compressed ones can't be made here.
 
 ### A 7z or a tar
 
@@ -256,7 +277,8 @@ for series.
 
 - **A folder per series**, its name the series' title (ComicInfo.xml's
   `Series` wins when a chapter has one). Inside it, **one chapter or volume
-  per archive** (a CBZ or a `.zip` of pages, a `.cb7` or `.7z`, a `.cbt`)
+  per archive** (a CBZ or a `.zip` of pages, a CBR or a `.rar`, a `.cb7` or
+  `.7z`, a `.cbt`)
   **or per folder of images**. A
   folder holding only folders is looked into, so `Comics/Series A/` is a
   series too.
@@ -278,11 +300,11 @@ path inside it>` (`folder:<name>//<title>` for a loose group), and a chapter
   `<series key>#<file name>`. Nothing the browser makes up per visit is in it,
   so a RESCAN and a pick of the same folder again, on another visit or after
   REMOVE took the series out, find the same series.
-- **Not read, and named**: a CBR or `.rar`, a PDF, an archive that is cut
-  short or damaged, locked with a password, or past a limit ("A 7z or a tar",
-  above), a Mihon backup, and a 7z or a tar under `Mihon/` outside its
-  downloads, where no importer looks. Each is listed by its path in the
-  folder and why (NOT READ), never skipped silently.
+- **Not read, and named**: a PDF, an archive that is cut short or damaged,
+  locked with a password, or past a limit ("A 7z or a tar", above), a Mihon
+  backup, and a CBR, a 7z or a tar under `Mihon/` outside its downloads, where
+  no importer looks. Each is listed by its path in the folder and why (NOT
+  READ), never skipped silently.
 - Pictures and text beside the chapters are neither read nor listed.
 
 `src/lib/import/folder-plan.ts` plans a series from its listing;

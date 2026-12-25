@@ -20,3 +20,6 @@ its writer's user name otherwise.
 | `cut-short.cb7`     | The first 60% of `paper-lantern.cb7`, like a copy that stopped partway.                                                                                                                                               | It is refused as damaged, never read as an empty comic.                               |
 | `hostile.cb7`       | Members named `../../up.png` and `/tmp/abs.png`, `link.png` as a symlink to `../../outside.png`, and `ok.png`.                                                                                                        | No name reaches the disk outside the cache folder, and a link is never a page.        |
 | `paper-lantern.cbt` | A GNU tar (`.cbt`) whose folder name is longer than ustar's 100 bytes, with `ComicInfo.xml` and two pages.                                                                                                            | A tar reads as a 7z does, long names included.                                        |
+
+`rar.ts` is not a file but a writer: nothing free makes a RAR, so it writes RAR 5 and RAR 4 of stored members by hand,
+in the spec that needs one (`rarArchive`, `rar5`, `rar4`). A compressed RAR can't be made on a machine without WinRAR.

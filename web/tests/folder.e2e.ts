@@ -29,6 +29,7 @@ import {
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { rar4, rar5 } from '../../tests/fixtures/formats/rar';
 import { zip } from '../../tests/helpers/zip-writer';
 
 // Each worker's own, so one worker's clean-up never takes another's files.
@@ -48,17 +49,23 @@ const cbz = (pages: number) =>
 			data: png
 		}))
 	);
+/** A CBR, written by hand (tests/fixtures/formats/rar.ts): its pages the same PNG. */
+const cbr = (pages: number) =>
+	rar5(Array.from({ length: pages }, (_, i) => [`${String(i + 1).padStart(3, '0')}.png`, png]));
+/** A CBR cut off inside its last page: it doesn't open. */
+const cutCbr = () => cbr(2).subarray(0, cbr(2).length - 40);
 
-/** The folder every case picks, as relative path → bytes: three series and three files not read. */
+/** The folder every case picks, as relative path → bytes: three series and three files not read, of nine. */
 const TREE: Record<string, Buffer> = {
 	'Lantern Bay/Lantern Bay Ch. 1.cbz': cbz(2),
 	'Lantern Bay/Lantern Bay Ch. 2.cbz': cbz(2),
 	'Paper Moths/Chapter 1/001.png': png,
 	'Paper Moths/Chapter 1/002.png': png,
 	'Glass Orchard/Vol 1.cbz': cbz(3),
-	'Glass Orchard/Vol 2.cbr': Buffer.from('Rar!'),
+	'Glass Orchard/Vol 2.cbr': cbr(2),
 	'Glass Orchard/Art book.pdf': Buffer.from('%PDF-1.4'),
-	'Glass Orchard/Vol 3.cbz': cbz(3).subarray(0, 60)
+	'Glass Orchard/Vol 3.cbz': cbz(3).subarray(0, 60),
+	'Glass Orchard/Vol 4.cbr': cutCbr()
 };
 
 /** The same folder on disk, for `setInputFiles` (Firefox's and Safari's way). */
@@ -238,11 +245,13 @@ test.describe('Chromium: a kept folder', () => {
 		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		await page.getByRole('button', { name: 'SHOW THE 3 →' }).click();
 		const list = page.locator('[data-not-read]');
-		await expect(list).toContainText('Glass Orchard/Vol 2.cbr');
-		await expect(list).toContainText('CBR · NOT READ YET');
 		await expect(list).toContainText('Glass Orchard/Art book.pdf');
+		await expect(list).toContainText('PDF · NOT READ YET');
 		await expect(list).toContainText('Glass Orchard/Vol 3.cbz');
+		await expect(list).toContainText('Glass Orchard/Vol 4.cbr');
 		await expect(list).toContainText('THE ARCHIVE ENDS EARLY · COPY IT AGAIN');
+		// The whole CBR is read, so it isn't named.
+		await expect(list).not.toContainText('Vol 2.cbr');
 		await list.getByRole('button', { name: 'CLOSE' }).click();
 
 		// The sidebar's row, and GET STARTED's count now 1 / 1.
@@ -549,6 +558,36 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await drawn(page);
 	});
 
+	test('a CBR reads in a tab: its page draws, a RAR 4 and one named .cbz too, and one cut short is NOT READ', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		const root = join(mkdtempSync(join(scratch, 'cbr-')), 'Comics');
+		mkdirSync(join(root, 'Kiln Road'), { recursive: true });
+		writeFileSync(join(root, 'Kiln Road/Kiln Road 01.cbr'), cbr(2));
+		writeFileSync(
+			join(root, 'Kiln Road/Kiln Road 02.cbr'),
+			rar4([
+				['001.png', png],
+				['002.png', png]
+			])
+		);
+		writeFileSync(join(root, 'Kiln Road/Kiln Road 03.cbz'), cbr(1));
+		writeFileSync(join(root, 'Kiln Road/Kiln Road 04.cbr'), cutCbr());
+		await page.goto('/');
+		await ready(page);
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Kiln Road');
+		await expect(page.locator('a[href^="/read/"]:visible')).not.toHaveCount(0);
+		await chapterLink(page).click();
+		await drawn(page);
+	});
+
 	/** The browser's share, stubbed to `quota` bytes with nothing used. */
 	const shareOf = (page: Page, quota: number) =>
 		page.addInitScript((q) => {
@@ -637,11 +676,11 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			timeout: 60_000
 		});
 		// Copied and not, adding up to the whole folder; nothing kept half-way.
-		const detail = await page.getByText(/OF 8 FILES COPIED/).innerText();
-		const [copied, left] = [/(\d+) OF 8 FILES COPIED/, /(\d+) FILES NOT COPIED/].map((r) =>
+		const detail = await page.getByText(/OF 9 FILES COPIED/).innerText();
+		const [copied, left] = [/(\d+) OF 9 FILES COPIED/, /(\d+) FILES NOT COPIED/].map((r) =>
 			Number(r.exec(detail)?.[1])
 		);
-		expect(copied + left).toBe(8);
+		expect(copied + left).toBe(9);
 		expect(left).toBeGreaterThan(0);
 		await expect(page.getByText(/NOT COPIED · \d+ FILES/).first()).toBeVisible();
 		await page.getByRole('button', { name: 'UNDO ALL' }).click();
@@ -684,14 +723,20 @@ test.describe('a phone: open your own files', () => {
 			'Night Ferry v01.cbz',
 			'Night Ferry v02.cbz',
 			'Glass Orchard 1.cbz',
-			'Old.cbr'
+			'Old Kiln.cbr',
+			'Older Kiln.cbr'
 		].map((n) => {
-			writeFileSync(join(dir, n), n.endsWith('.cbr') ? Buffer.from('Rar!') : cbz(2));
+			const bytes = n === 'Old Kiln.cbr' ? cbr(2) : n.endsWith('.cbr') ? cutCbr() : cbz(2);
+			writeFileSync(join(dir, n), bytes);
 			return join(dir, n);
 		});
 		await page.locator('[data-open-files]').setInputFiles(files);
-		await expect(page.getByText('✓ 2 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
+		await expect(page.getByText('✓ 3 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
 		await openSeries(page, 'Night Ferry');
+		await chapterLink(page).click();
+		await drawn(page);
+		// A CBR copied in from a phone reads as the CBZs do.
+		await openSeries(page, 'Old Kiln');
 		await chapterLink(page).click();
 		await drawn(page);
 	});

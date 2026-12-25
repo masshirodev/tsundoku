@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { rar4, rar5 as rar } from './fixtures/formats/rar';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { zip } from './helpers/zip-writer';
@@ -28,45 +28,6 @@ const { readCover, refreshSeriesCover } = await import('$lib/server/covers');
 
 /** Loose comics under Library/ (doc/IMPORT-FORMATS.md, "Loose comics"), of made-up pages. */
 const there = spawnSync('bsdtar', ['--version']).status === 0;
-/** A number as RAR 5 writes it: seven bits a byte, the lowest first. */
-const vint = (n: number): number[] =>
-	n < 0x80 ? [n] : [(n & 0x7f) | 0x80, ...vint(Math.floor(n / 128))];
-const le32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
-/** A RAR 5 of stored members, by hand: nothing here can make one (doc/IMPORT-FORMATS.md, "Loose comics"). */
-const rar = (members: [name: string, data: Uint8Array][]): Buffer => {
-	const block = (type: number, body: number[], data?: Uint8Array) => {
-		const head = [
-			...vint(type),
-			...vint(data ? 2 : 0),
-			...(data ? vint(data.length) : []),
-			...body
-		];
-		const sized = Buffer.from([...vint(head.length), ...head]);
-		return Buffer.concat([Buffer.from(le32(crc32(sized))), sized, data ?? Buffer.alloc(0)]);
-	};
-	return Buffer.concat([
-		Buffer.from('Rar!\x1a\x07\x01\x00', 'latin1'),
-		block(1, vint(0)),
-		...members.map(([name, data]) => {
-			const n = Buffer.from(name);
-			return block(
-				2,
-				[
-					...vint(4),
-					...vint(data.length),
-					...vint(0o100644),
-					...le32(crc32(data)),
-					...vint(0),
-					...vint(1),
-					...vint(n.length),
-					...n
-				],
-				data
-			);
-		}),
-		block(5, vint(0))
-	]);
-};
 
 const db = getDb();
 const library = join(top, 'library');
@@ -323,23 +284,84 @@ describe('reading one', () => {
 		});
 	});
 
-	it('with no bsdtar it is listed and here, its failure counted, and the reader says why', async () => {
-		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));
+	it('with no bsdtar the decoder reads it: its pages in order, a RAR 4 too, and its cover', async () => {
+		process.env.BSDTAR = join(top, 'no such program');
+		const png = await sharp({
+			create: { width: 60, height: 90, channels: 3, background: '#274' }
+		})
+			.png()
+			.toBuffer();
+		put(
+			'Library/Wake v01.cbr',
+			rar([
+				['Wake/10.png', Buffer.from('ten')],
+				['Wake/2.png', Buffer.from('two')],
+				['Wake/1.png', png]
+			])
+		);
+		put('Library/Wake v02.cbr', rar4(pages('2.png', '1.png')));
+		await runImport(library);
+		expect(brief()).toEqual(['Wake | Vol. 1 | 3', 'Wake | Vol. 2 | 2']);
+		const [one, two] = rows().map((r) => r.file);
+		const id = (file: string) =>
+			db.prepare(`SELECT id FROM entries WHERE file = ?`).pluck().get(file) as number;
+		expect((await Promise.all([0, 1, 2].map((i) => body(id(one), i)))).map((p) => p.bytes)).toEqual(
+			[png, Buffer.from('two'), Buffer.from('ten')]
+		);
+		expect((await body(id(two), 1)).bytes.toString()).toBe('2.png');
+		const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+		await refreshSeriesCover(series);
+		expect(await readCover(series, true)).not.toBeNull();
+	});
+
+	it('a RAR’s ComicInfo.xml is read by neither bsdtar nor the decoder: one title everywhere', async () => {
+		const info = '<ComicInfo><Series>Another Name</Series><Number>9</Number></ComicInfo>';
+		const file = rar([...pages('1.png'), ['ComicInfo.xml', Buffer.from(info)]]);
+		for (const bsdtar of there
+			? [undefined, join(top, 'no such program')]
+			: [join(top, 'no such program')]) {
+			db.exec('DELETE FROM series; DELETE FROM roots');
+			if (bsdtar) process.env.BSDTAR = bsdtar;
+			else delete process.env.BSDTAR;
+			put('Library/Wake v01.cbr', file);
+			await runImport(library);
+			expect(brief()).toEqual(['Wake | Vol. 1 | 1']);
+		}
+	});
+
+	it('locked, with no bsdtar: listed and here, its failure counted, and the reader says why', async () => {
+		process.env.BSDTAR = join(top, 'no such program');
+		put('Library/Wake.cbr', rar(pages('1.png'), { locked: true }));
+		const summary = await runImport(library);
+		expect(summary.failedFiles).toBe(1);
+		await expect(manifest(entry('Wake'), false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message:
+					'THIS CBR IS LOCKED WITH A PASSWORD, AND NONE IS ASKED HERE. THE FILE IS STILL THERE.'
+			}
+		});
+	});
+
+	it('when bsdtar is missing and the decoder can’t read it either, it is listed and here, and the reader says why', async () => {
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png')).subarray(0, 40));
 		process.env.BSDTAR = join(top, 'no such program');
 		const summary = await runImport(library);
 		expect(summary.failedFiles).toBe(1);
 		expect(rows()[0]).toMatchObject({ available: 1, pages: 0 });
 		await expect(manifest(entry('Wake'), false)).rejects.toMatchObject({
 			status: 415,
-			body: { message: expect.stringContaining('NO bsdtar') }
+			body: {
+				message: 'THIS CBR DOESN’T OPEN: IT IS DAMAGED OR CUT SHORT. THE FILE IS STILL THERE.'
+			}
 		});
 		// Hidden is not found, not "can't be opened".
 		db.prepare(`UPDATE series SET hidden = 1`).run();
 		expect(await manifest(entry('Wake'), false)).toBeNull();
 	});
 
-	it('a scan with no bsdtar doesn’t forget how many pages it has', async () => {
-		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));
+	it('a scan that can’t read it doesn’t forget how many pages it has', async () => {
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png')).subarray(0, 40));
 		process.env.BSDTAR = join(top, 'no such program');
 		await runImport(library);
 		db.prepare(`UPDATE entries SET page_count = 2`).run();

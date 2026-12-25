@@ -17,7 +17,7 @@
 	 * Dropbox's and OneDrive's own screen in tsundoku's look (handoff
 	 * `web-edition-cloud`, Browse-Dropbox-Tablet, Browse-OneDrive-Phone; owner's
 	 * answer 2): the service's folders in ruled rows, a check cell each, OPEN →
-	 * to go in, ↑ UP to come back. CBR and PDF show, dimmed and named, never
+	 * to go in, ↑ UP to come back. A PDF shows, dimmed and named, never
 	 * hidden. A chosen folder is listed whole at once, so its row and the foot
 	 * can say what it holds; what is chosen is kept in this browser as it
 	 * changes, so a later visit shows it again.

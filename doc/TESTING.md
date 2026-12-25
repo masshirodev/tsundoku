@@ -237,7 +237,7 @@ them.
   kept in IndexedDB crashes Chromium's off-the-record contexts when it is read
   back, so the kept-folder cases make a persistent context of their own. A
   page counts as read only once its image has drawn (`naturalWidth`), a 7z's
-  page decoded in the server worker among them.
+  and a CBR's pages decoded in the server worker among them.
   Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
   `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
 
@@ -477,7 +477,8 @@ or a tar needs bsdtar to write, which a machine running the specs may lack, so
 flat-colour pages, and the specs read the committed files
 (`tests/fixtures/formats/README.md` says what each is and how to make them
 again). A tar records its writer's user name, so they are written as
-`reader`.
+`reader`. A RAR no free tool writes at all, so `tests/fixtures/formats/rar.ts`
+writes RAR 4 and RAR 5 of stored members by hand, in the spec that needs one.
 
 ## The fetcher extension
 
