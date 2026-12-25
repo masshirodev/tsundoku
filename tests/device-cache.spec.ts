@@ -367,6 +367,141 @@ describe('a chapter with no pages, beside its series’ books', () => {
 	});
 });
 
+describe('a drop of many entries', () => {
+	/** A chapter [id] of [series] kept as `cacheEntry` keeps one: its pages, manifest, copies and marker. */
+	async function keptChapter(series: number, id: number, at = 0, size = 4) {
+		const cache = await caches.open('tsundoku-entries');
+		await cache.put(`/api/entries/${id}/pages/0?v=v1`, new Response(bytes(4)));
+		await cache.put(`/api/entries/${id}/pages`, data({ version: 'v1', pages: [{}] }));
+		await cache.put(`/read/${id}`, page());
+		await cache.put(
+			`/__cache/series/${series}/entries/${id}`,
+			data({
+				seriesId: series,
+				entryId: id,
+				at,
+				bytes: size,
+				version: 'v1',
+				pages: 1,
+				chapter: true
+			})
+		);
+	}
+	/** Who reads the entries bucket: its keys, and each marker matched, by path. */
+	function reads(cache: Cache) {
+		const keys = vi.spyOn(cache, 'keys');
+		const match = vi.spyOn(cache, 'match');
+		return {
+			keys: () => keys.mock.calls.length,
+			markers: () => {
+				const count = new Map<string, number>();
+				for (const [req] of match.mock.calls) {
+					const path = new URL(
+						typeof req === 'string' ? req : (req as Request).url,
+						'http://localhost'
+					).pathname;
+					if (path.startsWith('/__cache/series/')) count.set(path, (count.get(path) ?? 0) + 1);
+				}
+				return count;
+			}
+		};
+	}
+
+	it('leaves exactly what letting each go in turn leaves', async () => {
+		/** A chapter, a book of two entries, an old book's marker in another series, and an entry in no batch. */
+		async function bucket() {
+			store.clear();
+			await keptChapter(1, 101);
+			await keepBook(2, [201, 202], 'a');
+			await caches.open('tsundoku-entries');
+			await entries().put(bookUrl(3, 'a', 'one.epub'), new Response(bytes(50)));
+			await entries().put(
+				'/__cache/series/3/entries/301',
+				data({ seriesId: 3, entryId: 301, at: 1, bytes: 50, version: 'a', pages: 0 })
+			);
+			await keptChapter(1, 102);
+		}
+		// The second entry of the book is taken by the first; 999 was never kept.
+		const batch = [101, 201, 202, 301, 999];
+		await bucket();
+		for (const id of batch) await device.dropEntry(id);
+		const oneByOne = entries().held();
+		await bucket();
+		await device.dropMany(batch);
+		expect(entries().held()).toEqual(oneByOne);
+		expect(oneByOne).toEqual([
+			'/__cache/series/1/entries/102',
+			'/api/entries/102/pages',
+			'/api/entries/102/pages/0?v=v1',
+			'/read/102'
+		]);
+	});
+
+	it('REMOVE CACHE reads the bucket’s keys once, and each marker once', async () => {
+		const N = 6;
+		for (let id = 1; id <= N; id++) await keptChapter(1, 110 + id);
+		const read = reads(await caches.open('tsundoku-entries'));
+		await device.dropMany([111, 112, 113]);
+		expect(read.keys()).toBe(1);
+		const markers = read.markers();
+		expect(markers.size).toBe(N);
+		expect([...markers.values()].every((n) => n === 1)).toBe(true);
+		expect(
+			entries()
+				.held()
+				.filter((p) => p.startsWith('/__cache/'))
+		).toEqual([
+			'/__cache/series/1/entries/114',
+			'/__cache/series/1/entries/115',
+			'/__cache/series/1/entries/116'
+		]);
+	});
+
+	it('the reader’s keep pass reads the bucket twice, before and after it keeps, and lets go what the budget says', async () => {
+		const { BUDGET_BYTES } = await import('$lib/cache/policy');
+		const refs = [121, 122, 123, 124, 125].map((id, position) => ({
+			id,
+			position,
+			readAt: null,
+			available: true
+		}));
+		// Two chapters of this series behind the one opened, kept from before.
+		await keptChapter(1, 121);
+		await keptChapter(1, 122);
+		// Another series' chapters, a few bytes under the budget all together: only
+		// the chapters this pass keeps put the bucket over it.
+		const third = Math.floor(BUDGET_BYTES / 3);
+		await keptChapter(2, 201, 1, third);
+		await keptChapter(2, 202, 2, third);
+		await keptChapter(2, 203, 3, BUDGET_BYTES - 2 * third - 10);
+		for (const id of [123, 124, 125]) {
+			answers.set(`/api/entries/${id}/pages`, data({ version: 'v1', pages: [{}, {}] }));
+			for (const n of [0, 1])
+				answers.set(`/api/entries/${id}/pages/${n}?v=v1`, new Response(bytes(4)));
+			reader(id);
+		}
+		const read = reads(await caches.open('tsundoku-entries'));
+		await device.keepAhead(1, refs, 123, {});
+		expect(
+			entries()
+				.held()
+				.filter((p) => p.startsWith('/__cache/'))
+		).toEqual([
+			'/__cache/series/1/entries/123',
+			'/__cache/series/1/entries/124',
+			'/__cache/series/1/entries/125',
+			'/__cache/series/2/entries/202',
+			'/__cache/series/2/entries/203'
+		]);
+		expect(read.keys()).toBe(2);
+		// Another series' markers are read by the two reads alone (a chapter's
+		// keep reads its own marker, never another's).
+		const markers = read.markers();
+		for (const id of [201, 202, 203])
+			expect(markers.get(`/__cache/series/2/entries/${id}`)).toBe(2);
+	});
+});
+
 describe('an episode kept on the device', () => {
 	const SRC = '/api/anime/file/61';
 	const ASKED = `${SRC}?fresh=1`;
@@ -851,6 +986,38 @@ describe('a chapter’s keep pass', () => {
 				'/api/entries/106/pages',
 				'/read/106',
 				'/read/106/__data.json'
+			])
+		);
+	});
+
+	it('a kept chapter let go by REMOVE CACHE while its copies are asked for is kept again whole, never as copies alone', async () => {
+		await keptAt(118, 'v1');
+		chapter(118, 'v1');
+		// A drop of many, over one read of the bucket, lands mid-refresh.
+		const workstation = fetch;
+		let dropped = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/118' && !dropped) {
+					dropped = true;
+					await device.dropMany([118]);
+				}
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 118)).toBe(true);
+		expect(dropped).toBe(true);
+		const held = entries().held();
+		expect(held).toContain(marker(118));
+		expect(await markerVersion(118)).toBe('v1');
+		expect(held).toEqual(
+			expect.arrayContaining([
+				'/api/entries/118/pages/0?v=v1',
+				'/api/entries/118/pages/1?v=v1',
+				'/api/entries/118/pages',
+				'/read/118',
+				'/read/118/__data.json'
 			])
 		);
 	});

@@ -119,13 +119,28 @@ const pageUrl = (entryId: number, n: number, version: string) =>
 
 const open = () => openBucket(entryBucket.ENTRIES);
 
+/**
+ * The entries bucket as one read: its keys, and every marker among them with
+ * its book. A drop of many entries works from one (`dropAll`), so it reads
+ * the bucket once, not once per entry. [keys]: the keys its caller read
+ * already.
+ */
+type Snapshot = { keys: readonly Request[]; markers: Kept[] };
+
+async function snapshot(cache: Cache, keys?: readonly Request[]): Promise<Snapshot> {
+	const read = keys ?? (await cache.keys());
+	return { keys: read, markers: await markersIn(cache, read) };
+}
+
+/** A snapshot's markers as the budget reads them: each with the book it is part of. */
+const listed = (s: Snapshot): Marker[] =>
+	s.markers.map(({ marker, book }) => (book === null ? marker : { ...marker, book }));
+
 /** Every kept entry, each with the book it is part of, so the budget weighs a book as one. */
 export async function listCached(): Promise<Marker[]> {
 	const cache = await open();
 	if (!cache) return [];
-	return (await markersIn(cache, await cache.keys())).map(({ marker, book }) =>
-		book === null ? marker : { ...marker, book }
-	);
+	return listed(await snapshot(cache));
 }
 
 const inFlight = new Set<number>();
@@ -299,35 +314,52 @@ export async function refreshOldReaders(): Promise<boolean> {
  * Let one entry go: everything kept under its id (policy.ts' one list). An
  * entry of a novel takes its whole book with it, the EPUB and every entry's
  * marker: a marker left behind would say a book reads offline with no EPUB
- * to read, and an EPUB left behind would be bytes nothing counts.
+ * to read, and an EPUB left behind would be bytes nothing counts. The batch
+ * of one (`dropAll`).
  */
 export async function dropEntry(entryId: number): Promise<void> {
 	const cache = await open();
 	if (!cache) return;
-	const keys = await cache.keys();
-	const markers = await markersIn(cache, keys);
-	const own = markers.find((k) => k.marker?.entryId === entryId);
-	const book = own?.book ?? null;
-	const entries = new Set([entryId]);
-	// The EPUBs that go with it: this book's own URL, or, for a marker that
+	await dropAll(cache, await snapshot(cache), [entryId]);
+}
+
+/**
+ * Let a batch of entries go (`dropEntry`'s, each), over one read of the
+ * bucket [s] and in one pass over its keys: a keep pass's drops, a book's
+ * older version, REMOVE CACHE. It leaves what letting each go in turn leaves:
+ * an entry already taken by an earlier one's book costs nothing more.
+ *
+ * The read is older, by the batch's last delete, than a read per entry was: a
+ * key another pass puts after it is left, and one another pass puts again
+ * under a URL it holds is deleted. That is the race of any drop landing in the
+ * middle of a chapter's keep (doc/OFFLINE.md, "How an entry is cached"),
+ * which `cacheEntry` meets by reading its marker again after its refresh; a
+ * batch only widens its window by one loop.
+ */
+async function dropAll(cache: Cache, s: Snapshot, ids: Iterable<number>): Promise<void> {
+	const entries = new Set<number>();
+	// The EPUBs that go with them: a book's own URL, or, for a marker that
 	// names none, every EPUB of its series.
-	let epub: { url: string } | { series: string } | null = null;
-	if (own && book !== null) {
-		const series = own.marker.seriesId;
-		const legacy = book === legacyBook(series);
-		for (const k of markers)
-			if (k.marker?.seriesId === series && (legacy ? k.book !== null : k.book === book))
+	const books = new Set<string>();
+	const series = new Set<string>();
+	for (const entryId of ids) {
+		if (entries.has(entryId)) continue;
+		entries.add(entryId);
+		const own = s.markers.find((k) => k.marker?.entryId === entryId);
+		if (!own || own.book === null) continue;
+		const of = own.marker.seriesId;
+		const legacy = own.book === legacyBook(of);
+		for (const k of s.markers)
+			if (k.marker?.seriesId === of && (legacy ? k.book !== null : k.book === own.book))
 				entries.add(k.marker.entryId);
-		epub = legacy ? { series: `/api/series/${series}/epub` } : { url: book };
+		if (legacy) series.add(`/api/series/${of}/epub`);
+		else books.add(own.book);
 	}
-	const isEpub = (req: Request, path: string) =>
-		epub !== null &&
-		isBookPath(path) &&
-		('url' in epub ? pathAndQuery(req.url) === epub.url : path === epub.series);
-	for (const req of keys) {
+	for (const req of s.keys) {
 		const path = new URL(req.url).pathname;
 		const id = idsInPath(path).entry;
-		if ((id !== undefined && entries.has(id)) || isEpub(req, path)) await cache.delete(req);
+		const epub = isBookPath(path) && (series.has(path) || books.has(pathAndQuery(req.url)));
+		if ((id !== undefined && entries.has(id)) || epub) await cache.delete(req);
 	}
 }
 
@@ -345,11 +377,21 @@ export async function keepAhead(
 ): Promise<void> {
 	if (!mayLeave(facts) || !offline.online) return;
 	const keep = keepFor(entries, currentId);
-	const cached = await listCached();
-	for (const c of cached)
-		if (c.seriesId === seriesId && !keep.includes(c.entryId)) await dropEntry(c.entryId);
+	const cache = await open();
+	// Read before the keeps and again after them: the budget must weigh what
+	// this pass just kept, and each read serves every drop that follows it.
+	if (cache) {
+		const before = await snapshot(cache);
+		const behind = listed(before)
+			.filter((c) => c.seriesId === seriesId && !keep.includes(c.entryId))
+			.map((c) => c.entryId);
+		await dropAll(cache, before, behind);
+	}
 	for (const id of keep) await cacheEntry(seriesId, id);
-	for (const id of evict(await listCached(), keep)) await dropEntry(id);
+	if (cache) {
+		const after = await snapshot(cache);
+		await dropAll(cache, after, evict(listed(after), keep));
+	}
 	await offline.refresh();
 }
 
@@ -394,9 +436,17 @@ export async function cacheBook(
 				.map((u) => u.pathname + u.search)
 		);
 		for (const req of keys) if (older.has(pathAndQuery(req.url))) await cache.delete(req);
-		for (const { marker, book: of } of await markersIn(cache, keys))
-			if (of !== null && older.has(of) && !o.entryIds.includes(marker.entryId))
-				await dropEntry(marker.entryId);
+		const held = await snapshot(cache, keys);
+		await dropAll(
+			cache,
+			held,
+			held.markers
+				.filter(
+					({ marker, book: of }) =>
+						of !== null && older.has(of) && !o.entryIds.includes(marker.entryId)
+				)
+				.map(({ marker }) => marker.entryId)
+		);
 		if (!(await cache.match(o.url)))
 			await cache.put(
 				o.url,
@@ -444,12 +494,14 @@ export async function cacheMany(
 	await offline.refresh();
 }
 
-/** REMOVE CACHE in SELECT: the entries and episodes, whichever bucket holds them. */
+/**
+ * REMOVE CACHE in SELECT: the entries and episodes, whichever bucket holds
+ * them. The entries go as one batch, over one read of their bucket.
+ */
 export async function dropMany(ids: number[]): Promise<void> {
-	for (const id of ids) {
-		await dropEntry(id);
-		await dropEpisode(id);
-	}
+	const cache = await open();
+	if (cache) await dropAll(cache, await snapshot(cache), ids);
+	for (const id of ids) await dropEpisode(id);
 	await offline.refresh();
 }
 

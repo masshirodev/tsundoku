@@ -141,7 +141,12 @@ out, never a redirect.
 **Where an entry's copies sit is one list** (`idsInPath`,
 `src/lib/cache/policy.ts`): the reader's drop (`dropEntry`), the player's
 (`dropEpisode`), the budget's and the hide sweep (`src/lib/cache/sweep.ts`)
-all read it, so none can leave a copy another one knows.
+all read it, so none can leave a copy another one knows. A drop of many
+entries (the reader's keep pass, REMOVE CACHE, a book's new version) reads
+the entries bucket once, its keys and each marker, and deletes the batch in
+one pass over those keys (`dropAll`), leaving what letting each go in turn
+would. The keep pass reads it twice, before its keeps and after them, so the
+budget weighs what the pass just kept.
 
 **A copy kept before a release is brought up to date once per build.** A
 keep pass runs only for the series open in the reader (`keepAhead`), or for
@@ -994,7 +999,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   marker says it is a chapter's or was kept before markers did (told by its
   manifest), or its manifest has gone since; an old book's marker still takes
   every EPUB of its series and leaves such a chapter; a marker whose body is
-  not an object is a chapter's.
+  not an object is a chapter's. A drop of many entries leaves exactly what
+  letting each go in turn leaves (a chapter, a book's two entries, an old
+  book's marker, an entry never kept); REMOVE CACHE reads the bucket's keys
+  once and each marker once; the reader's keep pass reads them twice and lets
+  go what the budget says; and a chapter REMOVE CACHE lets go while its copies
+  are asked for is kept again whole.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing
