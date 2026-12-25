@@ -959,36 +959,39 @@ these. [`WEB-EDITION.md`](WEB-EDITION.md), "Where tsundoku meets a refusal".
 
 ### What the web edition can't do yet
 
-Both editions whose server runs in a browser (the tab and the Android app)
-lack one thing of BROWSE's the self-hosted app has. It is said where it would have
-been, in one quiet row (`NotYet`, `src/lib/components/web/NotYet.svelte`,
-handoff `web-edition-states`): a dim label, the line, and the link
-`IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗` where the row is narrow). It is a
-fact, not an error.
+Of BROWSE's, the tab downloads all the self-hosted app does: manga, novels and
+episodes. THIS PHONE (the Android app) lacks one thing, downloading an episode
+(`downloadsHere`, `src/lib/web/room.ts`; [`DOWNLOADS.md`](DOWNLOADS.md), "Where
+each edition downloads"). It is said where it would have been, in one quiet row
+(`NotYet`, `src/lib/components/web/NotYet.svelte`, handoff `web-edition-states`):
+a dim label, the line, and the link `IN THE SELF-HOSTED APP ↗` (`SELF-HOSTED ↗`
+where the row is narrow). It is a fact, not an error.
 
-- **Downloading a novel or an episode.** A manga downloads in both as it does
-  anywhere ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition
-  downloads"). The preview's and the series' DOWNLOAD rows are the row;
+- **Downloading an episode on THIS PHONE.** A manga and a novel download there
+  as they do anywhere. An anime's preview and series DOWNLOAD rows are the row;
   the series keeps REFRESH, which downloads nothing, and can end a FOLLOW but
   not begin one, since FOLLOW queues what arrives. The bulk bar's DOWNLOAD,
-  ALL's question, a chapter's ↓, the DOWNLOAD beside READ ONLINE on a book's own
-  page, the end page's DOWNLOAD FIRST 10 for a Work's next part go, and so do
-  SELECT's ADD + FIRST 10 and ADD + ALL once nothing ticked can be kept.
-  DOWNLOADS has the row where nothing downloads at all, and above a queue that
-  holds what an older build put there, so that can still be emptied.
+  ALL's question, an episode's ↓ and the end page's DOWNLOAD FIRST 10 for a
+  Work's next part that is an anime go, and so do SELECT's ADD + FIRST 10 and
+  ADD + ALL once nothing ticked can be kept. DOWNLOADS has the row above a queue
+  that holds what an older build put there, so that can still be emptied, and
+  would have it where an edition downloads nothing at all, which none does now.
 
-**Novels work in both**, from a source (an LNReader plugin runs in a browser
-worker: [`NOVELS.md`](NOVELS.md), "The browser host") and from a picked folder's
-EPUB. Two things are said there that the self-hosted app never says: a tab with
-no fetcher needs one for any novel source, and a site's browser check is passed
-by the reader, not by a solver.
+**Novels work in both**, downloaded too, from a source (an LNReader plugin runs
+in a browser worker: [`NOVELS.md`](NOVELS.md), "The browser host") and from a
+picked folder's EPUB. Two things are said there that the self-hosted app never
+says: a tab with no fetcher needs one for any novel source, and a site's browser
+check is passed by the reader, not by a solver.
 
 **Episodes play in both**, online ([`ANIME.md`](ANIME.md), "In a tab and on THIS
-PHONE", says what each leaves out). In the player only MARK IN still says that a
-thing is the self-hosted app's.
+PHONE", says what each leaves out), and a tab downloads them too. In the player
+only MARK IN still says that a thing is the self-hosted app's.
 
-`web/tests/not-yet.e2e.ts` holds what is missing, `web/tests/novels.e2e.ts` the
-novels and `web/tests/anime.e2e.ts` the episodes.
+`web/tests/not-yet.e2e.ts` holds one case of what was missing once, an EPUB of
+the reader's own folder read with no not-yet row; `web/tests/novels.e2e.ts` the
+novels, `web/tests/downloads.e2e.ts` a novel's chapter downloaded and read
+offline, and `web/tests/anime.e2e.ts` the episodes. No web case draws the row on
+THIS PHONE: `tests/downloads-editions-db.spec.ts` holds which edition queues what.
 
 ## A site's check
 

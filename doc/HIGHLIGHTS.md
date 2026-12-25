@@ -464,6 +464,10 @@ body the words. `WAITING TO BE SENT` is in its sheet, and the note and colour
 change the waiting item (`reviseHighlight`). Three ends:
 
 - **Sent**: the marker stays, with the workstation's id; an open sheet follows it.
+  Sent by another tab, it is told here with no row (`told`), so the chapter's
+  rows are asked again and each waiting quote drawn here takes its row's id
+  (`adoptSent`): it is drawn as its row in every tab that drew it waiting, and
+  DELETE there takes the row.
 - **Refused on arrival** (its entry gone, hidden since): the marker goes, and
   the band says `¶ 4 NOT KEPT · ITS SERIES OR CHAPTER IS GONE`, `2 HIGHLIGHTS
 NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's

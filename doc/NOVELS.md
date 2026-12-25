@@ -294,7 +294,11 @@ and the engine's name to the engine. `fetchForPlugin`:
   and refuses an answer over 32 MB.
 
 Eight requests of a plugin are out at once (four on the phone, whose app answers
-the engine and every site with eight threads), and 256 more may wait.
+the engine and every site with eight threads), and 256 more may wait. A request
+past the waiting line is refused and counts as a stray, as does any message of
+the plugin's that answers nothing; past 100 strays the plugin is ended
+(`strays`, `web/plugin-host.js`), so a plugin that asks in a loop cannot hold its
+worker's thread, and every other plugin's answers, until its call's own limit.
 
 **On the phone** the app's client follows the redirects itself, so each request
 is marked (`X-Tsundoku-Public`) and the app checks every hop and every address

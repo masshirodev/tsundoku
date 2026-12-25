@@ -451,11 +451,12 @@ for (const enforced of [false, true])
 						expect(await tried(page, search('honest', 'meanwhile'))).toEqual({
 							honest: 'meanwhile'
 						});
-						// Firefox ends a service worker, and the answer it is passing on,
-						// long before that: there its next call, waiting behind the stuck
-						// one, is what says the worker was ended.
-						if (browserName === 'chromium')
-							expect(await stuck).toContain('The plugin did not answer in time');
+						// The stuck answer ends with the call's own words in both browsers:
+						// the leader's `awake` keeps the service worker passing it on alive
+						// past Firefox's 30 s (doc/WEB-EDITION.md, "Kept awake while it
+						// answers"). Its next call, waiting behind the stuck one, is what
+						// says the worker was ended.
+						expect(await stuck).toContain('The plugin did not answer in time');
 						await expect(async () => {
 							expect(await tried(page, search('hostile', 'back'))).toEqual({ own: 'back' });
 						}).toPass({ timeout: 180_000 });
