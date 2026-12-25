@@ -35,6 +35,15 @@ import { zip } from '../../tests/helpers/zip-writer';
 // Each worker's own, so one worker's clean-up never takes another's files.
 mkdirSync(join(process.cwd(), 'temp'), { recursive: true });
 const scratch = mkdtempSync(join(process.cwd(), 'temp', 'web-folder-e2e-'));
+/**
+ * A folder of a case's own under `scratch`, made again first: the file's
+ * `afterAll` removes it when a worker leaves the file, and a worker that comes
+ * back to the file later keeps this module, and its `scratch`, as loaded.
+ */
+const scratchDir = (prefix: string) => {
+	mkdirSync(scratch, { recursive: true });
+	return mkdtempSync(join(scratch, prefix));
+};
 
 /** A real page: a small grey PNG. */
 const png = await sharp({
@@ -70,8 +79,7 @@ const TREE: Record<string, Buffer> = {
 
 /** The same folder on disk, for `setInputFiles` (Firefox's and Safari's way). */
 function onDisk(name = 'Comics'): string {
-	mkdirSync(scratch, { recursive: true });
-	const root = join(mkdtempSync(join(scratch, 'pick-')), name);
+	const root = join(scratchDir('pick-'), name);
 	for (const [rel, bytes] of Object.entries(TREE)) {
 		mkdirSync(join(root, rel, '..'), { recursive: true });
 		writeFileSync(join(root, rel), bytes);
@@ -189,7 +197,7 @@ test.describe('Chromium: a kept folder', () => {
 
 	let context: BrowserContext;
 	test.beforeEach(async ({ baseURL }) => {
-		const dir = mkdtempSync(join(scratch, 'profile-'));
+		const dir = scratchDir('profile-');
 		context = await chromium.launchPersistentContext(dir, {
 			baseURL,
 			viewport: { width: 1440, height: 900 }
@@ -548,7 +556,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await noWasmFetched(page);
 		// Made by tests/fixtures/formats/make.ts: real 7z archives, decoded in the server worker.
 		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
-		const root = join(mkdtempSync(join(scratch, 'sevenz-')), 'Comics');
+		const root = join(scratchDir('sevenz-'), 'Comics');
 		mkdirSync(join(root, 'Paper Lantern'), { recursive: true });
 		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 03.cb7'), made('paper-lantern.cb7'));
 		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 04.cbz'), made('method-lzma2.cb7'));
@@ -571,7 +579,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		page
 	}) => {
 		test.setTimeout(300_000);
-		const root = join(mkdtempSync(join(scratch, 'cbr-')), 'Comics');
+		const root = join(scratchDir('cbr-'), 'Comics');
 		mkdirSync(join(root, 'Kiln Road'), { recursive: true });
 		writeFileSync(join(root, 'Kiln Road/Kiln Road 01.cbr'), cbr(2));
 		writeFileSync(
@@ -605,7 +613,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		// Made by tests/fixtures/formats/make.ts: PDFs written by hand, and qpdf's
 		// lock and its encryption with an owner password alone.
 		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
-		const root = join(mkdtempSync(join(scratch, 'pdf-')), 'Comics');
+		const root = join(scratchDir('pdf-'), 'Comics');
 		mkdirSync(join(root, 'Harbor Charts'), { recursive: true });
 		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 01.pdf'), made('tide-charts.pdf'));
 		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 02.pdf'), made('mixed.pdf'));
@@ -852,7 +860,7 @@ test.describe('a phone: open your own files', () => {
 		const open = page.locator('[data-open-folder="files"]');
 		await expect(open).toContainText('OPEN FILES →');
 		await expect(open).toContainText('A WHOLE FOLDER · OPEN');
-		const dir = mkdtempSync(join(scratch, 'phone-'));
+		const dir = scratchDir('phone-');
 		const files = [
 			'Night Ferry v01.cbz',
 			'Night Ferry v02.cbz',
