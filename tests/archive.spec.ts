@@ -15,9 +15,10 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * The web edition's fs has no `utimes`: its stand-in throws as it is called
  * (web/node-stubs.js). And its `writeFile` puts a file's bytes in a table row
  * on the server worker's thread, so the cache must never call it: counted.
- * And every file handle opened and not yet closed, so none is left open.
+ * And every file handle opened and not yet closed, so none is left open, and
+ * every one opened, so a case can tell a reader has come and gone.
  */
-const web = vi.hoisted(() => ({ noUtimes: false, writeFiles: 0, handles: 0 }));
+const web = vi.hoisted(() => ({ noUtimes: false, writeFiles: 0, handles: 0, opens: 0 }));
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
 	return {
@@ -33,11 +34,11 @@ vi.mock('node:fs/promises', async (real) => {
 		open: async (...a: Parameters<typeof fs.open>) => {
 			const fh = await fs.open(...a);
 			web.handles++;
+			web.opens++;
 			const close = fh.close.bind(fh);
-			fh.close = () => {
-				web.handles--;
-				return close();
-			};
+			// Counted as closed once it is: what comes after the close in its
+			// caller runs before a check that follows a turn of the event loop.
+			fh.close = () => close().finally(() => web.handles--);
 			return fh;
 		}
 	};
@@ -327,6 +328,7 @@ describe('a PDF, by the picture rule', async () => {
 		await import('$lib/server/archive/pdf');
 	type Draw = import('$lib/server/archive/pdf').Draw;
 	type Measure = import('$lib/server/archive/pdf').Measure;
+	type Unpack = import('$lib/server/archive/cache').Unpack;
 	const { writePdf } = await import('./fixtures/formats/pdf');
 	const sharp = (await import('sharp')).default;
 	const fixtures = join(process.cwd(), 'tests/fixtures/formats');
@@ -574,6 +576,149 @@ describe('a PDF, by the picture rule', async () => {
 			new Promise(() => signal.addEventListener('abort', () => (stopped = true)));
 		expect(await said(pdfFacts(open, forever))).toBe('large');
 		expect(stopped).toBe(true);
+	});
+	/**
+	 * pdf.js holds one document (pdf-draw.ts' `documentOf`), so whatever
+	 * reaches it, a scan's measure or a reader's draw, takes cache.ts' turn,
+	 * the one every unpack takes. Each stand-in below counts what runs at
+	 * once, the measure, the draw and the unpack on one counter.
+	 */
+	const atOnce = () => {
+		const count = { running: 0, most: 0 };
+		const run = async <T>(body: () => Promise<T>): Promise<T> => {
+			count.most = Math.max(count.most, ++count.running);
+			try {
+				return await body();
+			} finally {
+				count.running--;
+			}
+		};
+		return { count, run };
+	};
+	/** Turns of the event loop until `ready`, never the clock's time. */
+	const until = async (ready: () => boolean) => {
+		for (let i = 0; i < 10_000 && !ready(); i++) await new Promise((r) => setImmediate(r));
+		if (!ready()) throw new Error('never came');
+	};
+	/** What a stand-in waits on until the case opens it: in a `finally`, since the turn is the whole file's. */
+	const gate = () => {
+		let open = () => {};
+		const shut = new Promise<void>((r) => (open = r));
+		return { shut, open: () => open() };
+	};
+	const threePages = [
+		{ w: 200, h: 300 },
+		{ w: 200, h: 300 },
+		{ w: 300, h: 200 }
+	];
+	/**
+	 * A scan's facts open the file, read its trailer and close it before the
+	 * measure: once `since` more files were opened and none is open, every
+	 * scan started has come as far as its measure.
+	 */
+	const atMeasure = (since: number, scans: number) => () =>
+		web.opens >= since + scans && web.handles === 0;
+
+	it('in a tab, measures one encrypted PDF at a time, and two scans at once each read every page', async () => {
+		const { count, run } = atOnce();
+		const started: string[] = [];
+		const opens = web.opens;
+		const arrived = atMeasure(opens, 2);
+		// Held until the other scan is at its measure too, or measuring.
+		const measure: Measure = (path) =>
+			run(async () => {
+				started.push(path);
+				await until(() => started.length === 2 || arrived());
+				return threePages;
+			});
+		const a = fixture('owner-password.pdf');
+		const b = fixture('owner-password-r4.pdf');
+		const facts = await Promise.all([pdfFacts(a, measure), pdfFacts(b, measure)]);
+		expect(facts.map((f) => f.map((p) => p.why))).toEqual([
+			['encrypted', 'encrypted', 'encrypted'],
+			['encrypted', 'encrypted', 'encrypted']
+		]);
+		expect([count.most, [...started].sort()]).toEqual([1, [a, b].sort()]);
+		expect(web.handles).toBe(0);
+	});
+
+	it('in a tab, measures an encrypted PDF only once a page being drawn is done, and both read', async () => {
+		const { count, run } = atOnce();
+		const drawn = gate();
+		let drawing = 0;
+		let measured = 0;
+		const draw: Draw = () =>
+			run(async () => {
+				drawing++;
+				await drawn.shut;
+				return { bytes: Buffer.from('p'), type: 'image/png' };
+			});
+		const measure: Measure = () =>
+			run(async () => {
+				measured++;
+				return threePages;
+			});
+		// mixed.pdf's second page is one the rule refuses: drawn.
+		const plain = fixture('mixed.pdf');
+		const plainFacts = await pdfFacts(plain);
+		let page: ReturnType<typeof pdfPage> | undefined;
+		try {
+			page = pdfPage(plain, 1, plainFacts, draw);
+			await until(() => drawing === 1);
+			const facts = pdfFacts(fixture('owner-password.pdf'), measure);
+			await until(atMeasure(web.opens, 1));
+			for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+			expect(measured).toBe(0);
+			drawn.open();
+			expect((await page).type).toBe('image/png');
+			expect(await facts).toHaveLength(3);
+		} finally {
+			// Settled before the next case, red or green.
+			drawn.open();
+			await page?.catch(() => {});
+		}
+		expect([drawing, measured, count.most]).toEqual([1, 1, 1]);
+	});
+
+	it('in a tab, a measure waiting its turn behind a long unpack is not refused for the wait', async () => {
+		const { count, run } = atOnce();
+		const unpackedNow = gate();
+		let unpacking = 0;
+		let measured = 0;
+		// An unpack has no clock of its own here, so the wait can pass a measure's time.
+		const unpack: Unpack = () =>
+			run(async () => {
+				unpacking++;
+				await unpackedNow.shut;
+				return [];
+			});
+		// A measure takes a moment of the clock, inside its turn.
+		const measure: Measure = () =>
+			run(async () => {
+				measured++;
+				vi.advanceTimersByTime(1);
+				return threePages;
+			});
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		let comic: ReturnType<typeof unpacked> | undefined;
+		try {
+			LIMITS.ms = 1000;
+			comic = unpacked(file(latin('made up'), `u${++n}.cb7`), unpack);
+			await until(() => unpacking === 1);
+			const facts = said(pdfFacts(fixture('owner-password-r4.pdf'), measure));
+			await until(atMeasure(web.opens, 1));
+			expect(measured).toBe(0);
+			// The unpack ahead outlasts a measure's whole time.
+			vi.advanceTimersByTime(LIMITS.ms + 1);
+			unpackedNow.open();
+			expect((await comic).files).toEqual([]);
+			expect(await facts).toBe('read');
+		} finally {
+			unpackedNow.open();
+			await comic?.catch(() => {});
+			vi.useRealTimers();
+		}
+		expect([unpacking, measured, count.most]).toEqual([1, 1, 1]);
 	});
 
 	it('says one with a password is locked, and one cut short is damaged, before anything is written', async () => {

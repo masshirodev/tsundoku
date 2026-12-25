@@ -333,13 +333,17 @@ nothing it doesn't show.
   page tree and every page), checked between objects and between pages, after
   which the file is closed and refused as too large; and five minutes for one
   page to draw, after which it is stopped, refused and not kept. Pages are drawn one at a time, in turn with every
-  archive unpacked, and a page asked for twice at once is drawn once.
+  archive unpacked, and a page asked for twice at once is drawn once. The scan's measure of an encrypted PDF (below)
+  takes the same turn: pdf.js holds one document at a time, and opening another lets go of the one before, even
+  mid-load, so a measure beside a draw would abort whichever was still loading.
 - **An encrypted PDF** (`/Encrypt` in its trailer) has no stream that can be
   taken as it is, so the rule takes no page of it. Many are encrypted with an
   owner password alone, which restricts printing or copying: their user
   password is empty and every viewer opens them without asking. In a tab and
   on THIS PHONE such a file is given to pdf.js **at the scan**, the one case
-  where the scan loads it: pdf.js decrypts it, says how many pages it has and
+  where the scan loads it, and it waits its turn with every draw and every
+  unpack, its file closed meanwhile; its five minutes run from when its turn
+  starts, so a wait behind a long unpack never refuses it. pdf.js decrypts it, says how many pages it has and
   each one's size, and every page is then drawn as it is first asked for. Only
   when pdf.js asks for a password (its `PasswordException`) is the file
   refused as locked. A computer takes nothing from an encrypted stream, but

@@ -112,6 +112,15 @@ let open: {
 	task: Promise<PDFDocumentLoadingTask>;
 } | null = null;
 
+/**
+ * The document at `path`, letting go of whatever other one is open, loaded or
+ * not: a loading task let go that way fails with 'Loading aborted'. So every
+ * caller (`draw`, `measure`) runs in cache.ts' turn, one at a time (pdf.ts'
+ * `pdfPage` and `encrypted`). The turn is given back when a job's time is up,
+ * not when pdf.js stops, and a `readFile` or `getDocument` under way can't be
+ * stopped: the next job then lets that document go, which is harmless only
+ * because the late job has already been refused.
+ */
 function documentOf(path: string): Promise<PDFDocumentProxy> {
 	if (open?.path === path) return open.doc;
 	if (open) void letGo(open.task);

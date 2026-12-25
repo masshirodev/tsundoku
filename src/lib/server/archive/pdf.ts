@@ -1,6 +1,6 @@
 import { open, readFile, stat, type FileHandle } from 'node:fs/promises';
 import { inflateRaw, type ZlibOptions } from 'node:zlib';
-import { cachedPage, ComicError, LIMITS } from './cache.ts';
+import { cachedPage, ComicError, inTurn, LIMITS } from './cache.ts';
 import type { EncryptFacts } from './pdf-password.ts';
 import { comicWords } from './words.ts';
 
@@ -346,8 +346,11 @@ export class PdfFile {
 		}
 	}
 
+	private closed: Promise<void> | null = null;
+
+	/** Closes the file; closed once, however many times it is asked. */
 	close(): Promise<void> {
-		return this.fh.close();
+		return (this.closed ??= this.fh.close());
 	}
 
 	/** Checked between objects, sections and pages: a file built to take for ever is stopped. */
@@ -1040,11 +1043,22 @@ async function inTime<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): 
 async function encrypted(
 	pdf: PdfFile,
 	path: string,
-	measure: Measure | null,
-	deadline: number
+	measure: Measure | null
 ): Promise<PageFacts[]> {
 	if (measure) {
-		const sizes = await inTime(deadline - Date.now(), (signal) => measure(path, signal));
+		// Nothing of the file is read past its trailer's /Encrypt, and the turn
+		// may wait behind a long unpack: its handle is not held for that.
+		await pdf.close();
+		// pdf.js measures in cache.ts' turn, with every draw and every unpack:
+		// pdf-draw.ts holds one document, and `documentOf` lets go of whatever is
+		// open, so a measure beside a draw aborted whichever was still loading.
+		// Its time runs from when its turn starts, as a drawn page's does, so a
+		// wait behind an unpack is never refused as too large. No turn job
+		// reaches this, so it can't wait on itself: `inTurn`'s jobs are
+		// `unpacked`'s unpack (libarchive.ts' decoder, rar.ts' bsdtar) and
+		// `cachedPage`'s make (`pdfPage`'s draw alone), and `pdfFacts` is called
+		// only by comic.ts' `pdfPages`, outside any turn.
+		const sizes = await inTurn(() => inTime(LIMITS.ms, (signal) => measure(path, signal)));
 		if (sizes.length > LIMITS.pages) throw comicWords.large('PDF');
 		return sizes.map(({ w, h }) => ({ w, h, picture: null, why: 'encrypted' }));
 	}
@@ -1066,7 +1080,7 @@ export async function pdfFacts(path: string, measure: Measure | null = null): Pr
 	const deadline = Date.now() + Math.max(0, LIMITS.ms);
 	const pdf = await openPdf(path, deadline);
 	try {
-		if (pdf.trailer.has('Encrypt')) return await encrypted(pdf, path, measure, deadline);
+		if (pdf.trailer.has('Encrypt')) return await encrypted(pdf, path, measure);
 		const pages = await pdf.pages();
 		if (pages.length > LIMITS.pages) throw comicWords.large('PDF');
 		const out: PageFacts[] = [];
