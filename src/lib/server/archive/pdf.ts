@@ -692,6 +692,57 @@ export function jpegFrame(
 	return null;
 }
 
+/**
+ * The Orientation (EXIF tag 0x0112) a JPEG's APP1 `Exif` block gives, 1 when
+ * it gives none, or null when `head` doesn't hold the markers up to the scan,
+ * or holds an `Exif` block it can't read whole: a browser turns a JPEG by it,
+ * and a PDF's page never does.
+ */
+export function jpegOrientation(head: Uint8Array): number | null {
+	if (head[0] !== 0xff || head[1] !== 0xd8) return null;
+	let orientation = 1;
+	let p = 2;
+	while (p + 4 <= head.length) {
+		if (head[p] !== 0xff) return null;
+		const marker = head[p + 1];
+		if (marker === 0xff) {
+			p++;
+			continue;
+		}
+		// The scan's start: no block after it changes how the picture is shown.
+		if (marker === 0xda) return orientation;
+		if (marker === 0xd9) return null;
+		const len = (head[p + 2] << 8) | head[p + 3];
+		const end = p + 2 + len;
+		if (marker === 0xe1 && latin1(head.subarray(p + 4, p + 10)) === 'Exif\0\0') {
+			if (end > head.length) return null;
+			const found = exifOrientation(head.subarray(p + 10, end));
+			if (found === null) return null;
+			orientation = found;
+		}
+		p = end;
+	}
+	return null;
+}
+
+/** The Orientation in a TIFF structure's first directory, 1 when it has none, null when it can't be read. */
+function exifOrientation(tiff: Uint8Array): number | null {
+	const order = latin1(tiff.subarray(0, 4));
+	const little = order === 'II*\0';
+	if (!little && order !== 'MM\0*') return null;
+	const view = new DataView(tiff.buffer, tiff.byteOffset, tiff.byteLength);
+	const ifd = view.getUint32(4, little);
+	if (ifd + 2 > tiff.length) return null;
+	const count = view.getUint16(ifd, little);
+	if (ifd + 2 + count * 12 > tiff.length) return null;
+	for (let i = 0; i < count; i++) {
+		const at = ifd + 2 + i * 12;
+		// A SHORT, its value in the entry's first two bytes.
+		if (view.getUint16(at, little) === 0x0112) return view.getUint16(at + 8, little);
+	}
+	return 1;
+}
+
 /** A 3×3 affine matrix as PDF writes it, `[a b c d e f]`. */
 type Matrix = [number, number, number, number, number, number];
 const times = (m: Matrix, n: Matrix): Matrix => [
@@ -755,7 +806,10 @@ function onePicture(content: Uint8Array): Drawn | string {
  *   annotation that draws itself;
  * - a `/Rotate`;
  * - a picture smaller than the page, moved, turned, flipped, sheared or stretched;
- * - an `/SMask`, a `/Mask`, an image mask or a `/Decode` array;
+ * - an `/SMask`, a `/Mask`, an image mask, a `/Decode` array or `/DecodeParms`
+ *   (a `/ColorTransform` changes how the PDF decodes it, not how a browser does);
+ * - a JPEG whose EXIF gives an orientation other than upright (a browser turns
+ *   it, a page doesn't), or whose orientation can't be told from its first bytes;
  * - a CMYK JPEG, or colours other than grey or RGB;
  * - a filter other than `DCTDecode` alone.
  */
@@ -827,6 +881,7 @@ export async function pictureOf(pdf: PdfFile, page: PageNode): Promise<PageFacts
 	if (d.has('SMask') || d.has('Mask')) return facts('a mask');
 	if ((await pdf.resolve(d.get('ImageMask'))) === true) return facts('an image mask');
 	if (d.has('Decode')) return facts('a Decode array');
+	if (d.has('DecodeParms')) return facts('JPEG decode parameters');
 	if ((await pdf.resolve(d.get('BitsPerComponent'))) !== 8) return facts('not 8 bits a colour');
 	const space = await pdf.resolve(d.get('ColorSpace'));
 	const plain = nameOf(space);
@@ -840,8 +895,12 @@ export async function pictureOf(pdf: PdfFile, page: PageNode): Promise<PageFacts
 		if (n !== 1 && n !== 3) return facts('colours other than grey or RGB');
 	}
 	const length = await pdf.lengthOf(image);
-	const frame = jpegFrame(await pdfHead(pdf, image));
+	const head = await pdfHead(pdf, image);
+	const frame = jpegFrame(head);
 	if (!frame) return facts('a JPEG that does not say its size');
+	const orientation = jpegOrientation(head);
+	if (orientation === null) return facts('a JPEG whose orientation this can’t tell');
+	if (orientation !== 1) return facts('a JPEG its EXIF turns');
 	if (frame.components !== 1 && frame.components !== 3) return facts('a CMYK JPEG');
 	if (
 		frame.width !== (await pdf.resolve(d.get('Width'))) ||

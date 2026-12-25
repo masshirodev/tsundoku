@@ -344,6 +344,24 @@ describe('a PDF, by the picture rule', async () => {
 		return (channels === 4 ? s.toColourspace('cmyk') : s).jpeg().toBuffer();
 	};
 	const red = await jpeg('#a33');
+	/** The same JPEG, its EXIF saying how a viewer is to turn it. */
+	const oriented = (orientation: number) =>
+		sharp({ create: { width: 200, height: 300, channels: 3, background: '#a33' } })
+			.withMetadata({ orientation })
+			.jpeg()
+			.toBuffer();
+	/**
+	 * `red` with an `Exif` block just before its scan, too long to end in the
+	 * first 64 KiB the rule reads: its size is told, its orientation is not.
+	 */
+	const longExif = (() => {
+		let p = 2;
+		while (!(red[p] === 0xff && red[p + 1] === 0xda)) p += 2 + red.readUInt16BE(p + 2);
+		const body = Buffer.alloc(65533 - 2);
+		body.write('Exif\0\0MM\0*', 'latin1');
+		const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, 0xff, 0xfd]), body]);
+		return Buffer.concat([red.subarray(0, p), app1, red.subarray(p)]);
+	})();
 	/** The rest of a JPEG picture's dictionary, as `writePdf` writes it for `jpeg`. */
 	const rgb = '/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode';
 	const grey = await sharp({ create: { width: 200, height: 300, channels: 3, background: '#888' } })
@@ -440,6 +458,9 @@ describe('a PDF, by the picture rule', async () => {
 			['a /Mask', { jpeg: red, image: '/Mask [0 10 0 10 0 10]' }],
 			['an image mask', { jpeg: red, image: '/ImageMask true' }],
 			['a /Decode array', { jpeg: red, image: '/Decode [1 0 1 0 1 0]' }],
+			['/DecodeParms', { jpeg: red, image: '/DecodeParms << /ColorTransform 0 >>' }],
+			['an EXIF orientation that turns it', { jpeg: await oriented(6) }],
+			['an EXIF block that runs past what is read', { jpeg: longExif }],
 			['a CMYK JPEG', { jpeg: await jpeg('#a33', 4) }],
 			['a CMYK JPEG called RGB', { jpeg: await jpeg('#a33', 4), colorSpace: '/DeviceRGB' }],
 			['colours by an index', { jpeg: red, colorSpace: '[/Indexed /DeviceRGB 0 <000000>]' }],
@@ -462,8 +483,20 @@ describe('a PDF, by the picture rule', async () => {
 			const [why] = await whys([page]);
 			expect([name, why]).toEqual([name, expect.any(String)]);
 		}
-		// The same page with none of it is taken.
-		expect(await whys([{ jpeg: red }])).toEqual([null]);
+		// The same page with none of it is taken, and one whose EXIF says upright.
+		expect(await whys([{ jpeg: red }, { jpeg: await oriented(1) }])).toEqual([null, null]);
+		// Each of the last two by a why of its own, which no other check gives.
+		expect(
+			await whys([
+				{ jpeg: red, image: '/DecodeParms << /ColorTransform 0 >>' },
+				{ jpeg: await oriented(6) },
+				{ jpeg: longExif }
+			])
+		).toEqual([
+			'JPEG decode parameters',
+			'a JPEG its EXIF turns',
+			'a JPEG whose orientation this can’t tell'
+		]);
 	});
 
 	it('on a computer, which has no canvas, refuses the whole PDF when one page is to be drawn, writing nothing', async () => {

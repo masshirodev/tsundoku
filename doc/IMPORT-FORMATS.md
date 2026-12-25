@@ -299,7 +299,12 @@ A page is taken only when those bytes are exactly what the page shows:
   marked content only: no text, no shapes, no second picture);
 - the image is a JPEG alone (`DCTDecode`, no other filter), 8 bits a colour,
   grey or RGB (an ICC profile of 1 or 3 components counts), with no mask, no
-  soft mask and no `Decode` array, and its frame says the size the PDF does;
+  soft mask, no `Decode` array and no `DecodeParms` (a `/ColorTransform`
+  changes how the PDF decodes the JPEG, and a browser doesn't read it), and its
+  frame says the size the PDF does;
+- its EXIF, if it has one, says it is upright (Orientation 1): a browser turns
+  a JPEG by it and a PDF's page never does, so a turned one, or one whose
+  orientation can't be told from its first 64 KiB, is drawn instead;
 - it lies over the whole page (the CropBox, else the MediaBox), upright and
   unstretched, each edge within a point of the page's;
 - the page has no `/Rotate` and no annotation that draws itself.
