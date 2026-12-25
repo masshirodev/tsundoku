@@ -239,7 +239,12 @@ A `.cb7` (or `.7z`) and a `.cbt` are read in **every edition**, the web
 edition and THIS PHONE included, by libarchive compiled to WebAssembly
 (`libarchive-wasm`, its libarchive 3.7.7 built with zlib, liblzma and bz2lib):
 `src/lib/server/archive/libarchive.ts`. Nothing is started, so there is no
-program to install. The archive is unpacked once to the cache a CBR's goes to,
+program to install. In a tab its WebAssembly is carried inside the server
+worker's own code, as a `data:` URL in a chunk loaded only when an archive is
+unpacked (`libarchive-web.ts`), which the service worker keeps with the rest
+of that code: a file under `/_app/immutable/assets/` it would not keep, and
+offline the decoder would not be there. pdf.js' picture decoders are carried
+the same way ("A PDF", below). The archive is unpacked once to the cache a CBR's goes to,
 under the same limits, and read from there; its ComicInfo.xml, at its top, is
 read as a CBZ's is.
 
@@ -334,8 +339,8 @@ WHOLE · COPY IT AGAIN`.
 - **What pdf.js would fetch, the build carries or goes without**, so a tab
   draws the same offline. Its picture decoders, `openjpeg.wasm` (JPEG 2000)
   and `jbig2.wasm` (JBIG2 and CCITT fax, which pdf.js decodes nowhere else),
-  are carried in a chunk of their own, loaded only when a page holds such a
-  picture (`src/lib/server/archive/pdf-wasm.ts`). Its cMaps, standard fonts
+  are carried as `data:` URLs in a chunk of their own, loaded only when a page
+  holds such a picture (`src/lib/server/archive/pdf-wasm.ts`). Its cMaps, standard fonts
   and colour profiles are not: text in a font the file doesn't embed, or in a
   CJK encoding it names without embedding, is not drawn, and an ICC colour is
   drawn in the space it names as its alternate. Pictures always draw.

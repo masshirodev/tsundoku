@@ -47,9 +47,11 @@ const TYPE_MASK = 0o170000;
 let compiled: Promise<WebAssembly.Module> | null = null;
 
 async function wasmBytes(): Promise<Uint8Array> {
-	// The tab's build carries the file in its own bundle (libarchive-web.ts),
-	// which a computer's server never loads.
-	if (inTab()) return (await import('./libarchive-web.ts')).wasmBytes();
+	// The tab's build carries the file in its own code (libarchive-web.ts).
+	// The guard is written out where the import is, so a computer's build
+	// drops the import, and the copy of the file it holds, with it.
+	if (typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__)
+		return (await import('./libarchive-web.ts')).wasmBytes();
 	const { createRequire } = await import('node:module');
 	return readFile(createRequire(import.meta.url).resolve('libarchive-wasm/dist/libarchive.wasm'));
 }

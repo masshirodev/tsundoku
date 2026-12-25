@@ -1,12 +1,13 @@
-import jbig2 from 'pdfjs-dist/wasm/jbig2.wasm?url';
-import openjpeg from 'pdfjs-dist/wasm/openjpeg.wasm?url';
+import jbig2 from 'pdfjs-dist/wasm/jbig2.wasm?url&inline';
+import openjpeg from 'pdfjs-dist/wasm/openjpeg.wasm?url&inline';
 
 /**
  * pdf.js' picture decoders, in a tab and on THIS PHONE (pdf-draw.ts):
  * `openjpeg.wasm` for JPEG 2000, `jbig2.wasm` for JBIG2 and CCITT fax, which
- * pdf.js decodes nowhere else. The server worker's library build carries each
- * as a `data:` URL in this module's own chunk, loaded only when a page holds
- * such a picture, so it is there offline with nothing to fetch.
+ * pdf.js decodes nowhere else. Each is carried as a `data:` URL (`&inline`,
+ * as libarchive-web.ts carries the archive decoder) in this module's own
+ * chunk of the server worker, loaded only when a page holds such a picture,
+ * so it is there offline with nothing to fetch.
  */
 const FILES: Record<string, string> = { 'jbig2.wasm': jbig2, 'openjpeg.wasm': openjpeg };
 

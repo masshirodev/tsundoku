@@ -497,6 +497,14 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			});
 	});
 
+	/**
+	 * Refuses every WebAssembly file the build emits, as a tab offline would
+	 * fail to fetch it: the decoders' (libarchive, pdf.js') are carried inside
+	 * the server worker's own code, which the service worker keeps.
+	 */
+	const noWasmFetched = (page: Page) =>
+		page.context().route(/\/_app\/immutable\/assets\/[^/]+\.wasm$/, (r) => r.abort());
+
 	async function pick(page: Page, path: string) {
 		await page.locator('[data-open-folder="pick"]').waitFor();
 		await handFolder(page.locator('[data-open-folder-input]'), path);
@@ -537,6 +545,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		page
 	}) => {
 		test.setTimeout(300_000);
+		await noWasmFetched(page);
 		// Made by tests/fixtures/formats/make.ts: real 7z archives, decoded in the server worker.
 		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
 		const root = join(mkdtempSync(join(scratch, 'sevenz-')), 'Comics');
@@ -592,6 +601,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		page
 	}) => {
 		test.setTimeout(300_000);
+		await noWasmFetched(page);
 		// Made by tests/fixtures/formats/make.ts: PDFs written by hand, and qpdf's lock.
 		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
 		const root = join(mkdtempSync(join(scratch, 'pdf-')), 'Comics');

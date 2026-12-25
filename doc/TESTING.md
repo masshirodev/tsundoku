@@ -240,7 +240,10 @@ them.
   and a CBR's pages decoded in the server worker among them. A PDF's pages
   are fetched from the server worker and decoded by the browser itself
   (`createImageBitmap`), so a page drawn blank, which still has a size, is told
-  by the colour it should have.
+  by the colour it should have. The 7z and PDF cases refuse any `.wasm` the
+  build emits, as a tab offline would fail to fetch it, so a decoder must be
+  carried in the server worker's code; Playwright's route reaches the server
+  worker's requests in Chromium only, so it is Chromium that holds that line.
   Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
   `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
 
