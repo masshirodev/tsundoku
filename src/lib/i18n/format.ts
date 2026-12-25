@@ -164,14 +164,31 @@ export function dayKey(at: Date | number): string {
  * `src/lib/reader/start-band.ts`, which folds a chapter heading.
  */
 export function titleFold(t: string): string {
+	return folded(t)
+		.replace(/[^\p{L}\p{N}]+/gu, ' ')
+		.trim();
+}
+
+/** `titleFold` before its punctuation and spacing go: what `foldSplit` folds cluster by cluster. */
+function folded(t: string): string {
+	return lowered(shaped(t));
+}
+
+/** The fold's last steps on a `shaped` text: lower case, and apostrophes and quotes out. */
+function lowered(t: string): string {
+	return t.toLowerCase().replace(/[’‘'`´]/g, '');
+}
+
+/**
+ * The fold's normalisation, before lower case: compatibility forms opened,
+ * accents dropped, and what is left composed again. `foldSplit` asks it
+ * which clusters compose across their boundary.
+ */
+function shaped(t: string): string {
 	return t
 		.normalize('NFKD')
 		.replace(/[\u0300-\u036f]/g, '')
-		.normalize('NFC')
-		.toLowerCase()
-		.replace(/[’‘'`´]/g, '')
-		.replace(/[^\p{L}\p{N}]+/gu, ' ')
-		.trim();
+		.normalize('NFC');
 }
 
 /**
@@ -183,4 +200,122 @@ export function foldFinds(text: string, needle: string): boolean {
 	const n = titleFold(needle);
 	if (n === '') return text.toLowerCase().includes(needle.trim().toLowerCase());
 	return titleFold(text).includes(n);
+}
+
+/** A text cut around its mark: `pre`, the marked `mid`, `post`, as `splitMatch` cuts a title. */
+export type Split = { pre: string; mid: string; post: string };
+
+const WORDY = /[\p{L}\p{N}]/u;
+
+let graphemes: Intl.Segmenter | undefined;
+
+/**
+ * Without a segmenter, a code point and what it keeps after it: marks, the
+ * extenders that are not marks (a half-width voicing mark, an emoji's skin
+ * tone), a joiner with the picture it joins, and Thai's and Lao's AM, a
+ * letter that rides on the one before.
+ */
+const FALLBACK_CLUSTER =
+	/[^\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3\u200d](?:[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]|\u200d\p{Extended_Pictographic}?)*|(?:[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u0e33\u0eb3]|\u200d)+/gsu;
+
+/** A cluster's range in the text, its code units, and `shaped(c)`. */
+type Cluster = { s: number; e: number; c: string; sh: string };
+
+/**
+ * The text's grapheme clusters, each with where it starts and ends, and
+ * then joined wherever the fold composes across their boundary. Without
+ * `Intl.Segmenter`, a code point and what it keeps after it are one
+ * (`FALLBACK_CLUSTER`), which keeps a letter with its accent and a kana
+ * with its voicing mark; a flag's two letters, or a chain of pictures past
+ * one joiner, can still be cut there, never a letter from its mark.
+ *
+ * The join is what makes either cut safe to fold piece by piece: some
+ * clusters only compose together once NFKD has opened them. Compatibility
+ * jamo are a cluster each and become conjoining jamo (ㅋ ㅠ fold to 큐),
+ * without a segmenter conjoining jamo are a cluster each too, and whatever
+ * else NFKD opens into a composing pair (ｶﾞ folds to ガ) is joined the same
+ * way, whichever cut found it. Lower case is left out of the question, or
+ * every Greek word would be one cluster for its final sigma.
+ */
+function clusters(t: string): Cluster[] {
+	const cut: { s: number; c: string }[] = [];
+	if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+		// One segmenter for every row: making one costs more than the fold.
+		graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+		for (const g of graphemes.segment(t)) cut.push({ s: g.index, c: g.segment });
+	} else for (const m of t.matchAll(FALLBACK_CLUSTER)) cut.push({ s: m.index, c: m[0] });
+	const out: Cluster[] = [];
+	for (const { s, c } of cut) {
+		const prev = out.at(-1);
+		const sh = shaped(c);
+		// Nothing below U+0300 is the second of a composing pair, so a cluster
+		// that starts there never joins the one before (the common case, kept cheap).
+		const both = prev && c.charCodeAt(0) >= 0x300 ? shaped(prev.c + c) : null;
+		if (prev && both !== null && both !== prev.sh + sh) {
+			prev.e = s + c.length;
+			prev.c += c;
+			prev.sh = both;
+		} else out.push({ s, e: s + c.length, c, sh });
+	}
+	return out;
+}
+
+/**
+ * Where in `text` `foldFinds` finds `needle`, cut out to be marked: the
+ * first match, from the first cluster it touches to the last, accents and
+ * punctuation inside it included, so "pokemon" marks "Pokémon", "dukes"
+ * marks "Duke’s" and "re zero" marks "Re:Zero". A needle that folds to
+ * nothing is marked as typed, as `foldFinds` looks for it; a blank one marks
+ * nothing.
+ *
+ * The match is found in the text folded whole (`titleFold`, or lower case),
+ * as `foldFinds` finds it, because a fold depends on context (a Greek final
+ * sigma). The text is also folded cluster by cluster, never code point by
+ * code point (か and its voicing mark make が only together), so each folded
+ * character knows the original range it came from: folded positions are not
+ * original ones (ﬁ folds to two letters, 𝐀 from two code units to one, an
+ * apart accent to nothing), and clusters that compose under the fold are
+ * folded together (`clusters`). Should the two folds still differ in length,
+ * nothing is marked: no mark is better than a wrong one. `splitMatch`
+ * (library/search.ts) is the mark of a search by case alone, /search's.
+ */
+export function foldSplit(text: string, needle: string): Split {
+	const typed = needle.trim();
+	if (typed === '') return { pre: text, mid: '', post: '' };
+	const n = titleFold(typed);
+	// Each code unit of the cluster-by-cluster fold, and the range it came from.
+	let out = '';
+	const from: [number, number][] = [];
+	if (n === '') {
+		for (const { s, e, c } of clusters(text)) {
+			const low = c.toLowerCase();
+			out += low;
+			for (let i = 0; i < low.length; i++) from.push([s, e]);
+		}
+	} else {
+		// A run of anything but letters and numbers is one space, as in titleFold,
+		// standing for the whole run; at either end it goes, as trim() does.
+		let gap: [number, number] | null = null;
+		for (const { s, e, sh } of clusters(text))
+			for (const ch of lowered(sh)) {
+				if (!WORDY.test(ch)) {
+					gap = gap ? [gap[0], e] : [s, e];
+					continue;
+				}
+				if (gap && out !== '') {
+					out += ' ';
+					from.push(gap);
+				}
+				gap = null;
+				out += ch;
+				for (let i = 0; i < ch.length; i++) from.push([s, e]);
+			}
+	}
+	const whole = n === '' ? text.toLowerCase() : titleFold(text);
+	const q = n === '' ? typed.toLowerCase() : n;
+	const at = out.length === whole.length ? whole.indexOf(q) : -1;
+	if (at < 0) return { pre: text, mid: '', post: '' };
+	const start = from[at][0];
+	const end = from[at + q.length - 1][1];
+	return { pre: text.slice(0, start), mid: text.slice(start, end), post: text.slice(end) };
 }

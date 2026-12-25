@@ -103,7 +103,7 @@ describe('the DOWNLOAD row of one file', () => {
 			filmDownloadRow({ state: 'downloading', done: 0.35, bytes: 1.19e9, leftS: 360 })
 		).toEqual({
 			title: 'Downloading · 35%',
-			meta: '417 MB OF 1.2 GB · 6 MIN LEFT',
+			meta: '0.4 OF 1.2 GB · 6 MIN LEFT',
 			cell: 'CANCEL'
 		});
 		expect(filmDownloadRow({ state: 'failed', why: "The source's link had expired" })).toEqual({
@@ -116,6 +116,32 @@ describe('the DOWNLOAD row of one file', () => {
 			meta: '1 FILE · 1.2 GB',
 			cell: null
 		});
+	});
+
+	it('counts a download in the total’s unit, from nothing to all of it', () => {
+		const at = (done: number, leftS: number | null = null) =>
+			filmDownloadRow({ state: 'downloading', done, bytes: 1.19e9, leftS });
+		// Nothing has come yet: a figure still stands before OF.
+		expect(at(0)).toEqual({ title: 'Downloading · 0%', meta: '0 OF 1.2 GB', cell: 'CANCEL' });
+		// Under a tenth of the total's unit, the part is cut to it, never rounded up.
+		expect(at(0.001).meta).toBe('0 OF 1.2 GB');
+		// Nearly all of it is not all of it.
+		expect(at(0.996, 30)).toEqual({
+			title: 'Downloading · 100%',
+			meta: '1.1 OF 1.2 GB · 1 MIN LEFT',
+			cell: 'CANCEL'
+		});
+		// All of it reads as the total does.
+		expect(at(1).meta).toBe('1.2 OF 1.2 GB');
+	});
+
+	it('says no amount while the file’s size is not known', () => {
+		for (const bytes of [null, 0])
+			expect(filmDownloadRow({ state: 'downloading', done: 0.5, bytes, leftS: 120 })).toEqual({
+				title: 'Downloading · 50%',
+				meta: '2 MIN LEFT',
+				cell: 'CANCEL'
+			});
 	});
 });
 

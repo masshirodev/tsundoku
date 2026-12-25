@@ -218,7 +218,8 @@ export type Found = 'quote' | 'note' | 'series';
 export function foundIn(h: Highlight, q: string): Found | null {
 	const needle = q.trim();
 	if (needle === '') return null;
-	// Folded as titles are: "pokemon" finds "Pokémon" (format.ts' `foldFinds`).
+	// Folded as titles are: "pokemon" finds "Pokémon" (format.ts' `foldFinds`), and
+	// the row marks those words with `foldSplit`, which finds them the same way.
 	if (h.kind === 'quote' && foldFinds(h.quote, needle)) return 'quote';
 	if (foldFinds(h.note, needle)) return 'note';
 	if (foldFinds(h.seriesTitle, needle)) return 'series';

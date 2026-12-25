@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { foldSplit } from '$lib/i18n/format';
 import { isVerticalBook } from '$lib/reader/text';
 import {
 	atPageEnd,
@@ -71,7 +72,9 @@ import { parseVtt } from '$lib/library/player';
 
 /**
  * Highlights' pure rules (doc/HIGHLIGHTS.md): what each screen says,
- * in which order, and what leaves as Markdown.
+ * in which order, and what leaves as Markdown. The times are built locally,
+ * at noon, so a day reads the same under any zone; the spec is run under UTC,
+ * America/Sao_Paulo, Pacific/Kiritimati and Pacific/Pago_Pago (TZ=…).
  */
 
 const NOW = new Date(2026, 10, 7, 21, 14).getTime();
@@ -397,6 +400,68 @@ describe('the page’s orders, filters and search', () => {
 		expect(filterHighlights(list, { ...NO_FILTER, q: 'lamp' })).toEqual([q, n, s]);
 	});
 
+	// The rows' marks as the page draws them: the text `foundIn` named is
+	// marked, the other is not.
+	const marks = (x: Highlight, q: string) => {
+		const where = foundIn(x, q);
+		return {
+			where,
+			quote: foldSplit(x.quote, where === 'quote' ? q : ''),
+			note: foldSplit(x.note, where === 'note' ? q : '')
+		};
+	};
+
+	it('marks the words it found through the fold, accents and punctuation included', () => {
+		const poke = marks(h({ quote: 'Pokémon are everywhere here' }), 'pokemon');
+		expect(poke.where).toBe('quote');
+		expect(poke.quote).toEqual({ pre: '', mid: 'Pokémon', post: ' are everywhere here' });
+		expect(marks(h({ quote: 'Café au lait, again.' }), 'cafe au').quote).toEqual({
+			pre: '',
+			mid: 'Café au',
+			post: ' lait, again.'
+		});
+		expect(marks(h({ quote: 'She said Re:Zero twice' }), 're zero').quote.mid).toBe('Re:Zero');
+		expect(marks(h({ quote: 'The Duke’s second letter' }), 'dukes').quote).toEqual({
+			pre: 'The ',
+			mid: 'Duke’s',
+			post: ' second letter'
+		});
+		// A letter typed with its accent apart: both of its code units are marked.
+		const apart = 'A fiance\u0301 at the door';
+		expect(marks(h({ quote: apart }), 'fiance').quote).toEqual({
+			pre: 'A ',
+			mid: 'fiance\u0301',
+			post: ' at the door'
+		});
+	});
+
+	it('marks the note it found in, and leaves the quote it did not', () => {
+		const sp = marks(clip({ note: 'Night in São Paulo, late' }), 'sao paulo');
+		expect(sp.where).toBe('note');
+		expect(sp.note).toEqual({ pre: 'Night in ', mid: 'São Paulo', post: ', late' });
+		const both = marks(h({ quote: 'A quiet harbour', note: 'São Paulo again' }), 'sao paulo');
+		expect(both.where).toBe('note');
+		expect(both.quote).toEqual({ pre: 'A quiet harbour', mid: '', post: '' });
+		expect(both.note.mid).toBe('São Paulo');
+	});
+
+	it('marks a note whose jamo compose under the fold, where it was found', () => {
+		const kk = marks(clip({ note: 'ㅋㅋㅠㅠ 너무 슬퍼' }), '슬퍼');
+		expect(kk.where).toBe('note');
+		expect(kk.note).toEqual({ pre: 'ㅋㅋㅠㅠ 너무 ', mid: '슬퍼', post: '' });
+	});
+
+	it('marks a needle of punctuation as typed, and nothing where nothing was found', () => {
+		expect(marks(h({ quote: 'Wait!? What now' }), '!?').quote).toEqual({
+			pre: 'Wait',
+			mid: '!?',
+			post: ' What now'
+		});
+		const none = marks(h({ quote: 'Café au lait, again.' }), 'tea');
+		expect(none.where).toBeNull();
+		expect(none.quote).toEqual({ pre: 'Café au lait, again.', mid: '', post: '' });
+	});
+
 	it('finds without the accents, both ways, as titles are compared', () => {
 		const accented = page({ seriesTitle: 'Pokémon Adventures' });
 		const plain = page({ seriesTitle: 'Pokemon Adventures' });
@@ -564,7 +629,7 @@ const kp = (id: number, page: number, pageEnd: number | null = null): KeptPage =
 	page,
 	pageEnd,
 	note: '',
-	madeAt: Date.UTC(2026, 10, 4, 12),
+	madeAt: new Date(2026, 10, 4, 12).getTime(),
 	bytes: 1.4 * 1024 * 1024
 });
 
@@ -676,7 +741,7 @@ describe('the gutter rule and the page sheet', () => {
 		expect(pageSheetHead('Ch. 42', kp(1, 13))).toBe('HIGHLIGHT · CH. 42 · P. 14');
 		expect(pageSheetHead('Ch. 42', kp(1, 13, 14))).toBe('HIGHLIGHT · CH. 42 · P. 14–15');
 		expect(pageSheetHead('', kp(1, 0))).toBe('HIGHLIGHT · P. 1');
-		expect(pageSheetLine(kp(1, 0), Date.UTC(2026, 10, 7, 12))).toBe(
+		expect(pageSheetLine(kp(1, 0), new Date(2026, 10, 7, 12).getTime())).toBe(
 			'MADE 4 NOV · A COPY ON THE WORKSTATION · 1.5 MB'
 		);
 	});
@@ -1048,9 +1113,9 @@ describe('wordAround', () => {
 describe('the sheet and the page end', () => {
 	it('says where it is', () => {
 		expect(quoteSheetHead('Ch. 3', { block: 3 })).toBe('HIGHLIGHT · CH. 3 · ¶ 4');
-		expect(quoteSheetLine(Date.UTC(2026, 10, 2, 12), Date.UTC(2026, 10, 9, 12))).toBe(
-			'MADE 2 NOV · KEPT ON THE WORKSTATION'
-		);
+		expect(
+			quoteSheetLine(new Date(2026, 10, 2, 12).getTime(), new Date(2026, 10, 9, 12).getTime())
+		).toBe('MADE 2 NOV · KEPT ON THE WORKSTATION');
 	});
 	const view = { w: 390, h: 780 };
 	it('the page ends in the bottom strip, and at the edge the next page lies past', () => {
