@@ -8,8 +8,18 @@ import type { Cached } from '../policy';
  */
 export const ENTRIES = 'tsundoku-entries';
 
-/** An entry's marker: what it belongs to, and the version it was kept at. */
-export type EntryMarker = Cached & { version: string; pages: number };
+/**
+ * An entry's marker: what it belongs to, and the version it was kept at.
+ * `chapter`: written by a chapter's keep (`cacheEntry`), so a chapter whose
+ * manifest listed no page (`pages: 0`, 0 bytes) is never taken for a marker
+ * kept before markers named their book, which has that same shape. A field of
+ * its own rather than `book: null`: a build from before it reads a marker it
+ * does not know the field of as it always did, and its budget (`evict`) keys
+ * an item by `book !== undefined`, so a null would weigh every chapter as one.
+ * Absent on a marker kept before it (`bookOf` in `$lib/cache/device` tells
+ * those by the manifest kept beside them).
+ */
+export type EntryMarker = Cached & { version: string; pages: number; chapter?: true };
 
 /**
  * Whether an entry is kept already, by its marker:

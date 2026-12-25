@@ -86,7 +86,11 @@ this order:
 - every page image, then the manifest (`/api/entries/<id>/pages`);
 - the reader's page and its data (`/read/<id>`, `/read/<id>/__data.json`);
 - **last, a marker** at `/__cache/series/<series>/entries/<entry>`, carrying
-  the size and manifest version.
+  the size and manifest version, and `chapter: true`: a chapter whose manifest
+  lists no page (a folder with no picture, a CBZ with none, a source listing
+  none) is kept as 0 bytes and `pages: 0`, the very shape of a marker kept
+  before markers named their book (below, "Novels are kept whole"), and the
+  field says which it is.
 
 The screens count markers, so an entry cut off half-way (offline mid-copy, the
 page closed) is never counted as cached, and the next open finishes it. A
@@ -137,7 +141,12 @@ out, never a redirect.
 **Where an entry's copies sit is one list** (`idsInPath`,
 `src/lib/cache/policy.ts`): the reader's drop (`dropEntry`), the player's
 (`dropEpisode`), the budget's and the hide sweep (`src/lib/cache/sweep.ts`)
-all read it, so none can leave a copy another one knows.
+all read it, so none can leave a copy another one knows. A drop of many
+entries (the reader's keep pass, REMOVE CACHE, a book's new version) reads
+the entries bucket once, its keys and each marker, and deletes the batch in
+one pass over those keys (`dropAll`), leaving what letting each go in turn
+would. The keep pass reads it twice, before its keeps and after them, so the
+budget weighs what the pass just kept.
 
 **A copy kept before a release is brought up to date once per build.** A
 keep pass runs only for the series open in the reader (`keepAhead`), or for
@@ -194,9 +203,17 @@ and every entry's marker with it, and the budget weighs and lets go a book as
 one item. A novel grouped from several EPUBs is several books, one per file.
 **A newer version of a book replaces the older one** when it is kept: the old
 EPUB, and the markers that named it. A marker kept before markers named their
-book (`pages: 0` and no book) can't tell which of its series' EPUBs it was, so
-dropping it lets go every EPUB of its series and every book marker of it; the
-reader keeps the book again on its next open online. The service worker answers
+book (`pages: 0`, no book, and not a chapter's) can't tell which of its
+series' EPUBs it was, so dropping it lets go every EPUB of its series and
+every book marker of it; the reader keeps the book again on its next open
+online. A chapter with no pages is never one: one kept since markers say so
+carries `chapter: true`, and one kept before (the same shape, with no field)
+has its manifest kept beside it, which only a chapter's keep ever puts, while
+a book never had one. Both are read off the bucket with no request and no
+rewrite (`bookOf`, `src/lib/cache/device.ts`), so a chapter with no pages is
+let go alone, and an old book's marker dropped beside one leaves it. A build
+from before the field, still running in a tab open across the update, reads
+the new marker as it always did. The service worker answers
 `/api/series/<id>/epub?v=…` from the cache first, but never writes it: only
 the reader does, and it doesn't while a series is hidden, during reveal or in
 incognito.
@@ -219,6 +236,21 @@ service worker answers the file's own address from the kept copy, the device
 asks it under a query (`?fresh=1`) the copy is never kept under. **An episode
 is weighed by what was stored**, counted as it streams in, so an answer
 without `content-length` still counts against the 3 GB.
+
+**An episode kept before markers carried a version is not fetched again for
+it.** Its marker has no version, and its size is the file answer's
+`content-length` as it was then. When the one-byte probe's whole size (the
+total of its `content-range`) equals that size, the episode is kept as it is:
+the probe's `etag` is written on its marker, its time and size unchanged, and
+every later pass compares versions (`adoptable`,
+`src/lib/cache/buckets/episodes.ts`). The version is written only on a marker
+still there, with no version yet, when the probe answers, and only while the
+episode's file is kept: its marker is read again right before the write, so a
+drop landing meanwhile (REMOVE CACHE, a keep pass's, the hide sweep) stands,
+and one with no file is fetched again whole. One kept with no size (0, an answer that
+came through a proxy with no length) is fetched again once. The one case this
+cannot tell: a file downloaded again on the workstation at the very same size
+before this update keeps its old copy until it is let go.
 
 ## The service worker
 
@@ -959,7 +991,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/device-cache.spec.ts`: the device cache's writes and drops, each
   bucket's "already kept", the screens bucket's `storable`, and every keep
   asking nothing and putting nothing for a hidden series, reveal or
-  incognito. The old-copy pass: only old copies asked, a few at a time,
+  incognito. An episode kept before markers carried a version is kept as it
+  is, its marker given the probe's version and nothing else, when the probe's
+  size is the size it kept; fetched again when the size differs or was never
+  kept; and fetched again once its file changes after that (`adoptable`'s own
+  case too). One REMOVE CACHE lets go while its probe is out stays let go (and
+  is kept whole by the next pass), one another pass keeps meanwhile keeps that
+  pass's marker, and one whose file is not kept is fetched again whole. The old-copy pass: only old copies asked, a few at a time,
   brought to today's shape, one that can't be refreshed losing its reader copy only,
   and a pass that stops when nobody answers, a 5xx, or reveal. A chapter's
   keep pass: a first keep cut off at a page leaves no reader copy and no
@@ -977,7 +1015,17 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   was put, is not marked or listed and keeps no copy; so is a kept chapter let
   go during its refresh and then cut off at its reader asks. A kept chapter
   whose refresh is cut off at its reader page stays kept with its copies as
-  they were.
+  they were. A chapter with no pages beside its series' books is let go
+  alone, by a drop or REMOVE CACHE, and listed with no book, whether its
+  marker says it is a chapter's or was kept before markers did (told by its
+  manifest), or its manifest has gone since; an old book's marker still takes
+  every EPUB of its series and leaves such a chapter; a marker whose body is
+  not an object is a chapter's. A drop of many entries leaves exactly what
+  letting each go in turn leaves (a chapter, a book's two entries, an old
+  book's marker, an entry never kept); REMOVE CACHE reads the bucket's keys
+  once and each marker once; the reader's keep pass reads them twice and lets
+  go what the budget says; and a chapter REMOVE CACHE lets go while its copies
+  are asked for is kept again whole.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing
