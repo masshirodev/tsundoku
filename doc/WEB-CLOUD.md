@@ -5,8 +5,8 @@ tab, so it can't read a folder on a workstation. [`WEB-FOLDER.md`](WEB-FOLDER.md
 covers a folder on the reader's own computer. This document covers the other
 way in: the reader's **Google Drive**, **Dropbox** or **OneDrive**. The tab
 signs in to the service, lists the files the reader chose, and reads them
-from the service. The same importers run on them, so CBZ, image folders as
-ZIP, and EPUB come into the tab's library as the folder's do. Nothing goes
+from the service. The same importers run on them, so CBZ, CBR, 7z, tar, PDF,
+image folders as ZIP, and EPUB come into the tab's library as the folder's do. Nothing goes
 through any server of ours, the sign-in stays in this browser, and nothing
 in the cloud is ever written or deleted.
 
@@ -233,8 +233,11 @@ and each service's client. Everything else is shared.
 
 - **The screen** (Browse-Dropbox-Tablet, Browse-OneDrive-Phone): ↑ UP and
   where the reader is; the folder's entries in ruled rows, folders first, a
-  check cell each and OPEN → on a folder. CBR and PDF show, dimmed and named
-  (`CBR · NOT READ YET`), never hidden, with nothing to tick. Other files
+  check cell each and OPEN → on a folder. A CBR (`.cbr`, `.rar`), a 7z
+  (`.cb7`, `.7z`), a tar (`.cbt`) or a PDF is chosen as a CBZ is
+  ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"). A Mihon backup
+  (`.tachibk`) shows, dimmed and named (`MIHON BACKUP · NOT READ IN THE
+BROWSER YET`), never hidden, with nothing to tick. Other files
   (a `.txt`, a cover JPEG) are not listed at all. Inside a chosen folder every
   row reads `IN A CHOSEN FOLDER · READ WITH IT`, ticked and locked. The foot
   says what is chosen (`1 FOLDER · 1 FILE · 120 MB`, then their names) and
@@ -415,8 +418,10 @@ All drawn by the web edition only.
 - **Waiting** (Wait-Tablet): the tab behind the popup shows `○ WAITING FOR
 GOOGLE’S WINDOW` with SHOW IT AGAIN and CANCEL.
 - **`/cloud/[service]`** (Drive-Pick, Drive-Back): signed in, what to do in
-  the picker, then what came back by folder, folders picked without their
-  files flagged with SELECT ITS FILES →, the files not read named, and HOW TO
+  the picker (`CBZ · CBR · 7Z · CBT · PDF · IMAGE FOLDERS AS ZIP · EPUB`, and what is only
+  listed), then what came back by folder, loose files counted by format
+  (`2 CBZ · 1 7Z · 0 EPUB · 64 MB`: CBZ and EPUB always, the rest when picked),
+  folders picked without their files flagged with SELECT ITS FILES →, the files not read named, and HOW TO
   KEEP THEM (COPY IN only when it fits). Its foot is ADD MORE and READ THE N
   FILES →, pinned at the window's foot, or on a failed save's band when one is
   up, with the band's room under the frame so the last row scrolls clear of it
@@ -481,8 +486,8 @@ NOTHING WAS READ`, with TRY AGAIN.
   connection.
 - **The share full** during COPY IN: the folder's band, with UNDO ALL and
   READ THE N FROM THE CLOUD.
-- **Not read**: named, with why, as the folder's are (CBR, PDF, 7z, a
-  broken archive).
+- **Not read**: named, with why, as the folder's are (an archive or a PDF
+  that is broken, locked with a password or too large to open).
 
 ## Departures from the handoff
 
@@ -547,7 +552,6 @@ building it:
 - **A Dropbox shared with the reader through a team space** (a
   `Dropbox-API-Path-Root` other than home) is not listed: the browse screen
   starts at the reader's own top.
-- **CBR, PDF and 7z** are named, not read, as in the folder.
 - **The self-hosted app** (owner's answer 5).
 
 ## Testing

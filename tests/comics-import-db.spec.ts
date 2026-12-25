@@ -1,8 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { rar4, rar5 as rar } from './fixtures/formats/rar';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { zip } from './helpers/zip-writer';
@@ -20,45 +29,6 @@ const { readCover, refreshSeriesCover } = await import('$lib/server/covers');
 
 /** Loose comics under Library/ (doc/IMPORT-FORMATS.md, "Loose comics"), of made-up pages. */
 const there = spawnSync('bsdtar', ['--version']).status === 0;
-/** A number as RAR 5 writes it: seven bits a byte, the lowest first. */
-const vint = (n: number): number[] =>
-	n < 0x80 ? [n] : [(n & 0x7f) | 0x80, ...vint(Math.floor(n / 128))];
-const le32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
-/** A RAR 5 of stored members, by hand: nothing here can make one (doc/IMPORT-FORMATS.md, "Loose comics"). */
-const rar = (members: [name: string, data: Uint8Array][]): Buffer => {
-	const block = (type: number, body: number[], data?: Uint8Array) => {
-		const head = [
-			...vint(type),
-			...vint(data ? 2 : 0),
-			...(data ? vint(data.length) : []),
-			...body
-		];
-		const sized = Buffer.from([...vint(head.length), ...head]);
-		return Buffer.concat([Buffer.from(le32(crc32(sized))), sized, data ?? Buffer.alloc(0)]);
-	};
-	return Buffer.concat([
-		Buffer.from('Rar!\x1a\x07\x01\x00', 'latin1'),
-		block(1, vint(0)),
-		...members.map(([name, data]) => {
-			const n = Buffer.from(name);
-			return block(
-				2,
-				[
-					...vint(4),
-					...vint(data.length),
-					...vint(0o100644),
-					...le32(crc32(data)),
-					...vint(0),
-					...vint(1),
-					...vint(n.length),
-					...n
-				],
-				data
-			);
-		}),
-		block(5, vint(0))
-	]);
-};
 
 const db = getDb();
 const library = join(top, 'library');
@@ -263,23 +233,191 @@ describe('reading one', () => {
 		}
 	);
 
-	it('with no bsdtar it is listed and here, its failure counted, and the reader says why', async () => {
-		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));
+	/** A made-up archive of tests/fixtures/formats/ (its README says what each holds). */
+	const made = (name: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', name));
+	const body = async (id: number, i: number) => {
+		const p = (await readPage(id, i, true))!;
+		// A page read whole (a ZIP's, a PDF's) is a Buffer; one from a folder, a stream.
+		if (Buffer.isBuffer(p.body)) return { type: p.type, bytes: p.body };
+		const out: Buffer[] = [];
+		for await (const c of p.body as AsyncIterable<Buffer>) out.push(c);
+		return { type: p.type, bytes: Buffer.concat(out) };
+	};
+
+	it('a 7z reads as a CBZ does: its ComicInfo.xml, its pages in order, its cover', async () => {
+		put('Library/Lantern/Paper Lantern 03.cb7', made('paper-lantern.cb7'));
+		await runImport(library);
+		expect(brief()).toEqual(['Paper Lantern | Vol. 3 | 3']);
+		const id = entry('Paper Lantern');
+		const m = (await manifest(id, true))!;
+		expect(m.pages).toEqual([
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 }
+		]);
+		expect((await Promise.all([0, 1, 2].map((i) => body(id, i)))).map((p) => p.type)).toEqual([
+			'image/png',
+			'image/jpeg',
+			'image/png'
+		]);
+		const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+		await refreshSeriesCover(series);
+		expect(await readCover(series, true)).not.toBeNull();
+	});
+
+	it('a 7z called a CBZ, and a tar (.cbt), read as what they are', async () => {
+		put('Library/Odd/Night Kiln v01.cbz', made('method-bzip2.cb7'));
+		put('Library/Odd/Paper Lantern 04.cbt', made('paper-lantern.cbt'));
+		await runImport(library);
+		expect(brief()).toEqual(['Night Kiln | Vol. 1 | 1', 'Paper Lantern | Vol. 3 | 2']);
+		expect((await body(entry('Night Kiln'), 0)).type).toBe('image/png');
+		expect((await manifest(entry('Paper Lantern'), true))!.pages).toHaveLength(2);
+	});
+
+	it('a 7z that doesn’t open is listed, its failure counted, and the reader says why', async () => {
+		put('Library/Ember v01.cb7', made('cut-short.cb7'));
+		const summary = await runImport(library);
+		expect(summary.failedFiles).toBe(1);
+		expect(rows()[0]).toMatchObject({ available: 1, pages: 0 });
+		await expect(manifest(entry('Ember'), false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message: 'THIS 7Z DOESN’T OPEN: IT IS DAMAGED OR CUT SHORT. THE FILE IS STILL THERE.'
+			}
+		});
+	});
+
+	it('a PDF whose pages are pictures reads as pages: each its JPEG as it is, nothing copied, and its cover', async () => {
+		put('Library/Harbor/Tide Charts 01.pdf', made('tide-charts.pdf'));
+		// A PDF called a CBZ is read as the PDF it is.
+		put('Library/Harbor/Tide Charts 02.cbz', made('tide-charts-objstm.pdf'));
+		await runImport(library);
+		expect(brief()).toEqual(['Tide Charts | Vol. 1 | 3', 'Tide Charts | Vol. 2 | 3']);
+		const id = entry('Tide Charts');
+		expect((await manifest(id, true))!.pages).toEqual([
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 }
+		]);
+		const got = await Promise.all([0, 1, 2].map((i) => body(id, i)));
+		expect(got.map((p) => p.type)).toEqual(['image/jpeg', 'image/jpeg', 'image/jpeg']);
+		// The JPEG's own start and end: the bytes the file holds, unchanged.
+		expect(got.map((p) => [p.bytes[0], p.bytes[1], p.bytes.at(-2), p.bytes.at(-1)])).toEqual(
+			Array(3).fill([0xff, 0xd8, 0xff, 0xd9])
+		);
+		const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+		await refreshSeriesCover(series);
+		expect(await readCover(series, true)).not.toBeNull();
+		expect(existsSync(join(process.env.COVER_DIR!, 'comics'))).toBe(false);
+	});
+
+	it('a PDF with a page to draw, or locked, is listed and here, its failure counted, and the reader says why', async () => {
+		put('Library/Harbor Charts v02.pdf', made('mixed.pdf'));
+		put('Library/Harbor Charts v04.pdf', made('locked.pdf'));
+		const summary = await runImport(library);
+		expect(summary.failedFiles).toBe(2);
+		expect(rows().map((r) => [r.label, r.available, r.pages])).toEqual([
+			['Vol. 2', 1, 0],
+			['Vol. 4', 1, 0]
+		]);
+		const [drawn, locked] = db
+			.prepare(`SELECT id FROM entries ORDER BY position`)
+			.pluck()
+			.all() as number[];
+		await expect(manifest(drawn, false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message:
+					'THIS PDF HAS PAGES THAT AREN’T ONE PICTURE EACH, AND A COMPUTER CAN’T DRAW THOSE YET. THE WEB EDITION AND THIS PHONE OPEN IT. THE FILE IS STILL THERE.'
+			}
+		});
+		await expect(manifest(locked, false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message:
+					'THIS PDF IS LOCKED WITH A PASSWORD, AND NONE IS ASKED HERE. THE FILE IS STILL THERE.'
+			}
+		});
+	});
+
+	it('with no bsdtar the decoder reads it: its pages in order, a RAR 4 too, and its cover', async () => {
+		process.env.BSDTAR = join(top, 'no such program');
+		const png = await sharp({
+			create: { width: 60, height: 90, channels: 3, background: '#274' }
+		})
+			.png()
+			.toBuffer();
+		put(
+			'Library/Wake v01.cbr',
+			rar([
+				['Wake/10.png', Buffer.from('ten')],
+				['Wake/2.png', Buffer.from('two')],
+				['Wake/1.png', png]
+			])
+		);
+		put('Library/Wake v02.cbr', rar4(pages('2.png', '1.png')));
+		await runImport(library);
+		expect(brief()).toEqual(['Wake | Vol. 1 | 3', 'Wake | Vol. 2 | 2']);
+		const [one, two] = rows().map((r) => r.file);
+		const id = (file: string) =>
+			db.prepare(`SELECT id FROM entries WHERE file = ?`).pluck().get(file) as number;
+		expect((await Promise.all([0, 1, 2].map((i) => body(id(one), i)))).map((p) => p.bytes)).toEqual(
+			[png, Buffer.from('two'), Buffer.from('ten')]
+		);
+		expect((await body(id(two), 1)).bytes.toString()).toBe('2.png');
+		const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+		await refreshSeriesCover(series);
+		expect(await readCover(series, true)).not.toBeNull();
+	});
+
+	it('a RAR’s ComicInfo.xml is read by neither bsdtar nor the decoder: one title everywhere', async () => {
+		const info = '<ComicInfo><Series>Another Name</Series><Number>9</Number></ComicInfo>';
+		const file = rar([...pages('1.png'), ['ComicInfo.xml', Buffer.from(info)]]);
+		for (const bsdtar of there
+			? [undefined, join(top, 'no such program')]
+			: [join(top, 'no such program')]) {
+			db.exec('DELETE FROM series; DELETE FROM roots');
+			if (bsdtar) process.env.BSDTAR = bsdtar;
+			else delete process.env.BSDTAR;
+			put('Library/Wake v01.cbr', file);
+			await runImport(library);
+			expect(brief()).toEqual(['Wake | Vol. 1 | 1']);
+		}
+	});
+
+	it('locked, with no bsdtar: listed and here, its failure counted, and the reader says why', async () => {
+		process.env.BSDTAR = join(top, 'no such program');
+		put('Library/Wake.cbr', rar(pages('1.png'), { locked: true }));
+		const summary = await runImport(library);
+		expect(summary.failedFiles).toBe(1);
+		await expect(manifest(entry('Wake'), false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message:
+					'THIS CBR IS LOCKED WITH A PASSWORD, AND NONE IS ASKED HERE. THE FILE IS STILL THERE.'
+			}
+		});
+	});
+
+	it('when bsdtar is missing and the decoder can’t read it either, it is listed and here, and the reader says why', async () => {
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png')).subarray(0, 40));
 		process.env.BSDTAR = join(top, 'no such program');
 		const summary = await runImport(library);
 		expect(summary.failedFiles).toBe(1);
 		expect(rows()[0]).toMatchObject({ available: 1, pages: 0 });
 		await expect(manifest(entry('Wake'), false)).rejects.toMatchObject({
 			status: 415,
-			body: { message: expect.stringContaining('NO bsdtar') }
+			body: {
+				message: 'THIS CBR DOESN’T OPEN: IT IS DAMAGED OR CUT SHORT. THE FILE IS STILL THERE.'
+			}
 		});
 		// Hidden is not found, not "can't be opened".
 		db.prepare(`UPDATE series SET hidden = 1`).run();
 		expect(await manifest(entry('Wake'), false)).toBeNull();
 	});
 
-	it('a scan with no bsdtar doesn’t forget how many pages it has', async () => {
-		put('Library/Wake.cbr', rar(pages('1.png', '2.png')));
+	it('a scan that can’t read it doesn’t forget how many pages it has', async () => {
+		put('Library/Wake.cbr', rar(pages('1.png', '2.png')).subarray(0, 40));
 		process.env.BSDTAR = join(top, 'no such program');
 		await runImport(library);
 		db.prepare(`UPDATE entries SET page_count = 2`).run();

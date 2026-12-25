@@ -101,8 +101,18 @@ export type PickGroup = {
 	folder: string | null;
 	files: number;
 	bytes: number;
-	epubs: number;
+	/** Its files by what they are, as a line names them: `CBZ` (a ZIP of pages is one), `CBR` (a RAR too), `7Z`, `CBT`, `PDF`, `EPUB`. */
+	formats: Partial<Record<string, number>>;
 	notRead: number;
+};
+
+/** What a file picked is called on the loose group's line: its format's word, never only CBZ. */
+const formatWord = (name: string): string => {
+	const ext = (/\.([^.]+)$/.exec(name)?.[1] ?? '').toLowerCase();
+	return (
+		({ zip: 'CBZ', rar: 'CBR', cb7: '7Z', '7z': '7Z' } as Record<string, string>)[ext] ??
+		ext.toUpperCase()
+	);
 };
 
 /** What came back from the picker, by folder (Drive-Back). */
@@ -130,10 +140,11 @@ export function pickSummary(picks: DrivePick[], names: FolderNames): PickSummary
 			continue;
 		}
 		const folder = nameOf(p.parentId, picks, names);
-		const g = groups.get(folder) ?? { folder, files: 0, bytes: 0, epubs: 0, notRead: 0 };
+		const g = groups.get(folder) ?? { folder, files: 0, bytes: 0, formats: {}, notRead: 0 };
 		g.files += 1;
 		g.bytes += p.size;
-		if (/\.epub$/i.test(p.name)) g.epubs += 1;
+		const word = formatWord(p.name);
+		g.formats[word] = (g.formats[word] ?? 0) + 1;
 		groups.set(folder, g);
 		files += 1;
 		bytes += p.size;

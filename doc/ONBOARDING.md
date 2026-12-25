@@ -261,8 +261,10 @@ its GET STARTED is its own (the handoff `web-edition-folder`'s note n1;
 - **Part one, YOUR FILES**, is one step: **01 Open a folder** on a computer,
   **Open your own files** on a phone or tablet (by CSS: a coarse pointer and no
   hover). Its body is `OpenFolder.svelte`: what a folder can hold (a folder
-  per series, Mihon's downloads, Hentoid's folder, EPUB at any depth: READ;
-  CBR · PDF: NOT YET · LISTED, NOT READ), that nothing is uploaded, and the
+  per series with CBZ, CBR, 7Z, CBT or PDF files or folders of images inside,
+  Mihon's downloads, Hentoid's folder, EPUB at any depth: READ), or on a phone
+  WHAT OPENS (CBZ · CBR · 7Z · CBT · PDF, EPUB: READ),
+  that nothing is uploaded, and the
   one press, OPEN A FOLDER → or OPEN FILES →. Beside it, when the build
   offers a cloud service, **From your cloud storage** (`CloudStart.svelte`):
   Google Drive, Dropbox and OneDrive, each with what it lets tsundoku see and

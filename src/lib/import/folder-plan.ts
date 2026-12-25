@@ -12,7 +12,7 @@ import type { PlannedEntry, PlannedSeries, PlannedTag } from './plan.ts';
  * hands each series' listing here and the plan to the one writer.
  */
 
-/** One chapter or volume as the disk gave it: a CBZ, or a folder of images. */
+/** One chapter or volume as the disk gave it: an archive (a CBZ, a 7z, …), or a folder of images. */
 export type FolderChapter = {
 	/** Its name inside the series folder. */
 	file: string;
@@ -38,24 +38,46 @@ export type FolderSeries = {
 };
 
 /**
- * Why a file the scan met was not read, by name (the owner's decision 2: CBR
- * and PDF are listed as NOT READ YET, never skipped silently).
+ * Why a file the scan met was not read (the owner's decision 2: a file is
+ * listed as NOT READ, never skipped silently).
+ *
+ * - `cbr`, `pdf`, `cb7`: its format wasn't read yet. Every one of them reads
+ *   now and no scan says it, but a list stored by an earlier scan keeps it
+ *   until the next RESCAN (doc/WEB-FOLDER.md, "NOT READ").
+ * - `broken`: an archive that ends early or doesn't open; `damaged`: a PDF
+ *   that doesn't open whole, which is no archive.
+ * - `locked`: an archive locked with a password; `large`: one past the
+ *   limits of pages, bytes or time (src/lib/server/archive/cache.ts).
+ * - `backup`: Mihon's backup, which IMPORT A BACKUP reads, not a scan.
+ * - `outside`: a comic in a format read elsewhere, under `Mihon/` outside its
+ *   downloads, where no importer of a folder looks.
  */
-export type NotReadWhy = 'cbr' | 'pdf' | 'cb7' | 'broken' | 'backup';
+export type NotReadWhy =
+	'cbr' | 'pdf' | 'cb7' | 'broken' | 'damaged' | 'locked' | 'large' | 'backup' | 'outside';
 
 export type NotRead = { path: string; why: NotReadWhy };
 
 /** A file the importers do not read yet, by its extension; null for one they do or never will (a picture, a text file). */
 export function notReadByName(name: string): NotReadWhy | null {
-	if (/\.(cbr|rar)$/i.test(name)) return 'cbr';
-	if (/\.pdf$/i.test(name)) return 'pdf';
-	if (/\.(cb7|7z|cbt)$/i.test(name)) return 'cb7';
 	if (/\.(tachibk|proto\.gz)$/i.test(name)) return 'backup';
 	return null;
 }
 
-/** What a chapter file is: a CBZ or a ZIP of pages. */
-export const isArchive = (name: string): boolean => /\.(cbz|zip)$/i.test(name);
+/**
+ * What a chapter file is: a CBZ or a ZIP of pages, a CBR or a RAR, a 7z
+ * (`.cb7`, `.7z`), a tar (`.cbt`) or a PDF. Its bytes decide how it is read
+ * (src/lib/server/archive/).
+ */
+export const isArchive = (name: string): boolean =>
+	/\.(cbz|zip|cbr|rar|cb7|7z|cbt|pdf)$/i.test(name);
+
+/**
+ * A comic under `Mihon/` outside its downloads, which no importer of a folder
+ * reads: named, as its format was everywhere before it read, so reading it
+ * elsewhere doesn't make it vanish here. A CBZ there never was named.
+ */
+export const outsideWhy = (name: string): NotReadWhy | null =>
+	/\.(cbr|rar|cb7|7z|cbt|pdf)$/i.test(name) ? 'outside' : null;
 
 const natural = (a: string, b: string) =>
 	a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
@@ -74,7 +96,7 @@ export function folderSeriesKey(folder: string, rel: string, title: string): str
 const entryKey = (seriesKey: string, file: string) => `${seriesKey}#${file}`;
 
 /** The name a file is listed by, without its extension. */
-const bare = (file: string) => file.replace(/\.(cbz|zip|epub|cbr|pdf)$/i, '');
+const bare = (file: string) => file.replace(/\.(cbz|zip|epub|cbr|rar|pdf|cb7|7z|cbt)$/i, '');
 
 /**
  * Plans one series of a plain folder. Chapters in a natural sort of their

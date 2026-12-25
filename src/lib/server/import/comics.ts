@@ -4,15 +4,17 @@ import { join, relative } from '../fspath.ts';
 import { parseComicInfo, type ComicInfo } from '../../import/comicinfo.ts';
 import { formatNumber, kindOf, positions } from '../../import/mihon-plan.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
-import { countPages, isRar } from '../rar.ts';
+import { formatOf, HEAD_BYTES } from '../archive/format.ts';
+import { comicContents, isPacked } from '../archive/comic.ts';
 import { listZip, pageMembers, readMember } from '../zip.ts';
 
 /**
  * Loose comics under the library folder's `Library/` (doc/IMPORT-FORMATS.md, "Loose comics"): every
- * `.cbr` and `.cbz` there, at any depth, beside the EPUBs `epub.ts` takes. One file is one
- * volume, and the files of a folder that say one name are one series.
+ * `.cbr`, `.cbz`, `.cb7`, `.cbt` and `.pdf` there, at any depth, beside the EPUBs `epub.ts` takes.
+ * One file is one volume, and the files of a folder that say one name are one series. A PDF reads
+ * when its every page is a picture (archive/pdf.ts): a computer draws nothing.
  */
-const COMIC = /\.(cbr|cbz)$/i;
+const COMIC = /\.(cbr|cbz|cb7|cbt|pdf)$/i;
 
 async function comicFiles(dir: string): Promise<Map<string, string[]>> {
 	const out = new Map<string, string[]>();
@@ -47,9 +49,13 @@ export async function comicBytes(root: string): Promise<number> {
 async function readComic(path: string): Promise<{ pages: number; info: ComicInfo | null }> {
 	const fh = await open(path, 'r');
 	try {
-		const head = Buffer.alloc(8);
-		await fh.read(head, 0, 8, 0);
-		if (isRar(head)) return { pages: await countPages(path), info: null };
+		const head = Buffer.alloc(HEAD_BYTES);
+		const { bytesRead } = await fh.read(head, 0, HEAD_BYTES, 0);
+		const format = formatOf(head.subarray(0, bytesRead));
+		if (isPacked(format)) {
+			const got = await comicContents(path, format);
+			return { pages: got.pages, info: got.info === null ? null : parseComicInfo(got.info) };
+		}
 		const members = await listZip(fh, (await fh.stat()).size);
 		const xml = members.find((m) => m.name.toLowerCase() === 'comicinfo.xml');
 		return {
@@ -115,7 +121,7 @@ export async function planComicFolder(
 	now: number
 ): Promise<PlannedSeries[]> {
 	const out: PlannedSeries[] = [];
-	/** Why a file wasn't read, said once each: without bsdtar that is every CBR. */
+	/** Why a file wasn't read, said once each: without bsdtar that is every CBR, and a PDF with a page to draw is one. */
 	const why = new Map<string, number>();
 	for (const [dir, names] of await comicFiles(root)) {
 		const groups = new Map<string, Comic[]>();

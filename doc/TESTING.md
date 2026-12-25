@@ -236,7 +236,14 @@ them.
   worktree's `temp/`; a phone is Chromium with touch and no hover. A handle
   kept in IndexedDB crashes Chromium's off-the-record contexts when it is read
   back, so the kept-folder cases make a persistent context of their own. A
-  page counts as read only once its image has drawn (`naturalWidth`).
+  page counts as read only once its image has drawn (`naturalWidth`), a 7z's
+  and a CBR's pages decoded in the server worker among them. A PDF's pages
+  are fetched from the server worker and decoded by the browser itself
+  (`createImageBitmap`), so a page drawn blank, which still has a size, is told
+  by the colour it should have. The 7z and PDF cases refuse any `.wasm` the
+  build emits, as a tab offline would fail to fetch it, so a decoder must be
+  carried in the server worker's code; Playwright's route reaches the server
+  worker's requests in Chromium only, so it is Chromium that holds that line.
   Unit specs beside it: `tests/web/fs.spec.ts`, `tests/web/zlib.spec.ts`,
   `tests/web/mount.spec.ts`, `tests/web/folder-view.spec.ts`.
 
@@ -259,10 +266,11 @@ them.
 **Open reds and flakes of the web suite**, by title, as "Open flakes" (under
 "E2E specs") is for the main one:
 
-| File          | Test                                                             | What was seen                                            | What is known                    |
-| ------------- | ---------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------- |
-| `pages`       | not kept (Chromium)                                              | The shell’s boot failed once, before the case began.     | 4 of 4 after. Cause not found.   |
-| `web-edition` | "SETTINGS › SAVE saves the report, not the app’s page" (Firefox) | No `download` event in 2 minutes, once in a 14-file run. | 12 of 12 after. Cause not found. |
+| File             | Test                                                                                         | What was seen                                            | What is known                                                                                       |
+| ---------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `pages`          | not kept (Chromium)                                                                          | The shell’s boot failed once, before the case began.     | 4 of 4 after. Cause not found.                                                                      |
+| `web-edition`    | "SETTINGS › SAVE saves the report, not the app’s page" (Firefox)                             | No `download` event in 2 minutes, once in a 14-file run. | 12 of 12 after. Cause not found.                                                                    |
+| `cloud-onedrive` | "on a phone: sign in by redirect, browse, choose a folder, read; a chapter draws" (Chromium) | `[data-browse-check]` 51.999996 px wide, not 52.         | 2 red in 10 on a branch whose change didn't touch that screen; 5 of 5 on its base. Its card: c1756. |
 
 `pictures-wait` was red in Chromium behind a proxy named in the environment,
 which took the made-up host past `--host-resolver-rules`. It no longer is: the
@@ -469,6 +477,16 @@ the same for `H/.Hentoid/`: a finished book, one read partway, a three-chapter
 book, and a folder with no JSON. `import-db.spec.ts` runs the real importer
 over it. The e2e server gets an empty `LIBRARY_ROOT`, so START SCAN there can
 never import into the database the suite asserts against.
+
+**An archive no free tool writes at test time is committed, made up.** A 7z
+or a tar needs bsdtar to write, and a PDF's lock and pictures qpdf,
+opj_compress and ImageMagick, which a machine running the specs may lack, so
+`tests/fixtures/formats/make.ts` wrote them once, with invented titles and
+flat-colour pages, and the specs read the committed files
+(`tests/fixtures/formats/README.md` says what each is and how to make them
+again). A tar records its writer's user name, so they are written as
+`reader`. A RAR no free tool writes at all, so `tests/fixtures/formats/rar.ts`
+writes RAR 4 and RAR 5 of stored members by hand, in the spec that needs one.
 
 ## The fetcher extension
 

@@ -26,14 +26,24 @@ import {
 	type Locator,
 	type Page
 } from '@playwright/test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
+import { rar4, rar5 } from '../../tests/fixtures/formats/rar';
 import { zip } from '../../tests/helpers/zip-writer';
 
 // Each worker's own, so one worker's clean-up never takes another's files.
 mkdirSync(join(process.cwd(), 'temp'), { recursive: true });
 const scratch = mkdtempSync(join(process.cwd(), 'temp', 'web-folder-e2e-'));
+/**
+ * A folder of a case's own under `scratch`, made again first: the file's
+ * `afterAll` removes it when a worker leaves the file, and a worker that comes
+ * back to the file later keeps this module, and its `scratch`, as loaded.
+ */
+const scratchDir = (prefix: string) => {
+	mkdirSync(scratch, { recursive: true });
+	return mkdtempSync(join(scratch, prefix));
+};
 
 /** A real page: a small grey PNG. */
 const png = await sharp({
@@ -48,23 +58,28 @@ const cbz = (pages: number) =>
 			data: png
 		}))
 	);
+/** A CBR, written by hand (tests/fixtures/formats/rar.ts): its pages the same PNG. */
+const cbr = (pages: number) =>
+	rar5(Array.from({ length: pages }, (_, i) => [`${String(i + 1).padStart(3, '0')}.png`, png]));
+/** A CBR cut off inside its last page: it doesn't open. */
+const cutCbr = () => cbr(2).subarray(0, cbr(2).length - 40);
 
-/** The folder every case picks, as relative path → bytes: three series and three files not read. */
+/** The folder every case picks, as relative path → bytes: three series and three files not read, of nine. */
 const TREE: Record<string, Buffer> = {
 	'Lantern Bay/Lantern Bay Ch. 1.cbz': cbz(2),
 	'Lantern Bay/Lantern Bay Ch. 2.cbz': cbz(2),
 	'Paper Moths/Chapter 1/001.png': png,
 	'Paper Moths/Chapter 1/002.png': png,
 	'Glass Orchard/Vol 1.cbz': cbz(3),
-	'Glass Orchard/Vol 2.cbr': Buffer.from('Rar!'),
+	'Glass Orchard/Vol 2.cbr': cbr(2),
 	'Glass Orchard/Art book.pdf': Buffer.from('%PDF-1.4'),
-	'Glass Orchard/Vol 3.cbz': cbz(3).subarray(0, 60)
+	'Glass Orchard/Vol 3.cbz': cbz(3).subarray(0, 60),
+	'Glass Orchard/Vol 4.cbr': cutCbr()
 };
 
 /** The same folder on disk, for `setInputFiles` (Firefox's and Safari's way). */
 function onDisk(name = 'Comics'): string {
-	mkdirSync(scratch, { recursive: true });
-	const root = join(mkdtempSync(join(scratch, 'pick-')), name);
+	const root = join(scratchDir('pick-'), name);
 	for (const [rel, bytes] of Object.entries(TREE)) {
 		mkdirSync(join(root, rel, '..'), { recursive: true });
 		writeFileSync(join(root, rel), bytes);
@@ -182,7 +197,7 @@ test.describe('Chromium: a kept folder', () => {
 
 	let context: BrowserContext;
 	test.beforeEach(async ({ baseURL }) => {
-		const dir = mkdtempSync(join(scratch, 'profile-'));
+		const dir = scratchDir('profile-');
 		context = await chromium.launchPersistentContext(dir, {
 			baseURL,
 			viewport: { width: 1440, height: 900 }
@@ -238,11 +253,13 @@ test.describe('Chromium: a kept folder', () => {
 		await expect(page.getByText('✓ 3 SERIES · 3 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
 		await page.getByRole('button', { name: 'SHOW THE 3 →' }).click();
 		const list = page.locator('[data-not-read]');
-		await expect(list).toContainText('Glass Orchard/Vol 2.cbr');
-		await expect(list).toContainText('CBR · NOT READ YET');
 		await expect(list).toContainText('Glass Orchard/Art book.pdf');
+		await expect(list).toContainText('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
 		await expect(list).toContainText('Glass Orchard/Vol 3.cbz');
+		await expect(list).toContainText('Glass Orchard/Vol 4.cbr');
 		await expect(list).toContainText('THE ARCHIVE ENDS EARLY · COPY IT AGAIN');
+		// The whole CBR is read, so it isn't named.
+		await expect(list).not.toContainText('Vol 2.cbr');
 		await list.getByRole('button', { name: 'CLOSE' }).click();
 
 		// The sidebar's row, and GET STARTED's count now 1 / 1.
@@ -488,6 +505,14 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			});
 	});
 
+	/**
+	 * Refuses every WebAssembly file the build emits, as a tab offline would
+	 * fail to fetch it: the decoders' (libarchive, pdf.js') are carried inside
+	 * the server worker's own code, which the service worker keeps.
+	 */
+	const noWasmFetched = (page: Page) =>
+		page.context().route(/\/_app\/immutable\/assets\/[^/]+\.wasm$/, (r) => r.abort());
+
 	async function pick(page: Page, path: string) {
 		await page.locator('[data-open-folder="pick"]').waitFor();
 		await handFolder(page.locator('[data-open-folder-input]'), path);
@@ -521,6 +546,187 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await expect(ask).toContainText('Choose the folder Comics again to read.');
 		await handFolder(page.locator('[data-choose-again]'), onDisk());
 		await expect(page).toHaveURL(/\/read\/\d+/);
+		await drawn(page);
+	});
+
+	test('a 7z reads as a CBZ does: its page draws, one named .cbz too, and one cut short is NOT READ', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		await noWasmFetched(page);
+		// Made by tests/fixtures/formats/make.ts: real 7z archives, decoded in the server worker.
+		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
+		const root = join(scratchDir('sevenz-'), 'Comics');
+		mkdirSync(join(root, 'Paper Lantern'), { recursive: true });
+		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 03.cb7'), made('paper-lantern.cb7'));
+		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 04.cbz'), made('method-lzma2.cb7'));
+		writeFileSync(join(root, 'Paper Lantern/Paper Lantern 05.cb7'), made('cut-short.cb7'));
+		await page.goto('/');
+		await ready(page);
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Paper Lantern');
+		await expect(page.locator('a[href^="/read/"]:visible')).not.toHaveCount(0);
+		await chapterLink(page).click();
+		await drawn(page);
+	});
+
+	test('a CBR reads in a tab: its page draws, a RAR 4 and one named .cbz too, and one cut short is NOT READ', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		const root = join(scratchDir('cbr-'), 'Comics');
+		mkdirSync(join(root, 'Kiln Road'), { recursive: true });
+		writeFileSync(join(root, 'Kiln Road/Kiln Road 01.cbr'), cbr(2));
+		writeFileSync(
+			join(root, 'Kiln Road/Kiln Road 02.cbr'),
+			rar4([
+				['001.png', png],
+				['002.png', png]
+			])
+		);
+		writeFileSync(join(root, 'Kiln Road/Kiln Road 03.cbz'), cbr(1));
+		writeFileSync(join(root, 'Kiln Road/Kiln Road 04.cbr'), cutCbr());
+		await page.goto('/');
+		await ready(page);
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Kiln Road');
+		await expect(page.locator('a[href^="/read/"]:visible')).not.toHaveCount(0);
+		await chapterLink(page).click();
+		await drawn(page);
+	});
+
+	test('a PDF reads in a tab: a page that is a picture as it is, the rest drawn, a JPEG 2000 and a fax decoded, one encrypted with no password to open drawn, and one cut short or locked is NOT READ', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		await noWasmFetched(page);
+		// Made by tests/fixtures/formats/make.ts: PDFs written by hand, and qpdf's
+		// lock and its encryption with an owner password alone.
+		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
+		const root = join(scratchDir('pdf-'), 'Comics');
+		mkdirSync(join(root, 'Harbor Charts'), { recursive: true });
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 01.pdf'), made('tide-charts.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 02.pdf'), made('mixed.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 03.pdf'), made('cut-short.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 04.pdf'), made('locked.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 05.pdf'), made('fax-and-jpx.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 06.pdf'), made('owner-password.pdf'));
+		await page.goto('/');
+		await ready(page);
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES · 2 FILES NOT READ')).toBeVisible({ timeout: 120_000 });
+		await page.getByRole('button', { name: 'SHOW THE 2 →' }).click();
+		const list = page.locator('[data-not-read]');
+		await expect(list).toContainText('Harbor Charts/Harbor Charts 03.pdf');
+		await expect(list).toContainText('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
+		await expect(list).toContainText('Harbor Charts/Harbor Charts 04.pdf');
+		await expect(list).toContainText('LOCKED WITH A PASSWORD · NOT READ');
+		await list.getByRole('button', { name: 'CLOSE' }).click();
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Harbor Charts');
+		// This case's library is its own and new: its chapters are the entries
+		// the tab answers for, from 1 up.
+		const ids = await page.evaluate(async () => {
+			const out: number[] = [];
+			for (let id = 1; id <= 20; id++)
+				if ((await fetch(`/api/entries/${id}/pages`)).ok) out.push(id);
+			return out;
+		});
+		expect(ids).toHaveLength(4);
+		// Each chapter's pages as the server worker serves them, decoded by this
+		// browser: their size, their type, the colour at their middle, and
+		// whether a quarter down and three quarters down are dark, and which of
+		// red, green and blue is strongest at the middle.
+		const served = await page.evaluate(async (ids) => {
+			const out: { pages: number[][]; got: (string | number)[][] }[] = [];
+			for (const id of ids) {
+				const m = (await (await fetch(`/api/entries/${id}/pages`)).json()) as {
+					pages: { w: number; h: number }[];
+				};
+				const got: (string | number)[][] = [];
+				for (let i = 0; i < m.pages.length; i++) {
+					const blob = await (await fetch(`/api/entries/${id}/pages/${i}`)).blob();
+					const bitmap = await createImageBitmap(blob);
+					const c = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+					c.drawImage(bitmap, 0, 0);
+					const at = (y: number) => c.getImageData(bitmap.width >> 1, y, 1, 1).data;
+					const [r, g, b] = at(bitmap.height >> 1);
+					const dark = (y: number) => (at(y)[0] < 60 ? 'dark' : 'light');
+					got.push([
+						bitmap.width,
+						bitmap.height,
+						blob.type,
+						r > 150 && g > 150 && b < 120 ? 'yellow' : '',
+						`${dark(bitmap.height >> 2)} ${dark((bitmap.height * 3) >> 2)}`,
+						r > g && r > b ? 'red' : g > r && g > b ? 'green' : b > r && b > g ? 'blue' : ''
+					]);
+				}
+				out.push({ pages: m.pages.map((p) => [p.w, p.h]), got });
+			}
+			return out;
+		}, ids);
+		const pictures = served.find((s) => s.pages.length === 3 && s.got[1][0] === 40)!;
+		const mixed = served.find(
+			(s) => s.pages.length === 3 && s.pages[0][0] === 40 && s !== pictures
+		)!;
+		const encrypted = served.find((s) => s.pages.length === 3 && s.pages[0][0] === 400)!;
+		const decoded = served.find((s) => s.pages.length === 2)!;
+		// Every page of the scanned one is its JPEG, as it is.
+		expect(pictures.got.map((g) => g.slice(0, 3))).toEqual([
+			[40, 60, 'image/jpeg'],
+			[40, 60, 'image/jpeg'],
+			[40, 60, 'image/jpeg']
+		]);
+		// The mixed one: its picture as it is, its shapes drawn at two pixels a
+		// point (the yellow block at the middle), and its turned page drawn turned.
+		expect(mixed.pages).toEqual([
+			[40, 60],
+			[400, 600],
+			[600, 400]
+		]);
+		expect(mixed.got[0].slice(0, 3)).toEqual([40, 60, 'image/jpeg']);
+		expect(mixed.got[1][3]).toBe('yellow');
+		for (const [i, size] of [
+			[1, [400, 600]],
+			[2, [600, 400]]
+		] as const) {
+			expect(mixed.got[i].slice(0, 2)).toEqual(size);
+			expect(['image/webp', 'image/png']).toContain(mixed.got[i][2]);
+		}
+		// Pictures pdf.js decodes with its own WebAssembly, carried by the build:
+		// a JPEG 2000 drawn yellow, and a fax drawn black above and white below.
+		expect(decoded.pages).toEqual([
+			[400, 600],
+			[400, 600]
+		]);
+		expect(decoded.got[0][3]).toBe('yellow');
+		expect(decoded.got[1][4]).toBe('dark light');
+		// Encrypted with an owner password alone: pdf.js decrypts it, so every
+		// page is drawn (none can be taken as it is), red, green and blue.
+		expect(encrypted.pages).toEqual([
+			[400, 600],
+			[400, 600],
+			[400, 600]
+		]);
+		expect(encrypted.got.map((g) => [g[0], g[1], g[5]])).toEqual([
+			[400, 600, 'red'],
+			[400, 600, 'green'],
+			[400, 600, 'blue']
+		]);
+		await chapterLink(page).click();
 		await drawn(page);
 	});
 
@@ -612,11 +818,11 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			timeout: 60_000
 		});
 		// Copied and not, adding up to the whole folder; nothing kept half-way.
-		const detail = await page.getByText(/OF 8 FILES COPIED/).innerText();
-		const [copied, left] = [/(\d+) OF 8 FILES COPIED/, /(\d+) FILES NOT COPIED/].map((r) =>
+		const detail = await page.getByText(/OF 9 FILES COPIED/).innerText();
+		const [copied, left] = [/(\d+) OF 9 FILES COPIED/, /(\d+) FILES NOT COPIED/].map((r) =>
 			Number(r.exec(detail)?.[1])
 		);
-		expect(copied + left).toBe(8);
+		expect(copied + left).toBe(9);
 		expect(left).toBeGreaterThan(0);
 		await expect(page.getByText(/NOT COPIED · \d+ FILES/).first()).toBeVisible();
 		await page.getByRole('button', { name: 'UNDO ALL' }).click();
@@ -654,19 +860,25 @@ test.describe('a phone: open your own files', () => {
 		const open = page.locator('[data-open-folder="files"]');
 		await expect(open).toContainText('OPEN FILES →');
 		await expect(open).toContainText('A WHOLE FOLDER · OPEN');
-		const dir = mkdtempSync(join(scratch, 'phone-'));
+		const dir = scratchDir('phone-');
 		const files = [
 			'Night Ferry v01.cbz',
 			'Night Ferry v02.cbz',
 			'Glass Orchard 1.cbz',
-			'Old.cbr'
+			'Old Kiln.cbr',
+			'Older Kiln.cbr'
 		].map((n) => {
-			writeFileSync(join(dir, n), n.endsWith('.cbr') ? Buffer.from('Rar!') : cbz(2));
+			const bytes = n === 'Old Kiln.cbr' ? cbr(2) : n.endsWith('.cbr') ? cutCbr() : cbz(2);
+			writeFileSync(join(dir, n), bytes);
 			return join(dir, n);
 		});
 		await page.locator('[data-open-files]').setInputFiles(files);
-		await expect(page.getByText('✓ 2 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
+		await expect(page.getByText('✓ 3 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
 		await openSeries(page, 'Night Ferry');
+		await chapterLink(page).click();
+		await drawn(page);
+		// A CBR copied in from a phone reads as the CBZs do.
+		await openSeries(page, 'Old Kiln');
 		await chapterLink(page).click();
 		await drawn(page);
 	});

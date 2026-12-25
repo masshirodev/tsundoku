@@ -152,8 +152,8 @@ fresh.
 
 ## Loose comics
 
-Every `.cbr` and `.cbz` under the library folder's `Library/` (or `Books/`), at
-any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
+Every `.cbr`, `.cbz`, `.cb7`, `.cbt` and `.pdf` under the library folder's
+`Library/` (or `Books/`), at any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
 takes. The self-hosted scan only: `src/lib/server/import/comics.ts`.
 
 - **One file is one volume**, and the files of one folder that say one name
@@ -164,8 +164,9 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   standing alone is part of the name. A name with a chapter in it (`c011`,
   `Chapter 12`) is that chapter. With no number at all the file is a series
   of its own.
-- **`ComicInfo.xml`** in a CBZ gives the series and the number before the name
-  does, the kind (its genres) and the summary. A RAR's isn't read.
+- **`ComicInfo.xml`** in a CBZ, a 7z or a tar gives the series and the number
+  before the name does, the kind (its genres) and the summary. A RAR's isn't
+  read.
 - **The kind** is what `kindOf` says of the genres, which without any is the
   registry's plain comic kind. No kind is a western comic's own, so a series
   with no genres is set to read **left to right**; DIRECTION on its screen
@@ -178,35 +179,234 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
 ### A CBR
 
 RAR has no small reader, and a solid one can't give its tenth page without the
-nine before it. So a CBR is unpacked once, by **`bsdtar`** (libarchive's; Arch's
-`libarchive`, Debian's `libarchive-tools`), to a cache and read from there
-(`src/lib/server/rar.ts`). `BSDTAR` names another one.
+nine before it. So a CBR is unpacked once to a cache and read from there:
+
+- **On a computer, by `bsdtar`** (libarchive's; Arch's `libarchive`, Debian's
+  `libarchive-tools`), in a process of its own (`src/lib/server/rar.ts`).
+  `BSDTAR` names another one.
+- **In the web edition, on THIS PHONE, and on a computer with no `bsdtar`**
+  (Windows ships none under that name), by the decoder a 7z is read with,
+  libarchive compiled to WebAssembly ("A 7z or a tar", below): neither a tab
+  nor the phone can start a program. On a computer it is the fallback only:
+  `bsdtar` missing is the one failure that falls back, so a file `bsdtar` read
+  and refused is not read again another way. Both read RAR 4 and RAR 5.
+
+`bsdtar` stays first on a computer: it runs in a process beside the server,
+where the decoder shares the server's one thread.
 
 **A comic is read as what it is, not what it is called**, by the scan, the
 reader and the cover alike: a ZIP called `.cbr`, which many are, is read as the
-ZIP it is, and a RAR called `.cbz` is unpacked as a CBR is.
+ZIP it is, a RAR called `.cbz` is unpacked as a CBR is, a 7z called `.cbz`
+as a 7z is, and a PDF called `.cbz` as a PDF is ("A PDF", below). Its first
+kilobyte decides (`src/lib/server/archive/format.ts`).
 
 - **The archive is not trusted.** `bsdtar` is started with no shell, on an
   absolute path, only for a file that starts as a RAR does, and **writes no
   file**: it turns the archive into a tar on its output, and tsundoku writes the
   pictures in it under numbers. No name of the archive's reaches the disk.
 - **Limits:** five minutes, 5,000 pages and 2 GB unpacked. Past one it is
-  refused, and nothing of it stays.
+  refused, and nothing of it stays. The decoder holds the file in its own
+  memory, which stops at 2 GB, so in a tab and on THIS PHONE that is the
+  largest CBR too ("A 7z or a tar", below, has what was measured).
 - **The cache** is `comics/` in the covers folder, a folder a comic, named by
   its path, size and date, so a changed file is unpacked again. It is kept
-  under 4 GB: after each comic unpacked the ones opened longest ago go. It can
-  be deleted at any time.
-- **With no `bsdtar`**, or for a CBR that is damaged or locked, the comic is
+  under 4 GB, and in a tab and on THIS PHONE under 1 GB (the browser's share
+  holds the library and any folder copied in too, and a phone's is small):
+  after each comic unpacked the ones opened longest ago go. In a tab, whose
+  files can't be dated again, it is the ones unpacked longest ago. It can be
+  deleted at any time.
+- **A CBR that is damaged, locked or past a limit**, by whichever read it, is
   listed and its file is here. The scan counts it as failed and logs why, the
-  pages it was known to have are kept, and opening it says why.
+  pages it was known to have are kept, and opening it says why (`THIS CBR IS
+LOCKED WITH A PASSWORD…`); a picked folder names it as NOT READ.
+- **Its ComicInfo.xml is not read**, by either: `bsdtar` counts the pages from
+  the headers alone, so the decoder leaves it too, and one file has one title
+  on every edition.
 
-**Limits.** The cover unpacks the first volume whole. In the web edition and on
-THIS PHONE a CBR is NOT READ ("A plain folder of comics", below): neither can
-start a program.
+**Limits.** The cover unpacks the first volume whole. A RAR cut short at the
+end of a member reads as a shorter comic, by `bsdtar` and the decoder alike:
+the format has no count of its members to check against. A RAR 5 with a
+password stops at its first header in the decoder, and is said locked.
 
-Tests: `tests/rar.spec.ts`, `tests/comics-import-db.spec.ts`. Their archives are
-written by hand, with stored members: nothing free makes a RAR, and compressed
-ones were not tried here.
+Tests: `tests/rar.spec.ts` (`bsdtar`), `tests/archive.spec.ts` (the decoder: RAR 4
+and RAR 5, locked, cut short), `tests/comics-import-db.spec.ts` (the fallback,
+and both failing), `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts`
+for a page that draws in a tab. Their archives are written by hand
+(`tests/fixtures/formats/rar.ts`), with stored members: nothing free makes a
+RAR, and compressed ones can't be made here.
+
+### A 7z or a tar
+
+A `.cb7` (or `.7z`) and a `.cbt` are read in **every edition**, the web
+edition and THIS PHONE included, by libarchive compiled to WebAssembly
+(`libarchive-wasm`, its libarchive 3.7.7 built with zlib, liblzma and bz2lib):
+`src/lib/server/archive/libarchive.ts`. Nothing is started, so there is no
+program to install. In a tab its WebAssembly is carried inside the server
+worker's own code, as a `data:` URL in a chunk loaded only when an archive is
+unpacked (`libarchive-web.ts`), which the service worker keeps with the rest
+of that code: a file under `/_app/immutable/assets/` it would not keep, and
+offline the decoder would not be there. pdf.js' picture decoders are carried
+the same way ("A PDF", below). The archive is unpacked once to the cache a CBR's goes to,
+under the same limits, and read from there; its ComicInfo.xml, at its top, is
+read as a CBZ's is.
+
+- **What reads:** 7z stored, LZMA, LZMA2, PPMd, BZip2 and Deflate, each tried
+  with a file bsdtar wrote; a ustar or GNU tar, long names included.
+- **The archive is not trusted.** Only regular files are read: a link or a
+  folder is passed over. A page is written under a number, never under the
+  archive's name for it, so `../` and `/` in a name reach nothing.
+- **Limits**, those of a CBR (five minutes, 5,000 pages, 2 GB), counted as the
+  decoder decodes, every member included: a member that isn't a page is
+  decoded all the same, so it counts. The decoder reads the file from its
+  own memory, which stops at 2 GB, so a file that large is refused before it
+  is read. The file goes into that memory straight from its file handle, 4 MB
+  at a time, never whole into a copy beside it, so while it decodes it is held
+  once, not twice. A CBR read by the decoder is read the same way.
+  Measured in a tab with stored archives of made-up pages, 256 MB to just
+  under 2 GB: Chromium and Firefox each read a 7z and a CBR of 2,139 MB (130
+  pages, the last one drawn), in 34 s and 32 s in Chromium, 53 s and 56 s in
+  Firefox. With the second copy the same files read on a desktop too, but the
+  browsers held about 6.0 GB (Chromium) and 5.7 GB (Firefox) at the peak,
+  against 2.8 GB and 3.8 GB; a phone, where that copy decides, is not
+  measured. A browser's private window can refuse the pages' writes first:
+  Chromium's refused them past about 1 GB of a 1.5 GB 7z, and the scan then
+  stopped without saying why.
+- **It shares the server's one thread**, which answers every screen, so it
+  decodes a megabyte at a time and gives the thread back whenever a slice has
+  run 20 ms.
+- **In a tab and on THIS PHONE, each page goes to a file of its own** in the
+  browser's storage, written through a file handle (`writeWhole`,
+  `src/lib/server/archive/cache.ts`), never `writeFile`, which there puts a
+  file's bytes in a row of a SQLite table, written on the server worker's one
+  thread. Measured in Chromium on a 7z of 230 MB of pages: 156 s to scan, one
+  request held 138 s, through `writeFile`; 4.5 s, no request held past 0.34 s,
+  through a handle. A CBR's pages and a PDF's drawn ones are written the same
+  way.
+- **Refused, and why:** one cut short or damaged (a 7z cut short loses its
+  header, which is at its end), one locked with a password (none is asked),
+  one past a limit. The scan counts it as failed, opening it says why with the
+  format's word (`THIS 7Z DOESN’T OPEN: …`), and a picked folder lists it as
+  NOT READ with that why.
+
+Tests: `tests/archive.spec.ts` (every method, the tar, hostile names, cut short,
+each limit, a stop mid-archive), `tests/comics-import-db.spec.ts`,
+`tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for a page that
+draws in a tab. The archives are made by `tests/fixtures/formats/make.ts`
+(its README says what each is).
+
+### A PDF
+
+A `.pdf` is read **in the web edition and on THIS PHONE**, from a picked folder
+and from a cloud folder, and **on a computer** from `Library/` ("Loose
+comics", above) when every page of it is a picture, by the same rule
+([`PARITY.md`](PARITY.md), PDF). Unlike an archive it is never unpacked whole: each page is served as it
+is asked for (`src/lib/server/archive/pdf.ts`).
+
+**The picture rule.** Most comic PDFs are scans: each page is one JPEG and
+nothing else. Such a page is served **as its JPEG's own bytes**, read out of
+the file unchanged each time it is asked for, so it is exactly as sharp as the
+scan, costs no drawing and is never copied.
+A page is taken only when those bytes are exactly what the page shows:
+
+- its content draws one image and nothing else (saves, restores, matrices and
+  marked content only: no text, no shapes, no second picture);
+- the image is a JPEG alone (`DCTDecode`, no other filter), 8 bits a colour,
+  grey or RGB (an ICC profile of 1 or 3 components counts), with no mask, no
+  soft mask, no `Decode` array and no `DecodeParms` (a `/ColorTransform`
+  changes how the PDF decodes the JPEG, and a browser doesn't read it), and its
+  frame says the size the PDF does;
+- its EXIF, if it has one, says it is upright (Orientation 1): a browser turns
+  a JPEG by it and a PDF's page never does, so a turned one, or one whose
+  orientation can't be told from its first 64 KiB, is drawn instead;
+- it lies over the whole page (the CropBox, else the MediaBox), upright and
+  unstretched, each edge within a point of the page's;
+- the page has no `/Rotate` and no annotation that draws itself.
+
+Any other page **is drawn** in a tab, by pdf.js (`pdfjs-dist`,
+`src/lib/server/archive/pdf-draw.ts`), at 2 pixels a point (144 dots an inch),
+its longer side at most 16,384 pixels, on white, **the first time it is asked
+for**, and kept in the cache a CBR's goes to, as WebP where the browser writes
+it (Chromium and Firefox both do), else PNG; it is served from there after.
+One PDF can hold both kinds of page. A page's size is known without drawing
+it, so the reader lays out every page at once, and a scan, or a cover, draws
+nothing it doesn't show.
+
+- **pdf.js runs inside the tab's server worker** and starts no worker of its
+  own; it is told not to `eval`, to load no font face (a page's fonts are drawn
+  from its own outlines) and no system font, and nothing of it is imported on a
+  computer, whose release would otherwise ship its optional native canvas for
+  every platform (doc/DISTRIBUTION.md, "Licences").
+- **The file is read by offset**, never whole: the trailer, the
+  cross-references (tables and streams, object streams, `/Prev` chains), the
+  page tree, each page's content and its picture's dictionary, once a file
+  while it is the same. pdf.js, when a page has to be drawn, holds the whole
+  file in memory, and lets it go a minute after its last page.
+- **Limits**, those of a CBR: 5,000 pages and 2 GB, both before anything is
+  served; five minutes to read what the rule needs (the cross-references, the
+  page tree and every page), checked between objects and between pages, after
+  which the file is closed and refused as too large; and five minutes for one
+  page to draw, after which it is stopped, refused and not kept. Pages are drawn one at a time, in turn with every
+  archive unpacked, and a page asked for twice at once is drawn once. The scan's measure of an encrypted PDF (below)
+  takes the same turn: pdf.js holds one document at a time, and opening another lets go of the one before, even
+  mid-load, so a measure beside a draw would abort whichever was still loading.
+- **An encrypted PDF** (`/Encrypt` in its trailer) has no stream that can be
+  taken as it is, so the rule takes no page of it. Many are encrypted with an
+  owner password alone, which restricts printing or copying: their user
+  password is empty and every viewer opens them without asking. In a tab and
+  on THIS PHONE such a file is given to pdf.js **at the scan**, the one case
+  where the scan loads it, and it waits its turn with every draw and every
+  unpack, its file closed meanwhile; its five minutes run from when its turn
+  starts, so a wait behind a long unpack never refuses it. pdf.js decrypts it, says how many pages it has and
+  each one's size, and every page is then drawn as it is first asked for. Only
+  when pdf.js asks for a password (its `PasswordException`) is the file
+  refused as locked. A computer takes nothing from an encrypted stream, but
+  it runs the standard security handler's own check of the empty password
+  (revisions 2 to 6, `src/lib/server/archive/pdf-password.ts`): one with a
+  real password is refused as locked, and one that asks none, or whose lock
+  it can't tell, as encrypted (`THIS PDF IS ENCRYPTED, AND A COMPUTER DOESN’T
+READ THAT YET. THE WEB EDITION AND THIS PHONE OPEN IT WHEN IT ASKS NO
+PASSWORD.`), with nothing claimed of a password.
+- **Refused, and why:** one locked with a password (none is asked), one past
+  a limit, and one whose cross-references don't hold: cut
+  short, or damaged. An object that has to be read to read itself (an object
+  stream whose `/Length` is stored inside it) is damage too, refused at once
+  rather than waited on, as pdf.js refuses it. So is one object (a
+  dictionary, a cross-reference section) that runs on past 32 MB: the reader
+  reads a larger window each time one runs short, and stops at that size,
+  rather than read and parse more on the server's one thread. A PDF is not repaired. The scan, where it reads one,
+  counts it as failed; opening it says why (`THIS PDF DOESN’T OPEN: …`); a
+  picked folder lists it as NOT READ, a damaged one with `THE PDF DOESN’T OPEN
+WHOLE · COPY IT AGAIN`.
+- **On a computer**, which draws nothing, a PDF whose every page passes the
+  rule reads, and nothing of it is copied; one with a page that doesn't is
+  refused whole, and says that the web edition and THIS PHONE open it; an
+  encrypted one is refused as above.
+- **What pdf.js would fetch, the build carries or goes without**, so a tab
+  draws the same offline. Its picture decoders, `openjpeg.wasm` (JPEG 2000)
+  and `jbig2.wasm` (JBIG2 and CCITT fax, which pdf.js decodes nowhere else),
+  are carried as `data:` URLs in a chunk of their own, loaded only when a page
+  holds such a picture (`src/lib/server/archive/pdf-wasm.ts`). Its cMaps, standard fonts
+  and colour profiles are not: text in a font the file doesn't embed, or in a
+  CJK encoding it names without embedding, is not drawn, and an ICC colour is
+  drawn in the space it names as its alternate. Pictures always draw.
+
+**Limits.** A PDF has no ComicInfo.xml: its series, number and title come from
+its name. The standard fonts are left out on purpose: pdf.js draws Helvetica
+from Liberation Sans, under the GPL with a font exception
+([`DISTRIBUTION.md`](DISTRIBUTION.md), "Licences").
+
+Tests: `tests/archive.spec.ts` ("a PDF, by the picture rule": each refusal of
+the rule, object streams, a locked and a cut-short PDF, an encrypted one with
+no password to open and a locked one under every revision, the limits, a
+stand-in drawing asked page by page and a stand-in pdf.js measuring an
+encrypted one), `tests/comics-import-db.spec.ts` (a computer's
+scan: a PDF of pictures read, one with a page to draw refused),
+`tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
+a page taken, pages drawn, a JPEG 2000 and a fax decoded, and an encrypted
+PDF with no password to open drawn in a tab, in
+Chromium and Firefox. The PDFs are
+written by `tests/fixtures/formats/pdf.ts` and made by `make.ts` (its README
+says what each is).
 
 ## A plain folder of comics
 
@@ -218,7 +418,9 @@ for series.
 
 - **A folder per series**, its name the series' title (ComicInfo.xml's
   `Series` wins when a chapter has one). Inside it, **one chapter or volume
-  per CBZ** (`.cbz`, or a `.zip` of pages) **or per folder of images**. A
+  per archive** (a CBZ or a `.zip` of pages, a CBR or a `.rar`, a `.cb7` or
+  `.7z`, a `.cbt`, a PDF)
+  **or per folder of images**. A
   folder holding only folders is looked into, so `Comics/Series A/` is a
   series too.
 - **Loose files** at the folder's top, and a phone's files, which have no
@@ -239,9 +441,11 @@ path inside it>` (`folder:<name>//<title>` for a loose group), and a chapter
   `<series key>#<file name>`. Nothing the browser makes up per visit is in it,
   so a RESCAN and a pick of the same folder again, on another visit or after
   REMOVE took the series out, find the same series.
-- **Not read, and named**: a CBR or `.rar`, a PDF, a `.cb7`, `.7z` or `.cbt`,
-  a CBZ that is not a whole zip, and a Mihon backup. Each is listed by its
-  path in the folder and why (NOT READ), never skipped silently.
+- **Not read, and named**: an archive or a PDF that is cut short or damaged,
+  locked with a password, or past a limit ("A 7z or a tar" and "A PDF",
+  above), a Mihon backup, and a CBR, a 7z, a tar or a PDF under `Mihon/` outside its downloads, where
+  no importer looks. Each is listed by its path in the folder and why (NOT
+  READ), never skipped silently.
 - Pictures and text beside the chapters are neither read nor listed.
 
 `src/lib/import/folder-plan.ts` plans a series from its listing;

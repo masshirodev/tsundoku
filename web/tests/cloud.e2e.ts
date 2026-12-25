@@ -46,7 +46,7 @@ import {
 	width
 } from './cloud-helpers';
 
-/** The Drive every case reads: a folder of two chapters, a loose volume, and a PDF it lists as not read. */
+/** The Drive every case reads: a folder of two chapters, a loose volume, and a PDF that is only its header, which the scan names as not read. */
 type DriveFile = { name: string; parentId: string | null; bytes: Buffer; mime: string };
 const FILES: Record<string, DriveFile> = {
 	hl1: { name: 'Harbor Lights Ch. 1.cbz', parentId: 'fHL', bytes: cbz(2), mime: 'application/zip' },
@@ -265,12 +265,14 @@ test.describe('Google Drive', () => {
 				appId: CLOUD_TEST_ENV.TSUNDOKU_GOOGLE_PROJECT_NUMBER
 			});
 
-		// Drive-Back: by folder (named when Drive says), the loose files last, the PDF named.
+		// Drive-Back: by folder (named when Drive says), the loose files last. A PDF
+		// is read, so it is counted in its folder and never named before the scan.
 		const picked = page.locator('[data-drive-picked]');
 		await expect(picked).toBeVisible();
 		await expect(picked).toContainText('Harbor Lights');
+		await expect(picked).toContainText('3 FILES');
 		await expect(picked).toContainText('Loose files');
-		await expect(page.getByText('1 PDF PICKED · LISTED AT THE END AS NOT READ YET')).toBeVisible();
+		await expect(page.getByText('PICKED · LISTED AT THE END AS NOT READ YET')).toHaveCount(0);
 		// Its rows: at least 60px, the keep choice's 64px, with a 56px check cell and a 22px box.
 		expect(await minHeight(page, '[data-drive-picked] .row')).toBe('60px');
 		expect(await minHeight(page, '.row.choice')).toBe('64px');
@@ -441,12 +443,15 @@ test.describe('Google Drive', () => {
 		test.setTimeout(240_000);
 		await readFromDrive(page, g, ['hl1', 'hl2', 'pdf']);
 
-		// The scan's end in the library: where it read from, the PDF named.
+		// The scan's end in the library: where it read from, the PDF that doesn't open named.
 		const done = page.locator('[data-cloud-done="drive"]');
 		await expect(done).toContainText('✓ 1 SERIES · 1 FILE NOT READ');
 		await expect(done).toContainText('FROM GOOGLE DRIVE · READ FROM THE CLOUD');
 		await done.getByRole('button', { name: 'SHOW THE 1 →' }).click();
 		await expect(page.locator('[data-not-read]')).toContainText('Harbor Lights/Tide Charts.pdf');
+		await expect(page.locator('[data-not-read]')).toContainText(
+			'THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN'
+		);
 		await page.locator('[data-not-read]').getByRole('button', { name: 'CLOSE' }).click();
 
 		// SETTINGS › LIBRARY: the account, what was picked, how it is kept; the

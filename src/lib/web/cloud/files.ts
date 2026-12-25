@@ -17,7 +17,7 @@ export type CloudFile = {
 };
 
 /** What a reader can bring in from the cloud: what the folder reads (doc/WEB-FOLDER.md). */
-export const READS = /\.(cbz|zip|epub)$/i;
+export const READS = /\.(cbz|zip|cbr|rar|cb7|7z|cbt|pdf|epub)$/i;
 
 /** Whether a file is worth listing at all: read, or named as NOT READ YET. */
 export const listed = (name: string): boolean =>

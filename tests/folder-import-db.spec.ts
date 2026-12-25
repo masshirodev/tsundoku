@@ -6,7 +6,7 @@
  * and a RESCAN that adds a chapter and keeps what was read. On a real tree
  * under the worktree's temp/, CBZs from the zip writer, invented titles.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import sharp from 'sharp';
@@ -18,9 +18,12 @@ const { readFacts, saveSeries } = await import('$lib/server/series-edit');
 const { openedWith } = await import('$lib/library/series-edit');
 const { runImport } = await import('$lib/server/import');
 const { pickedSources } = await import('$lib/server/import/folder');
+const { manifest } = await import('$lib/server/pages');
 const { choosePicked, pickedRecord, recordPickedScan, removePicked } =
 	await import('$lib/server/import/picked');
 const { zip } = await import('./helpers/zip-writer');
+const { rar5 } = await import('./fixtures/formats/rar');
+const { writePdf } = await import('./fixtures/formats/pdf');
 const { cbz, comicInfo } = await import('./helpers/mihon-fixture');
 const { book, content, writeHentoidFolder } = await import('./helpers/hentoid-fixture');
 
@@ -30,6 +33,13 @@ const base = mkdtempSync(join(scratch, 'folder-import-'));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 const png = (n: number) => Buffer.alloc(24, n);
+/** A made-up archive of tests/fixtures/formats/ (its README says what each holds). */
+const made = (name: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', name));
+/** A RAR of `n` pages, written by hand. */
+const rar = (n: number) =>
+	rar5(Array.from({ length: n }, (_, i) => [`${String(i + 1).padStart(3, '0')}.png`, png(i)]));
+/** A RAR cut off inside its page's data: bsdtar and the decoder both refuse it. */
+const cutRar = () => rar(1).subarray(0, rar(1).length - 20);
 const pages = (n: number) =>
 	zip(
 		Array.from({ length: n }, (_, i) => ({
@@ -76,6 +86,11 @@ const entriesOf = (id: number) =>
 describe('a plain folder of comics', () => {
 	let root = '';
 	beforeAll(async () => {
+		const jpeg = await sharp({
+			create: { width: 40, height: 60, channels: 3, background: '#357' }
+		})
+			.jpeg()
+			.toBuffer();
 		root = folder('Comics', (at) => {
 			// A series of CBZs.
 			writeFileSync(at('Lantern Bay', 'Lantern Bay Ch. 2.cbz'), pages(2));
@@ -84,12 +99,20 @@ describe('a plain folder of comics', () => {
 			// A series of image folders.
 			for (const c of ['Chapter 1', 'Chapter 2'])
 				for (const p of ['001.png', '002.png']) writeFileSync(at('Paper Moths', c, p), png(1));
-			// A mixed one, with a CBR, a PDF and a CBZ that ends early.
+			// A mixed one, with a CBR, a PDF of pictures, one called a CBZ, a PDF that
+			// is only its header, a CBZ that ends early and a CBR cut short.
 			writeFileSync(at('Glass Orchard', 'Vol 1.cbz'), pages(4));
 			writeFileSync(at('Glass Orchard', 'Vol 2', '001.jpg'), png(2));
-			writeFileSync(at('Glass Orchard', 'Vol 3.cbr'), Buffer.from('Rar!'));
+			writeFileSync(at('Glass Orchard', 'Vol 3.cbr'), rar(2));
+			writeFileSync(at('Glass Orchard', 'Vol 5.cbr'), cutRar());
 			writeFileSync(at('Glass Orchard', 'Art book.pdf'), Buffer.from('%PDF-1.4'));
+			writeFileSync(at('Glass Orchard', 'Vol 6.pdf'), writePdf([{ jpeg }, { jpeg }, { jpeg }]));
+			writeFileSync(at('Glass Orchard', 'Vol 7.cbz'), writePdf([{ jpeg }]));
 			writeFileSync(at('Glass Orchard', 'Vol 4.cbz'), pages(4).subarray(0, 40));
+			// 7z: one with its ComicInfo.xml, one called a CBZ, one cut short.
+			writeFileSync(at('Paper Lantern', 'Vol 3.cb7'), made('paper-lantern.cb7'));
+			writeFileSync(at('Paper Lantern', 'Vol 4.cbz'), made('method-copy.cb7'));
+			writeFileSync(at('Paper Lantern', 'Vol 5.cb7'), made('cut-short.cb7'));
 			// Not comics: neither read nor listed.
 			writeFileSync(at('Glass Orchard', 'notes.txt'), 'hi');
 			writeFileSync(at('cover.jpg'), png(9));
@@ -115,18 +138,34 @@ describe('a plain folder of comics', () => {
 			['Chapter 2', 2]
 		]);
 		const orchard = seriesOf('folder:Comics/Glass Orchard')!;
-		expect(entriesOf(orchard.id).map((e) => e.file)).toEqual(['Vol 1.cbz', 'Vol 2']);
+		expect(entriesOf(orchard.id).map((e) => [e.file, e.page_count])).toEqual([
+			['Vol 1.cbz', 4],
+			['Vol 2', 1],
+			['Vol 3.cbr', 2],
+			['Vol 6.pdf', 3],
+			['Vol 7.cbz', 1]
+		]);
+	});
+
+	it('reads a 7z as a CBZ is, its ComicInfo.xml too, whatever it is called', () => {
+		const lantern = seriesOf('folder:Comics/Paper Lantern')!;
+		expect(lantern.title).toBe('Paper Lantern');
+		expect(entriesOf(lantern.id).map((e) => [e.file, e.label, e.page_count])).toEqual([
+			['Vol 3.cb7', 'Ch. 3', 3],
+			['Vol 4.cbz', 'Vol 4', 1]
+		]);
 	});
 
 	it('names every file it did not read, with why', async () => {
 		const again = await scan(root, 'Comics');
 		expect(again.report.notRead.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
-			{ path: 'Glass Orchard/Art book.pdf', why: 'pdf' },
-			{ path: 'Glass Orchard/Vol 3.cbr', why: 'cbr' },
-			{ path: 'Glass Orchard/Vol 4.cbz', why: 'broken' }
+			{ path: 'Glass Orchard/Art book.pdf', why: 'damaged' },
+			{ path: 'Glass Orchard/Vol 4.cbz', why: 'broken' },
+			{ path: 'Glass Orchard/Vol 5.cbr', why: 'broken' },
+			{ path: 'Paper Lantern/Vol 5.cb7', why: 'broken' }
 		]);
-		// Every chapter it read is counted: 3 + 2 + 2.
-		expect(again.report.files).toBe(7);
+		// Every chapter it read is counted: 3 + 2 + 5 + 2.
+		expect(again.report.files).toBe(12);
 	});
 
 	it('a RESCAN adds a chapter and keeps what was read', async () => {
@@ -142,6 +181,35 @@ describe('a plain folder of comics', () => {
 		expect(after.map((e) => e.label)).toEqual(['Ch. 1', 'Ch. 2', 'Ch. 3', 'Ch. 10']);
 		expect(after[0].read_at).toBe(5);
 		expect(seriesOf('folder:Comics/Lantern Bay')!.id).toBe(bay.id);
+	});
+
+	it('with no bsdtar, as in a tab, a CBR reads through the decoder and one cut short is named', async () => {
+		const root = folder('Decoded', (at) => {
+			writeFileSync(at('Kiln Road', 'Kiln Road 01.cbr'), rar(3));
+			writeFileSync(at('Kiln Road', 'Kiln Road 02.cbz'), rar(2));
+			writeFileSync(at('Kiln Road', 'Kiln Road 03.cbr'), cutRar());
+			writeFileSync(at('Kiln Road', 'Kiln Road 04.rar'), rar(4));
+		});
+		process.env.BSDTAR = join(base, 'no such program');
+		try {
+			const { report } = await scan(root, 'Decoded');
+			const road = seriesOf('folder:Decoded/Kiln Road')!;
+			expect(entriesOf(road.id).map((e) => [e.file, e.page_count])).toEqual([
+				['Kiln Road 01.cbr', 3],
+				['Kiln Road 02.cbz', 2],
+				['Kiln Road 04.rar', 4]
+			]);
+			expect(report.notRead).toEqual([{ path: 'Kiln Road/Kiln Road 03.cbr', why: 'broken' }]);
+			// Its pages are served by whatever name it was read under.
+			const ids = db()
+				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position`)
+				.pluck()
+				.all(road.id) as number[];
+			for (const [i, n] of [3, 2, 4].entries())
+				expect((await manifest(ids[i], true))?.pages.length).toBe(n);
+		} finally {
+			delete process.env.BSDTAR;
+		}
 	});
 
 	it('a chapter deleted from the folder is no longer available', async () => {
@@ -188,6 +256,14 @@ describe('a folder holding all four', () => {
 				at('Books', 'deep', 'a.epub'),
 				z([{ name: 'mimetype', data: 'application/epub+zip' }])
 			);
+			// A 7z among Mihon's chapters is read as one; one under Mihon/ outside its
+			// downloads is named, as it was while 7z wasn't read, and so is a CBR.
+			writeFileSync(
+				at('Made Up Scans (EN)', 'Harbor Lights', 'Ch 2.cb7'),
+				made('method-lzma2.cb7')
+			);
+			writeFileSync(at('Mihon', 'local', 'Old Kiln', '1.cb7'), made('method-copy.cb7'));
+			writeFileSync(at('Mihon', 'local', 'Old Kiln', '2.cbr'), rar(1));
 			// The plain folder.
 			writeFileSync(at('Quiet Comet', '1.cbz'), pages(2));
 			// Mihon's backup: named, not read.
@@ -222,6 +298,16 @@ describe('a folder holding all four', () => {
 			path: 'Mihon/autobackup/app.mihon_2026-01-01_00-00.tachibk',
 			why: 'backup'
 		});
+		expect(report.notRead).toContainEqual({ path: 'Mihon/local/Old Kiln/1.cb7', why: 'outside' });
+		expect(report.notRead).toContainEqual({ path: 'Mihon/local/Old Kiln/2.cbr', why: 'outside' });
+		const harbor = db()
+			.prepare(`SELECT id FROM series WHERE origin_key LIKE 'mihon-dir:%' AND path LIKE ?`)
+			.pluck()
+			.get(`${root}%`) as number;
+		expect(entriesOf(harbor).map((e) => [e.file, e.page_count])).toEqual([
+			['Ch 1_x.cbz', expect.any(Number)],
+			['Ch 2.cb7', 1]
+		]);
 	});
 });
 
@@ -377,7 +463,7 @@ describe('the folder’s series and NOT READ, as the viewer may see them', () =>
 	it('count no hidden series and name no file under one while reveal is off', async () => {
 		const root = folder('Mixed', (at) => {
 			writeFileSync(at('Tide Lamp', '1.cbz'), pages(2));
-			writeFileSync(at('Tide Lamp', 'Extra.cbr'), Buffer.from('Rar!'));
+			writeFileSync(at('Tide Lamp', 'Extra.cbr'), cutRar());
 		});
 		// A Hentoid gallery of this case's own, under a hidden root. Another case
 		// imports writeHentoidFolder's galleries first and keeps their keys, so
@@ -408,7 +494,7 @@ describe('the folder’s series and NOT READ, as the viewer may see them', () =>
 
 		expect(pickedRecord(db(), false)).toMatchObject({
 			series: 1,
-			notRead: [{ path: 'Tide Lamp/Extra.cbr', why: 'cbr' }]
+			notRead: [{ path: 'Tide Lamp/Extra.cbr', why: 'broken' }]
 		});
 		expect(pickedRecord(db(), true)?.series).toBe(1 + galleries);
 
@@ -417,7 +503,7 @@ describe('the folder’s series and NOT READ, as the viewer may see them', () =>
 		expect(pickedRecord(db(), false)).toMatchObject({ series: 0, notRead: [] });
 		expect(pickedRecord(db(), true)).toMatchObject({
 			series: 1 + galleries,
-			notRead: [{ path: 'Tide Lamp/Extra.cbr', why: 'cbr' }]
+			notRead: [{ path: 'Tide Lamp/Extra.cbr', why: 'broken' }]
 		});
 		removePicked(db(), { takeOut: false }, 3);
 	});

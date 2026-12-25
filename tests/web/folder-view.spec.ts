@@ -16,9 +16,11 @@ import {
 	readWhen,
 	rowLine,
 	size,
+	whyLine,
 	type FolderAnswer
 } from '$lib/web/folder-view';
 import { wayHere } from '$lib/web/folder';
+import type { NotReadWhy } from '$lib/import/folder-plan';
 import { MOUNT_ROOT as WEB_MOUNT_ROOT } from '../../web/mount.js';
 
 const record = {
@@ -112,6 +114,39 @@ describe('the scan’s end and NOT READ', () => {
 			meta: '2 CBR · 1 THE ARCHIVE ENDS EARLY · TRIED AGAIN AT EACH RESCAN'
 		});
 		expect(notReadMeta([])).toEqual({ name: 'None', meta: 'EVERY FILE CHOSEN WAS READ' });
+		expect(
+			notReadMeta([
+				{ path: 'A/v01.cb7', why: 'locked' },
+				{ path: 'A/v02.cb7', why: 'large' },
+				{ path: 'Mihon/local/x.cb7', why: 'outside' }
+			]).meta
+		).toBe(
+			'1 LOCKED WITH A PASSWORD · 1 TOO LARGE TO OPEN · 1 IN MIHON’S FOLDER, OUTSIDE ITS DOWNLOADS · TRIED AGAIN AT EACH RESCAN'
+		);
+	});
+
+	it('has a word for every why, those only a stored list still holds included', () => {
+		// Every value of the type: one missing here doesn't compile.
+		const all: Record<NotReadWhy, true> = {
+			cbr: true,
+			pdf: true,
+			cb7: true,
+			broken: true,
+			damaged: true,
+			locked: true,
+			large: true,
+			backup: true,
+			outside: true
+		};
+		const every = Object.keys(all) as NotReadWhy[];
+		const words = every.map((why) => whyLine(why));
+		expect(new Set(words).size).toBe(every.length);
+		// A CBR, a 7z or a PDF an earlier scan stored as not read is read at the next one.
+		expect(whyLine('cbr')).toBe('CBR · READ FROM THE NEXT RESCAN');
+		expect(whyLine('cb7')).toBe('7Z · READ FROM THE NEXT RESCAN');
+		expect(whyLine('pdf')).toBe('PDF · READ FROM THE NEXT RESCAN');
+		// A PDF is no archive: one that doesn't open says so in its own words.
+		expect(whyLine('damaged')).toBe('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
 	});
 
 	it('SETTINGS’ FOLDER row says how this browser reads it', () => {

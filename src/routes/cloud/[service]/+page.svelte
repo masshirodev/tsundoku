@@ -213,8 +213,11 @@
 									{g.folder
 										? m.cloud_group_folder({ count: g.files, n: num(g.files), size: size(g.bytes) })
 										: m.cloud_group_loose({
-												cbz: num(g.files - g.epubs),
-												epub: num(g.epubs),
+												// CBZ and EPUB always, as the line always said them; the rest when picked.
+												files: ['CBZ', 'CBR', '7Z', 'CBT', 'PDF', 'EPUB']
+													.filter((w) => w === 'CBZ' || w === 'EPUB' || g.formats[w])
+													.map((w) => `${num(g.formats[w] ?? 0)} ${w}`)
+													.join(' · '),
 												size: size(g.bytes)
 											})}
 								</div>
