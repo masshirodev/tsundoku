@@ -1516,7 +1516,11 @@ pure parts in `src/lib/library/anime-files.ts`).
       167 ms at 12; none for libopenh264), so a piece's sound starts at the
       first packet at or past that point and the piece before ends there.
       The second input seeks to that point, worked out per copy from the
-      encoder's depth (`reorder` in `H264_FLAGS`) and the file's frame time:
+      encoder's depth (`reorder` in `H264_FLAGS`) and the file's frame time
+      (`frameOf`: one over the frame rate ffprobe reads, which the copy's
+      constant-rate picture is made at, where the first frames' distances
+      agree with it to a millisecond; else their middle, since Matroska
+      writes them in milliseconds and puts 29.97 fps at 33 ms, not 33.367):
       a copied sound drops what comes before it (`-copypriorss:a 0`) and so
       starts on the very packet a run from 0's piece does; an encoded one
       is sought to the first point of a run from 0's AAC frame grid (1024

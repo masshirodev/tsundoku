@@ -214,11 +214,20 @@ export const gridOf = (packets: Packet[], origin = 0, pieceS = PIECE_S): Cuts | 
 	);
 
 /**
- * The picture's frame time: the middle of its first frames' distances, in
+ * The picture's frame time, which what an encoder's decode clock is behind
+ * by counts (`soundFrom`): one over [rate], the frame rate ffprobe reads
+ * (`r_frame_rate`, "30000/1001"), which the converted copy's constant-rate
+ * picture is made at; else the middle of its first frames' distances, in
  * the order they are shown, so one odd first frame does not decide it.
- * What an encoder's decode clock is behind by counts these (`soundFrom`).
+ * Matroska writes those in milliseconds, so at 29.97 fps the middle is
+ * 33 ms, not 33.367: libx264's two such frames fall 0.73 ms short, 0.23
+ * past the half millisecond kept for rounding, and an encoded sound would
+ * start a whole AAC frame after the piece before it ends where a frame of
+ * its grid falls in that window. The rate is taken only where
+ * the distances show it, within a millisecond: a variable-rate file's
+ * rate, or its timebase's, is not its frames'.
  */
-export function frameOf(packets: Packet[]): number {
+export function frameOf(packets: Packet[], rate?: string): number {
 	const pts = packets
 		.map((p) => p.pts)
 		.filter(Number.isFinite)
@@ -229,7 +238,11 @@ export function frameOf(packets: Packet[]): number {
 		.map((t, i) => t - pts[i])
 		.filter((d) => d > 0)
 		.sort((a, b) => a - b);
-	return steps.length ? steps[Math.floor(steps.length / 2)] : 0;
+	const measured = steps.length ? steps[Math.floor(steps.length / 2)] : 0;
+	const [n, d] = (rate ?? '').split('/').map(Number);
+	const given = n > 0 && d > 0 ? d / n : 0;
+	if (given && (!measured || Math.abs(given - measured) < 0.001)) return given;
+	return measured;
 }
 
 /** Each piece's length, in seconds. */
@@ -504,7 +517,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				'-v',
 				'error',
 				'-show_entries',
-				'stream=codec_type,codec_name,channels,sample_rate,start_time,width,height,color_transfer:format=start_time',
+				'stream=codec_type,codec_name,channels,sample_rate,start_time,width,height,color_transfer,r_frame_rate:format=start_time',
 				'-of',
 				'json',
 				path
@@ -519,6 +532,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				width?: number;
 				height?: number;
 				color_transfer?: string;
+				r_frame_rate?: string;
 			}[];
 			format?: { start_time?: string };
 		};
@@ -554,7 +568,7 @@ export function fileFacts(path: string, version: string): Promise<FileFacts> {
 				const at = Number(t.start_time);
 				return Number.isFinite(at) ? Math.max(0, at - from) : 0;
 			}),
-			frame: frameOf(packets),
+			frame: frameOf(packets, picture?.r_frame_rate),
 			cuts: cutsOf(packets, from),
 			grid: gridOf(packets, from),
 			width: picture?.width ?? null,

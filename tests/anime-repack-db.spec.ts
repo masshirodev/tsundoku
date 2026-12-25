@@ -2117,6 +2117,45 @@ describe('the pure parts', () => {
 		).toBe('scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2,format=yuv420p');
 	});
 
+	it('takes a picture’s frame time from its rate where its rounded steps agree, and from the steps where they do not', async () => {
+		// Matroska writes milliseconds: 29.97 fps steps are 33 and 34 ms, 12 fps 83 and 84.
+		const rounded = (fps: number, n = 25) =>
+			Array.from({ length: n }, (_, i) => ({
+				pts: Math.round((i * 1000) / fps) / 1000,
+				dur: 0,
+				key: i === 0
+			}));
+		expect(repack.frameOf(rounded(30000 / 1001), '30000/1001')).toBe(1001 / 30000);
+		expect(repack.frameOf(rounded(12), '12/1')).toBe(1 / 12);
+		expect(repack.frameOf(rounded(24000 / 1001), '24000/1001')).toBe(1001 / 24000);
+		// No rate read, or one that is not a rate: the steps' middle, as before.
+		expect(repack.frameOf(rounded(30000 / 1001))).toBeCloseTo(0.033, 9);
+		expect(repack.frameOf(rounded(30000 / 1001), '0/0')).toBeCloseTo(0.033, 9);
+		// A rate the steps do not show (a variable-rate file's, the timebase's):
+		// the steps.
+		expect(repack.frameOf(rounded(30000 / 1001), '1000/1')).toBeCloseTo(0.033, 9);
+		expect(repack.frameOf(rounded(30000 / 1001), '60/1')).toBeCloseTo(0.033, 9);
+		// No packets read: the rate alone.
+		expect(repack.frameOf([], '25/1')).toBe(0.04);
+		expect(repack.frameOf([])).toBe(0);
+		// Read off the files: their rates, not their rounded steps.
+		for (const [file, frame] of [
+			['off-grid-12.mkv', 1 / 12],
+			['off-grid.mkv', 1 / 24],
+			['long.mkv', 1001 / 24000]
+		] as const)
+			expect((await repack.fileFacts(join(show, file), 'frame')).frame, file).toBe(frame);
+		// At 29.97 fps libx264's margin is two of those frames and half a millisecond.
+		expect(
+			convert.soundFrom({
+				start: 48.048,
+				encoder: 'libx264',
+				encoded: false,
+				clock: { frame: 1001 / 30000, rate: 48000, origin: 0 }
+			})
+		).toBe(47.98);
+	});
+
 	it('trials an encoder on the copy’s own picture arguments, into nothing', () => {
 		const args = convert.trialArgs('h264_vaapi');
 		expect(args.slice(0, 5)).toEqual([
