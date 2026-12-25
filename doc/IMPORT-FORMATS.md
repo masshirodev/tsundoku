@@ -164,6 +164,22 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   standing alone is part of the name. A name with a chapter in it (`c011`,
   `Chapter 12`) is that chapter. With no number at all the file is a series
   of its own.
+- **A name with both a volume and a chapter** (`Night Ledger v02 c011.cbz`,
+  `Vol. 3 Chapter 4`) is that chapter of that volume, labelled `Vol. 2 · Ch. 11`,
+  the way a grouped novel's caption names a chapter. The label is where the
+  volume is kept: `entries.volume` is a grouped book's title ([`BOOKS.md`](BOOKS.md)),
+  and a comic carrying one would draw as a book's volume.
+- **Places.** A file's number is its place while no two files of the series
+  share one, so chapters numbered on across volumes (`v01 c010`, `v02 c011`)
+  stay at 10 and 11. When two do share one (`v01 c001` and `v02 c001`, or two
+  ComicInfo `Number`s alike), the series is walked in volume order, then by
+  number, then by name (a file naming no volume after those that do, one with
+  no number last), and each file keeps its number while that moves forward,
+  else takes one past the place before it: `v01 c001`, `v01 c002`, `v02 c001`
+  are 1, 2, 3. So a file added later (`v03 c010` beside the two above) lands
+  after them, at 12. A rescan never rewrites a comic already there, its label
+  or its place, so a library scanned before this keeps both `c001`s at Ch. 1
+  until REMOVE and a scan.
 - **`ComicInfo.xml`** in a CBZ, a 7z or a tar gives the series and the number
   before the name does, the kind (its genres) and the summary. A RAR's isn't
   read.
