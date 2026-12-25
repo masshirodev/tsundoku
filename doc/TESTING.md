@@ -270,7 +270,7 @@ them.
 | ---------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | `pages`          | not kept (Chromium)                                                                          | The shell’s boot failed once, before the case began.     | 4 of 4 after. Cause not found.                                                                      |
 | `web-edition`    | "SETTINGS › SAVE saves the report, not the app’s page" (Firefox)                             | No `download` event in 2 minutes, once in a 14-file run. | 12 of 12 after. Cause not found.                                                                    |
-| `cloud-onedrive` | "on a phone: sign in by redirect, browse, choose a folder, read; a chapter draws" (Chromium) | `[data-browse-check]` 51.999996 px wide, not 52.         | 2 red in 10 on a branch whose change didn't touch that screen; 5 of 5 on its base. Cause not found. |
+| `cloud-onedrive` | "on a phone: sign in by redirect, browse, choose a folder, read; a chapter draws" (Chromium) | `[data-browse-check]` 51.999996 px wide, not 52.         | 2 red in 10 on a branch whose change didn't touch that screen; 5 of 5 on its base. Its card: c1756. |
 
 `pictures-wait` was red in Chromium behind a proxy named in the environment,
 which took the made-up host past `--host-resolver-rules`. It no longer is: the
