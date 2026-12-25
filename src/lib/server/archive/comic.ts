@@ -1,7 +1,8 @@
-import { inTab, keptInfo, unpacked } from './cache.ts';
+import { cacheDir, inTab, keptInfo, unpacked } from './cache.ts';
 import type { FileFormat } from './format.ts';
 import { wasmUnpack } from './libarchive.ts';
-import { pdfUnpack, type Draw } from './pdf.ts';
+import { pdfFacts, pdfPage, type Draw, type PageFacts } from './pdf.ts';
+import { comicWords } from './words.ts';
 import { countPages, NoTool, unpacked as bsdtarUnpacked } from '../rar.ts';
 
 /**
@@ -17,7 +18,8 @@ import { countPages, NoTool, unpacked as bsdtarUnpacked } from '../rar.ts';
  * - A 7z or a tar is the decoder's in every edition, and its ComicInfo.xml is
  *   read as a CBZ's is.
  * - A PDF is pdf.ts': a page that is one JPEG is taken as it is, in every
- *   edition, and a tab and THIS PHONE draw the rest with pdf.js. It has no
+ *   edition, and a tab and THIS PHONE draw the rest with pdf.js, each page
+ *   when it is first asked for. It is never unpacked whole, and has no
  *   ComicInfo.xml.
  */
 export type Packed = Extract<FileFormat, 'rar' | '7z' | 'tar' | 'pdf'>;
@@ -39,19 +41,35 @@ let drawer: Promise<typeof import('./pdf-draw.ts')> | null = null;
  */
 const drawInTab = (): Draw | null =>
 	typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__
-		? async (path, index, size) =>
-				(await (drawer ??= import('./pdf-draw.ts'))).draw(path, index, size)
+		? async (path, index, size, signal) =>
+				(await (drawer ??= import('./pdf-draw.ts'))).draw(path, index, size, signal)
 		: null;
 
-/** A PDF's pages, each by the picture rule or drawn (pdf.ts). */
-async function pdfPages(path: string): Promise<{ dir: string; files: string[] }> {
-	try {
-		return await unpacked(path, pdfUnpack(drawInTab()));
-	} finally {
-		// The document pdf.js held while its pages were drawn goes.
-		if (drawer) await (await drawer).done(path);
+/** Each PDF's facts while its file is the same: every page served asks for them. */
+const facts = new Map<string, Promise<PageFacts[]>>();
+
+/**
+ * A PDF's pages by the picture rule (pdf.ts), read once a file. A computer,
+ * which draws nothing, refuses one with any page to draw, whole, as it
+ * refuses a CBR with no bsdtar.
+ */
+export async function pdfPages(path: string): Promise<PageFacts[]> {
+	const { key } = await cacheDir(path);
+	let got = facts.get(key);
+	if (!got) {
+		got = pdfFacts(path);
+		facts.set(key, got);
+		got.catch(() => facts.delete(key));
+		if (facts.size > 16) facts.delete(facts.keys().next().value!);
 	}
+	const pages = await got;
+	if (!drawInTab() && pages.some((f) => !f.picture)) throw comicWords.drawn('PDF');
+	return pages;
 }
+
+/** Page `index` of a PDF whose facts are `pages`: its JPEG, or drawn (pdf.ts' `pdfPage`). */
+export const pdfPageOf = (path: string, index: number, pages: PageFacts[]) =>
+	pdfPage(path, index, pages, drawInTab());
 
 /**
  * bsdtar's answer where there may be one, else the decoder's. bsdtar missing
@@ -72,12 +90,11 @@ async function withBsdtar<T>(bsdtar: () => Promise<T>, decoder: () => Promise<T>
 const decoded = (path: string, format: Packed) =>
 	unpacked(path, wasmUnpack(WORD[format], format !== 'rar'));
 
-/** Its pages, unpacked to the cache: a folder and its files in reading order. */
+/** Its pages, unpacked to the cache: a folder and its files in reading order. A PDF's are `pdfPages`. */
 export function comicPages(
 	path: string,
-	format: Packed
+	format: Exclude<Packed, 'pdf'>
 ): Promise<{ dir: string; files: string[] }> {
-	if (format === 'pdf') return pdfPages(path);
 	if (format === 'rar')
 		return withBsdtar(
 			() => bsdtarUnpacked(path),
@@ -89,7 +106,8 @@ export function comicPages(
 /**
  * What a scan needs of it: how many pages, and its ComicInfo.xml. bsdtar
  * counts a RAR from its headers; the decoder unpacks the rest whole, once,
- * which the cover read right after would have done anyway.
+ * which the cover read right after would have done anyway. A PDF is counted
+ * from its page tree, and nothing of it is drawn or copied.
  */
 export async function comicContents(
 	path: string,
@@ -100,6 +118,7 @@ export async function comicContents(
 			async () => ({ pages: await countPages(path), info: null }),
 			async () => ({ pages: (await decoded(path, format)).files.length, info: null })
 		);
+	if (format === 'pdf') return { pages: (await pdfPages(path)).length, info: null };
 	const got = await comicPages(path, format);
-	return { pages: got.files.length, info: format === 'pdf' ? null : await keptInfo(got.dir) };
+	return { pages: got.files.length, info: await keptInfo(got.dir) };
 }

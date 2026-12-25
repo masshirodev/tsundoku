@@ -7,20 +7,23 @@ import { listZip, pageMembers, readMember, type ZipMember } from '../zip.ts';
 import { imageSize, imageType } from './image-size.ts';
 import { ComicError } from '../archive/cache.ts';
 import { formatOfFile } from '../archive/format.ts';
-import { comicPages, isPacked } from '../archive/comic.ts';
+import { comicPages, isPacked, pdfPageOf, pdfPages } from '../archive/comic.ts';
+import { servedSize, type PageFacts } from '../archive/pdf.ts';
 import { SAMPLE_PREFIX, samplePage, sampleSize } from './sample.ts';
 
 /**
  * Where an entry's pages come from, and the pages themselves (doc/READER.md).
- * Five sources, decided per entry:
+ * Six sources, decided per entry:
  *
  * - `entry_pages` rows: a folder of loose images in a stored order (Hentoid,
  *   where one folder can hold several entries);
  * - a ZIP (`.cbz`, `.zip`): its images, in Mihon's natural order;
- * - a RAR (`.cbr`), a 7z (`.cb7`), a tar (`.cbt`) or a PDF: unpacked once to
- *   a cache and read as a folder (archive/comic.ts; a PDF's pages are its
- *   pictures taken as they are, or drawn). Each of these is told by how the
- *   file starts, whichever of those it is called (archive/format.ts);
+ * - a RAR (`.cbr`), a 7z (`.cb7`) or a tar (`.cbt`): unpacked once to a
+ *   cache and read as a folder (archive/comic.ts);
+ * - a PDF: each page its picture read from the file as it is, or drawn when
+ *   it is first asked for and kept in that cache (archive/pdf.ts). This and
+ *   the three before are told by how the file starts, whichever of those it is
+ *   called (archive/format.ts);
  * - a folder: its images, naturally sorted (Mihon without "save as CBZ");
  * - a `sample:` series: generated pages for the seed library.
  *
@@ -44,6 +47,7 @@ export type Manifest = {
 type Source =
 	| { kind: 'sample'; hue: number; count: number }
 	| { kind: 'zip'; path: string }
+	| { kind: 'pdf'; path: string; pages: PageFacts[] }
 	/** `of`: the archive the folder was unpacked from, whose date and size are the pages' version. */
 	| { kind: 'folder'; dir: string; files: string[]; of?: string };
 
@@ -91,6 +95,7 @@ async function sourceOf(e: EntryRow): Promise<Source | null> {
 			// of none of them is read as a ZIP, which says it isn't one.
 			const format = await formatOfFile(base);
 			if (!isPacked(format)) return { kind: 'zip', path: base };
+			if (format === 'pdf') return { kind: 'pdf', path: base, pages: await pdfPages(base) };
 			return { kind: 'folder', ...(await comicPages(base, format)), of: base };
 		}
 		const files = (await readdir(base)).filter((f) => IMAGE.test(f)).sort(natural);
@@ -120,7 +125,7 @@ const manifests = new Map<string, Manifest>();
 async function versionOf(src: Source): Promise<string> {
 	if (src.kind === 'sample') return `s${src.count}`;
 	const folder = src.kind === 'folder' && !src.of;
-	const s = await stat(src.kind === 'zip' ? src.path : (src.of ?? src.dir));
+	const s = await stat(src.kind === 'folder' ? (src.of ?? src.dir) : src.path);
 	return `${Math.round(s.mtimeMs)}-${folder ? src.files.length : s.size}`;
 }
 
@@ -140,6 +145,9 @@ export async function manifest(entryId: number, reveal: boolean): Promise<Manife
 	let pages: Page[];
 	if (src.kind === 'sample') {
 		pages = Array.from({ length: src.count }, (_, i) => sampleSize(i));
+	} else if (src.kind === 'pdf') {
+		// Known without drawing: a picture's pixels, or the size a page is drawn at.
+		pages = src.pages.map(servedSize);
 	} else if (src.kind === 'folder') {
 		pages = await Promise.all(
 			src.files.map(async (f) => {
@@ -203,6 +211,21 @@ export async function readPage(
 		if (index >= src.count) return null;
 		const body = samplePage(src.hue, index);
 		return { body, type: 'image/png', size: body.length };
+	}
+	if (src.kind === 'pdf') {
+		if (index >= src.pages.length) return null;
+		try {
+			const { bytes, type } = await pdfPageOf(src.path, index, src.pages);
+			return {
+				body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+				type,
+				size: bytes.length
+			};
+		} catch (e) {
+			// A page that doesn't draw says why, as a comic that doesn't open does.
+			if (e instanceof ComicError) (await import('@sveltejs/kit')).error(415, e.message);
+			throw e;
+		}
 	}
 	if (src.kind === 'folder') {
 		const f = src.files[index];

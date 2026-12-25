@@ -273,12 +273,13 @@ draws in a tab. The archives are made by `tests/fixtures/formats/make.ts`
 A `.pdf` is read **in the web edition and on THIS PHONE**, from a picked folder
 and from a cloud folder; on a computer only when a comic named otherwise turns
 out to be a PDF, by the same rule, until the scan takes PDFs (doc/PARITY.md,
-PDF). Like an archive it is unpacked once, page by page, into the cache a CBR's
-goes to, and read from there: `src/lib/server/archive/pdf.ts`.
+PDF). Unlike an archive it is never unpacked whole: each page is served as it
+is asked for (`src/lib/server/archive/pdf.ts`).
 
 **The picture rule.** Most comic PDFs are scans: each page is one JPEG and
-nothing else. Such a page is taken **as its JPEG's own bytes**, copied out of
-the file unchanged, so it is exactly as sharp as the scan and costs no drawing.
+nothing else. Such a page is served **as its JPEG's own bytes**, read out of
+the file unchanged each time it is asked for, so it is exactly as sharp as the
+scan, costs no drawing and is never copied.
 A page is taken only when those bytes are exactly what the page shows:
 
 - its content draws one image and nothing else (saves, restores, matrices and
@@ -292,9 +293,12 @@ A page is taken only when those bytes are exactly what the page shows:
 
 Any other page **is drawn** in a tab, by pdf.js (`pdfjs-dist`,
 `src/lib/server/archive/pdf-draw.ts`), at 2 pixels a point (144 dots an inch),
-its longer side at most 16,384 pixels, on white, and stored as WebP where the
-browser writes it (Chromium and Firefox both do), else PNG. One PDF can hold
-both kinds of page; each is stored as what it came out as.
+its longer side at most 16,384 pixels, on white, **the first time it is asked
+for**, and kept in the cache a CBR's goes to, as WebP where the browser writes
+it (Chromium and Firefox both do), else PNG; it is served from there after.
+One PDF can hold both kinds of page. A page's size is known without drawing
+it, so the reader lays out every page at once, and a scan, or a cover, draws
+nothing it doesn't show.
 
 - **pdf.js runs inside the tab's server worker** and starts no worker of its
   own; it is told not to `eval`, to load no font face (a page's fonts are drawn
@@ -303,14 +307,13 @@ both kinds of page; each is stored as what it came out as.
   every platform (doc/DISTRIBUTION.md, "Licences").
 - **The file is read by offset**, never whole: the trailer, the
   cross-references (tables and streams, object streams, `/Prev` chains), the
-  page tree, each page's content and its picture's dictionary. Only a JPEG
-  taken is copied. pdf.js, when a page has to be drawn, holds the whole file
-  in memory while that PDF's pages are drawn.
-- **Limits**, those of a CBR (five minutes, 5,000 pages, 2 GB): a file larger
-  than 2 GB is refused before it is read, and every page written counts
-  towards the 2 GB. The thread is given back between pages.
-- **Unpacked at once**, every page, the first time it is opened: a PDF of
-  drawn pages takes its drawing time then, and none after.
+  page tree, each page's content and its picture's dictionary, once a file
+  while it is the same. pdf.js, when a page has to be drawn, holds the whole
+  file in memory, and lets it go a minute after its last page.
+- **Limits**, those of a CBR: 5,000 pages and 2 GB, both before anything is
+  served, and five minutes for one page to draw, after which it is stopped,
+  refused and not kept. Pages are drawn one at a time, in turn with every
+  archive unpacked, and a page asked for twice at once is drawn once.
 - **Refused, and why:** one locked with a password (`/Encrypt`; none is
   asked), one past a limit, and one whose cross-references don't hold: cut
   short, or damaged. A PDF is not repaired. The scan, where it reads one,
@@ -318,9 +321,8 @@ both kinds of page; each is stored as what it came out as.
   picked folder lists it as NOT READ, a damaged one with `THE PDF DOESN’T OPEN
 WHOLE · COPY IT AGAIN`.
 - **On a computer**, which draws nothing, a PDF whose every page passes the
-  rule reads; one with a page that doesn't is refused whole before anything is
-  written, and says that the web edition and THIS PHONE open it.
-
+  rule reads, and nothing of it is copied; one with a page that doesn't is
+  refused whole, and says that the web edition and THIS PHONE open it.
 - **What pdf.js would fetch, the build carries or goes without**, so a tab
   draws the same offline. Its picture decoders, `openjpeg.wasm` (JPEG 2000)
   and `jbig2.wasm` (JBIG2 and CCITT fax, which pdf.js decodes nowhere else),
@@ -337,7 +339,7 @@ from Liberation Sans, under the GPL with a font exception
 
 Tests: `tests/archive.spec.ts` ("a PDF, by the picture rule": each refusal of
 the rule, object streams, a locked and a cut-short PDF, the limits, a stand-in
-drawing), `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
+drawing asked page by page), `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
 a page taken, pages drawn, and a JPEG 2000 and a fax decoded in a tab, in
 Chromium and Firefox. The PDFs are
 written by `tests/fixtures/formats/pdf.ts` and made by `make.ts` (its README

@@ -97,7 +97,13 @@ class Carried {
 	}
 }
 
-/** The document last opened, kept while its pages are drawn one after another. */
+/**
+ * The document last opened, kept while its pages are drawn one after another
+ * (a reader turning pages), and let go a minute after its last page: pdf.js
+ * holds the whole file in memory.
+ */
+const IDLE_MS = 60_000;
+let idle: ReturnType<typeof setTimeout> | undefined;
 let open: {
 	path: string;
 	doc: Promise<PDFDocumentProxy>;
@@ -138,10 +144,15 @@ function documentOf(path: string): Promise<PDFDocumentProxy> {
 export async function draw(
 	path: string,
 	index: number,
-	size: { w: number; h: number }
+	size: { w: number; h: number },
+	signal: AbortSignal
 ): Promise<{ bytes: Uint8Array; type: string }> {
+	clearTimeout(idle);
 	const doc = await documentOf(path);
 	const page = await doc.getPage(index + 1);
+	let task: ReturnType<typeof page.render> | null = null;
+	const cancel = () => task?.cancel();
+	signal.addEventListener('abort', cancel, { once: true });
 	try {
 		const unit = page.getViewport({ scale: 1 });
 		const viewport = page.getViewport({ scale: size.w / unit.width });
@@ -149,20 +160,24 @@ export async function draw(
 		const context = canvas.getContext('2d', { alpha: false })!;
 		context.fillStyle = '#fff';
 		context.fillRect(0, 0, size.w, size.h);
-		await page.render({
+		task = page.render({
 			canvas: canvas as unknown as HTMLCanvasElement,
 			canvasContext: context as unknown as CanvasRenderingContext2D,
 			viewport
-		}).promise;
+		});
+		if (signal.aborted) task.cancel();
+		await task.promise;
 		const blob = await canvas.convertToBlob({ type: 'image/webp', quality: 0.9 });
 		return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type };
 	} finally {
+		signal.removeEventListener('abort', cancel);
 		page.cleanup();
+		idle = setTimeout(() => void done(path), IDLE_MS);
 	}
 }
 
-/** Lets the last document go: once its pages are all written, nothing draws from it again. */
-export async function done(path: string): Promise<void> {
+/** Lets the document go, if it is still the one held. */
+async function done(path: string): Promise<void> {
 	if (open?.path !== path) return;
 	const { task } = open;
 	open = null;

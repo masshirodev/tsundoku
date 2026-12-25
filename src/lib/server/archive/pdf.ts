@@ -1,7 +1,6 @@
-import { open, stat, writeFile, type FileHandle } from 'node:fs/promises';
+import { open, readFile, stat, type FileHandle } from 'node:fs/promises';
 import { inflateRaw, type ZlibOptions } from 'node:zlib';
-import { join } from '../fspath.ts';
-import { LIMITS, type Unpack } from './cache.ts';
+import { cachedPage, ComicError, LIMITS } from './cache.ts';
 import { comicWords } from './words.ts';
 
 /**
@@ -839,11 +838,15 @@ async function pdfHead(pdf: PdfFile, s: Stream): Promise<Uint8Array> {
 	return pdf.bytes(s.start, Math.min(await pdf.lengthOf(s), 65536));
 }
 
-/** Draws page `index` (0-based) of the PDF at `path` at `size`; a tab's and THIS PHONE's (pdf-draw.ts). */
+/**
+ * Draws page `index` (0-based) of the PDF at `path` at `size`; a tab's and
+ * THIS PHONE's (pdf-draw.ts). `signal` stops a page that has drawn too long.
+ */
 export type Draw = (
 	path: string,
 	index: number,
-	size: { w: number; h: number }
+	size: { w: number; h: number },
+	signal: AbortSignal
 ) => Promise<{ bytes: Uint8Array; type: string }>;
 
 /** The longest side a drawn page may have: Chromium refuses a canvas much past it (doc/PARITY.md, HIGHLIGHT). */
@@ -862,6 +865,7 @@ const EXT: Record<string, string> = {
 	'image/png': 'png',
 	'image/webp': 'webp'
 };
+const TYPE: Record<string, string> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
 /** Every page's facts, by the rule; a PDF that can't be read that far is refused with its word. */
 export async function pdfFacts(path: string): Promise<PageFacts[]> {
@@ -899,46 +903,55 @@ function refusal(e: unknown): unknown {
 	return e;
 }
 
+/** A page's size as the reader is served it: its picture's pixels, or the size it is drawn at. */
+export const servedSize = (f: PageFacts): { w: number; h: number } =>
+	f.picture ? { w: f.picture.width, h: f.picture.height } : drawSize(f.w, f.h);
+
 /**
- * The PDF's pages, written into the cache: each page the rule takes as its
- * JPEG, each it refuses drawn by `draw`. With no `draw` (a computer), one page
- * refused refuses the PDF before anything is written. Every page is counted
- * against the limits as it is written, and the thread is given back between
- * pages.
+ * Page `index` of the PDF at `path`, as the reader is served it, from its
+ * `facts` (`pdfFacts`). A page the rule takes is its JPEG, read from the
+ * file each time it is asked for and never copied. A page it refuses is drawn
+ * by `draw` the first time it is asked for, kept in the comic cache, and
+ * served from there after; with no `draw` (a computer) it is refused. A page
+ * that draws for longer than `LIMITS.ms` is stopped and refused.
  */
-export function pdfUnpack(draw: Draw | null): Unpack {
-	return async (path, dir) => {
-		const deadline = Date.now() + LIMITS.ms;
-		const pdf = await openPdf(path);
+export async function pdfPage(
+	path: string,
+	index: number,
+	facts: PageFacts[],
+	draw: Draw | null
+): Promise<{ bytes: Uint8Array; type: string }> {
+	const f = facts[index];
+	if (!f) throw new RangeError(`no page ${index}`);
+	if (f.picture) {
+		const fh = await open(path, 'r');
 		try {
-			const pages = await pdf.pages();
-			if (pages.length > LIMITS.pages) throw comicWords.large('PDF');
-			const facts: PageFacts[] = [];
-			for (const p of pages) facts.push(await pictureOf(pdf, p));
-			if (!draw && facts.some((f) => !f.picture)) throw comicWords.drawn('PDF');
-			const names: string[] = [];
-			let written = 0;
-			for (const [i, f] of facts.entries()) {
-				if (Date.now() > deadline) throw comicWords.slow('PDF');
-				let bytes: Uint8Array;
-				let type = 'image/jpeg';
-				if (f.picture) {
-					bytes = await pdf.bytes(f.picture.start, f.picture.length);
-				} else {
-					({ bytes, type } = await draw!(path, i, drawSize(f.w, f.h)));
-				}
-				written += bytes.length;
-				if (written > LIMITS.bytes) throw comicWords.large('PDF');
-				await writeFile(join(dir, String(i)), bytes);
-				names.push(`${String(i + 1).padStart(5, '0')}.${EXT[type] ?? 'png'}`);
-				// A turn of the event loop between pages, for every other screen.
-				await new Promise((r) => setTimeout(r, 0));
-			}
-			return names;
-		} catch (e) {
-			throw refusal(e);
+			const bytes = Buffer.alloc(f.picture.length);
+			const { bytesRead } = await fh.read(bytes, 0, f.picture.length, f.picture.start);
+			if (bytesRead < f.picture.length) throw comicWords.broken('PDF');
+			return { bytes, type: 'image/jpeg' };
 		} finally {
-			await pdf.close();
+			await fh.close();
 		}
-	};
+	}
+	if (!draw) throw comicWords.drawn('PDF');
+	const file = await cachedPage(path, index, async () => {
+		const stop = new AbortController();
+		const timer = setTimeout(() => stop.abort(), Math.max(0, LIMITS.ms));
+		// The turn is given back when the time is up, whether the drawing heeds the signal or not.
+		const late = new Promise<never>((_, reject) =>
+			stop.signal.addEventListener('abort', () => reject(comicWords.slow('PDF')), { once: true })
+		);
+		try {
+			const got = await Promise.race([draw(path, index, drawSize(f.w, f.h), stop.signal), late]);
+			return { bytes: got.bytes, ext: EXT[got.type] ?? 'png' };
+		} catch (e) {
+			if (stop.signal.aborted) throw comicWords.slow('PDF');
+			// What pdf.js says of a page it can't draw is for no reader.
+			throw e instanceof ComicError ? e : comicWords.broken('PDF');
+		} finally {
+			clearTimeout(timer);
+		}
+	});
+	return { bytes: await readFile(file), type: TYPE[file.slice(file.lastIndexOf('.') + 1)] };
 }

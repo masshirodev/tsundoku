@@ -199,8 +199,8 @@ quarter of a computer's.
 
 A PDF is read the same way ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A
 PDF"): a page that is one JPEG is kept as that JPEG, and every other page is
-drawn by pdf.js in the server worker, all of them the first time the PDF is
-opened.
+drawn by pdf.js in the server worker the first time it is shown, and kept in
+that cache.
 
 **A list stored by an earlier scan keeps its words.** A NOT READ list is kept
 with the folder's record, and a CBR, a 7z or a PDF an earlier scan named is

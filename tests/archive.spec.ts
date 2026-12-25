@@ -294,9 +294,10 @@ describe('the decoder, in Node', async () => {
 });
 
 describe('a PDF, by the picture rule', async () => {
-	const { comicContents, comicPages } = await import('$lib/server/archive/comic');
+	const { comicContents, pdfPageOf, pdfPages } = await import('$lib/server/archive/comic');
 	const { LIMITS } = await import('$lib/server/archive/cache');
-	const { drawSize, pdfFacts, pdfUnpack, SIDE_MAX } = await import('$lib/server/archive/pdf');
+	const { drawSize, pdfFacts, pdfPage, servedSize, SIDE_MAX } =
+		await import('$lib/server/archive/pdf');
 	type Draw = import('$lib/server/archive/pdf').Draw;
 	const { writePdf } = await import('./fixtures/formats/pdf');
 	const sharp = (await import('sharp')).default;
@@ -326,23 +327,34 @@ describe('a PDF, by the picture rule', async () => {
 	const whys = async (pages: Parameters<typeof writePdf>[0]) =>
 		(await pdfFacts(file(writePdf(pages), `r${++n}.pdf`))).map((p) => p.why);
 
-	it('takes each page that is one JPEG as its very bytes, in the PDF’s page order', async () => {
+	/** Every page of the PDF at `path`, as the reader is served it. */
+	const served = async (path: string) => {
+		const facts = await pdfPages(path);
+		return Promise.all(facts.map((_, i) => pdfPageOf(path, i, facts)));
+	};
+
+	it('takes each page that is one JPEG as its very bytes, in the PDF’s page order, copying nothing', async () => {
 		const pages = [await jpeg('#3a3'), red, grey];
 		const path = file(writePdf(pages.map((j) => ({ jpeg: j }))), 'Tide Charts 01.pdf');
-		const got = await comicPages(path, 'pdf');
-		expect(got.files).toEqual(['00001.jpg', '00002.jpg', '00003.jpg']);
-		got.files.forEach((f, i) => expect(readFileSync(join(got.dir, f)).equals(pages[i])).toBe(true));
+		const got = await served(path);
+		got.forEach((p, i) =>
+			expect([p.type, Buffer.from(p.bytes).equals(pages[i])]).toEqual(['image/jpeg', true])
+		);
+		expect((await pdfPages(path)).map(servedSize)).toEqual([
+			{ w: 200, h: 300 },
+			{ w: 200, h: 300 },
+			{ w: 200, h: 300 }
+		]);
 		expect(await comicContents(path, 'pdf')).toEqual({ pages: 3, info: null });
+		expect(left()).toEqual([]);
 	});
 
 	it('reads its objects from object streams and a cross-reference stream as from a table', async () => {
-		const plain = await comicPages(fixture('tide-charts.pdf'), 'pdf');
-		const packed = await comicPages(fixture('tide-charts-objstm.pdf'), 'pdf');
-		expect(packed.files).toEqual(['00001.jpg', '00002.jpg', '00003.jpg']);
-		packed.files.forEach((f, i) =>
-			expect(
-				readFileSync(join(packed.dir, f)).equals(readFileSync(join(plain.dir, plain.files[i])))
-			).toBe(true)
+		const plain = await served(fixture('tide-charts.pdf'));
+		const packed = await served(fixture('tide-charts-objstm.pdf'));
+		expect(packed).toHaveLength(3);
+		packed.forEach((p, i) =>
+			expect(Buffer.from(p.bytes).equals(Buffer.from(plain[i].bytes))).toBe(true)
 		);
 	});
 
@@ -428,19 +440,23 @@ describe('a PDF, by the picture rule', async () => {
 	});
 
 	it('on a computer, which has no canvas, refuses the whole PDF when one page is to be drawn, writing nothing', async () => {
-		expect(await said(comicPages(fixture('mixed.pdf'), 'pdf'))).toBe('pictures');
+		const mixed = fixture('mixed.pdf');
+		expect(await said(pdfPages(mixed))).toBe('pictures');
+		expect(await said(comicContents(mixed, 'pdf'))).toBe('pictures');
+		// And a page to draw, asked for all the same, is refused.
+		expect(await said(pdfPage(mixed, 1, await pdfFacts(mixed), null))).toBe('pictures');
 		expect(left()).toEqual([]);
 	});
 
 	it('says one with a password is locked, and one cut short is damaged, before anything is written', async () => {
-		expect(await said(comicPages(fixture('locked.pdf'), 'pdf'))).toBe('locked');
-		expect(await said(comicPages(fixture('cut-short.pdf'), 'pdf'))).toBe('broken');
+		expect(await said(pdfPages(fixture('locked.pdf')))).toBe('locked');
+		expect(await said(pdfPages(fixture('cut-short.pdf')))).toBe('broken');
 		// Only its header, as a file that never arrived is.
-		expect(await said(comicPages(file(latin('%PDF-1.4'), 'x.pdf'), 'pdf'))).toBe('broken');
+		expect(await said(pdfPages(file(latin('%PDF-1.4'), 'x.pdf')))).toBe('broken');
 		expect(left()).toEqual([]);
 	});
 
-	it('in a tab, draws each page the rule refuses at its size, kept under the type the canvas gave', async () => {
+	it('in a tab, draws a page the rule refuses when it is first asked for, at its size, kept under the type the canvas gave', async () => {
 		const asked: [number, { w: number; h: number }][] = [];
 		const draw: Draw = async (_path, index, size) => {
 			asked.push([index, size]);
@@ -450,30 +466,79 @@ describe('a PDF, by the picture rule', async () => {
 				type: index === 1 ? 'image/png' : 'image/webp'
 			};
 		};
-		const got = await unpacked(fixture('mixed.pdf'), pdfUnpack(draw));
-		expect(got.files).toEqual(['00001.jpg', '00002.png', '00003.webp']);
+		const path = fixture('mixed.pdf');
+		const facts = await pdfFacts(path);
 		// The shapes' page at 200 × 300 points; the turned one as it is turned.
-		expect(asked).toEqual([
-			[1, { w: 400, h: 600 }],
-			[2, { w: 600, h: 400 }]
+		expect(facts.map(servedSize)).toEqual([
+			{ w: 40, h: 60 },
+			{ w: 400, h: 600 },
+			{ w: 600, h: 400 }
 		]);
-		expect(readFileSync(join(got.dir, '00002.png'), 'utf8')).toBe('page 1');
+		expect((await pdfPage(path, 0, facts, draw)).type).toBe('image/jpeg');
+		expect(asked).toEqual([]);
+		expect(await pdfPage(path, 2, facts, draw)).toEqual({
+			bytes: Buffer.from('page 2'),
+			type: 'image/webp'
+		});
+		expect(asked).toEqual([[2, { w: 600, h: 400 }]]);
+		const second = await pdfPage(path, 1, facts, draw);
+		expect([second.type, Buffer.from(second.bytes).toString()]).toEqual(['image/png', 'page 1']);
+		// Asked again, from the cache: nothing is drawn twice, and only what was drawn is kept.
+		await pdfPage(path, 1, facts, draw);
+		await pdfPage(path, 2, facts, draw);
+		expect(asked).toEqual([
+			[2, { w: 600, h: 400 }],
+			[1, { w: 400, h: 600 }]
+		]);
+		const [dir] = left();
+		expect(readdirSync(join(comicCache(), dir)).sort()).toEqual(['00002.png', '00003.webp']);
 	});
 
-	it('holds to the limits: pages, the file’s bytes, the bytes written, and time', async () => {
+	it('draws one page at a time, the same page once, however many ask', async () => {
+		let drawing = 0;
+		let most = 0;
+		let calls = 0;
+		const draw: Draw = async () => {
+			calls++;
+			most = Math.max(most, ++drawing);
+			await new Promise((r) => setTimeout(r, 5));
+			drawing--;
+			return { bytes: Buffer.from('p'), type: 'image/png' };
+		};
+		const path = fixture('mixed.pdf');
+		const facts = await pdfFacts(path);
+		await Promise.all([1, 2, 1, 2, 1].map((i) => pdfPage(path, i, facts, draw)));
+		expect([calls, most]).toEqual([2, 1]);
+	});
+
+	it('holds to the limits: pages, the file’s bytes, and a page that draws too long', async () => {
 		LIMITS.pages = 2;
-		expect(await said(comicPages(fixture('tide-charts.pdf'), 'pdf'))).toBe('large');
+		expect(await said(pdfFacts(fixture('tide-charts.pdf')))).toBe('large');
 		Object.assign(LIMITS, limits);
 		const size = readFileSync(join(fixtures, 'mixed.pdf')).length;
 		LIMITS.bytes = size - 1;
-		expect(await said(comicPages(fixture('mixed.pdf'), 'pdf'))).toBe('large');
-		// Counted on what is written: a drawn page can outweigh the whole file.
-		LIMITS.bytes = size;
-		const big: Draw = async () => ({ bytes: Buffer.alloc(size), type: 'image/png' });
-		expect(await said(unpacked(fixture('mixed.pdf'), pdfUnpack(big)))).toBe('large');
+		expect(await said(pdfFacts(fixture('mixed.pdf')))).toBe('large');
 		Object.assign(LIMITS, limits);
-		LIMITS.ms = -1;
-		expect(await said(comicPages(fixture('tide-charts.pdf'), 'pdf'))).toBe('large');
+		// A drawing that never ends is stopped, its turn given back, and nothing kept.
+		LIMITS.ms = 20;
+		let stopped = false;
+		const forever: Draw = (_p, _i, _s, signal) =>
+			new Promise(() => signal.addEventListener('abort', () => (stopped = true)));
+		const path = fixture('mixed.pdf');
+		const facts = await pdfFacts(path);
+		expect(await said(pdfPage(path, 1, facts, forever))).toBe('large');
+		expect(stopped).toBe(true);
+		const ok: Draw = async () => ({ bytes: Buffer.from('p'), type: 'image/png' });
+		expect((await pdfPage(path, 2, facts, ok)).type).toBe('image/png');
+		expect(readdirSync(join(comicCache(), left()[0]))).toEqual(['00003.png']);
+	});
+
+	it('says a page pdf.js could not draw is damaged, and keeps nothing of it', async () => {
+		const fails: Draw = async () => {
+			throw new Error('pdf.js: bad XRef entry');
+		};
+		const path = fixture('mixed.pdf');
+		expect(await said(pdfPage(path, 1, await pdfFacts(path), fails))).toBe('broken');
 		expect(left()).toEqual([]);
 	});
 

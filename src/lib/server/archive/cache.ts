@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { dataPaths } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
 
@@ -159,6 +159,56 @@ export async function unpacked(
 		return await job;
 	} finally {
 		opening.delete(key);
+	}
+}
+
+const making = new Map<string, Promise<string>>();
+
+/**
+ * One page of a comic kept in its cache folder from when it is first asked
+ * for (a PDF's drawn pages, doc/IMPORT-FORMATS.md, "A PDF"), rather than the
+ * whole comic unpacked at once: `make` gives its bytes and their extension,
+ * once, in turn with every unpack, and the page's path is returned. The
+ * folder is forgotten as an unpacked comic's is.
+ */
+export async function cachedPage(
+	path: string,
+	index: number,
+	make: () => Promise<{ bytes: Uint8Array; ext: string }>
+): Promise<string> {
+	const { key, dir } = await cacheDir(path);
+	const name = String(index + 1).padStart(5, '0');
+	const held = async () => {
+		const f = (await readdir(dir).catch(() => [])).find(
+			(f) => PAGE_FILE.test(f) && f.startsWith(`${name}.`)
+		);
+		return f === undefined ? null : join(dir, f);
+	};
+	const kept = await held();
+	if (kept) {
+		await touch(dir);
+		return kept;
+	}
+	const id = `${key}/${name}`;
+	const busy = making.get(id);
+	if (busy) return busy;
+	const job = inTurn(async () => {
+		const again = await held();
+		if (again) return again;
+		const { bytes, ext } = await make();
+		await mkdir(dir, { recursive: true });
+		const file = join(dir, `${name}.${ext}`);
+		// Whole or not there: a page cut off by a stop would be served as it is.
+		await writeFile(`${file}.partial`, bytes);
+		await rename(`${file}.partial`, file);
+		await forget(key).catch(() => {});
+		return file;
+	});
+	making.set(id, job);
+	try {
+		return await job;
+	} finally {
+		making.delete(id);
 	}
 }
 
