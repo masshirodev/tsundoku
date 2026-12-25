@@ -342,17 +342,24 @@ export type View = Pick<
 	covers: number;
 };
 
+/** What of a series a viewer is told of, where a part of it is hidden here: its other parts' sources and place. */
+export type ToldPart = { sources: readonly string[]; place: Place };
+
 /**
  * `besides`: series this viewer is told nothing of although the file shows them,
  * because the ones they are here are hidden (doc/LIBRARY-FILE.md, "Hidden, four
  * ways"). They are left out of everything counted from the file's series.
+ * `parts`: series with a part hidden here, as they are told. A source or a place
+ * only such a part is from is named nowhere.
  */
 export function viewOf(
 	h: Holds,
 	reveal: boolean,
-	besides: ReadonlySet<FileSeries> = new Set()
+	besides: ReadonlySet<FileSeries> = new Set(),
+	parts: ReadonlyMap<FileSeries, ToldPart> = new Map()
 ): View {
 	const series = h.series.filter((s) => (reveal || !s.hidden) && !besides.has(s));
+	const told = (s: FileSeries): ToldPart => parts.get(s) ?? s;
 	const marks = [
 		h.orphans,
 		...series.map((s) => s.highlights),
@@ -362,9 +369,9 @@ export function viewOf(
 		(a, m) => ({ n: a.n + m.n, pictured: a.pictured + m.pictured, bytes: a.bytes + m.bytes }),
 		noMarks()
 	);
-	/** Whether what stands for these series is there: for none at all, or for one that shows. */
-	const stands = (is: (s: FileSeries) => boolean) =>
-		reveal || !h.series.some(is) || series.some(is);
+	/** Whether what stands for these places is there: for none at all, or for one that shows. */
+	const stands = (is: (p: Place) => boolean) =>
+		reveal || !h.series.some((s) => is(s.place)) || series.some((s) => is(told(s).place));
 
 	const on = new Map<string, boolean>();
 	for (const s of h.series)
@@ -374,8 +381,13 @@ export function viewOf(
 		}
 	const shelves = h.shelves.filter((name) => on.get(noCase(name)) !== false);
 
+	/** A source a part hidden here is from, and no series this viewer is told of. */
+	const partOnly = (id: string) =>
+		[...parts].some(([s, p]) => s.sources.includes(id) && !p.sources.includes(id)) &&
+		!series.some((s) => told(s).sources.includes(id));
 	const shown = (id: string, installed: boolean) => {
 		if (reveal) return true;
+		if (partOnly(id)) return false;
 		const u = h.uses.get(id) ?? { series: 0, hidden: 0 };
 		if (h.sources.some((s) => s.id === id && s.hiddenSource) || mostlyHidden(u)) return false;
 		return installed || u.series > u.hidden;
@@ -416,10 +428,10 @@ export function viewOf(
 		],
 		settings: h.settings,
 		servers: h.servers.filter((server) =>
-			stands((s) => s.place.at === 'server' && serverOfFeed(s.place.feed, h.servers) === server)
+			stands((p) => p.at === 'server' && serverOfFeed(p.feed, h.servers) === server)
 		),
 		trackers: h.trackers,
-		clouds: h.clouds.filter((c) => stands((s) => s.place.at === 'cloud' && s.place.service === c)),
+		clouds: h.clouds.filter((c) => stands((p) => p.at === 'cloud' && p.service === c)),
 		highlights,
 		// As the writer has it: a Work of two that show, and not a hidden part's cover.
 		covers:

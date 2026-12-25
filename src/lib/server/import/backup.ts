@@ -927,7 +927,6 @@ function queueBackupImport(
 	const library = libraryRoot();
 	const shelves = new Set<string>();
 	let rated = 0;
-	let done = 0;
 	const installedAtStart = libraryFacts(reading.app, id, db).installed;
 	// What the outcome says it left out does not depend on when it is planned;
 	// the series IMPORT writes are planned at the run's own time, below.
@@ -966,12 +965,17 @@ function queueBackupImport(
 				d.prepare(
 					`INSERT OR IGNORE INTO import_series (import_id, series_id, created) VALUES (?, ?, ?)`
 				).run(id, sid.id, created ? 1 : 0);
-			if (created) {
+			// Counted by the row itself, so a series or a commit that rolls back takes its
+			// place in the count with it. The row starts at 0: only a preview starts.
+			d.prepare(`UPDATE imports SET series_done = series_done + 1 WHERE id = ?`).run(id);
+		},
+		// The outcome's counts, once the series stand: a commit that failed brought none.
+		committed: (batch) => {
+			for (const { series: s, created } of batch) {
+				if (!created) continue;
 				for (const sh of s.shelves) shelves.add(sh);
 				if (s.rating > 0) rated += 1;
 			}
-			done += 1;
-			d.prepare(`UPDATE imports SET series_done = ? WHERE id = ?`).run(done, id);
 		}
 	};
 	const outcome = (): ImportOutcome => ({

@@ -71,12 +71,15 @@ async function readComic(path: string): Promise<{ pages: number; info: ComicInfo
  * What a comic's file name says: the series is what comes before its volume, its chapter
  * or its number, and what comes after is that volume's own name ("The Long Ferry v02 -
  * Wake (2019) (digital).cbr" is The Long Ferry's second). What is in brackets says nothing,
- * and a year standing alone is part of a name, not a number.
+ * and a year standing alone is part of a name, not a number. A name with a chapter is that
+ * chapter, and the volume it also names is kept beside it (`volume`), so `v01 c001` and
+ * `v02 c001` are told apart; a volume alone is the number as well.
  */
 export function readName(file: string): {
 	series: string;
 	number: number;
 	unit: 'Vol.' | 'Ch.';
+	volume: number | null;
 } {
 	const name = file
 		.replace(COMIC, '')
@@ -99,14 +102,66 @@ export function readName(file: string): {
 	return {
 		series: before || name || file,
 		number: at ? Number(at[1]) : -1,
-		unit: chapter ? 'Ch.' : 'Vol.'
+		unit: chapter ? 'Ch.' : 'Vol.',
+		volume: volume ? Number(volume[1]) : null
 	};
+}
+
+/**
+ * A chapter's label names its volume first when its file does: `Vol. 2 Ch. 11`. The
+ * label is all that carries the volume, since `entries.volume` is a grouped book's
+ * title. It is the form Ranobe's chapter reading knows (`comicChapterOf`,
+ * library/ranobe.ts: a volume, then `Ch.` straight after it), which maps a linked
+ * comic's entries to the work's chapters by label; a separator between the two
+ * (` · `) reads as no chapter, and the entry would send no read.
+ */
+const labelOf = (said: ReturnType<typeof readName>, number: number) =>
+	said.unit === 'Ch.' && said.volume !== null
+		? `Vol. ${formatNumber(said.volume)} Ch. ${formatNumber(number)}`
+		: `${said.unit} ${formatNumber(number)}`;
+
+/**
+ * Where each of a series' comics goes. A number is its place, as a chapter's is, while no
+ * two of the series share one, so continuous numbering (`v02 c011` at 11) moves nothing.
+ * Two that share a number (`v01 c001` and `v02 c001`, or two ComicInfo `Number`s alike)
+ * would share a place, so then the series is walked in volume order, then by number, then
+ * by name (a file naming no volume after those that do, one with no number last), and each
+ * keeps its number while that moves forward, else takes one past the place before it:
+ * `v01 c001`, `v01 c002`, `v02 c001` are 1, 2, 3. Keeping the numbers that do move forward
+ * is what lets a file added later land after what a scan placed by number before (a rescan
+ * never moves an entry already there): `v03 c010` beside `v01 c010` at 10 and `v02 c011` at
+ * 11 is 12, where numbering 1..n would put it at 3, first. `positions` keeps two of one
+ * number together on purpose, for a source's two scanlators' copies; a folder's files are
+ * one person's, each its own volume or chapter.
+ */
+function placesOf(rows: (Comic & { order: number })[]): number[] {
+	const numbers = rows.map((r) => r.number).filter((n) => n >= 0);
+	if (new Set(numbers).size === numbers.length) return positions(rows);
+	const last = (n: number | null) => (n === null || n < 0 ? Infinity : n);
+	const byVolume = rows
+		.map((_, i) => i)
+		.sort(
+			(a, b) =>
+				last(rows[a].volume) - last(rows[b].volume) ||
+				last(rows[a].number) - last(rows[b].number) ||
+				rows[a].order - rows[b].order
+		);
+	const out: number[] = new Array(rows.length);
+	let before = -Infinity;
+	for (const i of byVolume) {
+		const n = rows[i].number;
+		before = n > before ? n : Math.floor(before) + 1;
+		out[i] = before;
+	}
+	return out;
 }
 
 type Comic = {
 	file: string;
 	title: string;
 	number: number;
+	/** The volume its name says, or its number when that is a volume's; null for neither. */
+	volume: number | null;
 	label: string;
 	bytes: number;
 	pages: number;
@@ -142,11 +197,20 @@ export async function planComicFolder(
 			// The file's own word for its number, then its name's.
 			const number = got.info && got.info.number >= 0 ? got.info.number : said.number;
 			const key = title.toLowerCase();
-			const label =
-				number >= 0 ? `${said.unit} ${formatNumber(number)}` : file.replace(COMIC, '').trim();
+			const label = number >= 0 ? labelOf(said, number) : file.replace(COMIC, '').trim();
+			const volume = said.volume ?? (said.unit === 'Vol.' && number >= 0 ? number : null);
 			groups.set(key, [
 				...(groups.get(key) ?? []),
-				{ file, title, number, label, bytes: s.size, at: Math.round(s.mtimeMs) || now, ...got }
+				{
+					file,
+					title,
+					number,
+					volume,
+					label,
+					bytes: s.size,
+					at: Math.round(s.mtimeMs) || now,
+					...got
+				}
 			]);
 		}
 		for (const [name, comics] of groups) {
@@ -155,7 +219,7 @@ export async function planComicFolder(
 			const rows = comics
 				.sort((a, b) => a.file.localeCompare(b.file, 'en', { numeric: true, sensitivity: 'base' }))
 				.map((c, order) => ({ ...c, order }));
-			const at = positions(rows);
+			const at = placesOf(rows);
 			out.push({
 				originKey: key,
 				source: 'folder',

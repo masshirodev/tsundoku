@@ -67,13 +67,15 @@
 	const on = $derived(new Set(run?.shelves.map((s) => s.id) ?? []));
 	/**
 	 * The layout's shelves, plus each a chip of this run put on outside
-	 * reveal: with reveal off the layout's leaves out a shelf only hidden
-	 * series are on, which a press from a source that adds hidden makes of an
-	 * empty one, and its chip would go as the run ends and the layout is read
-	 * again (doc/BROWSE.md, "Shelves in the ADD band"). Kept at its place, from
-	 * the list last drawn; and kept once taken off too, since nothing reads the
-	 * layout again after a chip. A shelf put on inside reveal is not kept: it
-	 * may be one other hidden series are on, whose name is theirs.
+	 * reveal, or inside reveal on a shelf the layout counted empty at the tap:
+	 * with reveal off the layout's leaves out a shelf only hidden series are
+	 * on, which a press from a source that adds hidden makes of an empty one,
+	 * and its chip would go as the run ends or reveal turns off and the layout
+	 * is read again (doc/BROWSE.md, "Shelves in the ADD band"). Kept at its
+	 * place, from the list last drawn; and kept once taken off too, since
+	 * nothing reads the layout again after a chip. A shelf other series were on
+	 * when it was tapped inside reveal is not kept: it may be one other hidden
+	 * series are on, whose name is theirs (the ADDED band's rule, `alone`).
 	 */
 	const shelves = $derived.by(() => {
 		const now = collectionShelves((page.data.shelves ?? []) as Shelf[]);

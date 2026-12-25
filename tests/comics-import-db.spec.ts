@@ -24,6 +24,7 @@ process.env.COVER_DIR = join(top, 'covers');
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
 const { readName } = await import('$lib/server/import/comics');
+const { comicChapterOf } = await import('$lib/library/ranobe');
 const { manifest, readPage } = await import('$lib/server/pages');
 const { readCover, refreshSeriesCover } = await import('$lib/server/covers');
 
@@ -59,6 +60,15 @@ const rows = () =>
 		file: string;
 	}[];
 const brief = () => rows().map((r) => `${r.title} | ${r.label} | ${r.pages}`);
+/**
+ * Ranobe maps a linked comic's entries to the work's chapters by label (`comicChapterOf`):
+ * a label naming a volume and a chapter must still read as that chapter, or the entry
+ * sends no read.
+ */
+const ranobeReads = (chapters: string[]) =>
+	expect(rows().map((r) => [r.label, comicChapterOf(r.label)])).toEqual(
+		rows().map((r, i) => [r.label, chapters[i]])
+	);
 const entry = (title: string) =>
 	db
 		.prepare(`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id WHERE s.title = ?`)
@@ -76,20 +86,22 @@ afterAll(() => rmSync(top, { recursive: true, force: true }));
 
 describe('what a comic’s name says', () => {
 	it.each([
-		['The Long Ferry v01 - Wake (1991) (digital).cbr', 'The Long Ferry', 1, 'Vol.'],
-		['The Long Ferry v10.cbr', 'The Long Ferry', 10, 'Vol.'],
-		['The Long Ferry, Vol. 2.5.cbz', 'The Long Ferry', 2.5, 'Vol.'],
-		['The_Long_Ferry_012_(2015)_[scan-3].cbz', 'The Long Ferry', 12, 'Vol.'],
-		['The Long Ferry #7 - 1984.cbz', 'The Long Ferry', 7, 'Vol.'],
-		['The Long Ferry v02 c011.cbz', 'The Long Ferry', 11, 'Ch.'],
-		['The Long Ferry - Chapter 12.cbz', 'The Long Ferry', 12, 'Ch.'],
-		['99 Ferries v03.cbz', '99 Ferries', 3, 'Vol.'],
-		['Harbour 2049.cbz', 'Harbour 2049', -1, 'Vol.'],
-		['Harbour 51 003.cbz', 'Harbour 51', 3, 'Vol.'],
-		['Wake.cbz', 'Wake', -1, 'Vol.'],
-		['012.cbz', '012', 12, 'Vol.']
-	])('%s', (file, series, number, unit) => {
-		expect(readName(file)).toEqual({ series, number, unit });
+		['The Long Ferry v01 - Wake (1991) (digital).cbr', 'The Long Ferry', 1, 'Vol.', 1],
+		['The Long Ferry v10.cbr', 'The Long Ferry', 10, 'Vol.', 10],
+		['The Long Ferry, Vol. 2.5.cbz', 'The Long Ferry', 2.5, 'Vol.', 2.5],
+		['The_Long_Ferry_012_(2015)_[scan-3].cbz', 'The Long Ferry', 12, 'Vol.', null],
+		['The Long Ferry #7 - 1984.cbz', 'The Long Ferry', 7, 'Vol.', null],
+		// A chapter keeps the volume its name also gives.
+		['The Long Ferry v02 c011.cbz', 'The Long Ferry', 11, 'Ch.', 2],
+		['The Long Ferry Vol. 3 Chapter 4.cbz', 'The Long Ferry', 4, 'Ch.', 3],
+		['The Long Ferry - Chapter 12.cbz', 'The Long Ferry', 12, 'Ch.', null],
+		['99 Ferries v03.cbz', '99 Ferries', 3, 'Vol.', 3],
+		['Harbour 2049.cbz', 'Harbour 2049', -1, 'Vol.', null],
+		['Harbour 51 003.cbz', 'Harbour 51', 3, 'Vol.', null],
+		['Wake.cbz', 'Wake', -1, 'Vol.', null],
+		['012.cbz', '012', 12, 'Vol.', null]
+	])('%s', (file, series, number, unit, volume) => {
+		expect(readName(file)).toEqual({ series, number, unit, volume });
 	});
 });
 
@@ -130,6 +142,95 @@ describe('a scan', () => {
 		await runImport(library);
 		expect(brief()).toEqual(['The Long Ferry | Vol. 3 | 1']);
 		expect(rows()[0]).toMatchObject({ kind: 'manhwa', direction: null });
+	});
+
+	it('a name with a volume and a chapter keeps both: one number in two volumes is two places', async () => {
+		put('Library/Night Ledger v02 c001.cbz', cbz(['1.png', '2.png', '3.png']));
+		put('Library/Night Ledger v01 c002.cbz', cbz(['1.png', '2.png']));
+		put('Library/Night Ledger v01 c001.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(db.prepare(`SELECT COUNT(*) FROM series`).pluck().get()).toBe(1);
+		const got = rows();
+		expect(got.map((r) => [r.file, r.label, r.position])).toEqual([
+			['Night Ledger v01 c001.cbz', 'Vol. 1 Ch. 1', 1],
+			['Night Ledger v01 c002.cbz', 'Vol. 1 Ch. 2', 2],
+			['Night Ledger v02 c001.cbz', 'Vol. 2 Ch. 1', 3]
+		]);
+		ranobeReads(['1', '2', '1']);
+		expect(new Set(got.map((r) => r.position)).size).toBe(3);
+		const before = [rows(), db.prepare(`SELECT id, origin_key, path FROM series`).all()];
+		await runImport(library);
+		expect([rows(), db.prepare(`SELECT id, origin_key, path FROM series`).all()]).toEqual(before);
+	});
+
+	it('takes volume order, not the names’ order, when two spell it differently', async () => {
+		// By name, `v02` sorts before `Vol. 1` (0 before o): the volume decides.
+		put('Library/Night Ledger v02 c001.cbz', cbz(['1.png']));
+		put('Library/Night Ledger Vol. 1 Ch. 1.cbz', cbz(['1.png']));
+		put('Library/Night Ledger - Chapter 1.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.label, r.position])).toEqual([
+			['Vol. 1 Ch. 1', 1],
+			['Vol. 2 Ch. 1', 2],
+			// No volume named: after those that name one.
+			['Ch. 1', 3]
+		]);
+		ranobeReads(['1', '1', '1']);
+	});
+
+	it('keeps chapter numbers as places while they differ, across volumes', async () => {
+		put('Library/Night Ledger v01 c010.cbz', cbz(['1.png']));
+		put('Library/Night Ledger v02 c011.cbz', cbz(['1.png']));
+		put('Library/Night Ledger v02 c012.5.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.label, r.position])).toEqual([
+			['Vol. 1 Ch. 10', 10],
+			['Vol. 2 Ch. 11', 11],
+			['Vol. 2 Ch. 12.5', 12.5]
+		]);
+		ranobeReads(['10', '11', '12.5']);
+	});
+
+	it('a file added later that shares a number lands after what was placed by number', async () => {
+		put('Library/Night Ledger v01 c010.cbz', cbz(['1.png']));
+		put('Library/Night Ledger v02 c011.cbz', cbz(['1.png']));
+		await runImport(library);
+		// A rescan never moves an entry already there, so only the new file's place is new.
+		put('Library/Night Ledger v03 c010.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.label, r.position])).toEqual([
+			['Vol. 1 Ch. 10', 10],
+			['Vol. 2 Ch. 11', 11],
+			['Vol. 3 Ch. 10', 12]
+		]);
+		ranobeReads(['10', '11', '10']);
+	});
+
+	it('a chapter 0 keeps its place when numbers are shared', async () => {
+		put('Library/Night Ledger v01 c000.cbz', cbz(['1.png']));
+		put('Library/Night Ledger v01 c001.cbz', cbz(['1.png']));
+		put('Library/Night Ledger v02 c001.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.label, r.position])).toEqual([
+			['Vol. 1 Ch. 0', 0],
+			['Vol. 1 Ch. 1', 1],
+			['Vol. 2 Ch. 1', 2]
+		]);
+		ranobeReads(['0', '1', '1']);
+	});
+
+	it('two ComicInfo numbers alike take their volumes’ order, as two names alike do', async () => {
+		const info = (n: number) =>
+			`<ComicInfo><Series>Night Ledger</Series><Number>${n}</Number></ComicInfo>`;
+		put('Library/nl-b v02.cbz', cbz(['1.png'], info(1)));
+		put('Library/nl-a v01.cbz', cbz(['1.png'], info(1)));
+		put('Library/nl-c v03.cbz', cbz(['1.png'], info(2)));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.position])).toEqual([
+			['nl-a v01.cbz', 1],
+			['nl-b v02.cbz', 2],
+			['nl-c v03.cbz', 3]
+		]);
 	});
 
 	it('leaves the EPUB importer’s books alone, and it leaves these', async () => {

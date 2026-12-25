@@ -57,7 +57,12 @@ const inLibrary = (source: string, path: string) =>
 		`mihon:${source}:${path}`
 	).n;
 
-/** Every series of the world a press added, taken out again, so each case starts from the seed. */
+/**
+ * Every series of the world a press added, and every shelf a case made, taken
+ * out again, so each case starts from the seed. The press band draws six chips
+ * and has no sheet for the rest, so a shelf one case leaves would push another
+ * case's chip past the six in the file's order and not alone.
+ */
 async function undoEverything(page: Page) {
 	const db = new Database(world.db);
 	try {
@@ -67,6 +72,9 @@ async function undoEverything(page: Page) {
 		db.prepare(
 			`DELETE FROM series WHERE origin_key LIKE 'mihon:${SECOND.id}:%' AND origin_key != ?`
 		).run(`mihon:${SECOND.id}:/b/twin`);
+		// The world's own shelves are the seed's and its `Later`, made last.
+		db.prepare(`DELETE FROM collection_series WHERE collection_id > ?`).run(world.later);
+		db.prepare(`DELETE FROM collections WHERE id > ?`).run(world.later);
 	} finally {
 		db.close();
 	}
@@ -382,7 +390,7 @@ test.describe('on a tablet', () => {
 		}
 	});
 
-	test('a press that adds hidden, inside reveal: a shelf another hidden series is on is not named once reveal is off', async ({
+	test('a press that adds hidden, inside reveal: once reveal is off, a shelf empty at the tap keeps its chip, and one another hidden series is on is not named', async ({
 		page,
 		context
 	}) => {
@@ -407,8 +415,22 @@ test.describe('on a tablet', () => {
 				`SELECT COUNT(*) AS n FROM collection_series WHERE collection_id = ?`,
 				shelf
 			).n;
+		// And an empty one of its own: the world's four, these two, six chips.
+		const madeEmpty = await page.request.post(url('/?/newShelf'), {
+			form: { name: 'Quiet Corner' },
+			headers: { origin: world.base, accept: 'text/html' },
+			maxRedirects: 0
+		});
+		expect(madeEmpty.status()).toBe(303);
+		const empty = Number(/shelf=c:(\d+)/.exec(madeEmpty.headers()['location'] ?? '')![1]);
+		const onEmpty = () =>
+			read<{ n: number }>(
+				`SELECT COUNT(*) AS n FROM collection_series WHERE collection_id = ?`,
+				empty
+			).n;
 		const strip = band(page).getByRole('group', { name: 'Put on a shelf' });
 		const chip = () => strip.getByRole('button', { name: /^(✓ )?TWIN SECRET$/ });
+		const emptyChip = () => strip.getByRole('button', { name: /^(✓ )?QUIET CORNER$/ });
 		/** SELECT, one tick, ADD + FIRST 10 EACH, then the shelf's chip. */
 		const pressAndShelve = async (source: string, title: string) => {
 			await page.goto(url(`/browse/${source}`));
@@ -433,10 +455,18 @@ test.describe('on a tablet', () => {
 			await band(page).getByRole('button', { name: 'Close' }).click();
 			await expect(band(page)).toHaveCount(0);
 
-			// This press, inside reveal, where the shelf is the library's like any other.
+			// This press, inside reveal, where the shelf is the library's like any other;
+			// then the empty shelf's chip, which nothing in the library is on at the tap.
 			await revealOn(context, world.base);
+			expect(onEmpty()).toBe(0);
 			await pressAndShelve(PAPER.id, TITLES['/a/3']);
 			await expect.poll(onIt).toBe(2);
+			await emptyChip().click();
+			await expect(emptyChip()).toHaveAttribute('aria-pressed', 'true');
+			await expect.poll(onEmpty).toBe(1);
+			// Inside reveal the library names it, so the check below can fail.
+			const named = new RegExp(`c:${empty}\\b`);
+			expect(await (await page.request.get(url('/'))).text()).toMatch(named);
 
 			// Reveal off through the banner's own HIDE, which reads every load again and
 			// lands on the library; back on the source's page the run's band is still up.
@@ -448,6 +478,11 @@ test.describe('on a tablet', () => {
 			await expect(strip).toBeVisible();
 			// The layout was read again: its reveal banner is gone.
 			await expect(page.getByRole('button', { name: 'HIDE AGAIN', exact: true })).toHaveCount(0);
+			// The shelf empty at the tap holds only this press's hidden series: the layout
+			// names it nowhere outside reveal, and the band keeps its chip, pressed.
+			await expect(emptyChip()).toHaveAttribute('aria-pressed', 'true');
+			await expect(strip).toContainText('ON QUIET CORNER');
+			expect(await (await page.request.get(url('/'))).text()).not.toMatch(named);
 			// The shelf is the other series' outside reveal: no chip, and the line does not name it.
 			await expect(chip()).toHaveCount(0);
 			await expect(strip).not.toContainText('TWIN SECRET');
