@@ -86,7 +86,11 @@ this order:
 - every page image, then the manifest (`/api/entries/<id>/pages`);
 - the reader's page and its data (`/read/<id>`, `/read/<id>/__data.json`);
 - **last, a marker** at `/__cache/series/<series>/entries/<entry>`, carrying
-  the size and manifest version.
+  the size and manifest version, and `chapter: true`: a chapter whose manifest
+  lists no page (a folder with no picture, a CBZ with none, a source listing
+  none) is kept as 0 bytes and `pages: 0`, the very shape of a marker kept
+  before markers named their book (below, "Novels are kept whole"), and the
+  field says which it is.
 
 The screens count markers, so an entry cut off half-way (offline mid-copy, the
 page closed) is never counted as cached, and the next open finishes it. A
@@ -194,9 +198,17 @@ and every entry's marker with it, and the budget weighs and lets go a book as
 one item. A novel grouped from several EPUBs is several books, one per file.
 **A newer version of a book replaces the older one** when it is kept: the old
 EPUB, and the markers that named it. A marker kept before markers named their
-book (`pages: 0` and no book) can't tell which of its series' EPUBs it was, so
-dropping it lets go every EPUB of its series and every book marker of it; the
-reader keeps the book again on its next open online. The service worker answers
+book (`pages: 0`, no book, and not a chapter's) can't tell which of its
+series' EPUBs it was, so dropping it lets go every EPUB of its series and
+every book marker of it; the reader keeps the book again on its next open
+online. A chapter with no pages is never one: one kept since markers say so
+carries `chapter: true`, and one kept before (the same shape, with no field)
+has its manifest kept beside it, which only a chapter's keep ever puts, while
+a book never had one. Both are read off the bucket with no request and no
+rewrite (`bookOf`, `src/lib/cache/device.ts`), so a chapter with no pages is
+let go alone, and an old book's marker dropped beside one leaves it. A build
+from before the field, still running in a tab open across the update, reads
+the new marker as it always did. The service worker answers
 `/api/series/<id>/epub?v=…` from the cache first, but never writes it: only
 the reader does, and it doesn't while a series is hidden, during reveal or in
 incognito.
@@ -977,7 +989,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   was put, is not marked or listed and keeps no copy; so is a kept chapter let
   go during its refresh and then cut off at its reader asks. A kept chapter
   whose refresh is cut off at its reader page stays kept with its copies as
-  they were.
+  they were. A chapter with no pages beside its series' books is let go
+  alone, by a drop or REMOVE CACHE, and listed with no book, whether its
+  marker says it is a chapter's or was kept before markers did (told by its
+  manifest), or its manifest has gone since; an old book's marker still takes
+  every EPUB of its series and leaves such a chapter; a marker whose body is
+  not an object is a chapter's.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing

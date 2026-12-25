@@ -237,6 +237,136 @@ describe('a novel, kept as books', () => {
 	});
 });
 
+describe('a chapter with no pages, beside its series’ books', () => {
+	// A folder with no picture, a CBZ with none, a source listing no page: the
+	// workstation's manifest is then `pages: []`, and the chapter is kept all
+	// the same, as a 0-byte marker with `pages: 0`, the shape of a marker kept
+	// before markers named their book.
+	const S = 9;
+	const manifest = (id: number) => `/api/entries/${id}/pages`;
+	const marker = (id: number) => `/__cache/series/${S}/entries/${id}`;
+	const epubs = () =>
+		entries()
+			.held()
+			.filter((p) => p.startsWith(`/api/series/${S}/epub`));
+	/** The workstation's chapter [id], with no page. */
+	function empty(id: number) {
+		answers.set(manifest(id), data({ version: 'v1', pages: [] }));
+		reader(id);
+	}
+	/** Two books of the series, each with its entries' markers. */
+	async function twoBooks() {
+		await keepBook(S, [91, 92], 'a', 'one.epub', 100);
+		await keepBook(S, [93], 'a', 'two.epub', 200);
+		expect(epubs()).toHaveLength(2);
+	}
+	/** A marker as a device kept it before markers said they were a chapter's, and its manifest beside it. */
+	async function keptBefore(id: number) {
+		const cache = await caches.open('tsundoku-entries');
+		await cache.put(manifest(id), data({ version: 'v1', pages: [] }));
+		await cache.put(`/read/${id}`, page());
+		await cache.put(
+			marker(id),
+			data({ seriesId: S, entryId: id, at: 1, bytes: 0, version: 'v1', pages: 0 })
+		);
+	}
+	const bookOf = async (id: number) =>
+		(await device.listCached()).find((m) => m.entryId === id)?.book;
+
+	it('is let go alone: its series’ EPUBs and book markers stay', async () => {
+		await twoBooks();
+		empty(94);
+		expect(await device.cacheEntry(S, 94)).toBe(true);
+		expect(entries().held()).toEqual(
+			expect.arrayContaining([marker(94), manifest(94), '/read/94', '/read/94/__data.json'])
+		);
+		expect(await bookOf(94)).toBeUndefined();
+		await device.dropEntry(94);
+		const held = entries().held();
+		expect(epubs()).toHaveLength(2);
+		expect(held.filter((p) => p.startsWith('/__cache/'))).toEqual([
+			marker(91),
+			marker(92),
+			marker(93)
+		]);
+		for (const p of [marker(94), manifest(94), '/read/94', '/read/94/__data.json'])
+			expect(held).not.toContain(p);
+	});
+
+	it('REMOVE CACHE lets it go alone too', async () => {
+		await twoBooks();
+		empty(94);
+		expect(await device.cacheEntry(S, 94)).toBe(true);
+		await device.dropMany([94]);
+		expect(epubs()).toHaveLength(2);
+		expect(entries().held()).not.toContain(marker(94));
+		expect(entries().held()).toContain(marker(91));
+	});
+
+	it('a marker a device kept before markers said so is told by the manifest kept beside it', async () => {
+		await twoBooks();
+		await keptBefore(95);
+		expect(await bookOf(95)).toBeUndefined();
+		await device.dropEntry(95);
+		expect(epubs()).toHaveLength(2);
+		const held = entries().held();
+		for (const p of [marker(95), manifest(95), '/read/95']) expect(held).not.toContain(p);
+		expect(held).toContain(marker(93));
+	});
+
+	it('an old book’s marker, with no manifest, still takes every EPUB of its series, and leaves the chapter', async () => {
+		await caches.open('tsundoku-entries');
+		await entries().put(bookUrl(S, 'a', 'one.epub'), new Response(bytes(50)));
+		await entries().put(bookUrl(S, 'a', 'two.epub'), new Response(bytes(50)));
+		for (const id of [96, 97])
+			await entries().put(
+				marker(id),
+				data({ seriesId: S, entryId: id, at: 1, bytes: 50, version: 'a', pages: 0 })
+			);
+		await keptBefore(95);
+		expect(await bookOf(96)).toBe(`series ${S}`);
+		await device.dropEntry(96);
+		expect(entries().held()).toEqual([manifest(95), '/read/95', marker(95)].sort());
+	});
+
+	it('one kept as a chapter is a chapter’s even when its manifest is gone', async () => {
+		await twoBooks();
+		empty(94);
+		const cache = await caches.open('tsundoku-entries');
+		const put = cache.put.bind(cache);
+		// Another pass lets it go just before its marker is put: the marker
+		// then stands with no manifest beside it.
+		vi.spyOn(cache, 'put').mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+			if (String(url) === marker(94)) await device.dropEntry(94);
+			return put(url, res);
+		});
+		expect(await device.cacheEntry(S, 94)).toBe(true);
+		vi.restoreAllMocks();
+		expect(entries().held()).toContain(marker(94));
+		expect(entries().held()).not.toContain(manifest(94));
+		expect(await bookOf(94)).toBeUndefined();
+		await device.dropEntry(94);
+		expect(epubs()).toHaveLength(2);
+		expect(entries().held()).toContain(marker(91));
+	});
+
+	it('a marker whose body is not an object is a chapter’s, never a throw', async () => {
+		await twoBooks();
+		// What some specs put by hand as a marker: nothing in the app writes these.
+		for (const [id, body] of [
+			[81, '1'],
+			[82, '{}'],
+			[83, 'null']
+		] as const)
+			await entries().put(marker(id), new Response(body));
+		const kept = await device.listCached();
+		expect(kept.filter((m) => m?.book === undefined)).toHaveLength(3);
+		await device.dropEntry(91);
+		expect(epubs()).toEqual([bookUrl(S, 'a', 'two.epub')]);
+		expect(entries().held()).toContain(marker(83));
+	});
+});
+
 describe('an episode kept on the device', () => {
 	const SRC = '/api/anime/file/61';
 	const ASKED = `${SRC}?fresh=1`;

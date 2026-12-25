@@ -52,23 +52,52 @@ const pathAndQuery = (url: string) => {
 };
 
 /**
- * The book an entry's marker belongs to, or null for a chapter's. A marker
- * written before markers named their book (`pages: 0`, no `book`) can't tell
- * which of its series' EPUBs it is: it stands for all of them (`legacyBook`),
- * so it is let go with every EPUB of its series.
+ * The book an entry's marker belongs to, or null for a chapter's: decided here
+ * for every reader of a marker (`listCached`, `dropEntry`, `cacheBook`), from
+ * the marker and the paths its caller read off the bucket.
+ * - A marker naming its book (`book`) is that book's.
+ * - One `cacheEntry` wrote says it is a chapter's (`chapter`), even when its
+ *   manifest has gone since (a drop landing between the manifest put and the
+ *   marker put leaves exactly that).
+ * - One that says neither was written before markers did. With `pages: 0` it
+ *   is either an old book's, which can't tell which of its series' EPUBs it
+ *   was, so it stands for all of them (`legacyBook`) and is let go with every
+ *   EPUB of its series; or a chapter whose manifest listed no page (a folder
+ *   with no picture, a source listing none). Only `cacheEntry` ever puts a
+ *   manifest, before its marker, and a book never had one: so its entry's
+ *   manifest kept beside it makes it a chapter's, with no request and no
+ *   rewrite.
+ * A body that is not an object (nothing writes one) is a chapter's.
  */
-function bookOf(m: Marker): string | null {
+function bookOf(m: Marker, manifests: ReadonlySet<number>): string | null {
+	if (typeof m !== 'object' || m === null) return null;
 	if (m.book !== undefined) return m.book;
-	return m.pages === 0 ? legacyBook(m.seriesId) : null;
+	if (m.chapter) return null;
+	return m.pages === 0 && !manifests.has(m.entryId) ? legacyBook(m.seriesId) : null;
 }
 const legacyBook = (seriesId: number) => `series ${seriesId}`;
 
-async function markersIn(cache: Cache, keys: readonly Request[]): Promise<Marker[]> {
-	const out: Marker[] = [];
+/** A chapter's manifest, as `cacheEntry` keeps it. */
+const manifestPath = (entryId: number) => `/api/entries/${entryId}/pages`;
+
+/** A marker as the bucket holds it, and the book it was decided to be part of (`bookOf`). */
+type Kept = { marker: Marker; book: string | null };
+
+/** Every marker among [keys], each read once, its book decided against those same keys. */
+async function markersIn(cache: Cache, keys: readonly Request[]): Promise<Kept[]> {
+	const manifests = new Set<number>();
+	for (const req of keys) {
+		const path = new URL(req.url).pathname;
+		const id = idsInPath(path).entry;
+		if (id !== undefined && path === manifestPath(id)) manifests.add(id);
+	}
+	const out: Kept[] = [];
 	for (const req of keys) {
 		if (!parseMarker(new URL(req.url).pathname)) continue;
 		const res = await cache.match(req);
-		if (res) out.push((await res.json()) as Marker);
+		if (!res) continue;
+		const marker = (await res.json()) as Marker;
+		out.push({ marker, book: bookOf(marker, manifests) });
 	}
 	return out;
 }
@@ -94,10 +123,9 @@ const open = () => openBucket(entryBucket.ENTRIES);
 export async function listCached(): Promise<Marker[]> {
 	const cache = await open();
 	if (!cache) return [];
-	return (await markersIn(cache, await cache.keys())).map((m) => {
-		const book = bookOf(m);
-		return book === null ? m : { ...m, book };
-	});
+	return (await markersIn(cache, await cache.keys())).map(({ marker, book }) =>
+		book === null ? marker : { ...marker, book }
+	);
 }
 
 const inFlight = new Set<number>();
@@ -116,7 +144,7 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		await cache.delete(`/read/${entryId}/__data.json`);
 	};
 	try {
-		const manifestRes = await ask(`/api/entries/${entryId}/pages`);
+		const manifestRes = await ask(manifestPath(entryId));
 		if (!apiCopy(manifestRes)) return false;
 		const manifest = (await manifestRes.clone().json()) as { version: string; pages: unknown[] };
 		// Its OCR'd text, for lookups offline (doc/JAPANESE.md): refreshed every
@@ -157,7 +185,7 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			bytes += body.size;
 			await cache.put(url, new Response(body, { headers: res.headers }));
 		}
-		await cache.put(`/api/entries/${entryId}/pages`, manifestRes);
+		await cache.put(manifestPath(entryId), manifestRes);
 		// A first keep's copies are its last asks, so a cut there must not end in
 		// a marker: unanswered (or a 5xx, which may answer later), what it put
 		// goes and the next pass keeps the chapter whole.
@@ -171,7 +199,8 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			at: Date.now(),
 			bytes,
 			version: manifest.version,
-			pages: manifest.pages.length
+			pages: manifest.pages.length,
+			chapter: true
 		};
 		await cache.put(marker, markerAnswer(m));
 		return true;
@@ -277,18 +306,19 @@ export async function dropEntry(entryId: number): Promise<void> {
 	if (!cache) return;
 	const keys = await cache.keys();
 	const markers = await markersIn(cache, keys);
-	const own = markers.find((m) => m.entryId === entryId);
-	const book = own ? bookOf(own) : null;
+	const own = markers.find((k) => k.marker?.entryId === entryId);
+	const book = own?.book ?? null;
 	const entries = new Set([entryId]);
 	// The EPUBs that go with it: this book's own URL, or, for a marker that
 	// names none, every EPUB of its series.
 	let epub: { url: string } | { series: string } | null = null;
 	if (own && book !== null) {
-		const legacy = book === legacyBook(own.seriesId);
-		for (const m of markers)
-			if (m.seriesId === own.seriesId && (legacy ? bookOf(m) !== null : bookOf(m) === book))
-				entries.add(m.entryId);
-		epub = legacy ? { series: `/api/series/${own.seriesId}/epub` } : { url: book };
+		const series = own.marker.seriesId;
+		const legacy = book === legacyBook(series);
+		for (const k of markers)
+			if (k.marker?.seriesId === series && (legacy ? k.book !== null : k.book === book))
+				entries.add(k.marker.entryId);
+		epub = legacy ? { series: `/api/series/${series}/epub` } : { url: book };
 	}
 	const isEpub = (req: Request, path: string) =>
 		epub !== null &&
@@ -364,9 +394,9 @@ export async function cacheBook(
 				.map((u) => u.pathname + u.search)
 		);
 		for (const req of keys) if (older.has(pathAndQuery(req.url))) await cache.delete(req);
-		for (const m of await markersIn(cache, keys))
-			if (m.book !== undefined && older.has(m.book) && !o.entryIds.includes(m.entryId))
-				await dropEntry(m.entryId);
+		for (const { marker, book: of } of await markersIn(cache, keys))
+			if (of !== null && older.has(of) && !o.entryIds.includes(marker.entryId))
+				await dropEntry(marker.entryId);
 		if (!(await cache.match(o.url)))
 			await cache.put(
 				o.url,
