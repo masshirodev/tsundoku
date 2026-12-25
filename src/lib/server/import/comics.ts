@@ -108,13 +108,16 @@ export function readName(file: string): {
 }
 
 /**
- * A chapter's label names its volume first when its file does, as a grouped novel's
- * caption does (`VOL. 2 · CH. 11`): the reader upper-cases it, and the label is all
- * that carries the volume, since `entries.volume` is a grouped book's title.
+ * A chapter's label names its volume first when its file does: `Vol. 2 Ch. 11`. The
+ * label is all that carries the volume, since `entries.volume` is a grouped book's
+ * title. It is the form Ranobe's chapter reading knows (`comicChapterOf`,
+ * library/ranobe.ts: a volume, then `Ch.` straight after it), which maps a linked
+ * comic's entries to the work's chapters by label; a separator between the two
+ * (` · `) reads as no chapter, and the entry would send no read.
  */
 const labelOf = (said: ReturnType<typeof readName>, number: number) =>
 	said.unit === 'Ch.' && said.volume !== null
-		? `Vol. ${formatNumber(said.volume)} · Ch. ${formatNumber(number)}`
+		? `Vol. ${formatNumber(said.volume)} Ch. ${formatNumber(number)}`
 		: `${said.unit} ${formatNumber(number)}`;
 
 /**
