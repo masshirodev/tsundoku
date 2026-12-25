@@ -516,45 +516,96 @@ test.describe('the player, tablet landscape', () => {
 
 	test('an episode is watched the moment playback reaches its ending’s start', async ({ page }) => {
 		test.setTimeout(90_000);
-		await page.goto('/');
-		await page.getByRole('link', { name: /^ANIME/ }).click();
-		await page.locator('.grid .tile', { hasText: 'Tsukiakari no Ryokōsha' }).click();
-		const list = page.getByRole('region', { name: 'Episodes' });
-		await list.locator('.entry', { hasText: "The Ferryman's Count" }).locator('.entry-btn').click();
-		const player = page.locator('.player');
-		const pp = player.locator('.cluster .pp');
-		await expect(pp).toBeVisible({ timeout: 20_000 });
-		// Server 1's failover notice can hold the middle as the tap lands, and the
-		// click then waits out the test (1 run in 4 under load): the
-		// player's own key starts it without a tap, as the SKIP ENDING case does.
-		if ((await pp.getAttribute('aria-label')) === 'Play') await page.keyboard.press('Space');
-		await page.waitForFunction(() => {
-			const v = document.querySelector('video');
-			return !!v && v.currentTime > 0;
-		});
-		// The clip's ending starts at 6 s: reaching it is enough, no skip. The
-		// player says so to the server, and the series is read once it has: a
-		// fixed 1.5 s for that was too short under a loaded suite.
-		const finished = page.waitForResponse(
-			(r) => r.url().endsWith('/api/reading') && r.request().postDataJSON()?.kind === 'finish'
+		// A show of its own, gone after. The player sends no `finish` for an
+		// episode already watched, so on a seeded episode a second copy of the
+		// case (a `--repeat-each` on this one server) met the first's WATCHED and
+		// waited out the test; and the tv project plays the seed's EP. 11 beside it.
+		const file = readdirSync(process.env.TMPDIR!).find((f) =>
+			/^tsundoku-e2e-browse-.*\.sqlite$/.test(f)
 		);
-		// Paused first: played on, the clip ends at 8 s and flows into the last
-		// episode, which SKIP ENDING (below) needs unwatched. The seek still
-		// reports the place, and so the finish.
-		await page.evaluate(() => {
-			const v = document.querySelector('video');
-			if (v) {
-				v.pause();
-				v.currentTime = 6.3;
-			}
-		});
-		await finished;
-		// Paused, it never reaches the END page and its ← SERIES: back is the series.
-		await page.goBack();
-		await expect(page).toHaveURL(/\/series\/\d+/);
-		await expect(
-			list.locator('.entry', { hasText: "The Ferryman's Count" }).locator('.status')
-		).toHaveText('WATCHED');
+		const db = new Database(join(process.env.TMPDIR!, file!));
+		// The delete then takes the episode and its reading rows with it, so no
+		// HISTORY or CONTINUE row is left naming a series that is gone.
+		db.pragma('foreign_keys = ON');
+		let series = 0;
+		try {
+			const root = (
+				db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number }
+			).id;
+			const now = Date.now();
+			const id = ownId();
+			const show = `/show/lantern-${id}`;
+			series = Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, source, status, added_at, indexed_at, origin_key)
+						VALUES (?, 'The Lantern Keeper', 'anime', 'AnimePahe', 'ongoing', ?, ?, ?)`
+					)
+					.run(root, now, now, `aniyomi:${ANIME_SOURCE.id}:${show}`).lastInsertRowid
+			);
+			// Any address but a zip's gets the fake engine's servers: Broken, then
+			// Kwik's 8 s clip with its Ending at 6-8 s (tests/browse-setup.ts).
+			db.prepare(
+				`INSERT INTO entries (id, series_id, position, label, title, added_at, season, episode_number, available, source_url)
+				VALUES (?, ?, 1, 'Ep. 1', 'A Wick Trimmed Short', ?, 1, 1, 0, ?)`
+			).run(id, series, now, `/ep/lantern-${id}`);
+
+			await page.goto(`/series/${series}`);
+			const row = page
+				.getByRole('region', { name: 'Episodes' })
+				.locator('.entry', { hasText: 'A Wick Trimmed Short' });
+			// Waited on from before the first press, so a `finish` sent early is
+			// still seen, and only this episode's: another case's can't stand in.
+			const finished = page.waitForResponse(
+				(r) =>
+					r.url().endsWith('/api/reading') &&
+					r.request().postDataJSON()?.kind === 'finish' &&
+					r.request().postDataJSON()?.entryId === id
+			);
+			await row.locator('.entry-btn').click();
+			const player = page.locator('.player');
+			const pp = player.locator('.cluster .pp');
+			await expect(pp).toBeVisible({ timeout: 20_000 });
+			// Server 1's failover notice can hold the middle as the tap lands, and the
+			// click then waits out the test (1 run in 4 under load): the player's own
+			// key starts it without a tap, as the SKIP ENDING case does. Again until
+			// it plays: a Play read before the player's own `play()` and pressed
+			// after it pauses the starting clip at 0:00.
+			await expect(async () => {
+				if ((await pp.getAttribute('aria-label')) === 'Play') await page.keyboard.press('Space');
+				expect(
+					await page.evaluate(() => (document.querySelector('video')?.currentTime ?? 0) > 0)
+				).toBe(true);
+			}).toPass({ timeout: 20_000 });
+			// The clip's ending starts at 6 s: reaching it is enough, no skip. The
+			// player says so to the server, and the series is read once it has: a
+			// fixed 1.5 s for that was too short under a loaded suite. Paused first,
+			// so the mark is the ending's start reached, not the clip's end at 8 s.
+			// The seek still reports the place, and so the finish.
+			await page.evaluate(() => {
+				const v = document.querySelector('video');
+				if (v) {
+					v.pause();
+					v.currentTime = 6.3;
+				}
+			});
+			await finished;
+			// Paused, it never reaches the END page and its ← SERIES: back is the series.
+			await page.goBack();
+			await expect(page).toHaveURL(new RegExp(`/series/${series}$`));
+			await expect(row.locator('.status')).toHaveText('WATCHED');
+			// The ending the mark came from is the source's, and the show is still its
+			// one episode: nothing asked the engine for its list and folded it elsewhere.
+			expect(db.prepare(`SELECT ending_at FROM entries WHERE id = ?`).get(id)).toEqual({
+				ending_at: 6
+			});
+			expect(db.prepare(`SELECT id FROM entries WHERE series_id = ?`).all(series)).toEqual([
+				{ id }
+			]);
+		} finally {
+			db.prepare(`DELETE FROM series WHERE id = ?`).run(series);
+			db.close();
+		}
 	});
 
 	test('an episode that ends flows into the next, with no countdown', async ({ page }) => {

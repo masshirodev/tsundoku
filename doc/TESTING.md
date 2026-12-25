@@ -1192,13 +1192,21 @@ mid-step in a case that passes alone. So:
   test's budget, not with `toHaveURL`, which has expect's 5 s: the URL moves
   only once the next screen's data has loaded.
 
-- **A page from a context of the spec's own waits for nothing.** The fixtures'
-  `goto` waits for hydration only on the `page` they give; a page from
+- **A page the fixtures did not give waits for nothing.** The fixtures' `goto`
+  waits for hydration only on the `page` they give; a page from
   `browser.newContext()` (a hook's, a second device's) has Playwright's own
-  `goto`, so call `hydrated(page)` after it before the first tap. Without it the
-  Works frame hooks pressed SELECT before hydration, nothing happened, and the
-  hook waited for GROUP until its budget ran out; with the app's scripts held
-  back 2.5 s it failed every time. The same holds for a file whose `test` is
+  `goto`, and so does a second tab of the fixtures' own context
+  (`context.newPage()`). Wrap such a page as it is made,
+  `waitsForHydration(await context.newPage())` from `./fixtures`, and it has
+  every wait the fixture's page has; or call `hydrated(page)` after its `goto`
+  before the first tap. Without it the Works frame hooks pressed SELECT before
+  hydration, nothing happened, and the hook waited for GROUP until its budget
+  ran out; with the app's scripts held back 2.5 s it failed every time. A
+  server-drawn ← clicked that early is a plain link: `browse-settings-back`'s
+  new-tab case clicked its `use:backLink` ← before it was attached, the list
+  loaded as a new document pushed on top of SETTINGS, and the case read a later
+  history entry than the one it started on, red 19 of 20 at rest by title
+  before its tab was wrapped. The same holds for a file whose `test` is
   `@playwright/test`'s (`series-lists-frame`'s `openByTitle`: a server-drawn
   tile is a `<button>`, there before its handler).
 - **A passing state read from outside the page can be gone before the read.**
@@ -1380,7 +1388,14 @@ mid-step in a case that passes alone. So:
   each other's writes, and a world set up once per run (the friend install, the
   browse world) carries one copy's state into the next. Repeat such a file with
   `--workers=1`, and read a repeat of a world-sharing file for its first copy
-  only.
+  only. `browse-anime`'s "an episode is watched the moment playback reaches its
+  ending’s start" was filed as red 4 of 5 with `--repeat-each=5`: copies 2 to 5
+  each opened the seeded episode copy 1 had left WATCHED, and the player sends
+  no `finish` for an episode already watched (`finished` starts at
+  `ep.readAt !== null`), so each waited out its 90 s for one. The case plays a
+  show of its own since, made and deleted in the case with an `ownId()`
+  episode, and a repeat of it means something: 10 of 10. A case that must be
+  counted by repeating it, and that writes, makes what it writes.
 - **A flow's writes are a reader's race**: see "Each flow file owns its series"
   and "The readers beside the flows" above.
 - **`duplicates` and `gate` depend on every device project**, so any red in
