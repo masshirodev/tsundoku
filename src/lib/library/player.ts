@@ -720,6 +720,12 @@ export type TrackChoice = { audio?: string; subs?: string | null };
  * PLAYER). Then audio takes the source's first track, which is its original,
  * and subtitles the device's language, else the first offered. Null subtitles
  * are off.
+ *
+ * [drawn]: the subtitle tracks that are pictures, which only a converted copy
+ * shows (doc/ANIME.md, "A subtitle track drawn as pictures"). A choice made
+ * may land on one, as it was made; the default never does, so a file opens
+ * on its text tracks, or with subtitles off, rather than on an encode no one
+ * asked for.
  */
 export function startTracks(o: {
 	audio: string[];
@@ -728,16 +734,22 @@ export function startTracks(o: {
 	defaults: TrackChoice;
 	last: TrackChoice;
 	device?: string;
+	drawn?: string[];
 }): { audio: string | null; subs: string | null } {
 	const chain = [o.series, o.defaults, o.last];
 	const audio = preferredLang(
 		o.audio,
 		chain.map((c) => c.audio)
 	);
-	const subs = preferredLang(o.subs, [...chain.map((c) => c.subs), o.device]);
+	const chosen = preferredLang(
+		o.subs,
+		chain.map((c) => c.subs)
+	);
+	const text = o.subs.filter((l) => !o.drawn?.includes(l));
+	const subs = chosen !== undefined ? chosen : preferredLang(text, [o.device]);
 	return {
 		audio: audio ?? null,
-		subs: subs === undefined ? (o.subs[0] ?? null) : subs
+		subs: subs === undefined ? (text[0] ?? null) : subs
 	};
 }
 

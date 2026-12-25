@@ -1640,14 +1640,19 @@ pure parts in `src/lib/library/anime-files.ts`).
       without it, again, at the same second (`setSub` asks `switchTrack`). A
       track that is pictures picked by hand tries its copy again after one
       failed, as a picked audio track does.
-    - **A choice carried, or the default, starts its encode**: the subtitle
-      choice is carried to the next episode as any is (`startTracks`), and
-      where none was made the device's language, else the first track, is
-      on. When that track is pictures, the next episode opens on its
-      converted copy, and the automatic pickers then see the lower
-      qualities as for any encode wanted. This is the reader's choice, or
-      the player's default, kept as it is for a text track: OFF or a text
-      track stops it.
+    - **A choice carried starts its encode; the default never does**: the
+      subtitle choice is carried to the next episode as any is
+      (`startTracks`), and when the series', SETTINGS' or the last choice
+      names a track that is pictures, the episode opens on its converted
+      copy, and the automatic pickers then see the lower qualities as for
+      any encode wanted: the reader's choice, kept as it is for a text
+      track (OFF or a text track stops it). Where no choice was made, the
+      device's language, else the first track, is on, among the text
+      tracks only (`drawn`, the start effect's `holds.burns`): an open
+      never starts an encode nobody asked for. The cost: a file whose only
+      subtitles are pictures opens with subtitles off until one is picked.
+      A pick is kept for the series and as the last choice on any anime
+      (`choose`), so only the first open of such a series costs the press.
     - **Where no copy can be made or taken** (offline, after a copy failed,
       no H.264 in this ffmpeg, a device that refuses the converted picture,
       unknown codecs, a tab), the episode plays as it would without the

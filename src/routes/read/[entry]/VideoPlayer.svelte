@@ -2712,7 +2712,7 @@
 
 	// The tracks to start with, once the source says which it has (startTracks:
 	// the series', SETTINGS', the last on any anime, then the original audio and
-	// the device's language). Worked out, not chosen, so nothing is saved; worked
+	// the device's language, never a subtitle track that is pictures). Worked out, not chosen, so nothing is saved; worked
 	// out again for each server the player moves to (the first may have none),
 	// until a choice is made in the sheet.
 	let chosenHere = false;
@@ -2733,7 +2733,8 @@
 			series: fit(data.player.series),
 			defaults: fit(data.player.defaults),
 			last: fit(data.player.last),
-			device: matchLang(navigator.language, subs) ?? deviceLang(navigator.language)
+			device: matchLang(navigator.language, subs) ?? deviceLang(navigator.language),
+			drawn: (quality.holds?.burns ?? []).map((i) => subs[i])
 		});
 		subLang = start.subs;
 		void loadSubtitles();

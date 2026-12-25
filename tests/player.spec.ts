@@ -36,6 +36,7 @@ import {
 	streamCellName,
 	preferredLang,
 	startTracks,
+	type TrackChoice,
 	whatPlays,
 	playsAs,
 	burnOf,
@@ -354,6 +355,67 @@ describe('the tracks an anime starts on', () => {
 			startTracks({ ...offered, series: { audio: 'ES' }, defaults: { audio: 'EN' }, last: {} })
 				.audio
 		).toBe('EN');
+	});
+
+	// A subtitle track that is pictures shows only through a converted copy:
+	// the default never lands on one, a choice made still does.
+	const pictures = { audio: ['JA'], subs: ['EN', 'EN-2'] };
+	it('never opens on a subtitle track that is pictures by default: the device’s language passes over it to a text track', () => {
+		expect(startTracks({ ...pictures, ...none, device: 'EN', drawn: ['EN'] })).toEqual({
+			audio: null,
+			subs: 'EN-2'
+		});
+		// With no device language, the first text track, not the first track.
+		expect(startTracks({ ...pictures, ...none, drawn: ['EN'] }).subs).toBe('EN-2');
+		// Every track pictures: subtitles off.
+		expect(startTracks({ ...pictures, ...none, device: 'EN', drawn: ['EN', 'EN-2'] }).subs).toBe(
+			null
+		);
+	});
+
+	it('lands on a subtitle track that is pictures when the series, SETTINGS or the last choice names it', () => {
+		const drawn = ['EN'];
+		for (const at of ['series', 'defaults', 'last'] as const)
+			expect(
+				startTracks({ ...pictures, ...none, [at]: { subs: 'EN' }, device: 'EN-2', drawn }).subs,
+				at
+			).toBe('EN');
+		// A choice of OFF is still off.
+		expect(startTracks({ ...pictures, ...none, last: { subs: null }, drawn }).subs).toBe(null);
+	});
+
+	it('with no track that is pictures, starts where it always did', () => {
+		type Choices = { series: TrackChoice; defaults: TrackChoice; last: TrackChoice };
+		/** The rule as it was before [drawn]: the device's language one more link of the chain. */
+		const before = (o: { audio: string[]; subs: string[]; device?: string } & Choices) => {
+			const chain = [o.series, o.defaults, o.last];
+			const audio = preferredLang(
+				o.audio,
+				chain.map((c) => c.audio)
+			);
+			const subs = preferredLang(o.subs, [...chain.map((c) => c.subs), o.device]);
+			return { audio: audio ?? null, subs: subs === undefined ? (o.subs[0] ?? null) : subs };
+		};
+		const choices: Choices[] = [
+			none,
+			{ series: {}, defaults: {}, last: { audio: 'EN', subs: 'JA' } },
+			{ series: {}, defaults: { audio: 'JA', subs: null }, last: { audio: 'EN', subs: 'JA' } },
+			{ series: { audio: 'ES', subs: 'FR' }, defaults: { audio: 'EN' }, last: {} },
+			{ series: { subs: 'JA' }, defaults: { subs: 'EN' }, last: { subs: null } }
+		];
+		for (const c of choices)
+			for (const device of [undefined, 'JA', 'EN', 'FR'])
+				for (const subs of [['EN', 'JA'], ['JA', 'EN'], ['FR'], []])
+					for (const drawn of [[], undefined])
+						expect(startTracks({ ...offered, subs, ...c, device, drawn })).toEqual(
+							before({ ...offered, subs, ...c, device })
+						);
+		// And the rows above, by value, with an empty list.
+		expect(startTracks({ ...offered, ...none, device: 'JA', drawn: [] })).toEqual({
+			audio: null,
+			subs: 'JA'
+		});
+		expect(startTracks({ ...offered, ...none, drawn: [] })).toEqual({ audio: null, subs: 'EN' });
 	});
 });
 
