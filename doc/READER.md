@@ -303,13 +303,19 @@ meet at the gutter. On a TV, and only there, the vertical strip is 520px wide
 CROP BORDERS (paged) shows each page without its plain white or black
 margin, so the art uses the screen.
 
-- **Measured on the workstation, once a page** (`cropsFor`,
-  `src/lib/server/pages/crops.ts`). The first time a chapter is asked for
+- **Measured by the server, once a page** (`cropsFor`,
+  `src/lib/server/pages/crops.ts`): the workstation's, or in a tab and on
+  THIS PHONE the one running in the browser. The first time a chapter is asked for
   (`GET /api/entries/<id>/crops`), each page is shrunk to 300px wide and
   trimmed of its corner's colour with some tolerance for scans (sharp's
   `trim`, threshold 24). The result goes into `page_crops` (migration 17) as
-  fractions of the page, so the tablet never decodes a page to measure it,
-  and no page is measured twice. A rescan that gives the chapter another file
+  fractions of the page, so the reader's screen never decodes a page to measure it,
+  and no page is measured twice. In a tab and on THIS PHONE the measure is the
+  browser's own, by sharp's rule (`web/sharp.js`, `trimBox`). A page that can't
+  be measured keeps no row and is measured again at the next ask (`measure`),
+  and the rows such a library kept before its browser could measure (each as
+  no border) are forgotten once (`forgetUnmeasured`, `CROPS_CLEARED_KEY`); a
+  computer's rows stay. A rescan that gives the chapter another file
   drops its rows.
 - **Left alone** (`insetOf`, `src/lib/reader/crop.ts`): a margin under 1% (the
   page would only twitch), and any trim that would keep under 60% of the
@@ -860,11 +866,23 @@ a page that fits the screen shows it centred.
 `src/lib/server/pages/` decides where an entry's pages come from:
 
 - `entry_pages` rows (a Hentoid folder, in its stored order);
-- a CBZ's images, naturally sorted as Mihon does;
+- a ZIP (`.cbz`, `.zip`): its images, naturally sorted as Mihon does;
+- a RAR (`.cbr`), a 7z (`.cb7`) or a tar (`.cbt`): unpacked once to a cache
+  and read as a folder (`src/lib/server/archive/comic.ts`);
+- a PDF: each page its picture read from the file as it is, or drawn the first
+  time it is asked for and kept in that cache, in a tab and on THIS PHONE. A
+  computer reads one whose every page is one picture, and refuses one with a
+  page to draw;
 - a plain folder;
 - a `sample:` series from the seed, whose pages are generated PNGs with the
   page number drawn on (every seventh one wide), so the reader is developed and
   tested against something that turns.
+
+An archive is told by how its file starts, not by its name
+(`src/lib/server/archive/format.ts`): a ZIP called `.cbr` is read as a ZIP.
+One that can't be read answers the page and manifest asks with a 415 that says
+why. What the importer takes, and how each kind is read in each edition, is
+[`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "Loose comics".
 
 `GET /api/entries/<id>/pages` is the **manifest**: every page's width and
 height, read from the first 64 KiB of each image (JPEG, PNG, WebP, GIF), and a

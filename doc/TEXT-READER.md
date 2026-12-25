@@ -35,6 +35,14 @@ A file that isn't a zip answers `/files` with a 422, and the reader says
 BROKEN EPUB. Offline, a chapter of a book not yet kept whole says THIS CHAPTER
 IS NOT ON THE TABLET, with RETRY.
 
+**A chapter is laid out once** (`openChapter`). Its reading face is loaded
+before the chapter goes in (`faceReady`, half a second at most; the service
+worker keeps the faces), and the page goes back to its top before the text is
+in. A face first met in the layout arrives after it and lays the whole chapter
+out again, and a reset after the text lays it out before `measure` does: for a
+long chapter in Chromium, those were most of the wait
+([`NOVELS.md`](NOVELS.md), "Reading it").
+
 A 591-chapter web novel is 2–5 MB and an illustrated light novel is up to about
 30 MB.
 
@@ -543,7 +551,9 @@ position is unaffected by a mark on or off.
 - **A tap on the words opens it**, the sheet on a phone and a 420 px panel on the side
   away from the words: the quote, its place, the three colours, NOTE (saved as typed),
   `MADE 2 NOV · KEPT ON THE WORKSTATION`, COPY and DELETE. DELETE is at once, with
-  `HIGHLIGHT DELETED · UNDO`. DELETE (the key) deletes too.
+  `HIGHLIGHT DELETED · UNDO`. DELETE (the key) deletes too. A quote waiting on the
+  device that another tab sends is drawn here as its row (the chapter's rows are
+  asked again), so DELETE takes the row.
 - **A wide block's numbers don't depend on the screen.** Its head says `TABLE` or
   `LISTING` and never another length: `· 640PX, 320 SHOWN` is the label's `data-shown`,
   drawn by CSS, so the same stored span paints the same words on a cut and an uncut

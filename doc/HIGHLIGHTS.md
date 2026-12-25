@@ -464,6 +464,10 @@ body the words. `WAITING TO BE SENT` is in its sheet, and the note and colour
 change the waiting item (`reviseHighlight`). Three ends:
 
 - **Sent**: the marker stays, with the workstation's id; an open sheet follows it.
+  Sent by another tab, it is told here with no row (`told`), so the chapter's
+  rows are asked again and each waiting quote drawn here takes its row's id
+  (`adoptSent`): it is drawn as its row in every tab that drew it waiting, and
+  DELETE there takes the row.
 - **Refused on arrival** (its entry gone, hidden since): the marker goes, and
   the band says `¶ 4 NOT KEPT · ITS SERIES OR CHAPTER IS GONE`, `2 HIGHLIGHTS
 NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's
@@ -520,11 +524,19 @@ SEND and DELETE take them with it. A join deleted while its POST is out takes
 them back too (`takeBackHighlight`, not a supersede), whether the join is then
 refused or kept, so a POST of theirs already out has what it made set aside:
 the reader deleted the highlight that held them. One the queue had already sent
-while the join's POST was out is no longer on the device to take back; the
-reader heard its row when it landed (`landedWhileJoined`) and DELETEs that row
-when the deleted join is refused. A kept join folded it already. Only this
-tab's own sends are heard with their rows (another tab's come with none), so a
-quote another tab sent in that window keeps its row.
+while the join's POST was out is no longer on the device to take back, so its
+row is DELETEd once the deleted join ends with no row of its own, refused or
+never reaching the workstation (`dropCovered`, `TextReader.svelte`). This tab's
+own send was heard with its row when it landed (`landedWhileJoined`); another
+tab's comes with none (`told`), so the reader asks the chapter's rows then and
+DELETEs the one over exactly that quote's words. Asked at the end, not when the
+send is heard, it holds whichever comes first, and costs a GET only on this
+path. A quote another tab is still sending when the join ends is still on the
+device: taken back, it leaves that tab's POST to set aside what it made, as
+above. The cost of asking by the words: a row over them that stood there
+before the quote's POST (the endpoint answers with it, its `same` branch) goes
+too, as it did when this tab's own answer named it. A kept join folded it
+already.
 
 **UNDO is DELETE's inverse.** `takeBackHighlight` hands the removed item back,
 `covers` and `revised` with it, so an UNDOne join is queued as it was and a later
@@ -1123,9 +1135,14 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   sheet, DELETE and UNDO, NOTE with a late answer, joining at every entry
   point, DETACHED, incognito, a crossing's kept copy, offline and its three
   ends, Japanese; a waiting quote deleted as its send lands, which the
-  chapter's re-read does not draw again and UNDO puts back; and a note saved
+  chapter's re-read does not draw again and UNDO puts back; a note saved
   on a waiting quote whose send lands while the save reaches the device,
-  which goes to the row the re-read drew (its device opening held).
+  which goes to the row the re-read drew (its device opening held); and a
+  join deleted while its POST is out over a quote another tab sends: refused
+  or unreachable, that row is DELETEd too (and so is this tab's own send's
+  when the join is unreachable), a quote the other tab is still sending is
+  set aside by that tab, and a join refused but not deleted brings the quote
+  back as its one row.
 - `tests/highlights-novel-frame.e2e.ts`: the phone's selection and sheet, and
   the desktop's panel.
 - `tests/tv-highlights-novel.e2e.ts`: a TV shows and makes none.

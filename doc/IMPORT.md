@@ -70,6 +70,14 @@ tsundoku wrote for a novel it downloads is read back onto that novel's series.
 Read [`IMPORT-EPUB.md`](IMPORT-EPUB.md); the reader is
 [`TEXT-READER.md`](TEXT-READER.md).
 
+## Loose comics
+
+Every `.cbr`, `.cbz`, `.cb7`, `.cbt` and `.pdf` under the same `Library/` (or
+`Books/`), beside the EPUBs, by the self-hosted scan only. How a file's name
+becomes a series and a volume, and how each kind of file is read, is
+[`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "Loose comics"; the pages are
+[`READER.md`](READER.md), "Pages".
+
 ## Video folders
 
 Episodes and films tsundoku downloaded, in Jellyfin's layout, under the

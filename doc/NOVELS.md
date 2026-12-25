@@ -294,7 +294,11 @@ and the engine's name to the engine. `fetchForPlugin`:
   and refuses an answer over 32 MB.
 
 Eight requests of a plugin are out at once (four on the phone, whose app answers
-the engine and every site with eight threads), and 256 more may wait.
+the engine and every site with eight threads), and 256 more may wait. A request
+past the waiting line is refused and counts as a stray, as does any message of
+the plugin's that answers nothing; past 100 strays the plugin is ended
+(`strays`, `web/plugin-host.js`), so a plugin that asks in a loop cannot hold its
+worker's thread, and every other plugin's answers, until its call's own limit.
 
 **On the phone** the app's client follows the redirects itself, so each request
 is marked (`X-Tsundoku-Public`) and the app checks every hop and every address
@@ -930,6 +934,32 @@ chapters with no file, so **reading stops at the first one**: the next chapter
 isn't offered at the end of a page, and turning past the last page shows END ·
 LAST AVAILABLE with "CH. 3 IS NOT DOWNLOADED"; the contents list doesn't jump
 to one, and opening one directly says the same instead of looking for a file.
+
+**A chapter read offline in a tab** comes from the book, a row of the server
+worker's files table (`web/fs-store.js`), through the tab's server and its
+service worker. Reading it is quick: the book's list, the chapter's files, its
+XHTML through `DOMParser` and its words took under 0.35 s in every shape
+measured, 250,000 words included. The time is the layout of the chapter in
+columns, and it is done once ([`TEXT-READER.md`](TEXT-READER.md), "Opening"):
+the reading face is loaded first, and the page goes back to its top before the
+text is in. Before, the face arrived after the first layout (`font-display:
+swap`) and the reset after the text laid it out before `measure` did, so a
+chapter was laid out three times. Click to the first paragraph in
+`web/tests/downloads.e2e.ts`' novel case (headless, Playwright's persistent
+context, other repositories' runs on the box, load average about 5):
+
+| Chapter                                   | Chromium (`chromium-1243`), before → after   | Firefox (`firefox-1543`), before → after |
+| ----------------------------------------- | -------------------------------------------- | ---------------------------------------- |
+| 250,000 words in one paragraph (the case) | 25.9 and 26.3 s, once past 30 s → 9.7–10.1 s | 3.6–6.8 s → 1.6–1.7 s                    |
+| 250,000 words in 100-word paragraphs      | 3.6 s → 0.9 s                                | 3.9 s → 1.7 s                            |
+| 5,000 words in 100-word paragraphs        | 0.21 s → 0.15 s                              | 0.35 s → 0.28 s                          |
+
+The case's row is three runs a side. The others are one run each, made by
+changing the case's plugin, and Chromium's were taken with its CPU profiler
+sampling every millisecond, before and after alike, which slows it. A single
+1.75 MB paragraph is the worst Chromium has: its one layout is most of the
+open (8.6 s of 9.3 s in a traced run), where the same words in paragraphs lay out in a quarter of a second.
+Firefox lays either out in about half a second.
 
 `tests/novel-book.spec.ts` (the book, the manifest, the importer's plan, the
 chapter allowlist and its pictures), `tests/novel-download-db.spec.ts` (the

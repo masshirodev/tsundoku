@@ -540,6 +540,42 @@
 			: Math.max(1, Math.round((flowEl.scrollWidth + f.gap) / step));
 	}
 
+	/**
+	 * The longest a chapter waits for its reading face before it is laid out
+	 * without it. The service worker keeps the faces (doc/OFFLINE.md), which
+	 * answered in 5 to 14 ms; a first visit fetching one over a slow network
+	 * draws at once in the fallback rather than wait, as before.
+	 */
+	const FACE_WAIT_MS = 500;
+
+	/**
+	 * The reading face, loaded before a chapter is laid out. A face the browser
+	 * first meets in a layout arrives after it (`font-display: swap`), and all
+	 * the text set in it is laid out again: for one 1.75 MB paragraph in
+	 * Chromium, as long again as the first (doc/NOVELS.md, "Reading it"). Asked with the
+	 * chapter's first words, so a face split by script loads the part they
+	 * need. A face already here costs no wait; one that doesn't come in time
+	 * leaves the chapter to the fallback and the swap, as before.
+	 */
+	async function faceReady(text: string) {
+		const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+		if (!flowEl || !fonts || !text.trim()) return;
+		const s = getComputedStyle(flowEl);
+		const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			if (fonts.check(font, text)) return;
+			await Promise.race([
+				fonts.load(font, text),
+				new Promise((ok) => (timer = setTimeout(ok, FACE_WAIT_MS)))
+			]);
+		} catch {
+			// A font the browser can't parse, or a face that fails: the fallback, as before.
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	/** Lay the chapter out again and go back to the same character. */
 	async function relayout() {
 		await tick();
@@ -617,6 +653,7 @@
 		// answers. Here because only the chapter knows how long it is;
 		// parseAt reads a URL and has no chapter to ask.
 		if (typeof at === 'object' && !ch.blocks[at.block]) at = 'start';
+		await faceReady(ch.blocks[0]?.textContent?.slice(0, 200) ?? '');
 		index = i;
 		atEnd = false;
 		chapter = ch;
@@ -626,6 +663,11 @@
 		goneHere.clear();
 		takenBackHere.clear();
 		openId = null;
+		// Back to the top before the new text is in: the page is laid out for the
+		// last chapter, so this costs nothing, where after it the write would lay
+		// the new chapter out once for itself and `measure` again after Svelte's
+		// own changes: a long chapter's longest wait (doc/NOVELS.md, "Reading it").
+		if (pageEl) pageEl.scrollTop = 0;
 		// The blocks container is empty as far as Svelte knows: it only ever holds
 		// the book's text, rebuilt by text-dom.ts, which Svelte never renders.
 		// eslint-disable-next-line svelte/no-dom-manipulating
@@ -639,7 +681,6 @@
 		void loadMarks(i);
 		finished = false;
 		page = 0;
-		if (pageEl) pageEl.scrollTop = 0;
 		ownTop = 0;
 		readerMoved = false;
 		// Kept on screen whatever the URL says: no higher than a line above the
@@ -1850,9 +1891,11 @@
 	/**
 	 * A waiting quote a press took in can still be sent by the queue while that
 	 * press is out (it stays on the device until the press is kept somewhere):
-	 * its row, by its key. A press deleted in flight and then refused finds
-	 * nothing on the device to take back, so this row is what it DELETEs.
-	 * Heard only from this tab's own passes: another tab's come with no answer.
+	 * its row, by its key. A press deleted in flight that ends with no row finds
+	 * nothing on the device to take back, so this row is what it DELETEs
+	 * (`dropCovered`). Heard only from this tab's own passes: another tab's come
+	 * with no answer (pending-highlights.ts, `told`), and `dropCovered` asks the
+	 * workstation for those.
 	 */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
 	const landedWhileJoined = new Map<string, number>();
@@ -2085,20 +2128,9 @@
 		joinedWaiting.delete(id);
 		const waiting = joined.filter((j) => j.waiting);
 		if (waiting.length === 0) return;
-		// Deleted in flight: what it took in goes with it. Those quotes
-		// are still on the device (nothing superseded them), so they are
-		// taken back here, as DELETE takes back a waiting quote.
+		// Deleted in flight: what it took in goes with it.
 		if (deletedInFlight.has(id)) {
-			for (const j of waiting) {
-				void takeBackHighlight(j.waiting!);
-				// Sent meanwhile: the device holds nothing, the workstation a row.
-				const row = landedWhileJoined.get(j.waiting!);
-				landedWhileJoined.delete(j.waiting!);
-				if (row !== undefined)
-					void fetch(resolve('/api/highlights/[id]', { id: String(row) }), {
-						method: 'DELETE'
-					}).catch(() => undefined);
-			}
+			void dropCovered(waiting, of);
 			return;
 		}
 		for (const j of waiting) landedWhileJoined.delete(j.waiting!);
@@ -2119,6 +2151,45 @@
 			}
 		});
 	}
+
+	/**
+	 * What a press deleted in flight took in goes with it, once that press has
+	 * ended with no row (refused, or never reaching the workstation). Each
+	 * quote is taken back from the device, as DELETE takes back a waiting
+	 * quote. One the device no longer held was sent while the press was out,
+	 * by this tab's pass or another tab's, so the workstation has its row:
+	 * the one this tab's answer named (`landedWhileJoined`), or else the one
+	 * over exactly its words, asked for now. Another tab's send is told with
+	 * no answer, so asking is how this tab learns that row; asking at the end
+	 * rather than when the send is heard leaves no order of the two to go
+	 * wrong, and costs a GET only on this rare path. A quote still on the
+	 * device needs nothing more: a POST of it still out finds its item gone
+	 * and DELETEs what it made (pending-highlights.ts, `landed`).
+	 *
+	 * A row over the same words can also be one that stood there before (the
+	 * endpoint answers the quote's POST with it, its `same` branch, as it did
+	 * for this tab's own answer before this asked): it goes too, as the words
+	 * the reader deleted. doc/HIGHLIGHTS.md, "A quote waits on the device".
+	 */
+	async function dropCovered(covered: Shown[], of: number) {
+		const asked: Shown[] = [];
+		for (const j of covered) {
+			if (!j.waiting) continue;
+			const held = await takeBackHighlight(j.waiting);
+			const row = landedWhileJoined.get(j.waiting);
+			landedWhileJoined.delete(j.waiting);
+			if (row !== undefined) dropRow(row);
+			else if (!held) asked.push(j);
+		}
+		if (asked.length === 0) return;
+		const rows = await fetchQuotes(of);
+		for (const j of asked) for (const r of rows) if (spanOf(r) === spanOf(j)) dropRow(r.id);
+	}
+
+	const dropRow = (row: number) =>
+		void fetch(resolve('/api/highlights/[id]', { id: String(row) }), { method: 'DELETE' }).catch(
+			() => undefined
+		);
 
 	/** The waiting quotes a press at temp [id] took in, by their keys on the device. */
 	function waitingKeysOf(id: number): string[] {
@@ -2405,8 +2476,8 @@
 				const key = quoteKey(of, q.block, q.offset, q.endBlock, q.endOffset);
 				const carried = carryFor(q.id, key, of);
 				// What it took in is DELETE's too: still on the device unless the
-				// device's write already superseded it.
-				for (const k of waitingKeysOf(q.id)) void takeBackHighlight(k);
+				// device's write already superseded it, or sent meanwhile.
+				void dropCovered(joinedWaiting.get(q.id) ?? [], of);
 				joinedWaiting.delete(q.id);
 				offerRequeue(q, of, {
 					covers: carried.covers.length ? carried.covers : undefined,

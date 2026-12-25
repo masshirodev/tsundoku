@@ -2,8 +2,8 @@
  * IMPORT A BACKUP in the web edition (doc/IMPORT-BACKUP.md): a Mihon
  * `.tachibk` picked in the browser, read, previewed and imported by the server
  * in the tab, with no engine and no fetcher. More than twenty series, because
- * the writer lets requests in after every twenty, and a file that small would
- * not show it stopping there.
+ * the writer lets requests in after every twenty, or a quarter of a second,
+ * and a file that small would not show it stopping there.
  *
  * After an import tsundoku asks catalogues for links and covers. Every request
  * to another site is answered here with a refusal, as a tab with no fetcher

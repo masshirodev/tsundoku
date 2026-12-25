@@ -16,8 +16,10 @@ import type { SeriesCard } from '../src/lib/library/types';
  * A grouped series on a TV (doc/LIBRARY.md, "Grouped series"): a tile has no
  * caption at 960x540, so the badge and the stack carry it; the focus line
  * names a grouped novel's volume and chapter, and a merged show keeps its own
- * line, its seasons striped behind it. A grouped novel's line reads
- * `NOVEL · 3 VOLUMES · VOL. 2 · CH. 1`, then the remote's `HOLD OK · OPTIONS`.
+ * line, its other seasons sheets behind it, each the cover kept for that
+ * season or stripes (stripes here, where none was kept). A grouped novel's
+ * line reads `NOVEL · 3 VOLUMES · VOL. 2 · CH. 1`, then the remote's
+ * `HOLD OK · OPTIONS`.
  *
  * It seeds a database and serves the build on a port of its own: the `tv`
  * project shares one seeded database with the flow files, and a group made
