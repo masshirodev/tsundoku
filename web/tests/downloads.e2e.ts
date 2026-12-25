@@ -830,6 +830,7 @@ test('a novel’s chapter downloads into its book and reads with the network off
 		await context.setOffline(true);
 		const asked = repo.asked.length;
 		await watchOpening(page);
+		const clicked = Date.now();
 		await row(page, 1).locator('.entry-btn').click();
 		await expect(page).toHaveURL(/\/read\/\d+/);
 		// Unzipped and laid out from the book, once: one 1.75 MB paragraph in
@@ -839,6 +840,11 @@ test('a novel’s chapter downloads into its book and reads with the network off
 		// busy machine.
 		await expect(page.getByText('The lamp went out. (/comet/1)').first()).toBeVisible({
 			timeout: 30_000
+		});
+		const ms = Date.now() - clicked;
+		test.info().annotations.push({
+			type: 'click to text',
+			description: `${ms} ms in ${browserName}, most of it the one layout of the chapter's columns`
 		});
 		// Why it is one: the reading face was in before the chapter's text, and
 		// the page went back to its top before the text was in, not after.
