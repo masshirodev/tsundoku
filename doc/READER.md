@@ -866,11 +866,23 @@ a page that fits the screen shows it centred.
 `src/lib/server/pages/` decides where an entry's pages come from:
 
 - `entry_pages` rows (a Hentoid folder, in its stored order);
-- a CBZ's images, naturally sorted as Mihon does;
+- a ZIP (`.cbz`, `.zip`): its images, naturally sorted as Mihon does;
+- a RAR (`.cbr`), a 7z (`.cb7`) or a tar (`.cbt`): unpacked once to a cache
+  and read as a folder (`src/lib/server/archive/comic.ts`);
+- a PDF: each page its picture read from the file as it is, or drawn the first
+  time it is asked for and kept in that cache, in a tab and on THIS PHONE. A
+  computer reads one whose every page is one picture, and refuses one with a
+  page to draw;
 - a plain folder;
 - a `sample:` series from the seed, whose pages are generated PNGs with the
   page number drawn on (every seventh one wide), so the reader is developed and
   tested against something that turns.
+
+An archive is told by how its file starts, not by its name
+(`src/lib/server/archive/format.ts`): a ZIP called `.cbr` is read as a ZIP.
+One that can't be read answers the page and manifest asks with a 415 that says
+why. What the importer takes, and how each kind is read in each edition, is
+[`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "Loose comics".
 
 `GET /api/entries/<id>/pages` is the **manifest**: every page's width and
 height, read from the first 64 KiB of each image (JPEG, PNG, WebP, GIF), and a
