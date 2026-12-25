@@ -44,6 +44,7 @@ import {
 	cannotPlay,
 	cannotLine,
 	deviceDecodes,
+	type ConvertedPicture,
 	type Decodes,
 	type FileHolds,
 	type Plays,
@@ -610,20 +611,52 @@ describe('the tracks the AUDIO row offers', () => {
 			file: { video: true, audio: file },
 			copy: { video: true, audio: copy, aac: true }
 		});
+		const all = device([true, true, true], [true, true, true]);
 		const answers: (Decodes | null)[] = [
 			null,
 			// Plays everything.
-			device([true, true, true], [true, true, true]),
+			all,
 			// Chromium and Firefox as measured: AC-3 neither in Matroska nor in fMP4.
-			device([false, true, true], [false, true, true])
+			device([false, true, true], [false, true, true]),
+			// Takes every sound but not the converted picture.
+			{ ...all, copy: { ...all.copy, picture: false } }
 		];
+		const pat = (n: number, aac = false) =>
+			`/api/anime/file/7/audio/${n}?${aac ? 'sound=aac&' : ''}picture=480`;
+		const at480 = (tracks: number): ConvertedPicture => ({
+			height: 480,
+			codec: 'avc1.64002A',
+			audio: Array.from({ length: tracks }, (_, i) => ({ copy: pat(i), aac: pat(i, true) }))
+		});
+		/**
+		 * A lower quality as `fileStreams` makes one: the file's quality spread,
+		 * its mark kept, every track at its copy's address at that height, and
+		 * the file it falls back to.
+		 */
+		const lower = (q: typeof marked, h: FileHolds) => ({
+			...q,
+			src: pat(0),
+			audio: q.audio.map((t, i) => ({ lang: t.lang, src: pat(i) })),
+			holds: h,
+			picture: 480,
+			from: FILE
+		});
 		const qualities = [
 			marked,
 			{ ...marked, holds },
 			second,
 			{ ...second, holds },
 			three,
-			{ ...three, holds: holds3 }
+			{ ...three, holds: holds3 },
+			// Offline a lower quality plays the file itself (`lowerPlays`), so
+			// the row offers the file's own track there too, with or without
+			// the height among the pictures.
+			lower(marked, { ...holds, pictures: [at480(2)] }),
+			lower(marked, holds),
+			lower(second, { ...holds, pictures: [at480(2)] }),
+			lower(second, holds),
+			lower(three, { ...holds3, pictures: [at480(3)] }),
+			lower(three, holds3)
 		];
 		let checked = 0;
 		for (const q of qualities)
@@ -632,7 +665,7 @@ describe('the tracks the AUDIO row offers', () => {
 				expect(offered).toHaveLength(1);
 				for (const chosen of ['JA', 'EN', 'FR', null]) {
 					const was = whatPlays(q, chosen, false, d);
-					const label = `${q.audio.map((t) => t.lang)} mark ${q.fileTrack} holds ${!!('holds' in q)} answers ${!!d} chosen ${chosen}`;
+					const label = `${q.audio.map((t) => t.lang)} mark ${q.fileTrack} holds ${!!('holds' in q)} lower ${'picture' in q} pictures ${'holds' in q && !!q.holds.pictures} answers ${JSON.stringify(d)} chosen ${chosen}`;
 					// The one cell is the track heard, whatever was chosen…
 					expect(offered[0].lang, label).toBe(was.heard);
 					// …and pressing it changes nothing that plays.
