@@ -779,7 +779,8 @@ describe('an import whose process died', () => {
 });
 
 describe('several series in one commit', () => {
-	const many = (from: string, n: number) =>
+	/** `extra(i)`: more fields for the `i`th manga. */
+	const many = (from: string, n: number, extra: (i: number) => unknown[] = () => []) =>
 		gz(
 			backup(
 				[],
@@ -795,10 +796,17 @@ describe('several series in one commit', () => {
 							[9, { f32: 1 }]
 						]
 					],
-					[100, true]
+					[100, true],
+					...extra(i)
 				]) as never
 			)
 		);
+	/**
+	 * `many`, each series rated by "Good" (category order 1) and on "To Read" (5), and the
+	 * one at `marked` on "IDR" (4) as well: a shelf only it brings.
+	 */
+	const ratedMany = (from: string, n: number, marked = -1) =>
+		many(from, n, (i) => [[17, 1], [17, 5], ...(i === marked ? [[17, 4]] : [])]);
 	const start = async (bytes: Uint8Array) => {
 		const r = await upload(bytes);
 		const id = r.state === 'read' ? r.id : -1;
@@ -814,6 +822,16 @@ describe('several series in one commit', () => {
 			}
 		).n
 	});
+
+	/** How many of the series an import is known to have written stand as `where` says. */
+	const standing = (id: number, where: string) =>
+		db()
+			.prepare(
+				`SELECT COUNT(*) FROM import_series i JOIN series s ON s.id = i.series_id
+				WHERE i.import_id = ? AND ${where}`
+			)
+			.pluck()
+			.get(id) as number;
 
 	it('gives way between them, with the count right each time', async () => {
 		const id = await start(many('batched', 70));
@@ -845,7 +863,7 @@ describe('several series in one commit', () => {
 			CREATE TRIGGER throwing ${when} BEGIN SELECT RAISE(ABORT, 'made to throw'); END`);
 		let id: number;
 		try {
-			id = await start(many('thrown', 30));
+			id = await start(ratedMany('thrown', 30));
 			await b.settled();
 		} finally {
 			db().exec(`DROP TRIGGER throwing`);
@@ -853,6 +871,8 @@ describe('several series in one commit', () => {
 		expect(b.importRow(id)!.state).toBe('failed');
 		const { done, wrote } = counts(id);
 		expect(done).toBe(wrote);
+		// The one that threw is not rated in the log, even when it threw after counting.
+		expect(b.importRow(id)!.outcome.rated).toBe(standing(id, `i.created = 1 AND s.rating > 0`));
 		const there = (
 			db().prepare(`SELECT title FROM series WHERE title LIKE 'thrown %' ORDER BY id`).all() as {
 				title: string;
@@ -865,6 +885,63 @@ describe('several series in one commit', () => {
 		expect(jobs().at(-1)!.finished_at).not.toBeNull();
 		expect(done - there.length).toBeGreaterThanOrEqual(0);
 		expect(done - there.length).toBeLessThanOrEqual(4);
+	});
+
+	/**
+	 * The commit itself fails, not a series inside it: a deferred foreign key passes the
+	 * insert and the series' savepoint, and fails the batch's COMMIT, which rolls the
+	 * whole batch back. A RAISE in a trigger (above) is caught inside the batch instead,
+	 * and the series before it commit.
+	 */
+	it('a commit that fails leaves none of its series, nor them in any count', async () => {
+		db().exec(`DELETE FROM series WHERE title LIKE 'trapped %';
+			CREATE TABLE trap_parent (id INTEGER PRIMARY KEY);
+			CREATE TABLE trap (parent INTEGER REFERENCES trap_parent(id) DEFERRABLE INITIALLY DEFERRED);
+			CREATE TRIGGER trapping AFTER INSERT ON series WHEN NEW.title = 'trapped 24'
+				BEGIN INSERT INTO trap VALUES (-1); END`);
+		try {
+			const id = await start(ratedMany('trapped', 30, 24));
+			await b.settled();
+			expect(b.importRow(id)!.state).toBe('failed');
+			const there = (
+				db().prepare(`SELECT title FROM series WHERE title LIKE 'trapped %' ORDER BY id`).all() as {
+					title: string;
+				}[]
+			).map((s) => s.title);
+			const k = there.length;
+			// A prefix of whole commits: the failed one's series are all absent, where a
+			// RAISE leaves the part of its commit before it.
+			expect(k).toBeGreaterThan(0);
+			expect(k).toBeLessThanOrEqual(24);
+			expect(there).toEqual(Array.from({ length: k }, (_, i) => `trapped ${i}`));
+			const row = b.importRow(id)!;
+			const job = db()
+				.prepare(`SELECT series_found, bytes_done FROM scan_jobs WHERE id = ?`)
+				.get(row.jobId) as { series_found: number; bytes_done: number };
+			// Every count is of the series that stand: the backup's own series are new
+			// too when this case runs alone, and written again beside the others.
+			const { done, wrote } = counts(id);
+			expect(done).toBe(wrote);
+			expect(wrote - k).toBeGreaterThanOrEqual(0);
+			expect(wrote - k).toBeLessThanOrEqual(4);
+			expect(job).toEqual({
+				series_found: standing(id, `i.created = 1 AND s.hidden = 0`),
+				bytes_done: wrote
+			});
+			expect(job.series_found).toBeGreaterThanOrEqual(k);
+			// The log's counts, as stored and as reveal shows them.
+			const rated = standing(id, `i.created = 1 AND s.rating > 0`);
+			expect(rated).toBeGreaterThanOrEqual(k);
+			expect(row.outcome.rated).toBe(rated);
+			expect(row.outcome.shelves).toContain('To Read');
+			expect(row.outcome.shelves).not.toContain('IDR');
+			const shown = log.visibleRow(row, true).outcome;
+			expect(shown.rated).toBe(rated);
+			expect(shown.shelves).not.toContain('IDR');
+		} finally {
+			db().exec(`DROP TRIGGER IF EXISTS trapping; DROP TABLE IF EXISTS trap;
+				DROP TABLE IF EXISTS trap_parent; DELETE FROM series WHERE title LIKE 'trapped %'`);
+		}
 	});
 });
 

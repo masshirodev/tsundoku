@@ -146,7 +146,7 @@ export function adoptFolder(
 	// source and the same title (doc/IMPORT-MIHON.md, "Matching downloads").
 	// A backup that names no source gives the plan no folder: the
 	// source is then confirmed by the second signal (`unnamedSourceIs`).
-	const candidates = rowsIn(db, rootId, 'mihon-dir:%').filter((row) => {
+	const candidates = rowsIn(db, rootId, FOLDER_KEY).filter((row) => {
 		const parts = folderParts(row.origin_key);
 		if (!parts) return false;
 		if (folder)
@@ -200,7 +200,7 @@ export function adoptNamed(
 		`SELECT 1 FROM series_tags st JOIN tags t ON t.id = st.tag_id
 		WHERE st.series_id = ? AND t.namespace = 'source'`
 	);
-	const candidates = rowsIn(db, rootId, 'mihon:%').filter((row) => {
+	const candidates = rowsIn(db, rootId, 'mihon:').filter((row) => {
 		// A series renamed here, or by its source, still answers to the title its folder was named after.
 		const names = namesOf(row.title, row.alt_titles, row.source_title);
 		const exact = names.includes(folder.title);
@@ -315,13 +315,37 @@ function carryEdit(db: Database.Database, from: number, into: number, dir: strin
 	).run({ from, into });
 }
 
+/**
+ * A root's series whose key is in one family, `mihon:` or `mihon-dir:`, asked
+ * of the key's index (`series_origin`) as a range from the prefix to its
+ * successor. The `+` on `root_id` is what makes the index answer: with no
+ * `sqlite_stat1` (nothing here runs ANALYZE) the planner prefers the equality
+ * on `series_root`, and then reads every series of the root, a range or a
+ * LIKE alike. `+` only keeps that term from choosing an index; `INDEXED BY`
+ * would make the prepare throw, failing the import outright, if the index
+ * were ever renamed. tests/fold-db.spec.ts asks the plan of this very text.
+ */
+export const ROWS_IN_SQL = `SELECT id, origin_key, title, alt_titles, source_title, path, in_library, pruned_at FROM series
+	WHERE +root_id = ? AND origin_key >= ? AND origin_key < ?`;
+
+/**
+ * The bounds of a key family: the prefix, and the prefix with its last
+ * character bumped (`mihon:` to `mihon;`), so every key that starts with the
+ * prefix sorts between them. A range compares bytes, where the LIKE it
+ * replaced ignored ASCII case; every writer of these keys spells the prefix in
+ * lower case (`mihon-plan.ts`' `originKey` and `folderKey`, and this file's
+ * `takeKey` and `rememberKey`, which carry a plan's key as it is). Only an
+ * ASCII last character is bumped: past it, UTF-16's order and the UTF-8 bytes
+ * SQLite compares can disagree. An empty prefix would be every key.
+ */
+export function familyBounds(prefix: string): [string, string] {
+	const last = prefix.charCodeAt(prefix.length - 1);
+	if (prefix === '' || last >= 0x7f) throw new Error(`not a key family: ${JSON.stringify(prefix)}`);
+	return [prefix, prefix.slice(0, -1) + String.fromCharCode(last + 1)];
+}
+
 function rowsIn(db: Database.Database, rootId: number, family: string): KeyedRow[] {
-	return db
-		.prepare(
-			`SELECT id, origin_key, title, alt_titles, source_title, path, in_library, pruned_at FROM series
-			WHERE root_id = ? AND origin_key LIKE ?`
-		)
-		.all(rootId, family) as KeyedRow[];
+	return db.prepare(ROWS_IN_SQL).all(rootId, ...familyBounds(family)) as KeyedRow[];
 }
 
 /** The candidate the plan shares most entries with: a folder can have been imported twice. */
