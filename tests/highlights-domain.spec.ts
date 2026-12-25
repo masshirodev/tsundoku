@@ -71,7 +71,9 @@ import { parseVtt } from '$lib/library/player';
 
 /**
  * Highlights' pure rules (doc/HIGHLIGHTS.md): what each screen says,
- * in which order, and what leaves as Markdown.
+ * in which order, and what leaves as Markdown. The times are built locally,
+ * at noon, so a day reads the same under any zone; the spec is run under UTC,
+ * America/Sao_Paulo, Pacific/Kiritimati and Pacific/Pago_Pago (TZ=…).
  */
 
 const NOW = new Date(2026, 10, 7, 21, 14).getTime();
@@ -564,7 +566,7 @@ const kp = (id: number, page: number, pageEnd: number | null = null): KeptPage =
 	page,
 	pageEnd,
 	note: '',
-	madeAt: Date.UTC(2026, 10, 4, 12),
+	madeAt: new Date(2026, 10, 4, 12).getTime(),
 	bytes: 1.4 * 1024 * 1024
 });
 
@@ -676,7 +678,7 @@ describe('the gutter rule and the page sheet', () => {
 		expect(pageSheetHead('Ch. 42', kp(1, 13))).toBe('HIGHLIGHT · CH. 42 · P. 14');
 		expect(pageSheetHead('Ch. 42', kp(1, 13, 14))).toBe('HIGHLIGHT · CH. 42 · P. 14–15');
 		expect(pageSheetHead('', kp(1, 0))).toBe('HIGHLIGHT · P. 1');
-		expect(pageSheetLine(kp(1, 0), Date.UTC(2026, 10, 7, 12))).toBe(
+		expect(pageSheetLine(kp(1, 0), new Date(2026, 10, 7, 12).getTime())).toBe(
 			'MADE 4 NOV · A COPY ON THE WORKSTATION · 1.5 MB'
 		);
 	});
@@ -1048,9 +1050,9 @@ describe('wordAround', () => {
 describe('the sheet and the page end', () => {
 	it('says where it is', () => {
 		expect(quoteSheetHead('Ch. 3', { block: 3 })).toBe('HIGHLIGHT · CH. 3 · ¶ 4');
-		expect(quoteSheetLine(Date.UTC(2026, 10, 2, 12), Date.UTC(2026, 10, 9, 12))).toBe(
-			'MADE 2 NOV · KEPT ON THE WORKSTATION'
-		);
+		expect(
+			quoteSheetLine(new Date(2026, 10, 2, 12).getTime(), new Date(2026, 10, 9, 12).getTime())
+		).toBe('MADE 2 NOV · KEPT ON THE WORKSTATION');
 	});
 	const view = { w: 390, h: 780 };
 	it('the page ends in the bottom strip, and at the edge the next page lies past', () => {
