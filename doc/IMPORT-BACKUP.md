@@ -424,7 +424,15 @@ Two looks through the library were made for each new series, and cost more the
 larger it was: one through every entry for each chapter, to find books grouped
 since, and one through every series for a download folder to take over. The first
 is now one query a series; the second is asked only where the library holds a
-series made from a download folder (`holdsFolders`, `import/write.ts`).
+series made from a download folder (`holdsFolders`, `import/write.ts`), and then
+of the key's index: both of the fold's lookups (`adoptFolder` for a backup's new
+series, `adoptNamed` for a download folder's) read only the root's series whose
+key starts `mihon-dir:` or `mihon:`, as a range over `series_origin`, not every
+series of the root (`rowsIn`, `import/fold.ts`, whose plan `tests/fold-db.spec.ts`
+asks). The `+` on `root_id` in that query is what lets the index answer: without
+it SQLite takes the root's index for the equality and reads every series of the
+root, a range or a LIKE alike, since nothing here runs `ANALYZE`. The same plan
+was read on `@sqlite.org/sqlite-wasm` 3.54.1, the tab's SQLite.
 
 Measured in the web edition with made-up backups, into an empty library:
 
@@ -435,7 +443,9 @@ Measured in the web edition with made-up backups, into an empty library:
 | 600 series of 2 chapters                        | IMPORT             | 45 s             | 6.5 s    | 62 s            | 5.7 s   |
 
 The upload and the reading were never the slow part. A library that does hold
-download folders' series still pays the second look for each new series.
+download folders' series still makes the second look for each new series, now
+through the index and over that family's keys only; its time has not been
+measured since.
 
 ## Hidden series
 

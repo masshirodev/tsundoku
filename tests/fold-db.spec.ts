@@ -10,6 +10,7 @@ process.env.DATABASE_PATH = ':memory:';
 
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
+const { ROWS_IN_SQL, familyBounds } = await import('$lib/server/import/fold');
 const { readFacts, saveSeries } = await import('$lib/server/series-edit');
 const { openedWith } = await import('$lib/library/series-edit');
 /** A new title, as the edit page saves one. */
@@ -287,5 +288,98 @@ describe('a renamed folder series this device’s backup names', () => {
 		expect(
 			one<{ n: number }>(`SELECT COUNT(*) AS n FROM entries WHERE series_id = ?`, urlSeries).n
 		).toBe(1);
+	});
+});
+
+/**
+ * The candidates `adoptFolder` and `adoptNamed` gather are read through the
+ * key's index, not by reading every series of the root: a library holding a
+ * download folder's series pays that for each new series of a backup. The
+ * plan is asked of the very text fold.ts prepares, on this file's database
+ * with its whole schema, so a copy in the spec cannot stay green alone.
+ */
+describe('the fold’s candidate lookups', () => {
+	const rootId = () => one<{ id: number }>(`SELECT id FROM roots ORDER BY id LIMIT 1`).id;
+
+	it.each(['mihon:', 'mihon-dir:'])('%s asks the key’s index, not the root’s', (family) => {
+		const plan = all<{ detail: string }>(
+			`EXPLAIN QUERY PLAN ${ROWS_IN_SQL}`,
+			rootId(),
+			...familyBounds(family)
+		).map((r) => r.detail);
+		// `series_root` is a SEARCH too, so "not a SCAN" would pass on the root's index.
+		expect(plan).toHaveLength(1);
+		expect(plan[0]).toMatch(
+			/^SEARCH series USING INDEX series_origin \(origin_key>\? AND origin_key<\?\)$/
+		);
+	});
+
+	it('bounds a family by its prefix and the prefix’s successor', () => {
+		expect(familyBounds('mihon:')).toEqual(['mihon:', 'mihon;']);
+		expect(familyBounds('mihon-dir:')).toEqual(['mihon-dir:', 'mihon-dir;']);
+		expect(() => familyBounds('')).toThrow();
+		expect(() => familyBounds('mihon\u00e9')).toThrow();
+	});
+
+	it('takes the rows LIKE took, in this root and this family only', () => {
+		const keys = [
+			'mihon:1:/a',
+			'mihon:',
+			'mihon-dir:Asura Scans (EN)/A',
+			'mihon-dir:',
+			'mihon',
+			'mihon;',
+			'mihon-dir',
+			'mihonx:1:/a',
+			'mihon_dir:x',
+			'lnreader:1:/a',
+			// Upper case: LIKE took it and the range does not. No writer spells a family so.
+			'MIHON:2:/a'
+		];
+		const rolledBack = new Error('rolled back');
+		try {
+			db.transaction(() => {
+				const own = rootId();
+				const other = Number(
+					db
+						.prepare(`INSERT INTO roots (name, path) VALUES ('fold lookups', '/fold-lookups')`)
+						.run().lastInsertRowid
+				);
+				const add = db.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (?, ?, 'manga', 1, ?)`
+				);
+				for (const key of keys) add.run(own, `lookup ${key}`, key);
+				add.run(other, 'lookup elsewhere', 'mihon:9:/elsewhere');
+				const range = (family: string) =>
+					(
+						db.prepare(ROWS_IN_SQL).all(own, ...familyBounds(family)) as {
+							title: string;
+							origin_key: string;
+						}[]
+					)
+						.filter((r) => r.title.startsWith('lookup'))
+						.map((r) => r.origin_key)
+						.sort();
+				const like = (family: string) =>
+					all<{ origin_key: string }>(
+						`SELECT origin_key FROM series WHERE root_id = ? AND origin_key LIKE ? AND title LIKE 'lookup%'`,
+						own,
+						`${family}%`
+					)
+						.map((r) => r.origin_key)
+						.filter((k) => k !== 'MIHON:2:/a')
+						.sort();
+				expect(range('mihon:')).toEqual(['mihon:', 'mihon:1:/a']);
+				expect(range('mihon:')).toEqual(like('mihon:'));
+				expect(range('mihon-dir:')).toEqual(['mihon-dir:', 'mihon-dir:Asura Scans (EN)/A']);
+				expect(range('mihon-dir:')).toEqual(like('mihon-dir:'));
+				throw rolledBack;
+			})();
+		} catch (e) {
+			if (e !== rolledBack) throw e;
+		}
+		expect(
+			one<{ n: number }>(`SELECT COUNT(*) AS n FROM series WHERE title LIKE 'lookup%'`).n
+		).toBe(0);
 	});
 });

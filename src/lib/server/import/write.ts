@@ -74,8 +74,9 @@ export function ensureNamedRoot(
 
 /**
  * Whether any series is known by its download folder alone, which `adoptFolder`
- * looks for among every row of the library: asked first of the key's index, since
- * that look reads past each synopsis, and slowed a large import down as it went.
+ * then looks for among the root's folder keys. Both ask the key's index; this
+ * one is the cheaper early-out, a single row from anywhere in the library,
+ * before `adoptFolder` gathers the candidates and reads each one's entries.
  */
 function holdsFolders(db: Database.Database): boolean {
 	return !!db
