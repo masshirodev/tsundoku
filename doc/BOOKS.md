@@ -250,8 +250,10 @@ Suggestions mark ✓ ON THIS by the book's tags, not the series'.
   source and a visible one, or a hidden book would show in a visible series.
   Books from **different sources that are alike** do group: the same work is
   often in both Mihon's local source and Hentoid, both hidden. The series
-  lives in the first book's source, its path widens to hold every book's
-  folder, and a rescan finds each book in it whichever source it came from;
+  lives in the first book's source. Its path is the books' own when they share
+  one (an importer's books do), else its root's, and it widens to hold every
+  book's folder, so a rescan finds each book in it whichever source it came
+  from;
 - a new series would hold fewer than two books, or has no name;
 - a book is moved (MOVE TO… on its sheet) to a series that's hidden when it
   isn't, or the other way round.

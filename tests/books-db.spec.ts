@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
@@ -8,6 +9,7 @@ const { seedSample, BOOK_ROWS, BOOK_SERIES_TITLE } = await import('$lib/server/f
 const lib = await import('$lib/server/library');
 const series = await import('$lib/server/series');
 const books = await import('$lib/server/books');
+const { dataPaths } = await import('$lib/server/data-dirs');
 // Reveal is a value only the server makes (prefs.ts), never a bare '1'.
 const { revealValue } = await import('$lib/server/prefs');
 const { booksCount, booksOf, continueAction, extrasOf, isBookSeries, seriesMeta } =
@@ -87,6 +89,78 @@ describe('grouping', () => {
 		expect(() => books.groupIntoSeries({ seriesIds: [visible, hidden], name: 'Mixed' })).toThrow(
 			/hidden and visible/
 		);
+	});
+
+	/**
+	 * Two devices' downloads of one doujin's books, in a Mihon root at
+	 * `<library>/Mihon` (doc/SYNC.md, "One root per source"). Their paths
+	 * differ, so the group starts from the root's path and `rehome` widens it
+	 * over each file. Each book has a file: with none, nothing would widen.
+	 */
+	const devicesBooks = (key: (dir: string) => string) => {
+		const db = getDb();
+		const { library } = dataPaths();
+		const root = Number(
+			db
+				.prepare(`INSERT INTO roots (name, path, hidden) VALUES ('Mihon', ?, 0)`)
+				.run(join(library, 'Mihon')).lastInsertRowid
+		);
+		// Two devices, so the books share `<library>/devices` and no folder below it.
+		const dirs = [
+			'devices/tablet/Mihon/downloads/Made Up Source (EN)/Paper Lanterns',
+			'devices/phone/Mihon/downloads/Made Up Source (EN)/Salt Roads'
+		];
+		const ids = dirs.map((dir) => {
+			const id = Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, hue, added_at, indexed_at, origin_key, path)
+						VALUES (?, ?, 'doujin', 1, 1, 1, ?, ?)`
+					)
+					.run(root, dir.split('/').pop(), key(dir), join(library, dir)).lastInsertRowid
+			);
+			db.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, file) VALUES (?, 1, 'Ch. 1', 1, 'Ch. 1.cbz')`
+			).run(id);
+			return id;
+		});
+		return { library, dirs, ids };
+	};
+	const pathAndFiles = (seriesId: number, entryIds: number[]) => {
+		const db = getDb();
+		const { path } = db.prepare(`SELECT path FROM series WHERE id = ?`).get(seriesId) as {
+			path: string;
+		};
+		const fileOf = db.prepare(`SELECT file FROM entries WHERE id = ?`);
+		return { path, files: entryIds.map((id) => (fileOf.get(id) as { file: string }).file) };
+	};
+
+	it('names a series of books from different folders from its root, widened over each file: under <library>/Mihon, the library itself', () => {
+		// A device's download before a backup lists it carries a `mihon-dir:`
+		// key, which is not a `mihon:` one: `nameFromRoot` doesn't run, so the
+		// root's path is what the files widen, and nothing else decides it.
+		const { library, dirs, ids } = devicesBooks(
+			(dir) => `mihon-dir:${dir.split('/').slice(-2).join('/')}`
+		);
+		const { seriesId, entryIds } = books.groupIntoSeries({ seriesIds: ids, name: 'Two Devices' });
+		const { path, files } = pathAndFiles(seriesId, entryIds);
+		expect(path).toBe(library);
+		expect(files).toEqual(dirs.map((d) => `${d}/Ch. 1.cbz`));
+		expect(files.map((f) => join(path, f))).toEqual(dirs.map((d) => join(library, d, 'Ch. 1.cbz')));
+	});
+
+	it('ends at the library too when a backup lists the books (not the pin: nameFromRoot widens any start there)', () => {
+		// The common case, for doc/SYNC.md's sentence. With a `mihon:` key
+		// `nameFromRoot` widens the path over `<library>/Mihon/book` whatever it
+		// started from, so this case stays green under a wrong fallback; the case
+		// above is the one that pins it.
+		const { library, dirs, ids } = devicesBooks(
+			(dir) => `mihon:9:/${dir.split('/').pop()!.toLowerCase().replace(' ', '-')}`
+		);
+		const { seriesId, entryIds } = books.groupIntoSeries({ seriesIds: ids, name: 'Two Devices' });
+		const { path, files } = pathAndFiles(seriesId, entryIds);
+		expect(path).toBe(library);
+		expect(files).toEqual(dirs.map((d) => `${d}/Ch. 1.cbz`));
 	});
 });
 
