@@ -601,8 +601,11 @@ search and the open item are in the URL (`kind`, `series`, `lost`, `q`,
 
 - **ALL, QUOTES, PAGES, CLIPS** with their counts, **SERIES · ALL ↓**, and
   **NO WAY BACK** with its count while there is an orphan.
-- **Search** over quotes and notes, and series' names: the match in full ink,
-  weight 600, and `IN THE NOTE` when that is where it was.
+- **Search** over quotes and notes, and series' names, as titles are
+  compared (`pokemon` finds "Pokémon", `re zero` finds "Re:Zero"): the match
+  in full ink, weight 600, covering the words it was found in, accents and
+  punctuation included (`foldSplit`), and `IN THE NOTE` when that is where it
+  was.
 - **The open item**: beside the list (560px) where the sidebar is, from
   1024px with a fine pointer; the whole screen below that. A quote opens
   with its paragraph and the one before, dimmed, the marker drawn over the
@@ -1109,9 +1112,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
   ffprobe, the phone's share sheet).
 - `tests/highlights-domain.spec.ts`: every line and order the screens derive,
-  and the quotes' rules: the words of a chapter, the 32 each side, `reanchor`
-  against a naive search over every pair in a finite domain, spans, joins, the
-  word, the page's end, the bar's place.
+  the search's mark on a row (the quote or the note it was found in, through
+  the fold), and the quotes' rules: the words of a chapter, the 32 each side,
+  `reanchor` against a naive search over every pair in a finite domain, spans,
+  joins, the word, the page's end, the bar's place.
 - `tests/highlights-flow.e2e.ts`: MORE's row, the page, search, the open
   item, DELETE and UNDO, reveal, the series row, DELETE's line, the desktop's
   sidebar row and two panes, the row's absence at zero.

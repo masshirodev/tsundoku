@@ -10,9 +10,8 @@
 	import { navigating, page } from '$app/state';
 	import Band from '$lib/components/chrome/Band.svelte';
 	import Badge from '$lib/components/content/Badge.svelte';
-	import { clockWord, num } from '$lib/i18n/format';
+	import { clockWord, foldSplit, num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
-	import { splitMatch } from '$lib/library/search';
 	import {
 		byDay,
 		clock,
@@ -435,11 +434,11 @@
 										{#if h.state === 'detached'}<span class="tag d">{tag}</span>{/if}
 									</span>
 									{#if h.kind === 'quote'}
-										{@const s = splitMatch(h.quote, where === 'quote' ? f.q : '')}
+										{@const s = foldSplit(h.quote, where === 'quote' ? f.q : '')}
 										<span class="q clamp">{s.pre}<b class="match">{s.mid}</b>{s.post}</span>
 									{/if}
 									{#if h.note.trim()}
-										{@const s = splitMatch(h.note, where === 'note' ? f.q : '')}
+										{@const s = foldSplit(h.note, where === 'note' ? f.q : '')}
 										<span class="n">{s.pre}<b class="match">{s.mid}</b>{s.post}</span>
 									{/if}
 								</span>

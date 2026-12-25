@@ -11,6 +11,7 @@ import {
 	decimal,
 	durationWord,
 	foldFinds,
+	foldSplit,
 	monthWord,
 	num,
 	titleFold,
@@ -246,4 +247,192 @@ describe('a title’s fold', () => {
 		expect(foldFinds('Wait What', '!?')).toBe(false);
 		expect(foldFinds('Kaze no Tou', 'tsuki')).toBe(false);
 	});
+
+	// Where the match is marked: the mid of each cut, which keeps the text whole.
+	const mid = (text: string, needle: string) => {
+		const s = foldSplit(text, needle);
+		expect(s.pre + s.mid + s.post).toBe(text);
+		return s.mid;
+	};
+
+	it('marks what it finds in the original text, where folding changes the length', () => {
+		// A ligature folds to two letters, a mathematical letter from two code units to one.
+		expect(foldSplit('Sur ﬁsh, again', 'fish')).toEqual({
+			pre: 'Sur ',
+			mid: 'ﬁsh',
+			post: ', again'
+		});
+		expect(foldSplit('𝐀bc def', 'bc')).toEqual({ pre: '𝐀', mid: 'bc', post: ' def' });
+		// An accent typed apart folds to nothing, and stays with its letter.
+		expect(foldSplit('Cafe\u0301 au lait', 'cafe au')).toEqual({
+			pre: '',
+			mid: 'Cafe\u0301 au',
+			post: ' lait'
+		});
+		expect(mid('Cafe\u0301', 'fe')).toBe('fe\u0301');
+		expect(mid('ＡＢＣ　１２３', 'abc 1')).toBe('ＡＢＣ　１');
+		// One folded space stands for the whole run of punctuation it came from.
+		expect(foldSplit('Wait... what?', 'wait what')).toEqual({
+			pre: '',
+			mid: 'Wait... what',
+			post: '?'
+		});
+		expect(mid('“Re: :Zero”', 're zero')).toBe('Re: :Zero');
+	});
+
+	it('marks a kana with its voicing mark, and a Greek word by its own lower case', () => {
+		// か and U+3099 make が only folded together.
+		expect(mid('か\u3099っこう', 'が')).toBe('か\u3099');
+		expect(mid('か\u3099っこう', 'がっ')).toBe('か\u3099っ');
+		// ΟΔΟΣ lowers to οδος, with a final sigma, only as a whole word.
+		expect(foldSplit('Η ΟΔΟΣ ΜΑΣ', 'οδος')).toEqual({ pre: 'Η ', mid: 'ΟΔΟΣ', post: ' ΜΑΣ' });
+	});
+
+	it('marks after an İ, which lower case lengthens, on both paths', () => {
+		expect(foldSplit('İstanbul', 'stan')).toEqual({ pre: 'İ', mid: 'stan', post: 'bul' });
+		// A needle of punctuation is marked as typed, still in the original's place.
+		expect(foldSplit('İ!? then', '!?')).toEqual({ pre: 'İ', mid: '!?', post: ' then' });
+	});
+
+	it('marks the first match, as typed when the needle folds to nothing, and nothing else', () => {
+		expect(foldSplit('pokemon and Pokémon', 'pokémon')).toEqual({
+			pre: '',
+			mid: 'pokemon',
+			post: ' and Pokémon'
+		});
+		expect(foldSplit('Wait!? What!?', '!?')).toEqual({ pre: 'Wait', mid: '!?', post: ' What!?' });
+		expect(mid('Tea, then coffee', '  then  ')).toBe('then');
+		// Blank is no search, though foldFinds finds it everywhere.
+		expect(foldSplit('Tea', '  ')).toEqual({ pre: 'Tea', mid: '', post: '' });
+		expect(foldSplit('Tea', 'coffee')).toEqual({ pre: 'Tea', mid: '', post: '' });
+		expect(foldSplit('', 'a')).toEqual({ pre: '', mid: '', post: '' });
+	});
+
+	it('without Intl.Segmenter, a code point and its marks are one, and jamo mark nothing', () => {
+		const jamo = '\u1102\u1161\u11ab'; // ᄂ ᅡ ᆫ, which NFC makes 난
+		// With a segmenter, the three jamo are one cluster, and all three are marked.
+		expect(mid(jamo, '난')).toBe(jamo);
+		const real = Intl.Segmenter;
+		Reflect.deleteProperty(Intl, 'Segmenter');
+		try {
+			expect('Segmenter' in Intl).toBe(false);
+			expect(mid('Cafe\u0301 au lait', 'cafe')).toBe('Cafe\u0301');
+			expect(mid('か\u3099っこう', 'が')).toBe('か\u3099');
+			expect(mid('Sur ﬁsh', 'fish')).toBe('ﬁsh');
+			expect(mid('İ!? then', '!?')).toBe('!?');
+			// Jamo are letters, not marks: folded apart they don't compose, the
+			// lengths differ, and nothing is marked rather than the wrong letters.
+			expect(mid(jamo, '난')).toBe('');
+			expect(foldFinds(jamo, '난')).toBe(true);
+		} finally {
+			Object.defineProperty(Intl, 'Segmenter', {
+				value: real,
+				writable: true,
+				configurable: true
+			});
+		}
+		expect(mid(jamo, '난')).toBe(jamo);
+	});
+
+	// The rule against a naive model of it, over a finite domain, all of it.
+	// The alphabet is the fold's traps: case, a composed and an apart accent, a
+	// ligature, İ, Σ, a kana and its voicing mark, an apostrophe, punctuation
+	// and a space. Every text of up to three of them (1,885), and every text of
+	// four from the six that make runs and sigmas (1,296), against every needle
+	// of up to two that is not blank (154): 489,874 pairs, about 3 s. The whole
+	// four-letter domain (3,483,634 pairs, 33 s) was run once by hand and found
+	// nothing this case does not: 18,393 differences, every one a final sigma.
+	//
+	// The model takes, over cluster boundaries, the earliest end at which some
+	// slice is found by foldFinds, then the latest start. It differs from
+	// foldSplit only where a slice folded alone lowers a Σ differently than the
+	// whole text does (Unicode's Final_Sigma, the one lower case JavaScript
+	// takes from context): "aΣ" does not find "Σ" (its fold is "aς"), while the
+	// slice "Σ" alone does; in "ΣΣΣ" ("σσς") "ΣΣ" ("σς") is found at the second
+	// letter, while the slice of the first two alone also folds to "σς". The
+	// mark follows foldFinds over the whole text, as the row's search does.
+	const TRAPS = ['a', 'A', 'é', 'e\u0301', 'ﬁ', 'İ', 'Σ', 'か', '\u3099', '’', ':', ' '];
+	const RUNS = ['a', 'Σ', 'e\u0301', '’', ':', ' '];
+	const strings = (letters: string[], upTo: number, from = 0): string[] => {
+		const out: string[] = from === 0 ? [''] : [];
+		for (let k = 1, layer = ['']; k <= upTo; k++) {
+			layer = layer.flatMap((t) => letters.map((l) => t + l));
+			if (k >= from) out.push(...layer);
+		}
+		return out;
+	};
+	const texts = [...strings(TRAPS, 3), ...strings(RUNS, 4, 4)];
+	const needles = strings(TRAPS, 2).filter((n) => n.trim() !== '');
+	const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+	const bounds = (t: string) => [
+		0,
+		...[...graphemes.segment(t)].map((g) => g.index + g.segment.length)
+	];
+	const finalSigma = (t: string, i: number) =>
+		/\p{Cased}\p{Case_Ignorable}*$/u.test(t.slice(0, i)) &&
+		!/^\p{Case_Ignorable}*\p{Cased}/u.test(t.slice(i + 1));
+	/** A Σ in text[s, e) that lowers one way in the slice and another in the text. */
+	const sigmaMoves = (t: string, s: number, e: number) =>
+		[...t.slice(s, e)].some(
+			(c, i) => c === 'Σ' && finalSigma(t, s + i) !== finalSigma(t.slice(s, e), i)
+		);
+
+	it('agrees with a naive model on every pair, but where a slice lowers a Σ otherwise', () => {
+		let ran = 0;
+		let sigma = 0;
+		const wrong: string[] = [];
+		for (const needle of needles) {
+			const memo = new Map<string, boolean>();
+			const finds = (t: string) => memo.get(t) ?? memo.set(t, foldFinds(t, needle)).get(t)!;
+			for (const text of texts) {
+				ran++;
+				const { pre, mid, post } = foldSplit(text, needle);
+				const b = bounds(text);
+				const at = `${JSON.stringify(text)} / ${JSON.stringify(needle)}`;
+				if (pre + mid + post !== text) wrong.push(`not whole: ${at}`);
+				if ((mid !== '') !== finds(text)) wrong.push(`marked ≠ found: ${at}`);
+				if (mid !== '' && !foldFinds(mid, needle)) wrong.push(`mark not found: ${at}`);
+				if (mid !== '' && !(b.includes(pre.length) && b.includes(pre.length + mid.length)))
+					wrong.push(`mark cuts a cluster: ${at}`);
+				let span: [number, number] | null = null;
+				find: for (let j = 1; j < b.length; j++)
+					for (let i = j - 1; i >= 0; i--)
+						if (finds(text.slice(b[i], b[j]))) {
+							span = [b[i], b[j]];
+							break find;
+						}
+				const same = span
+					? pre.length === span[0] && pre.length + mid.length === span[1]
+					: mid === '';
+				if (same) continue;
+				if (span && sigmaMoves(text, span[0], span[1])) sigma++;
+				else wrong.push(`≠ model (${span}): ${at} marked ${JSON.stringify(mid)}`);
+			}
+		}
+		expect(wrong).toEqual([]);
+		expect(ran).toBeGreaterThan(450_000);
+		console.info(`foldSplit differential: ${ran} pairs, ${sigma} final-sigma differences`);
+	}, 30_000);
+
+	it('marks as the segmenter does without it, over the same alphabet', () => {
+		// Each of the alphabet's clusters is a code point and its marks, so the
+		// fallback must cut every text as Intl.Segmenter does.
+		const short = strings(TRAPS, 3);
+		const cuts = () =>
+			short.map((t) =>
+				needles.map((n) => {
+					const s = foldSplit(t, n);
+					return `${s.pre.length}+${s.mid.length}`;
+				})
+			);
+		const withIt = cuts();
+		const real = Intl.Segmenter;
+		Reflect.deleteProperty(Intl, 'Segmenter');
+		try {
+			expect('Segmenter' in Intl).toBe(false);
+			expect(cuts()).toEqual(withIt);
+		} finally {
+			Object.defineProperty(Intl, 'Segmenter', { value: real, writable: true, configurable: true });
+		}
+	}, 30_000);
 });

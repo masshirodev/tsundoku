@@ -164,14 +164,19 @@ export function dayKey(at: Date | number): string {
  * `src/lib/reader/start-band.ts`, which folds a chapter heading.
  */
 export function titleFold(t: string): string {
+	return folded(t)
+		.replace(/[^\p{L}\p{N}]+/gu, ' ')
+		.trim();
+}
+
+/** `titleFold` before its punctuation and spacing go: what `foldSplit` folds cluster by cluster. */
+function folded(t: string): string {
 	return t
 		.normalize('NFKD')
 		.replace(/[\u0300-\u036f]/g, '')
 		.normalize('NFC')
 		.toLowerCase()
-		.replace(/[’‘'`´]/g, '')
-		.replace(/[^\p{L}\p{N}]+/gu, ' ')
-		.trim();
+		.replace(/[’‘'`´]/g, '');
 }
 
 /**
@@ -183,4 +188,90 @@ export function foldFinds(text: string, needle: string): boolean {
 	const n = titleFold(needle);
 	if (n === '') return text.toLowerCase().includes(needle.trim().toLowerCase());
 	return titleFold(text).includes(n);
+}
+
+/** A text cut around its mark: `pre`, the marked `mid`, `post`, as `splitMatch` cuts a title. */
+export type Split = { pre: string; mid: string; post: string };
+
+const WORDY = /[\p{L}\p{N}]/u;
+
+let graphemes: Intl.Segmenter | undefined;
+
+/**
+ * The text's grapheme clusters, each with where it starts and ends. Without
+ * `Intl.Segmenter`, a code point and the marks after it are one: that keeps a
+ * letter with its accent and a kana with its voicing mark, and what it misses
+ * (Hangul jamo, which are letters) `foldSplit`'s length check catches.
+ */
+function clusters(t: string): { s: number; e: number; c: string }[] {
+	const out: { s: number; e: number; c: string }[] = [];
+	if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+		// One segmenter for every row: making one costs more than the fold.
+		graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+		for (const g of graphemes.segment(t))
+			out.push({ s: g.index, e: g.index + g.segment.length, c: g.segment });
+		return out;
+	}
+	for (const m of t.matchAll(/\P{M}\p{M}*|\p{M}+/gsu))
+		out.push({ s: m.index, e: m.index + m[0].length, c: m[0] });
+	return out;
+}
+
+/**
+ * Where in `text` `foldFinds` finds `needle`, cut out to be marked: the
+ * first match, from the first cluster it touches to the last, accents and
+ * punctuation inside it included, so "pokemon" marks "Pokémon", "dukes"
+ * marks "Duke’s" and "re zero" marks "Re:Zero". A needle that folds to
+ * nothing is marked as typed, as `foldFinds` looks for it; a blank one marks
+ * nothing.
+ *
+ * The match is found in the text folded whole (`titleFold`, or lower case),
+ * as `foldFinds` finds it, because a fold depends on context (a Greek final
+ * sigma). The text is also folded cluster by cluster, never code point by
+ * code point (か and its voicing mark make が only together), so each folded
+ * character knows the original range it came from: folded positions are not
+ * original ones (ﬁ folds to two letters, 𝐀 from two code units to one, an
+ * apart accent to nothing). When the two folds differ in length, nothing is
+ * marked: no mark is better than a wrong one. `splitMatch`
+ * (library/search.ts) is the mark of a search by case alone, /search's.
+ */
+export function foldSplit(text: string, needle: string): Split {
+	const typed = needle.trim();
+	if (typed === '') return { pre: text, mid: '', post: '' };
+	const n = titleFold(typed);
+	// Each code unit of the cluster-by-cluster fold, and the range it came from.
+	let out = '';
+	const from: [number, number][] = [];
+	if (n === '') {
+		for (const { s, e, c } of clusters(text)) {
+			const low = c.toLowerCase();
+			out += low;
+			for (let i = 0; i < low.length; i++) from.push([s, e]);
+		}
+	} else {
+		// A run of anything but letters and numbers is one space, as in titleFold,
+		// standing for the whole run; at either end it goes, as trim() does.
+		let gap: [number, number] | null = null;
+		for (const { s, e, c } of clusters(text))
+			for (const ch of folded(c)) {
+				if (!WORDY.test(ch)) {
+					gap = gap ? [gap[0], e] : [s, e];
+					continue;
+				}
+				if (gap && out !== '') {
+					out += ' ';
+					from.push(gap);
+				}
+				gap = null;
+				out += ch;
+				for (let i = 0; i < ch.length; i++) from.push([s, e]);
+			}
+	}
+	const whole = n === '' ? text.toLowerCase() : titleFold(text);
+	const q = n === '' ? typed.toLowerCase() : n;
+	const at = out.length === whole.length ? whole.indexOf(q) : -1;
+	if (at < 0) return { pre: text, mid: '', post: '' };
+	const start = from[at][0];
+	const end = from[at + q.length - 1][1];
+	return { pre: text.slice(0, start), mid: text.slice(start, end), post: text.slice(end) };
 }

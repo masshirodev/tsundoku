@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { foldSplit } from '$lib/i18n/format';
 import { isVerticalBook } from '$lib/reader/text';
 import {
 	atPageEnd,
@@ -397,6 +398,62 @@ describe('the page’s orders, filters and search', () => {
 		expect(foundIn(page({ quote: 'lamp' }), 'lamp')).toBeNull();
 		const list = [q, n, s, none];
 		expect(filterHighlights(list, { ...NO_FILTER, q: 'lamp' })).toEqual([q, n, s]);
+	});
+
+	// The rows' marks as the page draws them: the text `foundIn` named is
+	// marked, the other is not.
+	const marks = (x: Highlight, q: string) => {
+		const where = foundIn(x, q);
+		return {
+			where,
+			quote: foldSplit(x.quote, where === 'quote' ? q : ''),
+			note: foldSplit(x.note, where === 'note' ? q : '')
+		};
+	};
+
+	it('marks the words it found through the fold, accents and punctuation included', () => {
+		const poke = marks(h({ quote: 'Pokémon are everywhere here' }), 'pokemon');
+		expect(poke.where).toBe('quote');
+		expect(poke.quote).toEqual({ pre: '', mid: 'Pokémon', post: ' are everywhere here' });
+		expect(marks(h({ quote: 'Café au lait, again.' }), 'cafe au').quote).toEqual({
+			pre: '',
+			mid: 'Café au',
+			post: ' lait, again.'
+		});
+		expect(marks(h({ quote: 'She said Re:Zero twice' }), 're zero').quote.mid).toBe('Re:Zero');
+		expect(marks(h({ quote: 'The Duke’s second letter' }), 'dukes').quote).toEqual({
+			pre: 'The ',
+			mid: 'Duke’s',
+			post: ' second letter'
+		});
+		// A letter typed with its accent apart: both of its code units are marked.
+		const apart = 'A fiance\u0301 at the door';
+		expect(marks(h({ quote: apart }), 'fiance').quote).toEqual({
+			pre: 'A ',
+			mid: 'fiance\u0301',
+			post: ' at the door'
+		});
+	});
+
+	it('marks the note it found in, and leaves the quote it did not', () => {
+		const sp = marks(clip({ note: 'Night in São Paulo, late' }), 'sao paulo');
+		expect(sp.where).toBe('note');
+		expect(sp.note).toEqual({ pre: 'Night in ', mid: 'São Paulo', post: ', late' });
+		const both = marks(h({ quote: 'A quiet harbour', note: 'São Paulo again' }), 'sao paulo');
+		expect(both.where).toBe('note');
+		expect(both.quote).toEqual({ pre: 'A quiet harbour', mid: '', post: '' });
+		expect(both.note.mid).toBe('São Paulo');
+	});
+
+	it('marks a needle of punctuation as typed, and nothing where nothing was found', () => {
+		expect(marks(h({ quote: 'Wait!? What now' }), '!?').quote).toEqual({
+			pre: 'Wait',
+			mid: '!?',
+			post: ' What now'
+		});
+		const none = marks(h({ quote: 'Café au lait, again.' }), 'tea');
+		expect(none.where).toBeNull();
+		expect(none.quote).toEqual({ pre: 'Café au lait, again.', mid: '', post: '' });
 	});
 
 	it('finds without the accents, both ways, as titles are compared', () => {
