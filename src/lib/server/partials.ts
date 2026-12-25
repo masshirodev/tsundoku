@@ -105,7 +105,7 @@ export function places(db: Database.Database = getDb()): Place[] {
 		),
 		place('books.ts: a season’s cover', join(covers, 'seasons'), false, true),
 		// Its `.partial` is a folder of pages, taken whole.
-		place('rar.ts: an unpacked comic', join(covers, 'comics'), false, true),
+		place('archive/cache.ts: an unpacked comic', join(covers, 'comics'), false, true),
 		place('series-covers.ts: a picture chosen as a cover', coverPicturesArea()),
 		place('backup.ts: a snapshot', d.backups),
 		place('engine/extensions.ts: an extension', d.engineStore),

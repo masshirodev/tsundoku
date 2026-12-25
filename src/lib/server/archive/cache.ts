@@ -1,0 +1,168 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
+import { dataPaths } from '../data-dirs.ts';
+import { join } from '../fspath.ts';
+
+/**
+ * Where a comic that is not a ZIP is read from: its pages unpacked once, to a
+ * cache, and read from there as a folder (doc/IMPORT-FORMATS.md, "Loose
+ * comics"). A RAR has no small reader and a solid one can't give its tenth
+ * page without the nine before it; a 7z is the same. Whatever unpacks it
+ * (bsdtar on a computer, rar.ts; the WebAssembly decoder, libarchive.ts) only
+ * writes the pages into a folder it is handed; the rest is here, once:
+ *
+ * - A page is written under a number. No name of the archive's ever reaches
+ *   the disk: not `..`, not an absolute one, not a link.
+ * - A comic has a limit of pages and of bytes, counted on what is written, and
+ *   one run has a limit of time.
+ * - Pages are unpacked into a folder of their own and it is renamed when
+ *   whole, so a run that was stopped leaves nothing that looks like a comic.
+ * - One unpacks at a time: a scan's covers never unpack beside the comic
+ *   being opened.
+ */
+
+/** Why a comic can't be read, said to the reader as it is (pages/index.ts). */
+export type Refusal = 'broken' | 'locked' | 'large' | 'tool' | 'pdf' | 'pictures';
+
+export class ComicError extends Error {
+	readonly why: Refusal;
+	constructor(message: string, why: Refusal = 'broken') {
+		super(message);
+		this.why = why;
+	}
+}
+
+export const LIMITS = {
+	pages: 5000,
+	/** Of one comic, unpacked. */
+	bytes: 2 * 1024 ** 3,
+	/** Of one run of whatever unpacks it. */
+	ms: 5 * 60_000,
+	/** Of every comic kept unpacked: the ones opened longest ago go first. */
+	cache: 4 * 1024 ** 3
+};
+
+const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;
+export const comicCache = () => join(dataPaths().covers, 'comics');
+
+export const natural = (a: string, b: string) =>
+	a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
+/** A member that is a page: a picture, outside a Mac's resource forks. */
+export const isPage = (name: string) => IMAGE.test(name) && !/(^|\/)__MACOSX\//.test(name);
+/** A member that is the comic's ComicInfo.xml, at its top. */
+export const isComicInfo = (name: string) => name.toLowerCase() === 'comicinfo.xml';
+
+/** Kept beside the pages when the archive had one, so a rescan reads it from the cache too. */
+const INFO = 'comicinfo.xml';
+/** The pages of an unpacked comic: `00001.png`, … and nothing else of the folder. */
+const PAGE_FILE = /^\d+\.[a-z0-9]+$/;
+
+/**
+ * What unpacks one archive: its pages written into `dir` as `0`, `1`, … in
+ * the archive's order, their names in the archive returned in that order, and
+ * its ComicInfo.xml written as `comicinfo.xml` if it reads one. Any way it
+ * fails is a `ComicError`.
+ */
+export type Unpack = (path: string, dir: string) => Promise<string[]>;
+
+const files = async (dir: string): Promise<string[]> =>
+	(await readdir(dir)).filter((f) => PAGE_FILE.test(f)).sort();
+
+/** The comic's folder in the cache: its path, size and date, so another file under the name is another folder. */
+export async function cacheDir(path: string): Promise<{ key: string; dir: string }> {
+	const s = await stat(path);
+	const key = createHash('sha1')
+		.update(`${path}\0${s.size}\0${Math.round(s.mtimeMs)}`)
+		.digest('hex')
+		.slice(0, 20);
+	return { key, dir: join(comicCache(), key) };
+}
+
+/** One at a time: a scan's covers never unpack beside the comic being opened. */
+let turn: Promise<unknown> = Promise.resolve();
+const opening = new Map<string, Promise<{ dir: string; files: string[] }>>();
+
+/** Runs `job` after every unpack before it, whichever decoder it is. */
+export function inTurn<T>(job: () => Promise<T>): Promise<T> {
+	const run = turn.then(job);
+	turn = run.catch(() => {});
+	return run;
+}
+
+/** The comic's pages, unpacked by `unpack`: a folder and its files in reading order. */
+export async function unpacked(
+	path: string,
+	unpack: Unpack
+): Promise<{ dir: string; files: string[] }> {
+	const { key, dir } = await cacheDir(path);
+	try {
+		const held = await files(dir);
+		// When it was last opened, which is what the cache forgets by.
+		await utimes(dir, new Date(), new Date()).catch(() => {});
+		return { dir, files: held };
+	} catch {
+		// Not unpacked, or forgotten since.
+	}
+	const busy = opening.get(key);
+	if (busy) return busy;
+	const job = inTurn(async () => {
+		const partial = join(comicCache(), `${key}.${process.pid}.partial`);
+		await rm(partial, { recursive: true, force: true });
+		await mkdir(partial, { recursive: true });
+		try {
+			const names = await unpack(path, partial);
+			const order = names.map((name, i) => ({ name, i })).sort((a, b) => natural(a.name, b.name));
+			for (const [at, o] of order.entries())
+				await rename(
+					join(partial, String(o.i)),
+					join(
+						partial,
+						`${String(at + 1).padStart(5, '0')}.${/[a-z0-9]+$/i.exec(o.name)![0].toLowerCase()}`
+					)
+				);
+			await rm(dir, { recursive: true, force: true });
+			await rename(partial, dir);
+		} catch (e) {
+			await rm(partial, { recursive: true, force: true });
+			throw e;
+		}
+		await forget(key).catch(() => {});
+		return { dir, files: await files(dir) };
+	});
+	opening.set(key, job);
+	try {
+		return await job;
+	} finally {
+		opening.delete(key);
+	}
+}
+
+/** The ComicInfo.xml an unpack kept beside the pages, or null. */
+export async function keptInfo(dir: string): Promise<string | null> {
+	try {
+		return await readFile(join(dir, INFO), 'utf8');
+	} catch {
+		return null;
+	}
+}
+
+/** Where an unpack writes the ComicInfo.xml it read (`Unpack`). */
+export const infoPath = (dir: string) => join(dir, INFO);
+
+/** Keeps the cache under its limit, `but` aside: the comics opened longest ago go, and what a stopped run left. */
+export async function forget(but: string): Promise<void> {
+	const held: { path: string; at: number; bytes: number; whole: boolean }[] = [];
+	for (const name of await readdir(comicCache())) {
+		const path = join(comicCache(), name);
+		let bytes = 0;
+		for (const f of await readdir(path)) bytes += (await stat(join(path, f))).size;
+		held.push({ path, at: (await stat(path)).mtimeMs, bytes, whole: !name.endsWith('.partial') });
+	}
+	let total = held.reduce((n, h) => n + h.bytes, 0);
+	for (const h of held.sort((a, b) => a.at - b.at)) {
+		if (h.path.endsWith(but)) continue;
+		if (h.whole ? total <= LIMITS.cache : Date.now() - h.at < 60 * 60_000) continue;
+		await rm(h.path, { recursive: true, force: true });
+		total -= h.bytes;
+	}
+}

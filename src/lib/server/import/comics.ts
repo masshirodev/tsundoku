@@ -4,7 +4,8 @@ import { join, relative } from '../fspath.ts';
 import { parseComicInfo, type ComicInfo } from '../../import/comicinfo.ts';
 import { formatNumber, kindOf, positions } from '../../import/mihon-plan.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
-import { countPages, isRar } from '../rar.ts';
+import { formatOf, HEAD_BYTES } from '../archive/format.ts';
+import { countPages } from '../rar.ts';
 import { listZip, pageMembers, readMember } from '../zip.ts';
 
 /**
@@ -47,9 +48,10 @@ export async function comicBytes(root: string): Promise<number> {
 async function readComic(path: string): Promise<{ pages: number; info: ComicInfo | null }> {
 	const fh = await open(path, 'r');
 	try {
-		const head = Buffer.alloc(8);
-		await fh.read(head, 0, 8, 0);
-		if (isRar(head)) return { pages: await countPages(path), info: null };
+		const head = Buffer.alloc(HEAD_BYTES);
+		const { bytesRead } = await fh.read(head, 0, HEAD_BYTES, 0);
+		if (formatOf(head.subarray(0, bytesRead)) === 'rar')
+			return { pages: await countPages(path), info: null };
 		const members = await listZip(fh, (await fh.stat()).size);
 		const xml = members.find((m) => m.name.toLowerCase() === 'comicinfo.xml');
 		return {

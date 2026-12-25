@@ -5,7 +5,9 @@ import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { listZip, pageMembers, readMember, type ZipMember } from '../zip.ts';
 import { imageSize, imageType } from './image-size.ts';
-import { ComicError, isRar, unpacked } from '../rar.ts';
+import { ComicError } from '../archive/cache.ts';
+import { formatOfFile } from '../archive/format.ts';
+import { unpacked } from '../rar.ts';
 import { SAMPLE_PREFIX, samplePage, sampleSize } from './sample.ts';
 
 /**
@@ -15,8 +17,9 @@ import { SAMPLE_PREFIX, samplePage, sampleSize } from './sample.ts';
  * - `entry_pages` rows: a folder of loose images in a stored order (Hentoid,
  *   where one folder can hold several entries);
  * - a ZIP (`.cbz`, `.zip`): its images, in Mihon's natural order;
- * - a RAR (`.cbr`): unpacked once to a cache and read as a folder (rar.ts). Either
- *   one is told by how the file starts, whichever of those it is called;
+ * - a RAR (`.cbr`): unpacked once to a cache and read as a folder (archive/cache.ts).
+ *   Either one is told by how the file starts, whichever of those it is called
+ *   (archive/format.ts);
  * - a folder: its images, naturally sorted (Mihon without "save as CBZ");
  * - a `sample:` series: generated pages for the seed library.
  *
@@ -82,7 +85,7 @@ async function sourceOf(e: EntryRow): Promise<Source | null> {
 			if (!/\.(cbz|zip|cbr)$/i.test(base)) return null;
 			// What it is and not what it's called, as the import counted it: plenty of
 			// files called CBR are a ZIP, and some called CBZ are a RAR.
-			if (!isRar(await headBytes(base, 8))) return { kind: 'zip', path: base };
+			if ((await formatOfFile(base)) !== 'rar') return { kind: 'zip', path: base };
 			return { kind: 'folder', ...(await unpacked(base)), of: base };
 		}
 		const files = (await readdir(base)).filter((f) => IMAGE.test(f)).sort(natural);
