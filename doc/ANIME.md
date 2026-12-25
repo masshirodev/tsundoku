@@ -1649,7 +1649,11 @@ pure parts in `src/lib/library/anime-files.ts`).
       track (OFF or a text track stops it). Where no choice was made, the
       device's language, else the first track, is on, among the text
       tracks only (`drawn`, the start effect's `holds.burns`): an open
-      never starts an encode nobody asked for. The cost: a file whose only
+      never starts an encode nobody asked for. Where the device's language
+      is read as a track that is pictures (an English device, `EN` drawn
+      beside a text `EN-2`), its own language's text track is on, even
+      after another language's (`ES`, `EN`, `EN-2` opens on `EN-2`); the
+      first text track only where none is in that language. The cost: a file whose only
       subtitles are pictures opens with subtitles off until one is picked.
       A pick is kept for the series and as the last choice on any anime
       (`choose`), so only the first open of such a series costs the press.

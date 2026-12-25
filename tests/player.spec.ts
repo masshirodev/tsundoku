@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { overwriteGetLocale } from '../src/lib/paraglide/runtime.js';
 import { nearFrame } from '../src/routes/read/[entry]/seek-preview';
+import { matchLang } from '../src/lib/library/streams';
 import {
 	spriteTile,
 	cleanVolume,
@@ -372,6 +373,35 @@ describe('the tracks an anime starts on', () => {
 		expect(startTracks({ ...pictures, ...none, device: 'EN', drawn: ['EN', 'EN-2'] }).subs).toBe(
 			null
 		);
+	});
+
+	it('passes over a track that is pictures to a text track in the device’s language, wherever it is in the list', () => {
+		const rows: [string[], string, string | undefined, string | null][] = [
+			// Another language's text track first: the device's own text track still wins.
+			[['ES', 'EN', 'EN-2'], 'EN', 'EN', 'EN-2'],
+			[['EN', 'PT', 'PT-2'], 'PT', 'PT', 'PT-2'],
+			// No text track in the device's language: the first text track.
+			[['ES', 'EN', 'EN-2'], 'EN', 'FR', 'ES'],
+			[['EN', 'PT', 'PT-2'], 'PT', 'FR', 'EN'],
+			[['ES', 'EN', 'EN-2'], 'EN', undefined, 'ES']
+		];
+		for (const [subs, drawn, device, want] of rows)
+			expect(
+				startTracks({ audio: ['JA'], subs, ...none, device, drawn: [drawn] }).subs,
+				`${subs} drawn ${drawn} device ${device}`
+			).toBe(want);
+		// The device's code as the player works it out, over every track (`matchLang`).
+		for (const [nav, subs, want] of [
+			['en-US', ['ES', 'EN', 'EN-2'], 'EN-2'],
+			['pt-BR', ['EN', 'PT', 'PT-2'], 'PT-2']
+		] as const) {
+			const device = matchLang(nav, [...subs]);
+			expect(device, nav).toBe(subs[1]);
+			expect(
+				startTracks({ audio: ['JA'], subs: [...subs], ...none, device, drawn: [subs[1]] }).subs,
+				nav
+			).toBe(want);
+		}
 	});
 
 	it('lands on a subtitle track that is pictures when the series, SETTINGS or the last choice names it', () => {

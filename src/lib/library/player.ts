@@ -1,6 +1,6 @@
 import { clock, isWatchedAt } from './anime.ts';
 import { formatNumber } from './series.ts';
-import type { HostFailure } from './streams.ts';
+import { matchLang, type HostFailure } from './streams.ts';
 import { m as say } from '../paraglide/messages.js';
 import { num } from '../i18n/format.ts';
 
@@ -725,7 +725,8 @@ export type TrackChoice = { audio?: string; subs?: string | null };
  * shows (doc/ANIME.md, "A subtitle track drawn as pictures"). A choice made
  * may land on one, as it was made; the default never does, so a file opens
  * on its text tracks, or with subtitles off, rather than on an encode no one
- * asked for.
+ * asked for. Where the device's language names a track that is pictures, a
+ * text track in that language comes before the first offered.
  */
 export function startTracks(o: {
 	audio: string[];
@@ -746,7 +747,12 @@ export function startTracks(o: {
 		chain.map((c) => c.subs)
 	);
 	const text = o.subs.filter((l) => !o.drawn?.includes(l));
-	const subs = chosen !== undefined ? chosen : preferredLang(text, [o.device]);
+	// The device's language may be read as a track that is pictures (`EN`
+	// beside `EN-2`): then a text track of that language, before the list's
+	// first, which may be another language's.
+	const same =
+		o.device !== undefined && o.drawn?.includes(o.device) ? matchLang(o.device, text) : undefined;
+	const subs = chosen !== undefined ? chosen : (preferredLang(text, [o.device]) ?? same);
 	return {
 		audio: audio ?? null,
 		subs: subs === undefined ? (text[0] ?? null) : subs
