@@ -688,15 +688,15 @@
 		return d;
 	}
 	/**
-	 * The one rule, as everything here asks it: the copies allowed now, this
-	 * device's answers, and a subtitle track that is pictures chosen, drawn
-	 * into a converted copy (doc/ANIME.md, "A subtitle track drawn as pictures").
-	 */
-	/**
 	 * What this browser cannot play of the kept file on, where nothing can make
 	 * a copy (a tab): said in the band over the picture (`cannotPlay`).
 	 */
 	const cannot = $derived(quality ? cannotPlay(quality, decodesOf(quality)) : null);
+	/**
+	 * The one rule, as everything here asks it: the copies allowed now, this
+	 * device's answers, and a subtitle track that is pictures chosen, drawn
+	 * into a converted copy (doc/ANIME.md, "A subtitle track drawn as pictures").
+	 */
 	const playsNow = (q: Quality) =>
 		whatPlays(q, audioLang, !offline.serverOut && !copyRefused, decodesOf(q), burnOf(q, subLang));
 	/**
@@ -3512,7 +3512,9 @@
 		{#if !offline.online}
 			<div class="offband">
 				<div>{m.reader_image_offline()}</div>
-				<!-- A tab and the phone keep no episode: what plays on is what has loaded. -->
+				<!-- In a tab, an episode the tab kept plays whole, from its own copy, and
+				     a stream plays on from what has loaded; THIS PHONE keeps no episode,
+				     so what has loaded is all that plays there. -->
 				<div class="mut">
 					{__WEB_EDITION__ ? m.words_loaded_plays() : m.player_screen_cached_plays()}
 				</div>

@@ -1072,10 +1072,11 @@ export function autoQualities<Q extends { picture?: number }>(
 /**
  * What plays for a quality and the audio track chosen: the address to
  * attach, whether hls.js plays it, the track heard, which the bar's label
- * and the AUDIO row name, and [encoded] for a copy whose picture is
- * converted (its height), which is slower to come than one copied. `playsAs`
- * without its verdict: the one rule, which `attach`, a track switch, a
- * subtitle track that is pictures chosen ([burn]) and the label all ask.
+ * names and the AUDIO row lights where it offers it (`tracksOffered`), and
+ * [encoded] for a copy whose picture is converted (its height), which is
+ * slower to come than one copied. `playsAs` without its verdict: the one
+ * rule, which `attach`, a track switch, a subtitle track that is pictures
+ * chosen ([burn]) and the label all ask.
  */
 export function whatPlays(
 	q: Parameters<typeof playsAs>[0],
