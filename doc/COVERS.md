@@ -202,13 +202,49 @@ to run.
   so such a cover timed out at ADD, and a timeout is the site's, so it cost the
   week. Its `cover_failed_at` is the second ADD began, because a pass takes its
   time before it asks. The engine's address now gets the route's minute.
-- **A token the engine forgot, which retrying can't fix.** The engine keeps its
-  tokens in memory, and after a restart an old `/image/` address answers 404
-  ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "Limits"). Nothing asks the
-  source for the poster again on its own, so the stored address stays dead,
-  and the tries after ADD all fail. If the log says `answered 404` for
-  `127.0.0.1:<engine port>`, this is the cause. Choosing a cover by hand, or a
-  link's cover, stands in meanwhile.
+- **A token the engine forgot, which asking the same address again can't fix.**
+  The engine keeps its tokens in memory, and after a restart an old `/image/`
+  address answers 404 ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "Limits").
+  So a pass that may ask the site, given a 404 from one of the engine's own
+  `/image/` addresses (`engineImageToken`; a site's own `/image/` path is the
+  site's, and so is its 404), asks the series' source for its poster again
+  (`askedAgain` in `src/lib/server/covers.ts`, `animeCoverAgain` in
+  `engine/anime-source.ts`): the source's details, by the url in the series'
+  `aniyomi:` key as FOLLOW asks it, made into an address as ADD makes one.
+  Asking registers the poster in the engine again, and the engine makes a
+  poster's token from the source, the title and the poster's own address
+  (`registerPoster` in tsundoku-engine's `MihonImageProxy.kt`, read at
+  `7933d34`), so most often the answer is the same address, alive again. A
+  title or poster the source changed meanwhile gives a new address, written
+  over the old (only while the old is still there, so a choice or an edit
+  meanwhile stands). Either way the row is read again, and the same pass makes
+  the cover under that address's key. The log names the engine by its host
+  only, as before: `127.0.0.1:<engine port> answered 404`, then
+  `forgot its picture;` and `its source gave it again`, `gave a new one`,
+  `gave none` or `failed: <error>`. The same holds when the engine dropped a
+  token for room (it keeps 4,096) without a restart.
+  - **Once a pass.** An address that answers 404 again is a failure, as any
+    other; a new one is kept, since the old one is dead for certain, and the
+    week starts. Nothing loops: the next ask is the next pass's.
+  - **A source that can't be asked** (the engine down, the extension gone, the
+    source no longer listing it, or no poster in its answer) leaves the old
+    address, and costs the week, as the 404 did before: the ask reached the
+    engine and its source, and asking sooner meets the same answer.
+  - **Only where a fetch was due.** A series whose thumbnail is fresh never asks
+    its address, dead or not, so nothing else rewrites it: FOLLOW fetches the
+    details every check, but a rewrite there would make every fresh thumbnail
+    stale, a fetch for each series.
+  - **A series whose 404 already set the week** waits it out before a pass asks
+    again; a new series' tries after ADD pass the week, and those ask again.
+  - **A merged show** asks by its row's key, its first season's. After its first
+    season is taken out the row's key is the next season's
+    ([`WORKS.md`](WORKS.md)), so the show takes the new first season's poster:
+    "the show keeps its first season's" (below) allows that.
+  - **A manga added from BROWSE** stores the same token form and dies the same
+    way; it is not asked again ("Limits").
+  - **The COVER chooser's source option** reads the stored address and never
+    asks again (a site is never asked while a screen waits): on a dead token it
+    shows nothing until a pass has asked the source again.
 
 ## Page thumbnails
 
@@ -432,8 +468,12 @@ what they're about.
   out its week from the last failure, as before they existed. A column would
   keep them, but `series.added_at` can't tell a series just added from an
   import's old date.
-- **An engine's forgotten token is not asked for again** ("Why an anime's cover
-  can fail"): the source is not asked for a new address.
+- **A manga's forgotten engine token is not asked for again** ("Why an anime's
+  cover can fail"): an anime's is. A manga's key drops the memo some sources
+  need to answer (`splitMemo`), and the address a manga's refresh asks with is
+  `engine_series.engine_url`, which keeps it (`resolveSeries`): asking by the
+  key would fail exactly those sources, so it waits for a change of its own. A
+  chosen cover, or a link's, stands in meanwhile.
 
 ## On older browsers
 
