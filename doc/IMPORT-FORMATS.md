@@ -256,6 +256,14 @@ read as a CBZ's is.
 - **It shares the server's one thread**, which answers every screen, so it
   decodes a megabyte at a time and gives the thread back whenever a slice has
   run 20 ms.
+- **In a tab and on THIS PHONE, each page goes to a file of its own** in the
+  browser's storage, written through a file handle (`writeWhole`,
+  `src/lib/server/archive/cache.ts`), never `writeFile`, which there puts a
+  file's bytes in a row of a SQLite table, written on the server worker's one
+  thread. Measured in Chromium on a 7z of 230 MB of pages: 156 s to scan, one
+  request held 138 s, through `writeFile`; 4.5 s, no request held past 0.34 s,
+  through a handle. A CBR's pages and a PDF's drawn ones are written the same
+  way.
 - **Refused, and why:** one cut short or damaged (a 7z cut short loses its
   header, which is at its end), one locked with a password (none is asked),
   one past a limit. The scan counts it as failed, opening it says why with the

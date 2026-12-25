@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
 import { dataPaths } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
 
@@ -77,6 +77,24 @@ async function touch(dir: string): Promise<void> {
 		await utimes(dir, new Date(), new Date());
 	} catch {
 		// Left as it was.
+	}
+}
+
+/**
+ * Writes a file of the cache whole, through a file handle rather than
+ * `writeFile`. In a tab and on THIS PHONE the two differ: a file written
+ * through a handle is kept in a file of its own in the browser's storage
+ * (web/kept-files.js), where `writeFile` puts its bytes in a row of the
+ * file table, on the server worker's one thread, which answers every
+ * screen: measured at seconds a page (doc/IMPORT-FORMATS.md, "A 7z or a
+ * tar"). On a computer both write a file.
+ */
+export async function writeWhole(path: string, bytes: Uint8Array): Promise<void> {
+	const fh = await open(path, 'w');
+	try {
+		for (let at = 0; at < bytes.length;) at += (await fh.write(bytes.subarray(at))).bytesWritten;
+	} finally {
+		await fh.close();
 	}
 }
 
@@ -199,7 +217,7 @@ export async function cachedPage(
 		await mkdir(dir, { recursive: true });
 		const file = join(dir, `${name}.${ext}`);
 		// Whole or not there: a page cut off by a stop would be served as it is.
-		await writeFile(`${file}.partial`, bytes);
+		await writeWhole(`${file}.partial`, bytes);
 		await rename(`${file}.partial`, file);
 		await forget(key).catch(() => {});
 		return file;

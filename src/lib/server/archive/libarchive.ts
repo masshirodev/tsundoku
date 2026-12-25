@@ -1,7 +1,16 @@
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { libarchiveWasm, type LibarchiveWasm } from 'libarchive-wasm';
 import { join } from '../fspath.ts';
-import { ComicError, inTab, infoPath, isComicInfo, isPage, LIMITS, type Unpack } from './cache.ts';
+import {
+	ComicError,
+	inTab,
+	infoPath,
+	isComicInfo,
+	isPage,
+	LIMITS,
+	writeWhole,
+	type Unpack
+} from './cache.ts';
 import { comicWords } from './words.ts';
 
 /**
@@ -169,10 +178,10 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 					await tick();
 				}
 				if (page) {
-					await writeFile(join(dir, String(names.length)), Buffer.concat(kept));
+					await writeWhole(join(dir, String(names.length)), Buffer.concat(kept));
 					names.push(name);
 				} else if (comicInfo && size <= INFO_MAX)
-					await writeFile(infoPath(dir), Buffer.concat(kept));
+					await writeWhole(infoPath(dir), Buffer.concat(kept));
 				await tick();
 			}
 			return names;

@@ -11,8 +11,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/** The web edition's fs has no `utimes`: its stand-in throws as it is called (web/node-stubs.js). */
-const web = vi.hoisted(() => ({ noUtimes: false }));
+/**
+ * The web edition's fs has no `utimes`: its stand-in throws as it is called
+ * (web/node-stubs.js). And its `writeFile` puts a file's bytes in a table row
+ * on the server worker's thread, so the cache must never call it: counted.
+ */
+const web = vi.hoisted(() => ({ noUtimes: false, writeFiles: 0 }));
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
 	return {
@@ -20,6 +24,10 @@ vi.mock('node:fs/promises', async (real) => {
 		utimes: (...a: Parameters<typeof fs.utimes>) => {
 			if (web.noUtimes) throw new Error('node:fs/promises.utimes is not in the web edition');
 			return fs.utimes(...a);
+		},
+		writeFile: (...a: Parameters<typeof fs.writeFile>) => {
+			web.writeFiles++;
+			return fs.writeFile(...a);
 		}
 	};
 });
@@ -194,6 +202,14 @@ describe('the decoder, in Node', async () => {
 		const got = await comicContents(fixture('paper-lantern.cbt'), 'tar');
 		expect(got).toMatchObject({ pages: 2 });
 		expect(got.info).toContain('Paper Lantern');
+	});
+
+	it('writes the pages it unpacks through a file handle, never writeFile, which a tab would keep in a table row', async () => {
+		web.writeFiles = 0;
+		const got = await comicPages(fixture('paper-lantern.cb7'), '7z');
+		expect(got.files).toHaveLength(3);
+		expect(await keptInfo(got.dir)).toContain('Paper Lantern');
+		expect(web.writeFiles).toBe(0);
 	});
 
 	it('writes nothing outside its folder, under no name of the archive’s, and no link', async () => {
@@ -466,6 +482,7 @@ describe('a PDF, by the picture rule', async () => {
 				type: index === 1 ? 'image/png' : 'image/webp'
 			};
 		};
+		web.writeFiles = 0;
 		const path = fixture('mixed.pdf');
 		const facts = await pdfFacts(path);
 		// The shapes' page at 200 × 300 points; the turned one as it is turned.
@@ -492,6 +509,8 @@ describe('a PDF, by the picture rule', async () => {
 		]);
 		const [dir] = left();
 		expect(readdirSync(join(comicCache(), dir)).sort()).toEqual(['00002.png', '00003.webp']);
+		// Written through a file handle, as an archive's pages are.
+		expect(web.writeFiles).toBe(0);
 	});
 
 	it('draws one page at a time, the same page once, however many ask', async () => {
