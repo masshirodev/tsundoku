@@ -386,8 +386,13 @@ Routes:
   - Sends `Cache-Control: private, max-age=86400`.
   - 404 "Image not found" for an unknown token; 500 with the message as text
     on failure.
-  - The token is a SHA-256 of source id, page index, url and imageUrl, held in
-    an in-memory LRU of 4096.
+  - A page's token is a SHA-256 of source id, page index, url and imageUrl; a
+    poster's (`registerPoster`, as a details answer hands out its
+    `thumbnail_url`) is one of source id, the details' title and the poster's
+    address, so asking the same details again gives the same token back. Both
+    are held in an in-memory LRU of 4096. The cover pass leans on the
+    poster's when it asks a source again for an address the engine forgot
+    ([`COVERS.md`](COVERS.md), "Why an anime's cover can fail").
 - `GET /video/<token>[.ext]` returns video, manifest, segment, audio or
   subtitle through the source's client.
   - Honours Range.
@@ -964,9 +969,9 @@ dir>/webview/chromium` (`ENGINE_WEBVIEW_DIR`): 169–186 MB per platform, 359
 
 - **No state but handles.** Image and video proxy tokens, `/challenges` and
   memo caches live in memory; a restart forgets them all, and an old
-  `/image/` URL answers 404. The cover pass asks an anime's source for a new
-  poster address when its stored one answers so; a manga's is not asked again
-  ([`COVERS.md`](COVERS.md), "Why an anime's cover can fail").
+  `/image/` URL answers 404. The cover pass asks the source of an anime, or of
+  a manga added from BROWSE, for a new poster address when its stored one
+  answers so ([`COVERS.md`](COVERS.md), "Why an anime's cover can fail").
 - **Calls into one extension are serialised.** A 30-second search timeout holds
   up every page-list call for that source.
 - **Toonily and Toonily.me search fail** (dex2jar, above). Loading Keiyoushi's

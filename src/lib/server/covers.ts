@@ -33,7 +33,7 @@ import { NotPublicError, publicFetch, readCapped, TooLargeError } from './net-gu
 import { edition } from './edition.ts';
 import { dataPaths } from './data-dirs.ts';
 import { kindFacts, type Kind } from '../library/kinds.ts';
-import { parseAnimeKey } from '../library/downloads.ts';
+import { parseAnimeKey, parseKey } from '../library/downloads.ts';
 import { serverFor } from './opds/servers.ts';
 import { askServer, ServerAway } from './opds/client.ts';
 
@@ -717,18 +717,19 @@ function choiceNow(id: number): string | null {
 export type CoverResult = 'made' | 'kept' | 'none' | 'failed';
 
 /**
- * An anime whose cover is the engine's /image/ address after the engine forgot
+ * A series whose cover is the engine's /image/ address after the engine forgot
  * its token (a restart, or its 4,096 kept tokens passed): its source asked for
- * the poster again, as ADD asked it, and the series' site read afresh. The engine
- * makes a poster's token from the source, the title and the poster's address, so
- * the ask most often hands back the same address, alive again; a changed title or
- * poster hands back a new one, written over the old. Null where there is nothing
- * to try: a series not from an Aniyomi source, a source that gives no poster, or
- * an ask that fails (the engine down, the extension gone, the source no longer
- * listing it), which leaves the old address and costs what the 404 costs, the
- * week. The address changes only if it is still the dead one, so a choice or an
- * edit meanwhile stands. A manga's engine address dies the same way and is not
- * asked again here (doc/COVERS.md, "Limits").
+ * the poster again, as ADD asked it, and the series' site read afresh. An anime
+ * is asked by its key (`animeCoverAgain`), a manga added from BROWSE by the url
+ * ADD kept, memo and all (`mangaCoverAgain`). The engine makes a poster's token
+ * from the source, the title and the poster's address, so the ask most often
+ * hands back the same address, alive again; a changed title or poster hands back
+ * a new one, written over the old. Null where there is nothing to try: a key no
+ * Aniyomi or Mihon source reads (a folder's, Hentoid's, none), a source that
+ * gives no poster, or an ask that fails (the engine down, the extension gone,
+ * the source no longer listing it), which leaves the old address and costs what
+ * the 404 costs, the week. The address changes only if it is still the dead
+ * one, so a choice or an edit meanwhile stands.
  */
 async function askedAgain(s: SeriesRow): Promise<Source | null> {
 	const db = getDb();
@@ -737,15 +738,23 @@ async function askedAgain(s: SeriesRow): Promise<Source | null> {
 			db.prepare(`SELECT origin_key FROM series WHERE id = ?`).get(s.id) as
 				{ origin_key: string | null } | undefined
 		)?.origin_key ?? null;
-	if (!key || !parseAnimeKey(key)) return null;
+	if (!key) return null;
+	// Told apart by the families' own key parsers, never by the series' kind.
+	const anime = parseAnimeKey(key) !== null;
+	if (!anime && parseKey(key) === null) return null;
 	const said = (what: string) =>
 		console.log(`covers: series ${s.id}: ${new URL(s.cover_url).host} forgot its picture; ${what}`);
 	let again: string | undefined;
 	try {
-		// Imported here, not above: anime-source.ts imports this file for ADD's
-		// `fetchNewCover`, and only a forgotten token needs it back.
-		const { animeCoverAgain } = await import('./engine/anime-source.ts');
-		again = await animeCoverAgain(key);
+		// Imported here, not above: anime-source.ts and backend.ts import this
+		// file for ADD's `fetchNewCover`, and only a forgotten token needs them back.
+		if (anime) {
+			const { animeCoverAgain } = await import('./engine/anime-source.ts');
+			again = await animeCoverAgain(key);
+		} else {
+			const { mangaCoverAgain } = await import('./engine/backend.ts');
+			again = await mangaCoverAgain(s.id);
+		}
 	} catch (e) {
 		said(`its source failed: ${(e as Error | null)?.name ?? 'Error'}`);
 		return null;
