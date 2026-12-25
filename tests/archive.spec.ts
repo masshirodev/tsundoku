@@ -16,9 +16,16 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * (web/node-stubs.js). And its `writeFile` puts a file's bytes in a table row
  * on the server worker's thread, so the cache must never call it: counted.
  * And every file handle opened and not yet closed, so none is left open, and
- * every one opened, so a case can tell a reader has come and gone.
+ * every one opened, so a case can tell a reader has come and gone. And the
+ * most bytes one read through a handle was asked for.
  */
-const web = vi.hoisted(() => ({ noUtimes: false, writeFiles: 0, handles: 0, opens: 0 }));
+const web = vi.hoisted(() => ({
+	noUtimes: false,
+	writeFiles: 0,
+	handles: 0,
+	opens: 0,
+	mostRead: 0
+}));
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
 	return {
@@ -35,6 +42,12 @@ vi.mock('node:fs/promises', async (real) => {
 			const fh = await fs.open(...a);
 			web.handles++;
 			web.opens++;
+			const read = fh.read.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.read>;
+			fh.read = ((...r: unknown[]) => {
+				// (buffer, offset, length, position), as every reader here calls it.
+				if (typeof r[2] === 'number') web.mostRead = Math.max(web.mostRead, r[2]);
+				return read(...r);
+			}) as typeof fh.read;
 			const close = fh.close.bind(fh);
 			// Counted as closed once it is: what comes after the close in its
 			// caller runs before a check that follows a turn of the event loop.
@@ -820,6 +833,30 @@ describe('a PDF, by the picture rule', async () => {
 		// With the clock as it is, the same file reads.
 		expect(await pdfFacts(path)).toHaveLength(3);
 		expect(web.handles).toBe(0);
+	});
+	it('reads at most 32 MiB to parse one object, and calls one that runs on past that damaged', async () => {
+		// An object whose string never closes before the cross-reference, 40 MiB on.
+		const head = latin('%PDF-1.7\n');
+		const body = Buffer.concat([
+			latin('1 0 obj\n<< /Type /Catalog /Pages ('),
+			Buffer.alloc(40 * 1024 ** 2, 0x61)
+		]);
+		const xref = head.length + body.length;
+		const tail = latin(
+			'xref\n0 2\n0000000000 65535 f \n0000000009 00000 n \n' +
+				`trailer\n<< /Size 2 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+		);
+		const path = file(Buffer.concat([head, body, tail]), `w${++n}.pdf`);
+		try {
+			web.handles = 0;
+			web.mostRead = 0;
+			expect(await said(pdfFacts(path))).toBe('broken');
+			expect(web.mostRead).toBeGreaterThan(16 * 1024 ** 2);
+			expect(web.mostRead).toBeLessThanOrEqual(32 * 1024 ** 2);
+			expect(web.handles).toBe(0);
+		} finally {
+			rmSync(path);
+		}
 	});
 
 	it('in a tab, draws a page the rule refuses when it is first asked for, at its size, kept under the type the canvas gave', async () => {

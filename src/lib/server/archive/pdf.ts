@@ -371,10 +371,14 @@ export class PdfFile {
 		return buf.subarray(0, got);
 	}
 
-	/** Parses at `at` with `parse`, reading a larger window each time the last ran short. */
+	/**
+	 * Parses at `at` with `parse`, reading a larger window each time the last
+	 * ran short, up to `WINDOW_MAX`: the next step past 16 MiB would be 64 MiB,
+	 * read and lexed on the server's one thread.
+	 */
 	private async parseAt<T>(at: number, parse: (lx: Lexer) => T | Promise<T>): Promise<T> {
 		if (at < 0 || at >= this.size) throw new Damaged('an offset outside the file');
-		for (let window = 4096; ; window *= 4) {
+		for (let window = 4096; ; window = Math.min(window * 4, WINDOW_MAX)) {
 			const buf = await this.bytes(at, window);
 			try {
 				return await parse(new Lexer(buf, 0, at + buf.length >= this.size));

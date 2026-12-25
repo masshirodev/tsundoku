@@ -357,7 +357,10 @@ PASSWORD.`), with nothing claimed of a password.
   a limit, and one whose cross-references don't hold: cut
   short, or damaged. An object that has to be read to read itself (an object
   stream whose `/Length` is stored inside it) is damage too, refused at once
-  rather than waited on, as pdf.js refuses it. A PDF is not repaired. The scan, where it reads one,
+  rather than waited on, as pdf.js refuses it. So is one object (a
+  dictionary, a cross-reference section) that runs on past 32 MB: the reader
+  reads a larger window each time one runs short, and stops at that size,
+  rather than read and parse more on the server's one thread. A PDF is not repaired. The scan, where it reads one,
   counts it as failed; opening it says why (`THIS PDF DOESN’T OPEN: …`); a
   picked folder lists it as NOT READ, a damaged one with `THE PDF DOESN’T OPEN
 WHOLE · COPY IT AGAIN`.
