@@ -171,11 +171,12 @@ What that means for each series:
   second root's series move onto the first, which takes the `<library>/Mihon`
   path (a root made at the downloads' folder alone moves there too), and a
   manga those two roots made two series of becomes one at the next scan. A
-  GROUP of doujins whose books share no folder takes its root's path
-  (`groupIntoSeries`, `src/lib/server/books.ts`), widened over each book's
-  file, so one made from Mihon's downloads (`devices/<device>/Mihon`) is named
-  from the library folder itself now that the root is `<library>/Mihon`; no
-  file moves. A series hidden through a source's CONCEAL
+  GROUP of doujins whose books are in different folders (their series' paths
+  differ, even where the folders share one below the root) takes its root's
+  path (`groupIntoSeries`, `src/lib/server/books.ts`), widened over each
+  book's file, so one made from Mihon's downloads (`devices/<device>/Mihon`)
+  is named from the library folder itself now that the root is
+  `<library>/Mihon`; no file moves. A series hidden through a source's CONCEAL
   stays hidden if it moved: its UNDO mark names the root it was under
   (`seriesMarks`), so UNDO no longer finds it, and it is shown by hand.
 - **A folder one device's download is keyed by** (`mihon-dir:…`, while no
@@ -192,7 +193,9 @@ Grouping books and MOVE TO… name each book's file the same way
 (`rehome`, src/lib/server/books.ts). Grouping a tablet book with a
 phone-only one keeps both readable.
 
-Tested in `tests/devices-import-db.spec.ts`.
+Tested in `tests/devices-import-db.spec.ts`, and the GROUP of two devices'
+downloads under `<library>/Mihon` in `tests/books-db.spec.ts` ('names a series
+of books from different folders from its root…').
 
 ## Setting it up
 

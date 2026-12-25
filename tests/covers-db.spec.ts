@@ -777,6 +777,44 @@ describe('a new series whose cover fails at ADD', () => {
 		expect(asks(fetch, 'downloaded-later')).toBe(3);
 	});
 
+	it('goes on over a link’s cover a try makes, until the site’s own cover comes', async () => {
+		const id = site('linked-later');
+		// A catalogue link with a cover (doc/LINKS.md): made-up ids and host.
+		const link = 'https://catalogue.example/covers/9100001.jpg';
+		db.prepare(
+			`INSERT INTO series_links (series_id, anilist_id, mal_id, via, cover_url, linked_at, resolved_at)
+			VALUES (?, 9100001, 9200001, 'mihon', ?, 0, 0)`
+		).run(id, link);
+		let answers = false;
+		const fetch = vi.fn(async (url: string) => (url === link || answers ? picture() : busy()));
+		vi.stubGlobal('fetch', fetch);
+		const linkAsks = () => fetch.mock.calls.filter((c) => String(c[0]) === link).length;
+		fetchNewCover(id);
+		await until(() => asks(fetch, 'linked-later') === 1 && waiting());
+		// ADD's own try: the site failed, and the link's cover is made as the stand-in.
+		expect(row(id).cover_key).toBe('link:anilist:9100001');
+		expect(row(id).cover_failed_at).not.toBeNull();
+		expect(linkAsks()).toBe(1);
+		await vi.advanceTimersByTimeAsync(MIN - 1);
+		expect(asks(fetch, 'linked-later')).toBe(1);
+		await vi.advanceTimersByTimeAsync(1);
+		await until(() => asks(fetch, 'linked-later') === 2 && waiting());
+		// The site failed again; the link's cover is fresh, so the try kept it.
+		expect(row(id).cover_key).toMatch(/^link:/);
+		expect(linkAsks()).toBe(1);
+		answers = true;
+		await vi.advanceTimersByTimeAsync(10 * MIN);
+		await until(() => row(id).cover_key.startsWith('url:'));
+		expect(asks(fetch, 'linked-later')).toBe(3);
+		expect(row(id).cover_key).toBe('url:https://ladder.example/covers/linked-later.jpg');
+		expect(row(id).cover_failed_at).toBeNull();
+		await turns();
+		expect(vi.getTimerCount()).toBe(0);
+		await vi.advanceTimersByTimeAsync(24 * 60 * MIN);
+		expect(asks(fetch, 'linked-later')).toBe(3);
+		expect(linkAsks()).toBe(1);
+	});
+
 	it('runs one ladder for a series added twice', async () => {
 		const id = site('twice');
 		const fetch = vi.fn(async () => busy());
