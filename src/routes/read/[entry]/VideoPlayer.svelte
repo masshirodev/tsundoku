@@ -2712,9 +2712,10 @@
 
 	// The tracks to start with, once the source says which it has (startTracks:
 	// the series', SETTINGS', the last on any anime, then the original audio and
-	// the device's language, never a subtitle track that is pictures). Worked out, not chosen, so nothing is saved; worked
-	// out again for each server the player moves to (the first may have none),
-	// until a choice is made in the sheet.
+	// the device's language, never a subtitle track that is pictures). Worked
+	// out, not chosen, so nothing is saved; worked out again for each server the
+	// player moves to (the first may have none), until a choice is made in the
+	// sheet.
 	let chosenHere = false;
 	$effect(() => {
 		if (!quality || chosenHere) return;
