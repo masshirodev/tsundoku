@@ -534,10 +534,12 @@ export async function listCachedEpisodes(): Promise<EpisodeMarker[]> {
 function fileVersion(res: Response, size?: number): string | null {
 	const etag = res.headers.get('etag');
 	if (etag) return etag;
-	const total = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1];
-	const n = total ?? res.headers.get('content-length') ?? size;
+	const n = rangeTotal(res) ?? res.headers.get('content-length') ?? size;
 	return n === undefined || n === null ? null : `size ${n}`;
 }
+
+/** The whole file's size, from a range answer's `content-range` (`bytes 0-0/<size>`). */
+const rangeTotal = (res: Response) => /\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1];
 
 /**
  * The service worker answers the file's own address from the kept copy
@@ -580,7 +582,20 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 				headers: { range: 'bytes=0-0' }
 			});
 			const now = apiCopy(probe) ? fileVersion(probe) : null;
+			const total = apiCopy(probe) ? rangeTotal(probe) : undefined;
 			await probe?.body?.cancel().catch(() => undefined);
+			// Kept before episodes had a version, and the file still its size:
+			// the probe's version is written on its marker, and nothing else
+			// changes (nothing was fetched, so it keeps its place in the
+			// budget's queue). Every later pass then compares versions.
+			const version = episodeBucket.adoptable(kept, {
+				version: now,
+				size: total === undefined ? null : Number(total)
+			});
+			if (version !== null) {
+				await cache.put(episodeMarkerPath(seriesId, entryId), markerAnswer({ ...kept, version }));
+				return true;
+			}
 			// No answer, or none that says: the kept copy stays as it is.
 			if (episodeBucket.kept(kept, now)) return true;
 		}

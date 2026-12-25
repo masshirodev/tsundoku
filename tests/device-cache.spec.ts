@@ -584,6 +584,54 @@ describe('an episode kept on the device', () => {
 		expect(await marker()).toMatchObject({ bytes: 10, version: '"a"' });
 	});
 
+	/** A marker as a device kept it before episodes had a version: [bytes] was the answer's length. */
+	async function keptBeforeVersions(bytes: number) {
+		await caches.open('tsundoku-episodes');
+		await episodes().put(
+			'/__cache/episodes/6/61',
+			data({ seriesId: 6, entryId: 61, at: 1, bytes, subtitles: 0 })
+		);
+	}
+	const probes = () => asked.filter((a) => a.url === ASKED && a.range === 'bytes=0-0').length;
+
+	it('a marker kept before episodes had a version, at the size the workstation’s file still has, is kept as it is', async () => {
+		workstation(bytes(10), '"a"');
+		await keptBeforeVersions(10);
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(probes()).toBe(1);
+		expect(fileAsks()).toBe(0);
+		// The probe's version is written on it, and nothing else of it changes:
+		// nothing was fetched, so it keeps its place in the budget's queue.
+		expect(await marker()).toEqual({
+			seriesId: 6,
+			entryId: 61,
+			at: 1,
+			bytes: 10,
+			subtitles: 0,
+			version: '"a"'
+		});
+	});
+
+	it('a marker kept before episodes had a version, at another size, is fetched again', async () => {
+		workstation(bytes(10), '"a"');
+		await keptBeforeVersions(9);
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(fileAsks()).toBe(1);
+		expect(await marker()).toMatchObject({ bytes: 10, version: '"a"' });
+	});
+
+	it('a marker kept before episodes had a version, kept as it is, is fetched again once its file changes', async () => {
+		workstation(bytes(10), '"a"');
+		await keptBeforeVersions(10);
+		await device.cacheEpisode(6, 61);
+		expect(fileAsks()).toBe(0);
+		// Downloaded again on the workstation, the same size.
+		workstation(bytes(10).fill(9), '"b"');
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(fileAsks()).toBe(1);
+		expect(await marker()).toMatchObject({ bytes: 10, version: '"b"' });
+	});
+
 	it('keeps no player page that redirected or said redirect', async () => {
 		workstation(bytes(10), '"a"');
 		answers.set('/read/61', redirected);
@@ -693,8 +741,23 @@ describe('each bucket’s own “already kept”', () => {
 		expect(kept(m, '"b"')).toBe(false);
 		// Nobody answered the probe: what is kept stays.
 		expect(kept(m, null)).toBe(true);
-		// Kept before episodes had a version: kept again once.
+		// Kept before episodes had a version: not kept by `kept` alone.
 		expect(kept({ ...m, version: undefined }, '"a"')).toBe(false);
+	});
+
+	it('an episode kept before episodes had a version: the probe’s version, when its size is the size kept', async () => {
+		const { adoptable } = await import('$lib/cache/buckets/episodes');
+		const old = { seriesId: 1, entryId: 2, at: 0, bytes: 10, subtitles: 0 };
+		expect(adoptable(old, { version: '"a"', size: 10 })).toBe('"a"');
+		expect(adoptable(old, { version: '"a"', size: 9 })).toBeNull();
+		// The probe said no size, or no version.
+		expect(adoptable(old, { version: '"a"', size: null })).toBeNull();
+		expect(adoptable(old, { version: null, size: 10 })).toBeNull();
+		// A marker with a version is `kept`'s alone.
+		expect(adoptable({ ...old, version: '"z"' }, { version: '"a"', size: 10 })).toBeNull();
+		// Kept with no size (an answer with no length, through a proxy): never
+		// taken for an empty file, whatever a probe says.
+		expect(adoptable({ ...old, bytes: 0 }, { version: '"a"', size: 0 })).toBeNull();
 	});
 
 	it('a screen: a copy under its path, whatever its query, never creating the bucket', async () => {

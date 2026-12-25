@@ -237,6 +237,17 @@ asks it under a query (`?fresh=1`) the copy is never kept under. **An episode
 is weighed by what was stored**, counted as it streams in, so an answer
 without `content-length` still counts against the 3 GB.
 
+**An episode kept before markers carried a version is not fetched again for
+it.** Its marker has no version, and its size is the file answer's
+`content-length` as it was then. When the one-byte probe's whole size (the
+total of its `content-range`) equals that size, the episode is kept as it is:
+the probe's `etag` is written on its marker, its time and size unchanged, and
+every later pass compares versions (`adoptable`,
+`src/lib/cache/buckets/episodes.ts`). One kept with no size (0, an answer that
+came through a proxy with no length) is fetched again once. The one case this
+cannot tell: a file downloaded again on the workstation at the very same size
+before this update keeps its old copy until it is let go.
+
 ## The service worker
 
 `src/service-worker.ts` answers from four caches, the last three named by
@@ -976,7 +987,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
 - `tests/device-cache.spec.ts`: the device cache's writes and drops, each
   bucket's "already kept", the screens bucket's `storable`, and every keep
   asking nothing and putting nothing for a hidden series, reveal or
-  incognito. The old-copy pass: only old copies asked, a few at a time,
+  incognito. An episode kept before markers carried a version is kept as it
+  is, its marker given the probe's version and nothing else, when the probe's
+  size is the size it kept; fetched again when the size differs or was never
+  kept; and fetched again once its file changes after that (`adoptable`'s own
+  case too). The old-copy pass: only old copies asked, a few at a time,
   brought to today's shape, one that can't be refreshed losing its reader copy only,
   and a pass that stops when nobody answers, a 5xx, or reveal. A chapter's
   keep pass: a first keep cut off at a page leaves no reader copy and no
