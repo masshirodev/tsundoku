@@ -445,6 +445,12 @@ describe('the page’s orders, filters and search', () => {
 		expect(both.note.mid).toBe('São Paulo');
 	});
 
+	it('marks a note whose jamo compose under the fold, where it was found', () => {
+		const kk = marks(clip({ note: 'ㅋㅋㅠㅠ 너무 슬퍼' }), '슬퍼');
+		expect(kk.where).toBe('note');
+		expect(kk.note).toEqual({ pre: 'ㅋㅋㅠㅠ 너무 ', mid: '슬퍼', post: '' });
+	});
+
 	it('marks a needle of punctuation as typed, and nothing where nothing was found', () => {
 		expect(marks(h({ quote: 'Wait!? What now' }), '!?').quote).toEqual({
 			pre: 'Wait',
