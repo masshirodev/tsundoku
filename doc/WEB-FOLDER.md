@@ -3,7 +3,7 @@
 The self-hosted app reads library folders on the workstation. The web edition
 ([`WEB-EDITION.md`](WEB-EDITION.md)) has no workstation: its server runs in
 the tab. This is how it reads a folder on the reader's own computer instead,
-or files from a phone or tablet: CBZ, CBR, 7z, tar, image folders and EPUB, scanned by the
+or files from a phone or tablet: CBZ, CBR, 7z, tar, PDF, image folders and EPUB, scanned by the
 same importers into the tab's library. Nothing is uploaded and nothing is
 written to the folder.
 
@@ -165,10 +165,10 @@ Each file is claimed by exactly one importer, in this order
    ([`IMPORT-HENTOID.md`](IMPORT-HENTOID.md)). Hidden, as everywhere.
 2. **Mihon's downloads**: `<Source> (<LANG>)/<Series>/<Chapter>.cbz` at the
    top, and `Mihon/downloads*/<Source>/…`. A chapter is a folder or any
-   archive the plain folder reads (a CBZ, a 7z, a tar), never dropped for its
+   archive the plain folder reads (a CBZ, a CBR, a 7z, a tar), never dropped for its
    format. All of `Mihon/` is Mihon's: a backup there is NOT READ: a folder's
    scan imports no backup, and IMPORT A BACKUP does, from the file picked
-   there ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)). So is a 7z or a tar under
+   there ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)). So is a CBR, a 7z, a tar or a PDF under
    `Mihon/` outside its downloads (`IN MIHON’S FOLDER, OUTSIDE ITS DOWNLOADS`),
    which nothing else reads.
 3. **EPUB**, at any depth outside those, keyed `epub:<folder>/<path>`.
@@ -184,7 +184,7 @@ Every file the scan meets and does not read is named, with why, never skipped
 silently: an archive that is not whole or doesn't open (`THE ARCHIVE ENDS
 EARLY · COPY IT AGAIN`), a PDF that doesn't (`THE PDF DOESN’T OPEN WHOLE ·
 COPY IT AGAIN`), one locked with a password (`LOCKED WITH A PASSWORD`), one
-past the limits of pages, bytes or time (`TOO LARGE TO OPEN`), a Mihon backup, and a CBR, a 7z or a tar under
+past the limits of pages, bytes or time (`TOO LARGE TO OPEN`), a Mihon backup, and a CBR, a 7z, a tar or a PDF under
 `Mihon/` outside its downloads. Pictures and text outside a chapter are neither read
 nor listed: they were never comics. The list is tried again at each RESCAN.
 
@@ -361,6 +361,8 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 - `tests/web/folder-view.spec.ts`: every line the screens draw, and `wayHere`.
 - `tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`: the plain
   folder, NOT READ, the claim order, RESCAN, REMOVE and the restore.
-- `tests/archive.spec.ts`: the decoder a 7z or a tar is read by, in Node.
+- `tests/archive.spec.ts`: the decoder a CBR, a 7z or a tar is read by, and a
+  PDF's picture rule and its pages drawn one by one, in Node.
 - `web/tests/folder.e2e.ts`: the browser cases ([`TESTING.md`](TESTING.md),
-  "The web edition"), a 7z's page drawing in both browsers among them.
+  "The web edition"), a 7z's, a CBR's and a PDF's pages drawing in both
+  browsers among them.

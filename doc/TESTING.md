@@ -476,7 +476,8 @@ over it. The e2e server gets an empty `LIBRARY_ROOT`, so START SCAN there can
 never import into the database the suite asserts against.
 
 **An archive no free tool writes at test time is committed, made up.** A 7z
-or a tar needs bsdtar to write, which a machine running the specs may lack, so
+or a tar needs bsdtar to write, and a PDF's lock and pictures qpdf,
+opj_compress and ImageMagick, which a machine running the specs may lack, so
 `tests/fixtures/formats/make.ts` wrote them once, with invented titles and
 flat-colour pages, and the specs read the committed files
 (`tests/fixtures/formats/README.md` says what each is and how to make them

@@ -5,8 +5,8 @@ tab, so it can't read a folder on a workstation. [`WEB-FOLDER.md`](WEB-FOLDER.md
 covers a folder on the reader's own computer. This document covers the other
 way in: the reader's **Google Drive**, **Dropbox** or **OneDrive**. The tab
 signs in to the service, lists the files the reader chose, and reads them
-from the service. The same importers run on them, so CBZ, 7z and tar, image
-folders as ZIP, and EPUB come into the tab's library as the folder's do. Nothing goes
+from the service. The same importers run on them, so CBZ, CBR, 7z, tar, PDF,
+image folders as ZIP, and EPUB come into the tab's library as the folder's do. Nothing goes
 through any server of ours, the sign-in stays in this browser, and nothing
 in the cloud is ever written or deleted.
 
@@ -418,7 +418,7 @@ All drawn by the web edition only.
 - **Waiting** (Wait-Tablet): the tab behind the popup shows `○ WAITING FOR
 GOOGLE’S WINDOW` with SHOW IT AGAIN and CANCEL.
 - **`/cloud/[service]`** (Drive-Pick, Drive-Back): signed in, what to do in
-  the picker (`CBZ · 7Z · CBT · IMAGE FOLDERS AS ZIP · EPUB`, and what is only
+  the picker (`CBZ · CBR · 7Z · CBT · PDF · IMAGE FOLDERS AS ZIP · EPUB`, and what is only
   listed), then what came back by folder, loose files counted by format
   (`2 CBZ · 1 7Z · 0 EPUB · 64 MB`: CBZ and EPUB always, the rest when picked),
   folders picked without their files flagged with SELECT ITS FILES →, the files not read named, and HOW TO

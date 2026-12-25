@@ -382,7 +382,7 @@ path inside it>` (`folder:<name>//<title>` for a loose group), and a chapter
   REMOVE took the series out, find the same series.
 - **Not read, and named**: an archive or a PDF that is cut short or damaged,
   locked with a password, or past a limit ("A 7z or a tar" and "A PDF",
-  above), a Mihon backup, and a CBR, a 7z or a tar under `Mihon/` outside its downloads, where
+  above), a Mihon backup, and a CBR, a 7z, a tar or a PDF under `Mihon/` outside its downloads, where
   no importer looks. Each is listed by its path in the folder and why (NOT
   READ), never skipped silently.
 - Pictures and text beside the chapters are neither read nor listed.
