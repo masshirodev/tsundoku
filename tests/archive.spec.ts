@@ -9,7 +9,20 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** The web edition's fs has no `utimes`: its stand-in throws as it is called (web/node-stubs.js). */
+const web = vi.hoisted(() => ({ noUtimes: false }));
+vi.mock('node:fs/promises', async (real) => {
+	const fs = await real<typeof import('node:fs/promises')>();
+	return {
+		...fs,
+		utimes: (...a: Parameters<typeof fs.utimes>) => {
+			if (web.noUtimes) throw new Error('node:fs/promises.utimes is not in the web edition');
+			return fs.utimes(...a);
+		}
+	};
+});
 
 const dir = mkdtempSync(join(tmpdir(), 'tsundoku-archive-'));
 process.env.COVER_DIR = join(dir, 'covers');
@@ -106,6 +119,18 @@ describe('the cache', () => {
 		const again = await unpacked(path, () => Promise.reject(new Error('unpacked twice')));
 		expect(again.files).toEqual(got.files);
 		expect(await keptInfo(again.dir)).toBe('<ComicInfo/>');
+	});
+
+	it('reads one unpacked before from the cache where the fs has no utimes, as in a tab', async () => {
+		const path = file(Buffer.from('three'));
+		web.noUtimes = true;
+		try {
+			const got = await unpacked(path, writes([['1.png', 'one']]));
+			const again = await unpacked(path, () => Promise.reject(new Error('unpacked twice')));
+			expect(again).toEqual(got);
+		} finally {
+			web.noUtimes = false;
+		}
 	});
 
 	it('leaves nothing of an unpack that failed, and says why as it was said', async () => {

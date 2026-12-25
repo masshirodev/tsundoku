@@ -196,8 +196,9 @@ as a 7z is. Its first kilobyte decides (`src/lib/server/archive/format.ts`).
   refused, and nothing of it stays.
 - **The cache** is `comics/` in the covers folder, a folder a comic, named by
   its path, size and date, so a changed file is unpacked again. It is kept
-  under 4 GB: after each comic unpacked the ones opened longest ago go. It can
-  be deleted at any time.
+  under 4 GB: after each comic unpacked the ones opened longest ago go. In a
+  tab, whose files can't be dated again, it is the ones unpacked longest ago.
+  It can be deleted at any time.
 - **With no `bsdtar`**, or for a CBR that is damaged or locked, the comic is
   listed and its file is here. The scan counts it as failed and logs why, the
   pages it was known to have are kept, and opening it says why.

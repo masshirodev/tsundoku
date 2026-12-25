@@ -54,6 +54,21 @@ export const isComicInfo = (name: string) => name.toLowerCase() === 'comicinfo.x
 
 /** Kept beside the pages when the archive had one, so a rescan reads it from the cache too. */
 const INFO = 'comicinfo.xml';
+/**
+ * Marks a comic opened now, which is what the cache forgets by. The web
+ * edition's fs has no `utimes`, and its stand-in throws as it is called
+ * rather than failing a promise, so there the cache forgets by when a comic
+ * was unpacked. A throw here must never read as "not unpacked": every page
+ * asked would unpack the comic again.
+ */
+async function touch(dir: string): Promise<void> {
+	try {
+		await utimes(dir, new Date(), new Date());
+	} catch {
+		// Left as it was.
+	}
+}
+
 /** The pages of an unpacked comic: `00001.png`, … and nothing else of the folder. */
 const PAGE_FILE = /^\d+\.[a-z0-9]+$/;
 
@@ -97,8 +112,7 @@ export async function unpacked(
 	const { key, dir } = await cacheDir(path);
 	try {
 		const held = await files(dir);
-		// When it was last opened, which is what the cache forgets by.
-		await utimes(dir, new Date(), new Date()).catch(() => {});
+		await touch(dir);
 		return { dir, files: held };
 	} catch {
 		// Not unpacked, or forgotten since.
