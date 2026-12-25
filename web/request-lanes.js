@@ -40,7 +40,8 @@ const PICTURE_PATHS = [
 	/^\/api\/(?:series|entries)\/[^/]+\/cover$/,
 	/^\/api\/entries\/[^/]+\/pages\/[^/]+\/thumb$/,
 	/^\/api\/anime\/(?:thumb|sprite)\//,
-	/^\/series\/volume-cover\//
+	/^\/series\/volume-cover\//,
+	/^\/series\/season-cover\//
 ];
 
 /**

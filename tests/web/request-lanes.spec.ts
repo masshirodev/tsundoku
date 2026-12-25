@@ -52,7 +52,8 @@ describe('which lane a request goes in', () => {
 			'/api/entries/34/cover',
 			'/api/entries/34/pages/2/thumb',
 			'/api/anime/thumb/5',
-			'/series/volume-cover/7'
+			'/series/volume-cover/7',
+			'/series/season-cover/12/2'
 		])
 			expect(laneOf({ url: `https://t.test${path}?v=1` }), path).toBe('picture');
 		expect(laneOf({ url: 'https://t.test/api/entries/34/pages/2' })).toBe('page');
