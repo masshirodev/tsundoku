@@ -540,6 +540,42 @@
 			: Math.max(1, Math.round((flowEl.scrollWidth + f.gap) / step));
 	}
 
+	/**
+	 * The longest a chapter waits for its reading face before it is laid out
+	 * without it. The service worker keeps the faces (doc/OFFLINE.md), which
+	 * answered in 5 to 14 ms; a first visit fetching one over a slow network
+	 * draws at once in the fallback rather than wait, as before.
+	 */
+	const FACE_WAIT_MS = 500;
+
+	/**
+	 * The reading face, loaded before a chapter is laid out. A face the browser
+	 * first meets in a layout arrives after it (`font-display: swap`), and all
+	 * the text set in it is laid out again: for one 1.75 MB paragraph in
+	 * Chromium, as long again as the first (doc/NOVELS.md, "Reading it"). Asked with the
+	 * chapter's first words, so a face split by script loads the part they
+	 * need. A face already here costs no wait; one that doesn't come in time
+	 * leaves the chapter to the fallback and the swap, as before.
+	 */
+	async function faceReady(text: string) {
+		const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+		if (!flowEl || !fonts || !text.trim()) return;
+		const s = getComputedStyle(flowEl);
+		const font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			if (fonts.check(font, text)) return;
+			await Promise.race([
+				fonts.load(font, text),
+				new Promise((ok) => (timer = setTimeout(ok, FACE_WAIT_MS)))
+			]);
+		} catch {
+			// A font the browser can't parse, or a face that fails: the fallback, as before.
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	/** Lay the chapter out again and go back to the same character. */
 	async function relayout() {
 		await tick();
@@ -617,6 +653,7 @@
 		// answers. Here because only the chapter knows how long it is;
 		// parseAt reads a URL and has no chapter to ask.
 		if (typeof at === 'object' && !ch.blocks[at.block]) at = 'start';
+		await faceReady(ch.blocks[0]?.textContent?.slice(0, 200) ?? '');
 		index = i;
 		atEnd = false;
 		chapter = ch;
@@ -626,6 +663,11 @@
 		goneHere.clear();
 		takenBackHere.clear();
 		openId = null;
+		// Back to the top before the new text is in: the page is laid out for the
+		// last chapter, so this costs nothing, where after it the write would lay
+		// the new chapter out once for itself and `measure` again after Svelte's
+		// own changes: a long chapter's longest wait (doc/NOVELS.md, "Reading it").
+		if (pageEl) pageEl.scrollTop = 0;
 		// The blocks container is empty as far as Svelte knows: it only ever holds
 		// the book's text, rebuilt by text-dom.ts, which Svelte never renders.
 		// eslint-disable-next-line svelte/no-dom-manipulating
@@ -639,7 +681,6 @@
 		void loadMarks(i);
 		finished = false;
 		page = 0;
-		if (pageEl) pageEl.scrollTop = 0;
 		ownTop = 0;
 		readerMoved = false;
 		// Kept on screen whatever the URL says: no higher than a line above the

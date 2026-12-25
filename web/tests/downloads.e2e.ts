@@ -742,6 +742,47 @@ async function novelRepo(): Promise<FakeSite & { address: string }> {
 
 // ---- a novel ----------------------------------------------------------------
 
+type Opening = { faceIn?: boolean; topWrites: boolean[] };
+
+/**
+ * Watches the reader's chapter opening from inside the page, which a client
+ * navigation keeps: when the chapter's text goes in, whether its face is loaded
+ * (otherwise the face arrives after the first layout and the whole chapter is
+ * laid out again), and, for each write of the page's scroll, whether the text
+ * was in already (a write after it lays the new text out before `measure` lays
+ * it out again).
+ */
+async function watchOpening(page: Page) {
+	await page.evaluate(() => {
+		const seen: { faceIn?: boolean; topWrites: boolean[] } = { topWrites: [] };
+		(window as unknown as { opening: typeof seen }).opening = seen;
+		const textIn = () =>
+			!!document
+				.querySelector('.text-reader .blocks')
+				?.textContent?.startsWith('The lamp went out.');
+		const own = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+		Object.defineProperty(Element.prototype, 'scrollTop', {
+			...own,
+			set(this: Element, v: number) {
+				if (this.matches('.text-reader .page')) seen.topWrites.push(textIn());
+				own.set!.call(this, v);
+			}
+		});
+		new MutationObserver((_, watch) => {
+			if (!textIn()) return;
+			watch.disconnect();
+			const s = getComputedStyle(document.querySelector('.text-reader .flow')!);
+			seen.faceIn = document.fonts.check(
+				`${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`,
+				'The lamp went out.'
+			);
+		}).observe(document.body, { childList: true, subtree: true });
+	});
+}
+
+const opening = (page: Page) =>
+	page.evaluate(() => (window as unknown as { opening?: Opening }).opening ?? { topWrites: [] });
+
 test('a novel’s chapter downloads into its book and reads with the network off', async ({
 	baseURL,
 	browserName
@@ -788,12 +829,22 @@ test('a novel’s chapter downloads into its book and reads with the network off
 		await forgetCache(page);
 		await context.setOffline(true);
 		const asked = repo.asked.length;
+		await watchOpening(page);
 		await row(page, 1).locator('.entry-btn').click();
 		await expect(page).toHaveURL(/\/read\/\d+/);
-		// Unzipped and laid out from the book: Chromium took past ten seconds for its MBs.
+		// Unzipped and laid out from the book, once: one 1.75 MB paragraph in
+		// columns is Chromium's longest layout. The open took 9.7 to 10.1 s in
+		// Chromium, where the three layouts it took before took 26 s and more
+		// (doc/NOVELS.md, "Reading it"); 30 s is three times the one, room for a
+		// busy machine.
 		await expect(page.getByText('The lamp went out. (/comet/1)').first()).toBeVisible({
-			timeout: 60_000
+			timeout: 30_000
 		});
+		// Why it is one: the reading face was in before the chapter's text, and
+		// the page went back to its top before the text was in, not after.
+		const seen = await opening(page);
+		expect(seen.faceIn).toBe(true);
+		expect(seen.topWrites[0]).toBe(false);
 		// Nothing was asked of the plugin's repository to read it.
 		expect(repo.asked.slice(asked)).toEqual([]);
 		await context.setOffline(false);
