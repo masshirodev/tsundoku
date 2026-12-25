@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import {
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -236,6 +237,8 @@ describe('reading one', () => {
 	const made = (name: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', name));
 	const body = async (id: number, i: number) => {
 		const p = (await readPage(id, i, true))!;
+		// A page read whole (a ZIP's, a PDF's) is a Buffer; one from a folder, a stream.
+		if (Buffer.isBuffer(p.body)) return { type: p.type, bytes: p.body };
 		const out: Buffer[] = [];
 		for await (const c of p.body as AsyncIterable<Buffer>) out.push(c);
 		return { type: p.type, bytes: Buffer.concat(out) };
@@ -280,6 +283,59 @@ describe('reading one', () => {
 			status: 415,
 			body: {
 				message: 'THIS 7Z DOESN’T OPEN: IT IS DAMAGED OR CUT SHORT. THE FILE IS STILL THERE.'
+			}
+		});
+	});
+
+	it('a PDF whose pages are pictures reads as pages: each its JPEG as it is, nothing copied, and its cover', async () => {
+		put('Library/Harbor/Tide Charts 01.pdf', made('tide-charts.pdf'));
+		// A PDF called a CBZ is read as the PDF it is.
+		put('Library/Harbor/Tide Charts 02.cbz', made('tide-charts-objstm.pdf'));
+		await runImport(library);
+		expect(brief()).toEqual(['Tide Charts | Vol. 1 | 3', 'Tide Charts | Vol. 2 | 3']);
+		const id = entry('Tide Charts');
+		expect((await manifest(id, true))!.pages).toEqual([
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 },
+			{ w: 40, h: 60 }
+		]);
+		const got = await Promise.all([0, 1, 2].map((i) => body(id, i)));
+		expect(got.map((p) => p.type)).toEqual(['image/jpeg', 'image/jpeg', 'image/jpeg']);
+		// The JPEG's own start and end: the bytes the file holds, unchanged.
+		expect(got.map((p) => [p.bytes[0], p.bytes[1], p.bytes.at(-2), p.bytes.at(-1)])).toEqual(
+			Array(3).fill([0xff, 0xd8, 0xff, 0xd9])
+		);
+		const series = db.prepare(`SELECT id FROM series`).pluck().get() as number;
+		await refreshSeriesCover(series);
+		expect(await readCover(series, true)).not.toBeNull();
+		expect(existsSync(join(process.env.COVER_DIR!, 'comics'))).toBe(false);
+	});
+
+	it('a PDF with a page to draw, or locked, is listed and here, its failure counted, and the reader says why', async () => {
+		put('Library/Harbor Charts v02.pdf', made('mixed.pdf'));
+		put('Library/Harbor Charts v04.pdf', made('locked.pdf'));
+		const summary = await runImport(library);
+		expect(summary.failedFiles).toBe(2);
+		expect(rows().map((r) => [r.label, r.available, r.pages])).toEqual([
+			['Vol. 2', 1, 0],
+			['Vol. 4', 1, 0]
+		]);
+		const [drawn, locked] = db
+			.prepare(`SELECT id FROM entries ORDER BY position`)
+			.pluck()
+			.all() as number[];
+		await expect(manifest(drawn, false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message:
+					'THIS PDF HAS PAGES THAT AREN’T ONE PICTURE EACH, AND A COMPUTER CAN’T DRAW THOSE YET. THE WEB EDITION AND THIS PHONE OPEN IT. THE FILE IS STILL THERE.'
+			}
+		});
+		await expect(manifest(locked, false)).rejects.toMatchObject({
+			status: 415,
+			body: {
+				message:
+					'THIS PDF IS LOCKED WITH A PASSWORD, AND NONE IS ASKED HERE. THE FILE IS STILL THERE.'
 			}
 		});
 	});

@@ -152,8 +152,8 @@ fresh.
 
 ## Loose comics
 
-Every `.cbr`, `.cbz`, `.cb7` and `.cbt` under the library folder's `Library/`
-(or `Books/`), at any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
+Every `.cbr`, `.cbz`, `.cb7`, `.cbt` and `.pdf` under the library folder's
+`Library/` (or `Books/`), at any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
 takes. The self-hosted scan only: `src/lib/server/import/comics.ts`.
 
 - **One file is one volume**, and the files of one folder that say one name
@@ -271,9 +271,9 @@ draws in a tab. The archives are made by `tests/fixtures/formats/make.ts`
 ### A PDF
 
 A `.pdf` is read **in the web edition and on THIS PHONE**, from a picked folder
-and from a cloud folder; on a computer only when a comic named otherwise turns
-out to be a PDF, by the same rule, until the scan takes PDFs (doc/PARITY.md,
-PDF). Unlike an archive it is never unpacked whole: each page is served as it
+and from a cloud folder, and **on a computer** from `Library/` ("Loose
+comics", above) when every page of it is a picture, by the same rule
+([`PARITY.md`](PARITY.md), PDF). Unlike an archive it is never unpacked whole: each page is served as it
 is asked for (`src/lib/server/archive/pdf.ts`).
 
 **The picture rule.** Most comic PDFs are scans: each page is one JPEG and
@@ -339,7 +339,9 @@ from Liberation Sans, under the GPL with a font exception
 
 Tests: `tests/archive.spec.ts` ("a PDF, by the picture rule": each refusal of
 the rule, object streams, a locked and a cut-short PDF, the limits, a stand-in
-drawing asked page by page), `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
+drawing asked page by page), `tests/comics-import-db.spec.ts` (a computer's
+scan: a PDF of pictures read, one with a page to draw refused),
+`tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
 a page taken, pages drawn, and a JPEG 2000 and a fax decoded in a tab, in
 Chromium and Firefox. The PDFs are
 written by `tests/fixtures/formats/pdf.ts` and made by `make.ts` (its README

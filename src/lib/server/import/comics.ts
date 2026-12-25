@@ -10,10 +10,11 @@ import { listZip, pageMembers, readMember } from '../zip.ts';
 
 /**
  * Loose comics under the library folder's `Library/` (doc/IMPORT-FORMATS.md, "Loose comics"): every
- * `.cbr`, `.cbz`, `.cb7` and `.cbt` there, at any depth, beside the EPUBs `epub.ts` takes. One file
- * is one volume, and the files of a folder that say one name are one series.
+ * `.cbr`, `.cbz`, `.cb7`, `.cbt` and `.pdf` there, at any depth, beside the EPUBs `epub.ts` takes.
+ * One file is one volume, and the files of a folder that say one name are one series. A PDF reads
+ * when its every page is a picture (archive/pdf.ts): a computer draws nothing.
  */
-const COMIC = /\.(cbr|cbz|cb7|cbt)$/i;
+const COMIC = /\.(cbr|cbz|cb7|cbt|pdf)$/i;
 
 async function comicFiles(dir: string): Promise<Map<string, string[]>> {
 	const out = new Map<string, string[]>();
@@ -120,7 +121,7 @@ export async function planComicFolder(
 	now: number
 ): Promise<PlannedSeries[]> {
 	const out: PlannedSeries[] = [];
-	/** Why a file wasn't read, said once each: without bsdtar that is every CBR. */
+	/** Why a file wasn't read, said once each: without bsdtar that is every CBR, and a PDF with a page to draw is one. */
 	const why = new Map<string, number>();
 	for (const [dir, names] of await comicFiles(root)) {
 		const groups = new Map<string, Comic[]>();

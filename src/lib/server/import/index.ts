@@ -324,7 +324,7 @@ function sourcesAt(library: string, device: string | null, home: string): Source
 				planOne: async (file, now) => planAnimeSeries(library, file, now, v.kind)
 			});
 		}
-	// Loose comics beside them: every CBR and CBZ under Library/ (doc/IMPORT-FORMATS.md, "Loose comics").
+	// Loose comics beside them: every CBZ, CBR, 7z, tar and PDF under Library/ (doc/IMPORT-FORMATS.md, "Loose comics").
 	if (books && hasComics(books))
 		out.push({
 			name: 'Library',
