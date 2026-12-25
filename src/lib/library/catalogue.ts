@@ -512,8 +512,14 @@ export function viaLabel(via: string): string {
 
 /** What the COVER rows know about a series' cover (the review's and the series screen's). */
 export type CoverFacts = {
-	/** `series.cover_key`: what the thumbnail was made from, '' for none. */
+	/** `series.cover_key`: what the thumbnail was made from, '' for none known. */
 	key: string;
+	/**
+	 * A thumbnail is drawn (`series.cover_at` is set), whatever its key: a row
+	 * whose file was made under another row's key keeps the file with no key
+	 * until a pass makes its own (doc/COVERS.md). Absent reads as not drawn.
+	 */
+	drawn?: boolean;
 	/** Mihon's backup gave a cover URL, and whether fetching it failed. */
 	url: boolean;
 	urlFailed: boolean;
@@ -573,5 +579,7 @@ export function coverLines(f: CoverFacts): { a: string; b: string } {
 			a: `FIRST PAGE OF ${f.pageOf ?? 'THE FIRST CHAPTER'}`,
 			b: f.linkCover ? 'THE LINK’S COVER DIDN’T LOAD' : why
 		};
+	// No key, and the picture before still drawn: a pass that may ask its source replaces it.
+	if (k === '' && f.drawn) return { a: 'KEPT UNTIL ITS SOURCE IS ASKED', b: why };
 	return { a: 'NONE', b: why };
 }

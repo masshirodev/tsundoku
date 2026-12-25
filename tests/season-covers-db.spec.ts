@@ -34,6 +34,8 @@ const { readSeasonCover, refreshCovers } = await import('$lib/server/covers');
 const { deleteSeries } = await import('$lib/server/delete');
 const lib = await import('$lib/server/library');
 const { samplePage } = await import('$lib/server/pages/sample');
+const { reviewItem } = await import('$lib/server/catalogue');
+const { editView } = await import('../src/routes/series/[id]/edit/view.server');
 
 /**
  * The cover a season keeps in a merged show: copied when it joins, carried by
@@ -197,6 +199,27 @@ describe('a season’s cover goes where the season goes', () => {
 		books.takeOutSeason(show, 1);
 		expect(files(show)).toEqual([]);
 		expect(pictures(TWO)).toEqual(were(TWO, THREE, FOUR));
+	});
+
+	it('the first season taken out: the show’s kept picture still reads as its cover on LINKS', async () => {
+		const show = merge(ONE, TWO, THREE);
+		books.takeOutSeason(show, 1);
+		// The series screen's own pass after a take-out: this computer's files only.
+		await refreshCovers({ ids: [TWO], remote: false });
+		const row = db.prepare(`SELECT cover_key, cover_at FROM series WHERE id = ?`).get(TWO) as {
+			cover_key: string;
+			cover_at: number | null;
+		};
+		// No key, since the file isn't the show's picture; still drawn, as the tile draws it.
+		expect(row.cover_key).toBe('');
+		expect(row.cover_at).not.toBeNull();
+		expect(thumb(TWO).toString()).toBe(picture(TWO));
+		expect(card(TWO).cover).not.toBeNull();
+		const item = reviewItem(TWO, true)!;
+		expect(item.hasCover).toBe(true);
+		expect(item.cover.a).toBe('KEPT UNTIL ITS SOURCE IS ASKED');
+		// The edit page's line for what the tile was made from says the same.
+		expect(editView(TWO, true)!.cover.line).toBe('KEPT UNTIL ITS SOURCE IS ASKED');
 	});
 
 	it('the first season taken out: the show’s new row claims no picture its file lacks', async () => {

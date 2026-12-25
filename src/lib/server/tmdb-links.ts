@@ -662,7 +662,8 @@ export function tmdbReviewItem(seriesId: number): TmdbReviewItem | null {
 		hue: r.hue,
 		sourceKind: site || r.source.toUpperCase(),
 		chapters: r.chapters,
-		hasCover: r.cover_key !== '',
+		// Drawn is `cover_at`'s to say: a thumbnail kept with no key is still drawn.
+		hasCover: r.cover_at !== null,
 		coverAt: r.cover_at,
 		query,
 		found: s?.found ?? 0,

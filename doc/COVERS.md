@@ -386,7 +386,10 @@ reads nothing, when the row's `cover_key` is its source's key and the file under
 id is there. Two moves of a merged show leave a file under an id that another row's
 key would call fresh, so each leaves that row with no key (`''`) instead. No key is
 fresh for nothing, and a pass that can't make the cover clears only a key it holds,
-so the old file stays drawn until a pass that may ask the site makes the right one:
+so the old file stays drawn until a pass that may ask the site makes the right one.
+A row with no key may still draw its file, so whatever asks whether a series has a
+cover asks `cover_at`, never the key (the tile, LINKS and its search order, TMDB, the
+edit page); its COVER line says **KEPT UNTIL ITS SOURCE IS ASKED**. The two moves:
 
 - **The first season leaves a show** (`takeOutSeason`): the next season's row takes
   the show's address, chosen picture and failure mark, but not its key, since its

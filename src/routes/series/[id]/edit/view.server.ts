@@ -180,6 +180,7 @@ export function editView(seriesId: number, reveal: boolean, db: Database.Databas
 			/** What the tile was made from, in the series screen's own words. */
 			line: coverLines({
 				key: row.cover_key,
+				drawn: row.cover_at !== null,
 				url: false,
 				urlFailed: false,
 				downloaded: 1,
