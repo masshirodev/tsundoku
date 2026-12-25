@@ -592,9 +592,22 @@ export async function cacheEpisode(seriesId: number, entryId: number): Promise<b
 				version: now,
 				size: total === undefined ? null : Number(total)
 			});
+			// Only on the episode as it is now: the videos ask and the probe gave
+			// another pass time to let it go (REMOVE CACHE, a keep pass's drop,
+			// the hide sweep), and a marker put back alone would count an
+			// episode with nothing to play. Its marker is read again last, right
+			// before the put: let go meanwhile, the drop stands; kept again by
+			// another pass, that pass's marker does. And its file must be kept:
+			// a marker with none is fetched again whole, below.
 			if (version !== null) {
-				await cache.put(episodeMarkerPath(seriesId, entryId), markerAnswer({ ...kept, version }));
-				return true;
+				const fileKept = (await cache.match(local.src)) !== undefined;
+				const path = episodeMarkerPath(seriesId, entryId);
+				const still = await readMarker<EpisodeMarker>(cache, path);
+				if (!still || still.version !== undefined) return still !== null;
+				if (fileKept) {
+					await cache.put(path, markerAnswer({ ...still, version }));
+					return true;
+				}
 			}
 			// No answer, or none that says: the kept copy stays as it is.
 			if (episodeBucket.kept(kept, now)) return true;

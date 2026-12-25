@@ -594,9 +594,21 @@ describe('an episode kept on the device', () => {
 	}
 	const probes = () => asked.filter((a) => a.url === ASKED && a.range === 'bytes=0-0').length;
 
+	/** An episode kept whole before episodes had a version: its file, its answer, its page and its marker. */
+	async function keptWholeBeforeVersions() {
+		const cache = await caches.open('tsundoku-episodes');
+		await cache.put(SRC, new Response(bytes(10)));
+		await cache.put(
+			'/api/anime/episode/61/videos',
+			data({ servers: [{ name: 'DOWNLOADED', qualities: [{ src: SRC, subtitles: [] }] }] })
+		);
+		await cache.put('/read/61', page());
+		await keptBeforeVersions(10);
+	}
+
 	it('a marker kept before episodes had a version, at the size the workstation’s file still has, is kept as it is', async () => {
 		workstation(bytes(10), '"a"');
-		await keptBeforeVersions(10);
+		await keptWholeBeforeVersions();
 		expect(await device.cacheEpisode(6, 61)).toBe(true);
 		expect(probes()).toBe(1);
 		expect(fileAsks()).toBe(0);
@@ -622,7 +634,7 @@ describe('an episode kept on the device', () => {
 
 	it('a marker kept before episodes had a version, kept as it is, is fetched again once its file changes', async () => {
 		workstation(bytes(10), '"a"');
-		await keptBeforeVersions(10);
+		await keptWholeBeforeVersions();
 		await device.cacheEpisode(6, 61);
 		expect(fileAsks()).toBe(0);
 		// Downloaded again on the workstation, the same size.
@@ -630,6 +642,70 @@ describe('an episode kept on the device', () => {
 		expect(await device.cacheEpisode(6, 61)).toBe(true);
 		expect(fileAsks()).toBe(1);
 		expect(await marker()).toMatchObject({ bytes: 10, version: '"b"' });
+	});
+
+	it('a marker kept before episodes had a version, let go by REMOVE CACHE while its probe is out, stays let go', async () => {
+		workstation(bytes(10), '"a"');
+		await keptWholeBeforeVersions();
+		// REMOVE CACHE (the series screen, or another tab) lands while the
+		// one-byte probe is asked.
+		const answer = fetch;
+		let dropped = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === ASKED && new Headers(init?.headers).get('range') === 'bytes=0-0' && !dropped) {
+					dropped = true;
+					await device.dropMany([61]);
+				}
+				return answer(url, init);
+			})
+		);
+		await device.cacheEpisode(6, 61);
+		expect(dropped).toBe(true);
+		expect(fileAsks()).toBe(0);
+		// The drop stands: no marker put back alone, with no file to play.
+		expect(episodes().held()).toEqual([]);
+		expect((await device.listCachedEpisodes()).map((m) => m.entryId)).not.toContain(61);
+		// The next pass keeps it whole.
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(fileAsks()).toBe(1);
+		expect(await marker()).toMatchObject({ bytes: 10, version: '"a"' });
+		expect(episodes().held()).toContain(SRC);
+	});
+
+	it('a marker kept before episodes had a version, kept again by another pass while its probe is out, keeps that pass’s marker', async () => {
+		workstation(bytes(10), '"a"');
+		await keptWholeBeforeVersions();
+		// Another tab's pass keeps the episode whole, with a version of its
+		// own, while this one's probe is asked.
+		const theirs = { seriesId: 6, entryId: 61, at: 5, bytes: 10, subtitles: 0, version: '"z"' };
+		const answer = fetch;
+		let kept = false;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === ASKED && new Headers(init?.headers).get('range') === 'bytes=0-0' && !kept) {
+					kept = true;
+					await episodes().put('/__cache/episodes/6/61', data(theirs));
+				}
+				return answer(url, init);
+			})
+		);
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(kept).toBe(true);
+		expect(fileAsks()).toBe(0);
+		expect(await marker()).toEqual(theirs);
+	});
+
+	it('a marker kept before episodes had a version, whose file is not kept, is fetched again whole rather than given a version', async () => {
+		workstation(bytes(10), '"a"');
+		await keptBeforeVersions(10);
+		expect(await device.cacheEpisode(6, 61)).toBe(true);
+		expect(probes()).toBe(1);
+		expect(fileAsks()).toBe(1);
+		expect(await marker()).toMatchObject({ bytes: 10, version: '"a"' });
+		expect(episodes().held()).toContain(SRC);
 	});
 
 	it('keeps no player page that redirected or said redirect', async () => {
