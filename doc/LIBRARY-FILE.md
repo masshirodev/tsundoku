@@ -425,7 +425,8 @@ what the library file's own half does: `kept.ts`, `open.ts`, `swap.ts`,
   else: after a restart, a takeover or the hour, the page asks again.
 - **With reveal off it is the preview of the file reveal off would have saved**
   (`viewOf`): not only the hidden series go, but each shelf, source, extension,
-  repository, server and cloud that is there only for one, by the writer's rule.
+  repository, server and cloud that is there only for one, by the writer's rule. So
+  do the source and the place of a part hidden here ("Hidden, four ways").
 - **SERIES HIDDEN IN THE FILE COME IN HIDDEN** is on every preview, whatever the file
   holds.
 - **The room** is a guess from the counts (`roomToOpen`), with the copy for UNDO. A
@@ -574,7 +575,15 @@ does not.
 **A group or a show with a part hidden here** is told as its shown parts alone. The series
 shown are asked first at each step (`matcher`, `facts.ts`), and a chapter that goes to a
 hidden one is in nothing the viewer is given: no count, no example, no number of REPLACE's,
-neither as this library says it nor as the file does. A chapter nobody has opened goes by its
+neither as this library says it nor as the file does. Nor is what the hidden part is from:
+its source is named neither in SOURCES IT NEEDS nor in FROM N SOURCES, no row's standing
+waits for it, and neither is its extension's repository listed; a group whose first book is
+the hidden one is told by the place of the next, so the hidden book's server or cloud is
+named nowhere, and a show whose own season is hidden is named by the first source left, as
+the file names it.
+That is asked of each key of the file's series (`toldPart`, `opened.ts`), so a part with no
+chapter listed counts too. LEFT TO DO's repositories row still names such a repository,
+since it is written when the open starts, before anything is matched. A chapter nobody has opened goes by its
 book or its season (`unsaid`, over every chapter of the file's: `Chapter`, `holds.ts`), and its
 readings and highlights go with it. **Only the sizes are whole**: what the file weighs and the
 room it takes are the disk's. The hidden part's reading still moves forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One

@@ -1482,6 +1482,151 @@ describe('a series here with a part hidden', () => {
 		expect(reading(id)).toEqual([{ at: '/a/1', read: null }]);
 		for (const k of Object.keys(before)) expect(hiddenRows()[k], k).toEqual(before[k]);
 	});
+
+	/**
+	 * What only the part hidden here is from, as the file names it: a source not
+	 * installed here, whose package came from a repository of its own.
+	 */
+	const EIGHT = 'Eightfold Shelfmark';
+	const REPO = 'Eightfold Repository';
+	const install = (db: Db, id: string, name: string, repo: number | null = null) => {
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, repo_id, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+			VALUES (?, ?, ?, 'manga', 1, '1', '1', 'h', 1, 1)`
+		).run(`made.up.${id}`, repo, name);
+		db.prepare(`INSERT INTO engine_sources (id, pkg, name, lang) VALUES (?, ?, ?, 'en')`).run(
+			id,
+			`made.up.${id}`,
+			name
+		);
+	};
+	/** The hidden part is from source 8, which only the file has; the shown one from 9, installed here. */
+	const keyOf = (x: Part, hide: Part) => `mihon:${x === hide ? 8 : 9}:/${x}`;
+
+	it.each([
+		{ as: 'book', hide: 'b' },
+		{ as: 'book', hide: 'a' },
+		{ as: 'season', hide: 'b' },
+		// The show's own season: its key, its source's name and its place are the hidden part's.
+		{ as: 'season', hide: 'a' }
+	] as const)(
+		'with reveal off, the hidden $as ($hide) names no source the file needs or comes from',
+		async ({ as, hide }) => {
+			const bytes = await saved(
+				other((db) => {
+					db.prepare(
+						`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://repo.made.up/eight', ?, 'f', 1)`
+					).run(REPO);
+					install(db, '8', EIGHT, 1);
+					install(db, '9', 'Ninefold');
+					// As a group is made: its books' one source name, and none for two.
+					const id = series(db, {
+						title: 'Both',
+						kind: as === 'book' ? 'doujin' : 'anime',
+						origin_key: as === 'book' ? null : keyOf('a', hide),
+						source: as === 'book' ? '' : hide === 'a' ? EIGHT : 'Ninefold'
+					});
+					(['a', 'b'] as const).forEach((x, i) => {
+						if (as === 'season')
+							db.prepare(
+								`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, ?)`
+							).run(id, i + 1, keyOf(x, hide));
+						const e = entry(db, id, i + 1, {
+							source_url: `/${x}/1`,
+							season: as === 'season' ? i + 1 : null
+						});
+						if (as === 'book')
+							db.prepare(`INSERT INTO entry_origins (entry_id, origin_key) VALUES (?, ?)`).run(
+								e,
+								keyOf(x, hide)
+							);
+					});
+				})
+			);
+			install(getDb(), '9', 'Ninefold');
+			for (const x of ['a', 'b'] as const) {
+				const secret = x === hide;
+				const id = series(getDb(), {
+					title: secret ? 'Secret series' : 'Open series',
+					kind: as === 'book' ? 'doujin' : 'anime',
+					origin_key: keyOf(x, hide),
+					hidden: secret ? 1 : 0
+				});
+				entry(getDb(), id, 1, { source_url: `/${x}/1`, season: as === 'season' ? 1 : null });
+			}
+			const sources = (p: Awaited<ReturnType<typeof preview>>) => ({
+				needs: p.needs.map((n) => [n.id, n.name]),
+				from: p.from.sources,
+				standing: p.rows.map((r) => r.standing),
+				repositories: p.repositories
+			});
+
+			const p = await preview(await taken(bytes), false);
+			expect(sources(p)).toEqual({ needs: [], from: 1, standing: ['now'], repositories: [] });
+			expect(JSON.stringify(p)).not.toContain(EIGHT);
+			expect(JSON.stringify(p)).not.toContain(REPO);
+			// A show is named by its own season's source, and that is the hidden part's here.
+			expect(p.rows[0].source).toBe(as === 'book' ? '' : 'Ninefold');
+
+			expect(sources(await preview(await taken(bytes), true))).toEqual({
+				needs: [['8', EIGHT]],
+				from: 2,
+				standing: ['extension'],
+				repositories: [REPO]
+			});
+
+			// After the open the library is asked, where the hidden part's chapters are its own.
+			const id = await opened(bytes, OFF);
+			const result = told.fileResult(importRow(id)!, false);
+			expect(JSON.stringify(result)).not.toContain(EIGHT);
+			expect(result.entry.left.find((r) => r.what === 'extensions')).toMatchObject({ done: true });
+			expect(result.standing).toMatchObject({ now: 1, extension: 0 });
+		}
+	);
+
+	it('with reveal off, a hidden book’s server is named nowhere', async () => {
+		const FEED = 'https://far.made.up/feed';
+		const FAR = 'Faraway Stacks';
+		const book = `opds:${FEED}#one`;
+		const bytes = await saved(
+			other((db) => {
+				db.prepare(
+					`INSERT INTO opds_servers (name, catalog, version, added_at) VALUES (?, ?, '1.2', 1)`
+				).run(FAR, FEED);
+				const id = series(db, { title: 'Both', kind: 'doujin', origin_key: null });
+				// The hidden book first: a group is told by the first of its books that names a place.
+				[book, 'mihon:9:/a'].forEach((k, i) => {
+					const e = entry(db, id, i + 1, { source_url: `/${i}/1` });
+					db.prepare(`INSERT INTO entry_origins (entry_id, origin_key) VALUES (?, ?)`).run(e, k);
+				});
+			})
+		);
+		install(getDb(), '9', 'Ninefold');
+		entry(getDb(), series(getDb(), { title: 'Open series', origin_key: 'mihon:9:/a' }), 1, {
+			source_url: '/1/1'
+		});
+		entry(getDb(), series(getDb(), { title: 'Secret', origin_key: book, hidden: 1 }), 1, {
+			source_url: '/0/1'
+		});
+		const places = (p: Awaited<ReturnType<typeof preview>>) => ({
+			elsewhere: p.elsewhere.map((e) => [e.at, e.name]),
+			servers: p.from.servers,
+			signIns: p.signIns.filter((s) => s.what === 'server').map((s) => s.name),
+			standing: p.rows.map((r) => r.standing)
+		});
+
+		const p = await preview(await taken(bytes), false);
+		expect(places(p)).toEqual({ elsewhere: [], servers: 0, signIns: [], standing: ['now'] });
+		expect(JSON.stringify(p)).not.toContain(FAR);
+		expect(JSON.stringify(p)).not.toContain('far.made.up');
+
+		expect(places(await preview(await taken(bytes), true))).toEqual({
+			elsewhere: [['server', FAR]],
+			servers: 1,
+			signIns: [FAR],
+			standing: ['files']
+		});
+	});
 });
 
 describe('a process killed with highlights’ pictures set aside', () => {
