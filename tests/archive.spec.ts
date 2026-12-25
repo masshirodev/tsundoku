@@ -15,8 +15,9 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * The web edition's fs has no `utimes`: its stand-in throws as it is called
  * (web/node-stubs.js). And its `writeFile` puts a file's bytes in a table row
  * on the server worker's thread, so the cache must never call it: counted.
+ * And every file handle opened and not yet closed, so none is left open.
  */
-const web = vi.hoisted(() => ({ noUtimes: false, writeFiles: 0 }));
+const web = vi.hoisted(() => ({ noUtimes: false, writeFiles: 0, handles: 0 }));
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
 	return {
@@ -28,6 +29,16 @@ vi.mock('node:fs/promises', async (real) => {
 		writeFile: (...a: Parameters<typeof fs.writeFile>) => {
 			web.writeFiles++;
 			return fs.writeFile(...a);
+		},
+		open: async (...a: Parameters<typeof fs.open>) => {
+			const fh = await fs.open(...a);
+			web.handles++;
+			const close = fh.close.bind(fh);
+			fh.close = () => {
+				web.handles--;
+				return close();
+			};
+			return fh;
 		}
 	};
 });
@@ -470,6 +481,81 @@ describe('a PDF, by the picture rule', async () => {
 		// Only its header, as a file that never arrived is.
 		expect(await said(pdfPages(file(latin('%PDF-1.4'), 'x.pdf')))).toBe('broken');
 		expect(left()).toEqual([]);
+	});
+
+	/**
+	 * A PDF of a cross-reference stream and one object stream holding the
+	 * catalog and object 5, the object stream's `/Length` when `length` is
+	 * `'5 0 R'`: an object stream that has to be read to know its own length.
+	 */
+	const selfStored = (length: 'own' | '5 0 R') => {
+		const catalog = '<< /Type /Catalog /Pages 4 0 R >>';
+		const objects = `${catalog} 0`;
+		const head = `2 0 5 ${catalog.length + 1} `;
+		const data = head + objects;
+		const parts: string[] = ['%PDF-1.5\n'];
+		const at: number[] = [];
+		const add = (s: string) => {
+			at.push(parts.join('').length);
+			parts.push(s);
+		};
+		const len = length === 'own' ? String(data.length) : '5 0 R';
+		add(
+			`1 0 obj\n<< /Type /ObjStm /N 2 /First ${head.length} /Length ${len} >>\nstream\n${data}\nendstream\nendobj\n`
+		);
+		add('4 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n');
+		const xrefAt = parts.join('').length;
+		const entry = (type: number, a: number, b: number) =>
+			String.fromCharCode(
+				type,
+				(a >>> 24) & 255,
+				(a >>> 16) & 255,
+				(a >>> 8) & 255,
+				a & 255,
+				b >> 8,
+				b & 255
+			);
+		const rows =
+			entry(0, 0, 65535) +
+			entry(1, at[0], 0) +
+			entry(2, 1, 0) +
+			entry(1, xrefAt, 0) +
+			entry(1, at[1], 0) +
+			entry(2, 1, 1);
+		parts.push(
+			`3 0 obj\n<< /Type /XRef /Size 6 /W [1 4 2] /Root 2 0 R /Length ${rows.length} >>\nstream\n${rows}\nendstream\nendobj\nstartxref\n${xrefAt}\n%%EOF\n`
+		);
+		return latin(parts.join(''));
+	};
+
+	it('says an object stream that has to be read to know its own length is damaged, at once, writing nothing', async () => {
+		web.handles = 0;
+		// The same file with its length written out reads, as a PDF of no pages.
+		expect(await pdfFacts(file(selfStored('own'), `s${++n}.pdf`))).toEqual([]);
+		const started = Date.now();
+		expect(await said(pdfPages(file(selfStored('5 0 R'), `s${++n}.pdf`)))).toBe('broken');
+		expect(Date.now() - started).toBeLessThan(1000);
+		expect([web.handles, left()]).toEqual([0, []]);
+	});
+
+	it('stops reading a PDF’s facts past the time limit, as too large, its file closed', async () => {
+		web.handles = 0;
+		const path = fixture('tide-charts-objstm.pdf');
+		// A clock that has gone past the limit by the time the first object is read.
+		const now = Date.now();
+		let calls = 0;
+		const clock = vi
+			.spyOn(Date, 'now')
+			.mockImplementation(() => now + (calls++ ? LIMITS.ms + 1 : 0));
+		try {
+			expect(await said(pdfFacts(path))).toBe('large');
+		} finally {
+			clock.mockRestore();
+		}
+		expect(web.handles).toBe(0);
+		// With the clock as it is, the same file reads.
+		expect(await pdfFacts(path)).toHaveLength(3);
+		expect(web.handles).toBe(0);
 	});
 
 	it('in a tab, draws a page the rule refuses when it is first asked for, at its size, kept under the type the canvas gave', async () => {

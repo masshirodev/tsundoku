@@ -63,6 +63,9 @@ class Short extends Error {}
 /** Anything that says the file is not a whole PDF this reads. */
 class Damaged extends Error {}
 
+/** The facts took longer than `LIMITS.ms`: refused as any decode past it is. */
+class Late extends Error {}
+
 const WS = new Set([0, 9, 10, 12, 13, 32]);
 const DELIM = new Set([...'()<>[]{}/%'].map((c) => c.charCodeAt(0)));
 
@@ -306,16 +309,30 @@ export class PdfFile {
 	trailer: Dict = new Map();
 	private readonly objects = new Map<number, PdfObj>();
 	private readonly objectStreams = new Map<number, Promise<Map<number, PdfObj>>>();
+	/**
+	 * The objects being read and the object streams being unpacked. One asked
+	 * for again before it is done refers to itself (an object stream whose
+	 * `/Length` is stored inside it), which would wait on itself for ever: as
+	 * pdf.js' pending references do, it is damage.
+	 */
+	private readonly reading = new Set<number>();
+	private readonly unpacking = new Set<number>();
+	/** When reading has gone on too long, as `Date.now()` tells it. */
+	private readonly deadline: number;
 
-	private constructor(fh: FileHandle, size: number) {
+	private constructor(fh: FileHandle, size: number, deadline: number) {
 		this.fh = fh;
 		this.size = size;
+		this.deadline = deadline;
 	}
 
-	/** Opens `path` and reads its trailer and cross-reference; a PDF this can't read that far is damaged. */
-	static async open(path: string): Promise<PdfFile> {
+	/**
+	 * Opens `path` and reads its trailer and cross-reference; a PDF this can't
+	 * read that far is damaged. Past `deadline`, reading stops (`late`).
+	 */
+	static async open(path: string, deadline = Infinity): Promise<PdfFile> {
 		const fh = await open(path, 'r');
-		const file = new PdfFile(fh, (await fh.stat()).size);
+		const file = new PdfFile(fh, (await fh.stat()).size, deadline);
 		try {
 			await file.readXref();
 			return file;
@@ -327,6 +344,11 @@ export class PdfFile {
 
 	close(): Promise<void> {
 		return this.fh.close();
+	}
+
+	/** Checked between objects, sections and pages: a file built to take for ever is stopped. */
+	late(): void {
+		if (Date.now() > this.deadline) throw new Late();
 	}
 
 	/** Up to `length` bytes at `at`, fewer where the file ends. */
@@ -369,6 +391,7 @@ export class PdfFile {
 		while (next !== null) {
 			if (seen.has(next) || seen.size > 1000) throw new Damaged('a loop of cross-references');
 			seen.add(next);
+			this.late();
 			const trailer = await this.readSection(next);
 			if (first) this.trailer = trailer;
 			first = false;
@@ -475,17 +498,26 @@ export class PdfFile {
 
 	private async get(n: number): Promise<PdfObj> {
 		if (this.objects.has(n)) return this.objects.get(n)!;
-		const entry = this.xref.get(n);
-		let value: PdfObj = null;
-		if (entry?.type === 1) value = (await this.indirectAt(entry.offset, n)).value;
-		else if (entry?.type === 2) value = (await this.objectStream(entry.stream)).get(n) ?? null;
-		this.objects.set(n, value);
-		return value;
+		if (this.reading.has(n)) throw new Damaged('an object that refers to itself');
+		this.late();
+		this.reading.add(n);
+		try {
+			const entry = this.xref.get(n);
+			let value: PdfObj = null;
+			if (entry?.type === 1) value = (await this.indirectAt(entry.offset, n)).value;
+			else if (entry?.type === 2) value = (await this.objectStream(entry.stream)).get(n) ?? null;
+			this.objects.set(n, value);
+			return value;
+		} finally {
+			this.reading.delete(n);
+		}
 	}
 
 	private objectStream(n: number): Promise<Map<number, PdfObj>> {
+		if (this.unpacking.has(n)) throw new Damaged('an object stream that refers to itself');
 		let held = this.objectStreams.get(n);
 		if (!held) {
+			this.unpacking.add(n);
 			held = (async () => {
 				const s = await this.get(n);
 				if (!(s instanceof Stream) || nameOf(s.dict.get('Type')) !== 'ObjStm')
@@ -510,7 +542,7 @@ export class PdfFile {
 					out.set(objNum, v);
 				}
 				return out;
-			})();
+			})().finally(() => this.unpacking.delete(n));
 			this.objectStreams.set(n, held);
 		}
 		return held;
@@ -571,6 +603,7 @@ export class PdfFile {
 		const seen = new Set<number>();
 		const walk = async (ref: PdfObj | undefined, inherited: Inherited, depth: number) => {
 			if (depth > 64) throw new Damaged('a page tree too deep');
+			this.late();
 			if (ref instanceof Ref) {
 				if (seen.has(ref.num)) throw new Damaged('a loop in the page tree');
 				seen.add(ref.num);
@@ -869,12 +902,15 @@ const TYPE: Record<string, string> = { jpg: 'image/jpeg', png: 'image/png', webp
 
 /** Every page's facts, by the rule; a PDF that can't be read that far is refused with its word. */
 export async function pdfFacts(path: string): Promise<PageFacts[]> {
-	const pdf = await openPdf(path);
+	const pdf = await openPdf(path, Date.now() + Math.max(0, LIMITS.ms));
 	try {
 		const pages = await pdf.pages();
 		if (pages.length > LIMITS.pages) throw comicWords.large('PDF');
 		const out: PageFacts[] = [];
-		for (const p of pages) out.push(await pictureOf(pdf, p));
+		for (const p of pages) {
+			pdf.late();
+			out.push(await pictureOf(pdf, p));
+		}
 		return out;
 	} catch (e) {
 		throw refusal(e);
@@ -883,10 +919,10 @@ export async function pdfFacts(path: string): Promise<PageFacts[]> {
 	}
 }
 
-async function openPdf(path: string): Promise<PdfFile> {
+async function openPdf(path: string, deadline: number): Promise<PdfFile> {
 	if ((await stat(path)).size > LIMITS.bytes) throw comicWords.large('PDF');
 	try {
-		const pdf = await PdfFile.open(path);
+		const pdf = await PdfFile.open(path, deadline);
 		if (pdf.trailer.has('Encrypt')) {
 			await pdf.close();
 			throw comicWords.locked('PDF');
@@ -899,6 +935,7 @@ async function openPdf(path: string): Promise<PdfFile> {
 
 /** Damage, as the reader is told it; a refusal already worded stays as it is. */
 function refusal(e: unknown): unknown {
+	if (e instanceof Late) return comicWords.slow('PDF');
 	if (e instanceof Damaged || e instanceof Unsupported) return comicWords.broken('PDF');
 	return e;
 }

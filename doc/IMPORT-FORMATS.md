@@ -324,12 +324,16 @@ nothing it doesn't show.
   while it is the same. pdf.js, when a page has to be drawn, holds the whole
   file in memory, and lets it go a minute after its last page.
 - **Limits**, those of a CBR: 5,000 pages and 2 GB, both before anything is
-  served, and five minutes for one page to draw, after which it is stopped,
-  refused and not kept. Pages are drawn one at a time, in turn with every
+  served; five minutes to read what the rule needs (the cross-references, the
+  page tree and every page), checked between objects and between pages, after
+  which the file is closed and refused as too large; and five minutes for one
+  page to draw, after which it is stopped, refused and not kept. Pages are drawn one at a time, in turn with every
   archive unpacked, and a page asked for twice at once is drawn once.
 - **Refused, and why:** one locked with a password (`/Encrypt`; none is
   asked), one past a limit, and one whose cross-references don't hold: cut
-  short, or damaged. A PDF is not repaired. The scan, where it reads one,
+  short, or damaged. An object that has to be read to read itself (an object
+  stream whose `/Length` is stored inside it) is damage too, refused at once
+  rather than waited on, as pdf.js refuses it. A PDF is not repaired. The scan, where it reads one,
   counts it as failed; opening it says why (`THIS PDF DOESN’T OPEN: …`); a
   picked folder lists it as NOT READ, a damaged one with `THE PDF DOESN’T OPEN
 WHOLE · COPY IT AGAIN`.
