@@ -15,11 +15,12 @@ import { revealOn } from './helpers/reveal';
  * The series screen's own band (an ADD that is not hidden) is not covered here.
  * In the `browse` project, on its own world (tests/helpers/tag-world.ts:
  * its own database, engine and preview), since it turns ADDED HIDDEN on,
- * makes shelves and adds series.
+ * makes shelves and adds series. Each case makes every shelf it counts, so
+ * either runs alone, and the file is not serial: a red case ends its worker,
+ * and the next case starts on a fresh world of its own.
  */
 
 let world: TagWorld;
-test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
 	world = await startTagWorld('add-shelf');
 });
@@ -230,7 +231,12 @@ test('more shelves than the band holds: the rest are in the SHELVES sheet', asyn
 	context
 }) => {
 	test.setTimeout(90_000);
-	// The world's own three, two from the case above, and six more: eleven, past the band's six.
+	// Eleven shelves, past the band's six: the seed's three, `Later` and `Tonight`, and
+	// six more. The case above makes `Later` and `Tonight` too, and a name already taken
+	// lands on that shelf (`?/newShelf`), so this case makes both itself, first: alone or
+	// after it, the eleven are the same, in the same order.
+	await newShelf(page, 'Later');
+	await newShelf(page, 'Tonight');
 	const made: number[] = [];
 	for (const n of ['One', 'Two', 'Three', 'Four', 'Five', 'Six'])
 		made.push(await newShelf(page, `Many ${n}`));
@@ -238,7 +244,15 @@ test('more shelves than the band holds: the rest are in the SHELVES sheet', asyn
 	await addedHidden(page, true);
 	{
 		await add(page);
-		await expect(strip(page).locator('form button')).toHaveCount(6);
+		// The first six, in the library's order, are chips (nothing chosen yet on this device).
+		await expect(strip(page).locator('form button')).toHaveText([
+			'TO FINISH',
+			'ISEKAI PILE',
+			'RAWS (JP)',
+			'LATER',
+			'TONIGHT',
+			'MANY ONE'
+		]);
 		// The last one made is past the six: not a chip, but in the sheet.
 		await expect(chip(page, 'MANY SIX')).toHaveCount(0);
 		const others = strip(page).getByRole('button', { name: /^\d+ OTHER SHELVES$/ });
@@ -247,6 +261,8 @@ test('more shelves than the band holds: the rest are in the SHELVES sheet', asyn
 		await others.click();
 		const sheet = page.getByRole('dialog', { name: 'Add to shelf' });
 		await expect(sheet).toBeVisible();
+		// Six chips and five others: the sheet lists all eleven, none dropped or doubled.
+		await expect(sheet.locator('form button')).toHaveCount(11);
 		// The SHELVES sheet lists every shelf; the last one is past the band's six.
 		await sheet.getByRole('button', { name: 'MANY SIX' }).click();
 		await expect(sheet).toBeHidden();
