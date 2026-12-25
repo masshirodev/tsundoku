@@ -597,12 +597,13 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await drawn(page);
 	});
 
-	test('a PDF reads in a tab: a page that is a picture as it is, the rest drawn, a JPEG 2000 and a fax decoded, and one cut short or locked is NOT READ', async ({
+	test('a PDF reads in a tab: a page that is a picture as it is, the rest drawn, a JPEG 2000 and a fax decoded, one encrypted with no password to open drawn, and one cut short or locked is NOT READ', async ({
 		page
 	}) => {
 		test.setTimeout(300_000);
 		await noWasmFetched(page);
-		// Made by tests/fixtures/formats/make.ts: PDFs written by hand, and qpdf's lock.
+		// Made by tests/fixtures/formats/make.ts: PDFs written by hand, and qpdf's
+		// lock and its encryption with an owner password alone.
 		const made = (n: string) => readFileSync(join(process.cwd(), 'tests/fixtures/formats', n));
 		const root = join(mkdtempSync(join(scratch, 'pdf-')), 'Comics');
 		mkdirSync(join(root, 'Harbor Charts'), { recursive: true });
@@ -611,6 +612,7 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 03.pdf'), made('cut-short.pdf'));
 		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 04.pdf'), made('locked.pdf'));
 		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 05.pdf'), made('fax-and-jpx.pdf'));
+		writeFileSync(join(root, 'Harbor Charts/Harbor Charts 06.pdf'), made('owner-password.pdf'));
 		await page.goto('/');
 		await ready(page);
 		await pick(page, root);
@@ -635,10 +637,11 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 				if ((await fetch(`/api/entries/${id}/pages`)).ok) out.push(id);
 			return out;
 		});
-		expect(ids).toHaveLength(3);
+		expect(ids).toHaveLength(4);
 		// Each chapter's pages as the server worker serves them, decoded by this
 		// browser: their size, their type, the colour at their middle, and
-		// whether a quarter down and three quarters down are dark.
+		// whether a quarter down and three quarters down are dark, and which of
+		// red, green and blue is strongest at the middle.
 		const served = await page.evaluate(async (ids) => {
 			const out: { pages: number[][]; got: (string | number)[][] }[] = [];
 			for (const id of ids) {
@@ -659,7 +662,8 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 						bitmap.height,
 						blob.type,
 						r > 150 && g > 150 && b < 120 ? 'yellow' : '',
-						`${dark(bitmap.height >> 2)} ${dark((bitmap.height * 3) >> 2)}`
+						`${dark(bitmap.height >> 2)} ${dark((bitmap.height * 3) >> 2)}`,
+						r > g && r > b ? 'red' : g > r && g > b ? 'green' : b > r && b > g ? 'blue' : ''
 					]);
 				}
 				out.push({ pages: m.pages.map((p) => [p.w, p.h]), got });
@@ -667,7 +671,10 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			return out;
 		}, ids);
 		const pictures = served.find((s) => s.pages.length === 3 && s.got[1][0] === 40)!;
-		const mixed = served.find((s) => s.pages.length === 3 && s !== pictures)!;
+		const mixed = served.find(
+			(s) => s.pages.length === 3 && s.pages[0][0] === 40 && s !== pictures
+		)!;
+		const encrypted = served.find((s) => s.pages.length === 3 && s.pages[0][0] === 400)!;
 		const decoded = served.find((s) => s.pages.length === 2)!;
 		// Every page of the scanned one is its JPEG, as it is.
 		expect(pictures.got.map((g) => g.slice(0, 3))).toEqual([
@@ -699,6 +706,18 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		]);
 		expect(decoded.got[0][3]).toBe('yellow');
 		expect(decoded.got[1][4]).toBe('dark light');
+		// Encrypted with an owner password alone: pdf.js decrypts it, so every
+		// page is drawn (none can be taken as it is), red, green and blue.
+		expect(encrypted.pages).toEqual([
+			[400, 600],
+			[400, 600],
+			[400, 600]
+		]);
+		expect(encrypted.got.map((g) => [g[0], g[1], g[5]])).toEqual([
+			[400, 600, 'red'],
+			[400, 600, 'green'],
+			[400, 600, 'blue']
+		]);
 		await chapterLink(page).click();
 		await drawn(page);
 	});

@@ -326,6 +326,7 @@ describe('a PDF, by the picture rule', async () => {
 	const { drawSize, pdfFacts, pdfPage, servedSize, SIDE_MAX } =
 		await import('$lib/server/archive/pdf');
 	type Draw = import('$lib/server/archive/pdf').Draw;
+	type Measure = import('$lib/server/archive/pdf').Measure;
 	const { writePdf } = await import('./fixtures/formats/pdf');
 	const sharp = (await import('sharp')).default;
 	const fixtures = join(process.cwd(), 'tests/fixtures/formats');
@@ -506,6 +507,73 @@ describe('a PDF, by the picture rule', async () => {
 		// And a page to draw, asked for all the same, is refused.
 		expect(await said(pdfPage(mixed, 1, await pdfFacts(mixed), null))).toBe('pictures');
 		expect(left()).toEqual([]);
+	});
+
+	it('on a computer, says a PDF encrypted with no password to open is encrypted, never locked, under every revision', async () => {
+		web.handles = 0;
+		const words = (p: Promise<unknown>) =>
+			p.then(
+				() => 'read',
+				(e: unknown) => (e instanceof ComicError ? `${e.why}: ${e.message}` : String(e))
+			);
+		for (const r of ['', '-r2', '-r3', '-r4', '-r5']) {
+			expect([r, await words(pdfPages(fixture(`owner-password${r}.pdf`)))]).toEqual([
+				r,
+				'encrypted: THIS PDF IS ENCRYPTED, AND A COMPUTER DOESN’T READ THAT YET. THE WEB EDITION AND THIS PHONE OPEN IT WHEN IT ASKS NO PASSWORD. THE FILE IS STILL THERE.'
+			]);
+			// The same file locked with a password (`reader`) is locked.
+			expect([r, await said(pdfPages(fixture(`locked${r}.pdf`)))]).toEqual([r, 'locked']);
+		}
+		expect([web.handles, left()]).toEqual([0, []]);
+	});
+
+	it('in a tab, takes an encrypted PDF’s pages from pdf.js, every one drawn, and calls it locked only when pdf.js does', async () => {
+		const { comicWords } = await import('$lib/server/archive/words');
+		const asked: string[] = [];
+		const sizes: Measure = async (path) => {
+			asked.push(path);
+			return [
+				{ w: 200, h: 300 },
+				{ w: 300, h: 200 }
+			];
+		};
+		const open = fixture('owner-password.pdf');
+		const facts = await pdfFacts(open, sizes);
+		expect(facts.map((f) => [f.picture, f.why])).toEqual([
+			[null, 'encrypted'],
+			[null, 'encrypted']
+		]);
+		expect(facts.map(servedSize)).toEqual([
+			{ w: 400, h: 600 },
+			{ w: 600, h: 400 }
+		]);
+		const draw: Draw = async (_p, index) => ({
+			bytes: Buffer.from(`page ${index}`),
+			type: 'image/webp'
+		});
+		expect(Buffer.from((await pdfPage(open, 1, facts, draw)).bytes).toString()).toBe('page 1');
+		// A PDF that isn't encrypted is never given to pdf.js to measure.
+		await pdfFacts(fixture('mixed.pdf'), sizes);
+		expect(asked).toEqual([open]);
+		// pdf.js asked a password: locked; anything else it says: damaged.
+		const locked: Measure = async () => {
+			throw comicWords.locked('PDF');
+		};
+		expect(await said(pdfFacts(fixture('locked.pdf'), locked))).toBe('locked');
+		const fails: Measure = async () => {
+			throw new Error('pdf.js: bad XRef entry');
+		};
+		expect(await said(pdfFacts(open, fails))).toBe('broken');
+		// And it is held to the limits: pages, and time.
+		LIMITS.pages = 1;
+		expect(await said(pdfFacts(open, sizes))).toBe('large');
+		Object.assign(LIMITS, limits);
+		LIMITS.ms = 20;
+		let stopped = false;
+		const forever: Measure = (_p, signal) =>
+			new Promise(() => signal.addEventListener('abort', () => (stopped = true)));
+		expect(await said(pdfFacts(open, forever))).toBe('large');
+		expect(stopped).toBe(true);
 	});
 
 	it('says one with a password is locked, and one cut short is damaged, before anything is written', async () => {

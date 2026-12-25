@@ -3,6 +3,8 @@
 import { readFile } from 'node:fs/promises';
 import { getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist';
 import * as pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs';
+import { LIMITS } from './cache.ts';
+import { comicWords } from './words.ts';
 
 /**
  * A PDF page drawn, in a tab and on THIS PHONE (doc/IMPORT-FORMATS.md, "A
@@ -172,6 +174,37 @@ export async function draw(
 	} finally {
 		signal.removeEventListener('abort', cancel);
 		page.cleanup();
+		idle = setTimeout(() => void done(path), IDLE_MS);
+	}
+}
+
+/**
+ * Each page's size in points, turned as `/Rotate` turns it, of a PDF pdf.ts
+ * can't read: an encrypted one, which pdf.js decrypts when it asks no
+ * password. One that asks a password is locked (pdf.js' `PasswordException`;
+ * none is asked here). The document is kept for the pages drawn after.
+ */
+export async function measure(
+	path: string,
+	signal: AbortSignal
+): Promise<{ w: number; h: number }[]> {
+	clearTimeout(idle);
+	try {
+		const doc = await documentOf(path);
+		if (doc.numPages > LIMITS.pages) throw comicWords.large('PDF');
+		const out: { w: number; h: number }[] = [];
+		for (let i = 1; i <= doc.numPages && !signal.aborted; i++) {
+			const page = await doc.getPage(i);
+			const { width, height } = page.getViewport({ scale: 1 });
+			out.push({ w: width, h: height });
+			page.cleanup();
+		}
+		return out;
+	} catch (e) {
+		if ((e as { name?: unknown } | null)?.name === 'PasswordException')
+			throw comicWords.locked('PDF');
+		throw e;
+	} finally {
 		idle = setTimeout(() => void done(path), IDLE_MS);
 	}
 }

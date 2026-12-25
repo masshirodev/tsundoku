@@ -14,5 +14,10 @@ export const comicWords = {
 	/** Past the time limit: as far as the reader can tell, too large to open. */
 	slow: (format: string) => new ComicError(m.comic_large({ format }), 'large'),
 	/** A PDF with a page that is not one picture, on a computer, which has nothing to draw it with. */
-	drawn: (format: string) => new ComicError(m.comic_drawn({ format }), 'pictures')
+	drawn: (format: string) => new ComicError(m.comic_drawn({ format }), 'pictures'),
+	/**
+	 * An encrypted PDF on a computer, which takes nothing from one, that asks
+	 * no password to open (or whose lock it can't tell): never called locked.
+	 */
+	encrypted: (format: string) => new ComicError(m.comic_encrypted({ format }), 'encrypted')
 };

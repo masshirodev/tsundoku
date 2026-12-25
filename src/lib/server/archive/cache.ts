@@ -21,8 +21,12 @@ import { join } from '../fspath.ts';
  *   being opened.
  */
 
-/** Why a comic can't be read, said to the reader as it is (pages/index.ts); `pictures`: a PDF with a page a computer can't draw. */
-export type Refusal = 'broken' | 'locked' | 'large' | 'tool' | 'pictures';
+/**
+ * Why a comic can't be read, said to the reader as it is (pages/index.ts);
+ * `pictures`: a PDF with a page a computer can't draw; `encrypted`: an
+ * encrypted PDF a computer can't read, which asks no password.
+ */
+export type Refusal = 'broken' | 'locked' | 'large' | 'tool' | 'pictures' | 'encrypted';
 
 export class ComicError extends Error {
 	readonly why: Refusal;

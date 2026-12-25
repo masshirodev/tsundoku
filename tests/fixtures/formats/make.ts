@@ -138,6 +138,32 @@ async function main() {
 	qpdf(['--object-streams=generate', tide, join(here, 'tide-charts-objstm.pdf')]);
 	// Locked with a password (`reader`), AES-256.
 	qpdf(['--encrypt', 'reader', 'owner', '256', '--', tide, join(here, 'locked.pdf')]);
+	// Encrypted with an owner password alone, its user password empty, as
+	// every viewer opens without asking: AES-256 (revision 6). And the same,
+	// and locked with `reader`, under each older revision the standard
+	// security handler has: 2 (RC4, 40 bits), 3 (RC4, 128), 4 (AES-128) and 5.
+	qpdf(['--encrypt', '', 'owner', '256', '--', tide, join(here, 'owner-password.pdf')]);
+	const revisions: [string, string[]][] = [
+		['r2', ['40']],
+		['r3', ['128', '--use-aes=n']],
+		['r4', ['128', '--use-aes=y']],
+		['r5', ['256', '--force-R5']]
+	];
+	for (const [r, how] of revisions)
+		for (const [user, name] of [
+			['', 'owner-password'],
+			['reader', 'locked']
+		])
+			qpdf([
+				'--allow-weak-crypto',
+				'--encrypt',
+				user,
+				'owner',
+				...how,
+				'--',
+				tide,
+				join(here, `${name}-${r}.pdf`)
+			]);
 	// Cut short, as a copy that stopped is: its cross-reference is gone.
 	const whole2 = readFileSync(tide);
 	writeFileSync(join(here, 'cut-short.pdf'), whole2.subarray(0, Math.floor(whole2.length * 0.7)));

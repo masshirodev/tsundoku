@@ -183,7 +183,8 @@ All but Hentoid's source are named `Folder`: they share the folder's one root
 Every file the scan meets and does not read is named, with why, never skipped
 silently: an archive that is not whole or doesn't open (`THE ARCHIVE ENDS
 EARLY · COPY IT AGAIN`), a PDF that doesn't (`THE PDF DOESN’T OPEN WHOLE ·
-COPY IT AGAIN`), one locked with a password (`LOCKED WITH A PASSWORD`), one
+COPY IT AGAIN`), one locked with a password (`LOCKED WITH A PASSWORD`: a PDF
+encrypted with no password to open is read, every page drawn), one
 past the limits of pages, bytes or time (`TOO LARGE TO OPEN`), a Mihon backup, and a CBR, a 7z, a tar or a PDF under
 `Mihon/` outside its downloads. Pictures and text outside a chapter are neither read
 nor listed: they were never comics. The list is tried again at each RESCAN.

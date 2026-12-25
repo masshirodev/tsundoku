@@ -1,7 +1,7 @@
 import { cacheDir, inTab, keptInfo, unpacked } from './cache.ts';
 import type { FileFormat } from './format.ts';
 import { wasmUnpack } from './libarchive.ts';
-import { pdfFacts, pdfPage, type Draw, type PageFacts } from './pdf.ts';
+import { pdfFacts, pdfPage, type Draw, type Measure, type PageFacts } from './pdf.ts';
 import { comicWords } from './words.ts';
 import { countPages, NoTool, unpacked as bsdtarUnpacked } from '../rar.ts';
 
@@ -31,7 +31,10 @@ export const isPacked = (f: FileFormat | null): f is Packed =>
 /** The word a file of each is told by. */
 const WORD: Record<Packed, string> = { rar: 'CBR', '7z': '7Z', tar: 'CBT', pdf: 'PDF' };
 
-/** pdf-draw.ts, once a page has had to be drawn: nothing loads pdf.js before. */
+/**
+ * pdf-draw.ts, once a page has had to be drawn or an encrypted PDF measured:
+ * nothing loads pdf.js before.
+ */
 let drawer: Promise<typeof import('./pdf-draw.ts')> | null = null;
 
 /**
@@ -43,6 +46,15 @@ const drawInTab = (): Draw | null =>
 	typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__
 		? async (path, index, size, signal) =>
 				(await (drawer ??= import('./pdf-draw.ts'))).draw(path, index, size, signal)
+		: null;
+
+/**
+ * An encrypted PDF's page sizes, by pdf.js, in a tab and on THIS PHONE; null
+ * on a computer, guarded as `drawInTab` is.
+ */
+const measureInTab = (): Measure | null =>
+	typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__
+		? async (path, signal) => (await (drawer ??= import('./pdf-draw.ts'))).measure(path, signal)
 		: null;
 
 /** Each PDF's facts while its file is the same: every page served asks for them. */
@@ -57,7 +69,7 @@ export async function pdfPages(path: string): Promise<PageFacts[]> {
 	const { key } = await cacheDir(path);
 	let got = facts.get(key);
 	if (!got) {
-		got = pdfFacts(path);
+		got = pdfFacts(path, measureInTab());
 		facts.set(key, got);
 		got.catch(() => facts.delete(key));
 		if (facts.size > 16) facts.delete(facts.keys().next().value!);

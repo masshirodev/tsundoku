@@ -334,8 +334,23 @@ nothing it doesn't show.
   which the file is closed and refused as too large; and five minutes for one
   page to draw, after which it is stopped, refused and not kept. Pages are drawn one at a time, in turn with every
   archive unpacked, and a page asked for twice at once is drawn once.
-- **Refused, and why:** one locked with a password (`/Encrypt`; none is
-  asked), one past a limit, and one whose cross-references don't hold: cut
+- **An encrypted PDF** (`/Encrypt` in its trailer) has no stream that can be
+  taken as it is, so the rule takes no page of it. Many are encrypted with an
+  owner password alone, which restricts printing or copying: their user
+  password is empty and every viewer opens them without asking. In a tab and
+  on THIS PHONE such a file is given to pdf.js **at the scan**, the one case
+  where the scan loads it: pdf.js decrypts it, says how many pages it has and
+  each one's size, and every page is then drawn as it is first asked for. Only
+  when pdf.js asks for a password (its `PasswordException`) is the file
+  refused as locked. A computer takes nothing from an encrypted stream, but
+  it runs the standard security handler's own check of the empty password
+  (revisions 2 to 6, `src/lib/server/archive/pdf-password.ts`): one with a
+  real password is refused as locked, and one that asks none, or whose lock
+  it can't tell, as encrypted (`THIS PDF IS ENCRYPTED, AND A COMPUTER DOESN’T
+READ THAT YET. THE WEB EDITION AND THIS PHONE OPEN IT WHEN IT ASKS NO
+PASSWORD.`), with nothing claimed of a password.
+- **Refused, and why:** one locked with a password (none is asked), one past
+  a limit, and one whose cross-references don't hold: cut
   short, or damaged. An object that has to be read to read itself (an object
   stream whose `/Length` is stored inside it) is damage too, refused at once
   rather than waited on, as pdf.js refuses it. A PDF is not repaired. The scan, where it reads one,
@@ -344,7 +359,8 @@ nothing it doesn't show.
 WHOLE · COPY IT AGAIN`.
 - **On a computer**, which draws nothing, a PDF whose every page passes the
   rule reads, and nothing of it is copied; one with a page that doesn't is
-  refused whole, and says that the web edition and THIS PHONE open it.
+  refused whole, and says that the web edition and THIS PHONE open it; an
+  encrypted one is refused as above.
 - **What pdf.js would fetch, the build carries or goes without**, so a tab
   draws the same offline. Its picture decoders, `openjpeg.wasm` (JPEG 2000)
   and `jbig2.wasm` (JBIG2 and CCITT fax, which pdf.js decodes nowhere else),
@@ -360,11 +376,14 @@ from Liberation Sans, under the GPL with a font exception
 ([`DISTRIBUTION.md`](DISTRIBUTION.md), "Licences").
 
 Tests: `tests/archive.spec.ts` ("a PDF, by the picture rule": each refusal of
-the rule, object streams, a locked and a cut-short PDF, the limits, a stand-in
-drawing asked page by page), `tests/comics-import-db.spec.ts` (a computer's
+the rule, object streams, a locked and a cut-short PDF, an encrypted one with
+no password to open and a locked one under every revision, the limits, a
+stand-in drawing asked page by page and a stand-in pdf.js measuring an
+encrypted one), `tests/comics-import-db.spec.ts` (a computer's
 scan: a PDF of pictures read, one with a page to draw refused),
 `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
-a page taken, pages drawn, and a JPEG 2000 and a fax decoded in a tab, in
+a page taken, pages drawn, a JPEG 2000 and a fax decoded, and an encrypted
+PDF with no password to open drawn in a tab, in
 Chromium and Firefox. The PDFs are
 written by `tests/fixtures/formats/pdf.ts` and made by `make.ts` (its README
 says what each is).

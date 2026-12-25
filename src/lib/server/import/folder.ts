@@ -86,7 +86,9 @@ type Progress = (p: { bytes: number; failed: boolean }) => void;
  */
 const refusedWhy = (e: unknown, name: string, format: FileFormat | null): NotReadWhy => {
 	if (e instanceof ComicError && (e.why === 'locked' || e.why === 'large')) return e.why;
-	if (e instanceof ComicError && e.why === 'pictures') return 'pdf';
+	// Only a computer refuses these, and a picked folder is read in a tab: a
+	// stored list, or a spec run in Node, names the format as before.
+	if (e instanceof ComicError && (e.why === 'pictures' || e.why === 'encrypted')) return 'pdf';
 	return format === 'pdf' || (format === null && /\.pdf$/i.test(name)) ? 'damaged' : 'broken';
 };
 

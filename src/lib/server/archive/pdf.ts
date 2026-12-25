@@ -1,6 +1,7 @@
 import { open, readFile, stat, type FileHandle } from 'node:fs/promises';
 import { inflateRaw, type ZlibOptions } from 'node:zlib';
 import { cachedPage, ComicError, LIMITS } from './cache.ts';
+import type { EncryptFacts } from './pdf-password.ts';
 import { comicWords } from './words.ts';
 
 /**
@@ -12,6 +13,9 @@ import { comicWords } from './words.ts';
  * it takes is written as its JPEG. A page it refuses has to be drawn: a tab
  * and THIS PHONE draw it with pdf.js (pdf-draw.ts); a computer has no canvas
  * without a native module, so there a PDF with such a page is refused whole.
+ * An encrypted PDF has no stream to take as it is: a tab and THIS PHONE ask
+ * pdf.js its pages and draw every one, and a computer refuses it, as locked
+ * only when it asks a password (pdf-password.ts).
  *
  * The file is never read whole. Only what the rule needs is read, by offset:
  * the trailer, the cross-reference, the page tree, each page's content and its
@@ -595,6 +599,44 @@ export class PdfFile {
 		return data;
 	}
 
+	/**
+	 * The trailer's `/Encrypt`, read as the password check needs it. Its
+	 * strings, and the trailer's `/ID`, are the ones a PDF never encrypts.
+	 */
+	async encryption(): Promise<EncryptFacts> {
+		const d = await this.resolve(this.trailer.get('Encrypt'));
+		if (!isDict(d)) throw new Damaged('an /Encrypt that is not a dictionary');
+		const str = async (k: string) => {
+			const v = await this.resolve(d.get(k));
+			return v instanceof Uint8Array ? v : null;
+		};
+		const n = async (o: PdfObj | undefined) => num(await this.resolve(o));
+		const v = await n(d.get('V'));
+		let length = await n(d.get('Length'));
+		// Version 4 may give the key's length in its stream filter alone, and
+		// some writers give it there in bytes; pdf.js reads it the same way.
+		if (length === null && v === 4) {
+			const cf = await this.resolve(d.get('CF'));
+			const stmf = nameOf(d.get('StmF'));
+			const handler = isDict(cf) && stmf ? await this.resolve(cf.get(stmf)) : undefined;
+			length = (isDict(handler) ? await n(handler.get('Length')) : null) ?? 128;
+			if (length < 40) length *= 8;
+		}
+		const ids = await this.resolve(this.trailer.get('ID'));
+		const first = Array.isArray(ids) ? await this.resolve(ids[0]) : undefined;
+		return {
+			filter: nameOf(await this.resolve(d.get('Filter'))),
+			v,
+			r: await n(d.get('R')),
+			length,
+			o: await str('O'),
+			u: await str('U'),
+			p: await n(d.get('P')),
+			encryptMetadata: (await this.resolve(d.get('EncryptMetadata'))) !== false,
+			id: first instanceof Uint8Array ? first : null
+		};
+	}
+
 	/** The pages in order, each with what it inherits. */
 	async pages(): Promise<PageNode[]> {
 		const root = await this.resolve(this.trailer.get('Root'));
@@ -959,10 +1001,72 @@ const EXT: Record<string, string> = {
 };
 const TYPE: Record<string, string> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
-/** Every page's facts, by the rule; a PDF that can't be read that far is refused with its word. */
-export async function pdfFacts(path: string): Promise<PageFacts[]> {
-	const pdf = await openPdf(path, Date.now() + Math.max(0, LIMITS.ms));
+/**
+ * Each page's size in points of an encrypted PDF, turned as it is turned,
+ * told by pdf.js (pdf-draw.ts), which decrypts one that asks no password and
+ * refuses one that does as locked: a tab's and THIS PHONE's.
+ */
+export type Measure = (path: string, signal: AbortSignal) => Promise<{ w: number; h: number }[]>;
+
+/**
+ * `run` given until `ms` have passed: then its signal is aborted and it is
+ * refused as too large, whether it heeds the signal or not. What it throws
+ * that is not already a reader's word is damage.
+ */
+async function inTime<T>(ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+	const stop = new AbortController();
+	const timer = setTimeout(() => stop.abort(), Math.max(0, ms));
+	const late = new Promise<never>((_, reject) =>
+		stop.signal.addEventListener('abort', () => reject(comicWords.slow('PDF')), { once: true })
+	);
 	try {
+		return await Promise.race([run(stop.signal), late]);
+	} catch (e) {
+		if (stop.signal.aborted) throw comicWords.slow('PDF');
+		// What pdf.js says of a file it can't read is for no reader.
+		throw e instanceof ComicError ? e : comicWords.broken('PDF');
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * An encrypted PDF's facts. No stream of it can be taken as it is, so every
+ * page is to be drawn: in a tab and on THIS PHONE `measure` (pdf.js) gives
+ * the pages' sizes, or says it is locked. A computer can draw none of it, and
+ * refuses it as locked when it asks a password, else as encrypted, with words
+ * that claim none.
+ */
+async function encrypted(
+	pdf: PdfFile,
+	path: string,
+	measure: Measure | null,
+	deadline: number
+): Promise<PageFacts[]> {
+	if (measure) {
+		const sizes = await inTime(deadline - Date.now(), (signal) => measure(path, signal));
+		if (sizes.length > LIMITS.pages) throw comicWords.large('PDF');
+		return sizes.map(({ w, h }) => ({ w, h, picture: null, why: 'encrypted' }));
+	}
+	// Written out where the import is, so the web edition's build drops it.
+	const check =
+		typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__
+			? null
+			: await import('./pdf-password.ts');
+	const opens = check ? check.opensWithoutPassword(await pdf.encryption()) : null;
+	throw opens === false ? comicWords.locked('PDF') : comicWords.encrypted('PDF');
+}
+
+/**
+ * Every page's facts, by the rule; a PDF that can't be read that far is
+ * refused with its word. An encrypted one is `encrypted`'s, by `measure`
+ * where there is one.
+ */
+export async function pdfFacts(path: string, measure: Measure | null = null): Promise<PageFacts[]> {
+	const deadline = Date.now() + Math.max(0, LIMITS.ms);
+	const pdf = await openPdf(path, deadline);
+	try {
+		if (pdf.trailer.has('Encrypt')) return await encrypted(pdf, path, measure, deadline);
 		const pages = await pdf.pages();
 		if (pages.length > LIMITS.pages) throw comicWords.large('PDF');
 		const out: PageFacts[] = [];
@@ -981,12 +1085,7 @@ export async function pdfFacts(path: string): Promise<PageFacts[]> {
 async function openPdf(path: string, deadline: number): Promise<PdfFile> {
 	if ((await stat(path)).size > LIMITS.bytes) throw comicWords.large('PDF');
 	try {
-		const pdf = await PdfFile.open(path, deadline);
-		if (pdf.trailer.has('Encrypt')) {
-			await pdf.close();
-			throw comicWords.locked('PDF');
-		}
-		return pdf;
+		return await PdfFile.open(path, deadline);
 	} catch (e) {
 		throw refusal(e);
 	}
@@ -1031,23 +1130,10 @@ export async function pdfPage(
 		}
 	}
 	if (!draw) throw comicWords.drawn('PDF');
+	// The turn is given back when the time is up, whether the drawing heeds the signal or not.
 	const file = await cachedPage(path, index, async () => {
-		const stop = new AbortController();
-		const timer = setTimeout(() => stop.abort(), Math.max(0, LIMITS.ms));
-		// The turn is given back when the time is up, whether the drawing heeds the signal or not.
-		const late = new Promise<never>((_, reject) =>
-			stop.signal.addEventListener('abort', () => reject(comicWords.slow('PDF')), { once: true })
-		);
-		try {
-			const got = await Promise.race([draw(path, index, drawSize(f.w, f.h), stop.signal), late]);
-			return { bytes: got.bytes, ext: EXT[got.type] ?? 'png' };
-		} catch (e) {
-			if (stop.signal.aborted) throw comicWords.slow('PDF');
-			// What pdf.js says of a page it can't draw is for no reader.
-			throw e instanceof ComicError ? e : comicWords.broken('PDF');
-		} finally {
-			clearTimeout(timer);
-		}
+		const got = await inTime(LIMITS.ms, (signal) => draw(path, index, drawSize(f.w, f.h), signal));
+		return { bytes: got.bytes, ext: EXT[got.type] ?? 'png' };
 	});
 	return { bytes: await readFile(file), type: TYPE[file.slice(file.lastIndexOf('.') + 1)] };
 }
