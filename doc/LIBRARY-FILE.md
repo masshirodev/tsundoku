@@ -524,7 +524,14 @@ this library moved away from; one the file did. One with no key at all is the sa
 title, its kind and when it was made.
 
 - **A show merged here and not there**, or the other way: each season's chapters go where
-  the season is.
+  the season is, under the number that season has here (`numberHere`, `facts.ts`), with its
+  link and its answer. That is its facts row's number, or for a series whose own key it is
+  and that has none, the one number its episodes carry; a series whose episodes carry several
+  is no one season, and the file's number stays. A season that is a flat list here takes its
+  chapters with no number, and its link stays out: this library's link is the series' own. A
+  season that comes in as a series of its own keeps the file's numbers, and so does a season
+  found through a key a series here left, whose seasons can be several of the file's.
+  Highlights keep the season they were made in: whether two are the same includes it.
 - **A season nobody here holds comes in as a series of its own** (`goes`, `facts.ts`), whether
   one season of the show is here or several. Put into the series that has another season, its
   chapters would take that season's key, and the next open of the same file would not know
@@ -538,7 +545,9 @@ title, its kind and when it was made.
 - **Only browsed on one side** and in the library on the other: one series, in the library.
 
 **The same chapter** is told by its address, a former one too, else by its file, else by
-number within the same season or book. A chapter this library never listed comes in with its
+number within the same season or book, a season told by its key: an episode of the file's
+season 2 whose address changed is found by its number in that season here, whatever number
+the season has here. A chapter this library never listed comes in with its
 reading, and is not downloaded.
 
 | What                              | After                                                                                                                                    |

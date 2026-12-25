@@ -127,13 +127,18 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 	const here = factsOf(db, 'main', rule);
 	const file = factsOf(db, 'opened');
 	const { match } = matcher(here, how.reveal);
+	// `map_entry.season` is the number an entry has here, which NULL can be (a flat list).
+	// `map_season`: a season of the file's that stands here, on `id`, under another number.
 	db.exec(`DROP TABLE IF EXISTS temp.map_series; DROP TABLE IF EXISTS temp.map_entry; DROP TABLE IF EXISTS temp.map_high;
+		DROP TABLE IF EXISTS temp.map_season;
 		CREATE TEMP TABLE map_series (was INTEGER, id INTEGER, made INTEGER, own INTEGER, part INTEGER, main INTEGER, key TEXT);
 		CREATE INDEX temp.map_series_was ON map_series (was);
-		CREATE TEMP TABLE map_entry (was INTEGER PRIMARY KEY, id INTEGER, series INTEGER, made INTEGER);
-		CREATE TEMP TABLE map_high (was INTEGER PRIMARY KEY, id INTEGER, series INTEGER, entry INTEGER, how TEXT);`);
+		CREATE TEMP TABLE map_entry (was INTEGER PRIMARY KEY, id INTEGER, series INTEGER, made INTEGER, season INTEGER);
+		CREATE TEMP TABLE map_high (was INTEGER PRIMARY KEY, id INTEGER, series INTEGER, entry INTEGER, how TEXT);
+		CREATE TEMP TABLE map_season (was INTEGER, season INTEGER, id INTEGER, now INTEGER, PRIMARY KEY (was, season));`);
 	const putSeries = db.prepare(`INSERT INTO temp.map_series VALUES (?, ?, ?, ?, ?, ?, ?)`);
-	const putEntry = db.prepare(`INSERT INTO temp.map_entry VALUES (?, ?, ?, ?)`);
+	const putEntry = db.prepare(`INSERT INTO temp.map_entry VALUES (?, ?, ?, ?, ?)`);
+	const putSeason = db.prepare(`INSERT INTO temp.map_season VALUES (?, ?, ?, ?)`);
 	const plan: Plan = {
 		how,
 		above,
@@ -156,7 +161,9 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 			const made = f.id + above.series;
 			if (!m) {
 				putSeries.run(f.id, made, 1, 1, PART.whole, 1, null);
-				for (const e of f.entryIds) putEntry.run(e, e + above.entries, made, 1);
+				f.entryIds.forEach((e, i) =>
+					putEntry.run(e, e + above.entries, made, 1, f.marks[i].season)
+				);
 				continue;
 			}
 			// Not the viewer's to replace: each stays exactly as it is, and takes nothing.
@@ -175,7 +182,7 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 				if (lands !== null && still.has(lands)) return;
 				if (at !== null) {
 					const to = m.entries[at];
-					putEntry.run(was, to.id, to.series, 0);
+					putEntry.run(was, to.id, to.series, 0, m.seasons[i]);
 					const before = m.facts.marks[at];
 					if (how.replace) plan.entries.push({ id: to.id, was, now: mark });
 					else if (marked(mark)) {
@@ -190,7 +197,8 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 					leftover = true;
 					if (mark.home !== null) unheld.set(mark.home, mark.season ?? 0);
 				} else if (mark.readAt !== null || mark.position !== null) moved.add(to);
-				putEntry.run(was, was + above.entries, to, 1);
+				// Into a season here: under the number that season has here.
+				putEntry.run(was, was + above.entries, to, 1, m.seasons[i]);
 			});
 			// Every part of it is hidden here: nothing of it is for them.
 			if (rows.length === 0 && !leftover) continue;
@@ -200,7 +208,14 @@ export function planOpen(db: Database.Database, above: Above, how: How): Plan {
 				continue;
 			}
 			const withItsOwn = f.key !== null && unheld.has(f.key);
-			if (rows.length > 0) putSeries.run(f.id, m.to.id, 0, 1, PART.whole, withItsOwn ? 0 : 1, null);
+			if (rows.length > 0) {
+				putSeries.run(f.id, m.to.id, 0, 1, PART.whole, withItsOwn ? 0 : 1, null);
+				// Its seasons' links and answers follow their seasons, as the entries do.
+				for (const [home, season] of f.seasons) {
+					const n = season === null ? null : m.numberHere(home, season);
+					if (n && n.id === m.to.id) putSeason.run(f.id, season, n.id, n.season);
+				}
+			}
 			if (leftover)
 				putSeries.run(
 					f.id,
@@ -431,7 +446,8 @@ export function takeIn(
 			{
 				id: 'm.id',
 				series_id: 'm.series',
-				edition_of: entryOf('t.edition_of')
+				edition_of: entryOf('t.edition_of'),
+				season: 'm.season'
 			}
 		)
 	);
@@ -479,15 +495,20 @@ export function takeIn(
 		const made = table === 'series_season_facts';
 		const instead = INSTEAD[table];
 		const seasonal = table.startsWith('series_season_') || table.startsWith('season_');
+		/** A season's link or answer, which goes to the number its season has here (`map_season`). */
+		const mapped = seasonal && !made;
+		const season = mapped ? `CASE WHEN n.was IS NULL THEN t.season ELSE n.now END` : 't.season';
 		const answered =
 			instead &&
 			`(m.made = 1 OR NOT EXISTS (SELECT 1 FROM main.${instead} i WHERE i.series_id = m.id
-				${seasonal ? 'AND i.season = t.season AND i.part = t.part' : ''}
+				${seasonal ? `AND i.season = ${season} AND i.part = t.part` : ''}
 				${instead === 'tmdb_link_searches' ? 'AND i.decision IS NOT NULL' : ''}))`;
 		const where = [
 			answered,
 			seasonal &&
-				`((m.made = 1 AND m.part = ${PART.whole}) OR EXISTS (SELECT 1 FROM main.entries e WHERE e.series_id = m.id AND e.season IS t.season))`,
+				`((m.made = 1 AND m.part = ${PART.whole}) OR EXISTS (SELECT 1 FROM main.entries e WHERE e.series_id = m.id AND e.season IS ${season}))`,
+			// A season that is a flat list here has no number to link: its link is the series' own.
+			mapped && `(n.was IS NULL OR n.now IS NOT NULL)`,
 			// The same number here can be another season: one that is a series of its own.
 			seasonal &&
 				!made &&
@@ -503,12 +524,15 @@ export function takeIn(
 			table === 'series_former_keys' &&
 				`t.origin_key NOT IN (SELECT origin_key FROM main.series WHERE origin_key IS NOT NULL)`
 		].filter(Boolean);
+		const from = mapped
+			? `${ofSeries(table)} LEFT JOIN temp.map_season n ON n.was = t.series_id AND n.season = t.season AND n.id = m.id`
+			: ofSeries(table, made);
 		run(
 			insertFrom(
 				db,
 				table,
-				`${ofSeries(table, made)}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`,
-				{ series_id: 'm.id' },
+				`${from}${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`,
+				mapped ? { series_id: 'm.id', season } : { series_id: 'm.id' },
 				'OR IGNORE'
 			)
 		);
@@ -645,7 +669,9 @@ export function takeIn(
 			AND e.series NOT IN (SELECT id FROM temp.map_series WHERE made = 1)`
 	).map((s) => s.id);
 	if (grown.length > 0) reconcileDuplicates(grown, db);
-	db.exec(`DROP TABLE temp.map_series; DROP TABLE temp.map_entry; DROP TABLE temp.map_high;`);
+	db.exec(
+		`DROP TABLE temp.map_series; DROP TABLE temp.map_entry; DROP TABLE temp.map_high; DROP TABLE temp.map_season;`
+	);
 	return {
 		shelves,
 		settings,

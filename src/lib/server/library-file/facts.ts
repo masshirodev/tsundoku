@@ -23,7 +23,30 @@ export type Row = HereFacts & {
 	saved: boolean;
 	/** `marks`' entries, by their ids. */
 	entryIds: number[];
+	/**
+	 * Each season's number, by its key (`numbersOf`): its facts row's, else for its own
+	 * key the one number its own episodes carry. `null` is a flat list.
+	 */
+	seasons: ReadonlyMap<string, number | null>;
 };
+
+/**
+ * The number each key's chapters carry, where they carry one: a key whose chapters
+ * carry several has none, since it is no one season.
+ */
+function numbersOf(marks: readonly Mark[]): Map<string, number | null> {
+	const out = new Map<string, number | null>();
+	const several = new Set<string>();
+	for (const { home, season } of marks) {
+		if (home === null || several.has(home)) continue;
+		if (!out.has(home)) out.set(home, season);
+		else if (out.get(home) !== season) {
+			out.delete(home);
+			several.add(home);
+		}
+	}
+	return out;
+}
 
 export function factsOf(
 	db: Database.Database,
@@ -62,6 +85,7 @@ export function factsOf(
 			shelves: [],
 			marks: [],
 			entryIds: [],
+			seasons: new Map(),
 			hidden: s.hidden === 1,
 			inLibrary: s.lib === 1,
 			saved: s.saved === 1
@@ -80,6 +104,7 @@ export function factsOf(
 		onto(r.id, 'partKeys', r.key);
 		onto(r.id, 'seasonKeys', r.key);
 		seasonKey.set(`${r.id} ${r.season}`, r.key);
+		(out.get(r.id)?.seasons as Map<string, number | null> | undefined)?.set(r.key, r.season);
 	}
 	for (const r of all<{ id: number; key: string }>(
 		`SELECT series_id AS id, origin_key AS key FROM ${schema}.series_former_keys ORDER BY left_at DESC`
@@ -136,6 +161,12 @@ export function factsOf(
 			offset: e.offset
 		});
 		s.entryIds.push(e.id);
+	}
+	// A series whose own key is one season, and that has no facts row for it.
+	for (const s of out.values()) {
+		if (s.key === null || s.seasons.has(s.key)) continue;
+		const own = numbersOf(s.marks.filter((m) => m.home === s.key));
+		if (own.has(s.key)) (s.seasons as Map<string, number | null>).set(s.key, own.get(s.key)!);
 	}
 	return out;
 }
@@ -203,6 +234,14 @@ export type Match = {
 	lands: (number | null)[];
 	/** The same of any chapter that is paired with none, by the book or the season it is. */
 	goes: (home: string | null) => number | null;
+	/** For each of the file's chapters, its season's number here (`numberHere`), else the file's. */
+	seasons: (number | null)[];
+	/**
+	 * Where the file's season with this key and this number stands here under a
+	 * number of its own: the series that holds it, and that number. Null where the
+	 * file's number stays.
+	 */
+	numberHere: (home: string, season: number | null) => { id: number; season: number | null } | null;
 };
 
 /**
@@ -215,7 +254,8 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 	const { find, holds } = finder([...here.values()] as (Keys & { id: number })[], (id) =>
 		shows(here.get(id)!)
 	);
-	const match = (file: Facts): Match | null => {
+	/** `file`: with its seasons' numbers where it is read from a database; else they are its chapters'. */
+	const match = (file: Facts & { seasons?: ReadonlyMap<string, number | null> }): Match | null => {
 		const id = find(file);
 		const to = id === null ? null : here.get(id)!;
 		if (!to) return null;
@@ -255,10 +295,28 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 				!before(home);
 			return season ? null : (home !== null && before(home)?.id) || to.id;
 		};
+		const theirs = file.seasons ?? numbersOf(file.marks);
+		/**
+		 * A season is told by its key, and here it can have another number. Not across
+		 * keys the two sides know it by (`moved`), nor through a key a series here left,
+		 * whose own seasons can be several of the file's.
+		 */
+		const numberHere = (home: string, season: number | null) => {
+			if (moved || (home !== file.key && !file.seasonKeys.includes(home))) return null;
+			// A key of the file's whose chapters are several seasons is none of them.
+			if (!theirs.has(home) || theirs.get(home) !== season) return null;
+			const at = holds(home);
+			const n = at === null ? undefined : here.get(at)!.seasons.get(home);
+			return at === null || n === undefined || n === season ? null : { id: at, season: n };
+		};
 		const theirMarks = moved
 			? file.marks
 			: file.marks.map((mark) => {
-					if (mark.home === null || holds(mark.home) !== null) return mark;
+					if (mark.home === null) return mark;
+					if (holds(mark.home) !== null) {
+						const n = numberHere(mark.home, mark.season);
+						return n ? { ...mark, season: n.season } : mark;
+					}
 					const known = before(mark.home)?.key;
 					return known ? { ...mark, home: known } : mark;
 				});
@@ -279,7 +337,20 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 			const at = pairs[i];
 			return at === null ? goes(mark.home) : entries[at].series;
 		});
-		return { to, rows, split, moved, facts: { ...to, marks }, entries, pairs, lands, goes };
+		const seasons = theirMarks.map((mark) => mark.season);
+		return {
+			to,
+			rows,
+			split,
+			moved,
+			facts: { ...to, marks },
+			entries,
+			pairs,
+			lands,
+			goes,
+			seasons,
+			numberHere
+		};
 	};
 
 	/**
@@ -321,7 +392,8 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 				facts: { ...m.facts, marks: m.facts.marks.slice(0, n) },
 				entries: m.entries.slice(0, n),
 				pairs: left.map((i) => m.pairs[i]),
-				lands: left.map((i) => m.lands[i])
+				lands: left.map((i) => m.lands[i]),
+				seasons: left.map((i) => m.seasons[i])
 			}
 		};
 	};

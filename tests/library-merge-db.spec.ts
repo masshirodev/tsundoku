@@ -385,7 +385,7 @@ describe('a show of the file’s with one season here', () => {
 			expect(episodes(id)).toEqual(of(has));
 			const its = made(other);
 			expect(episodes(its.id)).toEqual(of(other));
-			// Each key on one series, and each season's link where the season is.
+			// Each key on one series, and each season's link where the season is, at its number here.
 			expect(
 				getDb()
 					.prepare(
@@ -398,7 +398,7 @@ describe('a show of the file’s with one season here', () => {
 					.prepare(`SELECT series_id AS id, season, year FROM series_season_links ORDER BY 1`)
 					.all()
 			).toEqual([
-				{ id, season: NUMBER[has], year: 2020 + NUMBER[has] },
+				{ id, season: 1, year: 2020 + NUMBER[has] },
 				{ id: its.id, season: NUMBER[other], year: 2020 + NUMBER[other] }
 			]);
 			// The address and the key it left are the show's own season's.
@@ -535,6 +535,110 @@ describe('a show of the file’s with one season here', () => {
 		await opened(bytes);
 		expect(everything(getDb(), OWN)).toEqual(once);
 	});
+
+	/** Where each episode of a series here is, by season. */
+	const seasons = (id: number) =>
+		getDb()
+			.prepare(`SELECT source_url AS at, season FROM entries WHERE series_id = ? ORDER BY 1`)
+			.all(id);
+	/** Opened twice, the second time changing nothing. */
+	const twice = async (bytes: Uint8Array, how: Partial<How>) => {
+		await opened(bytes, how);
+		const once = everything(getDb(), OWN);
+		await opened(bytes, how);
+		const again = everything(getDb(), OWN);
+		for (const t of Object.keys(once)) expect(again[t], t).toEqual(once[t]);
+	};
+
+	it.each([ON, OFF])(
+		'an episode added to a season that is a series of its own here takes its number here (%o)',
+		async (how) => {
+			// The file's season 2 is this series, whose one season is 1.
+			const id = here('b');
+			await twice(await show(), how);
+			expect(seasons(id)).toEqual([
+				{ at: '/b/1', season: 1 },
+				{ at: '/b/2', season: 1 }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'an episode and the link of a season that is another number of a show here go to that season (%o)',
+		async (how) => {
+			// Season 1 here is the file's season 2; season 2 here is another.
+			const id = series(getDb(), { title: 'Here show', kind: 'anime', origin_key: 'mihon:9:/b' });
+			run(
+				`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 1, 'mihon:9:/b'), (?, 2, 'mihon:9:/z')`,
+				id,
+				id
+			);
+			for (const [x, season] of [
+				['b', 1],
+				['z', 2]
+			] as const)
+				entry(getDb(), id, season, {
+					source_url: `/${x}/1`,
+					season,
+					episode_number: 1,
+					label: 'Ep. 1'
+				});
+			await twice(await show(), how);
+			expect(seasons(id)).toEqual([
+				{ at: '/b/1', season: 1 },
+				{ at: '/b/2', season: 1 },
+				{ at: '/z/1', season: 2 }
+			]);
+			expect(
+				getDb()
+					.prepare(`SELECT season, year FROM series_season_links WHERE series_id = ? ORDER BY 1`)
+					.all(id)
+			).toEqual([{ season: 1, year: 2022 }]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'a season that is a flat list here: an episode comes in with no season, and its link stays out (%o)',
+		async (how) => {
+			const id = here('b');
+			run(`UPDATE entries SET season = NULL WHERE series_id = ?`, id);
+			await twice(await show(), how);
+			expect(seasons(id)).toEqual([
+				{ at: '/b/1', season: null },
+				{ at: '/b/2', season: null }
+			]);
+			expect(
+				getDb().prepare(`SELECT season FROM series_season_links WHERE series_id = ?`).all(id)
+			).toEqual([]);
+		}
+	);
+
+	it('a series here whose own episodes carry several seasons is no one season: the file’s number stays', async () => {
+		const id = here('b');
+		entry(getDb(), id, 9, { source_url: '/b/9', season: 3, episode_number: 9 });
+		await twice(await show(), ON);
+		expect(seasons(id)).toEqual([
+			{ at: '/b/1', season: 1 },
+			{ at: '/b/2', season: 2 },
+			{ at: '/b/9', season: 3 }
+		]);
+	});
+
+	it.each([ON, OFF])(
+		'an episode whose address changed pairs by its number in the season here (%o)',
+		async (how) => {
+			const id = here('b');
+			// No former address says it is the one here: only its number in its season does.
+			const bytes = await show((db) =>
+				db.exec(`UPDATE entries SET source_url = '/b/1-moved' WHERE source_url = '/b/1'`)
+			);
+			await twice(bytes, how);
+			expect(episodes(id)).toEqual([
+				{ at: '/b/1', read: 502 },
+				{ at: '/b/2', read: null }
+			]);
+		}
+	);
 
 	it('a season known here by a key it left is that one, and stays one', async () => {
 		const id = here('b', { origin_key: 'mihon:9:/b' });
