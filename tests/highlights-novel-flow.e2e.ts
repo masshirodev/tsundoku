@@ -2269,6 +2269,236 @@ test('a join deleted while its POST is out, then refused after the quote it took
 	await expect(page.locator('.mk')).toHaveCount(0);
 });
 
+/**
+ * For a quote another tab sends while a join over it is out: every POST of the
+ * waiting quote at [key] from this tab is aborted (told by its body's span), so
+ * only the other tab's pass can send it, and the join's POST is held until
+ * `answerJoin` says what becomes of it. Not `holdQueueThenJoin`: a pass held in
+ * this tab holds the outbox's cross-tab lock, and the other tab's pass would
+ * send nothing; and it takes every POST after the first for a join's, this
+ * tab's retry of the quote included. `page.route` is this page's alone, so the
+ * other tab's POST reaches the workstation.
+ */
+async function abortQuoteHoldJoin(page: Page, key: string) {
+	const span = key.slice(key.lastIndexOf(':') + 1);
+	let through = false;
+	let quotePosts = 0;
+	let joinPosts = 0;
+	let answerJoin!: (how: number | 'continue' | 'abort') => void;
+	const answered = new Promise<number | 'continue' | 'abort'>((ok) => (answerJoin = ok));
+	const deletes: string[] = [];
+	await page.route(QUOTES_POST, async (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		const b = r.request().postDataJSON() as Record<string, unknown>;
+		if (`${b.block}.${b.offset}-${b.endBlock}.${b.endOffset}` === span) {
+			quotePosts++;
+			return through ? r.continue() : r.abort();
+		}
+		joinPosts++;
+		const how = await answered;
+		if (how === 'abort') return r.abort();
+		return how === 'continue' ? r.continue() : r.fulfill({ status: how, body: 'no' });
+	});
+	await page.route(HIGHLIGHT_ROW, (r) => {
+		if (r.request().method() === 'DELETE') deletes.push(r.request().url());
+		return r.continue();
+	});
+	return {
+		deletes,
+		answerJoin,
+		quotePosts: () => quotePosts,
+		joinPosts: () => joinPosts,
+		/** From now on this tab's POSTs of the quote go through. */
+		letQuoteThrough: () => {
+			through = true;
+		}
+	};
+}
+
+/**
+ * The waiting quote made offline, this tab's sends of it aborted, the join over
+ * it pressed with its POST held: the state another tab's pass sends the quote in.
+ */
+async function joinOverQuoteAnotherTabSends(page: Page, id: number) {
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await abortQuoteHoldJoin(page, w.key);
+	await page.context().setOffline(false);
+	// This tab tried to send it and could not: it still waits on the device.
+	await expect.poll(held.quotePosts, { timeout: 30_000 }).toBeGreaterThan(0);
+	expect(await queued(page)).toHaveLength(1);
+	const b = await word(page, 4);
+	await joinedSelection(page, w, b);
+	await expect.poll(held.joinPosts).toBe(1);
+	// The join is drawn over the quote's words, the quote under it: one
+	// highlight's markers, however many spans its words take.
+	await expect
+		.poll(() =>
+			page
+				.locator('.mk')
+				.evaluateAll((els) => new Set(els.map((e) => e.getAttribute('data-h'))).size)
+		)
+		.toBe(1);
+	return { w, held };
+}
+
+/** Another tab opens the chapter, and its start sends what waits on the device. */
+async function anotherTabSends(page: Page, id: number) {
+	const other = await page.context().newPage();
+	await open(other, id);
+	await expect.poll(() => quotesOf(id).length, { timeout: 30_000 }).toBe(1);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	return other;
+}
+
+test('a join deleted while its POST is out, then refused after another tab sent the quote it took in: that row goes too', async ({
+	page
+}) => {
+	const id = chapterId();
+	const { held } = await joinOverQuoteAnotherTabSends(page, id);
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	const other = await anotherTabSends(page, id);
+	try {
+		held.answerJoin(400);
+		await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+		// The reader wanted the join gone, and with it what it took in: the row the
+		// other tab's send made is deleted, not left undrawn to come back.
+		await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+		await expect.poll(() => quotesOf(id).length).toBe(0);
+		expect(await queued(page)).toHaveLength(0);
+		await open(page, id);
+		await expect(page.locator('.mk')).toHaveCount(0);
+	} finally {
+		await other.close();
+	}
+});
+
+test('a join deleted while its POST is out, then unreachable after another tab sent the quote it took in: that row goes too', async ({
+	page
+}) => {
+	const id = chapterId();
+	const { held } = await joinOverQuoteAnotherTabSends(page, id);
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	const other = await anotherTabSends(page, id);
+	try {
+		held.answerJoin('abort');
+		await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+		await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+		await expect.poll(() => quotesOf(id).length).toBe(0);
+		expect((await queued(page)).filter((i) => !i.refused)).toHaveLength(0);
+		await open(page, id);
+		await expect(page.locator('.mk')).toHaveCount(0);
+	} finally {
+		await other.close();
+	}
+});
+
+test('a join deleted while its POST is out, then refused while another tab is still sending the quote it took in: that tab DELETEs what it made', async ({
+	page
+}) => {
+	const id = chapterId();
+	const { held } = await joinOverQuoteAnotherTabSends(page, id);
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The other tab's send of the quote is held on its way, the item still on
+	// the device: this tab's take-back is what the other tab's answer meets.
+	const other = await page.context().newPage();
+	let release!: () => void;
+	const gate = new Promise<void>((ok) => (release = ok));
+	let otherPosts = 0;
+	const otherDeletes: string[] = [];
+	await other.route(QUOTES_POST, async (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		otherPosts++;
+		await gate;
+		return r.continue();
+	});
+	await other.route(HIGHLIGHT_ROW, (r) => {
+		if (r.request().method() === 'DELETE') otherDeletes.push(r.request().url());
+		return r.continue();
+	});
+	try {
+		await open(other, id);
+		await expect.poll(() => otherPosts, { timeout: 30_000 }).toBe(1);
+		expect(await queued(page)).toHaveLength(1);
+		held.answerJoin(400);
+		await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+		// Taken back from the device while the other tab's POST is out.
+		await expect.poll(async () => (await queued(page)).length).toBe(0);
+		release();
+		// The other tab's POST makes the row, finds its item gone, and DELETEs
+		// what it made; this tab, which took the quote back, asks nothing.
+		await expect.poll(() => otherDeletes.length, { timeout: 10_000 }).toBe(1);
+		await expect.poll(() => quotesOf(id).length).toBe(0);
+		expect(held.deletes).toEqual([]);
+		await open(page, id);
+		await expect(page.locator('.mk')).toHaveCount(0);
+	} finally {
+		release();
+		await other.close();
+	}
+});
+
+test('a join deleted while its POST is out, then unreachable after the quote it took in landed: that row goes too', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdQueueThenJoin(page);
+	await page.context().setOffline(false);
+	await expect.poll(held.held, { timeout: 30_000 }).toBe(true);
+	const b = await word(page, 4);
+	await joinedSelection(page, w, b);
+	await expect(page.locator('.mk').first()).toBeVisible();
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// This tab's own pass sends the quote the join took in: its row is made, and
+	// the answer names it here.
+	held.releaseQueue('continue');
+	await expect.poll(() => quotesOf(id).length, { timeout: 30_000 }).toBe(1);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	// Then the join, deleted in flight, never reaches the workstation.
+	held.answerJoin('abort');
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+	await expect.poll(() => quotesOf(id).length).toBe(0);
+	await open(page, id);
+	await expect(page.locator('.mk')).toHaveCount(0);
+});
+
+test('a join refused after another tab sent the quote it took in: the quote comes back as its one row', async ({
+	page
+}) => {
+	const id = chapterId();
+	const { w, held } = await joinOverQuoteAnotherTabSends(page, id);
+	const other = await anotherTabSends(page, id);
+	try {
+		// The quote is put back on the device, and this tab's send of it answers
+		// with the row the other tab's made (the endpoint's `same` branch).
+		held.letQuoteThrough();
+		held.answerJoin(400);
+		await expect(band(page, 'NOT KEPT')).toBeVisible();
+		await expect.poll(async () => (await queued(page)).length, { timeout: 30_000 }).toBe(0);
+		await expect(page.locator(SETTLED, { hasText: w.word })).toBeVisible();
+		await expect(page.locator('.mk')).toHaveCount(1);
+		expect(quotesOf(id)).toHaveLength(1);
+		expect(quotesOf(id)[0].note).toBe(w.note);
+		expect(held.deletes).toEqual([]);
+		await open(page, id);
+		await expect(page.locator(SETTLED).first()).toHaveText(w.word);
+		await expect(page.locator('.mk')).toHaveCount(1);
+	} finally {
+		await other.close();
+	}
+});
+
 test('a join deleted while its POST is out and kept, the quote it took in landing after: that row goes too', async ({
 	page
 }) => {
