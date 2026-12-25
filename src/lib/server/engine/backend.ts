@@ -665,6 +665,63 @@ function rememberRows(seriesId: number, m: SourceManga, now: number) {
 }
 
 /**
+ * The address a manga's cover is kept at, from its details' cover as BROWSE
+ * shows it (`imageRoute`): the engine's /image/<token> on ENGINE_URL, for the
+ * cover pass to fetch with the engine's token. Never the loopback port the
+ * engine names in its answer, and never a site's own address: with no token,
+ * or no ENGINE_URL, a manga keeps none. ADD and the cover pass's re-ask
+ * (`mangaCoverAgain`) both make it here, so the two can't spell one address
+ * two ways. ENGINE_URL is read at the call, not at load: a test world sets it
+ * after its imports.
+ */
+export function engineCoverAddress(route: string): string | undefined {
+	const engineUrl = process.env.ENGINE_URL?.replace(/\/$/, '');
+	return route && engineUrl
+		? `${engineUrl}${route.replace('/api/downloads/engine-image/', '/image/')}`
+		: undefined;
+}
+
+/**
+ * A manga's poster address asked of its source again, as ADD made it
+ * (`engineCoverAddress`): for the cover pass, when the engine has forgotten
+ * the token in the address ADD stored (a restart; covers.ts, `askedAgain`).
+ * Only the details, never the chapter list, and nothing written: not
+ * `resolveSeries`, which inside its six hours asks nothing (ADD has just
+ * stamped it), and with `force` lists every chapter, rewrites the source's
+ * words and pushes FOLLOW's next ask on.
+ *
+ * Asked by the url ADD kept (`engine_series.engine_url`, which REFRESH and
+ * MOVE keep up), else by the key's, as `resolveSeries` asks. The kept url
+ * carries the memo some sources need (`splitMemo`); the key's has lost it, and
+ * after the restart that killed the token the engine's own memos are gone too,
+ * so the kept url is the only memo left. A url another source kept is not this
+ * source's to be asked. No title is sent, as ADD sent none: the engine makes a
+ * poster's token from the title the details end with, which a source that
+ * answers none leaves as what it was sent, so a title would give such a
+ * source a new address on every ask. Undefined for a series not from a Mihon
+ * source, or details with no token; throws as `callSource` does.
+ */
+export async function mangaCoverAgain(seriesId: number): Promise<string | undefined> {
+	const row = db()
+		.prepare(
+			`SELECT s.origin_key, es.source_id, es.engine_url FROM series s
+			LEFT JOIN engine_series es ON es.series_id = s.id WHERE s.id = ?`
+		)
+		.get(seriesId) as
+		{ origin_key: string | null; source_id: string | null; engine_url: string | null } | undefined;
+	const key = parseKey(row?.origin_key ?? null);
+	if (!row || !key) return undefined;
+	const url = row.source_id === key.sourceId && row.engine_url ? row.engine_url : key.url;
+	const details = await callSource<EngineManga>(
+		key.sourceId,
+		'getDetailsManga',
+		{ mangaData: { url } },
+		60_000
+	);
+	return engineCoverAddress(imageRoute(details?.thumbnail_url));
+}
+
+/**
  * ADD TO LIBRARY: into tsundoku's library at once, every chapter NOT
  * DOWNLOADED, by the Mihon importer's own plan and writer. A browsing record
  * of it becomes the library's, its place kept. With `browsing`, a chapter
@@ -695,11 +752,7 @@ export async function addToLibrary(
 		[],
 		now
 	).series[0];
-	const engineUrl = process.env.ENGINE_URL?.replace(/\/$/, '');
-	plan.coverUrl =
-		m.cover && engineUrl
-			? `${engineUrl}${m.cover.replace('/api/downloads/engine-image/', '/image/')}`
-			: undefined;
+	plan.coverUrl = engineCoverAddress(m.cover);
 	// The reader asked for this series by name: ADD lifts what a DELETE of it
 	// buried, and an online read passes it (doc/DELETING.md, "Adding it back").
 	writeSeries(plan, { rootId, jobId: null, now, browsing, asked: browsing ? 'browse' : 'add' });

@@ -302,8 +302,13 @@ describe('finding and adding a series', () => {
 	it('adds one, keyed without its memo, every chapter NOT DOWNLOADED, and undoes it', async () => {
 		const hits = await downloads.searchSource(SOURCE, 'series', false);
 		const id = await downloads.addToLibrary(hits[1].mangaId);
-		const s = db.prepare(`SELECT origin_key, title FROM series WHERE id = ?`).get(id);
-		expect(s).toEqual({ origin_key: `mihon:${SOURCE}:/series/new`, title: 'A New One' });
+		const s = db.prepare(`SELECT origin_key, title, cover_url FROM series WHERE id = ?`).get(id);
+		expect(s).toEqual({
+			origin_key: `mihon:${SOURCE}:/series/new`,
+			title: 'A New One',
+			// The engine's token on ENGINE_URL, never the loopback port the engine names (tok2's).
+			cover_url: `${process.env.ENGINE_URL}/image/tok2`
+		});
 		expect(
 			db.prepare(`SELECT COUNT(*) AS n FROM entries WHERE series_id = ? AND available = 0`).get(id)
 		).toEqual({ n: 2 });

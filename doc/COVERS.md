@@ -190,9 +190,11 @@ scan.
 ### Why an anime's cover can fail
 
 An anime from an Aniyomi source keeps the engine's `/image/<token>` address as
-its cover (`coverAddress`, `src/lib/server/engine/anime-source.ts`). Two things
-fail it, both read from the code, **not measured**: this machine had no engine
-to run.
+its cover (`coverAddress`, `src/lib/server/engine/anime-source.ts`). A manga
+added from BROWSE keeps the same form (`addToLibrary`, through
+`engineCoverAddress` in `src/lib/server/engine/backend.ts`), so the second of
+these fails it too. Two things fail it, both read from the code, **not
+measured**: this machine had no engine to run.
 
 - **A timeout, which this fixes.** AnimePahe's poster host answers anything but
   the extension's own client with a Cloudflare 403, so the engine fetches it
@@ -208,9 +210,12 @@ to run.
   So a pass that may ask the site, given a 404 from one of the engine's own
   `/image/` addresses (`engineImageToken`; a site's own `/image/` path is the
   site's, and so is its 404), asks the series' source for its poster again
-  (`askedAgain` in `src/lib/server/covers.ts`, `animeCoverAgain` in
-  `engine/anime-source.ts`): the source's details, by the url in the series'
-  `aniyomi:` key as FOLLOW asks it, made into an address as ADD makes one.
+  (`askedAgain` in `src/lib/server/covers.ts`): the source's details, made into
+  an address as ADD makes one. An anime is asked by the url in its `aniyomi:`
+  key, as FOLLOW asks it (`animeCoverAgain` in `engine/anime-source.ts`); a
+  manga by the url ADD kept, as below (`mangaCoverAgain` in
+  `engine/backend.ts`). Which one is told by the key's own parser, never by the
+  series' kind; any other key (a folder's, Hentoid's, none) asks nothing.
   Asking registers the poster in the engine again, and the engine makes a
   poster's token from the source, the title and the poster's own address
   (`registerPoster` in tsundoku-engine's `MihonImageProxy.kt`, read at
@@ -240,8 +245,42 @@ to run.
     season is taken out the row's key is the next season's
     ([`WORKS.md`](WORKS.md)), so the show takes the new first season's poster:
     "the show keeps its first season's" (below) allows that.
-  - **A manga added from BROWSE** stores the same token form and dies the same
-    way; it is not asked again ("Limits").
+  - **How a manga is asked, and why.** By `engine_series.engine_url`, the url
+    the source answered ADD with, memo and all (REFRESH moves it to a source's
+    new address and MOVE writes the new source's), else, with no such row or a
+    row another source kept, by its `mihon:` key's url, as `resolveSeries`
+    falls back. Never by the key alone: the key has dropped the memo some
+    sources need to answer (`splitMemo`; [`DOWNLOADS.md`](DOWNLOADS.md),
+    "Memos"). The engine also keeps memos in memory and restores one by url,
+    so before a restart a call by the bare url can still find its memo; the
+    restart that killed the token emptied that cache too, so after it only the
+    memo carried in the url reaches the source, and a check made before a
+    restart proves nothing here. **No title is sent**, as ADD sent none: the
+    engine starts the details from the title it was sent, and a source whose
+    details leave the title blank (Mangahere's) leaves it so, so ADD's token
+    was made from `""`; a title would give such a source a new address on
+    every ask. **Only the details**, never the chapter list, and nothing is
+    written but the address: not through `resolveSeries`, which asks nothing
+    within its six hours of ADD's stamp, and with `force` lists every chapter,
+    rewrites the source's words and puts FOLLOW's next ask of the series six
+    hours on. Details whose thumbnail has no token give nothing (a manga never
+    keeps a site's own address, as ADD keeps none), which reads as `gave none`
+    and costs the week. A series MOVEd keeps the old source's address (MOVE
+    writes no cover), and its re-ask asks the new source, so it takes the new
+    source's poster. A browsing record is written by the same ADD and gets the
+    same door; a GROUP has no key of its own, and its first book's cover comes
+    before the site's, so nothing is asked.
+  - **What it costs.** One details call per series whose cover was never made
+    under its present address (a 404 at ADD, or the engine restarted before a
+    try), per pass that was due for it: a fresh thumbnail returns before any
+    fetch, so after a restart every cover already made stays as it is. A pass
+    runs three series at a time, and calls into one extension are serialised
+    ([`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "Limits"), so a source with
+    many such series answers them one after another. A re-ask is part of the
+    try that met the 404, not a try of its own: a new series whose source keeps
+    failing is asked at most four times in about 71 minutes
+    ("Right after ADD"), then the week starts, and a try that makes the cover
+    ends the tries.
   - **The COVER chooser's source option** reads the stored address and never
     asks again (a site is never asked while a screen waits): on a dead token it
     shows nothing until a pass has asked the source again.
@@ -471,12 +510,6 @@ what they're about.
   out its week from the last failure, as before they existed. A column would
   keep them, but `series.added_at` can't tell a series just added from an
   import's old date.
-- **A manga's forgotten engine token is not asked for again** ("Why an anime's
-  cover can fail"): an anime's is. A manga's key drops the memo some sources
-  need to answer (`splitMemo`), and the address a manga's refresh asks with is
-  `engine_series.engine_url`, which keeps it (`resolveSeries`): asking by the
-  key would fail exactly those sources, so it waits for a change of its own. A
-  chosen cover, or a link's, stands in meanwhile.
 
 ## On older browsers
 

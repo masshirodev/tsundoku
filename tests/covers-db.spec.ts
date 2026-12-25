@@ -899,8 +899,58 @@ describe('how long a cover is waited for', () => {
 		expect(said.mock.calls.flat().join(' ')).not.toContain('secret-token');
 	});
 
+	const ENGINE = 'http://127.0.0.1:4567';
+	const urlOf = (id: number) =>
+		(db.prepare(`SELECT cover_url FROM series WHERE id = ?`).get(id) as { cover_url: string })
+			.cover_url;
+	/**
+	 * The engine after a restart: it holds no token, so every address it handed
+	 * out before answers 404 "Image not found". Asking a source's details
+	 * registers the poster's token again, and the engine makes that token from
+	 * the source, the title and the poster's address (`registerPoster`,
+	 * tsundoku-engine's MihonImageProxy.kt), so it is the token handed out
+	 * before unless the poster changed: `hands`. `registers: false` is an engine
+	 * that forgets it again before it is read. `details` answers a details call
+	 * in its place, given the body sent, or leaves it to the engine with
+	 * undefined. What each was asked, in order.
+	 */
+	function engineAfterRestart(
+		o: {
+			hands: string;
+			registers?: boolean;
+			details?: (body: Record<string, unknown>) => Response | undefined;
+		} = { hands: '' }
+	) {
+		const asked: { url: string; body: Record<string, unknown> | null }[] = [];
+		const live = new Set<string>();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (u: string | URL, init?: RequestInit) => {
+				const url = String(u);
+				const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+				asked.push({ url, body });
+				if (url === `${ENGINE}/dalvik`) {
+					const own = o.details?.(body ?? {});
+					if (own) return own;
+					if (o.registers !== false) live.add(o.hands);
+					// The engine names its own loopback port; the library keeps ENGINE_URL's.
+					return Response.json({
+						url: '/anime/x',
+						title: 'x',
+						thumbnail_url: `http://127.0.0.1:8080/image/${o.hands}`
+					});
+				}
+				const token = /\/image\/([^/?#]+)$/.exec(url)?.[1];
+				if (url.startsWith(ENGINE) && token && live.has(token))
+					return new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } });
+				return new Response('Image not found', { status: 404 });
+			})
+		);
+		return asked;
+	}
+	const facts = (id: number) => ({ ...row(id), cover_url: urlOf(id) });
+
 	describe('an anime whose engine cover died with the engine', () => {
-		const ENGINE = 'http://127.0.0.1:4567';
 		// An Aniyomi source an installed extension has, so its source can be asked.
 		db.prepare(
 			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
@@ -925,47 +975,6 @@ describe('how long a cover is waited for', () => {
 			db.prepare(`UPDATE series SET origin_key = ? WHERE id = ?`).run(key, id);
 			return id;
 		};
-		const urlOf = (id: number) =>
-			(db.prepare(`SELECT cover_url FROM series WHERE id = ?`).get(id) as { cover_url: string })
-				.cover_url;
-		/**
-		 * The engine after a restart: it holds no token, so every address it handed
-		 * out before answers 404 "Image not found". Asking a source's details
-		 * registers the poster's token again, and the engine makes that token from
-		 * the source, the title and the poster's address (`registerPoster`,
-		 * tsundoku-engine's MihonImageProxy.kt), so it is the token handed out
-		 * before unless the poster changed: `hands`. `registers: false` is an engine
-		 * that forgets it again before it is read. What each was asked, in order.
-		 */
-		function engineAfterRestart(
-			o: { hands: string; registers?: boolean; details?: () => Response } = { hands: '' }
-		) {
-			const asked: { url: string; body: Record<string, unknown> | null }[] = [];
-			const live = new Set<string>();
-			vi.stubGlobal(
-				'fetch',
-				vi.fn(async (u: string | URL, init?: RequestInit) => {
-					const url = String(u);
-					asked.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
-					if (url === `${ENGINE}/dalvik`) {
-						if (o.details) return o.details();
-						if (o.registers !== false) live.add(o.hands);
-						// The engine names its own loopback port; the library keeps ENGINE_URL's.
-						return Response.json({
-							url: '/anime/x',
-							title: 'x',
-							thumbnail_url: `http://127.0.0.1:8080/image/${o.hands}`
-						});
-					}
-					const token = /\/image\/([^/?#]+)$/.exec(url)?.[1];
-					if (url.startsWith(ENGINE) && token && live.has(token))
-						return new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } });
-					return new Response('Image not found', { status: 404 });
-				})
-			);
-			return asked;
-		}
-		const facts = (id: number) => ({ ...row(id), cover_url: urlOf(id) });
 
 		it('asks its source again, which hands the same address back alive, and makes it on the same pass', async () => {
 			const id = anime('rerun', 'token-1');
@@ -1069,7 +1078,7 @@ describe('how long a cover is waited for', () => {
 			);
 		});
 
-		it('asks nothing again for a site’s own /image/ path, nor for a series with no anime key', async () => {
+		it('asks nothing again for a site’s own /image/ path, nor for a series whose key no family reads', async () => {
 			const site = series({
 				title: 'site-image',
 				kind: 'anime',
@@ -1079,14 +1088,248 @@ describe('how long a cover is waited for', () => {
 			db.prepare(`UPDATE series SET origin_key = 'aniyomi:7300:/anime/site' WHERE id = ?`).run(
 				site
 			);
-			const manga = anime('manga-like', 'token-5', 'mihon:7300:/manga/x');
+			// A Hentoid key: no family's parser reads it, so no source to ask.
+			const keyless = anime('no-family', 'token-5', 'hentoid:4242');
 			const asked = engineAfterRestart({ hands: 'token-5' });
 			vi.spyOn(console, 'log').mockImplementation(() => undefined);
-			await refreshCovers({ ids: [site, manga], remote: true, now: 9_000 });
+			await refreshCovers({ ids: [site, keyless], remote: true, now: 9_000 });
 			expect(asked.map((a) => a.url).sort()).toEqual(
 				['https://kaa.example/image/poster/x.jpg', `${ENGINE}/image/token-5`].sort()
 			);
-			expect(urlOf(manga)).toBe(`${ENGINE}/image/token-5`);
+			expect(urlOf(keyless)).toBe(`${ENGINE}/image/token-5`);
+		});
+	});
+
+	describe('a manga whose engine cover died with the engine', () => {
+		const MIN = 60_000;
+		// A Mihon source of its own: never 7300, an Aniyomi source, whose details
+		// `callSource` asks as an anime's.
+		db.prepare(
+			`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at, failed)
+			VALUES ('made.up.manga', 'Made Up Manga', 'manga', 1, '1.0', '16', ?, 0, 0, '')`
+		).run('made.up.manga'.padEnd(64, '0'));
+		db.prepare(
+			`INSERT INTO engine_sources (id, pkg, name, lang, base_url)
+			VALUES ('7400', 'made.up.manga', 'Made Up Manga', 'en', 'https://manga.example')`
+		).run();
+		/**
+		 * A manga ADD made from BROWSE when the engine handed out `token`: its key
+		 * has lost the memo, and `engine_series` keeps the url the source answered,
+		 * memo and all, stamped a minute ago as ADD stamps it (within the six hours
+		 * `resolveSeries` asks nothing in). `engine: null` is a series with no such
+		 * row; `source` is the row's source.
+		 */
+		const manga = (
+			title: string,
+			token: string,
+			o: { key?: string | null; engine?: string | null; source?: string } = {}
+		) => {
+			const id = series({ title, available: false, coverUrl: `${ENGINE}/image/${token}` });
+			const key = o.key === undefined ? `mihon:7400:/manga/${title}` : o.key;
+			db.prepare(`UPDATE series SET origin_key = ? WHERE id = ?`).run(key, id);
+			const engine = o.engine === undefined ? `/manga/${title}|mangayomi-memo|eyJ9` : o.engine;
+			if (engine !== null)
+				db.prepare(
+					`INSERT INTO engine_series (series_id, source_id, engine_url, title, resolved_at) VALUES (?, ?, ?, ?, ?)`
+				).run(id, o.source ?? '7400', engine, title, Date.now() - MIN);
+			return id;
+		};
+		const engineRow = (id: number) =>
+			db.prepare(`SELECT * FROM engine_series WHERE series_id = ?`).get(id);
+		const chaptersOf = (id: number) =>
+			(
+				db
+					.prepare(
+						`SELECT COUNT(*) AS n FROM engine_chapters c JOIN entries e ON e.id = c.entry_id WHERE e.series_id = ?`
+					)
+					.get(id) as { n: number }
+			).n;
+		/** The urls asked for one series' pictures, and every details call, in order. */
+		const askedOf = (asked: { url: string }[], ...tokens: string[]) =>
+			asked
+				.map((a) => a.url)
+				.filter((u) => u === `${ENGINE}/dalvik` || tokens.some((t) => u.endsWith(`/image/${t}`)));
+
+		it('asks its source by the url ADD kept, memo and all, with no title, and makes the same address on the same pass', async () => {
+			const at = Date.now();
+			const id = manga('manga-rerun', 'mtoken-1');
+			const before = engineRow(id);
+			const asked = engineAfterRestart({ hands: 'mtoken-1' });
+			const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			const counts = await refreshCovers({ ids: [id], remote: true, now: at });
+			expect(counts).toMatchObject({ made: 1, failed: 0 });
+			expect(facts(id)).toMatchObject({
+				cover_url: `${ENGINE}/image/mtoken-1`,
+				cover_key: `url:${ENGINE}/image/mtoken-1`,
+				cover_failed_at: null
+			});
+			expect(facts(id).cover_at).not.toBeNull();
+			// The dead address, the source's details, the address again.
+			expect(asked.map((a) => a.url)).toEqual([
+				`${ENGINE}/image/mtoken-1`,
+				`${ENGINE}/dalvik`,
+				`${ENGINE}/image/mtoken-1`
+			]);
+			expect(asked[1].body).toMatchObject({ method: 'getDetailsManga', sourceId: '7400' });
+			// Exactly what ADD sent: a title would give a source that answers none a new token.
+			expect(asked[1].body?.mangaData).toEqual({ url: '/manga/manga-rerun|mangayomi-memo|eyJ9' });
+			const log = said.mock.calls.flat().join('\n');
+			expect(log).toContain(`covers: series ${id}: 127.0.0.1:4567 answered 404`);
+			expect(log).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source gave it again`
+			);
+			expect(log).not.toContain('mtoken-1');
+			expect(log).not.toContain('mangayomi-memo');
+			// A details ask, not a refresh: nothing the source's chapters or its stamp keep moved.
+			expect(engineRow(id)).toEqual(before);
+			expect(chaptersOf(id)).toBe(0);
+			// Made: the next pass asks nothing.
+			asked.length = 0;
+			expect(await refreshCovers({ ids: [id], remote: true, now: at + MIN })).toMatchObject({
+				kept: 1
+			});
+			expect(asked).toEqual([]);
+		});
+
+		it('a poster the source changed meanwhile: the new address is written over the dead one', async () => {
+			const id = manga('manga-changed', 'mtoken-old');
+			const asked = engineAfterRestart({ hands: 'mtoken-new' });
+			const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			expect(await refreshCovers({ ids: [id], remote: true, now: Date.now() })).toMatchObject({
+				made: 1
+			});
+			expect(facts(id)).toMatchObject({
+				cover_url: `${ENGINE}/image/mtoken-new`,
+				cover_key: `url:${ENGINE}/image/mtoken-new`,
+				cover_failed_at: null
+			});
+			expect(asked.map((a) => a.url)).toEqual([
+				`${ENGINE}/image/mtoken-old`,
+				`${ENGINE}/dalvik`,
+				`${ENGINE}/image/mtoken-new`
+			]);
+			const log = said.mock.calls.flat().join('\n');
+			expect(log).toContain('forgot its picture; its source gave a new one');
+			expect(log).not.toContain('mtoken-');
+		});
+
+		it('asks once: a new address that answers 404 too is a failure, kept, and the week starts', async () => {
+			const at = Date.now();
+			const id = manga('manga-twice', 'mtoken-2');
+			const asked = engineAfterRestart({ hands: 'mtoken-3', registers: false });
+			vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			expect(await refreshCovers({ ids: [id], remote: true, now: at })).toMatchObject({
+				failed: 1
+			});
+			expect(asked.map((a) => a.url)).toEqual([
+				`${ENGINE}/image/mtoken-2`,
+				`${ENGINE}/dalvik`,
+				`${ENGINE}/image/mtoken-3`
+			]);
+			expect(facts(id)).toMatchObject({
+				cover_url: `${ENGINE}/image/mtoken-3`,
+				cover_at: null,
+				cover_failed_at: at
+			});
+		});
+
+		it('keeps the old address, and costs the week, when its source can’t be asked', async () => {
+			const at = Date.now();
+			const id = manga('manga-gone', 'mtoken-4');
+			// A key whose source no installed extension has: nothing reaches the engine.
+			const orphan = manga('manga-orphan', 'mtoken-5', { key: 'mihon:7499:/manga/manga-orphan' });
+			const asked = engineAfterRestart({
+				hands: 'mtoken-4',
+				details: () => Response.json({ message: 'no such manga' }, { status: 500 })
+			});
+			const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			expect(await refreshCovers({ ids: [id, orphan], remote: true, now: at })).toMatchObject({
+				failed: 2
+			});
+			expect(askedOf(asked, 'mtoken-4')).toEqual([`${ENGINE}/image/mtoken-4`, `${ENGINE}/dalvik`]);
+			expect(asked.filter((a) => a.url === `${ENGINE}/dalvik`)).toHaveLength(1);
+			expect(asked.filter((a) => a.url.endsWith('/image/mtoken-5'))).toHaveLength(1);
+			for (const [one, token] of [
+				[id, 'mtoken-4'],
+				[orphan, 'mtoken-5']
+			] as const)
+				expect(facts(one)).toMatchObject({
+					cover_url: `${ENGINE}/image/${token}`,
+					cover_at: null,
+					cover_failed_at: at
+				});
+			const log = said.mock.calls.flat().join('\n');
+			// EngineError sets no name of its own: both read as an Error, the engine's 500 and the missing extension.
+			expect(log).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: Error`
+			);
+			expect(log).toContain(
+				`covers: series ${orphan}: 127.0.0.1:4567 forgot its picture; its source failed: Error`
+			);
+		});
+
+		it('asks nothing again for a site’s own /image/ path, nor for a series whose key no family reads', async () => {
+			const site = series({
+				title: 'manga-site-image',
+				available: false,
+				coverUrl: 'https://manga.example/image/poster/x.jpg'
+			});
+			db.prepare(
+				`UPDATE series SET origin_key = 'mihon:7400:/manga/manga-site-image' WHERE id = ?`
+			).run(site);
+			// A folder's key reads as no family's, though it starts as a Mihon one does.
+			const folder = manga('manga-folder', 'mtoken-6', { key: 'mihon-dir:Mihon/Folder' });
+			const asked = engineAfterRestart({ hands: 'mtoken-6' });
+			const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			await refreshCovers({ ids: [site, folder], remote: true, now: Date.now() });
+			expect(asked.map((a) => a.url).sort()).toEqual(
+				['https://manga.example/image/poster/x.jpg', `${ENGINE}/image/mtoken-6`].sort()
+			);
+			expect(urlOf(folder)).toBe(`${ENGINE}/image/mtoken-6`);
+			expect(said.mock.calls.flat().join('\n')).not.toContain('forgot its picture');
+		});
+
+		it('only the memo in the url ADD kept makes the source answer: the key’s url alone does not', async () => {
+			const id = manga('manga-memo', 'mtoken-7');
+			const asked = engineAfterRestart({
+				hands: 'mtoken-7',
+				// After a restart the engine's own memo cache is empty: only the url carries one.
+				details: (body) =>
+					String((body.mangaData as { url?: string } | undefined)?.url).includes('|mangayomi-memo|')
+						? undefined
+						: Response.json({ message: 'no memo' }, { status: 500 })
+			});
+			vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			expect(await refreshCovers({ ids: [id], remote: true, now: Date.now() })).toMatchObject({
+				made: 1
+			});
+			expect(asked).toHaveLength(3);
+			expect(facts(id).cover_key).toBe(`url:${ENGINE}/image/mtoken-7`);
+		});
+
+		it('with no url kept, or one another source kept, asks by its key’s own url', async () => {
+			const none = manga('manga-unkept', 'mtoken-8', { engine: null });
+			// A row left by another source names a url that source knew, not this one.
+			const other = manga('manga-other', 'mtoken-9', {
+				engine: '/elsewhere|mangayomi-memo|eyJ9',
+				source: '7300'
+			});
+			const asked = engineAfterRestart({ hands: 'mtoken-8' });
+			vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			await refreshCovers({ ids: [none], remote: true, now: Date.now() });
+			expect(asked.map((a) => a.url)).toEqual([
+				`${ENGINE}/image/mtoken-8`,
+				`${ENGINE}/dalvik`,
+				`${ENGINE}/image/mtoken-8`
+			]);
+			expect(asked[1].body).toMatchObject({ method: 'getDetailsManga', sourceId: '7400' });
+			expect(asked[1].body?.mangaData).toEqual({ url: '/manga/manga-unkept' });
+			expect(facts(none).cover_key).toBe(`url:${ENGINE}/image/mtoken-8`);
+			const again = engineAfterRestart({ hands: 'mtoken-9' });
+			await refreshCovers({ ids: [other], remote: true, now: Date.now() });
+			expect(again[1].body).toMatchObject({ method: 'getDetailsManga', sourceId: '7400' });
+			expect(again[1].body?.mangaData).toEqual({ url: '/manga/manga-other' });
+			expect(facts(other).cover_key).toBe(`url:${ENGINE}/image/mtoken-9`);
 		});
 	});
 });
