@@ -192,7 +192,7 @@ The sign-in is deleted either way, and nothing on the server is touched. When a 
 
 ## GET STARTED
 
-GET STARTED's 01 ("your library") offers, under the folder, **OR · Connect a server of your own**. It lists the kinds (KOMGA · KAVITA · CALIBRE-WEB · ANY OPDS) and CONNECT A SERVER →. In the web edition it also says which reach needs the fetcher. Either a folder or a server ticks 01: `StartFacts.servers` counts the servers added. A server's series counts as the library's own, never as a find on the web, so it ticks 01 and not 06. The phone's LOCAL shows the same block under what it reads.
+GET STARTED's 01 ("your library") offers, under the folder, **OR · Connect a server of your own**. It lists the kinds (KOMGA · KAVITA · CALIBRE-WEB · ANY OPDS) and CONNECT A SERVER →. In the web edition it also says which reach needs the fetcher. Either a folder or a server ticks 01: `StartFacts.servers` counts the servers added. A server's series counts as the library's own, never as a find on the web, so it ticks 01 and not 06. For the same reason a book kept offline from a server ticks no 07: it waits in the download queue, but `StartFacts.queued` leaves it out as the queue's own screens do (`notOpdsSql`), and `downloaded` counts only chapters, episodes and novels' chapters. The phone's LOCAL shows the same block under what it reads.
 
 ## Editions
 
