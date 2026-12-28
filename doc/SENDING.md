@@ -82,6 +82,33 @@ starts in the caller's own turn, a throw frees the next call and reaches the
 call that started it, and each guarded function keeps its own state, so one
 loop's pass never makes another skip.
 
+**A KEEP during a cut waits in the clip lane's queue.** The lane (`pump` in
+`src/lib/server/highlights/clips.ts`, [`HIGHLIGHTS.md`](HIGHLIGHTS.md),
+"Clips") is a drain: KEEP pushes a job and calls `pump()`, and one drain at a
+time empties the queue, looking at it again after each job, so a call made
+while one drains starts nothing and the drain takes the job. It takes
+`drain(run, more)` from the same module, `skipIfBusy` with a look again,
+because `skipIfBusy` alone would strand a job: its mark is cleared a
+microtask after the run settles, not in the run's last step, so a job pushed
+in between, after the drain's last look, is skipped by its own call and
+waits until the next KEEP. So once a run that ran has settled and the mark is
+clear, `more()` (here: is anything queued?) is asked, and the drain goes
+again if so. A skipped call never asks, or it would spin while a cut takes
+seconds. A run that throws hands its error to the call that ran it, frees
+the mark and does not look again: the lane's jobs catch their own failures,
+so a throw out of the drain is a bug, and the next KEEP drains what is left.
+The timers want no look again: their next tick comes anyway.
+
+**Two are kept apart, on purpose: their rule is not this one.**
+`src/lib/serial-saves.ts` runs one save at a time per field, but the last tap
+wins: a save whose turn comes after a newer tap is queued is not sent at all
+([`SERIES.md`](SERIES.md), "FAV and the rating"). MOVE's `inTurn`
+(`src/routes/series/[id]/move/access.server.ts`) runs one compare at a time
+per source, but an ask that waited answers `DROPPED` when a newer pick of the
+same series from the same source is queued behind it ([`MOVE.md`](MOVE.md),
+"Picks take turns"). A line runs every run it is handed; each of these skips
+some, so each keeps its own chain.
+
 ## Two kinds of key
 
 - **The row a send is for:** tracking's series, season, part and catalogue;
@@ -193,7 +220,10 @@ purpose").
 ## Tests
 
 `tests/in-line.spec.ts` (the line alone: order, a throw, two keys, a key
-forgotten, re-entry, the count of keys, two lines apart, and `skipIfBusy`),
+forgotten, re-entry, the count of keys, two lines apart, `skipIfBusy`, and
+`drain`: a job pushed at each of eleven microtask turns after the run before
+it settles is drained, a call during a drain starts nothing and asks nothing,
+and a throw frees it),
 `tests/outbound.spec.ts` (the senders' own line, `stillHolds`,
 `stopsThePass`, `retryAfter`'s forms, impossible dates and cap), and each
 sender's own:
@@ -215,4 +245,8 @@ the first held, the second failing); the duplicates' `line` in
 carry-outs, the first held, the second's delete failing); `KeyedQueue` in
 `tests/fetcher-schedule.spec.ts` ('runs tasks with one key in turn, and
 others at once', with 'keeps two queues apart: the same key on two queues
-runs at once' for the line being each queue's own).
+runs at once' for the line being each queue's own). The clip lane's drain
+is held in `tests/highlights-clips-db.spec.ts` ('a KEEP of another range
+waits while the one before it is cut, and goes once it is done'), red with
+no guard; its look again is held by `in-line.spec`'s sweep, red with
+`skipIfBusy` alone.

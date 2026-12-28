@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { makeLine, skipIfBusy } from '../src/lib/in-line';
+import { drain, makeLine, skipIfBusy } from '../src/lib/in-line';
 
 /**
  * The one-at-a-time rule every sender, the device's outbox, AniList's chain
  * and the other lines doc/SENDING.md's "One at a time" names take their line
- * from, the count of its keys, and the timers' skip beside it. Each case
- * makes lines and guards of its own.
+ * from, the count of its keys, the timers' skip beside it, and the clip
+ * lane's drain. Each case makes lines, guards and drains of its own.
  */
 
 /** A promise and the hand that settles it, for holding a run open. */
@@ -219,5 +219,102 @@ describe('skipIfBusy', () => {
 		expect(ran).toBe(true);
 		held.open();
 		await first;
+	});
+});
+
+describe('drain', () => {
+	// The clip lane's shape: a queue the caller keeps, a push, then a call.
+	it('drains an item pushed at each hop after the run before it settles, in order, never two at once', async () => {
+		for (let hop = 0; hop <= 10; hop++) {
+			const queue = [0];
+			const done: number[] = [];
+			const runs: Promise<void>[] = [];
+			let running = 0;
+			let most = 0;
+			const first = gate();
+			const item = async (n: number) => {
+				most = Math.max(most, ++running);
+				try {
+					if (n === 0) await first.p;
+					done.push(n);
+				} finally {
+					running--;
+				}
+			};
+			const pump = drain(
+				async () => {
+					for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+						const run = item(next);
+						runs.push(run);
+						await run;
+					}
+				},
+				() => queue.length > 0
+			);
+			const drained = pump();
+			// `hop` microtask turns after the first item's run settles, the next
+			// is pushed and its own call made, as a KEEP is.
+			const pushed = runs[0].then(async () => {
+				for (let i = 0; i < hop; i++) await Promise.resolve();
+				queue.push(1);
+				void pump();
+			});
+			first.open();
+			await pushed;
+			await drained;
+			await settle();
+			expect({ hop, done, left: queue, most }).toEqual({ hop, done: [0, 1], left: [], most: 1 });
+		}
+	});
+
+	it('a call during a drain starts no second one and settles at once, and more is asked only after a run that ran', async () => {
+		const queue = [1, 2];
+		const done: number[] = [];
+		let starts = 0;
+		let asked = 0;
+		const pump = drain(
+			async () => {
+				starts += 1;
+				for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+					await new Promise((r) => setTimeout(r, 20));
+					done.push(next);
+				}
+			},
+			// Bounded, so asking after a skip shows as a count rather than a spin.
+			() => ++asked < 1000 && queue.length > 0
+		);
+		const first = pump();
+		expect(await pump()).toBeUndefined();
+		queue.push(3);
+		expect(await pump()).toBeUndefined();
+		expect(await pump()).toBeUndefined();
+		// Settled while the first item is still on its timer.
+		expect([done, starts, asked]).toEqual([[], 1, 0]);
+		await first;
+		expect([done, starts, asked]).toEqual([[1, 2, 3], 1, 1]);
+	});
+
+	it('a throw reaches the call that ran it, frees the drain with no look again, and the next call drains', async () => {
+		const queue = ['bad', 'good'];
+		const done: string[] = [];
+		let asked = 0;
+		const pump = drain(
+			async () => {
+				for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+					await Promise.resolve();
+					if (next === 'bad') throw new Error('a bug in the drain');
+					done.push(next);
+				}
+			},
+			() => {
+				asked += 1;
+				return queue.length > 0;
+			}
+		);
+		await expect(pump()).rejects.toThrow('a bug in the drain');
+		await settle();
+		expect([done, queue, asked]).toEqual([[], ['good'], 0]);
+		await pump();
+		expect(done).toEqual(['good']);
 	});
 });
