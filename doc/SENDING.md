@@ -67,6 +67,7 @@ never shared, and each keeps the name its callers and the other docs use:
 | `inLane` | `src/lib/server/engine/client.ts` | the extension's handle | One call at a time into each extension: the engine serialises one extension's calls anyway (a source keeps its cursors on the instance), so more would only wait in its threads, not here in our order.                                                                                    |
 | `inTurn` | `src/lib/server/archive/cache.ts` | one key, `comics`      | One unpack, page draw or encrypted PDF's measure at a time ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"): a scan's covers never unpack beside the comic being opened, and pdf.js, which holds one document at a time, never drops one mid-load for another.                          |
 | `inTurn` | `src/lib/server/media/turn.ts`    | one key, `media`       | One media job at a time in a tab, an episode kept, a sheet of its frames drawn or a picture taken: each holds a decoder or megabytes of slices ([`PARITY.md`](PARITY.md) measured a sheet alone at 1.5 to 1.7 GB). Its own line, not the comics': an unpack never waits behind an episode. |
+| `line`   | `src/lib/server/dupes.ts`         | one key, `carry-out`   | One carrying-out of the duplicates review's decisions at a time ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)): two at once would move one book's files twice. What waits is read and marked as being carried out before the line, so two calls never carry the same pair.                   |
 
 **A tick during a pass does nothing.** The two timers, the relation cache's
 (`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
@@ -205,4 +206,6 @@ and two scans at once each read every page' and '… only once a page being
 drawn is done, and both read', with 'leaves nothing of an unpack that
 failed, and says why as it was said' for a failed job); the media jobs'
 `inTurn` in `tests/web-media.spec.ts` ('the media jobs’ turn': three jobs,
-the first held, the second failing).
+the first held, the second failing); the duplicates' `line` in
+`tests/dupes-many-db.spec.ts` ('one carrying-out at a time': three
+carry-outs, the first held, the second's delete failing).

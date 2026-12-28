@@ -11,7 +11,8 @@
  * - the comics' `inTurn` (`server/archive/cache.ts`): one unpack, draw or
  *   measure at a time;
  * - the media jobs' `inTurn` (`server/media/turn.ts`): one episode kept,
- *   sheet drawn or picture taken at a time in a tab.
+ *   sheet drawn or picture taken at a time in a tab;
+ * - the duplicates' `line` (`server/dupes.ts`): one carrying-out at a time.
  *
  * The relations and TMDB timers guard their tick with `skipIfBusy`.
  *
