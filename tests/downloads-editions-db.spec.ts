@@ -1639,6 +1639,7 @@ describe('the queue screen’s rows', () => {
 		})) as {
 			view: {
 				waits: { why: string; limit: number } | null;
+				downloading: { chapterId: number } | null;
 				failures: { chapterId: number; why: string | null; tries: number }[];
 				groups: { mangaId: number; chapters: { number: number; room: unknown }[] }[];
 			};
@@ -1661,18 +1662,39 @@ describe('the queue screen’s rows', () => {
 		expect((await shown()).view.groups[0].chapters).toEqual([]);
 	});
 
-	it('on a computer the band says everything waits for room while a row is marked so', async () => {
+	// A computer's band says nothing of room (doc/DOWNLOADS.md, "A full device
+	// waits"): the room rule holds each lane on its own, and a mark anywhere in the
+	// queue is no sign the rest stands still.
+	it('on a computer the band says nothing of room while a chapter downloads beside a marked episode', async () => {
 		on.edition = 'self';
 		const computer = { db, library, now: tab.now, arrived: tab.arrived, room: async () => room };
-		queue.enqueue([idOf(1), idOf(2)]);
-		expect((await shown()).view.waits).toBeNull();
-		room = { used: 900 * MB, free: 100 * MB };
-		expect(await worker.runOnce(computer)).toBe(0);
-		expect(row(1)?.failure).toBe('full');
-		expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
-		room = { used: 0, free: 1000 * MB };
-		expect(await worker.runOnce(computer)).toBe(1);
-		expect((await shown()).view.waits).toBeNull();
+		const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+		queue.enqueue([idOf(1), idOf(2), idOf(1, anime)]);
+		let letGo!: () => void;
+		const held = new Promise<void>((ok) => (letGo = ok));
+		reply = async (n) => (await held, { body: page(n) });
+		const pass = worker.runOnce(computer);
+		try {
+			await vi.waitFor(() => expect(row(1)?.state).toBe('downloading'));
+			// The episode lane holds for room, as a 1 GB guess on a disk short of it does.
+			queue.waitFor(idOf(1, anime), 'full', 0, db);
+			const { view } = await shown();
+			expect(view.downloading?.chapterId).toBe(idOf(1));
+			expect(view.waits).toBeNull();
+		} finally {
+			letGo();
+			await pass;
+		}
+	});
+
+	it('on a computer a hidden series’ mark says nothing to a viewer without reveal', async () => {
+		on.edition = 'self';
+		const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+		db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(anime);
+		queue.enqueue([idOf(1), idOf(1, anime)]);
+		queue.waitFor(idOf(1, anime), 'full', 0, db);
+		const { view } = await shown();
+		expect(view.waits).toBeNull();
 	});
 
 	it('FAILED says why a way of sending video a tab doesn’t keep yet, by the row’s failure', async () => {

@@ -163,9 +163,15 @@ WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` on a phone (below 600 px, where the
   what is used and left in a tab. The progress band and the line at the foot say
   the same two numbers. They are the whole site's, the app and its library
   included, and the browser rounds them, hence ABOUT. On a computer the band
-  says `NO ROOM LEFT · 2 WAIT` with `NOTHING KEPT IS REMOVED TO MAKE ROOM`
-  under it, and no numbers: the disk is not the screen's business (`waits`
-  answers on a computer whenever a row is marked so, `roomSaid(null)`). On THIS
+  says nothing of room (`waits` is never asked there): the room rule holds
+  each lane on its own (`laneHasRoom`, and `roomCame(db, kind)` lets go only
+  that lane's rows), while `waitsForRoom` asks whether any row of the whole
+  queue is marked, whatever its lane and whoever may see its series. With
+  0.3 to 1.3 GB free, an episode guessed at 1 GB holds its lane while 25 MB
+  chapters go on fitting, and a band from that mark would stand over the
+  chapter downloading, in place of its progress, or say a hidden series'
+  wait. The marked row's `NO ROOM · WAITS FOR` (above) is the computer's way
+  of saying it. On THIS
   PHONE the band says the app's own reason (MOBILE DATA, the LIMIT, its NO
   ROOM LEFT) when it gives one. Otherwise a novel waiting for the browser's
   room is said as a tab says it, `NO ROOM LEFT · 1 WAIT`, but only while the

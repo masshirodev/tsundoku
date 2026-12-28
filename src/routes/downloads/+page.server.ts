@@ -121,7 +121,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 			pausedAt: q.running ? null : pausedAt(),
 			queued: v.queued,
 			/** Why everything listed waits, if it does; said only of what the viewer sees. */
-			waits: v.queued === 0 ? null : waits(phone),
+			waits: v.queued === 0 || hasDisk(on) ? null : waits(phone),
 			downloading: v.downloading && {
 				chapterId: v.downloading.chapterId,
 				title: v.downloading.series?.title ?? v.downloading.mangaTitle,
@@ -169,9 +169,12 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 /**
  * Why the whole queue stands still, in KEEP ON PHONE's words for it: on THIS
  * PHONE the app's own reason, its LIMIT and its MOBILE DATA among them; in a
- * tab, the browser's storage being full; on a computer, the disk (the page
- * then says no numbers, the disk being no screen's business). PAUSED is the
- * queue's own state, and no network is the device's, so neither is said here.
+ * tab, the browser's storage being full. PAUSED is the queue's own state, and no
+ * network is the device's, so neither is said here. A computer is never asked:
+ * the room rule holds each of its lanes on its own, `waitsForRoom` is the whole
+ * queue's, and the band would stand over a lane still downloading. Its marked
+ * row's NO ROOM · WAITS FOR says it instead (doc/DOWNLOADS.md, "A full device
+ * waits").
  *
  * On THIS PHONE a novel is this server's to download, into the browser's
  * storage, so it can wait for room the app knows nothing of. The app's own
