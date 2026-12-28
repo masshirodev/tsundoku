@@ -131,7 +131,10 @@ let last = 0;
  */
 const chain = makeLine();
 const ANILIST_KEY = 'anilist';
-/** Until when AniList asked not to be asked: a 429 longer than `retryAfter`'s cap. */
+/**
+ * Until when AniList is not asked: what a 429 longer than `retryAfter`'s cap
+ * asked for, an hour at most (`ANILIST_QUIET_MAX_MS`).
+ */
 let quietUntil = 0;
 /**
  * The longest a 429 leaves AniList unasked, whatever it asked for: an hour.
@@ -198,7 +201,8 @@ async function post(
 			// Asked to wait: as long as it says, then once more. Longer than the
 			// cap is not waited out: every AniList call is in this one chain,
 			// the TRACKING sheet's request among them, so the call answers as
-			// unreachable at once, and so does every call until then, unasked.
+			// unreachable at once, and so does every call until then, an hour at
+			// most, unasked.
 			const after = retryAfter(res.headers.get('retry-after'), 60);
 			if (!after.wait) {
 				quietUntil = Date.now() + Math.min(after.ms, ANILIST_QUIET_MAX_MS);
