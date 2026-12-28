@@ -7,7 +7,7 @@ import { forgetSourceUse } from './library-sources.ts';
 import { catalogueConfigured } from './catalogues.ts';
 import { langCode, openingEdition } from '../library/editions.ts';
 import { KINDS, kindFacts, kindsGrouped } from '../library/kinds.ts';
-import { likePattern } from '../library/search.ts';
+import { searchFold, widePattern } from '../library/search.ts';
 import {
 	dayStart,
 	FILTER_KINDS,
@@ -1383,27 +1383,6 @@ export type SearchResult = {
 	/** Tiles found: the matching Works plus the matching series. */
 	titleTotal: number;
 };
-
-/**
- * One fold for both sides of a library search, the query and every name it is
- * compared with: case, by the language's rules, and nothing else (an accent
- * stays, as does punctuation). A shelf, a series and a Work are found by the
- * same rule, so `CAFÉ` finds "café" wherever it is.
- */
-const searchFold = (s: string) => s.toLocaleLowerCase();
-
-/**
- * The `LIKE` that finds at least every name `searchFold` does, for the SQL
- * pass a search narrows first. SQLite's `LIKE` folds ASCII letters only, and
- * no SQL function may fold the rest (the tab's database has no user
- * functions: `web/sqlite.js`), so each letter outside ASCII that has another
- * case is any one character here, and the fold keeps the names that match.
- */
-function widePattern(query: string): string {
-	return likePattern(query).replace(/[^\p{ASCII}]/gu, (c) =>
-		c.toLocaleLowerCase() !== c || c.toLocaleUpperCase() !== c ? '_' : c
-	);
-}
 
 /** The text members of a JSON list of names, as `json_each` with `a.type = 'text'` reads them. */
 function namesIn(raw: string | null, listsOnly: boolean): string[] {

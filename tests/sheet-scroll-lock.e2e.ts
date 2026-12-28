@@ -99,7 +99,9 @@ test('the library does not scroll under FILTER, whose panel fits the screen and 
 	await expect(filter).toHaveAttribute('open', '');
 	const panel = filter.getByRole('group', { name: 'Filters' });
 	await expect(panel).toBeVisible();
-	expect(await rootOverflow(page)).toBe('hidden');
+	// Waited for, as the close below is: the lock follows the <details> through
+	// the toggle task, which comes after the panel is drawn.
+	await expect.poll(() => rootOverflow(page)).toBe('hidden');
 
 	// Locked, the page can't bring the panel's foot into view, so the panel must
 	// end on the screen and reach its foot by its own scroll.
@@ -134,7 +136,8 @@ test('the top bar’s FILTER, left open as the window narrows past it, lets go o
 	const desk = page.locator('.filter-desk details.filter');
 	await desk.locator('summary').click();
 	await expect(desk).toHaveAttribute('open', '');
-	expect(await rootOverflow(page)).toBe('hidden');
+	// Waited for, as in FILTER's case above: the lock comes after the toggle task.
+	await expect.poll(() => rootOverflow(page)).toBe('hidden');
 
 	// Below 1024px the top bar's cell and panel are hidden, still open: the
 	// page is covered by nothing, so it must scroll.

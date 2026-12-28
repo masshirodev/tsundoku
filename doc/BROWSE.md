@@ -234,7 +234,10 @@ way back's outline holds the place (an outline is not an end), or after a
 page failed (the band says so, and MORE ↓ asks again). SELECT does not stop
 it: a selection is kept by id and outlives MORE.
 MORE ↓ is a link to `?pages=N+1`, which renders pages 1 to N+1: the way on
-without script, and what back returns to. The label counts what's loaded
+without script, and what back returns to. MORE ↓ and the page-on as the end
+nears are one link (`nextPage`), and it keeps the ADDED band's names
+(`added`, `series`, `preview`, `queued`, `claim`, below), because the next page
+is the same list the band was said over; `new` and `refused` still drop. The label counts what's loaded
 ("48 SO FAR"), never a total the source doesn't give, and says "MORE AS YOU
 SCROLL" only once script runs. At the end of a list the MORE row goes and the
 label says "48 IN ALL". Twenty pages at most. **One page at a time**: while
@@ -1549,7 +1552,8 @@ THE LIBRARY, AND HIDDEN", then "<SOURCE> ADDS ITS SERIES HIDDEN · 12 CHAPTERS
 · 10 DOWNLOADING · REVEAL SHOWS IT" (ADD AND DOWNLOAD's `queued`, in
 `addedDetail`'s words), and UNDO. The band is its URL
 (`?added=hidden&series=<id>&preview=<preview id>&queued=&claim=`), so a reload
-says the same. The id alone is never trusted, since a series' id is given again
+says the same, and so does the list paging on (MORE ↓ and the page-on keep
+those names, `tests/browse-select.e2e.ts`). The id alone is never trusted, since a series' id is given again
 once the series is gone: the band and its UNDO name the series only while its
 id **and** the key of the preview it came from both still match, it is in the
 library and the preview is this source's (`addedHere`,
@@ -1579,8 +1583,10 @@ TONIGHT` once it is on any. Then `+ NEW SHELF`, which opens `NewShelfSheet` as
 it is (the URL's `new=shelf`), at the strip's right end under UNDO, so a
 remote's ↓ from UNDO lands in the strip and ← walks the chips. `new=shelf`,
 like `refused`, is the band's and not the list's: the grid under the sheet is
-not drawn again, and no link the page builds (FIND, FILTER, a tab, MORE ↓)
-carries it to another list (`tests/browse-add-shelf.e2e.ts`). The band still
+not drawn again, and no link the page builds (FIND, FILTER, a tab, MORE ↓
+and the page-on as the end nears) carries it to another list or the next
+page (`tests/browse-add-shelf.e2e.ts`, and `tests/browse-select.e2e.ts` for
+MORE ↓, whose world has a second page). The band still
 says ADDED TO THE LIBRARY, AND HIDDEN, with the chips under it. The last shelf
 a chip put the series on is offered first next time, per device
 (`tsundoku:add-shelf`, its id; read once as the band mounts, so the order can
@@ -1933,7 +1939,8 @@ are found by those words and a locator matches by substring.
   source is mostly hidden, the shelves, UNDO leaving what is touched and never
   trusting an id alone); `tests/browse-select.e2e.ts` on a world of its own
   (`tests/helpers/select-world.ts`: two sources, a press adds series): the
-  flow on a tablet, a phone and a desktop; the generated frame
+  flow on a tablet, a phone and a desktop, and a hidden ADD's band held across
+  MORE by the page-on, a way back, a reload and MORE ↓ without script; the generated frame
   `tests/browse-select-frame.e2e.ts` and its sibling
   `tests/browse-select-measure.e2e.ts` (the bar's cells, the box and ring, the
   bulk bar's line and 60px cells, SHOW's rows).

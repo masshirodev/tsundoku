@@ -835,8 +835,12 @@ LONGER A WORK · ONE SERIES WAS LEFT` with UNDO, which restores the same id,
 - **+ ADD A SERIES** opens a library picker; a series already in another Work
   says `IN <WORK> · MOVES HERE` and moves, ending that Work if one is left.
   The picker reads its own page when it opens (`GET /work/N/addable?q=&offset=`,
-  `GRID_PAGE` rows at a time, filtered by `s.title LIKE` in SQL), so the
-  screen's load never carries the whole library.
+  `GRID_PAGE` rows at a time), so the screen's load never carries the whole
+  library. A query is found as the library search finds a name: narrowed in
+  SQL by the wide pattern, decided by the search's fold (case alone, an
+  accent kept: [`I18N.md`](I18N.md), "The library's search folds case
+  alone"), then counted and paged, so the sheet's `N TO OFFER` and its pages
+  agree.
 - **A Work whose run is read** puts `THE RUN IS READ · FINISHED <date>` and
   READ AGAIN in place of CONTINUE, and + ADD A SERIES stays.
 

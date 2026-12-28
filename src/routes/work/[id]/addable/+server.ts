@@ -6,9 +6,9 @@ import { seenWorkOr404 } from '$lib/server/seen';
 
 /**
  * The + ADD A SERIES picker's own read (doc/WORKS.md). The Work screen's load
- * never carries the library: this answers one page, filtered in SQL, when the
- * sheet opens and again as the reader types. A Work hidden with reveal off is
- * the same 404 as one that does not exist.
+ * never carries the library: this answers one page, found as the library
+ * search finds a name, when the sheet opens and again as the reader types. A
+ * Work hidden with reveal off is the same 404 as one that does not exist.
  */
 export const GET: RequestHandler = ({ params, url, cookies }) => {
 	const reveal = isRevealed(cookies);

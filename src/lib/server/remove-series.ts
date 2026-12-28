@@ -14,11 +14,16 @@ import type { SeriesFacts } from '../library/series-edit.ts';
 
 /**
  * Taking a series out of the library (doc/DELETING.md, "One way out"). Every
- * path that deletes a series row goes through `removeSeries`: a DELETE, a
- * REMOVE's take-out, a scan's empty series, a fold, GROUP, a merge. Each path
- * keeps the side effects it always had, now asked for by name; what they
- * share is written once here, and the cover file goes with the row
- * wherever the id does not come back.
+ * path that takes a series out of the library goes through `removeSeries`: a
+ * DELETE, a REMOVE's take-out, a scan's empty series, a fold, GROUP, a merge.
+ * Each path keeps the side effects it always had, now asked for by name; what
+ * they share is written once here, and the cover file goes with the row
+ * wherever the id does not come back. The placeholders a merge holds its
+ * absorbed ids with are no library rows, and go two other ways:
+ * `releaseReservation` (books.ts), whose callers put the id back with its own
+ * row at once, and the `season_reservations_cleared` trigger (db.ts), which
+ * takes them when the journal goes. Their files go with the show that held
+ * them (`removeSeries` lists its held ids).
  *
  * Also here: what the reader made of a series (`Remembered`, `remember`), and
  * whether the reader has touched one at all (`touchedSql`). Both read the same
@@ -175,7 +180,7 @@ export const touchedSql = (s: string): string =>
 
 /** What a delete leaves for after its commit: the files of the rows that went. */
 export type Leftovers = {
-	/** Series whose cover file goes (`covers/<id>.webp`). */
+	/** Series whose cover file goes (`covers/<id>.webp`), and the ids a merged show held for UNGROUP. */
 	series: number[];
 	/** Entries whose episode picture, sprite and page and book covers go. */
 	entries: number[];
@@ -324,6 +329,22 @@ export function removeSeries(
 		db.prepare(`SELECT id FROM entries WHERE series_id = ?`).all(id) as { id: number }[]
 	).map((e) => e.id);
 	const partials = opts.files !== false ? waitingPartials(db, id) : [];
+	// A merged show holds its absorbed seasons' ids for UNGROUP, each by a
+	// placeholder row whose cover file is kept for that (books.ts,
+	// `reserveReservations`). This DELETE cascades the show's journal and its
+	// reservations, and the reservations' trigger takes the placeholders in
+	// the same statement, so their covers go with the show's, read here
+	// before the cascade empties the list. A series is held by one show
+	// alone: a merged show is refused as anyone's season. A Work's
+	// reservation names no file under the cover folder (its picture is a
+	// `cover_picture`, which `sweepPictures` takes).
+	const held =
+		opts.files !== false
+			? (db
+					.prepare(`SELECT id FROM season_reservations WHERE merge = ? AND kind = 'series'`)
+					.pluck()
+					.all(id) as number[])
+			: [];
 	db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
 	if (opts.highlights?.length) {
 		const { gone, files } = removeHighlightRows(opts.highlights, db);
@@ -331,7 +352,7 @@ export function removeSeries(
 		out.copies = files;
 	}
 	if (opts.files !== false) {
-		out.series.push(id);
+		out.series.push(id, ...held);
 		out.entries.push(...entries);
 		out.partials.push(...partials);
 	}
