@@ -491,24 +491,29 @@
 							<div class="clip">
 								<!-- The player's picture, in place, with a tab's clip's subtitle
 								     sidecars as tracks the browser draws (doc/HIGHLIGHTS.md);
-								     a computer's clip carries its own inside the MKV. -->
-								<!-- svelte-ignore a11y_media_has_caption -->
-								<video
-									src={open.copyPath ? copyHref(open, 'copy') : undefined}
-									poster={open.stillPath ? copyHref(open, 'still') : undefined}
-									controls
-									preload="metadata"
-								>
-									{#each data.subtitles as t (t.n)}
-										<track
-											kind="subtitles"
-											src={copyHref(open, `subtitle-${t.n}`)}
-											srclang={t.lang}
-											label={t.label}
-											default={t.default}
-										/>
-									{/each}
-								</video>
+								     a computer's clip carries its own inside the MKV. A new
+								     <video> for each clip: a reused one keeps the last clip's
+								     showing track, and the browser picks a default only for
+								     tracks added to a new element. -->
+								{#key open.id}
+									<!-- svelte-ignore a11y_media_has_caption -->
+									<video
+										src={open.copyPath ? copyHref(open, 'copy') : undefined}
+										poster={open.stillPath ? copyHref(open, 'still') : undefined}
+										controls
+										preload="metadata"
+									>
+										{#each data.subtitles as t (t.n)}
+											<track
+												kind="subtitles"
+												src={copyHref(open, `subtitle-${t.n}`)}
+												srclang={t.lang}
+												label={t.label}
+												default={t.default}
+											/>
+										{/each}
+									</video>
+								{/key}
 								{#if open.tracks.length}
 									<div class="meta">SUBTITLES · {open.tracks.join(' · ').toUpperCase()}</div>
 								{/if}

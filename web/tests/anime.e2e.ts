@@ -722,6 +722,55 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		expect(Math.abs(seconds - (20 - 12.007))).toBeLessThan(0.1);
 		expect(first!.timestamp).toBe(0);
 		expect(id).toBeGreaterThan(0);
+
+		// A second clip of the same episode, kept with no subtitle showing (C turns
+		// EN off): its row's `track` is null, so its sidecar is no default.
+		await page.goto(episode);
+		await expect(page.locator('.player')).toBeVisible({ timeout: 60_000 });
+		await plays(page);
+		await page.keyboard.press('c');
+		// A second past the key frame at 24.007, to 30.
+		await pausedAt(page, 25);
+		await page.keyboard.press('i');
+		await expect(bar.getByRole('button', { name: /Mark in at 0:25/ })).toBeVisible();
+		await pausedAt(page, 30);
+		await page.keyboard.press('o');
+		const asked = page.waitForRequest(
+			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/highlights/clips'
+		);
+		await bar.getByRole('button', { name: /^KEEP/ }).click();
+		expect((await asked).postDataJSON().subtitle ?? null).toBeNull();
+		await expect(band).toContainText('0:24–0:30', { timeout: 120_000 });
+		await expect(band).toContainText('CLIP KEPT');
+		const other = Number(
+			/open=(\d+)/.exec(
+				(await band.getByRole('link', { name: 'OPEN →' }).getAttribute('href'))!
+			)![1]
+		);
+		expect(other).not.toBe(id);
+
+		// Each open clip has its own <video>, which picks its own default: moving
+		// between them in the list (a navigation in the page) keeps no track showing
+		// that the clip opened has not chosen.
+		const shown = () =>
+			video.evaluate((v: HTMLVideoElement) => ({
+				src: v.getAttribute('src'),
+				count: v.textTracks.length,
+				showing: [...v.textTracks].map((t) => t.mode === 'showing'),
+				defaults: [...v.querySelectorAll('track')].map((t) => t.default)
+			}));
+		const clipOf = (n: number) => ({
+			src: expect.stringContaining(`/api/highlights/${n}/copy`),
+			count: 1
+		});
+		await page.goto(open!);
+		await expect.poll(shown).toEqual({ ...clipOf(id), showing: [true], defaults: [true] });
+		await page.locator(`.hl[data-highlight="${other}"]`).click();
+		await expect(page).toHaveURL(new RegExp(`open=${other}\\b`));
+		await expect.poll(shown).toEqual({ ...clipOf(other), showing: [false], defaults: [false] });
+		await page.locator(`.hl[data-highlight="${id}"]`).click();
+		await expect(page).toHaveURL(new RegExp(`open=${id}\\b`));
+		await expect.poll(shown).toEqual({ ...clipOf(id), showing: [true], defaults: [true] });
 	}));
 
 test.describe('as the phone app sees it', () => {

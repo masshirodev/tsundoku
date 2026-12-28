@@ -954,7 +954,11 @@ kind="subtitles">` of the clip's `<video>`, served beside the copy ("The
   row's `track` (`sameLang`, as the computer's clip marks its default track
   with it), or null when none showed or none matched; `/highlights` marks the
   first sidecar of that language `default`, so the browser shows it at once
-  (both browsers, `web/tests/anime.e2e.ts`). A clip made before the column was
+  (both browsers, `web/tests/anime.e2e.ts`). Each open clip gets its own
+  `<video>` (`{#key}` on its id): a reused one keeps the last clip's showing
+  track, and the browser picks a default only for tracks added to a new element,
+  so moving from one clip to another in the list would show the first's choice.
+  A clip made before the column was
   written has `track` null and plays with none showing until one is picked. A
   computer's clip keeps `track` null: its MKV carries its own default inside.
 - **Its still** is the clip's first frame, drawn by `media/frames.ts` where the
@@ -1203,7 +1207,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   its `<video>` playing, the copy's ranges through the tab's relay (206 as
   asked, an open range, 416) and a seek played on from, its one text track
   (EN, the default, showing) holding `Line 2` alone and active at 3 s, SAVE
-  CLIP's MKV read for its length; a streamed
+  CLIP's MKV read for its length; a second clip kept with subtitles off (C),
+  whose track is no default, and the list moving between the two in the page:
+  the second's track not showing, the first's EN showing again; a streamed
   episode's NOT KEPT HERE; THIS PHONE's NOT ON THIS PHONE, which makes none.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
