@@ -1051,6 +1051,16 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   measured either. A machine with none fails the export
   with NO FONT ON THE WORKSTATION TO DRAW THE SUBTITLES rather than make it
   textless ("The MP4"); the next release's smoke test is where to read it.
+- **An ffmpeg that does not start is named nowhere a person reads.** When
+  `FFMPEG` or `FFPROBE` names a binary that is missing or will not run, the
+  lane fails each clip at once as THE FILE COULDN'T BE READ (why `file`), SAVE
+  CLIP offers the MP4 and then says THIS WORKSTATION CAN’T MAKE H.264 (501
+  `encoder`; with `FFPROBE` missing, THE CLIP COULDN’T BE READ), and the
+  server logs nothing of the spawn's error. A self-hoster looks at `FFMPEG`
+  and `FFPROBE` in the server's environment instead, and at the bundle's
+  `ffmpeg/bin/`, which the launcher names when neither is set
+  (`ops/release/launcher/plan.ts`). Both failures are pinned in
+  `tests/highlights-clip-export-db.spec.ts` ("a binary that does not start").
 - **A picture subtitle track (PGS, DVD) is not burned** into an MP4; it stays
   in the MKV.
 - **The open clip is not the player.** It is the stored copy in a `<video>`
@@ -1093,8 +1103,16 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/highlights-clip-export-db.spec.ts`: the MP4 made from a clip the lane
   kept, with each track and NONE, the burn-in proven by pixels, one audio, the
   route's refusals and hidden 404, no font, the abort, the time limit, BUSY and
-  the sweep. Runs on either ffmpeg by `FFMPEG` and `FFPROBE`, and has been run
-  on the pinned n8.1.3-1018 and the earlier n8.1.3-25 as well as the system's.
+  the sweep; and a binary that does not start: the lane fails the clip (why
+  `file`, with no part and no row), the export answers `encoder` (`file` for a
+  missing `FFPROBE`) and frees its slot, the route answers 501, and both work
+  again once the real binary is back. Runs on either ffmpeg by `FFMPEG` and
+  `FFPROBE`, and has been run on the pinned n8.1.3-1018 and the earlier
+  n8.1.3-25 as well as the system's. When `FFMPEG` or `FFPROBE` names a binary
+  that does not start (missing, not executable, set but empty, or failing
+  `-version`), the file stops at once in its `beforeAll`, naming the variable
+  and its value, rather than failing each clip case on its own; a binary that
+  starts but cannot cut fails each clip case at once with the job's why.
 - `tests/highlights-clips-tab-db.spec.ts`: the lane in a tab, with ffmpeg
   pointed at nothing: the cut from the key frame and the row's `clip_in`,
   facts and quality, the sidecars cut from the key frame and named from the

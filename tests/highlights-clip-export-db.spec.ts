@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -21,6 +21,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * LGPL build: `FFMPEG=<dir>/bin/ffmpeg FFPROBE=<dir>/bin/ffprobe npx vitest run
  * tests/highlights-clip-export-db.spec.ts`, doc/HIGHLIGHTS.md, "The MP4"); the fixtures are made by the
  * system ffmpeg, which has libx264, whichever is under test.
+ * When `FFMPEG` or `FFPROBE` names a binary that does not start, the file stops
+ * at once in `beforeAll`, naming the variable and its value.
  *
  * The highlights folder's path holds a space, a `'` and a `:`, each of which
  * breaks a `subtitles=` filter string written with the path in it.
@@ -109,7 +111,36 @@ function srt(name: string, text: string): string {
 	return path;
 }
 
+/**
+ * Each binary under test, run with `-version`, so that one that does not start
+ * stops the file at once, naming it: otherwise every clip case fails alone, its
+ * job's why only `file`. An empty name throws rather than answering an error.
+ */
+function startsOrStop(variable: 'FFMPEG' | 'FFPROBE', value: string | undefined) {
+	const bin = value ?? variable.toLowerCase();
+	const named =
+		value === undefined
+			? `${variable} is unset, and the PATH's ${bin}`
+			: value === ''
+				? `${variable} is set but empty, which`
+				: `${variable} names ${value}, which`;
+	let why: string | null;
+	try {
+		const r = spawnSync(bin, ['-version'], { stdio: 'ignore', timeout: 10_000 });
+		why = r.error
+			? r.error.message
+			: r.status !== 0
+				? `${r.signal ?? `exit ${r.status}`} on -version`
+				: null;
+	} catch (e) {
+		why = (e as Error).message;
+	}
+	if (why) throw new Error(`${named} does not start (${why})`);
+}
+
 beforeAll(() => {
+	startsOrStop('FFMPEG', BINARIES.ffmpeg);
+	startsOrStop('FFPROBE', BINARIES.ffprobe);
 	mkdirSync(src, { recursive: true });
 	const plain = join(src, 'plain.mkv');
 	ffmpeg([
@@ -168,22 +199,27 @@ afterEach(() => {
 	restoreBinaries();
 });
 
-/** A clip of FROM to TO kept by the lane, the JPN audio heard and the ENG track showing. */
-async function keptClip(): Promise<number> {
-	const j = clips.keepClip(
-		{ entryId: entry, from: FROM, to: TO, subtitle: 'EN', audio: 'EN' },
-		true
-	);
-	let id: number | null = null;
+/** KEEP of FROM to TO, the JPN audio heard and the ENG track showing. */
+const askClip = () =>
+	clips.keepClip({ entryId: entry, from: FROM, to: TO, subtitle: 'EN', audio: 'EN' }, true);
+/** The job once it is `made` or `failed`, red naming the step it sat at if neither comes in time. */
+async function ended(id: string, timeout: number) {
+	const job = () => clips.clipJobs(true).find((x) => x.id === id)!;
 	await vi.waitFor(
-		() => {
-			const now = clips.clipJobs(true).find((x) => x.id === j.id)!;
-			expect(now.step).toBe('made');
-			id = now.highlightId;
-		},
-		{ timeout: 60_000, interval: 20 }
+		() => expect(['made', 'failed'], `the clip's job, at ${job().step}`).toContain(job().step),
+		{ timeout, interval: 20 }
 	);
-	return id!;
+	return job();
+}
+/**
+ * A clip kept by the lane, as `askClip` asks it. It waits for the job to end,
+ * not for `made`: a job that failed is red at once with its why, rather than
+ * after the whole wait, which is for a slow cut that works.
+ */
+async function keptClip(): Promise<number> {
+	const j = await ended(askClip().id, 60_000);
+	expect(j.step, `the clip failed: ${j.why}`).toBe('made');
+	return j.highlightId!;
 }
 const highlight = (id: number) => getHighlight(id, true)!;
 const never = () => new AbortController().signal;
@@ -204,6 +240,32 @@ const partsLeft = () => {
 		return [];
 	}
 };
+/** Parts in `clips/` and `stills/`: a cut writes its still beside the clip, as `<tag>.webp.part`. */
+const lanePartsLeft = () =>
+	(['clips', 'stills'] as const).flatMap((dir) => {
+		try {
+			return readdirSync(join(area, dir))
+				.filter((f) => f.endsWith('.part'))
+				.map((f) => `${dir}/${f}`);
+		} catch {
+			return [];
+		}
+	});
+const rows = () => (db().prepare(`SELECT COUNT(*) AS n FROM highlights`).get() as { n: number }).n;
+/** `p`, or a rejection naming `what` when it has not settled in `ms`: a hang is red in its own words. */
+async function within<T>(p: Promise<T>, what: string, ms = 20_000): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			p,
+			new Promise<never>((_, no) => {
+				timer = setTimeout(() => no(new Error(`${what} had not settled after ${ms} ms`)), ms);
+			})
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
 const alive = (pid: number) => {
 	try {
 		process.kill(pid, 0);
@@ -632,6 +694,71 @@ describe('GET /api/highlights/<id>/mp4', () => {
 		asker.abort();
 		expect((await answer).status).toBe(499);
 		expect(alive(pid!)).toBe(false);
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
+
+	it('with FFMPEG naming a binary that does not start, ?burn=none answers 501 encoder at once', async () => {
+		const id = await keptClip();
+		process.env.FFMPEG = join(work, 'no-such-ffmpeg');
+		const r = await within(get(id, '?burn=none'), 'GET ?burn=none with FFMPEG missing');
+		expect(r.status).toBe(501);
+		expect(await r.json()).toEqual({ why: 'encoder' });
+		expect(exp.exportRunning()).toBeNull();
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
+});
+
+describe('a binary that does not start', () => {
+	it('fails the lane’s clip as a file it could not read, with no part and no row, and the clip is cut once it is back', async () => {
+		for (const [name, path] of [
+			['FFMPEG', join(work, 'no-such-ffmpeg')],
+			['FFPROBE', join(work, 'no-such-ffprobe')]
+		] as const) {
+			restoreBinaries();
+			process.env[name] = path;
+			// The same range each time: a new KEEP replaces the failed job.
+			const j = await ended(askClip().id, 20_000);
+			expect(j.step, name).toBe('failed');
+			expect(j.why, name).toBe('file');
+			expect(lanePartsLeft(), name).toEqual([]);
+			expect(rows(), name).toBe(0);
+		}
+		restoreBinaries();
+		const again = await ended(askClip().id, 60_000);
+		expect(again.step, `the clip failed: ${again.why}`).toBe('made');
+		expect(rows()).toBe(1);
+		expect(lanePartsLeft()).toEqual([]);
+	}, 120_000);
+
+	it('refuses SAVE CLIP’s MP4 as an encoder it lacks, or a clip it cannot read, frees the slot, and makes it once both are back', async () => {
+		const id = await keptClip();
+		process.env.FFMPEG = join(work, 'no-such-ffmpeg');
+		for (const burn of [null, 0]) {
+			await expect(
+				within(
+					exp.makeMp4(highlight(id), burn, never()),
+					`makeMp4 with burn ${burn}, FFMPEG missing`
+				)
+			).rejects.toMatchObject({ why: 'encoder' });
+			expect(exp.exportRunning()).toBeNull();
+			expect(partsLeft()).toEqual([]);
+		}
+		restoreBinaries();
+		process.env.FFPROBE = join(work, 'no-such-ffprobe');
+		await expect(
+			within(exp.makeMp4(highlight(id), null, never()), 'makeMp4 with FFPROBE missing')
+		).rejects.toMatchObject({ why: 'file' });
+		expect(exp.exportRunning()).toBeNull();
+		expect(partsLeft()).toEqual([]);
+		restoreBinaries();
+		const out = await within(
+			exported(id, null, join(work, 'back.mp4')),
+			'makeMp4 with both binaries back',
+			60_000
+		);
+		expect(
+			(probe(out, 'stream=codec_name').streams as { codec_name: string }[]).map((x) => x.codec_name)
+		).toContain('h264');
 		expect(partsLeft()).toEqual([]);
 	}, 120_000);
 });
