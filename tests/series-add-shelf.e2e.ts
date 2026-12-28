@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { DETAILS_FOLDS } from './helpers/details-folds';
 import { previewId, SOURCE, startTagWorld, type TagWorld } from './helpers/tag-world';
+import { lostAnswer } from '../src/lib/web/takeover';
 
 /**
  * PUT ON A SHELF under the series screen's ADDED TO THE LIBRARY
@@ -234,6 +235,48 @@ test('a chip leaves the screen’s other answers up: REFRESH’s band outlives a
 	await expect(first).toHaveAttribute('aria-pressed', 'true');
 	await expect(answer).toBeVisible();
 	await expect(band(page)).toBeVisible();
+	await band(page).getByRole('button', { name: 'UNDO' }).click();
+	await page.waitForURL((u) => u.pathname.startsWith('/downloads/source/'));
+});
+
+test('a chip whose post was lost with the tab says the change is not confirmed, never NOT SHELVED', async ({
+	page
+}) => {
+	test.setTimeout(90_000);
+	await add(page);
+	// The first chip offered, whichever shelf it is: the world's own and the
+	// ones made above are past six by now.
+	const chipForm = strip(page)
+		.locator('form')
+		.filter({ has: page.locator('button.chip') })
+		.first();
+	const first = chipForm.locator('button.chip');
+	await expect(first).toHaveAttribute('aria-pressed', 'false');
+	const shelf = Number(await chipForm.locator('input[name="collection"]').inputValue());
+	// The relay's answer to a form action lost with the tab that ran the server
+	// (takeover.ts). The chip's action carries the page's query (`?/shelf&added=…`).
+	// Self-hosted, the service worker leaves a POST alone, so page.route sees it,
+	// and the post never reaches the server.
+	const lost = lostAnswer(
+		new Request('https://t.test/?/shelf', {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' }
+		})
+	);
+	const body = await lost.text();
+	await page.route(
+		(u) => u.search.startsWith('?/shelf'),
+		(r) => r.fulfill({ status: lost.status, contentType: 'application/json', body }),
+		{ times: 1 }
+	);
+	await first.click();
+	const said = strip(page).locator('.refused');
+	await expect(said).toBeVisible();
+	await expect(said).toHaveText('NOTHING CHANGED · THE WORKSTATION DID NOT ANSWER');
+	await expect(strip(page)).not.toContainText('NOT SHELVED');
+	await expect(first).toHaveAttribute('aria-pressed', 'false');
+	await expect(band(page)).toBeVisible();
+	expect(await onShelf(page, shelf)).toBe(false);
 	await band(page).getByRole('button', { name: 'UNDO' }).click();
 	await page.waitForURL((u) => u.pathname.startsWith('/downloads/source/'));
 });

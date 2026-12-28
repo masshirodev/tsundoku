@@ -110,7 +110,12 @@ built into the web build the way the cloud's values are
   (`publicSignInFinish`: the same viewer read and `tracker_accounts` write),
   then goes to SETTINGS with the band, replacing itself. A state it did not
   keep, or kept for the other catalogue, is SIGN-IN FAILED; the catalogue's
-  own refusal is SIGN-IN CANCELLED. `tests/tracking-db.spec.ts` holds it all
+  own refusal is SIGN-IN CANCELLED. A post lost with the tab that ran the
+  server (doc/WEB-EDITION.md, "Taking over") is neither: the account may have
+  been saved, so the band names the service and says the change is not
+  confirmed (`?signin=unsure`), and the TRACKING row under it shows whether it
+  was. The answer has left the address and history by then, so there is
+  nothing to post again: the next try is a new SIGN IN. `tests/tracking-db.spec.ts` holds it all
   with `fetch` stubbed: the authorize addresses, the fragment saved, MAL's
   exchange and refresh with no secret, and the action refusing a state.
 - **A library file says the same.** Opening a library file that names a

@@ -6593,7 +6593,7 @@
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "THE OTHER {n} STAY A WORK",
+				"countPlural=one": "THE OTHER {n} STAYS A WORK",
 				"countPlural=*": "THE OTHER {n} STAY A WORK"
 			}
 		}
@@ -6789,7 +6789,7 @@
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "{n} SERIE",
+				"countPlural=one": "{n} SERIES",
 				"countPlural=*": "{n} SERIES"
 			}
 		}
@@ -6933,7 +6933,7 @@
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
 			"selectors": ["countPlural"],
 			"match": {
-				"countPlural=one": "Download queue, {n} chapters",
+				"countPlural=one": "Download queue, {n} chapter",
 				"countPlural=*": "Download queue, {n} chapters"
 			}
 		}

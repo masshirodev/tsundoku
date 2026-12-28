@@ -15,6 +15,7 @@
 		keepCopy,
 		openKeptFolder,
 		openPickedFolder,
+		pickedName,
 		scanFolder,
 		share,
 		undoCopy
@@ -169,11 +170,7 @@
 		if (!f?.present || files.length === 0) return;
 		const r = await openPickedFolder(files, { expect: f.name });
 		if (!r.opened) {
-			if (r.error)
-				wrong = m.folder_wrong_folder({
-					picked: files[0]?.webkitRelativePath.split('/')[0] ?? '?',
-					name: f.name
-				});
+			if (r.error) wrong = m.folder_wrong_folder({ picked: pickedName(files), name: f.name });
 			return;
 		}
 		await refreshFolder();
