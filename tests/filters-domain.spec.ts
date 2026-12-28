@@ -464,10 +464,10 @@ describe('PUBLIC SCORE (what AniList’s and TMDB’s users give it)', () => {
 		expect(row(NO_FILTERS).label).toBe('PUBLIC SCORE');
 		expect(row(NO_FILTERS).choices.map((c) => [c.label, c.on])).toEqual([
 			['ANY', true],
-			['60%+ · 6+', false],
-			['70%+ · 7+', false],
-			['80%+ · 8+', false],
-			['90%+ · 9+', false]
+			['60% · 6', false],
+			['70% · 7', false],
+			['80% · 8', false],
+			['90% · 9', false]
 		]);
 		expect(row(NO_FILTERS).choices.map((c) => c.to.publicMin)).toEqual([null, 60, 70, 80, 90]);
 		// A cell keeps every other filter, and exactly one is lit.

@@ -103,28 +103,31 @@ WITH AN EXTRA OR A DUPLICATE BESIDE IT CAN'T FOLD` rather than sent to a
 `src/lib/components/controls/FilterPanel.svelte`. A **FILTER** cell, with how
 many are on as a green badge, opens a panel with one row per filter:
 
-| Row          | Choices                                                                                                   | In the URL                           |
-| ------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| RATING       | ANY · UNRATED · AT LEAST, then the blocks                                                                 | `?min=1..10`, `?rated=0`             |
-| PUBLIC SCORE | ANY, then `60%+ · 6+` to `90%+ · 9+` (AniList's percent · TMDB's tenths), while something visible has one | `?public=60`, `70`, `80`, `90`       |
-| FAV          | ANY · FAV · NOT FAV                                                                                       | `?fav=1`, `?fav=0`                   |
-| FORM         | ANY · SERIES · ONE-OFF, on the library                                                                    | `?form=series`, `?form=oneoff`       |
-| KIND         | ANY, then each kind on the shelf, on a person's page only (the library's is its band)                     | `?kind=manga`                        |
-| LANGUAGE     | ANY, then each language on the shelf (EN, JA)                                                             | `?lang=ja`                           |
-| DATE ADDED   | ANY · SINCE and a date                                                                                    | `?added=2026-08-01`                  |
-| DOWNLOADED   | ANY · YES · NO                                                                                            | `?dl=1`, `?dl=0`                     |
-| FOLLOWED     | ANY · ONLY, while something visible is followed ([`DOWNLOADS.md`](DOWNLOADS.md))                          | `?followed=1`                        |
-| READING      | ANY · UNREAD · READ                                                                                       | `?progress=unread`, `?progress=read` |
-| ● HIDDEN     | ANY · ONLY                                                                                                | `?hidden=1`                          |
+| Row          | Choices                                                                                                              | In the URL                           |
+| ------------ | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| RATING       | ANY · UNRATED · AT LEAST, then the blocks                                                                            | `?min=1..10`, `?rated=0`             |
+| PUBLIC SCORE | ANY, then `60% · 6` to `90% · 9`, each AT LEAST (AniList's percent · TMDB's tenths), while something visible has one | `?public=60`, `70`, `80`, `90`       |
+| FAV          | ANY · FAV · NOT FAV                                                                                                  | `?fav=1`, `?fav=0`                   |
+| FORM         | ANY · SERIES · ONE-OFF, on the library                                                                               | `?form=series`, `?form=oneoff`       |
+| KIND         | ANY, then each kind on the shelf, on a person's page only (the library's is its band)                                | `?kind=manga`                        |
+| LANGUAGE     | ANY, then each language on the shelf (EN, JA)                                                                        | `?lang=ja`                           |
+| DATE ADDED   | ANY · SINCE and a date                                                                                               | `?added=2026-08-01`                  |
+| DOWNLOADED   | ANY · YES · NO                                                                                                       | `?dl=1`, `?dl=0`                     |
+| FOLLOWED     | ANY · ONLY, while something visible is followed ([`DOWNLOADS.md`](DOWNLOADS.md))                                     | `?followed=1`                        |
+| READING      | ANY · UNREAD · READ                                                                                                  | `?progress=unread`, `?progress=read` |
+| ● HIDDEN     | ANY · ONLY                                                                                                           | `?hidden=1`                          |
 
 - **RATING is one line.** Dragging the blocks (the ratings slider in mode
   `min`) picks AT LEAST by itself; AT LEAST alone starts at 4+; UNRATED and a
   threshold replace each other. Written in five steps: RATED 3.5+ is `?min=7`.
 - **PUBLIC SCORE is AT LEAST too, in four fixed steps**, each a cell of its
-  own, so it needs no AT LEAST cell: `70%+ · 7+` is AniList's users giving it
-  70% or more, or TMDB's 7 or more. The section label says
+  own, so it needs no AT LEAST cell: `70% · 7` is AniList's users giving it
+  70% or more, or TMDB's 7 or more. The section label says it with the `+`,
   `ANILIST 70%+ · TMDB 7+`. Each cell names both scales, and no cell draws one
-  number for both ([`RATINGS.md`](RATINGS.md), "What everyone gives it").
+  number for both ([`RATINGS.md`](RATINGS.md), "What everyone gives it"). The
+  cells carry no `+` of their own so that the row fits one line wherever the
+  panel does not wrap it: with `+`, Portuguese's row was 629 px wide and ran
+  past the panel at 600 to 628 px.
 - **A choice applies at once**, and the panel stays open until DONE, a tap
   outside it, or FILTER again. ✕ CLEAR ALL drops every filter and keeps the
   shelf, the sort and the shuffle, and on the library the kind, which is the
@@ -227,8 +230,10 @@ many are on as a green badge, opens a panel with one row per filter:
 - **UNRATED wins** over a threshold if a hand-made URL has both.
 - **PUBLIC SCORE is what AniList's and TMDB's users give it**, read where the
   PUBLIC SCORE sort reads it (`publicScoreSql`, `src/lib/server/library.ts`),
-  so the order and the filter cannot disagree: everything a step passes stands
-  above everything it fails in PUBLIC SCORE ↓.
+  so for a series the two agree: every series a step passes stands above every
+  series it fails in PUBLIC SCORE ↓. A Work is the exception: the order puts it
+  at its parts' average and the filter takes it when any part passes (the Work
+  bullet below).
   - **Each catalogue on its own scale.** AniList's (its average, else its mean)
     is compared as a percent, `?public=70` against 70%; TMDB's as tenths, 7.0.
   - **TMDB at the tenth it is drawn at.** A film TMDB gives 6.96 is drawn

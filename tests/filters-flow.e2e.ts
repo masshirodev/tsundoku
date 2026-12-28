@@ -1,7 +1,9 @@
+import Database from 'better-sqlite3';
 import { type Page } from '@playwright/test';
 import { expect, test } from './helpers/hydrated';
 import { revealOn } from './helpers/reveal';
 import { GRID_PAGE } from '../src/lib/library/paging';
+import { markerPath } from '../src/lib/cache/policy';
 
 /**
  * The FILTER panel and + NEW (doc/FILTERS.md), end to end on the seeded library.
@@ -155,10 +157,7 @@ test('PUBLIC SCORE: a step is a link, named on both scales, and ANY takes the ro
 	await expect(filterCell(page).locator('.badge')).toHaveText('1');
 	await openFilters(page);
 	const row = rowOf(page, 'PUBLIC SCORE');
-	await expect(row.getByRole('link', { name: '80%+ · 8+' })).toHaveAttribute(
-		'aria-current',
-		'true'
-	);
+	await expect(row.getByRole('link', { name: '80% · 8' })).toHaveAttribute('aria-current', 'true');
 	await expect(row.locator('[aria-current]')).toHaveCount(1);
 	await row.getByRole('link', { name: 'ANY' }).click();
 	await expect(page).not.toHaveURL(/public=/);
@@ -166,6 +165,68 @@ test('PUBLIC SCORE: a step is a link, named on both scales, and ANY takes the ro
 	await expect(rowOf(page, 'PUBLIC SCORE')).toHaveCount(0);
 	await expect(rowOf(page, 'RATING')).toHaveCount(1);
 	await expect(page.locator('.grid .tile').first()).toBeVisible();
+});
+
+/**
+ * A visible series of the seed in no Work, with one of its real entries, read
+ * from this run's database (read only; no title is named): its marker puts it
+ * on CACHED, and an entry that exists is one no sweep takes the marker for.
+ */
+function looseSeriesEntry(): { id: number; entry: number } {
+	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+	try {
+		return db
+			.prepare(
+				`SELECT s.id AS id,
+					(SELECT e.id FROM entries e WHERE e.series_id = s.id ORDER BY e.position LIMIT 1) AS entry
+				FROM series s JOIN roots r ON r.id = s.root_id
+				WHERE s.hidden = 0 AND r.hidden = 0 AND s.in_library = 1
+					AND NOT EXISTS (SELECT 1 FROM work_series ws WHERE ws.series_id = s.id)
+					AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id)
+				ORDER BY s.id LIMIT 1`
+			)
+			.get() as { id: number; entry: number };
+	} finally {
+		db.close();
+	}
+}
+
+test('PUBLIC SCORE on CACHED: the device narrows its own shelf, so a series with no score is gone', async ({
+	page
+}) => {
+	const { id, entry } = looseSeriesEntry();
+	await page.goto('/?shelf=all&sort=title');
+	// The marker a chapter's download leaves (src/lib/cache/policy.ts): all CACHED reads.
+	// The context is the case's own, so it reaches no other case.
+	await page.evaluate(
+		async ([marker]) => (await caches.open('tsundoku-entries')).put(marker, new Response('1')),
+		[markerPath(id, entry)]
+	);
+	try {
+		// The control: the marker put the series, and only it, on CACHED.
+		await page.goto('/?shelf=cached&sort=title');
+		await expect(page.locator('.grid .tile')).toHaveCount(1);
+		await page.goto('/?shelf=cached&sort=title&public=80');
+		// CACHED lists every card unfiltered and the page narrows it, and a card
+		// carries no score: the load's `publicScores` does. Nothing in the shared
+		// world is scored, so that map is empty, and a card with no score fails
+		// every step. Without the device's own score the tile would be drawn.
+		await expect(page.getByText('Nothing on Cached matches these filters.')).toBeVisible();
+		await expect(page.locator('.grid .tile')).toHaveCount(0);
+		await expect(filterCell(page).locator('.badge')).toHaveText('1');
+		await openFilters(page);
+		const row = rowOf(page, 'PUBLIC SCORE');
+		await expect(row.getByRole('link', { name: '80% · 8' })).toHaveAttribute(
+			'aria-current',
+			'true'
+		);
+		await expect(row.locator('[aria-current]')).toHaveCount(1);
+	} finally {
+		await page.evaluate(
+			async ([marker]) => (await caches.open('tsundoku-entries')).delete(marker),
+			[markerPath(id, entry)]
+		);
+	}
 });
 
 test('hidden means hidden: no HIDDEN and no LANGUAGE while reveal is off', async ({ page }) => {

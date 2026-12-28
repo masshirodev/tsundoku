@@ -2647,8 +2647,8 @@ describe('sizes and days in the reader’s language', () => {
 				return [r.label, ...r.choices.map((c) => c.label)];
 			};
 			expect(both(row)).toEqual({
-				pt: ['NOTA PÚBLICA', 'QUALQUER', '60%+ · 6+', '70%+ · 7+', '80%+ · 8+', '90%+ · 9+'],
-				en: ['PUBLIC SCORE', 'ANY', '60%+ · 6+', '70%+ · 7+', '80%+ · 8+', '90%+ · 9+']
+				pt: ['NOTA PÚBLICA', 'QUALQUER', '60% · 6', '70% · 7', '80% · 8', '90% · 9'],
+				en: ['PUBLIC SCORE', 'ANY', '60% · 6', '70% · 7', '80% · 8', '90% · 9']
 			});
 			// The brands are names, untranslated, as on the series screen.
 			expect(both(() => filterWords(f({ publicMin: 80, fav: 0 })))).toEqual({

@@ -121,7 +121,8 @@ of the filter.
 Tests: `tests/public-scores-db.spec.ts` (the order, and two films drawn alike
 tie), `tests/library-db.spec.ts` ('PUBLIC SCORE: each catalogue on its own
 scale…'), `tests/filters-domain.spec.ts` and `tests/i18n-domain.spec.ts` (the
-row and its words), `tests/filters-flow.e2e.ts` (the row in the panel).
+row and its words), `tests/filters-flow.e2e.ts` (the row in the panel, and
+CACHED narrowed on the device).
 
 ## The RATED threshold
 
@@ -133,8 +134,8 @@ any shelf, and a `?shelf=rated4` link redirects to it
 ## The public threshold
 
 PUBLIC SCORE's row of the FILTER panel narrows any shelf to what AniList's and
-TMDB's users give at least a step: ANY, then `60%+ · 6+`, `70%+ · 7+`,
-`80%+ · 8+` and `90%+ · 9+`, `?public=60` to `?public=90`. Each cell names
+TMDB's users give at least a step: ANY, then `60% · 6`, `70% · 7`, `80% · 8`
+and `90% · 9`, `?public=60` to `?public=90`, each AT LEAST. Each cell names
 AniList's percent beside TMDB's tenths, and the section label names both
 catalogues, `ANILIST 70%+ · TMDB 7+`: the two scales are compared at one
 number and never drawn as one. The steps are fixed, so each is its own cell,
