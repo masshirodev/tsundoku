@@ -12,15 +12,20 @@
  *   measure at a time;
  * - the media jobs' `inTurn` (`server/media/turn.ts`): one episode kept,
  *   sheet drawn or picture taken at a time in a tab;
- * - the duplicates' `line` (`server/dupes.ts`): one carrying-out at a time.
+ * - the duplicates' `line` (`server/dupes.ts`): one carrying-out at a time;
+ * - the fetcher's `KeyedQueue` (`fetcher/schedule.ts`), one line per
+ *   service, keyed by method and URL.
  *
  * The relations and TMDB timers guard their tick with `skipIfBusy`.
  *
  * It sits under `src/lib/`, not `server/`, because the outbox runs in the
  * browser and cannot import `$lib/server`. It imports nothing at all, and
- * uses only TypeScript that type stripping can erase, because the server's
- * senders load it under `node --experimental-strip-types` too (`yarn run
- * ranobe`, `yarn run links`).
+ * uses only TypeScript that type stripping can erase, because three loaders
+ * take it: Vite (the app and the web edition), Node's type stripping (the
+ * scripts, `yarn run ranobe`, `links`, `dupes` and the rest, load the server
+ * code that imports it under `node --experimental-strip-types`), and the
+ * fetcher extension's own build (`fetcher/build.ts`, typed by `tsc -p
+ * fetcher/tsconfig.json`), which knows no `$lib`.
  */
 
 /** A line: one run at a time under each key. */
@@ -40,6 +45,12 @@ export type Line = {
 	run: <T>(key: string, run: () => Promise<T>) => Promise<T>;
 	/** For specs: whether anything is in line under `key`. */
 	has: (key: string) => boolean;
+	/**
+	 * How many keys have something in line: a key counts once however many
+	 * runs wait under it, and stops counting when it is forgotten. For specs,
+	 * and for `KeyedQueue`'s `pending` (fetcher/schedule.ts).
+	 */
+	size: () => number;
 };
 
 /**
@@ -60,7 +71,8 @@ export function makeLine(): Line {
 			});
 			return mine;
 		},
-		has: (key: string) => running.has(key)
+		has: (key: string) => running.has(key),
+		size: () => running.size
 	};
 }
 

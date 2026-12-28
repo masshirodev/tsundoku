@@ -21,12 +21,15 @@ finished quickly reach the catalogue in order, and SEND and RETRY pressed
 together post a word once. The key's entry goes once its last pass settles.
 
 The rule lives in `src/lib/in-line.ts`, which imports nothing, so the server
-and the browser can both take it: `makeLine()` makes a line, each with a map
-of its own, and each adopter makes its own line. `inLine` and `isInLine` are
-the senders' line, in `outbound.ts`; the device's outbox and AniList's chain
-make theirs (below). One line each, not one map for all: the Node server's
-bundle holds the senders and the outbox together, and a key is one line's
-business.
+(under Vite and under the scripts' `node --experimental-strip-types`), the
+browser and the fetcher extension (its own Vite build, typed by `tsc -p
+fetcher/tsconfig.json`) can all take it: `makeLine()` makes a line, each with
+a map of its own, and each adopter makes its own line. A line's `size()`
+counts the keys with something in line, for specs and for the fetcher's
+`pending`. `inLine` and `isInLine` are the senders' line, in `outbound.ts`;
+the device's outbox and AniList's chain make theirs (below). One line each,
+not one map for all: the Node server's bundle holds the senders and the
+outbox together, and a key is one line's business.
 
 | Sender   | Key             | Why that wide                                                                        |
 | -------- | --------------- | ------------------------------------------------------------------------------------ |
@@ -62,12 +65,13 @@ send nothing too, and this section names every line it makes, so a new one
 is added here. Each is its own module's line, made with `makeLine()` and
 never shared, and each keeps the name its callers and the other docs use:
 
-| Line     | Module                            | Key                    | Why                                                                                                                                                                                                                                                                                        |
-| -------- | --------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `inLane` | `src/lib/server/engine/client.ts` | the extension's handle | One call at a time into each extension: the engine serialises one extension's calls anyway (a source keeps its cursors on the instance), so more would only wait in its threads, not here in our order.                                                                                    |
-| `inTurn` | `src/lib/server/archive/cache.ts` | one key, `comics`      | One unpack, page draw or encrypted PDF's measure at a time ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"): a scan's covers never unpack beside the comic being opened, and pdf.js, which holds one document at a time, never drops one mid-load for another.                          |
-| `inTurn` | `src/lib/server/media/turn.ts`    | one key, `media`       | One media job at a time in a tab, an episode kept, a sheet of its frames drawn or a picture taken: each holds a decoder or megabytes of slices ([`PARITY.md`](PARITY.md) measured a sheet alone at 1.5 to 1.7 GB). Its own line, not the comics': an unpack never waits behind an episode. |
-| `line`   | `src/lib/server/dupes.ts`         | one key, `carry-out`   | One carrying-out of the duplicates review's decisions at a time ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)): two at once would move one book's files twice. What waits is read and marked as being carried out before the line, so two calls never carry the same pair.                   |
+| Line         | Module                            | Key                    | Why                                                                                                                                                                                                                                                                                                  |
+| ------------ | --------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inLane`     | `src/lib/server/engine/client.ts` | the extension's handle | One call at a time into each extension: the engine serialises one extension's calls anyway (a source keeps its cursors on the instance), so more would only wait in its threads, not here in our order.                                                                                              |
+| `inTurn`     | `src/lib/server/archive/cache.ts` | one key, `comics`      | One unpack, page draw or encrypted PDF's measure at a time ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"): a scan's covers never unpack beside the comic being opened, and pdf.js, which holds one document at a time, never drops one mid-load for another.                                    |
+| `inTurn`     | `src/lib/server/media/turn.ts`    | one key, `media`       | One media job at a time in a tab, an episode kept, a sheet of its frames drawn or a picture taken: each holds a decoder or megabytes of slices ([`PARITY.md`](PARITY.md) measured a sheet alone at 1.5 to 1.7 GB). Its own line, not the comics': an unpack never waits behind an episode.           |
+| `line`       | `src/lib/server/dupes.ts`         | one key, `carry-out`   | One carrying-out of the duplicates review's decisions at a time ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)): two at once would move one book's files twice. What waits is read and marked as being carried out before the line, so two calls never carry the same pair.                             |
+| `KeyedQueue` | `src/lib/fetcher/schedule.ts`     | method and URL         | One request at a time to the same URL with the same method, in the fetcher extension: two in flight would each match the other's session rule ([`WEB-EDITION.md`](WEB-EDITION.md), "Session rules"). The line is each queue's own, one per service, not the module's, and `pending` is its `size()`. |
 
 **A tick during a pass does nothing.** The two timers, the relation cache's
 (`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
@@ -189,7 +193,7 @@ purpose").
 ## Tests
 
 `tests/in-line.spec.ts` (the line alone: order, a throw, two keys, a key
-forgotten, re-entry, two lines apart, and `skipIfBusy`),
+forgotten, re-entry, the count of keys, two lines apart, and `skipIfBusy`),
 `tests/outbound.spec.ts` (the senders' own line, `stillHolds`,
 `stopsThePass`, `retryAfter`'s forms, impossible dates and cap), and each
 sender's own:
@@ -208,4 +212,7 @@ failed, and says why as it was said' for a failed job); the media jobs'
 `inTurn` in `tests/web-media.spec.ts` ('the media jobs’ turn': three jobs,
 the first held, the second failing); the duplicates' `line` in
 `tests/dupes-many-db.spec.ts` ('one carrying-out at a time': three
-carry-outs, the first held, the second's delete failing).
+carry-outs, the first held, the second's delete failing); `KeyedQueue` in
+`tests/fetcher-schedule.spec.ts` ('runs tasks with one key in turn, and
+others at once', with 'keeps two queues apart: the same key on two queues
+runs at once' for the line being each queue's own).

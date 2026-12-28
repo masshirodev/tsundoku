@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { makeLine, skipIfBusy } from '../src/lib/in-line';
 
 /**
- * The one-at-a-time rule every sender, the device's outbox and AniList's
- * chain take their line from (doc/SENDING.md, "One at a time"), and the
- * timers' skip beside it. Each case makes lines and guards of its own.
+ * The one-at-a-time rule every sender, the device's outbox, AniList's chain
+ * and the other lines doc/SENDING.md's "One at a time" names take their line
+ * from, the count of its keys, and the timers' skip beside it. Each case
+ * makes lines and guards of its own.
  */
 
 /** A promise and the hand that settles it, for holding a run open. */
@@ -107,6 +108,33 @@ describe('a line', () => {
 		await settle(20);
 		expect(inner).toBe(false);
 		expect(outer).toBe(false);
+	});
+
+	it('counts the keys with something in line, a key once however many wait under it', async () => {
+		const line = makeLine();
+		expect(line.size()).toBe(0);
+		const first = gate();
+		const second = gate();
+		const other = gate();
+		const a1 = line.run('t:a', () => first.p);
+		const a2 = line.run('t:a', () => second.p);
+		const b = line.run('t:b', () => other.p);
+		await settle();
+		// Two runs under one key count once.
+		expect(line.size()).toBe(2);
+		other.open();
+		await b;
+		await settle();
+		expect(line.size()).toBe(1);
+		first.open();
+		await a1;
+		await settle();
+		// The later run still waits under the key: it still counts.
+		expect(line.size()).toBe(1);
+		second.open();
+		await a2;
+		await settle();
+		expect(line.size()).toBe(0);
 	});
 
 	it('keeps lines apart: the same key on two lines runs side by side', async () => {

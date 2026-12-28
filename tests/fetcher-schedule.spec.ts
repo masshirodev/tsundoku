@@ -78,6 +78,27 @@ describe('KeyedQueue', () => {
 		expect(await next).toBe('ran');
 	});
 
+	it('keeps two queues apart: the same key on two queues runs at once', async () => {
+		const one = new KeyedQueue();
+		const two = new KeyedQueue();
+		const log: string[] = [];
+		const held = gate();
+		const first = one.run('GET a', async () => {
+			log.push('one start');
+			await held.promise;
+			return 'one';
+		});
+		const second = two.run('GET a', async () => {
+			log.push('two start');
+			return 'two';
+		});
+		await tick();
+		expect(log).toEqual(['one start', 'two start']);
+		expect([one.pending, two.pending]).toEqual([1, 0]);
+		held.open();
+		expect(await Promise.all([first, second])).toEqual(['one', 'two']);
+	});
+
 	it('keeps a key while a later task is still queued on it', async () => {
 		const queue = new KeyedQueue();
 		const hold = gate();
