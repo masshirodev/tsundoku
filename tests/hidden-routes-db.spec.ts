@@ -12,7 +12,9 @@
  * Then the route guards (src/lib/server/seen.ts) through the routes' own
  * handlers, one per kind of id: the server's series page (its CANCEL and READ
  * take an entry id from the form), a series by id, a Work by id, and the
- * phone's keep plan, which asks with reveal off whatever the cookie says.
+ * phone's keep plan, which asks with reveal off whatever the cookie says
+ * (`keepPlan` is stubbed there, since it refuses a hidden series by itself:
+ * only the guard then decides).
  * tests/visibility-guard.spec.ts holds the shape (every `[id]` route calls a
  * guard); these hold what the guard does.
  */
@@ -33,6 +35,11 @@ const work = mkdtempSync(join(tmpdir(), 'tsundoku-hidden-routes-'));
 process.env.LIBRARY_ROOT = join(work, 'library');
 process.env.COVER_DIR = join(work, 'covers');
 afterAll(() => rmSync(work, { recursive: true, force: true }));
+// The phone's keep plan, so a case can stand in for it: only the guard then decides.
+vi.mock('$lib/server/keep', async (importOriginal) => {
+	const real = await importOriginal<typeof import('$lib/server/keep')>();
+	return { ...real, keepPlan: vi.fn(real.keepPlan) };
+});
 
 const { getDb } = await import('$lib/server/db');
 const { parseAddress } = await import('$lib/opds/address');
@@ -49,6 +56,7 @@ const screen = await import('../src/routes/series/[id]/+page.server');
 const onServer = await import('../src/routes/browse/server/[id]/series/+page.server');
 const seriesApi = await import('../src/routes/api/series/[id]/+server');
 const keepApi = await import('../src/routes/api/keep/series/[id]/+server');
+const { keepPlan } = await import('$lib/server/keep');
 const workScreen = await import('../src/routes/work/[id]/+page.server');
 const addable = await import('../src/routes/work/[id]/addable/+server');
 const works = await import('$lib/server/works');
@@ -391,13 +399,46 @@ describe('the route guards', () => {
 		expect(await get(false)).toBe(404);
 	});
 
-	it("refuse a hidden series' keep plan with reveal on: it is never kept", async () => {
+	it("refuse a hidden series' keep plan with reveal on, before the plan is asked: it is never kept", async () => {
 		const { id } = await opdsSeries('series-s3');
+		const ask = (reveal: boolean) =>
+			outcome(() =>
+				(keepApi.GET as unknown as Fn)({ params: { id: String(id) }, cookies: cookies(reveal) })
+			);
 		hide(id);
-		const plan = await outcome(() =>
-			(keepApi.GET as unknown as Fn)({ params: { id: String(id) }, cookies: cookies(true) })
-		);
-		expect(plan).toEqual({ status: 404 });
+		// The real plan refuses a hidden series by itself (`keepPlan` reads it
+		// with VISIBLE_SQL), so this alone cannot tell what the guard did.
+		expect(await ask(true)).toEqual({ status: 404 });
+
+		// A plan for any series it is asked about: from here only the guard decides.
+		const planned = vi.mocked(keepPlan);
+		type KeepPlan = NonNullable<Awaited<ReturnType<typeof keepPlan>>>;
+		const standIn = (seriesId: number): KeepPlan => ({
+			id: seriesId,
+			title: 'Stand-in',
+			kind: 'manga',
+			unit: 'chapter',
+			items: [
+				{ id: 1, entries: [1], label: 'One', version: 'v1', bytes: 10, read: false, files: [] }
+			]
+		});
+		planned.mockImplementation(async (seriesId) => standIn(seriesId));
+		try {
+			// Visible, the stand-in's plan is what the route answers.
+			getDb().prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(id);
+			const shown = await ask(false);
+			expect((shown.value as Response).status).toBe(200);
+			expect(await (shown.value as Response).json()).toEqual(standIn(id));
+			// Hidden with reveal on: the guard, asked with reveal off, refuses it
+			// before the plan is asked.
+			hide(id);
+			planned.mockClear();
+			expect(await ask(true)).toEqual({ status: 404 });
+			expect(planned).not.toHaveBeenCalled();
+		} finally {
+			const real = await vi.importActual<typeof import('$lib/server/keep')>('$lib/server/keep');
+			planned.mockImplementation(real.keepPlan);
+		}
 	});
 
 	it('answer a Work hidden whole as a missing one with reveal off, on its reads and its writes', async () => {
