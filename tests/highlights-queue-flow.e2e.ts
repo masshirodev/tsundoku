@@ -1767,6 +1767,141 @@ test('two tabs: a shelf chip made in one is sent by the other, and its dashes cl
 	await other.close();
 });
 
+/** The series screen's HIDE alone: `?/hideWork` and `?/hidePart` start with `?/hide` too. */
+const hidePost = (id: number) => (u: URL) =>
+	u.pathname === `/series/${id}` && /^\?\/hide(&|$)/.test(u.search);
+
+test('a workstation that takes a + SHELF chip’s POST and never answers: the chip waits on the device, and is sent', async ({
+	page
+}) => {
+	// ANSWER_MS for the press, then up to a retry and another ANSWER_MS for the outbox.
+	test.setTimeout(150_000);
+	const id = ratedSolo(7);
+	const shelf = shelfNamed('Never answered', true);
+	await openAdded(page, id);
+	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+	// A stopped peer: the POST is taken and nothing ever comes back.
+	await page.route(
+		(u) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf'),
+		() => {}
+	);
+	try {
+		await chip(page, shelf).click();
+		await expect(chip(page, shelf)).toHaveClass(/waits/, { timeout: ANSWER_MS + 10_000 });
+		await expect(saveBands(page).filter({ hasText: 'ON A SHELF · NOT SAVED' })).toContainText(
+			'WAITS ON THIS DEVICE'
+		);
+		expect(await savesWaiting(page)).toEqual([`save:shelf:${id}:${shelf}`]);
+		expect(onShelf(id, shelf)).toBe(false);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	}
+	// The outbox's first send met the held route too, and gives up in its turn.
+	await expect
+		.poll(() => onShelf(id, shelf), { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 })
+		.toBe(true);
+	await expect(chip(page, shelf)).not.toHaveClass(/waits/);
+	await expect(saveBands(page)).toHaveCount(0);
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+});
+
+test('a workstation that takes the series screen’s HIDE and never answers: it waits on the device, the screen leaves, and it is sent', async ({
+	page
+}) => {
+	test.setTimeout(150_000);
+	const id = ratedSolo(8);
+	try {
+		await page.goto(`/series/${id}`);
+		const hide = aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true });
+		await expect(hide).toBeVisible();
+		await page.route(hidePost(id), () => {});
+		try {
+			await hide.click();
+			// Given up at the limit: the device takes the series off, as an answered HIDE does.
+			await page.waitForURL((u) => u.pathname === '/', { timeout: ANSWER_MS + 10_000 });
+			await expect.poll(() => savesWaiting(page)).toEqual([`save:hide:${id}`]);
+			expect(hiddenNow(id)).toBe(0);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+		}
+		await expect.poll(() => hiddenNow(id), { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 }).toBe(1);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+	} finally {
+		setHidden(id, 0);
+	}
+});
+
+test('a HIDE nobody answers, and the screen left by a link before the limit: it still waits, and the reader stays where it went', async ({
+	page
+}) => {
+	test.setTimeout(150_000);
+	// The + SHELF case's series: what it left (a shelf) is not what this one asks.
+	const id = ratedSolo(7);
+	const edit = (u: URL) => u.pathname === `/series/${id}/edit`;
+	try {
+		await page.goto(`/series/${id}`);
+		const hide = aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true });
+		await expect(hide).toBeVisible();
+		await page.route(hidePost(id), () => {});
+		try {
+			await hide.click();
+			// A push, the HIDE's POST still out.
+			await page.locator('header.bar a.edit-cell').click();
+			await page.waitForURL(edit);
+			await expect
+				.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+				.toEqual([`save:hide:${id}`]);
+			expect(hiddenNow(id)).toBe(0);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+		}
+		await expect.poll(() => hiddenNow(id), { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 }).toBe(1);
+		// Long past the answer: a screen effect of the HIDE would have moved it by now.
+		await expect(page).toHaveURL(edit);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+	} finally {
+		setHidden(id, 0);
+	}
+});
+
+test('incognito, a + SHELF chip nobody answers cannot wait: given up after the screen was left, it puts no error page over the next one', async ({
+	page,
+	context
+}) => {
+	test.setTimeout(90_000);
+	// The HIDE case's series, put back: nothing here can be stored or wait.
+	const id = ratedSolo(8);
+	const shelf = shelfNamed('Incognito, never answered', true);
+	const edit = (u: URL) => u.pathname === `/series/${id}/edit`;
+	const shelfPost = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	try {
+		await openAdded(page, id);
+		await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+		await page.route(shelfPost, () => {});
+		const givenUp = page.waitForEvent('requestfailed', {
+			predicate: (r) => shelfPost(new URL(r.url())),
+			timeout: ANSWER_MS + 10_000
+		});
+		await chip(page, shelf).click();
+		await page.locator('header.bar a.edit-cell').click();
+		await page.waitForURL(edit);
+		// The limit gave the POST up: its error, which nothing may keep, is answered now.
+		await givenUp;
+		// Its `update` would draw the error page within a frame or two; a second
+		// shows it never came.
+		await page.waitForTimeout(1_000);
+		// Both error pages draw the status as a heading (the edit page has its own).
+		await expect(page.getByRole('heading', { name: '500', exact: true })).toHaveCount(0);
+		await expect(page).toHaveURL(edit);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(onShelf(id, shelf)).toBe(false);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await context.clearCookies({ name: 'tsundoku_incognito' });
+	}
+});
+
 // ---- The library's sheets, and HIDE ALL on a Work ----------------------------
 //
 // The library's SeriesSheet, the bulk bar's + SHELF and the series screen's

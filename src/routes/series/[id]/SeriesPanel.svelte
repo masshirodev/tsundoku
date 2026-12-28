@@ -60,6 +60,7 @@
 		saveKeys,
 		saves,
 		shelvesShown,
+		stillShown,
 		tagsShown,
 		type FailedSave
 	} from '$lib/saves.svelte';
@@ -117,7 +118,7 @@
 		fileQueueMeta,
 		type DownloadState
 	} from '$lib/library/downloads';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { untrack } from 'svelte';
 	import type { PhoneAct, PhoneRowModel } from '$lib/app/keep-row';
 	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
@@ -417,7 +418,7 @@
 	 * HIDE's answer: as `replacing`, and a library band still naming this
 	 * series stops naming it (doc/WAITING.md, "Writes that fail").
 	 */
-	const hid: SubmitFunction = () => {
+	const hid: SubmitFunction = ({ controller }) => {
 		// The same form UNHIDEs a hidden series, which must not take a name away.
 		const hiding = !series.hidden;
 		const id = series.id;
@@ -425,23 +426,28 @@
 		// Taken now, as `rate`'s: the facts and the address are the tap's series.
 		const asked = facts();
 		const url = `${actionBase}?/hide`;
-		const settle = hiding ? formSave(`hide:${id}`) : null;
+		const settle = hiding ? formSave(`hide:${id}`, controller) : null;
+		const shown = stillShown(navigating);
 		return async ({ result, update }) => {
 			const saved = settle ? await settle(result, url, { on: '1' }, asked) : false;
 			if (saved === 'queued') {
 				// Waits on the device (doc/OFFLINE.md, "Saves on it"), and the
 				// device takes the series off now: its kept copies go, and the
 				// screen leaves as a hidden series' does with reveal off.
+				// The device takes it off wherever the reader is now; only a
+				// screen still shown leaves (it can be ANSWER_MS after the tap).
 				await forget({ series: [id], entries });
 				saves.unname([id]);
 				onhidden?.();
-				await goto(resolve('/'));
+				if (shown()) await goto(resolve('/'));
 				return;
 			}
 			if (hiding && (result.type === 'success' || result.type === 'redirect')) {
 				saves.unname([id]);
 				onhidden?.();
 			}
+			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+			if (settle && !shown()) return;
 			await settleReplacing({ result, update });
 		};
 	};
@@ -2613,7 +2619,7 @@
 			// leaves as a hidden series' does with reveal off. HIDE ALL n hides
 			// the Work whole, so the parts this screen names go too; TAKE OUT
 			// leaves them a Work, shown.
-			onqueued: async (action) => {
+			onqueued: async (action, shown) => {
 				const id = series.id;
 				const whole = action === '?/hideWork';
 				const off = [id, ...(whole ? [work.prev?.seriesId, work.next?.seriesId] : [])].filter(
@@ -2623,7 +2629,7 @@
 				saves.unname(off);
 				hiding = false;
 				onhidden?.();
-				await goto(resolve('/'));
+				if (shown) await goto(resolve('/'));
 			}
 		}}
 		ondone={async () => {

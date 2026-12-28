@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
+	import { navigating } from '$app/state';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { mayLeave, type PrivacyFacts } from '$lib/cache/privacy';
-	import { formSave, saveKeys, saves } from '$lib/saves.svelte';
+	import { formSave, saveKeys, saves, stillShown } from '$lib/saves.svelte';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { anilistUrl, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
 	import { kindUnit } from '$lib/library/kinds';
@@ -197,7 +198,7 @@
 	 * nobody answered; one that waits skips it, and the waiting status is
 	 * drawn from the device.
 	 */
-	const statusSent: SubmitFunction = ({ formData }) => {
+	const statusSent: SubmitFunction = ({ formData, controller }) => {
 		const fields: Record<string, string> = { status: String(formData.get('status') ?? '') };
 		for (const k of ['season', 'part'] as const) {
 			const v = formData.get(k);
@@ -205,9 +206,12 @@
 		}
 		const url = `${resolve('/series/[id]', { id: String(seriesId) })}?/tracking`;
 		const asked = saveFacts();
-		const settle = formSave(statusKey);
+		const settle = formSave(statusKey, controller);
+		const shown = stillShown(navigating);
 		return async ({ result, update }) => {
 			if ((await settle(result, url, fields, asked)) === 'queued') return;
+			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+			if (!shown()) return;
 			// Nobody answered and it could not wait: `update` would put the error
 			// page up over the series screen. The stored status stays drawn.
 			if (result.type === 'error' && result.status === undefined) return;

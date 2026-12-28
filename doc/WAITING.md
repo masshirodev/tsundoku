@@ -131,6 +131,28 @@ only the wait for the headers (`until: 'headers'`) and stream what follows.
 The timer is an `AbortController`'s, not `AbortSignal.timeout`, which the
 Android app's oldest WebView can predate.
 
+A form posted by `use:enhance` doesn't go through `send`, and SvelteKit's
+fetch has no limit of its own, so an enhanced save form takes the same
+`ANSWER_MS` through enhance's own controller: `formSave`, `formSaveOrUndo`
+and `formSaves` (`src/lib/saves.svelte.ts`, `answerLimit`) abort it that long
+after the press and clear the timer when the answer comes. The abort carries
+a reason of its own, a `TimeoutError`: `enhance` returns without calling back
+when its fetch fails with an `AbortError`, which is what a plain `abort()`
+gives, so the save would be neither settled nor waiting, only silent. With
+the `TimeoutError` the result is an error with no status, read as no answer.
+The limit is not started where a POST given up has nowhere to wait: in a tab
+and on THIS PHONE, whose server is the browser itself (where `send` still
+limits every request); on an engine whose `AbortSignal` has no `reason`,
+where the fetch fails with an `AbortError` whatever is passed, so a slow
+answer cut off would be dropped unheard, and such an engine keeps waiting for
+the answer as before; and on a press that never waits (+ NEW SHELF, UNHIDE,
+the UNDO bands, REFRESH, FOLD), which has nothing to hand to the device. The
+answer can now come up to 20 s after the press, after the reader has gone
+elsewhere by a link: what it does on the device still happens, and the
+screen's own effects (leaving for the library, reading the screen again, the
+error page) run only while the screen that pressed is still the one shown
+(`stillShown`).
+
 What came back is read once, here:
 
 - `ok` is a 2xx that wasn't redirected, and for a form action

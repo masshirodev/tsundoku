@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { navigating } from '$app/state';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
 	import SheetRow from '$lib/components/chrome/SheetRow.svelte';
 	import type { Shelf } from '$lib/library/types';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import { formSaves, saveKeys, type SaveItem } from '$lib/saves.svelte';
+	import { formSaves, saveKeys, stillShown, type SaveItem } from '$lib/saves.svelte';
 	import type { PrivacyFacts } from '$lib/cache/privacy';
 
 	/**
@@ -40,7 +41,7 @@
 
 	const done =
 		(collection: string): SubmitFunction =>
-		() => {
+		({ controller }) => {
 			// Each its own request, `on` said as the chip says it: the same field.
 			const items: SaveItem[] = waits
 				? ids.map((id) => ({
@@ -50,10 +51,18 @@
 						facts: waits.facts(id)
 					}))
 				: [];
-			const settle = waits ? formSaves(items.map((i) => i.key)) : null;
+			const settle = waits
+				? formSaves(
+						items.map((i) => i.key),
+						controller
+					)
+				: null;
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				// No `update` for one that waits: it would apply the error page.
-				if (!settle || (await settle(result, items)) !== 'queued') await update();
+				const queued = settle !== null && (await settle(result, items)) === 'queued';
+				// Nor for one answered after the reader left (up to ANSWER_MS late).
+				if (!queued && (!settle || shown())) await update();
 				onclose();
 			};
 		};

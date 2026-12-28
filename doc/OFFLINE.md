@@ -440,9 +440,11 @@ time is no answer**: every request the outbox and the screens that feed it
 make goes through `send` (`src/lib/net/send.ts`, [`WAITING.md`](WAITING.md),
 "Not answering"), which gives up after `ANSWER_MS` (20 s), so a workstation
 that took the connection and stopped leaves the write waiting on the device
-rather than pressed for good, and cannot hold the outbox's one sender. One
-given up may have landed after all; sent again it is the same one write
-(below).
+rather than pressed for good, and cannot hold the outbox's one sender. The
+one exception is a save form posted by `use:enhance`, whose POST is
+SvelteKit's own fetch: it takes the same `ANSWER_MS` through enhance's
+controller ("Saves on it", below). One given up may have landed after all;
+sent again it is the same one write (below).
 
 ### An item, and the store
 
@@ -685,7 +687,22 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   `formSave` (`saves.svelte.ts`): its result with no status is no answer.
   Every enhanced form in the table settles through it, or `formSaves` for a
   press over several, before SvelteKit's `update`, which would put the error
-  page up.
+  page up. SvelteKit's fetch has no time limit, so these give it `send`'s:
+  they abort enhance's controller `ANSWER_MS` after the press (`answerLimit`),
+  and a workstation that takes the POST and never answers leaves the save
+  waiting rather than pressed for good. The abort's reason is a
+  `TimeoutError` of its own, because `enhance` returns without calling back
+  when its fetch fails with an `AbortError` (what a plain `abort()` gives):
+  the save would be neither settled nor waiting, only silent. Given up with
+  that reason, the result is an error with no status, no answer like a
+  dropped connection. The limit starts on the self-hosted app only, where a
+  save can wait, and not on an engine whose `AbortSignal` has no `reason`
+  ([`WAITING.md`](WAITING.md), "One request: `send`"). The answer can then
+  come up to 20 s after the press, with the reader gone elsewhere by a link:
+  the save still waits and a HIDE still takes the series off the device, but
+  the screen's own effects (leaving for the library, reading the screen
+  again, the error page) run only while the screen that pressed is still the
+  one shown (`stillShown`).
 - **One item per field.** A later change replaces the one waiting, so FAV on
   then off sends one save, the last. The tap's own POST leaves at once; the
   item waiting for its field is held from any pass and taken back beside it,
@@ -1084,7 +1101,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   half way, takes back the ones put); the key builders; the waiting values
   each screen draws (`shelvesShown`, `waits`, the series a waiting HIDE takes
   off and the Work tile a TAKE OUT leaves); `formSaves` and `saveActions`; and
-  a refused setting counted and forgotten apart from the rest.
+  a refused setting counted and forgotten apart from the rest. An enhanced
+  form's time limit: `formSave`, `formSaveOrUndo` (both branches) and
+  `formSaves` leave enhance's controller alone until `ANSWER_MS` and abort it
+  then with a `TimeoutError`, an answer before it clears it, and none is
+  started in a tab, on THIS PHONE or on an engine with no abort reason;
+  `stillShown` taken at the press.
 - `tests/saves-bulk-db.spec.ts`: HIDE ALL and TAKE OUT over a selection, split
   one series each and sent twice, end where the one press ends, on the
   library's own actions and a rolled-back database; the bulk bar's RATE, FAV
@@ -1112,7 +1134,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   after the app was closed, drawn again after a reload with PUT BACK and
   RETRY, refused and told once, and sent by a second tab; + SHELF and HIDE
   sent oldest first after the screen left, a refused shelf told, and a chip
-  sent by another tab losing its dashes. The library's sheet (rating, FAV,
+  sent by another tab losing its dashes; a + SHELF chip and the series
+  screen's HIDE whose POST the workstation takes and never answers, waiting
+  at the time limit and then sent, and such a HIDE left by a link before the
+  limit, which still waits and leaves the reader where it went; and in
+  incognito a chip given up after its screen was left by a link, which puts no
+  error page over the next one. The library's sheet (rating, FAV,
   HIDE), the bulk bar's + SHELF over two, the series screen's HIDE ALL n
   refused as stale and told once, the EDIT sheet's SHELVES row and the band's
   chip of one shelf replacing each other, a list's STATUS waiting for its own

@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { navigating } from '$app/state';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
-	import { formSaves, saveKeys, type SaveItem } from '$lib/saves.svelte';
+	import { formSaves, saveKeys, stillShown, type SaveItem } from '$lib/saves.svelte';
 	import type { PrivacyFacts } from '$lib/cache/privacy';
 
 	/**
@@ -90,8 +91,13 @@
 			/** The action whole, as the outbox posts it from any screen (`?/hideWork` on its series). */
 			address: (action: string) => string;
 			facts: (id: string) => PrivacyFacts;
-			/** [action]: which of the two was pressed (HIDE ALL n takes the Work, TAKE OUT the series alone). */
-			onqueued: (action: string) => void | Promise<void>;
+			/**
+			 * [action]: which of the two was pressed (HIDE ALL n takes the Work,
+			 * TAKE OUT the series alone). [shown]: whether the screen that pressed
+			 * is still the one shown (`stillShown`): the answer can come ANSWER_MS
+			 * after the press, and a screen left since must not be left again.
+			 */
+			onqueued: (action: string, shown: boolean) => void | Promise<void>;
 		};
 		onclose: () => void;
 	} = $props();
@@ -112,16 +118,24 @@
 
 	const after =
 		(action: string, withMade: boolean): SubmitFunction =>
-		() => {
+		({ controller }) => {
 			// Taken at the press, as the facts are: what the sheet was drawn on.
 			const items = itemsOf(action, withMade);
-			const settle = waits ? formSaves(items.map((i) => i.key)) : null;
+			const settle = waits
+				? formSaves(
+						items.map((i) => i.key),
+						controller
+					)
+				: null;
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				if (settle && (await settle(result, items)) === 'queued') {
 					// No `update`: it would apply the error page to a POST nobody answered.
-					await waits?.onqueued(action);
+					await waits?.onqueued(action, shown());
 					return;
 				}
+				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+				if (settle && !shown()) return;
 				// One re-read per answer: a success hands the re-read to the
 				// screen that opened the sheet (`ondone`), so `update` must not do
 				// one too. A failure writes nothing, so only the stale branch below
