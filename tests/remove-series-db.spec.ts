@@ -309,6 +309,82 @@ describe('a merge’s ids come back', () => {
 		await tick();
 		for (const id of ids) expect(coverThere(id)).toBe(true);
 	});
+
+	/** A merge's placeholder: the row that holds an absorbed id for UNGROUP. */
+	const held = (id: number) =>
+		!!db.prepare(`SELECT 1 FROM series WHERE id = ? AND reserve_at IS NOT NULL`).get(id);
+	/** Two shows of two seasons each, from 21 and 22 and from 23 and 24, and the id each absorbed. */
+	const twoShows = async () => {
+		for (const id of [21, 22, 23, 24])
+			entry(anime(id), 1, { file: '', season: 1, episode_number: 1, label: 'Ep. 1' });
+		const show = books.mergeSeasons({ seriesIds: [21, 22], now: T }).seriesId;
+		const other = books.mergeSeasons({ seriesIds: [23, 24], now: T }).seriesId;
+		await tick();
+		return { show, absorbed: show === 21 ? 22 : 21, other, otherAbsorbed: other === 23 ? 24 : 23 };
+	};
+
+	it('DELETE of a merged show takes the cover of the id it held, and leaves another show’s', async () => {
+		const { show, absorbed, other, otherAbsorbed } = await twoShows();
+		// Kept for UNGROUP while the show stands.
+		expect(held(absorbed)).toBe(true);
+		expect(coverThere(absorbed)).toBe(true);
+
+		await deleteSeries([show], true, T);
+		expect([there(show), there(absorbed)]).toEqual([false, false]);
+		expect([coverThere(show), coverThere(absorbed)]).toEqual([false, false]);
+		expect(readdirSync(covers).filter((f) => f === '21.webp' || f === '22.webp')).toEqual([]);
+		// The other show, and the id it holds, keep their rows and their covers.
+		expect(there(other)).toBe(true);
+		expect(held(otherAbsorbed)).toBe(true);
+		expect([coverThere(other), coverThere(otherAbsorbed)]).toEqual([true, true]);
+	});
+
+	it('DELETE of a show a season was taken out of: the id still held loses its cover, the season out keeps its own', async () => {
+		const ids = [anime(21), anime(22), anime(23)];
+		for (const id of ids) entry(id, 1, { file: '', season: 1, episode_number: 1, label: 'Ep. 1' });
+		const show = books.mergeSeasons({ seriesIds: ids, now: T }).seriesId;
+		const out = books.takeOutSeason(show, 3);
+		await tick();
+		const still = ids.find((id) => id !== show && id !== out)!;
+		expect(held(still)).toBe(true);
+		expect(coverThere(still)).toBe(true);
+
+		await deleteSeries([show], true, T);
+		expect([there(show), there(still)]).toEqual([false, false]);
+		expect([coverThere(show), coverThere(still)]).toEqual([false, false]);
+		expect(there(out)).toBe(true);
+		expect(held(out)).toBe(false);
+		expect(coverThere(out)).toBe(true);
+	});
+
+	it('removeSeries lists the ids a merged show holds beside its own, never another show’s, and a rollback keeps them', async () => {
+		const { show, absorbed, other, otherAbsorbed } = await twoShows();
+		let left = rs.noLeftovers();
+		expect(() =>
+			db.transaction(() => {
+				left = rs.removeSeries(db, show);
+				throw new Error('a later step of the same path failed');
+			})()
+		).toThrow('a later step');
+		expect([...left.series].sort((a, b) => a - b)).toEqual([show, absorbed].sort((a, b) => a - b));
+		// Rolled back: the placeholder is there again, and so its cover stays.
+		rs.dropLeftovers(db, left);
+		expect([there(show), held(absorbed)]).toEqual([true, true]);
+		expect([coverThere(show), coverThere(absorbed)]).toEqual([true, true]);
+		expect([held(otherAbsorbed), coverThere(other), coverThere(otherAbsorbed)]).toEqual([
+			true,
+			true,
+			true
+		]);
+		// Where the same ids come back on UNDO, nothing is listed, the held ids included.
+		expect(() =>
+			db.transaction(() => {
+				left = rs.removeSeries(db, show, { files: false });
+				throw new Error('rolled back');
+			})()
+		).toThrow('rolled back');
+		expect(left.series).toEqual([]);
+	});
 });
 
 describe('touched', () => {
