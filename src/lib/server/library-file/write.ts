@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
-import { statSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { join } from '../fspath.ts';
+import { dirname, join } from '../fspath.ts';
 import { noCase } from '../../library-file/check.ts';
 import { seal } from '../../library-file/container.ts';
 import { key as keyField, web, type Clean, type Values } from '../../library-file/fields.ts';
@@ -29,7 +29,7 @@ import { camel, columnsOf, type TableName } from '../../library-file/tables.ts';
 import { kindFacts, type Kind } from '../../library/kinds.ts';
 import { rootOf, SERVICES } from '../../web/cloud/services.ts';
 import type { highlightsArea } from '../data-dirs.ts';
-import { copyFile } from '../highlights.ts';
+import { clipSidecars, copyFile, folderOf, type Folder } from '../highlights.ts';
 import { keyOf, listServers, serverFor } from '../opds/servers.ts';
 import { feedOfKey } from '../opds/library.ts';
 import { isUnder } from '../paths.ts';
@@ -171,10 +171,13 @@ type Written = {
 const person = (namespace: unknown, value: unknown) => `${String(namespace)}\n${String(value)}`;
 
 type Picture = {
-	what: 'copy' | 'still' | 'cover';
-	type: 'webp' | 'mkv' | 'png';
+	what: 'copy' | 'still' | 'cover' | 'subtitle';
+	type: 'webp' | 'mkv' | 'png' | 'vtt';
 	/** The file itself; '' when its name leads nowhere. */
 	path: string;
+	/** A subtitle's language, and its number among that language's. */
+	lang?: string;
+	k?: number;
 };
 type Line = { line: string; pictures?: Picture[] };
 
@@ -196,11 +199,20 @@ export async function* libraryItems(
 		cleanKeys: new Set()
 	};
 
+	const beside = sidecarLister();
 	async function* out(lines: Line[]): AsyncGenerator<Item> {
 		for (const l of lines) {
 			yield { line: l.line };
+			if (!opts.pictures) continue;
+			// A clip's subtitles, after its pictures: only beside a copy that went whole,
+			// or they would arrive with no row naming them.
+			const after: Picture[] = [];
 			for (const p of l.pictures ?? []) {
-				if (!opts.pictures) continue;
+				const whole = yield* pictureItems(p, counts, line);
+				if (whole && p.what === 'copy' && p.type === 'mkv') after.push(...beside(p.path, counts));
+				opts.watch?.(counts, false);
+			}
+			for (const p of after) {
 				yield* pictureItems(p, counts, line);
 				opts.watch?.(counts, false);
 			}
@@ -458,14 +470,49 @@ function picturesOf(h: Row, area: SaveOptions['area']): Picture[] {
 }
 
 /**
+ * A clip's copy's subtitle sidecars, the tab's: found by name beside it
+ * (`clipSidecars`), its folder listed once a save, not once a clip, since a
+ * library can hold thousands. Listed again for a copy kept since, once. One
+ * the file's bounds can't say (a language past 35 characters, a 100th of one
+ * language) is counted missing, as the name the reader made of it would be
+ * another's.
+ */
+function sidecarLister() {
+	const folders = new Map<string, Folder>();
+	const list = (dir: string): Folder => {
+		try {
+			return folderOf(readdirSync(dir));
+		} catch {
+			return new Map();
+		}
+	};
+	return (copy: string, counts: Counts): Picture[] => {
+		const dir = dirname(copy);
+		const name = copy.slice(dir.length + 1);
+		let folder = folders.get(dir);
+		if (!folder || !folder.get(name.split('.')[0])?.includes(name)) {
+			folder = list(dir);
+			folders.set(dir, folder);
+		}
+		return clipSidecars(name, folder).flatMap(({ name: n, lang, k }): Picture[] => {
+			if (lang.length > 35 || k > 99) {
+				counts.missingPictures++;
+				return [];
+			}
+			return [{ what: 'subtitle', type: 'vtt', path: join(dir, n), lang, k }];
+		});
+	};
+}
+
+/**
  * One picture, read a piece at a time. One that isn't there is counted and
- * passed over: the highlight goes in without it.
+ * passed over: the highlight goes in without it. Whether it went whole.
  */
 async function* pictureItems(
 	p: Picture,
 	counts: Counts,
 	line: (t: RecordType, v: Values) => string
-): AsyncGenerator<Item> {
+): AsyncGenerator<Item, boolean> {
 	let handle;
 	let size = 0;
 	try {
@@ -481,9 +528,9 @@ async function* pictureItems(
 			size > (p.what === 'cover' ? LIMITS.coverBytes : LIMITS.pictureBytes)
 		) {
 			counts.missingPictures++;
-			return;
+			return false;
 		}
-		yield { line: line('picture', { what: p.what, type: p.type }) };
+		yield { line: line('picture', { what: p.what, type: p.type, lang: p.lang, k: p.k }) };
 		const buffer = new Uint8Array(Math.min(PICTURE_READ, size));
 		let at = 0;
 		while (at < size) {
@@ -499,6 +546,7 @@ async function* pictureItems(
 			counts.pictureBytes += at;
 		} else counts.missingPictures++;
 		yield { line: line('picture-end', { bytes: at, whole: whole ? 1 : 0 }) };
+		return whole;
 	} finally {
 		await handle?.close();
 	}

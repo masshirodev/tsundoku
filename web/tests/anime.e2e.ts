@@ -589,6 +589,12 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		const open = await band.getByRole('link', { name: 'OPEN →' }).getAttribute('href');
 		const id = Number(/open=(\d+)/.exec(open!)![1]);
 
+		// What the <video> itself asks of the copy, where Playwright sees it.
+		const played: string[] = [];
+		page.on('response', (r) => {
+			if (r.url().includes(`/api/highlights/${id}/copy`) && r.request().resourceType() === 'media')
+				played.push(`${r.status()} ${r.headers()['content-range'] ?? 'whole'}`);
+		});
 		await page.goto(open!);
 		const video = page.locator('.clip video');
 		await expect(video).toHaveAttribute('poster', /still/);
@@ -613,6 +619,94 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 			await video.evaluate((v: HTMLVideoElement) => Math.abs(v.duration - 7.993))
 		).toBeLessThan(0.1);
 
+		// The copy answers byte ranges through the tab's relay: a bounded one as
+		// asked, an open one with what is left (far under a slice here), and 416 past it.
+		const ranges = await page.evaluate(
+			async (src) => {
+				const whole = new Uint8Array(await (await fetch(src)).arrayBuffer());
+				const part = await fetch(src, { headers: { range: 'bytes=100-199' } });
+				const bytes = new Uint8Array(await part.arrayBuffer());
+				const open = await fetch(src, { headers: { range: 'bytes=0-' } });
+				const past = await fetch(src, { headers: { range: `bytes=${whole.length}-` } });
+				return {
+					size: whole.length,
+					part: [part.status, part.headers.get('content-range')],
+					same: bytes.length === 100 && bytes.every((b, i) => b === whole[100 + i]),
+					open: [
+						open.status,
+						open.headers.get('content-range'),
+						(await open.arrayBuffer()).byteLength
+					],
+					past: [past.status, past.headers.get('content-range')]
+				};
+			},
+			(await video.getAttribute('src'))!
+		);
+		expect(ranges).toEqual({
+			size: ranges.size,
+			part: [206, `bytes 100-199/${ranges.size}`],
+			same: true,
+			open: [206, `bytes 0-${ranges.size - 1}/${ranges.size}`, ranges.size],
+			past: [416, `bytes */${ranges.size}`]
+		});
+		// Both browsers report the <video>'s own ask, answered through the service worker.
+		expect(played).toContain(`206 bytes 0-${ranges.size - 1}/${ranges.size}`);
+		// And the clip seeks, and plays on from there.
+		await video.evaluate(async (v: HTMLVideoElement) => {
+			v.pause();
+			const seeked = new Promise((done) => v.addEventListener('seeked', done, { once: true }));
+			v.currentTime = 5;
+			await seeked;
+			await v.play();
+		});
+		await expect
+			.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+			.toBeGreaterThan(5.3);
+
+		// Its subtitles play with it: the kept sidecar is the <video>'s one track,
+		// served beside the copy and cut to the clip (Line 2 runs 10 to 19.9 s in the
+		// episode, so 0 to 7.893 in a clip from 12.007 to 20).
+		const track = await video.evaluate((v: HTMLVideoElement) => {
+			const t = v.textTracks[0];
+			return {
+				count: v.textTracks.length,
+				language: t?.language,
+				label: t?.label,
+				mode: t?.mode,
+				isDefault: v.querySelector('track')?.default
+			};
+		});
+		// EN showed at KEEP, so it is the default, and shows here too.
+		expect(track).toEqual({
+			count: 1,
+			language: 'en',
+			label: 'EN',
+			mode: 'showing',
+			isDefault: true
+		});
+		const cues = await video.evaluate(async (v: HTMLVideoElement) => {
+			const t = v.textTracks[0];
+			const el = v.querySelector('track')!;
+			// Loaded, or failed: a track that never came has no cues to read.
+			if (el.readyState < 2)
+				await new Promise((done) => {
+					el.addEventListener('load', done, { once: true });
+					el.addEventListener('error', done, { once: true });
+				});
+			v.pause();
+			const seeked = new Promise((done) => v.addEventListener('seeked', done, { once: true }));
+			v.currentTime = 3;
+			await seeked;
+			return {
+				all: [...(t.cues ?? [])].map((c) => [(c as VTTCue).text, c.startTime, c.endTime]),
+				active: [...(t.activeCues ?? [])].map((c) => (c as VTTCue).text)
+			};
+		});
+		expect(cues.all.map(([text]) => text)).toEqual(['Line 2']);
+		expect(cues.all[0][1]).toBe(0);
+		expect(Number(cues.all[0][2])).toBeCloseTo(20 - 12.007 - 0.1, 2);
+		expect(cues.active).toEqual(['Line 2']);
+
 		// SAVE CLIP hands the MKV over; its length, read from the file, is from the key frame.
 		const saved = page.waitForEvent('download');
 		await page.getByRole('link', { name: 'SAVE CLIP' }).click();
@@ -628,6 +722,55 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		expect(Math.abs(seconds - (20 - 12.007))).toBeLessThan(0.1);
 		expect(first!.timestamp).toBe(0);
 		expect(id).toBeGreaterThan(0);
+
+		// A second clip of the same episode, kept with no subtitle showing (C turns
+		// EN off): its row's `track` is null, so its sidecar is no default.
+		await page.goto(episode);
+		await expect(page.locator('.player')).toBeVisible({ timeout: 60_000 });
+		await plays(page);
+		await page.keyboard.press('c');
+		// A second past the key frame at 24.007, to 30.
+		await pausedAt(page, 25);
+		await page.keyboard.press('i');
+		await expect(bar.getByRole('button', { name: /Mark in at 0:25/ })).toBeVisible();
+		await pausedAt(page, 30);
+		await page.keyboard.press('o');
+		const asked = page.waitForRequest(
+			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/highlights/clips'
+		);
+		await bar.getByRole('button', { name: /^KEEP/ }).click();
+		expect((await asked).postDataJSON().subtitle ?? null).toBeNull();
+		await expect(band).toContainText('0:24–0:30', { timeout: 120_000 });
+		await expect(band).toContainText('CLIP KEPT');
+		const other = Number(
+			/open=(\d+)/.exec(
+				(await band.getByRole('link', { name: 'OPEN →' }).getAttribute('href'))!
+			)![1]
+		);
+		expect(other).not.toBe(id);
+
+		// Each open clip has its own <video>, which picks its own default: moving
+		// between them in the list (a navigation in the page) keeps no track showing
+		// that the clip opened has not chosen.
+		const shown = () =>
+			video.evaluate((v: HTMLVideoElement) => ({
+				src: v.getAttribute('src'),
+				count: v.textTracks.length,
+				showing: [...v.textTracks].map((t) => t.mode === 'showing'),
+				defaults: [...v.querySelectorAll('track')].map((t) => t.default)
+			}));
+		const clipOf = (n: number) => ({
+			src: expect.stringContaining(`/api/highlights/${n}/copy`),
+			count: 1
+		});
+		await page.goto(open!);
+		await expect.poll(shown).toEqual({ ...clipOf(id), showing: [true], defaults: [true] });
+		await page.locator(`.hl[data-highlight="${other}"]`).click();
+		await expect(page).toHaveURL(new RegExp(`open=${other}\\b`));
+		await expect.poll(shown).toEqual({ ...clipOf(other), showing: [false], defaults: [false] });
+		await page.locator(`.hl[data-highlight="${id}"]`).click();
+		await expect(page).toHaveURL(new RegExp(`open=${id}\\b`));
+		await expect.poll(shown).toEqual({ ...clipOf(id), showing: [true], defaults: [true] });
 	}));
 
 test.describe('as the phone app sees it', () => {

@@ -6,7 +6,15 @@
  */
 import Database from 'better-sqlite3';
 import { spawnSync } from 'node:child_process';
-import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import fs, {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,8 +73,8 @@ async function sampleFile(
 		hidden?: boolean;
 		password?: string;
 		pictures?: boolean;
-		/** Anything more the other install holds, written before it saves. */
-		also?: (db: Db) => void;
+		/** Anything more the other install holds, written before it saves; `there` is its highlights folder. */
+		also?: (db: Db, there: string) => void;
 	} = {}
 ): Promise<Uint8Array> {
 	const there = mkdtempSync(join(tmpdir(), 'library-open-there-'));
@@ -77,7 +85,7 @@ async function sampleFile(
 			area: there,
 			covers: (process.env.COVER_PICTURES_DIR = join(there, 'cover-pictures'))
 		});
-		opts.also?.(db);
+		opts.also?.(db, there);
 		const stream = saveLibrary(db, {
 			mode: opts.mode ?? 'all',
 			pictures: opts.pictures ?? true,
@@ -151,6 +159,31 @@ const filesUnder = (dir: string): string[] =>
 				.map((d) => join(d.parentPath, d.name).slice(dir.length + 1))
 				.sort()
 		: [];
+
+/** A tab's clip's subtitles, by what follows its copy's id in their names. */
+const SIDECARS: Record<string, string> = {
+	en: 'WEBVTT\n\n00:00.000 --> 00:01.000\nOne\n',
+	ja: 'WEBVTT\n\n00:00.000 --> 00:01.000\nIchi\n',
+	'en.2': 'WEBVTT\n\n00:00.000 --> 00:02.000\nOne, signs\n'
+};
+/** Beside the sample's clip, `clips/3.mkv`, in another install's highlights folder. */
+const putSidecars = (there: string) => {
+	for (const [tail, text] of Object.entries(SIDECARS))
+		writeFileSync(join(there, `clips/3.${tail}.vtt`), text);
+};
+
+/** A file of [records] as they are, a picture's bytes among them, as no writer of the app's would make. */
+async function crafted(records: (object | Uint8Array)[]): Promise<Uint8Array> {
+	const { seal } = await import('$lib/library-file/container');
+	const { pack } = await import('$lib/library-file/pieces');
+	async function* items() {
+		for (const r of records)
+			yield r instanceof Uint8Array ? { bytes: r } : { line: JSON.stringify(r) };
+	}
+	const parts: Uint8Array[] = [];
+	for await (const p of seal(pack(items()), null)) parts.push(p.slice());
+	return new Uint8Array(Buffer.concat(parts));
+}
 
 /**
  * A file the version before this one's facts had marks saved: its own code, on a
@@ -279,6 +312,95 @@ describe('a file opened into an empty library', () => {
 				)
 			).toBe(true);
 		}
+	});
+
+	it('puts a tab’s clip’s subtitles beside its copy, named by its new id, and its UNDO takes them', async () => {
+		// One was made here and deleted: the clip's number there is not its id here.
+		getDb()
+			.prepare(
+				`INSERT INTO highlights (id, kind, series_title, series_kind, made_at) VALUES (50, 'quote', 'x', 'novel', 1)`
+			)
+			.run();
+		getDb().prepare(`DELETE FROM highlights`).run();
+		const id = await opened(await sampleFile({ also: (_, there) => putSidecars(there) }));
+		const clip = getDb()
+			.prepare(`SELECT id, copy_path, still_path FROM highlights WHERE kind = 'clip'`)
+			.get() as { id: number; copy_path: string; still_path: string };
+		expect(clip.copy_path).toBe(`clips/${clip.id}.mkv`);
+		const root = highlightsArea().root;
+		expect(readdirSync(join(root, 'clips')).sort()).toEqual(
+			[`${clip.id}.en.2.vtt`, `${clip.id}.en.vtt`, `${clip.id}.ja.vtt`, `${clip.id}.mkv`].sort()
+		);
+		for (const [tail, text] of Object.entries(SIDECARS))
+			expect(readFileSync(join(root, `clips/${clip.id}.${tail}.vtt`), 'utf8'), tail).toBe(text);
+		// The library before the open had none: its UNDO leaves nothing of the file's.
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		expect(filesUnder(root)).toEqual([]);
+	});
+
+	describe('a clip’s subtitles from a file no writer of the app’s made', () => {
+		const vtt = (text: string) => Buffer.from(`WEBVTT\n\n00:00.000 --> 00:01.000\n${text}\n`);
+		const copy = Buffer.from('a clip');
+		/** A file of one clip, its copy whole or not, and a subtitle of each of [langs]. */
+		async function clipFile(langs: string[], whole = true) {
+			const { FORMAT, noCounts } = await import('$lib/library-file/records');
+			return crafted([
+				{
+					t: 'library',
+					format: FORMAT,
+					app: '2.1',
+					install: 'made-up',
+					edition: 'web',
+					savedAt: T0
+				},
+				{ t: 'series', title: 'Harbour of Glass', kind: 'anime' },
+				{ t: 'highlight', kind: 'clip', seriesKind: 'anime', madeAt: T0 },
+				{ t: 'picture', what: 'copy', type: 'mkv' },
+				copy,
+				{ t: 'picture-end', bytes: copy.length, whole },
+				...langs.flatMap((lang) => [
+					{ t: 'picture', what: 'subtitle', type: 'vtt', lang },
+					vtt(lang),
+					{ t: 'picture-end', bytes: vtt(lang).length, whole: true }
+				]),
+				{
+					t: 'end',
+					...noCounts(),
+					series: 1,
+					highlights: 1,
+					pictures: langs.length + (whole ? 1 : 0),
+					missingPictures: whole ? 0 : 1,
+					pictureBytes: (whole ? copy.length : 0) + langs.reduce((a, l) => a + vtt(l).length, 0)
+				}
+			]);
+		}
+		const clipId = () =>
+			getDb().prepare(`SELECT id FROM highlights WHERE kind = 'clip'`).pluck().get() as number;
+
+		it('names one from its language made safe, whatever the file says it is', async () => {
+			await opened(await clipFile(['../x', '', 'en.us', '..']));
+			const id = clipId();
+			const root = highlightsArea().root;
+			const names: [string, string][] = [
+				['../x', '_x'],
+				['', 'und'],
+				['en.us', 'enus'],
+				['..', '(untitled)']
+			];
+			expect(filesUnder(root)).toEqual(
+				[`clips/${id}.mkv`, ...names.map(([, n]) => `clips/${id}.${n}.vtt`)].sort()
+			);
+			for (const [lang, name] of names)
+				expect(readFileSync(join(root, `clips/${id}.${name}.vtt`)), lang).toEqual(vtt(lang));
+			// Nothing beside the highlights' folder.
+			expect(readdirSync(join(root, '..')).filter((n) => n.endsWith('.vtt'))).toEqual([]);
+		});
+
+		it('passes over one whose copy didn’t come whole: no row would name it', async () => {
+			await opened(await clipFile(['en'], false));
+			expect(getDb().prepare(`SELECT copy_path FROM highlights`).pluck().all()).toEqual(['']);
+			expect(filesUnder(highlightsArea().root)).toEqual([]);
+		});
 	});
 
 	const pictures = () => filesUnder(coverPicturesArea()).filter((f) => isPictureName(f));
@@ -473,7 +595,8 @@ describe('a process killed', () => {
 			// An empty library with an open before it, whose copy must outlive the crash.
 			getDb().exec(`DELETE FROM series; DELETE FROM highlights;`);
 			rmSync(highlightsArea().root, { recursive: true, force: true });
-			const id = await taken(await sampleFile());
+			// A clip's subtitles with it, named by an id never given once it dies.
+			const id = await taken(await sampleFile({ also: (_, there) => putSidecars(there) }));
 			const before = everything(getDb(), OWN);
 			closeDb();
 

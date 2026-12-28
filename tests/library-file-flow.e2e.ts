@@ -47,7 +47,7 @@ test('reveal off: the library as the screen shows it, under the install’s name
 	);
 	expect(headers['cache-control']).toBe('no-store');
 	const { manifest, counts, db, titles } = await opened(file);
-	expect(manifest).toMatchObject({ format: 1, edition: 'self' });
+	expect(manifest).toMatchObject({ format: 2, edition: 'self' });
 	expect(Math.abs(Date.now() - manifest.savedAt)).toBeLessThan(120_000);
 	for (const row of SAMPLE_ROWS) expect(titles).toContain(row.title);
 	for (const hidden of HIDDEN_TITLES) expect(titles).not.toContain(hidden);
