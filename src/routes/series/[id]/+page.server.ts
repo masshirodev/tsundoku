@@ -40,7 +40,7 @@ import {
 import { tmdbLinkState } from '$lib/server/tmdb-links';
 import { catalogueOf } from '$lib/library/catalogues';
 import { filmPage } from './film.server';
-import { seriesSeasons } from '$lib/server/season-links';
+import { RELINKED, seriesSeasons } from '$lib/server/season-links';
 import { unlinkSeries } from '$lib/server/ranobe';
 import { ranobeSeries, retryRanobe } from '$lib/server/ranobe-review';
 import { afterReading, editTracking, sendPending, trackingOf } from '$lib/server/tracking';
@@ -602,15 +602,17 @@ export const actions: Actions = {
 		if (!kindSwitchTargets(s.kind).includes(to as Kind))
 			return fail(400, { message: m.series_page_not_a_kind() });
 		let done: Awaited<ReturnType<typeof switchKind>>;
+		// The switch's own moment: its claim, which the band's UNDO posts back.
+		const at = Date.now();
 		try {
-			done = await switchKind(s.id, to as Kind);
+			done = await switchKind(s.id, to as Kind, undefined, undefined, at);
 		} catch (e) {
 			return fail(409, { message: (e as Error).message });
 		}
 		// The tile an unlinked series wears is its file's or its site's; its new catalogue is asked behind the answer.
 		await coversChanged(s.id, [{ of: null }]);
 		void askCatalogue(s.id).catch(() => undefined);
-		return { kindSwitched: done };
+		return { kindSwitched: { ...done, at } };
 	},
 	/** NOT THIS on SEASON 4 IS OUT: no refresh offers it again. */
 	declineOffer: async ({ request, params, cookies }) => {
@@ -625,10 +627,17 @@ export const actions: Actions = {
 		const offer = String((await request.formData()).get('offer') ?? '');
 		return { undeclined: undoDecline(s.id, offer) };
 	},
-	undoKindSwitch: async ({ params, cookies }) => {
+	/**
+	 * UNDO of a kind switch, only the one its band names (`at`, the switch's
+	 * claim): switched, linked or decided since, or no claim, is refused with
+	 * a 409 in RELINKED's words, and nothing moves.
+	 */
+	undoKindSwitch: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
+		const at = Number((await request.formData()).get('at'));
+		if (!Number.isSafeInteger(at)) return fail(409, { message: RELINKED });
 		try {
-			const undone = await undoKindSwitch(s.id);
+			const undone = await undoKindSwitch(s.id, undefined, undefined, at);
 			if (undone) await coversChanged(s.id, [{ of: null }]);
 			return { kindUndone: undone };
 		} catch (e) {
