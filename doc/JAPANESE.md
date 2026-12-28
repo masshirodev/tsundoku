@@ -312,7 +312,13 @@ going: Kumiko holds the note, and a row that said `rejected` would hide it. A wo
 or **KUMIKO ISN'T SET UP · N APPROVED ARE KEPT · SET IT UP →** with no token
 anywhere, the link opening the KUMIKO row (a push; Back returns to WORDS,
 `tests/japanese-flow.e2e.ts`), keeps them marked, and **RETRY SEND** sends
-them again.
+them again. When Kumiko answered and refused some of a
+pass's words, the screen says **KUMIKO REFUSED N · N APPROVED ARE KEPT · THE
+REST WENT** instead, so a refusal never reads as Kumiko being down: THE REST
+WENT only when every word not refused went (some were sent, and none came back
+with no note id or was left by a pass that stopped), and the kept count only
+when words are kept. A pass that refused one word and then stopped is still
+KUMIKO REFUSED; its kept words are named, and RETRY SEND is the button.
 
 In the web edition and on THIS PHONE there is no dictionary (no JMdict), so a
 card carries what there is: the word, its reading and the sentence, with no
@@ -340,6 +346,10 @@ offline.
   key per word and a RETRY after a timeout that landed; a refused word set
   aside; what stops a pass; two passes at once),
   counts.
+- `tests/words-screen.spec.ts`: the words screen drawn as the server draws it
+  (`svelte/server`'s `render`), with the answer each action returns: which band
+  a SEND's answer gives (refused, with and without THE REST WENT; did not
+  answer; not set up; sent; none), and the refused band in Portuguese.
 - `tests/language-packs.spec.ts`: the registries, `/api/define`'s default,
   which pack reads a series, the reader's pack, and the timer with no, one and
   two batch packs.

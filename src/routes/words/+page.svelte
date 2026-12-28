@@ -85,6 +85,20 @@
 
 	/** What the last SEND came to: a band above the list. */
 	const result = $derived(form && 'sent' in form ? form : null);
+	/**
+	 * A refusal band's dim part. THE REST WENT only when every word not
+	 * refused went: `failed` also counts the words a stopped pass never asked
+	 * and a note that came back with no id, and with nothing sent there is no
+	 * rest.
+	 */
+	const refusedNote = $derived(
+		[
+			kept.length ? say.words_kept({ count: kept.length, n: num(kept.length) }) : '',
+			result && result.sent > 0 && result.failed === result.refused ? say.words_rest_went() : ''
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
 </script>
 
 <svelte:head><title>{say.words_doc_title()}</title></svelte:head>
@@ -107,6 +121,12 @@
 					>{say.words_set_up()}</a
 				></span
 			>
+		</div>
+	{:else if result && result.refused > 0}
+		<!-- Kumiko answered and would not take some: not Kumiko down. -->
+		<div class="band">
+			<span>{say.words_kumiko_refused({ count: result.refused, n: num(result.refused) })}</span
+			>{#if refusedNote}<span class="dim">{refusedNote}</span>{/if}
 		</div>
 	{:else if kept.length > 0 || (result && result.failed > 0)}
 		<div class="band">
