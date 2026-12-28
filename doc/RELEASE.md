@@ -12,6 +12,7 @@ same Linux bundle, installed with `ops/workstation/install-release.sh`
 git push origin main                  # the commit to ship, on origin first
 git tag release/2026.10.29            # the commit to ship
 git push origin release/2026.10.29    # the tag too: git push never sends one by itself
+yarn run release --fetch-only         # every pinned archive still downloads and matches
 yarn run release 2026.10.29           # both platforms, from that tag
 ops/release/android-apk.sh 2026.10.29 # both apps, from that tag, with the keystore
 ops/release/smoke.sh 2026.10.29       # every bundle, where tsundoku has never been
@@ -24,6 +25,12 @@ yarn run release:publish 2026.10.29   # this reaches every install
 no tag (its `release.json` says `"trial": true`); `--platform win-x64` builds
 one. Versions are dates, `YYYY.MM.DD[.N]`, and tags are `release/<version>`,
 never `v*`.
+
+`yarn run release --fetch-only` builds nothing: it downloads every pinned
+archive and checks its SHA-256 ("Pinned", below). It comes before the build
+because a build fetches the pins only inside its platform loop, after the
+app's and the engine's builds, so a pin whose host has deleted it would fail
+the release late.
 
 **The tag goes to origin as soon as it is made**, before anything is built.
 No build depends on it (`release`, `android-apk.sh` and `smoke.sh` read the
@@ -144,7 +151,9 @@ phone, which the smoke machines have not got.
    `scripts/test.sh :server:shadowJar` in a JDK container.
 5. **The rest is pinned** in `ops/release/versions.json`: each file's URL
    and SHA-256, downloaded once into `$RELEASE_DIR/cache` and checked every
-   time (a mismatch deletes the file and fails).
+   time (a mismatch deletes the file and fails). `--fetch-only` makes the
+   same downloads and checks with no build around them, and never reads or
+   writes that cache ("Checking the pins", below).
 6. **The tray** ([`TRAY.md`](TRAY.md)) is built from the tag's
    `ops/release/tray/` with the building machine's Go: `tsundoku.exe` for
    Windows (a GUI program, checked in its PE header, with the icon and
@@ -178,11 +187,65 @@ the same one: `autobuild-2026-11-30-12-45`, release/8.1 at
 n8.1.3-1018-g945159fc5b. A daily build was pinned before it
 (`autobuild-2026-10-28-19-47`, n8.1.3-25) and was deleted, so a release
 could be built only where the archive was already cached;
-`tests/release-plan.spec.ts` now refuses a pin that is not a month's last.
+`tests/release-plan.spec.ts` now refuses a pin that is not a month's last,
+and `tests/release-pins.spec.ts` covers the fetch and `--fetch-only`.
 The project's releases now answer under `FFmpeg-Builds/FFmpeg-Builds` on
 GitHub, which is where the URLs point. To change a pin, take the new file's checksum from its project
 (Node's `SHASUMS256.txt`, Adoptium's API, GitHub's asset digest), never from
-a download of your own, and say so in the commit.
+a download of your own, and say so in the commit. Edit `versions.json`, then
+run `yarn run release --fetch-only` before committing: it reads the working
+tree's file, so the new pin is downloaded from its host and checked against
+that checksum before anything depends on it.
+
+### Checking the pins: `--fetch-only`
+
+```sh
+yarn run release --fetch-only
+```
+
+It downloads every pin in `versions.json`, all four components (Node, the
+JRE, FlareSolverr, ffmpeg) on both platforms, from its host, one after
+another, into a fresh `$RELEASE_DIR/fetch-*` folder, checks each against its
+SHA-256, and builds nothing: Go, git and yarn are never asked. Each archive is
+deleted once checked, and the folder at the end, whether the check passed or
+not. It never reads or writes `$RELEASE_DIR/cache`, `work/` or `out/`, so a
+file the build's cache already holds is still fetched again: what it settles
+is that a build with an empty cache would get every archive. A `fetch-*`
+folder left behind by a run stopped with Ctrl-C is safe to delete.
+
+It prints one line per archive, in a fixed order (each component on `win-x64`,
+then `linux-x64`), then the count:
+
+```
+  matched  node win-x64  node-v24.16.0-win-x64.zip  sha256 edaca9bd…
+  FAILED   jre linux-x64  https://…/OpenJDK21U-jre_x64_linux_hotspot_21.0.13_9.tar.gz: 404
+8 pinned archives: 7 matched, 1 FAILED.
+```
+
+A match names its component, platform, file and its whole sum, to compare with
+the one the project publishes. A failure names its URL and why: the status
+(`404`), a connection refused (`ECONNREFUSED`), a body cut short of its
+length (`cut short: terminated (UND_ERR_SOCKET…)`), or both sums when the
+bytes are not the pinned ones. One failure never stops the rest. It exits 0
+when all eight matched, 1 when any failed or the check could not run at all
+(a pins file it cannot read, a `RELEASE_DIR` it cannot write), and 2 for a
+usage error: a version, `--ref` or `--platform` beside
+`--fetch-only` is one, so nobody takes a check of one platform or one version
+for a check of every pin.
+
+`--pins <file>` points it at another pins file, of the same shape as
+`versions.json`; it is how `tests/release-pins.spec.ts` runs the script
+against archives its own server on 127.0.0.1 serves. It is a flag, never an
+environment variable, and it is read only beside `--fetch-only`: a build given
+`--pins` exits 2 before it starts, so no pins file but `versions.json` can
+reach a bundle.
+
+The fetch is `ops/release/pins.ts`, which the build uses too (`fetchPinned`,
+with `$RELEASE_DIR/cache` as its folder), and both read `versions.json`
+through its `readPins`, which takes the four components by name (the file
+starts with a `$comment`) and refuses two pins whose URLs end in the same
+file name, since a build would find the second already there and never fetch
+it.
 
 **The pinned ffmpeg fingerprints by itself.** It is built `--enable-chromaprint`
 on both platforms: `ffmpeg -hide_banner -muxers` prints `E chromaprint

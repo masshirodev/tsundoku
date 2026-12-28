@@ -1,0 +1,203 @@
+/**
+ * What a release bundle carries besides tsundoku itself, pinned in
+ * ops/release/versions.json to exact files and their SHA-256 (doc/RELEASE.md,
+ * "Pinned"), and the fetch that checks each one.
+ *
+ * release.ts builds with fetchPinned, through its cache under $RELEASE_DIR.
+ * `yarn run release --fetch-only` runs checkPins, which fetches every pin of
+ * both platforms from its host into a fresh folder and reports each, so a
+ * changed or dead pin shows before a build rather than after the app's and the
+ * engine's builds. Both read the pins file through readPins, the one way.
+ *
+ * Node runs this file with its own type stripping (no build step), so it keeps
+ * to relative, extension-ful imports and Node's builtins, and does nothing at
+ * load: the spec imports it.
+ */
+import { createHash } from 'node:crypto';
+import {
+	createReadStream,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
+import { basename, join } from 'node:path';
+
+export type Platform = 'win-x64' | 'linux-x64';
+export type Pin = { url: string; sha256: string };
+export type Component = { version: string; licence: string; source?: string } & Record<
+	Platform,
+	Pin
+>;
+export const PLATFORMS: Platform[] = ['win-x64', 'linux-x64'];
+/** The components a bundle is built from, in the order a check reports them. */
+export const COMPONENTS = ['node', 'jre', 'flaresolverr', 'ffmpeg'] as const;
+export type ComponentName = (typeof COMPONENTS)[number];
+export type Pins = Record<ComponentName, Component>;
+
+/** The name a pin is kept under: its URL's last segment, whatever a redirect answers. */
+export const pinFile = (pin: Pin) => decodeURIComponent(basename(new URL(pin.url).pathname));
+
+/**
+ * The pins file's four components, taken by name: the file also holds a
+ * `$comment`, and anything else in it is not what a bundle is built from.
+ * Refuses a file missing a component or a platform's pin, and two pins that
+ * would be kept under one name, since the second would be found already there
+ * and never fetched.
+ */
+export function readPins(file: string): Pins {
+	const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+	const pins = {} as Pins;
+	const names = new Map<string, string>();
+	for (const name of COMPONENTS) {
+		const component = json[name] as Component | undefined;
+		if (!component || typeof component !== 'object') throw new Error(`${file}: no ${name}`);
+		for (const platform of PLATFORMS) {
+			const pin = component[platform] as Pin | undefined;
+			if (typeof pin?.url !== 'string' || typeof pin.sha256 !== 'string')
+				throw new Error(`${file}: ${name} ${platform} has no url and sha256`);
+			const kept = pinFile(pin);
+			const other = names.get(kept);
+			if (other)
+				throw new Error(`${file}: ${other} and ${name} ${platform} would both download to ${kept}`);
+			names.set(kept, `${name} ${platform}`);
+		}
+		pins[name] = component;
+	}
+	return pins;
+}
+
+export async function sha256(file: string) {
+	const h = createHash('sha256');
+	for await (const chunk of createReadStream(file)) h.update(chunk as Buffer);
+	return h.digest('hex');
+}
+
+/** A pin that could not be had, with its URL first and why after it. */
+export class PinFailure extends Error {
+	readonly url: string;
+	readonly reason: string;
+	constructor(url: string, reason: string) {
+		super(`${url}: ${reason}`);
+		this.url = url;
+		this.reason = reason;
+	}
+}
+
+type Failure = { message?: string; code?: unknown; cause?: unknown };
+
+/**
+ * fetch's own errors name neither the URL nor what went wrong ("fetch failed",
+ * "terminated"). The deepest cause does: ECONNREFUSED, UND_ERR_SOCKET for a
+ * body cut short, or a proxy's refusal, which arrives two causes down under a
+ * DOMException whose numeric code is 0.
+ */
+function why(e: unknown) {
+	const err = e as Failure;
+	let deepest: Failure | undefined;
+	for (let c = err.cause, n = 0; c && typeof c === 'object' && n < 8; n++) {
+		deepest = c as Failure;
+		c = deepest.cause;
+	}
+	const code = typeof deepest?.code === 'string' ? deepest.code : '';
+	const detail = [code, deepest?.message].filter(Boolean).join(': ');
+	return detail ? `${err.message} (${detail})` : String(err.message ?? e);
+}
+
+/**
+ * A pinned download into `dir`, from there when it is already there, always
+ * checked. A download is written to `<file>.part` and renamed once whole, so a
+ * failure leaves no file behind, and a file whose sum is not the pin's is
+ * deleted.
+ */
+export async function fetchPinned(
+	pin: Pin,
+	dir: string,
+	{ say = console.log }: { say?: (line: string) => void } = {}
+): Promise<string> {
+	mkdirSync(dir, { recursive: true });
+	const file = join(dir, pinFile(pin));
+	if (!existsSync(file)) {
+		say(`  downloading ${basename(file)}`);
+		const r = await fetch(pin.url).catch((e: unknown) => {
+			throw new PinFailure(pin.url, why(e));
+		});
+		if (!r.ok) {
+			await r.body?.cancel().catch(() => {});
+			throw new PinFailure(pin.url, String(r.status));
+		}
+		// The status was fine, and the body can still stop short of its length.
+		const body = await r.arrayBuffer().catch((e: unknown) => {
+			throw new PinFailure(pin.url, `cut short: ${why(e)}`);
+		});
+		try {
+			writeFileSync(`${file}.part`, Buffer.from(body));
+			// Both in one folder, so a rename, never a copy: the file appears whole or not at all.
+			renameSync(`${file}.part`, file);
+		} catch (e) {
+			rmSync(`${file}.part`, { force: true });
+			throw e;
+		}
+	}
+	const got = await sha256(file);
+	if (got !== pin.sha256) {
+		rmSync(file);
+		throw new PinFailure(
+			pin.url,
+			`SHA-256 ${got}, pinned ${pin.sha256}. Deleted ${basename(file)}.`
+		);
+	}
+	return file;
+}
+
+export type Checked = {
+	component: ComponentName;
+	platform: Platform;
+	url: string;
+	file: string;
+	/** The pinned sum, which the download matched; absent when it failed. */
+	sha256?: string;
+	/** Why it could not be had: a status, a refused or cut connection, or both sums. */
+	failure?: string;
+};
+
+/**
+ * Every pin, each component on both platforms, downloaded from its host into a
+ * fresh folder of its own under `parent` and checked, one after another, never
+ * stopping at a failure. The folder goes at the end, whatever happened, so a
+ * check keeps nothing and never touches what a build keeps: a file `parent`
+ * already holds is fetched again all the same.
+ */
+export async function checkPins(
+	pins: Pins,
+	parent: string,
+	report: (checked: Checked) => void = () => {}
+): Promise<Checked[]> {
+	mkdirSync(parent, { recursive: true });
+	const dir = mkdtempSync(join(parent, 'fetch-'));
+	const results: Checked[] = [];
+	try {
+		for (const component of COMPONENTS)
+			for (const platform of PLATFORMS) {
+				const pin = pins[component][platform];
+				const checked: Checked = { component, platform, url: pin.url, file: pinFile(pin) };
+				try {
+					await fetchPinned(pin, dir, { say: () => {} });
+					checked.sha256 = pin.sha256;
+					// Each archive goes once checked, so the disk never holds more than one
+					// (FlareSolverr's carry a whole Chrome).
+					rmSync(join(dir, checked.file), { force: true });
+				} catch (e) {
+					checked.failure = e instanceof PinFailure ? e.reason : why(e);
+				}
+				results.push(checked);
+				report(checked);
+			}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+	return results;
+}

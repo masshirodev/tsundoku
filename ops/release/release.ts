@@ -4,6 +4,7 @@
  *   yarn run release 2026.10.29                      # from the tag release/2026.10.29
  *   yarn run release 2026.10.29 --platform win-x64   # one platform
  *   yarn run release 2026.10.29 --ref HEAD           # a trial from a commit, no tag needed
+ *   yarn run release --fetch-only                    # every pinned archive, checked; nothing built
  *
  * The app is built from a clean checkout of the tag (a git worktree), never
  * from the working tree, so what ships is a commit. The engine is built from
@@ -11,14 +12,19 @@
  * comes from ops/release/versions.json, checked against its SHA-256 and kept
  * in a cache. Out come one archive per platform, FlareSolverr's optional
  * archive beside each, and SHA256SUMS, under $RELEASE_DIR/out/<version>.
+ *
+ * --fetch-only builds nothing: it downloads every pinned archive of both
+ * platforms from its host into a fresh folder under $RELEASE_DIR, checks each
+ * SHA-256, prints a line for each and removes the folder (checkPins, in
+ * pins.ts). It reads the working tree's versions.json, so a changed pin is
+ * checked before it is committed; `--pins <file>` points it at another file,
+ * and is refused in a build.
  */
 import { execFileSync, type ExecFileSyncOptions } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
 	chmodSync,
 	copyFileSync,
 	cpSync,
-	createReadStream,
 	existsSync,
 	mkdirSync,
 	readdirSync,
@@ -28,25 +34,18 @@ import {
 	symlinkSync,
 	writeFileSync
 } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writePlexFonts } from './fonts.ts';
 import { serverModules, spawnedPackages } from './modules.ts';
+import { checkPins, fetchPinned, PLATFORMS, readPins, sha256, type Platform } from './pins.ts';
 import { forgetSmoked } from './smoked.ts';
-
-type Platform = 'win-x64' | 'linux-x64';
-
-type Pin = { url: string; sha256: string };
-type Component = { version: string; licence: string; source?: string } & Record<Platform, Pin>;
-const PLATFORMS: Platform[] = ['win-x64', 'linux-x64'];
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const engineRepo = resolve(repo, '../tsundoku-engine');
 const kotobaRepo = resolve(repo, '../kotoba');
-const pins = JSON.parse(readFileSync(join(repo, 'ops/release/versions.json'), 'utf8')) as Record<
-	'node' | 'jre' | 'flaresolverr' | 'ffmpeg',
-	Component
->;
+// The working tree's, not the tag's: an edited pin is read before it is committed.
+const pinsFile = join(repo, 'ops/release/versions.json');
 
 // ---- arguments ------------------------------------------------------------------------
 
@@ -54,26 +53,74 @@ const args = process.argv.slice(2);
 const version = args.find((a) => !a.startsWith('--') && !isFlagValue(a));
 function isFlagValue(a: string) {
 	const i = args.indexOf(a);
-	return i > 0 && ['--platform', '--ref'].includes(args[i - 1]);
+	return i > 0 && ['--platform', '--ref', '--pins'].includes(args[i - 1]);
 }
 const flag = (name: string) => {
 	const i = args.indexOf(name);
 	return i >= 0 ? args[i + 1] : undefined;
 };
-if (!version || !/^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/.test(version)) {
-	console.error(
-		'usage: yarn run release <YYYY.MM.DD[.N]> [--platform win-x64|linux-x64] [--ref <commit>]'
-	);
+const USAGE =
+	'usage: yarn run release <YYYY.MM.DD[.N]> [--platform win-x64|linux-x64] [--ref <commit>]\n' +
+	'       yarn run release --fetch-only [--pins <file>]';
+function usage(why: string): never {
+	console.error(`${why}\n${USAGE}`);
 	process.exit(2);
 }
+
+// RELEASE_DIR's default is this deployment's own release folder.
+const base = process.env.RELEASE_DIR ?? '/mnt/hdd2/tsundoku/release';
+
+// ---- --fetch-only: every pin checked, nothing built ---------------------------------------
+// Before the version check, and before Go and git are asked: a check needs none
+// of them, and starts nothing a build starts.
+
+if (args.includes('--fetch-only')) {
+	// Both platforms and every component, always: a narrower check would read as a whole one.
+	if (version || args.includes('--ref') || args.includes('--platform'))
+		usage(
+			'--fetch-only checks every pin of both platforms: it takes no version, --ref or --platform.'
+		);
+	const given = flag('--pins');
+	if (args.includes('--pins') && (!given || given.startsWith('--'))) usage('--pins needs a file.');
+	const file = given ? resolve(given) : pinsFile;
+	console.log(`Every pinned archive in ${file}, downloaded from its host and checked:`);
+	let failed = 0;
+	try {
+		// Under $RELEASE_DIR, on disk beside the release's folders, never its cache:
+		// these archives are hundreds of MB, and the OS temp folder can be RAM.
+		const results = await checkPins(readPins(file), base, (c) => {
+			if (c.failure) failed++;
+			console.log(
+				c.failure
+					? `  FAILED   ${c.component} ${c.platform}  ${c.url}: ${c.failure}`
+					: `  matched  ${c.component} ${c.platform}  ${c.file}  sha256 ${c.sha256}`
+			);
+		});
+		console.log(
+			`${results.length} pinned archives: ${results.length - failed} matched` +
+				(failed ? `, ${failed} FAILED.` : '.')
+		);
+	} catch (e) {
+		failed++;
+		console.error(`The check could not run: ${(e as Error).message}`);
+	}
+	// Every line out before the exit: a pipe's writes can still be pending.
+	await Promise.all(
+		[process.stdout, process.stderr].map((s) => new Promise((done) => s.write('', done)))
+	);
+	process.exit(failed ? 1 : 0);
+}
+if (args.includes('--pins'))
+	usage('--pins is read only with --fetch-only: a build always uses ops/release/versions.json.');
+
+if (!version || !/^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/.test(version)) usage('A version is needed.');
+const pins = readPins(pinsFile);
 const platforms = flag('--platform') ? [flag('--platform') as Platform] : PLATFORMS;
 for (const p of platforms)
 	if (!PLATFORMS.includes(p)) throw new Error(`no such platform: ${p} (${PLATFORMS.join(', ')})`);
 const trial = flag('--ref') !== undefined;
 const ref = flag('--ref') ?? `release/${version}`;
 
-// RELEASE_DIR's default is this deployment's own release folder.
-const base = process.env.RELEASE_DIR ?? '/mnt/hdd2/tsundoku/release';
 const cache = join(base, 'cache');
 const work = join(base, 'work', version);
 const out = join(base, 'out', version);
@@ -88,31 +135,6 @@ const step = (s: string) => console.log(`\n== ${s}`);
 // The tray is Go (buildTray, below): asked now, so a missing Go fails here
 // rather than after the app's build.
 const goVersion = capture('go', ['env', 'GOVERSION']);
-
-async function sha256(file: string) {
-	const h = createHash('sha256');
-	for await (const chunk of createReadStream(file)) h.update(chunk as Buffer);
-	return h.digest('hex');
-}
-
-/** A pinned download, from the cache when it's there, always checked. */
-async function fetchPinned(pin: Pin): Promise<string> {
-	mkdirSync(cache, { recursive: true });
-	const file = join(cache, decodeURIComponent(basename(new URL(pin.url).pathname)));
-	if (!existsSync(file)) {
-		console.log(`  downloading ${basename(file)}`);
-		const r = await fetch(pin.url);
-		if (!r.ok) throw new Error(`${pin.url}: ${r.status}`);
-		writeFileSync(`${file}.part`, Buffer.from(await r.arrayBuffer()));
-		execFileSync('mv', [`${file}.part`, file]);
-	}
-	const got = await sha256(file);
-	if (got !== pin.sha256) {
-		rmSync(file);
-		throw new Error(`${basename(file)}: SHA-256 ${got}, pinned ${pin.sha256}. Deleted it.`);
-	}
-	return file;
-}
 
 /** Unpack an archive into `dir`, returning its single top folder when it has one. */
 function unpack(archive: string, dir: string): string {
@@ -272,16 +294,16 @@ for (const platform of platforms) {
 		throw new Error(`better-sqlite3 has no ${platform} binary`);
 
 	// Node (the program and its licence: npm, corepack and the headers never run here), the JRE, ffmpeg.
-	const nodeDist = unpack(await fetchPinned(pins.node[platform]), join(tmp, 'node'));
+	const nodeDist = unpack(await fetchPinned(pins.node[platform], cache), join(tmp, 'node'));
 	const nodeExe = platform === 'win-x64' ? 'node.exe' : 'bin/node';
 	mkdirSync(dirname(join(dir, 'node', nodeExe)), { recursive: true });
 	copyFileSync(join(nodeDist, nodeExe), join(dir, 'node', nodeExe));
 	chmodSync(join(dir, 'node', nodeExe), 0o755);
 	copyFileSync(join(nodeDist, 'LICENSE'), join(dir, 'node', 'LICENSE'));
-	cpSync(unpack(await fetchPinned(pins.jre[platform]), join(tmp, 'jre')), join(dir, 'jre'), {
+	cpSync(unpack(await fetchPinned(pins.jre[platform], cache), join(tmp, 'jre')), join(dir, 'jre'), {
 		recursive: true
 	});
-	const ff = unpack(await fetchPinned(pins.ffmpeg[platform]), join(tmp, 'ffmpeg'));
+	const ff = unpack(await fetchPinned(pins.ffmpeg[platform], cache), join(tmp, 'ffmpeg'));
 	mkdirSync(join(dir, 'ffmpeg/bin'), { recursive: true });
 	for (const exe of ['ffmpeg', 'ffprobe'])
 		copyFileSync(join(ff, 'bin', exe + t.exe), join(dir, 'ffmpeg/bin', exe + t.exe));
@@ -385,7 +407,7 @@ for (const platform of platforms) {
 		made.push(exe);
 	}
 
-	const solver = await fetchPinned(pins.flaresolverr[platform]);
+	const solver = await fetchPinned(pins.flaresolverr[platform], cache);
 	const solverName = `flaresolverr-${pins.flaresolverr.version}-${platform}${solver.endsWith('.zip') ? '.zip' : '.tar.gz'}`;
 	copyFileSync(solver, join(out, solverName));
 	for (const f of [...made, solverName]) sums.push(`${await sha256(join(out, f))}  ${f}`);
