@@ -2740,7 +2740,10 @@ test('+ NEW SHELF with nobody answering, at each of its three doors, leaves noth
 	expect(shelves()).toBe(before + 1);
 });
 
-test('incognito, a setting the workstation keeps cannot wait: offline its rows dim and say so, and a press nobody answered leaves nothing and no error page', async ({
+/** A press that got no answer and could not wait: said beside its control (`lostWords`). */
+const NOT_SAVED = 'NOT SAVED · THE WORKSTATION DID NOT ANSWER';
+
+test('incognito, a setting the workstation keeps cannot wait: offline its rows dim and say so, and a press nobody answered leaves nothing and no error page, and says so', async ({
 	page,
 	context
 }) => {
@@ -2759,6 +2762,8 @@ test('incognito, a setting the workstation keeps cannot wait: offline its rows d
 		await at.getByRole('button', { name: '720P' }).click();
 		await asked;
 		await expect(at.getByRole('button', { name: '720P' })).toBeVisible();
+		// Nothing kept and nothing to send: the row says so, as no band would.
+		await expect(at.locator('.scope .lost')).toHaveText(NOT_SAVED);
 		await expect(page.locator('section.error')).toHaveCount(0);
 		expect(await savesWaiting(page)).toEqual([]);
 		expect(storedSetting('anime_download_quality')).toBeNull();
@@ -2783,7 +2788,37 @@ test('incognito, a setting the workstation keeps cannot wait: offline its rows d
 	}
 });
 
-test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page', async ({
+test('reveal on, a setting press nobody answered cannot wait either: its row says so, and the next press takes the word back', async ({
+	page
+}) => {
+	unsetSetting('anime_download_quality');
+	try {
+		await command(page, '/reveal');
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await expect(at.getByRole('button', { name: '1080P' })).toHaveAttribute('aria-pressed', 'true');
+		await page.route(SET, (route) => route.abort());
+		const DATA = (u: URL) => u.pathname === '/settings/__data.json';
+		await page.route(DATA, (route) => route.abort());
+		const asked = page.waitForRequest((r) => r.method() === 'POST' && SET(new URL(r.url())));
+		await at.getByRole('button', { name: '720P' }).click();
+		await asked;
+		await expect(at.locator('.scope .lost')).toHaveText(NOT_SAVED);
+		await expect(page.locator('section.error')).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		// Answered this time: stored, and the word for the lost press goes.
+		await at.getByRole('button', { name: '720P' }).click();
+		await expect.poll(() => storedSetting('anime_download_quality')).not.toBeNull();
+		await expect(at.locator('.scope .lost')).toHaveCount(0);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page, and says so', async ({
 	page,
 	context
 }) => {
@@ -2813,6 +2848,8 @@ test('incognito, a list’s STATUS cannot wait: offline it is off and the line o
 		await asked;
 		await failed;
 		await expect(sheet).toBeVisible();
+		// Under STATUS, the sheet says the tap was not saved; nothing will send it.
+		await expect(sheet.getByRole('status')).toHaveText(NOT_SAVED);
 		await expect(done).toHaveAttribute('aria-pressed', 'false');
 		await expect(page.locator('section.error')).toHaveCount(0);
 		expect(await savesWaiting(page)).toEqual([]);

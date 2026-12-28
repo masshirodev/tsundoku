@@ -514,7 +514,9 @@ change made to it waits on this device's outbox ([`OFFLINE.md`](OFFLINE.md),
   band that only this device's rows still change. A press the workstation
   never answered (offline not yet noticed) is not read again: with nobody
   answering that read would put the error page up; the stored value stays
-  drawn (`saveActions` answers `'lost'`).
+  drawn (`saveActions` answers `'lost'`), and the row's scope cell says
+  **NOT SAVED · THE WORKSTATION DID NOT ANSWER** under its scope words
+  (`saves.lost`, `lostWords`), until the row is pressed again.
 
 In the web edition and on THIS PHONE the server is in the browser, so with no
 network there is no band and every row still saves ([`OFFLINE.md`](OFFLINE.md), "Two

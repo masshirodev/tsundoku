@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import type { ActionResult } from '@sveltejs/kit';
 import { ANSWER_MS, send } from '$lib/net/send';
 import { editionHere } from '$lib/web/room';
+import { noAnswer } from '$lib/web/words';
 import { m } from '$lib/paraglide/messages';
 import { onOutboxChange } from '$lib/cache/outbox';
 import type { PrivacyFacts } from '$lib/cache/privacy';
@@ -32,6 +33,12 @@ import { parseTag, type SeriesTag } from '$lib/library/series';
  * RETRY sends now, and PUT BACK takes it off the outbox. What waits is read
  * from the device (`waiting`), so the mark and the band come back after a
  * reload and in every tab.
+ *
+ * A press that got no answer and **could not wait** (reveal, incognito, a
+ * tab, a device that would not keep it) gets no band: nothing was drawn that
+ * is not stored, so there is nothing to PUT BACK, and nothing will be sent, so
+ * nothing to RETRY. Its key is marked `lost` instead, and the control that
+ * pressed says NOT SAVED (`lostWords`) until it is pressed again.
  *
  * Failures are held per save, so a second one never takes the first one's
  * way back. They live here, not on a page, so they outlive the
@@ -271,6 +278,13 @@ class Saves {
 	 * words would be false of them.
 	 */
 	refusedSettings = $state(0);
+	/**
+	 * Keys whose last press got no answer and could not wait: nothing was
+	 * stored and nothing will be sent (`lost`). This tab's memory, like
+	 * `failed`; marked where the doors below decide it, so every screen that
+	 * draws the key can say it, and let go at the key's next press.
+	 */
+	#lost = $state.raw<ReadonlySet<string>>(new Set());
 
 	/** Failures whose retry is out, so a nudge or a second tap does not double it. */
 	#out = new Set<FailedSave>();
@@ -337,6 +351,29 @@ class Saves {
 	/** The control `key` holds a value that isn't stored: failed here, or waiting on the device. */
 	unsaved(key: string): boolean {
 		return this.failed.some((x) => x.key === key) || this.waiting.has(key);
+	}
+
+	/**
+	 * `key`'s last press got no answer and nothing waits for it: no band (no
+	 * value to PUT BACK, nothing that would be sent), the control's own word.
+	 */
+	lost(key: string): boolean {
+		return this.#lost.has(key);
+	}
+
+	/** These keys' press got no answer and could not wait. */
+	lose(keys: readonly string[]) {
+		const now = untrack(() => this.#lost);
+		if (keys.every((k) => now.has(k))) return;
+		this.#lost = new Set([...now, ...keys]);
+	}
+
+	/** A press of these keys leaves: what was said of the last one goes. */
+	pressing(keys: readonly string[]) {
+		// Read without depending on it: a press can start inside an effect.
+		const now = untrack(() => this.#lost);
+		if (!keys.some((k) => now.has(k))) return;
+		this.#lost = new Set([...now].filter((k) => !keys.includes(k)));
 	}
 
 	/** `key`'s value waits on the device: read from it, or this tab's band for it says so. */
@@ -473,6 +510,15 @@ class Saves {
 export const saves = new Saves();
 
 /**
+ * The word beside a control whose last press is `saves.lost`: NOT SAVED and
+ * why, built as the NOT SAVED band builds its words (the head in the reader's
+ * language, the reason `noAnswer`'s), with no TRIES AGAIN: nothing tries
+ * again. Here, not in words.ts, whose self-hosted sentences are English
+ * whole (tests/web/words.spec.ts).
+ */
+export const lostWords = (): string => `${m.save_not_saved()} · ${noAnswer(editionHere())}`;
+
+/**
  * POST a form action and say whether it was stored. A network failure, no
  * answer within `send`'s limit (a hung save must not hold the field with no
  * band), a 5xx or an action's `fail()` are all "not stored".
@@ -501,6 +547,7 @@ export async function saveRequest(
 ): Promise<{ saved: Saved; body: unknown }> {
 	holdSave(key, true);
 	saves.replacing(key);
+	saves.pressing([key]);
 	let a: Awaited<ReturnType<typeof send>>;
 	try {
 		const asked = send(url, saveInit(b));
@@ -510,8 +557,11 @@ export async function saveRequest(
 		holdSave(key, false);
 	}
 	if (a.ok) return { saved: true, body: a.body };
-	if (!(a.lost || a.redirected) || editionHere() !== 'self') return { saved: false, body: a.body };
-	return { saved: (await queueSave(key, url, b, facts)) ? 'queued' : false, body: null };
+	if (!(a.lost || a.redirected)) return { saved: false, body: a.body };
+	if (editionHere() === 'self' && (await queueSave(key, url, b, facts)))
+		return { saved: 'queued', body: null };
+	saves.lose([key]);
+	return { saved: false, body: editionHere() === 'self' ? null : a.body };
 }
 
 /** `saveRequest` of a form action's fields: stored, not stored, or waiting on the device. */
@@ -583,7 +633,9 @@ export function stillShown(navigating: { to: { url: URL } | null }): () => boole
  * got **no answer** (`enhance`'s error with no status: offline, none within
  * ANSWER_MS, or a body that was not the action's) waits on the outbox under
  * `key`, as `saveRequest`'s do. Any other answer is the workstation speaking:
- * not stored, the form's band as before.
+ * not stored, the form's band as before. A POST nobody answered that cannot
+ * wait (reveal, incognito, a tab) answers `false` too, and marks `key`
+ * `saves.lost`, for the control's screen to say so beside it.
  */
 export function formSave(
 	key: string,
@@ -596,6 +648,7 @@ export function formSave(
 ) => Promise<Saved> {
 	const answered = answerLimit(controller);
 	holdSave(key, true);
+	saves.pressing([key]);
 	// Released once the older value is gone: nothing then waits under the key to be held.
 	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
 	return async (result, url, fields, facts) => {
@@ -603,8 +656,11 @@ export function formSave(
 		await takenBack;
 		if (result.type === 'success' || result.type === 'redirect') return true;
 		const unanswered = result.type === 'error' && result.status === undefined;
-		if (!unanswered || editionHere() !== 'self') return false;
-		if (!(await queueSave(key, url, { form: fields }, facts))) return false;
+		if (!unanswered) return false;
+		if (editionHere() !== 'self' || !(await queueSave(key, url, { form: fields }, facts))) {
+			saves.lose([key]);
+			return false;
+		}
 		await saves.reread();
 		return 'queued';
 	};
@@ -636,6 +692,7 @@ export function formSaveOrUndo(
 	if (!undoes) return formSave(key, controller);
 	const answered = answerLimit(controller);
 	holdSave(key, true);
+	saves.pressing([key]);
 	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
 	return async (result) => {
 		answered();
@@ -741,20 +798,24 @@ export function formSaves(
 ): (result: ActionResult, items: readonly SaveItem[]) => Promise<Saved> {
 	const answered = answerLimit(controller);
 	for (const k of keys) holdSave(k, true);
+	saves.pressing(keys);
 	const takenBack = Promise.all(keys.map((k) => takeBackSave(k).finally(() => holdSave(k, false))));
 	return async (result, items) => {
 		answered();
 		await takenBack;
 		if (result.type === 'success' || result.type === 'redirect') return true;
 		const unanswered = result.type === 'error' && result.status === undefined;
-		if (!unanswered || editionHere() !== 'self') return false;
+		if (!unanswered) return false;
 		const asked = items.map((i) => ({
 			key: i.key,
 			url: i.url,
 			body: { form: i.fields },
 			facts: i.facts
 		}));
-		if (!(await queueSaves(asked))) return false;
+		if (editionHere() !== 'self' || !(await queueSaves(asked))) {
+			saves.lose(keys);
+			return false;
+		}
 		await saves.reread();
 		return 'queued';
 	};
@@ -769,8 +830,9 @@ export function formSaves(
  * as the request leaves, as `saveRequest`'s.
  *
  * `'lost'`: nobody answered and nothing waits (reveal, incognito, a tab, or a
- * device that would not keep it). The caller must not read the page again
- * then: with nobody answering, that read puts the error page up.
+ * device that would not keep it); each key is `saves.lost`, for its row to say
+ * so. The caller must not read the page again then: with nobody answering,
+ * that read puts the error page up.
  */
 export async function saveActions(
 	url: string,
@@ -778,6 +840,7 @@ export async function saveActions(
 	items: readonly SaveItem[]
 ): Promise<Saved | 'lost'> {
 	for (const i of items) holdSave(i.key, true);
+	saves.pressing(items.map((i) => i.key));
 	let a: Awaited<ReturnType<typeof send>>;
 	try {
 		const body = new FormData();
@@ -790,14 +853,16 @@ export async function saveActions(
 	}
 	if (a.ok) return true;
 	if (!(a.lost || a.redirected)) return false;
-	if (editionHere() !== 'self') return 'lost';
 	const asked = items.map((i) => ({
 		key: i.key,
 		url: i.url,
 		body: { form: i.fields },
 		facts: i.facts
 	}));
-	if (!(await queueSaves(asked))) return 'lost';
+	if (editionHere() !== 'self' || !(await queueSaves(asked))) {
+		saves.lose(items.map((i) => i.key));
+		return 'lost';
+	}
 	await saves.reread();
 	return 'queued';
 }
