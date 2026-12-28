@@ -1051,6 +1051,73 @@ test('an opened group says NO ROOM · WAITS FOR a size, shorter on a phone, and 
 	}
 });
 
+test('a server’s book kept offline is listed with nothing else queued, and NOTHING QUEUED is not drawn beside it', async ({
+	page
+}) => {
+	const db = new Database(dbPath);
+	const before = db.prepare(`SELECT * FROM download_queue ORDER BY position`).all() as Record<
+		string,
+		unknown
+	>[];
+	const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+		.id;
+	// A series of a server (its key `opds:`, doc/OPDS.md) with one book waiting.
+	// Its next try is far off, so the book lane never takes it to an address
+	// nothing answers at, and it stays QUEUED for the case.
+	const shelf = Number(
+		db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library)
+				VALUES (?, 'Lamplit Shelf', 'manga', 'opds', 40, 0, 0, 'opds:http://127.0.0.1:9/opds#lamplit', 1)`
+			)
+			.run(root).lastInsertRowid
+	);
+	const book = Number(
+		db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, title, added_at, file, bytes, page_count, available, source_url)
+				VALUES (?, 1, 'Vol. 1', 'Lamplit Shelf Vol. 1', 0, '', 0, 0, 0, '/opds/book/1')`
+			)
+			.run(shelf).lastInsertRowid
+	);
+	try {
+		db.transaction(() => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			db.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at, next_at)
+				VALUES (?, ?, 1, 'queued', 0, '', '', 0, ?)`
+			).run(book, shelf, Date.now() + 3_600_000);
+		})();
+		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: BASE }]);
+		await page.goto('/downloads');
+		const kept = page.locator('.groups.kept > .group');
+		await expect(kept).toHaveCount(1);
+		await expect(kept.locator('.g-t')).toHaveText('Lamplit Shelf');
+		await expect(page.getByText(/^01 — KEPT OFFLINE$/)).toBeVisible();
+		// The chapters' queue is empty, yet a book waits: no NOTHING QUEUED.
+		await expect(page.locator('.empty')).toHaveCount(0);
+
+		// The book gone too, the screen is empty and says so: the block the case
+		// looks for is there to be drawn.
+		db.prepare(`DELETE FROM download_queue WHERE entry_id = ?`).run(book);
+		await page.goto('/downloads');
+		await expect(page.locator('.groups.kept')).toHaveCount(0);
+		await expect(page.locator('.empty')).toHaveCount(1);
+	} finally {
+		db.transaction(() => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			for (const row of before) {
+				const cols = Object.keys(row);
+				db.prepare(
+					`INSERT INTO download_queue (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+				).run(...cols.map((c) => row[c]));
+			}
+			db.prepare(`DELETE FROM series WHERE id = ?`).run(shelf);
+		})();
+		db.close();
+	}
+});
+
 // Last: once the engine stops answering, the screens say so.
 test('the engine not answering keeps the row, dimmed, and says so (state 5)', async ({ page }) => {
 	down = true;

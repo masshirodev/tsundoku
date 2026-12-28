@@ -86,14 +86,6 @@ async function saysNotReadYet(row: Locator) {
 }
 
 /**
- * Searches a server's page for a term. ADD THE SERVER lands there by a whole
- * page load (its form posts and is redirected), which the fixture's waits do
- * not cover. A term typed before hydration is kept now (the case "a term typed
- * in a server's search before the page runs…" holds it), but Enter before
- * hydration is the form's own GET, a whole load the case's next steps would
- * race; so the page is let run first.
- */
-/**
  * Takes a series' books out of the queue, as CANCEL N on `/downloads` does. A
  * held fake's books never land: closed, it refuses them, and after the
  * queue's tries they stay FAILED, listed under KEPT OFFLINE for every later
@@ -109,6 +101,14 @@ async function cancelKeep(page: Page, seriesId: string | undefined) {
 	});
 }
 
+/**
+ * Searches a server's page for a term. ADD THE SERVER lands there by a whole
+ * page load (its form posts and is redirected), which the fixture's waits do
+ * not cover. A term typed before hydration is kept now (the case "a term typed
+ * in a server's search before the page runs…" holds it), but Enter before
+ * hydration is the form's own GET, a whole load the case's next steps would
+ * race; so the page is let run first.
+ */
 async function searchServer(page: Page, term: string) {
 	await expect(page).toHaveURL(/\/browse\/server\/\d+/);
 	await hydrated(page);
@@ -523,8 +523,6 @@ test.describe('the downloads screen lists a server’s books kept offline', () =
 			await expect(kept.locator('.g-t')).toHaveText('Quiet Orchard');
 			await expect(kept.locator('.g-m')).toContainText('DOWNLOADING');
 			await expect(kept.locator('.g-m')).toContainText('KEEPING BOOK 1 OF 2');
-			// A book listed is something downloading: never NOTHING QUEUED beside it.
-			await expect(page.locator('.empty')).toHaveCount(0);
 
 			await kept.getByRole('link', { name: 'MORE ↓' }).click();
 			await expect(page).toHaveURL(new RegExp(`[?&]open=${seriesId}(&|$)`));
