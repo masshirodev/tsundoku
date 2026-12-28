@@ -13,6 +13,17 @@ const state = vi.hoisted(() => ({
 	navigating: { to: null as null | { route: { id: string } } },
 	page: { url: new URL('http://x/'), route: { id: '/' } }
 }));
+/** A document whose visibility a case sets, with the listeners it was given. */
+const doc = vi.hoisted(() => ({
+	visibilityState: 'visible' as 'visible' | 'hidden',
+	listeners: new Set<() => void>(),
+	addEventListener(type: string, f: () => void) {
+		if (type === 'visibilitychange') this.listeners.add(f);
+	},
+	removeEventListener(type: string, f: () => void) {
+		if (type === 'visibilitychange') this.listeners.delete(f);
+	}
+}));
 vi.mock('$app/navigation', () => nav);
 vi.mock('$app/state', () => state);
 
@@ -64,17 +75,6 @@ describe('refreshInBackground', () => {
 });
 
 describe('pollWhileVisible', () => {
-	/** A document whose visibility a case sets, with the listeners it was given. */
-	const doc = vi.hoisted(() => ({
-		visibilityState: 'visible' as 'visible' | 'hidden',
-		listeners: new Set<() => void>(),
-		addEventListener(type: string, f: () => void) {
-			if (type === 'visibilitychange') this.listeners.add(f);
-		},
-		removeEventListener(type: string, f: () => void) {
-			if (type === 'visibilitychange') this.listeners.delete(f);
-		}
-	}));
 	const show = (v: 'visible' | 'hidden') => {
 		doc.visibilityState = v;
 		for (const f of doc.listeners) f();
