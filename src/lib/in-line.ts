@@ -1,9 +1,15 @@
 /**
  * One run at a time, and the timers' skip beside it (doc/SENDING.md, "One at
- * a time"). The server's senders (`inLine` in `server/outbound.ts`), the
- * device's outbox (`serial` in `cache/outbox.ts`) and AniList's chain
- * (`catalogue.ts`) each make a line of their own here; the relations and
- * TMDB timers guard their tick with `skipIfBusy`.
+ * a time", which names every line). Each of these makes a line of its own
+ * here:
+ *
+ * - the server's senders (`inLine` in `server/outbound.ts`);
+ * - the device's outbox (`serial` in `cache/outbox.ts`);
+ * - AniList's chain (`catalogue.ts`);
+ * - the engine client's `inLane` (`server/engine/client.ts`), keyed by the
+ *   extension.
+ *
+ * The relations and TMDB timers guard their tick with `skipIfBusy`.
  *
  * It sits under `src/lib/`, not `server/`, because the outbox runs in the
  * browser and cannot import `$lib/server`. It imports nothing at all, and

@@ -57,6 +57,15 @@ and then in AniList's chain: two lines. The one key is also what makes the
 calls queued behind a long 429 reach AniList one at a time, so one request
 asks again after the quiet hour ("A 429", below).
 
+**Lines that are not sends.** The module serves one-at-a-time rules that
+send nothing too, and this section names every line it makes, so a new one
+is added here. Each is its own module's line, made with `makeLine()` and
+never shared, and each keeps the name its callers and the other docs use:
+
+| Line     | Module                            | Key                    | Why                                                                                                                                                                                                     |
+| -------- | --------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inLane` | `src/lib/server/engine/client.ts` | the extension's handle | One call at a time into each extension: the engine serialises one extension's calls anyway (a source keeps its cursors on the instance), so more would only wait in its threads, not here in our order. |
+
 **A tick during a pass does nothing.** The two timers, the relation cache's
 (`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
 guard their pass with `skipIfBusy(run)`, beside `makeLine` in
@@ -184,3 +193,8 @@ sender's own:
 `tests/tracking-db.spec.ts`, `tests/season-tracking-db.spec.ts`,
 `tests/ranobe-db.spec.ts`, `tests/mining-db.spec.ts`, and
 `tests/catalogue-db.spec.ts` for AniList's 429.
+
+Each line that is not a send has a case that turns red when its line runs
+the job at once: `inLane` in `tests/engine-client.spec.ts` ('runs one call
+at a time per extension, and extensions side by side', with 'keeps the lane
+moving after a call fails' for a failed call).
