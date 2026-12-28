@@ -116,6 +116,7 @@
 	const shelveSubmit = $derived(
 		`${shelve}&added=hidden&series=${band.seriesId}&preview=${encodeURIComponent(band.preview)}` +
 			(band.queued ? `&queued=${encodeURIComponent(band.queued)}` : '') +
+			(band.claim ? `&claim=${encodeURIComponent(band.claim)}` : '') +
 			(from ? `&from=${encodeURIComponent(from)}` : '') +
 			(catalog ? `&catalog=${encodeURIComponent(catalog)}` : '')
 	);
@@ -159,6 +160,7 @@
 	const submit = $derived(
 		`${undo}&added=hidden&series=${band.seriesId}&preview=${encodeURIComponent(band.preview)}` +
 			(band.queued ? `&queued=${encodeURIComponent(band.queued)}` : '') +
+			(band.claim ? `&claim=${encodeURIComponent(band.claim)}` : '') +
 			(from ? `&from=${encodeURIComponent(from)}` : '')
 	);
 </script>
@@ -171,7 +173,7 @@
 		names: name ? name.toUpperCase() : m.browse_its_source()
 	})} · {addedDetail(band.entries, band.queued, band.video)}{tail}"
 	ondismiss={() =>
-		clearBandUrl(['added', 'series', 'preview', 'queued', 'catalog', 'new', 'refused'])}
+		clearBandUrl(['added', 'series', 'preview', 'queued', 'catalog', 'claim', 'new', 'refused'])}
 >
 	{#snippet action()}
 		{#if !refused}
@@ -180,6 +182,8 @@
 				<input type="hidden" name="series" value={band.seriesId} />
 				<input type="hidden" name="preview" value={band.preview} />
 				{#if catalog}<input type="hidden" name="catalog" value={catalog} />{/if}
+				<!-- The ADD's claim (doc/UNDO.md): UNDO takes out only this ADD's series. -->
+				<input type="hidden" name="claim" value={band.claim ?? ''} />
 				<button type="submit">{m.settings_undo()}</button>
 			</form>
 		{/if}

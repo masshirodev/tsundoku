@@ -18,6 +18,7 @@
 		isLeftOut,
 		isTicked,
 		postDupes,
+		undoDupes,
 		stayOf
 	} from '$lib/web/dupes-many.svelte';
 	import { copiesGo, goNow, sizeSaid, thenGo } from '$lib/web/dupes-many-words';
@@ -140,12 +141,15 @@
 		if (!w || busy) return;
 		busy = true;
 		failed = null;
-		const answer = await postDupes<{ undone: boolean }>(
-			w.batch === null ? { undo: w.pair } : { undoMany: w.batch }
+		// Its claim is the moment the band's decision or batch was recorded: one
+		// decided again since (another tab's UNDO and SETTLE) is refused, and stays.
+		const answer = await undoDupes(
+			w.batch === null ? { undo: w.pair, at: w.at } : { undoMany: w.batch, at: w.at }
 		);
 		await invalidateAll();
 		busy = false;
 		if (!answer) failed = noChange(on);
+		else if ('why' in answer) failed = `${answer.why} · ${m.links_nothing_undone()}`;
 		else if (!answer.undone) failed = m.many_too_late();
 	}
 

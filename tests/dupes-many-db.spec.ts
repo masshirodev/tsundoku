@@ -85,16 +85,18 @@ describe('settling', () => {
 	it('records the batch and moves nothing until it is carried out', async () => {
 		const [a, b] = twins('One');
 		const [c, d] = twins('Two');
+		const at = Date.UTC(2026, 8, 25);
 		const { batch, rowsRefused } = await settleMany(
 			[
 				{ stay: a, goes: [b] },
 				{ stay: d, goes: [c] }
 			],
-			true
+			true,
+			at
 		);
 		expect(rowsRefused).toEqual([]);
 		expect([a, b, c, d].every(there)).toBe(true);
-		expect(waitingNow(true)).toEqual({ batch, pair: null, books: 2, copies: 2 });
+		expect(waitingNow(true)).toEqual({ batch, pair: null, at, books: 2, copies: 2 });
 		expect(manyList(true).rows).toEqual([]);
 
 		await settleWaiting();
@@ -113,12 +115,55 @@ describe('settling', () => {
 			{ stay: a, goes: [b] },
 			{ stay: c, goes: [d] }
 		];
-		const { batch } = await settleMany(rows, true);
-		expect(undoBatch(batch!)).toBe(true);
+		const at = Date.UTC(2026, 8, 25);
+		const { batch } = await settleMany(rows, true, at);
+		expect(undoBatch(batch!, at)).toBe(true);
 		expect(decisions()).toBe(0);
 		expect(manyList(true).rows).toHaveLength(2);
 		// And it can be settled again.
 		expect((await settleMany(rows, true)).batch).not.toBeNull();
+	});
+
+	it('a batch number used again after an UNDO is not the first batch: its UNDO is refused, and the second waits', async () => {
+		const { RELINKED, SeasonUndoRefused } = await import('$lib/server/season-links');
+		const T1 = Date.UTC(2026, 8, 25);
+		const T2 = T1 + 1;
+		const [a, b] = twins('One');
+		const [c, d] = twins('Two');
+		const rows = [
+			{ stay: a, goes: [b] },
+			{ stay: c, goes: [d] }
+		];
+		const first = await settleMany(rows, true, T1);
+		// Another tab's UNDO, then SETTLE again: the number is the first's again.
+		expect(undoBatch(first.batch!, T1)).toBe(true);
+		const second = await settleMany(rows, true, T2);
+		expect(second.batch).toBe(first.batch);
+		// The first tab's band still names the first batch.
+		expect(() => undoBatch(first.batch!, T1)).toThrow(SeasonUndoRefused);
+		expect(() => undoBatch(first.batch!, T1)).toThrow(RELINKED);
+		expect(decisions()).toBe(2);
+		expect(waitingNow(true)).toMatchObject({ batch: second.batch, at: T2 });
+		// Its own band takes it back; a second press finds nothing.
+		expect(undoBatch(second.batch!, T2)).toBe(true);
+		expect(undoBatch(second.batch!, T2)).toBe(false);
+	});
+
+	it('a one-pair decision undone from the list is taken back only while it is the one the list showed', async () => {
+		const { RELINKED } = await import('$lib/server/season-links');
+		const T1 = Date.UTC(2026, 8, 25);
+		const T2 = T1 + 1;
+		const [a, b] = twins('One');
+		const key = `${a},${b}`;
+		await decide(key, 'keep', a, true, T1);
+		const shown = waitingNow(true)!;
+		expect(shown).toMatchObject({ batch: null, pair: key, at: T1 });
+		// Another tab took it back and decided the pair again.
+		expect(undoDecision(key, T1)).toBe(true);
+		await decide(key, 'keep', b, true, T2);
+		expect(() => undoDecision(shown.pair!, shown.at)).toThrow(RELINKED);
+		expect(waitingNow(true)).toMatchObject({ pair: key, at: T2 });
+		expect(db.prepare(`SELECT keep FROM dupe_decisions WHERE pair = ?`).pluck().get(key)).toBe(b);
 	});
 
 	it('has one kept copy take over from two that go', async () => {
@@ -170,14 +215,15 @@ describe('settling', () => {
 describe('the move', () => {
 	it('goes on by itself, and UNDO ends when it begins', async () => {
 		const [a, b] = twins('One');
-		const { batch } = await settleMany([{ stay: a, goes: [b] }], true);
+		const at = Date.UTC(2026, 8, 25);
+		const { batch } = await settleMany([{ stay: a, goes: [b] }], true, at);
 		let go = () => {};
 		disk.hold = new Promise((resolve) => (go = resolve));
 		// Answers at once: a hundred books' files would hold the library's load.
 		await settleWaiting();
 		expect(moveNow(true)).toMatchObject({ running: true, total: 1, done: 0 });
-		expect(undoBatch(batch!)).toBe(false);
-		expect(undoDecision(`${a},${b}`)).toBe(false);
+		expect(undoBatch(batch!, at)).toBe(false);
+		expect(undoDecision(`${a},${b}`, at)).toBe(false);
 		expect(waitingNow(true)).toBeNull();
 		// A second load neither waits for it nor moves the same files again.
 		await settleWaiting();
@@ -193,10 +239,11 @@ describe('the move', () => {
 		await settleMany([{ stay: a, goes: [b] }], true);
 		let go = () => {};
 		disk.hold = new Promise((resolve) => (go = resolve));
-		await decide(`${c},${d}`, 'keep', c, true);
+		const at = Date.UTC(2026, 8, 25);
+		await decide(`${c},${d}`, 'keep', c, true, at);
 		// The move has begun, and the decision just made still has its UNDO.
 		expect(moveNow(true)).toMatchObject({ running: true, total: 1 });
-		expect(undoDecision(`${c},${d}`)).toBe(true);
+		expect(undoDecision(`${c},${d}`, at)).toBe(true);
 		await decide(`${c},${d}`, 'keep', c, true);
 		await settleWaiting();
 		go();
@@ -250,8 +297,15 @@ describe('the move', () => {
 
 	it('is not used for one decision: it is carried out before the answer', async () => {
 		const [a, b] = twins('One');
-		await decide(`${a},${b}`, 'keep', a, true);
-		expect(waitingNow(true)).toEqual({ batch: null, pair: `${a},${b}`, books: 1, copies: 1 });
+		const at = Date.UTC(2026, 8, 25);
+		await decide(`${a},${b}`, 'keep', a, true, at);
+		expect(waitingNow(true)).toEqual({
+			batch: null,
+			pair: `${a},${b}`,
+			at,
+			books: 1,
+			copies: 1
+		});
 		await settleWaiting();
 		expect(there(b)).toBe(false);
 		expect(moveNow(true)).toBeNull();

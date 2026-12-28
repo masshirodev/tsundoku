@@ -9,6 +9,7 @@ import {
 	link,
 	noneOfThese,
 	offered,
+	parseSearchClaim,
 	readPasted,
 	reviewItem,
 	searchNow,
@@ -18,13 +19,15 @@ import {
 	undoLink,
 	undoNone,
 	unlink,
-	type QueuedFrom
+	type QueuedFrom,
+	type SearchClaim
 } from '$lib/server/catalogue';
 import {
 	holdsLine,
 	linkPicks,
 	parseLinkClaim,
 	parseSeasonUndoFacts,
+	RELINKED,
 	seasonsLinked,
 	SeasonUndoRefused,
 	linkSeason,
@@ -57,7 +60,10 @@ type Body = {
 	was?: QueuedFrom;
 	/** LINK N SEASONS' UNDO: the seasons the post wrote, and each part as it stood. */
 	facts?: unknown;
-	/** LINK's UNDO: the link its answer named (`claim`), the one UNDO may take back. */
+	/**
+	 * An UNDO's claim, as its act's answer named it: LINK's link (`claim`), the
+	 * one UNDO may take back; SEARCH AGAIN's search.
+	 */
 	claim?: unknown;
 	/** One season of an anime: FIND on its line, and LINK A TO SEASON n. */
 	season?: number;
@@ -143,9 +149,21 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		}
 		if (b.undo === 'none') return json({ ok: await undoNone(seriesId, season, part) });
 		if (b.undo === 'search') {
-			undoSearch(seriesId, b.was ?? undefined, { season, part });
-			recover(false);
-			return json({ ok: true });
+			// Only the search its answer named (`claim`): searched again since,
+			// here, in another tab or by a pass, is refused, saying so, and so
+			// is a band with no claim. A search with nothing left to take back
+			// (undone already, or forgotten by a restart) is `ok: false`.
+			const claim = parseSearchClaim(b.claim);
+			if (!claim) error(409, RELINKED);
+			let ok: boolean;
+			try {
+				ok = undoSearch(seriesId, b.was ?? undefined, { season, part }, claim);
+			} catch (e) {
+				if (e instanceof SeasonUndoRefused) error(409, e.message);
+				throw e;
+			}
+			if (ok) recover(false);
+			return json({ ok });
 		}
 		if (b.unlink) {
 			// A second part's own UNLINK takes part 2's row alone, and
@@ -169,17 +187,21 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		}
 		if (typeof b.search === 'string') {
 			if (access.hidden) error(409, 'hidden series are never searched');
+			// The search's own moment, which its UNDO names it by (`claim`).
+			const now = Date.now();
 			const r = await searchNow(
 				seriesId,
 				b.search,
-				Date.now(),
+				now,
 				seasonal && season !== undefined ? { season, part } : {}
 			);
 			// The review draws the series it just searched, so the item carries the catalogue
 			// it came from: the page files items by `service:id`. An
 			// anime's is the season's own search, the one record of it.
 			const item = itemFor();
-			return json({ ...r, item: item ? { ...item, service: 'anilist' as const } : null });
+			const claim: SearchClaim =
+				r.outcome === 'found' ? { searchedAt: now } : { queued: b.search.trim() };
+			return json({ ...r, item: item ? { ...item, service: 'anilist' as const } : null, claim });
 		}
 		if (typeof b.paste === 'string') {
 			// The posted season's item, as the search's: the pasted entry's rows

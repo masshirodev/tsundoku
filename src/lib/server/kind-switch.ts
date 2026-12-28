@@ -8,7 +8,7 @@ import { HIDDEN_SQL } from './visibility.ts';
 import { mergeState } from './books.ts';
 import { searchNow } from './catalogue.ts';
 import { folderTaken } from './season-facts.ts';
-import { seriesSeasons } from './season-links.ts';
+import { RELINKED, SeasonUndoRefused, seriesSeasons } from './season-links.ts';
 import { tmdbSearchNow } from './tmdb-links.ts';
 import { catalogueMissing } from './catalogues.ts';
 import { ensureNamedRoot } from './import/write.ts';
@@ -391,12 +391,46 @@ function unlinkAll(seriesId: number, db: Database.Database): void {
 	for (const t of LINKED) db.prepare(`DELETE FROM ${t} WHERE series_id = ?`).run(seriesId);
 }
 
+/**
+ * The tables of `LINKED` a row in which, once the switch emptied them, is a
+ * link or a decision made since, which a switch's UNDO must not delete. Left
+ * out: the searches and candidates its new catalogue's first search writes
+ * right after it (`askCatalogue`), and the pass's or a FIND's after that,
+ * which link nothing and decide nothing. `tmdb_link_searches` also carries
+ * TMDB's NONE OF THESE and UNLINK (`decision`), so its row counts once that
+ * is set.
+ */
+const DECIDED_SINCE = LINKED.flatMap((t) =>
+	(
+		[
+			'link_searches',
+			'link_candidates',
+			'season_link_searches',
+			'season_link_candidates',
+			'tmdb_link_candidates',
+			'ranobe_searches',
+			'ranobe_candidates'
+		] as string[]
+	).includes(t)
+		? []
+		: [
+				t === 'tmdb_link_searches'
+					? `SELECT 1 FROM ${t} WHERE series_id = ? AND decision IS NOT NULL`
+					: `SELECT 1 FROM ${t} WHERE series_id = ?`
+			]
+);
+
 /** What a switch replaced, for its UNDO: the rows as they were, and every file it moved. */
 export type KindSwitchUndo = {
 	seriesId: number;
 	kind: Kind;
 	/** The kind it became: an UNDO is of that one. */
 	to: Kind;
+	/**
+	 * The switch's own moment, which its answer gives the page (`kindSwitched.at`)
+	 * and its UNDO posts back: its claim (doc/UNDO.md).
+	 */
+	at: number;
 	/** Whose it was (`kind_set_at`, `source_kind`). */
 	whose: KindFact;
 	/** Whether its catalogue asked before it linked already (`link_asks`). */
@@ -515,6 +549,7 @@ export async function switchKind(
 		seriesId,
 		kind: s.kind,
 		to,
+		at: now,
 		whose: readFacts(seriesId, db)!.kind!,
 		...(db
 			.prepare(`SELECT root_id AS rootId, link_asks AS asks FROM series WHERE id = ?`)
@@ -601,16 +636,37 @@ const insert = (db: Database.Database, table: string, r: Record<string, unknown>
  * place. A file that came since goes along: with its folder where that moves
  * whole, and otherwise as a change to that kind would take it (`planKindSwitch`),
  * since it never had a place there. Refused, with nothing moved, where such a
- * change would be. One whose kind was changed again since is left as it is.
+ * change would be.
+ *
+ * Only the switch `claim` names (its `now`, which its answer gave the page),
+ * and only while the series is as it left it: the kind it wrote, whose it
+ * wrote it (`kindSet`, which reads `set: null` for a kind back to the one it
+ * came with, so the claim is the moment, not the fact's set time), and no link
+ * or decision since in its new catalogue (`DECIDED_SINCE`). Anything else, a
+ * switch back and forth in another tab among them, is refused
+ * (`SeasonUndoRefused`, `RELINKED`) with nothing moved, and the link stands.
+ * The checks and the move are one synchronous run: nothing awaits between
+ * the journal's read and `moveWith`. No claim at all (a caller before
+ * claims) runs every check but the first. No journal is nothing to take back
+ * (false).
  */
 export async function undoKindSwitch(
 	seriesId: number,
 	library = libraryRoot(),
-	db: Database.Database = getDb()
+	db: Database.Database = getDb(),
+	claim?: number
 ): Promise<boolean> {
 	const u = lastSwitch.get(seriesId);
 	const s = row(db, seriesId);
-	if (!u || !s || s.kind !== u.to) return false;
+	if (!u || !s) return false;
+	if (claim !== undefined && claim !== u.at) throw new SeasonUndoRefused(RELINKED);
+	// The kind fact is the `series.kind` column with whose it is: as the switch wrote it.
+	const wrote = kindSet(u.whose, u.to, u.at);
+	const is = readFacts(seriesId, db)?.kind;
+	if (is?.is !== wrote.is || is.set !== wrote.set || is.source !== wrote.source)
+		throw new SeasonUndoRefused(RELINKED);
+	if (DECIDED_SINCE.some((sql) => db.prepare(sql).get(seriesId)))
+		throw new SeasonUndoRefused(RELINKED);
 	whileNoScan();
 	settleMoves(db);
 	const back = planKindSwitch(seriesId, u.kind, library, db, edition(), u.folder);

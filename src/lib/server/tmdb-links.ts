@@ -18,6 +18,7 @@ import {
 } from '../library/tmdb.ts';
 import { tmdbMedia } from './tmdb.ts';
 import { normaliseTitle, PUBLIC_STALE_MS, publicRetryAt, type Row } from '../library/catalogue.ts';
+import { RELINKED, SeasonUndoRefused } from './season-links.ts';
 
 /**
  * TMDB links, a film's and a show's (doc/LINKS.md, "TMDB links").
@@ -223,40 +224,43 @@ function nfosAgain(seriesId: number): void {
 
 /** UNDO a link, an UNLINK or a NONE OF THESE: what stood before comes back. */
 export function tmdbUndo(seriesId: number, before: TmdbBefore): void {
-	const db = getDb();
-	db.transaction(() => {
-		if (before.link) {
-			const l = before.link;
-			db.prepare(`DELETE FROM series_tmdb_links WHERE series_id = ?`).run(seriesId);
-			db.prepare(
-				`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, original_title, year,
-					overview, poster_url, runtime, seasons, collection_id, collection_name, linked_at, backdrop_url,
-					public_score, public_votes, public_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-			).run(
-				seriesId,
-				l.tmdb_id,
-				l.media,
-				l.via,
-				l.title,
-				l.original_title,
-				l.year,
-				l.overview,
-				l.poster_url,
-				l.runtime,
-				l.seasons,
-				l.collection_id,
-				l.collection_name,
-				l.linked_at,
-				l.backdrop_url,
-				l.public_score,
-				l.public_votes,
-				l.public_at
-			);
-		} else db.prepare(`DELETE FROM series_tmdb_links WHERE series_id = ?`).run(seriesId);
-		decide(seriesId, before.decision, before.decision ? Date.now() : null);
-	})();
+	getDb().transaction(() => putBack(seriesId, before))();
 	nfosAgain(seriesId);
+}
+
+/** `tmdbUndo`'s writes, for a caller's own transaction. */
+function putBack(seriesId: number, before: TmdbBefore): void {
+	const db = getDb();
+	if (before.link) {
+		const l = before.link;
+		db.prepare(`DELETE FROM series_tmdb_links WHERE series_id = ?`).run(seriesId);
+		db.prepare(
+			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, title, original_title, year,
+				overview, poster_url, runtime, seasons, collection_id, collection_name, linked_at, backdrop_url,
+				public_score, public_votes, public_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		).run(
+			seriesId,
+			l.tmdb_id,
+			l.media,
+			l.via,
+			l.title,
+			l.original_title,
+			l.year,
+			l.overview,
+			l.poster_url,
+			l.runtime,
+			l.seasons,
+			l.collection_id,
+			l.collection_name,
+			l.linked_at,
+			l.backdrop_url,
+			l.public_score,
+			l.public_votes,
+			l.public_at
+		);
+	} else db.prepare(`DELETE FROM series_tmdb_links WHERE series_id = ?`).run(seriesId);
+	decide(seriesId, before.decision, before.decision ? Date.now() : null);
 }
 
 function decide(seriesId: number, decision: SearchRow['decision'], at: number | null): void {
@@ -711,61 +715,178 @@ export async function tmdbPastedCandidate(
 // ---- UNDO, as the review posts it ---------------------------------------------------------
 
 /**
- * What the review's last decision on a series replaced, so `{ undo }` alone
- * takes it back, as Ranobe's endpoint does. One process serves the review, and
- * a restart forgets it: then UNDO answers false and the band says nothing
- * was undone, which is the truth.
+ * What a review's LINK, NONE OF THESE or UNLINK claims (doc/UNDO.md), as its
+ * answer gave it: the link it wrote (`tmdb_id` and `linked_at`), or the
+ * decision it wrote and its moment. Only those, never the whole row: the pass's
+ * score refresh (`refreshScores`) rewrites a link's `public_*` in place, and
+ * that is not a relink.
  */
-const lastBefore = new Map<number, TmdbBefore>();
+export type TmdbClaim =
+	{ tmdbId: number; linkedAt: number } | { decision: 'none' | 'unlinked'; decidedAt: number };
+
+/** A claim read from a request body; anything else is none, which UNDO refuses. */
+export function parseTmdbClaim(raw: unknown): TmdbClaim | null {
+	const c = raw as Record<string, unknown> | null;
+	if (!c || typeof c !== 'object') return null;
+	if (Number.isSafeInteger(c.tmdbId) && Number.isSafeInteger(c.linkedAt))
+		return { tmdbId: c.tmdbId as number, linkedAt: c.linkedAt as number };
+	if ((c.decision === 'none' || c.decision === 'unlinked') && Number.isSafeInteger(c.decidedAt))
+		return { decision: c.decision, decidedAt: c.decidedAt as number };
+	return null;
+}
+
+const sameClaim = (a: TmdbClaim, b: TmdbClaim): boolean =>
+	'tmdbId' in a
+		? 'tmdbId' in b && a.tmdbId === b.tmdbId && a.linkedAt === b.linkedAt
+		: 'decision' in b && a.decision === b.decision && a.decidedAt === b.decidedAt;
+
+/** The claim still holds on the live rows: nothing linked or decided since. */
+function claimStands(seriesId: number, claim: TmdbClaim): boolean {
+	if ('tmdbId' in claim) {
+		const l = linkOf(seriesId);
+		return !!l && l.tmdb_id === claim.tmdbId && l.linked_at === claim.linkedAt;
+	}
+	const s = searchOf(seriesId);
+	return !!s && s.decision === claim.decision && s.decided_at === claim.decidedAt;
+}
+
+/**
+ * What the review's last decision on a series replaced, so its UNDO takes it
+ * back, as Ranobe's endpoint does, with the decision's own claim. One process
+ * serves the review, and a restart forgets it: then UNDO answers false and the
+ * band says nothing was undone, which is the truth.
+ */
+const lastBefore = new Map<number, { before: TmdbBefore; claim: TmdbClaim }>();
 type SearchSnapshot = {
 	row: SearchRow | null;
 	candidates: { tmdb_id: number; rank: number; data: string }[];
+	/**
+	 * The search's own moment, which its answer gives as `claim`, and the
+	 * series as the search left it: its decision and its link, which a search
+	 * never writes. A decision or a link since is an act since.
+	 */
+	claim: {
+		searchedAt: number;
+		decision: SearchRow['decision'];
+		decidedAt: number | null;
+		link: { tmdbId: number; linkedAt: number } | null;
+	};
 };
 const lastSearch = new Map<number, SearchSnapshot>();
 
-/** LINK from the review or a paste: the entry's title, for the band. */
+/** LINK from the review or a paste: the entry's title, for the band. Its claim is `{ tmdbId, linkedAt: now }`. */
 export async function tmdbLinkFromReview(
 	seriesId: number,
 	tmdbId: number,
-	via: 'review' | 'pasted'
+	via: 'review' | 'pasted',
+	now = Date.now()
 ): Promise<string> {
-	lastBefore.set(seriesId, await tmdbLink(seriesId, tmdbId, via));
+	const before = await tmdbLink(seriesId, tmdbId, via, now);
+	lastBefore.set(seriesId, { before, claim: { tmdbId, linkedAt: now } });
 	return linkOf(seriesId)?.title ?? '';
 }
 
-export function tmdbNoneFromReview(seriesId: number): void {
-	lastBefore.set(seriesId, tmdbNone(seriesId));
+/** NONE OF THESE from the review. Its claim is `{ decision: 'none', decidedAt: now }`. */
+export function tmdbNoneFromReview(seriesId: number, now = Date.now()): void {
+	lastBefore.set(seriesId, {
+		before: tmdbNone(seriesId, now),
+		claim: { decision: 'none', decidedAt: now }
+	});
 }
 
-export function tmdbUnlinkFromReview(seriesId: number): void {
-	lastBefore.set(seriesId, tmdbUnlink(seriesId));
+/** UNLINK from the review. Its claim is `{ decision: 'unlinked', decidedAt: now }`. */
+export function tmdbUnlinkFromReview(seriesId: number, now = Date.now()): void {
+	lastBefore.set(seriesId, {
+		before: tmdbUnlink(seriesId, now),
+		claim: { decision: 'unlinked', decidedAt: now }
+	});
 }
 
-export function tmdbUndoLast(seriesId: number): boolean {
+/**
+ * UNDO of the review's last LINK, NONE OF THESE or UNLINK: only while the
+ * journal's entry is the decision `claim` names and the live row still is
+ * what it wrote. Linked or decided since (another tab, the pass's link), or
+ * no claim, is refused (`SeasonUndoRefused`, `RELINKED`) and stands. No
+ * entry (undone already, or a restart forgot it) is nothing to take back
+ * (false). The compare and the writes are one transaction.
+ */
+export function tmdbUndoLast(seriesId: number, claim: TmdbClaim | null): boolean {
 	const b = lastBefore.get(seriesId);
 	if (!b) return false;
-	tmdbUndo(seriesId, b);
+	getDb().transaction(() => {
+		if (!claim || !sameClaim(b.claim, claim) || !claimStands(seriesId, claim))
+			throw new SeasonUndoRefused(RELINKED);
+		putBack(seriesId, b.before);
+	})();
 	lastBefore.delete(seriesId);
+	nfosAgain(seriesId);
 	return true;
 }
 
-/** SEARCH AGAIN from the review: what it replaced is kept for its UNDO. */
-export async function tmdbSearchAgain(seriesId: number, query: string): Promise<number> {
+/**
+ * SEARCH AGAIN from the review: what it replaced is kept for its UNDO, once
+ * the search has run. Its claim is `{ searchedAt: now }`.
+ */
+export async function tmdbSearchAgain(
+	seriesId: number,
+	query: string,
+	now = Date.now()
+): Promise<number> {
 	const db = getDb();
+	const row = searchOf(seriesId);
+	const candidates = db
+		.prepare(`SELECT tmdb_id, rank, data FROM tmdb_link_candidates WHERE series_id = ?`)
+		.all(seriesId) as SearchSnapshot['candidates'];
+	const found = await tmdbSearchNow(seriesId, query, now);
+	const left = searchOf(seriesId);
+	const link = linkOf(seriesId);
 	lastSearch.set(seriesId, {
-		row: searchOf(seriesId),
-		candidates: db
-			.prepare(`SELECT tmdb_id, rank, data FROM tmdb_link_candidates WHERE series_id = ?`)
-			.all(seriesId) as SearchSnapshot['candidates']
+		row,
+		candidates,
+		claim: {
+			searchedAt: now,
+			decision: left?.decision ?? null,
+			decidedAt: left?.decided_at ?? null,
+			link: link ? { tmdbId: link.tmdb_id, linkedAt: link.linked_at } : null
+		}
 	});
-	return tmdbSearchNow(seriesId, query);
+	return found;
 }
 
-export function tmdbUndoSearch(seriesId: number): boolean {
+/** A SEARCH AGAIN's claim read from a request body: its `searchedAt`, or none. */
+export function parseTmdbSearchClaim(raw: unknown): number | null {
+	const at = (raw as { searchedAt?: unknown } | null)?.searchedAt;
+	return Number.isSafeInteger(at) ? (at as number) : null;
+}
+
+/**
+ * UNDO of SEARCH AGAIN: the search row, decision included, and the
+ * candidates it replaced come back, only while the journal's entry is the
+ * search `searchedAt` names and the series is as it left it: the same
+ * `searched_at`, the same decision and the same link. Searched again since
+ * (another tab, the pass, a kind switch's `askCatalogue`), decided since (a
+ * NONE OF THESE, which the old row would wipe) or linked since is refused
+ * (`SeasonUndoRefused`, `RELINKED`) and stands. No entry is nothing to take
+ * back (false).
+ */
+export function tmdbUndoSearch(seriesId: number, searchedAt: number | null): boolean {
 	const was = lastSearch.get(seriesId);
 	if (!was) return false;
 	const db = getDb();
 	db.transaction(() => {
+		const live = searchOf(seriesId);
+		const link = linkOf(seriesId);
+		const c = was.claim;
+		if (
+			searchedAt === null ||
+			c.searchedAt !== searchedAt ||
+			live?.searched_at !== searchedAt ||
+			live.decision !== c.decision ||
+			live.decided_at !== c.decidedAt ||
+			(link?.tmdb_id ?? null) !== (c.link?.tmdbId ?? null) ||
+			(link?.linked_at ?? null) !== (c.link?.linkedAt ?? null)
+		)
+			throw new SeasonUndoRefused(RELINKED);
 		db.prepare(`DELETE FROM tmdb_link_searches WHERE series_id = ?`).run(seriesId);
 		db.prepare(`DELETE FROM tmdb_link_candidates WHERE series_id = ?`).run(seriesId);
 		if (was.row)

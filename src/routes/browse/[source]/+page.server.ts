@@ -199,7 +199,7 @@ export const actions: Actions = {
 		// script the answer would be "not found" instead of NO UNDO, so it lands
 		// on BROWSE, which draws every band, carrying the band and the code.
 		if (!browseSource(params.source, reveal))
-			redirect(303, refusedLanding(form, url.searchParams.get('queued')));
+			redirect(303, refusedLanding(form, url.searchParams.get('queued'), r.message));
 		return fail(r.status, { message: r.message });
 	},
 	/**

@@ -9,6 +9,7 @@ import {
 	type Decision
 } from '$lib/server/dupes';
 import { moveNow, moveSeen, settleMany, undoBatch } from '$lib/server/dupes-many';
+import { SeasonUndoRefused } from '$lib/server/season-links';
 import type { BatchRow } from '$lib/library/dupes-many';
 
 const DECISIONS: Decision[] = ['keep', 'both', 'group', 'fold', 'apart'];
@@ -23,19 +24,39 @@ function batchRows(sent: unknown): BatchRow[] | null {
 		: null;
 }
 
+/** An UNDO's claim, the moment its act wrote: a whole number, or none. */
+const momentOf = (sent: unknown): number | null =>
+	Number.isSafeInteger(sent) ? (sent as number) : null;
+
+/** An UNDO whose claim no longer holds answers 409 in its own words, and nothing changes. */
+function claimed(undo: () => boolean): Response {
+	try {
+		return json({ undone: undo() });
+	} catch (e) {
+		if (e instanceof SeasonUndoRefused) error(409, e.message);
+		throw e;
+	}
+}
+
 export const GET: RequestHandler = ({ cookies }) => json(moveNow(isRevealed(cookies)));
 
 /**
  * The review's decisions (doc/DUPLICATE-BOOKS.md): `{ pair, decision, keep, moves }`
  * settles a pair (what was decided before is carried out first); `moves` sends a
  * kept copy of one series to the other copy's;
- * `{ undo: pair }` forgets the last one; `{ apply: true }` carries out what
+ * `{ undo: pair, at }` forgets the last one; `{ apply: true }` carries out what
  * waits, on leaving the review. Many at once: `{ many: [{ stay, goes }] }` settles the
- * rows sent and no others, `{ undoMany: batch }` forgets them all, `{ seen: true }` ends
+ * rows sent and no others, `{ undoMany: batch, at }` forgets them all, `{ seen: true }` ends
  * the band that says how the move went, and GET answers how far it is. Both carrying-out answers bring `refused`
  * (decisions the library's state could not carry, with the reason, dropped so
  * the pair comes back to the review undecided) and `failed` (decisions a bug
  * or the disk stopped, which stay waiting).
+ *
+ * A decision's and a batch's answers carry `at`, the moment they were recorded,
+ * and their UNDO posts it back (doc/UNDO.md): one decided again since is
+ * refused with a 409, `LINKED OR DECIDED AGAIN SINCE`, and stays. An `undoMany`
+ * with no `at` is refused the same way. An `undo` with no `at` at all takes
+ * whatever decision of the pair waits, as before claims (doc/DUPLICATE-BOOKS.md).
  */
 export const POST: RequestHandler = async ({ request, cookies }) => {
 	const b = (await request.json().catch(() => null)) as {
@@ -47,6 +68,8 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		apply?: boolean;
 		many?: unknown;
 		undoMany?: number;
+		/** An UNDO's claim: the `at` its decision's or batch's answer gave. */
+		at?: unknown;
 		seen?: boolean;
 	} | null;
 	if (b?.apply) return json(await settleWaiting());
@@ -54,26 +77,36 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		moveSeen();
 		return json({ ok: true });
 	}
-	if (b?.undoMany) return json({ undone: undoBatch(Number(b.undoMany)) });
+	if (b?.undoMany) {
+		const batch = Number(b.undoMany);
+		return claimed(() => undoBatch(batch, momentOf(b.at)));
+	}
 	if (b?.many) {
 		const rows = batchRows(b.many);
 		if (!rows) error(400, 'the rows to settle');
-		return json(await settleMany(rows, isRevealed(cookies)));
+		// The batch's own moment, which its UNDO names it by.
+		const at = Date.now();
+		return json({ ...(await settleMany(rows, isRevealed(cookies), at)), at });
 	}
-	if (b?.undo) return json({ undone: undoDecision(b.undo) });
+	if (b?.undo) {
+		const pair = b.undo;
+		return claimed(() => undoDecision(pair, 'at' in b ? momentOf(b.at) : undefined));
+	}
 	if (!b?.pair || !b.decision || !DECISIONS.includes(b.decision)) error(400, 'pair and decision');
 	let answer: Decided;
+	// The decision's own moment, which its UNDO names it by.
+	const at = Date.now();
 	try {
 		answer = await decide(
 			b.pair,
 			b.decision,
 			b.keep ?? null,
 			isRevealed(cookies),
-			Date.now(),
+			at,
 			b.moves === true
 		);
 	} catch (e) {
 		error(409, (e as Error).message);
 	}
-	return json({ ok: true, ...answer });
+	return json({ ok: true, ...answer, at });
 };

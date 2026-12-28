@@ -1,5 +1,7 @@
 import { seriesPage } from '$lib/server/series';
 import { isSourceMangaId, mangaKey, sourceOfMangaId, undoAdd } from '$lib/server/downloads';
+import { addClaimOf, addStands, addUndoStanding } from '$lib/server/engine/backend';
+import { RELINKED } from '$lib/server/season-links';
 import { browseSource } from '$lib/server/engine/browse';
 import { addedHere } from '$lib/server/engine/source-flags';
 import { seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
@@ -33,12 +35,13 @@ import type { Shelf } from '$lib/library/types';
  *   names it and drops the REVEAL tail.
  *
  * UNDO is the same on both, and asks only the band's own facts (the series'
- * id and key, through `addedHere`, and the preview it was added from), never
- * whether the source is found, so a band that was drawn can always be undone.
+ * id and key, through `addedHere`, the preview it was added from, and the
+ * ADD's claim, `claim`), never whether the source is found, so a band that was
+ * drawn can always be undone while it is that ADD's.
  */
 
 /** The band's own URL parameters: replaced by a later ADD, never part of another link. */
-export const ADDED_PARAMS = ['added', 'series', 'preview', 'queued', 'catalog'] as const;
+export const ADDED_PARAMS = ['added', 'series', 'preview', 'queued', 'catalog', 'claim'] as const;
 
 export type Added = { seriesId: number; hidByThisAdd: boolean };
 
@@ -59,8 +62,11 @@ export function addedLanding(
 	reveal: boolean,
 	params: Record<string, string>
 ): string {
+	// The ADD's claim, read in the request that added it (`addClaimOf`): the
+	// band's UNDO posts it back, and takes out only this ADD's series.
+	const claim = addClaimOf(added.seriesId);
 	if (reveal || seriesPage(added.seriesId, false))
-		return seriesWithOrigin(added.seriesId, origin, params);
+		return seriesWithOrigin(added.seriesId, origin, claim ? { ...params, claim } : params);
 	const source = sourceOfMangaId(mangaId);
 	// Asked after the ADD: `addToLibrary` forgets BROWSE's counts, so this is fresh.
 	const found = !!source && !!browseSource(source, false);
@@ -75,6 +81,7 @@ export function addedLanding(
 		kept.set('series', String(added.seriesId));
 		kept.set('preview', mangaId);
 		if (params.queued) kept.set('queued', params.queued);
+		if (claim) kept.set('claim', claim);
 		// The catalog the entry was found in, for the band's UNDO to hand back to
 		// the preview: recorded here, where the ADD still knows it, and
 		// only when there was one — a shared link's preview has no catalog behind
@@ -115,6 +122,17 @@ export type AddedBand = {
 	queued: string | null;
 	/** UNDO's own refusal: something of it is downloaded or read. */
 	touched: boolean;
+	/**
+	 * The ADD's claim, as the URL carries it, for UNDO to post back: null when
+	 * the URL has none (one built by hand), whose UNDO is refused.
+	 */
+	claim: string | null;
+	/**
+	 * UNDO's other refusal: the claim names no ADD of this series now (taken
+	 * out and ADDed again since, or none). Asked only while it is not
+	 * `touched`, as UNDO asks it: a landed chapter moves the claim too.
+	 */
+	relinked: boolean;
 	/** Whether the source is not found outside reveal now (BROWSE's band says so). */
 	sourceHidden: boolean;
 	/** The source's name, as this viewer may see it: null outside reveal when it is not found. */
@@ -134,6 +152,7 @@ export async function addedBand(
 	const s = await bandSeries(sourceId, p.get('series'), p.get('preview'));
 	if (!s) return null;
 	const queued = /^(\d+|down)$/.test(p.get('queued') ?? '') ? p.get('queued') : null;
+	const claim = p.get('claim');
 	// Outside reveal the band is a hidden source's, and hidden means not named;
 	// inside it the source is here, so the band says which one it is.
 	const outside = browseSource(s.source, false);
@@ -145,6 +164,8 @@ export async function addedBand(
 		video: kindFacts(s.kind).medium === 'video',
 		queued,
 		touched: s.touched,
+		claim,
+		relinked: !s.touched && !addStands(s.seriesId, claim),
 		sourceHidden: !outside,
 		sourceName: shown?.name ?? null
 	};
@@ -342,17 +363,22 @@ export const undoRefused = () => m.browse_undo_refused();
  * Where a refused UNDO lands when the page that drew the band can no longer
  * answer for it: BROWSE, which draws any band, with the band's own
  * parameters (the ADD's `catalog` among them) and the refusal's **code**,
- * which BROWSE's load turns back into the words (`refusedWords`). UNDO has one refusal: `undoAdd` is a local
- * DELETE, which never asks the engine.
+ * which BROWSE's load turns back into the words (`refusedWords`). UNDO has two
+ * refusals, each with its code: `409`, something of it is downloaded or read
+ * (`undoAdd` is a local DELETE, which never asks the engine), and `relinked`,
+ * its claim names no ADD of this series now (`message` is RELINKED's words).
+ * `undoAdded` asks touched first, so a downloaded series' landing is a `409`.
  */
-export function refusedLanding(form: FormData, queued: string | null): string {
+export function refusedLanding(form: FormData, queued: string | null, message?: string): string {
 	const p = new URLSearchParams({
 		added: 'hidden',
 		series: String(form.get('series') ?? ''),
 		preview: String(form.get('preview') ?? ''),
-		refused: '409'
+		refused: message === RELINKED ? 'relinked' : '409'
 	});
 	if (queued && /^(\d+|down)$/.test(queued)) p.set('queued', queued);
+	const claim = String(form.get('claim') ?? '');
+	if (claim) p.set('claim', claim);
 	// The ADD's catalog rides along, so the UNDO this band draws once the cause
 	// is gone (a reload asks again) hands the preview a ← that says BROWSE.
 	// Only a catalog of BROWSE's own: `afterUndo` reads no other.
@@ -363,7 +389,7 @@ export function refusedLanding(form: FormData, queued: string | null): string {
 
 /** A `refused` code in BROWSE's URL as the band's words, or null when there is none. */
 export function refusedWords(code: string | null): string | null {
-	return code === '409' ? undoRefused() : null;
+	return code === '409' ? undoRefused() : code === 'relinked' ? RELINKED : null;
 }
 
 /**
@@ -371,12 +397,17 @@ export function refusedWords(code: string | null): string | null {
  * does. Kept on a reload, "NO UNDO" would stay after its cause had gone,
  * although UNDO would succeed. So the load asks again:
  * a 409 is "something of it is downloaded or read now", which the band's own
- * `touched` is (the same query `undoAdd` refuses on). With no band drawn there
- * is no place for the words, and the code is the URL's alone.
+ * `touched` is (the same query `undoAdd` refuses on), and `relinked` is the
+ * claim naming no ADD of it now, which the band's own `relinked` is (the same
+ * compare UNDO refuses on). Touched wins, as UNDO asks it first: a series
+ * downloaded or read stands as that, whichever code the URL carries, since
+ * a landed chapter moves the claim too. With no band drawn there is no place
+ * for the words, and the code is the URL's alone.
  */
 export function standingRefusal(code: string | null, band: AddedBand | null): string | null {
-	const words = refusedWords(code);
-	return words && band?.touched ? words : null;
+	if (!refusedWords(code) || !band) return null;
+	if (band.touched) return undoRefused();
+	return code === 'relinked' && band.relinked ? RELINKED : null;
 }
 
 /**
@@ -384,7 +415,10 @@ export function standingRefusal(code: string | null, band: AddedBand | null): st
  * series page's UNDO does (`undoAdd`), while nothing of it is downloaded or
  * read, and the preview opens again. A band whose series is gone (UNDO twice,
  * a reload after UNDO, a stale URL) undoes nothing and lands the same: the id
- * alone is never trusted, since a later series may have been given it.
+ * alone is never trusted, since a later series may have been given it. One
+ * still here whose ADD is not the band's (`claim`: taken out and ADDed again
+ * since, in another tab, or an empty claim) is refused (RELINKED), and the
+ * newer series stays. Downloaded or read is asked first, and refused as that.
  */
 export async function undoAdded(
 	form: FormData,
@@ -394,7 +428,21 @@ export async function undoAdded(
 ): Promise<{ to: string } | { status: 409; message: string }> {
 	const preview = String(form.get('preview') ?? '');
 	const s = await bandSeries(sourceId, String(form.get('series') ?? ''), preview);
-	if (s && !(await undoAdd(s.seriesId))) return { status: 409, message: undoRefused() };
+	if (s) {
+		// Touched, then the claim (`addUndoStanding`), and `undoAdd`'s removal
+		// are one synchronous run: no await between them, and `undoAdd` reaches
+		// the engine's DELETE before its own first await, so nothing lands
+		// between. A landed chapter moves the claim: touched is asked first, so
+		// it is refused as downloaded, never as acted on again since. The
+		// band's form always posts the field (empty for a band URL with none,
+		// which is refused); a post without it at all, from a page before
+		// claims, is taken by the id and key alone, as it was.
+		const claim = form.get('claim');
+		const standing = claim === null ? 'ok' : addUndoStanding(s.seriesId, String(claim));
+		if (standing === 'touched') return { status: 409, message: undoRefused() };
+		if (standing === 'relinked') return { status: 409, message: RELINKED };
+		if (!(await undoAdd(s.seriesId))) return { status: 409, message: undoRefused() };
+	}
 	if (isSourceMangaId(preview))
 		return { to: afterUndo(preview, reveal, origin, String(form.get('catalog') ?? '')) };
 	return { to: sourceId ? `/browse/${sourceId}` : '/browse' };

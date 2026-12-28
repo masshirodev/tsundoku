@@ -42,7 +42,9 @@ const { currentSprite, spritePath } = await import('$lib/server/anime/sprites');
 const { chosenMarks, saveMark } = await import('$lib/server/anime/marks');
 const { appendSeasons, mergeSeasons, takeOutSeason, undoAppend } =
 	await import('$lib/server/books');
-const { readFacts } = await import('$lib/server/series-edit');
+const { readFacts, writeFacts } = await import('$lib/server/series-edit');
+const { RELINKED } = await import('$lib/server/season-links');
+const { tmdbNone } = await import('$lib/server/tmdb-links');
 import type { Kind } from '$lib/library/kinds';
 
 const db = getDb();
@@ -809,11 +811,12 @@ describe('what is refused, with nothing moved', () => {
 		expect(await back(a.id)).toBe(true);
 	});
 
-	it('a kind changed again since: the old UNDO is none', async () => {
+	it('a kind changed again since: the old UNDO is refused, and nothing moves', async () => {
 		const a = await series('anime', 'Twice Over', [1]);
 		await go(a.id, 'show');
 		db.prepare(`UPDATE series SET kind = 'anime' WHERE id = ?`).run(a.id);
-		expect(await back(a.id)).toBe(false);
+		await expect(ks.undoKindSwitch(a.id, library, db, 500)).rejects.toThrow(RELINKED);
+		await expect(back(a.id)).rejects.toThrow(RELINKED);
 	});
 });
 
@@ -934,5 +937,106 @@ describe('a highlight of it', () => {
 		expect(says()).toBe('show');
 		await back(f.id);
 		expect(says()).toBe('movie');
+	});
+});
+
+describe('UNDO takes back only its own switch: switched, linked or decided since, it is refused', () => {
+	const undo = (id: number, at: number) => ks.undoKindSwitch(id, library, db, at);
+	const where = (id: number) =>
+		db.prepare(`SELECT kind, path FROM series WHERE id = ?`).get(id) as {
+			kind: Kind;
+			path: string;
+		};
+
+	it('a LINK in its new catalogue since: refused, the link stands, and the files stay', async () => {
+		const a = await series('show', 'Linked Since', [1, 2]);
+		await go(a.id, 'anime');
+		const moved = where(a.id);
+		db.prepare(
+			`INSERT INTO series_season_links (series_id, season, part, anilist_id, via, title, linked_at) VALUES (?, 1, 1, 4, 'review', 'E', 600)`
+		).run(a.id);
+		await expect(undo(a.id, 500)).rejects.toThrow(RELINKED);
+		expect(where(a.id)).toEqual(moved);
+		expect(existsSync(moved.path)).toBe(true);
+		expect(
+			db.prepare(`SELECT COUNT(*) FROM series_season_links WHERE series_id = ?`).pluck().get(a.id)
+		).toBe(1);
+
+		const b = await series('show', 'Linked Whole', [1]);
+		await go(b.id, 'anime');
+		db.prepare(
+			`INSERT INTO series_links (series_id, anilist_id, mal_id, via, linked_at) VALUES (?, 21, 22, 'review', 600)`
+		).run(b.id);
+		await expect(undo(b.id, 500)).rejects.toThrow(RELINKED);
+		expect(where(b.id).kind).toBe('anime');
+	});
+
+	it('switched back and forth since (another tab): the first UNDO is refused, the last one’s is not', async () => {
+		const a = await series('anime', 'Back And Forth', [1]);
+		await go(a.id, 'show');
+		await ks.switchKind(a.id, 'anime', library, db, 501);
+		await ks.switchKind(a.id, 'show', library, db, 502);
+		await expect(undo(a.id, 500)).rejects.toThrow(RELINKED);
+		expect(where(a.id).kind).toBe('show');
+		expect(await undo(a.id, 502)).toBe(true);
+		expect(where(a.id).kind).toBe('anime');
+		expect(await undo(a.id, 502)).toBe(false);
+	});
+
+	it('its kind set again since, by another hand: refused', async () => {
+		const a = await series('anime', 'Set Again', [1]);
+		await go(a.id, 'show');
+		expect(readFacts(a.id)!.kind).toEqual({ is: 'show', set: 500, source: 'anime' });
+		const kind = (set: number, source: Kind) =>
+			writeFacts(a.id, { ...readFacts(a.id)!, kind: { is: 'show', set, source } }, db);
+		kind(600, 'anime');
+		await expect(undo(a.id, 500)).rejects.toThrow(RELINKED);
+		expect(where(a.id).kind).toBe('show');
+		kind(500, 'movie');
+		await expect(undo(a.id, 500)).rejects.toThrow(RELINKED);
+		// As the switch wrote it again: its own.
+		kind(500, 'anime');
+		expect(await undo(a.id, 500)).toBe(true);
+		expect(where(a.id).kind).toBe('anime');
+	});
+
+	it('what its new catalogue’s first search wrote is no act since: UNDO takes the switch back', async () => {
+		vi.stubEnv('TMDB_API_KEY', 'k');
+		const a = await series('anime', 'Searched After', [1]);
+		await go(a.id, 'show');
+		await ks.askCatalogue(a.id, db);
+		expect(
+			db.prepare(`SELECT COUNT(*) FROM tmdb_link_candidates WHERE series_id = ?`).pluck().get(a.id)
+		).toBe(1);
+		expect(
+			db.prepare(`SELECT decision FROM tmdb_link_searches WHERE series_id = ?`).pluck().get(a.id)
+		).toBeNull();
+		expect(await undo(a.id, 500)).toBe(true);
+		expect(where(a.id).kind).toBe('anime');
+
+		const b = await series('show', 'Searched Seasons', [1, 2]);
+		await go(b.id, 'anime');
+		await ks.askCatalogue(b.id, db);
+		expect(
+			db
+				.prepare(`SELECT COUNT(*) FROM season_link_candidates WHERE series_id = ?`)
+				.pluck()
+				.get(b.id)
+		).toBe(2);
+		expect(await undo(b.id, 500)).toBe(true);
+		expect(where(b.id).kind).toBe('show');
+	});
+
+	it('NONE OF THESE on TMDB since: refused, and the decision stands', async () => {
+		vi.stubEnv('TMDB_API_KEY', 'k');
+		const a = await series('anime', 'Decided Since', [1]);
+		await go(a.id, 'show');
+		await ks.askCatalogue(a.id, db);
+		tmdbNone(a.id, 600);
+		await expect(undo(a.id, 500)).rejects.toThrow(RELINKED);
+		expect(
+			db.prepare(`SELECT decision FROM tmdb_link_searches WHERE series_id = ?`).pluck().get(a.id)
+		).toBe('none');
+		expect(where(a.id).kind).toBe('show');
 	});
 });

@@ -203,12 +203,12 @@ describe('one series of a press', () => {
 });
 
 describe('the press as a whole', () => {
-	const added: { series: number; preview: string }[] = [];
+	const added: { series: number; preview: string; claim?: string }[] = [];
 	beforeAll(async () => {
 		for (const url of ['/w/1', '/w/2', '/w/3']) {
 			const preview = result(OPEN, url);
 			const a = await press.pressOne(preview, 'first', false);
-			if (a.status === 'added') added.push({ series: a.seriesId, preview });
+			if (a.status === 'added') added.push({ series: a.seriesId, preview, claim: a.claim });
 		}
 	});
 
@@ -262,6 +262,65 @@ describe('the press as a whole', () => {
 		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeDefined();
 	});
 
+	it('a series taken out and ADDed again since (another tab) is not the press’s: counted gone, and it stays', async () => {
+		const { undoAdd } = await import('$lib/server/downloads');
+		const preview = result(OPEN, '/w/again');
+		const a = await press.pressOne(preview, 'none', false);
+		if (a.status !== 'added') throw new Error('not added');
+		expect(a.claim).toMatch(/^\d+\.\d+$/);
+		expect(await undoAdd(a.seriesId)).toBe(true);
+		await new Promise((r) => setTimeout(r, 5));
+		const b = await press.pressOne(preview, 'none', false);
+		if (b.status !== 'added') throw new Error('not added');
+		// The same id, handed out again, and the same preview's key.
+		expect(b.seriesId).toBe(a.seriesId);
+		expect(b.claim).not.toBe(a.claim);
+		expect(await press.undoPress([{ series: a.seriesId, preview, claim: a.claim }])).toEqual({
+			out: 0,
+			stayed: 0,
+			gone: 1,
+			queuedOut: 0
+		});
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(b.seriesId)).toBeDefined();
+		// No claim at all is no ADD of the press's either.
+		expect(await press.undoPress([{ series: b.seriesId, preview }])).toMatchObject({
+			out: 0,
+			gone: 1
+		});
+		// Its own claim takes it out.
+		expect(await press.undoPress([{ series: b.seriesId, preview, claim: b.claim }])).toMatchObject({
+			out: 1,
+			gone: 0
+		});
+	});
+
+	it('a series a chapter landed in since the press is counted as staying, not as ADDed again since', async () => {
+		const preview = result(OPEN, '/w/landed');
+		const a = await press.pressOne(preview, 'none', false);
+		if (a.status !== 'added') throw new Error('not added');
+		// A download's attach, as import/write.ts writes it: the entry is
+		// available and arrived now, and the series with it, the chapter unread.
+		const landed = Date.now() + 60_000;
+		const one = `(SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1)`;
+		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE id = ${one}`).run(
+			a.seriesId
+		);
+		db.prepare(`UPDATE entries SET arrived_at = ? WHERE id = ${one}`).run(landed, a.seriesId);
+		db.prepare(
+			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+		).run({ now: landed, series: a.seriesId });
+		const { addClaimOf } = await import('$lib/server/engine/backend');
+		expect(addClaimOf(a.seriesId)).not.toBe(a.claim);
+		expect(await press.undoPress([{ series: a.seriesId, preview, claim: a.claim }])).toEqual({
+			out: 0,
+			stayed: 1,
+			gone: 0,
+			queuedOut: 0
+		});
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(a.seriesId)).toBeDefined();
+	});
+
 	it('reads a body, junk dropped and capped', () => {
 		const p = result(OPEN, '/w/1');
 		expect(
@@ -270,10 +329,16 @@ describe('the press as a whole', () => {
 					{ series: 3, preview: p },
 					{ series: 'x', preview: p },
 					{ series: 4, preview: 'nope' },
+					{ series: 5, preview: p, claim: '1.2' },
+					{ series: 6, preview: p, claim: 7 },
 					null
 				]
 			})
-		).toEqual([{ series: 3, preview: p }]);
+		).toEqual([
+			{ series: 3, preview: p },
+			{ series: 5, preview: p, claim: '1.2' },
+			{ series: 6, preview: p }
+		]);
 		expect(press.readPressSeries(null)).toEqual([]);
 		expect(
 			press.readPressSeries({

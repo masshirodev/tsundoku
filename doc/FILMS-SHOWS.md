@@ -277,7 +277,15 @@ the kind it is again. It is refused, with nothing moved, while a file is on its
 way, where the old folder's name was taken since, where a film would now have two
 episodes, and once its seasons were grouped. UNDO is remembered per series by the
 server process; a restart forgets it, and changing back still works, without the
-links. A kind changed again since has no UNDO of the first.
+links. A band whose UNDO is pressed after the restart says so,
+`THE KIND DIDN’T CHANGE` over `IT CAN’T BE UNDONE ANY MORE · NOTHING CHANGED`,
+instead of closing as if it were done. The band's UNDO posts the change's own moment,
+which the change answered (its claim, [`UNDO.md`](UNDO.md)), and is refused,
+`LINKED OR DECIDED AGAIN SINCE`, with nothing moved, once the series was changed
+since: its kind changed again or set by another hand, another tab's change back
+and forth, or a link or decision made in its new catalogue (an AniList or Ranobe
+link, a TMDB link, NONE OF THESE or UNLINK). What its new catalogue's first
+search wrote is no act since: those searches and candidates go with the UNDO.
 
 A `tvshow.nfo` is taken away only from a folder no episode is left in: it is how a
 scan finds them.
