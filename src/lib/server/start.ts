@@ -6,6 +6,7 @@ import { recordView } from './browsing.ts';
 import { previewIdOf } from './downloads.ts';
 import { browseList } from './engine/browse.ts';
 import { downloadsBackend } from './engine/run.ts';
+import { notOpdsSql } from './engine/queue.ts';
 import { edition } from './edition.ts';
 import { pruneUnsynced } from './pairing.ts';
 import {
@@ -58,9 +59,14 @@ export function startFacts(reveal: boolean): StartFacts {
 		// A record is written on the first chapter or episode opened, never by the preview alone.
 		records: series(`s.in_library = 0 AND s.origin_key IS NOT NULL`),
 		added: series(`s.in_library = 1 AND ${fromSource}`),
+		// A book kept offline from a server waits in the same queue (opds/keep.ts),
+		// but it is the reader's own library, not a chapter or an episode
+		// downloaded from a source, so it ticks nothing here: the queue's own
+		// screens leave it out the same way (doc/OPDS.md, "GET STARTED").
 		queued: n(
-			`SELECT COUNT(*) AS n FROM download_queue q JOIN series s ON s.id = q.series_id
-				JOIN roots r ON r.id = s.root_id WHERE 1${seen}`
+			`SELECT COUNT(*) AS n FROM download_queue q JOIN entries e ON e.id = q.entry_id
+				JOIN series s ON s.id = q.series_id JOIN roots r ON r.id = s.root_id
+				WHERE ${notOpdsSql('e', 's')}${seen}`
 		),
 		downloaded: n(
 			`SELECT (${entriesOf('engine_chapters', 't.downloaded_at IS NOT NULL')})
