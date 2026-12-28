@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
+import { lostAnswer } from '../src/lib/web/takeover';
 import { expect, test } from './fixtures';
 
 /**
@@ -272,6 +273,45 @@ test('a refused UNDO says why on its band, and the row still tells the truth', a
 	await band.getByRole('button', { name: 'UNDO' }).click();
 	await expect(band).toHaveCount(1);
 	await expect(band).not.toContainText('EACH KEEPS ITS OWN');
+	await expect(row.getByRole('button', { name: 'GROUP AS A WORK' })).toBeVisible();
+});
+
+test('an UNDO lost with the tab says it is not known on its band, never COULD NOT UNDO', async ({
+	page
+}) => {
+	await unfold(page, `${BASE}/series/${ids.groups}`);
+	const row = page.locator('[data-form="9202"]');
+	await row.getByRole('button', { name: 'GROUP AS A WORK' }).click();
+	const sheet = page.getByRole('dialog', { name: 'Group into a series' });
+	await sheet.getByRole('textbox').fill('Forms Unsure');
+	await sheet.getByRole('button', { name: 'CREATE WORK · 2 SERIES' }).click();
+	await expect(row).toContainText('IN THIS WORK · PART 2');
+	const band = page.locator('.band', { hasText: 'FORMS UNSURE' });
+	await expect(band).toBeVisible();
+	// The relay's answer to a form action lost with the tab that ran the server
+	// (takeover.ts). Self-hosted, the service worker leaves a POST alone, so
+	// page.route sees it, and the UNDO never reaches the server.
+	const lost = lostAnswer(
+		new Request('https://t.test/?/undoWork', {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' }
+		})
+	);
+	const body = await lost.text();
+	const isUndo = (u: URL) => u.pathname === '/' && u.search === '?/undoWork';
+	await page.route(
+		isUndo,
+		(r) => r.fulfill({ status: lost.status, contentType: 'application/json', body }),
+		{ times: 1 }
+	);
+	await band.getByRole('button', { name: 'UNDO' }).click();
+	await expect(band.locator('.detail')).toHaveText('NOT PUT BACK · THE WORKSTATION DID NOT ANSWER');
+	await expect(page.getByText('COULD NOT UNDO')).toHaveCount(0);
+	await expect(row).toContainText('IN THIS WORK · PART 2');
+	// The next UNDO reaches the server and ends the Work, as the cases after this expect.
+	await page.unroute(isUndo);
+	await band.getByRole('button', { name: 'UNDO' }).click();
+	await expect(band).toHaveCount(0);
 	await expect(row.getByRole('button', { name: 'GROUP AS A WORK' })).toBeVisible();
 });
 

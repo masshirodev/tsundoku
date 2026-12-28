@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { type Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
+import { lostAnswer } from '../src/lib/web/takeover';
 import { expect, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
 
@@ -381,6 +382,44 @@ test('GROUP’s UNDO that throws: the band stays, says nothing was put back, and
 	expect(inWork(ids[0])?.work_id).toBe(work);
 
 	// It answers again: the same UNDO ends the Work.
+	await page.unroute(isUndo);
+	await band.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(band).toHaveCount(0);
+	await expect.poll(() => ids.map((id) => inWork(id))).toEqual([undefined, undefined]);
+});
+
+test('GROUP’s UNDO lost with the tab: the band stays, says it is not known, and UNDO still works', async ({
+	page
+}) => {
+	const ids = [madeUp('Kite Hill Upper'), madeUp('Kite Hill Lower')];
+	await tick(page, 'Kite Hill', ['Kite Hill Upper', 'Kite Hill Lower']);
+	await createWork(page, 'Kite Run');
+	const band = workBand(page, 'KITE RUN');
+	await expect(band).toContainText('KITE RUN IS A WORK');
+	const work = inWork(ids[0])!.work_id;
+
+	// The relay's answer to a form action lost with the tab that ran the server
+	// (takeover.ts). Self-hosted, the service worker leaves a POST alone, so
+	// page.route sees it, and the UNDO never reaches the server.
+	const lost = lostAnswer(
+		new Request('https://t.test/?/undoWork', {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' }
+		})
+	);
+	const body = await lost.text();
+	const isUndo = (u: URL) => u.search === '?/undoWork';
+	await page.route(
+		isUndo,
+		(r) => r.fulfill({ status: lost.status, contentType: 'application/json', body }),
+		{ times: 1 }
+	);
+	await band.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(band.locator('.title')).toHaveText('NOT PUT BACK · THE WORKSTATION DID NOT ANSWER');
+	await expect(band.getByRole('button', { name: 'UNDO', exact: true })).toBeVisible();
+	expect(inWork(ids[0])?.work_id).toBe(work);
+
+	// The next UNDO reaches the server: it ends the Work.
 	await page.unroute(isUndo);
 	await band.getByRole('button', { name: 'UNDO', exact: true }).click();
 	await expect(band).toHaveCount(0);

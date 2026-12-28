@@ -2285,6 +2285,26 @@ KIND's CHANGE and a Work's UNDO. So do these:
   `?signin=unsure`, and SETTINGS' band names the service with `unsure` over
   `noAnswer`, never SIGN-IN FAILED.
 
+Each of these is held by a case that goes red with its check removed.
+`takenOver` reads only the answer's shape, so most are self-hosted e2e cases
+that answer the post with `lostAnswer(…)` through `page.route`, `{ times: 1 }`
+(the service worker leaves a self-hosted POST alone), and the post never
+reaches the server: the end page's + ADD TO LIBRARY
+(`tests/browse-player-preview.e2e.ts`), the series screen's shelf chips
+(`tests/series-add-shelf.e2e.ts`), KIND's CHANGE (`tests/film-screen.e2e.ts`)
+and a Work's UNDO (`tests/other-forms-flow.e2e.ts`), the search's UNDO
+(`tests/search-bulk-flow.e2e.ts`), the edit page's KIND
+(`tests/series-kind-flow.e2e.ts`) and SETTINGS' band
+(`tests/tracking-flow.e2e.ts`). There the words are the workstation's
+(`NOTHING CHANGED · THE WORKSTATION DID NOT ANSWER`); `tests/web/words.spec.ts`
+holds each edition's. UNHIDE, DELETE and the search's selection bar are lost in
+a tab by `web/tests/web-edition.e2e.ts`, whose posts go to its own service
+worker, out of `page.route`'s sight. The two scans and INSTALL are unit cases
+(`tests/web/folder.spec.ts`, `tests/web/cloud-page.spec.ts`,
+`tests/web/takeover.spec.ts`). UNDO THIS OPEN and the way back from a
+catalogue have none: their only e2e paths are the web suite's library open and
+a real catalogue's redirect.
+
 Anything else that was lost (a screen's data, an endpoint) is still answered
 503 with "the tab that ran the server closed; try again".
 

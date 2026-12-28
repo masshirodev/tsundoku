@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
+import { lostAnswer } from '../src/lib/web/takeover';
 import { expect, test } from './fixtures';
 
 /**
@@ -192,6 +193,43 @@ test('a film: one cell, no list, the collection and ABOUT on the stage', async (
 	// IN LIBRARY → opens the other part.
 	await rows.nth(1).click();
 	await expect(page).toHaveURL(new RegExp(`/series/${wakeId}`));
+});
+
+test('KIND: CHANGE lost with the tab: the band says it is not known, never that the kind didn’t change', async ({
+	page
+}) => {
+	// The relay's answer to a form action lost with the tab that ran the server
+	// (takeover.ts). Self-hosted, the service worker leaves a POST alone, so
+	// page.route sees it, and the move never reaches the server.
+	const lost = lostAnswer(
+		new Request('https://t.test/?/switchKind', {
+			method: 'POST',
+			headers: { 'x-sveltekit-action': 'true' }
+		})
+	);
+	const body = await lost.text();
+	await page.route(
+		(u) => u.search === '?/switchKind',
+		(r) => r.fulfill({ status: lost.status, contentType: 'application/json', body }),
+		{ times: 1 }
+	);
+	await page.goto(`${BASE}/series/${filmId}`);
+	const details = page.locator('.details-line').first();
+	if (await details.isVisible()) await details.click();
+	const kind = page.locator('.kind-row').first();
+	await expect(kind).toContainText('Movie');
+	await kind.getByRole('button', { name: 'CHANGE' }).click();
+	const sheet = page.getByRole('dialog', { name: /Kind/ });
+	await sheet.getByRole('button', { name: /SHOW/ }).first().click();
+	await sheet.getByRole('button', { name: /MAKE IT A SHOW/ }).click();
+	// Either branch's band, so a red names the words drawn.
+	const band = page.locator('.band').filter({ hasText: /NOTHING CHANGED|THE KIND DIDN’T CHANGE/ });
+	await expect(band).toBeVisible();
+	await expect(band.locator('.title')).toHaveText('NOTHING CHANGED');
+	await expect(band.locator('.detail')).toHaveText('THE WORKSTATION DID NOT ANSWER');
+	await expect(page.getByText('THE KIND DIDN’T CHANGE')).toHaveCount(0);
+	await expect(band.getByRole('button', { name: 'UNDO' })).toHaveCount(0);
+	await expect(page.locator('.kind-row').first()).toContainText('Movie');
 });
 
 test('KIND: CHANGE, the sheet says what a pick does, and the band says it was done', async ({
