@@ -466,7 +466,12 @@ or send anything there and never see a reading event or a save. A highlight
 pressed in such a tab can't be kept on the device, and it says so, as for any
 store that won't open. The upgrade keeps the store and every highlight
 waiting in it; an old tab's connection holds the upgrade only until its
-transaction ends.
+transaction ends. `tests/highlights-queue-flow.e2e.ts` pins all three: an
+older build's `open(…, 1)` refused with `VersionError` once this build has
+opened it, the database read at version 2 (from `indexedDB.databases()`,
+which opens nothing, so the reading cannot upgrade it itself), and a
+highlight an older build left at version 1 still in the store after that
+upgrade, then sent.
 
 **Each kind lists only its own.** The readers and `/highlights` draw what
 `waitingHighlights` lists, and a reading event waiting beside a highlight is
@@ -1100,6 +1105,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   while the device says it's online, a page another tab sent drawn kept in the
   tab that pressed it, and a tab reading another chapter, or whose own press
   answers after it moved on, that keeps that chapter's earlier highlights.
+  An older build: refused the outbox once this one has opened it, and its
+  highlight left at version 1 still waiting once the database reads version
+  2, then sent.
   Saves made offline: a rating and FAV sent on reconnection, by the next open
   after the app was closed, drawn again after a reload with PUT BACK and
   RETRY, refused and told once, and sent by a second tab; + SHELF and HIDE

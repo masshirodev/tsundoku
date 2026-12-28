@@ -155,6 +155,18 @@ const queued = (page: Page) =>
 			})
 	);
 
+/**
+ * The version the outbox's database is at, or null before anything made it.
+ * Read from the list of databases, which opens none: an open at a version
+ * would upgrade the database itself and hide an app that never did.
+ */
+const version = (page: Page) =>
+	page.evaluate(
+		async () =>
+			(await indexedDB.databases()).find((d) => d.name === 'tsundoku.highlights-queue')?.version ??
+			null
+	);
+
 function countAsks(page: Page) {
 	const asks: string[] = [];
 	page.on('request', (r) => {
@@ -283,6 +295,12 @@ test('highlights an older build left waiting survive the upgrade, and are sent',
 	await page.route(PAGES, (route) => route.abort());
 	await page.goto('/settings');
 	await expect.poll(async () => (await queued(page)).map((i) => i.key)).toEqual([`${entry}:6:`]);
+	// The listing above reads the store at whatever version it finds, so it
+	// passes at version 1 too, before or without this build's open. Only once
+	// this build has opened it at 2 does the store still holding the key show
+	// that the upgrade kept it.
+	await expect.poll(() => version(page)).toBe(2);
+	expect((await queued(page)).map((i) => i.key)).toEqual([`${entry}:6:`]);
 	expect(keptPages(entry)).not.toContain(6);
 	await page.unroute(PAGES);
 	await context.setOffline(true);
