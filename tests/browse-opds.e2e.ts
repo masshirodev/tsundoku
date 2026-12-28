@@ -13,8 +13,6 @@
  * spec yet (doc/OPDS.md, "What is not done").
  */
 import type { Locator, Page, Route } from '@playwright/test';
-import { createServer, request as askUpstream } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { expect, hydrated, test } from './fixtures';
 import { resetEngine } from './browse-world';
 import {
@@ -374,54 +372,6 @@ test('in the library: READ FROM the server, its rows read online, and KEEP OFFLI
 	await expect(page.locator('.entry', { hasText: 'ONLINE' })).toHaveCount(0);
 });
 
-/**
- * A stand-in in front of a fake server that holds every ranged request (a
- * book's download, piece by piece) until `release`, so a KEEP OFFLINE stays
- * running for as long as a case needs. The fake servers' hrefs are paths, so
- * everything asked through it stays on its address. Its port is the OS's.
- */
-async function holdingDownloads(target: OpdsServer) {
-	const up = new URL(target.url);
-	const held: (() => void)[] = [];
-	let holding = true;
-	const server = createServer((req, res) => {
-		const go = () => {
-			const ask = askUpstream(
-				{
-					host: up.hostname,
-					port: up.port,
-					method: req.method,
-					path: req.url,
-					headers: { ...req.headers, host: up.host }
-				},
-				(answer) => {
-					res.writeHead(answer.statusCode ?? 502, answer.headers);
-					answer.pipe(res);
-				}
-			);
-			ask.on('error', () => res.destroy());
-			req.pipe(ask);
-		};
-		if (holding && req.headers.range) held.push(go);
-		else go();
-	});
-	await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-	const { port } = server.address() as AddressInfo;
-	return {
-		host: `127.0.0.1:${port}`,
-		held: () => held.length,
-		release() {
-			holding = false;
-			for (const go of held.splice(0)) go();
-		},
-		close: () =>
-			new Promise<void>((r) => {
-				server.closeAllConnections();
-				server.close(() => r());
-			})
-	};
-}
-
 test.describe('a poll while KEEP OFFLINE runs', () => {
 	// The screen behind is held with `page.route`, which never sees what the
 	// service worker asks for.
@@ -430,10 +380,15 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 	test('in the library: KEEP OFFLINE’s poll never takes over ← or the system’s back on their way to a slow screen', async ({
 		page
 	}) => {
-		const proxy = await holdingDownloads(calibre);
+		// A Calibre-Web of the case's own that holds every ranged request (a
+		// book's download, piece by piece) until `release`, so KEEP OFFLINE stays
+		// running as long as the case needs. The file's own Calibre-Web is never
+		// held: the other cases download from it. Its own address also makes ADD
+		// A SERVER add a server no other case has.
+		const held = await startOpdsServer({ flavour: 'calibre', hold: true });
 		try {
 			await page.goto('/browse/server/add');
-			await page.getByLabel('ADDRESS').fill(`${proxy.host}/opds`);
+			await page.getByLabel('ADDRESS').fill(`${hostOf(held)}/opds`);
 			await page.getByRole('button', { name: 'CHECK →' }).click();
 			await page.getByLabel('NAME', { exact: true }).fill(OPDS_USER);
 			await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
@@ -454,7 +409,7 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 			await strip.getByRole('button', { name: 'KEEP OFFLINE' }).click();
 			// The first book's download is held: KEEP OFFLINE runs, and its strip asks again.
 			await expect(strip).toContainText('KEEPING BOOK 1 OF', { timeout: 15_000 });
-			await expect.poll(() => proxy.held(), { timeout: 15_000 }).toBeGreaterThan(0);
+			await expect.poll(() => held.held(), { timeout: 15_000 }).toBeGreaterThan(0);
 			const polled: number[] = [];
 			page.on('request', (r) => {
 				if (new URL(r.url()).pathname === `${seriesPath}/__data.json`) polled.push(Date.now());
@@ -499,8 +454,8 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 			await expect(strip).toHaveCount(0);
 		} finally {
 			await page.unrouteAll({ behavior: 'ignoreErrors' });
-			proxy.release();
-			await proxy.close();
+			held.release();
+			await held.close();
 		}
 	});
 });

@@ -14,9 +14,11 @@
  *   Kavita stream it page by page, as they stream every book).
  *
  * Every request is recorded, with its headers, so a spec can say what a
- * server was sent (an Authorization header, through the fetcher too).
+ * server was sent (an Authorization header, through the fetcher too). A
+ * server can be taken down (`setDown`), and one started with `hold` keeps
+ * every ranged request unanswered until `release()`.
  */
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { samplePage } from '../../src/lib/server/pages/sample.ts';
 import { zip } from '../../src/lib/server/zip-write.ts';
@@ -122,6 +124,11 @@ export type OpdsServer = {
 	requests: { method: string; url: string; headers: IncomingMessage['headers'] }[];
 	/** Make it stop answering (the server away from home) or answer again. */
 	setDown(down: boolean): void;
+	/** How many ranged requests the hold is keeping unanswered (`hold`). */
+	held(): number;
+	/** Answer every held request and stop holding: what comes next is answered at once. */
+	release(): void;
+	/** A server that holds (`hold`) closes every connection too, a held one's included, so a case's teardown never waits on it. */
 	close(): Promise<void>;
 };
 
@@ -131,14 +138,29 @@ export type OpdsServerOptions = {
 	auth?: boolean;
 	host?: string;
 	port?: number;
+	/**
+	 * Hold every request with a `Range` header (a book's download, piece by
+	 * piece) unanswered until `release()`, so a KEEP OFFLINE stays running for
+	 * as long as a case needs. A request with none (a feed, a sign-in, a cover,
+	 * a page) is answered as ever. Off unless asked; a case that holds starts a
+	 * server of its own, since a hold on a shared one would hold every other
+	 * case's download.
+	 */
+	hold?: boolean;
 };
 
 export async function startOpdsServer(o: OpdsServerOptions): Promise<OpdsServer> {
 	const requests: OpdsServer['requests'] = [];
 	let down = false;
+	let holding = o.hold ?? false;
+	const held: (() => void)[] = [];
 	const auth = o.auth ?? o.flavour !== 'kavita';
 	const server: Server = createServer((req, res) => {
 		requests.push({ method: req.method ?? 'GET', url: req.url ?? '/', headers: req.headers });
+		if (holding && req.headers.range) held.push(() => answer(req, res));
+		else answer(req, res);
+	});
+	function answer(req: IncomingMessage, res: ServerResponse): void {
 		if (down) {
 			req.socket.destroy();
 			return;
@@ -192,7 +214,7 @@ export async function startOpdsServer(o: OpdsServerOptions): Promise<OpdsServer>
 				req.headers.range
 			);
 		return handle('calibre', '/opds', m[1] ?? '/', url, send, req.headers.range);
-	});
+	}
 	await new Promise<void>((r) => server.listen(o.port ?? 0, o.host ?? '127.0.0.1', r));
 	const { port } = server.address() as AddressInfo;
 	const host = o.host ?? '127.0.0.1';
@@ -204,7 +226,18 @@ export async function startOpdsServer(o: OpdsServerOptions): Promise<OpdsServer>
 		url: base,
 		requests,
 		setDown: (d) => (down = d),
-		close: () => new Promise((r) => server.close(() => r()))
+		held: () => held.length,
+		release() {
+			holding = false;
+			for (const go of held.splice(0)) go();
+		},
+		close: () =>
+			new Promise((r) => {
+				// A held request's socket is still open, and close() would wait for it.
+				// Only a server that holds cuts its connections: the others close as ever.
+				if (o.hold) server.closeAllConnections();
+				server.close(() => r());
+			})
 	};
 }
 
