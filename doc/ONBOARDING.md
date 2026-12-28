@@ -20,7 +20,7 @@ Portuguese ([`I18N.md`](I18N.md)).
 | 04  | SET UP     | Read on your phone               | a device pairs, or a phone, tablet or TV has checked in (below)  | SETTINGS › 08 — DEVICES →                   |
 | 05  | FIRST READ | Find something to read           | a chapter or an episode is opened from a source (a record)       | the search, or a source's BROWSE →          |
 | 06  | FIRST READ | Add it to your library           | a series from a source is in the library (ADD, ADD AND DOWNLOAD) | the last record's preview, OPEN →           |
-| 07  | FIRST READ | Download chapters                | a chapter or an episode is queued or downloaded, of any series   | the series 06 added (or the newest), OPEN → |
+| 07  | FIRST READ | Download chapters                | a chapter or an episode is queued or downloaded (07, below)      | the series 06 added (or the newest), OPEN → |
 
 - **What's there decides, not a press** (`src/lib/server/start.ts`, a few
   COUNT(\*)s the layout asks on every page). The rules are pure,
@@ -41,6 +41,13 @@ Portuguese ([`I18N.md`](I18N.md)).
   in, once no request has carried it for 30 days (`pruneUnsynced`, run before
   the count); and a device unseen for 180 days (`FORGET_MS`, deleted at the
   next check-in).
+- **07, exactly**: `queued` counts the `download_queue` rows of a chapter, an
+  episode or a novel's chapter, of any series, and leaves out a book kept
+  offline from a server of the reader's own (KEEP OFFLINE, doc/OPDS.md), which
+  waits in the same queue: a server is the reader's library, not a source, and
+  the queue's own screens leave its books out the same way (`notOpdsSql`,
+  `src/lib/server/engine/queue.ts`). `downloaded` counts `engine_chapters`,
+  `novel_chapters` and `anime_episodes` only, so a kept book is out of it too.
 - **What ticks a step without a reload**. A step is ticked by what
   is there, and much of it arrives from elsewhere: a phone pairing, a
   download finishing, another tab. The list is the layout's load, which a

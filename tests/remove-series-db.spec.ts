@@ -175,6 +175,63 @@ describe('the paths that take a series out', () => {
 		expect(coverThere(id)).toBe(false);
 	});
 
+	it('DELETE of one book of several takes that book’s cover-folder files after the commit, and no one else’s', async () => {
+		const id = series(10, { path: '' });
+		const first = entry(id, 1, { file: '' });
+		const second = entry(id, 2, { file: '' });
+		makeEntryFiles(first);
+		makeEntryFiles(second);
+		// A book cover's prefix is `<entry>-`: another entry whose id starts with
+		// this one's digits keeps its own.
+		const neighbour = join(covers, 'books', `${first}0-x.webp`);
+		writeFileSync(neighbour, 'not this book’s');
+		const r = await deleteBook(id, first, true, T);
+		expect(r.seriesGone).toBe(false);
+		for (const f of entryFiles(first)) expect(existsSync(f)).toBe(false);
+		expect(existsSync(join(covers, 'pages', String(first)))).toBe(false);
+		for (const f of entryFiles(second)) expect(existsSync(f)).toBe(true);
+		expect(existsSync(neighbour)).toBe(true);
+		expect(coverThere(id)).toBe(true);
+	});
+
+	it('DELETE of a series’ last book takes that book’s cover-folder files with the series’ cover', async () => {
+		const id = series(10, { path: '' });
+		const e = entry(id, 1, { file: '' });
+		makeEntryFiles(e);
+		const r = await deleteBook(id, e, true, T);
+		expect(r.seriesGone).toBe(true);
+		expect(coverThere(id)).toBe(false);
+		for (const f of entryFiles(e)) expect(existsSync(f)).toBe(false);
+	});
+
+	it('DELETE of one book that rolls back keeps its row and its files', async () => {
+		const id = series(10, { path: '' });
+		const first = entry(id, 1, { file: '' });
+		entry(id, 2, { file: '' });
+		makeEntryFiles(first);
+		// A later step of the same transaction fails: the renumbering of the books left.
+		db.exec(`CREATE TEMP TRIGGER held BEFORE UPDATE OF position ON entries
+			BEGIN SELECT RAISE(ABORT, 'a later step failed'); END`);
+		try {
+			await expect(deleteBook(id, first, true, T)).rejects.toThrow('a later step failed');
+		} finally {
+			db.exec(`DROP TRIGGER held`);
+		}
+		expect(db.prepare(`SELECT 1 FROM entries WHERE id = ?`).get(first)).toBeTruthy();
+		for (const f of entryFiles(first)) expect(existsSync(f)).toBe(true);
+	});
+
+	it('keeps a book’s files whose id a new entry has taken before the drop', () => {
+		const id = series(10, { path: '' });
+		const e = entry(id, 1, { file: '' });
+		db.prepare(`DELETE FROM entries WHERE id = ?`).run(e);
+		// The id is taken again, and the new row makes its own files.
+		expect(entry(id, 1, { file: '', id: e })).toBe(e);
+		makeEntryFiles(e);
+		rs.dropLeftovers(db, { ...rs.noLeftovers(), entries: [e] });
+		for (const f of entryFiles(e)) expect(existsSync(f)).toBe(true);
+	});
+
 	it('DELETE of a series still takes its cover file', async () => {
 		const id = series(10, { path: '' });
 		entry(id, 1, { file: '' });

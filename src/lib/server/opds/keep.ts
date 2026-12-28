@@ -405,7 +405,14 @@ export function forgetKept(entryIds: number[], db = getDb()): number {
 			.get(id) as { file: string; path: string } | undefined;
 		if (!r) continue;
 		rmSync(join(r.path, r.file), { force: true });
-		db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ?`).run(id);
+		// Taken back out as if never kept: its arrival goes too, so a later KEEP
+		// OFFLINE writes a new one (the keep's COALESCE), seriesKeepState counts
+		// the book in KEEPING BOOK n OF m, and an unread book that arrives again
+		// is new on the library's card as any arrival is. A book kept again with
+		// nothing forgotten keeps its first arrival.
+		db.prepare(`UPDATE entries SET available = 0, file = '', arrived_at = NULL WHERE id = ?`).run(
+			id
+		);
 		said.delete(id);
 		n++;
 	}
