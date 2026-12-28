@@ -64,6 +64,7 @@
 		matches,
 		NO_FILTERS,
 		parseFilters,
+		publicScoreOf,
 		withFilters,
 		type FilterKind,
 		type Filters
@@ -1659,6 +1660,16 @@
 
 	/** A card's languages as codes: a folded book's, else its `language:` tag. */
 	const codesOf = (s: SeriesCard) => s.languages ?? (s.language ? [langCode(s.language)] : []);
+	/**
+	 * What the device filters a card on: its languages as codes, and on a device
+	 * shelf its public score from the load's `publicScores` (a Work tile's best
+	 * part shown), since a card carries none.
+	 */
+	const filterable = (s: GroupedCard) => ({
+		...s,
+		languages: codesOf(s),
+		publicScore: data.publicScores ? publicScoreOf(s, data.publicScores) : undefined
+	});
 
 	/**
 	 * CACHED is a device shelf: only the tablet knows what it holds, so the
@@ -1671,9 +1682,7 @@
 	// A series whose HIDE waits on the device is off it already (`notHiding`).
 	const shown = $derived(
 		notHiding(
-			deviceShelf
-				? cachedSeries.filter((s) => matches({ ...s, languages: codesOf(s) }, data.filters))
-				: series
+			deviceShelf ? cachedSeries.filter((s) => matches(filterable(s), data.filters)) : series
 		)
 	);
 
@@ -1732,7 +1741,7 @@
 	const bandCounts = $derived.by(() => {
 		if (!deviceShelf) return data.kindBand;
 		const loose = { ...data.filters, kind: null };
-		const here = cachedSeries.filter((s) => matches({ ...s, languages: codesOf(s) }, loose));
+		const here = cachedSeries.filter((s) => matches(filterable(s), loose));
 		const kinds: Partial<Record<FilterKind, number>> = {};
 		for (const s of here) {
 			const k = s.kind as FilterKind;
@@ -2220,6 +2229,7 @@
 							countKind={false}
 							reveal={data.reveal}
 							following={data.following}
+							scored={data.scored}
 							title={upper(shelfName)}
 							count={nFilters ? outOf : num(shelfSize)}
 							href={filterHref}
@@ -2868,6 +2878,7 @@
 							countKind={false}
 							reveal={data.reveal}
 							following={data.following}
+							scored={data.scored}
 							title={upper(shelfName)}
 							count={nFilters ? outOf : num(shelfSize)}
 							href={filterHref}

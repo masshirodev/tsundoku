@@ -12,6 +12,7 @@ import {
 	collectionExists,
 	continueReading,
 	anyFollowed,
+	anyPublicScore,
 	countListed,
 	countTiles,
 	createCollection,
@@ -19,6 +20,7 @@ import {
 	kindCounts,
 	languagesOn,
 	listTiles,
+	publicScores,
 	setFavourite,
 	setInCollection,
 	setRating
@@ -231,6 +233,11 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 		toLinkPublic,
 		// FOLLOWED is a filter while something the viewer can see is followed (doc/DOWNLOADS.md).
 		following: anyFollowed(reveal),
+		// PUBLIC SCORE likewise, while something the viewer can see has a score (doc/FILTERS.md).
+		scored: anyPublicScore(reveal),
+		// CACHED and KEPT narrow their unfiltered cards on the device, and a card carries
+		// no score: those shelves carry every visible one, by series, for `?public=`.
+		publicScores: onDevice ? publicScores(reveal) : null,
 		libraryRoot: libraryRoot(),
 		// IMPORT LOG under MORE says when the last backup came in.
 		lastImportAt: last?.at ?? null,

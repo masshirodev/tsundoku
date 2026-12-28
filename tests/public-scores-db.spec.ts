@@ -18,6 +18,7 @@ const { setSetting } = await import('$lib/server/settings');
 const { SORTS, parseSort } = await import('$lib/library/labels');
 const { anilistScoreWords, PUBLIC_STALE_MS } = await import('$lib/library/catalogue');
 const { tmdbScoreWords } = await import('$lib/library/tmdb');
+const { NO_FILTERS } = await import('$lib/library/filters');
 import type { Kind } from '$lib/library/types';
 
 /**
@@ -481,6 +482,22 @@ describe('PUBLIC SCORE, the order', () => {
 		// A part hidden here moves nothing: the Work stands where the part shown does.
 		db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(low);
 		expect(tiles().slice(1)).toEqual(['Show', 'Film', 'Mean', 'A none', 'B none']);
+	});
+
+	it('reads TMDB at the tenth it is drawn at: two films drawn alike tie, A–Z either way', async () => {
+		const [b, a, below] = [add('B film', 'movie'), add('A film', 'movie'), add('C film', 'movie')];
+		// 7.04 and 6.96 are both drawn TMDB 7.0; 6.94 is drawn 6.9.
+		votes = { 1: [7.04, 10], 2: [6.96, 10], 3: [6.94, 10] };
+		await films.tmdbLink(b, 1, 'review', NOW);
+		await films.tmdbLink(a, 2, 'review', NOW);
+		await films.tmdbLink(below, 3, 'review', NOW);
+		expect(tmdbScoreWords(films.tmdbFacts(a))).toMatch(/^TMDB 7\.0 /);
+		expect(tmdbScoreWords(films.tmdbFacts(b))).toMatch(/^TMDB 7\.0 /);
+		expect(order('desc')).toEqual(['A film', 'B film', 'C film']);
+		expect(order('asc')).toEqual(['C film', 'A film', 'B film']);
+		// The filter reads the same value: both pass AT LEAST 70, the third does not.
+		const at70 = lib.listSeries({ reveal: false, filters: { ...NO_FILTERS, publicMin: 70 } });
+		expect(at70.map((c) => c.title).sort()).toEqual(['A film', 'B film']);
 	});
 
 	it('is in the menu, and a saved order nobody knows still opens the library', () => {

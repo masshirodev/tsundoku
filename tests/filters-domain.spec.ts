@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	activeCount,
 	filterParams,
+	FILTER_PARAMS,
 	filterRows,
 	filterWords,
 	isOneOff,
@@ -13,6 +14,8 @@ import {
 	NO_FILTERS,
 	parseDay,
 	parseFilters,
+	PUBLIC_STEPS,
+	publicScoreOf,
 	withFilters,
 	FILTER_KINDS,
 	type Filters
@@ -374,5 +377,129 @@ describe('KIND (one kind inside any shelf: TO READ’s manga)', () => {
 			(r) => r.key === 'kind'
 		)!;
 		expect(row.choices.map((c) => c.label)).toEqual(['ANY', 'MANGA', 'DOUJINS']);
+	});
+});
+
+describe('PUBLIC SCORE (what AniList’s and TMDB’s users give it)', () => {
+	const card = { rating: 0, favourite: false, hidden: false, addedAt: 0 };
+
+	it('is read as one of its four steps, and anything else is simply not a filter', () => {
+		for (const n of PUBLIC_STEPS)
+			expect(parseFilters(q(`public=${n}`), false)).toEqual(f({ publicMin: n }));
+		for (const raw of ['0', '75', '101', 'x', '', '070', '70.0', '100'])
+			expect(parseFilters(q(`public=${raw}`), false).publicMin).toBeNull();
+		expect(PUBLIC_STEPS).toEqual([60, 70, 80, 90]);
+	});
+
+	it('is counted, named on each scale apart, and written right after the rating', () => {
+		const on = f({ publicMin: 70 });
+		expect(activeCount(on)).toBe(1);
+		expect(activeCount(f({ publicMin: 70, min: 8, fav: 1 }))).toBe(3);
+		// Never one number for both: AniList's percent and TMDB's tenths, each named.
+		expect(filterWords(on)).toEqual(['ANILIST 70%+ · TMDB 7+']);
+		expect(filterWords(f({ min: 8, publicMin: 90, fav: 0 }))).toEqual([
+			'RATED 4+',
+			'ANILIST 90%+ · TMDB 9+',
+			'NOT FAV'
+		]);
+		expect(filterParams(f({ fav: 1, publicMin: 80, min: 6 }))).toEqual([
+			['min', '6'],
+			['public', '80'],
+			['fav', '1']
+		]);
+	});
+
+	it('round-trips through a link, and CLEAR drops it with the rest', () => {
+		const next = withFilters(q('shelf=all&sort=public&dir=desc'), f({ publicMin: 80 }));
+		expect(next.toString()).toBe('shelf=all&sort=public&dir=desc&public=80');
+		expect(parseFilters(next, false)).toEqual(f({ publicMin: 80 }));
+		expect(withFilters(q('shelf=all&public=80&sort=public'), NO_FILTERS).toString()).toBe(
+			'shelf=all&sort=public'
+		);
+		// What CLEAR ALL drops, and what the shelves' tabs carry (`shelfHref`).
+		expect(FILTER_PARAMS).toContain('public');
+	});
+
+	it('reaches the shelves’ tabs and the next page by itself', async () => {
+		const { shelfHref } = await import('$lib/library/links');
+		const { pageQuery } = await import('$lib/library/paging');
+		expect(shelfHref(new URL('https://x/?shelf=all&public=90&sort=public'), 'c:4')).toBe(
+			'/?shelf=c%3A4&sort=public&public=90'
+		);
+		const next = new URLSearchParams(
+			pageQuery({
+				shelf: 'all',
+				tag: null,
+				sort: 'public',
+				filters: f({ publicMin: 60 }),
+				offset: 60,
+				limit: 60
+			})
+		);
+		expect(next.get('public')).toBe('60');
+		expect(parseFilters(next, false).publicMin).toBe(60);
+	});
+
+	it('is offered only while something has a score, or while it is on', () => {
+		const keys = (fs: Filters, scored?: boolean) =>
+			filterRows(fs, [], false, false, true, [], { kind: false, form: true, public: scored }).map(
+				(r) => r.key
+			);
+		expect(keys(NO_FILTERS)).not.toContain('public');
+		expect(keys(NO_FILTERS, false)).not.toContain('public');
+		// A person's page passes no offer: no row.
+		expect(filterRows(NO_FILTERS, [], false).map((r) => r.key)).not.toContain('public');
+		expect(keys(NO_FILTERS, true)).toEqual([
+			'rating',
+			'public',
+			'fav',
+			'form',
+			'added',
+			'dl',
+			'progress'
+		]);
+		expect(keys(f({ publicMin: 60 }))).toContain('public');
+		const row = (fs: Filters) =>
+			filterRows(fs, [], false, false, true, [], { public: true }).find((r) => r.key === 'public')!;
+		expect(row(NO_FILTERS).label).toBe('PUBLIC SCORE');
+		expect(row(NO_FILTERS).choices.map((c) => [c.label, c.on])).toEqual([
+			['ANY', true],
+			['60% · 6', false],
+			['70% · 7', false],
+			['80% · 8', false],
+			['90% · 9', false]
+		]);
+		expect(row(NO_FILTERS).choices.map((c) => c.to.publicMin)).toEqual([null, 60, 70, 80, 90]);
+		// A cell keeps every other filter, and exactly one is lit.
+		const lit = row(f({ publicMin: 80, fav: 1 }));
+		expect(lit.choices.map((c) => c.on)).toEqual([false, false, false, true, false]);
+		expect(lit.choices.every((c) => c.to.fav === 1)).toBe(true);
+	});
+
+	it('on the device: unasked when the card can’t say, no score fails, the step itself passes', () => {
+		const on = f({ publicMin: 70 });
+		// A person's page: its cards carry no score, and the filter isn't asked.
+		expect(matches(card, on)).toBe(true);
+		expect(matches({ ...card, publicScore: null }, on)).toBe(false);
+		expect(matches({ ...card, publicScore: 69 }, on)).toBe(false);
+		expect(matches({ ...card, publicScore: 70 }, on)).toBe(true);
+		expect(matches({ ...card, publicScore: 96.5 }, on)).toBe(true);
+		// Off, a card with no score is as good as any.
+		expect(matches({ ...card, publicScore: null }, NO_FILTERS)).toBe(true);
+	});
+
+	it('gives a series card its own score, and a Work tile the best of its parts shown', () => {
+		const scores = { 1: 84, 2: 61, 4: 90 };
+		expect(publicScoreOf({ id: 1 }, scores)).toBe(84);
+		expect(publicScoreOf({ id: 3 }, scores)).toBeNull();
+		const work = (face: number, parts: number[]) => ({
+			id: face,
+			tile: { parts: parts.map((seriesId) => ({ seriesId })) }
+		});
+		// The face is the part CONTINUE would open, not the best: the best decides.
+		expect(publicScoreOf(work(2, [2, 4, 3]), scores)).toBe(90);
+		expect(publicScoreOf(work(3, [3, 5]), scores)).toBeNull();
+		// A part the viewer can't see is in neither the tile nor the scores.
+		expect(publicScoreOf(work(2, [2]), scores)).toBe(61);
 	});
 });

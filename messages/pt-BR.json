@@ -6911,6 +6911,8 @@
 	"library_f_series": "SÉRIES",
 	"library_f_oneoff": "AVULSOS",
 	"library_f_rated": "NOTA {min}",
+	"library_f_public": "ANILIST {anilist}+ · TMDB {tmdb}+",
+	"library_f_public_step": "{anilist} · {tmdb}",
 	"library_f_since": "DESDE {date}",
 	"library_rating_range": "a nota precisa ser de 0 a 10",
 	"library_nothing_selected": "nada selecionado",
