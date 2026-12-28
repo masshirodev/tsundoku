@@ -1,7 +1,8 @@
 import { basename } from './fspath.ts';
 import { getDb } from './db.ts';
 import { HIDDEN_SQL } from './visibility.ts';
-import { IN_LINK_REVIEW } from './catalogue.ts';
+import { IN_LINK_REVIEW, type SearchClaim } from './catalogue.ts';
+import { RELINKED, SeasonUndoRefused } from './season-links.ts';
 import {
 	ELIGIBLE_NOVEL_SQL,
 	ELIGIBLE_SQL,
@@ -409,16 +410,33 @@ export function linkMany(seriesIds: number[], work: string, now = Date.now()): n
 }
 
 /**
- * UNDO a LINK: the link goes, with no decision, and the siblings lose the
- * work as a candidate it gave them. Returns false when it wasn't a review's.
+ * What a LINK's or LINK N MORE's UNDO claims (doc/UNDO.md): the work it linked
+ * and the `linked_at` it wrote, which its answer gave the page.
  */
-export function undoLink(seriesId: number): boolean {
+export type RanobeLinkClaim = { work: string; linkedAt: number };
+
+/** A claim read from a request body; anything else is none, which UNDO refuses. */
+export function parseRanobeLinkClaim(raw: unknown): RanobeLinkClaim | null {
+	const c = raw as Partial<RanobeLinkClaim> | null;
+	return c && typeof c.work === 'string' && c.work && Number.isSafeInteger(c.linkedAt)
+		? { work: c.work, linkedAt: c.linkedAt! }
+		: null;
+}
+
+/**
+ * UNDO a LINK: the link goes, with no decision, and the siblings lose the
+ * work as a candidate it gave them.
+ *
+ * Only the link `claim` names: the work and `linked_at` the LINK wrote, made by
+ * the review or a paste. A link made since (another tab's LINK, a pass's
+ * relink, which writes `via = 'lookup'` and its own moment), or an UNDO with
+ * no claim, is refused (`SeasonUndoRefused`, `RELINKED`) and stands, with its
+ * siblings' candidates. No link at all is nothing to take back (false). The
+ * compare, the unlink and the siblings' cleanup are one transaction, and the
+ * cleanup is the claim's work's, never a newer link's.
+ */
+export function undoLink(seriesId: number, claim: RanobeLinkClaim | null): boolean {
 	const db = getDb();
-	const l = db.prepare(`SELECT work, via FROM ranobe_links WHERE series_id = ?`).get(seriesId) as
-		{ work: string; via: string } | undefined;
-	if (!l || (l.via !== 'review' && l.via !== 'pasted')) return false;
-	unlinkSeries(seriesId, Date.now(), false);
-	const sibs = siblingsOf(seriesId);
 	const get = db.prepare(
 		`SELECT data FROM ranobe_candidates WHERE series_id = ? AND work = ? AND rank = -1`
 	);
@@ -428,21 +446,61 @@ export function undoLink(seriesId: number): boolean {
 	const restore = db.prepare(
 		`UPDATE ranobe_candidates SET rank = ?, data = ? WHERE series_id = ? AND work = ?`
 	);
-	db.transaction(() => {
-		for (const s of sibs) {
-			const row = get.get(s.seriesId, l.work) as { data: string } | undefined;
+	return db.transaction((): boolean => {
+		const l = db
+			.prepare(`SELECT work, via, linked_at FROM ranobe_links WHERE series_id = ?`)
+			.get(seriesId) as { work: string; via: string; linked_at: number } | undefined;
+		if (!l) return false;
+		if (
+			!claim ||
+			l.work !== claim.work ||
+			l.linked_at !== claim.linkedAt ||
+			(l.via !== 'review' && l.via !== 'pasted')
+		)
+			throw new SeasonUndoRefused(RELINKED);
+		unlinkSeries(seriesId, Date.now(), false);
+		for (const s of siblingsOf(seriesId)) {
+			const row = get.get(s.seriesId, claim.work) as { data: string } | undefined;
 			if (!row) continue;
 			const was = (JSON.parse(row.data) as { was?: { rank: number; data: string } | null }).was;
-			if (was) restore.run(was.rank, was.data, s.seriesId, l.work);
-			else drop.run(s.seriesId, l.work);
+			if (was) restore.run(was.rank, was.data, s.seriesId, claim.work);
+			else drop.run(s.seriesId, claim.work);
 		}
+		return true;
 	})();
-	return true;
 }
 
-/** UNDO of LINK N MORE: each linked series back to waiting. */
-export function undoMany(seriesIds: number[]): void {
-	for (const id of seriesIds) unlinkSeries(id, Date.now(), false);
+/**
+ * UNDO of LINK N MORE: each linked series back to waiting, and only those
+ * still linked as LINK N MORE left them (`claim`: its work and its one
+ * `linked_at`). One linked again since is kept, linked as it is now; one with
+ * no link any more is neither. Refused (`RELINKED`) when none could be taken
+ * back and some were kept.
+ */
+export function undoMany(
+	seriesIds: number[],
+	claim: RanobeLinkClaim | null
+): { undone: number[]; kept: number[] } {
+	const db = getDb();
+	return db.transaction(() => {
+		const undone: number[] = [];
+		const kept: number[] = [];
+		const read = db.prepare(`SELECT work, linked_at FROM ranobe_links WHERE series_id = ?`);
+		for (const id of seriesIds) {
+			const l = read.get(id) as { work: string; linked_at: number } | undefined;
+			if (!l) continue;
+			if (claim && l.work === claim.work && l.linked_at === claim.linkedAt) {
+				// What `unlinkSeries` does with no decision, on the rows the claim names.
+				db.prepare(
+					`DELETE FROM ranobe_links WHERE series_id = ? AND work = ? AND linked_at = ?`
+				).run(id, claim.work, claim.linkedAt);
+				db.prepare(`UPDATE entries SET ranobe_unit = NULL WHERE series_id = ?`).run(id);
+				undone.push(id);
+			} else kept.push(id);
+		}
+		if (!undone.length && kept.length) throw new SeasonUndoRefused(RELINKED);
+		return { undone, kept };
+	})();
 }
 
 /** NOT ON RANOBE / NONE OF THESE: not asked again. Its reads stay here. */
@@ -455,12 +513,31 @@ export function notOnRanobe(seriesId: number, now = Date.now()): void {
 		.run(seriesId, now);
 }
 
-export function undoNone(seriesId: number): boolean {
-	return (
-		getDb()
-			.prepare(`DELETE FROM ranobe_decisions WHERE series_id = ? AND decision = 'none'`)
-			.run(seriesId).changes > 0
-	);
+/**
+ * UNDO of NOT ON RANOBE: the decision goes, only the one `at` names (the
+ * moment NOT ON RANOBE wrote, which its answer gave the page). Decided again
+ * since (another NOT ON RANOBE, an UNLINK), or linked since (a LINK deletes
+ * the decision), is refused (`SeasonUndoRefused`, `RELINKED`) and stands. No
+ * decision and no link is nothing to take back (false).
+ */
+export function undoNone(seriesId: number, at: number | null): boolean {
+	const db = getDb();
+	return db.transaction((): boolean => {
+		if (
+			at !== null &&
+			db
+				.prepare(
+					`DELETE FROM ranobe_decisions WHERE series_id = ? AND decision = 'none' AND at = ?`
+				)
+				.run(seriesId, at).changes > 0
+		)
+			return true;
+		const since =
+			db.prepare(`SELECT 1 FROM ranobe_decisions WHERE series_id = ?`).get(seriesId) ??
+			db.prepare(`SELECT 1 FROM ranobe_links WHERE series_id = ?`).get(seriesId);
+		if (since) throw new SeasonUndoRefused(RELINKED);
+		return false;
+	})();
 }
 
 /** SKIP: to the back of the queue. */
@@ -470,7 +547,14 @@ export function skip(seriesId: number, now = Date.now()): void {
 		.run(now, seriesId);
 }
 
+/**
+ * What a SEARCH AGAIN replaced, so its UNDO can put it back: one per series,
+ * this process only, replaced by the next SEARCH AGAIN, which keeps it
+ * bounded. `claim` is the search's own: the `searched_at` it wrote, or the
+ * query it queued.
+ */
 type Before = {
+	claim: SearchClaim;
 	search: {
 		query: string;
 		searched_at: number | null;
@@ -491,7 +575,7 @@ export async function searchAgain(
 	now = Date.now()
 ): Promise<{ outcome: 'found'; found: number } | { outcome: 'queued' }> {
 	const db = getDb();
-	before.set(seriesId, {
+	const was: Omit<Before, 'claim'> = {
 		search:
 			(db
 				.prepare(
@@ -501,9 +585,11 @@ export async function searchAgain(
 		candidates: db
 			.prepare(`SELECT work, rank, data FROM ranobe_candidates WHERE series_id = ?`)
 			.all(seriesId) as Before['candidates']
-	});
+	};
 	try {
-		return { outcome: 'found', found: await searchOne(seriesId, query, now) };
+		const found = await searchOne(seriesId, query, now);
+		before.set(seriesId, { ...was, claim: { searchedAt: now } });
+		return { outcome: 'found', found };
 	} catch (e) {
 		const { Unreachable } = await import('./catalogue.ts');
 		if (!(e instanceof Unreachable)) throw e;
@@ -511,27 +597,75 @@ export async function searchAgain(
 			`INSERT INTO ranobe_searches (series_id, query, searched_at, found) VALUES (?, ?, NULL, 0)
 			ON CONFLICT (series_id) DO UPDATE SET query = excluded.query, searched_at = NULL`
 		).run(seriesId, query.trim());
+		before.set(seriesId, { ...was, claim: { queued: query.trim() } });
 		return { outcome: 'queued' };
 	}
 }
 
-export function undoSearch(seriesId: number): void {
+/**
+ * UNDO of SEARCH AGAIN: the search row and the candidates it replaced come
+ * back, only while the journal's entry and the live `ranobe_searches` row are
+ * both the search `claim` names. Another SEARCH AGAIN since replaced the
+ * entry; a pass's search (`searchNovels`) rewrote the row without it: either
+ * is refused (`SeasonUndoRefused`, `RELINKED`). No entry (undone already, or
+ * a restart forgot it) is nothing to take back (false).
+ *
+ * Only the search's own candidates (rank 0 up) are taken and put back: a
+ * work a sibling's LINK put first since (rank -1, `linkFromReview`) stays,
+ * as a search itself keeps it, and what that LINK's UNDO puts back under it
+ * becomes what this search had replaced.
+ */
+export function undoSearch(seriesId: number, claim: SearchClaim | null): boolean {
 	const db = getDb();
 	const b = before.get(seriesId);
-	if (!b) return;
-	db.transaction(() => {
-		db.prepare(`DELETE FROM ranobe_candidates WHERE series_id = ?`).run(seriesId);
+	if (!b) return false;
+	return db.transaction((): boolean => {
+		const live = db
+			.prepare(`SELECT query, searched_at FROM ranobe_searches WHERE series_id = ?`)
+			.get(seriesId) as { query: string; searched_at: number | null } | undefined;
+		const holds =
+			!!claim &&
+			!!live &&
+			('searchedAt' in claim
+				? 'searchedAt' in b.claim &&
+					b.claim.searchedAt === claim.searchedAt &&
+					live.searched_at === claim.searchedAt
+				: 'queued' in b.claim &&
+					b.claim.queued === claim.queued &&
+					live.searched_at === null &&
+					live.query === claim.queued);
+		if (!holds) throw new SeasonUndoRefused(RELINKED);
+		db.prepare(`DELETE FROM ranobe_candidates WHERE series_id = ? AND rank >= 0`).run(seriesId);
 		db.prepare(`DELETE FROM ranobe_searches WHERE series_id = ?`).run(seriesId);
 		if (b.search)
 			db.prepare(
 				`INSERT INTO ranobe_searches (series_id, query, searched_at, found, skipped_at) VALUES (?, ?, ?, ?, ?)`
 			).run(seriesId, b.search.query, b.search.searched_at, b.search.found, b.search.skipped_at);
-		const put = db.prepare(
-			`INSERT INTO ranobe_candidates (series_id, work, rank, data) VALUES (?, ?, ?, ?)`
+		// A work a sibling's LINK put first since keeps its row, and its own UNDO
+		// puts back what it holds underneath (`was`): that is now what this
+		// search had replaced, not what this search found.
+		const had = new Map(b.candidates.map((c) => [c.work, c]));
+		const firsts = db
+			.prepare(`SELECT work, data FROM ranobe_candidates WHERE series_id = ? AND rank = -1`)
+			.all(seriesId) as { work: string; data: string }[];
+		const rewas = db.prepare(
+			`UPDATE ranobe_candidates SET data = ? WHERE series_id = ? AND work = ? AND rank = -1`
 		);
-		for (const c of b.candidates) put.run(seriesId, c.work, c.rank, c.data);
+		for (const f of firsts) {
+			const h = had.get(f.work);
+			if (h && h.rank < 0) continue;
+			const data = JSON.parse(f.data) as Record<string, unknown>;
+			data.was = h ? { rank: h.rank, data: h.data } : null;
+			rewas.run(JSON.stringify(data), seriesId, f.work);
+		}
+		const put = db.prepare(
+			`INSERT INTO ranobe_candidates (series_id, work, rank, data) VALUES (?, ?, ?, ?)
+			ON CONFLICT (series_id, work) DO NOTHING`
+		);
+		for (const c of b.candidates) if (c.rank >= 0) put.run(seriesId, c.work, c.rank, c.data);
+		before.delete(seriesId);
+		return true;
 	})();
-	before.delete(seriesId);
 }
 
 // ---- the series screen ----------------------------------------------------------------------

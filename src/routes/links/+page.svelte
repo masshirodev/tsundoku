@@ -408,14 +408,33 @@
 		// was there to take, a journal a restart forgot among them. Nothing
 		// changed, so the page stays as it is, and the band says so instead
 		// of drawing an UNDO that did not happen.
-		const answer = (await r.json().catch(() => null)) as { ok?: boolean } | null;
+		const answer = (await r.json().catch(() => null)) as {
+			ok?: boolean;
+			undone?: number[];
+			kept?: number[];
+		} | null;
 		if (answer?.ok === false) {
 			busy = false;
 			undo = null;
 			failed = m.links_nothing_undone();
 			return;
 		}
-		await undone(u);
+		// LINK N MORE's UNDO takes back only the siblings still linked as it
+		// left them: one linked again since (another tab, a pass) stays linked,
+		// so it does not come back to the queue.
+		const kept = new Set((answer?.kept ?? []).map((id) => `${u.undo!.service}:${id}`));
+		await undone(
+			kept.size
+				? {
+						...u,
+						before: {
+							queue: u.before.queue.filter((k) => !kept.has(k)),
+							done: u.before.done + kept.size
+						},
+						restoreMany: u.restoreMany?.filter((i) => !kept.has(qk(i)))
+					}
+				: u
+		);
 	}
 
 	/** The page after its UNDO took effect, here or in another tab. */
