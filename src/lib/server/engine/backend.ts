@@ -44,6 +44,7 @@ import { resolveBook, resolveSeries } from './worker.ts';
 import { bookOrigins, entryOriginSql, seriesHolding } from '../season-facts.ts';
 import { keepOrPromote } from '../browsing.ts';
 import { num } from '../../i18n/format.ts';
+import { RELINKED, SeasonUndoRefused } from '../season-links.ts';
 import type {
 	Queue,
 	QueueSummary,
@@ -772,15 +773,74 @@ export async function addToLibrary(
 	return row.id;
 }
 
-/** UNDO after adding, while nothing of it is downloaded or read. Not a delete: it can be added again. */
-export function undoAdd(seriesId: number): boolean {
-	const d = db();
+/**
+ * What an ADD claims (doc/UNDO.md): the series' `added_at` and the ADD's own
+ * moment, `arrived_at`, as one URL-safe string, read right after the add and
+ * carried to its band. The id and the preview's key are no claim: SQLite
+ * hands a removed newest id to the next row, and a re-ADD from the same
+ * preview has the same key, and the same `added_at` too (`planMihon` takes
+ * the chapters' earliest fetch). Every ADD path writes its own `arrived_at`:
+ * the engine's here, `addAnime`, `addNovel`, a promoted browsing record. Two
+ * ADDs in one millisecond are one claim. Null for a series not here.
+ */
+export function addClaimOf(seriesId: number, d = db()): string | null {
+	const r = d.prepare(`SELECT added_at, arrived_at FROM series WHERE id = ?`).get(seriesId) as
+		{ added_at: number | null; arrived_at: number | null } | undefined;
+	return r ? `${r.added_at}.${r.arrived_at}` : null;
+}
+
+/**
+ * The ADD `claim` names is still the series it would take out: neither taken
+ * out and ADDed again since (another tab's UNDO, then an ADD from the same
+ * preview), nor named by no claim at all. A chapter landing moves it too
+ * (the attach writes the series' `arrived_at`, import/write.ts), so it is
+ * asked only of a series nothing of which is downloaded or read:
+ * `addUndoStanding` asks both, in that order.
+ */
+export function addStands(seriesId: number, claim: string | null | undefined): boolean {
+	return !!claim && addClaimOf(seriesId) === claim;
+}
+
+/** Something of the series is downloaded or read: UNDO of its ADD leaves it. */
+export function addTouched(seriesId: number, d = db()): boolean {
 	const touched = d
 		.prepare(
 			`SELECT COUNT(*) AS n FROM entries WHERE series_id = ? AND (available = 1 OR read_at IS NOT NULL)`
 		)
 		.get(seriesId) as { n: number };
-	if (touched.n > 0) return false;
+	return touched.n > 0;
+}
+
+/**
+ * Where an UNDO of an ADD stands, asked in the order its refusals are given:
+ * `touched` first (something of it is downloaded or read), and only then
+ * `relinked` (its claim names no ADD of it now). A landed chapter moves the
+ * claim, and the series is then refused as downloaded, never as acted on
+ * again since. Each UNDO of an ADD (the series band, BROWSE's hidden band, the
+ * press) asks this right before `undoAdd`, with no await between the two, so
+ * nothing lands between the check and the removal.
+ */
+export function addUndoStanding(
+	seriesId: number,
+	claim: string | null | undefined
+): 'touched' | 'relinked' | 'ok' {
+	if (addTouched(seriesId)) return 'touched';
+	return addStands(seriesId, claim) ? 'ok' : 'relinked';
+}
+
+/**
+ * UNDO after adding, while nothing of it is downloaded or read. Not a delete: it can be added again.
+ * With a `claim` (its band's, `addClaimOf`), only that ADD's series: one taken
+ * out and ADDed again since, or a claim of none, is refused
+ * (`SeasonUndoRefused`, `RELINKED`) in this same read, once touched has been
+ * asked: a downloaded or read series answers false whatever its claim.
+ * `downloads.ts`' `undoAdd` passes none yet, so its callers ask
+ * `addUndoStanding` first.
+ */
+export function undoAdd(seriesId: number, claim?: string | null): boolean {
+	const d = db();
+	if (addTouched(seriesId, d)) return false;
+	if (claim !== undefined && !addStands(seriesId, claim)) throw new SeasonUndoRefused(RELINKED);
 	// Its cover was fetched at ADD: it goes with the row.
 	dropLeftovers(d, removeSeries(d, seriesId));
 	forgetSourceUse();

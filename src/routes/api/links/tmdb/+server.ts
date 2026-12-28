@@ -6,7 +6,10 @@ import { catalogueConfigured } from '$lib/server/catalogues';
 import { NoTmdbKey } from '$lib/server/tmdb';
 import { refreshCovers } from '$lib/server/covers';
 import { refreshEntry } from '$lib/server/tmdb-surround';
+import { RELINKED, SeasonUndoRefused } from '$lib/server/season-links';
 import {
+	parseTmdbClaim,
+	parseTmdbSearchClaim,
 	tmdbFacts,
 	tmdbLinkFromReview,
 	tmdbNoneFromReview,
@@ -31,6 +34,12 @@ type Body = {
 	paste?: string;
 	unlink?: boolean;
 	undo?: 'link' | 'none' | 'search' | 'unlink';
+	/**
+	 * An UNDO's claim, as its act's answer named it (doc/UNDO.md): LINK's
+	 * `{ tmdbId, linkedAt }`, NONE OF THESE's and UNLINK's
+	 * `{ decision, decidedAt }`, SEARCH AGAIN's `{ searchedAt }`.
+	 */
+	claim?: unknown;
 };
 
 /**
@@ -55,30 +64,44 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		void refreshCovers({ ids: [seriesId], remote }).catch(() => undefined);
 
 	try {
+		// Each UNDO takes back only what its act wrote, as its answer's claim
+		// names it: linked, decided or searched again since (another tab, the
+		// pass), or no claim, is refused with a 409 in RELINKED's words, and stands.
 		if (b.undo === 'search') {
-			return json({ ok: tmdbUndoSearch(seriesId) });
+			const at = parseTmdbSearchClaim(b.claim);
+			if (at === null) error(409, RELINKED);
+			return json({ ok: tmdbUndoSearch(seriesId, at) });
 		}
 		if (b.undo) {
-			const ok = tmdbUndoLast(seriesId);
+			const claim = parseTmdbClaim(b.claim);
+			if (!claim) error(409, RELINKED);
+			const ok = tmdbUndoLast(seriesId, claim);
 			// The poster a link brought, or took away, is the cover's question again.
 			if (ok) recover(false);
 			return json({ ok });
 		}
+		// Each act's own moment, which its UNDO names it by.
+		const now = Date.now();
 		if (b.unlink) {
-			tmdbUnlinkFromReview(seriesId);
-			return json({ ok: true });
+			tmdbUnlinkFromReview(seriesId, now);
+			return json({ ok: true, claim: { decision: 'unlinked', decidedAt: now } });
 		}
 		if (b.none) {
-			tmdbNoneFromReview(seriesId);
-			return json({ ok: true });
+			tmdbNoneFromReview(seriesId, now);
+			return json({ ok: true, claim: { decision: 'none', decidedAt: now } });
 		}
 		// SKIP is this visit's queue order alone: TMDB's pass keeps no skip to write.
 		if (b.skip) return json({ ok: true });
 		if (typeof b.search === 'string') {
 			if (access.hidden) error(409, 'hidden series are never searched');
-			const found = await tmdbSearchAgain(seriesId, b.search);
+			const found = await tmdbSearchAgain(seriesId, b.search, now);
 			// The page's shape for a search that ran: TMDB's never waits for a pass.
-			return json({ outcome: 'found', found, item: tmdbReviewItem(seriesId) });
+			return json({
+				outcome: 'found',
+				found,
+				item: tmdbReviewItem(seriesId),
+				claim: { searchedAt: now }
+			});
 		}
 		if (typeof b.paste === 'string') {
 			const ref = parseTmdbUrl(b.paste);
@@ -90,7 +113,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 		if (b.link !== undefined) {
 			const id = Number(b.link);
 			if (!Number.isSafeInteger(id) || id <= 0) error(400, 'which entry');
-			const title = await tmdbLinkFromReview(seriesId, id, b.pasted ? 'pasted' : 'review');
+			const title = await tmdbLinkFromReview(seriesId, id, b.pasted ? 'pasted' : 'review', now);
 			recover(true);
 			// Its seasons or collection now, not at the next tick: by id, never a title.
 			const t = tmdbFacts(seriesId);
@@ -101,9 +124,16 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 						? { media: 'collection' as const, id: t.collection.id }
 						: null;
 			if (what) void refreshEntry(what).catch(() => undefined);
-			return json({ ok: true, title, siblings: [], items: [] });
+			return json({
+				ok: true,
+				title,
+				siblings: [],
+				items: [],
+				claim: { tmdbId: id, linkedAt: now }
+			});
 		}
 	} catch (e) {
+		if (e instanceof SeasonUndoRefused) error(409, e.message);
 		if (e instanceof NoTmdbKey) error(409, 'no TMDB key');
 		// A network failure or TMDB's 5xx: the page says TMDB DID NOT ANSWER.
 		if (e instanceof TypeError || (e instanceof Error && /^TMDB answered 5/.test(e.message)))

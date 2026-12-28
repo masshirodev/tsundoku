@@ -289,7 +289,10 @@
 	let groupingParts = $state(false);
 	/** KIND's CHANGE: the switch's sheet, and the band its move answers with. */
 	let kindOpen = $state(false);
-	let kindSwitched = $state<{ done: string; where: string; undo: boolean } | null>(null);
+	/** `at`: the switch's claim, which its UNDO posts back (doc/UNDO.md). */
+	let kindSwitched = $state<{ done: string; where: string; undo: boolean; at?: number } | null>(
+		null
+	);
 	/** Why nothing moved, in the server's words: a file began to download, a folder is there already. */
 	const notSwitched = (result: ActionResult) =>
 		// Lost with the tab that ran the server: the move may have been made.
@@ -302,6 +305,18 @@
 					).toUpperCase(),
 					undo: false
 				};
+	/**
+	 * The band after its UNDO: gone once the switch is taken back. A 200 that
+	 * took nothing back (no record of the switch: a restart, or undone in
+	 * another tab) says so instead of closing as if undone; a refusal
+	 * (switched, linked or decided since) says why. Either way the UNDO goes.
+	 */
+	const kindUndone = (result: ActionResult) =>
+		result.type !== 'success'
+			? notSwitched(result)
+			: result.data?.kindUndone === false
+				? { done: m.edit_kind_not_switched(), where: m.undo_gone(), undo: false }
+				: null;
 	type MadeWork = { work: { name: string }; members: unknown[] };
 	/**
 	 * That sheet's answer, which the sheet hands over (see its `ondone`). It
@@ -1279,6 +1294,8 @@
 				<form method="POST" action="?/undoSourceAdd" use:enhance={replacing}>
 					<input type="hidden" name="from" value={data.addedFrom} />
 					<input type="hidden" name="origin" value={data.addedOrigin} />
+					<!-- The ADD's claim (doc/UNDO.md): UNDO takes out only this ADD's series. -->
+					<input type="hidden" name="claim" value={data.addedClaim ?? ''} />
 					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
@@ -1294,12 +1311,14 @@
 		<Band
 			title={m.start_done_word_add()}
 			detail={addedDetail(series.entries.length, data.addedQueued, !!data.anime)}
-			ondismiss={() => clearBandUrl(['added', 'queued'])}
+			ondismiss={() => clearBandUrl(['added', 'queued', 'claim'])}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoSourceAdd" use:enhance={replacing}>
 					<input type="hidden" name="from" value={data.addedFrom} />
 					<input type="hidden" name="origin" value={data.addedOrigin} />
+					<!-- The ADD's claim (doc/UNDO.md): UNDO takes out only this ADD's series. -->
+					<input type="hidden" name="claim" value={data.addedClaim ?? ''} />
 					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
@@ -1358,10 +1377,11 @@
 						action="?/undoKindSwitch"
 						use:enhance={() =>
 							async ({ result, update }) => {
-								kindSwitched = result.type === 'success' ? null : notSwitched(result);
+								kindSwitched = kindUndone(result);
 								await update();
 							}}
 					>
+						<input type="hidden" name="at" value={kindSwitched.at ?? ''} />
 						<button type="submit">{m.start_undo()}</button>
 					</form>
 				{/if}
@@ -2081,7 +2101,7 @@
 		ondone={async (result) => {
 			kindOpen = false;
 			const done = (result.type === 'success' ? result.data?.kindSwitched : undefined) as
-				{ done: string; where: string } | undefined;
+				{ done: string; where: string; at: number } | undefined;
 			kindSwitched = done ? { ...done, undo: true } : notSwitched(result);
 			await invalidateAll();
 		}}

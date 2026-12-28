@@ -48,14 +48,34 @@ export const isLeftOut = (row: ManyRow): boolean => choices.get(row.id)?.ticked 
 
 /** POST to the review's API; null for no answer. */
 export async function postDupes<T>(body: object, keepalive = false): Promise<T | null> {
+	const r = await answerOf(body, keepalive);
+	return r?.ok ? ((await r.json().catch(() => null)) as T | null) : null;
+}
+
+/**
+ * The list's UNDO: `{ undone }`, or `{ why }` when it was refused (a 409, in
+ * the server's own words: decided again since, and nothing changed), or null
+ * for no answer. `postDupes` reads every refusal as no answer.
+ */
+export async function undoDupes(
+	body: object
+): Promise<{ undone: boolean } | { why: string } | null> {
+	const r = await answerOf(body, false);
+	if (r?.status === 409) {
+		const why = ((await r.json().catch(() => ({}))) as { message?: string }).message;
+		return why ? { why } : null;
+	}
+	return r?.ok ? ((await r.json().catch(() => null)) as { undone: boolean } | null) : null;
+}
+
+async function answerOf(body: object, keepalive: boolean): Promise<Response | null> {
 	try {
-		const r = await fetch(resolve('/api/dupes'), {
+		return await fetch(resolve('/api/dupes'), {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify(body),
 			keepalive
 		});
-		return r.ok ? ((await r.json()) as T) : null;
 	} catch {
 		return null;
 	}

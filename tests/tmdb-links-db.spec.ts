@@ -8,6 +8,8 @@ const { setTmdbFetch } = await import('$lib/server/tmdb');
 const links = await import('$lib/server/tmdb-links');
 const { linkCover, linkState, refreshLinks, setAnilistFetch } =
 	await import('$lib/server/catalogue');
+const { RELINKED } = await import('$lib/server/season-links');
+const { PUBLIC_STALE_MS } = await import('$lib/library/catalogue');
 
 /**
  * TMDB links (doc/LINKS.md, "TMDB links"): the AniList link's rules
@@ -276,14 +278,14 @@ describe('the review', () => {
 		searches['Ember Coast'] = [film(131, 'Ember Coast', 1999), film(132, 'Ember Coast', 2019)];
 		details[132] = film(132, 'Ember Coast', 2019);
 		await links.tmdbPass({ now: NOW });
-		expect(await links.tmdbLinkFromReview(id, 132, 'review')).toBe('Ember Coast');
-		expect(links.tmdbUndoLast(id)).toBe(true);
+		expect(await links.tmdbLinkFromReview(id, 132, 'review', NOW + 1)).toBe('Ember Coast');
+		expect(links.tmdbUndoLast(id, { tmdbId: 132, linkedAt: NOW + 1 })).toBe(true);
 		expect(links.tmdbLinkState(id)!.linked).toBeNull();
-		expect(links.tmdbUndoLast(id)).toBe(false);
+		expect(links.tmdbUndoLast(id, { tmdbId: 132, linkedAt: NOW + 1 })).toBe(false);
 		searches['Ember'] = [];
-		await links.tmdbSearchAgain(id, 'Ember');
+		await links.tmdbSearchAgain(id, 'Ember', NOW + 2);
 		expect(links.tmdbLinkState(id)!.candidates).toBe(0);
-		expect(links.tmdbUndoSearch(id)).toBe(true);
+		expect(links.tmdbUndoSearch(id, NOW + 2)).toBe(true);
 		expect(links.tmdbLinkState(id)!.candidates).toBe(2);
 	});
 
@@ -330,5 +332,262 @@ describe('the poster as a cover', () => {
 		await links.tmdbPass({ now: NOW });
 		expect(links.tmdbLinkState(bare)!.linked?.tmdbId).toBe(171);
 		expect(linkCover(bare)).toBeNull();
+	});
+});
+
+describe('UNDO takes back only what its act wrote: linked, decided or searched again since, it is refused', () => {
+	const linkRow = (id: number) =>
+		db
+			.prepare(`SELECT tmdb_id, via, linked_at FROM series_tmdb_links WHERE series_id = ?`)
+			.get(id) as { tmdb_id: number; via: string; linked_at: number } | undefined;
+	const decisionOf = (id: number) =>
+		db
+			.prepare(`SELECT decision, decided_at FROM tmdb_link_searches WHERE series_id = ?`)
+			.get(id) as { decision: string | null; decided_at: number | null } | undefined;
+	/** A film the pass searched and offered two entries for, neither linked. */
+	const offered = async (title: string, a: number, b: number) => {
+		const id = add(title);
+		searches[title] = [film(a, title, 1999), film(b, title, 2019)];
+		details[a] = film(a, title, 1999);
+		details[b] = film(b, title, 2019);
+		await links.tmdbPass({ now: NOW });
+		expect(links.tmdbLinkState(id)!.linked).toBeNull();
+		return id;
+	};
+
+	it('LINK, then LINK again (another tab) or the same entry again: refused, and the newer link stands', async () => {
+		const id = await offered('Relinked Coast', 201, 202);
+		await links.tmdbLinkFromReview(id, 201, 'review', NOW + 1);
+		await links.tmdbLinkFromReview(id, 202, 'review', NOW + 2);
+		expect(() => links.tmdbUndoLast(id, { tmdbId: 201, linkedAt: NOW + 1 })).toThrow(RELINKED);
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 202, linked_at: NOW + 2 });
+		// The same entry again, a moment later.
+		await links.tmdbLinkFromReview(id, 202, 'review', NOW + 3);
+		expect(() => links.tmdbUndoLast(id, { tmdbId: 202, linkedAt: NOW + 2 })).toThrow(RELINKED);
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 202, linked_at: NOW + 3 });
+		// Another entry in that same moment: the entry tells them apart.
+		await links.tmdbLinkFromReview(id, 201, 'review', NOW + 3);
+		expect(() => links.tmdbUndoLast(id, { tmdbId: 202, linkedAt: NOW + 3 })).toThrow(RELINKED);
+		// No claim is refused too; its own claim is taken back.
+		expect(() => links.tmdbUndoLast(id, null)).toThrow(RELINKED);
+		expect(links.tmdbUndoLast(id, { tmdbId: 201, linkedAt: NOW + 3 })).toBe(true);
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 202, linked_at: NOW + 3 });
+		expect(links.tmdbUndoLast(id, { tmdbId: 201, linkedAt: NOW + 3 })).toBe(false);
+	});
+
+	it('LINK, then the pass relinks it in place: refused, and the pass’s link stands', async () => {
+		const id = await offered('Passed Coast', 211, 212);
+		await links.tmdbLinkFromReview(id, 211, 'review', NOW + 1);
+		// What the pass writes, by the journal’s back: the same series, its own entry and moment.
+		db.prepare(
+			`UPDATE series_tmdb_links SET tmdb_id = 212, via = 'exact', linked_at = ? WHERE series_id = ?`
+		).run(NOW + 2, id);
+		expect(() => links.tmdbUndoLast(id, { tmdbId: 211, linkedAt: NOW + 1 })).toThrow(RELINKED);
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 212, via: 'exact' });
+	});
+
+	it('LINK, then the pass relinks the same entry later, or another entry in that moment: refused', async () => {
+		const id = await offered('Moment Coast', 281, 282);
+		await links.tmdbLinkFromReview(id, 281, 'review', NOW + 1);
+		const relink = db.prepare(
+			`UPDATE series_tmdb_links SET tmdb_id = ?, linked_at = ? WHERE series_id = ?`
+		);
+		relink.run(281, NOW + 2, id);
+		expect(() => links.tmdbUndoLast(id, { tmdbId: 281, linkedAt: NOW + 1 })).toThrow(RELINKED);
+		relink.run(282, NOW + 1, id);
+		expect(() => links.tmdbUndoLast(id, { tmdbId: 281, linkedAt: NOW + 1 })).toThrow(RELINKED);
+		relink.run(281, NOW + 1, id);
+		expect(links.tmdbUndoLast(id, { tmdbId: 281, linkedAt: NOW + 1 })).toBe(true);
+	});
+
+	it('LINK, then NONE OF THESE from a tab that still showed it: the LINK’s UNDO is refused, and NONE stands', async () => {
+		const id = await offered('Stale Tab Coast', 291, 292);
+		await links.tmdbLinkFromReview(id, 291, 'review', NOW + 1);
+		links.tmdbNoneFromReview(id, NOW + 2);
+		// The link is still the LINK's own; the journal is NONE's.
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 291, linked_at: NOW + 1 });
+		expect(() => links.tmdbUndoLast(id, { tmdbId: 291, linkedAt: NOW + 1 })).toThrow(RELINKED);
+		expect(decisionOf(id)).toEqual({ decision: 'none', decided_at: NOW + 2 });
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 291 });
+	});
+
+	it('NONE OF THESE, then decided otherwise in that moment, or again later: refused', async () => {
+		const id = await offered('Decided Coast', 301, 302);
+		links.tmdbNoneFromReview(id, NOW + 1);
+		const decide = db.prepare(
+			`UPDATE tmdb_link_searches SET decision = ?, decided_at = ? WHERE series_id = ?`
+		);
+		decide.run('unlinked', NOW + 1, id);
+		expect(() => links.tmdbUndoLast(id, { decision: 'none', decidedAt: NOW + 1 })).toThrow(
+			RELINKED
+		);
+		decide.run('none', NOW + 2, id);
+		expect(() => links.tmdbUndoLast(id, { decision: 'none', decidedAt: NOW + 1 })).toThrow(
+			RELINKED
+		);
+		decide.run('none', NOW + 1, id);
+		expect(links.tmdbUndoLast(id, { decision: 'none', decidedAt: NOW + 1 })).toBe(true);
+	});
+
+	it('NONE OF THESE twice, then the first UNDO: refused, and the second stands', async () => {
+		const id = await offered('Twice None', 221, 222);
+		links.tmdbNoneFromReview(id, NOW + 1);
+		links.tmdbNoneFromReview(id, NOW + 2);
+		expect(() => links.tmdbUndoLast(id, { decision: 'none', decidedAt: NOW + 1 })).toThrow(
+			RELINKED
+		);
+		expect(decisionOf(id)).toEqual({ decision: 'none', decided_at: NOW + 2 });
+		expect(links.tmdbUndoLast(id, { decision: 'none', decidedAt: NOW + 2 })).toBe(true);
+		expect(decisionOf(id)).toMatchObject({ decision: 'none' });
+	});
+
+	it('NONE OF THESE, then the pass links it: refused, and the link stands', async () => {
+		const id = await offered('None Then Linked', 231, 232);
+		links.tmdbNoneFromReview(id, NOW + 1);
+		// The pass’s writeLink clears the decision with its link.
+		db.prepare(
+			`UPDATE tmdb_link_searches SET decision = NULL, decided_at = NULL WHERE series_id = ?`
+		).run(id);
+		expect(() => links.tmdbUndoLast(id, { decision: 'none', decidedAt: NOW + 1 })).toThrow(
+			RELINKED
+		);
+	});
+
+	it('LINK, then the pass refreshes its score: still its own, and UNDO takes it back', async () => {
+		const id = await offered('Scored Coast', 241, 242);
+		// Linked at the moment it runs, read back: the claim is the row's `linked_at`.
+		await links.tmdbLinkFromReview(id, 241, 'review');
+		const at = linkRow(id)!.linked_at;
+		details[241] = { ...film(241, 'Scored Coast', 1999), vote_average: 7.5, vote_count: 40 } as Hit;
+		await links.tmdbPass({ now: at + PUBLIC_STALE_MS });
+		expect(
+			db
+				.prepare(`SELECT public_score, public_at FROM series_tmdb_links WHERE series_id = ?`)
+				.get(id)
+		).toEqual({ public_score: 7.5, public_at: at + PUBLIC_STALE_MS });
+		expect(links.tmdbUndoLast(id, { tmdbId: 241, linkedAt: at })).toBe(true);
+		expect(linkRow(id)).toBeUndefined();
+	});
+
+	it('SEARCH AGAIN, then NONE OF THESE, then the search’s UNDO: refused, and NONE stands', async () => {
+		const id = await offered('Searched Then None', 251, 252);
+		searches['Searched'] = [];
+		await links.tmdbSearchAgain(id, 'Searched', NOW + 1);
+		links.tmdbNoneFromReview(id, NOW + 2);
+		expect(() => links.tmdbUndoSearch(id, NOW + 1)).toThrow(RELINKED);
+		expect(decisionOf(id)).toEqual({ decision: 'none', decided_at: NOW + 2 });
+		expect(links.tmdbLinkState(id)!.candidates).toBe(0);
+	});
+
+	it('SEARCH AGAIN after NONE OF THESE, then NONE again, or a linked one relinked: refused', async () => {
+		const id = await offered('Searched After None', 311, 312);
+		links.tmdbNoneFromReview(id, NOW + 1);
+		searches['After'] = [];
+		await links.tmdbSearchAgain(id, 'After', NOW + 2);
+		links.tmdbNoneFromReview(id, NOW + 3);
+		expect(() => links.tmdbUndoSearch(id, NOW + 2)).toThrow(RELINKED);
+		expect(decisionOf(id)).toEqual({ decision: 'none', decided_at: NOW + 3 });
+
+		// A linked film searched again (CHANGE), then the same entry linked again.
+		await links.tmdbLink(id, 311, 'review', NOW + 4);
+		await links.tmdbSearchAgain(id, 'After', NOW + 5);
+		await links.tmdbLink(id, 311, 'review', NOW + 6);
+		expect(() => links.tmdbUndoSearch(id, NOW + 5)).toThrow(RELINKED);
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 311, linked_at: NOW + 6 });
+	});
+
+	it('SEARCH AGAIN, then searched again or linked since: refused; its own is taken back', async () => {
+		const id = await offered('Searched Twice', 261, 262);
+		searches['Twice'] = [];
+		await links.tmdbSearchAgain(id, 'Twice', NOW + 1);
+		// The pass's or a kind switch's search, by the journal's back.
+		await links.tmdbSearchNow(id, 'Twice', NOW + 2);
+		expect(() => links.tmdbUndoSearch(id, NOW + 1)).toThrow(RELINKED);
+		expect(() => links.tmdbUndoSearch(id, null)).toThrow(RELINKED);
+
+		await links.tmdbSearchAgain(id, 'Twice', NOW + 3);
+		await links.tmdbLink(id, 261, 'review', NOW + 4);
+		expect(() => links.tmdbUndoSearch(id, NOW + 3)).toThrow(RELINKED);
+		expect(linkRow(id)).toMatchObject({ tmdb_id: 261 });
+		links.tmdbUndo(id, { link: null, decision: null });
+
+		await links.tmdbSearchAgain(id, 'Twice', NOW + 5);
+		expect(links.tmdbUndoSearch(id, NOW + 5)).toBe(true);
+		expect(
+			db.prepare(`SELECT searched_at FROM tmdb_link_searches WHERE series_id = ?`).pluck().get(id)
+		).toBe(NOW + 3);
+		expect(links.tmdbUndoSearch(id, NOW + 5)).toBe(false);
+	});
+});
+
+describe('through /api/links/tmdb: each act answers its claim, and its UNDO posts it back', () => {
+	const api = async (body: object) => {
+		const { POST } = await import('../src/routes/api/links/tmdb/+server');
+		try {
+			const r = await POST({
+				request: new Request('http://x/api/links/tmdb', {
+					method: 'POST',
+					body: JSON.stringify(body)
+				}),
+				cookies: { get: () => undefined }
+			} as never);
+			return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+		} catch (e) {
+			const x = e as { status: number; body: { message: string } };
+			if (typeof x?.status !== 'number') throw e;
+			return { status: x.status, body: { message: x.body.message } };
+		}
+	};
+	const refused = { status: 409, body: { message: RELINKED } };
+
+	it('LINK, NONE OF THESE, UNLINK and SEARCH AGAIN: no claim is refused, their own is taken back', async () => {
+		const id = add('Routed Film');
+		searches['Routed Film'] = [film(271, 'Routed Film', 2001), film(272, 'Routed Film', 2011)];
+		details[271] = film(271, 'Routed Film', 2001);
+		await links.tmdbPass({ now: NOW });
+
+		const linked = await api({ series: id, link: 271 });
+		expect(linked.status).toBe(200);
+		expect(linked.body.claim).toEqual({
+			tmdbId: 271,
+			linkedAt: db
+				.prepare(`SELECT linked_at FROM series_tmdb_links WHERE series_id = ?`)
+				.pluck()
+				.get(id)
+		});
+		for (const claim of [undefined, { tmdbId: 271 }, { decision: 'maybe', decidedAt: 1 }])
+			expect(await api({ series: id, undo: 'link', claim })).toEqual(refused);
+		expect(await api({ series: id, undo: 'link', claim: linked.body.claim })).toEqual({
+			status: 200,
+			body: { ok: true }
+		});
+
+		// UNLINK of a link made since: its own claim takes it back, and the link returns.
+		await api({ series: id, link: 271 });
+		const unlinked = await api({ series: id, unlink: true });
+		expect(unlinked.body.claim).toMatchObject({ decision: 'unlinked' });
+		expect(await api({ series: id, undo: 'unlink' })).toEqual(refused);
+		expect(await api({ series: id, undo: 'unlink', claim: unlinked.body.claim })).toEqual({
+			status: 200,
+			body: { ok: true }
+		});
+		expect(links.tmdbLinkState(id)!.linked).toMatchObject({ tmdbId: 271 });
+
+		links.tmdbUndo(id, { link: null, decision: null });
+		const none = await api({ series: id, none: true });
+		expect(none.body.claim).toMatchObject({ decision: 'none' });
+		expect(await api({ series: id, undo: 'none', claim: none.body.claim })).toEqual({
+			status: 200,
+			body: { ok: true }
+		});
+
+		searches['Routed'] = [];
+		const searched = await api({ series: id, search: 'Routed' });
+		expect(searched.body).toMatchObject({ outcome: 'found', found: 0 });
+		expect(await api({ series: id, undo: 'search', claim: {} })).toEqual(refused);
+		expect(await api({ series: id, undo: 'search', claim: searched.body.claim })).toEqual({
+			status: 200,
+			body: { ok: true }
+		});
 	});
 });

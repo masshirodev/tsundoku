@@ -253,7 +253,10 @@
 	let planning = $state(false);
 	let planFor = $state<Kind | null>(null);
 	const plans = $derived(kinds?.offers.flatMap((o) => (o.plan ? [o.plan] : [])) ?? []);
-	let switched = $state.raw<{ done: string; where: string; undo: boolean } | null>(null);
+	/** `at`: the switch's claim, which its UNDO posts back (doc/UNDO.md). */
+	let switched = $state.raw<{ done: string; where: string; undo: boolean; at?: number } | null>(
+		null
+	);
 	function openPlan(to: Kind) {
 		planFor = to;
 		planning = true;
@@ -261,7 +264,7 @@
 	async function planned(result: ActionResult) {
 		planning = false;
 		const done = (result.type === 'success' ? result.data?.kindSwitched : undefined) as
-			{ done: string; where: string } | undefined;
+			{ done: string; where: string; at: number } | undefined;
 		switched = done ? { ...done, undo: true } : notSwitched(result);
 		await refreshUnlessLeaving();
 	}
@@ -273,6 +276,18 @@
 		).toUpperCase(),
 		undo: false
 	});
+	/**
+	 * The band after its UNDO: gone once the switch is taken back. A 200 that
+	 * took nothing back (no record of the switch: a restart, or undone in
+	 * another tab) says so instead of closing as if undone; a refusal
+	 * (switched, linked or decided since) says why. Either way the UNDO goes.
+	 */
+	const kindUndone = (result: ActionResult) =>
+		result.type !== 'success'
+			? notSwitched(result)
+			: result.data?.kindUndone === false
+				? { done: m.edit_kind_not_switched(), where: m.undo_gone(), undo: false }
+				: null;
 	const seriesAction = (name: string) => `${resolve('/series/[id]', { id: String(id) })}?/${name}`;
 
 	const opened = $derived(openedFacts(base));
@@ -719,10 +734,11 @@
 							action={seriesAction('undoKindSwitch')}
 							use:enhance={() =>
 								async ({ result }) => {
-									switched = result.type === 'success' ? null : notSwitched(result);
+									switched = kindUndone(result);
 									await refreshUnlessLeaving();
 								}}
 						>
+							<input type="hidden" name="at" value={switched.at ?? ''} />
 							<button type="submit">{m.edit_undo()}</button>
 						</form>
 					{/if}

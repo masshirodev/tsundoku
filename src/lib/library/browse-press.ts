@@ -29,6 +29,11 @@ export type PressAnswer =
 			sourceHidden: boolean;
 			/** Chapters or episodes queued; 'down' when the queue did not answer; null when nothing was asked. */
 			queued: number | 'down' | null;
+			/**
+			 * The ADD's claim (doc/UNDO.md), which the press's UNDO posts back.
+			 * Absent reads as none: that series is not the press's to take out.
+			 */
+			claim?: string;
 	  }
 	| { status: 'skipped'; reason: 'in-library' | 'adding' }
 	| { status: 'failed'; reason: FailReason };

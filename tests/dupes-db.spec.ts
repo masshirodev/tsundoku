@@ -85,11 +85,33 @@ describe('deciding', () => {
 	beforeEach(() => db.prepare(`DELETE FROM dupe_decisions`).run());
 
 	it('waits with a decision, so UNDO only forgets it', async () => {
-		await dupes.decide(key(), 'keep', entryOf(TWO), true);
+		const at = Date.UTC(2026, 8, 25);
+		await dupes.decide(key(), 'keep', entryOf(TWO), true, at);
 		expect(dupes.reviewQueue(true).map((p) => p.key)).not.toContain(key());
-		expect(dupes.undoDecision(key())).toBe(true);
+		expect(dupes.undoDecision(key(), at)).toBe(true);
 		expect(dupes.reviewQueue(true).map((p) => p.key)).toContain(key());
 		expect(seriesOf(ONE)).toBeDefined();
+	});
+
+	it('UNDO takes back only the decision its answer named: decided again since, it is refused and the newer one waits', async () => {
+		const { RELINKED, SeasonUndoRefused } = await import('$lib/server/season-links');
+		const T1 = Date.UTC(2026, 8, 25);
+		const T2 = T1 + 1;
+		const at = () =>
+			(db.prepare(`SELECT at FROM dupe_decisions WHERE pair = ?`).get(key()) as { at: number })?.at;
+		await dupes.decide(key(), 'keep', entryOf(TWO), true, T1);
+		// Another tab's UNDO, then a decision of the same pair: the same key, a new moment.
+		expect(dupes.undoDecision(key(), T1)).toBe(true);
+		await dupes.decide(key(), 'both', null, true, T2);
+		// The first tab's band still names the first.
+		expect(() => dupes.undoDecision(key(), T1)).toThrow(SeasonUndoRefused);
+		expect(() => dupes.undoDecision(key(), T1)).toThrow(RELINKED);
+		expect(at()).toBe(T2);
+		expect(dupes.reviewQueue(true).map((p) => p.key)).not.toContain(key());
+		// Its own band takes it back, and a second press finds nothing.
+		expect(dupes.undoDecision(key(), T2)).toBe(true);
+		expect(dupes.undoDecision(key(), T2)).toBe(false);
+		expect(at()).toBeUndefined();
 	});
 
 	it('KEEP BOTH is remembered: found again, the pair stays settled', async () => {

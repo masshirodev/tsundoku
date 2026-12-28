@@ -984,13 +984,59 @@ export function queueSearch(
 	})();
 }
 
-/** UNDO a SEARCH AGAIN that hasn't run yet: an anime's on the season it was queued for. */
+/**
+ * UNDO a SEARCH AGAIN that hasn't run yet: an anime's on the season it was queued for.
+ *
+ * With `query`, its claim (doc/UNDO.md), only while the row still waits with
+ * the query that SEARCH AGAIN wrote: another tab's queued search writes its
+ * own over it, and a pass that ran it since stamps `searched_at`. Either is
+ * refused (`SeasonUndoRefused`, `RELINKED`) and stands; no row is nothing to
+ * take back (false). Without `query`, as before claims (a db spec's call).
+ */
 export function unqueueSearch(
 	seriesId: number,
 	was: QueuedFrom,
-	o: { season?: number; part?: number } = {}
-): void {
+	o: { season?: number; part?: number } = {},
+	query?: string
+): boolean {
 	const db = getDb();
+	return db.transaction((): boolean => {
+		if (query !== undefined) {
+			const row = queuedRow(db, seriesId, o);
+			if (!row) return false;
+			if (row.searched_at !== null || row.query !== query) throw new SeasonUndoRefused(RELINKED);
+		}
+		putBackQueued(db, seriesId, was, o);
+		return true;
+	})();
+}
+
+/** The search row a queued SEARCH AGAIN wrote: the series', or an anime season's. */
+function queuedRow(
+	db: Database.Database,
+	seriesId: number,
+	o: { season?: number; part?: number }
+): { query: string; searched_at: number | null } | undefined {
+	if (isAnime(kindOf(seriesId))) {
+		const at = searchSeason(seriesId, o);
+		return db
+			.prepare(
+				`SELECT query, searched_at FROM season_link_searches WHERE series_id = ? AND season = ? AND part = ?`
+			)
+			.get(seriesId, at.season, at.part) as
+			{ query: string; searched_at: number | null } | undefined;
+	}
+	return db
+		.prepare(`SELECT query, searched_at FROM link_searches WHERE series_id = ?`)
+		.get(seriesId) as { query: string; searched_at: number | null } | undefined;
+}
+
+function putBackQueued(
+	db: Database.Database,
+	seriesId: number,
+	was: QueuedFrom,
+	o: { season?: number; part?: number }
+): void {
 	if (isAnime(kindOf(seriesId))) {
 		const at = searchSeason(seriesId, o);
 		if (was === null)
@@ -2345,9 +2391,13 @@ export function seriesAccess(seriesId: number, reveal: boolean): { hidden: boole
 
 /**
  * What a search replaced, so its UNDO can put it back. One per series (an
- * anime's: one per season searched), this process only.
+ * anime's: one per season searched), this process only: the next search of
+ * the series replaces it, which keeps the journal bounded. `claim` is the
+ * search's own moment, the `searched_at` it wrote and answered to the page:
+ * an UNDO naming another search finds the newer one's entry and is refused.
  */
 type Before = {
+	claim: number;
 	search: {
 		query: string;
 		searched_at: number | null;
@@ -2392,6 +2442,7 @@ export async function searchNow(
 	const at = isAnime(row.kind) ? searchSeason(seriesId, o) : undefined;
 	const snapshot: Before = at
 		? {
+				claim: now,
 				search:
 					(db
 						.prepare(
@@ -2407,6 +2458,7 @@ export async function searchNow(
 					.all(seriesId, at.season, at.part) as Before['candidates']
 			}
 		: {
+				claim: now,
 				search:
 					(db
 						.prepare(
@@ -2440,27 +2492,69 @@ export async function searchNow(
 }
 
 /**
+ * What SEARCH AGAIN's UNDO claims (doc/UNDO.md): a search that ran, by the
+ * `searched_at` it wrote (`searchedAt`, the `now` its post passed); one that
+ * waits for the pass, by the query it queued (`queued`).
+ */
+export type SearchClaim = { searchedAt: number } | { queued: string };
+
+/** A claim read from a request body; anything else is none, which UNDO refuses. */
+export function parseSearchClaim(raw: unknown): SearchClaim | null {
+	const c = raw as { searchedAt?: unknown; queued?: unknown } | null;
+	if (c && Number.isSafeInteger(c.searchedAt)) return { searchedAt: c.searchedAt as number };
+	if (c && typeof c.queued === 'string' && c.queued.trim()) return { queued: c.queued };
+	return null;
+}
+
+/**
  * UNDO a SEARCH AGAIN: the search and the candidates it replaced come back.
  * A search the user runs never makes a link, so there is
  * nothing of the search's to take back here -- a link made by the review's
  * own LINK is undone by that decision's UNDO. A search that waited for the
  * pass (AniList out of reach) is taken back as before, with what `searchNow`
  * returned. An anime's is the season's it searched, which the caller names.
+ *
+ * Only the search `claim` names: a search that ran takes back what the
+ * journal holds while the journal's entry and the live row are both that
+ * search's. Another SEARCH AGAIN since (another tab's, a kind switch's)
+ * replaced the entry, and a pass's search rewrote the row without it: either
+ * is refused (`SeasonUndoRefused`, `RELINKED`) and the newer search stands. No
+ * entry (a restart forgot it, it was undone already, or a queued search since
+ * dropped it) is nothing to take back (false), and never falls back to the
+ * queued search's UNDO, which would take another tab's. A queued claim goes to
+ * `unqueueSearch` with its query. With no claim at all, as before claims: the
+ * only such callers are db specs; the route refuses a post that has none.
  */
 export function undoSearch(
 	seriesId: number,
 	was: QueuedFrom | undefined,
-	o: { season?: number; part?: number } = {}
-): void {
+	o: { season?: number; part?: number } = {},
+	claim?: SearchClaim
+): boolean {
 	const db = getDb();
 	const at = isAnime(kindOf(seriesId)) ? searchSeason(seriesId, o) : undefined;
+	if (claim && 'queued' in claim)
+		return unqueueSearch(seriesId, was ?? null, at ?? {}, claim.queued);
 	const key = beforeKey(seriesId, at);
 	const b = before.get(key);
 	if (!b) {
-		unqueueSearch(seriesId, was ?? null, at ?? {});
-		return;
+		if (claim) return false;
+		return unqueueSearch(seriesId, was ?? null, at ?? {});
 	}
 	db.transaction(() => {
+		if (claim) {
+			const live = (
+				at
+					? db
+							.prepare(
+								`SELECT searched_at FROM season_link_searches WHERE series_id = ? AND season = ? AND part = ?`
+							)
+							.get(seriesId, at.season, at.part)
+					: db.prepare(`SELECT searched_at FROM link_searches WHERE series_id = ?`).get(seriesId)
+			) as { searched_at: number | null } | undefined;
+			if (b.claim !== claim.searchedAt || live?.searched_at !== claim.searchedAt)
+				throw new SeasonUndoRefused(RELINKED);
+		}
 		if (at) {
 			const where = `WHERE series_id = ? AND season = ? AND part = ?`;
 			db.prepare(`DELETE FROM season_link_candidates ${where}`).run(seriesId, at.season, at.part);
@@ -2498,6 +2592,7 @@ export function undoSearch(
 		for (const c of b.candidates) put.run(seriesId, c.anilist_id, c.rank, c.data);
 	})();
 	before.delete(key);
+	return true;
 }
 
 /**

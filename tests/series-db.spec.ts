@@ -606,6 +606,8 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 			cookies: { get: () => undefined }
 		});
 	};
+	const claimOf = async (id: number) =>
+		(await import('$lib/server/engine/backend')).addClaimOf(id) ?? '';
 	const shelvesOf = (id: number) =>
 		getDb()
 			.prepare(
@@ -653,7 +655,9 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 		expect(shelvesOf(id)).toEqual([a, b]);
 
 		// UNDO: a redirect back to the preview, the series gone, its shelf rows with it.
-		await expect(act('undoSourceAdd', id, { from: 'src~cHJldmlldw' })).rejects.toMatchObject({
+		await expect(
+			act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim: await claimOf(id) })
+		).rejects.toMatchObject({
 			status: 303,
 			location: '/downloads/source/src~cHJldmlldw'
 		});
@@ -673,10 +677,57 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 		const a = lib.createCollection('Band Shelf Read');
 		await act('shelf', id, { collection: String(a), on: '1' });
 		getDb().prepare(`UPDATE entries SET read_at = 1 WHERE series_id = ?`).run(id);
-		expect(await act('undoSourceAdd', id, { from: 'src~cHJldmlldw' })).toMatchObject({
+		expect(
+			await act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim: await claimOf(id) })
+		).toMatchObject({
 			status: 409,
 			data: { message: 'something of it is downloaded or read now' }
 		});
 		expect(shelvesOf(id)).toEqual([a]);
+	});
+
+	it('UNDO takes out only the ADD its band names: ADDed again since, or no claim, is refused', async () => {
+		const { RELINKED } = await import('$lib/server/season-links');
+		const id = justAdded('Added Again Since');
+		const first = await claimOf(id);
+		// Another tab's UNDO and ADD from the same preview: the same id and
+		// `added_at` (the chapters' earliest fetch), its own `arrived_at`.
+		getDb().prepare(`UPDATE series SET arrived_at = 1234 WHERE id = ?`).run(id);
+		expect(await claimOf(id)).not.toBe(first);
+		for (const claim of [first, '', 'junk'])
+			expect(await act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim })).toMatchObject({
+				status: 409,
+				data: { message: RELINKED }
+			});
+		expect(await act('undoSourceAdd', id, { from: 'src~cHJldmlldw' })).toMatchObject({
+			status: 409,
+			data: { message: RELINKED }
+		});
+		expect(getDb().prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeDefined();
+		await expect(
+			act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim: await claimOf(id) })
+		).rejects.toMatchObject({ status: 303 });
+		expect(getDb().prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeUndefined();
+	});
+
+	it('a chapter landed since the band was drawn: UNDO is refused as downloaded, not as ADDed again since', async () => {
+		const id = justAdded('Landed Since');
+		const claim = await claimOf(id);
+		// A download's attach, as import/write.ts writes it: the entry is
+		// available and arrived now, and the series with it, the chapter unread.
+		const now = 1_800_000_100_000;
+		const db = getDb();
+		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE series_id = ?`).run(id);
+		db.prepare(`UPDATE entries SET arrived_at = ? WHERE series_id = ?`).run(now, id);
+		db.prepare(
+			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+		).run({ now, series: id });
+		expect(await claimOf(id)).not.toBe(claim);
+		expect(await act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim })).toMatchObject({
+			status: 409,
+			data: { message: 'something of it is downloaded or read now' }
+		});
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeDefined();
 	});
 });

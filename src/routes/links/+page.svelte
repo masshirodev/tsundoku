@@ -131,8 +131,12 @@
 			many?: number[];
 			/** LINK N SEASONS' UNDO: the seasons the post wrote, as they stood. */
 			facts?: SeasonUndoFacts;
-			/** LINK's UNDO: the link its answer named, the one UNDO may take back (doc/UNDO.md). */
-			claim?: LinkClaim;
+			/**
+			 * The act's claim, as its answer gave it (doc/UNDO.md): LINK's link,
+			 * a search's moment, a decision's. Opaque here: posted back as it came,
+			 * and the workstation takes back only what still matches it.
+			 */
+			claim?: unknown;
 		} | null;
 		before: { queue: string[]; done: number };
 		/** A search's UNDO: the series as it was before, candidates and all. */
@@ -362,7 +366,7 @@
 				// whichever the page happens to open on.
 				...(on ? { season: on.no, part: on.part } : {}),
 				was: kind === 'search' ? ((answer.was as QueuedFrom) ?? null) : undefined,
-				claim: kind === 'link' ? (answer.claim as LinkClaim | undefined) : undefined
+				claim: answer.claim
 			},
 			before
 		};
@@ -400,7 +404,37 @@
 			else busy = false;
 			return;
 		}
-		await undone(u);
+		// A 200 that took nothing back (`{ ok: false }`): nothing of the act's
+		// was there to take, a journal a restart forgot among them. Nothing
+		// changed, so the page stays as it is, and the band says so instead
+		// of drawing an UNDO that did not happen.
+		const answer = (await r.json().catch(() => null)) as {
+			ok?: boolean;
+			undone?: number[];
+			kept?: number[];
+		} | null;
+		if (answer?.ok === false) {
+			busy = false;
+			undo = null;
+			failed = m.links_nothing_undone();
+			return;
+		}
+		// LINK N MORE's UNDO takes back only the siblings still linked as it
+		// left them: one linked again since (another tab, a pass) stays linked,
+		// so it does not come back to the queue.
+		const kept = new Set((answer?.kept ?? []).map((id) => `${u.undo!.service}:${id}`));
+		await undone(
+			kept.size
+				? {
+						...u,
+						before: {
+							queue: u.before.queue.filter((k) => !kept.has(k)),
+							done: u.before.done + kept.size
+						},
+						restoreMany: u.restoreMany?.filter((i) => !kept.has(qk(i)))
+					}
+				: u
+		);
 	}
 
 	/** The page after its UNDO took effect, here or in another tab. */
@@ -679,7 +713,7 @@
 			failed = failText(r, 'ranobe');
 			return;
 		}
-		const { linked } = (await r.json()) as { linked: number[] };
+		const { linked, claim } = (await r.json()) as { linked: number[]; claim?: unknown };
 		const gone = new Set(linked.map((id) => `ranobe:${id}`));
 		queue = queue.filter((k) => !gone.has(k));
 		done += linked.length;
@@ -687,7 +721,7 @@
 		undo = {
 			title: `${m.links_linked_series({ count: linked.length + 1, n: num(linked.length + 1) })} · ${s.title.toUpperCase()}`,
 			detail: `RANOBE ${s.work.toUpperCase()} · ${m.links_volumes_mapped()}`,
-			undo: { kind: 'many', service: 'ranobe', series: s.series, many: linked },
+			undo: { kind: 'many', service: 'ranobe', series: s.series, many: linked, claim },
 			before,
 			restoreMany
 		};
@@ -726,6 +760,8 @@
 			found?: number;
 			was?: QueuedFrom;
 			item: Item | null;
+			/** The search's claim, which its UNDO posts back. */
+			claim?: unknown;
 		};
 		const back = {
 			kind: 'search' as const,
@@ -733,7 +769,8 @@
 			series: it.seriesId,
 			// An anime's search is its season's: UNDO puts that season's back.
 			...(on ? { season: on.no, part: on.part } : {}),
-			was: a.was ?? undefined
+			was: a.was ?? undefined,
+			claim: a.claim
 		};
 		if (a.outcome === 'queued') {
 			nonet = it.service;

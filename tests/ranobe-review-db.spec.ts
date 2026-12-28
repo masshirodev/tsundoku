@@ -9,6 +9,7 @@ const { getDb } = await import('$lib/server/db');
 const { seedSample } = await import('$lib/server/fixtures');
 const rb = await import('$lib/server/ranobe');
 const rv = await import('$lib/server/ranobe-review');
+const seasonLinks = await import('$lib/server/season-links');
 
 const db = getDb();
 const NOW = Date.UTC(2026, 8, 27, 14, 20);
@@ -175,14 +176,14 @@ describe('LINK, and the same work for its siblings (1b)', () => {
 		const done = rv.linkMany([V8, V8B], 'w388', NOW);
 		expect(done).toEqual([V8, V8B]);
 		expect(queueIds()).not.toContain(V8);
-		rv.undoMany(done);
+		expect(rv.undoMany(done, { work: 'w388', linkedAt: NOW })).toEqual({ undone: done, kept: [] });
 		expect(queueIds()).toEqual(expect.arrayContaining([V8, V8B]));
 		// UNDO is no decision: the pass may still link them.
 		expect(db.prepare(`SELECT COUNT(*) AS n FROM ranobe_decisions`).get()).toEqual({ n: 0 });
 	});
 
 	it('UNDO of the LINK takes back what it gave the siblings', () => {
-		expect(rv.undoLink(V2)).toBe(true);
+		expect(rv.undoLink(V2, { work: 'w388', linkedAt: NOW })).toBe(true);
 		expect(rv.ranobeItem(V3)?.candidates.some((c) => c.prior)).toBe(false);
 		expect(queueIds()).toContain(V2);
 	});
@@ -193,7 +194,7 @@ describe('the other decisions', () => {
 		rv.notOnRanobe(LOTM, NOW);
 		expect(queueIds()).not.toContain(LOTM);
 		expect(rv.ranobeAccount().notOn).toBeGreaterThanOrEqual(1);
-		expect(rv.undoNone(LOTM)).toBe(true);
+		expect(rv.undoNone(LOTM, NOW)).toBe(true);
 		expect(queueIds()).toContain(LOTM);
 	});
 
@@ -220,7 +221,7 @@ describe('the other decisions', () => {
 		down = true;
 		expect(await rv.searchAgain(V3, 'TBATE', NOW)).toEqual({ outcome: 'queued' });
 		expect(queueIds()).not.toContain(V3);
-		rv.undoSearch(V3);
+		expect(rv.undoSearch(V3, { queued: 'TBATE' })).toBe(true);
 		expect(queueIds()).toContain(V3);
 		expect(rv.ranobeItem(V3)?.candidates).toHaveLength(2);
 	});
@@ -255,5 +256,294 @@ describe('the series screen and SETTINGS', () => {
 		);
 		// TO CHOOSE and NOT ON RANOBE never count one series twice.
 		expect(a.toChoose).toBe(rv.ranobeQueue().filter((i) => i.found > 0).length);
+	});
+});
+
+describe('UNDO takes back only what its act wrote: acted on again since, it is refused', () => {
+	let n = 0;
+	/** A family of its own per case: volumes of one title, none of them searched or linked yet. */
+	const family = (vols: number) => {
+		n += 1;
+		return Array.from({ length: vols }, (_, i) => volume(`Undo Shelf ${n}, Vol. ${i + 1}`));
+	};
+	/** A candidate the review offers, as a search would have kept it. */
+	const offer = (id: number, work: string, rank = 0) =>
+		db
+			.prepare(
+				`INSERT INTO ranobe_candidates (series_id, work, rank, data) VALUES (?, ?, ?, ?)
+				ON CONFLICT (series_id, work) DO UPDATE SET rank = excluded.rank, data = excluded.data`
+			)
+			.run(
+				id,
+				work,
+				rank,
+				JSON.stringify({
+					work,
+					kind: 'web_novel',
+					title: `Work ${work}`,
+					matched: `Work ${work}`,
+					status: 'ongoing',
+					years: '2020–',
+					units: {},
+					cover: null
+				})
+			);
+	const linkOf = (id: number) =>
+		db.prepare(`SELECT work, via, linked_at FROM ranobe_links WHERE series_id = ?`).get(id) as
+			{ work: string; via: string; linked_at: number } | undefined;
+	const candidatesOf = (id: number) =>
+		db
+			.prepare(`SELECT work, rank FROM ranobe_candidates WHERE series_id = ? ORDER BY rank, work`)
+			.all(id) as { work: string; rank: number }[];
+
+	it('LINK, then a pass’s relink: refused, and the newer link stands', async () => {
+		const [a] = family(2);
+		offer(a, 'wa');
+		await rv.linkFromReview(a, 'wa', 'review', NOW);
+		rb.linkWork(a, 'wpass', 'lookup', NOW + 1, { title: 'Passed' });
+		expect(() => rv.undoLink(a, { work: 'wa', linkedAt: NOW })).toThrow(seasonLinks.RELINKED);
+		expect(linkOf(a)).toEqual({ work: 'wpass', via: 'lookup', linked_at: NOW + 1 });
+	});
+
+	it('LINK, then LINK again: refused, and the siblings keep the newer work’s candidates', async () => {
+		const [a, b] = family(2);
+		offer(a, 'wa');
+		offer(a, 'wb');
+		await rv.linkFromReview(a, 'wa', 'review', NOW);
+		await rv.linkFromReview(a, 'wb', 'review', NOW + 1);
+		const sibling = candidatesOf(b);
+		expect(sibling).toEqual(
+			expect.arrayContaining([
+				{ work: 'wa', rank: -1 },
+				{ work: 'wb', rank: -1 }
+			])
+		);
+		expect(() => rv.undoLink(a, { work: 'wa', linkedAt: NOW })).toThrow(seasonLinks.RELINKED);
+		expect(linkOf(a)).toMatchObject({ work: 'wb', linked_at: NOW + 1 });
+		expect(candidatesOf(b)).toEqual(sibling);
+		// No claim, or another series’ link: refused too.
+		expect(() => rv.undoLink(a, null)).toThrow(seasonLinks.RELINKED);
+		// The newer LINK’s own UNDO takes it, and cleans its own work’s candidates.
+		expect(rv.undoLink(a, { work: 'wb', linkedAt: NOW + 1 })).toBe(true);
+		expect(linkOf(a)).toBeUndefined();
+		expect(candidatesOf(b)).toEqual([{ work: 'wa', rank: -1 }]);
+		// Nothing left is nothing to take back.
+		expect(rv.undoLink(a, { work: 'wb', linkedAt: NOW + 1 })).toBe(false);
+	});
+
+	it('LINK, then the same work linked again, or another linked in the same moment: refused', async () => {
+		const [a, b, c] = family(3);
+		offer(a, 'wa');
+		offer(a, 'wb');
+		await rv.linkFromReview(a, 'wa', 'review', NOW);
+		await rv.linkFromReview(a, 'wa', 'review', NOW + 1);
+		expect(() => rv.undoLink(a, { work: 'wa', linkedAt: NOW })).toThrow(seasonLinks.RELINKED);
+		expect(linkOf(a)).toMatchObject({ work: 'wa', linked_at: NOW + 1 });
+
+		// Two acts in one millisecond: the work tells them apart.
+		await rv.linkFromReview(a, 'wb', 'review', NOW + 1);
+		expect(() => rv.undoLink(a, { work: 'wa', linkedAt: NOW + 1 })).toThrow(seasonLinks.RELINKED);
+		expect(linkOf(a)).toMatchObject({ work: 'wb' });
+
+		// A pass's relink of the same work in that moment: the review never made it.
+		offer(b, 'wc');
+		await rv.linkFromReview(b, 'wc', 'review', NOW);
+		rb.linkWork(b, 'wc', 'lookup', NOW, { title: 'Passed' });
+		expect(() => rv.undoLink(b, { work: 'wc', linkedAt: NOW })).toThrow(seasonLinks.RELINKED);
+		expect(linkOf(b)).toMatchObject({ work: 'wc', via: 'lookup' });
+		void c;
+	});
+
+	it('LINK N MORE, then one of them linked to the same work again: that one is kept', () => {
+		const [, b, c] = family(3);
+		expect(rv.linkMany([b, c], 'wm', NOW)).toEqual([b, c]);
+		rb.linkWork(c, 'wm', 'review', NOW + 1, { title: 'Again' });
+		expect(rv.undoMany([b, c], { work: 'wm', linkedAt: NOW })).toEqual({ undone: [b], kept: [c] });
+		expect(linkOf(c)).toMatchObject({ work: 'wm', linked_at: NOW + 1 });
+	});
+
+	it('LINK N MORE, then one of them linked again: UNDO takes back the rest, and says which it kept', () => {
+		const [a, b, c] = family(3);
+		void a;
+		const linked = rv.linkMany([b, c], 'wm', NOW);
+		expect(linked).toEqual([b, c]);
+		rb.linkWork(c, 'wc', 'review', NOW + 1, { title: 'Again' });
+		expect(rv.undoMany([b, c], { work: 'wm', linkedAt: NOW })).toEqual({
+			undone: [b],
+			kept: [c]
+		});
+		expect(linkOf(b)).toBeUndefined();
+		expect(linkOf(c)).toMatchObject({ work: 'wc', linked_at: NOW + 1 });
+		// None left to undo, one kept: refused.
+		expect(() => rv.undoMany([b, c], { work: 'wm', linkedAt: NOW })).toThrow(seasonLinks.RELINKED);
+		expect(linkOf(c)).toMatchObject({ work: 'wc' });
+	});
+
+	it('NOT ON RANOBE twice, then the first UNDO: refused; and after a LINK: refused', async () => {
+		const [a, b] = family(2);
+		rv.notOnRanobe(a, NOW);
+		rv.notOnRanobe(a, NOW + 1);
+		expect(() => rv.undoNone(a, NOW)).toThrow(seasonLinks.RELINKED);
+		expect(
+			db.prepare(`SELECT decision, at FROM ranobe_decisions WHERE series_id = ?`).get(a)
+		).toEqual({ decision: 'none', at: NOW + 1 });
+		expect(rv.undoNone(a, NOW + 1)).toBe(true);
+		expect(rv.undoNone(a, NOW + 1)).toBe(false);
+
+		rv.notOnRanobe(b, NOW);
+		offer(b, 'wl');
+		await rv.linkFromReview(b, 'wl', 'review', NOW + 1);
+		expect(() => rv.undoNone(b, NOW)).toThrow(seasonLinks.RELINKED);
+		expect(linkOf(b)).toMatchObject({ work: 'wl' });
+	});
+
+	it('SEARCH AGAIN, then a pass’s search: refused, and the pass’s candidates stand', async () => {
+		const [a] = family(1);
+		expect(await rv.searchAgain(a, 'The Beginning After the End', NOW)).toEqual({
+			outcome: 'found',
+			found: 2
+		});
+		db.prepare(`DELETE FROM ranobe_candidates WHERE series_id = ?`).run(a);
+		await rb.searchOne(a, 'The Beginning After the End', NOW + 1);
+		const passed = candidatesOf(a);
+		expect(() => rv.undoSearch(a, { searchedAt: NOW })).toThrow(seasonLinks.RELINKED);
+		expect(candidatesOf(a)).toEqual(passed);
+		expect(
+			db.prepare(`SELECT searched_at FROM ranobe_searches WHERE series_id = ?`).pluck().get(a)
+		).toBe(NOW + 1);
+	});
+
+	it('SEARCH AGAIN, then a sibling’s LINK puts its work first: UNDO keeps that candidate', async () => {
+		const [a, b] = family(2);
+		await rv.searchAgain(a, 'The Beginning After the End', NOW);
+		offer(b, 'wsib');
+		await rv.linkFromReview(b, 'wsib', 'review', NOW + 1);
+		expect(candidatesOf(a)).toContainEqual({ work: 'wsib', rank: -1 });
+		expect(rv.undoSearch(a, { searchedAt: NOW })).toBe(true);
+		// The search's own candidates went, the sibling's chosen work stayed.
+		expect(candidatesOf(a)).toEqual([{ work: 'wsib', rank: -1 }]);
+		expect(rv.undoSearch(a, { searchedAt: NOW })).toBe(false);
+	});
+
+	it('SEARCH AGAIN after a sibling’s LINK, then that LINK’s UNDO: the search’s UNDO brings back no stale first', async () => {
+		const [a, b] = family(2);
+		offer(b, 'wsib');
+		await rv.linkFromReview(b, 'wsib', 'review', NOW);
+		expect(candidatesOf(a)).toEqual([{ work: 'wsib', rank: -1 }]);
+		await rv.searchAgain(a, 'The Beginning After the End', NOW + 1);
+		expect(rv.undoLink(b, { work: 'wsib', linkedAt: NOW })).toBe(true);
+		expect(candidatesOf(a).some((c) => c.work === 'wsib')).toBe(false);
+		expect(rv.undoSearch(a, { searchedAt: NOW + 1 })).toBe(true);
+		expect(candidatesOf(a)).toEqual([]);
+	});
+
+	it('a sibling’s LINK, SEARCH AGAIN, then both UNDOs, the search’s first: no stale first is left', async () => {
+		const [a, b] = family(2);
+		offer(b, 'wsib');
+		await rv.linkFromReview(b, 'wsib', 'review', NOW);
+		await rv.searchAgain(a, 'The Beginning After the End', NOW + 1);
+		expect(rv.undoSearch(a, { searchedAt: NOW + 1 })).toBe(true);
+		expect(candidatesOf(a)).toEqual([{ work: 'wsib', rank: -1 }]);
+		expect(rv.undoLink(b, { work: 'wsib', linkedAt: NOW })).toBe(true);
+		expect(candidatesOf(a)).toEqual([]);
+	});
+
+	it('SEARCH AGAIN, a sibling’s LINK of a work it had offered before, then both UNDOs: the old offer comes back', async () => {
+		const [a, b] = family(2);
+		offer(a, 'wold', 0);
+		await rv.searchAgain(a, 'The Beginning After the End', NOW);
+		expect(candidatesOf(a).some((c) => c.work === 'wold')).toBe(false);
+		offer(b, 'wold');
+		await rv.linkFromReview(b, 'wold', 'review', NOW + 1);
+		expect(rv.undoSearch(a, { searchedAt: NOW })).toBe(true);
+		// Still the sibling's first; what lies under it is the offer the search replaced.
+		expect(candidatesOf(a)).toEqual([{ work: 'wold', rank: -1 }]);
+		expect(rv.undoLink(b, { work: 'wold', linkedAt: NOW + 1 })).toBe(true);
+		expect(candidatesOf(a)).toEqual([{ work: 'wold', rank: 0 }]);
+	});
+
+	it('a queued SEARCH AGAIN’s UNDO takes back its own query only', async () => {
+		const [a] = family(1);
+		down = true;
+		expect(await rv.searchAgain(a, 'Mine', NOW)).toEqual({ outcome: 'queued' });
+		expect(await rv.searchAgain(a, 'Theirs', NOW + 1)).toEqual({ outcome: 'queued' });
+		expect(() => rv.undoSearch(a, { queued: 'Mine' })).toThrow(seasonLinks.RELINKED);
+		expect(rv.undoSearch(a, { queued: 'Theirs' })).toBe(true);
+		expect(
+			db.prepare(`SELECT query, searched_at FROM ranobe_searches WHERE series_id = ?`).get(a)
+		).toEqual({ query: 'Mine', searched_at: null });
+	});
+});
+
+describe('through /api/links/ranobe: each act answers its claim, and its UNDO posts it back', () => {
+	const api = async (body: object) => {
+		const { POST } = await import('../src/routes/api/links/ranobe/+server');
+		try {
+			const r = await POST({
+				request: new Request('http://x/api/links/ranobe', {
+					method: 'POST',
+					body: JSON.stringify(body)
+				}),
+				cookies: { get: () => undefined }
+			} as never);
+			return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+		} catch (e) {
+			const x = e as { status: number; body: { message: string } };
+			if (typeof x?.status !== 'number') throw e;
+			return { status: x.status, body: { message: x.body.message } };
+		}
+	};
+	const refused = { status: 409, body: { message: seasonLinks.RELINKED } };
+
+	it('LINK, NOT ON RANOBE and SEARCH AGAIN: no claim is refused, their own is taken back', async () => {
+		const a = volume('Routed Shelf, Vol. 1');
+		const b = volume('Routed Shelf, Vol. 2');
+		db.prepare(
+			`INSERT INTO ranobe_candidates (series_id, work, rank, data) VALUES (?, 'wr', 0, ?)`
+		).run(a, JSON.stringify({ work: 'wr', title: 'Routed', kind: 'web_novel', units: {} }));
+		const linked = await api({ series: a, link: 'wr' });
+		expect(linked.status).toBe(200);
+		const claim = linked.body.claim as { work: string; linkedAt: number };
+		expect(claim).toEqual({
+			work: 'wr',
+			linkedAt: db.prepare(`SELECT linked_at FROM ranobe_links WHERE series_id = ?`).pluck().get(a)
+		});
+		for (const none of [undefined, { work: 'wr' }, { work: 'wr', linkedAt: 1.5 }])
+			expect(await api({ series: a, undo: 'link', claim: none })).toEqual(refused);
+		expect(await api({ series: a, undo: 'link', claim })).toEqual({
+			status: 200,
+			body: { ok: true }
+		});
+
+		const none = await api({ series: b, none: true });
+		expect(await api({ series: b, undo: 'none' })).toEqual(refused);
+		expect(await api({ series: b, undo: 'none', claim: none.body.claim })).toEqual({
+			status: 200,
+			body: { ok: true }
+		});
+
+		const searched = await api({ series: b, search: 'The Beginning After the End' });
+		expect(searched.body).toMatchObject({ outcome: 'found', found: 2 });
+		expect(await api({ series: b, undo: 'search', claim: {} })).toEqual(refused);
+		expect(await api({ series: b, undo: 'search', claim: searched.body.claim })).toEqual({
+			status: 200,
+			body: { ok: true }
+		});
+	});
+
+	it('LINK N MORE answers its claim, and its UNDO says which it took back', async () => {
+		const [b, c] = [volume('Routed Many, Vol. 2'), volume('Routed Many, Vol. 3')];
+		const many = await api({ series: b, many: [b, c], work: 'wmany' });
+		expect(many.body).toMatchObject({ ok: true, linked: [b, c] });
+		expect(await api({ series: b, undo: 'many', many: [b, c] })).toEqual(refused);
+		expect(await api({ series: b, undo: 'many', many: [b, c], claim: many.body.claim })).toEqual({
+			status: 200,
+			body: { ok: true, undone: [b, c], kept: [] }
+		});
+		// Taken back already: nothing to take back.
+		expect(await api({ series: b, undo: 'many', many: [b, c], claim: many.body.claim })).toEqual({
+			status: 200,
+			body: { ok: false, undone: [], kept: [] }
+		});
 	});
 });

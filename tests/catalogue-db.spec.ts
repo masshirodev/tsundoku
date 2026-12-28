@@ -383,6 +383,40 @@ describe('an anime', () => {
 		}
 	});
 
+	it('SEARCH AGAIN’s UNDO on a season takes back its own search only: searched or queued again since, it takes nothing', async () => {
+		const id = animeSeries('Undo Lantern (2024)');
+		const row = () =>
+			db
+				.prepare(
+					`SELECT query, searched_at FROM season_link_searches WHERE series_id = ? AND season = 2`
+				)
+				.get(id);
+		const offered = () =>
+			db
+				.prepare(
+					`SELECT anilist_id FROM season_link_candidates WHERE series_id = ? AND season = 2 ORDER BY rank`
+				)
+				.pluck()
+				.all(id);
+		try {
+			searches['Undo Lantern'] = [anime({ id: 40001, english: 'Undo Lantern' })];
+			searches['Undo Lantern Again'] = [anime({ id: 40002, english: 'Undo Lantern Again' })];
+			await cat.searchNow(id, 'Undo Lantern', NOW, { season: 2 });
+			await cat.searchNow(id, 'Undo Lantern Again', NOW + 1, { season: 2 });
+			expect(() => cat.undoSearch(id, undefined, { season: 2 }, { searchedAt: NOW })).toThrow(
+				seasons.RELINKED
+			);
+			expect(offered()).toEqual([40002]);
+			process.env.TSUNDOKU_ANILIST = 'off';
+			const q = await cat.searchNow(id, 'Undo Lantern Later', NOW + 2, { season: 2 });
+			expect(q.outcome).toBe('queued');
+			expect(cat.undoSearch(id, undefined, { season: 2 }, { searchedAt: NOW + 1 })).toBe(false);
+			expect(row()).toEqual({ query: 'Undo Lantern Later', searched_at: null });
+		} finally {
+			forgetSerie(id);
+		}
+	});
+
 	it('a search the user runs offers even one equal result, and links nothing until LINK', async () => {
 		const id = animeSeries('Ranma ½ (2024)');
 		try {
@@ -597,6 +631,161 @@ describe('the review', () => {
 		searches['Hwasan Gwihwan'] = [media({ id: 7, english: 'Return of the Blossoming Blade' })];
 		await cat.searchSeries(cat.searchable(1), NOW);
 		expect(cat.linkQueue(false)[0].candidates.map((c) => c.anilistId)).toEqual([7]);
+	});
+
+	describe('SEARCH AGAIN’s UNDO takes back only its own search', () => {
+		const queryOf = (id: number) =>
+			db.prepare(`SELECT query, searched_at FROM link_searches WHERE series_id = ?`).get(id) as
+				{ query: string; searched_at: number | null } | undefined;
+		const offeredIds = (id: number) =>
+			db
+				.prepare(`SELECT anilist_id FROM link_candidates WHERE series_id = ? ORDER BY rank`)
+				.pluck()
+				.all(id) as number[];
+		const twoSearches = async () => {
+			const hua = await offer();
+			searches['Hwasan'] = [media({ id: 5, english: 'Hwasan One' })];
+			searches['Hwasan Again'] = [media({ id: 6, english: 'Hwasan Two' })];
+			expect(await cat.searchNow(hua, 'Hwasan', NOW)).toEqual({ outcome: 'found', found: 1 });
+			return hua;
+		};
+
+		it('another SEARCH AGAIN since: refused, and the newer candidates stand', async () => {
+			const hua = await twoSearches();
+			await cat.searchNow(hua, 'Hwasan Again', NOW + 1);
+			expect(() => cat.undoSearch(hua, undefined, {}, { searchedAt: NOW })).toThrow(
+				seasons.SeasonUndoRefused
+			);
+			expect(() => cat.undoSearch(hua, undefined, {}, { searchedAt: NOW })).toThrow(
+				seasons.RELINKED
+			);
+			expect(offeredIds(hua)).toEqual([6]);
+			expect(queryOf(hua)).toEqual({ query: 'Hwasan Again', searched_at: NOW + 1 });
+			// The newer search's own UNDO puts back what it replaced.
+			expect(cat.undoSearch(hua, undefined, {}, { searchedAt: NOW + 1 })).toBe(true);
+			expect(offeredIds(hua)).toEqual([5]);
+		});
+
+		it('another tab’s queued SEARCH AGAIN since: nothing undone, and the queued search stands', async () => {
+			const hua = await twoSearches();
+			process.env.TSUNDOKU_ANILIST = 'off';
+			const queued = await cat.searchNow(hua, 'Hwasan Later', NOW + 1);
+			expect(queued.outcome).toBe('queued');
+			expect(cat.undoSearch(hua, undefined, {}, { searchedAt: NOW })).toBe(false);
+			expect(queryOf(hua)).toEqual({ query: 'Hwasan Later', searched_at: null });
+		});
+
+		it('the pass’s search since (the row changed, the journal not): refused', async () => {
+			const hua = await twoSearches();
+			searches['Return of the Mount Hua Sect'] = [media({ id: 8, english: 'Passed' })];
+			// The pass's own writer, as a pass hands it a series it searches again.
+			const row = db
+				.prepare(`SELECT id, title, alt_titles, source_title, kind FROM series WHERE id = ?`)
+				.get(hua) as Parameters<typeof cat.searchSeries>[0][number];
+			await cat.searchSeries([{ ...row, query: 'Return of the Mount Hua Sect' }], NOW + 1);
+			expect(queryOf(hua)?.searched_at).toBe(NOW + 1);
+			expect(() => cat.undoSearch(hua, undefined, {}, { searchedAt: NOW })).toThrow(
+				seasons.RELINKED
+			);
+			expect(offeredIds(hua)).toEqual([8]);
+		});
+
+		it('a kind switch’s search since (askCatalogue): refused', async () => {
+			const { askCatalogue } = await import('$lib/server/kind-switch');
+			const hua = await twoSearches();
+			searches['Return of the Mount Hua Sect'] = [media({ id: 9, english: 'Switched' })];
+			await new Promise((r) => setTimeout(r, 2));
+			await askCatalogue(hua);
+			expect(() => cat.undoSearch(hua, undefined, {}, { searchedAt: NOW })).toThrow(
+				seasons.RELINKED
+			);
+			expect(offeredIds(hua)).toEqual([9]);
+		});
+
+		it('a queued SEARCH AGAIN’s UNDO takes back its own query only', async () => {
+			const hua = await offer();
+			process.env.TSUNDOKU_ANILIST = 'off';
+			const mine = await cat.searchNow(hua, 'Hwasan Mine', NOW);
+			expect(mine.outcome).toBe('queued');
+			const was = mine.outcome === 'queued' ? mine.was : null;
+			// Another tab's queued search writes its own query over this one.
+			const theirs = await cat.searchNow(hua, 'Hwasan Theirs', NOW + 1);
+			expect(() => cat.undoSearch(hua, was, {}, { queued: 'Hwasan Mine' })).toThrow(
+				seasons.RELINKED
+			);
+			expect(queryOf(hua)).toEqual({ query: 'Hwasan Theirs', searched_at: null });
+			// Its own UNDO puts back what it found.
+			const back = theirs.outcome === 'queued' ? theirs.was : null;
+			expect(cat.undoSearch(hua, back, {}, { queued: 'Hwasan Theirs' })).toBe(true);
+			expect(queryOf(hua)).toEqual({ query: 'Hwasan Mine', searched_at: null });
+		});
+
+		it('through /api/links: the search answers its claim, a post with none is refused, and its own is taken back', async () => {
+			const { POST } = await import('../src/routes/api/links/+server');
+			const api = async (body: object) => {
+				try {
+					const r = await POST({
+						request: new Request('http://x/api/links', {
+							method: 'POST',
+							body: JSON.stringify(body)
+						}),
+						cookies: { get: () => undefined }
+					} as never);
+					return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+				} catch (e) {
+					const x = e as { status: number; body: { message: string } };
+					if (typeof x?.status !== 'number') throw e;
+					return { status: x.status, body: { message: x.body.message } };
+				}
+			};
+			const hua = await offer();
+			searches['Hwasan'] = [media({ id: 5, english: 'Hwasan One' })];
+			const searched = await api({ series: hua, search: 'Hwasan' });
+			expect(searched.status).toBe(200);
+			const claim = searched.body.claim as { searchedAt: number };
+			expect(claim).toEqual({ searchedAt: queryOf(hua)!.searched_at });
+			// Answered beside the search's own answer, which keeps its shape.
+			expect(searched.body).toMatchObject({ outcome: 'found', found: 1 });
+			for (const none of [undefined, {}, { searchedAt: 1.5 }, { searchedAt: '1' }])
+				expect(await api({ series: hua, undo: 'search', claim: none })).toEqual({
+					status: 409,
+					body: { message: seasons.RELINKED }
+				});
+			expect(offeredIds(hua)).toEqual([5]);
+			expect(await api({ series: hua, undo: 'search', claim })).toEqual({
+				status: 200,
+				body: { ok: true }
+			});
+			expect(offeredIds(hua)).toEqual([1, 2]);
+			// Nothing left to take back: a 200 that says so.
+			expect(await api({ series: hua, undo: 'search', claim })).toEqual({
+				status: 200,
+				body: { ok: false }
+			});
+			process.env.TSUNDOKU_ANILIST = 'off';
+			const queued = await api({ series: hua, search: '  Hwasan Queued  ' });
+			expect(queued.body).toMatchObject({ outcome: 'queued', claim: { queued: 'Hwasan Queued' } });
+			expect(
+				await api({ series: hua, undo: 'search', was: queued.body.was, claim: queued.body.claim })
+			).toEqual({ status: 200, body: { ok: true } });
+			expect(queryOf(hua)?.query).toBe('Return of the Mount Hua Sect');
+		});
+
+		it('the plain UNDO, found and queued, still puts back what was there', async () => {
+			const hua = await twoSearches();
+			expect(cat.undoSearch(hua, undefined, {}, { searchedAt: NOW })).toBe(true);
+			expect(offeredIds(hua)).toEqual([1, 2]);
+			expect(queryOf(hua)?.query).toBe('Return of the Mount Hua Sect');
+			// Taken back, nothing is left to take back.
+			expect(cat.undoSearch(hua, undefined, {}, { searchedAt: NOW })).toBe(false);
+			process.env.TSUNDOKU_ANILIST = 'off';
+			const q = await cat.searchNow(hua, 'Hwasan Queued', NOW + 2);
+			expect(
+				cat.undoSearch(hua, q.outcome === 'queued' ? q.was : null, {}, { queued: 'Hwasan Queued' })
+			).toBe(true);
+			expect(queryOf(hua)?.query).toBe('Return of the Mount Hua Sect');
+			expect(offeredIds(hua)).toEqual([1, 2]);
+		});
 	});
 
 	it('a FIND on a series never searched undoes to never searched', () => {
