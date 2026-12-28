@@ -14,7 +14,7 @@ import { parseKey } from '../../library/downloads.ts';
 import { SOURCE_KINDS } from '../../library/kinds.ts';
 import {
 	call,
-	engineDownSince,
+	engineDownMark,
 	engineMediaPath,
 	fetchProxied,
 	EngineError,
@@ -108,6 +108,12 @@ type Deps = {
 	 * that isn't answering is waited for in both.
 	 */
 	waits?: Waits;
+	/**
+	 * How long a page may take in a tab, for tests only: `PAGE_WAIT_MS` when
+	 * unset, and `startWorker` never sets it. A case that drives `runOnce` into
+	 * the time limit would otherwise wait the whole 180 s.
+	 */
+	pageWaitMs?: number;
 };
 
 /** What the tab's downloader asks before a chapter, and when one fails. */
@@ -572,8 +578,8 @@ const DOWNLOAD_HEADER = 'x-tsundoku-download';
  * Nothing reaches the call when it is given up: the port reads no signal and
  * the engine's line has no way to take a call out. An abandoned page is still
  * fetched when its turn comes and its answer dropped; what the lane loses is
- * that one turn of the line, behind the next try's. A wait that ends while the
- * engine was marked down since the ask is no try (`fetchPage`).
+ * that one turn of the line, behind the next try's. A wait that ends after the
+ * engine was marked down at any time in the chapter's try is no try (`fetchPage`).
  *
  * Measured in web/tests/downloads.e2e.ts' world only (when, at which commit
  * and by what command: doc/DOWNLOADS.md, "A download's page in a tab has a
@@ -591,52 +597,36 @@ const DOWNLOAD_HEADER = 'x-tsundoku-download';
 export const PAGE_WAIT_MS = 180_000;
 
 /**
- * How often a page's wait looks at the engine's down mark, so a mark set and
- * cleared again inside the wait (an engine that restarted) is still seen.
- */
-const MARK_EVERY_MS = 1000;
-
-/**
  * A page's bytes. In a tab, where one line leads to the engine, a page of the
  * engine's own is asked for as a download, behind whatever the reader waits
  * for; the line takes the header off. Anything else is `fetchProxied`'s.
+ * [downMark] is the engine's down count (`engineDownMark`) when the chapter's
+ * try began, which `downloadChapter` hands every page and both attempts; a
+ * page asked alone takes it at its own ask.
  */
 export async function fetchPage(
 	url: string,
 	behind: boolean,
-	waitMs = PAGE_WAIT_MS
+	waitMs = PAGE_WAIT_MS,
+	downMark = engineDownMark()
 ): Promise<Uint8Array> {
 	const path = behind ? engineMediaPath(url) : null;
 	if (!path) return (await fetchProxied(url)).bytes;
 	const address = `${(process.env.ENGINE_URL ?? '').replace(/\/$/, '')}${path}`;
-	// The engine marked down by any call (engine/client.ts) since this ask
-	// began, even if it answers again before the wait ends: the call this page
-	// waits on was in that engine, and nothing brings it back. A mark set
-	// before the ask is not this page's: it stands until some later call
-	// answers, which may not come for hours, and an engine down when the page
-	// is asked refuses it at once (`pageAt`).
-	// Told by the mark itself, not by comparing times: the mark is the time the
-	// engine was first found down, and one found down again after an answer is a
-	// new value, where a time compared with the ask's ties in the same millisecond.
-	const before = engineDownSince();
-	const markedSinceAsked = () => {
-		const since = engineDownSince();
-		return since !== null && since !== before;
-	};
-	let marked = false;
-	const watch = setInterval(
-		() => {
-			marked ||= markedSinceAsked();
-		},
-		Math.min(MARK_EVERY_MS, waitMs / 4)
-	);
-	watch.unref?.();
+	// The engine marked down by any call (engine/client.ts) since the try began,
+	// even if it answers again before the wait ends: a call this try waits on was
+	// in that engine, and nothing brings it back. Told by the count of marks, not
+	// by the mark's time: the answer that clears a mark leaves the count where it
+	// was, so a mark that stood for a millisecond has still moved it, and one set
+	// while an earlier mark of the try still stands is the same outage. A mark
+	// from before the try is not the try's: its own page list was answered, which
+	// clears any mark, before a page was asked.
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<never>((_, refuse) => {
 		timer = setTimeout(() => {
 			// No source's fault while the engine was down: a wait, no try
 			// (`runOnce` settles `down` so). Else the source's try.
-			if (marked || markedSinceAsked())
+			if (engineDownMark() !== downMark)
 				refuse(
 					new EngineError(
 						`The engine stopped answering while the page waited ${waitMs / 1000} s`,
@@ -651,7 +641,6 @@ export async function fetchPage(
 		return await Promise.race([pageAt(address), late]);
 	} finally {
 		clearTimeout(timer);
-		clearInterval(watch);
 	}
 }
 
@@ -726,6 +715,10 @@ async function cbzWriter(path: string) {
  * order as they come, and renamed.
  */
 export async function downloadChapter(entryId: number, d: Deps): Promise<string> {
+	// Read once, for the whole try: the lane counts a try per chapter, and every
+	// page and both its attempts belong to it, so a second attempt's wait behind
+	// an engine the first one found down is a wait too (`fetchPage`).
+	const downMark = engineDownMark();
 	const { e, source, pages } = await chapterAtSource(entryId, d);
 	const title = folderTitle(entryId, d.db);
 	d.db
@@ -763,7 +756,7 @@ export async function downloadChapter(entryId: number, d: Deps): Promise<string>
 			let last: unknown;
 			for (let attempt = 0; attempt < 2 && !stopped; attempt++) {
 				try {
-					const bytes = await fetchPage(target, !!d.waits);
+					const bytes = await fetchPage(target, !!d.waits, d.pageWaitMs ?? PAGE_WAIT_MS, downMark);
 					const type = imageType(bytes);
 					if (!type)
 						throw new EngineError('A page came back as something other than an image', 'source');

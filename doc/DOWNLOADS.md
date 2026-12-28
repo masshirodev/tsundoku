@@ -491,15 +491,39 @@ guard and stop, and its failures land in `settleTry`, but no pass every 3 s.
 
 **A download's page in a tab has a time limit**, 180 s from the ask to its
 last byte (`PAGE_WAIT_MS`, `worker.ts`), after which it is the source's try,
-unless the engine was marked down (`engineDownSince`, `engine/client.ts`) at any
-time since the page was asked: then it is a wait with no try, as any `down` is,
-even if the engine answered again before the limit (a restarted engine lost
-the call). A mark already standing when the page was asked is not the page's:
-it stays until some later call answers, which may be hours, and an engine down
-at the ask refuses the page at once anyway. The mark is looked at every second
-of the wait, so one set and cleared in less than that may be missed. One
-limit on the whole, not on a quiet spell: the port answers a call whole or not
-at all (`web/engine-port.js`), and a download's call waits behind every
+unless the engine was marked down at any time since the chapter's try began:
+then it is a wait with no try, as any `down` is, even if the engine answered
+again before the limit (a restarted engine lost the call). That is told by
+`engineDownMark` (`engine/client.ts`), a count of the client's marks that
+moves only when a mark is set where none stood, and that the answer that
+clears a mark leaves where it was. `downloadChapter` reads it once, when the
+try begins, and both attempts of a page, and every page of the chapter,
+compare the count at the limit against that one reading. So a mark set and
+cleared inside the wait is seen however briefly it stood, and a second
+attempt that waits behind the engine its first attempt found down is a wait
+too, not the source's try. A mark from before the try is not the try's: the
+try's own `getPageList` is asked fresh (page tokens die with an engine
+restart), and its answer clears any mark before a page is asked.
+
+The mark's time is set only once per outage (`downSince ??=`): an engine
+refused again while a mark stands keeps the first mark's time and count. For a
+page that hides nothing. Since no mark stands when the first page is asked, a
+page asked while a mark stands belongs to the try that set it, whose count
+has already moved, and the rule cannot tell one outage from two in the same
+try, nor needs to. This rests on `chapterAtSource` asking for the page list
+fresh on every try: a list kept between tries would let an old mark stand into
+the page waits again. The rule is bounded by the try. A mark set and cleared
+during the first attempt makes the second attempt's wait a wait as well,
+though the engine answered between, because the count cannot tell when an
+outage ended; the next try, `DOWN_WAIT_MS` (30 s) later, takes a reading of
+its own, so a source that keeps hanging behind an engine that answers still
+spends its tries and ends FAILED. The cases are `tests/worker-shell.spec.ts`'
+(a page asked alone, which reads the count at its own ask) and
+`tests/downloads-editions-db.spec.ts`' (the chapter's try through `runOnce`,
+on a shorter limit only tests set, `pageWaitMs`).
+
+One limit on the whole, not on a quiet spell: the port answers a call whole
+or not at all (`web/engine-port.js`), and a download's call waits behind every
 reader's page and up to twelve pictures or slices (`web/engine-queue.js`).
 Longer than the port's own wait for an engine that is starting (120 s), so a
 starting engine fails as not answering, with no try. A page given up is not

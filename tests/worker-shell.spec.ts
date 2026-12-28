@@ -320,7 +320,10 @@ describe('a download’s page in a tab has a time limit', () => {
 	 */
 	async function heldPage(
 		run: (o: {
-			ask: (waitMs: number) => Promise<unknown>;
+			/** Asks for a page that never comes, with the reading its chapter's try took, if given. */
+			ask: (waitMs: number, downMark?: number) => Promise<unknown>;
+			/** The client's count of down marks, as `downloadChapter` reads it at a try's start. */
+			downMark: () => number;
 			markDown: () => Promise<void>;
 			answer: () => Promise<void>;
 		}) => Promise<void>
@@ -348,7 +351,9 @@ describe('a download’s page in a tab has a time limit', () => {
 			await post(engine);
 			expect(client.engineDownSince()).toBeNull();
 			await run({
-				ask: (waitMs) => fetchPage(`${engine}/image/slow`, true, waitMs).catch((e: unknown) => e),
+				ask: (waitMs, downMark) =>
+					fetchPage(`${engine}/image/slow`, true, waitMs, downMark).catch((e: unknown) => e),
+				downMark: () => client.engineDownMark(),
 				markDown: async () => {
 					await post('http://127.0.0.1:1');
 					expect(client.engineDownSince()).not.toBeNull();
@@ -380,12 +385,36 @@ describe('a download’s page in a tab has a time limit', () => {
 
 	it('a mark set and cleared again inside the wait still makes it a wait', async () => {
 		await heldPage(async ({ ask, markDown, answer }) => {
-			// Looked at every 200 ms: the mark stands for twice that.
+			// The mark stands for a good part of the wait before an answer clears it;
+			// the case below clears it at once.
 			const late = ask(1600);
 			await markDown();
 			await new Promise((r) => setTimeout(r, 450));
 			await answer();
 			expect(await late).toMatchObject({ failure: 'down' });
+		});
+	});
+
+	it('a mark set and cleared at once inside the wait is seen, however briefly it stood', async () => {
+		await heldPage(async ({ ask, markDown, answer }) => {
+			// Nothing between the refusal and the answer: the mark stands for the
+			// few milliseconds of one call to the engine.
+			const late = ask(2000);
+			await markDown();
+			await answer();
+			expect(await late).toMatchObject({ failure: 'down' });
+		});
+	});
+
+	it('a page asked again while the mark its try met still stands is a wait: the try’s reading, not the ask’s', async () => {
+		await heldPage(async ({ ask, downMark, markDown }) => {
+			// The reading `downloadChapter` took when the try began, before the
+			// first attempt's wait met the mark; the second attempt asks with it.
+			const reading = downMark();
+			await markDown();
+			const e = await ask(300, reading);
+			expect(e).toMatchObject({ failure: 'down' });
+			expect((e as Error).message).toMatch(/stopped answering/);
 		});
 	});
 
