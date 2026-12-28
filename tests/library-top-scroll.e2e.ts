@@ -8,6 +8,7 @@ import { type Locator, type Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
+import { SORTS } from '../src/lib/library/labels';
 
 /**
  * The library as it scrolls, and the SERIES TO LINK band put away
@@ -770,7 +771,8 @@ test('an open SORT list is over the KIND band, at the top and pinned, under the 
 	await sortCell(page).click();
 	await expect(sortMenu(page)).toBeVisible();
 	const choices = sortMenu(page).getByRole('menuitemradio');
-	await expect(choices).toHaveCount(6);
+	// Counted from the menu's own list, so a new sort cannot leave this behind.
+	await expect(choices).toHaveCount(SORTS.length);
 	const atTop = await whatIsAt(choices);
 	// The state reached: some choice lies over the band.
 	expect(atTop.some((c) => c.overBand)).toBe(true);

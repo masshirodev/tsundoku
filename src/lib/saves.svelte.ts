@@ -392,6 +392,17 @@ class Saves {
 		for (const f of bands) if (!f.waits) void this.retry(f.key);
 	}
 
+	/**
+	 * A newer save of the field `key` takes back the value waiting for it: let
+	 * go of it here first, as PUT BACK does, so its going off the outbox is not
+	 * read as a send, and the screen is not read again for it (offline, that
+	 * read fails and the page is loaded whole). The next read puts it back if
+	 * the newer save waits in its turn.
+	 */
+	replacing(key: string) {
+		if (this.waiting.has(key)) this.waiting = new Map([...this.waiting].filter(([k]) => k !== key));
+	}
+
 	/** Its control saved something newer: this failure no longer matters. */
 	clear(key: string) {
 		this.failed = this.failed.filter((x) => x.key !== key);
@@ -489,6 +500,7 @@ export async function saveRequest(
 	facts: PrivacyFacts
 ): Promise<{ saved: Saved; body: unknown }> {
 	holdSave(key, true);
+	saves.replacing(key);
 	let a: Awaited<ReturnType<typeof send>>;
 	try {
 		const asked = send(url, saveInit(b));

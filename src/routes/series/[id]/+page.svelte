@@ -2445,6 +2445,16 @@
 	.list-col {
 		min-width: 0;
 	}
+	/* A failed save's stack is pinned over the foot of the screen, so the list
+	   keeps its height as room under its last row, and whatever ends a list (an
+	   extra's link, the last row) is pressed above it (doc/WAITING.md, "The
+	   stack covers nothing"). Below 1024px the column is in the page's flow and
+	   lengthens it; from 1024px it is the column's own scroll. Nothing while no
+	   band is up, not while selecting, whose room counts the stack already, and
+	   not on a TV (below). */
+	.series:not(.selecting) .list-col {
+		padding-bottom: var(--save-band-h, 0px);
+	}
 	@media (min-width: 1024px) {
 		.series {
 			--list-top: 0px;
@@ -2623,6 +2633,13 @@
 			   and below, the TV's own): with the border counted the list was 2px
 			   taller than the column, and a short list's last ↓ scrolled 2px. */
 			--rail-h: calc(100dvh - var(--header-h) - var(--safe-y) - var(--banner-h, 0px) - 36px - 2px);
+		}
+		/* No room for the stack here: a TV has no pointer for the band to take,
+		   and its two columns let the band cover the list's last rows by design,
+		   with ↓ reaching the band from a row it covers and ↑ going back to that
+		   row (doc/FOCUS.md, "Sections"). */
+		.series:not(.selecting) .list-col {
+			padding-bottom: 0;
 		}
 		.series {
 			--list-top: 0px;

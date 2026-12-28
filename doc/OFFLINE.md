@@ -1165,6 +1165,16 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   taken off sending nothing, a book's TAG put back leaving nothing; and the
   bulk bar's RATE and FAV over two, its plain HIDE over two, and its UNHIDE
   leaving nothing.
+  `tests/library-flow.e2e.ts` ("a tile tap while the workstation is out waits
+  on the device"): the library tile's FAV and rating tapped with the device
+  offline, drawn dashed with their bands and waiting on the device while the
+  workstation's database is unchanged, then sent on reconnection, the bands
+  gone and the tile drawing the stored values; FAV tapped twice offline, one
+  waiting item, the last, with the page never loaded whole (the take-back
+  of the first is not read as a send) and only the last value sent and
+  stored on reconnection; and a waiting rating put back,
+  which takes it off the device, so nothing is sent or stored when the
+  workstation answers.
 
 ## Limits
 

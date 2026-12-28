@@ -2127,6 +2127,10 @@
 					{
 						what: m.series_pages_cover_not_put_back(),
 						putBackLabel: m.series_pages_leave_it(),
+						// Nothing to redraw: the layout mounts no save band under /read,
+						// so LEAVE IT is pressed only on a screen out of the reader, once
+						// this one is gone, and the next reader draws the stored choice
+						// from its own load.
 						putBack: () => undefined
 					},
 					saved === 'queued'

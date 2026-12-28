@@ -866,15 +866,14 @@ for (const width of [360, 393, 412, 800, 480, 600, 1024, 1280, 1440]) {
 			};
 			await page.goto(`${base}/`);
 			await check('editable', (tile) => tile.locator('.fav .badge'));
-			// Offline, FAV is no control: the badge is drawn inside the cover.
+			// Offline, FAV is still the control (a tap waits on the device): drawn as when editable.
 			await context.setOffline(true);
 			try {
-				await expect(groupedTile(page, 'Frame Volumes').locator('.fav')).toHaveCount(0);
-				await check('offline', (tile) => tile.locator('.stk > .face .badge.accent.top-right'));
+				await expect(groupedTile(page, 'Frame Volumes').locator('.fav')).toHaveCount(1);
+				await check('offline', (tile) => tile.locator('.fav .badge'));
 			} finally {
 				await context.setOffline(false);
 			}
-			await expect(groupedTile(page, 'Frame Volumes').locator('.fav')).toHaveCount(1);
 			// SELECT draws it inside the cover too.
 			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 			await expect(groupedTile(page, 'Frame Volumes').locator('.check')).toBeVisible();
