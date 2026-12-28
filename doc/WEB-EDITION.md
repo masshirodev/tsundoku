@@ -1218,13 +1218,16 @@ app (`takesDownloadLinks`, `src/lib/web/download.ts`). A plain click on a same-o
 is fetched with `fetch()`, which always goes through the service worker, and
 saved from a blob under the name the answer's `Content-Disposition` gives. A
 modified click, another site's link and the blob link it makes itself are
-left to the browser. When the fetch fails, the address is opened as a page
-instead. The service worker sends an `/api/` address navigated to on to the
-server rather than answering it with the shell, so the reader at least sees
-the answer. `web/tests/web-edition.e2e.ts` saves the report in both browsers.
+left to the browser. When the fetch fails in a tab, the address is opened as
+a page instead. The service worker sends an `/api/` address navigated to on to
+the server rather than answering it with the shell, so the reader at least
+sees the answer. `web/tests/web-edition.e2e.ts` saves the report in both browsers.
 Inside the phone app, THIS PHONE's page and a paired computer's alike, the
 blob goes to the app instead, whose WebView saves no download, and Android asks
-where it goes ([`ANDROID.md`](ANDROID.md), "Saving a file").
+where it goes ([`ANDROID.md`](ANDROID.md), "Saving a file"). A fetch that fails
+there is logged (`console.warn`) and the page stays: the WebView would leave it
+for the raw answer, or a blank screen, and save nothing. Nothing is said on the
+page (`tests/web/download.spec.ts` holds both ways).
 
 SAVE THIS LIBRARY ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) is a POST the page makes
 itself, so nothing is taken over: it gathers the answer and saves it with the same
