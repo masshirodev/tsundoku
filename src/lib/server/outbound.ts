@@ -4,7 +4,9 @@
  * Plain functions each sender calls, not a framework it plugs into; each
  * keeps its own SQL, its own words for a failure and its own loop.
  *
- * - `inLine(key, run)`: one run at a time under a key.
+ * - `inLine(key, run)`: one run at a time under a key, on the senders' own
+ *   line from `src/lib/in-line.ts`, which the outbox and AniList's chain
+ *   take theirs from too.
  * - `stillHolds(row, columns)`: the write on the way back touches the row only
  *   if it still holds what went.
  * - `stopsThePass(status)`: whether a failure is the service's (stop) or the
@@ -14,35 +16,24 @@
  *   that is too long to wait at all.
  */
 
-const running = new Map<string, Promise<unknown>>();
+// Relative and extension-ful, never `$lib/…`: `yarn run ranobe` and `yarn run
+// links` load the senders under Node's type stripping, which knows no alias.
+import { makeLine } from '../in-line.ts';
+
+/** The senders' line: Tracking's series, Ranobe's flush and mining's pass. */
+const senders = makeLine();
 
 /**
- * One run at a time under `key`: a run starts once the one before it under
- * the key has settled, whether that one resolved or threw, and answers with
- * its own result or its own error. The entry goes when its own tail is the
- * last, so the map does not keep a key per series forever.
- *
- * The device's twin is `serial` in `src/lib/cache/outbox.ts`, beside
- * IndexedDB: the same rule, kept apart because neither side can import the
- * other's module.
- *
- * A run must never wait on another `inLine` under its own key: that one
- * starts only after this one ends, so both wait forever. Nothing refuses it
- * (the server has no async context that works in every edition), so each
- * caller is written not to (doc/SENDING.md, "One at a time").
+ * One run at a time under `key` (`Line.run` in `src/lib/in-line.ts` has the
+ * rule): Tracking keys it by series, Ranobe and mining by sender. A run
+ * must never wait on another `inLine` under its own key: both would wait
+ * forever, and nothing refuses it, so each caller is written not to
+ * (doc/SENDING.md, "One at a time").
  */
-export function inLine<T>(key: string, run: () => Promise<T>): Promise<T> {
-	const mine = (running.get(key) ?? Promise.resolve()).then(run);
-	const tail = mine.catch(() => undefined);
-	running.set(key, tail);
-	void tail.then(() => {
-		if (running.get(key) === tail) running.delete(key);
-	});
-	return mine;
-}
+export const inLine = senders.run;
 
 /** For specs: whether anything is in line under `key`. */
-export const isInLine = (key: string) => running.has(key);
+export const isInLine = senders.has;
 
 /**
  * The tail of the `WHERE` a send writes with on its way back, success or

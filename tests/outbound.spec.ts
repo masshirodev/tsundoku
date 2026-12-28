@@ -24,85 +24,31 @@ const settle = async (turns = 5) => {
 	for (let i = 0; i < turns; i++) await new Promise((r) => setTimeout(r, 0));
 };
 
+// The rule's own cases are tests/in-line.spec.ts'; Tracking and mining take
+// their `inLine` from here, so this one holds that outbound.ts hands them a line.
 describe('inLine', () => {
-	it('starts a run only once the one before it under the key has settled', async () => {
+	it('outbound.ts’ own line: a run waits for the one before it under its key, and isInLine says so until the last settles', async () => {
 		const order: string[] = [];
 		const first = gate();
-		const a = inLine('t:order', async () => {
+		const a = inLine('t:senders', async () => {
 			order.push('a starts');
 			await first.p;
 			order.push('a ends');
 			return 'a';
 		});
-		const b = inLine('t:order', async () => {
+		const b = inLine('t:senders', async () => {
 			order.push('b starts');
 			return 'b';
 		});
+		expect(isInLine('t:senders')).toBe(true);
 		await settle();
 		expect(order).toEqual(['a starts']);
 		first.open();
 		expect(await a).toBe('a');
 		expect(await b).toBe('b');
 		expect(order).toEqual(['a starts', 'a ends', 'b starts']);
-	});
-
-	it('goes on after a run that threw, and each answers with its own result or error', async () => {
-		const first = gate();
-		const a = inLine('t:throw', async () => {
-			await first.p;
-			throw new Error('a failed');
-		});
-		let bRan = false;
-		const b = inLine('t:throw', async () => {
-			bRan = true;
-			return 2;
-		});
-		first.open();
-		await expect(a).rejects.toThrow('a failed');
-		expect(await b).toBe(2);
-		expect(bRan).toBe(true);
-	});
-
-	it('runs two keys side by side', async () => {
-		const held = gate();
-		const order: string[] = [];
-		const a = inLine('t:one', async () => {
-			await held.p;
-			order.push('one');
-		});
-		const b = inLine('t:two', async () => void order.push('two'));
-		await b;
-		expect(order).toEqual(['two']);
-		held.open();
-		await a;
-		expect(order).toEqual(['two', 'one']);
-	});
-
-	it('forgets a key once its last run has settled, and only then', async () => {
-		const held = gate();
-		const a = inLine('t:forget', () => held.p);
-		const b = inLine('t:forget', async () => 1);
-		expect(isInLine('t:forget')).toBe(true);
-		held.open();
-		await a;
-		await b;
 		await settle();
-		expect(isInLine('t:forget')).toBe(false);
-	});
-
-	// The decision (doc/SENDING.md): re-entry is not refused, it waits forever,
-	// so no caller may do it. This case pins that it is never quietly allowed
-	// to run out of order.
-	it('a run that waits on its own key never finishes: callers must not re-enter', async () => {
-		let inner = false;
-		let outer = false;
-		void inLine('t:reenter', async () => {
-			await inLine('t:reenter', async () => void (inner = true));
-			outer = true;
-		});
-		await settle(20);
-		expect(inner).toBe(false);
-		expect(outer).toBe(false);
+		expect(isInLine('t:senders')).toBe(false);
 	});
 });
 

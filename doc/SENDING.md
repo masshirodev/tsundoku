@@ -6,7 +6,8 @@ Three parts of tsundoku send what happens here to a service elsewhere:
 (`flushPending` in `src/lib/server/languages/ja/mining.ts`) to Kumiko. Each
 keeps its own loop, its own SQL and its own words for a failure, and all
 three follow one set of rules, kept in one small module,
-`src/lib/server/outbound.ts`. This page is those rules. What each sender
+`src/lib/server/outbound.ts`, whose line comes from `src/lib/in-line.ts`.
+This page is those rules. What each sender
 sends, and when, is its own document's: [`TRACKING.md`](TRACKING.md)
 ("Sending"), [`RANOBE.md`](RANOBE.md) ("Sending") and
 [`JAPANESE.md`](JAPANESE.md) ("Kumiko").
@@ -18,6 +19,14 @@ while another is out waits for it, whether that one ends in an answer or an
 error, and then runs on its own, over what is still waiting. So two chapters
 finished quickly reach the catalogue in order, and SEND and RETRY pressed
 together post a word once. The key's entry goes once its last pass settles.
+
+The rule lives in `src/lib/in-line.ts`, which imports nothing, so the server
+and the browser can both take it: `makeLine()` makes a line, each with a map
+of its own, and each adopter makes its own line. `inLine` and `isInLine` are
+the senders' line, in `outbound.ts`; the device's outbox and AniList's chain
+make theirs (below). One line each, not one map for all: the Node server's
+bundle holds the senders and the outbox together, and a key is one line's
+business.
 
 | Sender   | Key             | Why that wide                                                                        |
 | -------- | --------------- | ------------------------------------------------------------------------------------ |
@@ -32,17 +41,30 @@ answer: the words SEND has just approved go in it.
 its own key waits forever: that one starts only once this one ends. Nothing
 refuses it (no async context works in all three editions), so each caller is
 written not to: `sendSeries` never calls `sendPending`, and nothing inside a
-flush or a pass calls `flush` or `flushPending`. `tests/outbound.spec.ts`
+flush or a pass calls `flush` or `flushPending`. `tests/in-line.spec.ts`
 pins it.
 
-The device has the same rule for its own queue, `serial` in
-`src/lib/cache/outbox.ts` ([`OFFLINE.md`](OFFLINE.md)); the two are kept
-apart because each lives beside what the other cannot import.
+The device has the same rule for its own queue: the outbox's `serial`
+(`src/lib/cache/outbox.ts`, [`OFFLINE.md`](OFFLINE.md)) is a line of the
+same module, keyed by the item, so a take-back and the write replacing it in
+one tick never race.
 
 AniList is the one exception, and on purpose: every AniList call, a send or
-the links pass, goes through one chain of its own in `catalogue.ts`, 2.1 s
-apart, for its rate limit ([`LINKS.md`](LINKS.md)). A tracking pass waits in
-its series' line and then in AniList's.
+the links pass, goes through one chain of its own in `catalogue.ts`, a line
+of the same module under one key for every call, 2.1 s apart, for its rate
+limit ([`LINKS.md`](LINKS.md)). A tracking pass waits in its series' line
+and then in AniList's chain: two lines. The one key is also what makes the
+calls queued behind a long 429 reach AniList one at a time, so one request
+asks again after the quiet hour ("A 429", below).
+
+**A tick during a pass does nothing.** The two timers, the relation cache's
+(`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
+guard their pass with `skipIfBusy(run)`, beside `makeLine` in
+`src/lib/in-line.ts`: a call made while its run is out settles at once with
+nothing, and is never queued, since the next tick comes anyway. The run
+starts in the caller's own turn, a throw frees the next call and reaches the
+call that started it, and each guarded function keeps its own state, so one
+loop's pass never makes another skip.
 
 ## Two kinds of key
 
@@ -154,8 +176,11 @@ purpose").
 
 ## Tests
 
-`tests/outbound.spec.ts` (the module alone: the line, re-entry, `stillHolds`,
-`stopsThePass`, `retryAfter`'s forms and cap), and each sender's own:
+`tests/in-line.spec.ts` (the line alone: order, a throw, two keys, a key
+forgotten, re-entry, two lines apart, and `skipIfBusy`),
+`tests/outbound.spec.ts` (the senders' own line, `stillHolds`,
+`stopsThePass`, `retryAfter`'s forms, impossible dates and cap), and each
+sender's own:
 `tests/tracking-db.spec.ts`, `tests/season-tracking-db.spec.ts`,
 `tests/ranobe-db.spec.ts`, `tests/mining-db.spec.ts`, and
 `tests/catalogue-db.spec.ts` for AniList's 429.

@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
 import { retryAfter } from './outbound.ts';
+import { makeLine } from '../in-line.ts';
 import { catalogueClient } from './catalogue-clients.ts';
 import { tmdbPass, type TmdbPassResult } from './tmdb-links.ts';
 import {
@@ -122,7 +123,14 @@ let fetcher: Fetch = (...a) => fetch(...a);
 export const ANILIST_SPACING_MS = 2100;
 let spacing = ANILIST_SPACING_MS;
 let last = 0;
-let chain: Promise<unknown> = Promise.resolve();
+/**
+ * AniList's chain: one line under one key, so every AniList call, whoever
+ * asks, waits for the one before it. That is what spaces them, and what
+ * makes the calls queued behind a long 429 meet its `quietUntil` one at a
+ * time. Nothing inside `post` calls `anilist`, so it never waits on itself.
+ */
+const chain = makeLine();
+const ANILIST_KEY = 'anilist';
 /** Until when AniList asked not to be asked: a 429 longer than `retryAfter`'s cap. */
 let quietUntil = 0;
 /**
@@ -227,12 +235,7 @@ function anilist(
 	variables: Record<string, unknown>,
 	token?: string
 ): Promise<unknown> {
-	const run = chain.then(
-		() => post(query, variables, token),
-		() => post(query, variables, token)
-	);
-	chain = run.catch(() => undefined);
-	return run;
+	return chain.run(ANILIST_KEY, () => post(query, variables, token));
 }
 
 /** An AniList query as the signed-in user, for tracking (doc/TRACKING.md); the same one-at-a-time limit. */
