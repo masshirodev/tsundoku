@@ -2070,6 +2070,17 @@ where the start was (`At: starting the server`), the error as the browser
 printed it, and the browser, its system and the build (`Firefox 133 · Linux ·
 tsundoku 2026.11.25`). TRY AGAIN reloads the page.
 
+COPY and COPY THE ADDRESS copy as every COPY in the app does (`copyText`,
+`src/lib/clipboard.ts`, which `web/boot.js` imports): on a plain-http address,
+where `navigator.clipboard` is undefined, through a hidden text area and
+`execCommand('copy')`, and they say COPIED only for a copy that took. That is
+where these screens meet plain http: a browser gives no service worker to a
+plain-http address other than localhost (service workers are for secure
+contexts; not measured here), so a tab there stops at one of them, by the rules
+above Firefox's private window and elsewhere a browser too old.
+`web/tests/start.e2e.ts` takes the clipboard away to press COPY that way, since
+localhost is a secure context.
+
 The sections below are where each screen's second button leads, so they are
 written for the person reading that screen.
 
