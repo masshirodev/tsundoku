@@ -906,7 +906,14 @@ keeps its chip, and one another hidden series is on is not named").
 out every series of it with nothing downloaded or read, and its queued
 chapters with it (the queue's rows go with their series), through `undoAdd`.
 A series is trusted only while its id and its key are still the ones the press
-added (`addedHere`), since an id is reused once its series is gone. Before it
+added (`addedHere`), since an id is reused once its series is gone, and only
+while it is still the press's own ADD: each answer of the press carries its
+ADD's claim (`claim`: the series' `added_at` and the ADD's own `arrived_at`,
+`addClaimOf`, [`UNDO.md`](UNDO.md)), and UNDO posts it back. A series taken out
+and ADDed again since (another tab's UNDO, then its ADD from the same preview,
+which gets the same id back) is not the press's: it stays, and is counted with
+what was gone already, which the band does not draw; a press has no refusal of
+its own to say. Before it
 is pressed the band says what it would leave (`UNDO 12`, `2 HAVE A CHAPTER
 DOWNLOADED NOW · UNDO LEAVES THOSE 2`; asked when the run ends and every ten
 seconds while the band is up, `touchedOf`), and after it what it took and what
@@ -1538,12 +1545,20 @@ have, or BROWSE does when the source's page is not found (below): "ADDED TO
 THE LIBRARY, AND HIDDEN", then "<SOURCE> ADDS ITS SERIES HIDDEN · 12 CHAPTERS
 · 10 DOWNLOADING · REVEAL SHOWS IT" (ADD AND DOWNLOAD's `queued`, in
 `addedDetail`'s words), and UNDO. The band is its URL
-(`?added=hidden&series=<id>&preview=<preview id>&queued=`), so a reload says
-the same. The id alone is never trusted, since a series' id is given again
+(`?added=hidden&series=<id>&preview=<preview id>&queued=&claim=`), so a reload
+says the same. The id alone is never trusted, since a series' id is given again
 once the series is gone: the band and its UNDO name the series only while its
 id **and** the key of the preview it came from both still match, it is in the
 library and the preview is this source's (`addedHere`,
-`src/lib/server/engine/source-flags.ts`). UNDO is the series page's
+`src/lib/server/engine/source-flags.ts`). Nor are the id and key together
+enough for UNDO: another tab's UNDO, then its ADD from the same preview, gives
+the same id and key back. So the band carries the ADD's claim (`claim`, read by
+`addedLanding` right after the add: the series' `added_at` and the ADD's own
+`arrived_at`, `addClaimOf`, [`UNDO.md`](UNDO.md)), its UNDO posts it, and a
+series whose claim is not that one, or a band with none (a URL built by hand),
+is refused with `LINKED OR DECIDED AGAIN SINCE`, drawn as "NO UNDO: …", and the
+series stays. The band's form always posts the field; a post without it at
+all, from a page older than claims, is still taken by the id and key alone. UNDO is the series page's
 (`undoAdd`): out of the library while nothing of it is downloaded or read, then
 the preview again. Once something is, the band draws no UNDO and says "NO
 UNDO: SOMETHING OF IT IS DOWNLOADED OR READ NOW", and an UNDO tapped after
@@ -1629,7 +1644,7 @@ and names no source outside reveal, since hidden means not named: "ITS SOURCE
 ADDS ITS SERIES HIDDEN · … · THE SOURCE IS HIDDEN WITH IT · REVEAL SHOWS
 BOTH". Inside reveal the source is here, so the band names it and has no tail.
 BROWSE has its own UNDO (`?/undoAdd`), and both UNDOs ask only the band's
-facts (the series' id and key, and the preview), never whether the source is
+facts (the series' id and key, the preview and the ADD's claim), never whether the source is
 found, so a band drawn on the source's page is undone there even after the
 source became mostly hidden (a second ADD, another tab). UNDO lands on the
 preview while its source is found, and on BROWSE while it is not (other series
@@ -1644,9 +1659,13 @@ words (`refusedWords`). A later load does not trust the code alone:
 `standingRefusal` asks the cause again. A 409 is "something of it is
 downloaded or read now", which is the band's own `touched` (the same query
 `undoAdd` refuses on), so a reload after the chapter is marked unread draws
-UNDO again, and the server accepts it. So the band never offers an UNDO the
-server would refuse, nor hides one it would accept, and the refusal shows its
-words without script as well. There is no 503: `undoAdd` is a local `DELETE`
+UNDO again, and the server accepts it. The claim's refusal has a code of its
+own, `refused=relinked`, read as `LINKED OR DECIDED AGAIN SINCE`; it stands
+while the band's claim still names no ADD of its series (the band's own
+`relinked`, the same compare UNDO refuses on). The touched refusal is drawn
+before UNDO is pressed, the claim's once it was: a band whose series was ADDed
+again in another tab offers UNDO until it is refused. Either way the refusal
+shows its words without script as well. There is no 503: `undoAdd` is a local `DELETE`
 and never asks the engine, so an engine that is down refuses no UNDO, and a
 typed `refused=503` says nothing and hides nothing. The landing carries the
 ADD's `catalog` too, when it is a BROWSE page (`sourceOrigin`, a

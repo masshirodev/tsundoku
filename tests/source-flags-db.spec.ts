@@ -10,6 +10,8 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { forgetSourceUse, libraryIndex } = await import('$lib/server/library-sources');
 const flags = await import('$lib/server/engine/source-flags');
 const browse = await import('$lib/server/engine/browse');
+const engine = await import('$lib/server/engine/backend');
+const { RELINKED } = await import('$lib/server/season-links');
 const { searchSources, addToLibrary, sourceMangaId, undoAdd } =
 	await import('$lib/server/engine/backend');
 const { installedView, novelsAvailable, pluginsShown } = await import('$lib/server/engine/manage');
@@ -616,12 +618,12 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 
 		describe('an accepted UNDO’s way back', () => {
 			const ORIGIN = '/series/12?tab=tags';
-			const event = (first: number, id: string, from: string) =>
+			const event = (first: number, id: string, from: string, claim: string) =>
 				({
 					params: { source: LONE },
 					request: new Request('http://x', {
 						method: 'POST',
-						body: new URLSearchParams({ series: String(first), preview: id })
+						body: new URLSearchParams({ series: String(first), preview: id, claim })
 					}),
 					cookies: { get: () => undefined },
 					url: new URL(`http://x/browse/${LONE}?/undoAdd&from=${encodeURIComponent(from)}`)
@@ -637,10 +639,12 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 					else process.env.ENGINE_URL = before;
 				}
 			};
-			const undone = async (first: number, id: string, from: string) => {
+			/** The ADD's claim, as its landing carried it to the band. */
+			const claimIn = (to: string) => new URL(to, 'http://x').searchParams.get('claim') ?? '';
+			const undone = async (first: number, id: string, from: string, claim: string) => {
 				const { actions } = await import('../src/routes/browse/[source]/+page.server');
 				try {
-					await actions.undoAdd(event(first, id, from));
+					await actions.undoAdd(event(first, id, from, claim));
 				} catch (e) {
 					return e as { status: number; location: string };
 				}
@@ -651,11 +655,12 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				try {
 					install();
 					const first = record('/manga/from');
-					const { id } = await addOutsideReveal('/manga/from');
+					const { id, to } = await addOutsideReveal('/manga/from');
+					const claim = claimIn(to);
 					const { sourceOrigin } = await import('$lib/library/origin');
 					const { backOrigin } = await import('$lib/library/tag-search');
 					await engineOn(async () => {
-						const landed = await undone(first, id, ORIGIN);
+						const landed = await undone(first, id, ORIGIN, claim);
 						expect(landed.status).toBe(303);
 						const at = new URL(landed.location, 'http://x');
 						expect(at.pathname).toBe(`/downloads/source/${id}`);
@@ -665,7 +670,7 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 						expect(preview.startsWith(`/browse/${LONE}?`)).toBe(true);
 						expect(backOrigin(new URL(preview, 'http://x').searchParams.get('from'))).toBe(ORIGIN);
 						// Pressed again, with the series gone: undoes nothing, lands the same.
-						expect(await undone(first, id, ORIGIN)).toMatchObject({
+						expect(await undone(first, id, ORIGIN, claim)).toMatchObject({
 							status: 303,
 							location: landed.location
 						});
@@ -679,10 +684,11 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				try {
 					install();
 					const first = record('/manga/from');
-					const { id } = await addOutsideReveal('/manga/from');
+					const { id, to } = await addOutsideReveal('/manga/from');
+					const claim = claimIn(to);
 					await engineOn(async () => {
 						for (const from of ['//evil.example', `/browse/${LONE}`, 'https://evil.example/', ''])
-							expect([from, (await undone(first, id, from)).location]).toEqual([
+							expect([from, (await undone(first, id, from, claim)).location]).toEqual([
 								from,
 								`/downloads/source/${id}`
 							]);
@@ -696,6 +702,24 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				const { afterUndo } = await added();
 				expect(afterUndo(sourceMangaId('999999', '/manga/x'), false, ORIGIN)).toBe('/browse');
 			});
+		});
+
+		it('lands on the series inside reveal, its URL carrying the ADD’s claim for the band’s UNDO', async () => {
+			try {
+				install();
+				const first = record('/manga/seen');
+				const { id, key } = lone('/manga/seen');
+				const r = await flags.addWatchingHidden(key, () => addToLibrary(id, NOW));
+				const { addedLanding } = await added();
+				const to = new URL(addedLanding(r, id, '', true, { added: id }), 'http://x');
+				expect(to.pathname).toBe(`/series/${first}`);
+				expect(Object.fromEntries(to.searchParams)).toEqual({
+					added: id,
+					claim: engine.addClaimOf(first)
+				});
+			} finally {
+				cleanUp();
+			}
 		});
 
 		it('lands on BROWSE with the band’s parameters, and the band is drawn and undone there', async () => {
@@ -713,11 +737,15 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				expect(to.startsWith(`/browse/${LONE}`)).toBe(false);
 				const at = new URL(to, 'http://x');
 				expect(at.pathname).toBe('/browse');
+				// The ADD's claim rides with the band: its `added_at` and its own `arrived_at`.
+				const claim = engine.addClaimOf(first)!;
+				expect(claim).toMatch(/^\d+\.\d+$/);
 				expect(Object.fromEntries(at.searchParams)).toEqual({
 					added: 'hidden',
 					series: String(first),
 					preview: id,
-					queued: '2'
+					queued: '2',
+					claim
 				});
 				// The band's series is still found by its id and key, and BROWSE draws it.
 				expect(flags.addedHere(first, key)).toEqual({ entries: 2, touched: false, kind: 'manga' });
@@ -729,6 +757,8 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 					video: false,
 					queued: '2',
 					touched: false,
+					claim,
+					relinked: false,
 					sourceHidden: true,
 					sourceName: null
 				});
@@ -738,12 +768,21 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 					sourceHidden: true,
 					sourceName: 'Lone Source'
 				});
-				const form = () => {
+				const form = (posted = claim) => {
 					const f = new FormData();
 					f.set('series', String(first));
 					f.set('preview', id);
+					f.set('claim', posted);
 					return f;
 				};
+				// No claim, or another ADD's (taken out and ADDed again since): refused,
+				// and the series stays.
+				for (const posted of ['', `${claim}0`])
+					expect(await undoAdded(form(posted), null, false)).toEqual({
+						status: 409,
+						message: RELINKED
+					});
+				expect(flags.addedHere(first, key)).not.toBeNull();
 				// Read meanwhile: UNDO is refused, on BROWSE as on the source's page.
 				db.prepare(
 					`UPDATE entries SET read_at = ? WHERE id = (SELECT id FROM entries WHERE series_id = ? LIMIT 1)`
@@ -803,10 +842,14 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				const f = new FormData();
 				f.set('series', String(first));
 				f.set('preview', a.id);
+				f.set('claim', new URL(a.to, 'http://x').searchParams.get('claim') ?? '');
 				expect(await undoAdded(f, LONE, false)).toEqual({ to: `/downloads/source/${a.id}` });
 				// Hide one shown series: 3 of 4 hidden, so the next UNDO lands on BROWSE.
 				db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(shown[0]);
 				forgetSourceUse();
+				// A post with no claim field at all (a page from before claims) is
+				// taken by the id and key alone, as it was; the band's own form
+				// always posts the field.
 				const g = new FormData();
 				g.set('series', String(second));
 				g.set('preview', b.id);
@@ -1070,14 +1113,16 @@ describe('a refused UNDO’s landing and words', () => {
 		f.set('preview', preview);
 		return f;
 	};
-	// The least a band carries; only `touched` is asked by standingRefusal.
-	const band = (touched: boolean) => ({
+	// The least a band carries; only `touched` and `relinked` are asked by standingRefusal.
+	const band = (touched: boolean, relinked = false) => ({
 		seriesId: 1,
 		preview: 'preview',
 		entries: 1,
 		video: false,
 		queued: null,
 		touched,
+		claim: null,
+		relinked,
 		sourceHidden: false,
 		sourceName: null
 	});
@@ -1144,9 +1189,34 @@ describe('a refused UNDO’s landing and words', () => {
 		}
 	});
 
+	it('carries the claim, and gives a claim’s refusal its own code', async () => {
+		const { refusedLanding } = await import('../src/routes/browse/added.server');
+		const preview = sourceMangaId(MANGA, '/manga/a');
+		const f = form('7', preview);
+		f.set('claim', '5.6');
+		expect(Object.fromEntries(new URL(refusedLanding(f, null), 'http://x').searchParams)).toEqual({
+			added: 'hidden',
+			series: '7',
+			preview,
+			refused: '409',
+			claim: '5.6'
+		});
+		expect(new URL(refusedLanding(f, null, RELINKED), 'http://x').searchParams.get('refused')).toBe(
+			'relinked'
+		);
+		// The touched refusal's words keep its own code.
+		expect(
+			new URL(
+				refusedLanding(f, null, 'something of it is downloaded or read now'),
+				'http://x'
+			).searchParams.get('refused')
+		).toBe('409');
+	});
+
 	it('turns every code it can meet into words, and nothing else', async () => {
 		const { refusedWords, UNDO_REFUSED } = await import('../src/routes/browse/added.server');
 		expect(refusedWords('409')).toBe(UNDO_REFUSED);
+		expect(refusedWords('relinked')).toBe(RELINKED);
 		// `undoAdd` is a local DELETE and never asks the engine, so an engine that
 		// is down refuses no UNDO: a typed `refused=503` means nothing.
 		for (const code of [null, '', '503', '410', '409 ', '0', 'UNDO'])
@@ -1164,6 +1234,9 @@ describe('a refused UNDO’s landing and words', () => {
 		expect(standingRefusal('409', null)).toBeNull();
 		expect(standingRefusal('410', band(true))).toBeNull();
 		expect(standingRefusal(null, band(true))).toBeNull();
+		// A claim's refusal stands while the band's claim names no ADD of it.
+		expect(standingRefusal('relinked', band(false, true))).toBe(RELINKED);
+		expect(standingRefusal('relinked', band(true, false))).toBeNull();
 	});
 });
 

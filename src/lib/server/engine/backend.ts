@@ -44,6 +44,7 @@ import { resolveBook, resolveSeries } from './worker.ts';
 import { bookOrigins, entryOriginSql, seriesHolding } from '../season-facts.ts';
 import { keepOrPromote } from '../browsing.ts';
 import { num } from '../../i18n/format.ts';
+import { RELINKED, SeasonUndoRefused } from '../season-links.ts';
 import type {
 	Queue,
 	QueueSummary,
@@ -772,9 +773,44 @@ export async function addToLibrary(
 	return row.id;
 }
 
-/** UNDO after adding, while nothing of it is downloaded or read. Not a delete: it can be added again. */
-export function undoAdd(seriesId: number): boolean {
+/**
+ * What an ADD claims (doc/UNDO.md): the series' `added_at` and the ADD's own
+ * moment, `arrived_at`, as one URL-safe string, read right after the add and
+ * carried to its band. The id and the preview's key are no claim: SQLite
+ * hands a removed newest id to the next row, and a re-ADD from the same
+ * preview has the same key, and the same `added_at` too (`planMihon` takes
+ * the chapters' earliest fetch). Every ADD path writes its own `arrived_at`:
+ * the engine's here, `addAnime`, `addNovel`, a promoted browsing record. Two
+ * ADDs in one millisecond are one claim. Null for a series not here.
+ */
+export function addClaimOf(seriesId: number, d = db()): string | null {
+	const r = d.prepare(`SELECT added_at, arrived_at FROM series WHERE id = ?`).get(seriesId) as
+		{ added_at: number | null; arrived_at: number | null } | undefined;
+	return r ? `${r.added_at}.${r.arrived_at}` : null;
+}
+
+/**
+ * The ADD `claim` names is still the series it would take out: neither taken
+ * out and ADDed again since (another tab's UNDO, then an ADD from the same
+ * preview), nor named by no claim at all. Each UNDO of an ADD (the series
+ * band, BROWSE's hidden band, the press) asks this right before `undoAdd`,
+ * with no await between the two, so nothing lands between the check and the
+ * removal.
+ */
+export function addStands(seriesId: number, claim: string | null | undefined): boolean {
+	return !!claim && addClaimOf(seriesId) === claim;
+}
+
+/**
+ * UNDO after adding, while nothing of it is downloaded or read. Not a delete: it can be added again.
+ * With a `claim` (its band's, `addClaimOf`), only that ADD's series: one taken
+ * out and ADDed again since, or a claim of none, is refused
+ * (`SeasonUndoRefused`, `RELINKED`) in this same read. `downloads.ts`' `undoAdd`
+ * passes none yet, so its callers ask `addStands` first.
+ */
+export function undoAdd(seriesId: number, claim?: string | null): boolean {
 	const d = db();
+	if (claim !== undefined && !addStands(seriesId, claim)) throw new SeasonUndoRefused(RELINKED);
 	const touched = d
 		.prepare(
 			`SELECT COUNT(*) AS n FROM entries WHERE series_id = ? AND (available = 1 OR read_at IS NOT NULL)`

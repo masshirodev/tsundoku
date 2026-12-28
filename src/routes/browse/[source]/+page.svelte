@@ -99,7 +99,7 @@
 
 	const base = $derived(resolve('/browse/[source]', { source: data.source.id }));
 	/** The ADDED band's parameters: said once, and never part of which list this is. */
-	const ADDED_BAND = ['added', 'series', 'preview', 'queued'];
+	const ADDED_BAND = ['added', 'series', 'preview', 'queued', 'claim'];
 	/**
 	 * The band's own parameters, ADDED's and the two it opens: + NEW SHELF's
 	 * sheet (`new=shelf`) and a refusal. None is part of which list this is, and

@@ -1294,6 +1294,8 @@
 				<form method="POST" action="?/undoSourceAdd" use:enhance={replacing}>
 					<input type="hidden" name="from" value={data.addedFrom} />
 					<input type="hidden" name="origin" value={data.addedOrigin} />
+					<!-- The ADD's claim (doc/UNDO.md): UNDO takes out only this ADD's series. -->
+					<input type="hidden" name="claim" value={data.addedClaim ?? ''} />
 					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}
@@ -1309,12 +1311,14 @@
 		<Band
 			title={m.start_done_word_add()}
 			detail={addedDetail(series.entries.length, data.addedQueued, !!data.anime)}
-			ondismiss={() => clearBandUrl(['added', 'queued'])}
+			ondismiss={() => clearBandUrl(['added', 'queued', 'claim'])}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoSourceAdd" use:enhance={replacing}>
 					<input type="hidden" name="from" value={data.addedFrom} />
 					<input type="hidden" name="origin" value={data.addedOrigin} />
+					<!-- The ADD's claim (doc/UNDO.md): UNDO takes out only this ADD's series. -->
+					<input type="hidden" name="claim" value={data.addedClaim ?? ''} />
 					<button type="submit">{m.start_undo()}</button>
 				</form>
 			{/snippet}

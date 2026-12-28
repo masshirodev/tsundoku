@@ -330,6 +330,41 @@ describe('finding and adding a series', () => {
 	});
 });
 
+describe('UNDO takes out only the ADD its band names', () => {
+	it('ADD, UNDO in another tab, ADD again from the same preview: the first band’s claim is refused, and the newer series stays', async () => {
+		const engine = await import('$lib/server/engine/backend');
+		const hits = await downloads.searchSource(SOURCE, 'series', false);
+		const facts = (id: number) =>
+			db.prepare(`SELECT added_at, arrived_at FROM series WHERE id = ?`).get(id) as {
+				added_at: number;
+				arrived_at: number;
+			};
+		const first = await downloads.addToLibrary(hits[1].mangaId);
+		const claim = engine.addClaimOf(first);
+		const was = facts(first);
+		expect(await downloads.undoAdd(first)).toBe(true);
+		// A moment later, as another tab's ADD would be.
+		await new Promise((r) => setTimeout(r, 5));
+		const again = await downloads.addToLibrary(hits[1].mangaId);
+		// SQLite handed the removed newest id to the new row, and the key is the
+		// preview's: the id and the key alone cannot tell the two ADDs apart.
+		// `arrived_at` is each ADD's own moment.
+		expect(again).toBe(first);
+		expect(facts(again).arrived_at).toBeGreaterThan(was.arrived_at);
+		expect(engine.addStands(again, claim)).toBe(false);
+		expect(engine.addStands(again, null)).toBe(false);
+		expect(engine.addStands(again, engine.addClaimOf(again))).toBe(true);
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(again)).toBeDefined();
+		// The engine's own UNDO, given the claim, refuses in its own read.
+		const { RELINKED } = await import('$lib/server/season-links');
+		expect(() => engine.undoAdd(again, claim)).toThrow(RELINKED);
+		expect(() => engine.undoAdd(again, null)).toThrow(RELINKED);
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(again)).toBeDefined();
+		expect(engine.undoAdd(again, engine.addClaimOf(again))).toBe(true);
+		expect(engine.addClaimOf(again)).toBeNull();
+	});
+});
+
 describe('a source that adds hidden', () => {
 	it('ADDED HIDDEN: added from a source that adds hidden, it starts hidden, a browsing record once ADD promotes it', async () => {
 		const flags = await import('$lib/server/engine/source-flags');

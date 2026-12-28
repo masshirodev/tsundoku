@@ -88,7 +88,9 @@ export class PressRun {
 	/** Every series of the press this run added, as the server's endpoints read them. */
 	#addedSeries() {
 		return this.items.flatMap((i) =>
-			i.answer?.status === 'added' ? [{ series: i.answer.seriesId, preview: i.tick.id }] : []
+			i.answer?.status === 'added'
+				? [{ series: i.answer.seriesId, preview: i.tick.id, claim: i.answer.claim }]
+				: []
 		);
 	}
 
@@ -105,7 +107,7 @@ export class PressRun {
 				if (answer.status === 'added')
 					for (const s of this.shelves)
 						void post('/api/browse/press/shelve', {
-							items: [{ series: answer.seriesId, preview: t.id }],
+							items: [{ series: answer.seriesId, preview: t.id, claim: answer.claim }],
 							collection: s.id,
 							on: true
 						});
@@ -145,8 +147,11 @@ export class PressRun {
 
 	/** UNDO for the whole press: only what this viewer can see (`visible`). */
 	async undo(reveal: boolean) {
+		// Each with its ADD's claim, which UNDO takes out only while it holds.
 		const items = visibleItems(this.items, reveal).flatMap((i) =>
-			i.answer?.status === 'added' ? [{ series: i.answer.seriesId, preview: i.tick.id }] : []
+			i.answer?.status === 'added'
+				? [{ series: i.answer.seriesId, preview: i.tick.id, claim: i.answer.claim }]
+				: []
 		);
 		if (items.length === 0 || this.undoing) return;
 		this.undoing = true;

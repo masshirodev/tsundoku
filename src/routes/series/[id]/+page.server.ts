@@ -115,6 +115,7 @@ import {
 	setFollowed,
 	undoAdd as undoSourceAdd
 } from '$lib/server/downloads';
+import { addStands } from '$lib/server/engine/backend';
 import { downloadedHere, removeDownloaded } from '$lib/server/downloaded';
 import { edition, hasDisk, runsOcr } from '$lib/server/edition';
 import {
@@ -433,6 +434,11 @@ export const load: PageServerLoad = async ({ params, cookies, url, parent }) => 
 		// must not come back with `?from=/downloads/search` invented on it.
 		// Its ← says SOURCES either way.
 		addedOrigin: addedOriginOf(url.searchParams.get('from')),
+		// The ADD's claim (doc/UNDO.md), as `addedLanding` wrote it: UNDO posts
+		// it back, and takes the series out only while it is that ADD's.
+		addedClaim: /^[\w.-]{1,64}$/.test(url.searchParams.get('claim') ?? '')
+			? url.searchParams.get('claim')
+			: null,
 		// ADD AND DOWNLOAD: how many it queued, or `down` when the queue didn't answer.
 		addedQueued: /^(\d+|down)$/.test(url.searchParams.get('queued') ?? '')
 			? url.searchParams.get('queued')
@@ -1640,6 +1646,9 @@ export const actions: Actions = {
 	/**
 	 * UNDO on ADDED TO THE LIBRARY: out of both libraries again, while nothing
 	 * of it is downloaded or read, and back to the result it was added from.
+	 * Only the ADD its band names (`claim`): taken out and ADDed again since
+	 * (another tab), or no claim, is refused with a 409 in RELINKED's words,
+	 * and the series stays.
 	 */
 	undoSourceAdd: async ({ request, params, cookies, url }) => {
 		const s = target(params, cookies);
@@ -1648,6 +1657,11 @@ export const actions: Actions = {
 		const from = String(form.get('from') ?? '');
 		let undone: boolean;
 		try {
+			// The claim's check and the removal are one synchronous run: no await
+			// between them, and `undoAdd` reaches the engine's DELETE before its
+			// own first await, so no ADD can land between the two.
+			if (!addStands(s.id, String(form.get('claim') ?? '')))
+				return fail(409, { message: RELINKED });
 			undone = await undoSourceAdd(s.id);
 		} catch (e) {
 			if (isDownloadsError(e)) return fail(503, { message: (e as Error).message });

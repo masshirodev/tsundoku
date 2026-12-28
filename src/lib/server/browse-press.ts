@@ -10,7 +10,7 @@ import {
 	undoAdd
 } from './downloads.ts';
 import { isAdding } from './engine/adding.ts';
-import { AddError } from './engine/backend.ts';
+import { AddError, addClaimOf, addStands } from './engine/backend.ts';
 import { browseSource } from './engine/browse.ts';
 import { EngineError } from './engine/client.ts';
 import { addWatchingHidden, addedHere, sourceFlags } from './engine/source-flags.ts';
@@ -101,6 +101,9 @@ export async function pressOne(id: string, which: Which, reveal: boolean): Promi
 	} catch (e) {
 		return { status: 'failed', reason: reasonOf(e) };
 	}
+	// The ADD's claim, read in the request that added it: the press's UNDO
+	// posts it back, and takes out only this ADD's series.
+	const claim = addClaimOf(added.seriesId) ?? undefined;
 	let queued: number | 'down' | null = null;
 	if (which !== 'none') {
 		// The series this add hid is the viewer's to queue, reveal or not.
@@ -121,21 +124,25 @@ export async function pressOne(id: string, which: Which, reveal: boolean): Promi
 		hidden: added.hidByThisAdd,
 		// Asked after the add: `addToLibrary` forgets BROWSE's counts, so this is fresh.
 		sourceHidden: !browseSource(sourceId, false),
-		queued
+		queued,
+		claim
 	};
 }
 
-/** A series a press added, as the page holds it: its id and the result it was added from. */
-export type PressSeries = { series: number; preview: string };
+/**
+ * A series a press added, as the page holds it: its id, the result it was
+ * added from, and its ADD's claim (`pressOne`'s answer), which only UNDO asks.
+ */
+export type PressSeries = { series: number; preview: string; claim?: string };
 
 /** The press's series that are still the ones it added (their id and key both, `addedHere`). */
 async function stillOurs(items: readonly PressSeries[]) {
-	const out: { series: number; touched: boolean }[] = [];
+	const out: { series: number; touched: boolean; claim?: string }[] = [];
 	let gone = 0;
-	for (const { series, preview } of items.slice(0, PRESS_MAX)) {
+	for (const { series, preview, claim } of items.slice(0, PRESS_MAX)) {
 		const key = isSourceMangaId(preview) ? await mangaKey(preview).catch(() => null) : null;
 		const here = key && Number.isInteger(series) && series > 0 ? addedHere(series, key) : null;
-		if (here) out.push({ series, touched: here.touched });
+		if (here) out.push({ series, touched: here.touched, claim });
 		else gone++;
 	}
 	return { out, gone };
@@ -155,13 +162,23 @@ export async function touchedOf(items: readonly PressSeries[]): Promise<number[]
  * queue's rows go with their series). A series is trusted only while its id
  * and its key are still the ones the press added (`addedHere`): an id is
  * reused once its series is gone, so the id alone could name a later one.
- * What stays is counted, and so is what is gone already (UNDO twice).
+ * Nor is a series whose ADD is not the press's (`claim`: taken out and ADDed
+ * again since, in another tab, or no claim): it stays, counted with what is
+ * gone, since a press has no whole refusal to give. What stays is counted,
+ * and so is what is gone already (UNDO twice).
  */
 export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnswer> {
 	const { out: ours, gone } = await stillOurs(items);
 	const queuedOf = getDb().prepare(`SELECT COUNT(*) AS n FROM download_queue WHERE series_id = ?`);
 	const answer: UndoAnswer = { out: 0, stayed: 0, gone, queuedOut: 0 };
 	for (const s of ours) {
+		// The claim's check and `undoAdd`'s removal are one synchronous run: no
+		// await between them, and `undoAdd` reaches the engine's DELETE before
+		// its own first await, so no ADD can land between the two.
+		if (!addStands(s.series, s.claim)) {
+			answer.gone++;
+			continue;
+		}
 		if (s.touched) {
 			answer.stayed++;
 			continue;
@@ -204,8 +221,9 @@ export function readPressSeries(body: unknown): PressSeries[] {
 	for (const v of list.slice(0, PRESS_MAX)) {
 		const series = Number((v as { series?: unknown })?.series);
 		const preview = String((v as { preview?: unknown })?.preview ?? '');
+		const claim = (v as { claim?: unknown })?.claim;
 		if (Number.isInteger(series) && series > 0 && isSourceMangaId(preview))
-			out.push({ series, preview });
+			out.push({ series, preview, ...(typeof claim === 'string' ? { claim } : {}) });
 	}
 	return out;
 }
