@@ -117,17 +117,36 @@ export async function openKeptFolder(): Promise<Opened> {
 }
 
 /**
+ * The name of a folder whose Files carry no relative path: the phone app's
+ * folder sheet (Android's tree, doc/ANDROID.md, "Choosing a file") hands each
+ * file back from its own document Uri, which says nothing of the folder. The
+ * name is the mount's path and what a later visit's CHOOSE AGAIN compares, so
+ * it is fixed: a tree picked again on this device is this folder again, and
+ * one first named by a real path is refused, naming both. Taking the expected
+ * name instead would accept any folder as the library's.
+ */
+export const TREE_NAME = 'Folder';
+
+/**
+ * The name of a picked folder: the first part of its Files' relative path, or
+ * `TREE_NAME` for Files with none (a File may lack the property altogether).
+ * Empty only when nothing was picked.
+ */
+export const pickedName = (files: readonly File[]): string =>
+	(files[0]?.webkitRelativePath ?? '').split('/')[0] || (files.length > 0 ? TREE_NAME : '');
+
+/**
  * Firefox and Safari: the Files of `<input webkitdirectory>`, read this visit.
- * The folder's name is the first part of every file's relative path. With
- * `expect`, a folder chosen again must be the one the library reads (its
- * name): another one is refused, saying which was asked for.
+ * The folder's name is `pickedName`'s. With `expect`, a folder chosen again
+ * must be the one the library reads (its name): another one is refused, saying
+ * which was asked for.
  */
 export async function openPickedFolder(
 	files: File[],
 	opts: { expect?: string } = {}
 ): Promise<Opened> {
-	const name = files[0]?.webkitRelativePath.split('/')[0] ?? '';
-	if (!name) return { opened: false, cancelled: files.length === 0 };
+	const name = pickedName(files);
+	if (!name) return { opened: false, cancelled: true };
 	if (opts.expect && opts.expect !== name)
 		return { opened: false, cancelled: false, error: `not ${opts.expect}: ${name}` };
 	const a = await tell({ op: 'give', name, files });

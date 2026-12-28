@@ -24,7 +24,7 @@ vi.mock('$lib/web/folder-idb', () => ({
 	readKeptFolder: async () => kept
 }));
 
-const { scanFolder } = await import('$lib/web/folder');
+const { openPickedFolder, pickedName, scanFolder, TREE_NAME } = await import('$lib/web/folder');
 
 let told: Record<string, unknown>[];
 let requests: { url: string; init?: RequestInit }[];
@@ -83,5 +83,68 @@ describe('the folder’s scan', () => {
 		expect(await scanFolder()).toEqual({ started: true });
 		answer = () => action('success');
 		expect(await scanFolder()).toEqual({ started: true });
+	});
+});
+
+/** A File as an input hands it: with `webkitRelativePath` when `rel` is given. */
+function file(name: string, rel?: string): File {
+	const f = new File(['cbz'], name);
+	if (rel !== undefined) Object.defineProperty(f, 'webkitRelativePath', { value: rel });
+	return f;
+}
+const chosen = () =>
+	requests
+		.filter((r) => r.url === '/api/folder')
+		.map((r) => JSON.parse(String(r.init!.body)) as Record<string, unknown>);
+
+describe('a folder picked through an input', () => {
+	beforeEach(() => {
+		answer = (url) => (url === '/api/folder' ? json({ folders: [] }) : json({}, 404));
+	});
+
+	it('is named by its Files’ relative path, and kept and chosen by that name', async () => {
+		const files = [file('1.cbz', 'Manga/A/1.cbz'), file('2.cbz', 'Manga/B/2.cbz')];
+		expect(await openPickedFolder(files)).toEqual({ opened: true, name: 'Manga', files: 2 });
+		expect(told).toEqual([{ op: 'give', name: 'Manga', files }]);
+		expect(chosen()).toEqual([{ op: 'choose', name: 'Manga', way: 'pick' }]);
+		expect(keptWrites).toEqual([{ name: 'Manga', way: 'pick' }]);
+	});
+
+	it('opens a tree’s Files, which carry no relative path, under the fixed name', async () => {
+		// The phone app's folder sheet: an empty path, or (Node's File) none at all.
+		const files = [file('1.cbz', ''), file('2.cbz', ''), file('book.epub')];
+		expect(pickedName(files)).toBe(TREE_NAME);
+		expect(await openPickedFolder(files)).toEqual({ opened: true, name: TREE_NAME, files: 3 });
+		expect(told).toEqual([{ op: 'give', name: TREE_NAME, files }]);
+		expect(chosen()).toEqual([{ op: 'choose', name: TREE_NAME, way: 'pick' }]);
+		expect(keptWrites).toEqual([{ name: TREE_NAME, way: 'pick' }]);
+	});
+
+	it('is cancelled when nothing was picked, and tells nobody', async () => {
+		expect(pickedName([])).toBe('');
+		expect(await openPickedFolder([])).toEqual({ opened: false, cancelled: true });
+		expect([told, requests, keptWrites]).toEqual([[], [], []]);
+	});
+
+	it('picked again as a tree is the same folder, and another name is refused, naming both', async () => {
+		kept = { name: TREE_NAME, way: 'pick' };
+		const tree = [file('1.cbz', '')];
+		expect(await openPickedFolder(tree, { expect: TREE_NAME })).toEqual({
+			opened: true,
+			name: TREE_NAME,
+			files: 1
+		});
+		expect(told).toEqual([{ op: 'give', name: TREE_NAME, files: tree }]);
+		// CHOOSE AGAIN reads the folder the library already reads: nothing is chosen.
+		expect(chosen()).toEqual([]);
+
+		told = [];
+		expect(await openPickedFolder(tree, { expect: 'Manga' })).toEqual({
+			opened: false,
+			cancelled: false,
+			error: `not Manga: ${TREE_NAME}`
+		});
+		expect(told).toEqual([]);
+		expect(chosen()).toEqual([]);
 	});
 });
