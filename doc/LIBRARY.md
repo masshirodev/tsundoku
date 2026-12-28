@@ -128,7 +128,9 @@ that fail"). They're gone only while selecting (every tap is a pick then).
 While the device knows the workstation is out of reach (`offline.serverOut`)
 they stay, on a dimmed tile too, and a tap waits on the device and is sent
 when the workstation answers, as a tap whose save gets no answer does while
-the device thinks it can reach it (below). In a tab and on THIS PHONE the
+the device thinks it can reach it (below). Not for a hidden series, under
+reveal or in incognito, which nothing keeps on the device: there the tap
+fails with its band, RETRY and PUT BACK. In a tab and on THIS PHONE the
 server is never out of reach, so nothing there changes. `CoverTile` takes them as `onfavourite` and
 `onrate`; without those it draws the plain badge and bars, and a value a failed
 tap left behind wears the same dashed mark there: the FAV corner (with the

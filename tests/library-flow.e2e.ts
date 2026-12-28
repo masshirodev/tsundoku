@@ -1554,8 +1554,10 @@ test.describe('a tile tap while the workstation is out waits on the device', () 
 	 * own version, 2. Never made or upgraded here: a device that has none yet
 	 * reads as nothing waiting.
 	 */
-	const waiting = (page: Page) =>
-		page.evaluate(
+	const waiting = (page: Page) => {
+		// Read on the browser's own offline page, the outbox is a SecurityError that names nothing.
+		if (!page.url().startsWith('http')) throw new Error(`the page was loaded whole: ${page.url()}`);
+		return page.evaluate(
 			() =>
 				new Promise<Record<string, Record<string, string>>>((ok, no) => {
 					const r = indexedDB.open('tsundoku.highlights-queue', 2);
@@ -1593,6 +1595,7 @@ test.describe('a tile tap while the workstation is out waits on the device', () 
 					};
 				})
 		);
+	};
 	/** Every POST of the library's `?/<action>` from now on, by its form's fields. */
 	function postsOf(page: Page, action: 'favourite' | 'rate') {
 		const sent: string[] = [];
@@ -1617,6 +1620,8 @@ test.describe('a tile tap while the workstation is out waits on the device', () 
 	/** Online again with nothing waiting, and the seed's values, whatever a red left behind. */
 	async function settle(page: Page, context: BrowserContext) {
 		await context.setOffline(false);
+		// A red that loaded the page whole offline left it on the browser's offline page.
+		if (!page.url().startsWith('http')) await page.goto('/?sort=title');
 		await expect.poll(() => waiting(page), { timeout: 30_000 }).toEqual({});
 		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { timeout: 30_000 });
 		try {
@@ -1677,6 +1682,51 @@ test.describe('a tile tap while the workstation is out waits on the device', () 
 			await page.reload();
 			await expect(fav).toHaveAttribute('aria-pressed', 'false');
 			await expect(bars).toHaveAttribute('aria-label', 'Unrated');
+		} finally {
+			await settle(page, context);
+		}
+	});
+
+	test('two FAV taps while it is out are one waiting item, the last, and that is what is sent', async ({
+		page,
+		context
+	}) => {
+		const id = idOf();
+		const fav = tileOf(page).getByRole('button', { name: 'Favourite' });
+		const loads: string[] = [];
+		try {
+			await goOffline(page, context);
+			page.on('framenavigated', (f) => {
+				if (f === page.mainFrame()) loads.push(f.url());
+			});
+			await fav.click({ timeout: 5_000 });
+			await expect(fav).toHaveAttribute('aria-pressed', 'true');
+			await expect
+				.poll(() => waiting(page))
+				.toEqual({ [`save:fav:${id}`]: { id: String(id), on: '1' } });
+			await fav.click();
+			await expect(fav).toHaveAttribute('aria-pressed', 'false');
+			// One item per field: the newer tap took the older one's place.
+			await expect
+				.poll(() => waiting(page))
+				.toEqual({ [`save:fav:${id}`]: { id: String(id), on: '0' } });
+			await expect(alerts(page)).toHaveCount(1);
+			await expect(fav).toHaveClass(/unsaved/);
+			// The first item's take-back is not a send: the screen was not read again, so not loaded whole.
+			expect(loads).toEqual([]);
+
+			const sent = postsOf(page, 'favourite');
+			await context.setOffline(false);
+			await expect.poll(() => sent.length, { timeout: 30_000 }).toBeGreaterThan(0);
+			await expect(alerts(page)).toHaveCount(0);
+			await expect.poll(() => waiting(page)).toEqual({});
+			// Multipart, as the outbox posts a form's fields.
+			expect(sent.map((body) => /name="on"\r\n\r\n(\d)/.exec(body)?.[1])).toEqual(
+				sent.map(() => '0')
+			);
+			expect(stored()).toEqual({ favourite: 0, rating: 0 });
+			await expect(fav).not.toHaveClass(/unsaved/);
+			await expect(fav).toHaveAttribute('aria-pressed', 'false');
 		} finally {
 			await settle(page, context);
 		}

@@ -1169,7 +1169,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   on the device"): the library tile's FAV and rating tapped with the device
   offline, drawn dashed with their bands and waiting on the device while the
   workstation's database is unchanged, then sent on reconnection, the bands
-  gone and the tile drawing the stored values; and a waiting rating put back,
+  gone and the tile drawing the stored values; FAV tapped twice offline, one
+  waiting item, the last, with the page never loaded whole (the take-back
+  of the first is not read as a send) and only the last value sent and
+  stored on reconnection; and a waiting rating put back,
   which takes it off the device, so nothing is sent or stored when the
   workstation answers.
 
@@ -1191,14 +1194,7 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
     parts disagree or that was made again;
   - the bulk bar's **UNHIDE** with nobody answering keeps its failure as
     SvelteKit's error page, as it always did: it is not settled before
-    `update`, since it never waits;
-  - a second tap of one field with the device offline (FAV on, then off, on
-    the series screen or the library tile) takes the first item back as its
-    own save leaves, and the layout's watch reads the item's going as sent and
-    reads the screen again (`saves.watch`); offline that read fails, and
-    SvelteKit loads the page whole: from the service worker's kept copy where
-    the worker controls the page, else the browser's own offline page. The
-    item that waits is still the last tap's ("One item per field").
+    `update`, since it never waits.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are
