@@ -7,7 +7,9 @@
  * - the device's outbox (`serial` in `cache/outbox.ts`);
  * - AniList's chain (`catalogue.ts`);
  * - the engine client's `inLane` (`server/engine/client.ts`), keyed by the
- *   extension.
+ *   extension;
+ * - the comics' `inTurn` (`server/archive/cache.ts`): one unpack, draw or
+ *   measure at a time.
  *
  * The relations and TMDB timers guard their tick with `skipIfBusy`.
  *

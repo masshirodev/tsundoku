@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readdir, readFile, rename, rm, stat, utimes } from 'node:fs/promises';
 import { dataPaths } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
+import { makeLine } from '../../in-line.ts';
 
 /**
  * Where a comic that is not a ZIP is read from: its pages unpacked once, to a
@@ -126,15 +127,17 @@ export async function cacheDir(path: string): Promise<{ key: string; dir: string
 	return { key, dir: join(comicCache(), key) };
 }
 
-/** One at a time: a scan's covers never unpack beside the comic being opened. */
-let turn: Promise<unknown> = Promise.resolve();
+/**
+ * One at a time: a scan's covers never unpack beside the comic being opened.
+ * A line of in-line.ts under one key, its own, so it never waits on the media
+ * jobs' turn (media/turn.ts) nor they on it.
+ */
+const turn = makeLine();
 const opening = new Map<string, Promise<{ dir: string; files: string[] }>>();
 
 /** Runs `job` after every unpack before it, whichever decoder it is. */
 export function inTurn<T>(job: () => Promise<T>): Promise<T> {
-	const run = turn.then(job);
-	turn = run.catch(() => {});
-	return run;
+	return turn.run('comics', job);
 }
 
 /** The comic's pages, unpacked by `unpack`: a folder and its files in reading order. */
