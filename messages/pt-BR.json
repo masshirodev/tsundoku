@@ -5952,6 +5952,7 @@
 	"words_series_label": "Séries",
 	"words_all": "Todas",
 	"words_hidden": "OCULTA",
+	"words_kumiko_refused_it": "RECUSADA PELO KUMIKO · {status}",
 	"words_reject_word": "Rejeitar {word}",
 	"words_approve_word": "Aprovar {word}",
 	"words_reject_all": "REJEITAR TODAS",

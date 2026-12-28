@@ -40,7 +40,11 @@
 		current === null ? data.words : data.words.filter((w) => w.series.id === current)
 	);
 
-	/** Approved and not yet in Kumiko: they stay marked, for RETRY. */
+	/**
+	 * Approved and not yet in Kumiko: they stay marked, for RETRY. A word Kumiko
+	 * refused is not `pending` (mining.ts): it comes unmarked, since no pass
+	 * sends it until its ✓ is pressed again.
+	 */
 	const kept = $derived(data.words.filter((w) => w.pending));
 	const markOf = (lemma: string, pending: boolean): Mark | null =>
 		marks.get(lemma) ?? (pending ? 'approve' : null);
@@ -195,6 +199,9 @@
 						</div>
 						<div class="src">
 							{#if w.series.hidden}<span class="hidden">{say.words_hidden()}</span>{/if}
+							{#if w.refused}<span class="refused"
+									>{say.words_kumiko_refused_it({ status: w.refused.error })}</span
+								>{/if}
 							<span class="where"
 								>{w.series.title.toUpperCase()}{w.where ? ` · ${w.where}` : ''} · ×{num(
 									w.lookups
@@ -432,6 +439,16 @@
 		padding: 2px 5px;
 		background: var(--magenta-400);
 		color: var(--graphite-950);
+		font: 500 11px var(--font-mono);
+		letter-spacing: 0.06em;
+	}
+	/* Inverted, never magenta: that is reveal's (HIDDEN). On the .src line, so
+	   the row keeps its height. */
+	.refused {
+		flex-shrink: 0;
+		padding: 2px 5px;
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
 		font: 500 11px var(--font-mono);
 		letter-spacing: 0.06em;
 	}

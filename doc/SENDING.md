@@ -73,13 +73,16 @@ failure never marks a newer want failed.
 | Tracking      | `tracker_state` / `season_tracker_state`: what went | the want's `DELETE` and its failure: `wanted_at`, progress, status, score |
 | Ranobe, reads | `sent_at` (a read there, or none after an unread)   | the failure: `read_at`                                                    |
 | Ranobe, works | —                                                   | `sent_at` and the failure: rating, favourite                              |
-| Mining        | `status = 'sent'` and the note's id                 | — (a word is never marked failed: it stays `pending`)                     |
+| Mining        | `status = 'sent'` and the note's id                 | the refusal (`failed_at`, `error`): `status`, `decided_at`                |
 
 A Ranobe unit's `sent_at` says what Ranobe holds, not what was wanted, so its
 success is not guarded: a MARK UNREAD made while the read was out is taken
 back in the same flush, and a MARK READ made while the unread was out goes
 with the next. A word Kumiko made a note of is `sent` even if a NO was given
-while it went: Kumiko holds the note.
+while it went: Kumiko holds the note. A word Kumiko refused is marked so only
+while its row still says the `pending` decision that went: a ✓ given again or
+a ✕ while the POST was out rewrites `decided_at`, and the old refusal does not
+land on the reader's newer word.
 
 ## A failure: set aside, or stop
 
@@ -91,6 +94,13 @@ and they wait for the next pass. **Any other answer is about the row:** it is
 set aside, with why, and the pass goes on. Ranobe takes reads 500 at a time,
 all or nothing, so a refused batch is set aside whole, or only the reads it
 names (`invalid_field`), and the batch is never split into single posts.
+
+What the next pass does with a row set aside differs. Tracking and Ranobe try
+it again with their next pass (Tracking's comes with the next read or TRY
+AGAIN, Ranobe's with the next flush); mining remembers a word Kumiko refused and asks
+it no more until the reader's next ✓ or ✕ on it
+([`JAPANESE.md`](JAPANESE.md), "Kumiko"), since a refusal of the same note
+would only come back.
 
 Tracking keeps its own rule: each of a series' targets is a different
 catalogue, so one failing says nothing of the next. Each sender says a

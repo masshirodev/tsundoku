@@ -35,6 +35,7 @@ function word(o: Partial<Candidate> = {}): Candidate {
 		lookups: 1,
 		lastAt: 1_000 + next,
 		pending: false,
+		refused: null,
 		...o
 	};
 }
@@ -74,6 +75,32 @@ function bands(html: string): { head: string; dim: string | null }[] {
 		const dim = inner.match(/<span class="dim">([\s\S]*)<\/span>$/);
 		return { head: head ? text(head[1]) : text(inner), dim: dim ? text(dim[1]) : null };
 	});
+}
+
+const clean = (html: string) =>
+	html.replace(/<!--[\s\S]*?-->/g, '').replace(/ svelte-[a-z0-9]+/g, '');
+
+/** Each row: its word, its refusal chip's words (null without one), and whether its ✓ is pressed. */
+function rows(html: string) {
+	return [...clean(html).matchAll(/<li class="row[^"]*">([\s\S]*?)<\/li>/g)].map(([, row]) => {
+		const approve = row.match(/class="mark v[^"]*" aria-pressed="(true|false)"/);
+		const lemma = row.match(/<ruby>([^<]*)/);
+		const chip = row.match(/<span class="refused">([\s\S]*?)<\/span>/);
+		return {
+			lemma: lemma?.[1],
+			chip: chip ? text(chip[1]) : null,
+			approved: approve?.[1] === 'true'
+		};
+	});
+}
+
+/** SEND's form: where it posts, the words it would approve, and whether it can be pressed. */
+function sendForm(html: string) {
+	const c = clean(html);
+	const form = c.match(/<form class="actions" method="POST" action="([^"]*)">/);
+	const approve = c.match(/<input type="hidden" name="approve" value="([^"]*)"/);
+	const send = c.match(/<button type="submit" class="send"( disabled="")?>/);
+	return { action: form?.[1], approve: approve?.[1], disabled: Boolean(send?.[1]) };
 }
 
 describe('the words screen: what a SEND came to', () => {
@@ -148,6 +175,23 @@ describe('the words screen: what a SEND came to', () => {
 		expect(bands(draw({ words: [word()], sent: 0, setUp: true }))).toEqual([]);
 	});
 
+	it('says only the rest went when the refused word is the one not kept', () => {
+		// After the pass, the refused word is remembered, not pending: not kept.
+		const html = draw(
+			{ words: [word({ refused: { at: 1, error: '400' } })], sent: 2, setUp: true },
+			answer({ sent: 2, failed: 1, refused: 1 })
+		);
+		expect(bands(html)).toEqual([{ head: 'KUMIKO REFUSED 1', dim: 'THE REST WENT' }]);
+	});
+
+	it('draws a refusal band with no dim part when the pass refused its only word', () => {
+		const html = draw(
+			{ words: [word({ refused: { at: 1, error: '400' } })], sent: 0, setUp: true },
+			answer({ sent: 0, failed: 1, refused: 1 })
+		);
+		expect(bands(html)).toEqual([{ head: 'KUMIKO REFUSED 1', dim: null }]);
+	});
+
 	it('names the refusal in Portuguese', () => {
 		overwriteGetLocale(() => 'pt-BR');
 		const html = draw(
@@ -156,6 +200,39 @@ describe('the words screen: what a SEND came to', () => {
 		);
 		expect(bands(html)).toEqual([
 			{ head: 'O KUMIKO RECUSOU 1', dim: '1 APROVADA FICA GUARDADA · AS OUTRAS FORAM' }
+		]);
+	});
+});
+
+describe('the words screen: a word Kumiko refused', () => {
+	it('names the refusal on its row with the answer’s status, and leaves it unmarked', () => {
+		const refused = word({ lemma: '一', refused: { at: 1, error: '400' } });
+		const waiting = word({ lemma: '東門', pending: true });
+		expect(rows(draw({ words: [refused, waiting], sent: 0, setUp: true }))).toEqual([
+			{ lemma: '一', chip: 'KUMIKO REFUSED IT · 400', approved: false },
+			{ lemma: '東門', chip: null, approved: true }
+		]);
+	});
+
+	it('draws no band on load, and offers no RETRY, when the refused word is all there is', () => {
+		const html = draw({
+			words: [word({ lemma: '一', refused: { at: 1, error: '404' } })],
+			sent: 0,
+			setUp: true
+		});
+		expect(bands(html)).toEqual([]);
+		expect(sendForm(html)).toEqual({ action: '?/send', approve: '', disabled: true });
+	});
+
+	it('names the refusal on its row in Portuguese', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const html = draw({
+			words: [word({ lemma: '一', refused: { at: 1, error: '400' } })],
+			sent: 0,
+			setUp: true
+		});
+		expect(rows(html)).toEqual([
+			{ lemma: '一', chip: 'RECUSADA PELO KUMIKO · 400', approved: false }
 		]);
 	});
 });

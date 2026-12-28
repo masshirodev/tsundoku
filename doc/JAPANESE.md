@@ -271,7 +271,10 @@ still decides what's mineable. Each row: the word with its reading, its first
 meaning, the sentence it was last met in with the word marked, and where
 (`SERIES · CH. 41 · P. 14 · ×3`). **✓** marks it approved (accent), **✕**
 rejected (inverted, the row dimmed); unmarked words stay for next time. Tabs
-filter by series; REJECT ALL and APPROVE ALL mark what the tab shows. **SEND N
+filter by series; REJECT ALL and APPROVE ALL mark what the tab shows. A word
+Kumiko refused comes unmarked, with **KUMIKO REFUSED IT · 400** (the answer's
+status) on its `SERIES · …` line, inverted, beside HIDDEN; its ✓ sends it
+again ("Kumiko", below). **SEND N
 TO KUMIKO** records the rejected (`mined.status = 'rejected'`, never shown
 again) and sends the approved. Hidden series' words, their tab and their
 counts exist only with reveal on. A word's HIDDEN mark is the hidden rule
@@ -298,14 +301,25 @@ as sent only once Kumiko answers with the note's id. Each word goes with an
 `idempotency-key` of its own (`wordKey`: a hash of the deck and the word, the
 same on every pass), so a RETRY after a timeout whose note did land makes no
 second note; one pass runs at a time, so SEND and RETRY pressed together post
-a word once. A word Kumiko answers but won't take (a 4xx other than 401, 403
-or 429), or takes with no note id, is set aside, still `pending`, and the rest
-go on; the pass stops for the rest only when Kumiko does not answer (a network
-error, the 15 s timeout) or answers for every word (a 5xx, 401 or 403 for the
-token, 429). The answer counts a refused word in `failed` and in `refused`.
-A refusal is not remembered across passes: the next SEND or RETRY asks for it
-again ([`SENDING.md`](SENDING.md) has the rules every send follows). A 429
-is not waited out: RETRY is the next try. A word whose note Kumiko made is
+a word once. A word Kumiko takes with no note id stays `pending` and the rest
+go on. A word Kumiko answers but won't take (a 4xx other than 401, 403 or 429)
+is set aside and **remembered** (`mined.failed_at`, with the answer's status
+in `error`, migration 104), and the rest go on; the pass stops for the rest
+only when Kumiko does not answer (a network error, the 15 s timeout) or
+answers for every word (a 5xx, 401 or 403 for the token, 429), and nothing of
+that is remembered. No later pass asks a refused word again (not another
+word's SEND, not RETRY, not a pass after a reload) until the reader decides on
+it again: a ✓ given again clears the refusal and sends it in that SEND's
+pass, and a ✕ rejects it like any word. The refusal is written only on a row
+that still holds the decision that went, so a ✓ or ✕ given while its POST was
+out stands ([`SENDING.md`](SENDING.md) has the rules every send follows). A
+wrong deck or a wrong `KUMIKO_URL` answers a 4xx for every word, 404
+included, and a 404 does not stop the pass, so every word is remembered as
+refused; once SETTINGS is right, APPROVE ALL then SEND is the way back. A word
+refused before migration 104 is asked once more after it, then remembered.
+The answer counts a refused word in `failed` and in `refused`, and both count
+one pass's words: a word refused in an earlier pass is in neither. A 429 is
+not waited out: RETRY is the next try. A word whose note Kumiko made is
 `sent`, with the note's id, even if a NO was given on it while the note was
 going: Kumiko holds the note, and a row that said `rejected` would hide it. A word not sent yet is
 `pending`: the screen says **KUMIKO DID NOT ANSWER · N APPROVED ARE KEPT**,
@@ -318,7 +332,11 @@ REST WENT** instead, so a refusal never reads as Kumiko being down: THE REST
 WENT only when every word not refused went (some were sent, and none came back
 with no note id or was left by a pass that stopped), and the kept count only
 when words are kept. A pass that refused one word and then stopped is still
-KUMIKO REFUSED; its kept words are named, and RETRY SEND is the button.
+KUMIKO REFUSED; its kept words are named, and RETRY SEND is the button. A
+refused word is not kept for RETRY and not counted as kept: its row comes
+unmarked and says **KUMIKO REFUSED IT · 400** (the answer's status), so a pass
+that refused its only word says KUMIKO REFUSED 1 alone, and the screen says
+nothing above the list on the next visit.
 
 In the web edition and on THIS PHONE there is no dictionary (no JMdict), so a
 card carries what there is: the word, its reading and the sentence, with no
@@ -344,17 +362,24 @@ offline.
   (the HIDDEN mark of a series made public out of a hidden root),
   SEND against a stand-in Kumiko (sent only with a note id, the rest kept; the
   key per word and a RETRY after a timeout that landed; a refused word set
-  aside; what stops a pass; two passes at once),
+  aside and remembered, asked by no later pass, named in the candidates, and
+  cleared by a ✓ or ✕ given again, but not by one given while its POST was
+  out; what stops a pass, a note with no id and an unset Kumiko remembering
+  nothing; two passes at once),
   counts.
 - `tests/words-screen.spec.ts`: the words screen drawn as the server draws it
   (`svelte/server`'s `render`), with the answer each action returns: which band
   a SEND's answer gives (refused, with and without THE REST WENT; did not
-  answer; not set up; sent; none), and the refused band in Portuguese.
+  answer; not set up; sent; none), and the refused band in Portuguese; a
+  refused word's row (its KUMIKO REFUSED IT chip, unmarked, no RETRY offered
+  for it alone), in both languages.
 - `tests/language-packs.spec.ts`: the registries, `/api/define`'s default,
   which pack reads a series, the reader's pack, and the timer with no, one and
   two batch packs.
 - `tests/migrations-db.spec.ts` ("migration 83"): every `series.ocr` kept as
-  the `ja` row, and a show merged before it ungrouping after it.
+  the `ja` row, and a show merged before it ungrouping after it; ("migration
+  104") a mined word's `failed_at` and `error` added empty to every word,
+  whatever its status, run twice or once.
 - `tests/japanese-flow.e2e.ts`: the seed's Drawing carries three bubbles on
   its read chapters (`src/lib/server/fixtures.ts`). Outlines with the controls,
   a tap on a block, moving and closing the panel, incognito's footer, NOT TEXT

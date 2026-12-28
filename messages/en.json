@@ -5952,6 +5952,7 @@
 	"words_series_label": "Series",
 	"words_all": "All",
 	"words_hidden": "HIDDEN",
+	"words_kumiko_refused_it": "KUMIKO REFUSED IT · {status}",
 	"words_reject_word": "Reject {word}",
 	"words_approve_word": "Approve {word}",
 	"words_reject_all": "REJECT ALL",
