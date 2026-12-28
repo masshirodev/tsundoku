@@ -308,7 +308,16 @@ Readers:
   with DOWNLOAD or REMOVE FILE) makes it taller and `height: auto`, so the
   screen measures it (`bind:offsetHeight`) and publishes it as `--bulk-h` on
   `.series`, the bar's ancestor, never on the root; until it is measured the
-  room is 76px.
+  room is 76px. While nothing is selected, the list column (`.list-col`, which
+  holds every list the screen draws: the PAGES grid with an extra's link
+  under it, the books, the chapters, the episodes) keeps a room of the
+  stack's height at its foot, so its last row and an extra's link are pressed
+  above the stack: below 1024px the column is in the page's flow and the room
+  lengthens the page, and from 1024px, where the column scrolls on its own (the
+  book view's lone column included), it is the column's own scroll. Not while
+  selecting, whose room on `.series` counts the stack already, and not on a
+  TV, whose two columns leave the band over the list's last rows by design
+  (doc/FOCUS.md, "Sections": ↓ reaches it from a row it covers).
 - `PageMenu.svelte`, the PAGES grid's page menu on the series screen: its
   sheet's `bottom` and `max-height` (90dvh less the stack), and on a TV the
   panel's `bottom`. Its layers sit under the stack as a `Sheet`'s do: the
@@ -392,6 +401,12 @@ phone app's keeper, on a tablet and a phone, with the band and without), and
 `tests/browse-save-band.e2e.ts` for BROWSE's bars and rooms, with the band
 carried in from the library, and for the series screen's two-row bar on a
 phone (DOWNLOAD among its cells, from the world's own source).
+`tests/cover-menu-flow.e2e.ts` presses the book view's extra link under the
+PAGES grid with a failed BOOK COVER's band up, on a tablet in the page's flow
+and at 1280×600 in the column that scrolls on its own: at the scroll's end
+the link is clear of the stack and a press on its middle lands on it, before
+it is clicked (a click alone scrolls again at other alignments when its
+target is covered, and could pass where a finger at the end lands on the band).
 The footers: `tests/save-band-flow.e2e.ts` carries a FAV's band from the
 library by a plain link to `/words`, `/duplicates`, `/duplicates/many` (SETTLE
 pressed for real, and its Confirm sheet on the stack), `/settings/save`, ON
