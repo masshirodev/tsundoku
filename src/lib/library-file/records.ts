@@ -34,12 +34,17 @@ import { columnsOf, type TableName } from './tables.ts';
  * The format's own number, apart from the app's version: "newer" is decided by
  * it. A field an older reader may pass over does not raise it; a change one
  * would get wrong does, with a step in STEPS for the files before it.
+ *
+ * 2: a clip's subtitles, a `picture` of a kind format 1's `oneOf` refuses.
  */
-export const FORMAT = 1;
+export const FORMAT = 2;
 
 /** A record of format n as records of n + 1. A file climbs one step a number. */
 export type Step = (record: Values) => Values[];
-export const STEPS: Record<number, Step> = {};
+export const STEPS: Record<number, Step> = {
+	// Format 2 only added a kind of picture: every record of 1 is one of 2 as it is.
+	1: (r) => [r]
+};
 
 /** A row's number in the file: the first is 1. */
 const nth = whole(1, 1e9);
@@ -167,11 +172,17 @@ export const RECORDS = {
 	orphan: highlight,
 	/**
 	 * Of the highlight before it, or the cover of the series, the entry or the
-	 * Work before it; its bytes follow, then `picture-end`.
+	 * Work before it; its bytes follow, then `picture-end`. A clip's `subtitle`
+	 * is one of the sidecars a tab keeps beside its copy, after it: its language
+	 * and its number among that language's, which name it where it is opened
+	 * (`subtitleSidecar`), as nothing else from the file names a file.
 	 */
 	picture: {
-		what: needed(oneOf(['copy', 'still', 'cover'])),
-		type: needed(oneOf(['webp', 'mkv', 'png']))
+		what: needed(oneOf(['copy', 'still', 'cover', 'subtitle'])),
+		type: needed(oneOf(['webp', 'mkv', 'png', 'vtt'])),
+		// A language's tag is 35 characters at most (RFC 5646, 4.4.1).
+		lang: text(35),
+		k: whole(1, 99, 1)
 	},
 	/** `whole` is false when the file changed while it was read: what came is not the picture. */
 	'picture-end': { bytes: count, whole: flag },

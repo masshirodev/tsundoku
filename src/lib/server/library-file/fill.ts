@@ -31,11 +31,19 @@ export type PictureWriter = {
 	/** It isn't the picture (its file changed while it was saved), or the file was refused. */
 	abort(): void | Promise<void>;
 };
-/** Where pictures go. `highlight` is the new row's id, which names the file; nothing from the file does. */
+/**
+ * Where pictures go. `highlight` is the new row's id, which names the file;
+ * nothing from the file does. A clip's `subtitle` goes beside its copy, named
+ * from it, its language and its number (`subtitleSidecar`), and no row names it.
+ */
 export type PictureSink = (picture: {
 	highlight: number;
-	what: 'copy' | 'still';
-	type: 'webp' | 'mkv';
+	what: 'copy' | 'still' | 'subtitle';
+	type: 'webp' | 'mkv' | 'vtt';
+	/** A subtitle's language, as the file says it: its name is made safe of it. */
+	lang?: string;
+	/** A subtitle's number among its language's: 1 for the first. */
+	k?: number;
 }) => PictureWriter | Promise<PictureWriter>;
 /**
  * Keeps a chosen cover, given whole, and answers its name, made of its content;
@@ -103,6 +111,8 @@ export async function fillLibrary(
 		to: PictureWriter;
 		kept: (path: string, bytes: number) => void;
 	} | null = null;
+	/** The last highlight whose copy came whole: a subtitle goes only beside one that did. */
+	let copied = 0;
 	const all = file.records();
 	try {
 		for (;;) {
@@ -118,7 +128,7 @@ export async function fillLibrary(
 			}
 			if (item.t === 'picture') {
 				if (!opts.pictures) continue;
-				const what = item.v.what as 'copy' | 'still' | 'cover';
+				const what = item.v.what as 'copy' | 'still' | 'cover' | 'subtitle';
 				if (what === 'cover') {
 					const on = apply.covered()!;
 					picture = {
@@ -128,9 +138,28 @@ export async function fillLibrary(
 					continue;
 				}
 				const highlight = apply.highlights();
+				if (what === 'subtitle') {
+					// Its copy was let go: beside nothing, no row would ever name it. Its bytes pass.
+					if (copied !== highlight) continue;
+					picture = {
+						to: await opts.pictures({
+							highlight,
+							what,
+							type: 'vtt',
+							lang: item.v.lang as string,
+							k: item.v.k as number
+						}),
+						// Found by its name beside the copy: no column says it.
+						kept: () => {}
+					};
+					continue;
+				}
 				picture = {
 					to: await opts.pictures({ highlight, what, type: item.v.type as 'webp' | 'mkv' }),
-					kept: (path, bytes) => apply.kept(highlight, what, path, bytes)
+					kept: (path, bytes) => {
+						apply.kept(highlight, what, path, bytes);
+						if (what === 'copy') copied = highlight;
+					}
 				};
 				continue;
 			}

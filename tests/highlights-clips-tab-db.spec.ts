@@ -9,7 +9,17 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } from 'mediabunny';
+import {
+	ALL_FORMATS,
+	BufferSource,
+	BufferTarget,
+	EncodedAudioPacketSource,
+	EncodedPacketSink,
+	EncodedVideoPacketSource,
+	Input,
+	MkvOutputFormat,
+	Output
+} from 'mediabunny';
 import sharp from 'sharp';
 
 /**
@@ -55,6 +65,8 @@ const clips = await import('$lib/server/highlights/clips');
 const { removeHighlights } = await import('$lib/server/highlights');
 const { keep } = await import('$lib/server/media/keep');
 const { POST } = await import('../src/routes/api/highlights/clips/+server');
+const { GET: copyRoute } = await import('../src/routes/api/highlights/[id]/[file]/+server');
+const { load } = await import('../src/routes/highlights/+page.server');
 
 const db = () => getDb();
 const area = join(work, 'highlights');
@@ -165,6 +177,14 @@ async function readBack(path: string) {
 	return out;
 }
 
+/** A file's length as mediabunny reads it, the way the cut does. */
+async function lengthOf(path: string) {
+	const input = new Input({ source: new BufferSource(readFileSync(path)), formats: ALL_FORMATS });
+	const seconds = await input.computeDuration();
+	input.dispose();
+	return seconds;
+}
+
 describe('a kept episode, in a tab', () => {
 	it('is cut from the key frame before MARK IN, with no ffmpeg, and the row says so', async () => {
 		const asked = ask(13.3, 21.7);
@@ -236,6 +256,50 @@ describe('a kept episode, in a tab', () => {
 		expect(rowCount()).toBe(1);
 	});
 
+	it('a MARK OUT past the episode’s end that fails after the cut keeps the range asked, and the next ask replaces it', async () => {
+		const length = await lengthOf(episode);
+		// A sidecar of the case's own, with a cue past the episode's end: the clip's
+		// subtitles stop where its picture does, not at the MARK OUT asked.
+		const fr = join(folder, 'Show - S01E07.fr.vtt');
+		writeFileSync(
+			fr,
+			'WEBVTT\n\n00:00:55.000 --> 00:00:59.000\nfr inside\n\n00:01:02.000 --> 00:01:10.000\nfr past the end\n'
+		);
+		try {
+			// The row is refused after the cut, so the job fails with its clamped end in hand.
+			db().exec(
+				`CREATE TEMP TRIGGER refuse_row BEFORE INSERT ON highlights BEGIN SELECT RAISE(ABORT, 'refused'); END`
+			);
+			let failed;
+			try {
+				failed = await finished(ask(50, 75).id);
+			} finally {
+				db().exec(`DROP TRIGGER IF EXISTS refuse_row`);
+			}
+			// TRY AGAIN posts what the job says: the range asked, not the one cut.
+			expect(failed).toMatchObject({ step: 'failed', why: 'file', from: 50, to: 75 });
+			expect(failed.highlightId).toBeNull();
+			expect(rowCount()).toBe(0);
+			expect(partsLeft()).toEqual([]);
+			expect(inFolder('clips')).toEqual([]);
+
+			const made = await finished(ask(50, 75).id);
+			// The new ask of the same range replaced the failure.
+			expect(clips.clipJobs(true).map((j) => j.id)).toEqual([made.id]);
+			expect(made.step).toBe('made');
+			const r = row(made.highlightId!);
+			expect(r.clip_in).toBeCloseTo(48.007, 3);
+			expect(r.clip_out).toBeCloseTo(length, 3);
+			// Once the row is written, the job says what it does.
+			expect(made.to).toBe(r.clip_out);
+			const sub = readFileSync(join(area, 'clips', `${made.highlightId}.fr.vtt`), 'utf8');
+			expect(sub).toContain('fr inside');
+			expect(sub).not.toContain('fr past the end');
+		} finally {
+			rmSync(fr, { force: true });
+		}
+	});
+
 	it('says NO ROOM before a byte where the browser’s storage would not hold twice the clip', async () => {
 		on.room = { usage: 0, quota: 50_000 };
 		const j = await finished(ask(13.3, 21.7).id);
@@ -304,5 +368,299 @@ describe('what a tab and THIS PHONE refuse', () => {
 		expect(r.status).toBe(202);
 		const j = await finished(((await r.json()) as { id: string }).id);
 		expect(j.step).toBe('made');
+	});
+});
+
+const SIZE = 5 * 1024 * 1024;
+/** A clip row naming a file of the case's own: the route never reads what is inside. */
+function clipRow(o: { copy?: string; still?: string; hidden?: 0 | 1; size?: number } = {}) {
+	const id = Number(
+		db()
+			.prepare(
+				`INSERT INTO highlights (kind, series_id, entry_id, series_title, series_kind, made_at, hidden)
+				VALUES ('clip', 1, ?, 'Toudai no Mukou', 'anime', 1, ?)`
+			)
+			.run(entry, o.hidden ?? 0).lastInsertRowid
+	);
+	const copy = o.copy ?? `clips/${id}.mkv`;
+	const still = o.still ?? '';
+	db()
+		.prepare(`UPDATE highlights SET copy_path = ?, still_path = ? WHERE id = ?`)
+		.run(copy, still, id);
+	const bytes = new Uint8Array(o.size ?? SIZE).map((_, i) => (i * 7 + (i >> 8)) & 0xff);
+	for (const rel of [copy, still].filter(Boolean)) {
+		mkdirSync(join(area, rel.split('/')[0]), { recursive: true });
+		writeFileSync(join(area, rel), bytes);
+	}
+	return { id, bytes };
+}
+async function get(id: number, file: string, range?: string, query = '') {
+	const url = new URL(`http://t/api/highlights/${id}/${file}${query}`);
+	try {
+		return (await copyRoute({
+			params: { id: String(id), file },
+			cookies: { get: () => undefined },
+			url,
+			request: new Request(url, { headers: range ? { range } : {} })
+		} as never)) as Response;
+	} catch (e) {
+		return e as { status: number; headers?: undefined };
+	}
+}
+const body = async (r: Response) => Buffer.from(await r.arrayBuffer());
+/** Byte for byte, without a 5 MB element-wise diff. */
+const same = (got: Buffer, want: Uint8Array) => expect(got.equals(want)).toBe(true);
+
+describe('the copy route', () => {
+	/** The slice a relayed answer holds at most: the route's own, as web/engine-port.js' VIDEO_SLICE. */
+	const SLICE = 2 * 1024 * 1024;
+	it('answers a bounded range with its bytes, 206, in every edition', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['self', 'web', 'local'] as const) {
+			on.edition = edition;
+			const r = (await get(id, 'copy', 'bytes=10-19')) as Response;
+			expect(r.status).toBe(206);
+			expect(r.headers.get('content-range')).toBe(`bytes 10-19/${SIZE}`);
+			expect(r.headers.get('content-length')).toBe('10');
+			expect(r.headers.get('accept-ranges')).toBe('bytes');
+			expect(r.headers.get('content-type')).toBe('video/x-matroska');
+			expect(r.headers.get('cache-control')).toBe('private, no-cache');
+			same(await body(r), bytes.subarray(10, 20));
+		}
+	});
+
+	it('answers a suffix range with the last bytes, a slice or not', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['self', 'web'] as const) {
+			on.edition = edition;
+			const r = (await get(id, 'copy', 'bytes=-100')) as Response;
+			expect(r.status).toBe(206);
+			expect(r.headers.get('content-range')).toBe(`bytes ${SIZE - 100}-${SIZE - 1}/${SIZE}`);
+			same(await body(r), bytes.subarray(SIZE - 100));
+		}
+	});
+
+	it('runs an open range to the end on a computer, whose stream waits for its reader', async () => {
+		on.edition = 'self';
+		const { id, bytes } = clipRow();
+		const r = (await get(id, 'copy', 'bytes=1000-')) as Response;
+		expect(r.status).toBe(206);
+		expect(r.headers.get('content-range')).toBe(`bytes 1000-${SIZE - 1}/${SIZE}`);
+		expect(r.headers.get('content-length')).toBe(String(SIZE - 1000));
+		same(await body(r), bytes.subarray(1000));
+	});
+
+	it('answers an open range with one slice where a tab relays it, the web edition’s and THIS PHONE’s', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['web', 'local'] as const) {
+			on.edition = edition;
+			const r = (await get(id, 'copy', 'bytes=1000-')) as Response;
+			expect(r.status).toBe(206);
+			// The file's true length, so the browser asks again from where the slice ended.
+			expect(r.headers.get('content-range')).toBe(`bytes 1000-${1000 + SLICE - 1}/${SIZE}`);
+			expect(r.headers.get('content-length')).toBe(String(SLICE));
+			expect(r.headers.get('cache-control')).toBe('private, no-cache');
+			same(await body(r), bytes.subarray(1000, 1000 + SLICE));
+			// The last slice is what is left.
+			const last = (await get(id, 'copy', `bytes=${SIZE - 10}-`)) as Response;
+			expect(last.headers.get('content-range')).toBe(`bytes ${SIZE - 10}-${SIZE - 1}/${SIZE}`);
+			same(await body(last), bytes.subarray(SIZE - 10));
+		}
+	});
+
+	it('answers 416 at the size, and the whole file with no range or with several', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['self', 'web'] as const) {
+			on.edition = edition;
+			const past = (await get(id, 'copy', `bytes=${SIZE}-`)) as Response;
+			expect(past.status).toBe(416);
+			expect(past.headers.get('content-range')).toBe(`bytes */${SIZE}`);
+			expect(past.headers.get('cache-control')).toBe('private, no-cache');
+			for (const range of [undefined, 'bytes=0-9,20-29']) {
+				const whole = (await get(id, 'copy', range)) as Response;
+				expect(whole.status).toBe(200);
+				expect(whole.headers.get('content-length')).toBe(String(SIZE));
+				expect(whole.headers.get('accept-ranges')).toBe('bytes');
+				expect(whole.headers.get('cache-control')).toBe('private, no-cache');
+				same(await body(whole), bytes);
+			}
+		}
+	});
+
+	it('keeps SAVE CLIP’s name on a range, and a hidden clip is the same 404 with a range', async () => {
+		on.edition = 'web';
+		const { id } = clipRow();
+		const saved = (await get(id, 'copy', 'bytes=0-', '?save=1')) as Response;
+		expect(saved.status).toBe(206);
+		expect(saved.headers.get('content-disposition')).toMatch(/^attachment; filename=".+\.mkv"$/);
+		const hidden = clipRow({ hidden: 1 });
+		expect((await get(hidden.id, 'copy', 'bytes=0-')).status).toBe(404);
+	});
+
+	it('answers a still whole, with no ranges, as before', async () => {
+		on.edition = 'web';
+		const { id, bytes } = clipRow({ still: 'stills/x.webp', size: 3000 });
+		const r = (await get(id, 'still', 'bytes=10-19')) as Response;
+		expect(r.status).toBe(200);
+		expect(r.headers.get('accept-ranges')).toBeNull();
+		expect(r.headers.get('content-type')).toBe('image/webp');
+		same(await body(r), bytes);
+	});
+});
+
+describe('a tab’s clip’s subtitles', () => {
+	const keepWith = (from: number, to: number, subtitle: string | null) =>
+		clips.keepClip({ entryId: entry, from, to, subtitle }, true);
+	type Listed = { subtitles: { n: number; lang: string; label: string; default: boolean }[] };
+	const listed = async (id: number) =>
+		(
+			(await load({
+				url: new URL(`http://t/highlights?open=${id}`),
+				cookies: { get: () => undefined }
+			} as never)) as unknown as Listed
+		).subtitles;
+
+	it('keeps the subtitle showing at KEEP as its sidecar’s language, or none', async () => {
+		const asked: [number, number, string | null, string | null][] = [
+			[13.3, 21.7, 'EN', 'en'],
+			[23.3, 25.7, 'JA', 'ja'],
+			[27.3, 29.7, 'en', 'en'],
+			[31.3, 33.7, null, null],
+			// A language the episode has no sidecar of is no default.
+			[35.3, 37.7, 'FR', null]
+		];
+		for (const [from, to, subtitle, track] of asked) {
+			const j = await finished(keepWith(from, to, subtitle).id);
+			expect(j.step).toBe('made');
+			expect(row(j.highlightId!).track).toBe(track);
+		}
+	});
+
+	it('serves each sidecar by its place, byte for byte, as WebVTT, and 404s what it has not', async () => {
+		const j = await finished(keepWith(13.3, 21.7, 'EN').id);
+		const id = j.highlightId!;
+		for (const [n, name] of ['en', 'ja', 'en.2'].entries()) {
+			const r = (await get(id, `subtitle-${n}`)) as Response;
+			expect(r.status).toBe(200);
+			expect(r.headers.get('content-type')).toBe('text/vtt; charset=utf-8');
+			expect(r.headers.get('cache-control')).toBe('private, no-cache');
+			same(await body(r), readFileSync(join(area, 'clips', `${id}.${name}.vtt`)));
+		}
+		for (const file of ['subtitle-3', 'subtitle-', 'subtitle-1x', 'subtitle-01', 'subtitles-0'])
+			expect((await get(id, file)).status).toBe(404);
+		// A clip with none, and a hidden one without reveal.
+		expect((await get(clipRow({ size: 10 }).id, 'subtitle-0')).status).toBe(404);
+		db().prepare(`UPDATE highlights SET hidden = 1 WHERE id = ?`).run(id);
+		expect((await get(id, 'subtitle-0')).status).toBe(404);
+	});
+
+	it('serves no sidecar of a page, even one named as a clip’s would be', async () => {
+		const page = Number(
+			db()
+				.prepare(
+					`INSERT INTO highlights (kind, series_id, entry_id, series_title, series_kind, made_at, copy_path)
+					VALUES ('page', 1, ?, 'Toudai no Mukou', 'anime', 1, 'pages/1.webp')`
+				)
+				.run(entry).lastInsertRowid
+		);
+		mkdirSync(join(area, 'pages'), { recursive: true });
+		writeFileSync(join(area, 'pages', '1.webp'), 'x');
+		writeFileSync(join(area, 'pages', '1.en.vtt'), 'WEBVTT\n');
+		writeFileSync(join(area, 'pages', '1.webp.en.vtt'), 'WEBVTT\n');
+		expect((await get(page, 'subtitle-0')).status).toBe(404);
+	});
+
+	it('lists the open clip’s subtitles from its folder, the one showing at KEEP the default', async () => {
+		const en = await finished(keepWith(13.3, 21.7, 'EN').id);
+		expect(await listed(en.highlightId!)).toEqual([
+			{ n: 0, lang: 'en', label: 'EN', default: true },
+			{ n: 1, lang: 'ja', label: 'JA', default: false },
+			{ n: 2, lang: 'en', label: 'EN-2', default: false }
+		]);
+		// The rule, not the first: JA is second in the folder's order.
+		const ja = await finished(keepWith(23.3, 25.7, 'JA').id);
+		expect((await listed(ja.highlightId!)).map((t) => t.default)).toEqual([false, true, false]);
+		// None showing at KEEP, and a clip made before the column was written: no default.
+		const none = await finished(keepWith(27.3, 29.7, null).id);
+		expect((await listed(none.highlightId!)).some((t) => t.default)).toBe(false);
+		expect(await listed(clipRow({ size: 10 }).id)).toEqual([]);
+	});
+
+	it('copies the kept episode’s audio as it is, its default included', async () => {
+		const j = await finished(keepWith(13.3, 21.7, 'EN').id);
+		const tracks = async (path: string) => {
+			const input = new Input({
+				source: new BufferSource(readFileSync(path)),
+				formats: ALL_FORMATS
+			});
+			const out = [];
+			for (const t of await input.getAudioTracks())
+				out.push({ lang: await t.getLanguageCode(), ...(await t.getDisposition()) });
+			input.dispose();
+			return out;
+		};
+		const kept = await tracks(episode);
+		const clip = await tracks(join(area, String(row(j.highlightId!).copy_path)));
+		expect(kept.length).toBeGreaterThan(0);
+		expect(clip).toEqual(kept);
+	});
+
+	it('keeps which of two sounds is the default, the second here, as the episode has it', async () => {
+		// The web suite's episode has one sound, so the default cannot tell a copy from a
+		// rule: an episode of its own with the same sound twice, the second the default.
+		const two = join(folder, 'Two - S01E01.mkv');
+		const input = new Input({
+			source: new BufferSource(readFileSync(episode)),
+			formats: ALL_FORMATS
+		});
+		const video = (await input.getPrimaryVideoTrack())!;
+		const sound = (await input.getPrimaryAudioTrack())!;
+		const output = new Output({ format: new MkvOutputFormat(), target: new BufferTarget() });
+		const v = new EncodedVideoPacketSource(video.codec!);
+		const a = [
+			new EncodedAudioPacketSource(sound.codec!),
+			new EncodedAudioPacketSource(sound.codec!)
+		];
+		output.addVideoTrack(v);
+		output.addAudioTrack(a[0], { languageCode: 'eng', disposition: { default: false } });
+		output.addAudioTrack(a[1], { languageCode: 'jpn', disposition: { default: true } });
+		await output.start();
+		const videoConfig = (await video.getDecoderConfig())!;
+		let first = true;
+		for await (const p of new EncodedPacketSink(video).packets()) {
+			await v.add(p, first ? { decoderConfig: videoConfig } : undefined);
+			first = false;
+		}
+		const soundConfig = (await sound.getDecoderConfig())!;
+		for (const source of a) {
+			let first = true;
+			for await (const p of new EncodedPacketSink(sound).packets()) {
+				await source.add(p, first ? { decoderConfig: soundConfig } : undefined);
+				first = false;
+			}
+		}
+		await output.finalize();
+		input.dispose();
+		writeFileSync(two, new Uint8Array((output.target as BufferTarget).buffer!));
+		try {
+			on.file = two;
+			const j = await finished(keepWith(13.3, 21.7, null).id);
+			expect(j.step).toBe('made');
+			const of = async (path: string) => {
+				const i = new Input({ source: new BufferSource(readFileSync(path)), formats: ALL_FORMATS });
+				const out = [];
+				for (const t of await i.getAudioTracks())
+					out.push([await t.getLanguageCode(), (await t.getDisposition()).default]);
+				i.dispose();
+				return out;
+			};
+			expect(await of(two)).toEqual([
+				['eng', false],
+				['jpn', true]
+			]);
+			expect(await of(join(area, String(row(j.highlightId!).copy_path)))).toEqual(await of(two));
+		} finally {
+			rmSync(two, { force: true });
+		}
 	});
 });

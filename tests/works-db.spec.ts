@@ -642,7 +642,7 @@ describe('the Work a series belongs to', () => {
 });
 
 describe('the ADD A SERIES picker', () => {
-	it('pages and searches in SQL, and never offers a part the Work already holds', () => {
+	it('pages in the library’s order, searches by the library’s fold, and never offers a part the Work already holds', () => {
 		const [a, b] = UNRATED.map(idOf) as number[];
 		const { work } = works.createWork({ seriesIds: [a, b], name: 'Isekai', now: NOW });
 
@@ -665,6 +665,49 @@ describe('the ADD A SERIES picker', () => {
 		expect(works.addableSeries(work.id, true, { q: 'no such title' })).toEqual({
 			items: [],
 			total: 0
+		});
+	});
+
+	it('finds an accented capital by the library search’s fold, and counts and pages what the fold kept', () => {
+		const [a, b] = UNRATED.map(idOf) as number[];
+		const { work } = works.createWork({ seriesIds: [a, b], name: 'Isekai', now: NOW });
+		const db = getDb();
+		const root = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 0 ORDER BY id LIMIT 1`).get() as {
+				id: number;
+			}
+		).id;
+		const add = db.prepare(
+			`INSERT INTO series (root_id, title, kind, added_at, hidden) VALUES (?, ?, 'manga', 0, ?)`
+		);
+		// The decoy's plain E passes the SQL's wide pass for `café` and sorts
+		// first there, so a page cut before the fold comes back empty; the
+		// hidden one is offered only under reveal.
+		for (const [title, hidden] of [
+			['CAFÉ NOIR', 0],
+			['café crème', 0],
+			['CAFE DECOY', 0],
+			['CAFÉ CACHÉ', 1]
+		] as const)
+			add.run(root, title, hidden);
+		const page = (q: string, offset: number, limit: number, reveal = false) => {
+			const got = works.addableSeries(work.id, reveal, { q, offset, limit });
+			return { titles: got.items.map((s) => s.title), total: got.total };
+		};
+
+		// One at a time, in the library's order: COLLATE NOCASE folds ASCII
+		// alone, so É (0xC3 0x89) sorts before é (0xC3 0xA9).
+		expect(page('café', 0, 1)).toEqual({ titles: ['CAFÉ NOIR'], total: 2 });
+		expect(page('café', 1, 1)).toEqual({ titles: ['café crème'], total: 2 });
+		expect(page('café', 2, 1)).toEqual({ titles: [], total: 2 });
+		expect(page('CAFÉ', 0, 50)).toEqual({ titles: ['CAFÉ NOIR', 'café crème'], total: 2 });
+		// The fold is case alone: an accent is part of the word.
+		expect(page('cafe', 0, 50)).toEqual({ titles: ['CAFE DECOY'], total: 1 });
+		// Reveal decides in SQL, before the fold: the hidden one is offered and
+		// counted under it, and first in the order.
+		expect(page('café', 0, 50, true)).toEqual({
+			titles: ['CAFÉ CACHÉ', 'CAFÉ NOIR', 'café crème'],
+			total: 3
 		});
 	});
 });

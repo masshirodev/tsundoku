@@ -18,6 +18,7 @@ import {
 	DEFAULT_TIERS,
 	type Tiers
 } from '../backup/retention.ts';
+import { sidecarsOf } from '../library/anime-files.ts';
 import { isPictureName, pictureNamesIn } from '../library/cover-pick.ts';
 import { coverPicturesArea, dataPaths, highlightsArea } from './data-dirs.ts';
 
@@ -202,10 +203,9 @@ export function takeSnapshot(
 			return [null, e instanceof Error ? e.message : String(e)];
 		}
 	};
-	const [copies, copiesError] = mirrored(
-		opts.highlights === undefined ? highlightsArea().root : opts.highlights,
-		HIGHLIGHTS_MIRROR,
-		() => namedCopies(path)
+	const highlights = opts.highlights === undefined ? highlightsArea().root : opts.highlights;
+	const [copies, copiesError] = mirrored(highlights, HIGHLIGHTS_MIRROR, () =>
+		withSidecars(namedCopies(path), [highlights!, join(dir, HIGHLIGHTS_MIRROR)])
 	);
 	const [covers, coversError] = mirrored(
 		opts.covers === undefined ? coverPicturesArea() : opts.covers,
@@ -280,6 +280,39 @@ export function namedCopies(snapshot: string): Set<string> {
 	} finally {
 		db.close();
 	}
+}
+
+/**
+ * [named] and the subtitle sidecars a tab's clip keeps beside its copy, which
+ * no row names: found by the copy's name (`sidecarsOf`) in [roots], the
+ * source's folder and the mirror's together. On a night the source has lost a
+ * clip, the mirror keeps its copy, its only one, and its sidecars are only in
+ * the mirror: found in the source alone, they would be set aside with nothing
+ * naming them, and pruned a month later. The highlights' alone: covers have none.
+ */
+function withSidecars(named: ReadonlySet<string>, roots: string[]): Set<string> {
+	const out = new Set(named);
+	const listed = new Map<string, string[]>();
+	const namesIn = (dir: string) => {
+		let names = listed.get(dir);
+		if (!names) {
+			names = roots.flatMap((root) => {
+				try {
+					return readdirSync(join(root, dir));
+				} catch {
+					return [];
+				}
+			});
+			listed.set(dir, names);
+		}
+		return names;
+	};
+	for (const rel of named) {
+		if (!/\.mkv$/i.test(rel)) continue;
+		const dir = dirname(rel);
+		for (const s of sidecarsOf(rel, namesIn(dir))) out.add(join(dir, s.name));
+	}
+	return out;
 }
 
 const hasColumn = (db: Database.Database, table: string, column: string) =>

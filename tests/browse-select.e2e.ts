@@ -18,8 +18,9 @@ import { revealOn } from './helpers/reveal';
  * a tap ticks and what can't be ticked, the selection outliving LATEST, a
  * search, MORE, a tag's arrival, another source and BROWSE, SHOW, the bulk
  * bar's line, a press (each kind), its band and result, a stale tick
- * skipped, a refusal NOT ADDED with RETRY, PUT ON A SHELF, and one UNDO for
- * the press. In the `browse` project, on a world of its own
+ * skipped, a refusal NOT ADDED with RETRY, PUT ON A SHELF, one UNDO for the
+ * press, and a hidden ADD's band kept as the list pages on. In the `browse`
+ * project, on a world of its own
  * (tests/helpers/select-world.ts), since a press adds series and queues
  * chapters.
  */
@@ -515,7 +516,7 @@ test.describe('on a tablet', () => {
 			a.href = href;
 			document.body.append(a);
 			a.click();
-		}, `/browse/${PAPER.id}?pages=2&added=hidden&series=${id}&preview=${preview}`);
+		}, `/browse/${PAPER.id}?added=hidden&series=${id}&preview=${preview}`);
 		const added = page.locator('.band:visible', { hasText: 'ADDED TO THE LIBRARY' });
 		await expect(added).toBeVisible();
 		await expect(band(page)).toBeVisible();
@@ -545,6 +546,90 @@ test.describe('on a tablet', () => {
 		// Past the window the ✕ is the user's own again.
 		await added.getByRole('button', { name: 'Dismiss this band' }).click();
 		await expect(added).toHaveCount(0);
+	});
+
+	test('the hidden ADD’s band stays as the list pages on: the page-on, a way back, a reload, and MORE ↓ without script', async ({
+		page,
+		browser
+	}) => {
+		// The band of an ADD of the seed's series, as ADD AND DOWNLOAD's landing
+		// names it: what it queued, and its claim, built as `addClaimOf` builds it.
+		const row = read<{ id: number; added_at: number | null; arrived_at: number | null }>(
+			`SELECT id, added_at, arrived_at FROM series WHERE origin_key = ?`,
+			`mihon:${PAPER.id}:/a/1`
+		);
+		const said = {
+			added: 'hidden',
+			series: String(row.id),
+			preview: `${PAPER.id}~${Buffer.from('/a/1').toString('base64url')}`,
+			queued: '3',
+			claim: `${row.added_at}.${row.arrived_at}`
+		};
+		const landing = `/browse/${PAPER.id}?${new URLSearchParams(said)}`;
+		const added = (p: Page) => p.locator('.band:visible', { hasText: 'ADDED TO THE LIBRARY' });
+		/** The page is on its second page, and still says every one of the band's names. */
+		const pagedWithBand = (p: Page) => {
+			const at = new URL(p.url());
+			expect(at.searchParams.get('pages')).toBe('2');
+			for (const [k, v] of Object.entries(said)) expect(at.searchParams.get(k), k).toBe(v);
+		};
+		/** This ADD's band: its queued words, and UNDO that would post this ADD's claim. */
+		const theBand = async (p: Page) => {
+			await expect(added(p)).toContainText('3 DOWNLOADING');
+			await expect(added(p)).not.toContainText('NO UNDO');
+			await expect(added(p).getByRole('button', { name: 'UNDO', exact: true })).toBeVisible();
+			await expect(added(p).locator('input[name="claim"]')).toHaveValue(said.claim);
+		};
+
+		// A push: a client-side visit to the landing, then the page-on as the end nears.
+		await page.goto(url('/browse'));
+		await page.evaluate((href) => {
+			const a = document.createElement('a');
+			a.href = href;
+			document.body.append(a);
+			a.click();
+		}, landing);
+		await expect(tile(page, TITLES['/a/p2-1'])).toBeVisible();
+		await expect(page).toHaveURL(/[?&]pages=2(&|$)/);
+		await theBand(page);
+		pagedWithBand(page);
+
+		// A popstate: a tile's preview, and back to the paged list.
+		await tile(page, TITLES['/a/p2-2']).click();
+		await expect(page.getByRole('heading', { name: TITLES['/a/p2-2'] })).toBeVisible();
+		await page.goBack();
+		await expect(tile(page, TITLES['/a/p2-1'])).toBeVisible();
+		await theBand(page);
+		pagedWithBand(page);
+
+		// A whole page load of the paged list.
+		await page.reload();
+		await expect(tile(page, TITLES['/a/p2-1'])).toBeVisible();
+		await theBand(page);
+		pagedWithBand(page);
+
+		// Without script, MORE ↓ is the only way on, a plain link to a whole page.
+		const plain = await browser.newContext({
+			javaScriptEnabled: false,
+			storageState: test.info().project.use.storageState
+		});
+		try {
+			const p = await plain.newPage();
+			// NEW SHELF's sheet and a refusal are said once even so: the way on drops them.
+			await p.goto(url(`${landing}&new=shelf&refused=409`));
+			const on = new URL((await p.locator('.more a.go').getAttribute('href'))!, world.base);
+			expect([on.searchParams.get('new'), on.searchParams.get('refused')]).toEqual([null, null]);
+			expect(on.searchParams.get('claim')).toBe(said.claim);
+			await p.goto(url(landing));
+			await theBand(p);
+			await expect(tile(p, TITLES['/a/p2-1'])).toHaveCount(0);
+			await p.locator('.more a.go').click();
+			await expect(tile(p, TITLES['/a/p2-1'])).toBeVisible();
+			await theBand(p);
+			pagedWithBand(p);
+		} finally {
+			await plain.close();
+		}
 	});
 
 	test('a refusal is NOT ADDED with RETRY, and a stale tick is skipped and said', async ({

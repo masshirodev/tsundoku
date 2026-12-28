@@ -81,17 +81,42 @@ the file. WITHOUT PICTURES leaves it out with everything said of it, so its seri
 opens automatic. A library whose only pictures are covers is asked as any other, and
 the size beside the choice counts them; the choice, its row's size and the
 no-room line say covers (`save_pictures`, `save_row_about_with`,
-`save_full_do_without`). `FORMAT` stayed 1 for it: no release had the format yet.
+`save_full_do_without`). Covers did not raise `FORMAT`: no release had the format yet.
 
-A picture carries no path: what it is (`copy`, `still` or `cover`) and its type (`webp`,
-`mkv` or `png`). `picture-end` says how many bytes came and whether they are the
-whole picture; one whose file changed while it was read is dropped by the
+A picture carries no path: what it is (`copy`, `still`, `cover` or `subtitle`) and its
+type (`webp`, `mkv`, `png` or `vtt`). `picture-end` says how many bytes came and whether
+they are the whole picture; one whose file changed while it was read is dropped by the
 reader.
+
+**A tab's clip's subtitles** ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "In a tab") are a
+`picture` each, `subtitle` and `vtt`, after its copy and its still: its language
+(`lang`, 35 characters at most, a language tag's longest) and its number among that
+language's (`k`, 1 to 99, left out at 1). They go only when the copy went whole: a
+copy gone from the disk, or one that changed while it was read, takes them out with
+it, and only the copy is counted missing, or they would arrive with no row naming
+them. WITHOUT PICTURES leaves them out with the rest. The writer lists `clips/` once a
+save, not once a clip (a library can hold thousands), and again for a copy kept since.
+The reader names each beside the clip's new copy from its language and number
+(`subtitleSidecar`: `<id>.<lang>.vtt`, `<id>.<lang>.<k>.vtt`), the language made safe
+for a file and its dots dropped, never from anything else in the file; the check keys
+each by that name in one case, so two that would be one file (`en` and `EN`, `''` and
+`und`) are one twice, and refused. One after a copy the file says didn't come whole is
+passed over. No column names them: they are found by the copy's name, as the lane
+keeps them.
 
 ### The format's number
 
 `FORMAT` is an integer apart from the app's version, and "newer" is decided by
-it.
+it. It is **2**: a clip's `subtitle` is a kind of `picture` a reader of 1 refuses
+(`oneOf`), so it raised the number, and `STEPS[1]` takes every record of a format-1
+file as it is. The cost: every file this version writes, with subtitles in it or
+not, is refused by an app of format 1 as from a newer version (`refused.ts`, its
+words name the version that wrote it), where a file without them would have opened.
+It is worth it because the alternative is worse: a format-1 reader handed a file
+with subtitles would refuse it as damaged, a lie about a good file, where NEWER
+says what to do (update). A new record type instead of a new kind of picture would
+raise the number too, and need its own place in the check's order, its counts and
+its sink.
 
 - **A field a reader may pass over** doesn't raise it. A reader skips a field it
   doesn't know, and takes the default for one that isn't there.
@@ -618,9 +643,12 @@ one book hidden here, the hidden one keeps every row, and the others take theirs
   cleared, and the merge then gives it the file's, backwards too.
 - **Only the ones the file doesn't have are removed**, and no tombstone is written for them.
 - **The pictures of the highlights it removes are set aside** (`.undo-<id>` beside `pages/`),
-  since a sweep deletes a clip no row names. UNDO puts them back; they go with the copy.
-  A process can die between the moving and the commit, on either side of either, so
-  `removeUndo` gives back whatever the library still names before it deletes the folder.
+  since a sweep deletes a clip no row names, a tab's clip's subtitles with its copy, found
+  by its name in `clips/`. UNDO puts them back; they go with the copy. A process can die
+  between the moving and the commit, on either side of either, so `removeUndo` gives back
+  whatever the library still names before it deletes the folder: a subtitle by the copy's
+  name among the set-aside folder's own files, since the live `clips/` has none of them
+  then (`bringBack`).
 - **SAVE IT FIRST →** goes to SAVE, whose ← comes back to the preview, which says it was done.
 - Settings follow the same tick as the merge.
 
@@ -662,6 +690,11 @@ which it is:
 A key of `settings` goes back when a library file could have brought it. A series is the
 same one only with the same id **and** the same `added_at`: SQLite gives a deleted one's id
 to the next. The highlights' sequence is never set back.
+
+The pictures the opened library named and the restored one does not are deleted, a clip's
+subtitles with its copy: both lists read the live `clips/` for them, once before the
+transaction and once after the set-aside ones are back. What an open that died had put in
+place under ids never given (`tidyOpens`) goes the same way, subtitles included.
 
 **What a merge needs of a new column or table**: a column of a series or an entry in
 `tables.ts`' `cols` comes in with a new series by itself. For one that is here already,
@@ -718,8 +751,9 @@ const { left } = await fillLibrary(db, file, { rootFor, pictures }); // the seco
 - **`rootFor` says where each series is filed**, since no root travels;
   `rootsUnder(library)` files them where ADD files new ones.
 - **`pictures` is a sink** given the new highlight's id, what the picture is and
-  its type; the path it answers is stored. Without one, highlights come in with
-  no copy.
+  its type, and a subtitle's language and number; the path it answers is stored,
+  but for a subtitle, which is found by its name. Without one, highlights come in
+  with no copy.
 - **`left` is what the file names and can't bring**: extensions (no APK),
   plugins (no file), servers, trackers and clouds (no sign-in). Repositories,
   and what was set on each source, are written.
@@ -728,7 +762,9 @@ const { left } = await fillLibrary(db, file, { rootFor, pictures }); // the seco
 
 Besides damage: a record it doesn't know, a field that isn't what it should be,
 a reference to what isn't there, anything twice that the database holds once, a
-picture on a highlight that has none, a path that is absolute, climbs out, or is
+picture on a highlight that has none, a subtitle of anything but a clip whose copy came
+before it, one subtitle twice by the name it would have, a language or a number past its
+bound, a path that is absolute, climbs out, or is
 Windows' (a drive letter, a backslash) on every platform, and an address that
 isn't the web's. A link or a picture's address is `http:`, `https:` or has no
 scheme. What a source calls a chapter may be any text of its own (`novel:12`),
@@ -793,11 +829,15 @@ its size isn't in it.
 ## Tests
 
 - `tests/library-file-domain.spec.ts`: the container, the password, the limits
-  each on it and one past it, and every refusal.
+  each on it and one past it, and every refusal; a clip's subtitles, two of one
+  language, one twice by its name, a hostile language and their bounds, and a file
+  of format 2 refused as newer by a reader of 1.
 - `tests/library-file-hidden-db.spec.ts`: the hidden rule, what is in no file at
   all, and a library that changes while it is saved.
 - `tests/library-file-db.spec.ts`: the round trip, by records and by the
-  database's own rows; the list of tables; files cut, changed and reordered.
+  database's own rows; the list of tables; files cut, changed and reordered; a tab's
+  clip's subtitles byte for byte, none WITHOUT PICTURES, none after a copy gone, changed
+  or said not whole.
 - `tests/web/library-file.spec.ts`: both halves over the web edition's
   stand-ins, against Node's bytes.
 - `tests/library-file-flow.e2e.ts`: the route on the built self-hosted app.
@@ -809,16 +849,18 @@ its size isn't in it.
 - `web/tests/library-save.e2e.ts`: a tab's download, CANCEL ending the worker's
   work, a takeover, and THIS PHONE with the app stood in for.
 - `tests/library-open-db.spec.ts`: the open and UNDO through the upload and the database:
-  what comes in, a process killed at two steps, the seven days, an older copy, what goes
-  back and what stays; and that with reveal off every answer about a file is the one the
-  same file without its hidden series gets.
+  what comes in, a clip's subtitles named by its new id and by their language made safe,
+  a process killed at two steps, the seven days, an older copy, what goes back and what
+  stays; and that with reveal off every answer about a file is the one the same file
+  without its hidden series gets.
 - `tests/library-open-flow.e2e.ts`: the screens on the self-hosted app, a file of each
   edition, every refusal, each drawn width, the keyboard alone, and the same comparison
   drawn.
 - `tests/library-merge.spec.ts`: each rule of the merge at its edge, and the place and the
   reading for every combination of four moments, twice.
 - `tests/library-merge-db.spec.ts`: the merge and REPLACE through the database: the same file
-  twice, the preview's numbers and the write's, UNDO, and the four hidden ways.
+  twice, the preview's numbers and the write's, UNDO, a clip's subtitles set aside and
+  back past a sweep and a killed process, and the four hidden ways.
 - `tests/library-merge-flow.e2e.ts`: both on the self-hosted app, SAVE IT FIRST and back, and
   a picture and a clip that return.
 - `web/tests/library-open.e2e.ts`: from a computer to a tab to THIS PHONE and back, the merge,

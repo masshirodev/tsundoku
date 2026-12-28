@@ -18,7 +18,7 @@ import { AS_IS, isInside, key, path, ref, web } from '../src/lib/library-file/fi
 import { BLOCK_BYTES, LIMITS, type Limits } from '../src/lib/library-file/limits.ts';
 import { pack, SLICE_BYTES, unpack, type Item } from '../src/lib/library-file/pieces.ts';
 import { openLibraryFile, type ReadOptions } from '../src/lib/library-file/read.ts';
-import { depthOf, noCounts, type Counts } from '../src/lib/library-file/records.ts';
+import { depthOf, FORMAT, noCounts, type Counts } from '../src/lib/library-file/records.ts';
 import { LibraryFileRefused, type Refusal } from '../src/lib/library-file/refusal.ts';
 import {
 	lastChoice,
@@ -418,12 +418,12 @@ describe('the records', () => {
 			await refusal(() =>
 				opened(
 					lines(
-						{ t: 'library', format: 2, app: '2.4', edition: 'a word of 2.4’s' },
+						{ t: 'library', format: FORMAT + 1, app: '2.4', edition: 'a word of 2.4’s' },
 						{ t: 'unheard of' }
 					)
 				)
 			)
-		).toEqual({ reason: 'newer', format: 2, app: '2.4' });
+		).toEqual({ reason: 'newer', format: FORMAT + 1, app: '2.4' });
 	});
 
 	it('carries an older format forward, one step a number', async () => {
@@ -792,6 +792,108 @@ describe('the records', () => {
 			lines(manifest, { ...series, title: 'a'.repeat(n) }, end({ series: 1 }));
 		await opened(titled(2_000));
 		expect((await refusal(() => opened(titled(2_001)))).reason).toBe('damaged');
+	});
+
+	describe('a clip’s subtitles', () => {
+		const clip = { t: 'highlight', kind: 'clip', seriesKind: 'anime' };
+		const copy = { t: 'picture', what: 'copy', type: 'mkv' };
+		const still = { t: 'picture', what: 'still', type: 'webp' };
+		const sub = (lang: unknown, k?: unknown) => ({
+			t: 'picture',
+			what: 'subtitle',
+			type: 'vtt',
+			lang,
+			...(k === undefined ? {} : { k })
+		});
+		const bytes = (n: number) => [noise(n), { t: 'picture-end', bytes: n, whole: true }];
+		/** A clip with its copy, then [after] each with three bytes. */
+		const clipWith = (after: object[], start: object = manifest, before: object[] = [copy]) =>
+			lines(
+				start,
+				series,
+				clip,
+				...before.flatMap((p) => [p, ...bytes(4)]),
+				...after.flatMap((p) => [p, ...bytes(3)]),
+				end({
+					series: 1,
+					highlights: 1,
+					pictures: before.length + after.length,
+					pictureBytes: 4 * before.length + 3 * after.length
+				})
+			);
+
+		it('come after its copy, two of one language told apart by their number', async () => {
+			const { counts } = await opened(clipWith([sub('en'), sub('ja'), sub('en', 2), still]));
+			expect(counts).toMatchObject({ highlights: 1, pictures: 5, pictureBytes: 4 + 12 });
+			// Its still before them, as the writer puts it.
+			await opened(clipWith([sub('en')], manifest, [copy, still]));
+		});
+
+		it('are refused twice, of a page, of nothing, before their copy, or past their bounds', async () => {
+			const page = { t: 'highlight', kind: 'page', seriesKind: 'manga' };
+			const cases: [string, Item[]][] = [
+				['the same one twice', clipWith([sub('en'), sub('en')])],
+				['the same one, its number said', clipWith([sub('en'), sub('en', 1)])],
+				['the same name in another case', clipWith([sub('en'), sub('EN')])],
+				[
+					'of a page',
+					lines(
+						manifest,
+						series,
+						page,
+						sub('en'),
+						...bytes(3),
+						end({ series: 1, highlights: 1, pictures: 1, pictureBytes: 3 })
+					)
+				],
+				[
+					'of nothing',
+					lines(
+						manifest,
+						series,
+						sub('en'),
+						...bytes(3),
+						end({ series: 1, pictures: 1, pictureBytes: 3 })
+					)
+				],
+				['before its copy', clipWith([sub('en')], manifest, [])],
+				['of another type', clipWith([{ ...sub('en'), type: 'webp' }])],
+				['a language past its length', clipWith([sub('a'.repeat(36))])],
+				['a language that isn’t text', clipWith([sub(7)])],
+				['a number of none', clipWith([sub('en', 0)])],
+				['a number past its bound', clipWith([sub('en', 100)])],
+				['a number that isn’t whole', clipWith([sub('en', 1.5)])]
+			];
+			for (const [what, items] of cases)
+				expect((await refusal(() => opened(items))).reason, what).toBe('damaged');
+			// On the bounds, they pass.
+			await opened(clipWith([sub('a'.repeat(35)), sub('en', 99)]));
+		});
+
+		it('take a hostile language, as the name the reader will make of it', async () => {
+			// Each makes a name inside the folder: `_x`, `und`, `enus` (subtitleSidecar).
+			await opened(clipWith([sub('../x'), sub(''), sub('en.us')]));
+			for (const [a, b] of [
+				['../x', '_x'],
+				['', 'und'],
+				['en.us', 'enus'],
+				['..', '(untitled)']
+			])
+				expect(
+					(await refusal(() => opened(clipWith([sub(a), sub(b)])))).reason,
+					`${a} and ${b}`
+				).toBe('damaged');
+		});
+
+		it('are refused, as from a newer app, by a reader of the format before them', async () => {
+			const file = clipWith([sub('en')], { ...manifest, format: 2 });
+			expect((await opened(file)).manifest.format).toBe(2);
+			expect(await refusal(() => opened(file, { format: 1, steps: {} }))).toEqual({
+				reason: 'newer',
+				format: 2,
+				app: '2.1'
+			});
+		});
 	});
 });
 

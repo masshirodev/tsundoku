@@ -23,7 +23,7 @@ import { RELINKED, SeasonUndoRefused } from './season-links.ts';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, libraryWhere, visibleWhere } from './visibility.ts';
 import { setFavourite, setHidden, setRating } from './library.ts';
 import { RATING_MAX } from '../library/rating.ts';
-import { likePattern } from '../library/search.ts';
+import { searchFold, widePattern } from '../library/search.ts';
 import { GRID_PAGE } from '../library/paging.ts';
 import {
 	defaultWorkName,
@@ -929,7 +929,11 @@ export function workFeetFor(seriesIds: number[], reveal: boolean): Map<number, W
  * The library a Work's + ADD A SERIES picker offers: everything the viewer can
  * see that is not already in it, with the Work it would move out of. A
  * browsing record is not offered (doc/READING-ONLINE.md), and neither is anything a
- * diverged Work would refuse (`workVisibility`).
+ * diverged Work would refuse (`workVisibility`). A query finds a name as the
+ * library search does (doc/I18N.md, "The library's search folds case
+ * alone"): the wide pattern narrows in SQL, the fold decides, and what it
+ * kept is counted and paged, so the total the sheet draws and the pages it
+ * asks for agree.
  */
 export function addableSeries(
 	workId: number,
@@ -941,29 +945,40 @@ export function addableSeries(
 		Number.isInteger(opts.limit) && opts.limit! > 0 ? Math.min(opts.limit!, GRID_PAGE) : GRID_PAGE;
 	const offset = Number.isInteger(opts.offset) && opts.offset! > 0 ? opts.offset! : 0;
 	const db = getDb();
+	// Reveal is decided here, in SQL, so a hidden series is never folded,
+	// counted or offered outside it.
 	const where = `${libraryWhere(reveal)} AND s.id NOT IN (
-		SELECT series_id FROM work_series WHERE work_id = ?)`;
-	const filter = q === '' ? '' : ` AND s.title LIKE ? ESCAPE '\\'`;
-	const params = q === '' ? [workId] : [workId, likePattern(q)];
-	const total = (
+		SELECT series_id FROM work_series WHERE work_id = @work)`;
+	const rows = (filter: string, page: string) =>
+		`SELECT s.id AS seriesId, s.title, s.kind, s.hue, s.cover_at AS cover, w.name AS inWork
+		FROM series s JOIN roots r ON r.id = s.root_id
+		LEFT JOIN work_series ws ON ws.series_id = s.id
+		LEFT JOIN works w ON w.id = ws.work_id AND ${NOT_HELD}
+		WHERE ${where}${filter}
+		ORDER BY s.title COLLATE NOCASE, s.id${page}`;
+	if (q === '') {
+		// No name is compared: the count and the page are the SQL's own.
+		const total = (
+			db
+				.prepare(
+					`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id WHERE ${where}`
+				)
+				.get({ work: workId }) as { n: number }
+		).n;
+		const items = db
+			.prepare(rows('', ' LIMIT @limit OFFSET @offset'))
+			.all({ work: workId, limit, offset }) as AddableSeries[];
+		return { items, total };
+	}
+	// The order stays the SQL's: COLLATE NOCASE folds ASCII alone, so an
+	// accented capital sorts apart from its small letter, as the library's does.
+	const want = searchFold(q);
+	const kept = (
 		db
-			.prepare(
-				`SELECT COUNT(*) AS n FROM series s JOIN roots r ON r.id = s.root_id WHERE ${where}${filter}`
-			)
-			.get(...params) as { n: number }
-	).n;
-	const items = db
-		.prepare(
-			`SELECT s.id AS seriesId, s.title, s.kind, s.hue, s.cover_at AS cover, w.name AS inWork
-			FROM series s JOIN roots r ON r.id = s.root_id
-			LEFT JOIN work_series ws ON ws.series_id = s.id
-			LEFT JOIN works w ON w.id = ws.work_id AND ${NOT_HELD}
-			WHERE ${where}${filter}
-			ORDER BY s.title COLLATE NOCASE, s.id
-			LIMIT ? OFFSET ?`
-		)
-		.all(...params, limit, offset) as AddableSeries[];
-	return { items, total };
+			.prepare(rows(` AND s.title LIKE @like ESCAPE '\\'`, ''))
+			.all({ work: workId, like: widePattern(q) }) as AddableSeries[]
+	).filter((s) => searchFold(s.title).includes(want));
+	return { items: kept.slice(offset, offset + limit), total: kept.length };
 }
 
 /** The Works a series belongs to at most one of; the row the series screen draws. */

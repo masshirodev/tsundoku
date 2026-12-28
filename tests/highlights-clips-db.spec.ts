@@ -1025,6 +1025,21 @@ describe('a streamed episode', () => {
 		expect(seconds(join(area, String(r.copy_path)))).toBeLessThan(4);
 	}, 60_000);
 
+	it('a range ending past the last segment, refused at its row, keeps the MARK OUT asked', async () => {
+		db().exec(
+			`CREATE TEMP TRIGGER refuse_row BEFORE INSERT ON highlights BEGIN SELECT RAISE(ABORT, 'refused'); END`
+		);
+		try {
+			const { job: j } = await finished(ask(17, 40).id);
+			// TRY AGAIN posts what the job says: the range asked, not where the stream ended.
+			expect(j).toMatchObject({ step: 'failed', from: 17, to: 40, highlightId: null });
+			expect(rowCount()).toBe(0);
+			expect(partsLeft()).toEqual([]);
+		} finally {
+			db().exec(`DROP TRIGGER IF EXISTS refuse_row`);
+		}
+	}, 60_000);
+
 	it('a range wholly past the stream makes nothing', async () => {
 		const { job: j } = await finished(ask(30, 40).id);
 		expect(j).toMatchObject({ step: 'failed', why: 'stream' });
