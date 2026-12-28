@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { getDb } from '../../db.ts';
 import { HIDDEN_SQL, VISIBLE_SQL } from '../../visibility.ts';
 import { kumikoAccount } from '../../service-tokens.ts';
-import { inLine, stopsThePass } from '../../outbound.ts';
+import { inLine, stillHolds, stopsThePass } from '../../outbound.ts';
 import { lookupJmdict } from './dict.ts';
 import { minesFor } from '../index.ts';
 
@@ -85,8 +85,13 @@ export type Candidate = {
 	where: string;
 	lookups: number;
 	lastAt: number;
-	/** Approved, not in Kumiko yet: Kumiko didn't answer. */
+	/** Approved, not in Kumiko yet: Kumiko didn't answer. Never a word Kumiko refused. */
 	pending: boolean;
+	/**
+	 * Approved, and Kumiko answered that it won't take it: when, and its
+	 * answer's status. No pass asks it again until the reader's next ✓ or ✕.
+	 */
+	refused: { at: number; error: string } | null;
 };
 
 type Row = {
@@ -103,6 +108,8 @@ type Row = {
 	hidden: number;
 	label: string | null;
 	status: string | null;
+	failed_at: number | null;
+	error: string | null;
 };
 
 /**
@@ -114,7 +121,7 @@ export function candidates(reveal: boolean): Candidate[] {
 	const rows = db
 		.prepare(
 			`SELECT l.id, l.at, l.series_id, l.lemma, l.surface, l.reading, l.pos, l.sentence, l.place,
-				s.title, ${HIDDEN_SQL} AS hidden, e.label, m.status
+				s.title, ${HIDDEN_SQL} AS hidden, e.label, m.status, m.failed_at, m.error
 			FROM lookups l
 			JOIN series s ON s.id = l.series_id JOIN roots r ON r.id = s.root_id
 			LEFT JOIN entries e ON e.id = l.entry_id
@@ -153,7 +160,11 @@ export function candidates(reveal: boolean): Candidate[] {
 				where: [r.label?.toUpperCase(), r.place].filter(Boolean).join(' · '),
 				lookups: c.lookups,
 				lastAt: c.lastAt,
-				pending: r.status === 'pending'
+				pending: r.status === 'pending' && r.failed_at === null,
+				refused:
+					r.status === 'pending' && r.failed_at !== null
+						? { at: r.failed_at, error: r.error ?? '' }
+						: null
 			};
 		})
 		.sort((a, b) => b.lastAt - a.lastAt);
@@ -221,7 +232,12 @@ const slug = (t: string) =>
 export type SendResult = {
 	sent: number;
 	failed: number;
-	/** Of `failed`, the words Kumiko answered and would not take: set aside, the rest sent. */
+	/**
+	 * Of `failed`, the words Kumiko answered and would not take in this pass:
+	 * set aside and remembered, the rest sent. `failed` and `refused` count this
+	 * pass's words only; a word refused in an earlier pass is not asked, so it
+	 * is in neither.
+	 */
 	refused: number;
 	rejected: number;
 	setUp: boolean;
@@ -230,7 +246,9 @@ export type SendResult = {
 /**
  * The review's SEND: rejected words are recorded; approved ones become
  * 'pending' and are sent to Kumiko one by one, each marked 'sent' only once
- * Kumiko confirms. What Kumiko doesn't take stays pending, for RETRY.
+ * Kumiko confirms. What Kumiko doesn't answer for stays pending, for RETRY;
+ * what it refuses is remembered and waits for the reader. A ✓ or ✕ given
+ * again on a refused word clears its refusal: a ✓ sends it in this pass.
  */
 export async function decide(
 	o: { approve: string[]; reject: string[]; now?: number },
@@ -240,7 +258,8 @@ export async function decide(
 	const now = o.now ?? Date.now();
 	const put = db.prepare(
 		`INSERT INTO mined (lemma, status, decided_at) VALUES (?, ?, ?)
-		ON CONFLICT (lemma) DO UPDATE SET status = excluded.status, decided_at = excluded.decided_at
+		ON CONFLICT (lemma) DO UPDATE SET status = excluded.status, decided_at = excluded.decided_at,
+			failed_at = NULL, error = NULL
 		WHERE mined.status != 'sent'`
 	);
 	db.transaction(() => {
@@ -262,17 +281,22 @@ export const wordKey = (deck: string, lemma: string) =>
 	`tsundoku-word-${createHash('sha256').update(`${deck}\0${lemma}`).digest('hex')}`;
 
 /**
- * Send every approved word Kumiko doesn't have yet. RETRY is this. One pass
- * at a time: a call made while one runs waits for it, then sends what is
- * still pending.
+ * Send every approved word Kumiko doesn't have yet and hasn't refused. RETRY
+ * is this. One pass at a time: a call made while one runs waits for it, then
+ * sends what is still pending.
  *
  * A word Kumiko answers but won't take (a 4xx other than the token's or the
- * rate's) is set aside: it stays pending, counts in `failed` and `refused`,
- * and the rest go. So does an answer with no note id: with the key, asking
- * again is safe. What ends the pass is Kumiko not answering (a thrown fetch,
- * a timeout) or answering for every word (`stopsThePass`: a 5xx, the token's
- * 401 or 403, the rate's 429): the rest stay pending, for RETRY. A 429 is
- * not waited out: RETRY is the next try (doc/SENDING.md).
+ * rate's) is set aside and remembered (`failed_at`, and the answer's status in
+ * `error`), counts in this pass's `failed` and `refused`, and the rest go. No
+ * later pass asks it again until the reader's next ✓ or ✕ on it (`decide`
+ * clears it). The refusal is written only on a row that still holds the
+ * decision that went (doc/SENDING.md): a ✓ or ✕ given while its POST was out
+ * is the reader's newer word. An answer with no note id is not remembered:
+ * it stays pending, since with the key asking again is safe. What ends the
+ * pass is Kumiko not answering (a thrown fetch, a timeout) or answering for
+ * every word (`stopsThePass`: a 5xx, the token's 401 or 403, the rate's
+ * 429): the rest stay pending, for RETRY. A 429 is not waited out: RETRY is
+ * the next try (doc/SENDING.md).
  */
 export function flushPending(
 	fetcher: typeof fetch = fetch,
@@ -288,16 +312,18 @@ async function onePass(
 	now: number
 ): Promise<{ sent: number; failed: number; refused: number; setUp: boolean }> {
 	const db = getDb();
-	const pending = (
-		db.prepare(`SELECT lemma FROM mined WHERE status = 'pending' ORDER BY decided_at`).all() as {
-			lemma: string;
-		}[]
-	).map((r) => r.lemma);
+	const pending = db
+		.prepare(
+			`SELECT lemma, status, decided_at FROM mined
+			WHERE status = 'pending' AND failed_at IS NULL ORDER BY decided_at`
+		)
+		.all() as { lemma: string; status: string; decided_at: number }[];
 	const k = kumiko();
 	if (!k) return { sent: 0, failed: pending.length, refused: 0, setUp: false };
 	let sent = 0;
 	let refused = 0;
-	for (const lemma of pending) {
+	for (const word of pending) {
+		const { lemma } = word;
 		const card = cardFor(lemma);
 		let res: Response;
 		try {
@@ -323,7 +349,15 @@ async function onePass(
 		}
 		if (stopsThePass(res.status)) break;
 		if (!res.ok) {
-			// This word refused: set aside, still pending, and the rest go.
+			// This word refused: set aside and remembered, and the rest go. Not
+			// over a ✓ or ✕ given while it went: that decision is the reader's.
+			const held = stillHolds(word, ['status', 'decided_at']);
+			db.prepare(`UPDATE mined SET failed_at = ?, error = ? WHERE lemma = ? AND ${held.sql}`).run(
+				now,
+				String(res.status),
+				lemma,
+				...held.args
+			);
 			refused += 1;
 			continue;
 		}
@@ -334,11 +368,10 @@ async function onePass(
 		// Whatever the word says by now: Kumiko holds the note, so the row says
 		// so, with its id. A NO given while the note was going does not undo
 		// the note, and a row that said rejected would hide a note Kumiko has.
-		db.prepare(`UPDATE mined SET status = 'sent', decided_at = ?, note_id = ? WHERE lemma = ?`).run(
-			now,
-			id,
-			lemma
-		);
+		db.prepare(
+			`UPDATE mined SET status = 'sent', decided_at = ?, note_id = ?, failed_at = NULL, error = NULL
+			WHERE lemma = ?`
+		).run(now, id, lemma);
 		sent += 1;
 	}
 	return { sent, failed: pending.length - sent, refused, setUp: true };
