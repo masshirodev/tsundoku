@@ -60,6 +60,7 @@
 		saveKeys,
 		saves,
 		shelvesShown,
+		stillShown,
 		tagsShown,
 		type FailedSave
 	} from '$lib/saves.svelte';
@@ -117,7 +118,7 @@
 		fileQueueMeta,
 		type DownloadState
 	} from '$lib/library/downloads';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { untrack } from 'svelte';
 	import type { PhoneAct, PhoneRowModel } from '$lib/app/keep-row';
 	import KeepSheet from '$lib/components/chrome/KeepSheet.svelte';
@@ -210,8 +211,13 @@
 		 * with nothing kept, where HIDE stays the one press it was.
 		 */
 		keptLine?: string;
-		/** A HIDE went through: the page lets go of what this phone kept. */
-		onhidden?: () => void;
+		/**
+		 * A HIDE of the series [id] went through or waits: the page lets go of
+		 * what this phone kept of it. [id] is the one pressed, taken at the
+		 * press: the answer can come ANSWER_MS later, after a link to another
+		 * series has reused this screen.
+		 */
+		onhidden?: (id: number) => void;
 		onedit: () => void;
 		/** DELETE: the page asks first (doc/DELETING.md). */
 		ondelete?: () => void;
@@ -417,7 +423,7 @@
 	 * HIDE's answer: as `replacing`, and a library band still naming this
 	 * series stops naming it (doc/WAITING.md, "Writes that fail").
 	 */
-	const hid: SubmitFunction = () => {
+	const hid: SubmitFunction = ({ controller }) => {
 		// The same form UNHIDEs a hidden series, which must not take a name away.
 		const hiding = !series.hidden;
 		const id = series.id;
@@ -425,23 +431,28 @@
 		// Taken now, as `rate`'s: the facts and the address are the tap's series.
 		const asked = facts();
 		const url = `${actionBase}?/hide`;
-		const settle = hiding ? formSave(`hide:${id}`) : null;
+		const settle = hiding ? formSave(`hide:${id}`, controller) : null;
+		const shown = stillShown(navigating);
 		return async ({ result, update }) => {
 			const saved = settle ? await settle(result, url, { on: '1' }, asked) : false;
 			if (saved === 'queued') {
 				// Waits on the device (doc/OFFLINE.md, "Saves on it"), and the
 				// device takes the series off now: its kept copies go, and the
 				// screen leaves as a hidden series' does with reveal off.
+				// The device takes it off wherever the reader is now; only a
+				// screen still shown leaves (it can be ANSWER_MS after the tap).
 				await forget({ series: [id], entries });
 				saves.unname([id]);
-				onhidden?.();
-				await goto(resolve('/'));
+				onhidden?.(id);
+				if (shown()) await goto(resolve('/'));
 				return;
 			}
 			if (hiding && (result.type === 'success' || result.type === 'redirect')) {
 				saves.unname([id]);
-				onhidden?.();
+				onhidden?.(id);
 			}
+			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+			if (settle && !shown()) return;
 			await settleReplacing({ result, update });
 		};
 	};
@@ -2609,28 +2620,37 @@
 		waits={{
 			address: (action) => `${actionBase}${action}`,
 			facts: () => facts(),
-			// As `hid`'s: the device takes the series off now, and the screen
-			// leaves as a hidden series' does with reveal off. HIDE ALL n hides
-			// the Work whole, so the parts this screen names go too; TAKE OUT
-			// leaves them a Work, shown.
-			onqueued: async (action) => {
+			// Taken at the press, as `hid` takes its series: a link to the
+			// Work's next part reuses this screen, and `series` and `work` are
+			// that part's by the time the answer comes.
+			pressed: () => {
 				const id = series.id;
-				const whole = action === '?/hideWork';
-				const off = [id, ...(whole ? [work.prev?.seriesId, work.next?.seriesId] : [])].filter(
-					(s): s is number => typeof s === 'number'
-				);
-				await forget({ series: off, entries: series.entries.map((e) => e.id) });
-				saves.unname(off);
-				hiding = false;
-				onhidden?.();
-				await goto(resolve('/'));
+				const entries = series.entries.map((e) => e.id);
+				const parts = [work?.prev?.seriesId, work?.next?.seriesId];
+				return {
+					// As `hid`'s: the device takes the series off now, and the screen
+					// leaves as a hidden series' does with reveal off. HIDE ALL n hides
+					// the Work whole, so the parts it named go too; TAKE OUT leaves
+					// them a Work, shown.
+					queued: async (action, shown) => {
+						const whole = action === '?/hideWork';
+						const off = [id, ...(whole ? parts : [])].filter(
+							(s): s is number => typeof s === 'number'
+						);
+						await forget({ series: off, entries });
+						saves.unname(off);
+						hiding = false;
+						onhidden?.(id);
+						if (shown) await goto(resolve('/'));
+					},
+					taken: () => onhidden?.(id)
+				};
 			}
 		}}
 		ondone={async () => {
 			// The sheet's `update` does not re-read on success: the
 			// screen must, since HIDE ALL n changes the Work it draws.
 			hiding = false;
-			onhidden?.();
 			await invalidateAll();
 		}}
 		onclose={() => (hiding = false)}

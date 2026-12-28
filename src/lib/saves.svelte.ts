@@ -1,6 +1,6 @@
 import { untrack } from 'svelte';
 import type { ActionResult } from '@sveltejs/kit';
-import { send } from '$lib/net/send';
+import { ANSWER_MS, send } from '$lib/net/send';
 import { editionHere } from '$lib/web/room';
 import { m } from '$lib/paraglide/messages';
 import { onOutboxChange } from '$lib/cache/outbox';
@@ -513,27 +513,81 @@ export async function saveAction(
 }
 
 /**
+ * Why an enhanced save form's POST was given up: a `TimeoutError`, never an
+ * `AbortError`. SvelteKit's `enhance` returns without calling the submit
+ * function's callback when its fetch rejects with an `AbortError` (what a
+ * plain `abort()` gives), so the save would never be settled, queued or told;
+ * any other error becomes `{ type: 'error' }` with no status, which a
+ * `formSave` reads as no answer, as it reads a dropped connection.
+ */
+const noAnswerInTime = () => new DOMException('No answer in time', 'TimeoutError');
+
+/**
+ * `send`'s limit for a POST `use:enhance` makes (doc/WAITING.md, "One request:
+ * `send`"): [controller], the submit function's own, is aborted ANSWER_MS
+ * after the press with `noAnswerInTime`'s reason, so a workstation that takes
+ * the POST and never answers leaves the save waiting on the device rather
+ * than held for good. Returns the clear, called once the answer is in.
+ *
+ * Started only where a POST given up can wait: on the self-hosted app. In a
+ * tab and on THIS PHONE the server is the browser itself and never out of
+ * reach, and a slow action given up there would put the error page up while
+ * it still lands. Nor on an engine whose `AbortSignal` has no `reason`: there
+ * the fetch rejects with an `AbortError` whatever is passed, so `enhance`
+ * would drop a slow answer cut off at the limit without a word, where with no
+ * limit it still lands and is told.
+ */
+function answerLimit(controller: AbortController): () => void {
+	if (editionHere() !== 'self' || !('reason' in AbortSignal.prototype)) return () => undefined;
+	const t = setTimeout(() => controller.abort(noAnswerInTime()), ANSWER_MS);
+	return () => clearTimeout(t);
+}
+
+/**
+ * Taken at a press whose answer can come late (an enhanced save form's, up to
+ * ANSWER_MS: `answerLimit`): whether, when it comes, the window still shows
+ * the screen that pressed. The reader may have left it meanwhile by a push (a
+ * link, ← BACK), or a push may be on its way. The answer's screen effects
+ * (`goto`, `update`, `invalidateAll`, the screen's own callbacks) are then
+ * skipped, so a late answer neither takes the reader off the screen they went
+ * to nor puts the error page up over it; what it does on the device (the save
+ * waiting, kept copies forgotten) still happens. A screen is its path: a push
+ * shows in [navigating] (`$app/state`'s, read when asked) before the address
+ * moves, and a popstate in the address first. A whole page load takes the POST
+ * and its timer with the document, so it never reaches this.
+ */
+export function stillShown(navigating: { to: { url: URL } | null }): () => boolean {
+	const at = location.pathname;
+	return () => location.pathname === at && (navigating.to?.url.pathname ?? at) === at;
+}
+
+/**
  * `saveRequest` for a form posted by `use:enhance` (+ SHELF and HIDE on the
  * series screen; the next screen to wait calls it too). Call it in the submit
- * function, so the value waiting for the field is taken back as the POST
- * leaves, and give its answer to what it returns. Stored on a success or a
- * redirect; and on the self-hosted app, a POST that got **no answer**
- * (`enhance`'s error with no status: offline, or a body that was not the
- * action's) waits on the outbox under `key`, as `saveRequest`'s do. Any other
- * answer is the workstation speaking: not stored, the form's band as before.
+ * function, with the submit function's own [controller], so the value waiting
+ * for the field is taken back as the POST leaves and the POST is given up at
+ * `send`'s limit (`answerLimit`), and give its answer to what it returns.
+ * Stored on a success or a redirect; and on the self-hosted app, a POST that
+ * got **no answer** (`enhance`'s error with no status: offline, none within
+ * ANSWER_MS, or a body that was not the action's) waits on the outbox under
+ * `key`, as `saveRequest`'s do. Any other answer is the workstation speaking:
+ * not stored, the form's band as before.
  */
 export function formSave(
-	key: string
+	key: string,
+	controller: AbortController
 ): (
 	result: ActionResult,
 	url: string,
 	fields: Record<string, string>,
 	facts: PrivacyFacts
 ) => Promise<Saved> {
+	const answered = answerLimit(controller);
 	holdSave(key, true);
 	// Released once the older value is gone: nothing then waits under the key to be held.
 	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
 	return async (result, url, fields, facts) => {
+		answered();
 		await takenBack;
 		if (result.type === 'success' || result.type === 'redirect') return true;
 		const unanswered = result.type === 'error' && result.status === undefined;
@@ -555,20 +609,24 @@ export function formSave(
  * was asked. `'undone'` then, and the caller skips `update` as for
  * `'queued'`. A rating or FAV never undoes: an item that goes back to the
  * stored value is still sent (doc/OFFLINE.md, "One item per field").
+ * [controller]: the submit function's, given up at the limit as `formSave`'s.
  */
 export function formSaveOrUndo(
 	key: string,
-	undoes: boolean
+	undoes: boolean,
+	controller: AbortController
 ): (
 	result: ActionResult,
 	url: string,
 	fields: Record<string, string>,
 	facts: PrivacyFacts
 ) => Promise<Saved | 'undone'> {
-	if (!undoes) return formSave(key);
+	if (!undoes) return formSave(key, controller);
+	const answered = answerLimit(controller);
 	holdSave(key, true);
 	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
 	return async (result) => {
+		answered();
 		await takenBack;
 		if (result.type === 'success' || result.type === 'redirect') return true;
 		const unanswered = result.type === 'error' && result.status === undefined;
@@ -662,14 +720,18 @@ export type SaveItem = {
  * request to the same action (`queueSaves`), and only when every one of them
  * may wait: one that may not (a hidden series among them, reveal, incognito)
  * keeps the whole press's failure, so a press never half-waits. Call it in the
- * submit function, as `formSave`.
+ * submit function with its [controller], as `formSave`: the POST is given up
+ * at the same limit.
  */
 export function formSaves(
-	keys: readonly string[]
+	keys: readonly string[],
+	controller: AbortController
 ): (result: ActionResult, items: readonly SaveItem[]) => Promise<Saved> {
+	const answered = answerLimit(controller);
 	for (const k of keys) holdSave(k, true);
 	const takenBack = Promise.all(keys.map((k) => takeBackSave(k).finally(() => holdSave(k, false))));
 	return async (result, items) => {
+		answered();
 		await takenBack;
 		if (result.type === 'success' || result.type === 'redirect') return true;
 		const unanswered = result.type === 'error' && result.status === undefined;

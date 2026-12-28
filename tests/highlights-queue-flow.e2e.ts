@@ -8,6 +8,8 @@ import { expect, readerReady, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
+import { withAppBridge } from './app-bridge-stub';
+import { ENTRIES } from '../src/lib/cache/buckets/entries';
 
 /**
  * A page kept offline waits on the device and is sent at the next connection
@@ -155,6 +157,18 @@ const queued = (page: Page) =>
 			})
 	);
 
+/**
+ * The version the outbox's database is at, or null before anything made it.
+ * Read from the list of databases, which opens none: an open at a version
+ * would upgrade the database itself and hide an app that never did.
+ */
+const version = (page: Page) =>
+	page.evaluate(
+		async () =>
+			(await indexedDB.databases()).find((d) => d.name === 'tsundoku.highlights-queue')?.version ??
+			null
+	);
+
 function countAsks(page: Page) {
 	const asks: string[] = [];
 	page.on('request', (r) => {
@@ -283,6 +297,12 @@ test('highlights an older build left waiting survive the upgrade, and are sent',
 	await page.route(PAGES, (route) => route.abort());
 	await page.goto('/settings');
 	await expect.poll(async () => (await queued(page)).map((i) => i.key)).toEqual([`${entry}:6:`]);
+	// The listing above reads the store at whatever version it finds, so it
+	// passes at version 1 too, before or without this build's open. Only once
+	// this build has opened it at 2 does the store still holding the key show
+	// that the upgrade kept it.
+	await expect.poll(() => version(page)).toBe(2);
+	expect((await queued(page)).map((i) => i.key)).toEqual([`${entry}:6:`]);
 	expect(keptPages(entry)).not.toContain(6);
 	await page.unroute(PAGES);
 	await context.setOffline(true);
@@ -1747,6 +1767,263 @@ test('two tabs: a shelf chip made in one is sent by the other, and its dashes cl
 	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'true');
 	await expect(saveBands(page)).toHaveCount(0);
 	await other.close();
+});
+
+/** The series screen's HIDE alone: `?/hideWork` and `?/hidePart` start with `?/hide` too. */
+const hidePost = (id: number) => (u: URL) =>
+	u.pathname === `/series/${id}` && /^\?\/hide(&|$)/.test(u.search);
+
+test('a workstation that takes a + SHELF chip’s POST and never answers: the chip waits on the device, and is sent', async ({
+	page
+}) => {
+	// ANSWER_MS for the press, then up to a retry and another ANSWER_MS for the outbox.
+	test.setTimeout(150_000);
+	const id = ratedSolo(7);
+	const shelf = shelfNamed('Never answered', true);
+	await openAdded(page, id);
+	await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+	// A stopped peer: the POST is taken and nothing ever comes back.
+	await page.route(
+		(u) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf'),
+		() => {}
+	);
+	try {
+		await chip(page, shelf).click();
+		await expect(chip(page, shelf)).toHaveClass(/waits/, { timeout: ANSWER_MS + 10_000 });
+		await expect(saveBands(page).filter({ hasText: 'ON A SHELF · NOT SAVED' })).toContainText(
+			'WAITS ON THIS DEVICE'
+		);
+		expect(await savesWaiting(page)).toEqual([`save:shelf:${id}:${shelf}`]);
+		expect(onShelf(id, shelf)).toBe(false);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	}
+	// The outbox's first send met the held route too, and gives up in its turn.
+	await expect
+		.poll(() => onShelf(id, shelf), { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 })
+		.toBe(true);
+	await expect(chip(page, shelf)).not.toHaveClass(/waits/);
+	await expect(saveBands(page)).toHaveCount(0);
+	await expect.poll(() => savesWaiting(page)).toEqual([]);
+});
+
+test('a workstation that takes the series screen’s HIDE and never answers: it waits on the device, the screen leaves, and it is sent', async ({
+	page
+}) => {
+	test.setTimeout(150_000);
+	const id = ratedSolo(8);
+	try {
+		await page.goto(`/series/${id}`);
+		const hide = aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true });
+		await expect(hide).toBeVisible();
+		await page.route(hidePost(id), () => {});
+		try {
+			await hide.click();
+			// Given up at the limit: the device takes the series off, as an answered HIDE does.
+			await page.waitForURL((u) => u.pathname === '/', { timeout: ANSWER_MS + 10_000 });
+			await expect.poll(() => savesWaiting(page)).toEqual([`save:hide:${id}`]);
+			expect(hiddenNow(id)).toBe(0);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+		}
+		await expect.poll(() => hiddenNow(id), { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 }).toBe(1);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+	} finally {
+		setHidden(id, 0);
+	}
+});
+
+test('a HIDE nobody answers, and the screen left by a link before the limit: it still waits, and the reader stays where it went', async ({
+	page
+}) => {
+	test.setTimeout(150_000);
+	// The + SHELF case's series: what it left (a shelf) is not what this one asks.
+	const id = ratedSolo(7);
+	const edit = (u: URL) => u.pathname === `/series/${id}/edit`;
+	try {
+		await page.goto(`/series/${id}`);
+		const hide = aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true });
+		await expect(hide).toBeVisible();
+		await page.route(hidePost(id), () => {});
+		try {
+			await hide.click();
+			// A push, the HIDE's POST still out.
+			await page.locator('header.bar a.edit-cell').click();
+			await page.waitForURL(edit);
+			await expect
+				.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+				.toEqual([`save:hide:${id}`]);
+			expect(hiddenNow(id)).toBe(0);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+		}
+		await expect.poll(() => hiddenNow(id), { timeout: 2 * ANSWER_MS + RETRY_MS + 10_000 }).toBe(1);
+		// Long past the answer: a screen effect of the HIDE would have moved it by now.
+		await expect(page).toHaveURL(edit);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+	} finally {
+		setHidden(id, 0);
+	}
+});
+
+test('incognito, a + SHELF chip nobody answers cannot wait: given up after the screen was left, it puts no error page over the next one', async ({
+	page,
+	context
+}) => {
+	test.setTimeout(90_000);
+	// The HIDE case's series, put back: nothing here can be stored or wait.
+	const id = ratedSolo(8);
+	const shelf = shelfNamed('Incognito, never answered', true);
+	const edit = (u: URL) => u.pathname === `/series/${id}/edit`;
+	const shelfPost = (u: URL) => u.pathname === `/series/${id}` && u.search.startsWith('?/shelf');
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	try {
+		await openAdded(page, id);
+		await expect(chip(page, shelf)).toHaveAttribute('aria-pressed', 'false');
+		await page.route(shelfPost, () => {});
+		const givenUp = page.waitForEvent('requestfailed', {
+			predicate: (r) => shelfPost(new URL(r.url())),
+			timeout: ANSWER_MS + 10_000
+		});
+		await chip(page, shelf).click();
+		await page.locator('header.bar a.edit-cell').click();
+		await page.waitForURL(edit);
+		// The limit gave the POST up: its error, which nothing may keep, is answered now.
+		await givenUp;
+		// Its `update` would draw the error page within a frame or two; a second
+		// shows it never came.
+		await page.waitForTimeout(1_000);
+		// Both error pages draw the status as a heading (the edit page has its own).
+		await expect(page.getByRole('heading', { name: '500', exact: true })).toHaveCount(0);
+		await expect(page).toHaveURL(edit);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(onShelf(id, shelf)).toBe(false);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await context.clearCookies({ name: 'tsundoku_incognito' });
+	}
+});
+
+/**
+ * Something the device keeps of each of [ids] that `forget` drops: an EPUB
+ * copy in the entries bucket, named by its path alone (`idsInPath`).
+ */
+const epubPath = (id: number) => `/api/series/${id}/epub`;
+async function keepOnDevice(page: Page, ids: number[]) {
+	await page.evaluate(
+		async ({ bucket, paths }) => {
+			const c = await caches.open(bucket);
+			for (const p of paths) await c.put(p, new Response('kept'));
+		},
+		{ bucket: ENTRIES, paths: ids.map(epubPath) }
+	);
+}
+/** Which of [ids] the device still keeps something of. */
+async function keptOnDevice(page: Page, ids: number[]): Promise<number[]> {
+	const kept = await page.evaluate(
+		async ({ bucket, paths }) => {
+			const c = await caches.open(bucket);
+			return Promise.all(paths.map(async (p) => (await c.match(p)) !== undefined));
+		},
+		{ bucket: ENTRIES, paths: ids.map(epubPath) }
+	);
+	return ids.filter((_, i) => kept[i]);
+}
+
+test('the bulk bar: a HIDE nobody answers takes off the device the series it was pressed on, not the ones selected by the time it is given up', async ({
+	page
+}) => {
+	// Nothing reaches the workstation here: the press and the outbox's sends are held.
+	const [a, b, c] = [...bulkPair(4), bulkPair(6)[0]];
+	expect(new Set([a, b, c]).size).toBe(3);
+	await openShelfOf(page, [a, b, c], 'Selection changed');
+	await keepOnDevice(page, [a, b, c]);
+	const tile = (id: number) =>
+		page.locator(`.grid .tile button.open[data-focus-id="series-${id}"]`);
+	await page.route(libraryPost('bulk|hide'), () => {});
+	try {
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await tile(a).click();
+		await tile(b).click();
+		await expect(page.getByText('2 SELECTED')).toBeVisible();
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		// The POST still out: B let go, C taken.
+		await tile(b).click();
+		await tile(c).click();
+		await expect(tile(b)).toHaveAttribute('aria-pressed', 'false');
+		await expect(tile(c)).toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.poll(async () => (await savesWaiting(page)).sort(), { timeout: ANSWER_MS + 10_000 })
+			.toEqual([`save:hide:${a}`, `save:hide:${b}`].sort());
+		// The pressed series' copies go with the waiting HIDE; C, selected since, keeps its own.
+		await expect.poll(() => keptOnDevice(page, [a, b, c])).toEqual([c]);
+		expect([a, b, c].map(hiddenNow)).toEqual([0, 0, 0]);
+	} finally {
+		for (const id of [a, b, c]) setHidden(id, 0);
+	}
+});
+
+test('the series screen: a TAKE OUT nobody answers, then the next part by its link: the device lets go of the part pressed, not the one shown', async ({
+	page
+}) => {
+	const [p1, p2] = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series ORDER BY work_id, position LIMIT 2'
+	).map((r) => r.id);
+	// The phone app's keeper, keeping nothing: the series screen then lets go of
+	// what it keeps of a series hidden, and each `unkeep` is logged.
+	await page.addInitScript(() => {
+		const asked: unknown[][] = [];
+		(window as unknown as { __keep: unknown[][] }).__keep = asked;
+		const meter = {
+			limit: 16_000_000_000,
+			reserve: 2_000_000_000,
+			kept: 0,
+			free: 41_000_000_000,
+			data: 'no',
+			queue: { items: 0, done: 0, network: 'wifi' }
+		};
+		(window as unknown as { TsundokuTV: Record<string, unknown> }).TsundokuTV = {
+			keepState: () => JSON.stringify({ ...meter, series: {} }),
+			keepList: () => JSON.stringify({ ...meter, series: [] }),
+			unkeep: (...a: unknown[]) => {
+				asked.push(['unkeep', ...a]);
+				return '1';
+			},
+			holds: () => undefined,
+			named: () => undefined
+		};
+	});
+	await withAppBridge(page);
+	const unkept = () =>
+		page.evaluate(() =>
+			((window as unknown as { __keep?: unknown[][] }).__keep ?? []).map((a) => String(a[2]))
+		);
+	const hidePart = (u: URL) =>
+		u.pathname === `/series/${p1}` && /^\?\/hidePart(&|$)/.test(u.search);
+	try {
+		await page.goto(`/series/${p1}`);
+		await keepOnDevice(page, [p1, p2]);
+		// Nothing reaches the workstation: the press and the outbox's send are held.
+		await page.route(hidePart, () => {});
+		await aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: 'Hide' });
+		await sheet.getByRole('button', { name: 'TAKE OUT', exact: true }).click();
+		// The POST still out: the sheet put away, and the Work's next part opened
+		// by its link, which reuses this screen for the other series.
+		await sheet.getByRole('button', { name: 'CANCEL', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		await page.locator('a.pn', { hasText: '→' }).click();
+		await page.waitForURL((u) => u.pathname === `/series/${p2}`);
+		await expect
+			.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+			.toEqual([`save:hide:${p1}`]);
+		await expect.poll(() => keptOnDevice(page, [p1, p2])).toEqual([p2]);
+		await expect.poll(unkept).toEqual([String(p1)]);
+		await expect(page).toHaveURL((u) => u.pathname === `/series/${p2}`);
+		expect(hiddenNow(p1)).toBe(0);
+	} finally {
+		setHidden(p1, 0);
+	}
 });
 
 // ---- The library's sheets, and HIDE ALL on a Work ----------------------------

@@ -6,7 +6,7 @@
 	import { m } from '$lib/paraglide/messages';
 	import type { Shelf } from '$lib/library/types';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import {
 		formSave,
@@ -14,6 +14,7 @@
 		saveKeys,
 		saves,
 		shelvesShown,
+		stillShown,
 		tagText as tagWords,
 		tagsShown,
 		type ShownTag
@@ -81,7 +82,7 @@
 	 */
 	const shelved =
 		(collection: string): SubmitFunction =>
-		({ formData }) => {
+		({ formData, controller }) => {
 			const fields = { collection, on: formData.get('on') === '1' ? '1' : '0' };
 			const url = `${resolve('/series/[id]', { id: String(series.id) })}?/shelf`;
 			const asked = {
@@ -89,9 +90,12 @@
 				reveal: page.data.reveal === true,
 				incognito: page.data.incognito === true
 			};
-			const settle = formSave(saveKeys.shelf(series.id, collection));
+			const settle = formSave(saveKeys.shelf(series.id, collection), controller);
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				if ((await settle(result, url, fields, asked)) === 'queued') return;
+				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+				if (!shown()) return;
 				await settled(update);
 			};
 		};
@@ -180,7 +184,7 @@
 	 * names the tag that will be stored. A typed text `parseTag` refuses gets
 	 * the action's own message online, and keeps its failure offline.
 	 */
-	const tagged: SubmitFunction = ({ formData }) => {
+	const tagged: SubmitFunction = ({ formData, controller }) => {
 		const tag = parseTag(String(formData.get('pick') ?? formData.get('tag') ?? ''));
 		if (!tag) return ({ update }) => settled(update);
 		const key = tagKey(tag);
@@ -190,14 +194,17 @@
 		const waiting = saves.waitingValue(key);
 		// Added back while its removal waits, and stored: nothing is left to send.
 		const undoes = !!waiting && !('pick' in waiting) && stored.some((t) => sameTag(t, tag));
-		const settle = formSaveOrUndo(key, undoes);
+		const settle = formSaveOrUndo(key, undoes, controller);
 		const facts = tagFacts();
+		const shown = stillShown(navigating);
 		return async ({ result, update }) => {
 			const r = await settle(result, tagUrl('tag'), fields, facts);
 			if (r === 'queued' || r === 'undone') {
 				tagText = '';
 				return;
 			}
+			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+			if (!shown()) return;
 			await settled(update);
 		};
 	};
@@ -205,7 +212,7 @@
 	/** A tag's ✕: as an add, and taking off one drawn only because its add waits sends nothing. */
 	const untagged =
 		(tag: SeriesTag): SubmitFunction =>
-		() => {
+		({ controller }) => {
 			const key = tagKey(tag);
 			const fields: Record<string, string> = {
 				...(book ? { entry: String(book.id) } : {}),
@@ -214,11 +221,14 @@
 			};
 			const waiting = saves.waitingValue(key);
 			const undoes = !!waiting && 'pick' in waiting && !stored.some((t) => sameTag(t, tag));
-			const settle = formSaveOrUndo(key, undoes);
+			const settle = formSaveOrUndo(key, undoes, controller);
 			const facts = tagFacts();
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				const r = await settle(result, tagUrl('untag'), fields, facts);
 				if (r === 'queued' || r === 'undone') return;
+				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+				if (!shown()) return;
 				await settled(update);
 			};
 		};

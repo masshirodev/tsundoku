@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
+	import { navigating } from '$app/state';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
-	import { formSaves, saveKeys, type SaveItem } from '$lib/saves.svelte';
+	import { formSaves, saveKeys, stillShown, type SaveItem } from '$lib/saves.svelte';
 	import type { PrivacyFacts } from '$lib/cache/privacy';
 
 	/**
@@ -82,16 +83,34 @@
 		 * device (doc/OFFLINE.md, "Saves on it"): one `hide:<series>` item per
 		 * series, each the one-series request to the same action, all or none
 		 * (`formSaves`). The mount says what it knows: the address each is sent
-		 * to, each series' facts at the press, and what the screen does once
-		 * it waits (take the series off the device, and leave). Left out, a
+		 * to, each series' facts at the press, and, through `pressed`, what the
+		 * device and the screen do once it waits or went through. Left out, a
 		 * press with no answer keeps its failure.
 		 */
 		waits?: {
 			/** The action whole, as the outbox posts it from any screen (`?/hideWork` on its series). */
 			address: (action: string) => string;
 			facts: (id: string) => PrivacyFacts;
-			/** [action]: which of the two was pressed (HIDE ALL n takes the Work, TAKE OUT the series alone). */
-			onqueued: (action: string) => void | Promise<void>;
+			/**
+			 * Asked in the submit function, as the POST leaves: the mount takes
+			 * what the press is about now ([ids], the series the sheet was drawn
+			 * on, and whatever of its own the answer needs) and answers what to
+			 * do with it when the answer comes. That can be ANSWER_MS later, with
+			 * another series on a reused screen or another selection, so nothing
+			 * in the answer may read the screen's state again for its target.
+			 */
+			pressed: (ids: string[]) => {
+				/**
+				 * It waits on the device: take the pressed series off it. [action]:
+				 * which of the two was pressed (HIDE ALL n takes the Work, TAKE OUT
+				 * the series alone). [shown]: whether the screen that pressed is
+				 * still the one shown (`stillShown`): a screen left since must not
+				 * be left again.
+				 */
+				queued: (action: string, shown: boolean) => void | Promise<void>;
+				/** The workstation took it: what the device lets go of, whatever screen is shown. */
+				taken?: () => void;
+			};
 		};
 		onclose: () => void;
 	} = $props();
@@ -112,16 +131,29 @@
 
 	const after =
 		(action: string, withMade: boolean): SubmitFunction =>
-		() => {
+		({ controller }) => {
 			// Taken at the press, as the facts are: what the sheet was drawn on.
 			const items = itemsOf(action, withMade);
-			const settle = waits ? formSaves(items.map((i) => i.key)) : null;
+			const settle = waits
+				? formSaves(
+						items.map((i) => i.key),
+						controller
+					)
+				: null;
+			// What the answer acts on, taken now: the series pressed, not the
+			// ones the screen or the selection shows when it comes.
+			const press = waits?.pressed([...ids]);
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				if (settle && (await settle(result, items)) === 'queued') {
 					// No `update`: it would apply the error page to a POST nobody answered.
-					await waits?.onqueued(action);
+					await press?.queued(action, shown());
 					return;
 				}
+				// The device's part of a success, before the screen's (it holds wherever the reader is).
+				if (result.type === 'success') press?.taken?.();
+				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+				if (settle && !shown()) return;
 				// One re-read per answer: a success hands the re-read to the
 				// screen that opened the sheet (`ondone`), so `update` must not do
 				// one too. A failure writes nothing, so only the stale branch below

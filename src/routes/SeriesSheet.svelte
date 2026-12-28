@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { untrack } from 'svelte';
 	import { forget } from '$lib/cache/sweep';
 	import { onOutboxChange } from '$lib/cache/outbox';
@@ -11,6 +11,7 @@
 		saveKeys,
 		saves,
 		shelvesShown,
+		stillShown,
 		type DrawnCard
 	} from '$lib/saves.svelte';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
@@ -157,12 +158,15 @@
 	 */
 	const saving =
 		(key: (series: number) => string, action: string): SubmitFunction =>
-		({ formData }) => {
+		({ formData, controller }) => {
 			const fields = fieldsOf(formData);
-			const settle = detail ? formSave(key(detail.id)) : null;
+			const settle = detail ? formSave(key(detail.id), controller) : null;
 			const asked = facts();
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				if (settle && (await settle(result, action, fields, asked)) === 'queued') return;
+				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+				if (settle && !shown()) return;
 				await update({ reset: true, invalidateAll: false });
 				await onchange();
 				if (id !== null) await load(id);
@@ -202,13 +206,14 @@
 	 * hides the Work whole; a band about them drops the name; the page stops
 	 * drawing them (`notHiding`), and the sheet closes.
 	 */
-	const afterHide: SubmitFunction = ({ formData }) => {
+	const afterHide: SubmitFunction = ({ formData, controller }) => {
 		const hiding = detail !== null && !detail.hidden;
 		const sid = detail?.id ?? 0;
 		const fields = fieldsOf(formData);
-		const settle = hiding ? formSave(saveKeys.hide(sid)) : null;
+		const settle = hiding ? formSave(saveKeys.hide(sid), controller) : null;
 		const asked = facts();
 		const off = partsKnown(known, sid);
+		const shown = stillShown(navigating);
 		return async ({ update, result }) => {
 			if (settle && (await settle(result, '/?/hide', fields, asked)) === 'queued') {
 				await forget({ series: off, entries: [] });
@@ -216,6 +221,8 @@
 				onclose();
 				return;
 			}
+			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+			if (settle && !shown()) return;
 			await update({ invalidateAll: false });
 			if (onhid && result.type === 'success' && result.data) {
 				const data = result.data as { hideFacts?: HideFacts; showFacts?: ShowFacts };

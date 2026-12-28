@@ -25,8 +25,8 @@
 		workKinds,
 		workRating
 	} from '$lib/library/works';
-	import { page } from '$app/state';
-	import { formFields, formSave, saveKeys, saves } from '$lib/saves.svelte';
+	import { navigating, page } from '$app/state';
+	import { formFields, formSave, saveKeys, saves, stillShown } from '$lib/saves.svelte';
 	import AddSeriesSheet from './AddSeriesSheet.svelte';
 	import Run from './Run.svelte';
 	import type { TakeOutFacts, AddFacts, WorkPartRow } from '$lib/server/works';
@@ -76,13 +76,16 @@
 	 */
 	const saving =
 		(key: () => string, action: string): SubmitFunction =>
-		({ formData }) => {
+		({ formData, controller }) => {
 			const fields = formFields(formData);
 			const url = `${resolve('/work/[id]', { id: String(work.id) })}?/${action}`;
 			const facts = saveFacts();
-			const settle = formSave(key());
+			const settle = formSave(key(), controller);
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				if ((await settle(result, url, fields, facts)) === 'queued') return;
+				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+				if (!shown()) return;
 				await update();
 			};
 		};

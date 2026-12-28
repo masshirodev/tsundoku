@@ -4,7 +4,7 @@
 	import { takenOver } from '$lib/web/takeover';
 	import { animeConfirm, animeContinue } from '$lib/library/anime';
 	import { resolve } from '$app/paths';
-	import { formSave, saveKeys, saves, shelvesShown } from '$lib/saves.svelte';
+	import { formSave, saveKeys, saves, shelvesShown, stillShown } from '$lib/saves.svelte';
 	import EpisodeList from './EpisodeList.svelte';
 	import FilmStage from './FilmStage.svelte';
 	import KindSheet from './KindSheet.svelte';
@@ -52,7 +52,7 @@
 	import { partOf, trailHere } from '$lib/library/start';
 	import { afterNavigate, beforeNavigate, goto, invalidateAll } from '$app/navigation';
 	import { lookAgain } from '$lib/look-again.svelte';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
 	import { watchQueue } from '$lib/downloads-live.svelte';
 	import { refreshUnlessLeaving } from '$lib/refresh';
@@ -1088,7 +1088,7 @@
 	 * page read again, never `form`, whose `message` would put a refusal band
 	 * in place of ADDED TO THE LIBRARY and its UNDO.
 	 */
-	const shelfChosen: SubmitFunction = ({ formData }) => {
+	const shelfChosen: SubmitFunction = ({ formData, controller }) => {
 		const id = String(formData.get('collection') ?? '');
 		const putOn = formData.get('on') === '1';
 		shelfRefused = '';
@@ -1099,9 +1099,12 @@
 		const fields = { collection: id, on: putOn ? '1' : '0' };
 		const url = `${resolve('/series/[id]', { id: String(series.id) })}?/shelf`;
 		const asked = { hidden: series.hidden, reveal: data.reveal, incognito: data.incognito };
-		const settle = id ? formSave(shelfKey(series.id, id)) : null;
+		const settle = id ? formSave(shelfKey(series.id, id), controller) : null;
+		const shown = stillShown(navigating);
 		return async ({ result, update }) => {
 			if (settle && (await settle(result, url, fields, asked)) === 'queued') return;
+			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+			if (settle && !shown()) return;
 			if (result.type === 'failure' && takenOver(result.data)) {
 				// Lost with the tab that ran the server: the shelf may have changed.
 				shelfUnsure = notDone(editionHere(), 'change');
@@ -1687,7 +1690,10 @@
 					{phone}
 					{onphone}
 					keptLine={hideKeptLine}
-					onhidden={() => (keeping.state ? void unkeepNow('all') : undefined)}
+					onhidden={(id) => {
+						// The series pressed, not the one shown now: a late answer can follow a link.
+						if (keeping.state) void unkeepItems(id, 'all').then(() => keeping.kick());
+					}}
 					bind:cta
 					bind:moreOpen
 					onmore={(m) => (more = m)}

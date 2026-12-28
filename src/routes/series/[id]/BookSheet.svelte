@@ -12,9 +12,9 @@
 	import { num } from '$lib/i18n/format';
 	import { kindName } from '$lib/i18n/kinds';
 	import type { SubmitFunction } from '@sveltejs/kit';
-	import { page as app } from '$app/state';
+	import { navigating, page as app } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { formFields, formSave, saveKeys, saves } from '$lib/saves.svelte';
+	import { formFields, formSave, saveKeys, saves, stillShown } from '$lib/saves.svelte';
 
 	/**
 	 * A book's sheet inside a series of books: the library's sheet scoped to
@@ -76,7 +76,7 @@
 	 */
 	const saving =
 		(key: (series: number, entry: number) => string, action: string): SubmitFunction =>
-		({ formData }) => {
+		({ formData, controller }) => {
 			if (!book) return;
 			const fields = formFields(formData);
 			const url = `${resolve('/series/[id]', { id: String(series.id) })}?/${action}`;
@@ -85,9 +85,12 @@
 				reveal: app.data.reveal === true,
 				incognito: app.data.incognito === true
 			};
-			const settle = formSave(key(series.id, book.id));
+			const settle = formSave(key(series.id, book.id), controller);
+			const shown = stillShown(navigating);
 			return async ({ result, update }) => {
 				if ((await settle(result, url, fields, facts)) === 'queued') return;
+				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
+				if (!shown()) return;
 				await update();
 			};
 		};

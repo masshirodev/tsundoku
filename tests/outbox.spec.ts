@@ -350,29 +350,55 @@ describe('saves on the outbox', () => {
 		const key = 'tag:5:genre%3ADrama';
 		const add = { pick: 'genre:Drama' };
 		const remove = { namespace: 'genre', value: 'Drama' };
-		expect(await formSave(key)(unanswered, '/series/5?/tag', add, {})).toBe('queued');
+		expect(await formSave(key, new AbortController())(unanswered, '/series/5?/tag', add, {})).toBe(
+			'queued'
+		);
 		expect([...store.items.keys()]).toEqual([`save:${key}`]);
 		// The screen's word: the tag is drawn only because its add waits.
-		expect(await formSaveOrUndo(key, true)(unanswered, '/series/5?/untag', remove, {})).toBe(
-			'undone'
-		);
+		expect(
+			await formSaveOrUndo(key, true, new AbortController())(
+				unanswered,
+				'/series/5?/untag',
+				remove,
+				{}
+			)
+		).toBe('undone');
 		expect(store.items.size).toBe(0);
 		// Stored, then taken off and added back offline: the add undoes the waiting removal.
-		expect(await formSave(key)(unanswered, '/series/5?/untag', remove, {})).toBe('queued');
-		expect(await formSaveOrUndo(key, true)(unanswered, '/series/5?/tag', add, {})).toBe('undone');
+		expect(
+			await formSave(key, new AbortController())(unanswered, '/series/5?/untag', remove, {})
+		).toBe('queued');
+		expect(
+			await formSaveOrUndo(key, true, new AbortController())(unanswered, '/series/5?/tag', add, {})
+		).toBe('undone');
 		expect(store.items.size).toBe(0);
 		await outbox.flushOutbox();
 		expect(posted).toEqual([]);
 		// A press that undoes nothing waits as `formSave`'s does; one answered is the workstation's.
-		expect(await formSaveOrUndo(key, false)(unanswered, '/series/5?/untag', remove, {})).toBe(
-			'queued'
-		);
 		expect(
-			await formSaveOrUndo(key, true)({ type: 'success', status: 204 }, '/series/5?/tag', add, {})
+			await formSaveOrUndo(key, false, new AbortController())(
+				unanswered,
+				'/series/5?/untag',
+				remove,
+				{}
+			)
+		).toBe('queued');
+		expect(
+			await formSaveOrUndo(key, true, new AbortController())(
+				{ type: 'success', status: 204 },
+				'/series/5?/tag',
+				add,
+				{}
+			)
 		).toBe(true);
 		expect(store.items.size).toBe(0);
 		expect(
-			await formSaveOrUndo(key, true)({ type: 'failure', status: 400 }, '/series/5?/tag', add, {})
+			await formSaveOrUndo(key, true, new AbortController())(
+				{ type: 'failure', status: 400 },
+				'/series/5?/tag',
+				add,
+				{}
+			)
 		).toBe(false);
 	});
 

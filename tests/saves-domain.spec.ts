@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	formSave,
+	formSaveOrUndo,
 	formSaves,
 	postAction,
 	saveAction,
@@ -12,6 +13,7 @@ import {
 	saves,
 	selectionFacts,
 	shelvesShown,
+	stillShown,
 	takenOff,
 	tagsShown,
 	type FailedSave
@@ -25,6 +27,13 @@ import {
 import { queueSave } from '../src/lib/cache/pending-saves';
 import { ANSWER_MS } from '../src/lib/net/send';
 import { coverSaveKey } from '../src/lib/library/cover-menu';
+
+/** Which edition the page is: the self-hosted app's, unless a case says a tab's. */
+const here = vi.hoisted(() => ({ on: 'self' as 'self' | 'web' | 'local' }));
+vi.mock('$lib/web/room', async (original) => ({
+	...(await original<typeof import('$lib/web/room')>()),
+	editionHere: () => here.on
+}));
 
 // The store behind the bands (doc/WAITING.md, "Writes that fail"): a list
 // keyed by save, whose callers on the series screen and in the
@@ -392,12 +401,14 @@ describe('saves that wait on the device', () => {
 		const fields = { collection: '3', on: '1' };
 		// enhance's result for a POST that got no answer: an error with no status.
 		const unanswered = { type: 'error', error: new TypeError('offline') } as const;
-		expect(await formSave('shelf:5:3')(unanswered, url, fields, {})).toBe('queued');
+		expect(await formSave('shelf:5:3', new AbortController())(unanswered, url, fields, {})).toBe(
+			'queued'
+		);
 		expect(items.get('save:shelf:5:3')).toMatchObject({ url, body: fields });
 		expect(saves.waitingValue('shelf:5:3')).toEqual(fields);
 		// Answered: the workstation speaking, never queued.
 		expect(
-			await formSave('hide:5')(
+			await formSave('hide:5', new AbortController())(
 				{ type: 'error', status: 500, error: 'x' },
 				'/series/5?/hide',
 				{ on: '1' },
@@ -405,7 +416,7 @@ describe('saves that wait on the device', () => {
 			)
 		).toBe(false);
 		expect(
-			await formSave('shelf:5:4')(
+			await formSave('shelf:5:4', new AbortController())(
 				{ type: 'failure', status: 400 },
 				url,
 				{ collection: '4', on: '1' },
@@ -414,18 +425,23 @@ describe('saves that wait on the device', () => {
 		).toBe(false);
 		// Hidden, reveal or incognito: nothing waits.
 		expect(
-			await formSave('hide:6')(unanswered, '/series/6?/hide', { on: '1' }, { reveal: true })
+			await formSave('hide:6', new AbortController())(
+				unanswered,
+				'/series/6?/hide',
+				{ on: '1' },
+				{ reveal: true }
+			)
 		).toBe(false);
 		expect([...items.keys()]).toEqual(['save:shelf:5:3']);
 		// A newer tap on the chip, answered: the waiting one is gone before it lands.
-		const settle = formSave('shelf:5:3');
+		const settle = formSave('shelf:5:3', new AbortController());
 		expect(await settle({ type: 'success', status: 204 }, url, { ...fields, on: '0' }, {})).toBe(
 			true
 		);
 		expect(items.size).toBe(0);
 		// HIDE answers a redirect with reveal off: taken.
 		expect(
-			await formSave('hide:5')(
+			await formSave('hide:5', new AbortController())(
 				{ type: 'redirect', status: 303, location: '/' },
 				'/series/5?/hide',
 				{ on: '1' },
@@ -666,22 +682,150 @@ describe('saves that wait on the device', () => {
 			fields: { id: String(id) },
 			facts
 		});
-		expect(await formSaves(['hide:1', 'hide:2'])(unanswered, [item(1), item(2)])).toBe('queued');
+		expect(
+			await formSaves(['hide:1', 'hide:2'], new AbortController())(unanswered, [item(1), item(2)])
+		).toBe('queued');
 		expect(items.get('save:hide:1')).toMatchObject({ url: '/?/hideAll', body: { id: '1' } });
 		expect(items.get('save:hide:2')).toMatchObject({ url: '/?/hideAll', body: { id: '2' } });
 		expect(saves.waits('hide:2')).toBe(true);
 		// A newer press over one of them takes its waiting item back as it leaves.
 		expect(
-			await formSaves(['hide:2', 'hide:3'])({ type: 'success', status: 204 }, [item(2), item(3)])
+			await formSaves(['hide:2', 'hide:3'], new AbortController())(
+				{ type: 'success', status: 204 },
+				[item(2), item(3)]
+			)
 		).toBe(true);
 		expect([...items.keys()]).toEqual(['save:hide:1']);
 		// A hidden series among them: the whole press keeps its failure.
 		expect(
-			await formSaves(['hide:4', 'hide:5'])(unanswered, [item(4), item(5, { hidden: true })])
+			await formSaves(['hide:4', 'hide:5'], new AbortController())(unanswered, [
+				item(4),
+				item(5, { hidden: true })
+			])
 		).toBe(false);
 		// Answered: the workstation speaking.
-		expect(await formSaves(['hide:6'])({ type: 'failure', status: 400 }, [item(6)])).toBe(false);
+		expect(
+			await formSaves(['hide:6'], new AbortController())({ type: 'failure', status: 400 }, [
+				item(6)
+			])
+		).toBe(false);
 		expect([...items.keys()]).toEqual(['save:hide:1']);
+	});
+
+	describe("an enhanced form's time limit: its POST given up at ANSWER_MS", () => {
+		// The three helpers as a door calls them, in its submit function with
+		// enhance's controller; `answer` is the callback's call once the POST
+		// is answered.
+		const doors = {
+			formSave: (c: AbortController) => {
+				const settle = formSave('shelf:5:3', c);
+				return () => settle({ type: 'success', status: 204 }, '/series/5?/shelf', {}, {});
+			},
+			'formSaveOrUndo, an undo': (c: AbortController) => {
+				const settle = formSaveOrUndo('tag:5:a', true, c);
+				return () => settle({ type: 'success', status: 204 }, '/series/5?/tag', {}, {});
+			},
+			'formSaveOrUndo, no undo': (c: AbortController) => {
+				const settle = formSaveOrUndo('tag:5:b', false, c);
+				return () => settle({ type: 'success', status: 204 }, '/series/5?/untag', {}, {});
+			},
+			formSaves: (c: AbortController) => {
+				const settle = formSaves(['hide:1', 'hide:2'], c);
+				return () => settle({ type: 'success', status: 204 }, []);
+			}
+		};
+		beforeEach(() => vi.useFakeTimers());
+		afterEach(() => {
+			vi.useRealTimers();
+			here.on = 'self';
+		});
+
+		for (const [name, press] of Object.entries(doors)) {
+			it(`${name}: unanswered, the controller is aborted at the limit with a reason enhance calls back for`, async () => {
+				const c = new AbortController();
+				press(c);
+				await vi.advanceTimersByTimeAsync(ANSWER_MS - 1);
+				expect(c.signal.aborted).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(c.signal.aborted).toBe(true);
+				// enhance returns without its callback for an AbortError: the save
+				// would never be settled. This one becomes its error with no status.
+				const why = c.signal.reason as DOMException;
+				expect(why).toBeInstanceOf(DOMException);
+				expect(why.name).toBe('TimeoutError');
+			});
+
+			it(`${name}: answered before the limit, nothing aborts it afterwards`, async () => {
+				const c = new AbortController();
+				const answer = press(c);
+				await vi.advanceTimersByTimeAsync(ANSWER_MS - 1);
+				await answer();
+				await vi.advanceTimersByTimeAsync(10 * ANSWER_MS);
+				expect(c.signal.aborted).toBe(false);
+			});
+		}
+
+		it('in a tab and on THIS PHONE no limit is started: the server there is the browser itself', async () => {
+			for (const on of ['web', 'local'] as const) {
+				here.on = on;
+				for (const press of Object.values(doors)) {
+					const c = new AbortController();
+					press(c);
+					await vi.advanceTimersByTimeAsync(10 * ANSWER_MS);
+					expect(c.signal.aborted).toBe(false);
+				}
+			}
+			// The same presses on the self-hosted app are given up: the edition is what spared them.
+			here.on = 'self';
+			const c = new AbortController();
+			doors.formSave(c);
+			await vi.advanceTimersByTimeAsync(ANSWER_MS);
+			expect(c.signal.aborted).toBe(true);
+		});
+
+		it('an engine whose AbortSignal has no reason starts no limit: a plain abort would drop the answer unheard', async () => {
+			const reason = Object.getOwnPropertyDescriptor(AbortSignal.prototype, 'reason')!;
+			delete (AbortSignal.prototype as { reason?: unknown }).reason;
+			try {
+				expect('reason' in AbortSignal.prototype).toBe(false);
+				for (const press of Object.values(doors)) {
+					const c = new AbortController();
+					press(c);
+					await vi.advanceTimersByTimeAsync(10 * ANSWER_MS);
+					expect(c.signal.aborted).toBe(false);
+				}
+			} finally {
+				Object.defineProperty(AbortSignal.prototype, 'reason', reason);
+			}
+			const c = new AbortController();
+			doors.formSave(c);
+			await vi.advanceTimersByTimeAsync(ANSWER_MS);
+			expect(c.signal.aborted).toBe(true);
+		});
+	});
+
+	describe('stillShown: the screen a late answer may act on', () => {
+		afterEach(() => vi.unstubAllGlobals());
+		const at = (pathname: string) => vi.stubGlobal('location', { pathname });
+
+		it('is the screen that pressed until the address moves, or a push to another screen is on its way', () => {
+			at('/series/5');
+			const navigating: { to: { url: URL } | null } = { to: null };
+			const shown = stillShown(navigating);
+			expect(shown()).toBe(true);
+			// A push to the same screen (its query changes) leaves it shown.
+			navigating.to = { url: new URL('http://h/series/5?book=2') };
+			expect(shown()).toBe(true);
+			// A push on its way to another screen: the address has not moved yet.
+			navigating.to = { url: new URL('http://h/series/5/edit') };
+			expect(shown()).toBe(false);
+			// Arrived there, or a popstate, whose address moves first.
+			navigating.to = null;
+			at('/series/5/edit');
+			expect(shown()).toBe(false);
+			// The screen is taken at the press, not when asked.
+			expect(stillShown(navigating)()).toBe(true);
+		});
 	});
 
 	it('a settings press over several values posts once with every pair, and with no answer waits one value each', async () => {
