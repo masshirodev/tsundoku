@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, rmSync } from 'node:fs';
+import { readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, type Locator, type Page, type Route } from '@playwright/test';
 import { expect, test } from './fixtures';
@@ -1018,6 +1018,94 @@ test('SAVE CLIP offers the MKV as kept and an MP4 with EN burned in, and saves e
 	const mkv = page.waitForEvent('download');
 	await sheet.getByRole('link', { name: /^SAVE .*\.MKV$/ }).click();
 	expect((await mkv).suggestedFilename()).toBe('tsukiakari-no-ryokosha-ep05-001.mkv');
+});
+
+test('inside the phone app on a computer’s page, the MP4 goes through the app’s door, not a download', async ({
+	page
+}) => {
+	/**
+	 * The app's door as SaveDoor.kt answers it, copied from
+	 * tests/library-save-flow.e2e.ts: the six calls, the pieces kept for Node
+	 * to read, a sheet that saves to Downloads under the name asked for. It
+	 * differs from the app in that its sheet answers at once and it writes to
+	 * no disk.
+	 */
+	const app = {
+		ops: [] as string[],
+		pieces: [] as Buffer[],
+		whole: [] as Buffer[],
+		sheets: [] as string[]
+	};
+	await page.exposeBinding('__saveSays', (_s, op: string, args: string[]) => {
+		app.ops.push(op);
+		switch (op) {
+			case 'save-about':
+				return JSON.stringify({ model: 'Pixel 8', free: 41_000_000_000 });
+			case 'save-begin':
+				app.pieces = [];
+				return 'OK\nthe-save';
+			case 'save-piece':
+				if (args[0] !== 'the-save' || Number(args[1]) !== app.pieces.length)
+					return 'ERR out of order';
+				app.pieces.push(Buffer.from(args[2], 'base64'));
+				return 'OK';
+			case 'save-done':
+				if (Number(args[1]) !== app.pieces.length) return 'ERR out of order';
+				app.whole.push(Buffer.concat(app.pieces));
+				return 'OK';
+			case 'save-sheet':
+				app.sheets.push(args[1]);
+				return `SAVED\ndownloads\n${args[1]}`;
+			default:
+				return op.startsWith('save-') ? 'OK' : '';
+		}
+	});
+	await page.addInitScript(() => {
+		const w = window as unknown as {
+			__saveSays: (op: string, args: string[]) => Promise<string>;
+		};
+		const port = {
+			onmessage: null as ((e: { data: string }) => void) | null,
+			postMessage(text: string) {
+				const [id, op, ...args] = text.split('\u0001');
+				void w
+					.__saveSays(op, args)
+					.then((said) => port.onmessage?.({ data: `${id}\u0001${said}` }));
+			}
+		};
+		Object.assign(window, { tsundokuSave: port });
+	});
+	let downloads = 0;
+	page.on('download', () => downloads++);
+	await open(page);
+	const id = await keepOneToThree(page);
+	const sheet = await saveSheet(page, id);
+	await sheet.getByRole('radio', { name: /MP4 · SUBTITLES BURNED IN/ }).click();
+	await sheet
+		.getByRole('radiogroup', { name: 'Burn in' })
+		.getByRole('radio', { name: 'NONE' })
+		.click();
+	await sheet.getByRole('button', { name: /^SAVE .*\.MP4$/ }).click();
+	await expect
+		.poll(() => app.sheets, { timeout: 60_000 })
+		.toEqual(['tsukiakari-no-ryokosha-ep05-001.mp4']);
+	const made = app.ops.filter((op) => op !== 'save-about');
+	expect(made[0]).toBe('save-begin');
+	expect(made.slice(-2)).toEqual(['save-done', 'save-sheet']);
+	expect(made.slice(1, -2).every((op) => op === 'save-piece')).toBe(true);
+	// The bytes handed over are the whole MP4.
+	const mp4 = join(process.env.TMPDIR!, `save-clip-door-${id}.mp4`);
+	writeFileSync(mp4, app.whole[0]);
+	try {
+		const s = probeFile(mp4);
+		expect(
+			s.map((x) => `${x.codec_type}:${x.codec_name}`).filter((x) => x.startsWith('video'))
+		).toEqual(['video:h264']);
+	} finally {
+		rmSync(mp4, { force: true });
+	}
+	await expect(sheet).toContainText('SAVED · TSUKIAKARI-NO-RYOKOSHA-EP05-001.MP4');
+	expect(downloads).toBe(0);
 });
 
 test('on a desktop whose browser can share a file, SAVE still downloads the MP4 and shares nothing', async ({

@@ -1231,7 +1231,9 @@ page (`tests/web/download.spec.ts` holds both ways).
 
 SAVE THIS LIBRARY ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) is a POST the page makes
 itself, so nothing is taken over: it gathers the answer and saves it with the same
-`saveBlob`.
+`saveBlob`. So does SAVE CLIP's MP4 on a computer ([`HIGHLIGHTS.md`](HIGHLIGHTS.md),
+SAVE CLIP), which a tab never makes: there SAVE CLIP is a plain link to the MKV,
+taken over as any `download` link is.
 
 ## Other sites
 
