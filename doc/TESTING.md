@@ -367,6 +367,15 @@ Vite, and Node refuses TypeScript that needs compiling (a parameter property,
 an enum). Vitest compiles it happily, and `node --check` passes it, so only a
 real import shows it.
 
+**`vi.mock` and `vi.hoisted` sit at a spec's top level.** Vitest moves every
+one of them to the top of the module wherever it is written, and warns for one
+inside a block that a future version will refuse it, which would turn the file
+red on an upgrade. Write them where they run, before anything else:
+`rg -n '^\s+((const|let|var) \w+ = (await )?)?vi\.(mock|unmock|hoisted)\(' tests`
+finds none. The sweep sees an indented call only; one written after other code
+on its own line shows as Vitest's warning ("is not at the top level of the
+module") in the run's output.
+
 **No spec inherits a git hook's environment.** `pre-push` runs the unit specs
 with `GIT_DIR` (and the other `GIT_*` variables git sets for a hook) pointing at
 the repository being pushed, so a spec that runs `git` in a scratch folder
