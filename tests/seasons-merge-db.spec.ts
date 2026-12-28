@@ -159,8 +159,14 @@ function episode(
 }
 
 function seed() {
+	// `works_ended` right after `works`: deleting a Work fills it (`work_ended_kept`,
+	// stamped with SQLite's own clock to the second), and Work 5 is made again
+	// below under the same moment and name. Left, every case after the first
+	// would merge a Work already ended once, and its round trip would compare
+	// two readings of the clock.
 	db.exec(`
-		DELETE FROM season_merges; DELETE FROM works; DELETE FROM roots; DELETE FROM tags;
+		DELETE FROM season_merges; DELETE FROM works; DELETE FROM works_ended;
+		DELETE FROM roots; DELETE FROM tags;
 		DELETE FROM collections; DELETE FROM scan_jobs; DELETE FROM tracker_accounts;
 		DELETE FROM highlights;
 	`);
@@ -520,6 +526,27 @@ describe('merging three seasons', () => {
 			{ series_id: 102 },
 			{ series_id: 103 }
 		]);
+	});
+
+	it('keeps an end the Work had before through the merge and UNGROUP', () => {
+		// The seed clears `works_ended`, so this is the one case that reaches the
+		// merge's `keptEnded`: an end made before under Work 5's moment and name
+		// (as an UNDO finds one) is not the merge's to take, though the merge's
+		// own end writes over it. Stamped now, inside the week the trigger keeps
+		// by SQLite's clock, which the fixture's November days are not.
+		db.prepare(`INSERT INTO works_ended (created_at, name, ended_at) VALUES (?, ?, ?)`).run(
+			at(4),
+			'Frieren Run',
+			Date.now()
+		);
+		const ended = () => db.prepare(`SELECT created_at, name FROM works_ended`).all();
+		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
+		expect(db.prepare(`SELECT COUNT(*) AS n FROM works WHERE reserve_at IS NULL`).get()).toEqual({
+			n: 0
+		});
+		expect(ended()).toEqual([{ created_at: at(4), name: 'Frieren Run' }]);
+		books.ungroupSeasons(101, NOW);
+		expect(ended()).toEqual([{ created_at: at(4), name: 'Frieren Run' }]);
 	});
 
 	it('puts every table back exactly, every series under its own id', () => {

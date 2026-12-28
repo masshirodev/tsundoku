@@ -80,6 +80,48 @@ test('NONE OF THESE leaves the queue, and its UNDO brings it back', async ({ pag
 	await expect(page.locator('.title')).toHaveText('Return of the Mount Hua Sect');
 });
 
+test('✕ beside UNDO clears the decision’s band and its UNDO, and the decision stays', async ({
+	page
+}) => {
+	await page.goto('/links');
+	await expect(page.locator('.title')).toHaveText('Return of the Mount Hua Sect');
+	const nonePost = page.waitForRequest(
+		(r) =>
+			r.method() === 'POST' &&
+			new URL(r.url()).pathname === '/api/links' &&
+			(r.postDataJSON() ?? {}).none === true
+	);
+	await page.getByRole('button', { name: 'NONE OF THESE' }).click();
+	const none = await nonePost;
+	const decided = page.locator('.band[role="status"]', { hasText: 'NONE OF THESE' });
+	let back: import('@playwright/test').APIResponse;
+	try {
+		await expect(decided.locator('.line').first()).toHaveText('NONE OF THESE · WON’T ASK AGAIN');
+		await expect(undoButton(page)).toBeVisible();
+		await decided.getByRole('button', { name: 'Dismiss this band' }).click();
+		// The band goes, and its UNDO with it...
+		await expect(decided).toHaveCount(0);
+		await expect(undoButton(page)).toHaveCount(0);
+		// ...while the decision stays: read again, Mount Hua is out of the queue.
+		await page.reload();
+		await expect(page.locator('.title')).toHaveText('Yofukashi no Uta');
+		await expect(page.locator('.counter')).toHaveText('01 OF 01');
+	} finally {
+		// Put back even when the case is red: a NONE OF THESE left behind empties
+		// the queue's head for every later case here, and moves the library band's
+		// count the other files read on this server. The body is the page's own
+		// UNDO's (NONE OF THESE's asks no claim); its answer is checked below, so
+		// a failure here cannot hide the case's own.
+		back = await page.request.post(none.url(), {
+			data: { series: (none.postDataJSON() as { series: number }).series, undo: 'none' }
+		});
+	}
+	// `{ ok: false }` would be an UNDO that found nothing to take back.
+	expect(await back.json()).toEqual({ ok: true });
+	await page.reload();
+	await expect(page.locator('.title')).toHaveText('Return of the Mount Hua Sect');
+});
+
 test('with nothing found: SEARCH AGAIN, AniList out of reach, waits for the pass; UNDO takes it back', async ({
 	page
 }) => {
@@ -155,6 +197,21 @@ test('a pasted link needs AniList: unreachable, it says so and links nothing', a
 	await expect(page.getByText('○ ANILIST UNREACHABLE · LINK STILL WORKS')).toBeVisible();
 	await page.getByLabel('AniList or MAL link').fill('not a link');
 	await expect(page.locator('.fnote.last')).toHaveText('NOT AN ANILIST OR MAL MANGA LINK');
+});
+
+test('a pasted link whose read gets no answer says the workstation did not answer, not AniList', async ({
+	page
+}) => {
+	await page.goto('/links');
+	// Either series may lead: PASTE A LINK is in the tools or the actions.
+	await page.getByRole('button', { name: 'PASTE A LINK' }).click();
+	await abortPosts(page, (body) => 'paste' in body);
+	await page.getByLabel('AniList or MAL link').fill('https://anilist.co/manga/85143');
+	// The read's own no-answer, whole: not a write's `… · NOTHING CHANGED`...
+	await expect(page.locator('.fnote.last')).toHaveText('THE WORKSTATION DID NOT ANSWER');
+	// ...and not AniList's 503, which alone says the catalogue is out of reach.
+	await expect(page.getByText('○ ANILIST UNREACHABLE · LINK STILL WORKS')).toHaveCount(0);
+	await page.unroute('**/api/links');
 });
 
 test('in the queue a failure keeps a band with something to take back, and draws alone otherwise', async ({
