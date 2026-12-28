@@ -6916,6 +6916,7 @@
 	"library_f_since": "DESDE {date}",
 	"library_rating_range": "a nota precisa ser de 0 a 10",
 	"library_nothing_selected": "nada selecionado",
+	"library_series_gone": "A SÉRIE FOI APAGADA OU OCULTADA",
 	"library_fold_two_three": "JUNTE DOIS OU TRÊS LIVROS",
 	"library_fold_singles": "SÓ LIVROS AVULSOS SE JUNTAM",
 	"library_fold_extra": "UM LIVRO COM UM EXTRA OU UM DUPLICADO AO LADO NÃO SE JUNTA",

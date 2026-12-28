@@ -26,6 +26,7 @@ import {
 	setRating
 } from '$lib/server/library';
 import { isRevealed, runCommand } from '$lib/server/prefs';
+import { visibleSeries } from '$lib/server/visibility';
 import { parseRating } from '$lib/library/rating';
 import { defaultWorkName } from '$lib/library/works';
 import { activeCount, legacyShelf, parseFilters } from '$lib/library/filters';
@@ -319,6 +320,35 @@ function ids(form: FormData): number[] {
 }
 
 /**
+ * The ids a save names that are still there to save, by the route guards'
+ * rule (`seenSeriesOr404`, doc/LIBRARY.md, "Hidden means hidden"): a series
+ * deleted since, a merge's placeholder, and with [reveal] off a hidden one
+ * are left out. When the form named ids and none is left, the answer is a
+ * 404: a save that waited on a device for a series gone since is then
+ * refused by the outbox as gone (`arrival`) and its band says so, as the
+ * series screen's saves are. The outbox sends one series per item, so there
+ * the 404 is exactly that series'; a press online over several saves the
+ * ones still there, so a series deleted in another tab does not cost the
+ * rest of the selection its press.
+ *
+ * `fail(404)`, not `error(404)`: the outbox reads either as 404 (`statusOf`,
+ * pending-saves.ts), but the library's sheet and bar apply an answer with
+ * `update()`, which draws SvelteKit's error page over the whole library
+ * for an `error`. A failure is the bar's refusal (`workMessage`, the field
+ * the library's bar and `/search` draw a refusal from), and the sheet
+ * reads the series again and closes on its own.
+ */
+function seenIds(form: FormData, reveal: boolean): number[] | null {
+	const named = ids(form);
+	const db = getDb();
+	const seen = named.filter((id) => visibleSeries(db, id, reveal) !== null);
+	return named.length > 0 && seen.length === 0 ? null : seen;
+}
+
+/** `seenIds`' refusal: every series the save named is gone, or hidden from this viewer. */
+const gone = () => fail(404, { workMessage: m.library_series_gone() });
+
+/**
  * The band facts for a HIDE or UNHIDE that changed a Work: what UNDO puts back,
  * and the counts the band is worded from (`wholeBand`), with the series in no
  * Work kept apart from the Works' own. Every count is of what the write
@@ -348,17 +378,24 @@ function refused(e: unknown) {
 }
 
 export const actions: Actions = {
-	rate: async ({ request }) => {
+	// RATING and FAV refuse a series hidden from this viewer as the series
+	// screen's do (`target()`): one that waited for a series hidden since is
+	// told GONE OR HIDDEN, never written behind reveal's back.
+	rate: async ({ request, cookies }) => {
 		const form = await request.formData();
 		const rating = parseRating(form.get('rating'));
 		if (rating === undefined) return fail(400, { message: m.library_rating_range() });
-		setRating(ids(form), rating);
+		const target = seenIds(form, isRevealed(cookies));
+		if (!target) return gone();
+		setRating(target, rating);
 		return { ok: true };
 	},
 
-	favourite: async ({ request }) => {
+	favourite: async ({ request, cookies }) => {
 		const form = await request.formData();
-		setFavourite(ids(form), form.get('on') === '1');
+		const target = seenIds(form, isRevealed(cookies));
+		if (!target) return gone();
+		setFavourite(target, form.get('on') === '1');
 		return { ok: true };
 	},
 
@@ -368,11 +405,20 @@ export const actions: Actions = {
 	 * shown whole (doc/WORKS.md, "The one rule"), so a part takes its Work with
 	 * it, both ways, and the library's band says so. A series in no Work is
 	 * hidden or shown on its own, with no band.
+	 *
+	 * Every HIDE (this one, HIDE ALL, TAKE OUT and the bar's) refuses only a
+	 * series gone (`seenIds` with reveal on), never one hidden: a HIDE that
+	 * waited for a series hidden since already holds, and a refusal would tell
+	 * the owner a hide failed while the series is hidden. UNHIDE and the UNDOs
+	 * are not guarded: they act on hidden series with reveal off (the band's
+	 * UNDO right after a HIDE), and none of them waits.
 	 */
 	hide: async ({ request }) => {
 		const form = await request.formData();
 		const on = form.get('on') !== '0';
-		return wholeAnswer(setHiddenWhole(ids(form), on), on);
+		const target = on ? seenIds(form, true) : ids(form);
+		if (!target) return gone();
+		return wholeAnswer(setHiddenWhole(target, on), on);
 	},
 
 	/**
@@ -390,8 +436,10 @@ export const actions: Actions = {
 	 * changed nothing UNDO could put back has no band.
 	 */
 	hideAll: async ({ request }) => {
-		const target = ids(await request.formData());
-		if (target.length === 0) return fail(400, { message: m.library_nothing_selected() });
+		const form = await request.formData();
+		if (ids(form).length === 0) return fail(400, { message: m.library_nothing_selected() });
+		const target = seenIds(form, true);
+		if (!target) return gone();
 		const facts = setHiddenWhole(target, true);
 		if (facts.ids.length === 0) return { ok: true };
 		return { hideFacts: { hidden: facts.ids, out: [], whole: facts.whole, works: facts.works } };
@@ -403,8 +451,10 @@ export const actions: Actions = {
 	 * FAV, link and folder, and UNDO puts both back.
 	 */
 	hideParts: async ({ request }) => {
-		const target = ids(await request.formData());
-		if (target.length === 0) return fail(400, { message: m.library_nothing_selected() });
+		const form = await request.formData();
+		if (ids(form).length === 0) return fail(400, { message: m.library_nothing_selected() });
+		const target = seenIds(form, true);
+		if (!target) return gone();
 		const { out, facts } = takeOutAndHide(target);
 		return { hideFacts: { hidden: facts.ids, out, whole: facts.whole, works: facts.works } };
 	},
@@ -457,9 +507,16 @@ export const actions: Actions = {
 		return { ok: true };
 	},
 
+	/**
+	 * A shelf refuses only a series gone, as HIDE does, never one hidden:
+	 * BROWSE's ADDED band (doc/BROWSE.md, "Added hidden") posts here through
+	 * `ShelfPicker` for the series its ADD just hid, with reveal off. Asked
+	 * before + NEW SHELF makes its shelf, so a refusal leaves no shelf behind.
+	 */
 	shelf: async ({ request }) => {
 		const form = await request.formData();
-		const target = ids(form);
+		const target = seenIds(form, true);
+		if (!target) return gone();
 		const name = String(form.get('name') ?? '').trim();
 		let collection = Number(form.get('collection'));
 		if (name !== '') collection = createCollection(name);
@@ -480,16 +537,23 @@ export const actions: Actions = {
 		redirect(303, `/?shelf=c:${createCollection(name)}`);
 	},
 
-	/** The bulk bar: a rating cell or one of the action cells. */
-	bulk: async ({ request }) => {
+	/**
+	 * The bulk bar: a rating cell or one of the action cells. Each guarded as
+	 * its one-series action is (`rate`, `favourite`, `hide`): the series still
+	 * there are written, and a press whose every series is gone is refused.
+	 */
+	bulk: async ({ request, cookies }) => {
 		const form = await request.formData();
-		const target = ids(form);
-		if (target.length === 0) return fail(400, { message: m.library_nothing_selected() });
+		if (ids(form).length === 0) return fail(400, { message: m.library_nothing_selected() });
 		if (form.has('rating')) {
 			const rating = parseRating(form.get('rating'));
 			if (rating === undefined) return fail(400, { message: m.library_rating_range() });
+			const target = seenIds(form, isRevealed(cookies));
+			if (!target) return gone();
 			setRating(target, rating);
 		} else if (form.get('do') === 'fav') {
+			const target = seenIds(form, isRevealed(cookies));
+			if (!target) return gone();
 			setFavourite(target, true);
 		} else if (form.get('do') === 'hide' || form.get('do') === 'unhide') {
 			// The bar sends a selection holding a Work's part to ?/hideAll's sheet
@@ -497,6 +561,8 @@ export const actions: Actions = {
 			// part still takes its Work whole. UNHIDE comes out of a hidden root
 			// too: each becomes public (src/lib/server/visibility.ts).
 			const on = form.get('do') === 'hide';
+			const target = on ? seenIds(form, true) : ids(form);
+			if (!target) return gone();
 			return wholeAnswer(setHiddenWhole(target, on), on);
 		}
 		return { ok: true };

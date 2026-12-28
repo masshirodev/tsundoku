@@ -10,6 +10,7 @@ import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
 import { withAppBridge } from './app-bridge-stub';
 import { ENTRIES } from '../src/lib/cache/buckets/entries';
+import { ownId } from './helpers/own-id';
 
 /**
  * A page kept offline waits on the device and is sent at the next connection
@@ -3391,5 +3392,105 @@ test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under r
 		expect(ids.map(hiddenNow)).toEqual([1, 1]);
 	} finally {
 		for (const id of ids) setHidden(id, 0);
+	}
+});
+
+/**
+ * A series of the case's own, made beside a loose novel of the seed (its root),
+ * so deleting it shifts no other case's pick: the seed's own are found by place.
+ */
+function ownSeries(title: string): number {
+	const id = ownId();
+	const db = new Database(dbPath);
+	try {
+		const { root } = db
+			.prepare('SELECT root_id AS root FROM series WHERE id = ?')
+			.get(looseNovel(0)) as { root: number };
+		const now = Date.now();
+		db.prepare(
+			`INSERT INTO series (id, root_id, title, kind, hue, added_at, indexed_at)
+			VALUES (?, ?, ?, 'novel', 0, ?, ?)`
+		).run(id, root, title, now, now);
+	} finally {
+		db.close();
+	}
+	return id;
+}
+/** Deleted on the workstation behind the page's back, its shelves and the rest going with it. */
+function deleteNow(id: number) {
+	const db = new Database(dbPath);
+	try {
+		db.pragma('foreign_keys = ON');
+		db.prepare('DELETE FROM series WHERE id = ?').run(id);
+	} finally {
+		db.close();
+	}
+}
+/** SvelteKit's error page, drawn by `+error.svelte` over the screen for any status. */
+const errorPage = (page: Page) => page.locator('section.error');
+
+test('the library sheet: a rating that waited for a series deleted since is refused when sent, and the band says so', async ({
+	page
+}) => {
+	const id = ownSeries('Deleted While Its Rating Waited');
+	try {
+		await openShelfOf(page, [id], 'Gone since');
+		const lose = libraryPost('rate');
+		await page.route(lose, (route) => route.abort());
+		const sheet = await holdOnly(page);
+		await sheet.getByRole('button', { name: 'Rate 6 of 10' }).click();
+		await expect(sheet.locator('.lab-top')).toHaveText('WAITING TO SEND');
+		await expect.poll(() => savesWaiting(page)).toEqual([`save:rating:${id}`]);
+		await page.keyboard.press('Escape');
+		deleteNow(id);
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		// It was sent and refused, not dropped unsent.
+		expect(sent.length).toBeGreaterThan(0);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect.poll(() => queued(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+	} finally {
+		deleteNow(id);
+	}
+});
+
+test('the library sheet and the bulk bar: a press for a series deleted in another tab puts no error page up', async ({
+	page
+}) => {
+	const [one, two] = [ownSeries('Deleted Under The Sheet'), ownSeries('Deleted Under The Bar')];
+	try {
+		// The sheet: open on the tile, the series deleted elsewhere, then RATE.
+		await openShelfOf(page, [one], 'Gone under the sheet');
+		const sheet = await holdOnly(page);
+		deleteNow(one);
+		const answered = page.waitForResponse((r) => libraryPost('rate')(new URL(r.url())));
+		await sheet.getByRole('button', { name: 'Rate 6 of 10' }).click();
+		// A 404, in the body (a failure) or as the answer's own status (an error).
+		const answer = await answered;
+		expect((await answer.json()).status ?? answer.status()).toBe(404);
+		// It reads the series again, finds it gone and closes; the list drops the tile.
+		await expect(sheet).toBeHidden();
+		await expect(page.locator('.grid .tile')).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+
+		// The bar: the series selected, deleted elsewhere, then RATE over the selection.
+		await openShelfOf(page, [two], 'Gone under the bar');
+		await selectAll(page, 1);
+		deleteNow(two);
+		await bar(page).getByRole('button', { name: 'Rate 6 of 10' }).click();
+		await expect(page.locator('.fold-refused')).toContainText('THE SERIES IS GONE OR HIDDEN');
+		await expect(bar(page)).toBeVisible();
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+	} finally {
+		deleteNow(one);
+		deleteNow(two);
 	}
 });

@@ -775,11 +775,22 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   SERIES IS GONE OR HIDDEN**, and its OK forgets them. The screen is read
   again, so the value is the workstation's. The readers draw no band: a
   refusal of a save made in one is counted on the device and told by the band
-  on the next screen out of the reader. **The library's actions never
-  refuse a series gone**: `/?/rate`, `/?/favourite`, `/?/shelf`, `/?/hide` and
-  `/?/hideAll` write by id, so a save from the library's sheet or tile sent for
-  a series deleted since answers 200 and goes to no row, and one for a series
-  hidden since takes the value. **HIDE ALL n on the series screen posts the
+  on the next screen out of the reader. **The library's actions refuse a
+  series gone, as the series screen's do**: `/?/rate`, `/?/favourite`,
+  `/?/shelf`, `/?/hide`, `/?/hideAll`, `/?/hideParts` and the bar's `/?/bulk`
+  leave out each series deleted since (and a merge's placeholder) and answer
+  404 when none of the press's series is left (`seenIds`,
+  `src/routes/+page.server.ts`), so a save from the library's sheet or bulk
+  bar sent for a series deleted since is refused and told on this band.
+  RATING and FAV refuse a series hidden since too, while reveal is off, as
+  the series screen's do. A HIDE and a shelf refuse only a series gone: a HIDE
+  for a series hidden since already holds (and a HIDE refused as gone is
+  taken as sent, with nothing to tell), and BROWSE's ADDED band shelves the
+  series its ADD hid with reveal off. UNHIDE and the UNDOs are not guarded:
+  they never wait. Online, a press over several saves the series still there,
+  and one whose every series is gone says THE SERIES IS GONE OR HIDDEN in the
+  bar's refusal line (a `fail(404)`, so the library is never covered by
+  SvelteKit's error page). **HIDE ALL n on the series screen posts the
   Work's moment of making**, so one that waited and meets a Work made again
   since answers `fail(400, { stale })`: it is refused and told, since hiding
   whatever Work holds the series now is not what was pressed. **The Work
@@ -1118,7 +1129,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   and plain HIDE the same, against `?/bulk`; a Work's rating sent after its
   part's, refused, and one for a Work made again, refused as stale; the four
   tag actions sent twice, and a book's tag refused for a book not the
-  series'.
+  series'; and the library's saves for a series gone: each saving action
+  answers 404 for a series deleted since and writes nothing, a press over
+  several saves the ones still there, RATING and FAV refuse a series hidden
+  since with reveal off and take it with reveal on, a HIDE and a shelf for a
+  series hidden since answer as before, and UNHIDE and the UNDOs are not
+  guarded.
 - `tests/series-lists.spec.ts` ("offline"): EDIT kept on a line whose STATUS
   can wait, OPEN ↗ where none could (signed in nowhere, NEVER TRACKED,
   hidden, cover-only, reveal or incognito on), on a comic's line and a
@@ -1164,7 +1180,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   part; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
   taken off sending nothing, a book's TAG put back leaving nothing; and the
   bulk bar's RATE and FAV over two, its plain HIDE over two, and its UNHIDE
-  leaving nothing.
+  leaving nothing; a rating from the library's sheet that waited for a series
+  deleted since, refused when sent and told; and the sheet's and the bar's
+  RATE for a series deleted in another tab, answered 404 with no error page.
   `tests/library-flow.e2e.ts` ("a tile tap while the workstation is out waits
   on the device"): the library tile's FAV and rating tapped with the device
   offline, drawn dashed with their bands and waiting on the device while the
@@ -1185,10 +1203,8 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
     kept, so offline it does not open, and what it would save is moot there.
     Its saves wait when the workstation stops answering while it is open;
-  - the library's actions answer a series deleted since with 200, so a save
-    from the library's sheet or bulk bar for a series gone is never told; so
-    do `?/bookRate` and `?/bookFavourite` for a book moved to another series
-    since ([`BOOKS.md`](BOOKS.md));
+  - `?/bookRate` and `?/bookFavourite` answer a book moved to another series
+    since with 200, so a save for it is never told ([`BOOKS.md`](BOOKS.md));
   - a Work's refusal is told on the series' band, **THE SERIES IS GONE OR
     HIDDEN**: the refused count has no words of its own for a Work whose
     parts disagree or that was made again;

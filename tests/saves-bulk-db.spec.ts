@@ -146,15 +146,24 @@ describe('a press over several series, split into one save each', () => {
 // ---- saves the screens queue, sent to their own actions as the outbox sends ---
 
 const seriesScreen = await import('../src/routes/series/[id]/+page.server');
+const { REVEAL_COOKIE, revealValue } = await import('$lib/server/prefs');
+const { removeSeries } = await import('$lib/server/remove-series');
 const workScreen = await import('../src/routes/work/[id]/+page.server');
 
 type Answer = { status?: number; data?: Record<string, unknown> } & Record<string, unknown>;
+
+/** The cookies of a viewer with reveal off, and of one with it on. */
+const REVEAL_OFF = { get: () => undefined };
+const REVEAL_ON = {
+	get: (n: string) => (n === REVEAL_COOKIE ? revealValue(undefined) : undefined)
+};
 
 /** An action called as SvelteKit calls it, with the fields a queued item carries. */
 async function send(
 	action: unknown,
 	fields: Record<string, string | string[]>,
-	params: Record<string, string> = {}
+	params: Record<string, string> = {},
+	cookies: { get: (n: string) => string | undefined } = REVEAL_OFF
 ): Promise<Answer> {
 	const body = new FormData();
 	for (const [k, v] of Object.entries(fields))
@@ -164,7 +173,7 @@ async function send(
 		request,
 		params,
 		url: new URL('http://localhost/'),
-		cookies: { get: () => undefined }
+		cookies
 	})) as Answer;
 }
 
@@ -347,5 +356,142 @@ describe('a TAG sent twice ends where it ends sent once', () => {
 			namespace: 'circle',
 			value: 'Somewhere'
 		});
+	});
+});
+
+// ---- a save for a series gone since: the library's actions refuse it ---------
+
+describe('the library’s saves for a series deleted or hidden since', () => {
+	/** Deleted as every delete takes a series out (`removeSeries`), its cascades with it. */
+	const remove = (id: number) => {
+		const db = getDb();
+		db.transaction(() => removeSeries(db, id))();
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeUndefined();
+	};
+	const shelfRows = () =>
+		getDb().prepare(`SELECT collection_id, series_id FROM collection_series ORDER BY 1, 2`).all();
+	/** The series on [shelf], one made by the case, so the seed's own shelves are left out. */
+	const onShelf = (shelf: number) =>
+		getDb()
+			.prepare(`SELECT series_id FROM collection_series WHERE collection_id = ? ORDER BY 1`)
+			.all(shelf)
+			.map((r) => (r as { series_id: number }).series_id);
+	const shelfCount = () =>
+		(getDb().prepare(`SELECT COUNT(*) AS n FROM collections`).get() as { n: number }).n;
+	/** Every write a waiting library save can be, as the outbox posts it (one series each). */
+	const saves = (shelf: number): [string, Record<string, string>][] => [
+		['rate', { rating: '7' }],
+		['favourite', { on: '1' }],
+		['hide', { on: '1' }],
+		['hideAll', {}],
+		['hideParts', {}],
+		['shelf', { collection: String(shelf), on: '1' }],
+		['shelf', { name: 'Made by the refusal', on: '1' }],
+		['bulk', { rating: '7' }],
+		['bulk', { do: 'fav' }],
+		['bulk', { do: 'hide' }]
+	];
+	const isGone = (a: Answer) => {
+		expect(a.status).toBe(404);
+		expect(a.data?.workMessage).toBe('THE SERIES IS GONE OR HIDDEN');
+	};
+
+	it('each saving action answers 404 for a series deleted since, and writes nothing', async () => {
+		const [s, other] = loose();
+		const shelf = lib.createCollection('Kept');
+		remove(s);
+		const before = { marks: marks(), shelves: shelfRows(), count: shelfCount() };
+		for (const [action, fields] of saves(shelf)) {
+			isGone(await send(library[action], { ...fields, id: String(s) }));
+			isGone(await send(library[action], { ...fields, id: String(s) }, {}, REVEAL_ON));
+		}
+		expect({ marks: marks(), shelves: shelfRows(), count: shelfCount() }).toEqual(before);
+		// The same presses on a series still there are taken, so the 404 is the deletion's.
+		for (const [action, fields] of saves(shelf).slice(0, 2))
+			expect(await send(library[action], { ...fields, id: String(other) })).toEqual({ ok: true });
+		expect(markOf(marks(), other)).toMatchObject({ rating: 7, favourite: 1 });
+	});
+
+	it('a press over several, one of them deleted since, saves the ones still there', async () => {
+		const [a, b, c, d] = loose();
+		const shelf = lib.createCollection('Kept');
+		remove(b);
+		const three = [a, b, c].map(String);
+		expect(await send(library.bulk, { rating: '8', id: three })).toEqual({ ok: true });
+		expect(await send(library.bulk, { do: 'fav', id: three })).toEqual({ ok: true });
+		expect(await send(library.rate, { rating: '9', id: [String(b), String(d)] })).toEqual({
+			ok: true
+		});
+		expect(await send(library.shelf, { collection: String(shelf), on: '1', id: three })).toEqual({
+			ok: true
+		});
+		expect([a, c].map((id) => markOf(marks(), id))).toMatchObject([
+			{ rating: 8, favourite: 1 },
+			{ rating: 8, favourite: 1 }
+		]);
+		expect(markOf(marks(), d).rating).toBe(9);
+		expect(onShelf(shelf)).toEqual([a, c]);
+		// HIDE ALL over a deleted series and one still there hides that one.
+		expect(await send(library.hideAll, { id: [String(b), String(d)] })).toMatchObject({
+			hideFacts: { hidden: [d] }
+		});
+		expect(markOf(marks(), d).hidden).toBe(1);
+	});
+
+	it('RATING and FAV refuse a series hidden since while reveal is off, and take it with reveal on', async () => {
+		const [s] = loose();
+		works.setHiddenWhole([s], true);
+		const before = markOf(marks(), s);
+		for (const [action, fields] of [
+			['rate', { rating: '7' }],
+			['favourite', { on: '1' }],
+			['bulk', { rating: '7' }],
+			['bulk', { do: 'fav' }]
+		] as const)
+			isGone(await send(library[action], { ...fields, id: String(s) }));
+		expect(markOf(marks(), s)).toEqual(before);
+		expect(await send(library.rate, { rating: '7', id: String(s) }, {}, REVEAL_ON)).toEqual({
+			ok: true
+		});
+		expect(await send(library.favourite, { on: '1', id: String(s) }, {}, REVEAL_ON)).toEqual({
+			ok: true
+		});
+		expect(markOf(marks(), s)).toMatchObject({ rating: 7, favourite: 1, hidden: 1 });
+	});
+
+	it('a HIDE and a shelf for a series hidden since answer as they did, reveal off', async () => {
+		const [s, t] = loose();
+		const shelf = lib.createCollection('Kept');
+		works.setHiddenWhole([s, t], true);
+		expect(await send(library.hide, { on: '1', id: String(s) })).toEqual({ ok: true });
+		expect(await send(library.hideAll, { id: String(s) })).toEqual({ ok: true });
+		expect(await send(library.bulk, { do: 'hide', id: String(s) })).toEqual({ ok: true });
+		expect(await send(library.hideParts, { id: String(t) })).toMatchObject({
+			hideFacts: { out: [] }
+		});
+		// BROWSE's ADDED band shelves the series its ADD just hid, with reveal off.
+		expect(
+			await send(library.shelf, { collection: String(shelf), on: '1', id: String(s) })
+		).toEqual({ ok: true });
+		expect(onShelf(shelf)).toEqual([s]);
+		expect([s, t].map((id) => markOf(marks(), id).hidden)).toEqual([1, 1]);
+	});
+
+	it('UNHIDE and the UNDOs are not guarded: a hidden series comes out with reveal off, a deleted one answers as before', async () => {
+		const [s, t, u, gone] = loose();
+		works.setHiddenWhole([s, t, u], true);
+		remove(gone);
+		expect(await send(library.hide, { on: '0', id: String(s) })).toEqual({ ok: true });
+		expect(await send(library.bulk, { do: 'unhide', id: String(t) })).toEqual({ ok: true });
+		expect(await send(library.showAll, { id: String(u) })).toEqual({ ok: true });
+		expect([s, t, u].map((id) => markOf(marks(), id).hidden)).toEqual([0, 0, 0]);
+		for (const [action, fields] of [
+			['hide', { on: '0', id: String(gone) }],
+			['bulk', { do: 'unhide', id: String(gone) }],
+			['showAll', { id: String(gone) }],
+			['undoHide', { facts: JSON.stringify({ hidden: [gone], out: [] }) }],
+			['undoShow', { facts: JSON.stringify({ shown: [gone] }) }]
+		] as const)
+			expect(await send(library[action], fields)).toEqual({ ok: true });
 	});
 });
