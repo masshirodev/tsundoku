@@ -9,7 +9,9 @@
  * - the engine client's `inLane` (`server/engine/client.ts`), keyed by the
  *   extension;
  * - the comics' `inTurn` (`server/archive/cache.ts`): one unpack, draw or
- *   measure at a time.
+ *   measure at a time;
+ * - the media jobs' `inTurn` (`server/media/turn.ts`): one episode kept,
+ *   sheet drawn or picture taken at a time in a tab.
  *
  * The relations and TMDB timers guard their tick with `skipIfBusy`.
  *

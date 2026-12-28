@@ -62,10 +62,11 @@ send nothing too, and this section names every line it makes, so a new one
 is added here. Each is its own module's line, made with `makeLine()` and
 never shared, and each keeps the name its callers and the other docs use:
 
-| Line     | Module                            | Key                    | Why                                                                                                                                                                                                                                                               |
-| -------- | --------------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `inLane` | `src/lib/server/engine/client.ts` | the extension's handle | One call at a time into each extension: the engine serialises one extension's calls anyway (a source keeps its cursors on the instance), so more would only wait in its threads, not here in our order.                                                           |
-| `inTurn` | `src/lib/server/archive/cache.ts` | one key, `comics`      | One unpack, page draw or encrypted PDF's measure at a time ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"): a scan's covers never unpack beside the comic being opened, and pdf.js, which holds one document at a time, never drops one mid-load for another. |
+| Line     | Module                            | Key                    | Why                                                                                                                                                                                                                                                                                        |
+| -------- | --------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `inLane` | `src/lib/server/engine/client.ts` | the extension's handle | One call at a time into each extension: the engine serialises one extension's calls anyway (a source keeps its cursors on the instance), so more would only wait in its threads, not here in our order.                                                                                    |
+| `inTurn` | `src/lib/server/archive/cache.ts` | one key, `comics`      | One unpack, page draw or encrypted PDF's measure at a time ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"): a scan's covers never unpack beside the comic being opened, and pdf.js, which holds one document at a time, never drops one mid-load for another.                          |
+| `inTurn` | `src/lib/server/media/turn.ts`    | one key, `media`       | One media job at a time in a tab, an episode kept, a sheet of its frames drawn or a picture taken: each holds a decoder or megabytes of slices ([`PARITY.md`](PARITY.md) measured a sheet alone at 1.5 to 1.7 GB). Its own line, not the comics': an unpack never waits behind an episode. |
 
 **A tick during a pass does nothing.** The two timers, the relation cache's
 (`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
@@ -202,4 +203,6 @@ moving after a call fails' for a failed call); the comics' `inTurn` in
 `tests/archive.spec.ts` ('in a tab, measures one encrypted PDF at a time,
 and two scans at once each read every page' and '… only once a page being
 drawn is done, and both read', with 'leaves nothing of an unpack that
-failed, and says why as it was said' for a failed job).
+failed, and says why as it was said' for a failed job); the media jobs'
+`inTurn` in `tests/web-media.spec.ts` ('the media jobs’ turn': three jobs,
+the first held, the second failing).
