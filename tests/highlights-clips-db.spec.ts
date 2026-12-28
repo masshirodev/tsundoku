@@ -1465,6 +1465,29 @@ describe('the lane', () => {
 		expect(rowCount()).toBe(2);
 	}, 90_000);
 
+	it('a KEEP of another range waits while the one before it is cut, and goes once it is done', async () => {
+		stand.file = null;
+		sick = () => 'slow';
+		const a = ask(14, 18);
+		await vi.waitFor(() => expect(job(a.id).step).toBe('fetching'), {
+			timeout: 10_000,
+			interval: 10
+		});
+		const b = ask(2, 4);
+		// Polled while the first fetches: the second is never started beside it.
+		for (let i = 0; i < 5; i++) {
+			await new Promise((r) => setTimeout(r, 150));
+			expect(job(b.id).step).toBe('waiting');
+		}
+		expect(job(a.id).step).toBe('fetching');
+		// Then the first goes, and the lane takes the second on its own.
+		sick = () => 'ok';
+		expect(clips.dropClip(a.id, true)).toBe(true);
+		const { job: j } = await finished(b.id);
+		expect(j.step).toBe('made');
+		expect(rowCount()).toBe(1);
+	}, 60_000);
+
 	it('takes a range past three minutes as three minutes, and an out before the in in order', () => {
 		expect(ask(0, 200)).toMatchObject({ from: 0, to: 180 });
 		expect(ask(9, 3)).toMatchObject({ from: 3, to: 9 });

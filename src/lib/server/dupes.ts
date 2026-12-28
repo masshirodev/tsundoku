@@ -8,6 +8,7 @@ import { VISIBLE_SQL } from './visibility.ts';
 import { manifest, readPage } from './pages/index.ts';
 import { EngineError } from './engine/client.ts';
 import { readPageThumb, refreshCovers } from './covers.ts';
+import { makeLine } from '../in-line.ts';
 // Deleting and grouping are loaded only to carry a decision out: finding runs
 // from a plain node script (scripts/dupes.ts), and they bring the app's
 // Vite-only imports with them.
@@ -672,8 +673,7 @@ export function applyPending(
 			.all() as Waiting[]
 	).filter((d) => !carrying.has(d.pair) && !leave.has(d.pair));
 	for (const d of waiting) carrying.add(d.pair);
-	const done = line.then(() => carryOut(waiting, now, each));
-	line = done.catch(() => {});
+	const done = line.run('carry-out', () => carryOut(waiting, now, each));
 	return done;
 }
 
@@ -685,7 +685,7 @@ export type Carried = { applied: true } | { refused: string } | { failed: string
 const carrying = new Set<string>();
 export const isCarrying = (pair: string): boolean => carrying.has(pair);
 /** One carrying-out at a time: two at once would move one book's files twice. */
-let line: Promise<unknown> = Promise.resolve();
+const line = makeLine();
 
 /** The copies that decisions not carried out yet send away. */
 export function goingCopies(): Set<number> {

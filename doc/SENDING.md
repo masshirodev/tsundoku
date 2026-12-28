@@ -21,12 +21,15 @@ finished quickly reach the catalogue in order, and SEND and RETRY pressed
 together post a word once. The key's entry goes once its last pass settles.
 
 The rule lives in `src/lib/in-line.ts`, which imports nothing, so the server
-and the browser can both take it: `makeLine()` makes a line, each with a map
-of its own, and each adopter makes its own line. `inLine` and `isInLine` are
-the senders' line, in `outbound.ts`; the device's outbox and AniList's chain
-make theirs (below). One line each, not one map for all: the Node server's
-bundle holds the senders and the outbox together, and a key is one line's
-business.
+(under Vite and under the scripts' `node --experimental-strip-types`), the
+browser and the fetcher extension (its own Vite build, typed by `tsc -p
+fetcher/tsconfig.json`) can all take it: `makeLine()` makes a line, each with
+a map of its own, and each adopter makes its own line. A line's `size()`
+counts the keys with something in line, for specs and for the fetcher's
+`pending`. `inLine` and `isInLine` are the senders' line, in `outbound.ts`;
+the device's outbox and AniList's chain make theirs (below). One line each,
+not one map for all: the Node server's bundle holds the senders and the
+outbox together, and a key is one line's business.
 
 | Sender   | Key             | Why that wide                                                                        |
 | -------- | --------------- | ------------------------------------------------------------------------------------ |
@@ -57,6 +60,19 @@ and then in AniList's chain: two lines. The one key is also what makes the
 calls queued behind a long 429 reach AniList one at a time, so one request
 asks again after the quiet hour ("A 429", below).
 
+**Lines that are not sends.** The module serves one-at-a-time rules that
+send nothing too, and this section names every line it makes, so a new one
+is added here. Each is its own module's line, made with `makeLine()` and
+never shared, and each keeps the name its callers and the other docs use:
+
+| Line         | Module                            | Key                    | Why                                                                                                                                                                                                                                                                                                  |
+| ------------ | --------------------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inLane`     | `src/lib/server/engine/client.ts` | the extension's handle | One call at a time into each extension: the engine serialises one extension's calls anyway (a source keeps its cursors on the instance), so more would only wait in its threads, not here in our order.                                                                                              |
+| `inTurn`     | `src/lib/server/archive/cache.ts` | one key, `comics`      | One unpack, page draw or encrypted PDF's measure at a time ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"): a scan's covers never unpack beside the comic being opened, and pdf.js, which holds one document at a time, never drops one mid-load for another.                                    |
+| `inTurn`     | `src/lib/server/media/turn.ts`    | one key, `media`       | One media job at a time in a tab, an episode kept, a sheet of its frames drawn or a picture taken: each holds a decoder or megabytes of slices ([`PARITY.md`](PARITY.md) measured a sheet alone at 1.5 to 1.7 GB). Its own line, not the comics': an unpack never waits behind an episode.           |
+| `line`       | `src/lib/server/dupes.ts`         | one key, `carry-out`   | One carrying-out of the duplicates review's decisions at a time ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)): two at once would move one book's files twice. What waits is read and marked as being carried out before the line, so two calls never carry the same pair.                             |
+| `KeyedQueue` | `src/lib/fetcher/schedule.ts`     | method and URL         | One request at a time to the same URL with the same method, in the fetcher extension: two in flight would each match the other's session rule ([`WEB-EDITION.md`](WEB-EDITION.md), "Session rules"). The line is each queue's own, one per service, not the module's, and `pending` is its `size()`. |
+
 **A tick during a pass does nothing.** The two timers, the relation cache's
 (`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
 guard their pass with `skipIfBusy(run)`, beside `makeLine` in
@@ -65,6 +81,33 @@ nothing, and is never queued, since the next tick comes anyway. The run
 starts in the caller's own turn, a throw frees the next call and reaches the
 call that started it, and each guarded function keeps its own state, so one
 loop's pass never makes another skip.
+
+**A KEEP during a cut waits in the clip lane's queue.** The lane (`pump` in
+`src/lib/server/highlights/clips.ts`, [`HIGHLIGHTS.md`](HIGHLIGHTS.md),
+"Clips") is a drain: KEEP pushes a job and calls `pump()`, and one drain at a
+time empties the queue, looking at it again after each job, so a call made
+while one drains starts nothing and the drain takes the job. It takes
+`drain(run, more)` from the same module, `skipIfBusy` with a look again,
+because `skipIfBusy` alone would strand a job: its mark is cleared a
+microtask after the run settles, not in the run's last step, so a job pushed
+in between, after the drain's last look, is skipped by its own call and
+waits until the next KEEP. So once a run that ran has settled and the mark is
+clear, `more()` (here: is anything queued?) is asked, and the drain goes
+again if so. A skipped call never asks, or it would spin while a cut takes
+seconds. A run that throws hands its error to the call that ran it, frees
+the mark and does not look again: the lane's jobs catch their own failures,
+so a throw out of the drain is a bug, and the next KEEP drains what is left.
+The timers want no look again: their next tick comes anyway.
+
+**Two are kept apart, on purpose: their rule is not this one.**
+`src/lib/serial-saves.ts` runs one save at a time per field, but the last tap
+wins: a save whose turn comes after a newer tap is queued is not sent at all
+([`SERIES.md`](SERIES.md), "FAV and the rating"). MOVE's `inTurn`
+(`src/routes/series/[id]/move/access.server.ts`) runs one compare at a time
+per source, but an ask that waited answers `DROPPED` when a newer pick of the
+same series from the same source is queued behind it ([`MOVE.md`](MOVE.md),
+"Picks take turns"). A line runs every run it is handed; each of these skips
+some, so each keeps its own chain.
 
 ## Two kinds of key
 
@@ -177,10 +220,33 @@ purpose").
 ## Tests
 
 `tests/in-line.spec.ts` (the line alone: order, a throw, two keys, a key
-forgotten, re-entry, two lines apart, and `skipIfBusy`),
+forgotten, re-entry, the count of keys, two lines apart, `skipIfBusy`, and
+`drain`: a job pushed at each of eleven microtask turns after the run before
+it settles is drained, a call during a drain starts nothing and asks nothing,
+and a throw frees it),
 `tests/outbound.spec.ts` (the senders' own line, `stillHolds`,
 `stopsThePass`, `retryAfter`'s forms, impossible dates and cap), and each
 sender's own:
 `tests/tracking-db.spec.ts`, `tests/season-tracking-db.spec.ts`,
 `tests/ranobe-db.spec.ts`, `tests/mining-db.spec.ts`, and
 `tests/catalogue-db.spec.ts` for AniList's 429.
+
+Each line that is not a send has a case that turns red when its line runs
+the job at once: `inLane` in `tests/engine-client.spec.ts` ('runs one call
+at a time per extension, and extensions side by side', with 'keeps the lane
+moving after a call fails' for a failed call); the comics' `inTurn` in
+`tests/archive.spec.ts` ('in a tab, measures one encrypted PDF at a time,
+and two scans at once each read every page' and '… only once a page being
+drawn is done, and both read', with 'leaves nothing of an unpack that
+failed, and says why as it was said' for a failed job); the media jobs'
+`inTurn` in `tests/web-media.spec.ts` ('the media jobs’ turn': three jobs,
+the first held, the second failing); the duplicates' `line` in
+`tests/dupes-many-db.spec.ts` ('one carrying-out at a time': three
+carry-outs, the first held, the second's delete failing); `KeyedQueue` in
+`tests/fetcher-schedule.spec.ts` ('runs tasks with one key in turn, and
+others at once', with 'keeps two queues apart: the same key on two queues
+runs at once' for the line being each queue's own). The clip lane's drain
+is held in `tests/highlights-clips-db.spec.ts` ('a KEEP of another range
+waits while the one before it is cut, and goes once it is done'), red with
+no guard; its look again is held by `in-line.spec`'s sweep, red with
+`skipIfBusy` alone.

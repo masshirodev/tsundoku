@@ -1,15 +1,36 @@
 /**
- * One run at a time, and the timers' skip beside it (doc/SENDING.md, "One at
- * a time"). The server's senders (`inLine` in `server/outbound.ts`), the
- * device's outbox (`serial` in `cache/outbox.ts`) and AniList's chain
- * (`catalogue.ts`) each make a line of their own here; the relations and
- * TMDB timers guard their tick with `skipIfBusy`.
+ * One run at a time, and the timers' skip and the clip lane's drain beside
+ * it (doc/SENDING.md, "One at a time", which names every line). Each of
+ * these makes a line of its own here:
+ *
+ * - the server's senders (`inLine` in `server/outbound.ts`);
+ * - the device's outbox (`serial` in `cache/outbox.ts`);
+ * - AniList's chain (`catalogue.ts`);
+ * - the engine client's `inLane` (`server/engine/client.ts`), keyed by the
+ *   extension;
+ * - the comics' `inTurn` (`server/archive/cache.ts`): one unpack, draw or
+ *   measure at a time;
+ * - the media jobs' `inTurn` (`server/media/turn.ts`): one episode kept,
+ *   sheet drawn or picture taken at a time in a tab;
+ * - the duplicates' `line` (`server/dupes.ts`): one carrying-out at a time;
+ * - the fetcher's `KeyedQueue` (`fetcher/schedule.ts`), one line per
+ *   service, keyed by method and URL.
+ *
+ * The relations and TMDB timers guard their tick with `skipIfBusy`, and the
+ * clip lane (`pump` in `server/highlights/clips.ts`) drains its queue with
+ * `drain`, `skipIfBusy` with a look again once its mark is clear. Two chains
+ * keep their own on purpose, since each skips some runs, which a line never
+ * does: `serial-saves.ts` (the last tap wins) and MOVE's `inTurn` (a newer
+ * pick of the same series drops a waiting one).
  *
  * It sits under `src/lib/`, not `server/`, because the outbox runs in the
  * browser and cannot import `$lib/server`. It imports nothing at all, and
- * uses only TypeScript that type stripping can erase, because the server's
- * senders load it under `node --experimental-strip-types` too (`yarn run
- * ranobe`, `yarn run links`).
+ * uses only TypeScript that type stripping can erase, because three loaders
+ * take it: Vite (the app and the web edition), Node's type stripping (the
+ * scripts, `yarn run ranobe`, `links`, `dupes` and the rest, load the server
+ * code that imports it under `node --experimental-strip-types`), and the
+ * fetcher extension's own build (`fetcher/build.ts`, typed by `tsc -p
+ * fetcher/tsconfig.json`), which knows no `$lib`.
  */
 
 /** A line: one run at a time under each key. */
@@ -29,6 +50,12 @@ export type Line = {
 	run: <T>(key: string, run: () => Promise<T>) => Promise<T>;
 	/** For specs: whether anything is in line under `key`. */
 	has: (key: string) => boolean;
+	/**
+	 * How many keys have something in line: a key counts once however many
+	 * runs wait under it, and stops counting when it is forgotten. For specs,
+	 * and for `KeyedQueue`'s `pending` (fetcher/schedule.ts).
+	 */
+	size: () => number;
 };
 
 /**
@@ -49,7 +76,8 @@ export function makeLine(): Line {
 			});
 			return mine;
 		},
-		has: (key: string) => running.has(key)
+		has: (key: string) => running.has(key),
+		size: () => running.size
 	};
 }
 
@@ -80,4 +108,40 @@ export function skipIfBusy<A extends unknown[], T>(
 			busy = false;
 		});
 	};
+}
+
+/**
+ * A drain over a queue its caller keeps: `run` empties the queue, guarded
+ * as `skipIfBusy` guards a pass, so a call made while a drain is out starts
+ * no second one and settles at once, and the drain that is out takes what
+ * was pushed, since it looks at the queue again after each item.
+ *
+ * What `skipIfBusy` alone leaves: its mark is cleared a microtask after the
+ * run's promise settles, not in the run's last step, so an item pushed in
+ * between, after the drain's last look at the queue, is skipped by its own
+ * call and left waiting until the next one. So once a run that ran has
+ * settled and the mark is clear, `more()` is asked, and if something waits
+ * the drain goes again. Only after a run that ran: asked after a skip, it
+ * would spin a microtask per call while the drain awaits a long item.
+ *
+ * The call that ran settles once the queue is empty, the looks again
+ * included. A run that throws passes its error on to that call and frees
+ * the mark, as `skipIfBusy` does, and does not look again: a throw out of a
+ * drain is a bug, and the next call drains what is left.
+ */
+export function drain(run: () => Promise<void>, more: () => boolean): () => Promise<void> {
+	// Counted, not flagged: a call made inside the run's first step is a skip
+	// of its own and must not make this one read as skipped.
+	let starts = 0;
+	const guarded = skipIfBusy(() => {
+		starts += 1;
+		return run();
+	});
+	const pump = (): Promise<void> => {
+		const before = starts;
+		const out = guarded();
+		if (starts === before) return out.then(() => undefined);
+		return out.then(() => (more() ? pump() : undefined));
+	};
+	return pump;
 }

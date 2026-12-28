@@ -10,6 +10,7 @@ import {
 import { parseWebViewStatus, webviewFailure, type WebViewStatus } from '../../webview.ts';
 import { engineAuth } from './auth.ts';
 import { publicFetch, readCapped } from '../net-guard.ts';
+import { makeLine } from '../../in-line.ts';
 
 /**
  * tsundoku calling the extension engine (doc/EXTENSION-ENGINE.md, "Running
@@ -69,17 +70,10 @@ export const handleOf = (apk: Uint8Array) => createHash('sha256').update(apk).di
 // One call at a time into each extension. The engine serialises them anyway
 // (sources keep cursors on the instance), so sending more only makes them wait
 // in its threads instead of here, where the order is ours.
-const lanes = new Map<string, Promise<unknown>>();
+const lanes = makeLine();
 
 function inLane<T>(handle: string, run: () => Promise<T>): Promise<T> {
-	const before = lanes.get(handle) ?? Promise.resolve();
-	const next = before.then(run, run);
-	const settled = next.catch(() => {});
-	lanes.set(handle, settled);
-	void settled.then(() => {
-		if (lanes.get(handle) === settled) lanes.delete(handle);
-	});
-	return next;
+	return lanes.run(handle, run);
 }
 
 const authorization = () => ({ authorization: `Bearer ${process.env.ENGINE_TOKEN ?? ''}` });

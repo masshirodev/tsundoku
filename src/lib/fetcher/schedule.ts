@@ -7,7 +7,10 @@
 //
 // Two requests in flight to the same URL with the same method would each
 // match the other's rule, and which rule's headers win is not defined. So
-// those run one after another; requests to anything else run at once.
+// those run one after another, in a line of src/lib/in-line.ts; requests to
+// anything else run at once.
+
+import { makeLine } from '../in-line.ts';
 
 export class RuleIds {
 	private readonly used = new Set<number>();
@@ -30,26 +33,16 @@ export class RuleIds {
 }
 
 export class KeyedQueue {
-	private readonly tails = new Map<string, Promise<unknown>>();
+	// The queue's own line, never the module's: two services never share keys.
+	private readonly line = makeLine();
 
 	/** Runs `task` after every earlier task with the same key has settled. */
 	run<T>(key: string, task: () => Promise<T>): Promise<T> {
-		const before = this.tails.get(key) ?? Promise.resolve();
-		const result = before.then(task, task);
-		const tail = result.then(
-			() => undefined,
-			() => undefined
-		);
-		this.tails.set(key, tail);
-		// The last task for a key removes the key, so the map holds only keys
-		// with work pending.
-		void tail.then(() => {
-			if (this.tails.get(key) === tail) this.tails.delete(key);
-		});
-		return result;
+		return this.line.run(key, task);
 	}
 
+	/** The keys with work pending: the line forgets a key once its last task settles. */
 	get pending(): number {
-		return this.tails.size;
+		return this.line.size();
 	}
 }

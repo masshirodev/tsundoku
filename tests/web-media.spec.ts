@@ -6,7 +6,9 @@
  * Then the writer both go through, and a clip cut from a kept episode the same
  * way (doc/HIGHLIGHTS.md, "Clips"): from the key frame before MARK IN, at zero,
  * its length and its room. And what a kept episode holds, read with no ffmpeg
- * (`media/holds.ts`), on files ffmpeg makes here.
+ * (`media/holds.ts`), on files ffmpeg makes here. And the turn every one of
+ * those jobs takes in a tab (`media/turn.ts`): one at a time, in the order
+ * asked, a failed one freeing the next.
  * The videos are the web suite's own (web/tests/video/), asked through a stand-in
  * that answers as web/engine-port.js does. Playing it is the browser suite's.
  */
@@ -33,6 +35,7 @@ import {
 	keyBefore
 } from '../src/lib/server/media/clip';
 import { keptCodecs } from '../src/lib/server/media/holds';
+import { inTurn } from '../src/lib/server/media/turn';
 
 const video = (name: string) => readFileSync(join(process.cwd(), 'web', 'tests', 'video', name));
 const work = mkdtempSync(join(tmpdir(), 'tsundoku-web-media-'));
@@ -581,5 +584,52 @@ describe('what a kept episode holds, read with no ffmpeg', () => {
 		expect(await keptCodecs(bytes)).toBeNull();
 		expect(await keptCodecs(made('sound.mka', ...tone, '-c:a', 'libopus'))).toBeNull();
 		expect(await keptCodecs(join(work, 'not-there.mkv'))).toBeNull();
+	});
+});
+
+describe('the media jobs’ turn', () => {
+	// The turn is the module's, one per file run: the case ends with all three
+	// settled, red or green.
+	it('runs one job at a time in the order asked, and one that fails fails alone and frees the next', async () => {
+		let open = () => {};
+		const held = new Promise<void>((r) => (open = r));
+		const started: string[] = [];
+		let running = 0;
+		let most = 0;
+		const job =
+			<T>(name: string, body: () => Promise<T>) =>
+			() => {
+				started.push(name);
+				most = Math.max(most, ++running);
+				return body().finally(() => void running--);
+			};
+		const first = inTurn(
+			job('first', async () => {
+				await held;
+				return 'first';
+			})
+		);
+		const second = inTurn(
+			job('second', async () => {
+				throw new Error('the second failed');
+			})
+		);
+		const third = inTurn(job('third', async () => 'third'));
+		const all = Promise.allSettled([first, second, third]);
+		try {
+			for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+			// Held: the two behind it have not started, turns of the loop later.
+			expect(started).toEqual(['first']);
+		} finally {
+			open();
+			await all;
+		}
+		expect(await all).toEqual([
+			{ status: 'fulfilled', value: 'first' },
+			{ status: 'rejected', reason: new Error('the second failed') },
+			{ status: 'fulfilled', value: 'third' }
+		]);
+		expect(started).toEqual(['first', 'second', 'third']);
+		expect(most).toBe(1);
 	});
 });

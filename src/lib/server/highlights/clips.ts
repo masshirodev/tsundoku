@@ -23,6 +23,7 @@ import { foundNoRoom, roomFor } from '../engine/lane.ts';
 import { drawsFrames, edition, runsFfmpeg } from '../edition.ts';
 import { forgetEncoders, listedEncoders } from '../encoders.ts';
 import { inTurn } from '../media/turn.ts';
+import { drain } from '../../in-line.ts';
 import { fits } from '../../web/room.ts';
 import { iso3, progressSeconds, sidecarsOf, subtitleSidecar } from '../../library/anime-files.ts';
 import { isPlaylist } from '../../library/streams.ts';
@@ -90,7 +91,6 @@ type Job = ClipJob & {
 
 const jobs = new Map<string, Job>();
 const queue: Job[] = [];
-let busy = false;
 let swept = false;
 
 export class ClipError extends Error {
@@ -1268,16 +1268,15 @@ async function runJob(job: Job): Promise<void> {
 	}
 }
 
-async function pump(): Promise<void> {
-	if (busy) return;
-	busy = true;
-	try {
+// One drain at a time, which looks again once it is done, so a KEEP pushed
+// as the last job ended is never left waiting for the next one.
+const pump = drain(
+	async () => {
 		for (let next = queue.shift(); next; next = queue.shift())
 			if (!next.dropped) await runJob(next);
-	} finally {
-		busy = false;
-	}
-}
+	},
+	() => queue.length > 0
+);
 
 function forgetOld(now: number): void {
 	for (const [id, j] of jobs)

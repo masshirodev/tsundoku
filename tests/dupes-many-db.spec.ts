@@ -4,13 +4,18 @@ vi.mock('$lib/server/covers', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/server/covers')>()),
 	refreshCovers: vi.fn(async () => ({ made: 0, kept: 0, none: 0, failed: 0 }))
 }));
-/** A delete that waits for the test, or fails as a disk does. */
-const disk = vi.hoisted(() => ({ hold: null as Promise<void> | null, bad: new Set<number>() }));
+/** A delete that waits for the test, or fails as a disk does, and the series each was asked for. */
+const disk = vi.hoisted(() => ({
+	hold: null as Promise<void> | null,
+	bad: new Set<number>(),
+	asked: [] as number[][]
+}));
 vi.mock('$lib/server/delete', async (importOriginal) => {
 	const real = await importOriginal<typeof import('$lib/server/delete')>();
 	return {
 		...real,
 		deleteSeries: async (ids: number[], ...rest: [boolean, number]) => {
+			disk.asked.push(ids);
 			await disk.hold;
 			if (ids.some((id) => disk.bad.has(id))) throw new Error('permission denied');
 			return real.deleteSeries(ids, ...rest);
@@ -77,6 +82,7 @@ beforeEach(async () => {
 	await applyPending();
 	await settled();
 	moveSeen();
+	disk.asked.length = 0;
 	for (const t of ['dupe_decisions', 'dupe_pairs', 'entries', 'series'])
 		db.prepare(`DELETE FROM ${t}`).run();
 });
@@ -309,5 +315,55 @@ describe('the move', () => {
 		await settleWaiting();
 		expect(there(b)).toBe(false);
 		expect(moveNow(true)).toBeNull();
+	});
+});
+
+describe('one carrying-out at a time', () => {
+	it('a carry-out asked while one is out waits for it, and one that fails frees the next', async () => {
+		const [a, b] = twins('One');
+		const [c, d] = twins('Two');
+		const [e, f] = twins('Three');
+		await decide(`${a},${b}`, 'keep', a, true);
+		let go = () => {};
+		disk.hold = new Promise((resolve) => (go = resolve));
+		disk.bad.add(seriesOf.get(d)!);
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const turns = async () => {
+			for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+		};
+		const wait = db.prepare(
+			`INSERT INTO dupe_decisions (pair, decision, keep, moves, at) VALUES (?, 'keep', ?, 0, 1)`
+		);
+		// Each asked a few turns after the one before, never in the same turn:
+		// vitest hands the module itself, not this file's stand-in, to all but
+		// the first of several dynamic imports made at once (dupes.ts'
+		// `deleting()`), so carry-outs started together would miss the hold.
+		const one = applyPending();
+		let two: ReturnType<typeof applyPending> | undefined;
+		let three: ReturnType<typeof applyPending> | undefined;
+		try {
+			await vi.waitFor(() => expect(disk.asked).toHaveLength(1));
+			// Written straight in: `decide` would itself wait behind the one held.
+			wait.run(`${c},${d}`, c);
+			two = applyPending();
+			await turns();
+			wait.run(`${e},${f}`, e);
+			three = applyPending();
+			// Turns enough for both to reach their deletes, were they not in line.
+			await turns();
+			expect(disk.asked).toEqual([[seriesOf.get(b)]]);
+		} finally {
+			go();
+			await Promise.allSettled([one, two, three]);
+		}
+		expect(await one).toEqual({ applied: 1, refused: [], failed: [] });
+		expect(await two).toEqual({
+			applied: 0,
+			refused: [],
+			failed: [{ pair: `${c},${d}`, decision: 'keep', error: 'permission denied' }]
+		});
+		expect(await three).toEqual({ applied: 1, refused: [], failed: [] });
+		expect(disk.asked).toEqual([[seriesOf.get(b)], [seriesOf.get(d)], [seriesOf.get(f)]]);
+		expect([a, b, c, d, e, f].map(there)).toEqual([true, false, true, true, true, false]);
 	});
 });
