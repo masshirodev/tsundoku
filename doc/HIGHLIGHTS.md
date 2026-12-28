@@ -807,7 +807,9 @@ made is lost to a restart without a word: the owner marks it again.
   skips a segment it can't get and exits 0: its warning is read, and a file
   shorter than its segments add up to is a hole. A range ending past the last
   segment is the clip that exists, and `clip_out` says where it ended; a range
-  wholly past the stream makes nothing.
+  wholly past the stream makes nothing. The job keeps the MARK OUT asked until
+  its row is written (`Made.end` carries where the stream ended), so a clip
+  that fails after its fetch shows, and TRY AGAIN asks, the range asked.
 - **Why it wasn't made**: THE STREAM STOPPED ANSWERING AT m:ss, THE WORKSTATION
   ISN'T ANSWERING (the engine down, or a KEEP nobody answered), NO ROOM ON THE
   DISK, and two the handoff doesn't name: THE FILE COULDN'T BE READ (a local file
@@ -884,6 +886,13 @@ jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
   band's `CLIP KEPT · 0:07 · … · 0:12–0:20` and the length all agree with the
   file. A KEEP of the same range again is the clip already kept: the lane
   finds the key frame first and asks for a row from it (`keptFromKey`).
+- **The job keeps MARK IN and MARK OUT as asked until its row is written.**
+  The key frame and the clip's real end ride in `Made` and reach the job beside
+  each other once the row is in (`runJob`). A MARK OUT past the episode's end
+  is cut at the end, and the row's `clip_out` is the episode's length; a clip
+  that fails after the cut (the row refused, the series gone) still shows the
+  range asked, TRY AGAIN posts it, and a new KEEP of it replaces the failure.
+  The sidecars are cut to the clip's real end, not to the MARK OUT asked.
 - **Measured** (mediabunny 1.66.7, Node, Chromium 153 and Firefox 155, on the
   web suite's MP4 and HLS kept as a tab keeps them): trimmed from the key
   frame's own timestamp, with no shift (`shiftTolerance: 0`) and the `shrink`
@@ -1123,7 +1132,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/highlights-clips-tab-db.spec.ts`: the lane in a tab, with ffmpeg
   pointed at nothing: the cut from the key frame and the row's `clip_in`,
   facts and quality, the sidecars cut from the key frame and named from the
-  copy, the still where frames are drawn, the same range twice, NO ROOM before
+  copy, a MARK OUT past the episode's end that fails after the cut (the job
+  keeps the range asked, the next ask replaces it, the row's `clip_out` is the
+  episode's end, a sidecar's cue past it is left out), the still where frames
+  are drawn, the same range twice, NO ROOM before
   a byte, the sweep keeping a row's sidecars, a delete taking them, and the
   refusals of a stream (409) and of THIS PHONE (501).
 - `tests/web-media.spec.ts`: the writer a tab's MKV goes through, and the

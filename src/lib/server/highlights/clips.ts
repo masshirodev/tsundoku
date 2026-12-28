@@ -780,7 +780,8 @@ async function fetchPart(
 async function subtitleParts(
 	job: Job,
 	tracks: { lang: string; src: string }[],
-	stem: string
+	stem: string,
+	to: number
 ): Promise<{ path: string; lang: string }[]> {
 	const { port, secret } = await loopback();
 	const out: { path: string; lang: string }[] = [];
@@ -791,7 +792,7 @@ async function subtitleParts(
 			});
 			if (!r.ok) continue;
 			const path = `${stem}.${i}.vtt.part`;
-			writeFileSync(path, toVtt(cutCues(parseVtt(await r.text()), job.from, job.to)));
+			writeFileSync(path, toVtt(cutCues(parseVtt(await r.text()), job.from, to)));
 			out.push({ path, lang: t.lang });
 		} catch {
 			// A track that wouldn't come is left out; the clip still is.
@@ -882,6 +883,12 @@ type Made = {
 	still: { path: string; ext: 'webp' | 'png' } | null;
 	/** The clip's first second in the episode: MARK IN, or the key frame a copy starts on. */
 	start: number;
+	/**
+	 * Its last: MARK OUT, or where the episode or the stream ended before it. The
+	 * job keeps the range asked until the row is written (`runJob`), so a failure
+	 * after the cut shows, and TRY AGAIN posts, what was asked.
+	 */
+	end: number;
 	facts: { width: number | null; height: number | null };
 	quality: string;
 	/** Sidecars beside the copy, in the order kept: a tab's subtitles (`subtitleSidecar`). */
@@ -901,8 +908,10 @@ const cut = (job: Job, area: ReturnType<typeof highlightsArea>): Promise<Made> =
  * A tab's clip, with no ffmpeg (src/lib/server/media/clip.ts): the packets
  * copied from the key frame at or before MARK IN, in the media jobs' turn. The
  * kept episode only: a stream is cut where ffmpeg runs (`clipReason`). Its
- * subtitles are the episode's sidecars, cut from the clip's real start, and its
- * still the clip's first frame, where the worker can draw one (`drawsFrames`).
+ * subtitles are the episode's sidecars, cut from the clip's real start to its
+ * real end, and its still the clip's first frame, where the worker can draw one
+ * (`drawsFrames`). A MARK OUT past the episode's end is its end in `Made`, and
+ * reaches the job only with the row.
  */
 async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Promise<Made> {
 	const file = episodeFile(job.entryId);
@@ -914,6 +923,7 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 		clip: join(area.clips, names[0]),
 		still: null,
 		start: job.from,
+		end: job.to,
 		facts: { width: null, height: null },
 		quality: '',
 		subs: []
@@ -937,13 +947,13 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 				progress: (done) => (job.percent = Math.min(99, Math.round(done * 100)))
 			});
 			made.start = got.start;
-			job.to = got.end;
+			made.end = got.end;
 			made.facts = { width: got.width, height: got.height };
 			made.quality = `mkv ${got.codec ?? 'video'} · copied`;
 			if (job.dropped) return;
 			if (drawsFrames(edition())) made.still = await stillOf(made.clip, stillPart);
 		});
-		if (!job.dropped) made.subs = cutSidecars(file, made.start, job.to, area.clips, tag);
+		if (!job.dropped) made.subs = cutSidecars(file, made.start, made.end, area.clips, tag);
 		return made;
 	} catch (e) {
 		for (const f of [...partsOf(made), stillPart]) rmSync(f, { force: true });
@@ -1004,6 +1014,9 @@ async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>):
 	const still = join(area.stills, `${tag}.webp.part`);
 	const fetched: string[] = [];
 	const length = job.to - job.from;
+	// Where the clip ends: MARK OUT, or the stream's end before it. The job keeps the
+	// MARK OUT asked until its row is written (`Made.end`).
+	let to = job.to;
 	let subs: { path: string; lang: string }[] = [];
 	const clean = () => {
 		for (const f of [...fetched, ...subs.map((s) => s.path)]) rmSync(f, { force: true });
@@ -1048,11 +1061,11 @@ async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>):
 			job.streamed = true;
 			const got = await fetchPart(job, join(area.clips, tag), fetched);
 			// The stream ended before the out point: what there was is the clip.
-			job.to = Math.min(job.to, got.end);
-			if (job.to - job.from < 0.5) throw new Failed('stream', got.end);
-			subs = await subtitleParts(job, got.subtitles, join(area.clips, tag));
+			to = Math.min(job.to, got.end);
+			if (to - job.from < 0.5) throw new Failed('stream', got.end);
+			subs = await subtitleParts(job, got.subtitles, join(area.clips, tag), to);
 			// Each input seeks by its own start, so the tracks line up with the picture.
-			const span = job.to - job.from;
+			const span = to - job.from;
 			const firstSub = 1 + got.audio.length;
 			args = [
 				'-ss',
@@ -1096,7 +1109,7 @@ async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>):
 		}
 		job.step = 'cutting';
 		job.percent = 0;
-		const span = job.to - job.from;
+		const span = to - job.from;
 		await ranFfmpeg(
 			[
 				'-nostdin',
@@ -1137,6 +1150,7 @@ async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>):
 			clip,
 			still: { path: still, ext: 'webp' },
 			start: job.from,
+			end: to,
 			facts: { width: f.width, height: f.height },
 			quality: await clipQuality(),
 			subs: []
@@ -1176,7 +1190,7 @@ function writeRow(
 						snap.number,
 						snap.season,
 						made.start,
-						job.to,
+						made.end,
 						snap.series_title,
 						snap.series_kind,
 						snap.label,
@@ -1250,8 +1264,10 @@ async function runJob(job: Job): Promise<void> {
 			return;
 		}
 		job.highlightId = writeRow(job, made, area, db, Date.now());
-		// The job says what the row does: a tab's clip starts on its key frame.
+		// The job says what the row does once there is one, and not before: a tab's
+		// clip starts on its key frame, and a clip ends where its episode or stream did.
 		job.from = made.start;
+		job.to = made.end;
 		job.step = 'made';
 		job.percent = 100;
 	} catch (e) {

@@ -165,6 +165,14 @@ async function readBack(path: string) {
 	return out;
 }
 
+/** A file's length as mediabunny reads it, the way the cut does. */
+async function lengthOf(path: string) {
+	const input = new Input({ source: new BufferSource(readFileSync(path)), formats: ALL_FORMATS });
+	const seconds = await input.computeDuration();
+	input.dispose();
+	return seconds;
+}
+
 describe('a kept episode, in a tab', () => {
 	it('is cut from the key frame before MARK IN, with no ffmpeg, and the row says so', async () => {
 		const asked = ask(13.3, 21.7);
@@ -234,6 +242,50 @@ describe('a kept episode, in a tab', () => {
 		expect(again).toMatchObject({ step: 'made', highlightId: first.highlightId });
 		expect(again.from).toBeCloseTo(12.007, 3);
 		expect(rowCount()).toBe(1);
+	});
+
+	it('a MARK OUT past the episode’s end that fails after the cut keeps the range asked, and the next ask replaces it', async () => {
+		const length = await lengthOf(episode);
+		// A sidecar of the case's own, with a cue past the episode's end: the clip's
+		// subtitles stop where its picture does, not at the MARK OUT asked.
+		const fr = join(folder, 'Show - S01E07.fr.vtt');
+		writeFileSync(
+			fr,
+			'WEBVTT\n\n00:00:55.000 --> 00:00:59.000\nfr inside\n\n00:01:02.000 --> 00:01:10.000\nfr past the end\n'
+		);
+		try {
+			// The row is refused after the cut, so the job fails with its clamped end in hand.
+			db().exec(
+				`CREATE TEMP TRIGGER refuse_row BEFORE INSERT ON highlights BEGIN SELECT RAISE(ABORT, 'refused'); END`
+			);
+			let failed;
+			try {
+				failed = await finished(ask(50, 75).id);
+			} finally {
+				db().exec(`DROP TRIGGER IF EXISTS refuse_row`);
+			}
+			// TRY AGAIN posts what the job says: the range asked, not the one cut.
+			expect(failed).toMatchObject({ step: 'failed', why: 'file', from: 50, to: 75 });
+			expect(failed.highlightId).toBeNull();
+			expect(rowCount()).toBe(0);
+			expect(partsLeft()).toEqual([]);
+			expect(inFolder('clips')).toEqual([]);
+
+			const made = await finished(ask(50, 75).id);
+			// The new ask of the same range replaced the failure.
+			expect(clips.clipJobs(true).map((j) => j.id)).toEqual([made.id]);
+			expect(made.step).toBe('made');
+			const r = row(made.highlightId!);
+			expect(r.clip_in).toBeCloseTo(48.007, 3);
+			expect(r.clip_out).toBeCloseTo(length, 3);
+			// Once the row is written, the job says what it does.
+			expect(made.to).toBe(r.clip_out);
+			const sub = readFileSync(join(area, 'clips', `${made.highlightId}.fr.vtt`), 'utf8');
+			expect(sub).toContain('fr inside');
+			expect(sub).not.toContain('fr past the end');
+		} finally {
+			rmSync(fr, { force: true });
+		}
 	});
 
 	it('says NO ROOM before a byte where the browser’s storage would not hold twice the clip', async () => {
