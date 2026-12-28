@@ -1,4 +1,4 @@
-import { type Page, type Request, type Route } from '@playwright/test';
+import { type BrowserContext, type Page, type Request, type Route } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -1514,6 +1514,209 @@ test.describe('a tile save that fails draws its value unsaved', () => {
 		await expect(rate).not.toHaveClass(/unsaved/);
 		await expect(bars).toHaveAttribute('aria-label', 'Unrated');
 		await done();
+	});
+});
+
+/**
+ * The tile's FAV and rating while the workstation is out of reach
+ * (doc/LIBRARY.md, "On the tile"; doc/OFFLINE.md, "Saves on
+ * it"): drawn as ever, and a tap waits on the device, on the outbox, until
+ * the workstation answers. Each case is a fresh context, so reveal is off:
+ * under reveal nothing waits. Each leaves the device online with nothing
+ * waiting, since an item left behind is sent by the next case's page onto the
+ * shared database.
+ */
+test.describe('a tile tap while the workstation is out waits on the device', () => {
+	const tileOf = (page: Page) => page.locator('.grid .tile', { hasText: TITLE });
+	const alerts = (page: Page) => page.locator('[role="alert"]');
+	const stored = () => {
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		try {
+			return db.prepare('SELECT favourite, rating FROM series WHERE title = ?').get(TITLE) as {
+				favourite: number;
+				rating: number;
+			};
+		} finally {
+			db.close();
+		}
+	};
+	const idOf = () => {
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		try {
+			return (db.prepare('SELECT id FROM series WHERE title = ?').get(TITLE) as { id: number }).id;
+		} finally {
+			db.close();
+		}
+	};
+	/**
+	 * What waits on the device to be sent, by key, with its form's fields: the
+	 * outbox's database (`tsundoku.highlights-queue`, store `items`), read at its
+	 * own version, 2. Never made or upgraded here: a device that has none yet
+	 * reads as nothing waiting.
+	 */
+	const waiting = (page: Page) =>
+		page.evaluate(
+			() =>
+				new Promise<Record<string, Record<string, string>>>((ok, no) => {
+					const r = indexedDB.open('tsundoku.highlights-queue', 2);
+					r.onupgradeneeded = () => r.transaction!.abort();
+					r.onerror = (e) => {
+						e.preventDefault();
+						ok({});
+					};
+					r.onsuccess = () => {
+						const db = r.result;
+						if (!db.objectStoreNames.contains('items')) {
+							db.close();
+							return ok({});
+						}
+						const q = db.transaction('items').objectStore('items').getAll();
+						q.onsuccess = () => {
+							db.close();
+							const items = q.result as {
+								key: string;
+								refused?: string | null;
+								body?: Record<string, string>;
+							}[];
+							ok(
+								Object.fromEntries(
+									items
+										.filter((i) => i.key.startsWith('save:') && !i.refused)
+										.map((i) => [i.key, i.body ?? {}])
+								)
+							);
+						};
+						q.onerror = () => {
+							db.close();
+							no(q.error);
+						};
+					};
+				})
+		);
+	/** Every POST of the library's `?/<action>` from now on, by its form's fields. */
+	function postsOf(page: Page, action: 'favourite' | 'rate') {
+		const sent: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (r.method() === 'POST' && u.pathname === '/' && u.search === `?/${action}`)
+				sent.push(r.postData() ?? '');
+		});
+		return sent;
+	}
+	/** The library loaded online, then the device offline, and the page knows it. */
+	async function goOffline(page: Page, context: BrowserContext) {
+		await page.goto('/?sort=title');
+		await expect(tileOf(page).getByRole('button', { name: 'Favourite' })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		expect(stored()).toEqual({ favourite: 0, rating: 0 });
+		await context.setOffline(true);
+		await expect(page.getByText('CACHED STILL OPENS')).toBeVisible();
+	}
+	/** Online again with nothing waiting, and the seed's values, whatever a red left behind. */
+	async function settle(page: Page, context: BrowserContext) {
+		await context.setOffline(false);
+		await expect.poll(() => waiting(page), { timeout: 30_000 }).toEqual({});
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { timeout: 30_000 });
+		try {
+			db.prepare('UPDATE series SET favourite = 0, rating = 0 WHERE title = ?').run(TITLE);
+		} finally {
+			db.close();
+		}
+	}
+
+	test('FAV and a rating wait on the device, drawn dashed, and are sent when the workstation answers', async ({
+		page,
+		context
+	}) => {
+		const id = idOf();
+		const tile = tileOf(page);
+		const fav = tile.getByRole('button', { name: 'Favourite' });
+		const rate = tile.getByRole('button', { name: /^Rate, / });
+		const bars = rate.getByRole('img');
+		try {
+			await goOffline(page, context);
+			await fav.click({ timeout: 5_000 });
+			await expect(fav).toHaveAttribute('aria-pressed', 'true');
+			await rate.click({ timeout: 5_000 });
+			await tile.getByRole('button', { name: 'Rate 6 of 10' }).click();
+			await expect(bars).toHaveAttribute('aria-label', 'Rated 6 of 10');
+
+			// Each waits on the device, not on the workstation, drawn dashed with its band.
+			await expect
+				.poll(() => waiting(page))
+				.toEqual({
+					[`save:fav:${id}`]: { id: String(id), on: '1' },
+					[`save:rating:${id}`]: { id: String(id), rating: '6' }
+				});
+			expect(stored()).toEqual({ favourite: 0, rating: 0 });
+			await expect(alerts(page)).toHaveCount(2);
+			for (const a of await alerts(page).all())
+				await expect(a).toContainText('WAITS ON THIS DEVICE');
+			await expect(fav).toHaveClass(/unsaved/);
+			await expect(rate).toHaveClass(/unsaved/);
+			expect(await fav.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+
+			// The workstation answers: both are sent, and the tile draws what is stored.
+			await context.setOffline(false);
+			await expect.poll(stored, { timeout: 30_000 }).toEqual({ favourite: 1, rating: 6 });
+			await expect(alerts(page)).toHaveCount(0);
+			await expect.poll(() => waiting(page)).toEqual({});
+			await expect(fav).not.toHaveClass(/unsaved/);
+			await expect(rate).not.toHaveClass(/unsaved/);
+			await expect(fav).toHaveAttribute('aria-pressed', 'true');
+			await expect(bars).toHaveAttribute('aria-label', 'Rated 6 of 10');
+
+			// Put back as the seed has it, online.
+			await fav.click();
+			await expect(fav).toHaveAttribute('aria-pressed', 'false');
+			await rate.click();
+			await tile.locator('.picker').getByRole('button', { name: 'Unrated' }).click();
+			await expect.poll(stored).toEqual({ favourite: 0, rating: 0 });
+			await page.reload();
+			await expect(fav).toHaveAttribute('aria-pressed', 'false');
+			await expect(bars).toHaveAttribute('aria-label', 'Unrated');
+		} finally {
+			await settle(page, context);
+		}
+	});
+
+	test('PUT BACK on a waiting rating takes it off the device, and nothing is sent when it answers', async ({
+		page,
+		context
+	}) => {
+		const id = idOf();
+		const tile = tileOf(page);
+		const rate = tile.getByRole('button', { name: /^Rate, / });
+		const bars = rate.getByRole('img');
+		try {
+			await goOffline(page, context);
+			await rate.click({ timeout: 5_000 });
+			await tile.getByRole('button', { name: 'Rate 6 of 10' }).click();
+			await expect(alerts(page)).toContainText('WAITS ON THIS DEVICE');
+			await expect
+				.poll(() => waiting(page))
+				.toEqual({ [`save:rating:${id}`]: { id: String(id), rating: '6' } });
+
+			await alerts(page).getByRole('button', { name: 'PUT BACK 0' }).click();
+			await expect(alerts(page)).toHaveCount(0);
+			await expect.poll(() => waiting(page)).toEqual({});
+			await expect(bars).toHaveAttribute('aria-label', 'Unrated');
+			await expect(rate).not.toHaveClass(/unsaved/);
+
+			// Online again: the page knows (the banner goes), and over a while
+			// nothing is sent and nothing is stored.
+			const sent = postsOf(page, 'rate');
+			await context.setOffline(false);
+			await expect(page.getByText('CACHED STILL OPENS')).toHaveCount(0);
+			await page.waitForTimeout(3_000);
+			expect(sent).toEqual([]);
+			expect(stored()).toEqual({ favourite: 0, rating: 0 });
+			await expect(bars).toHaveAttribute('aria-label', 'Unrated');
+		} finally {
+			await settle(page, context);
+		}
 	});
 });
 

@@ -2943,8 +2943,8 @@
 							meta={focusMeta(s)}
 							onpress={() => press(s)}
 							onlongpress={() => (selecting ? toggle(s.id) : (sheetId = s.id))}
-							onfavourite={isOffline ? undefined : (on) => favourite(s.id, on)}
-							onrate={isOffline ? undefined : (r) => rate(s.id, r)}
+							onfavourite={(on) => favourite(s.id, on)}
+							onrate={(r) => rate(s.id, r)}
 						/>
 					{/if}
 				{/each}

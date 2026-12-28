@@ -124,9 +124,12 @@ Neither opens the series. Both show the change at once and save behind it;
 they use the same `favourite` and `rate` actions as the sheet. A write that
 fails keeps the tapped value, drawn dashed, with the app's failure band
 offering PUT BACK and RETRY (below, and [`WAITING.md`](WAITING.md), "Writes
-that fail"). They're gone while selecting (every tap is a pick then) and while
-the device knows the workstation is out of reach (`offline.serverOut`); a tap
-whose save then gets no answer waits on the device (below). `CoverTile` takes them as `onfavourite` and
+that fail"). They're gone only while selecting (every tap is a pick then).
+While the device knows the workstation is out of reach (`offline.serverOut`)
+they stay, on a dimmed tile too, and a tap waits on the device and is sent
+when the workstation answers, as a tap whose save gets no answer does while
+the device thinks it can reach it (below). In a tab and on THIS PHONE the
+server is never out of reach, so nothing there changes. `CoverTile` takes them as `onfavourite` and
 `onrate`; without those it draws the plain badge and bars, and a value a failed
 tap left behind wears the same dashed mark there: the FAV corner (with the
 ghost ☆ for a failed UNFAV, which has no badge to carry it) and the bars. The
@@ -338,8 +341,9 @@ are 59 px (`VOL · 2`) and 66 px (`VOL · 10`, `SEAS · 2`). Measured by
 Where it still meets, see "Limits". A TV WebView too old for container queries
 draws the long words.
 
-- **FAV sits on the face**, at its top-right corner, not the stack's: editable,
-  offline (where it is drawn inside the cover) and in SELECT alike.
+- **FAV sits on the face**, at its top-right corner, not the stack's: editable
+  (offline too, where it stays the control) and in SELECT (where it is drawn
+  inside the cover) alike.
 - **SELECT** rings the face only and keeps the stack outside it. Every bulk
   action applies to the group whole, as to any tile. The tick is drawn over the
   badge (z-index 3 to its 2), and the unselected box is opaque so the badge
