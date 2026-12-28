@@ -5,14 +5,19 @@
  * has one row per spec file, or per group of files that share a reason. Its
  * "Runs on" column is Playwright's own answer: `playwright test --list`
  * resolves every project's testMatch and testIgnore, so a file that moves
- * projects moves here too. The "Why" column is written by hand and kept.
+ * projects moves here too. The "Why" column is kept, but for a row still in
+ * this command's own words (below).
  *
  *   node --experimental-strip-types scripts/e2e-table.ts          # write
  *   node --experimental-strip-types scripts/e2e-table.ts --check  # fail if stale
  *
  * Writing adds a row for a file the table lacks (its "Why" taken from the
  * file's header comment, to be rewritten by whoever reads it), drops a file
- * that is gone, and recomputes every "Runs on". `--check` is what
+ * that is gone, and recomputes every "Runs on". A one-file row whose "Why" is
+ * word for word a header its file has had at some commit HEAD reaches is the
+ * command's own text, so it takes the header the file has now, and the write
+ * names each such row; a "Why" a person rewrote, and a row of several files,
+ * are kept (`rebuild`, `pastHeaders`). `--check` reads no "Why". It is what
  * `tests/e2e-table.spec.ts` runs, so the unit suite fails while a spec file is
  * missing from the table or a row names the wrong projects.
  *
@@ -284,10 +289,12 @@ export function readRows(doc: string): Row[] {
 		});
 }
 
-/** The first sentence or two of a spec's header comment: a starting point for its "Why". */
-export function headerOf(file: string): string {
-	const path = join(ROOT, 'tests', file);
-	const src = existsSync(path) ? readFileSync(path, 'utf8') : '';
+/**
+ * The first sentence of a spec's header comment, from the file's text: the
+ * starting point for its "Why". Bars are escaped as the table writes them, so
+ * the result compares with a row's Why as `readRows` gives it.
+ */
+export function headerText(src: string): string {
 	const head = src.slice(0, src.search(/^(test|test\.describe)\(/m) >>> 0);
 	const block = /\/\*\*([\s\S]*?)\*\//.exec(head)?.[1] ?? '';
 	const text = block
@@ -302,17 +309,148 @@ export function headerOf(file: string): string {
 	return (sentence || 'No header comment: say what this file covers.').replace(/\|/g, '\\|');
 }
 
-/** The table as it should be: the rows kept, files gone dropped, files new added, "Runs on" recomputed. */
-export function rebuild(rows: Row[], files: Map<string, Set<string>>): Row[] {
+/** A spec's header as the file has it now (`headerText` of `tests/<file>`). */
+export function headerOf(file: string): string {
+	const path = join(ROOT, 'tests', file);
+	return headerText(existsSync(path) ? readFileSync(path, 'utf8') : '');
+}
+
+/** An all-zero object name: the side of a change where the file does not exist. */
+const NO_BLOB = /^0+$/;
+
+/**
+ * The blobs `git log --raw -z` names for each file, by base name: every
+ * version some listed commit gave it. A deletion's all-zero name is no version.
+ */
+export function blobsByFile(raw: string): Map<string, Set<string>> {
+	const out = new Map<string, Set<string>>();
+	const parts = raw.split('\0');
+	for (let i = 0; i + 1 < parts.length; i++) {
+		// `:<old mode> <new mode> <old blob> <new blob> <status>`, then the path.
+		const meta = /^\s*:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [A-Z]\d*$/.exec(parts[i]);
+		if (!meta) continue;
+		const path = parts[++i];
+		if (NO_BLOB.test(meta[1])) continue;
+		const name = path.replace(/^.*\//, '');
+		if (!out.has(name)) out.set(name, new Set());
+		out.get(name)!.add(meta[1]);
+	}
+	return out;
+}
+
+/**
+ * `git cat-file --batch`'s answer, as each blob's text. Each object's size is
+ * in bytes and headers hold `·`, `→` and `—`, so the answer is cut as bytes and
+ * each blob decoded on its own: cutting decoded text by a byte count tears
+ * every blob after the first one that is not ASCII. A name the repository does
+ * not hold (`<name> missing`) gives nothing.
+ */
+export function batchBlobs(out: Buffer): string[] {
+	const texts: string[] = [];
+	let at = 0;
+	while (at < out.length) {
+		const eol = out.indexOf(0x0a, at);
+		if (eol < 0) break;
+		const line = out.subarray(at, eol).toString('utf8');
+		at = eol + 1;
+		const found = /^\S+ (\S+) (\d+)$/.exec(line);
+		if (!found) continue; // `<name> missing`, or anything else that holds no object
+		const size = Number(found[2]);
+		if (found[1] === 'blob') texts.push(out.subarray(at, at + size).toString('utf8'));
+		at += size + 1; // the object, then its newline
+	}
+	return texts;
+}
+
+/**
+ * Every header each file has had at a commit HEAD reaches, by base name, as
+ * `headerText` reads it: the texts this command may have written into a row.
+ *
+ * One `git log` names every version of the files: `--full-history` walks both
+ * sides of each merge, `-m` lists a merge's own changes too (so a version made
+ * only by a merge's resolution counts), and `--no-renames` keeps a rename from
+ * standing in for a version (a renamed file's row is a new row anyway). Then
+ * one `git cat-file --batch` a file reads its versions, so no single answer
+ * holds the whole history; the limit is room for one file's versions. Any
+ * failure (no git, no repository, a shallow clone's missing objects) answers
+ * fewer headers, never an error, and fewer headers keep more rows as written.
+ */
+export function pastHeaders(files: string[], root = ROOT): Map<string, Set<string>> {
+	const out = new Map<string, Set<string>>();
+	if (files.length === 0) return out;
+	const git = (args: string[], input?: string) =>
+		execFileSync('git', ['--literal-pathspecs', ...args], {
+			cwd: root,
+			input,
+			maxBuffer: 1024 * 1024 * 1024,
+			stdio: ['pipe', 'pipe', 'ignore']
+		});
+	try {
+		const raw = git([
+			'log',
+			'--full-history',
+			'-m',
+			'--no-renames',
+			'--raw',
+			'--no-abbrev',
+			'-z',
+			'--format=',
+			'HEAD',
+			'--',
+			...files.map((f) => `tests/${f}`)
+		]).toString('utf8');
+		for (const [file, blobs] of blobsByFile(raw)) {
+			if (!files.includes(file)) continue;
+			const texts = batchBlobs(git(['cat-file', '--batch'], [...blobs].join('\n') + '\n'));
+			out.set(file, new Set(texts.map(headerText)));
+		}
+	} catch {
+		// Fewer past headers keep more rows: nothing here may stop the table.
+	}
+	return out;
+}
+
+/**
+ * The table as it should be: files gone dropped, files new added, and every
+ * row's Why kept, but one. A one-file row whose Why is word for word a header
+ * its file has had (`past`) is this command's own text, not a person's, so it
+ * takes the header the file has now. A row of several files speaks for the
+ * group and is always kept. `past` is asked once, for the one-file rows whose
+ * Why is not the header now.
+ */
+export function rebuild(
+	rows: Row[],
+	files: Map<string, Set<string>>,
+	header: (file: string) => string = headerOf,
+	past: (files: string[]) => Map<string, Set<string>> = pastHeaders
+): Row[] {
+	// One file as the table has it: a group that lost all but one file still
+	// speaks for the group, so it is never refreshed either.
+	const single = new Set(rows.filter((r) => r.files.length === 1 && files.has(r.files[0])));
+	const now = new Map([...single].map((r) => [r.files[0], header(r.files[0])]));
+	const asked = [...single].filter((r) => r.why !== now.get(r.files[0])).map((r) => r.files[0]);
+	const had = asked.length ? past(asked) : new Map<string, Set<string>>();
 	const kept = rows
-		.map((r) => ({ ...r, files: r.files.filter((f) => files.has(f)) }))
+		.map((r) =>
+			single.has(r) && had.get(r.files[0])?.has(r.why)
+				? { ...r, why: now.get(r.files[0])! }
+				: { ...r, files: r.files.filter((f) => files.has(f)) }
+		)
 		.filter((r) => r.files.length > 0);
 	const listed = new Set(kept.flatMap((r) => r.files));
 	const added = [...files.keys()]
 		.filter((f) => !listed.has(f))
 		.sort()
-		.map((f) => ({ files: [f], why: headerOf(f) }));
+		.map((f) => ({ files: [f], why: header(f) }));
 	return [...kept, ...added];
+}
+
+/** The files whose one-file row `rebuild` gave a new Why, in the table's order: the rows to read. */
+export function refreshedFiles(before: Row[], after: Row[]): string[] {
+	const was = new Map(before.filter((r) => r.files.length === 1).map((r) => [r.files[0], r.why]));
+	return after
+		.filter((r) => r.files.length === 1 && was.has(r.files[0]) && was.get(r.files[0]) !== r.why)
+		.map((r) => r.files[0]);
 }
 
 export function render(rows: Row[], files: Map<string, Set<string>>): string {
@@ -373,7 +511,9 @@ if (import.meta.main) {
 			`doc/TESTING.md's e2e table lists all ${files.size} spec files; ${use.using.length} of ${use.using.length + use.not.length} e2e files take the fixtures' test.`
 		);
 	} else {
-		const table = render(rebuild(readRows(doc), files), files);
+		const before = readRows(doc);
+		const rows = rebuild(before, files);
+		const table = render(rows, files);
 		const a = doc.indexOf(START) + START.length;
 		const tabled = `${doc.slice(0, a)}\n\n${table}\n\n${doc.slice(doc.indexOf(END))}`;
 		writeFileSync(DOC, writeFixtures(tabled, use));
@@ -381,6 +521,9 @@ if (import.meta.main) {
 		console.log(
 			`doc/TESTING.md's e2e table: ${files.size} spec files; fixtures' count: ${use.using.length} of ${use.using.length + use.not.length}.`
 		);
+		// Each refreshed row is the header the file has now: read it as a new row.
+		for (const file of refreshedFiles(before, rows))
+			console.log(`  ${file}: its "Why" was an earlier header, refreshed from the header now`);
 		// Written anyway: the count is right, and only the hand-written list is wrong.
 		const { deliberate } = fixtureProblems(writeFixtures(tabled, use), use);
 		if (deliberate.length) {
