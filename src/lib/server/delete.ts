@@ -15,7 +15,8 @@ import {
 	dropLeftovers,
 	noLeftovers,
 	removeSeries,
-	seriesScopes
+	seriesScopes,
+	waitingPartials
 } from './remove-series.ts';
 import { edition, hasDisk } from './edition.ts';
 import { roomMayHaveCome, syncPhone } from './engine/worker.ts';
@@ -276,6 +277,9 @@ export async function deleteBook(
 			// Its URL at its series' sources and its own key's: a mirror's copy stays.
 			for (const scope of seriesScopes(db, seriesId, row.origin_key, own?.k ?? null))
 				bury(db, [entries[0].source_url], title || row.title, now, scope);
+			// An episode waiting in the queue: the `.partial` a stopped process left
+			// of it, read before its queue row goes with it.
+			left.partials.push(...waitingPartials(db, seriesId, entryId));
 			db.prepare(`DELETE FROM entries WHERE id = ?`).run(entryId);
 			// Its own files under the cover folder (episode picture, sprite, pages,
 			// book covers) go after the commit, as a whole series' do. Named here

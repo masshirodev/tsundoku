@@ -6,10 +6,11 @@ import { downloadsFolder } from './downloaded.ts';
 import { edition, hasDisk } from './edition.ts';
 import { TSUNDOKU_DEVICE } from './engine/device.ts';
 import { queueOf } from './engine/queue.ts';
-import { join } from './fspath.ts';
+import { join, posix } from './fspath.ts';
 import { libraryRoot } from './import/index.ts';
 import type { Edition } from '../library/start.ts';
 import { SOURCE_KINDS } from '../library/kinds.ts';
+import { episodePath, filmFile } from '../library/anime-files.ts';
 
 /**
  * The one sweep of what a stopped process was writing (doc/DOWNLOADS.md,
@@ -78,16 +79,10 @@ export function places(db: Database.Database = getDb()): Place[] {
 	// looked in, and never the rest of the library's anime. The folders are every
 	// one `episodePlace` may answer for the series, read without its writes.
 	const queued = [...new Set(queueOf(SOURCE_KINDS.aniyomi, db).map((r) => r.seriesId))];
-	const folderOf = db.prepare(
-		`SELECT folder FROM anime_series WHERE series_id = ? AND folder != ''
-		UNION SELECT folder FROM series_season_facts
-		WHERE series_id = ? AND COALESCE(folder, '') != ''`
+	const folders = episodeFolders(db);
+	const episodes = [...new Set(queued.flatMap(folders))].map((folder) =>
+		place('anime/download.ts: an episode', join(library, folder), true)
 	);
-	const episodes = [
-		...new Set(
-			queued.flatMap((id) => (folderOf.all(id, id) as { folder: string }[]).map((r) => r.folder))
-		)
-	].map((folder) => place('anime/download.ts: an episode', join(library, folder), true));
 	return [
 		downloadsPlace(),
 		place('engine/worker.ts: the device backup', join(device, 'Mihon', 'autobackup')),
@@ -112,6 +107,88 @@ export function places(db: Database.Database = getDb()): Place[] {
 		place('engine/extensions.ts: an extension’s icon', join(d.engineStore, 'icons')),
 		place('novels/plugins.ts: a novel plugin', d.novelStore)
 	];
+}
+
+/**
+ * Every folder `episodePlace` (anime/download.ts) may answer for a series,
+ * relative to the library: the series' own and each season's. Read without
+ * `episodePlace`'s writes, which may claim a free folder for a season.
+ */
+function episodeFolders(db: Database.Database): (seriesId: number) => string[] {
+	const folderOf = db.prepare(
+		`SELECT folder FROM anime_series WHERE series_id = ? AND folder != ''
+		UNION SELECT folder FROM series_season_facts
+		WHERE series_id = ? AND COALESCE(folder, '') != ''`
+	);
+	return (id) => (folderOf.all(id, id) as { folder: string }[]).map((r) => r.folder);
+}
+
+export type EpisodePartial = { entry: number; path: string };
+
+/**
+ * Where the episode lane writes [entryIds]' `.partial`, if it ever did: for
+ * each folder of its series, the name `downloadEpisode` gives it there, and
+ * beside it the body a keep with no ffmpeg (a tab, THIS PHONE) writes first
+ * (`<file>.body.partial`, media/keep.ts). Read only, so a dequeue or a
+ * removal can take the half-written file at once (doc/DOWNLOADS.md, "What a
+ * stopped process left"), where the start-up sweep would no longer look once
+ * the queue row is gone.
+ *
+ * Both of the writer's names are given, a film's and a season's episode's,
+ * rather than asking the kind as the writer does: the kind may have changed
+ * since the file was begun (KIND SWITCH), and the other name is one no other
+ * entry's write takes in that folder, so a miss costs an unlink of nothing. A
+ * chapter's, a novel's or a server's book has no such folder, and so none.
+ */
+export function episodePartials(
+	entryIds: number[],
+	db: Database.Database = getDb()
+): EpisodePartial[] {
+	if (entryIds.length === 0) return [];
+	const library = libraryRoot();
+	const folders = episodeFolders(db);
+	const entryOf = db.prepare(
+		`SELECT series_id AS seriesId, title, position, season, episode_number AS number
+		FROM entries WHERE id = ?`
+	);
+	const out: EpisodePartial[] = [];
+	for (const entry of entryIds) {
+		const e = entryOf.get(entry) as
+			| {
+					seriesId: number;
+					title: string;
+					position: number;
+					season: number | null;
+					number: number | null;
+			  }
+			| undefined;
+		if (!e) continue;
+		for (const folder of folders(e.seriesId)) {
+			const name = posix.basename(folder);
+			const film = filmFile(name, e.position);
+			const episode = episodePath({
+				series: name,
+				season: e.season,
+				number: e.number ?? e.position,
+				title: e.title
+			});
+			for (const rel of [film, episode])
+				for (const end of ['.partial', '.body.partial'])
+					out.push({ entry, path: join(library, folder, `${rel}${end}`) });
+		}
+	}
+	return out;
+}
+
+/** Takes [found]'s files; one already gone, or never there, is the point. */
+export function dropPartials(found: EpisodePartial[]): void {
+	for (const { path } of found) {
+		try {
+			rmSync(path, { force: true });
+		} catch {
+			// Not ours to fail a dequeue or a delete over: at worst the file stays, as it did before.
+		}
+	}
 }
 
 /**

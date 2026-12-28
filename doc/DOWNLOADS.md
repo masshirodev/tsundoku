@@ -506,6 +506,28 @@ sweep itself fail, `init` logs `[downloads] the start-up sweep failed` and
 starts the fills and the keep lane all the same. What it leaves, the next start
 takes once it can.
 
+**An episode whose queue row goes takes its `.partial` itself.** The sweep
+looks for an episode's only beside one still queued, and on a computer leaves
+a fresh one with no pid for the next start. So a process stopped mid-episode,
+started again within the hour, and the episode then taken out of the queue
+would leave it where no start looks again. DEQUEUE (`dequeue`,
+`engine/queue.ts`), a series' removal (`removeSeries`, through `Leftovers`
+and `dropLeftovers`, after the commit, for every path in doc/DELETING.md's
+"One way out" that drops its files) and DELETE of one episode (`deleteBook`)
+each remove that episode's `<episode path>.partial` at once (and the
+`<episode path>.body.partial` a keep with no ffmpeg writes first, in a tab and
+on THIS PHONE, `media/keep.ts`), in every folder
+of its series (`episodePartials`, `partials.ts`, which reads the folders as
+the sweep does and never calls the writer's `episodePlace`, which may claim
+one). The hour does not apply there: only a row that is not `downloading` is
+taken, and after `recover` at start-up no row is downloading until a lane
+takes it, so nobody is writing that file. A downloading row's is its lane's,
+and DEQUEUE leaves the row too. Both of the writer's names are tried in each
+folder, a film's and a season's episode's, so a kind changed since the file
+was begun still finds it; a name no file has costs an unlink of nothing. In a
+tab and on THIS PHONE the start-up sweep takes every `.partial` anyway, so
+there this only frees the room before the next start.
+
 It walks the writers' folders only, never the library, which may be a NAS of a
 hundred thousand files, or OPFS, where a walk costs, and in them it stats only
 a `.partial`, reading which names are folders off the folder's own listing. The

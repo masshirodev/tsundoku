@@ -5,6 +5,7 @@ import { keyFamily, keyKind, sourceOfKey } from '../../library/downloads.ts';
 import { downloadsHere, edition } from '../edition.ts';
 import { SOURCE_KINDS, type SourceKind } from '../../library/kinds.ts';
 import { entryOriginSql } from '../season-facts.ts';
+import { dropPartials, episodePartials } from '../partials.ts';
 
 /**
  * tsundoku's download queue (doc/DOWNLOADS.md): chapters, as
@@ -147,12 +148,22 @@ export function putLast(
 	})();
 }
 
-/** Takes [entryIds] out of the queue: ✕ and CANCEL. They stay NOT DOWNLOADED. */
+/**
+ * Takes [entryIds] out of the queue: ✕ and CANCEL. They stay NOT DOWNLOADED.
+ * An episode taken out takes the `.partial` a stopped process left of it,
+ * at once: the start-up sweep looks for one only beside a queued episode, so
+ * none would look again (doc/DOWNLOADS.md, "What a stopped process left").
+ * The sweep's hour does not apply: a row taken out here is not `downloading`,
+ * and after `recover` none is until a lane takes it, so nobody writes it.
+ */
 export function dequeue(entryIds: number[], db: Database.Database = getDb()): void {
-	const del = db.prepare(
-		`DELETE FROM download_queue WHERE entry_id = ? AND state != 'downloading'`
-	);
-	db.transaction(() => entryIds.forEach((id) => del.run(id)))();
+	const del = db
+		.prepare(
+			`DELETE FROM download_queue WHERE entry_id = ? AND state != 'downloading' RETURNING entry_id`
+		)
+		.pluck();
+	const gone = db.transaction(() => entryIds.filter((id) => del.get(id) !== undefined))();
+	dropPartials(episodePartials(gone, db));
 }
 
 /** RETRY: a failed chapter back in the queue where it was, its tries counted afresh. */
