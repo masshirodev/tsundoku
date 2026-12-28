@@ -398,6 +398,15 @@ pragma the case relies on again, and keep one case that runs a cell on a copy
 and on a climbed world and finds them equal: a matrix that compares two copies
 with each other cannot see what both lost.
 
+**A spec's reset clears what its own deletes fill.** A trigger can write a
+row when a seed deletes another (`work_ended_kept` keeps an ended Work in
+`works_ended`), and a seed that clears the first table and not the second
+hands every case the last one's leftovers. A trigger's time is SQLite's own
+clock, to the second, which no fake timer moves, so a case that compares a
+whole dump across such a row is red whenever its two stamps fall in different
+seconds, and the leftover can also stand in for the row a case means to test
+(`seasons-merge-db`'s did, below). Clear both tables, the deleted one first.
+
 **No spec inherits a git hook's environment.** `pre-push` runs the unit specs
 with `GIT_DIR` (and the other `GIT_*` variables git sets for a hook) pointing at
 the repository being pushed, so a spec that runs `git` in a scratch folder
@@ -498,6 +507,39 @@ the pragma took 1.8 to 3.2 s a case, short of 5 s on this machine, and printed
 `STACK_TRACE_ERROR` in the JSON under a 1.5 s limit; the specs as they are took
 21 to 33 ms a case. Neither was red in the fourteen gate runs of 2026-12-21 to
 22 (98 cases, the slowest 46 ms).
+
+`seasons-merge-db` was red in whole runs and never on this list (twice in
+wave 65's gate, once in each of two gate batches of wave 84, and in slots'
+batches between): its round trips ("puts every table back exactly…", "swaps
+two seasons…", "takes out the show’s own row…", "takes out another series
+sitting at S1…", "puts a taken-out season back…") found
+`works_ended.ended_at` a second apart (wave 73 counted one red in three runs
+of the file alone). `work_ended_kept` stamps that column with SQLite's own
+clock, to the second, and the seed's `DELETE FROM works` ended the last case's
+Work 5, which it then made again under the same moment and name, so every
+case after the first began with that Work already ended once:
+the merge kept the row as an end the user made, its own end stamped it
+again, and the dump compared two readings of the clock. The same leftover
+hid the merge's own clean-up from every case: with it removed from
+`mergeSeasons` the file stayed green. The seed now clears `works_ended`
+right after that delete, so a merge's own row goes with the merge and a
+round trip compares no clock, and one case keeps an earlier end through the
+merge on purpose. With a second boundary forced between the seed and each
+case, those five cases were red before and none after; ten runs of the file
+alone were green after (and, at a load of 3, before too, which is why the
+forced second is the measure).
+
+`migrations-db`'s "writes the same hidden flags and cover marks as the shipped
+text, for every series, root and cover" was red once in a pre-push run (error
+not kept) and once in a loaded run of changed specs, and timed out at its
+`it(` in two more pushes: thirty-two climbs inside its 5 s. It climbs twice
+since the change above ("A case that needs many fresh databases climbs once
+and copies"). Measured on 2026-12-28: 231 / 236 / 313 ms alone (min / median
+/ max of five runs at `--maxWorkers=2`, load 2), 270 and 245 ms in its file
+(two runs, the same), and 468 ms in a whole run at `--maxWorkers=4` and a load
+of 9, of 5 s: under the two fifths this section asks. The copy-and-climb case
+beside it took 203 to 234 ms alone and 414 ms in the whole run. A red there
+now is news.
 
 **Importer specs never read real data.** A real library is copyrighted and
 partly explicit. `tests/helpers/` holds a protobuf encoder and a zip writer, and
