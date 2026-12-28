@@ -36,7 +36,7 @@ import { keptClipRanges } from '$lib/server/highlights/clips';
 import { m } from '$lib/paraglide/messages';
 import { num } from '$lib/i18n/format';
 import { parseTextDirection } from '$lib/reader/text';
-import { PLACE_PARAM, keptPlace } from '$lib/reader/strip-place';
+import { PLACE_PARAM, keptPlace, placeOnPage } from '$lib/reader/strip-place';
 import { setTextDirection, takesTextDirection, textDirectionOf } from './text-direction.server';
 
 /**
@@ -299,9 +299,13 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 						: 0;
 		// Where in that page the strip opens, when the start is the saved place
 		// and still a page of the chapter: `last_offset`, ten-thousandths of the
-		// page at the reading line (strip-place.ts). None is the page's top; a
-		// `?p` in the URL brings its own `?in`, which the reader reads.
-		const startIn = saved && entry.lastPosition === start ? keptPlace(entry.lastOffset) : null;
+		// page at the reading line with the page it was measured on
+		// (strip-place.ts). Only that page's: a place an importer, a duplicate's
+		// merge or a book's edition left beside a page it moved names the old
+		// page, and is refused. None is the page's top; a `?p` in the URL
+		// brings its own `?in`, which the reader reads.
+		const startIn =
+			saved && entry.lastPosition === start ? placeOnPage(entry.lastOffset, start) : null;
 
 		return {
 			text: false as const,

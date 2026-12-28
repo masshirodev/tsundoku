@@ -135,7 +135,7 @@
 	} from '$lib/reader/reader';
 	import { skipOffscreen } from '$lib/reader/offscreen';
 	import { stripSlotAtMiddle } from '$lib/reader/strip-slot';
-	import { PLACE_PARAM, keptPlace, placeBy, placeIn } from '$lib/reader/strip-place';
+	import { PLACE_PARAM, keptPlace, placeBy, placeIn, storedPlace } from '$lib/reader/strip-place';
 	import { leavingReader } from '$lib/reader/leaving';
 	import { keepHistoryUrl } from '$lib/reader/history';
 	import { OnePointer } from '$lib/reader/pointer';
@@ -1184,14 +1184,15 @@
 
 	/**
 	 * [leaving]: the page itself is going, not just the reader (`sendProgress`).
-	 * [offset]: on the strip, the place in [page] (strip-place.ts); with none
-	 * the server keeps no place, as a paged read keeps none.
+	 * [inPage]: on the strip, the place in [page] (strip-place.ts), sent as the
+	 * event's `offset` with that page in it (`storedPlace`); with none the
+	 * server keeps no place, as a paged read keeps none.
 	 */
 	async function send(
 		kind: 'open' | 'page' | 'finish' | 'close',
 		page: number,
 		leaving = false,
-		offset: number | null = null
+		inPage: number | null = null
 	) {
 		// Opened incognito: nothing this reader sends is saved, whatever the
 		// cookie says later. The hide that ends incognito is a beacon
@@ -1209,7 +1210,7 @@
 				seriesId: data.series.id,
 				entryId: data.entry.id,
 				page,
-				...(offset === null ? {} : { offset }),
+				...(inPage === null ? {} : { offset: storedPlace(page, inPage) }),
 				durationMs: kind === 'open' ? 0 : clock.lap(Date.now())
 			},
 			{ leaving }

@@ -356,7 +356,10 @@ export type ReadingEvent = {
 	/**
 	 * Text: the character in paragraph `page`, and the paragraphs in the entry.
 	 * The vertical strip: how far down page `page` the reading line is, in
-	 * ten-thousandths (strip-place.ts).
+	 * ten-thousandths, with that page in it (`storedPlace`, strip-place.ts).
+	 * Stored as sent: a folded book's edition maps the page, not this, so a
+	 * page whose number differs there finds the place another page's, and
+	 * opens at its top.
 	 */
 	offset?: number;
 	total?: number;

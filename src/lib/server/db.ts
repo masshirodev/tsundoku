@@ -317,8 +317,8 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// matter marks front and back matter, which is listed apart and never
 	// counts as a chapter; last_offset is the character a text position is
 	// at, beside last_position's paragraph. (An image entry's own use came
-	// later, with no rung: the vertical strip's place in the page,
-	// strip-place.ts.)
+	// later, with no rung: the vertical strip's place in the page, stored
+	// with the page it was measured on, strip-place.ts.)
 	`
 	ALTER TABLE entries ADD COLUMN locator TEXT NOT NULL DEFAULT '';
 	ALTER TABLE entries ADD COLUMN matter TEXT NOT NULL DEFAULT '';

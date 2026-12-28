@@ -713,13 +713,20 @@ pixels: the same point of the page comes back at another width, another zoom
 or SIDES, or on another device.
 
 - **Where it goes:** with every `page` settle, the `open` it was opened at, and
-  the `close`, as the event's `offset` ("Progress", below); in the URL as
-  `?in=` beside `?p=` (`?p=3&in=7001`), and so in the history entry.
+  the `close`, as the event's `offset` ("Progress", below), **with the page it
+  was measured on**: page × 10,000 + the place (`storedPlace`), so page 3
+  (index 2) seven tenths down is 27000. In the URL as the bare place, `?in=`
+  beside `?p=` (`?p=3&in=7001`), and so in the history entry.
 - **Where it comes from:** `?in` counts only beside a `?p` naming the same
-  page, and never with `?p=last`. With no `?p`, the server's saved place, when
-  the entry resumes at the page it was saved on (`+page.server.ts`'s
-  `startIn`). Anything else, an old record with no fraction included, opens
-  the page at its top.
+  page, and never with `?p=last`. With no `?p`, the server's saved place, only
+  when it names the page the entry resumes at (`placeOnPage`, in
+  `+page.server.ts`'s `startIn`). An importer, a duplicate's merge or a book's
+  edition can move `last_position` and leave `last_offset` alone; the place
+  then names the old page and is refused, so the new page opens at its top,
+  never seven tenths down a page nobody left there. A folded book read in
+  another edition is the same case when its matched page has another number
+  there (`recordReading` maps the page, not the place). Anything else, an old
+  record with no fraction included, opens the page at its top.
 - **Opening, a reload and a step back in history** each scroll that point to
   the reading line, once the page's box is laid out. Boxes are sized before
   their images load (a guessed shape is kept by `reshaped`, a chapter arriving

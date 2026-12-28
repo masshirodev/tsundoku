@@ -191,7 +191,8 @@ export type ProgressFields = {
 	/**
 	 * Text: the character in the paragraph, and how many paragraphs there are.
 	 * The vertical strip: how far down the page the reading line is, in
-	 * ten-thousandths (strip-place.ts); `total` is the text's alone.
+	 * ten-thousandths, with the page in it (`storedPlace`, strip-place.ts);
+	 * `total` is the text's alone.
 	 */
 	offset?: number;
 	total?: number;

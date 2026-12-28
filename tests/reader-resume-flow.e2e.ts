@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
+import { placeOnPage } from '../src/lib/reader/strip-place';
 import { expect, test } from './fixtures';
 
 /**
@@ -484,8 +485,10 @@ test.describe('the vertical strip resumes inside the page it was left on', () =>
 			.poll(
 				() => {
 					// The settle at the page's top comes first; the one after the scroll replaces it.
+					// Stored with its page (strip-place.ts), so the row names page 3 twice.
 					const { place, offset } = row('Lookism', 495);
-					return place === 2 && offset !== null && Math.abs(offset - 7000) <= 10;
+					const at = place === null ? null : placeOnPage(offset, place);
+					return place === 2 && at !== null && Math.abs(at - 7000) <= 10;
 				},
 				{ timeout: 10_000 }
 			)
@@ -502,7 +505,7 @@ test.describe('the vertical strip resumes inside the page it was left on', () =>
 		await page.goto(`/series/${series}`);
 		await expect(continueLink(page)).toBeVisible();
 		await expect
-			.poll(() => Math.abs((row('Lookism', 495).offset ?? 0) - 7000))
+			.poll(() => Math.abs((placeOnPage(row('Lookism', 495).offset, 2) ?? 0) - 7000))
 			.toBeLessThanOrEqual(10);
 		// ▶ CONTINUE opens the chapter with no ?p: the server's place.
 		await continueLink(page).click();

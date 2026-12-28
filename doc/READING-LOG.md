@@ -42,10 +42,12 @@ it belonged to. Its meaning follows the entry's kind:
 
 - **A text entry:** the character in paragraph `last_position`
   ([`TEXT-READER.md`](TEXT-READER.md)).
-- **An image entry:** how far down page `last_position` the vertical strip's
-  reading line was, in ten-thousandths of the page's height, 0 to 9999
+- **An image entry:** how far down the page the vertical strip's reading line
+  was, in ten-thousandths of the page's height, 0 to 9999, stored with the
+  page it was measured on: page × 10,000 + the place
   (`src/lib/reader/strip-place.ts`; [`READER.md`](READER.md), "The place in
-  the page"). The strip sends it with `open`, `page` and `close`; the paged
+  the page"). The reader takes it only when that page is `last_position`. The
+  strip sends it with `open`, `page` and `close`; the paged
   modes send none, so a page read there clears it. A row from before it, with
   NULL, opens the page at its top; no migration, since the column was already
   there and carried everywhere a place goes.
@@ -57,12 +59,14 @@ its merge's "the further of the two" compares it inside the same page,
 UNREAD (which clears it) and MARK READ THROUGH's UNDO (which puts it back,
 [`SERIES.md`](SERIES.md)). The importers from other apps (Mihon, Aniyomi,
 LNReader) bring only a page and write no `last_offset`: a chapter they bring
-in opens at that page's top. **A known gap:** they, and the writers that move
-a place between copies (duplicates, books' editions) or clear a browsing
-record's, set `last_position` without touching `last_offset`, so a chapter
-that already had one keeps it beside the new page, a text's character as
-much as a strip's place. The log's own rows don't keep it: it is a place, not
-reading.
+in opens at that page's top. They, and the writers that move a place between
+copies (duplicates, books' editions) or clear a browsing record's, set
+`last_position` without touching `last_offset`, so a chapter that already had
+one keeps it beside the new page. For a strip's place that is harmless: it
+names the page it was left on, the reader refuses it for any other, and the
+new page opens at its top. **A known gap remains for a text:** its character
+has no page in it, so the text reader can open the new paragraph at the old
+character. The log's own rows don't keep it: it is a place, not reading.
 
 ## What a row means
 
