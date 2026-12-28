@@ -10,7 +10,9 @@ from.
 says what the three kinds mean.
 
 - **ALL DEVICES**: the workstation's `settings` table, one value everywhere.
-  Shown in text-2, as the quiet common case.
+  Shown in text-2, as the quiet common case. In a tab and on THIS PHONE it is
+  **FOR THE LIBRARY**, in the scope cells and the legend alike (`allScope` in
+  `src/lib/web/words.ts`, which `scopeLabel` asks too).
 - **THIS TABLET** (or THIS PHONE, THIS DESKTOP): the device's own value, kept in
   its browser and mirrored on the workstation (see "Devices"). Shown in ink.
 - **DEFAULT · EVERY DEVICE**: where things start, which a series can differ

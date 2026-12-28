@@ -2,6 +2,7 @@
 	import { editionHere } from '$lib/web/room';
 	import {
 		SERVER_OUT,
+		allScope,
 		keptPlace,
 		logsPlace,
 		noAnswer,
@@ -1302,7 +1303,7 @@
 			{#if !wide.current}
 				<div class="legend">
 					<div class="lg">
-						<div class="lg-a">{m.settings_legend_all()}</div>
+						<div class="lg-a">{allScope(editionHere())}</div>
 						<div class="lg-b">{oneValue(editionHere())}</div>
 					</div>
 					<div class="lg">
@@ -1730,7 +1731,7 @@
 				<div class="meta not-tv">{m.open_row_note()}</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span><a
+					<span class="sa quiet">{allScope(data.edition)}</span><a
 						class="sa not-tv"
 						href={resolve('/import/log')}>{m.start_done_link_import()}</a
 					>
@@ -1817,7 +1818,7 @@
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 		{#if keyOpen}
@@ -1974,7 +1975,7 @@
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 		{#if rbOpen}
@@ -2120,7 +2121,7 @@
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 		{#if kmOpen}
@@ -2241,7 +2242,7 @@
 					</div>
 				</div>
 				{#if !phone.current}<div class="scope">
-						<span class="sa quiet">{m.settings_scope_all()}</span>
+						<span class="sa quiet">{allScope(data.edition)}</span>
 					</div>{/if}
 			</div>
 		{/if}
@@ -2263,11 +2264,11 @@
 				</form>
 				<div class="meta">{row.meta}</div>
 				{#if phone.current}<div class="scope inline">
-						<span class="sa quiet">{m.settings_scope_all()}</span>
+						<span class="sa quiet">{allScope(data.edition)}</span>
 					</div>{/if}
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 	{/if}
@@ -2301,7 +2302,7 @@
 			</a>
 		</div>
 		{#if !phone.current}<div class="scope">
-				<span class="sa quiet">{m.settings_scope_all()}</span>
+				<span class="sa quiet">{allScope(data.edition)}</span>
 			</div>{/if}
 	</div>
 {/snippet}
@@ -2324,7 +2325,7 @@
 			</a>
 		</div>
 		{#if !phone.current}<div class="scope">
-				<span class="sa quiet">{m.settings_scope_all()}</span>
+				<span class="sa quiet">{allScope(data.edition)}</span>
 			</div>{/if}
 	</div>
 {/snippet}

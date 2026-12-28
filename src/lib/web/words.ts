@@ -223,6 +223,18 @@ export const oneValue = (on: Edition): string =>
 export const defaultScope = (on: Edition): string =>
 	on === 'self' ? 'DEFAULT · EVERY DEVICE' : m.words_default_scope();
 
+/**
+ * SETTINGS' scope cell of a row kept for the whole library, and the legend's
+ * word for it: on the self-hosted app the library serves every device; a
+ * library in one browser has one device, so there it is FOR THE LIBRARY, as
+ * `defaultScope` says it. Unlike its neighbours, the self-hosted answer is a
+ * message, not English written here: ALL DEVICES names no workstation and
+ * already reads TODOS OS DISPOSITIVOS in Portuguese (doc/I18N.md, "Limits",
+ * keeps English only for the sentences that name the machine).
+ */
+export const allScope = (on: Edition): string =>
+	on === 'self' ? m.settings_scope_all() : m.words_scope_library();
+
 /** SETTINGS' WEBVIEW row, where no launcher holds its switch: who decides whether those extensions get a browser. */
 export const webviewWhere = (on: Edition): string =>
 	on === 'self'

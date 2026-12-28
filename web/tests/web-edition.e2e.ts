@@ -212,6 +212,13 @@ test('BROWSE, SETTINGS and HELP say what is true in a tab', async ({ page }) => 
 	await open(page, '/settings');
 	await expect(page.getByText('DEFAULT · FOR THE LIBRARY').first()).toBeVisible();
 	await expect(page.getByText('DEFAULT · EVERY DEVICE')).toHaveCount(0);
+	// So is a value kept for every device: the scope cells and the legend say the library.
+	await expect(page.getByText('FOR THE LIBRARY', { exact: true }).first()).toBeVisible();
+	await expect(page.getByText('ALL DEVICES', { exact: true })).toHaveCount(0);
+	// The legend, drawn under 1024px wide, names the word the rows draw.
+	await page.setViewportSize({ width: 800, height: 900 });
+	await expect(page.locator('.legend .lg-a').first()).toHaveText('FOR THE LIBRARY');
+	await page.setViewportSize({ width: 1440, height: 900 });
 	// YOUR PHONE is a computer's, and the queue is the tab's.
 	await open(page, '/help/phone');
 	await expect(page.locator('.not-here .a')).toHaveText(

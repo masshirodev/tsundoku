@@ -168,6 +168,9 @@ describe('the catalogue', () => {
 		expect(scopeLabel(rows['mode'], 'THIS BROWSER', 'web')).toBe('DEFAULT · FOR THE LIBRARY');
 		expect(scopeLabel(rows['mode'], 'THIS PHONE', 'local')).toBe('DEFAULT · FOR THE LIBRARY');
 		expect(scopeLabel(rows['episodes-at'], 'THIS TABLET')).toBe('ALL DEVICES');
+		// and a value kept for the whole library is for that one device's library
+		expect(scopeLabel(rows['episodes-at'], 'THIS BROWSER', 'web')).toBe('FOR THE LIBRARY');
+		expect(scopeLabel(rows['episodes-at'], 'THIS PHONE', 'local')).toBe('FOR THE LIBRARY');
 		expect(scopeLabel(rows['speed'], 'THIS TABLET')).toBe('EACH EPISODE');
 	});
 
