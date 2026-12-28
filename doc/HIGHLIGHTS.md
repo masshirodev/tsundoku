@@ -593,6 +593,21 @@ never shows from the browser's cache); `?save=1` names the
 file (`kaze-no-tou-no-shoujo-ch42-p14.png`). They are backed up beside each
 snapshot ([`BACKUPS.md`](BACKUPS.md), "Highlights' copies").
 
+**A clip's MKV answers byte ranges**, as an episode's file does: one range
+with a start, an end or both is a 206 with its `Content-Range`, a start past
+the end is a 416 (`bytes */<size>`), and no range, or several, is the whole
+file. Every answer keeps `private, no-cache` and SAVE CLIP's name. **Where a
+tab relays the answer** (the web edition, and THIS PHONE, whose WebView runs
+the same relay), nothing on the way waits for its reader, so an open range
+(`bytes=N-`, what a `<video>` asks to play and to seek) is answered with **one
+slice of 2 MB** at most and the file's true length, and the browser asks again
+from where the slice ended, as for an episode from the engine
+([`ANIME.md`](ANIME.md), "How a video travels"); answered to its end, each play
+and each seek would hold the rest of the clip in the tab, a 3-minute 1080p
+clip's 100 MB. On a computer the server's stream waits for its reader, so there
+an open range runs to the end. A page's image and a still are answered whole,
+with no ranges: nothing seeks in one.
+
 ## /highlights
 
 Every highlight, newest first, by day (`TODAY`, `5 NOV`). The filters, the
@@ -1137,13 +1152,20 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   episode's end, a sidecar's cue past it is left out), the still where frames
   are drawn, the same range twice, NO ROOM before
   a byte, the sweep keeping a row's sidecars, a delete taking them, and the
-  refusals of a stream (409) and of THIS PHONE (501).
+  refusals of a stream (409) and of THIS PHONE (501); and the copy route's
+  ranges on a 5 MB clip of the case's own: a bounded one and a suffix in every
+  edition, an open one to the end on a computer and a slice in a tab and on
+  THIS PHONE, 416, the whole file with no range or several, the cache line on
+  each, SAVE CLIP's name on a range, a hidden clip's 404, and a still answered
+  whole.
 - `tests/web-media.spec.ts`: the writer a tab's MKV goes through, and the
   clip's copy in Node: from the key frame at zero, its length, its room asked,
   nothing left of a failure.
 - `web/tests/anime.e2e.ts`, both browsers: a kept episode's clip marked a
   second past a key frame, CLIP KEPT, `/highlights` with its WebP still and
-  its `<video>` playing, SAVE CLIP's MKV read for its length; a streamed
+  its `<video>` playing, the copy's ranges through the tab's relay (206 as
+  asked, an open range, 416) and a seek played on from, SAVE CLIP's MKV read
+  for its length; a streamed
   episode's NOT KEPT HERE; THIS PHONE's NOT ON THIS PHONE, which makes none.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by

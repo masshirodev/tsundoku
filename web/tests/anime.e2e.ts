@@ -589,6 +589,12 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		const open = await band.getByRole('link', { name: 'OPEN →' }).getAttribute('href');
 		const id = Number(/open=(\d+)/.exec(open!)![1]);
 
+		// What the <video> itself asks of the copy, where Playwright sees it.
+		const played: string[] = [];
+		page.on('response', (r) => {
+			if (r.url().includes(`/api/highlights/${id}/copy`) && r.request().resourceType() === 'media')
+				played.push(`${r.status()} ${r.headers()['content-range'] ?? 'whole'}`);
+		});
 		await page.goto(open!);
 		const video = page.locator('.clip video');
 		await expect(video).toHaveAttribute('poster', /still/);
@@ -612,6 +618,51 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		expect(
 			await video.evaluate((v: HTMLVideoElement) => Math.abs(v.duration - 7.993))
 		).toBeLessThan(0.1);
+
+		// The copy answers byte ranges through the tab's relay: a bounded one as
+		// asked, an open one with what is left (far under a slice here), and 416 past it.
+		const ranges = await page.evaluate(
+			async (src) => {
+				const whole = new Uint8Array(await (await fetch(src)).arrayBuffer());
+				const part = await fetch(src, { headers: { range: 'bytes=100-199' } });
+				const bytes = new Uint8Array(await part.arrayBuffer());
+				const open = await fetch(src, { headers: { range: 'bytes=0-' } });
+				const past = await fetch(src, { headers: { range: `bytes=${whole.length}-` } });
+				return {
+					size: whole.length,
+					part: [part.status, part.headers.get('content-range')],
+					same: bytes.length === 100 && bytes.every((b, i) => b === whole[100 + i]),
+					open: [
+						open.status,
+						open.headers.get('content-range'),
+						(await open.arrayBuffer()).byteLength
+					],
+					past: [past.status, past.headers.get('content-range')]
+				};
+			},
+			(await video.getAttribute('src'))!
+		);
+		console.log(`clip copy: ${ranges.size} bytes; the <video> asked: ${played.join(', ')}`);
+		expect(ranges).toEqual({
+			size: ranges.size,
+			part: [206, `bytes 100-199/${ranges.size}`],
+			same: true,
+			open: [206, `bytes 0-${ranges.size - 1}/${ranges.size}`, ranges.size],
+			past: [416, `bytes */${ranges.size}`]
+		});
+		// Both browsers report the <video>'s own ask, answered through the service worker.
+		expect(played).toContain(`206 bytes 0-${ranges.size - 1}/${ranges.size}`);
+		// And the clip seeks, and plays on from there.
+		await video.evaluate(async (v: HTMLVideoElement) => {
+			v.pause();
+			const seeked = new Promise((done) => v.addEventListener('seeked', done, { once: true }));
+			v.currentTime = 5;
+			await seeked;
+			await v.play();
+		});
+		await expect
+			.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+			.toBeGreaterThan(5.3);
 
 		// SAVE CLIP hands the MKV over; its length, read from the file, is from the key frame.
 		const saved = page.waitForEvent('download');

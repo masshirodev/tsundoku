@@ -6,6 +6,8 @@ import { isRevealed } from '$lib/server/prefs';
 import { copyFile, getHighlight } from '$lib/server/highlights';
 import { copyName } from '$lib/library/highlights';
 import { extname } from '$lib/server/fspath';
+import { edition } from '$lib/server/edition';
+import { byteRange } from '$lib/cache/policy';
 
 /**
  * A highlight's copy (doc/HIGHLIGHTS.md, "The copies"): `copy` is the
@@ -16,6 +18,14 @@ import { extname } from '$lib/server/fspath';
  * A copy's bytes never change, but who may see them does (a series hidden
  * later, reveal turned off), so it is sent `private, no-cache`: the browser
  * keeps it and asks again each time, and the 404 then holds.
+ *
+ * A clip's MKV answers byte ranges (206, 416), as an episode's file does, since
+ * `/highlights`' `<video>` asks for one to play and for another to seek. Where
+ * a tab relays the answer (the web edition, and THIS PHONE, whose WebView runs
+ * the same relay) nothing on the way waits for its reader, so an open range is
+ * answered a slice at a time (`SLICE`), with the file's true length: the
+ * browser asks again from where the slice ended. A page's image and a still
+ * are small and never seeked: they answer whole, as before.
  */
 
 const TYPES: Record<string, string> = {
@@ -27,7 +37,20 @@ const TYPES: Record<string, string> = {
 	'.mp4': 'video/mp4'
 };
 
-export const GET: RequestHandler = async ({ params, cookies, url }) => {
+/**
+ * The most of a clip one answer carries where a tab relays it. The server
+ * worker reads a body as fast as it comes and the service worker's stream has
+ * no backpressure (doc/ANIME.md, "How a video travels"), so an open range
+ * answered to the end would hold the rest of the clip in the tab's memory at
+ * each play and each seek. The engine's videos are asked the same 2 MB at a
+ * time (`VIDEO_SLICE`, web/engine-port.js), which a route does not import.
+ */
+const SLICE = 2 * 1024 * 1024;
+
+/** Only a clip's MKV is played and seeked by a `<video>`. */
+const RANGED = new Set(['.mkv']);
+
+export const GET: RequestHandler = async ({ params, cookies, url, request }) => {
 	const id = Number(params.id);
 	if (!Number.isInteger(id) || id <= 0) error(404, 'not found');
 	if (params.file !== 'copy' && params.file !== 'still') error(404, 'not found');
@@ -36,15 +59,45 @@ export const GET: RequestHandler = async ({ params, cookies, url }) => {
 	const path = copyFile(params.file === 'copy' ? h.copyPath : h.stillPath);
 	if (!path || !existsSync(path)) error(404, 'no copy');
 	const ext = extname(path).toLowerCase();
+	const size = statSync(path).size;
 	const headers: Record<string, string> = {
 		'content-type': TYPES[ext] ?? 'application/octet-stream',
-		'content-length': String(statSync(path).size),
 		// A copy never changes, but who may see it does: a highlight hidden
 		// since must not keep showing from the browser's cache, so every use
-		// asks again (and a 404 then says it is gone).
+		// asks again (and a 404 then says it is gone). A range's answer too.
 		'cache-control': 'private, no-cache'
 	};
 	if (url.searchParams.get('save') === '1')
 		headers['content-disposition'] = `attachment; filename="${copyName(h, ext.slice(1))}"`;
-	return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });
+	const ranged = RANGED.has(ext);
+	if (ranged) headers['accept-ranges'] = 'bytes';
+	const asked = ranged ? request.headers.get('range') : null;
+	// One range with a start or a suffix is answered; anything else (none, several,
+	// another unit) is the whole file, as the episode's route does. `byteRange`
+	// answers null for both "not one we answer" and "past the end", so the shape
+	// is told apart first, and its null then means 416.
+	const shape = /^bytes=(\d*)-(\d*)$/.exec(asked ?? '');
+	if (!shape || (shape[1] === '' && shape[2] === '')) {
+		headers['content-length'] = String(size);
+		return new Response(Readable.toWeb(createReadStream(path)) as ReadableStream, { headers });
+	}
+	const r = byteRange(asked, size);
+	if (!r)
+		return new Response(null, {
+			status: 416,
+			headers: {
+				'cache-control': headers['cache-control'],
+				'accept-ranges': 'bytes',
+				'content-range': `bytes */${size}`
+			}
+		});
+	const open = shape[1] !== '' && shape[2] === '';
+	// A computer's Node stream waits for its reader, so there an open range runs to the end.
+	const end = open && edition() !== 'self' ? Math.min(r.end, r.start + SLICE - 1) : r.end;
+	headers['content-length'] = String(end - r.start + 1);
+	headers['content-range'] = `bytes ${r.start}-${end}/${size}`;
+	return new Response(
+		Readable.toWeb(createReadStream(path, { start: r.start, end })) as ReadableStream,
+		{ status: 206, headers }
+	);
 };

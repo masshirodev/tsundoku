@@ -55,6 +55,7 @@ const clips = await import('$lib/server/highlights/clips');
 const { removeHighlights } = await import('$lib/server/highlights');
 const { keep } = await import('$lib/server/media/keep');
 const { POST } = await import('../src/routes/api/highlights/clips/+server');
+const { GET: copyRoute } = await import('../src/routes/api/highlights/[id]/[file]/+server');
 
 const db = () => getDb();
 const area = join(work, 'highlights');
@@ -356,5 +357,142 @@ describe('what a tab and THIS PHONE refuse', () => {
 		expect(r.status).toBe(202);
 		const j = await finished(((await r.json()) as { id: string }).id);
 		expect(j.step).toBe('made');
+	});
+});
+
+describe('the copy route', () => {
+	/** The slice a relayed answer holds at most: the route's own, as web/engine-port.js' VIDEO_SLICE. */
+	const SLICE = 2 * 1024 * 1024;
+	const SIZE = 5 * 1024 * 1024;
+	/** A clip row naming a file of the case's own: the route never reads what is inside. */
+	function clipRow(o: { copy?: string; still?: string; hidden?: 0 | 1; size?: number } = {}) {
+		const id = Number(
+			db()
+				.prepare(
+					`INSERT INTO highlights (kind, series_id, entry_id, series_title, series_kind, made_at, hidden)
+					VALUES ('clip', 1, ?, 'Toudai no Mukou', 'anime', 1, ?)`
+				)
+				.run(entry, o.hidden ?? 0).lastInsertRowid
+		);
+		const copy = o.copy ?? `clips/${id}.mkv`;
+		const still = o.still ?? '';
+		db()
+			.prepare(`UPDATE highlights SET copy_path = ?, still_path = ? WHERE id = ?`)
+			.run(copy, still, id);
+		const bytes = new Uint8Array(o.size ?? SIZE).map((_, i) => (i * 7 + (i >> 8)) & 0xff);
+		for (const rel of [copy, still].filter(Boolean)) {
+			mkdirSync(join(area, rel.split('/')[0]), { recursive: true });
+			writeFileSync(join(area, rel), bytes);
+		}
+		return { id, bytes };
+	}
+	async function get(id: number, file: string, range?: string, query = '') {
+		const url = new URL(`http://t/api/highlights/${id}/${file}${query}`);
+		try {
+			return (await copyRoute({
+				params: { id: String(id), file },
+				cookies: { get: () => undefined },
+				url,
+				request: new Request(url, { headers: range ? { range } : {} })
+			} as never)) as Response;
+		} catch (e) {
+			return e as { status: number; headers?: undefined };
+		}
+	}
+	const body = async (r: Response) => Buffer.from(await r.arrayBuffer());
+	/** Byte for byte, without a 5 MB element-wise diff. */
+	const same = (got: Buffer, want: Uint8Array) => expect(got.equals(want)).toBe(true);
+
+	it('answers a bounded range with its bytes, 206, in every edition', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['self', 'web', 'local'] as const) {
+			on.edition = edition;
+			const r = (await get(id, 'copy', 'bytes=10-19')) as Response;
+			expect(r.status).toBe(206);
+			expect(r.headers.get('content-range')).toBe(`bytes 10-19/${SIZE}`);
+			expect(r.headers.get('content-length')).toBe('10');
+			expect(r.headers.get('accept-ranges')).toBe('bytes');
+			expect(r.headers.get('content-type')).toBe('video/x-matroska');
+			expect(r.headers.get('cache-control')).toBe('private, no-cache');
+			same(await body(r), bytes.subarray(10, 20));
+		}
+	});
+
+	it('answers a suffix range with the last bytes, a slice or not', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['self', 'web'] as const) {
+			on.edition = edition;
+			const r = (await get(id, 'copy', 'bytes=-100')) as Response;
+			expect(r.status).toBe(206);
+			expect(r.headers.get('content-range')).toBe(`bytes ${SIZE - 100}-${SIZE - 1}/${SIZE}`);
+			same(await body(r), bytes.subarray(SIZE - 100));
+		}
+	});
+
+	it('runs an open range to the end on a computer, whose stream waits for its reader', async () => {
+		on.edition = 'self';
+		const { id, bytes } = clipRow();
+		const r = (await get(id, 'copy', 'bytes=1000-')) as Response;
+		expect(r.status).toBe(206);
+		expect(r.headers.get('content-range')).toBe(`bytes 1000-${SIZE - 1}/${SIZE}`);
+		expect(r.headers.get('content-length')).toBe(String(SIZE - 1000));
+		same(await body(r), bytes.subarray(1000));
+	});
+
+	it('answers an open range with one slice where a tab relays it, the web edition’s and THIS PHONE’s', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['web', 'local'] as const) {
+			on.edition = edition;
+			const r = (await get(id, 'copy', 'bytes=1000-')) as Response;
+			expect(r.status).toBe(206);
+			// The file's true length, so the browser asks again from where the slice ended.
+			expect(r.headers.get('content-range')).toBe(`bytes 1000-${1000 + SLICE - 1}/${SIZE}`);
+			expect(r.headers.get('content-length')).toBe(String(SLICE));
+			expect(r.headers.get('cache-control')).toBe('private, no-cache');
+			same(await body(r), bytes.subarray(1000, 1000 + SLICE));
+			// The last slice is what is left.
+			const last = (await get(id, 'copy', `bytes=${SIZE - 10}-`)) as Response;
+			expect(last.headers.get('content-range')).toBe(`bytes ${SIZE - 10}-${SIZE - 1}/${SIZE}`);
+			same(await body(last), bytes.subarray(SIZE - 10));
+		}
+	});
+
+	it('answers 416 at the size, and the whole file with no range or with several', async () => {
+		const { id, bytes } = clipRow();
+		for (const edition of ['self', 'web'] as const) {
+			on.edition = edition;
+			const past = (await get(id, 'copy', `bytes=${SIZE}-`)) as Response;
+			expect(past.status).toBe(416);
+			expect(past.headers.get('content-range')).toBe(`bytes */${SIZE}`);
+			expect(past.headers.get('cache-control')).toBe('private, no-cache');
+			for (const range of [undefined, 'bytes=0-9,20-29']) {
+				const whole = (await get(id, 'copy', range)) as Response;
+				expect(whole.status).toBe(200);
+				expect(whole.headers.get('content-length')).toBe(String(SIZE));
+				expect(whole.headers.get('accept-ranges')).toBe('bytes');
+				expect(whole.headers.get('cache-control')).toBe('private, no-cache');
+				same(await body(whole), bytes);
+			}
+		}
+	});
+
+	it('keeps SAVE CLIP’s name on a range, and a hidden clip is the same 404 with a range', async () => {
+		on.edition = 'web';
+		const { id } = clipRow();
+		const saved = (await get(id, 'copy', 'bytes=0-', '?save=1')) as Response;
+		expect(saved.status).toBe(206);
+		expect(saved.headers.get('content-disposition')).toMatch(/^attachment; filename=".+\.mkv"$/);
+		const hidden = clipRow({ hidden: 1 });
+		expect((await get(hidden.id, 'copy', 'bytes=0-')).status).toBe(404);
+	});
+
+	it('answers a still whole, with no ranges, as before', async () => {
+		on.edition = 'web';
+		const { id, bytes } = clipRow({ still: 'stills/x.webp', size: 3000 });
+		const r = (await get(id, 'still', 'bytes=10-19')) as Response;
+		expect(r.status).toBe(200);
+		expect(r.headers.get('accept-ranges')).toBeNull();
+		expect(r.headers.get('content-type')).toBe('image/webp');
+		same(await body(r), bytes);
 	});
 });
