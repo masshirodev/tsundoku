@@ -26,7 +26,9 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	const page = body?.page == null ? undefined : Number(body.page);
 	const durationMs = body?.durationMs == null ? undefined : Number(body.durationMs);
 	// Text (doc/TEXT-READER.md): `page` is the paragraph, `offset` the
-	// character in it, `total` how many paragraphs the entry has.
+	// character in it, `total` how many paragraphs the entry has. The
+	// vertical strip (doc/READER.md): `offset` is how far down page `page`
+	// the reading line is, in ten-thousandths (strip-place.ts).
 	const offset = body?.offset == null ? undefined : Number(body.offset);
 	const total = body?.total == null ? undefined : Number(body.total);
 	// An episode (doc/ANIME.md): `page` is seconds into it, `length` how long it is.

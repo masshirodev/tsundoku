@@ -268,7 +268,8 @@ export function markEntries(
  * What a MARK READ THROUGH changed, as its band's UNDO posts it back:
  * the stamp every entry it read now holds, and each one's place at the press.
  * `place` and `offset` are what each reader saved: an image's page or a
- * novel's block, and the novel's character beside it. Null is never opened.
+ * novel's block, and the novel's character (or the strip's place in the
+ * page, strip-place.ts) beside it. Null is never opened.
  */
 export type MarkedThrough = {
 	at: number;
@@ -352,7 +353,11 @@ export type ReadingEvent = {
 	entryId: number;
 	kind: 'open' | 'page' | 'finish' | 'close';
 	page?: number | null;
-	/** Text: the character in paragraph `page`, and the paragraphs in the entry. */
+	/**
+	 * Text: the character in paragraph `page`, and the paragraphs in the entry.
+	 * The vertical strip: how far down page `page` the reading line is, in
+	 * ten-thousandths (strip-place.ts).
+	 */
 	offset?: number;
 	total?: number;
 	durationMs?: number;

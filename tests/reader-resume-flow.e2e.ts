@@ -415,3 +415,141 @@ test.describe('UNDO of a long-press MARK READ THROUGH resumes the chapter', () =
 		expect(row('Isekai Yakkyoku', 1).place).toBe(9);
 	});
 });
+
+// ---- the vertical strip resumes inside the page it was left on --------------------------
+
+/**
+ * How far down page [index] of chapter [entry] the reading line falls (the
+ * middle of the screen, where the strip reads the page being read), as a
+ * fraction of the page's height; null while the page is not on the strip.
+ */
+const placeAtLine = (page: Page, entry: number, index: number) =>
+	page.evaluate(
+		([e, i]) => {
+			const el = document.querySelector(`[data-entry="${e}"][data-index="${i}"]`);
+			if (!el) return null;
+			const r = el.getBoundingClientRect();
+			return (innerHeight / 2 - r.top) / r.height;
+		},
+		[entry, index] as const
+	);
+
+/** The place at the reading line, once it has stayed put a moment: pages and neighbours arrive first. */
+async function settledPlace(page: Page, entry: number, index: number) {
+	let last: number | null = null;
+	await expect
+		.poll(
+			async () => {
+				const now = await placeAtLine(page, entry, index);
+				const still = now !== null && last !== null && Math.abs(now - last) < 0.001;
+				last = now;
+				return still;
+			},
+			{ timeout: 20_000, intervals: [500] }
+		)
+		.toBe(true);
+	return last!;
+}
+
+test.describe('the vertical strip resumes inside the page it was left on', () => {
+	// The app's own zoom on the strip: each seeded page three screens tall, a
+	// manhwa's long page. A fresh document reads it from the device's settings.
+	test.beforeEach(async ({ page }) => {
+		await page.addInitScript(() => localStorage.setItem('tsundoku.reader.zoom.vertical.wide', '3'));
+	});
+
+	test('left partway down page 3: opening the chapter, a reload and a step back come back to that point', async ({
+		page
+	}) => {
+		const { series, entry } = row('Lookism', 495);
+		await page.goto(`/read/${entry}?p=3`);
+		const third = page.locator(`[data-entry="${entry}"][data-index="2"]`);
+		await expect(third).toBeVisible({ timeout: 15_000 });
+		const tall = await third.evaluate((el) => el.getBoundingClientRect().height / innerHeight);
+		expect(tall).toBeGreaterThan(2);
+		await settledPlace(page, entry, 2);
+		// Seven tenths down page 3, at the reading line: most of a page past its top.
+		await page.evaluate(
+			([e]) => {
+				const r = document
+					.querySelector(`[data-entry="${e}"][data-index="2"]`)!
+					.getBoundingClientRect();
+				scrollBy({ top: r.top + 0.7 * r.height - innerHeight / 2, behavior: 'instant' });
+			},
+			[entry] as const
+		);
+		expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+		// Saved where the page is: the server's row, and the URL.
+		await expect
+			.poll(
+				() => {
+					// The settle at the page's top comes first; the one after the scroll replaces it.
+					const { place, offset } = row('Lookism', 495);
+					return place === 2 && offset !== null && Math.abs(offset - 7000) <= 10;
+				},
+				{ timeout: 10_000 }
+			)
+			.toBe(true);
+		await expect.poll(() => new URL(page.url()).searchParams.get('p')).toBe('3');
+		expect(Number(new URL(page.url()).searchParams.get('in'))).toBeCloseTo(7000, -1);
+
+		// A reload: the URL's place.
+		await page.reload();
+		await expect(third).toBeVisible({ timeout: 15_000 });
+		expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+
+		// Left for another document: the close on the way out keeps the place.
+		await page.goto(`/series/${series}`);
+		await expect(continueLink(page)).toBeVisible();
+		await expect
+			.poll(() => Math.abs((row('Lookism', 495).offset ?? 0) - 7000))
+			.toBeLessThanOrEqual(10);
+		// ▶ CONTINUE opens the chapter with no ?p: the server's place.
+		await continueLink(page).click();
+		await page.waitForURL(new RegExp(`/read/${entry}`));
+		await expect(third).toBeVisible({ timeout: 15_000 });
+		expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+
+		// Out by the reader's ←, a step back in history, then the browser's
+		// step into the reader again: a popstate, with SvelteKit's own scroll.
+		await middle(page);
+		await page.getByRole('link', { name: 'Back to the series' }).click();
+		await expect(continueLink(page)).toBeVisible();
+		await page.goForward();
+		await expect(third).toBeVisible({ timeout: 15_000 });
+		expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+	});
+
+	test('a strip scrolled on without a stop still sends each page it settles on, before it stops', async ({
+		page
+	}) => {
+		const { entry } = row('Lookism', 490);
+		const pages: number[] = [];
+		page.on('request', (r) => {
+			if (!r.url().includes('/api/reading')) return;
+			const b = JSON.parse(r.postData() ?? '{}') as { kind?: string; page?: number };
+			if (b.kind === 'page' && typeof b.page === 'number') pages.push(b.page);
+		});
+		await page.goto(`/read/${entry}?p=1`);
+		await expect(page.locator(`[data-entry="${entry}"][data-index="2"]`)).toBeAttached({
+			timeout: 15_000
+		});
+		await settledPlace(page, entry, 0);
+		// A slow steady read, half a screen a second down pages three screens
+		// tall: a page under the middle for several seconds each, and the strip
+		// never still for the place's own settle.
+		await page.evaluate(() => {
+			const w = window as unknown as { scrolling: boolean };
+			w.scrolling = true;
+			const step = setInterval(() => scrollBy({ top: 15, behavior: 'instant' }), 20);
+			setTimeout(() => {
+				clearInterval(step);
+				w.scrolling = false;
+			}, 12_000);
+		});
+		await expect.poll(() => pages.some((p) => p >= 1), { timeout: 10_000 }).toBe(true);
+		expect(await page.evaluate(() => (window as unknown as { scrolling: boolean }).scrolling)).toBe(
+			true
+		);
+	});
+});

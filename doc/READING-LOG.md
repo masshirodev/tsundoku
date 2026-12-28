@@ -14,8 +14,9 @@ can be rebuilt from a log that was never written. See "Who reads it".
   answers `{ saved }` either way ([`PRIVACY.md`](PRIVACY.md)).
 - **`recordReading()`** (`src/lib/server/series.ts`) does the write.
   In a single transaction it appends the event and moves the entry's
-  `last_position` / `last_opened_at` (and `read_at` on `finish`), so progress
-  and the log can never disagree. It refuses an entry that isn't in the named
+  `last_position` / `last_offset` / `last_opened_at` (and `read_at` on
+  `finish`), so progress and the log can never disagree ("The place beside
+  the page", below). It refuses an entry that isn't in the named
   series and writes nothing. The reader ([`READER.md`](READER.md)) posts to
   `/api/reading` and nothing else to record progress: open, page (once
   settled), finish, and close, by a beacon only when the page itself goes.
@@ -31,6 +32,37 @@ can be rebuilt from a log that was never written. See "Who reads it".
 - **`markEntries()`** logs `mark_read` / `mark_unread`, but only for entries
   that actually changed state. A manual mark counts as finished, never as time
   spent.
+
+## The place beside the page
+
+`entries.last_offset` is the finer half of a place, beside `last_position`.
+An event's `offset` writes it whenever the event has a page, and an event
+with a page and no `offset` clears it, so a stale one never outlives the page
+it belonged to. Its meaning follows the entry's kind:
+
+- **A text entry:** the character in paragraph `last_position`
+  ([`TEXT-READER.md`](TEXT-READER.md)).
+- **An image entry:** how far down page `last_position` the vertical strip's
+  reading line was, in ten-thousandths of the page's height, 0 to 9999
+  (`src/lib/reader/strip-place.ts`; [`READER.md`](READER.md), "The place in
+  the page"). The strip sends it with `open`, `page` and `close`; the paged
+  modes send none, so a page read there clears it. A row from before it, with
+  NULL, opens the page at its top; no migration, since the column was already
+  there and carried everywhere a place goes.
+- **An episode:** none; `last_position` is the second.
+
+Where it travels: the library file (`entries.last_offset` in `tables.ts`, and
+its merge's "the further of the two" compares it inside the same page,
+[`LIBRARY-FILE.md`](LIBRARY-FILE.md)), a swap and an import's fold, MARK
+UNREAD (which clears it) and MARK READ THROUGH's UNDO (which puts it back,
+[`SERIES.md`](SERIES.md)). The importers from other apps (Mihon, Aniyomi,
+LNReader) bring only a page and write no `last_offset`: a chapter they bring
+in opens at that page's top. **A known gap:** they, and the writers that move
+a place between copies (duplicates, books' editions) or clear a browsing
+record's, set `last_position` without touching `last_offset`, so a chapter
+that already had one keeps it beside the new page, a text's character as
+much as a strip's place. The log's own rows don't keep it: it is a place, not
+reading.
 
 ## What a row means
 

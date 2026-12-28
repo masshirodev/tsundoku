@@ -556,7 +556,7 @@ reading, and is not downloaded.
 | What                              | After                                                                                                                                    |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Read in the file                  | read here, unless it was marked unread here later                                                                                        |
-| The place inside a chapter        | the further of the two                                                                                                                   |
+| The place inside a chapter        | the further of the two: the page, then inside the same page its `last_offset` (a text's character, a strip's place in the page)          |
 | A chosen cover                    | this library's, BACK TO AUTOMATIC included; the file's, whole, where none was ever chosen here, since its picture may exist nowhere else |
 | The reading log                   | joined: the same chapter, kind and moment once. So are the rows removed from HISTORY                                                     |
 | Rating                            | this library's; the file's where there is none, or with TAKE THE FILE'S                                                                  |

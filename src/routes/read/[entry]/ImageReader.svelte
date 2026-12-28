@@ -135,6 +135,7 @@
 	} from '$lib/reader/reader';
 	import { skipOffscreen } from '$lib/reader/offscreen';
 	import { stripSlotAtMiddle } from '$lib/reader/strip-slot';
+	import { PLACE_PARAM, keptPlace, placeBy, placeIn } from '$lib/reader/strip-place';
 	import { leavingReader } from '$lib/reader/leaving';
 	import { keepHistoryUrl } from '$lib/reader/history';
 	import { OnePointer } from '$lib/reader/pointer';
@@ -714,6 +715,12 @@
 
 	// A new entry (or the first): start where the server says.
 	let shown = 0;
+	/**
+	 * Where in its first page the strip opens (strip-place.ts): beside a `?p`
+	 * the URL's `?in`, else the server's saved place. Taken by the strip's
+	 * opening, and only for the page it names.
+	 */
+	let startPlace: { page: number; in: number } | null = null;
 	$effect(() => {
 		const id = data.entry.id;
 		if (id === shown) return;
@@ -728,6 +735,16 @@
 				: Number.isInteger(n) && n >= 1
 					? Math.min(n - 1, Math.max(0, pages.length - 1))
 					: data.start;
+		// `?p=last`, or a `?p` with no `?in`, is the page's top.
+		const inAt =
+			asked === 'last'
+				? null
+				: Number.isInteger(n) && n >= 1
+					? n - 1 === at
+						? keptPlace(appPage.url.searchParams.get(PLACE_PARAM))
+						: null
+					: data.startIn;
+		startPlace = inAt === null ? null : { page: at, in: inAt };
 		atEnd = false;
 		half = 0;
 		shift = false;
@@ -742,7 +759,7 @@
 			if (favNow && !holds(favNow.key)) favNow = null;
 		});
 		clock.resume(Date.now());
-		void send('open', at);
+		void send('open', at, false, mode === 'vertical' ? (startPlace?.in ?? null) : null);
 		// Keep this chapter and the next ones on the tablet. The cache refuses
 		// a hidden series, reveal and incognito itself: those leave nothing.
 		void keepAhead(data.series.id, data.series.entries, id, {
@@ -1165,8 +1182,17 @@
 	let finished = false;
 	let saved = $state(true);
 
-	/** [leaving]: the page itself is going, not just the reader (`sendProgress`). */
-	async function send(kind: 'open' | 'page' | 'finish' | 'close', page: number, leaving = false) {
+	/**
+	 * [leaving]: the page itself is going, not just the reader (`sendProgress`).
+	 * [offset]: on the strip, the place in [page] (strip-place.ts); with none
+	 * the server keeps no place, as a paged read keeps none.
+	 */
+	async function send(
+		kind: 'open' | 'page' | 'finish' | 'close',
+		page: number,
+		leaving = false,
+		offset: number | null = null
+	) {
 		// Opened incognito: nothing this reader sends is saved, whatever the
 		// cookie says later. The hide that ends incognito is a beacon
 		// (doc/PRIVACY.md, step 2) and this page keeps running until the app
@@ -1183,6 +1209,7 @@
 				seriesId: data.series.id,
 				entryId: data.entry.id,
 				page,
+				...(offset === null ? {} : { offset }),
 				durationMs: kind === 'open' ? 0 : clock.lap(Date.now())
 			},
 			{ leaving }
@@ -1199,27 +1226,73 @@
 		void send('finish', pages.length - 1);
 	}
 
+	/** On the strip, the place at the reading line in page [p] of this chapter (strip-place.ts); else none. */
+	function placeNow(p: number): number | null {
+		if (mode !== 'vertical') return null;
+		const el = document.querySelector(`[data-entry="${data.entry.id}"][data-index="${p}"]`);
+		if (!el) return null;
+		// The middle of the screen: the line Strip's `onpage` reads the page being read on.
+		const r = el.getBoundingClientRect();
+		return placeIn(r.top, r.height, innerHeight / 2);
+	}
+
 	// A page event once the reader has settled on a page, not on every flick.
 	let settle: ReturnType<typeof setTimeout> | undefined;
+	/** The strip's last settled page and place: a still strip that has not moved sends nothing. */
+	let settledPlace: { entry: number; page: number; in: number | null } | null = null;
+	function settleOn(page: number) {
+		// On the way out the window's entry may be the next screen's.
+		if (leavingReader()) return;
+		const inPage = placeNow(page);
+		if (
+			mode === 'vertical' &&
+			settledPlace?.entry === data.entry.id &&
+			settledPlace.page === page &&
+			settledPlace.in === inPage
+		)
+			return;
+		settledPlace = { entry: data.entry.id, page, in: inPage };
+		void send('page', page, false, inPage);
+		// Keep the URL on the page, and the strip's place in it, so a reload resumes here.
+		const url = new URL(appPage.url);
+		url.searchParams.set('p', String(group[0] + 1));
+		if (inPage === null) url.searchParams.delete(PLACE_PARAM);
+		else url.searchParams.set(PLACE_PARAM, String(inPage));
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL, with ?p
+		replaceState(url, {});
+		// History has to name the page too: a popstate back into this entry
+		// otherwise opens the page the last real navigation named.
+		keepHistoryUrl();
+		if (page >= pages.length - 1 && mode !== 'vertical') markFinished();
+	}
 	$effect(() => {
 		const page = group[group.length - 1];
 		if (data.entry.id !== shown || atEnd) return;
 		clearTimeout(settle);
-		settle = setTimeout(() => {
-			// On the way out the window's entry may be the next screen's.
-			if (leavingReader()) return;
-			void send('page', page);
-			// Keep the URL on the page, so a reload resumes here.
-			const url = new URL(appPage.url);
-			url.searchParams.set('p', String(group[0] + 1));
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL, with ?p
-			replaceState(url, {});
-			// History has to name the page too: a popstate back into this entry
-			// otherwise opens the page the last real navigation named.
-			keepHistoryUrl();
-			if (page >= pages.length - 1 && mode !== 'vertical') markFinished();
-		}, 800);
+		settle = setTimeout(() => settleOn(page), 800);
 		return () => clearTimeout(settle);
+	});
+
+	/** The strip's place settle, waiting for the strip to be still. */
+	let settleStill: ReturnType<typeof setTimeout> | undefined;
+	// On the strip a long page is read by scrolling inside it: once the strip
+	// has been still a moment, the place in the page settles too. A timer of
+	// its own, so the page's settle keeps its time while the strip goes on
+	// moving: re-armed by every scroll, a long unbroken read sent no page
+	// event at all, and lost its minutes to the cap on each event's time.
+	$effect(() => {
+		if (mode !== 'vertical') return;
+		const onscroll = () => {
+			clearTimeout(settleStill);
+			settleStill = setTimeout(() => {
+				if (data.entry.id === shown && !atEnd) settleOn(group[group.length - 1]);
+			}, 800);
+		};
+		addEventListener('scroll', onscroll, { passive: true });
+		return () => {
+			removeEventListener('scroll', onscroll);
+			clearTimeout(settleStill);
+		};
 	});
 
 	beforeNavigate(({ to, willUnload }) => {
@@ -1228,7 +1301,8 @@
 		// The close carries the page; a settle still to come would write the
 		// reader's URL onto the screen being opened.
 		clearTimeout(settle);
-		void send('close', group[0], willUnload);
+		clearTimeout(settleStill);
+		void send('close', group[0], willUnload, placeNow(group[0]));
 	});
 
 	// ---- the vertical strip -------------------------------------------------------------
@@ -1463,7 +1537,7 @@
 				endHold(true);
 				strip = held;
 				stripSession += 1;
-				placeAt = { id, page: at };
+				placeAt = { id, page: at, in: startIn(at) };
 				void tick().then(place);
 			} else {
 				// Below the page being read now; above it once the strip is still.
@@ -1482,7 +1556,7 @@
 				// CH. → from the controls, to a neighbour already on the strip: go to it.
 				if (!scrolledHere) {
 					endHold(true);
-					placeAt = { id, page: at };
+					placeAt = { id, page: at, in: startIn(at) };
 					void tick().then(place);
 				}
 			}
@@ -1491,20 +1565,36 @@
 	});
 
 	/**
-	 * Where the strip should open: a page's top at the top of the screen. Done
-	 * once the page is laid out, and again after SvelteKit's own scroll on
-	 * arrival, which would otherwise put it back at the top of the document.
+	 * Where the strip should open: a page's top at the top of the screen, or
+	 * with a place in it (strip-place.ts) that point of the page at the reading
+	 * line. Done once the page is laid out, and again after SvelteKit's own
+	 * scroll on arrival, which would otherwise put it back at the top of the
+	 * document.
 	 */
-	let placeAt: { id: number; page: number } | null = null;
+	let placeAt: { id: number; page: number; in: number | null } | null = null;
+	/** The place the strip opens [page] at, once: a later opening (a mode switch) starts at its top. */
+	function startIn(page: number): number | null {
+		const kept = startPlace?.page === page ? startPlace.in : null;
+		startPlace = null;
+		return kept;
+	}
 	/** The chapter the strip last settled on: a later run for it is its data again, not a jump. */
 	let settledOn: number | null = null;
 	function place() {
 		if (!placeAt) return;
-		document
-			.querySelector(`[data-entry="${placeAt.id}"][data-index="${placeAt.page}"]`)
-			?.scrollIntoView({ block: 'start' });
+		const el = document.querySelector(`[data-entry="${placeAt.id}"][data-index="${placeAt.page}"]`);
+		if (!el) return;
+		if (placeAt.in === null) {
+			el.scrollIntoView({ block: 'start' });
+			return;
+		}
+		// The point of the page it was left at, back at the reading line. A page's
+		// box is sized before its image loads (a guessed one is kept by Strip's
+		// reshape, a chapter arriving above by keepPlace), so nothing above moves it.
+		const r = el.getBoundingClientRect();
+		scrollBy({ top: placeBy(r.top, r.height, innerHeight / 2, placeAt.in), behavior: 'instant' });
 	}
-	afterNavigate(({ to }) => {
+	afterNavigate(({ to, type }) => {
 		// Only for the entry this navigation arrived at: a placeAt left by
 		// the strip's opening on a mode switch (no navigation, so nothing cleared
 		// it) is not where a later crossing goes. Replayed, it scrolled the strip
@@ -1514,7 +1604,13 @@
 		// its way (+page.svelte), so on a crossing `data.entry` was still the
 		// chapter left, matched the place left by the switch, and the strip went
 		// back to that chapter's first page (c1158).
-		if (placeAt && placeAt.id === Number(to?.params?.entry)) place();
+		// The document's own load (a reload, a link opened anew) names no params
+		// here; there is no crossing then, so its chapter is the reader's. Missed,
+		// a reload cleared the place before the opening's own tick placed it, and
+		// the strip kept the scroll SvelteKit put back, measured before a zoom
+		// kept on the device widened every page.
+		const target = type === 'enter' ? data.entry.id : Number(to?.params?.entry);
+		if (placeAt && placeAt.id === target) place();
 		placeAt = null;
 	});
 
@@ -2880,7 +2976,10 @@
 		};
 		void wake();
 		document.addEventListener('visibilitychange', visible);
-		const leave = () => send('close', group[0], true);
+		// With the place in the page, like the close on a navigation: a close
+		// without one clears it, and a document left (a link opened anew, the
+		// tab closed) sends this one after that.
+		const leave = () => send('close', group[0], true, placeNow(group[0]));
 		addEventListener('pagehide', leave);
 		return () => {
 			document.removeEventListener('visibilitychange', visible);

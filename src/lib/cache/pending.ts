@@ -188,7 +188,11 @@ export type ProgressFields = {
 	entryId: number;
 	/** A page, a text's paragraph, or an episode's second. */
 	page: number;
-	/** Text: the character in the paragraph, and how many paragraphs there are. */
+	/**
+	 * Text: the character in the paragraph, and how many paragraphs there are.
+	 * The vertical strip: how far down the page the reading line is, in
+	 * ten-thousandths (strip-place.ts); `total` is the text's alone.
+	 */
 	offset?: number;
 	total?: number;
 	/** An episode's length in seconds, once the player knows it. */
