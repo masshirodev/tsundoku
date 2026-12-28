@@ -86,6 +86,22 @@ async function saysNotReadYet(row: Locator) {
 }
 
 /**
+ * Takes a series' books out of the queue, as CANCEL N on `/downloads` does. A
+ * held fake's books never land: closed, it refuses them, and after the
+ * queue's tries they stay FAILED, listed under KEPT OFFLINE for every later
+ * case of the world (browse-flow.e2e.ts reads that screen's words).
+ */
+async function cancelKeep(page: Page, seriesId: string | undefined) {
+	if (!seriesId) return;
+	const at = new URL(page.url()).origin;
+	if (!at.startsWith('http')) return;
+	await page.request.post('/downloads?/keepCancel', {
+		form: { series: seriesId },
+		headers: { origin: at }
+	});
+}
+
+/**
  * Searches a server's page for a term. ADD THE SERVER lands there by a whole
  * page load (its form posts and is redirected), which the fixture's waits do
  * not cover. A term typed before hydration is kept now (the case "a term typed
@@ -386,6 +402,7 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 		// held: the other cases download from it. Its own address also makes ADD
 		// A SERVER add a server no other case has.
 		const held = await startOpdsServer({ flavour: 'calibre', hold: true });
+		let keptId: string | undefined;
 		try {
 			await page.goto('/browse/server/add');
 			await page.getByLabel('ADDRESS').fill(`${hostOf(held)}/opds`);
@@ -404,6 +421,7 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 			await expect(page).toHaveURL(/\/series\/\d+$/);
 			const seriesUrl = page.url();
 			const seriesPath = new URL(seriesUrl).pathname;
+			keptId = seriesPath.split('/').pop();
 			await hydrated(page);
 			const strip = page.locator('[data-opds-strip]');
 			await strip.getByRole('button', { name: 'KEEP OFFLINE' }).click();
@@ -454,6 +472,79 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 			await expect(strip).toHaveCount(0);
 		} finally {
 			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			await cancelKeep(page, keptId);
+			held.release();
+			await held.close();
+		}
+	});
+});
+
+test.describe('the downloads screen lists a server’s books kept offline', () => {
+	test('KEEP OFFLINE’s books on /downloads: KEEPING BOOK 1 OF 2, the first downloading and the next QUEUED, and CANCEL 2 empties it', async ({
+		page
+	}) => {
+		// A Calibre-Web of the case's own, holding each book's download until
+		// `release`, so the first book stays DOWNLOADING while the screen is read.
+		// Its Quiet Orchard keeps two books: Vol. 2 (a CBR) and Vol. 4 (an EPUB) read nowhere.
+		const held = await startOpdsServer({ flavour: 'calibre', hold: true });
+		let keptId: string | undefined;
+		try {
+			await page.goto('/browse/server/add');
+			await page.getByLabel('ADDRESS').fill(`${hostOf(held)}/opds`);
+			await page.getByRole('button', { name: 'CHECK →' }).click();
+			await page.getByLabel('NAME', { exact: true }).fill(OPDS_USER);
+			await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
+			await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
+			await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
+			await searchServer(page, 'orchard');
+			await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
+			const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
+			const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
+			await expect(add.or(inLibrary)).toBeVisible();
+			if (await add.isVisible()) await add.click();
+			await inLibrary.click();
+			await expect(page).toHaveURL(/\/series\/\d+$/);
+			const seriesId = new URL(page.url()).pathname.split('/').pop()!;
+			keptId = seriesId;
+			await hydrated(page);
+			const strip = page.locator('[data-opds-strip]');
+			await strip.getByRole('button', { name: 'KEEP OFFLINE' }).click();
+			await expect(strip).toContainText('KEEPING BOOK 1 OF 2', { timeout: 15_000 });
+			await expect.poll(() => held.held(), { timeout: 15_000 }).toBeGreaterThan(0);
+
+			await page.goto('/downloads');
+			// This series' group alone, by its cover's link (a series in the library
+			// opens from it): another case's server may hold a Quiet Orchard too.
+			const kept = page.locator('.groups.kept > .group').filter({
+				has: page.locator(`a.g-cov[href="/series/${seriesId}"]`)
+			});
+			await expect(page.getByText(/^\d\d — KEPT OFFLINE$/)).toBeVisible();
+			await expect(kept).toHaveCount(1);
+			await expect(kept.locator('.g-t')).toHaveText('Quiet Orchard');
+			await expect(kept.locator('.g-m')).toContainText('DOWNLOADING');
+			await expect(kept.locator('.g-m')).toContainText('KEEPING BOOK 1 OF 2');
+
+			await kept.getByRole('link', { name: 'MORE ↓' }).click();
+			await expect(page).toHaveURL(new RegExp(`[?&]open=${seriesId}(&|$)`));
+			const rows = kept.locator('.g-ch');
+			await expect(rows).toHaveCount(2);
+			await expect(rows.locator('.c-t')).toHaveText([
+				'Quiet Orchard Vol. 1',
+				'Quiet Orchard Vol. 3'
+			]);
+			await expect(rows.nth(0).locator('.c-s')).toHaveText(/^\d+(\.\d)? OF [\d.]+ (B|KB|MB)$/);
+			await expect(rows.nth(1).locator('.c-s')).toHaveText('QUEUED');
+			// One action: no ↑ TO THE TOP, RETRY or ✕ on a book.
+			await expect(kept.locator('.g-acts button')).toHaveText(['CANCEL 2']);
+
+			await kept.getByRole('button', { name: 'CANCEL 2' }).click();
+			await expect(kept).toHaveCount(0);
+			// The series page says nothing is being kept any more.
+			await page.goto(`/series/${seriesId}`);
+			await expect(strip).not.toContainText('KEEPING BOOK');
+		} finally {
+			// Only if a step above failed before CANCEL 2: it already left none.
+			await cancelKeep(page, keptId);
 			held.release();
 			await held.close();
 		}

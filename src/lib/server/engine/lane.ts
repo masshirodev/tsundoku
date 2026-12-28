@@ -4,6 +4,7 @@ import {
 	DOWN_WAIT_MS,
 	failed,
 	roomCame,
+	roomNeeded,
 	waitFor,
 	type QueueKind,
 	type QueueRow,
@@ -275,6 +276,19 @@ export async function askRoom(
 	read: RoomReader | undefined,
 	db: Database.Database
 ): Promise<(need: number) => boolean> {
+	const { room, held } = await readRule(lane, read, db);
+	return (need) => !held && (room === null || fits(room, need));
+}
+
+/**
+ * The room rule's reading (`askRoom`): the room read, and whether a refused
+ * write still holds the lane whatever that room says.
+ */
+async function readRule(
+	lane: string,
+	read: RoomReader | undefined,
+	db: Database.Database
+): Promise<{ room: Room | null; held: boolean }> {
 	const room = read ? await read() : null;
 	const was = refusals.get(lane);
 	if (was) {
@@ -282,11 +296,11 @@ export async function askRoom(
 		if (files >= was.files && (room === null || room.free <= was.free + MB)) {
 			// A file attached since is not one removed: the next removal is.
 			was.files = files;
-			return () => false;
+			return { room, held: true };
 		}
 		refusals.delete(lane);
 	}
-	return (need) => room === null || fits(room, need);
+	return { room, held: false };
 }
 
 /**
@@ -296,6 +310,13 @@ export async function askRoom(
  * spent. Once it fits, the lane's rows waiting for room go back to the queue,
  * its own kind's only: an episode that asked a gigabyte is not let go because
  * a chapter of 25 MB fits. True when the lane may start [next].
+ *
+ * The marked row says what it waits for (`roomNeeded`), written on every
+ * pass that holds, so a size learnt since (a tab's exact need, a computer's
+ * proven one) replaces the guess: [need], while the room read is short of it.
+ * While a refused write alone holds the lane, the reading already has room
+ * for [need] (Chromium's estimate says gigabytes free whatever the disk), so
+ * the size is not what the row waits for, and it says none.
  */
 export async function laneHasRoom(o: {
 	lane: string;
@@ -305,7 +326,9 @@ export async function laneHasRoom(o: {
 	need: number;
 	db: Database.Database;
 }): Promise<boolean> {
-	if ((await askRoom(o.lane, o.read, o.db))(o.need)) {
+	const { room, held } = await readRule(o.lane, o.read, o.db);
+	const enough = room === null || fits(room, o.need);
+	if (!held && enough) {
 		roomCame(o.db, o.kind);
 		return true;
 	}
@@ -313,5 +336,6 @@ export async function laneHasRoom(o: {
 		roomCame(o.db, o.kind);
 		waitFor(o.next.entryId, 'full', 0, o.db);
 	}
+	roomNeeded(o.next.entryId, enough ? 0 : o.need, o.db);
 	return false;
 }

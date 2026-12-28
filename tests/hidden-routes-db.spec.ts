@@ -18,7 +18,7 @@
  * tests/visibility-guard.spec.ts holds the shape (every `[id]` route calls a
  * guard); these hold what the guard does.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -53,6 +53,8 @@ const { SESSION_COOKIE } = await import('$lib/server/session');
 const { seriesPage } = await import('$lib/server/series');
 const download = await import('../src/routes/read/[entry]/download/+page.server');
 const screen = await import('../src/routes/series/[id]/+page.server');
+const queueScreen = await import('../src/routes/downloads/+page.server');
+const queue = await import('$lib/server/engine/queue');
 const onServer = await import('../src/routes/browse/server/[id]/series/+page.server');
 const seriesApi = await import('../src/routes/api/series/[id]/+server');
 const keepApi = await import('../src/routes/api/keep/series/[id]/+server');
@@ -382,6 +384,108 @@ describe("a server's series page with ids from its form", () => {
 		// With reveal on, READ starts the download and opens its page.
 		expect(await serverAction('read', server, read, true)).toEqual({ status: 303 });
 		expect(keep.keepState(b)).not.toBeNull();
+	});
+});
+
+/** The downloads screen's load, its kept books as the viewer may see them. */
+const keptShown = async (reveal: boolean, open?: number) => {
+	const url = new URL('http://localhost/downloads');
+	if (open !== undefined) url.searchParams.set('open', String(open));
+	const o = await outcome(() =>
+		(queueScreen.load as unknown as Fn)({ url, cookies: cookies(reveal) })
+	);
+	return (
+		o.value as {
+			kept: {
+				books: number;
+				groups: {
+					series: { id: number; title: string; hidden: boolean };
+					count: number;
+					books: { entryId: number }[];
+				}[];
+			};
+		}
+	).kept;
+};
+const keepCancel = (series: number, reveal: boolean) =>
+	outcome(() => {
+		const body = new FormData();
+		body.append('series', String(series));
+		return (queueScreen.actions.keepCancel as unknown as Fn)({
+			request: new Request('http://localhost/downloads?/keepCancel', { method: 'POST', body }),
+			url: new URL('http://localhost/downloads'),
+			cookies: cookies(reveal)
+		});
+	});
+const queuedOf = (series: number) =>
+	getDb()
+		.prepare(`SELECT entry_id FROM download_queue WHERE series_id = ? ORDER BY position`)
+		.pluck()
+		.all(series) as number[];
+
+describe("the downloads screen's books kept offline", () => {
+	// /downloads is there only with an engine to ask (`configured()`); the books need none.
+	const env = { url: process.env.ENGINE_URL, token: process.env.ENGINE_TOKEN };
+	beforeEach(() => {
+		process.env.ENGINE_URL = 'http://127.0.0.1:9';
+		process.env.ENGINE_TOKEN = 'hidden-routes';
+	});
+	afterEach(() => {
+		if (env.url === undefined) delete process.env.ENGINE_URL;
+		else process.env.ENGINE_URL = env.url;
+		if (env.token === undefined) delete process.env.ENGINE_TOKEN;
+		else process.env.ENGINE_TOKEN = env.token;
+	});
+	/** Two series of the server's with their books in the queue, one of them hidden; no lane runs. */
+	async function twoKept() {
+		const shown = await opdsSeries('series-s3');
+		const hidden = await opdsSeries('series-s1');
+		const ids = (x: typeof shown) => [...x.books.values()].map((b) => b.id);
+		queue.putLast(
+			[...ids(hidden), ...ids(shown)].map((id) => ({
+				id,
+				seriesId: ids(hidden).includes(id) ? hidden.id : shown.id
+			}))
+		);
+		hide(hidden.id);
+		return { shown, hidden };
+	}
+
+	it('neither lists, names nor counts a hidden series’ books with reveal off, nor opens them by ?open=', async () => {
+		const { shown, hidden } = await twoKept();
+		const off = await keptShown(false, hidden.id);
+		expect(off.groups.map((g) => g.series.id)).toEqual([shown.id]);
+		expect(off.books).toBe(shown.books.size);
+		expect(JSON.stringify(off)).not.toContain(named([...hidden.books.values()][0].id).title);
+		const on = await keptShown(true, hidden.id);
+		expect(on.groups.map((g) => [g.series.id, g.series.hidden])).toEqual([
+			[hidden.id, true],
+			[shown.id, false]
+		]);
+		expect(on.books).toBe(shown.books.size + hidden.books.size);
+		// Opened by ?open=, its books are listed, and only its.
+		expect(on.groups[0].books.length).toBeGreaterThan(0);
+		expect(on.groups[1].books).toEqual([]);
+	});
+
+	it('refuses CANCEL N on a hidden series with reveal off, keeping its rows, as for one not in the queue', async () => {
+		const { shown, hidden } = await twoKept();
+		const before = queuedOf(hidden.id);
+		expect(before.length).toBe(hidden.books.size);
+		const missing = await keepCancel(999_999, false);
+		expect(missing.value).toMatchObject({ status: 404 });
+		expect(await keepCancel(hidden.id, false)).toEqual(missing);
+		expect(queuedOf(hidden.id)).toEqual(before);
+		// The visible one's goes.
+		expect((await keepCancel(shown.id, false)).value).toEqual({ ok: true });
+		expect(queuedOf(shown.id)).toEqual([]);
+	});
+
+	it('cancels a hidden series’ books with reveal on', async () => {
+		const { hidden } = await twoKept();
+		expect((await keepCancel(hidden.id, true)).value).toEqual({ ok: true });
+		expect(queuedOf(hidden.id)).toEqual([]);
+		expect((await keptShown(true)).groups.map((g) => g.series.id)).not.toContain(hidden.id);
 	});
 });
 

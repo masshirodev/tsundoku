@@ -2282,7 +2282,8 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 	/**
 	 * A climbed database whose eight triggers are the new text, or the old one
 	 * put back in their place, with a hidden-able root (1), a spare root (2),
-	 * and the rows each trigger acts on.
+	 * and the rows each trigger acts on. The one way a world is made: `saved`
+	 * keeps it as bytes, and the new case holds a copy equal to it.
 	 */
 	function world(old: boolean) {
 		const conn = new Database(':memory:');
@@ -2316,9 +2317,35 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 		return conn;
 	}
 
-	/** Every trigger fired once with the series' and root's flags at `f`; what each wrote. */
-	function run(old: boolean, f: { sh: number; pub: number; rh: number; cover: boolean }) {
+	/**
+	 * `world(old)` as bytes. A climb runs every rung, so a case that climbs per
+	 * cell spends its 5 s climbing; this climbs once, and each cell opens its
+	 * own copy (better-sqlite3 copies the buffer on open, so no cell writes
+	 * into another's).
+	 */
+	function saved(old: boolean): Buffer {
 		const conn = world(old);
+		const bytes = conn.serialize();
+		conn.close();
+		return bytes;
+	}
+
+	/** A world to run a cell on: a copy of `saved` bytes, or `{ old }` for a fresh climb. */
+	function open(from: Buffer | { old: boolean }) {
+		if (!Buffer.isBuffer(from)) return world(from.old);
+		const conn = new Database(from);
+		// A copy keeps what the file stores, not what was set on the connection:
+		// the cascade below needs foreign keys, so they are asked for again.
+		conn.pragma('foreign_keys = ON');
+		return conn;
+	}
+
+	/** Every trigger fired once with the series' and root's flags at `f`; what each wrote. */
+	function run(
+		from: Buffer | { old: boolean },
+		f: { sh: number; pub: number; rh: number; cover: boolean }
+	) {
+		const conn = open(from);
 		const seen: unknown[] = [];
 		const read = () =>
 			seen.push(
@@ -2392,6 +2419,9 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 	});
 
 	it('writes the same hidden flags and cover marks as the shipped text, for every series, root and cover', () => {
+		// Two climbs, one per rule; each of the 32 runs below opens a copy.
+		const shipped = saved(true);
+		const built = saved(false);
 		let sawHidden = false;
 		let sawFreed = false;
 		for (const sh of [0, 1])
@@ -2399,14 +2429,40 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 				for (const rh of [0, 1])
 					for (const cover of [false, true]) {
 						const f = { sh, pub, rh, cover };
-						const was = run(true, f);
-						expect(run(false, f), JSON.stringify(f)).toEqual(was);
+						const was = run(shipped, f);
+						expect(run(built, f), JSON.stringify(f)).toEqual(was);
 						const text = JSON.stringify(was);
 						if (text.includes('"hidden":1')) sawHidden = true;
 						if (text.includes('"cover_part":-1')) sawFreed = true;
 					}
 		// The matrix reached both answers of each rule, so equal is not equal-and-empty.
 		expect([sawHidden, sawFreed]).toEqual([true, true]);
+	});
+
+	it('runs each cell on a copy that is the world a climb makes: the old copy holds the old text, and a cascade still frees a cover', () => {
+		// The matrix compares a copy with a copy, so what both lost the same way
+		// stays green there: this holds each copy against what it stands for.
+		const shipped = new Database(saved(true));
+		const sql = (name: string) =>
+			shipped.prepare(`SELECT sql FROM sqlite_master WHERE name = ?`).pluck().get(name);
+		for (const name of Object.keys(OLD_TRIGGERS))
+			expect(sql(name), name).toEqual(OLD_TRIGGERS[name].replace(/;$/, ''));
+		shipped.close();
+		// Both Works end when series 10 goes (a Work of fewer than two ends), and
+		// 'Gone root' keeps series 60's cover in works_ended. Deleting root 2
+		// then takes series 60 by cascade, and its trigger frees that cover
+		// (NULL: no root row is left to call it hidden). On a copy without
+		// foreign keys the root goes alone, and the cover stays 60.
+		const f = { sh: 0, pub: 0, rh: 1, cover: true };
+		const climbed = run({ old: false }, f);
+		expect(climbed.slice(-2)).toEqual([
+			[],
+			[
+				{ name: 'Gone root', cover_part: null },
+				{ name: 'W', cover_part: -1 }
+			]
+		]);
+		expect(run(saved(false), f)).toEqual(climbed);
 	});
 
 	it('is the text a fresh climb stores: the new rule, not the old', () => {

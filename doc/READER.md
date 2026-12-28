@@ -676,7 +676,9 @@ shown within half a second of scrolling to it.
   rule) and `tests/browse-strip-guess.e2e.ts` (slow, sizeless online pages
   held by `page.route`, at a narrow strip and at full width).
 
-- **Opening** puts the page the reader resumes at at the top of the screen.
+- **Opening** puts the page the reader resumes at at the top of the screen,
+  or, when the reader left it partway down, that point of it back at the
+  reading line ("The place in the page", below).
   That happens after SvelteKit's own scroll on arrival (`afterNavigate`),
   which would otherwise put it back at the top of the document and open a
   chapter on its first page, whatever its progress said. **Only for the entry
@@ -688,13 +690,87 @@ shown within half a second of scrolling to it.
   chapter's comes ([`READING-ONLINE.md`](READING-ONLINE.md), "Only when
   opening"), so on a crossing the data still named the chapter left, matched
   a place left by a mode switch, and sent the strip to that chapter's first
-  page (c1158).
+  page (c1158). The document's own load (a reload, a link opened anew) names
+  no params there, so its target is the reader's own chapter: matched against
+  nothing, it dropped the place before the opening's own tick, and a reload
+  kept the scroll SvelteKit put back, measured before the device's zoom
+  widened every page, pages away from where it was.
 - **CH. ← / →** in the controls go to a neighbour already on the strip by
   scrolling to it, and to anything else by starting the strip over there.
 - **The scrubber** moves within the chapter being read.
 - **SIDES** (0, 10, 20 or 30% a side) brings the strip in from both edges, for
   a strip that fit to a landscape tablet's width would be enormous. A tap on
   the margins still shows the controls.
+
+### The place in the page
+
+A manhwa's page is several screens tall, so a page alone sends the reader back
+to its top, screens before where they stopped. The strip also keeps **how far
+down the page the reading line is** (the middle of the screen, where the strip
+reads the page being read), as a fraction of the page's height in
+ten-thousandths, 0 to 9999 (`src/lib/reader/strip-place.ts`). A fraction, not
+pixels: the same point of the page comes back at another width, another zoom
+or SIDES, or on another device.
+
+- **Where it goes:** with every `page` settle, the `open` it was opened at, and
+  the `close`, as the event's `offset` ("Progress", below), **with the page it
+  was measured on**: page × 10,000 + the place (`storedPlace`), so page 3
+  (index 2) seven tenths down is 27000. In the URL as the bare place, `?in=`
+  beside `?p=` (`?p=3&in=7001`), and so in the history entry.
+- **Where it comes from:** `?in` counts only beside a `?p` naming the same
+  page, and never with `?p=last`. With no `?p`, the server's saved place, only
+  when it names the page the entry resumes at (`placeOnPage`, in
+  `+page.server.ts`'s `startIn`). An importer, a duplicate's merge or a book's
+  edition can move `last_position` and leave `last_offset` alone; the place
+  then names the old page and is refused, so the new page opens at its top,
+  never seven tenths down a page nobody left there. A folded book read in
+  another edition is the same case when its matched page has another number
+  there (`recordReading` maps the page, not the place). Anything else, an old
+  record with no fraction included, opens the page at its top.
+- **Opening, a reload and a step back in history** each scroll that point to
+  the reading line, once the page's box is laid out. A page whose size the
+  manifest gives stays put after that: a chapter arriving above is kept by
+  `keepPlace`, an image above by Strip's `reshaped`, both keeping the top of
+  the page under the middle, which keeps the point too.
+- **A page whose box is a guess** (every page of a chapter read online, whose
+  manifest gives no sizes, and a stored page it could not measure) is
+  another matter. Its box is the strip's guess until its image arrives, and
+  images arriving above change the guess too, since the guesses wear the
+  last shape learned. Keeping its top would shrink the point by the guess
+  over the real height: a place at 0.70 of a guess 2.7 screens tall landed
+  at 0.13 of the page's real 14. So the place is **held** (ImageReader's
+  `pendingPlace`, Strip's `hold`): after every reshape, the same point of
+  that page goes back to the line. It is let go once the page has learned
+  its own size (and been put back a last time), or **the moment the reader
+  moves the strip themselves**: a wheel, a finger dragging, a key, or a press
+  anywhere but on a page (the scrubber, CH. ← / →, the scrollbar). A tap on
+  a page only shows the controls. Scrolls are no sign of the reader, since
+  the strip's own placing and keeping scroll too. A reader who has read on
+  is never pulled back. While it is held, the settles and the closes send
+  the held place, never one measured on the guessed box (which, near the
+  strip's ends, may not even reach the line).
+- **Once:** a mode switch to the strip later opens its page at the top.
+- **Two settles, on two timers.** The page's own still comes 800 ms after the
+  page under the middle changes, whether the strip is still moving or not.
+  A second comes once the strip has been still for 800 ms, so a place moved
+  inside one page is sent too. Nothing is sent when neither page nor place
+  changed. One timer re-armed by every scroll would send nothing during a
+  long unbroken read, and each event's time is capped. Each event is a lap
+  of the clock, so the minutes read add up the same (the text reader's
+  scroll mode does likewise).
+- **Paged modes send no place:** a page settle there clears it, so a page
+  left in paged mode opens at its top in the strip.
+
+Tested in `tests/strip-place.spec.ts` (the fraction, its round trip at another
+height, what the URL may carry) and `tests/reader-resume-flow.e2e.ts` ("the
+vertical strip resumes inside the page it was left on": pages three screens
+tall, left seven tenths down page 3; the row and the URL, then a reload, ▶
+CONTINUE with no `?p`, and a popstate into the reader; and a slow scroll that
+never stops still sending the page it reaches). Its describe "a chapter read
+online" serves the reader's data with no sizes and 800 x 6000 images late:
+page 3 left at 0.7 is back at 0.7 once it and the pages above have arrived,
+and the row still says so; what is sent while the page is a guess is the held
+place; and a wheel before the image arrives lets the place go.
 
 Tested in `tests/reader-flow.e2e.ts`: across the band and back, that the page
 being read stays put through a rotation both ways, and that nothing moves when
@@ -897,11 +973,14 @@ Everything goes through `POST /api/reading` ([`READING-LOG.md`](READING-LOG.md))
 
 - `open` when an entry opens;
 - `page` once the reader has settled on a page (800ms), which also keeps
-  `?p=` in the URL, so a reload resumes; never once the reader is being left
+  `?p=` in the URL, so a reload resumes; in the strip, with the place in the
+  page as `offset` and `?in=` ("The place in the page"); never once the reader is being left
   ([`NAVIGATION.md`](NAVIGATION.md), "A screen being left writes nothing"),
   when `close` carries the page;
 - `finish` on reaching the last page or crossing out of the chapter;
-- `close` on leaving (a beacon).
+- `close` on leaving (a beacon), in the strip with the place in the page:
+  a close with none clears the saved one, and the `pagehide` close of a
+  document being left comes after the navigation's own.
 
 **A history entry into the reader opens the page it was left on**, incognito
 included: the reader keeps `?p=` in the entry as well as in the address bar
