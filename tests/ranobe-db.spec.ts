@@ -812,6 +812,33 @@ describe('one flush at a time, and what ends one', () => {
 			await settleAll([]);
 		}
 	});
+
+	it("a throw of tsundoku's own on one work's answer sets that work aside, and the works after it go", async () => {
+		// Ranobe takes the first work's PUT and answers a body `saveRemote`
+		// cannot bind (a rating that is an object): better-sqlite3 throws a
+		// TypeError inside `putEntry`, after the request, which is no Refused.
+		let bad: string | undefined;
+		const asked = asking((m, p) => {
+			const w = p.match(/^\/me\/library\/(w\d+)$/)?.[1];
+			if (!w || m !== 'PUT') return;
+			bad ??= w;
+			return w === bad ? Response.json({ rev: 2, rating: { bad: true } }) : undefined;
+		});
+		const { out, mine } = await flushOf(asked, () => rb.afterRating(ALL, 9));
+		expect(bad).toBeDefined();
+		expect(mine).toContain(`PUT /me/library/${bad}`);
+		const others = WORKS.filter((w) => w !== bad);
+		expect(others).toHaveLength(2);
+		for (const w of others) {
+			expect(mine, w).toContain(`PUT /me/library/${w}`);
+			expect(workOf(w), w).toMatchObject({ failed_at: null, error: null });
+			expect(workOf(w).sent_at, w).not.toBeNull();
+		}
+		expect(workOf(bad!)).toMatchObject({ sent_at: null, error: 'RANOBE REFUSED IT' });
+		expect(workOf(bad!).failed_at).not.toBeNull();
+		expect(out).toEqual({ read: 0, unread: 0, works: 2, failed: 1 });
+		await settleAll([]);
+	});
 });
 
 describe('a link made by hand', () => {
