@@ -191,19 +191,19 @@ Every one goes through `removeSeries(db, id, opts)`
 (`src/lib/server/remove-series.ts`), inside its caller's transaction, and
 each asks by name for the side effects it has always had:
 
-| Path                                                                             | Where                                                                                         | `removeSeries` options                                                                         | Its files                         |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | --------------------------------- |
-| DELETE of a series                                                               | `delete.ts`, `deleteSeries`                                                                   | `bury` (its keys, its books' and seasons', its URLs per scope), `highlights` (DELETE THEM TOO) | after the commit                  |
-| DELETE of a series' last book                                                    | `delete.ts`, `deleteBook`                                                                     | none: the book was buried before, and its own files are named beside the series'               | after the commit (new)            |
-| DELETE of one book of several                                                    | `delete.ts`, `deleteBook`                                                                     | no call: no series goes, and the book's id alone is its `Leftovers`                            | after the commit (new)            |
-| UNDO of ADD                                                                      | `engine/backend.ts`, `undoAdd`                                                                | none                                                                                           | right after (new)                 |
-| REMOVE a server, TAKE THEM OUT TOO                                               | `opds/remove.ts`, `removeServer`                                                              | `remember`, with `browsing` beside it                                                          | after the commit (new)            |
-| REMOVE the picked folder or a cloud service, take its series out                 | `import/picked.ts`, `takeOutUnder`                                                            | `remember`                                                                                     | after the commit (new)            |
-| TAKE THE N OUT (a cloud's gone files), a series emptied                          | `import/cloud.ts`, `takeOutGone`                                                              | `remember`, while its chapters are still there                                                 | after the commit (new)            |
-| A scan's empty series                                                            | `import/index.ts`, `prunePageless`                                                            | none: no tombstone, on purpose                                                                 | once the import's run ends (new)  |
-| A fold into another series                                                       | `import/fold.ts`, `foldSeries`                                                                | none                                                                                           | once the writer's run ends (new)  |
-| GROUP books, GROUP volumes, a take-out or MOVE that empties one, editions folded | `books.ts`: `absorb`, `groupVolumes`, `takeOutVolumes`, `takeOut`, `moveBook`, `foldEditions` | none                                                                                           | once the run ends (new)           |
-| A merge's absorbed seasons, a season taken out of a show                         | `books.ts`: `absorbSeasons`, `takeOutSeason`                                                  | `files: false`                                                                                 | kept: UNGROUP brings the ids back |
+| Path                                                                             | Where                                                                                         | `removeSeries` options                                                                         | Its files                                         |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| DELETE of a series                                                               | `delete.ts`, `deleteSeries`                                                                   | `bury` (its keys, its books' and seasons', its URLs per scope), `highlights` (DELETE THEM TOO) | after the commit, with the ids a merged show held |
+| DELETE of a series' last book                                                    | `delete.ts`, `deleteBook`                                                                     | none: the book was buried before, and its own files are named beside the series'               | after the commit (new)                            |
+| DELETE of one book of several                                                    | `delete.ts`, `deleteBook`                                                                     | no call: no series goes, and the book's id alone is its `Leftovers`                            | after the commit (new)                            |
+| UNDO of ADD                                                                      | `engine/backend.ts`, `undoAdd`                                                                | none                                                                                           | right after (new)                                 |
+| REMOVE a server, TAKE THEM OUT TOO                                               | `opds/remove.ts`, `removeServer`                                                              | `remember`, with `browsing` beside it                                                          | after the commit (new)                            |
+| REMOVE the picked folder or a cloud service, take its series out                 | `import/picked.ts`, `takeOutUnder`                                                            | `remember`                                                                                     | after the commit (new)                            |
+| TAKE THE N OUT (a cloud's gone files), a series emptied                          | `import/cloud.ts`, `takeOutGone`                                                              | `remember`, while its chapters are still there                                                 | after the commit (new)                            |
+| A scan's empty series                                                            | `import/index.ts`, `prunePageless`                                                            | none: no tombstone, on purpose                                                                 | once the import's run ends (new)                  |
+| A fold into another series                                                       | `import/fold.ts`, `foldSeries`                                                                | none                                                                                           | once the writer's run ends (new)                  |
+| GROUP books, GROUP volumes, a take-out or MOVE that empties one, editions folded | `books.ts`: `absorb`, `groupVolumes`, `takeOutVolumes`, `takeOut`, `moveBook`, `foldEditions` | none                                                                                           | once the run ends (new)                           |
+| A merge's absorbed seasons, a season taken out of a show                         | `books.ts`: `absorbSeasons`, `takeOutSeason`                                                  | `files: false`                                                                                 | kept: UNGROUP brings the ids back                 |
 
 Highlights keep each path's own answer: only DELETE removes them, and only
 with DELETE THEM TOO; everywhere else the triggers mark them ORPHAN. Reveal
@@ -211,6 +211,20 @@ is the caller's to ask, with the lookup its path already uses:
 `removeSeries` takes an id. The trash stays `deleteSeries`' and
 `deleteBook`'s own: it moves the library's files, awaited before the
 transaction, which a synchronous transaction cannot hold.
+
+**Two deletes of a series row are not a way out.** A merge holds each
+absorbed season's id with a placeholder row (`reserve_at`, books.ts'
+`reserveReservations`), which is no library row, and placeholders go two
+other ways. `releaseReservation` (books.ts) deletes one when UNGROUP's
+`restoreAll` or `takeOutSeason` puts the id back, each with its own row at
+once, so its cover stays. The `season_reservations_cleared` trigger (db.ts)
+deletes one whenever its reservation goes: after those releases, when UNGROUP
+or a two-season take-out deletes the journal, and with the show's own delete,
+whose journal and reservations cascade. Only the last leaves a cover with no
+row, and that delete is `removeSeries`' own: it reads the show's reserved
+series ids first and lists them in `Leftovers.series` beside the show's, so
+their covers go once the commit has taken the placeholders. A Work's
+reservation names no file there.
 
 ### The files that go with it
 
@@ -226,20 +240,22 @@ both reused (`INTEGER PRIMARY KEY`, no `AUTOINCREMENT`). DELETE of one book
 the series goes with it: its row is deleted first, so when it was the last
 book, `removeSeries` no longer finds it among the series' entries.
 
-| File                                                                                                    | Keyed by                                  | Decision                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `covers/<id>.webp`, the series' tile                                                                    | series id                                 | goes. Only `deleteSeries` removed it before; a later series could inherit it (serving is held by `cover_at`, so a leftover, not a leak). |
-| `covers/episodes/<entry>.webp`, `.sprite.jpg`, `.sprite.json` (`anime/pictures.ts`, `anime/sprites.ts`) | entry id                                  | go, for the chapters still in the series as it goes (moved ones are another series' now), and a deleted book's.                          |
-| `covers/pages/<entry>/`, `covers/books/<entry>-<key>.webp` (`covers.ts`)                                | entry id                                  | go, as the episode files do.                                                                                                             |
-| `covers/volumes/…`                                                                                      | the EPUB's path                           | stays: a volume is a file, not an id, and `sweepVolumeCovers` takes it.                                                                  |
-| `covers/seasons/<hash>.webp` (`seasonCoverDir`)                                                         | named in `series_season_facts.cover_file` | stays for `sweepSeasonCovers`, an hour after no row names it: a merge may be about to.                                                   |
-| `cover-pictures/<name>` (`cover_picture`)                                                               | named in rows                             | stays for `sweepPictures`: another series, a book or a Work may name the same picture.                                                   |
+| File                                                                                                    | Keyed by                                  | Decision                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `covers/<id>.webp`, the series' tile                                                                    | series id                                 | goes, and with a merged show the covers of the ids it held. Only `deleteSeries` removed it before; a later series could inherit it (serving is held by `cover_at`, so a leftover, not a leak). |
+| `covers/episodes/<entry>.webp`, `.sprite.jpg`, `.sprite.json` (`anime/pictures.ts`, `anime/sprites.ts`) | entry id                                  | go, for the chapters still in the series as it goes (moved ones are another series' now), and a deleted book's.                                                                                |
+| `covers/pages/<entry>/`, `covers/books/<entry>-<key>.webp` (`covers.ts`)                                | entry id                                  | go, as the episode files do.                                                                                                                                                                   |
+| `covers/volumes/…`                                                                                      | the EPUB's path                           | stays: a volume is a file, not an id, and `sweepVolumeCovers` takes it.                                                                                                                        |
+| `covers/seasons/<hash>.webp` (`seasonCoverDir`)                                                         | named in `series_season_facts.cover_file` | stays for `sweepSeasonCovers`, an hour after no row names it: a merge may be about to.                                                                                                         |
+| `cover-pictures/<name>` (`cover_picture`)                                                               | named in rows                             | stays for `sweepPictures`: another series, a book or a Work may name the same picture.                                                                                                         |
 
-**A merge's ids come back.** `absorbSeasons` and `takeOutSeason` delete
-rows that UNGROUP puts back with the same ids, so they pass `files: false`.
-The placeholder each leaves (`reserve_at`) holds the id too, so
-`dropLeftovers`' own check would keep the cover as well; the option says it
-where it is decided. GROUP of books, UNFOLD and a take-out make new rows, so
+**A merge's ids come back**, until the show goes. `absorbSeasons` and
+`takeOutSeason` delete rows that UNGROUP puts back with the same ids, so
+they pass `files: false`, which lists nothing. The placeholder each leaves
+(`reserve_at`) holds the id too, so `dropLeftovers`' own check would keep
+the cover as well; the option says it where it is decided. When the show is
+deleted, nothing will bring those ids back: its `removeSeries` lists them
+(above), and the trigger takes their placeholders in the same statement. GROUP of books, UNFOLD and a take-out make new rows, so
 their deleted ids' files go.
 
 ### The one list, and "touched"
@@ -343,5 +359,7 @@ open), `tests/delete-flow.e2e.ts` (the confirmation, CANCEL, the bulk bar)
 and `tests/end-page-delete-flow.e2e.ts` (each end page, its own seeded
 database). `tests/remove-series-db.spec.ts` holds "One way out": a rollback
 keeps row and files, the files go only once dropped and only while no row
-has the id, a merge's UNGROUP finds its covers, every line of "touched", and
-what a scan prunes.
+has the id, a merge's UNGROUP finds its covers, a merged show's DELETE takes
+the covers of the ids it held and leaves another show's (and a season taken
+out first keeps its own), what `removeSeries` lists for a show and that a
+rollback keeps it, every line of "touched", and what a scan prunes.

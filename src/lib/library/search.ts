@@ -128,3 +128,25 @@ export function splitMatch(
 export function likePattern(query: string): string {
 	return `%${query.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
+
+/**
+ * One fold for both sides of a library search, the query and every name it is
+ * compared with: case, by the language's rules, and nothing else (an accent
+ * stays, as does punctuation). A shelf, a series and a Work are found by the
+ * same rule, and so is a series in a Work's + ADD A SERIES picker
+ * (`addableSeries`), so `CAFÉ` finds "café" wherever it is.
+ */
+export const searchFold = (s: string) => s.toLocaleLowerCase();
+
+/**
+ * The `LIKE` that finds at least every name `searchFold` does, for the SQL
+ * pass a search narrows first. SQLite's `LIKE` folds ASCII letters only, and
+ * no SQL function may fold the rest (the tab's database has no user
+ * functions: `web/sqlite.js`), so each letter outside ASCII that has another
+ * case is any one character here, and the fold keeps the names that match.
+ */
+export function widePattern(query: string): string {
+	return likePattern(query).replace(/[^\p{ASCII}]/gu, (c) =>
+		c.toLocaleLowerCase() !== c || c.toLocaleUpperCase() !== c ? '_' : c
+	);
+}
