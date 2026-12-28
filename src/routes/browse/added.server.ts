@@ -1,6 +1,6 @@
 import { seriesPage } from '$lib/server/series';
 import { isSourceMangaId, mangaKey, sourceOfMangaId, undoAdd } from '$lib/server/downloads';
-import { addClaimOf, addStands } from '$lib/server/engine/backend';
+import { addClaimOf, addStands, addUndoStanding } from '$lib/server/engine/backend';
 import { RELINKED } from '$lib/server/season-links';
 import { browseSource } from '$lib/server/engine/browse';
 import { addedHere } from '$lib/server/engine/source-flags';
@@ -127,7 +127,11 @@ export type AddedBand = {
 	 * the URL has none (one built by hand), whose UNDO is refused.
 	 */
 	claim: string | null;
-	/** UNDO's other refusal: the claim names no ADD of this series now (taken out and ADDed again since, or none). */
+	/**
+	 * UNDO's other refusal: the claim names no ADD of this series now (taken
+	 * out and ADDed again since, or none). Asked only while it is not
+	 * `touched`, as UNDO asks it: a landed chapter moves the claim too.
+	 */
 	relinked: boolean;
 	/** Whether the source is not found outside reveal now (BROWSE's band says so). */
 	sourceHidden: boolean;
@@ -161,7 +165,7 @@ export async function addedBand(
 		queued,
 		touched: s.touched,
 		claim,
-		relinked: !addStands(s.seriesId, claim),
+		relinked: !s.touched && !addStands(s.seriesId, claim),
 		sourceHidden: !outside,
 		sourceName: shown?.name ?? null
 	};
@@ -363,6 +367,7 @@ export const undoRefused = () => m.browse_undo_refused();
  * refusals, each with its code: `409`, something of it is downloaded or read
  * (`undoAdd` is a local DELETE, which never asks the engine), and `relinked`,
  * its claim names no ADD of this series now (`message` is RELINKED's words).
+ * `undoAdded` asks touched first, so a downloaded series' landing is a `409`.
  */
 export function refusedLanding(form: FormData, queued: string | null, message?: string): string {
 	const p = new URLSearchParams({
@@ -394,13 +399,15 @@ export function refusedWords(code: string | null): string | null {
  * a 409 is "something of it is downloaded or read now", which the band's own
  * `touched` is (the same query `undoAdd` refuses on), and `relinked` is the
  * claim naming no ADD of it now, which the band's own `relinked` is (the same
- * compare UNDO refuses on). With no band drawn there is no place for the
- * words, and the code is the URL's alone.
+ * compare UNDO refuses on). Touched wins, as UNDO asks it first: a series
+ * downloaded or read stands as that, whichever code the URL carries, since
+ * a landed chapter moves the claim too. With no band drawn there is no place
+ * for the words, and the code is the URL's alone.
  */
 export function standingRefusal(code: string | null, band: AddedBand | null): string | null {
-	const words = refusedWords(code);
-	const stands = code === 'relinked' ? band?.relinked : band?.touched;
-	return words && stands ? words : null;
+	if (!refusedWords(code) || !band) return null;
+	if (band.touched) return undoRefused();
+	return code === 'relinked' && band.relinked ? RELINKED : null;
 }
 
 /**
@@ -411,7 +418,7 @@ export function standingRefusal(code: string | null, band: AddedBand | null): st
  * alone is never trusted, since a later series may have been given it. One
  * still here whose ADD is not the band's (`claim`: taken out and ADDed again
  * since, in another tab, or an empty claim) is refused (RELINKED), and the
- * newer series stays.
+ * newer series stays. Downloaded or read is asked first, and refused as that.
  */
 export async function undoAdded(
 	form: FormData,
@@ -422,15 +429,18 @@ export async function undoAdded(
 	const preview = String(form.get('preview') ?? '');
 	const s = await bandSeries(sourceId, String(form.get('series') ?? ''), preview);
 	if (s) {
-		// The claim's check and `undoAdd`'s removal are one synchronous run: no
-		// await between them, and `undoAdd` reaches the engine's DELETE before
-		// its own first await, so no ADD can land between the two. The band's
-		// form always posts the field (empty for a band URL with none, which is
-		// refused); a post without it at all, from a page before claims, is
-		// taken by the id and key alone, as it was.
+		// Touched, then the claim (`addUndoStanding`), and `undoAdd`'s removal
+		// are one synchronous run: no await between them, and `undoAdd` reaches
+		// the engine's DELETE before its own first await, so nothing lands
+		// between. A landed chapter moves the claim: touched is asked first, so
+		// it is refused as downloaded, never as acted on again since. The
+		// band's form always posts the field (empty for a band URL with none,
+		// which is refused); a post without it at all, from a page before
+		// claims, is taken by the id and key alone, as it was.
 		const claim = form.get('claim');
-		if (claim !== null && !addStands(s.seriesId, String(claim)))
-			return { status: 409, message: RELINKED };
+		const standing = claim === null ? 'ok' : addUndoStanding(s.seriesId, String(claim));
+		if (standing === 'touched') return { status: 409, message: undoRefused() };
+		if (standing === 'relinked') return { status: 409, message: RELINKED };
 		if (!(await undoAdd(s.seriesId))) return { status: 409, message: undoRefused() };
 	}
 	if (isSourceMangaId(preview))

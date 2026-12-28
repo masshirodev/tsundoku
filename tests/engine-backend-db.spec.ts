@@ -363,6 +363,56 @@ describe('UNDO takes out only the ADD its band names', () => {
 		expect(engine.undoAdd(again, engine.addClaimOf(again))).toBe(true);
 		expect(engine.addClaimOf(again)).toBeNull();
 	});
+
+	it('ADD, then a chapter lands: the claim moved with it, and UNDO is refused as downloaded, never as ADDed again since', async () => {
+		const engine = await import('$lib/server/engine/backend');
+		const hits = await downloads.searchSource(SOURCE, 'series', false);
+		const id = await downloads.addToLibrary(hits[1].mangaId);
+		const claim = engine.addClaimOf(id);
+		// The landing, by the writer a download's attach goes through
+		// (`attachWritten` -> `writeSeries`): the chapter's file arrives, unread,
+		// so the series' `arrived_at` moves to that moment (import/write.ts).
+		const s = db
+			.prepare(`SELECT root_id, origin_key, title, path FROM series WHERE id = ?`)
+			.get(id) as { root_id: number; origin_key: string; title: string; path: string };
+		const rows = db
+			.prepare(
+				`SELECT position, label, source_url FROM entries WHERE series_id = ? ORDER BY position`
+			)
+			.all(id) as { position: number; label: string; source_url: string }[];
+		expect(rows.length).toBeGreaterThan(0);
+		const landedAt = Date.now() + 60_000;
+		writeSeries(
+			{
+				...planned,
+				originKey: s.origin_key,
+				title: s.title,
+				path: s.path,
+				tags: [],
+				entries: rows.map((e, i) =>
+					entry(e.position, {
+						label: e.label,
+						sourceUrl: e.source_url,
+						...(i === 0 ? { available: true, file: 'landed.cbz' } : {})
+					})
+				)
+			},
+			{ rootId: s.root_id, jobId: null, now: landedAt, markMissing: false },
+			db
+		);
+		expect(db.prepare(`SELECT arrived_at FROM series WHERE id = ?`).get(id)).toEqual({
+			arrived_at: landedAt
+		});
+		expect(engine.addClaimOf(id)).not.toBe(claim);
+		// Touched is asked first: the series stays, as downloaded, with no throw.
+		expect(engine.undoAdd(id, claim)).toBe(false);
+		expect(engine.addClaimOf(id)).not.toBeNull();
+		// Out again, so the cases after start without it: the file gone, and
+		// UNDO by the claim the series has now.
+		db.prepare(`UPDATE entries SET available = 0, file = '' WHERE series_id = ?`).run(id);
+		expect(engine.undoAdd(id, engine.addClaimOf(id))).toBe(true);
+		expect(engine.addClaimOf(id)).toBeNull();
+	});
 });
 
 describe('a source that adds hidden', () => {

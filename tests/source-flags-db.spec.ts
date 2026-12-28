@@ -811,6 +811,49 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 			}
 		});
 
+		it('a chapter landed since the band was drawn: UNDO, its landing and the reload all say downloaded, not ADDed again since', async () => {
+			try {
+				install();
+				const first = record('/manga/landed');
+				const { id, key, to } = await addOutsideReveal('/manga/landed');
+				const at = new URL(to, 'http://x');
+				const claim = at.searchParams.get('claim')!;
+				expect(claim).toBe(engine.addClaimOf(first));
+				// A download's attach, as import/write.ts writes it: the entry is
+				// available and arrived now, and the series with it, the chapter unread.
+				const landed = NOW + 60_000;
+				const one = `(SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1)`;
+				db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE id = ${one}`).run(
+					first
+				);
+				db.prepare(`UPDATE entries SET arrived_at = ? WHERE id = ${one}`).run(landed, first);
+				db.prepare(
+					`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+						SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+				).run({ now: landed, series: first });
+				expect(engine.addClaimOf(first)).not.toBe(claim);
+				const { addedBand, undoAdded, refusedLanding, standingRefusal } = await added();
+				const f = new FormData();
+				f.set('series', String(first));
+				f.set('preview', id);
+				f.set('claim', claim);
+				const r = await undoAdded(f, null, false);
+				expect(r).toEqual({ status: 409, message: 'something of it is downloaded or read now' });
+				expect(flags.addedHere(first, key)).toMatchObject({ touched: true });
+				// The no-script landing keeps the touched code, and its reload stands on it.
+				const back = new URL(refusedLanding(f, null, 'message' in r ? r.message : ''), 'http://x');
+				expect(back.searchParams.get('refused')).toBe('409');
+				const band = await addedBand(back.searchParams, null, false);
+				// Touched, so the claim is not asked: a landed chapter moved it.
+				expect(band).toMatchObject({ touched: true, relinked: false });
+				expect(standingRefusal('409', band)).toBe('something of it is downloaded or read now');
+				// A landing written before this order (`refused=relinked`) stands as downloaded too.
+				expect(standingRefusal('relinked', band)).toBe('something of it is downloaded or read now');
+			} finally {
+				cleanUp();
+			}
+		});
+
 		it('still lands on the source’s page while the source stays found, and UNDO lands on BROWSE once it is not', async () => {
 			try {
 				install();
@@ -1236,7 +1279,12 @@ describe('a refused UNDO’s landing and words', () => {
 		expect(standingRefusal(null, band(true))).toBeNull();
 		// A claim's refusal stands while the band's claim names no ADD of it.
 		expect(standingRefusal('relinked', band(false, true))).toBe(RELINKED);
-		expect(standingRefusal('relinked', band(true, false))).toBeNull();
+		expect(standingRefusal('relinked', band(false, false))).toBeNull();
+		// Touched is asked first, as UNDO asks it: a downloaded or read series
+		// stands as that, whichever refusal the URL named.
+		expect(standingRefusal('relinked', band(true, false))).toBe(UNDO_REFUSED);
+		expect(standingRefusal('relinked', band(true, true))).toBe(UNDO_REFUSED);
+		expect(standingRefusal('409', band(true, true))).toBe(UNDO_REFUSED);
 	});
 });
 

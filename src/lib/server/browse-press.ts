@@ -10,7 +10,7 @@ import {
 	undoAdd
 } from './downloads.ts';
 import { isAdding } from './engine/adding.ts';
-import { AddError, addClaimOf, addStands } from './engine/backend.ts';
+import { AddError, addClaimOf, addUndoStanding } from './engine/backend.ts';
 import { browseSource } from './engine/browse.ts';
 import { EngineError } from './engine/client.ts';
 import { addWatchingHidden, addedHere, sourceFlags } from './engine/source-flags.ts';
@@ -164,23 +164,28 @@ export async function touchedOf(items: readonly PressSeries[]): Promise<number[]
  * reused once its series is gone, so the id alone could name a later one.
  * Nor is a series whose ADD is not the press's (`claim`: taken out and ADDed
  * again since, in another tab, or no claim): it stays, counted with what is
- * gone, since a press has no whole refusal to give. What stays is counted,
- * and so is what is gone already (UNDO twice).
+ * gone, since a press has no whole refusal to give. The claim is asked only
+ * of a series nothing of which is downloaded or read, since a chapter landing
+ * moves it: one downloaded since stays, counted as staying. What stays is
+ * counted, and so is what is gone already (UNDO twice).
  */
 export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnswer> {
 	const { out: ours, gone } = await stillOurs(items);
 	const queuedOf = getDb().prepare(`SELECT COUNT(*) AS n FROM download_queue WHERE series_id = ?`);
 	const answer: UndoAnswer = { out: 0, stayed: 0, gone, queuedOut: 0 };
 	for (const s of ours) {
-		// The claim's check and `undoAdd`'s removal are one synchronous run: no
-		// await between them, and `undoAdd` reaches the engine's DELETE before
-		// its own first await, so no ADD can land between the two.
-		if (!addStands(s.series, s.claim)) {
-			answer.gone++;
+		// Touched, then the claim (`addUndoStanding`), read here and not from
+		// `stillOurs`' earlier answer: the reads and `undoAdd`'s removal are one
+		// synchronous run, no await between them, and `undoAdd` reaches the
+		// engine's DELETE before its own first await, so nothing lands between.
+		// A landed chapter moves the claim: touched first counts it as staying.
+		const standing = addUndoStanding(s.series, s.claim);
+		if (standing === 'touched') {
+			answer.stayed++;
 			continue;
 		}
-		if (s.touched) {
-			answer.stayed++;
+		if (standing === 'relinked') {
+			answer.gone++;
 			continue;
 		}
 		const queued = (queuedOf.get(s.series) as { n: number }).n;

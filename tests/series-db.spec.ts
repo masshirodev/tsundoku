@@ -709,4 +709,25 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 		).rejects.toMatchObject({ status: 303 });
 		expect(getDb().prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeUndefined();
 	});
+
+	it('a chapter landed since the band was drawn: UNDO is refused as downloaded, not as ADDed again since', async () => {
+		const id = justAdded('Landed Since');
+		const claim = await claimOf(id);
+		// A download's attach, as import/write.ts writes it: the entry is
+		// available and arrived now, and the series with it, the chapter unread.
+		const now = 1_800_000_100_000;
+		const db = getDb();
+		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE series_id = ?`).run(id);
+		db.prepare(`UPDATE entries SET arrived_at = ? WHERE series_id = ?`).run(now, id);
+		db.prepare(
+			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+		).run({ now, series: id });
+		expect(await claimOf(id)).not.toBe(claim);
+		expect(await act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim })).toMatchObject({
+			status: 409,
+			data: { message: 'something of it is downloaded or read now' }
+		});
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeDefined();
+	});
 });

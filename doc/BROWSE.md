@@ -913,7 +913,10 @@ ADD's claim (`claim`: the series' `added_at` and the ADD's own `arrived_at`,
 and ADDed again since (another tab's UNDO, then its ADD from the same preview,
 which gets the same id back) is not the press's: it stays, and is counted with
 what was gone already, which the band does not draw; a press has no refusal of
-its own to say. Before it
+its own to say. A chapter landing moves the claim too (the attach writes the
+series' `arrived_at`), so UNDO asks first, fresh, whether anything of a series
+is downloaded or read, and asks the claim only when nothing is: a series a
+chapter landed in since is counted as staying, never as gone. Before it
 is pressed the band says what it would leave (`UNDO 12`, `2 HAVE A CHAPTER
 DOWNLOADED NOW · UNDO LEAVES THOSE 2`; asked when the run ends and every ten
 seconds while the band is up, `touchedOf`), and after it what it took and what
@@ -1557,7 +1560,11 @@ the same id and key back. So the band carries the ADD's claim (`claim`, read by
 `arrived_at`, `addClaimOf`, [`UNDO.md`](UNDO.md)), its UNDO posts it, and a
 series whose claim is not that one, or a band with none (a URL built by hand),
 is refused with `LINKED OR DECIDED AGAIN SINCE`, drawn as "NO UNDO: …", and the
-series stays. The band's form always posts the field; a post without it at
+series stays. A chapter landing moves the claim too (the attach writes the
+series' `arrived_at`), so UNDO asks the touched refusal below first, and the
+claim only of a series nothing of which is downloaded or read: one a chapter
+landed in since is refused as downloaded, never as ADDed again since. The
+band's form always posts the field; a post without it at
 all, from a page older than claims, is still taken by the id and key alone. UNDO is the series page's
 (`undoAdd`): out of the library while nothing of it is downloaded or read, then
 the preview again. Once something is, the band draws no UNDO and says "NO
@@ -1662,7 +1669,9 @@ downloaded or read now", which is the band's own `touched` (the same query
 UNDO again, and the server accepts it. The claim's refusal has a code of its
 own, `refused=relinked`, read as `LINKED OR DECIDED AGAIN SINCE`; it stands
 while the band's claim still names no ADD of its series (the band's own
-`relinked`, the same compare UNDO refuses on). The touched refusal is drawn
+`relinked`, the same compare UNDO refuses on, asked only while nothing of it
+is downloaded or read). Touched wins: a series downloaded or read stands as
+`409`'s words, whichever code the URL carries. The touched refusal is drawn
 before UNDO is pressed, the claim's once it was: a band whose series was ADDed
 again in another tab offers UNDO until it is refused. Either way the refusal
 shows its words without script as well. There is no 503: `undoAdd` is a local `DELETE`

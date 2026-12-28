@@ -115,7 +115,7 @@ import {
 	setFollowed,
 	undoAdd as undoSourceAdd
 } from '$lib/server/downloads';
-import { addStands } from '$lib/server/engine/backend';
+import { addUndoStanding } from '$lib/server/engine/backend';
 import { downloadedHere, removeDownloaded } from '$lib/server/downloaded';
 import { edition, hasDisk, runsOcr } from '$lib/server/edition';
 import {
@@ -1648,7 +1648,8 @@ export const actions: Actions = {
 	 * of it is downloaded or read, and back to the result it was added from.
 	 * Only the ADD its band names (`claim`): taken out and ADDed again since
 	 * (another tab), or no claim, is refused with a 409 in RELINKED's words,
-	 * and the series stays.
+	 * and the series stays. Downloaded or read is asked first, since a chapter
+	 * landing moves the claim.
 	 */
 	undoSourceAdd: async ({ request, params, cookies, url }) => {
 		const s = target(params, cookies);
@@ -1657,11 +1658,14 @@ export const actions: Actions = {
 		const from = String(form.get('from') ?? '');
 		let undone: boolean;
 		try {
-			// The claim's check and the removal are one synchronous run: no await
-			// between them, and `undoAdd` reaches the engine's DELETE before its
-			// own first await, so no ADD can land between the two.
-			if (!addStands(s.id, String(form.get('claim') ?? '')))
-				return fail(409, { message: RELINKED });
+			// Touched, then the claim (`addUndoStanding`), and the removal are one
+			// synchronous run: no await between them, and `undoAdd` reaches the
+			// engine's DELETE before its own first await, so nothing lands
+			// between. A landed chapter moves the claim: touched is asked first,
+			// so it is refused as downloaded, never as acted on again since.
+			const standing = addUndoStanding(s.id, String(form.get('claim') ?? ''));
+			if (standing === 'touched') return fail(409, { message: m.browse_undo_refused() });
+			if (standing === 'relinked') return fail(409, { message: RELINKED });
 			undone = await undoSourceAdd(s.id);
 		} catch (e) {
 			if (isDownloadsError(e)) return fail(503, { message: (e as Error).message });
