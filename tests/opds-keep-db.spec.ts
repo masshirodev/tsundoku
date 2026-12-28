@@ -37,6 +37,7 @@ const queue = await import('$lib/server/engine/queue');
 const lane = await import('$lib/server/engine/lane');
 const backend = await import('$lib/server/engine/backend');
 const { reserveOf } = await import('$lib/web/room');
+const { keptView } = await import('$lib/library/downloads');
 
 type Found = Extract<Awaited<ReturnType<typeof checkServer>>, { kind: 'found' }>;
 const BASIC = { kind: 'basic' as const, user: OPDS_USER, password: OPDS_PASSWORD };
@@ -269,6 +270,120 @@ describe('the chapters’ lanes never take a book', () => {
 		getDb().prepare(`UPDATE download_queue SET state = 'downloading'`).run();
 		expect(queue.recover(getDb(), 'manga')).toBe(0);
 		expect(rowOf(a.b31)?.state).toBe('downloading');
+	});
+});
+
+describe('the downloads screen’s books', () => {
+	/** What the screen lists for a viewer with reveal off: each book's entry and state, by series. */
+	const listed = () =>
+		keptView(keep.keptQueue(false)).map((g) => ({
+			series: g.series.id,
+			keeping: g.keeping,
+			books: g.books.map((b) => [b.entryId, b.state])
+		}));
+
+	it('lists two servers’ series side by side, each book in the queue’s order, with KEEPING BOOK n OF m', async () => {
+		const a = await seriesOn(one);
+		const b = await seriesOn(two);
+		put(a.id, a.b31, a.b33);
+		put(b.id, b.b31);
+		expect(listed()).toEqual([
+			{
+				series: a.id,
+				keeping: { at: 0, of: 2 },
+				books: [
+					[a.b31, 'queued'],
+					[a.b33, 'queued']
+				]
+			},
+			{ series: b.id, keeping: { at: 0, of: 1 }, books: [[b.b31, 'queued']] }
+		]);
+		// A series' place is its first book's: b's book put before a's second.
+		getDb().exec(`DELETE FROM download_queue`);
+		put(a.id, a.b31);
+		put(b.id, b.b31);
+		put(a.id, a.b33);
+		expect(listed().map((g) => [g.series, g.books.map(([id]) => id)])).toEqual([
+			[a.id, [a.b31, a.b33]],
+			[b.id, [b.b31]]
+		]);
+		// One kept: the next is book 2 of 2.
+		expect(await keep.runKeepOnce(getDb())).toBe(2);
+		expect(listed()).toEqual([
+			{ series: a.id, keeping: { at: 1, of: 2 }, books: [[a.b33, 'queued']] }
+		]);
+		// Named as the series page names them: its title, and each book's number and name.
+		const [only] = keep.keptQueue(false);
+		expect(only).toMatchObject({
+			label: '3',
+			name: 'Quiet Orchard Vol. 3',
+			series: { title: 'Quiet Orchard', hidden: false, opens: true }
+		});
+	});
+
+	it('says how much of the book downloading has come, while its server holds the rest', async () => {
+		const held = await startOpdsServer({ flavour: 'calibre', hold: true });
+		try {
+			const a = await seriesOn(held);
+			put(a.id, a.b31, a.b33);
+			const pass = keep.runKeepOnce(getDb());
+			await until(
+				() => held.held(),
+				(n) => n > 0
+			);
+			const [first, second] = keep.keptQueue(false);
+			expect(first).toMatchObject({ entryId: a.b31, state: 'downloading', got: 0 });
+			// The file's size, as the feed gave it, is what it sets out to fetch.
+			expect(first.total).toBe(cbzBytes(S3.books[0]).length);
+			expect(second).toMatchObject({ entryId: a.b33, state: 'queued' });
+			expect(keptView([first, second])[0].active).toBe(true);
+			held.release();
+			await pass;
+			expect(keep.keptQueue(false).map((b) => [b.entryId, b.state])).toEqual([[a.b33, 'queued']]);
+		} finally {
+			held.release();
+			await held.close();
+		}
+	});
+
+	it('lists a book that failed its tries and one TOO BIG, each kept in the queue as FAILED', async () => {
+		const a = await seriesOn(one);
+		const room = lane.diskRoom(library.seriesFolder(a.key))!;
+		getDb()
+			.prepare(`UPDATE opds_books SET files = json_set(files, '$[0].size', ?) WHERE entry_id = ?`)
+			.run(Math.round(room.free), a.b33);
+		put(a.id, a.b31, a.b33);
+		one.setDown(true);
+		let at = Date.now();
+		for (let n = 1; n <= queue.MAX_TRIES; n++) {
+			await keep.runKeepOnce(getDb(), at);
+			at = Math.max(rowOf(a.b31)?.nextAt ?? 0, rowOf(a.b33)?.nextAt ?? 0, at);
+		}
+		expect(rowOf(a.b31)).toMatchObject({ state: 'failed', tries: queue.MAX_TRIES });
+		// Its server's next book, once the first has failed: past the room, at once.
+		expect(await keep.runKeepOnce(getDb(), at)).toBe(1);
+		expect(rowOf(a.b33)).toMatchObject({ state: 'failed', failure: 'too-big' });
+		const [g] = keptView(keep.keptQueue(false));
+		expect(g.books.map((b) => [b.entryId, b.state, b.tries])).toEqual([
+			[a.b31, 'failed', queue.MAX_TRIES],
+			[a.b33, 'too-big', 1]
+		]);
+		// None waits: no KEEPING BOOK n OF m, and the two failed.
+		expect(g.keeping).toBeNull();
+		expect(g.failed).toBe(2);
+		expect(g.active).toBe(false);
+	});
+
+	it('CANCEL N on a series leaves none of its books in the queue, and the other series’ where they were', async () => {
+		const a = await seriesOn(one);
+		const b = await seriesOn(two);
+		put(a.id, a.b31, a.b33);
+		put(b.id, b.b31);
+		keep.cancelSeriesKeep(a.id);
+		expect(listed().map((g) => g.series)).toEqual([b.id]);
+		expect(rowOf(a.b31)).toBeUndefined();
+		expect(rowOf(a.b33)).toBeUndefined();
+		expect(rowOf(b.b31)).toMatchObject({ state: 'queued' });
 	});
 });
 

@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
 import { titleFold } from '$lib/i18n/format';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	KIND_TAB,
 	kindAsked,
@@ -15,19 +17,26 @@ import {
 	downloadCounts,
 	downloadRow,
 	downloadStatus,
+	failedWhy,
 	fileOpensOffline,
 	fileQueueMeta,
 	followQueue,
 	highlight,
+	keptMeta,
+	keptStatus,
+	keptView,
 	mostlyHidden,
 	nextToDownload,
 	offlineNeeds,
 	parseKey,
 	previewConfirm,
 	previewDownload,
+	queuedStatus,
 	queueView,
+	roomWaitOf,
 	rowAction,
 	sourcesToSearch,
+	type KeptBook,
 	type QueueItem,
 	type QueueSeries
 } from '$lib/library/downloads';
@@ -315,6 +324,179 @@ describe('the queue', () => {
 			groups: [],
 			queued: 0
 		});
+	});
+});
+
+describe('what an opened group’s row waits for', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+
+	it('reads a size only on a row that waits for room, and only a whole number of bytes', () => {
+		expect(roomWaitOf({ failure: 'full', error: '26214400' })).toEqual({ need: 26214400 });
+		// The novel lane and a lane held by a refused write write none.
+		expect(roomWaitOf({ failure: 'full', error: '' })).toEqual({ need: null });
+		expect(roomWaitOf({ failure: 'full', error: 'no room' })).toEqual({ need: null });
+		expect(roomWaitOf({ failure: 'full', error: '0' })).toEqual({ need: null });
+		// What another failure's error holds is never a size.
+		expect(roomWaitOf({ failure: '', error: '' })).toBeNull();
+		expect(roomWaitOf({ failure: 'down', error: '26214400' })).toBeNull();
+		expect(roomWaitOf({ failure: 'source', error: '26214400' })).toBeNull();
+	});
+
+	it('says QUEUED, NO ROOM, or NO ROOM · WAITS FOR the size, shorter on a phone, in both languages', () => {
+		const said = () => [
+			queuedStatus(null),
+			queuedStatus({ need: null }),
+			queuedStatus({ need: 1_200_000_000 }),
+			queuedStatus({ need: 26_214_400 }, true),
+			queuedStatus({ need: null }, true),
+			queuedStatus(null, true)
+		];
+		expect(said()).toEqual([
+			'QUEUED',
+			'NO ROOM',
+			'NO ROOM · WAITS FOR 1.2 GB',
+			'NO ROOM · 26.2 MB',
+			'NO ROOM',
+			'QUEUED'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'NA FILA',
+			'SEM ESPAÇO',
+			'SEM ESPAÇO · AGUARDA 1,2 GB',
+			'SEM ESPAÇO · 26,2 MB',
+			'SEM ESPAÇO',
+			'NA FILA'
+		]);
+	});
+});
+
+describe('a server’s books kept offline', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const orchard = {
+		id: 4,
+		title: 'Quiet Orchard',
+		hidden: false,
+		cover: null,
+		hue: 80,
+		opens: true
+	};
+	const harbor = { id: 9, title: 'Lantern Harbor', hidden: true, cover: 3, hue: 200, opens: false };
+	const book = (entryId: number, extra: Partial<KeptBook> = {}): KeptBook => ({
+		entryId,
+		label: String(entryId),
+		name: `Book ${entryId}`,
+		state: 'queued',
+		tries: 0,
+		got: 0,
+		total: null,
+		series: orchard,
+		keeping: { at: 0, of: 3 },
+		...extra
+	});
+
+	it('groups them by series, each where its first book stands, its books in the queue’s order', () => {
+		const groups = keptView([
+			book(7, { series: harbor, keeping: null, state: 'failed', tries: 3 }),
+			book(1, { state: 'downloading', got: 5, total: 10 }),
+			book(2),
+			book(8, { series: harbor, keeping: null, state: 'too-big', tries: 1 }),
+			book(3)
+		]);
+		// Harbor's first book stands first, though its id is the larger.
+		expect(
+			groups.map((g) => [g.series.id, g.books.map((b) => b.entryId), g.active, g.failed])
+		).toEqual([
+			[9, [7, 8], false, 2],
+			[4, [1, 2, 3], true, 0]
+		]);
+		expect(groups[0].series).toEqual(harbor);
+		expect(groups[1].keeping).toEqual({ at: 0, of: 3 });
+		expect(keptView([])).toEqual([]);
+	});
+
+	it('says KEEPING BOOK n OF m as the series page does, else how many failed, in both languages', () => {
+		expect(keptMeta({ keeping: { at: 0, of: 3 }, failed: 0 })).toBe('KEEPING BOOK 1 OF 3');
+		expect(keptMeta({ keeping: { at: 1, of: 3 }, failed: 1 })).toBe('KEEPING BOOK 2 OF 3');
+		expect(keptMeta({ keeping: null, failed: 2 })).toBe('2 FAILED');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(keptMeta({ keeping: { at: 1, of: 1200 }, failed: 0 })).toBe(
+			'GUARDANDO O LIVRO 2 DE 1.200'
+		);
+	});
+
+	it('says each book’s state, and TOO BIG for the room each edition’s downloads may use', () => {
+		const said = (disk: boolean, short = false) =>
+			[
+				book(1),
+				book(2, { state: 'downloading', got: 12_400_000, total: 40_000_000 }),
+				book(3, { state: 'downloading', got: 4_200_000 }),
+				book(4, { state: 'failed', tries: 3 }),
+				book(5, { state: 'too-big', tries: 1 })
+			].map((b) => keptStatus(b, disk, short));
+		// A tab and THIS PHONE: the browser's share.
+		expect(said(false)).toEqual([
+			'QUEUED',
+			'12.4 OF 40 MB',
+			'4.2 MB',
+			'FAILED · 3 TRIES',
+			'TOO BIG FOR THIS BROWSER’S SHARE'
+		]);
+		// A computer: the disk's room.
+		expect(said(true)[4]).toBe('TOO BIG FOR THE ROOM LEFT ON THE DISK');
+		expect(said(true, true)[4]).toBe('TOO BIG');
+		expect(said(false, true)[4]).toBe('TOO BIG');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said(true)).toEqual([
+			'NA FILA',
+			'12,4 DE 40 MB',
+			'4,2 MB',
+			'FALHOU · 3 TENTATIVAS',
+			'GRANDE DEMAIS PARA O ESPAÇO LIVRE NO DISCO'
+		]);
+		expect(said(false)[4]).toBe('GRANDE DEMAIS PARA A COTA DESTE NAVEGADOR');
+	});
+});
+
+describe('why a failed download failed', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const notYet = (error: string) => failedWhy({ failure: 'not-yet', error });
+
+	it('says a way of sending video a tab doesn’t keep yet, its prefix taken off, as the host’s line is said', () => {
+		expect(
+			notYet('Not kept in a tab yet: an HLS of MPEG-TS segments isn’t kept in a tab yet')
+		).toBe('AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET');
+		// A reason written without the prefix is said whole.
+		expect(notYet('an HLS encrypted with AES-128 isn’t kept in a tab yet')).toBe(
+			'AN HLS ENCRYPTED WITH AES-128 ISN’T KEPT IN A TAB YET'
+		);
+		// The server's English in both languages, upper-cased by the language read.
+		overwriteGetLocale(() => 'pt-BR');
+		expect(
+			notYet('Not kept in a tab yet: a host that sends a large video whole isn’t kept in a tab yet')
+		).toBe('A HOST THAT SENDS A LARGE VIDEO WHOLE ISN’T KEPT IN A TAB YET');
+	});
+
+	it('says nothing for an empty reason, and decides by the failure, never by the words', () => {
+		expect(notYet('')).toBeNull();
+		expect(notYet('Not kept in a tab yet: ')).toBeNull();
+		// The same words under another failure are no not-yet reason.
+		expect(
+			failedWhy({ failure: 'source', error: 'Not kept in a tab yet: an HLS isn’t kept' })
+		).toBeNull();
+		// A host's refusal is said as before, whatever failure carried it.
+		expect(failedWhy({ failure: 'source', error: 'KWIK · THE HOST REFUSED THIS VIDEO' })).toBe(
+			'THE HOST REFUSED THIS VIDEO'
+		);
+		expect(failedWhy({ failure: 'source', error: 'ffmpeg exited with code 1' })).toBeNull();
+	});
+
+	it('takes off the prefix the episode lane writes, word for word', () => {
+		// The writer is anime/download.ts' `keepWithoutFfmpeg`; a change to its
+		// words would leave the prefix on every line.
+		expect(readFileSync('src/lib/server/anime/download.ts', 'utf8')).toContain(
+			'`Not kept in a tab yet: ${err.message}`'
+		);
 	});
 });
 

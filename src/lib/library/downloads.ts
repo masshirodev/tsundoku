@@ -1,8 +1,9 @@
 import { formatNumber, type SeriesEntry } from './series.ts';
 import { engineDownLine } from '../waiting.ts';
 import type { HostFailure } from './streams.ts';
+import { hostLineIn } from './player.ts';
 import { m } from '../paraglide/messages.js';
-import { bytes, num, upper } from '../i18n/format.ts';
+import { bytes, bytesOf, num, upper } from '../i18n/format.ts';
 import {
 	KEY_PREFIX,
 	SOURCE_FAMILIES,
@@ -192,6 +193,57 @@ export function downloadStatus(s: DownloadState | undefined, short = false): str
 		default:
 			return null;
 	}
+}
+
+/**
+ * What a queued row waits for when it waits for room: the bytes its lane said
+ * it waits for, or null where the lane said no size (engine/queue.ts'
+ * `roomNeeded`).
+ */
+export type RoomWait = { need: number | null };
+
+/**
+ * A queue row's wait for room, from its `failure` and `error`: only a `'full'`
+ * row waits for room, and only then is its error a size.
+ */
+export function roomWaitOf(row: { failure: string; error: string }): RoomWait | null {
+	if (row.failure !== 'full') return null;
+	const n = /^\d+$/.test(row.error) ? Number(row.error) : 0;
+	return { need: n > 0 ? n : null };
+}
+
+/**
+ * A queued row's status on the queue screen: QUEUED, or NO ROOM with what it
+ * waits for (`NO ROOM · WAITS FOR 1.2 GB`); [short], a phone's, keeps NO ROOM
+ * and the size. A row whose lane said no size says NO ROOM alone.
+ */
+export function queuedStatus(room: RoomWait | null, short = false): string {
+	if (!room) return m.downloads_status_queued();
+	if (room.need === null) return m.downloads_status_no_room();
+	const size = bytes(room.need);
+	return short ? m.downloads_status_no_room_size({ size }) : m.downloads_status_waits_for({ size });
+}
+
+/**
+ * What the episode lane writes before a way of sending video a tab doesn't
+ * keep yet (anime/download.ts' `keepWithoutFfmpeg`, as a `'not-yet'` row's
+ * error). tests/downloads-domain.spec.ts holds the two together.
+ */
+const NOT_YET = 'Not kept in a tab yet: ';
+
+/**
+ * Why a failed download failed, where the queue screen says it beside FAILED,
+ * or null: decided by the row's failure, never by its words. A `'not-yet'`
+ * row says its reason (media/keep.ts' and media/playlist.ts' sentences, the
+ * server's English, as the host's line is: doc/I18N.md); any other says the
+ * host's part where a host refused it (`hostLineIn`).
+ */
+export function failedWhy(row: { failure: string; error: string }): string | null {
+	if (row.failure !== 'not-yet') return hostLineIn(row.error);
+	const reason = (
+		row.error.startsWith(NOT_YET) ? row.error.slice(NOT_YET.length) : row.error
+	).trim();
+	return reason ? upper(reason) : null;
 }
 
 /** "3 TRIES": how often a failed download was tried. */
@@ -443,6 +495,88 @@ export function queueView(
 		g.span = !nums.length ? '' : unitSpan(lo, hi, g.episodes);
 	}
 	return { downloading, downloadingEpisode, failures, groups: [...groups.values()], queued };
+}
+
+// ---- a server's books kept offline -------------------------------------------------
+
+/**
+ * A server's book waiting in the queue, as the downloads screen lists it
+ * (opds/keep.ts' `keptQueue`; doc/DOWNLOADS.md, "The queue"): no chapter, so
+ * none of `queueView`'s groups, and cancelled by CANCEL on KEEP OFFLINE, never
+ * by the chapters' ✕.
+ */
+export type KeptBook = {
+	entryId: number;
+	/** Its number in the series, as its row on the series page says it. */
+	label: string;
+	name: string;
+	/** TOO BIG is a failure the queue made final at once: no try makes a book fit. */
+	state: 'queued' | 'downloading' | 'failed' | 'too-big';
+	tries: number;
+	/** Bytes come, and in all when the lane knows (the file's size, or what the server said). */
+	got: number;
+	total: number | null;
+	series: QueueSeries & { opens: boolean };
+	/** KEEP OFFLINE's count (`seriesKeepState`), or null when none of the series' books waits. */
+	keeping: { at: number; of: number } | null;
+};
+
+export type KeptGroup = {
+	series: KeptBook['series'];
+	/** Every book of it in the queue, in the queue's order: what CANCEL N takes out. */
+	books: KeptBook[];
+	keeping: KeptBook['keeping'];
+	/** One of its books is downloading: a book never waits for RESUME. */
+	active: boolean;
+	failed: number;
+};
+
+/** The books by series, in the queue's order: the order of each series' first book. */
+export function keptView(books: KeptBook[]): KeptGroup[] {
+	const groups = new Map<number, KeptGroup>();
+	for (const b of books) {
+		let g = groups.get(b.series.id);
+		if (!g) {
+			g = { series: b.series, books: [], keeping: b.keeping, active: false, failed: 0 };
+			groups.set(b.series.id, g);
+		}
+		g.books.push(b);
+		if (b.state === 'downloading') g.active = true;
+		if (b.state === 'failed' || b.state === 'too-big') g.failed++;
+	}
+	return [...groups.values()];
+}
+
+/**
+ * A kept series' meta line, as the series page's strip says it: `KEEPING
+ * BOOK 2 OF 3`, and, while none of its books waits, how many failed.
+ */
+export function keptMeta(g: Pick<KeptGroup, 'keeping' | 'failed'>): string {
+	if (g.keeping) return m.opds_lib_keeping({ at: num(g.keeping.at + 1), of: num(g.keeping.of) });
+	return failedCount(g.failed);
+}
+
+/**
+ * A kept book's status column: QUEUED; how much has come, `12 OF 40 MB`, for
+ * the one downloading; FAILED · 3 TRIES; or TOO BIG, for the room downloads
+ * may use, which is the browser's share in a tab and on THIS PHONE and the
+ * disk's on a computer ([disk]); [short], a phone's, says TOO BIG alone.
+ */
+export function keptStatus(b: KeptBook, disk: boolean, short = false): string {
+	switch (b.state) {
+		case 'downloading': {
+			if (b.total === null) return bytes(b.got, { zero: '0 MB' });
+			const of = bytesOf(b.got, b.total);
+			return m.opds_of({ got: of.part, total: of.total });
+		}
+		case 'failed':
+			return `${m.downloads_status_failed()} · ${tries(b.tries)}`;
+		case 'too-big':
+			if (short) return m.downloads_book_too_big_short();
+			return disk ? m.downloads_book_too_big_disk() : m.opds_too_big_row();
+		default:
+			return m.downloads_status_queued();
+	}
 }
 
 /** The QUEUE cell's count and the DOWNLOADS row's: what's waiting, then what failed. */

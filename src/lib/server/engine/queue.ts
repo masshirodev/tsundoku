@@ -79,6 +79,12 @@ export type QueueRow = {
 	state: 'queued' | 'downloading' | 'failed';
 	tries: number;
 	failure: string;
+	/**
+	 * A failed row's last error, as its lane wrote it. On a row waiting for room
+	 * (`failure = 'full'`) it is the bytes its lane waits for, a whole number in
+	 * text (`roomNeeded`), or empty where the lane said none: the novel lane, or
+	 * a lane only a refused write holds (lane.ts' `laneHasRoom`).
+	 */
 	error: string;
 	nextAt: number;
 	donePages: number;
@@ -344,6 +350,22 @@ export function waitFor(
 	).run(why, nextAt, entryId);
 }
 
+/**
+ * What a row waiting for room waits for, said on it for the queue screen
+ * (doc/DOWNLOADS.md, "A full device waits"): [need] bytes, or nothing when
+ * the lane knows no size that holds it (0). Written in the row, not kept in
+ * memory: a tab's lanes run in the tab that leads, and another tab's server
+ * reads the same database but not that memory. Only a marked row takes it,
+ * and only a change is written, so the queue's version moves only when the
+ * size does.
+ */
+export function roomNeeded(entryId: number, need: number, db: Database.Database = getDb()): void {
+	const said = need > 0 ? String(Math.ceil(need)) : '';
+	db.prepare(
+		`UPDATE download_queue SET error = ? WHERE entry_id = ? AND failure = 'full' AND error != ?`
+	).run(said, entryId, said);
+}
+
 /** Whether the queue stands still for want of room, whichever chapter found it out. */
 export const waitsForRoom = (db: Database.Database = getDb()): boolean =>
 	db.prepare(`SELECT 1 FROM download_queue WHERE state = 'queued' AND failure = 'full'`).get() !==
@@ -351,16 +373,17 @@ export const waitsForRoom = (db: Database.Database = getDb()): boolean =>
 
 /**
  * There is room again: no row waits for it any more; with [kind], none of that
- * lane's, since what fits one lane's write may not fit another's.
+ * lane's, since what fits one lane's write may not fit another's. The size a
+ * row waited for goes with its mark (`roomNeeded`).
  */
 export function roomCame(db: Database.Database = getDb(), kind?: QueueKind): void {
 	if (kind === undefined) {
-		db.prepare(`UPDATE download_queue SET failure = '' WHERE failure = 'full'`).run();
+		db.prepare(`UPDATE download_queue SET failure = '', error = '' WHERE failure = 'full'`).run();
 		return;
 	}
 	if (!db.prepare(`SELECT 1 FROM download_queue WHERE failure = 'full'`).get()) return;
 	const clear = db.prepare(
-		`UPDATE download_queue SET failure = '' WHERE entry_id = ? AND failure = 'full'`
+		`UPDATE download_queue SET failure = '', error = '' WHERE entry_id = ? AND failure = 'full'`
 	);
 	for (const r of queueOf(kind, db)) if (r.failure === 'full') clear.run(r.entryId);
 }

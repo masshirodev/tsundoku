@@ -8,10 +8,20 @@ import { pseAddress, manifestPages } from '../../opds/feed.ts';
 import { askServer, ServerAway } from './client.ts';
 import { liveAddress } from './servers.ts';
 import { opdsBook, readWayOf, seriesFolder, type OpdsBook } from './library.ts';
-import { nextUp, putLast, queueOf, recover, retry, type QueueRow } from '../engine/queue.ts';
+import {
+	nextUp,
+	notOpdsSql,
+	putLast,
+	queueOf,
+	recover,
+	retry,
+	type QueueRow
+} from '../engine/queue.ts';
 import { diskRoom, laneOf, roomFor, settleTry, startLane, type Lane } from '../engine/lane.ts';
 import { edition, hasDisk } from '../edition.ts';
 import { fits, roomLeft, type Room } from '../../web/room.ts';
+import { HIDDEN_SQL, visibleWhere } from '../visibility.ts';
+import type { KeptBook } from '../../library/downloads.ts';
 
 /**
  * A server's book kept in the library (doc/OPDS.md, "Kept offline"; the
@@ -494,4 +504,77 @@ export function seriesKeepState(
 		of: kept + passed + waiting.length,
 		book: keepState(now.entry_id, db)
 	};
+}
+
+/**
+ * The books waiting in the queue as the downloads screen lists them
+ * (doc/DOWNLOADS.md, "The queue"; doc/OPDS.md, "Kept offline"), in the
+ * queue's order, each with its series and how KEEP OFFLINE goes for it
+ * (`seriesKeepState`). Hidden means hidden, in the SQL: with reveal off a
+ * hidden series' books are not read at all. A series need not be in the
+ * library (a whole-file book read from a server's page is downloaded first,
+ * and its series may be a browsing record), so it is not asked; `opens` says
+ * whether its series page would show it. A book is told by its key, as
+ * `queueRows(db, 'opds')` tells it, never by a kind's name.
+ */
+export function keptQueue(reveal: boolean, db = getDb()): KeptBook[] {
+	const rows = db
+		.prepare(
+			`SELECT q.entry_id, q.series_id, q.state, q.tries, q.failure, q.done_pages, q.pages,
+				e.label, e.title AS book, s.title, s.cover_at, s.hue, s.in_library,
+				${HIDDEN_SQL} AS hidden
+			FROM download_queue q JOIN entries e ON e.id = q.entry_id
+			JOIN series s ON s.id = q.series_id JOIN roots r ON r.id = s.root_id
+			WHERE NOT ${notOpdsSql('e', 's')} AND s.reserve_at IS NULL AND ${visibleWhere(reveal)}
+			ORDER BY q.position`
+		)
+		.all() as {
+		entry_id: number;
+		series_id: number;
+		state: QueueRow['state'];
+		tries: number;
+		failure: string;
+		done_pages: number;
+		pages: number;
+		label: string;
+		book: string;
+		title: string;
+		cover_at: number | null;
+		hue: number;
+		in_library: number;
+		hidden: number;
+	}[];
+	const keeping = new Map<number, { at: number; of: number } | null>();
+	return rows.map((r) => {
+		if (!keeping.has(r.series_id)) {
+			const k = seriesKeepState(r.series_id, db);
+			keeping.set(r.series_id, k && { at: k.at, of: k.of });
+		}
+		return {
+			entryId: r.entry_id,
+			label: r.label,
+			name: r.book,
+			state:
+				r.state === 'failed'
+					? r.failure === TOO_BIG
+						? 'too-big'
+						: 'failed'
+					: r.state === 'downloading'
+						? 'downloading'
+						: 'queued',
+			tries: r.tries,
+			got: r.done_pages,
+			// What the lane set out to fetch (keepOne's `job.total`: the file's size, or what the server said).
+			total: r.pages > 0 ? r.pages : null,
+			series: {
+				id: r.series_id,
+				title: r.title,
+				hidden: r.hidden === 1,
+				cover: r.cover_at,
+				hue: r.hue,
+				opens: r.in_library === 1
+			},
+			keeping: keeping.get(r.series_id) ?? null
+		};
+	});
 }
