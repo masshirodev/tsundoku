@@ -8,7 +8,8 @@
  * - `stillHolds(row, columns)`: the write on the way back touches the row only
  *   if it still holds what went.
  * - `stopsThePass(status)`: whether a failure is the service's (stop) or the
- *   row's (set it aside and go on).
+ *   row's (set it aside and go on). Ranobe's flush keeps a rule of its own,
+ *   where a 5xx is the row's, since it asks a set-aside row again next flush.
  * - `retryAfter(header, fallbackS)`: how long a 429 asks to wait, and whether
  *   that is too long to wait at all.
  */
@@ -65,7 +66,10 @@ export function stillHolds<R extends Record<string, unknown>>(
  * stops and the rest wait for the next one: no answer at all (`undefined`: a
  * thrown fetch, a timeout), a server error, the token (401, 403) or the rate
  * (429: asking more only makes it worse). Any other answer is about this row:
- * it is set aside and the loop goes on.
+ * it is set aside and the loop goes on. Mining's rule: it remembers a word it
+ * sets aside, so a 5xx stops here. Ranobe's flush asks a set-aside row again
+ * with the next flush, so it keeps its own rule (`endsTheFlush`), where a 5xx
+ * is the row's.
  */
 export function stopsThePass(status: number | undefined): boolean {
 	return (

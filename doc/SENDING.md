@@ -87,13 +87,31 @@ land on the reader's newer word.
 ## A failure: set aside, or stop
 
 `stopsThePass(status)` tells a failure that is the service's from one that is
-the row's. **The pass stops** when the service did not answer (a thrown fetch,
-a timeout), answered with a server error (5xx), refused the token (401, 403)
-or asked to be asked less (429): every row after it would fail the same way,
-and they wait for the next pass. **Any other answer is about the row:** it is
-set aside, with why, and the pass goes on. Ranobe takes reads 500 at a time,
-all or nothing, so a refused batch is set aside whole, or only the reads it
-names (`invalid_field`), and the batch is never split into single posts.
+the row's, for mining. **The pass stops** when the service did not answer (a
+thrown fetch, a timeout), answered with a server error (5xx), refused the
+token (401, 403) or asked to be asked less (429): every row after it would
+fail the same way, and they wait for the next pass. **Any other answer is
+about the row:** it is set aside, with why, and the pass goes on.
+
+**Ranobe's flush keeps a rule of its own** (`endsTheFlush`, in
+`src/lib/server/ranobe.ts`): it stops on no answer (a thrown fetch, a timeout,
+the switch, a 429 past the cap or a second one), on the token (a 401 or a 403)
+and on the rate (429), and **a 5xx is the row's**. So is a throw of tsundoku's
+own, such as binding what Ranobe sent for one work. A row Ranobe keeps
+answering 500 for is set aside with RANOBE DID NOT ANSWER, and the unreads and
+works after it still go. The difference is what the next pass does with a
+set-aside row (below): Ranobe asks it again with the next flush, so a row's
+5xx costs one more ask and holds nothing behind it, while mining remembers
+what it sets aside, and a Kumiko outage answered with 5xx would set every
+approved word aside for good. During a real Ranobe outage that answers 5xx,
+every waiting row is asked once a flush (a work once too: its GET fails before
+the PUT), where before only the first was; what waits is few unreads and
+works, and reads go 500 to a request.
+
+Ranobe takes reads 500 at a time, all or nothing, so a refused batch is set
+aside whole, or only the reads it names (`invalid_field`), and the batch is
+never split into single posts. A batch answered with a 5xx names no read, so
+it is set aside whole and the next batch goes.
 
 What the next pass does with a row set aside differs. Tracking and Ranobe try
 it again with their next pass (Tracking's comes with the next read or TRY
@@ -105,7 +123,8 @@ would only come back.
 Tracking keeps its own rule: each of a series' targets is a different
 catalogue, so one failing says nothing of the next. Each sender says a
 failure in its own words (Tracking's DID NOT ANSWER, SIGN-IN EXPIRED,
-REFUSED IT; Ranobe's `why()`); those are each screen's, not the module's.
+REFUSED IT; Ranobe's `why()`, where a 5xx is RANOBE DID NOT ANSWER and any
+other refusal RANOBE REFUSED IT); those are each screen's, not the module's.
 
 ## A 429
 
