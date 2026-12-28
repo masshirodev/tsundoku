@@ -4,8 +4,10 @@
  * its load, CANCEL and TRY AGAIN) and the series page's KEEP OFFLINE actions
  * (`?/opdsKeep`, `?/opdsKeepCancel`, `?/opdsKeepOne`). With reveal off a hidden
  * series is the same 404 as a missing one, before anything is answered or
- * started; with reveal on each works. Against the fake OPDS server, as
- * tests/opds-library-db.spec.ts does.
+ * started; with reveal on each works. The download page asks the guard and
+ * one row, never the whole series page, since its load reruns every half
+ * second while a book downloads (`seriesPage` is watched for that). Against
+ * the fake OPDS server, as tests/opds-library-db.spec.ts does.
  *
  * Then the route guards (src/lib/server/seen.ts) through the routes' own
  * handlers, one per kind of id: the server's series page (its CANCEL and READ
@@ -14,11 +16,17 @@
  * tests/visibility-guard.spec.ts holds the shape (every `[id]` route calls a
  * guard); these hold what the guard does.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OPDS_PASSWORD, OPDS_USER, startOpdsServer, type OpdsServer } from './helpers/opds-server';
+
+// The real series page, watched: the download page must not ask it on its poll.
+vi.mock('$lib/server/series', async (importOriginal) => {
+	const real = await importOriginal<typeof import('$lib/server/series')>();
+	return { ...real, seriesPage: vi.fn(real.seriesPage) };
+});
 
 process.env.DATABASE_PATH = ':memory:';
 const work = mkdtempSync(join(tmpdir(), 'tsundoku-hidden-routes-'));
@@ -35,6 +43,7 @@ const library = await import('$lib/server/opds/library');
 const keep = await import('$lib/server/opds/keep');
 const { revealValue, REVEAL_COOKIE } = await import('$lib/server/prefs');
 const { SESSION_COOKIE } = await import('$lib/server/session');
+const { seriesPage } = await import('$lib/server/series');
 const download = await import('../src/routes/read/[entry]/download/+page.server');
 const screen = await import('../src/routes/series/[id]/+page.server');
 const onServer = await import('../src/routes/browse/server/[id]/series/+page.server');
@@ -124,6 +133,13 @@ async function opdsSeries(path: string) {
 }
 
 const hide = (id: number) => getDb().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(id);
+/** The page's two strings as the database holds them: the series' title and the entry's label. */
+const named = (entry: number) =>
+	getDb()
+		.prepare(
+			`SELECT s.title, e.label FROM entries e JOIN series s ON s.id = e.series_id WHERE e.id = ?`
+		)
+		.get(entry) as { title: string; label: string };
 const rootOf = (id: number) =>
 	getDb().prepare(`SELECT root_id FROM series WHERE id = ?`).pluck().get(id) as number;
 
@@ -142,9 +158,11 @@ describe('the download page of a book sent whole', () => {
 		const kept = books.get('urn:fake:b33')!.id;
 		getDb().prepare(`UPDATE entries SET available = 1 WHERE id = ?`).run(kept);
 		// Visible, the unkept book's page names its series and the kept one goes to the reader.
+		const { title, label } = named(unkept);
+		expect(title).toBeTruthy();
+		expect(label).toBeTruthy();
 		const shown = await load(unkept, false);
-		expect(shown.value).toMatchObject({ entry: unkept, seriesId: id });
-		expect((shown.value as { title: string }).title).toBeTruthy();
+		expect(shown.value).toMatchObject({ entry: unkept, seriesId: id, title, label });
 		expect(await load(kept, false)).toEqual({ status: 303 });
 
 		hide(id);
@@ -154,8 +172,30 @@ describe('the download page of a book sent whole', () => {
 		// Not 303: a redirect for a kept book would tell hidden ids from missing ones.
 		expect(await load(kept, false)).toEqual(missing);
 
-		expect((await load(unkept, true)).value).toMatchObject({ entry: unkept, seriesId: id });
+		expect((await load(unkept, true)).value).toMatchObject({
+			entry: unkept,
+			seriesId: id,
+			title,
+			label
+		});
 		expect(await load(kept, true)).toEqual({ status: 303 });
+	});
+
+	it('asks the guard and one row on each poll, CANCEL and TRY AGAIN, never the series page', async () => {
+		keep.forgetKeeps(100);
+		const { id, books } = await opdsSeries('series-s3');
+		const b = books.get('urn:fake:b31')!.id;
+		const asked = vi.mocked(seriesPage);
+		asked.mockClear();
+		expect((await load(b, false)).value).toMatchObject({ entry: b, seriesId: id });
+		expect((await pageAction('again', b, false)).value).toEqual({ again: true });
+		expect((await pageAction('cancel', b, false)).value).toEqual({ cancelled: true });
+		const s = await until(
+			() => keep.keepState(b),
+			(x) => x?.state !== 'running'
+		);
+		expect(s?.state).toBe('cancelled');
+		expect(asked).not.toHaveBeenCalled();
 	});
 
 	it('starts nothing on TRY AGAIN and cancels nothing on CANCEL for a hidden series with reveal off', async () => {
