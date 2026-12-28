@@ -458,7 +458,10 @@ finger, or the left button held on desktop) on the page itself: the page
 under the finger, in the strip too, and the pressed half of a spread. The
 release that follows turns nothing, and the right button still turns back.
 On the series screen, a long press on a cell of the PAGES grid, which also
-marks the chosen page with a COVER corner.
+marks the chosen page with a COVER corner. The corner is drawn at once, before
+the workstation answers; a choice it did not store keeps its corner, with the
+app's RETRY and PUT BACK band, and an UNDO it did not store says **COVER NOT
+PUT BACK**, whose LEAVE IT draws the stored choice again.
 
 **The menu** (`PageMenu.svelte`): the pressed page keeps its light, ringed in
 the accent with its number in the corner, the rest under a scrim that takes
@@ -495,7 +498,12 @@ choice that was there, a kept picture and its cut included, and remakes the seri
 both. **UNDO** is the same call with the answer: the reader's band (**BOOK
 COVER · P. 14 / SUMMER AFTERNOON · WAS P. 1, AUTOMATIC**) stays 6 seconds,
 until the next turn or scroll, or until the controls open. A save that
-fails goes to the app's own RETRY / PUT BACK band. On the series screen the
+fails goes to the app's own RETRY / PUT BACK band. The layout draws no save
+band under `/read`, so the reader's shows on the next screen out: while the
+reader is up, an UNDO that was not stored leaves the undone choice drawn,
+its COVER NOT PUT BACK band's LEAVE IT is pressed once the reader is gone and
+has nothing of it to redraw, and the reader opened again draws what the
+workstation has. On the series screen the
 band is the screen's own Band, under the PAGES head, not pinned to the foot
 as the reader's is: the series screen scrolls, and its bands sit at the top of
 what they're about.

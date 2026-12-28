@@ -316,6 +316,95 @@ test('the PAGES grid draws a COVER the workstation did not take, until PUT BACK;
 	await expect(page.locator('[data-cell="3"] .is-cover')).toHaveCount(0);
 });
 
+test('the image reader’s UNDO not put back: its band shows on the screen left to, LEAVE IT ends it, and the reader opened again names the stored cover', async ({
+	page
+}) => {
+	test.setTimeout(90_000);
+	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+	const { id, entry } = db
+		.prepare(
+			`SELECT s.id AS id, e.id AS entry FROM series s JOIN entries e ON e.series_id = s.id
+			WHERE s.title = 'Kōhai no Himitsu Nikki'`
+		)
+		.get() as { id: number; entry: number };
+	const stored = () =>
+		db.prepare('SELECT cover_entry, cover_page FROM series WHERE id = ?').get(id) as {
+			cover_entry: number | null;
+			cover_page: number | null;
+		};
+	const alert = page.locator('[role="alert"]');
+	const band = page.locator('.cover-band');
+	const read = page.getByRole('link', { name: 'Read from page 3', exact: true });
+	// Opened from the series screen and left by a step back, so the trip stays in
+	// the page: a whole load would start the app's saves over.
+	const openReader = async () => {
+		await read.click();
+		await page.waitForURL(/\/read\//);
+		await readerReady(page);
+		await page.waitForLoadState('networkidle');
+		const vp = page.viewportSize()!;
+		await hold(page, vp.width / 2, vp.height / 2);
+		await expect(menu(page)).toHaveAccessibleName('Page 3');
+	};
+	try {
+		// A paged book that is hidden: under reveal nothing waits on the device,
+		// so a POST with no answer is a plain failure.
+		await page.goto('/search');
+		await page.getByRole('searchbox').fill('/reveal');
+		await page.keyboard.press('Enter');
+		await page.waitForURL(/\/$/);
+		await page.goto(`/series/${id}`);
+
+		// Chosen in the reader, and stored.
+		await openReader();
+		await menu(page)
+			.getByRole('button', { name: /SET AS COVER/ })
+			.click();
+		await expect(band).toContainText('COVER · P. 3');
+		await expect.poll(stored).toEqual({ cover_entry: entry, cover_page: 2 });
+
+		// UNDO at once, before the band's own time is up, with no answer: the
+		// reader draws no save band, and the choice is still stored.
+		let lost = 0;
+		await page.route('**/api/covers', (route) => {
+			lost++;
+			return route.abort();
+		});
+		await band.getByRole('button', { name: 'UNDO' }).click();
+		await expect.poll(() => lost).toBeGreaterThan(0);
+		await expect(alert).toHaveCount(0);
+		expect(stored()).toEqual({ cover_entry: entry, cover_page: 2 });
+
+		// The screen left to says so (the step back retries it once, still lost),
+		// and LEAVE IT ends it.
+		await page.goBack();
+		await page.waitForURL(new RegExp(`/series/${id}$`));
+		await expect(alert).toContainText('COVER NOT PUT BACK');
+		await alert.getByRole('button', { name: 'LEAVE IT' }).click();
+		await expect(alert).toHaveCount(0);
+		await page.unroute('**/api/covers');
+
+		// The reader opened again draws what the workstation has: the chosen page.
+		await openReader();
+		await expect(menu(page)).toContainText('✓ THIS PAGE');
+		await expect(menu(page).getByRole('button', { name: /BACK TO AUTOMATIC/ })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(menu(page)).toHaveCount(0);
+		expect(stored()).toEqual({ cover_entry: entry, cover_page: 2 });
+	} finally {
+		await page.unroute('**/api/covers');
+		// Back to automatic through the workstation, which makes the picture again.
+		expect(
+			(
+				await page.request.post('/api/covers', {
+					data: { entryId: entry, book: null, series: null }
+				})
+			).ok()
+		).toBe(true);
+		db.close();
+	}
+});
+
 test('the series screen holds still under the PAGES grid’s menu, and scrolls once it closes', async ({
 	page
 }) => {
