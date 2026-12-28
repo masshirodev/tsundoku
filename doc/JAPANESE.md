@@ -273,7 +273,11 @@ meaning, the sentence it was last met in with the word marked, and where
 rejected (inverted, the row dimmed); unmarked words stay for next time. Tabs
 filter by series; REJECT ALL and APPROVE ALL mark what the tab shows. A word
 Kumiko refused comes unmarked, with **KUMIKO REFUSED IT · 400** (the answer's
-status) on its `SERIES · …` line, inverted, beside HIDDEN; its ✓ sends it
+status) on its `SERIES · …` line, inverted, beside HIDDEN; on a phone (599 px
+and below) it says **REFUSED 400**, since the long words run into ✕ there. The
+chip takes the line before the series does, and where even the short words do
+not fit (360 px with HIDDEN beside it) they give way to an ellipsis and the
+status stays whole, so the row never grows or runs into ✕. Its ✓ sends it
 again ("Kumiko", below). **SEND N
 TO KUMIKO** records the rejected (`mined.status = 'rejected'`, never shown
 again) and sends the approved. Hidden series' words, their tab and their
@@ -371,8 +375,10 @@ offline.
   (`svelte/server`'s `render`), with the answer each action returns: which band
   a SEND's answer gives (refused, with and without THE REST WENT; did not
   answer; not set up; sent; none), and the refused band in Portuguese; a
-  refused word's row (its KUMIKO REFUSED IT chip, unmarked, no RETRY offered
-  for it alone), in both languages.
+  refused word's row (its KUMIKO REFUSED IT chip with both wordings, the
+  phone's and the wider screens', unmarked, no RETRY offered for it alone), in
+  both languages. Which wording shows, and that it fits, is CSS a server
+  render cannot see.
 - `tests/language-packs.spec.ts`: the registries, `/api/define`'s default,
   which pack reads a series, the reader's pack, and the timer with no, one and
   two batch packs.

@@ -80,15 +80,24 @@ function bands(html: string): { head: string; dim: string | null }[] {
 const clean = (html: string) =>
 	html.replace(/<!--[\s\S]*?-->/g, '').replace(/ svelte-[a-z0-9]+/g, '');
 
-/** Each row: its word, its refusal chip's words (null without one), and whether its ✓ is pressed. */
+/**
+ * Each row: its word, its refusal chip (null without one), and whether its ✓
+ * is pressed. The chip carries two wordings and the page's CSS shows one: the
+ * long one from 600 px up, the short one on a phone, where the long one runs
+ * into ✕. Each is read as that width shows it, the answer's status included.
+ */
 function rows(html: string) {
 	return [...clean(html).matchAll(/<li class="row[^"]*">([\s\S]*?)<\/li>/g)].map(([, row]) => {
 		const approve = row.match(/class="mark v[^"]*" aria-pressed="(true|false)"/);
 		const lemma = row.match(/<ruby>([^<]*)/);
-		const chip = row.match(/<span class="refused">([\s\S]*?)<\/span>/);
+		const chip = row.match(
+			/<span class="refused"><span class="why long">([^<]*)<\/span><span class="why short">([^<]*)<\/span><span class="code"><span class="sep">([^<]*)<\/span>([^<]*)<\/span><\/span>/
+		);
 		return {
 			lemma: lemma?.[1],
-			chip: chip ? text(chip[1]) : null,
+			chip: chip
+				? { wide: text(chip[1] + chip[3] + chip[4]), phone: text(chip[2] + chip[4]) }
+				: null,
 			approved: approve?.[1] === 'true'
 		};
 	});
@@ -209,7 +218,11 @@ describe('the words screen: a word Kumiko refused', () => {
 		const refused = word({ lemma: '一', refused: { at: 1, error: '400' } });
 		const waiting = word({ lemma: '東門', pending: true });
 		expect(rows(draw({ words: [refused, waiting], sent: 0, setUp: true }))).toEqual([
-			{ lemma: '一', chip: 'KUMIKO REFUSED IT · 400', approved: false },
+			{
+				lemma: '一',
+				chip: { wide: 'KUMIKO REFUSED IT · 400', phone: 'REFUSED 400' },
+				approved: false
+			},
 			{ lemma: '東門', chip: null, approved: true }
 		]);
 	});
@@ -232,7 +245,11 @@ describe('the words screen: a word Kumiko refused', () => {
 			setUp: true
 		});
 		expect(rows(html)).toEqual([
-			{ lemma: '一', chip: 'RECUSADA PELO KUMIKO · 400', approved: false }
+			{
+				lemma: '一',
+				chip: { wide: 'RECUSADA PELO KUMIKO · 400', phone: 'RECUSOU 400' },
+				approved: false
+			}
 		]);
 	});
 });
