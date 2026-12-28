@@ -163,6 +163,40 @@ describe('retryAfter', () => {
 			expect(retryAfter(garbage, 60, NOW), garbage).toEqual({ ms: 60_000, wait: true });
 	});
 
+	it('takes the caller’s default for a date that does not exist, in all three forms', () => {
+		// Date.parse rolls each of these to another moment (31 Feb is 3 March,
+		// 24:00:00 the next midnight), or misreads it (second 60), rather than
+		// answering NaN.
+		for (const date of [
+			'Sun, 31 Feb 2027 00:00:00 GMT',
+			'Sunday, 31-Feb-27 00:00:00 GMT',
+			'Sun Feb 31 00:00:00 2027',
+			'Mon, 29 Feb 2027 00:00:00 GMT',
+			'Monday, 29-Feb-27 00:00:00 GMT',
+			'Mon Feb 29 00:00:00 2027',
+			'Fri, 31 Apr 2027 00:00:00 GMT',
+			'Friday, 31-Apr-27 00:00:00 GMT',
+			'Fri Apr 31 00:00:00 2027',
+			'Wed, 21 Oct 2026 24:00:00 GMT',
+			'Wednesday, 21-Oct-26 24:00:00 GMT',
+			'Wed Oct 21 24:00:00 2026',
+			'Wed, 21 Oct 2026 07:28:60 GMT',
+			'Wednesday, 21-Oct-26 07:28:60 GMT',
+			'Wed Oct 21 07:28:60 2026'
+		])
+			expect(retryAfter(date, 60, NOW), date).toEqual({ ms: 60_000, wait: true });
+	});
+
+	it('still reads a leap day that exists, in all three forms', () => {
+		const before = Date.UTC(2028, 1, 28, 23, 59, 30);
+		for (const date of [
+			'Tue, 29 Feb 2028 00:00:00 GMT',
+			'Tuesday, 29-Feb-28 00:00:00 GMT',
+			'Tue Feb 29 00:00:00 2028'
+		])
+			expect(retryAfter(date, 60, before), date).toEqual({ ms: 30_000, wait: true });
+	});
+
 	it('says do not wait past the cap, in either form; the cap itself still waits', () => {
 		expect(RETRY_AFTER_CAP_S).toBe(60);
 		expect(retryAfter('60', 10, NOW)).toEqual({ ms: 60_000, wait: true });

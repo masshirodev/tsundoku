@@ -129,19 +129,22 @@ other refusal RANOBE REFUSED IT); those are each screen's, not the module's.
 ## A 429
 
 `retryAfter(header, fallback)` reads `Retry-After` in both of RFC 9110's
-forms, seconds (`120`) and an HTTP-date; a date already past is no wait, and
-a missing or unreadable header is the caller's default (AniList 60 s, Ranobe
-10 s). **It is waited out up to a minute** (`RETRY_AFTER_CAP_S`), AniList's
-degraded limit being 30 requests a minute. Longer is not waited at all: the
-service did not answer. A wait clipped to the cap would only ask again too
-early, and the screen says DID NOT ANSWER either way.
+forms, seconds (`120`) and an HTTP-date; a date already past is no wait, and a
+missing or unreadable header is the caller's default (AniList 60 s, Ranobe
+10 s). A date that does not exist (31 Feb, 24:00:00, second 60, a leap second
+among them) is unreadable too, and takes the default: `Date.parse` would roll
+it to another day rather than refuse it. The weekday is not checked. **It is
+waited out up to a minute** (`RETRY_AFTER_CAP_S`), AniList's degraded limit
+being 30 requests a minute. Longer is not waited at all: the service did not
+answer. A wait clipped to the cap would only ask again too early, and the
+screen says DID NOT ANSWER either way.
 
-| Sender  | A 429                                                                                                                    |
-| ------- | ------------------------------------------------------------------------------------------------------------------------ |
-| AniList | Waited out in its chain, up to three tries; longer than the cap is unreachable at once, and so is every call until then. |
-| Ranobe  | Waited out once; longer, or a second 429, is RANOBE DID NOT ANSWER.                                                      |
-| MAL     | Not waited: MAL DID NOT ANSWER, sent again with the next chapter or TRY AGAIN.                                           |
-| Kumiko  | Not waited: the pass stops, and RETRY sends the rest.                                                                    |
+| Sender  | A 429                                                                                                                                                                                                                   |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AniList | Waited out in its chain, up to three tries; longer than the cap is unreachable at once, and so is every call until then, for an hour at most, said in one log line. Then one request asks again for every call waiting. |
+| Ranobe  | Waited out once; longer, or a second 429, is RANOBE DID NOT ANSWER.                                                                                                                                                     |
+| MAL     | Not waited: MAL DID NOT ANSWER, sent again with the next chapter or TRY AGAIN.                                                                                                                                          |
+| Kumiko  | Not waited: the pass stops, and RETRY sends the rest.                                                                                                                                                                   |
 
 MAL and Kumiko don't call `retryAfter`: they don't wait. A wait inside a
 tracking send would hold the series' line, and the TRACKING sheet's request

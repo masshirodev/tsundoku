@@ -87,20 +87,41 @@ export const RETRY_AFTER_CAP_S = 60;
 
 const DAY = '(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)';
 const LONG_DAY = '(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)';
-const MONTH = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)';
-const TIME = '\\d{2}:\\d{2}:\\d{2}';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH = `(?<month>${MONTHS.join('|')})`;
+const TIME = '(?<h>\\d{2}):(?<m>\\d{2}):(?<s>\\d{2})';
 /** IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`. */
-const IMF_FIXDATE = new RegExp(`^${DAY}, \\d{2} ${MONTH} \\d{4} ${TIME} GMT$`);
+const IMF_FIXDATE = new RegExp(`^${DAY}, (?<day>\\d{2}) ${MONTH} (?<year>\\d{4}) ${TIME} GMT$`);
 /** RFC 850: `Sunday, 06-Nov-94 08:49:37 GMT`. */
-const RFC_850 = new RegExp(`^${LONG_DAY}, \\d{2}-${MONTH}-\\d{2} ${TIME} GMT$`);
+const RFC_850 = new RegExp(`^${LONG_DAY}, (?<day>\\d{2})-${MONTH}-(?<year>\\d{2}) ${TIME} GMT$`);
 /** asctime: `Sun Nov  6 08:49:37 1994`, which names no zone and is UTC. */
-const ASCTIME = new RegExp(`^${DAY} ${MONTH} (?:\\d{2}| \\d) ${TIME} \\d{4}$`);
+const ASCTIME = new RegExp(`^${DAY} ${MONTH} (?<day>\\d{2}| \\d) ${TIME} (?<year>\\d{4})$`);
 
-/** An HTTP-date in one of RFC 9110's three forms, in ms since the epoch, or NaN. */
+/**
+ * An HTTP-date in one of RFC 9110's three forms, in ms since the epoch, or
+ * NaN. A date that does not exist is NaN too: Date.parse rolls 31 Feb into
+ * March and 24:00:00 into the next day, and misreads second 60, so the date
+ * it gives must come back with the fields the text names. A leap second is
+ * refused with them, and takes the caller's default. The weekday is not
+ * checked (Date.parse ignores it, and a wrong one names a real date), and an
+ * RFC 850 two-digit year is Date.parse's to place; only its last two digits
+ * are compared.
+ */
 function httpDate(v: string): number {
-	if (IMF_FIXDATE.test(v) || RFC_850.test(v)) return Date.parse(v);
-	if (ASCTIME.test(v)) return Date.parse(`${v} GMT`);
-	return NaN;
+	const asctime = ASCTIME.exec(v);
+	const g = (IMF_FIXDATE.exec(v) ?? RFC_850.exec(v) ?? asctime)?.groups;
+	if (!g) return NaN;
+	const at = Date.parse(asctime ? `${v} GMT` : v);
+	const d = new Date(at);
+	const year = g.year.length === 2 ? d.getUTCFullYear() % 100 : d.getUTCFullYear();
+	const same =
+		year === Number(g.year) &&
+		MONTHS[d.getUTCMonth()] === g.month &&
+		d.getUTCDate() === Number(g.day) &&
+		d.getUTCHours() === Number(g.h) &&
+		d.getUTCMinutes() === Number(g.m) &&
+		d.getUTCSeconds() === Number(g.s);
+	return same ? at : NaN;
 }
 
 /**
@@ -108,8 +129,8 @@ function httpDate(v: string): number {
  * it out: `wait` is false when it asks for longer than `RETRY_AFTER_CAP_S`,
  * and then the service did not answer (the caller may still keep `ms`, to
  * ask nothing before it). Both of RFC 9110's forms: delta-seconds (`120`) and
- * an HTTP-date. A date already past is 0. A missing or unreadable header is
- * the caller's default, in seconds.
+ * an HTTP-date. A date already past is 0. A missing or unreadable header, a
+ * date that does not exist among them, is the caller's default, in seconds.
  */
 export function retryAfter(
 	header: string | null | undefined,

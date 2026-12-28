@@ -1382,8 +1382,24 @@ describe('a 429 from AniList', () => {
 		});
 		return calls;
 	};
+	/** A stand-in that answers each ask with the next of `answers`, then answers. */
+	const answering = (answers: Response[]) => {
+		const calls: { q: string; at: number }[] = [];
+		cat.setAnilistFetch(async (_input, init) => {
+			const q = (JSON.parse(String(init?.body)) as { query: string }).query;
+			calls.push({ q, at: Date.now() - NOW });
+			return answers.shift() ?? Response.json({ data: { q } });
+		});
+		return calls;
+	};
+	const limit = (after: string) =>
+		new Response('', { status: 429, headers: { 'retry-after': after } });
+	const DAY_MS = 86_400_000;
 	beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW }));
-	afterEach(() => vi.useRealTimers());
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
 
 	it('waits as long as it says, asks again, and the next call waits behind it', async () => {
 		const calls = limited('5');
@@ -1412,6 +1428,7 @@ describe('a 429 from AniList', () => {
 	});
 
 	it('past the cap, answers unreachable at once, and asks nothing more until then', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 		const calls = limited('3600');
 		// Settles with no clock moved: nothing was waited out.
 		await expect(cat.anilistPublic('{ a }')).rejects.toBeInstanceOf(cat.Unreachable);
@@ -1423,5 +1440,77 @@ describe('a 429 from AniList', () => {
 			{ q: '{ a }', at: 0 },
 			{ q: '{ c }', at: 3_600_000 }
 		]);
+		// An hour is the bound itself: the window was set once, and said once.
+		expect(log).toHaveBeenCalledTimes(1);
+	});
+
+	it('asked for a day, or a date a month ahead, stays quiet an hour at most; then one request asks for every call', async () => {
+		expect(cat.ANILIST_QUIET_MAX_MS).toBe(3_600_000);
+		const HOUR = cat.ANILIST_QUIET_MAX_MS;
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		for (const after of ['86400', () => new Date(Date.now() + 30 * DAY_MS).toUTCString()]) {
+			const t0 = Date.now() - NOW;
+			const asked = typeof after === 'string' ? after : after();
+			log.mockClear();
+			const calls = answering([limit(asked), limit('86400')]);
+			// Unreachable at once, with no clock moved, and said once.
+			await expect(cat.anilistPublic('{ a }')).rejects.toBeInstanceOf(cat.Unreachable);
+			expect(log, asked).toHaveBeenCalledTimes(1);
+			// Every call until the bound is unreachable and unasked, and says nothing.
+			await vi.advanceTimersByTimeAsync(HOUR - 1);
+			await expect(cat.anilistPublic('{ b }')).rejects.toBeInstanceOf(cat.Unreachable);
+			expect(calls, asked).toEqual([{ q: '{ a }', at: t0 }]);
+			expect(log, asked).toHaveBeenCalledTimes(1);
+			// At the bound, two calls made together make one request; it is
+			// answered with another day's 429, so both are unreachable, and a
+			// second line is said.
+			await vi.advanceTimersByTimeAsync(1);
+			const c = cat.anilistPublic('{ c }');
+			const d = cat.anilistPublic('{ d }');
+			await expect(c).rejects.toBeInstanceOf(cat.Unreachable);
+			await expect(d).rejects.toBeInstanceOf(cat.Unreachable);
+			expect(calls, asked).toEqual([
+				{ q: '{ a }', at: t0 },
+				{ q: '{ c }', at: t0 + HOUR }
+			]);
+			expect(log, asked).toHaveBeenCalledTimes(2);
+			// At the next bound the request is answered, and so are both calls.
+			await vi.advanceTimersByTimeAsync(HOUR);
+			const e = cat.anilistPublic('{ e }');
+			const f = cat.anilistPublic('{ f }');
+			expect(await e).toEqual({ q: '{ e }' });
+			expect(await f).toEqual({ q: '{ f }' });
+			expect(calls.slice(2), asked).toEqual([
+				{ q: '{ e }', at: t0 + 2 * HOUR },
+				{ q: '{ f }', at: t0 + 2 * HOUR }
+			]);
+			expect(log, asked).toHaveBeenCalledTimes(2);
+		}
+	});
+
+	it('says one line when it goes quiet: what AniList asked for and when it is asked again, and no query or token', async () => {
+		const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+		answering([limit('86400')]);
+		await expect(cat.anilistAs('secret-token', '{ Viewer { id } }')).rejects.toBeInstanceOf(
+			cat.Unreachable
+		);
+		expect(log).toHaveBeenCalledTimes(1);
+		const line = log.mock.calls[0].join(' ');
+		expect(line).toMatch(/^tsundoku: AniList: /);
+		expect(line).toContain('86400 s');
+		expect(line).toContain(new Date(NOW + cat.ANILIST_QUIET_MAX_MS).toISOString());
+		expect(line).not.toContain('secret-token');
+		expect(line).not.toContain('Viewer');
+	});
+
+	it('waits out a date that does not exist as no date at all: the default minute', async () => {
+		// 31 Feb 2027, which Date.parse rolls to 3 March: about 160 days ahead.
+		const calls = limited('Sun, 31 Feb 2027 00:00:00 GMT');
+		const a = cat.anilistPublic('{ a }');
+		await vi.advanceTimersByTimeAsync(59_999);
+		expect(calls).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await a).toEqual({ q: '{ a }' });
+		expect(calls[1]).toEqual({ q: '{ a }', at: 60_000 });
 	});
 });

@@ -125,6 +125,15 @@ let last = 0;
 let chain: Promise<unknown> = Promise.resolve();
 /** Until when AniList asked not to be asked: a 429 longer than `retryAfter`'s cap. */
 let quietUntil = 0;
+/**
+ * The longest a 429 leaves AniList unasked, whatever it asked for: an hour.
+ * Past it the next call asks again, and the calls queued behind it reach
+ * `post` one at a time, through the chain, so they meet the new `quietUntil`
+ * if the answer is another long 429: one request asks, however many wait. A
+ * day's `Retry-After` would otherwise leave tracking, the links pass and the
+ * relations fill unreachable for a day, or until a restart.
+ */
+export const ANILIST_QUIET_MAX_MS = 3_600_000;
 /** The wait in hand, and whether nothing should hold the process for a wait any more. */
 let waiting: ReturnType<typeof setTimeout> | null = null;
 let released = false;
@@ -184,7 +193,12 @@ async function post(
 			// unreachable at once, and so does every call until then, unasked.
 			const after = retryAfter(res.headers.get('retry-after'), 60);
 			if (!after.wait) {
-				quietUntil = Date.now() + after.ms;
+				quietUntil = Date.now() + Math.min(after.ms, ANILIST_QUIET_MAX_MS);
+				// Said once, where the window is set; the calls refused during it say nothing.
+				console.log(
+					`tsundoku: AniList: rate limited, asked to wait ${Math.round(after.ms / 1000)} s; ` +
+						`no call asks it again until ${new Date(quietUntil).toISOString()}`
+				);
 				throw new Unreachable('rate limited');
 			}
 			last = Date.now() + after.ms;
