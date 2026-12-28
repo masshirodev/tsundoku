@@ -384,6 +384,20 @@ finds none. The sweep sees an indented call only; one written after other code
 on its own line shows as Vitest's warning ("is not at the top level of the
 module") in the run's output.
 
+**A case that needs many fresh databases climbs once and copies.** A climb
+runs every rung, about 65 ms at rest and two or three times that at a gate's
+load, so a case that climbs a database per cell spends its 5 s climbing:
+`migrations-db`'s hidden-rule matrix climbed 32 times, took 2.1 s at rest and
+up to 5.0 s in the gate's runs, and timed out in two pushes. Climb and fill
+once, keep `conn.serialize()`, and open each cell's database with
+`new Database(buffer)`: better-sqlite3 copies the buffer on open, so every cell
+starts from the same bytes and none writes into another's, and a copy costs a
+few milliseconds (the matrix now climbs twice and takes about 0.3 s). A copy
+keeps what the file stores and nothing set on the connection, so say each
+pragma the case relies on again, and keep one case that runs a cell on a copy
+and on a climbed world and finds them equal: a matrix that compares two copies
+with each other cannot see what both lost.
+
 **No spec inherits a git hook's environment.** `pre-push` runs the unit specs
 with `GIT_DIR` (and the other `GIT_*` variables git sets for a hook) pointing at
 the repository being pushed, so a spec that runs `git` in a scratch folder
