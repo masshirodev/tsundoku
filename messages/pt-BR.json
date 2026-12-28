@@ -4515,6 +4515,9 @@
 	"settings_off_until_on": "DESLIGADO ATÉ SER LIGADO AQUI",
 	"downloads_status_importing": "IMPORTANDO",
 	"downloads_status_queued": "NA FILA",
+	"downloads_status_no_room": "SEM ESPAÇO",
+	"downloads_status_waits_for": "SEM ESPAÇO · AGUARDA {size}",
+	"downloads_status_no_room_size": "SEM ESPAÇO · {size}",
 	"downloads_status_downloading": "BAIXANDO · {n}",
 	"downloads_status_failed": "FALHOU",
 	"downloads_tries": [

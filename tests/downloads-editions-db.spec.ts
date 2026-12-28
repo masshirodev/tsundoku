@@ -484,6 +484,57 @@ describe('a full device', () => {
 		expect(await worker.runOnce(tab)).toBe(1);
 	});
 
+	it('writes on the marked row the size the lane waits for, again when it changes, and takes it off with the mark', async () => {
+		room = { used: 900 * MB, free: 100 * MB };
+		queue.enqueue([idOf(1), idOf(2)]);
+		expect(await worker.runOnce(tab)).toBe(0);
+		// No chapter of the series here yet: the guess, 25 MB.
+		expect(row(1)).toMatchObject({ state: 'queued', failure: 'full', error: String(25 * MB) });
+		expect(row(2)).toMatchObject({ failure: '', error: '' });
+		// One weighed since: the next pass waits for what that one weighed.
+		db.prepare(`UPDATE entries SET bytes = ? WHERE id = ?`).run(8 * MB, idOf(3));
+		expect(await worker.runOnce(tab)).toBe(0);
+		expect(row(1)).toMatchObject({ failure: 'full', error: String(8 * MB) });
+		// The room comes: the mark and its size go before the chapter is fetched.
+		let letGo!: () => void;
+		const held = new Promise<void>((ok) => (letGo = ok));
+		reply = async (n) => (await held, { body: page(n) });
+		room = { used: 500 * MB, free: 500 * MB };
+		const pass = worker.runOnce(tab);
+		await vi.waitFor(() => expect(row(1)?.state).toBe('downloading'));
+		expect(row(1)).toMatchObject({ failure: '', error: '' });
+		letGo();
+		expect(await pass).toBe(1);
+	});
+
+	it('says no size while only a refused write holds the lane, the reading having room for it', async () => {
+		let refuse = true;
+		const refusing = {
+			...tab,
+			db: new Proxy(db, {
+				get(target, key) {
+					if (key !== 'prepare') return Reflect.get(target, key).bind?.(target);
+					return (sql: string) => {
+						if (refuse && sql.includes('done_pages + 1'))
+							throw Object.assign(new Error('full'), { code: 'SQLITE_IOERR' });
+						return target.prepare(sql);
+					};
+				}
+			})
+		};
+		queue.enqueue([idOf(1)]);
+		expect(await worker.runOnce(refusing)).toBe(0);
+		refuse = false;
+		// The browser still says 10 GB are free, as Chromium's estimate does: 25 MB
+		// is not what the chapter waits for, the refusal is.
+		expect(await worker.runOnce(refusing)).toBe(0);
+		expect(row(1)).toMatchObject({ state: 'queued', failure: 'full', error: '' });
+		// Read short of the chapter as well, it waits for that too, and says so.
+		room = { used: 900 * MB, free: 100 * MB };
+		expect(await worker.runOnce(refusing)).toBe(0);
+		expect(row(1)).toMatchObject({ failure: 'full', error: String(25 * MB) });
+	});
+
 	it('PAUSE and CANCEL work over the wait', async () => {
 		room = { used: 1000 * MB, free: 0 };
 		queue.enqueue([idOf(1), idOf(2)]);
@@ -1575,6 +1626,72 @@ describe('on the phone, where the app downloads', () => {
 	});
 });
 
+describe('the queue screen’s rows', () => {
+	const row = (n: number) => queue.queueRows().find((r) => r.entryId === idOf(n));
+	const shown = async (open?: number) => {
+		const { load } = await import('../src/routes/downloads/+page.server');
+		const url = new URL('http://localhost/downloads');
+		if (open !== undefined) url.searchParams.set('open', String(open));
+		return (await (load as (e: unknown) => unknown)({
+			cookies: { get: () => undefined },
+			url
+		})) as {
+			view: {
+				waits: { why: string; limit: number } | null;
+				failures: { chapterId: number; why: string | null; tries: number }[];
+				groups: { mangaId: number; chapters: { number: number; room: unknown }[] }[];
+			};
+		};
+	};
+
+	it('an opened group says which row waits for room, and the size its lane wrote', async () => {
+		room = { used: 900 * MB, free: 100 * MB };
+		queue.enqueue([idOf(1), idOf(2)]);
+		expect(await worker.runOnce(tab)).toBe(0);
+		expect(row(1)?.failure).toBe('full');
+		const { view } = await shown(seriesId);
+		expect(view.groups.map((g) => g.chapters.map((c) => [c.number, c.room]))).toEqual([
+			[
+				[1, { need: 25 * MB }],
+				[2, null]
+			]
+		]);
+		// Closed, a group lists none of its rows.
+		expect((await shown()).view.groups[0].chapters).toEqual([]);
+	});
+
+	it('on a computer the band says everything waits for room while a row is marked so', async () => {
+		on.edition = 'self';
+		const computer = { db, library, now: tab.now, arrived: tab.arrived, room: async () => room };
+		queue.enqueue([idOf(1), idOf(2)]);
+		expect((await shown()).view.waits).toBeNull();
+		room = { used: 900 * MB, free: 100 * MB };
+		expect(await worker.runOnce(computer)).toBe(0);
+		expect(row(1)?.failure).toBe('full');
+		expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
+		room = { used: 0, free: 1000 * MB };
+		expect(await worker.runOnce(computer)).toBe(1);
+		expect((await shown()).view.waits).toBeNull();
+	});
+
+	it('FAILED says why a way of sending video a tab doesn’t keep yet, by the row’s failure', async () => {
+		queue.enqueue([idOf(1), idOf(2)]);
+		// What the episode lane's try settles as (anime/download.ts, settleTry → failed).
+		queue.failed(
+			idOf(1),
+			'not-yet',
+			'Not kept in a tab yet: an HLS of MPEG-TS segments isn’t kept in a tab yet'
+		);
+		// Any other failure says no reason: three tries of ffmpeg's own words.
+		for (let i = 0; i < 3; i++) queue.failed(idOf(2), 'source', 'ffmpeg exited with code 1');
+		const { view } = await shown();
+		expect(view.failures.map((f) => [f.chapterId, f.why, f.tries])).toEqual([
+			[idOf(1), 'AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET', 1],
+			[idOf(2), null, 3]
+		]);
+	});
+});
+
 describe('a file that is no chapter’s here', () => {
 	it('is erased at the start, not made a series of its own', async () => {
 		queue.enqueue([idOf(1)]);
@@ -1614,6 +1731,48 @@ describe('a screen listening to the queue', () => {
 		// version is as it always was.
 		on.edition = 'self';
 		expect(await hears()).toBe('run|0||');
+	});
+
+	it('moves when a row the viewer sees is marked for room, when its size changes, and when it is let go', async () => {
+		const { listen } = await import('$lib/server/downloads-watch');
+		const hears = async (reveal = true) => {
+			const said: string[] = [];
+			const stop = listen(
+				reveal,
+				(m) => void said.push(m.version),
+				() => {}
+			);
+			await vi.waitFor(() => expect(said.length).toBeGreaterThan(0));
+			stop();
+			return said[0];
+		};
+		// A computer's version: nothing besides the queue moves it.
+		on.edition = 'self';
+		const computer = { db, library, now: tab.now, arrived: tab.arrived, room: async () => room };
+		queue.enqueue([idOf(1), idOf(2)]);
+		const queued = await hears();
+		room = { used: 900 * MB, free: 100 * MB };
+		expect(await worker.runOnce(computer)).toBe(0);
+		const marked = await hears();
+		expect(marked).not.toBe(queued);
+		db.prepare(`UPDATE entries SET bytes = ? WHERE id = ?`).run(8 * MB, idOf(3));
+		expect(await worker.runOnce(computer)).toBe(0);
+		const resized = await hears();
+		expect(resized).not.toBe(marked);
+		// Let go, with nothing else of the queue changed: the size goes with the mark.
+		queue.roomCame(db);
+		expect(queue.queueRows().find((r) => r.entryId === idOf(1))).toMatchObject({
+			failure: '',
+			error: ''
+		});
+		expect(await hears()).toBe(queued);
+		// A hidden series' mark moves nothing for a viewer who can't see it.
+		db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(seriesId);
+		const unseen = await hears(false);
+		expect(await worker.runOnce(computer)).toBe(0);
+		expect(queue.queueRows().find((r) => r.entryId === idOf(1))?.failure).toBe('full');
+		expect(await hears(false)).toBe(unseen);
+		expect(await hears(true)).not.toBe(queued);
 	});
 
 	it('is let go after a while where the server is the browser’s own, to ask again; never on a computer', async () => {

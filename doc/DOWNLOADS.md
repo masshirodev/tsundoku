@@ -111,6 +111,21 @@ a write found no room anyway. The rule:
   and the whole lane waits with it: the next chapter would fit no better. The
   episode lane holds whole the same way (`laneHasRoom`); the novel lane holds
   the batch that doesn't fit, not another plugin's that does.
+- **The marked row says what it waits for.** `laneHasRoom` writes the bytes
+  its lane waits for into that row's own `error`, a whole number in text
+  (`roomNeeded`, `src/lib/server/engine/queue.ts`), on every pass that holds,
+  so a size learnt since (a tab's exact need, a computer's proven one, a
+  series' average after a chapter landed) replaces the guess; `roomCame`
+  clears it with the mark. In the row and not in memory: a tab's lanes run in
+  the tab that leads, and another tab's server reads the same database but not
+  that memory, and a restart forgets memory. A lane held only by a refused
+  write (below) waits for no size, since its reader already says there is room
+  for it (Chromium's estimate says gigabytes free whatever the disk), so it
+  writes none; nor does the novel lane, whose batches mark rows through
+  `waitFor`. `/downloads` draws it where the row would say QUEUED: `NO ROOM ·
+WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` on a phone (below 600 px, where the
+  long words leave a 360 px row's title 60 px), and `NO ROOM` alone where no
+  size was written ("The queue").
 - **The room is asked again each pass**, and the lane goes on once its need
   fits. Then its own rows waiting for room go back to the queue, and only its
   own (`roomCame(db, kind)`): an episode that asked a gigabyte is not let go
@@ -149,7 +164,8 @@ a write found no room anyway. The rule:
   the same two numbers. They are the whole site's, the app and its library
   included, and the browser rounds them, hence ABOUT. On a computer the band
   says `NO ROOM LEFT · 2 WAIT` with `NOTHING KEPT IS REMOVED TO MAKE ROOM`
-  under it, and no numbers: the disk is not the screen's business. On THIS
+  under it, and no numbers: the disk is not the screen's business (`waits`
+  answers on a computer whenever a row is marked so, `roomSaid(null)`). On THIS
   PHONE the band says the app's own reason (MOBILE DATA, the LIMIT, its NO
   ROOM LEFT) when it gives one. Otherwise a novel waiting for the browser's
   room is said as a tab says it, `NO ROOM LEFT · 1 WAIT`, but only while the
@@ -419,7 +435,10 @@ QUEUED with `failure = 'down'`, its tries untouched, and is asked again in
 30 s (`waitFor` and `DOWN_WAIT_MS`, `src/lib/server/engine/queue.ts`), on a
 computer as in a tab and on THIS PHONE, so a restart fails no queue. An
 episode waits the same way ([`ANIME.md`](ANIME.md), "Downloading"). **No room
-is no try either**, in every edition ("A full device waits").
+is no try either**, in every edition ("A full device waits"). A row's `error`
+is its last failure's words while it is FAILED or backing off, and on a row
+waiting for room (`failure = 'full'`) the bytes its lane waits for, or empty
+(`roomNeeded`); `waitFor` and RETRY empty it.
 
 **Every lane runs in one shell** (`src/lib/server/engine/lane.ts`): the chapter
 worker, the novel worker, the episode lane and the OPDS lane, which downloads
@@ -647,7 +666,8 @@ already }`: `already` counts the chapters it was asked for (every unread one
   row says the host's part under FAILED, `THE HOST REFUSED THIS VIDEO` where
   the list is wide and `HOST REFUSED` elsewhere, the player's own short words.
   `/downloads` says it too, `FAILED · THE HOST REFUSED THIS VIDEO · 3 TRIES`
-  ([`ANIME.md`](ANIME.md), "Downloading").
+  ([`ANIME.md`](ANIME.md), "Downloading"), and says why an episode a tab
+  doesn't keep yet failed, which this row does not ("The queue").
 - **SELECT** puts DOWNLOAD first in the bulk bar, counted: the selected
   chapters it would queue or retry. On a phone the five actions wrap into two
   rows.
@@ -678,6 +698,21 @@ over its count, before SELECT, only while something is queued) and from
   span. MORE ↓ opens one (`?open=<series>`, so without script too): ↑ TO THE
   TOP, CANCEL N, and its next four chapters. After twenty series,
   `+ N MORE SERIES`.
+- **An opened group's row says what it waits for.** QUEUED, or, for the row
+  its lane marked for room (`failure = 'full'`, any lane's), `NO ROOM · WAITS
+FOR 1.2 GB` with the size its lane wrote (`roomNeeded`; "A full device
+  waits"), `NO ROOM · 1.2 GB` below 600 px, and `NO ROOM` alone where no size
+  was written: a novel's row, or a lane only a refused write holds. The words
+  are `queuedStatus` (`src/lib/library/downloads.ts`), read from the queue's
+  own rows by entry, since the engine's items carry no failure.
+- **FAILED says why where the row knows.** An episode whose host turned it
+  away says the host's line; one sent in a way a tab doesn't keep yet
+  (`failure = 'not-yet'`, final at once) says its reason, the episode lane's
+  error with its `Not kept in a tab yet: ` taken off, upper-cased as the
+  host's line is: `FAILED · AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET
+· 1 TRY`. It is decided by the row's failure, never by its words
+  (`failedWhy`), wraps as the host's line does, and is the server's English in
+  either language ([`I18N.md`](I18N.md)). A chapter's failure says no reason.
 - **PAUSE / RESUME** in the top bar stops and starts the worker
   (`settings.downloads_paused_at`). RESUME is the accent cell while paused, and
   the band says since when, by tsundoku's own clock.
@@ -951,9 +986,14 @@ reconnect logic. The series screen and the queue listen over server-sent events
 (`/api/downloads/events`). Only the chapter being downloaded moves: its row's
 bar and the queue's band. Anything else that changes (a chapter queued,
 finished or failed) makes the screen read its data again, and a row turns
-QUEUED → IMPORTING → plain without animation. What a viewer is sent is worked
-out from what reveal lets them see. Without script, a screen is as of its last
-load.
+QUEUED → IMPORTING → plain without animation. So does a row the viewer sees
+taking or losing its mark for room, or its size changing (`roomMarks`: the
+rows' ids and sizes, added to the version only while one is marked, so an
+unmarked queue's version is as it always was): no count moves then, yet an
+opened group says NO ROOM. States and sizes only, never a download's bytes,
+since the series screen listens to the same version. What a viewer is sent is
+worked out from what reveal lets them see. Without script, a screen is as of
+its last load.
 
 ## Read progress is tsundoku's
 
@@ -1024,7 +1064,10 @@ $LIBRARY_ROOT/Anime (hidden)/…  Shows (hidden)/…  Movies (hidden)/…   the 
   it or the series is moved to another source.
 - **Hentoid's keys belong to no family**, so a Hentoid series has nothing to
   download.
-- **A failure's reason** is kept (`download_queue.failure`) and not shown.
+- **A failure's reason** is kept (`download_queue.failure`) and shown only
+  where the row knows it in words: an episode's host's line and a tab's
+  not-yet reason on `/downloads` ("The queue"). A chapter's failure says how
+  often it was tried, never why.
 - **A browse press has no section of its own in the queue**: its chapters are
   listed as any others.
 - **File names** use the entry's scanlator as Mihon does, so a chapter with

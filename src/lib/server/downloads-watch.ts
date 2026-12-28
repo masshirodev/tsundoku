@@ -1,9 +1,9 @@
 import { configured, queue } from './downloads.ts';
 import { edition, hasDisk } from './edition.ts';
-import { queueOf, waitsForRoom } from './engine/queue.ts';
+import { queueOf, queueRows, waitsForRoom } from './engine/queue.ts';
 import { phoneQueue, syncPhone } from './engine/worker.ts';
 import { arrivedSince, seriesForKey } from './library-sources.ts';
-import { queueView, type QueueItem } from '../library/downloads.ts';
+import { queueView, type QueueItem, type QueueView } from '../library/downloads.ts';
 import { SOURCE_KINDS } from '../library/kinds.ts';
 
 /**
@@ -72,6 +72,22 @@ export function roomSaid(phone: ReturnType<typeof phoneQueue>): boolean {
 	);
 }
 
+/**
+ * The rows the viewer sees that wait for room, each with the size it waits for
+ * (engine/queue.ts' `roomNeeded`): a mark put on, let go or resized moves no
+ * count, yet changes what an opened group says (NO ROOM · WAITS FOR). States
+ * and sizes only, never a download's bytes, since the series screen listens to
+ * the same version. Empty while nothing waits for room, so such a queue's
+ * version is as it always was.
+ */
+function roomMarks(v: QueueView): string {
+	const seen = new Set(v.groups.flatMap((g) => g.chapters.map((c) => c.chapterId)));
+	const marked = queueRows()
+		.filter((r) => r.state === 'queued' && r.failure === 'full' && seen.has(r.entryId))
+		.map((r) => `${r.entryId}:${r.error}`);
+	return marked.length ? `|full:${marked.join(',')}` : '';
+}
+
 /** What one viewer can see of the queue, reduced to a version and the chapter downloading. */
 function messageFor(items: QueueItem[], running: boolean, reveal: boolean): LiveMessage {
 	const v = queueView(items, seriesForKey, reveal);
@@ -84,7 +100,7 @@ function messageFor(items: QueueItem[], running: boolean, reveal: boolean): Live
 			v.groups.map((g) => `${g.mangaId}:${g.count}`).join(',')
 		]
 			.join('|')
-			.concat(besides(reveal)),
+			.concat(besides(reveal), roomMarks(v)),
 		downloading: d && {
 			chapterId: d.chapterId,
 			fraction: d.progress,

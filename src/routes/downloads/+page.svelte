@@ -13,7 +13,7 @@
 	import { backLink } from '$lib/back';
 	import { coverSrc, seriesHref, withParam } from '$lib/library/links';
 	import { formatNumber } from '$lib/library/series';
-	import { count, offlineNeeds, tries } from '$lib/library/downloads';
+	import { count, offlineNeeds, queuedStatus, tries } from '$lib/library/downloads';
 	import { m } from '$lib/paraglide/messages';
 	import { bytes, num, upper } from '$lib/i18n/format';
 	import { readRoom, roomLeft, type Room } from '$lib/web/room';
@@ -370,7 +370,13 @@
 											? m.downloads_episode_n({ n: formatNumber(c.number) })
 											: chapterLabel(c.number, c.name))}</span
 								>
-								<span class="c-s">{m.downloads_status_queued()}</span>
+								<!-- QUEUED, or what it waits for: a phone keeps NO ROOM and the size,
+								     so the title keeps its room beside the number's column. -->
+								<span class="c-s"
+									>{#if c.room?.need}<span class="long">{queuedStatus(c.room)}</span><span
+											class="short">{queuedStatus(c.room, true)}</span
+										>{:else}{queuedStatus(c.room)}{/if}</span
+								>
 							</div>
 						{/each}
 						{#if g.count > g.chapters.length}

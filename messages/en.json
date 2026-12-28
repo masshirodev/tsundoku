@@ -4515,6 +4515,9 @@
 	"settings_off_until_on": "OFF UNTIL TURNED ON HERE",
 	"downloads_status_importing": "IMPORTING",
 	"downloads_status_queued": "QUEUED",
+	"downloads_status_no_room": "NO ROOM",
+	"downloads_status_waits_for": "NO ROOM · WAITS FOR {size}",
+	"downloads_status_no_room_size": "NO ROOM · {size}",
 	"downloads_status_downloading": "DOWNLOADING · {n}",
 	"downloads_status_failed": "FAILED",
 	"downloads_tries": [

@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it } from 'vitest';
 import { titleFold } from '$lib/i18n/format';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 import {
 	KIND_TAB,
 	kindAsked,
@@ -15,6 +17,7 @@ import {
 	downloadCounts,
 	downloadRow,
 	downloadStatus,
+	failedWhy,
 	fileOpensOffline,
 	fileQueueMeta,
 	followQueue,
@@ -25,7 +28,9 @@ import {
 	parseKey,
 	previewConfirm,
 	previewDownload,
+	queuedStatus,
 	queueView,
+	roomWaitOf,
 	rowAction,
 	sourcesToSearch,
 	type QueueItem,
@@ -315,6 +320,92 @@ describe('the queue', () => {
 			groups: [],
 			queued: 0
 		});
+	});
+});
+
+describe('what an opened group’s row waits for', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+
+	it('reads a size only on a row that waits for room, and only a whole number of bytes', () => {
+		expect(roomWaitOf({ failure: 'full', error: '26214400' })).toEqual({ need: 26214400 });
+		// The novel lane and a lane held by a refused write write none.
+		expect(roomWaitOf({ failure: 'full', error: '' })).toEqual({ need: null });
+		expect(roomWaitOf({ failure: 'full', error: 'no room' })).toEqual({ need: null });
+		expect(roomWaitOf({ failure: 'full', error: '0' })).toEqual({ need: null });
+		// What another failure's error holds is never a size.
+		expect(roomWaitOf({ failure: '', error: '' })).toBeNull();
+		expect(roomWaitOf({ failure: 'down', error: '26214400' })).toBeNull();
+		expect(roomWaitOf({ failure: 'source', error: '26214400' })).toBeNull();
+	});
+
+	it('says QUEUED, NO ROOM, or NO ROOM · WAITS FOR the size, shorter on a phone, in both languages', () => {
+		const said = () => [
+			queuedStatus(null),
+			queuedStatus({ need: null }),
+			queuedStatus({ need: 1_200_000_000 }),
+			queuedStatus({ need: 26_214_400 }, true),
+			queuedStatus({ need: null }, true),
+			queuedStatus(null, true)
+		];
+		expect(said()).toEqual([
+			'QUEUED',
+			'NO ROOM',
+			'NO ROOM · WAITS FOR 1.2 GB',
+			'NO ROOM · 26.2 MB',
+			'NO ROOM',
+			'QUEUED'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'NA FILA',
+			'SEM ESPAÇO',
+			'SEM ESPAÇO · AGUARDA 1,2 GB',
+			'SEM ESPAÇO · 26,2 MB',
+			'SEM ESPAÇO',
+			'NA FILA'
+		]);
+	});
+});
+
+describe('why a failed download failed', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const notYet = (error: string) => failedWhy({ failure: 'not-yet', error });
+
+	it('says a way of sending video a tab doesn’t keep yet, its prefix taken off, as the host’s line is said', () => {
+		expect(
+			notYet('Not kept in a tab yet: an HLS of MPEG-TS segments isn’t kept in a tab yet')
+		).toBe('AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET');
+		// A reason written without the prefix is said whole.
+		expect(notYet('an HLS encrypted with AES-128 isn’t kept in a tab yet')).toBe(
+			'AN HLS ENCRYPTED WITH AES-128 ISN’T KEPT IN A TAB YET'
+		);
+		// The server's English in both languages, upper-cased by the language read.
+		overwriteGetLocale(() => 'pt-BR');
+		expect(
+			notYet('Not kept in a tab yet: a host that sends a large video whole isn’t kept in a tab yet')
+		).toBe('A HOST THAT SENDS A LARGE VIDEO WHOLE ISN’T KEPT IN A TAB YET');
+	});
+
+	it('says nothing for an empty reason, and decides by the failure, never by the words', () => {
+		expect(notYet('')).toBeNull();
+		expect(notYet('Not kept in a tab yet: ')).toBeNull();
+		// The same words under another failure are no not-yet reason.
+		expect(
+			failedWhy({ failure: 'source', error: 'Not kept in a tab yet: an HLS isn’t kept' })
+		).toBeNull();
+		// A host's refusal is said as before, whatever failure carried it.
+		expect(failedWhy({ failure: 'source', error: 'KWIK · THE HOST REFUSED THIS VIDEO' })).toBe(
+			'THE HOST REFUSED THIS VIDEO'
+		);
+		expect(failedWhy({ failure: 'source', error: 'ffmpeg exited with code 1' })).toBeNull();
+	});
+
+	it('takes off the prefix the episode lane writes, word for word', () => {
+		// The writer is anime/download.ts' `keepWithoutFfmpeg`; a change to its
+		// words would leave the prefix on every line.
+		expect(readFileSync('src/lib/server/anime/download.ts', 'utf8')).toContain(
+			'`Not kept in a tab yet: ${err.message}`'
+		);
 	});
 });
 

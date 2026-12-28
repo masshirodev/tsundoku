@@ -18,9 +18,14 @@ import { queueRows } from '$lib/server/engine/queue';
 import { roomSaid } from '$lib/server/downloads-watch';
 import { downloadsHere, edition, hasDisk } from '$lib/server/edition';
 import { phoneAnswered, phoneQueue } from '$lib/server/engine/worker';
-import { keyFamily, queueView, type QueueView } from '$lib/library/downloads';
+import {
+	failedWhy,
+	keyFamily,
+	queueView,
+	roomWaitOf,
+	type QueueView
+} from '$lib/library/downloads';
 import { SOURCE_FAMILIES } from '$lib/library/kinds';
-import { hostLineIn } from '$lib/library/player';
 import { m } from '$lib/paraglide/messages';
 
 /**
@@ -78,17 +83,27 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		const family = keyFamily(g.key);
 		return family !== null && !downloadsHere(on, family);
 	});
-	// Why an episode failed, where its host said (doc/ANIME.md, "Downloading"):
-	// only the episode lane writes such a line, so a chapter never has one.
-	const why = new Map(
-		v.failures.length
-			? queueRows()
-					.filter((r) => r.state === 'failed')
-					.map((r) => [r.entryId, hostLineIn(r.error)])
-			: []
-	);
 	const open = Number(url.searchParams.get('open')) || null;
 	const all = url.searchParams.get('more') === '1';
+	// What the engine's items don't carry, read from the queue's own rows by
+	// entry, and only when a failure or an opened group says it: why an episode
+	// failed (its host's line, or a way of sending video a tab doesn't keep yet:
+	// doc/ANIME.md, "Downloading"), and what an opened group's row waits for
+	// (doc/DOWNLOADS.md, "A full device waits"). Only the episode lane writes a
+	// reason, so a chapter never has one; every lane marks a row waiting for room.
+	const rows = new Map(
+		v.failures.length || v.groups.some((g) => g.mangaId === open)
+			? queueRows().map((r) => [r.entryId, r])
+			: []
+	);
+	const why = (id: number) => {
+		const r = rows.get(id);
+		return r && r.state === 'failed' ? failedWhy(r) : null;
+	};
+	const room = (id: number) => {
+		const r = rows.get(id);
+		return r && r.state === 'queued' ? roomWaitOf(r) : null;
+	};
 	return {
 		down: null,
 		recent,
@@ -100,7 +115,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 			pausedAt: q.running ? null : pausedAt(),
 			queued: v.queued,
 			/** Why everything listed waits, if it does; said only of what the viewer sees. */
-			waits: v.queued === 0 || hasDisk(on) ? null : waits(phone),
+			waits: v.queued === 0 ? null : waits(phone),
 			downloading: v.downloading && {
 				chapterId: v.downloading.chapterId,
 				title: v.downloading.series?.title ?? v.downloading.mangaTitle,
@@ -121,7 +136,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 				name: f.name,
 				number: f.number,
 				tries: f.tries,
-				why: why.get(f.chapterId) ?? null
+				why: why(f.chapterId)
 			})),
 			groups: (all ? v.groups : v.groups.slice(0, SHOWN)).map((g) => ({
 				mangaId: g.mangaId,
@@ -134,7 +149,9 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 				open: g.mangaId === open,
 				chapters:
 					g.mangaId === open
-						? g.chapters.slice(0, OPENED).map((c) => ({ number: c.number, name: c.name }))
+						? g.chapters
+								.slice(0, OPENED)
+								.map((c) => ({ number: c.number, name: c.name, room: room(c.chapterId) }))
 						: []
 			})),
 			more: all ? 0 : Math.max(0, v.groups.length - SHOWN),
@@ -146,8 +163,9 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 /**
  * Why the whole queue stands still, in KEEP ON PHONE's words for it: on THIS
  * PHONE the app's own reason, its LIMIT and its MOBILE DATA among them; in a
- * tab, the browser's storage being full. PAUSED is the queue's own state, and no
- * network is the device's, so neither is said here.
+ * tab, the browser's storage being full; on a computer, the disk (the page
+ * then says no numbers, the disk being no screen's business). PAUSED is the
+ * queue's own state, and no network is the device's, so neither is said here.
  *
  * On THIS PHONE a novel is this server's to download, into the browser's
  * storage, so it can wait for room the app knows nothing of. The app's own

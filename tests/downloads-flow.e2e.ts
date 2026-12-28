@@ -925,6 +925,132 @@ test('a download in progress: NEW → is its band’s end cell, wide, on a phone
 	}
 });
 
+/**
+ * What a held episode waits on, and why one failed (doc/DOWNLOADS.md, "The
+ * queue"): a row marked for room says NO ROOM · WAITS FOR the size its lane
+ * wrote where it would say QUEUED, and a phone keeps NO ROOM and the size so the
+ * title keeps its room; a way of sending video a tab doesn't keep yet says its
+ * reason on the FAILED line. Seeded as the lanes leave such rows (the queue is
+ * paused, so no lane touches them), and put back after.
+ */
+test('an opened group says NO ROOM · WAITS FOR a size, shorter on a phone, and FAILED says why a tab keeps no such video', async ({
+	page
+}) => {
+	const db = new Database(dbPath);
+	const before = db.prepare(`SELECT * FROM download_queue ORDER BY position`).all() as Record<
+		string,
+		unknown
+	>[];
+	const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+		.id;
+	db.prepare(
+		`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+		VALUES ('e2e.wait', 'Waiting Source', 'anime', 1, '14.1', '14', ?, 0, 0)`
+	).run('e2e.wait'.padEnd(64, '0'));
+	db.prepare(
+		`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('444', 'e2e.wait', 'Waiting Source', 'en', 'https://example.org')`
+	).run();
+	const show = Number(
+		db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library)
+				VALUES (?, 'Tidewait Show', 'anime', 'aniyomi', 140, 0, 0, 'aniyomi:444:/tidewait', 1)`
+			)
+			.run(root).lastInsertRowid
+	);
+	const episode = (n: number) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, episode_number, added_at, file, bytes, page_count, available, source_url)
+					VALUES (?, ?, ?, ?, 0, '', 0, 0, 0, ?)`
+				)
+				.run(show, n, `Episode ${n}`, n, `/tidewait/${n}`).lastInsertRowid
+		);
+	const [waiting, refused] = [episode(8), episode(9)];
+	// What laneHasRoom leaves on the lane's marked row, and what the episode
+	// lane's try settles as for an HLS of MPEG-TS segments in a tab.
+	db.prepare(
+		`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at)
+		VALUES (?, ?, 97, 'queued', 0, 'full', '1200000000', 0)`
+	).run(waiting, show);
+	db.prepare(
+		`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at)
+		VALUES (?, ?, 98, 'failed', 1, 'not-yet', ?, 0)`
+	).run(refused, show, 'Not kept in a tab yet: an HLS of MPEG-TS segments isn’t kept in a tab yet');
+	try {
+		const measured: Record<string, unknown>[] = [];
+		for (const [width, lang, words, gone] of [
+			[800, 'en', 'NO ROOM · WAITS FOR 1.2 GB', 'NO ROOM · 1.2 GB'],
+			[600, 'en', 'NO ROOM · WAITS FOR 1.2 GB', 'NO ROOM · 1.2 GB'],
+			[412, 'en', 'NO ROOM · 1.2 GB', 'NO ROOM · WAITS FOR 1.2 GB'],
+			[360, 'en', 'NO ROOM · 1.2 GB', 'NO ROOM · WAITS FOR 1.2 GB'],
+			[600, 'pt-BR', 'SEM ESPAÇO · AGUARDA 1,2 GB', 'SEM ESPAÇO · 1,2 GB'],
+			[360, 'pt-BR', 'SEM ESPAÇO · 1,2 GB', 'SEM ESPAÇO · AGUARDA 1,2 GB']
+		] as const) {
+			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: BASE }]);
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto(`/downloads?open=${show}`);
+			const group = queueGroups(page).filter({ hasText: 'Tidewait Show' });
+			await expect(group).toHaveClass(/open/);
+			// The failed one is the FAILED section's, not the group's: one row.
+			const row = group.locator('.g-ch');
+			await expect(row).toHaveCount(1);
+			await expect(row.locator('.c-t')).toHaveText('Episode 8');
+			await expect(row.locator('.c-s'), `${width}`).toContainText(words);
+			await expect(row.locator('.c-s').getByText(words, { exact: true })).toBeVisible();
+			await expect(row.locator('.c-s').getByText(gone, { exact: true })).toBeHidden();
+			const at = await row.evaluate((r) => {
+				const box = (e: Element) => {
+					const b = e.getBoundingClientRect();
+					return { left: b.left, right: b.right, width: b.width };
+				};
+				const t = r.querySelector('.c-t') as HTMLElement;
+				return {
+					row: box(r),
+					title: box(t),
+					status: box(r.querySelector('.c-s')!),
+					cut: t.scrollWidth > t.clientWidth,
+					height: r.getBoundingClientRect().height
+				};
+			});
+			measured.push({ width, lang, ...at });
+			// On one line, inside the row, and the title whole beside it.
+			expect(at.height, `${width}`).toBe(44);
+			expect(at.status.right, `${width}`).toBeLessThanOrEqual(at.row.right + 0.5);
+			expect(at.cut, `${width}`).toBe(false);
+		}
+		console.log(`measured: ${JSON.stringify(measured)}`);
+
+		// FAILED says the reason, and may take a second line: the server's English,
+		// upper-cased, in either language (doc/I18N.md), as the host's line is.
+		const failed = page.locator('.fail', { hasText: 'Tidewait Show' });
+		await expect(failed.locator('.f-m')).toHaveText(
+			'FALHOU · AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET · 1 TENTATIVA'
+		);
+		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: BASE }]);
+		await page.goto('/downloads');
+		await expect(failed.locator('.f-m')).toHaveText(
+			'FAILED · AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET · 1 TRY'
+		);
+		await expect(failed.locator('.f-m')).toHaveClass(/said/);
+	} finally {
+		db.transaction(() => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			for (const row of before) {
+				const cols = Object.keys(row);
+				db.prepare(
+					`INSERT INTO download_queue (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+				).run(...cols.map((c) => row[c]));
+			}
+			db.prepare(`DELETE FROM series WHERE id = ?`).run(show);
+			db.prepare(`DELETE FROM engine_sources WHERE pkg = 'e2e.wait'`).run();
+			db.prepare(`DELETE FROM engine_extensions WHERE pkg = 'e2e.wait'`).run();
+		})();
+		db.close();
+	}
+});
+
 // Last: once the engine stops answering, the screens say so.
 test('the engine not answering keeps the row, dimmed, and says so (state 5)', async ({ page }) => {
 	down = true;

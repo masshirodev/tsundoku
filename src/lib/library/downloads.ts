@@ -1,6 +1,7 @@
 import { formatNumber, type SeriesEntry } from './series.ts';
 import { engineDownLine } from '../waiting.ts';
 import type { HostFailure } from './streams.ts';
+import { hostLineIn } from './player.ts';
 import { m } from '../paraglide/messages.js';
 import { bytes, num, upper } from '../i18n/format.ts';
 import {
@@ -192,6 +193,57 @@ export function downloadStatus(s: DownloadState | undefined, short = false): str
 		default:
 			return null;
 	}
+}
+
+/**
+ * What a queued row waits for when it waits for room: the bytes its lane said
+ * it waits for, or null where the lane said no size (engine/queue.ts'
+ * `roomNeeded`).
+ */
+export type RoomWait = { need: number | null };
+
+/**
+ * A queue row's wait for room, from its `failure` and `error`: only a `'full'`
+ * row waits for room, and only then is its error a size.
+ */
+export function roomWaitOf(row: { failure: string; error: string }): RoomWait | null {
+	if (row.failure !== 'full') return null;
+	const n = /^\d+$/.test(row.error) ? Number(row.error) : 0;
+	return { need: n > 0 ? n : null };
+}
+
+/**
+ * A queued row's status on the queue screen: QUEUED, or NO ROOM with what it
+ * waits for (`NO ROOM · WAITS FOR 1.2 GB`); [short], a phone's, keeps NO ROOM
+ * and the size. A row whose lane said no size says NO ROOM alone.
+ */
+export function queuedStatus(room: RoomWait | null, short = false): string {
+	if (!room) return m.downloads_status_queued();
+	if (room.need === null) return m.downloads_status_no_room();
+	const size = bytes(room.need);
+	return short ? m.downloads_status_no_room_size({ size }) : m.downloads_status_waits_for({ size });
+}
+
+/**
+ * What the episode lane writes before a way of sending video a tab doesn't
+ * keep yet (anime/download.ts' `keepWithoutFfmpeg`, as a `'not-yet'` row's
+ * error). tests/downloads-domain.spec.ts holds the two together.
+ */
+const NOT_YET = 'Not kept in a tab yet: ';
+
+/**
+ * Why a failed download failed, where the queue screen says it beside FAILED,
+ * or null: decided by the row's failure, never by its words. A `'not-yet'`
+ * row says its reason (media/keep.ts' and media/playlist.ts' sentences, the
+ * server's English, as the host's line is: doc/I18N.md); any other says the
+ * host's part where a host refused it (`hostLineIn`).
+ */
+export function failedWhy(row: { failure: string; error: string }): string | null {
+	if (row.failure !== 'not-yet') return hostLineIn(row.error);
+	const reason = (
+		row.error.startsWith(NOT_YET) ? row.error.slice(NOT_YET.length) : row.error
+	).trim();
+	return reason ? upper(reason) : null;
 }
 
 /** "3 TRIES": how often a failed download was tried. */
