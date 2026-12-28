@@ -137,15 +137,19 @@
 	 * (doc/WAITING.md, "Writes that fail"): the grid's COVER corner and the
 	 * menu's rows read it before the workstation's answer. Each one goes when
 	 * its save is stored (the reloaded data says the same) or is put back.
-	 * A key absent is the workstation's; present, `null` is automatic. A
+	 * A key absent is the workstation's; present, a `choice` of `null` is
+	 * automatic. A
 	 * book's choice is kept under the entry it was made for: the screen keeps
 	 * this grid when `?book=` changes (an extra, another book), so another
 	 * book must not wear it, and coming back draws it again while its save
-	 * band is up. Each is wrapped, so a take-back finds its own choice by
-	 * identity (raw, not a proxy of it) and never a later one.
+	 * band is up. A book's choice and the series' are each wrapped, so a
+	 * take-back finds its own choice by identity (raw, not a proxy of it) and
+	 * never a later one: two choices of the same value, two BACK TO AUTOMATIC
+	 * made from two entries whose saves both failed, are still two, and the
+	 * first's PUT BACK leaves the second drawn.
 	 */
 	type Made = { choice: CoverChoice | null };
-	let mine = $state.raw<{ books: Record<number, Made>; series?: CoverChoice | null }>({
+	let mine = $state.raw<{ books: Record<number, Made>; series?: Made }>({
 		books: {}
 	});
 	const chosenOf = (v: CoverBody['book'] | CoverBody['series'], entry: number) => {
@@ -155,16 +159,16 @@
 	/** Draws `b` here; what it returns takes exactly that back, unless a later choice replaced it. */
 	function applyLocal(b: CoverBody): () => void {
 		const made: Made | null = 'book' in b ? { choice: chosenOf(b.book, b.entryId) } : null;
-		const series = 'series' in b ? { set: chosenOf(b.series, b.entryId) } : null;
+		const series: Made | null = 'series' in b ? { choice: chosenOf(b.series, b.entryId) } : null;
 		mine = {
 			books: made ? { ...mine.books, [b.entryId]: made } : mine.books,
-			...(series ? { series: series.set } : 'series' in mine ? { series: mine.series } : {})
+			...(series ? { series } : mine.series ? { series: mine.series } : {})
 		};
 		return () => {
 			const books = { ...mine.books };
 			if (made && books[b.entryId] === made) delete books[b.entryId];
 			const left: typeof mine = { books };
-			if ('series' in mine && !(series && mine.series === series.set)) left.series = mine.series;
+			if (mine.series && mine.series !== series) left.series = mine.series;
 			mine = left;
 		};
 	}
@@ -190,7 +194,7 @@
 						hasFile: cover.files.includes(book.id),
 						own: ownShown
 					},
-					series: 'series' in mine ? { ...cover, chosen: mine.series ?? null } : cover,
+					series: mine.series ? { ...cover, chosen: mine.series.choice } : cover,
 					labelOf: (id) => series.entries.find((e) => e.id === id)?.label ?? ''
 				})
 			: []

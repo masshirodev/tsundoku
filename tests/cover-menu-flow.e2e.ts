@@ -11,7 +11,8 @@ import { animationsDone } from './helpers/settled';
  * Collection Vol. 3: duplicates-flow owns it and sends it to the trash
  * mid-test, which failed this file whenever the two ran together. For the
  * cases that need two entries in one grid, it puts an extra beside Kaori
- * Mama's books and removes it after.
+ * Mama's books and removes it after, and it puts Kaori Mama's series cover
+ * back to automatic once a case has chosen one.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -404,6 +405,112 @@ test('a BOOK COVER not saved stays with its book: another entry of the grid does
 		await page.unroute('**/api/covers');
 	} finally {
 		drop();
+	}
+});
+
+test('two SERIES COVERs not put back to automatic in one grid: PUT BACK on the first leaves the second drawn', async ({
+	page
+}) => {
+	test.setTimeout(120_000);
+	const { series, book, extra, drop } = putExtra();
+	const alert = page.locator('[role="alert"]');
+	// Each press waits for the last menu to have gone, or `hold` sees it leaving
+	// and lets go before the long press has opened the next.
+	const press = async (n: number) => {
+		await expect(menu(page)).toHaveCount(0);
+		const cell = page.locator(`[data-cell="${n}"]`);
+		await cell.scrollIntoViewIfNeeded();
+		const box = (await cell.boundingBox())!;
+		await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+	};
+	const seriesRow = () =>
+		menu(page)
+			.locator('.row', { has: page.locator('.label', { hasText: /^SERIES$/ }) })
+			.getByRole('button');
+	const close = async () => {
+		await page.keyboard.press('Escape');
+		await expect(menu(page)).toHaveCount(0);
+	};
+	const stored = () => {
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		try {
+			return db.prepare('SELECT cover_entry, cover_page FROM series WHERE id = ?').get(series) as {
+				cover_entry: number | null;
+				cover_page: number | null;
+			};
+		} finally {
+			db.close();
+		}
+	};
+	try {
+		// Under reveal nothing waits on the device, so a POST with no answer is a
+		// plain failure, never one sent later.
+		await page.goto('/search');
+		await page.getByRole('searchbox').fill('/reveal');
+		await page.keyboard.press('Enter');
+		await page.waitForURL(/\/$/);
+		await page.goto(`/series/${series}?book=${book}`);
+		await expect(page.locator('a[data-extra]')).toHaveText([/A Cover Menu Extra/]);
+
+		// A series cover stored first: dropping a drawn automatic over an automatic
+		// one would draw automatic either way.
+		await press(3);
+		await seriesRow().filter({ hasText: 'SET AS SERIES COVER' }).click();
+		await expect(menu(page)).toHaveCount(0);
+		await expect.poll(stored).toEqual({ cover_entry: book, cover_page: 3 });
+
+		// From here on no cover is stored. Each navigation retries a failed save
+		// once, so it stays so until both bands are put back.
+		await page.route('**/api/covers', (route) => route.abort());
+
+		// The first: back to automatic on the book.
+		await press(3);
+		await seriesRow().filter({ hasText: 'BACK TO AUTOMATIC' }).click();
+		await expect(alert).toHaveCount(1);
+		await expect(alert).toContainText('SERIES COVER NOT SAVED');
+
+		// The second, from the extra in the same grid: a page chosen, then back to
+		// automatic, whose band takes the chosen one's place (one key per entry).
+		await (await extraLinkClear(page)).click({ timeout: 5_000 });
+		await expect(page).toHaveURL(new RegExp(`[?&]book=${extra}(&|$)`));
+		await expect(page.locator('[data-cell="9"]')).toBeVisible();
+		await press(2);
+		await seriesRow().filter({ hasText: 'SET AS SERIES COVER' }).click();
+		await expect(alert).toHaveCount(2);
+		await press(2);
+		await seriesRow().filter({ hasText: 'BACK TO AUTOMATIC' }).click();
+		await expect(menu(page)).toHaveCount(0);
+		await expect(alert).toHaveCount(2);
+		await expect(alert.nth(1)).toContainText('SERIES COVER NOT SAVED');
+
+		// PUT BACK on the first (the stack is oldest first): it takes back only its own.
+		await alert
+			.first()
+			.getByRole('button', { name: /PUT BACK/ })
+			.click();
+		await expect(alert).toHaveCount(1);
+
+		// On the book, the second's automatic is still drawn: the stored page does not show through.
+		await page.goBack();
+		await expect(page).toHaveURL(new RegExp(`[?&]book=${book}(&|$)`));
+		await press(3);
+		await expect(seriesRow()).toContainText('SET AS SERIES COVER');
+		await close();
+
+		// And PUT BACK on the second takes its own: the stored choice is drawn again.
+		await alert.getByRole('button', { name: /PUT BACK/ }).click();
+		await expect(alert).toHaveCount(0);
+		await press(3);
+		await expect(seriesRow()).toContainText('BACK TO AUTOMATIC');
+		await close();
+		expect(stored()).toEqual({ cover_entry: book, cover_page: 3 });
+	} finally {
+		drop();
+		await page.unroute('**/api/covers');
+		// Through the workstation, which makes the series' picture again (SQL would not).
+		expect(
+			(await page.request.post('/api/covers', { data: { entryId: book, series: null } })).ok()
+		).toBe(true);
 	}
 });
 
