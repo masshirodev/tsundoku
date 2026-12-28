@@ -19,6 +19,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
 import { isSameWork } from './work-identity.ts';
+import { RELINKED, SeasonUndoRefused } from './season-links.ts';
 import { HIDDEN_SQL, IN_LIBRARY_SQL, libraryWhere, visibleWhere } from './visibility.ts';
 import { setFavourite, setHidden, setRating } from './library.ts';
 import { RATING_MAX } from '../library/rating.ts';
@@ -158,10 +159,23 @@ export type TakeOutFacts = {
 	ended: EndedWork | null;
 };
 
-export type ReorderFacts = { workId: number; before: SeriesPlace[] };
+/**
+ * A reorder's UNDO: the order it found (`before`), and its claim, the Work by
+ * its id and moment and the order the reorder wrote (`after`), so the UNDO
+ * takes back that order only (doc/UNDO.md).
+ */
+export type ReorderFacts = {
+	workId: number;
+	createdAt: number;
+	before: SeriesPlace[];
+	after: SeriesPlace[];
+};
 
-/** A rename's UNDO: the old name, and the Work by its id and moment. */
-export type RenameFacts = { workId: number; createdAt: number; name: string };
+/**
+ * A rename's UNDO: the old name, the Work by its id and moment, and its claim,
+ * the name the rename wrote (`to`).
+ */
+export type RenameFacts = { workId: number; createdAt: number; name: string; to: string };
 
 export type UngroupFacts = { work: WorkRecord; members: SeriesPlace[] };
 
@@ -1674,7 +1688,7 @@ export function reorder(workId: number, seriesIds: number[], made?: number): Reo
 	const db = getDb();
 	return db
 		.transaction((): ReorderFacts => {
-			mustBeWork(db, workId, made);
+			const work = mustBeWork(db, workId, made);
 			const before = membersOf(db, workId);
 			const have = new Set(before.map((m) => m.seriesId));
 			if (
@@ -1687,21 +1701,35 @@ export function reorder(workId: number, seriesIds: number[], made?: number): Reo
 				`UPDATE work_series SET position = ? WHERE work_id = ? AND series_id = ?`
 			);
 			seriesIds.forEach((id, i) => update.run(i + 1, workId, id));
-			return { workId, before };
+			return { workId, createdAt: work.createdAt, before, after: membersOf(db, workId) };
 		})
 		.immediate();
 }
 
-/** UNDO of a reorder: every position goes back to what it was. */
+/**
+ * UNDO of a reorder: every position goes back to what it was, on the Work the
+ * reorder named and only while it holds the order the reorder wrote. A Work
+ * ended and another made under its id is stale (`StaleWorkError`); a Work
+ * reordered since, or with a part taken out or added, is refused with
+ * `RELINKED` and stays as it is: the band's order is no longer the one here.
+ */
 export function undoReorder(facts: ReorderFacts): void {
 	const db = getDb();
 	const update = db.prepare(
 		`UPDATE work_series SET position = ? WHERE work_id = ? AND series_id = ?`
 	);
 	db.transaction(() => {
+		mustBeWork(db, facts.workId, facts.createdAt);
+		if (!samePlaces(membersOf(db, facts.workId), facts.after))
+			throw new SeasonUndoRefused(RELINKED);
 		for (const m of facts.before) update.run(m.position, facts.workId, m.seriesId);
 	}).immediate();
 }
+
+/** Two orders are one when every part sits at the same position (`membersOf`'s order). */
+const samePlaces = (a: SeriesPlace[], b: SeriesPlace[]): boolean =>
+	a.length === b.length &&
+	a.every((m, i) => m.seriesId === b[i].seriesId && m.position === b[i].position);
 
 export function rename(workId: number, name: string, made?: number): RenameFacts {
 	const db = getDb();
@@ -1711,7 +1739,7 @@ export function rename(workId: number, name: string, made?: number): RenameFacts
 		.transaction((): RenameFacts => {
 			const work = mustBeWork(db, workId, made);
 			db.prepare(`UPDATE works SET name = ? WHERE id = ?`).run(trimmed, workId);
-			return { workId, createdAt: work.createdAt, name: work.name };
+			return { workId, createdAt: work.createdAt, name: work.name, to: trimmed };
 		})
 		.immediate();
 }
@@ -1719,13 +1747,18 @@ export function rename(workId: number, name: string, made?: number): RenameFacts
 /**
  * UNDO of a rename: the old name, onto the Work the rename named, and only it.
  * A band pressed after that Work ended and a newer one took its id
- * would otherwise give the newer Work the old name.
+ * would otherwise give the newer Work the old name. And only over the name the
+ * rename wrote: a Work renamed again since keeps the newer name, refused with
+ * `RELINKED`.
  */
 export function undoRename(facts: RenameFacts): void {
 	const db = getDb();
 	db.transaction(() => {
 		mustBeWork(db, facts.workId, facts.createdAt);
-		db.prepare(`UPDATE works SET name = ? WHERE id = ?`).run(facts.name, facts.workId);
+		const changed = db
+			.prepare(`UPDATE works SET name = ? WHERE id = ? AND name = ?`)
+			.run(facts.name, facts.workId, facts.to).changes;
+		if (changed === 0) throw new SeasonUndoRefused(RELINKED);
 	}).immediate();
 }
 

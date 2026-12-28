@@ -313,6 +313,62 @@ describe('changing a Work', () => {
 		expect(works.workPage(work.id, { reveal: true })!.work.name).toBe('Isekai');
 	});
 
+	describe('UNDO takes back only its own act: reordered or renamed again since, it refuses', () => {
+		const three = () => {
+			const [a, b] = UNRATED.map(idOf) as number[];
+			const c = idOf('Villainess Level 99')!;
+			const { work } = works.createWork({ seriesIds: [a, b, c], name: 'One', now: NOW });
+			return { work, a, b, c };
+		};
+
+		it('a reorder’s UNDO after another reorder is refused, and the newer order stands', async () => {
+			const { RELINKED, SeasonUndoRefused } = await import('$lib/server/season-links');
+			const { work, a, b, c } = three();
+			const first = works.reorder(work.id, [c, a, b]);
+			works.reorder(work.id, [b, c, a]);
+			expect(() => works.undoReorder(first)).toThrow(SeasonUndoRefused);
+			expect(() => works.undoReorder(first)).toThrow(RELINKED);
+			expect(partsOf(work.id)).toEqual([b, c, a]);
+		});
+
+		it('a reorder’s UNDO after a part was taken out, or one added, is refused, and the Work is as it now is', async () => {
+			const { RELINKED } = await import('$lib/server/season-links');
+			const { work, a, b, c } = three();
+			const out = works.reorder(work.id, [c, a, b]);
+			works.takeOut(work.id, a);
+			const now = positions(work.id);
+			expect(() => works.undoReorder(out)).toThrow(RELINKED);
+			expect(positions(work.id)).toEqual(now);
+
+			const d = idOf('The Greatest Estate Developer')!;
+			const added = works.reorder(work.id, [b, c]);
+			works.addSeries(work.id, d);
+			const withD = positions(work.id);
+			expect(() => works.undoReorder(added)).toThrow(RELINKED);
+			expect(positions(work.id)).toEqual(withD);
+		});
+
+		it('a reorder’s UNDO after UNGROUP and a Work made under the same id is stale, and writes nothing onto it', () => {
+			const { work, a, b, c } = three();
+			const facts = works.reorder(work.id, [c, a, b]);
+			works.ungroup(work.id);
+			const again = works.createWork({ seriesIds: [c, a, b], name: 'Again', now: NOW + 1 });
+			expect(again.work.id).toBe(work.id);
+			const before = positions(work.id);
+			expect(() => works.undoReorder(facts)).toThrow(works.StaleWorkError);
+			expect(positions(work.id)).toEqual(before);
+		});
+
+		it('a rename’s UNDO after another rename is refused, and the newer name stands', async () => {
+			const { RELINKED } = await import('$lib/server/season-links');
+			const { work } = three();
+			const first = works.rename(work.id, 'Two');
+			works.rename(work.id, 'Three');
+			expect(() => works.undoRename(first)).toThrow(RELINKED);
+			expect(works.workPage(work.id, { reveal: true })!.work.name).toBe('Three');
+		});
+	});
+
 	it('ungroups everything and UNDO makes the same Work, not a new one', () => {
 		const [a, b] = UNRATED.map(idOf) as number[];
 		const { work } = works.createWork({
