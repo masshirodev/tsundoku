@@ -36,6 +36,7 @@ import { keptClipRanges } from '$lib/server/highlights/clips';
 import { m } from '$lib/paraglide/messages';
 import { num } from '$lib/i18n/format';
 import { parseTextDirection } from '$lib/reader/text';
+import { PLACE_PARAM, keptPlace, placeOnPage } from '$lib/reader/strip-place';
 import { setTextDirection, takesTextDirection, textDirectionOf } from './text-direction.server';
 
 /**
@@ -81,9 +82,11 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		// The book itself opens in its opening edition, at the same page.
 		const to = folded.editions.find((e) => e.entryId === folded.opens)!;
 		const asked = Number(p0);
+		// The strip's place in the page goes with it (strip-place.ts).
+		const at = keptPlace(url.searchParams.get(PLACE_PARAM));
 		const q =
 			Number.isInteger(asked) && asked >= 1
-				? `?p=${baseToEdition(to.rows, asked - 1).page + 1}`
+				? `?p=${baseToEdition(to.rows, asked - 1).page + 1}${at === null ? '' : `&${PLACE_PARAM}=${at}`}`
 				: '';
 		redirect(307, `/read/${to.entryId}${q}`);
 	}
@@ -283,15 +286,26 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		const pages = m?.pages ?? [];
 		const p = p0;
 		const asked = Number(p);
+		const fromUrl = p === 'last' || (Number.isInteger(asked) && asked >= 1);
+		const saved = !fromUrl && entry.readAt === null && entry.lastPosition !== null;
 		// `p=last`: stepping back from the next chapter's first page lands here.
 		const start =
 			p === 'last'
 				? Math.max(0, pages.length - 1)
-				: Number.isInteger(asked) && asked >= 1
+				: fromUrl
 					? Math.min(asked - 1, Math.max(0, pages.length - 1))
-					: entry.readAt === null && entry.lastPosition !== null
-						? Math.min(entry.lastPosition, Math.max(0, pages.length - 1))
+					: saved
+						? Math.min(entry.lastPosition!, Math.max(0, pages.length - 1))
 						: 0;
+		// Where in that page the strip opens, when the start is the saved place
+		// and still a page of the chapter: `last_offset`, ten-thousandths of the
+		// page at the reading line with the page it was measured on
+		// (strip-place.ts). Only that page's: a place an importer, a duplicate's
+		// merge or a book's edition left beside a page it moved names the old
+		// page, and is refused. None is the page's top; a `?p` in the URL
+		// brings its own `?in`, which the reader reads.
+		const startIn =
+			saved && entry.lastPosition === start ? placeOnPage(entry.lastOffset, start) : null;
 
 		return {
 			text: false as const,
@@ -347,6 +361,7 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 			deleteAsk: deleteAsk(series, reveal),
 			pages,
 			start,
+			startIn,
 			prev: neighbour(index - 1),
 			next: neighbour(index + 1),
 			/** Japanese: its pages get text blocks to look words up in (doc/JAPANESE.md). */

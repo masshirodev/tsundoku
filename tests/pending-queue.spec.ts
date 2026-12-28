@@ -59,6 +59,7 @@ describe('flushPending', () => {
 
 	it.each([500, 502, 503, 504])('keeps every event on a %i', async (status) => {
 		const { flushPending, sent } = await withQueue([status]);
+		vi.stubGlobal('navigator', { onLine: true });
 		await flushPending();
 		expect(sent).toHaveLength(1);
 		expect(queued()).toEqual(['{"n":1}', '{"n":2}', '{"n":3}']);
@@ -411,6 +412,28 @@ describe('sendProgress, the readers’ and the player’s one send', () => {
 		expect(await sendProgress('close', fields, { leaving: true })).toBeNull();
 		expect(beacon).toHaveBeenCalledOnce();
 		expect(posted).toHaveBeenCalledOnce();
+		expect(store.has(KEY)).toBe(false);
+	});
+	it('keeps the strip’s place in the page with a close left offline, and sends it with the event', async () => {
+		const { sendProgress, flushPending } = await import('$lib/cache/pending');
+		vi.stubGlobal('navigator', { sendBeacon: vi.fn(() => true), onLine: false });
+		const strip = { seriesId: 3, entryId: 7, page: 2, offset: 7001, durationMs: 4_000 };
+		expect(await sendProgress('close', strip, { leaving: true })).toBeNull();
+		expect(queued().map((b) => JSON.parse(b))).toMatchObject([
+			{ kind: 'close', page: 2, offset: 7001 }
+		]);
+		const sent: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (_u: string, init: RequestInit) => {
+				sent.push(String(init.body));
+				return json(200);
+			})
+		);
+		vi.stubGlobal('navigator', { onLine: true });
+		await flushPending();
+		expect(sent).toHaveLength(1);
+		expect(JSON.parse(sent[0])).toMatchObject({ ...strip, kind: 'close' });
 		expect(store.has(KEY)).toBe(false);
 	});
 });
