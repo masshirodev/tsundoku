@@ -21,7 +21,8 @@
  *   return-to-the-tab listener beside it.
  * - **one channel** to the other tabs (`BroadcastChannel`), so a write one tab
  *   made and another sent is drawn as sent in both.
- * - **one chain per key** (`serial`), so two changes to one item never race.
+ * - **one chain per key** (`serial`, a line of `$lib/in-line`'s own), so two
+ *   changes to one item never race.
  *
  * **It sends once** by two things together: one item per key here, and a
  * workstation that answers the same write asked again with the one already
@@ -37,6 +38,7 @@
 import { ANSWER_MS, answerTimeout } from '$lib/net/send';
 import { editionHere } from '$lib/web/room';
 import { mayLeave, type PrivacyFacts } from './privacy';
+import { makeLine } from '$lib/in-line';
 
 export { ANSWER_MS, answerTimeout };
 
@@ -294,16 +296,9 @@ export function wrote() {
  * Nothing is held across a send, whose answer still reads the store while the
  * next write waits.
  */
-const running = new Map<string, Promise<unknown>>();
+let keyed = makeLine();
 export function serial<T>(key: string, run: () => Promise<T>): Promise<T> {
-	const before = running.get(key) ?? Promise.resolve();
-	const next = before.then(run, run);
-	const done = next.catch(() => undefined);
-	running.set(key, done);
-	void done.then(() => {
-		if (running.get(key) === done) running.delete(key);
-	});
-	return next;
+	return keyed.run(key, run);
 }
 
 // ---- the kinds -------------------------------------------------------------------------------
@@ -450,7 +445,7 @@ export function useOutboxStore(s: QueueStore) {
 	stopTrying();
 	sending = false;
 	again = false;
-	running.clear();
+	keyed = makeLine();
 	sendingNow.clear();
 }
 

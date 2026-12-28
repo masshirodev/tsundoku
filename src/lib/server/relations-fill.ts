@@ -4,6 +4,7 @@ import {
 	releaseAnilistWaits,
 	type FillResult
 } from './catalogue.ts';
+import { skipIfBusy } from '../in-line.ts';
 
 /**
  * The relation cache's own timer (doc/LINKS.md, "How the cache
@@ -124,7 +125,6 @@ export const HELD_ASKED = 4;
  * through; a tick that gets through clears them.
  */
 export function fillLoop(cadence: Cadence, fill: Fill = work) {
-	let busy = false;
 	let stopped = false;
 	let said: string | null = null;
 	// The series held: every tick asks past them. And the series the last down
@@ -136,45 +136,47 @@ export function fillLoop(cadence: Cadence, fill: Fill = work) {
 		if (said !== why) console.log(`[relations] ${why}: the next pass carries on`);
 		said = why;
 	};
-	const tick = async () => {
-		if (busy || stopped) return;
-		busy = true;
-		try {
-			const r = await fill({
-				log: (line) => console.log(`[relations] ${line}`),
-				stop: () => stopped,
-				hostages: held.length ? held.slice(0, HELD_ASKED).flat() : undefined,
-				past: held.length > HELD_ASKED ? held.slice(HELD_ASKED).flat() : undefined
-			});
-			if (r.unreachable) {
-				// A probe's stop counts as any tick's: a second series failing alone
-				// is held in its turn. In a real outage this holds the series the
-				// outage met, which the tick that gets through asks again.
-				const key = r.stoppedAt?.join(',') ?? '';
-				streak = !key
-					? null
-					: streak?.key === key
-						? { ...streak, ticks: streak.ticks + 1 }
-						: { key, ids: r.stoppedAt!, ticks: 1 };
-				if (streak && streak.ticks >= HOSTAGE_TICKS) {
-					held = [...held, streak.ids];
-					streak = null;
-				}
-				note('AniList is unreachable');
-			} else if (!r.skipped) {
-				// A tick that got through clears what is held: the probe asked them
-				// again and released (stamped) those refused, or found nothing else
-				// due to ask, and the next tick asks them as before, with those past
-				// HELD_ASKED, which it did not ask.
-				held = [];
+	// Skipped while a pass is out (`skipIfBusy`), and started in the caller's
+	// own turn; a throw frees the next tick, and reaches `tick` below.
+	const pass = skipIfBusy(async () => {
+		if (stopped) return;
+		const r = await fill({
+			log: (line) => console.log(`[relations] ${line}`),
+			stop: () => stopped,
+			hostages: held.length ? held.slice(0, HELD_ASKED).flat() : undefined,
+			past: held.length > HELD_ASKED ? held.slice(HELD_ASKED).flat() : undefined
+		});
+		if (r.unreachable) {
+			// A probe's stop counts as any tick's: a second series failing alone
+			// is held in its turn. In a real outage this holds the series the
+			// outage met, which the tick that gets through asks again.
+			const key = r.stoppedAt?.join(',') ?? '';
+			streak = !key
+				? null
+				: streak?.key === key
+					? { ...streak, ticks: streak.ticks + 1 }
+					: { key, ids: r.stoppedAt!, ticks: 1 };
+			if (streak && streak.ticks >= HOSTAGE_TICKS) {
+				held = [...held, streak.ids];
 				streak = null;
-				said = null;
 			}
+			note('AniList is unreachable');
+		} else if (!r.skipped) {
+			// A tick that got through clears what is held: the probe asked them
+			// again and released (stamped) those refused, or found nothing else
+			// due to ask, and the next tick asks them as before, with those past
+			// HELD_ASKED, which it did not ask.
+			held = [];
+			streak = null;
+			said = null;
+		}
+	});
+	const tick = async () => {
+		try {
+			await pass();
 		} catch (e) {
 			if ((e as { code?: string }).code === 'SQLITE_BUSY') note('the database is busy');
 			else console.error('tsundoku: the relations pass failed:', e);
-		} finally {
-			busy = false;
 		}
 	};
 	let every: ReturnType<typeof setInterval> | null = null;

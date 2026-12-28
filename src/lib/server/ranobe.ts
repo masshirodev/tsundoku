@@ -3,7 +3,7 @@ import { getDb } from './db.ts';
 import { IN_LIBRARY_SQL, VISIBLE_SQL } from './visibility.ts';
 import { sourceFlagSql } from './engine/source-flags.ts';
 import { SignedOut, Unreachable } from './catalogue.ts';
-import { inLine, retryAfter, stillHolds, stopsThePass } from './outbound.ts';
+import { inLine, retryAfter, stillHolds } from './outbound.ts';
 import { ranobeToken } from './service-tokens.ts';
 import { cleanTitle, coverOnly, isAnime } from '../library/catalogue.ts';
 import {
@@ -150,10 +150,15 @@ export async function checkRanobeToken(candidate: string): Promise<'ok' | 'refus
 	}
 }
 
+/**
+ * The word a failure is kept with. A 5xx is Ranobe not answering, not
+ * refusing: the series screen reads RANOBE REFUSED IT as the edition lacking
+ * the unit, which a server error says nothing about.
+ */
 export const why = (e: unknown) =>
 	e instanceof SignedOut
 		? 'RANOBE REFUSED THE TOKEN'
-		: e instanceof Unreachable
+		: e instanceof Unreachable || (e instanceof Refused && e.status >= 500)
 			? 'RANOBE DID NOT ANSWER'
 			: 'RANOBE REFUSED IT';
 
@@ -865,8 +870,9 @@ export function refreshUnits(work?: string): void {
  * Send what differs. Reads in batches of 500; a read Ranobe refuses by its
  * unit is kept with why and the rest go without it. A unit read here no
  * longer, that tsundoku once sent, is unread there. Then each work's rating
- * and favourite, with the entry's `rev`. The rules every sender shares are
- * doc/SENDING.md's.
+ * and favourite, with the entry's `rev`. A row's own failure, a 5xx
+ * included, sets that row aside and the flush goes on; only `endsTheFlush`
+ * stops it. The rules every sender shares are doc/SENDING.md's.
  */
 export function flush(
 	o: { backfill?: boolean; now?: number } = {}
@@ -877,9 +883,22 @@ export function flush(
 	return inLine('ranobe', () => flushNow(o));
 }
 
-/** A failed call's status for `stopsThePass`: none when Ranobe did not answer. */
-const statusOf = (e: unknown) =>
-	e instanceof Refused ? e.status : e instanceof SignedOut ? 401 : undefined;
+/**
+ * Whether a failed call ends the flush, Ranobe's own rule rather than
+ * `stopsThePass`: no answer at all (`Unreachable`: a thrown fetch, a timeout,
+ * the switch, a 429 past the cap or a second one), the token (401, 403) or
+ * the rate (429; `api` hands neither 401 nor 429 over as a `Refused`, and both
+ * stay here as `stopsThePass` has them). Anything else is the row's, a 5xx
+ * included, and so is a throw of tsundoku's own (binding what Ranobe sent for
+ * one work): the row is kept with why and the flush goes on. Ranobe asks a
+ * set-aside row again with the next flush, so a row it keeps failing costs
+ * one ask a flush and holds nothing behind it; mining remembers the words it
+ * sets aside, which is why `stopsThePass` still stops on a 5xx.
+ */
+const endsTheFlush = (e: unknown) =>
+	e instanceof Unreachable ||
+	e instanceof SignedOut ||
+	(e instanceof Refused && (e.status === 401 || e.status === 403 || e.status === 429));
 
 async function flushNow(o: { backfill?: boolean; now?: number }) {
 	const db = getDb();
@@ -931,8 +950,8 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 			reads = reads.slice(500);
 		} catch (e) {
 			// All or nothing: the rows it names go aside, and the rest again. A
-			// refusal that names none sets the whole batch aside; Ranobe not
-			// answering, or answering so for every row, ends the pass.
+			// failure that names none (a 5xx too) sets the whole batch aside, and
+			// the next batch goes; only `endsTheFlush` ends the pass here.
 			const bad = new Set(
 				e instanceof Refused && e.code === 'invalid_field'
 					? ((e.details.issues as { path: string }[] | undefined) ?? [])
@@ -944,7 +963,7 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 			const failed = bad.size ? batch.filter((_, i) => bad.has(i)) : batch;
 			for (const r of failed) fail(r, e);
 			out.failed += failed.length;
-			if (stopsThePass(statusOf(e))) return out;
+			if (endsTheFlush(e)) return out;
 			reads = reads.filter((r) => !failed.includes(r));
 		}
 	}
@@ -960,7 +979,7 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 			if (!(e instanceof Refused && e.status === 404)) {
 				fail({ unit, read_at: null }, e);
 				out.failed += 1;
-				if (stopsThePass(statusOf(e))) return out;
+				if (endsTheFlush(e)) return out;
 				continue;
 			}
 		}
@@ -1002,7 +1021,7 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 				`UPDATE ranobe_works SET failed_at = ?, error = ? WHERE work = ? AND ${held.sql}`
 			).run(now, why(e), w.work, ...held.args);
 			out.failed += 1;
-			if (stopsThePass(statusOf(e))) return out;
+			if (endsTheFlush(e)) return out;
 		}
 	}
 	return out;

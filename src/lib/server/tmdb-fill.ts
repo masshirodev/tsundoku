@@ -1,5 +1,6 @@
 import { tmdbPass, type TmdbPassResult } from './tmdb-links.ts';
 import { refreshSurroundings } from './tmdb-surround.ts';
+import { skipIfBusy } from '../in-line.ts';
 
 /**
  * TMDB's own timer (doc/LINKS.md, "TMDB links"), started from
@@ -45,11 +46,6 @@ export function tmdbCadence(env: NodeJS.ProcessEnv = process.env): Cadence | nul
 type Pass = (opts: { limit: number; log: (line: string) => void }) => Promise<TmdbPassResult>;
 
 /**
- * The ticks. A tick that finds a pass running does nothing, so a slow one is
- * never joined. A failure (TMDB down, a refused key, a locked database) is said
- * once and is quiet until a pass gets through again.
- */
-/**
  * A tick's work: the link pass, then what surrounds the entries the library
  * links, stale ones only, by id. One tick, so the two never run beside
  * each other and the request budget above holds for both: twenty refreshes is
@@ -61,23 +57,27 @@ const tick: Pass = async (o) => {
 	return r;
 };
 
+/**
+ * The ticks. A tick that finds a pass running does nothing (`skipIfBusy`), so
+ * a slow one is never joined. A failure (TMDB down, a refused key, a locked
+ * database) is said once and is quiet until a pass gets through again.
+ */
 export function tmdbFillLoop(cadence: Cadence, pass: Pass = tick) {
-	let busy = false;
 	let stopped = false;
 	let said: string | null = null;
+	const once = skipIfBusy(async () => {
+		if (stopped) return;
+		await pass({ limit: PER_PASS, log: (line) => console.log(`[tmdb] ${line}`) });
+		said = null;
+	});
 	const tick = async () => {
-		if (busy || stopped) return;
-		busy = true;
 		try {
-			await pass({ limit: PER_PASS, log: (line) => console.log(`[tmdb] ${line}`) });
-			said = null;
+			await once();
 		} catch (e) {
 			const why =
 				(e as { code?: string }).code === 'SQLITE_BUSY' ? 'the database is busy' : String(e);
 			if (said !== why) console.log(`[tmdb] ${why}: the next pass carries on`);
 			said = why;
-		} finally {
-			busy = false;
 		}
 	};
 	let every: ReturnType<typeof setInterval> | null = null;
