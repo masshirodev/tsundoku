@@ -9,7 +9,8 @@ import { copyInto, namedPictures } from '../backup.ts';
 import { coverPicturesArea, highlightsArea, importArea } from '../data-dirs.ts';
 import { climb, getDb } from '../db.ts';
 import { dirname, join } from '../fspath.ts';
-import { copyFile, unlinkCopies } from '../highlights.ts';
+import { clipSidecars, copyFile, folderOf, unlinkCopies, type Folder } from '../highlights.ts';
+import { subtitleSidecar } from '../../library/anime-files.ts';
 import {
 	closeDeadImports,
 	holdLive,
@@ -380,17 +381,23 @@ function follow(db: Database.Database, id: number, jobId: number) {
 	};
 }
 
-/** The highlights' files, in a folder of the open's own until the rows that name them are in. */
+/**
+ * The highlights' files, in a folder of the open's own until the rows that name
+ * them are in. A clip's subtitle goes beside its copy, by the name a tab gives
+ * one, made of its language and its number: nothing from the file names a file.
+ */
 function sinkInto(root: string): PictureSink {
-	const FOLDER = {
+	const FOLDER: Record<'copy' | 'still', Record<string, string>> = {
 		copy: { webp: 'pages', mkv: 'clips' },
 		still: { webp: 'stills', mkv: 'stills' }
 	};
-	return async ({ highlight, what, type }) => {
-		const folder = FOLDER[what][type];
-		mkdirSync(join(root, folder), { recursive: true });
-		const rel = `${folder}/${highlight}.${type}`;
+	return async ({ highlight, what, type, lang, k }) => {
+		const rel =
+			what === 'subtitle'
+				? subtitleSidecar(`clips/${highlight}.mkv`, lang ?? '', k)
+				: `${FOLDER[what][type]}/${highlight}.${type}`;
 		const path = join(root, rel);
+		mkdirSync(dirname(path), { recursive: true });
 		const handle = await open(path, 'w');
 		let closed = false;
 		const close = async () => {
@@ -492,11 +499,12 @@ function movePictures(from: string, to: string, pictures: Pictures, moved: strin
 		if (!existsSync(dir)) continue;
 		mkdirSync(join(to, folder), { recursive: true });
 		for (const name of readdirSync(dir)) {
-			const [was, type] = name.split('.');
-			const id = ids.get(was);
+			// A clip's subtitle is `<id>.<lang>[.<k>].vtt`: all of it after the id stays.
+			const dot = name.indexOf('.');
+			const id = dot > 0 ? ids.get(name.slice(0, dot)) : undefined;
 			// Here already: its own picture stays.
 			if (id === undefined) continue;
-			const path = join(to, folder, `${id}.${type}`);
+			const path = join(to, folder, `${id}${name.slice(dot)}`);
 			renameSync(join(dir, name), path);
 			moved.push(path);
 		}
@@ -517,9 +525,14 @@ function setAside(
 	const of = db.prepare(
 		`SELECT copy_path AS copy, still_path AS still FROM main.highlights WHERE id = ?`
 	);
+	// A clip's subtitles go with its copy: the lane's sweep takes those of a copy no row names.
+	let clips: Folder | null = null;
 	for (const id of ids) {
 		const h = of.get(id) as { copy: string; still: string };
-		for (const path of [h.copy, h.still]) {
+		const beside = h.copy.startsWith('clips/')
+			? clipSidecars(h.copy, (clips ??= liveClips())).map((s) => `clips/${s.name}`)
+			: [];
+		for (const path of [h.copy, h.still, ...beside]) {
 			const from = copyFile(path);
 			if (!from || !existsSync(from)) continue;
 			const there = join(to, path);
@@ -538,7 +551,8 @@ function bringBack(id: number, db: Database.Database): void {
 	const root = highlightsArea().root;
 	const from = join(root, asideOf(id));
 	if (!existsSync(from)) return;
-	const named = new Set(highlightFiles(db));
+	// A clip's subtitles by the names set aside with its copy: the live folder has none of them.
+	const named = new Set(highlightFiles(db, folderIn(join(from, 'clips'))));
 	for (const folder of ['pages', 'clips', 'stills']) {
 		const dir = join(from, folder);
 		if (!existsSync(dir)) continue;
@@ -615,7 +629,8 @@ export async function undoOpen(id: number, now = Date.now()): Promise<Undone> {
 			const path = undoPath(id);
 			climbCopy(path);
 			await cut?.('undoing');
-			const files = highlightFiles(db);
+			// The opened library's clips' subtitles go with their copies.
+			const files = highlightFiles(db, liveClips());
 			const chosen = choices(db);
 			roomy(db, () =>
 				attached(db, path, 'kept', () =>
@@ -632,7 +647,7 @@ export async function undoOpen(id: number, now = Date.now()): Promise<Undone> {
 			// names. A process that dies here leaves them for `tidyOpens`.
 			await cut?.('undone');
 			bringBack(id, db);
-			const left = new Set(highlightFiles(db));
+			const left = new Set(highlightFiles(db, liveClips()));
 			unlinkCopies(files.filter((f) => !left.has(f)).flatMap((f) => copyFile(f) || []));
 			removeUndo(id);
 			// A tile made from a choice that has gone back is another's now.
@@ -673,8 +688,13 @@ const choices = (db: Database.Database): Map<number, string> =>
 		).map((r) => [r.id, r.cover])
 	);
 
-const highlightFiles = (db: Database.Database): string[] =>
-	(
+/**
+ * What the rows name: copies and stills, and the subtitles beside a clip's copy
+ * among [clips], a listing of the folder they are in now, the live one or the
+ * one set aside.
+ */
+function highlightFiles(db: Database.Database, clips: Folder = new Map()): string[] {
+	const named = (
 		db
 			.prepare(
 				`SELECT copy_path AS p FROM highlights WHERE copy_path != ''
@@ -682,6 +702,23 @@ const highlightFiles = (db: Database.Database): string[] =>
 			)
 			.all() as { p: string }[]
 	).map((r) => r.p);
+	return [
+		...named,
+		...named.flatMap((p) =>
+			p.startsWith('clips/') ? clipSidecars(p, clips).map((s) => `clips/${s.name}`) : []
+		)
+	];
+}
+
+/** A folder's names, or none where it isn't. */
+function folderIn(dir: string): Folder {
+	try {
+		return folderOf(readdirSync(dir));
+	} catch {
+		return new Map();
+	}
+}
+const liveClips = () => folderIn(highlightsArea().clips);
 
 // ---- what is left behind ---------------------------------------------------------------
 
@@ -757,7 +794,8 @@ function dropUnnamedPictures(db: Database.Database): void {
 	for (const dir of [area.pages, area.clips, area.stills]) {
 		if (!existsSync(dir)) continue;
 		for (const name of readdirSync(dir)) {
-			const id = /^(\d+)\.(webp|mkv)$/.exec(name)?.[1];
+			// A clip's subtitles too, `<id>.<lang>[.<k>].vtt`, named from its copy.
+			const id = /^(\d+)\.(?:webp|mkv|[^/]+\.vtt)$/.exec(name)?.[1];
 			if (id && Number(id) > given) rmSync(join(dir, name), { force: true });
 		}
 	}

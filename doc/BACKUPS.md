@@ -120,6 +120,15 @@ place (`mirrorHighlights`):
   days (`GONE_DAYS`): a snapshot from within that time still finds its copies.
 - **A row whose copy is missing from the folder keeps its mirrored copy**
   (counted as `missing`): the mirror is then the only copy left.
+- **A tab's clip's subtitles go with its copy.** No row names them: they are
+  `<id>.<lang>[.<k>].vtt` beside `clips/<id>.mkv` ([`HIGHLIGHTS.md`](HIGHLIGHTS.md),
+  "In a tab"), so the night adds to the rows' names the sidecars of each named
+  clip copy (`withSidecars`), found by its name among the source's `clips/` and the
+  mirror's together. They are copied, kept and set aside with it. On a night the
+  source has lost the clip, the mirror keeps its copy and its sidecars, each counted
+  `missing`: found in the source alone, the sidecars would be named by nothing that
+  night, set aside, and erased a month later with the mirror their only copy. Only
+  the highlights' mirror does this; the covers' has none.
 - **A missing source touches nothing.** When the highlights folder does not
   exist, or lists no file while rows name copies (an unmounted data disk, a
   wrong `HIGHLIGHTS_DIR`), the night copies, sets aside and prunes nothing and

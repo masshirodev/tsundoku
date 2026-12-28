@@ -276,11 +276,15 @@ export function copyFile(relative: string, area = highlightsArea()): string {
 export function clipSidecars(
 	copy: string,
 	names: readonly string[] | Folder
-): { name: string; lang: string }[] {
+): { name: string; lang: string; k: number }[] {
 	if (!/\.mkv$/i.test(copy)) return [];
 	const stem = (copy.split('/').pop() ?? copy).replace(/\.mkv$/i, '');
 	const among = names instanceof Map ? (names.get(firstPart(stem)) ?? []) : names;
-	return sidecarsOf(copy, [...among]);
+	// `<stem>.<lang>.vtt` is the first of its language, `<stem>.<lang>.<k>.vtt` the kth.
+	return sidecarsOf(copy, [...among]).map((s) => ({
+		...s,
+		k: Number(s.name.slice(stem.length + s.lang.length + 2, -4) || 1)
+	}));
 }
 
 /** A folder's names by what comes before their first dot: where a copy's sidecars are among them. */

@@ -284,6 +284,61 @@ describe('the highlights’ copies', () => {
 		expect(readFileSync(join(mirror, 'pages', '14.webp'), 'utf8')).toBe('fourteen');
 	});
 
+	describe('a tab’s clip’s subtitles, beside its copy by name', () => {
+		const SUBS = ['en', 'en.2', 'ja'];
+		/** A clip's copy, its still and its sidecars in the source; the names, copy first. */
+		const clip = (n: number) => {
+			put(`clips/${n}.mkv`, `clip ${n}`);
+			put(`stills/${n}.webp`, `still ${n}`);
+			for (const t of SUBS) put(`clips/${n}.${t}.vtt`, `WEBVTT ${n} ${t}`);
+			return [`clips/${n}.mkv`, `stills/${n}.webp`, ...SUBS.map((t) => `clips/${n}.${t}.vtt`)];
+		};
+		const night = (into: string, day: number) =>
+			takeSnapshot(dbPath, {
+				dir: join(work, into),
+				now: new Date(2026, 10, day, 4),
+				highlights: source
+			}).copies;
+		const textsIn = (root: string, rels: string[]) =>
+			rels.map((r) => (existsSync(join(root, r)) ? readFileSync(join(root, r), 'utf8') : null));
+
+		it('are mirrored with it, and set aside with it once no row names it', () => {
+			const rels = clip(21);
+			// No row names this one: neither it nor its sidecars are mirrored.
+			const loose = clip(22);
+			const id = row(rels[0], rels[1]);
+			try {
+				expect(night('subtitled', 1)).toMatchObject({ copied: 5, missing: 0, setAside: 0 });
+				const mirror = join(work, 'subtitled', 'highlights');
+				expect(textsIn(mirror, rels)).toEqual(textsIn(source, rels));
+				expect(textsIn(mirror, loose)).toEqual(loose.map(() => null));
+				expect(night('subtitled', 2)).toMatchObject({ copied: 0, kept: 5, setAside: 0 });
+				drop(id);
+				expect(night('subtitled', 3)).toMatchObject({ copied: 0, setAside: 5 });
+				expect(textsIn(join(mirror, '.gone', '20261103-040000'), rels)).toEqual(
+					textsIn(source, rels)
+				);
+			} finally {
+				drop(id);
+			}
+		});
+
+		it('are kept with its mirrored copy on a night the source lost the clip', () => {
+			const rels = clip(23);
+			const had = textsIn(source, rels);
+			const id = row(rels[0], rels[1]);
+			try {
+				expect(night('lost-clip', 1)).toMatchObject({ copied: 5, missing: 0 });
+				for (const r of rels.filter((r) => r.startsWith('clips/'))) rmSync(join(source, r));
+				// The mirror is now the only copy of the clip, and of its subtitles.
+				expect(night('lost-clip', 2)).toMatchObject({ kept: 1, missing: 4, setAside: 0 });
+				expect(textsIn(join(work, 'lost-clip', 'highlights'), rels)).toEqual(had);
+			} finally {
+				drop(id);
+			}
+		});
+	});
+
 	it('copies a copy whose size changed (a half-written one from a night that failed)', () => {
 		const mirror = join(work, 'resized', 'highlights');
 		put('pages/5.webp', 'five');

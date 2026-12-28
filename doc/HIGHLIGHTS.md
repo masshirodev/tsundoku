@@ -944,7 +944,11 @@ jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
 kind="subtitles">` of the clip's `<video>`, served beside the copy ("The
   copies"), labelled as the player names tracks (`EN`, `JA`, `EN-2` for a
   second English, `langCode`), and listed by the page's load from the folder
-  for the open clip only (`clipSubtitles`).
+  for the open clip only (`clipSubtitles`). **They travel with the clip**:
+  SAVE THIS LIBRARY carries them after its copy, an open names them from the
+  clip's new id, REPLACE sets them aside with it and UNDO brings them back
+  ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)), and the backup's mirror keeps them
+  with its copy ([`BACKUPS.md`](BACKUPS.md), "Highlights' copies").
 - **The subtitle showing at KEEP is the default.** KEEP sends the track the
   player shows, and `writeRow` keeps the matched sidecar's own language in the
   row's `track` (`sameLang`, as the computer's clip marks its default track
@@ -1146,10 +1150,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - **`cover` in the snapshot is never filled**: neither a page nor a quote
   writes it (a page's copy is its own picture).
 - **A tab cuts no streamed episode**, and its clip starts on the key frame
-  before MARK IN, not on MARK IN ("In a tab"). Its subtitle sidecars are not in
-  the backup's mirror nor in the library file yet: a restore brings the clip
-  back without them. And SAVE CLIP hands over the MKV alone, with no subtitle
-  inside it: they stay beside it, and `/highlights` plays them.
+  before MARK IN, not on MARK IN ("In a tab"). SAVE CLIP hands over the MKV
+  alone, with no subtitle inside it: they stay beside it, and `/highlights`
+  plays them.
 - **THIS PHONE makes no clip.**
 
 ## Tests
@@ -1260,7 +1263,11 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   row was made shows the row once that navigation lands.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
-- `tests/backup-db.spec.ts`: the copies' mirror.
+- `tests/backup-db.spec.ts`: the copies' mirror, a tab's clip's subtitles with
+  its copy, set aside with it, and kept with it on a night the source lost it.
+- `tests/library-file-db.spec.ts`, `tests/library-open-db.spec.ts` and
+  `tests/library-merge-db.spec.ts`: a tab's clip's subtitles through the library
+  file, the open, REPLACE, a sweep, UNDO and a killed process.
 - `tests/search-commands.spec.ts`: `/highlights`.
 
 ### The frame

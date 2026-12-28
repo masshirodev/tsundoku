@@ -6,10 +6,11 @@
  */
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 process.env.DATABASE_PATH = ':memory:';
 
@@ -23,6 +24,7 @@ const { fileName, installName } = await import('$lib/server/library-file/name');
 const { pictureBytes, sampleLibrary, T0 } = await import('$lib/server/library-file/sample');
 const { saveLibrary } = await import('$lib/server/library-file/write');
 const { adoptPicture } = await import('$lib/server/series-covers');
+const { subtitleSidecar } = await import('$lib/library/anime-files');
 const { fromBlob } = await import('$lib/library-file/container');
 const { openLibraryFile } = await import('$lib/library-file/read');
 const { RECORDS } = await import('$lib/library-file/records');
@@ -70,13 +72,17 @@ const opened = (file: File, password?: string) =>
 function sink() {
 	const kept = new Map<string, Uint8Array>();
 	const calls = { begun: 0, aborted: 0 };
-	const to: PictureSink = ({ highlight, what, type }) => {
+	const to: PictureSink = ({ highlight, what, type, lang, k }) => {
 		calls.begun++;
 		const parts: Uint8Array[] = [];
 		return {
 			write: (b) => void parts.push(b.slice()),
 			end() {
-				const name = `${what === 'still' ? 'stills' : type === 'mkv' ? 'clips' : 'pages'}/${highlight}.${type}`;
+				// As the open names them (`sinkInto`): a subtitle beside its clip's copy.
+				const name =
+					what === 'subtitle'
+						? subtitleSidecar(`clips/${highlight}.mkv`, lang!, k)
+						: `${what === 'still' ? 'stills' : type === 'mkv' ? 'clips' : 'pages'}/${highlight}.${type}`;
 				kept.set(name, new Uint8Array(Buffer.concat(parts)));
 				return name;
 			},
@@ -411,6 +417,124 @@ describe('the round trip', () => {
 		expect(counts).toMatchObject({ pictures: 6, missingPictures: 1 });
 		expect(pictures.calls).toEqual({ begun: 4, aborted: 1 });
 		expect([...pictures.kept.values()].map((b) => b.length).sort()).toEqual([1_100, 5_000, 700]);
+	});
+
+	describe('a tab’s clip’s subtitles', () => {
+		// The sample's clip is `clips/3.mkv`; a tab keeps them beside it, by number then language.
+		const SIDECARS: Record<string, string> = {
+			'clips/3.en.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nOne\n',
+			'clips/3.ja.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nIchi\n',
+			'clips/3.en.2.vtt': 'WEBVTT\n\n00:00.000 --> 00:02.000\nOne, signs\n'
+		};
+		beforeEach(() => {
+			for (const [rel, text] of Object.entries(SIDECARS)) writeFileSync(join(dir, rel), text);
+		});
+		afterEach(() => {
+			for (const rel of Object.keys(SIDECARS)) rmSync(join(dir, rel), { force: true });
+		});
+		const subtitles = async (file: File) =>
+			(await recordsOf(file))
+				.filter((r) => r.t === 'picture' && r.v.what === 'subtitle')
+				.map((r) => ({ type: r.v.type, lang: r.v.lang, k: r.v.k }));
+
+		it('go after its copy and its still, and come back byte for byte beside its new copy', async () => {
+			const file = await save(source);
+			expect(await subtitles(file)).toEqual([
+				{ type: 'vtt', lang: 'en', k: 1 },
+				{ type: 'vtt', lang: 'ja', k: 1 },
+				{ type: 'vtt', lang: 'en', k: 2 }
+			]);
+			const { db, pictures, counts } = await fill(file);
+			const copy = db
+				.prepare(`SELECT copy_path FROM highlights WHERE kind = 'clip'`)
+				.pluck()
+				.get() as string;
+			const stem = copy.replace(/\.mkv$/, '');
+			const vtt = [...pictures.kept.keys()].filter((k) => k.endsWith('.vtt')).sort();
+			expect(vtt).toEqual([`${stem}.en.2.vtt`, `${stem}.en.vtt`, `${stem}.ja.vtt`]);
+			for (const [was, text] of Object.entries(SIDECARS))
+				expect(Buffer.from(pictures.kept.get(was.replace('clips/3', stem))!).toString(), was).toBe(
+					text
+				);
+			// Each is a picture of the file's count.
+			expect(counts).toMatchObject({ pictures: 12, missingPictures: 0 });
+		});
+
+		it('stay out of a file without pictures', async () => {
+			const file = await save(source, { pictures: false });
+			expect(await subtitles(file)).toEqual([]);
+			expect((await fill(file)).pictures.calls.begun).toBe(0);
+		});
+
+		it('go out with a copy gone from the disk, which alone is counted missing', async () => {
+			rmSync(join(dir, 'clips/3.mkv'));
+			const file = await save(source);
+			expect(await subtitles(file)).toEqual([]);
+			const { pictures, counts } = await fill(file);
+			expect([...pictures.kept.keys()].filter((k) => k.endsWith('.vtt'))).toEqual([]);
+			expect(counts).toMatchObject({ pictures: 8, missingPictures: 1 });
+		});
+
+		it('after a copy the file says didn’t come whole are not given to the sink', async () => {
+			const { seal } = await import('$lib/library-file/container');
+			const { pack } = await import('$lib/library-file/pieces');
+			const { FORMAT, noCounts } = await import('$lib/library-file/records');
+			const copy = Buffer.from('a clip');
+			const vtt = Buffer.from('WEBVTT\n');
+			const records = [
+				{ t: 'library', format: FORMAT, ...by },
+				{ t: 'series', title: 'Harbour of Glass', kind: 'anime' },
+				{ t: 'highlight', kind: 'clip', seriesKind: 'anime', madeAt: T0 },
+				{ t: 'picture', what: 'copy', type: 'mkv' },
+				copy,
+				{ t: 'picture-end', bytes: copy.length, whole: false },
+				{ t: 'picture', what: 'subtitle', type: 'vtt', lang: 'en' },
+				vtt,
+				{ t: 'picture-end', bytes: vtt.length, whole: true },
+				{
+					t: 'end',
+					...noCounts(),
+					series: 1,
+					highlights: 1,
+					pictures: 1,
+					missingPictures: 1,
+					pictureBytes: vtt.length
+				}
+			];
+			async function* items() {
+				for (const r of records)
+					yield r instanceof Uint8Array ? { bytes: r } : { line: JSON.stringify(r) };
+			}
+			const parts: Uint8Array[] = [];
+			for await (const p of seal(pack(items()), null)) parts.push(p.slice());
+			const { pictures } = await fill(new Uint8Array(Buffer.concat(parts)));
+			expect(pictures.calls).toEqual({ begun: 1, aborted: 1 });
+			expect([...pictures.kept.keys()]).toEqual([]);
+		});
+
+		it('of a copy that changed while it was read are passed over with it', async () => {
+			// Bytes that don't pack small, so the file grows as the copy is read.
+			const big = randomBytes(5 * 1024 * 1024);
+			writeFileSync(join(dir, 'clips/3.mkv'), big);
+			const reader = saveLibrary(source, { mode: 'all', pictures: true, area, by }).getReader();
+			const parts: Uint8Array[] = [];
+			let cut = false;
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				parts.push(value.slice());
+				// In the middle of the clip's copy, the only large one.
+				if (!cut && parts.reduce((a, p) => a + p.length, 0) > 1024 * 1024) {
+					writeFileSync(join(dir, 'clips/3.mkv'), big.subarray(0, 4_000_000));
+					cut = true;
+				}
+			}
+			const file = new Uint8Array(Buffer.concat(parts));
+			expect(await subtitles(file)).toEqual([]);
+			const { pictures, counts } = await fill(file);
+			expect([...pictures.kept.keys()].filter((k) => /\.(mkv|vtt)$/.test(k))).toEqual([]);
+			expect(counts).toMatchObject({ missingPictures: 1 });
+		});
 	});
 
 	it('holds for the seeded library, grouped, folded and read by the app’s own writers', async () => {

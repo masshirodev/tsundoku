@@ -19,6 +19,7 @@ import {
 } from './records.ts';
 import { damaged, LibraryFileRefused, tooLarge } from './refusal.ts';
 import { camel } from './tables.ts';
+import { subtitleSidecar } from '../library/anime-files.ts';
 
 /**
  * What a library file must be, record by record (doc/LIBRARY-FILE.md, "What
@@ -63,15 +64,24 @@ const COUNTED: Partial<Record<RecordType, keyof Counts>> = {
 	cloud: 'clouds'
 };
 
-/** What a highlight's files may be: a page's copy, a clip's and its still. */
+/** What a highlight's files may be: a page's copy, a clip's, its still and its subtitles. */
 const PICTURES = new Set([
 	'page copy webp',
 	'clip copy mkv',
 	'clip still webp',
+	'clip subtitle vtt',
 	// A browser with no WebP encoder keeps a chosen cover as PNG.
 	'series cover webp',
 	'series cover png'
 ]);
+
+/**
+ * A clip's subtitle by the name a reader gives it beside its copy, in one case:
+ * two that would be one file (`en` and `EN`, `en.us` and `enus`, `''` and
+ * `und`) are one subtitle twice, on any computer's disk.
+ */
+const subtitleKey = (v: Values) =>
+	`subtitle ${subtitleSidecar('c.mkv', v.lang as string, v.k as number).toLowerCase()}`;
 
 function once(children: readonly Child[], v: Values): void {
 	for (const c of children) {
@@ -190,9 +200,13 @@ export async function* check(
 		} else if (t === 'picture') {
 			const what = `${highlight?.kind} ${String(v.what)} ${String(v.type)}`;
 			const cover = v.what === 'cover';
-			if (!highlight || !PICTURES.has(what) || highlight.had.has(cover ? 'cover' : what))
+			const had = cover ? 'cover' : v.what === 'subtitle' ? subtitleKey(v) : what;
+			if (!highlight || !PICTURES.has(what) || highlight.had.has(had))
 				throw damaged('a picture of nothing before it');
-			highlight.had.add(cover ? 'cover' : what);
+			// Beside its copy, which a reader keeps first.
+			if (v.what === 'subtitle' && !highlight.had.has('clip copy mkv'))
+				throw damaged('a subtitle of no copy');
+			highlight.had.add(had);
 			picture = { bytes: 0, cover };
 		} else if (t === 'picture-end') {
 			if (!picture || picture.bytes !== v.bytes) throw damaged('a picture of another size');

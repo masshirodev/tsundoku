@@ -5,7 +5,7 @@
  */
 import Database from 'better-sqlite3';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -67,7 +67,7 @@ async function saved(db: Db, mode: 'shown' | 'all' = 'all', area = highlightsAre
 }
 /** The sample, changed by `change` before it is saved. */
 async function sampleFile(
-	change: (db: Db) => void = () => {},
+	change: (db: Db, there: string) => void = () => {},
 	opts: { hidden?: boolean; mode?: 'shown' | 'all' } = {}
 ) {
 	const there = mkdtempSync(join(tmpdir(), 'library-merge-there-'));
@@ -79,7 +79,7 @@ async function sampleFile(
 				covers: (process.env.COVER_PICTURES_DIR = join(there, 'cover-pictures'))
 			})
 		);
-		change(db);
+		change(db, there);
 		return await saved(db, opts.mode, highlightsArea({ HIGHLIGHTS_DIR: there }));
 	} finally {
 		delete process.env.COVER_PICTURES_DIR;
@@ -149,6 +149,24 @@ const here = (area = highlightsArea().root) => {
 	seedSample(getDb());
 	sampleLibrary(getDb(), { hidden: true, area });
 };
+/**
+ * A tab's clip's subtitles beside the sample's clip (`clips/3.mkv`) in [area], as its
+ * lane keeps them: by the copy's name, which no row says. Each one's text, by its name.
+ */
+const withSidecars = (area: string, mark = ''): Record<string, string> =>
+	Object.fromEntries(
+		['en', 'ja', 'en.2'].map((tail) => {
+			const rel = `clips/3.${tail}.vtt`;
+			const text = `WEBVTT\n\n00:00.000 --> 00:01.000\n${tail}${mark}\n`;
+			writeFileSync(join(area, rel), text);
+			return [rel, text];
+		})
+	);
+/** Each name's text in [area], or null where it isn't. */
+const textsOf = (area: string, rels: string[]) =>
+	Object.fromEntries(
+		rels.map((r) => [r, existsSync(join(area, r)) ? readFileSync(join(area, r), 'utf8') : null])
+	);
 
 const key = 'mihon:660101:/one';
 const series = (db: Db, more: Row = {}) => {
@@ -1121,6 +1139,40 @@ describe('REPLACE THIS LIBRARY', () => {
 		expect(kept.length).toBeGreaterThan(0);
 	});
 
+	it('sets a tab’s clip’s subtitles aside with its copy: a sweep leaves them, and UNDO brings them back', async () => {
+		here();
+		const root = highlightsArea().root;
+		const subs = withSidecars(root);
+		const rels = Object.keys(subs);
+		// A sweep keeps what a row's copy is beside.
+		sweepClips();
+		expect(textsOf(root, rels)).toEqual(subs);
+		const clips = () => filesUnder(join(root, 'clips'));
+		const before = clips();
+		// The file's own clip has its own, which come in with it.
+		const file = await sampleFile((db, there) => {
+			// Made a moment later: another clip than ours.
+			db.exec(
+				`DELETE FROM highlights WHERE kind != 'clip'; UPDATE highlights SET made_at = made_at + 1`
+			);
+			withSidecars(there, ' there');
+		});
+		const id = await opened(file, { ...ON, replace: true });
+		expect(textsOf(root, rels)).toEqual(Object.fromEntries(rels.map((r) => [r, null])));
+		expect(textsOf(join(root, `.undo-${id}`), rels)).toEqual(subs);
+		const theirs = clips().filter((f) => f.endsWith('.vtt'));
+		expect(theirs).toHaveLength(3);
+		expect(theirs.every((f) => !before.includes(f))).toBe(true);
+		// The lane's sweep, while the REPLACE stands.
+		sweepClips();
+		expect(clips().filter((f) => f.endsWith('.vtt'))).toEqual(theirs);
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		// Ours back under their names, and nothing of the file's left.
+		expect(textsOf(root, rels)).toEqual(subs);
+		expect(clips()).toEqual(before);
+		expect(filesUnder(root).filter((f) => f.startsWith('.undo-'))).toEqual([]);
+	});
+
 	it('keeps the row and the files of a series both have, and buries none of the rest', async () => {
 		here();
 		const file = await sampleFile(change);
@@ -1830,7 +1882,10 @@ describe('a process killed with highlights’ pictures set aside', () => {
 		expect(died.stdout).toContain(`at ${step}`);
 	};
 	const root = () => highlightsArea().root;
-	/** Every picture a row names, with its bytes: null for one that isn't there. */
+	/**
+	 * Every picture a row names, with its bytes: null for one that isn't there. A
+	 * clip's copy's subtitles with it, which `ready` put beside the sample's clip.
+	 */
 	const named = () =>
 		Object.fromEntries(
 			(
@@ -1839,10 +1894,14 @@ describe('a process killed with highlights’ pictures set aside', () => {
 						`SELECT copy_path AS p FROM highlights WHERE copy_path != '' UNION SELECT still_path FROM highlights WHERE still_path != ''`
 					)
 					.all() as { p: string }[]
-			).map(({ p }) => [
-				p,
-				existsSync(join(root(), p)) ? readFileSync(join(root(), p)).toString('base64') : null
-			])
+			)
+				.flatMap(({ p }) =>
+					p === 'clips/3.mkv' ? [p, ...['en', 'ja', 'en.2'].map((t) => `clips/3.${t}.vtt`)] : [p]
+				)
+				.map((p) => [
+					p,
+					existsSync(join(root(), p)) ? readFileSync(join(root(), p)).toString('base64') : null
+				])
 		);
 	const aside = () => filesUnder(root()).filter((f) => f.startsWith('.undo-'));
 	const replace = (id: number) =>
@@ -1850,11 +1909,13 @@ describe('a process killed with highlights’ pictures set aside', () => {
 	/** A library with a page's picture and a clip's, and a file that has neither. */
 	const ready = async () => {
 		here();
+		withSidecars(root());
 		sweepClips();
 		const had = named();
 		expect(Object.keys(had).map((p) => p.split('/')[0])).toEqual(
 			expect.arrayContaining(['clips', 'pages', 'stills'])
 		);
+		expect(Object.keys(had)).toContain('clips/3.en.2.vtt');
 		expect(Object.values(had)).not.toContain(null);
 		return { had, file: await sampleFile((db) => db.exec(`DELETE FROM highlights`)) };
 	};
