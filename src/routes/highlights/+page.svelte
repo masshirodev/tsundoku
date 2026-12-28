@@ -156,7 +156,7 @@
 		if (await copyText(markdown)) copied = data.items.length;
 	}
 
-	const copyHref = (h: Highlight, which: 'copy' | 'still', save = false) =>
+	const copyHref = (h: Highlight, which: 'copy' | 'still' | `subtitle-${number}`, save = false) =>
 		`${resolve('/api/highlights/[id]/[file]', { id: String(h.id), file: which })}${save ? '?save=1' : ''}`;
 
 	/** MADE TODAY 21:14 · HOSHIZORA NO SHISHO · CH. 3 OF 212 */
@@ -489,15 +489,26 @@
 							</a>
 						{:else}
 							<div class="clip">
-								<!-- The player's picture, in place. Its subtitle renderer
-								     comes with the clips themselves (H4): doc/HIGHLIGHTS.md. -->
+								<!-- The player's picture, in place, with a tab's clip's subtitle
+								     sidecars as tracks the browser draws (doc/HIGHLIGHTS.md);
+								     a computer's clip carries its own inside the MKV. -->
 								<!-- svelte-ignore a11y_media_has_caption -->
 								<video
 									src={open.copyPath ? copyHref(open, 'copy') : undefined}
 									poster={open.stillPath ? copyHref(open, 'still') : undefined}
 									controls
 									preload="metadata"
-								></video>
+								>
+									{#each data.subtitles as t (t.n)}
+										<track
+											kind="subtitles"
+											src={copyHref(open, `subtitle-${t.n}`)}
+											srclang={t.lang}
+											label={t.label}
+											default={t.default}
+										/>
+									{/each}
+								</video>
 								{#if open.tracks.length}
 									<div class="meta">SUBTITLES · {open.tracks.join(' · ').toUpperCase()}</div>
 								{/if}

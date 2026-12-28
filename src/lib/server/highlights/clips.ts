@@ -1175,13 +1175,19 @@ function writeRow(
 			// Read now: a series hidden while its clip was cut is hidden in the row.
 			const snap = snapshot(job.entryId, true, db);
 			if (!snap) throw new Failed('gone');
+			// The subtitle showing at KEEP is the one /highlights plays by default: a tab's
+			// sidecars have no flag of their own, so the row keeps the matched one's language.
+			// Only the lane knows it, and only a tab's clip has sidecars; an ffmpeg clip
+			// carries its default inside (`dispositions`).
+			const shown = job.subtitle;
+			const track = shown ? (made.subs.find((t) => sameLang(shown, t.lang))?.lang ?? null) : null;
 			const id = Number(
 				db
 					.prepare(
 						`INSERT INTO highlights (kind, series_id, entry_id, origin_key, number, season, clip_in,
 							clip_out, series_title, series_kind, entry_label, entry_title, volume, made_at, hidden,
-							copy_bytes, copy_width, copy_height, quality)
-						VALUES ('clip', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+							copy_bytes, copy_width, copy_height, quality, track)
+						VALUES ('clip', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 					)
 					.run(
 						snap.series_id,
@@ -1201,7 +1207,8 @@ function writeRow(
 						statSync(made.clip).size,
 						made.facts.width,
 						made.facts.height,
-						made.quality
+						made.quality,
+						track
 					).lastInsertRowid
 			);
 			const copy = `clips/${id}.mkv`;

@@ -608,6 +608,16 @@ clip's 100 MB. On a computer the server's stream waits for its reader, so there
 an open range runs to the end. A page's image and a still are answered whole,
 with no ranges: nothing seeks in one.
 
+**A tab's clip's subtitles** are served by the same route, as
+`/api/highlights/<id>/subtitle-<n>`: the nth sidecar beside the copy in the
+order they were kept (`clipSidecars`, by `sidecarsOf`: by number, then by
+language, so `en`, `ja`, `en.2`), as `text/vtt` and `private, no-cache`, under
+the same hidden rule, and a 404 past the last, for a page, or for a clip with
+none. They are found by the copy's name in its folder, never listed in a
+column, so a clip made before they were served and one a library file brought
+in have theirs. A route of its own would be one more address with a `[param]`
+for `tests/visibility-guard.spec.ts` to hold.
+
 ## /highlights
 
 Every highlight, newest first, by day (`TODAY`, `5 NOV`). The filters, the
@@ -626,8 +636,9 @@ search and the open item are in the URL (`kind`, `series`, `lost`, `q`,
   with its paragraph and the one before, dimmed, the marker drawn over the
   quote's words, ≡ when it has a note; the colours, NOTE, the line it was made
   on, and **CH. 3 →**, COPY, DELETE. A page opens large (a click opens the
-  image alone), SAVE IMAGE. A clip plays in place, SAVE CLIP (the MKV, or an
-  MP4 with a track burned in: "Getting them out").
+  image alone), SAVE IMAGE. A clip plays in place with its subtitles (a
+  computer's inside its MKV, a tab's beside it as `<track>`s: "In a tab"),
+  SAVE CLIP (the MKV, or an MP4 with a track burned in: "Getting them out").
 - **Orphans and DETACHED** are said, not hidden: a dashed tag, and no →. An
   orphan names its entry by the registry's unit, so a novel's says `FROM A
 VOLUME NO LONGER IN THE SERIES` (`kindFacts('novel').unit`).
@@ -929,7 +940,19 @@ jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
   keeps a row's sidecars, and a highlight gone for good takes them with it
   (`removeHighlightRows`). A subtitle inside the kept MKV (a file kept on a
   computer and brought over) is not copied: mediabunny's copy takes the picture
-  and the sound.
+  and the sound. **`/highlights` plays them**: each is a `<track
+kind="subtitles">` of the clip's `<video>`, served beside the copy ("The
+  copies"), labelled as the player names tracks (`EN`, `JA`, `EN-2` for a
+  second English, `langCode`), and listed by the page's load from the folder
+  for the open clip only (`clipSubtitles`).
+- **The subtitle showing at KEEP is the default.** KEEP sends the track the
+  player shows, and `writeRow` keeps the matched sidecar's own language in the
+  row's `track` (`sameLang`, as the computer's clip marks its default track
+  with it), or null when none showed or none matched; `/highlights` marks the
+  first sidecar of that language `default`, so the browser shows it at once
+  (both browsers, `web/tests/anime.e2e.ts`). A clip made before the column was
+  written has `track` null and plays with none showing until one is picked. A
+  computer's clip keeps `track` null: its MKV carries its own default inside.
 - **Its still** is the clip's first frame, drawn by `media/frames.ts` where the
   worker has a decoder (`drawsFrames`), and written as WebP by the tab's own
   `sharp` (`convertToBlob({ type: 'image/webp' })`; both browsers give WebP,
@@ -946,8 +969,13 @@ jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
   ROOM ON THE DISK and leaves no part. The parts are `<tag>.mkv.part`,
   `<tag>.mkv.body.part`, `<tag>.still.part` and `<tag>.s<n>.vtt.part`, held
   from the sweep while they are written (`holdPart`).
-- **Every track of sound is copied**; which was heard at KEEP is not marked as
-  the default, nor which subtitle showed (sidecars have no default).
+- **Every track of sound is copied, with its own default.** mediabunny's copy
+  gives each output track its input track's disposition (measured in the tab
+  spec: an episode of two sounds, the second the default, gives a clip of two,
+  the second the default; the web suite's one sound stays the default). There
+  is no sound to choose at KEEP in a tab: a kept file's sound tracks are not
+  listed there (`fileTracks`), so the player sends none, and the clip has the
+  episode's own default, which is what played.
 - **SAVE CLIP hands the MKV over**, as it is kept: the MP4 is the computer's
   ("The MP4").
 
@@ -1095,9 +1123,11 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - **A picture subtitle track (PGS, DVD) is not burned** into an MP4; it stays
   in the MKV.
 - **The open clip is not the player.** It is the stored copy in a `<video>`
-  with its still, playing its MKV's default track only if the browser renders
-  it; the player's picture and its subtitle renderer live in
-  `VideoPlayer.svelte` (the reader's), and should become one shared piece.
+  with its still: a computer's clip plays its MKV's default subtitle only if the
+  browser renders it, and a tab's plays its sidecars as `<track>`s, which the
+  browser draws in its own style. The player's picture and its subtitle
+  renderer live in `VideoPlayer.svelte` (the reader's), and should become one
+  shared piece.
 - **A chapter's highlights while offline** come from the page's load or a fetch;
   a chapter opened offline that the page did not bring shows only what waits on
   the device.
@@ -1118,8 +1148,8 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - **A tab cuts no streamed episode**, and its clip starts on the key frame
   before MARK IN, not on MARK IN ("In a tab"). Its subtitle sidecars are not in
   the backup's mirror nor in the library file yet: a restore brings the clip
-  back without them. And SAVE CLIP saves the MKV alone, with no subtitle
-  inside it.
+  back without them. And SAVE CLIP hands over the MKV alone, with no subtitle
+  inside it: they stay beside it, and `/highlights` plays them.
 - **THIS PHONE makes no clip.**
 
 ## Tests
@@ -1157,15 +1187,20 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   edition, an open one to the end on a computer and a slice in a tab and on
   THIS PHONE, 416, the whole file with no range or several, the cache line on
   each, SAVE CLIP's name on a range, a hidden clip's 404, and a still answered
-  whole.
+  whole; the subtitle showing at KEEP kept in `track` (EN, JA, none, one with
+  no sidecar), the sidecars served by place byte for byte with their 404s
+  (past the last, a malformed token, none, hidden, a page), the load's list
+  with the default by `track` (JA second in the folder's order), and the sound's
+  dispositions copied (one sound, and two with the second the default).
 - `tests/web-media.spec.ts`: the writer a tab's MKV goes through, and the
   clip's copy in Node: from the key frame at zero, its length, its room asked,
   nothing left of a failure.
 - `web/tests/anime.e2e.ts`, both browsers: a kept episode's clip marked a
   second past a key frame, CLIP KEPT, `/highlights` with its WebP still and
   its `<video>` playing, the copy's ranges through the tab's relay (206 as
-  asked, an open range, 416) and a seek played on from, SAVE CLIP's MKV read
-  for its length; a streamed
+  asked, an open range, 416) and a seek played on from, its one text track
+  (EN, the default, showing) holding `Line 2` alone and active at 3 s, SAVE
+  CLIP's MKV read for its length; a streamed
   episode's NOT KEPT HERE; THIS PHONE's NOT ON THIS PHONE, which makes none.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by

@@ -9,7 +9,17 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } from 'mediabunny';
+import {
+	ALL_FORMATS,
+	BufferSource,
+	BufferTarget,
+	EncodedAudioPacketSource,
+	EncodedPacketSink,
+	EncodedVideoPacketSource,
+	Input,
+	MkvOutputFormat,
+	Output
+} from 'mediabunny';
 import sharp from 'sharp';
 
 /**
@@ -56,6 +66,7 @@ const { removeHighlights } = await import('$lib/server/highlights');
 const { keep } = await import('$lib/server/media/keep');
 const { POST } = await import('../src/routes/api/highlights/clips/+server');
 const { GET: copyRoute } = await import('../src/routes/api/highlights/[id]/[file]/+server');
+const { load } = await import('../src/routes/highlights/+page.server');
 
 const db = () => getDb();
 const area = join(work, 'highlights');
@@ -360,49 +371,49 @@ describe('what a tab and THIS PHONE refuse', () => {
 	});
 });
 
+const SIZE = 5 * 1024 * 1024;
+/** A clip row naming a file of the case's own: the route never reads what is inside. */
+function clipRow(o: { copy?: string; still?: string; hidden?: 0 | 1; size?: number } = {}) {
+	const id = Number(
+		db()
+			.prepare(
+				`INSERT INTO highlights (kind, series_id, entry_id, series_title, series_kind, made_at, hidden)
+				VALUES ('clip', 1, ?, 'Toudai no Mukou', 'anime', 1, ?)`
+			)
+			.run(entry, o.hidden ?? 0).lastInsertRowid
+	);
+	const copy = o.copy ?? `clips/${id}.mkv`;
+	const still = o.still ?? '';
+	db()
+		.prepare(`UPDATE highlights SET copy_path = ?, still_path = ? WHERE id = ?`)
+		.run(copy, still, id);
+	const bytes = new Uint8Array(o.size ?? SIZE).map((_, i) => (i * 7 + (i >> 8)) & 0xff);
+	for (const rel of [copy, still].filter(Boolean)) {
+		mkdirSync(join(area, rel.split('/')[0]), { recursive: true });
+		writeFileSync(join(area, rel), bytes);
+	}
+	return { id, bytes };
+}
+async function get(id: number, file: string, range?: string, query = '') {
+	const url = new URL(`http://t/api/highlights/${id}/${file}${query}`);
+	try {
+		return (await copyRoute({
+			params: { id: String(id), file },
+			cookies: { get: () => undefined },
+			url,
+			request: new Request(url, { headers: range ? { range } : {} })
+		} as never)) as Response;
+	} catch (e) {
+		return e as { status: number; headers?: undefined };
+	}
+}
+const body = async (r: Response) => Buffer.from(await r.arrayBuffer());
+/** Byte for byte, without a 5 MB element-wise diff. */
+const same = (got: Buffer, want: Uint8Array) => expect(got.equals(want)).toBe(true);
+
 describe('the copy route', () => {
 	/** The slice a relayed answer holds at most: the route's own, as web/engine-port.js' VIDEO_SLICE. */
 	const SLICE = 2 * 1024 * 1024;
-	const SIZE = 5 * 1024 * 1024;
-	/** A clip row naming a file of the case's own: the route never reads what is inside. */
-	function clipRow(o: { copy?: string; still?: string; hidden?: 0 | 1; size?: number } = {}) {
-		const id = Number(
-			db()
-				.prepare(
-					`INSERT INTO highlights (kind, series_id, entry_id, series_title, series_kind, made_at, hidden)
-					VALUES ('clip', 1, ?, 'Toudai no Mukou', 'anime', 1, ?)`
-				)
-				.run(entry, o.hidden ?? 0).lastInsertRowid
-		);
-		const copy = o.copy ?? `clips/${id}.mkv`;
-		const still = o.still ?? '';
-		db()
-			.prepare(`UPDATE highlights SET copy_path = ?, still_path = ? WHERE id = ?`)
-			.run(copy, still, id);
-		const bytes = new Uint8Array(o.size ?? SIZE).map((_, i) => (i * 7 + (i >> 8)) & 0xff);
-		for (const rel of [copy, still].filter(Boolean)) {
-			mkdirSync(join(area, rel.split('/')[0]), { recursive: true });
-			writeFileSync(join(area, rel), bytes);
-		}
-		return { id, bytes };
-	}
-	async function get(id: number, file: string, range?: string, query = '') {
-		const url = new URL(`http://t/api/highlights/${id}/${file}${query}`);
-		try {
-			return (await copyRoute({
-				params: { id: String(id), file },
-				cookies: { get: () => undefined },
-				url,
-				request: new Request(url, { headers: range ? { range } : {} })
-			} as never)) as Response;
-		} catch (e) {
-			return e as { status: number; headers?: undefined };
-		}
-	}
-	const body = async (r: Response) => Buffer.from(await r.arrayBuffer());
-	/** Byte for byte, without a 5 MB element-wise diff. */
-	const same = (got: Buffer, want: Uint8Array) => expect(got.equals(want)).toBe(true);
-
 	it('answers a bounded range with its bytes, 206, in every edition', async () => {
 		const { id, bytes } = clipRow();
 		for (const edition of ['self', 'web', 'local'] as const) {
@@ -494,5 +505,162 @@ describe('the copy route', () => {
 		expect(r.headers.get('accept-ranges')).toBeNull();
 		expect(r.headers.get('content-type')).toBe('image/webp');
 		same(await body(r), bytes);
+	});
+});
+
+describe('a tab’s clip’s subtitles', () => {
+	const keepWith = (from: number, to: number, subtitle: string | null) =>
+		clips.keepClip({ entryId: entry, from, to, subtitle }, true);
+	type Listed = { subtitles: { n: number; lang: string; label: string; default: boolean }[] };
+	const listed = async (id: number) =>
+		(
+			(await load({
+				url: new URL(`http://t/highlights?open=${id}`),
+				cookies: { get: () => undefined }
+			} as never)) as unknown as Listed
+		).subtitles;
+
+	it('keeps the subtitle showing at KEEP as its sidecar’s language, or none', async () => {
+		const asked: [number, number, string | null, string | null][] = [
+			[13.3, 21.7, 'EN', 'en'],
+			[23.3, 25.7, 'JA', 'ja'],
+			[27.3, 29.7, 'en', 'en'],
+			[31.3, 33.7, null, null],
+			// A language the episode has no sidecar of is no default.
+			[35.3, 37.7, 'FR', null]
+		];
+		for (const [from, to, subtitle, track] of asked) {
+			const j = await finished(keepWith(from, to, subtitle).id);
+			expect(j.step).toBe('made');
+			expect(row(j.highlightId!).track).toBe(track);
+		}
+	});
+
+	it('serves each sidecar by its place, byte for byte, as WebVTT, and 404s what it has not', async () => {
+		const j = await finished(keepWith(13.3, 21.7, 'EN').id);
+		const id = j.highlightId!;
+		for (const [n, name] of ['en', 'ja', 'en.2'].entries()) {
+			const r = (await get(id, `subtitle-${n}`)) as Response;
+			expect(r.status).toBe(200);
+			expect(r.headers.get('content-type')).toBe('text/vtt; charset=utf-8');
+			expect(r.headers.get('cache-control')).toBe('private, no-cache');
+			same(await body(r), readFileSync(join(area, 'clips', `${id}.${name}.vtt`)));
+		}
+		for (const file of ['subtitle-3', 'subtitle-', 'subtitle-1x', 'subtitle-01', 'subtitles-0'])
+			expect((await get(id, file)).status).toBe(404);
+		// A clip with none, and a hidden one without reveal.
+		expect((await get(clipRow({ size: 10 }).id, 'subtitle-0')).status).toBe(404);
+		db().prepare(`UPDATE highlights SET hidden = 1 WHERE id = ?`).run(id);
+		expect((await get(id, 'subtitle-0')).status).toBe(404);
+	});
+
+	it('serves no sidecar of a page, even one named as a clip’s would be', async () => {
+		const page = Number(
+			db()
+				.prepare(
+					`INSERT INTO highlights (kind, series_id, entry_id, series_title, series_kind, made_at, copy_path)
+					VALUES ('page', 1, ?, 'Toudai no Mukou', 'anime', 1, 'pages/1.webp')`
+				)
+				.run(entry).lastInsertRowid
+		);
+		mkdirSync(join(area, 'pages'), { recursive: true });
+		writeFileSync(join(area, 'pages', '1.webp'), 'x');
+		writeFileSync(join(area, 'pages', '1.en.vtt'), 'WEBVTT\n');
+		writeFileSync(join(area, 'pages', '1.webp.en.vtt'), 'WEBVTT\n');
+		expect((await get(page, 'subtitle-0')).status).toBe(404);
+	});
+
+	it('lists the open clip’s subtitles from its folder, the one showing at KEEP the default', async () => {
+		const en = await finished(keepWith(13.3, 21.7, 'EN').id);
+		expect(await listed(en.highlightId!)).toEqual([
+			{ n: 0, lang: 'en', label: 'EN', default: true },
+			{ n: 1, lang: 'ja', label: 'JA', default: false },
+			{ n: 2, lang: 'en', label: 'EN-2', default: false }
+		]);
+		// The rule, not the first: JA is second in the folder's order.
+		const ja = await finished(keepWith(23.3, 25.7, 'JA').id);
+		expect((await listed(ja.highlightId!)).map((t) => t.default)).toEqual([false, true, false]);
+		// None showing at KEEP, and a clip made before the column was written: no default.
+		const none = await finished(keepWith(27.3, 29.7, null).id);
+		expect((await listed(none.highlightId!)).some((t) => t.default)).toBe(false);
+		expect(await listed(clipRow({ size: 10 }).id)).toEqual([]);
+	});
+
+	it('copies the kept episode’s audio as it is, its default included', async () => {
+		const j = await finished(keepWith(13.3, 21.7, 'EN').id);
+		const tracks = async (path: string) => {
+			const input = new Input({
+				source: new BufferSource(readFileSync(path)),
+				formats: ALL_FORMATS
+			});
+			const out = [];
+			for (const t of await input.getAudioTracks())
+				out.push({ lang: await t.getLanguageCode(), ...(await t.getDisposition()) });
+			input.dispose();
+			return out;
+		};
+		const kept = await tracks(episode);
+		const clip = await tracks(join(area, String(row(j.highlightId!).copy_path)));
+		expect(kept.length).toBeGreaterThan(0);
+		expect(clip).toEqual(kept);
+	});
+
+	it('keeps which of two sounds is the default, the second here, as the episode has it', async () => {
+		// The web suite's episode has one sound, so the default cannot tell a copy from a
+		// rule: an episode of its own with the same sound twice, the second the default.
+		const two = join(folder, 'Two - S01E01.mkv');
+		const input = new Input({
+			source: new BufferSource(readFileSync(episode)),
+			formats: ALL_FORMATS
+		});
+		const video = (await input.getPrimaryVideoTrack())!;
+		const sound = (await input.getPrimaryAudioTrack())!;
+		const output = new Output({ format: new MkvOutputFormat(), target: new BufferTarget() });
+		const v = new EncodedVideoPacketSource(video.codec!);
+		const a = [
+			new EncodedAudioPacketSource(sound.codec!),
+			new EncodedAudioPacketSource(sound.codec!)
+		];
+		output.addVideoTrack(v);
+		output.addAudioTrack(a[0], { languageCode: 'eng', disposition: { default: false } });
+		output.addAudioTrack(a[1], { languageCode: 'jpn', disposition: { default: true } });
+		await output.start();
+		const videoConfig = (await video.getDecoderConfig())!;
+		let first = true;
+		for await (const p of new EncodedPacketSink(video).packets()) {
+			await v.add(p, first ? { decoderConfig: videoConfig } : undefined);
+			first = false;
+		}
+		const soundConfig = (await sound.getDecoderConfig())!;
+		for (const source of a) {
+			let first = true;
+			for await (const p of new EncodedPacketSink(sound).packets()) {
+				await source.add(p, first ? { decoderConfig: soundConfig } : undefined);
+				first = false;
+			}
+		}
+		await output.finalize();
+		input.dispose();
+		writeFileSync(two, new Uint8Array((output.target as BufferTarget).buffer!));
+		try {
+			on.file = two;
+			const j = await finished(keepWith(13.3, 21.7, null).id);
+			expect(j.step).toBe('made');
+			const of = async (path: string) => {
+				const i = new Input({ source: new BufferSource(readFileSync(path)), formats: ALL_FORMATS });
+				const out = [];
+				for (const t of await i.getAudioTracks())
+					out.push([await t.getLanguageCode(), (await t.getDisposition()).default]);
+				i.dispose();
+				return out;
+			};
+			expect(await of(two)).toEqual([
+				['eng', false],
+				['jpn', true]
+			]);
+			expect(await of(join(area, String(row(j.highlightId!).copy_path)))).toEqual(await of(two));
+		} finally {
+			rmSync(two, { force: true });
+		}
 	});
 });

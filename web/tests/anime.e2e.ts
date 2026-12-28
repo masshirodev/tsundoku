@@ -642,7 +642,6 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 			},
 			(await video.getAttribute('src'))!
 		);
-		console.log(`clip copy: ${ranges.size} bytes; the <video> asked: ${played.join(', ')}`);
 		expect(ranges).toEqual({
 			size: ranges.size,
 			part: [206, `bytes 100-199/${ranges.size}`],
@@ -663,6 +662,50 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		await expect
 			.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
 			.toBeGreaterThan(5.3);
+
+		// Its subtitles play with it: the kept sidecar is the <video>'s one track,
+		// served beside the copy and cut to the clip (Line 2 runs 10 to 19.9 s in the
+		// episode, so 0 to 7.893 in a clip from 12.007 to 20).
+		const track = await video.evaluate((v: HTMLVideoElement) => {
+			const t = v.textTracks[0];
+			return {
+				count: v.textTracks.length,
+				language: t?.language,
+				label: t?.label,
+				mode: t?.mode,
+				isDefault: v.querySelector('track')?.default
+			};
+		});
+		// EN showed at KEEP, so it is the default, and shows here too.
+		expect(track).toEqual({
+			count: 1,
+			language: 'en',
+			label: 'EN',
+			mode: 'showing',
+			isDefault: true
+		});
+		const cues = await video.evaluate(async (v: HTMLVideoElement) => {
+			const t = v.textTracks[0];
+			const el = v.querySelector('track')!;
+			// Loaded, or failed: a track that never came has no cues to read.
+			if (el.readyState < 2)
+				await new Promise((done) => {
+					el.addEventListener('load', done, { once: true });
+					el.addEventListener('error', done, { once: true });
+				});
+			v.pause();
+			const seeked = new Promise((done) => v.addEventListener('seeked', done, { once: true }));
+			v.currentTime = 3;
+			await seeked;
+			return {
+				all: [...(t.cues ?? [])].map((c) => [(c as VTTCue).text, c.startTime, c.endTime]),
+				active: [...(t.activeCues ?? [])].map((c) => (c as VTTCue).text)
+			};
+		});
+		expect(cues.all.map(([text]) => text)).toEqual(['Line 2']);
+		expect(cues.all[0][1]).toBe(0);
+		expect(Number(cues.all[0][2])).toBeCloseTo(20 - 12.007 - 0.1, 2);
+		expect(cues.active).toEqual(['Line 2']);
 
 		// SAVE CLIP hands the MKV over; its length, read from the file, is from the key frame.
 		const saved = page.waitForEvent('download');

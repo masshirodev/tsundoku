@@ -4,6 +4,7 @@ import { getDb } from '$lib/server/db';
 import { isRevealed } from '$lib/server/prefs';
 import { edition, runsFfmpeg } from '$lib/server/edition';
 import {
+	clipSubtitles,
 	deleteHighlight,
 	diskUse,
 	getHighlight,
@@ -77,6 +78,8 @@ export const load: PageServerLoad = async ({ url, cookies }) => {
 				? (seriesList.find((s) => s.id === filter.series)?.title ?? null)
 				: null,
 		open: open ? { ...open, of } : null,
+		// The open clip's subtitles, from its folder: only the open item's is read.
+		subtitles: open ? clipSubtitles(open) : [],
 		disk: diskUse(reveal),
 		// SAVE CLIP's MP4 is ffmpeg's (doc/HIGHLIGHTS.md, "The MP4").
 		mp4: runsFfmpeg(edition()),

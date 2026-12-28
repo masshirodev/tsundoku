@@ -1,9 +1,9 @@
 import { error } from '@sveltejs/kit';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import type { RequestHandler } from './$types';
 import { isRevealed } from '$lib/server/prefs';
-import { copyFile, getHighlight } from '$lib/server/highlights';
+import { copyFile, getHighlight, sidecarFiles } from '$lib/server/highlights';
 import { copyName } from '$lib/library/highlights';
 import { extname } from '$lib/server/fspath';
 import { edition } from '$lib/server/edition';
@@ -26,6 +26,12 @@ import { byteRange } from '$lib/cache/policy';
  * answered a slice at a time (`SLICE`), with the file's true length: the
  * browser asks again from where the slice ended. A page's image and a still
  * are small and never seeked: they answer whole, as before.
+ *
+ * `subtitle-<n>` is a tab's clip's nth subtitle sidecar, in the order kept
+ * (`sidecarFiles`), as WebVTT for `/highlights`' `<track>`s: found by the
+ * copy's name, beside it, so a clip made before they were served and one a
+ * library file brought in have theirs too. It is served here, under the same
+ * hidden rule and cache line as the copy, rather than by a route of its own.
  */
 
 const TYPES: Record<string, string> = {
@@ -50,12 +56,30 @@ const SLICE = 2 * 1024 * 1024;
 /** Only a clip's MKV is played and seeked by a `<video>`. */
 const RANGED = new Set(['.mkv']);
 
+/** `subtitle-0` to `subtitle-31`, with no leading zero: one address per sidecar. */
+const SUBTITLE = /^subtitle-(0|[1-9]\d?)$/;
+
 export const GET: RequestHandler = async ({ params, cookies, url, request }) => {
 	const id = Number(params.id);
 	if (!Number.isInteger(id) || id <= 0) error(404, 'not found');
-	if (params.file !== 'copy' && params.file !== 'still') error(404, 'not found');
+	const subtitle = SUBTITLE.exec(params.file);
+	if (params.file !== 'copy' && params.file !== 'still' && !subtitle) error(404, 'not found');
 	const h = getHighlight(id, isRevealed(cookies));
 	if (!h) error(404, 'not found');
+	if (subtitle) {
+		const n = Number(subtitle[1]);
+		const file = h.kind === 'clip' && n < 32 ? sidecarFiles(copyFile(h.copyPath))[n] : undefined;
+		if (!file) error(404, 'no subtitle');
+		let vtt: string;
+		try {
+			vtt = readFileSync(file.path, 'utf8');
+		} catch {
+			error(404, 'no subtitle');
+		}
+		return new Response(vtt, {
+			headers: { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'private, no-cache' }
+		});
+	}
 	const path = copyFile(params.file === 'copy' ? h.copyPath : h.stillPath);
 	if (!path || !existsSync(path)) error(404, 'no copy');
 	const ext = extname(path).toLowerCase();

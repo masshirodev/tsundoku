@@ -5,6 +5,7 @@ import { highlightsArea } from './data-dirs.ts';
 import { isUnder } from './paths.ts';
 import { dirname, join } from './fspath.ts';
 import { sidecarsOf } from '../library/anime-files.ts';
+import { langCode } from '../library/streams.ts';
 import { COLOURS, isLost, type Colour, type Highlight } from '../library/highlights.ts';
 
 /**
@@ -265,6 +266,90 @@ export function copyFile(relative: string, area = highlightsArea()): string {
 }
 
 /**
+ * A clip's copy's subtitle sidecars among [names], its folder's: a tab's clip
+ * keeps its subtitles beside its copy, named from it (`subtitleSidecar`, the
+ * clip lane's `writeRow`), so they are found by that name and nothing else,
+ * in the order they were kept (`sidecarsOf`: by number, then by language).
+ * Only a clip's MKV has any. [names] is the folder's listing, or a `Folder` of
+ * it for a caller that asks of many copies with one listing.
+ */
+export function clipSidecars(
+	copy: string,
+	names: readonly string[] | Folder
+): { name: string; lang: string }[] {
+	if (!/\.mkv$/i.test(copy)) return [];
+	const stem = (copy.split('/').pop() ?? copy).replace(/\.mkv$/i, '');
+	const among = names instanceof Map ? (names.get(firstPart(stem)) ?? []) : names;
+	return sidecarsOf(copy, [...among]);
+}
+
+/** A folder's names by what comes before their first dot: where a copy's sidecars are among them. */
+export type Folder = ReadonlyMap<string, readonly string[]>;
+const firstPart = (name: string) => name.split('.')[0];
+export function folderOf(names: Iterable<string>): Folder {
+	const out = new Map<string, string[]>();
+	for (const name of names) {
+		const key = firstPart(name);
+		const list = out.get(key);
+		if (list) list.push(name);
+		else out.set(key, [name]);
+	}
+	return out;
+}
+
+/** The sidecars beside a clip's copy on disk, as files, in the order kept; none when its folder won't read. */
+export function sidecarFiles(copy: string): { path: string; lang: string }[] {
+	if (!copy) return [];
+	let names: string[];
+	try {
+		names = readdirSync(dirname(copy));
+	} catch {
+		return [];
+	}
+	return clipSidecars(copy, names).map((s) => ({
+		path: join(dirname(copy), s.name),
+		lang: s.lang
+	}));
+}
+
+/**
+ * A subtitle's label as /highlights prints tracks: the language's code as the
+ * player names it (`langCode`: `en` and `English` are EN), `EN-2` for a second.
+ */
+export function subtitleLabels(langs: readonly string[]): string[] {
+	const seen = new Map<string, number>();
+	return langs.map((lang) => {
+		const code = langCode(lang);
+		const k = (seen.get(code) ?? 0) + 1;
+		seen.set(code, k);
+		return k > 1 ? `${code}-${k}` : code;
+	});
+}
+
+/**
+ * The open clip's subtitles for `/highlights`' `<track>`s, read from its folder,
+ * never from a column, so a clip made before they were listed and one a
+ * library file brought in play theirs too. `lang` is the code a `<track>`'s
+ * `srclang` takes. The default is the first of the language that showed at
+ * KEEP (`track`, the sidecar's own language); a clip with none stored has none.
+ */
+export function clipSubtitles(
+	h: Pick<Highlight, 'kind' | 'copyPath' | 'track'>
+): { n: number; lang: string; label: string; default: boolean }[] {
+	if (h.kind !== 'clip') return [];
+	const files = sidecarFiles(copyFile(h.copyPath));
+	const labels = subtitleLabels(files.map((f) => f.lang));
+	const shown = h.track?.toLowerCase() ?? null;
+	const at = shown === null ? -1 : files.findIndex((f) => f.lang.toLowerCase() === shown);
+	return files.map((f, n) => ({
+		n,
+		lang: langCode(f.lang).toLowerCase(),
+		label: labels[n],
+		default: n === at
+	}));
+}
+
+/**
  * The rows, gone, in the caller's transaction (or its own); their copies'
  * files (a clip's subtitle sidecars with it) are returned for `unlinkCopies`, which the caller runs only once that
  * transaction has committed. Unlinking inside it would lose the copy of a row
@@ -279,20 +364,21 @@ export function removeHighlightRows(
 	const area = highlightsArea();
 	const get = db.prepare(`SELECT copy_path, still_path FROM highlights WHERE id = ?`);
 	const del = db.prepare(`DELETE FROM highlights WHERE id = ?`);
-	// A tab's clip keeps its subtitles beside its copy, named from it (`subtitleSidecar`).
-	const folders = new Map<string, string[]>();
+	// A tab's clip keeps its subtitles beside its copy, named from it (`clipSidecars`):
+	// each folder read once for every row.
+	const folders = new Map<string, Folder>();
 	const beside = (copy: string) => {
 		const dir = dirname(copy);
 		let names = folders.get(dir);
 		if (!names) {
 			try {
-				names = readdirSync(dir);
+				names = folderOf(readdirSync(dir));
 			} catch {
-				names = [];
+				names = folderOf([]);
 			}
 			folders.set(dir, names);
 		}
-		return sidecarsOf(copy, names).map((s) => join(dir, s.name));
+		return clipSidecars(copy, names).map((s) => join(dir, s.name));
 	};
 	db.transaction(() => {
 		for (const id of ids) {
@@ -303,7 +389,7 @@ export function removeHighlightRows(
 				if (abs) out.files.push(abs);
 			}
 			const copy = copyFile(r.copy_path, area);
-			if (copy.endsWith('.mkv')) out.files.push(...beside(copy));
+			if (copy) out.files.push(...beside(copy));
 			out.gone += del.run(id).changes;
 		}
 	}).immediate();
