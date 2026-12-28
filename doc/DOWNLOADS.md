@@ -465,7 +465,14 @@ start, while a screen listens and after every press. It takes the shell's
 guard and stop, and its failures land in `settleTry`, but no pass every 3 s.
 
 **A download's page in a tab has a time limit**, 180 s from the ask to its
-last byte (`PAGE_WAIT_MS`, `worker.ts`), after which it is the source's try. One
+last byte (`PAGE_WAIT_MS`, `worker.ts`), after which it is the source's try,
+unless the engine was marked down (`engineDownSince`, `engine/client.ts`) at any
+time since the page was asked: then it is a wait with no try, as any `down` is,
+even if the engine answered again before the limit (a restarted engine lost
+the call). A mark already standing when the page was asked is not the page's:
+it stays until some later call answers, which may be hours, and an engine down
+at the ask refuses the page at once anyway. The mark is looked at every second
+of the wait, so one set and cleared in less than that may be missed. One
 limit on the whole, not on a quiet spell: the port answers a call whole or not
 at all (`web/engine-port.js`), and a download's call waits behind every
 reader's page and up to twelve pictures or slices (`web/engine-queue.js`).
@@ -474,6 +481,25 @@ starting engine fails as not answering, with no try. A page given up is not
 taken out of the engine's line, since neither the port nor the line reads a
 signal: it is fetched when its turn comes and its answer dropped, one turn of
 the line the lane loses behind its next try.
+
+The 180 s was measured against the stand-in engine of
+`web/tests/downloads.e2e.ts`' world (behind the real `web/engine-queue.js`),
+not a real engine on a real source: 12 download pages of about 2 MB each, timed
+from the tab's ask to the answer while a reader kept two (or four) asks of its
+own pages in flight. With the stand-in answering at once the worst was 0.44 s;
+with every page taking it 1 s the worst was 28.7 s and the median 27.6 s,
+alike in Chromium (three runs) and Firefox. A tab keeps two download asks in
+flight and each is passed by up to twelve pictures, so the worst is about 28
+pages of the engine's own time however hard the reader pulls, and the limit
+holds while the engine takes up to about 6 s a page. A real engine's page
+time on a real source is not measured here. Measured on 2026-12-27 and 28, on
+the commit after `86ec2d8c` (the down mark above), by a temporary case in
+`web/tests/downloads.e2e.ts`, not kept, that wraps the tab's `__engineCall`
+binding to time each call by its download mark, delays every `/image/` call of
+the stand-in by `MEASURE_DELAY` ms, and keeps `MEASURE_READERS` reader fetches
+in flight: `MEASURE_DELAY=1000 MEASURE_READERS=2 npx playwright test -c
+playwright.web.config.ts web/tests/downloads.e2e.ts -g MEASURE --project=chromium
+--workers=1 --repeat-each=3`.
 
 #### What a stopped process left
 
@@ -505,6 +531,28 @@ naming the file and its writer, and the sweep goes on to the next; should the
 sweep itself fail, `init` logs `[downloads] the start-up sweep failed` and
 starts the fills and the keep lane all the same. What it leaves, the next start
 takes once it can.
+
+**An episode whose queue row goes takes its `.partial` itself.** The sweep
+looks for an episode's only beside one still queued, and on a computer leaves
+a fresh one with no pid for the next start. So a process stopped mid-episode,
+started again within the hour, and the episode then taken out of the queue
+would leave it where no start looks again. DEQUEUE (`dequeue`,
+`engine/queue.ts`), a series' removal (`removeSeries`, through `Leftovers`
+and `dropLeftovers`, after the commit, for every path in doc/DELETING.md's
+"One way out" that drops its files) and DELETE of one episode (`deleteBook`)
+each remove that episode's `<episode path>.partial` at once (and the
+`<episode path>.body.partial` a keep with no ffmpeg writes first, in a tab and
+on THIS PHONE, `media/keep.ts`), in every folder
+of its series (`episodePartials`, `partials.ts`, which reads the folders as
+the sweep does and never calls the writer's `episodePlace`, which may claim
+one). The hour does not apply there: only a row that is not `downloading` is
+taken, and after `recover` at start-up no row is downloading until a lane
+takes it, so nobody is writing that file. A downloading row's is its lane's,
+and DEQUEUE leaves the row too. Both of the writer's names are tried in each
+folder, a film's and a season's episode's, so a kind changed since the file
+was begun still finds it; a name no file has costs an unlink of nothing. In a
+tab and on THIS PHONE the start-up sweep takes every `.partial` anyway, so
+there this only frees the room before the next start.
 
 It walks the writers' folders only, never the library, which may be a NAS of a
 hundred thousand files, or OPFS, where a walk costs, and in them it stats only

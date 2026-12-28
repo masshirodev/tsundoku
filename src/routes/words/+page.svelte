@@ -40,7 +40,11 @@
 		current === null ? data.words : data.words.filter((w) => w.series.id === current)
 	);
 
-	/** Approved and not yet in Kumiko: they stay marked, for RETRY. */
+	/**
+	 * Approved and not yet in Kumiko: they stay marked, for RETRY. A word Kumiko
+	 * refused is not `pending` (mining.ts): it comes unmarked, since no pass
+	 * sends it until its ✓ is pressed again.
+	 */
 	const kept = $derived(data.words.filter((w) => w.pending));
 	const markOf = (lemma: string, pending: boolean): Mark | null =>
 		marks.get(lemma) ?? (pending ? 'approve' : null);
@@ -85,6 +89,20 @@
 
 	/** What the last SEND came to: a band above the list. */
 	const result = $derived(form && 'sent' in form ? form : null);
+	/**
+	 * A refusal band's dim part. THE REST WENT only when every word not
+	 * refused went: `failed` also counts the words a stopped pass never asked
+	 * and a note that came back with no id, and with nothing sent there is no
+	 * rest.
+	 */
+	const refusedNote = $derived(
+		[
+			kept.length ? say.words_kept({ count: kept.length, n: num(kept.length) }) : '',
+			result && result.sent > 0 && result.failed === result.refused ? say.words_rest_went() : ''
+		]
+			.filter(Boolean)
+			.join(' · ')
+	);
 </script>
 
 <svelte:head><title>{say.words_doc_title()}</title></svelte:head>
@@ -107,6 +125,12 @@
 					>{say.words_set_up()}</a
 				></span
 			>
+		</div>
+	{:else if result && result.refused > 0}
+		<!-- Kumiko answered and would not take some: not Kumiko down. -->
+		<div class="band">
+			<span>{say.words_kumiko_refused({ count: result.refused, n: num(result.refused) })}</span
+			>{#if refusedNote}<span class="dim">{refusedNote}</span>{/if}
 		</div>
 	{:else if kept.length > 0 || (result && result.failed > 0)}
 		<div class="band">
@@ -175,6 +199,12 @@
 						</div>
 						<div class="src">
 							{#if w.series.hidden}<span class="hidden">{say.words_hidden()}</span>{/if}
+							{#if w.refused}<span class="refused"
+									><span class="why long">{say.words_kumiko_refused_it()}</span><span
+										class="why short">{say.words_kumiko_refused_short()}</span
+									><span class="code"><span class="sep">&nbsp;·</span> {w.refused.error}</span
+									></span
+								>{/if}
 							<span class="where"
 								>{w.series.title.toUpperCase()}{w.where ? ` · ${w.where}` : ''} · ×{num(
 									w.lookups
@@ -415,7 +445,35 @@
 		font: 500 11px var(--font-mono);
 		letter-spacing: 0.06em;
 	}
+	/* Inverted, never magenta: that is reveal's (HIDDEN). On the .src line, so
+	   the row keeps its height; it takes the line before the series does, and
+	   when even that is too narrow (a phone, HIDDEN beside it) its words give
+	   way and the answer's status stays whole. */
+	.refused {
+		display: flex;
+		min-width: 0;
+		padding: 2px 5px;
+		background: var(--surface-inverse);
+		color: var(--text-inverse);
+		font: 500 11px var(--font-mono);
+		letter-spacing: 0.06em;
+		white-space: nowrap;
+	}
+	.refused .why {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.refused .short {
+		display: none;
+	}
+	.refused .code {
+		flex-shrink: 0;
+		white-space: pre;
+	}
+	/* What the badges leave: on a phone's narrow line they come first. */
 	.where {
+		flex: 1 1 0;
 		min-width: 0;
 		font: 400 12px var(--font-mono);
 		letter-spacing: 0.04em;
@@ -510,6 +568,14 @@
 		}
 		.mark {
 			width: 56px;
+		}
+		/* The phone's short words: the long ones run into ✕ on a 360-412 px line. */
+		.refused .long,
+		.refused .sep {
+			display: none;
+		}
+		.refused .short {
+			display: block;
 		}
 	}
 </style>

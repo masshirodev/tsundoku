@@ -2357,6 +2357,17 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		const has = conn.prepare(`SELECT name FROM pragma_table_info('dupe_decisions')`);
 		if (!has.pluck().all().includes('batch'))
 			conn.exec(`ALTER TABLE dupe_decisions ADD COLUMN batch INTEGER`);
+	},
+
+	// Migration 104: a word Kumiko refused (doc/JAPANESE.md, "Kumiko"): when, in
+	// `failed_at`, and with what answer, in `error` (the answer's status), so no
+	// pass asks it again until the reader decides on it again; null is a word
+	// nothing refused. No row moves: a word refused before this is asked once
+	// more, then remembered. Run again, it changes nothing.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('mined')`).pluck().all();
+		if (!has.includes('failed_at')) conn.exec(`ALTER TABLE mined ADD COLUMN failed_at INTEGER`);
+		if (!has.includes('error')) conn.exec(`ALTER TABLE mined ADD COLUMN error TEXT`);
 	}
 ];
 

@@ -105,6 +105,10 @@ writes the rows. Two readers that are easy to miss: the player
 source (`entryOrigin`) for its opener and its NEEDS A CHECK line, while a
 browsing record's preview stays the series' own key; and a delete buries
 every season's key with the series' (doc/DELETING.md §3).
+BROWSE's per-source counts (`sourceUse`, kept a minute) count a show once at
+each source its seasons come from, so every season move (a merge, ADD TO A
+SHOW, SEASONS · EDIT's ✕, their UNDOs and UNGROUP) has them asked again at
+once (`forgetSourceUse`, `seasonsMoved` in `books.ts`).
 
 ## Grouping seasons into one show
 

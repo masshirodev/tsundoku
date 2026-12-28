@@ -31,6 +31,6 @@ export const actions: Actions = {
 		const form = await request.formData();
 		return decide({ approve: lemmas(form.get('approve')), reject: lemmas(form.get('reject')) });
 	},
-	/** RETRY SEND: the approved Kumiko didn't take, again. */
+	/** RETRY SEND: the approved Kumiko didn't answer for, again (not those it refused). */
 	retry: async () => ({ ...(await flushPending()), rejected: 0 })
 };

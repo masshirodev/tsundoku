@@ -5,6 +5,7 @@ import { coverDir } from './covers.ts';
 import { picturePath } from './anime/pictures.ts';
 import { spritePath } from './anime/sprites.ts';
 import { removeHighlightRows, unlinkCopies } from './highlights.ts';
+import { dropPartials, episodePartials, type EpisodePartial } from './partials.ts';
 import { bury, scopesOf } from './tombstones.ts';
 import { readFacts } from './series-edit.ts';
 import { readChoice } from './series-covers.ts';
@@ -182,13 +183,20 @@ export type Leftovers = {
 	copies: string[];
 	/** How many highlight rows went with it, for the caller's count; their copies are `copies`. */
 	highlights: number;
+	/**
+	 * The `.partial` a stopped process may have left of each episode that was
+	 * waiting in the queue (`waitingPartials`), with its entry, so one goes
+	 * only while no row has that id, as the cover-folder files do.
+	 */
+	partials: EpisodePartial[];
 };
 
 export const noLeftovers = (): Leftovers => ({
 	series: [],
 	entries: [],
 	copies: [],
-	highlights: 0
+	highlights: 0,
+	partials: []
 });
 
 export function addLeftovers(into: Leftovers, more: Leftovers): Leftovers {
@@ -196,7 +204,32 @@ export function addLeftovers(into: Leftovers, more: Leftovers): Leftovers {
 	into.entries.push(...more.entries);
 	into.copies.push(...more.copies);
 	into.highlights += more.highlights;
+	into.partials.push(...more.partials);
 	return into;
+}
+
+/**
+ * The `.partial`s of series [seriesId]'s episodes waiting in the queue (of
+ * [entryId] alone, when given), read before their rows go. The start-up sweep
+ * looks for one only beside a queued episode, so once the row is gone none
+ * would look again (doc/DOWNLOADS.md, "What a stopped process left"). A
+ * `downloading` row's is its lane's, which may be writing it; after `recover`
+ * no row is downloading until a lane takes it, so the rest are nobody's.
+ */
+export function waitingPartials(
+	db: Database.Database,
+	seriesId: number,
+	entryId: number | null = null
+): EpisodePartial[] {
+	const waiting = (
+		db
+			.prepare(
+				`SELECT q.entry_id AS id FROM download_queue q JOIN entries e ON e.id = q.entry_id
+				WHERE e.series_id = ? AND q.state != 'downloading' AND (? IS NULL OR e.id = ?)`
+			)
+			.all(seriesId, entryId, entryId) as { id: number }[]
+	).map((r) => r.id);
+	return episodePartials(waiting, db);
 }
 
 export type RemoveOptions = {
@@ -290,6 +323,7 @@ export function removeSeries(
 	const entries = (
 		db.prepare(`SELECT id FROM entries WHERE series_id = ?`).all(id) as { id: number }[]
 	).map((e) => e.id);
+	const partials = opts.files !== false ? waitingPartials(db, id) : [];
 	db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
 	if (opts.highlights?.length) {
 		const { gone, files } = removeHighlightRows(opts.highlights, db);
@@ -299,6 +333,7 @@ export function removeSeries(
 	if (opts.files !== false) {
 		out.series.push(id);
 		out.entries.push(...entries);
+		out.partials.push(...partials);
 	}
 	return out;
 }
@@ -338,6 +373,7 @@ export function dropLeftovers(db: Database.Database, left: Leftovers): void {
 		}
 	};
 	for (const id of left.series) if (!seriesThere.get(id)) gone(join(coverDir(), `${id}.webp`));
+	dropPartials(left.partials.filter((p) => !entryThere.get(p.entry)));
 	const entries = left.entries.filter((id) => !entryThere.get(id));
 	if (entries.length === 0) return;
 	for (const id of entries) for (const f of entryFiles(id)) gone(f);
@@ -360,7 +396,8 @@ export function dropLeftovers(db: Database.Database, left: Leftovers): void {
  * rollback still keeps the files.
  */
 export function dropLeftoversLater(db: Database.Database, left: Leftovers): void {
-	if (left.series.length + left.entries.length + left.copies.length === 0) return;
+	if (left.series.length + left.entries.length + left.copies.length + left.partials.length === 0)
+		return;
 	setImmediate(() => {
 		try {
 			dropLeftovers(db, left);

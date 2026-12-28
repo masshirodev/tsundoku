@@ -370,6 +370,12 @@ describe('sending to Kumiko, word by word', () => {
 		);
 	const status = (lemma: string) =>
 		db.prepare(`SELECT status FROM mined WHERE lemma = ?`).pluck().get(lemma);
+	/** What a word's row remembers of a refusal: when, and Kumiko's answer. */
+	const refusal = (lemma: string) =>
+		db.prepare(`SELECT failed_at, error FROM mined WHERE lemma = ?`).get(lemma);
+	const none = { failed_at: null, error: null };
+	const postsOf = (k: { posts: { front: string }[] }, front: string) =>
+		k.posts.filter((p) => p.front === front).length;
 
 	beforeEach(() => {
 		db.prepare(`DELETE FROM mined`).run();
@@ -400,22 +406,143 @@ describe('sending to Kumiko, word by word', () => {
 		);
 	});
 
-	it('sets a word Kumiko refuses aside, and sends the rest', async () => {
+	it('sets a word Kumiko refuses aside and remembers it, sends the rest, and no later pass asks it again', async () => {
 		approve('一', '二', '三');
 		const k = kumiko((front) => (front === '一' ? 400 : 'note'));
-		expect(await mining.flushPending(k.fetcher)).toEqual({
+		expect(await mining.flushPending(k.fetcher, 5_000)).toEqual({
 			sent: 2,
 			failed: 1,
 			refused: 1,
 			setUp: true
 		});
 		expect([status('一'), status('二'), status('三')]).toEqual(['pending', 'sent', 'sent']);
-		// An answer with no note id keeps its word too, and the pass goes on.
+		// When, at the pass's own clock, and the answer's status.
+		expect(refusal('一')).toEqual({ failed_at: 5_000, error: '400' });
+		expect([refusal('二'), refusal('三')]).toEqual([none, none]);
+		// RETRY asks nothing: the refused word is not in its count either.
+		expect(await mining.flushPending(k.fetcher, 6_000)).toEqual({
+			sent: 0,
+			failed: 0,
+			refused: 0,
+			setUp: true
+		});
+		// Nor does another word's SEND.
+		expect(await mining.decide({ approve: ['四'], reject: [], now: 7_000 }, k.fetcher)).toEqual({
+			sent: 1,
+			failed: 0,
+			refused: 0,
+			rejected: 0,
+			setUp: true
+		});
+		expect(k.posts.map((p) => p.front)).toEqual(['一', '二', '三', '四']);
+		expect(refusal('一')).toEqual({ failed_at: 5_000, error: '400' });
+		// An answer with no note id keeps its word too, and the pass goes on; it
+		// is not remembered, so the next pass asks it again.
 		db.prepare(`DELETE FROM mined`).run();
 		approve('四', '五');
 		const quiet = kumiko((front) => (front === '四' ? 'no-id' : 'note'));
 		expect(await mining.flushPending(quiet.fetcher)).toMatchObject({ sent: 1, failed: 1 });
 		expect([status('四'), status('五')]).toEqual(['pending', 'sent']);
+		expect(refusal('四')).toEqual(none);
+		expect(await mining.flushPending(quiet.fetcher)).toMatchObject({ sent: 0, failed: 1 });
+		expect(postsOf(quiet, '四')).toBe(2);
+	});
+
+	it('names a refused word in the candidates, not as pending; a word Kumiko did not answer for stays pending', async () => {
+		look(visible, '花火', '花火', day + 5_000_000);
+		look(visible, '夕立', '夕立', day + 5_000_001);
+		approve('花火', '夕立');
+		// The first refused, then Kumiko goes quiet for the second.
+		const k = kumiko((front) => (front === '花火' ? 422 : 'down'));
+		expect(await mining.flushPending(k.fetcher, 8_000)).toEqual({
+			sent: 0,
+			failed: 2,
+			refused: 1,
+			setUp: true
+		});
+		const shown = mining.candidates(false);
+		const of = (lemma: string) => {
+			const c = shown.find((w) => w.lemma === lemma);
+			return c && { pending: c.pending, refused: c.refused };
+		};
+		expect(of('花火')).toEqual({ pending: false, refused: { at: 8_000, error: '422' } });
+		expect(of('夕立')).toEqual({ pending: true, refused: null });
+	});
+
+	it('clears a refusal when the reader marks the word again: a ✓ sends it in that pass, a ✕ rejects it', async () => {
+		approve('一', '二');
+		const k = kumiko((_front, n) => (n === 1 ? 400 : 'note'));
+		expect(await mining.flushPending(k.fetcher, 5_000)).toMatchObject({ refused: 2 });
+		expect(await mining.decide({ approve: ['一'], reject: ['二'], now: 6_000 }, k.fetcher)).toEqual(
+			{ sent: 1, failed: 0, refused: 0, rejected: 1, setUp: true }
+		);
+		expect(
+			db.prepare(`SELECT status, note_id, failed_at, error FROM mined WHERE lemma = '一'`).get()
+		).toEqual({
+			status: 'sent',
+			note_id: 'note-1',
+			failed_at: null,
+			error: null
+		});
+		expect(status('二')).toBe('rejected');
+		expect(refusal('二')).toEqual(none);
+		// The ✕ holds: no pass asks a rejected word.
+		await mining.flushPending(k.fetcher, 7_000);
+		expect([postsOf(k, '一'), postsOf(k, '二')]).toEqual([2, 1]);
+	});
+
+	it('does not mark a word refused when a ✓ or ✕ was given on it while its POST was out', async () => {
+		approve('一', '二');
+		const again: Promise<unknown>[] = [];
+		const k = kumiko((front, n) => {
+			// The reader's newer word lands while the refused POST is out: the real
+			// writer, decide(). A ✓ again on 一, a ✕ on 二.
+			if (n === 1 && front === '一')
+				again.push(mining.decide({ approve: ['一'], reject: [], now: 9_000 }, k.fetcher));
+			if (n === 1 && front === '二')
+				again.push(mining.decide({ approve: [], reject: ['二'], now: 9_001 }, k.fetcher));
+			return n === 1 ? 400 : 'note';
+		});
+		expect(await mining.flushPending(k.fetcher, 8_000)).toEqual({
+			sent: 0,
+			failed: 2,
+			refused: 2,
+			setUp: true
+		});
+		await Promise.all(again);
+		// The ✓ given again stood, so its own pass sent the word; the ✕ stood.
+		expect(
+			db.prepare(`SELECT status, failed_at, error FROM mined WHERE lemma = '一'`).get()
+		).toEqual({
+			status: 'sent',
+			...none
+		});
+		expect(
+			db.prepare(`SELECT status, failed_at, error FROM mined WHERE lemma = '二'`).get()
+		).toEqual({
+			status: 'rejected',
+			...none
+		});
+		expect([postsOf(k, '一'), postsOf(k, '二')]).toEqual([2, 1]);
+	});
+
+	it('remembers nothing when Kumiko is not set up', async () => {
+		approve('一');
+		const token = process.env.KUMIKO_TOKEN;
+		delete process.env.KUMIKO_TOKEN;
+		try {
+			const k = kumiko(() => 400);
+			expect(await mining.flushPending(k.fetcher, 5_000)).toEqual({
+				sent: 0,
+				failed: 1,
+				refused: 0,
+				setUp: false
+			});
+			expect(k.posts).toHaveLength(0);
+			expect([status('一'), refusal('一')]).toEqual(['pending', none]);
+		} finally {
+			process.env.KUMIKO_TOKEN = token;
+		}
 	});
 
 	it('stops the pass when Kumiko is down for every word: a 5xx, the token, the rate, no answer', async () => {
@@ -430,6 +557,12 @@ describe('sending to Kumiko, word by word', () => {
 				setUp: true
 			});
 			expect(k.posts, String(down)).toHaveLength(1);
+			// Kumiko down is not a refusal: nothing is remembered, and RETRY asks again.
+			expect([refusal('一'), refusal('二'), refusal('三')], String(down)).toEqual([
+				none,
+				none,
+				none
+			]);
 		}
 	});
 

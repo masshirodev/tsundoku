@@ -39,6 +39,9 @@ const { getDb } = await import('$lib/server/db');
 const { ensureRoot } = await import('$lib/server/import/write');
 const partials = await import('$lib/server/partials');
 const { settleDownloaded } = await import('$lib/server/downloaded');
+const queue = await import('$lib/server/engine/queue');
+const rs = await import('$lib/server/remove-series');
+const { deleteBook } = await import('$lib/server/delete');
 
 const NOW = Date.now();
 const HOUR = 60 * 60 * 1000;
@@ -264,5 +267,154 @@ describe('the phone’s order', () => {
 		expect(existsSync(downloads)).toBe(false);
 		// The app's own copy in the making is never this sweep's.
 		expect(existsSync(cbz)).toBe(true);
+	});
+});
+
+/**
+ * An episode whose queue row goes before the next start (DEQUEUE, a series'
+ * removal, DELETE of the episode) takes its `.partial` itself: the sweep looks
+ * only beside a queued episode, and on a computer leaves a fresh one with no
+ * pid for a start that would no longer look there. The names are written out
+ * here, not built with the writer's helpers, so a wrong name cannot pass.
+ */
+describe('an episode taken out of the queue', () => {
+	/** A video series and its folder (and a season's), as the episode lane records them. */
+	function videoSeries(kind: string, folder: string, season?: string): number {
+		const db = getDb();
+		const root = ensureRoot(db, 'Video', join(lib, folder.split('/')[0]), false);
+		const id = db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (?, ?, ?, 1, ?)`
+			)
+			.run(root, folder, kind, `aniyomi:1:/${folder}`).lastInsertRowid as number;
+		db.prepare(`INSERT INTO anime_series (series_id, folder) VALUES (?, ?)`).run(id, folder);
+		if (season)
+			db.prepare(
+				`INSERT INTO series_season_facts (series_id, season, folder) VALUES (?, 2, ?)`
+			).run(id, season);
+		return id;
+	}
+	/** Episode [n] of season 2 in the queue, in [state]; answers its entry. */
+	function queued(
+		seriesId: number,
+		n: number,
+		state: 'queued' | 'downloading' | 'failed' = 'queued',
+		title = `Part ${n}`
+	): number {
+		const db = getDb();
+		const entry = db
+			.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, season, episode_number, title, source_url)
+				VALUES (?, ?, ?, 1, 2, ?, ?, ?)`
+			)
+			.run(seriesId, n, `E${n}`, n, title, `/e${n}`).lastInsertRowid as number;
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, state, queued_at)
+			VALUES (?, ?, ?, ?, 1)`
+		).run(entry, seriesId, n, state);
+		return entry;
+	}
+	/** Written just now, with no pid: what a computer's sweep leaves for the next start. */
+	const fresh = (path: string) => put(path, 0);
+	const show = (...p: string[]) => join(lib, 'Anime', 'A Made Up Show', ...p);
+
+	it('DEQUEUE takes the episode’s `.partial` at once, in its season’s folder too, and no other episode’s', () => {
+		const s = videoSeries('anime', 'Anime/A Made Up Show', 'Anime/A Made Up Show S2');
+		const one = queued(s, 1);
+		const two = queued(s, 2);
+		const three = queued(s, 3, 'downloading');
+		const four = queued(s, 4, 'failed');
+		const ones = [
+			fresh(show('Season 02', 'A Made Up Show S02E01 Part 1.mkv.partial')),
+			// A keep with no ffmpeg (a tab, THIS PHONE) writes the body first.
+			fresh(show('Season 02', 'A Made Up Show S02E01 Part 1.mkv.body.partial')),
+			fresh(
+				join(
+					lib,
+					'Anime',
+					'A Made Up Show S2',
+					'Season 02',
+					'A Made Up Show S2 S02E01 Part 1.mkv.partial'
+				)
+			)
+		];
+		const twos = fresh(show('Season 02', 'A Made Up Show S02E02 Part 2.mkv.partial'));
+		const threes = fresh(show('Season 02', 'A Made Up Show S02E03 Part 3.mkv.partial'));
+		const fours = fresh(show('Season 02', 'A Made Up Show S02E04 Part 4.mkv.partial'));
+		// The sweep on a computer leaves them all: fresh, and no pid.
+		expect(sweep()).toEqual([]);
+
+		queue.dequeue([one, three, four]);
+		expect(ones.map(existsSync)).toEqual([false, false, false]);
+		expect(existsSync(fours)).toBe(false);
+		// Still queued: the next start looks beside it.
+		expect(existsSync(twos)).toBe(true);
+		// DEQUEUE leaves a downloading row, and so its file, to its lane.
+		expect(existsSync(threes)).toBe(true);
+		const left = getDb()
+			.prepare(`SELECT entry_id FROM download_queue ORDER BY entry_id`)
+			.pluck()
+			.all();
+		expect(left).toEqual([two, three]);
+		// The whole files beside them were never a `.partial`.
+		const whole = fresh(show('Season 02', 'A Made Up Show S02E02 Part 2.mkv'));
+		queue.dequeue([two]);
+		expect(existsSync(twos)).toBe(false);
+		expect(existsSync(whole)).toBe(true);
+	});
+
+	it('DEQUEUE takes a film’s `.partial` by the film’s name', () => {
+		const s = videoSeries('movie', 'Movies/A Made Up Film (2001)');
+		const film = queued(s, 1, 'queued', '');
+		const part = fresh(
+			join(lib, 'Movies', 'A Made Up Film (2001)', 'A Made Up Film (2001).mkv.partial')
+		);
+		queue.dequeue([film]);
+		expect(existsSync(part)).toBe(false);
+	});
+
+	it('a series’ removal takes its waiting episodes’ `.partial`s once dropped, after the commit', () => {
+		const s = videoSeries('anime', 'Anime/A Made Up Show');
+		queued(s, 1);
+		queued(s, 2, 'downloading');
+		const one = fresh(show('Season 02', 'A Made Up Show S02E01 Part 1.mkv.partial'));
+		const two = fresh(show('Season 02', 'A Made Up Show S02E02 Part 2.mkv.partial'));
+		const db = getDb();
+		const left = db.transaction(() => rs.removeSeries(db, s))();
+		// Nothing on disk until the caller drops it, after its commit.
+		expect(existsSync(one)).toBe(true);
+		rs.dropLeftovers(db, left);
+		expect(existsSync(one)).toBe(false);
+		// The lane's, which may be writing it.
+		expect(existsSync(two)).toBe(true);
+	});
+
+	it('a series’ removal that rolls back keeps its rows and its episodes’ `.partial`s', () => {
+		const s = videoSeries('anime', 'Anime/A Made Up Show');
+		queued(s, 1);
+		const one = fresh(show('Season 02', 'A Made Up Show S02E01 Part 1.mkv.partial'));
+		const db = getDb();
+		let left = rs.noLeftovers();
+		expect(() =>
+			db.transaction(() => {
+				left = rs.removeSeries(db, s);
+				throw new Error('a later step failed');
+			})()
+		).toThrow('a later step failed');
+		// Even dropped by mistake, a `.partial` whose entry still has its row stays.
+		rs.dropLeftovers(db, left);
+		expect(existsSync(one)).toBe(true);
+	});
+
+	it('DELETE of one waiting episode takes its `.partial`, and leaves the next one’s', async () => {
+		const s = videoSeries('anime', 'Anime/A Made Up Show');
+		const one = queued(s, 1);
+		queued(s, 2);
+		const ones = fresh(show('Season 02', 'A Made Up Show S02E01 Part 1.mkv.partial'));
+		const twos = fresh(show('Season 02', 'A Made Up Show S02E02 Part 2.mkv.partial'));
+		const r = await deleteBook(s, one, true, NOW);
+		expect(r.seriesGone).toBe(false);
+		expect(existsSync(ones)).toBe(false);
+		expect(existsSync(twos)).toBe(true);
 	});
 });

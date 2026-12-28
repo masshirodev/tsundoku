@@ -287,4 +287,30 @@ describe('KEEP OFFLINE on a series', () => {
 		expect(keep.seriesKeepState(a.id)).toBeNull();
 		expect(keep.keptOffline()).toMatchObject({ books: 2 });
 	});
+
+	it('counts a book kept again after REMOVE BOOKS KEPT OFFLINE in KEEPING BOOK n OF m', async () => {
+		const a = await seriesOn(one);
+		keep.keepSeries(a.id);
+		await lane.laneOf('opds keep')?.stop();
+		await keep.runKeepOnce(getDb());
+		await keep.runKeepOnce(getDb());
+		expect(keep.seriesKeepState(a.id)).toBeNull();
+		// That first keep was an hour ago, so its arrivals cannot tie with this
+		// keep's queued_at by landing in the same millisecond.
+		getDb()
+			.prepare(`UPDATE entries SET arrived_at = arrived_at - 3600000 WHERE id IN (?, ?)`)
+			.run(a.b31, a.b33);
+		expect(keep.forgetKept([a.b31, a.b33])).toBe(2);
+
+		keep.keepSeries(a.id);
+		await lane.laneOf('opds keep')?.stop();
+		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 0, of: 2 });
+		await keep.runKeepOnce(getDb());
+		const mid = keep.seriesKeepState(a.id);
+		expect(mid).toMatchObject({ at: 1, of: 2 });
+		expect(mid?.book?.entryId).toBe(a.b33);
+		await keep.runKeepOnce(getDb());
+		expect(keep.seriesKeepState(a.id)).toBeNull();
+		expect(keep.keptOffline()).toMatchObject({ books: 2 });
+	});
 });

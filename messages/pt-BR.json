@@ -5913,6 +5913,17 @@
 	],
 	"words_set_up": "CONFIGURAR →",
 	"words_no_answer_kumiko": "O KUMIKO NÃO RESPONDEU",
+	"words_kumiko_refused": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "O KUMIKO RECUSOU {n}",
+				"countPlural=*": "O KUMIKO RECUSOU {n}"
+			}
+		}
+	],
+	"words_rest_went": "AS OUTRAS FORAM",
 	"words_sent": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
@@ -5941,6 +5952,8 @@
 	"words_series_label": "Séries",
 	"words_all": "Todas",
 	"words_hidden": "OCULTA",
+	"words_kumiko_refused_it": "RECUSADA PELO KUMIKO",
+	"words_kumiko_refused_short": "RECUSOU",
 	"words_reject_word": "Rejeitar {word}",
 	"words_approve_word": "Aprovar {word}",
 	"words_reject_all": "REJEITAR TODAS",

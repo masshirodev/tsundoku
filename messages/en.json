@@ -5913,6 +5913,17 @@
 	],
 	"words_set_up": "SET IT UP →",
 	"words_no_answer_kumiko": "KUMIKO DID NOT ANSWER",
+	"words_kumiko_refused": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "KUMIKO REFUSED {n}",
+				"countPlural=*": "KUMIKO REFUSED {n}"
+			}
+		}
+	],
+	"words_rest_went": "THE REST WENT",
 	"words_sent": [
 		{
 			"declarations": ["input count", "input n", "local countPlural = count: plural"],
@@ -5941,6 +5952,8 @@
 	"words_series_label": "Series",
 	"words_all": "All",
 	"words_hidden": "HIDDEN",
+	"words_kumiko_refused_it": "KUMIKO REFUSED IT",
+	"words_kumiko_refused_short": "REFUSED",
 	"words_reject_word": "Reject {word}",
 	"words_approve_word": "Approve {word}",
 	"words_reject_all": "REJECT ALL",

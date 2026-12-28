@@ -102,6 +102,28 @@ describe('the facts', () => {
 		expect(startFacts(false)).toMatchObject({ queued: 1, downloaded: 1 });
 	});
 
+	it('a book kept offline from a server is not a queued chapter, and a chapter beside it still is', () => {
+		const before = startFacts(false);
+		const db = getDb();
+		// A server's series, as KEEP OFFLINE queues its book: an OPDS key, the
+		// book's `opds_books` row and its queue row (opds/keep.ts).
+		const server = series({ root, key: 'opds:http://books.invalid/opds/x/series-a' });
+		const book = chapter(server);
+		db.prepare(`INSERT INTO opds_books (entry_id, seen_at) VALUES (?, 0)`).run(book);
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, queued_at) VALUES (?, ?, 3, 0)`
+		).run(book, server);
+		expect(startFacts(false).queued).toBe(before.queued);
+		expect(startFacts(true).queued).toBe(before.queued);
+
+		// A chapter queued beside it still ticks 07.
+		const source = series({ root, key: 'mihon:1:/k' });
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, queued_at) VALUES (?, ?, 4, 0)`
+		).run(chapter(source), source);
+		expect(startFacts(false).queued).toBe(before.queued + 1);
+	});
+
 	it('a hidden series ticks nothing until reveal', () => {
 		const before = startFacts(false);
 		const h = series({ root: hiddenRoot, key: 'mihon:1:/h' });

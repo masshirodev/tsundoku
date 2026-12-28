@@ -29,6 +29,7 @@ import {
 import { FILTER_KINDS } from '$lib/library/filters';
 import { sheetMeta, unitLabel } from '$lib/library/labels';
 import {
+	ANIME_FORMATS,
 	anilistUrl,
 	candidateKind,
 	coverOnly,
@@ -713,6 +714,27 @@ describe('what may match what (doc/LINKS.md, "A novel never matches a comic")', 
 		expect(coverOnly('novel', '')).toBe(false);
 	});
 
+	it('answers all 77 kinds against formats as the old coverOnly did', () => {
+		// The exhaustive half of the case above. The oracle is `coverOnly` as it
+		// shipped at 4c5b10e9, when it spelled the kinds' names
+		// (`git show 4c5b10e9:src/lib/library/catalogue.ts`, :249-256),
+		// transcribed here rather than derived from KIND_FACTS.
+		const before = (seriesKind: Kind, format: string): boolean => {
+			const k = candidateKind({ format, country: '' });
+			if (k === null || !format) return false;
+			if (seriesKind === 'anime' || k === 'anime') return false;
+			return (seriesKind === 'novel') !== (k === 'novel');
+		};
+		// Every format `candidateKind` reads, no format, and one it maps to none.
+		const formats = [...ANIME_FORMATS, 'NOVEL', 'MANGA', 'ONE_SHOT', '', 'MUSIC'];
+		const pairs = KINDS.flatMap((s) => formats.map((f) => [s, f] as const));
+		expect(pairs).toHaveLength(77);
+		for (const [series, format] of pairs)
+			expect(coverOnly(series, format), `${series} against ${format || 'no format'}`).toBe(
+				before(series, format)
+			);
+	});
+
 	it('reads a candidate\u2019s kind from AniList\u2019s format and country', () => {
 		expect(candidateKind({ format: 'NOVEL', country: 'JP' })).toBe('novel');
 		expect(candidateKind({ format: 'TV', country: 'JP' })).toBe('anime');
@@ -750,10 +772,11 @@ describe('the unit and READ/WATCHED words (labels.ts)', () => {
  * name.
  *
  * What it counts: one line in any `src/**\/*.ts` or `src/**\/*.svelte` where a
- * `kind` (a series', a source's, a candidate's) is compared against one of
- * `KINDS`' own names, either way round:
+ * `kind`, or any name ending in `Kind` (a series', a source's, a candidate's),
+ * is compared against one of `KINDS`' own names, either way round:
  *
  *   s.kind === 'anime'      kind !== 'novel'      'manga' === row.kind
+ *   seriesKind === 'anime'      'novel' !== candidateKind
  *
  * and the same comparison spelled through the families'
  * kinds, either way round and dotted or bracketed:
@@ -764,7 +787,11 @@ describe('the unit and READ/WATCHED words (labels.ts)', () => {
  * holding two comparisons counts once and a mention in a comment counts too.
  * It does not count a comparison against another word (`kind === 'none'`, a
  * download's state), nor a helper (`movableKind`), nor a question asked
- * through one (`familyOfKind(l.kind) === 'mihon'` names a family, not a kind).
+ * through one (`familyOfKind(l.kind) === 'mihon'` names a family, not a kind),
+ * nor a call's result (`candidateKind(c) === 'anime'`: the scan reads names).
+ * SQL's alternatives stay `kind`: SQL names a column, never an identifier
+ * ending in `Kind`, and widening them would read a type such as
+ * `type TmdbKind = 'movie' | 'show'` as SQL's `kind = 'movie'`.
  *
  * The allow-list is by file, with the reason that file may name kinds. What
  * is left is not "not yet migrated": it is another service's vocabulary
@@ -824,8 +851,10 @@ const ALLOWED: { file: string; reason: string }[] = [
 const NAME = String.raw`(?:manga|manhwa|doujin|novel|anime|movie|show)`;
 /** A kind written down: a name in quotes, or a family's kind (`SOURCE_KINDS.x`, `SOURCE_KINDS[f]`). */
 const FIXED = String.raw`(?:['"]${NAME}['"]|SOURCE_KINDS(?:\.\w+|\[[^\]]*\]))`;
+/** A kind's name in JS: `kind`, or any name ending in `Kind` (`seriesKind`, `candidateKind`). */
+const KIND_NAME = String.raw`(?:\bkind|[A-Za-z_$][\w$]*Kind)\b`;
 const COMPARED = new RegExp(
-	String.raw`\bkind\s*[!=]==?\s*(?:['"]${NAME}['"]|SOURCE_KINDS\b)|${FIXED}\s*[!=]==?\s*[A-Za-z_$][\w$.]*kind\b` +
+	String.raw`${KIND_NAME}\s*[!=]==?\s*(?:['"]${NAME}['"]|SOURCE_KINDS\b)|${FIXED}\s*[!=]==?\s*[A-Za-z_$][\w$.]*(?:kind|Kind)\b` +
 		// SQL: `s.kind = 'anime'`, `kind != 'novel'`, `kind IN ('movie', …)`.
 		// The registry is not a column, so SQL spells the kinds; `videoKindsSql`
 		// (kinds.ts) is where it does, and any other spelling is counted here.
@@ -846,7 +875,11 @@ describe('what the ratchet sees', () => {
 		`SOURCE_KINDS.aniyomi !== x.kind`,
 		`kind === 'movie'`,
 		"WHERE e.id = ? AND s.kind = 'anime'",
-		"AND kind IN ('movie', 'show')"
+		"AND kind IN ('movie', 'show')",
+		`seriesKind === 'anime'`,
+		`'novel' !== candidateKind`,
+		`x.seriesKind === "novel"`,
+		`mediaKind === SOURCE_KINDS.mihon`
 	];
 	const notCounted = [
 		`familyOfKind(l.kind) === 'mihon'`,
@@ -854,7 +887,9 @@ describe('what the ratchet sees', () => {
 		`kind === 'none'`,
 		`const kind = SOURCE_KINDS[family]`,
 		`kind: family === 'lnreader' ? SOURCE_KINDS.mihon : SOURCE_KINDS[family]`,
-		`movableKind(k)`
+		`movableKind(k)`,
+		`export type TmdbKind = 'movie' | 'show';`,
+		`kindFacts(seriesKind).medium === 'text'`
 	];
 	it('counts a kind compared with a name or a family\u2019s kind, either way round', () => {
 		for (const line of counted) expect(COMPARED.test(line), line).toBe(true);

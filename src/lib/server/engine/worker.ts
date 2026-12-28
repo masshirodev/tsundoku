@@ -14,6 +14,7 @@ import { parseKey } from '../../library/downloads.ts';
 import { SOURCE_KINDS } from '../../library/kinds.ts';
 import {
 	call,
+	engineDownSince,
 	engineMediaPath,
 	fetchProxied,
 	EngineError,
@@ -571,9 +572,29 @@ const DOWNLOAD_HEADER = 'x-tsundoku-download';
  * Nothing reaches the call when it is given up: the port reads no signal and
  * the engine's line has no way to take a call out. An abandoned page is still
  * fetched when its turn comes and its answer dropped; what the lane loses is
- * that one turn of the line, behind the next try's.
+ * that one turn of the line, behind the next try's. A wait that ends while the
+ * engine was marked down since the ask is no try (`fetchPage`).
+ *
+ * Measured in web/tests/downloads.e2e.ts' world only (when, at which commit
+ * and by what command: doc/DOWNLOADS.md, "A download's page in a tab has a
+ * time limit"): its stand-in engine behind the real web/engine-queue.js, not
+ * a real engine on a real source, which no measurement here reaches. From the
+ * tab's ask to the answer of each of 12 download pages (about
+ * 2 MB each) while a reader kept two or four asks of its own pages in flight,
+ * no profiler on: worst 0.44 s and median 0.38 s with the stand-in answering
+ * at once; worst 28.7 s and median 27.6 s with every page taking it 1 s (three
+ * runs in Chromium, one in Firefox, alike). The two download asks a tab keeps
+ * in flight are each passed by up to twelve pictures, so the worst is about 28
+ * pages of the engine's time, whatever the reader asks: 180 s holds while the
+ * engine takes up to about 6 s a page.
  */
 export const PAGE_WAIT_MS = 180_000;
+
+/**
+ * How often a page's wait looks at the engine's down mark, so a mark set and
+ * cleared again inside the wait (an engine that restarted) is still seen.
+ */
+const MARK_EVERY_MS = 1000;
 
 /**
  * A page's bytes. In a tab, where one line leads to the engine, a page of the
@@ -588,21 +609,49 @@ export async function fetchPage(
 	const path = behind ? engineMediaPath(url) : null;
 	if (!path) return (await fetchProxied(url)).bytes;
 	const address = `${(process.env.ENGINE_URL ?? '').replace(/\/$/, '')}${path}`;
+	// The engine marked down by any call (engine/client.ts) since this ask
+	// began, even if it answers again before the wait ends: the call this page
+	// waits on was in that engine, and nothing brings it back. A mark set
+	// before the ask is not this page's: it stands until some later call
+	// answers, which may not come for hours, and an engine down when the page
+	// is asked refuses it at once (`pageAt`).
+	// Told by the mark itself, not by comparing times: the mark is the time the
+	// engine was first found down, and one found down again after an answer is a
+	// new value, where a time compared with the ask's ties in the same millisecond.
+	const before = engineDownSince();
+	const markedSinceAsked = () => {
+		const since = engineDownSince();
+		return since !== null && since !== before;
+	};
+	let marked = false;
+	const watch = setInterval(
+		() => {
+			marked ||= markedSinceAsked();
+		},
+		Math.min(MARK_EVERY_MS, waitMs / 4)
+	);
+	watch.unref?.();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const late = new Promise<never>((_, refuse) => {
-		timer = setTimeout(
-			() =>
-				// The source's try, not the engine's wait: an engine that is down
-				// says so itself, sooner than this.
-				refuse(new EngineError(`The page didn’t come in ${waitMs / 1000} s`, 'source')),
-			waitMs
-		);
+		timer = setTimeout(() => {
+			// No source's fault while the engine was down: a wait, no try
+			// (`runOnce` settles `down` so). Else the source's try.
+			if (marked || markedSinceAsked())
+				refuse(
+					new EngineError(
+						`The engine stopped answering while the page waited ${waitMs / 1000} s`,
+						'down'
+					)
+				);
+			else refuse(new EngineError(`The page didn’t come in ${waitMs / 1000} s`, 'source'));
+		}, waitMs);
 		timer.unref?.();
 	});
 	try {
 		return await Promise.race([pageAt(address), late]);
 	} finally {
 		clearTimeout(timer);
+		clearInterval(watch);
 	}
 }
 

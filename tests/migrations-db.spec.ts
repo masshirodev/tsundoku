@@ -1017,7 +1017,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(103);
+		expect(db.pragma('user_version', { simple: true })).toBe(104);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1499,7 +1499,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(103);
+		expect(conn.pragma('user_version', { simple: true })).toBe(104);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1680,7 +1680,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(103);
+		expect(conn.pragma('user_version', { simple: true })).toBe(104);
 	});
 });
 
@@ -1806,7 +1806,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(103);
+		expect(conn.pragma('user_version', { simple: true })).toBe(104);
 	});
 });
 
@@ -1919,7 +1919,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(103);
+		expect(conn.pragma('user_version', { simple: true })).toBe(104);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2115,13 +2115,6 @@ describe('migration 102: the series a KEEP ends in', () => {
 });
 
 describe('migration 103: the decisions settled together', () => {
-	// The top migration's own block says it is the top; the next one moves this line.
-	it('is the top of a fresh database', () => {
-		const conn = new Database(':memory:');
-		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(103);
-	});
-
 	it('leaves a decision made before it on its own, run twice or once', () => {
 		const conn = new Database(':memory:');
 		climb(conn, 102);
@@ -2131,6 +2124,67 @@ describe('migration 103: the decisions settled together', () => {
 		climb(conn);
 		expect(conn.prepare(`SELECT keep, batch FROM dupe_decisions`).all()).toEqual([
 			{ keep: 1, batch: null }
+		]);
+	});
+});
+
+describe('migration 104: a word Kumiko refused', () => {
+	// The top migration's own block says it is the top; the next one moves this line.
+	it('is the top of a fresh database', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(104);
+	});
+
+	it('adds both empty to every word, whatever its status, run twice or once', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 103);
+		conn.exec(`
+			INSERT INTO mined (lemma, status, decided_at) VALUES ('一', 'pending', 1);
+			INSERT INTO mined (lemma, status, decided_at, note_id) VALUES ('東門', 'sent', 2, 'note-1');
+			INSERT INTO mined (lemma, status, decided_at) VALUES ('本', 'rejected', 3);
+		`);
+		const words = () =>
+			conn
+				.prepare(
+					`SELECT lemma, status, decided_at, note_id, failed_at, error FROM mined ORDER BY decided_at`
+				)
+				.all();
+		const rows = [
+			{
+				lemma: '一',
+				status: 'pending',
+				decided_at: 1,
+				note_id: null,
+				failed_at: null,
+				error: null
+			},
+			{
+				lemma: '東門',
+				status: 'sent',
+				decided_at: 2,
+				note_id: 'note-1',
+				failed_at: null,
+				error: null
+			},
+			{
+				lemma: '本',
+				status: 'rejected',
+				decided_at: 3,
+				note_id: null,
+				failed_at: null,
+				error: null
+			}
+		];
+		climb(conn);
+		expect(words()).toEqual(rows);
+		conn.pragma('user_version = 103');
+		climb(conn);
+		expect(words()).toEqual(rows);
+		const columns = conn.prepare(`SELECT name FROM pragma_table_info('mined')`).pluck().all();
+		expect(columns.filter((c) => c === 'failed_at' || c === 'error')).toEqual([
+			'failed_at',
+			'error'
 		]);
 	});
 });

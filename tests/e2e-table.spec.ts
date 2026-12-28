@@ -1,19 +1,25 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	alternatives,
+	batchBlobs,
+	blobsByFile,
 	DELIBERATE,
 	documentedSkip,
 	deliberateList,
 	FIXTURE_PATTERN,
+	headerText,
 	fixtureProblems,
 	fixtureUse,
+	pastHeaders,
 	problems,
 	projectsByFile,
 	readRows,
 	rebuild,
+	refreshedFiles,
 	render,
 	renderFixtures,
 	runsOn,
@@ -79,18 +85,155 @@ describe('the e2e table', () => {
 		);
 	});
 
+	/** A header reader and a past reader over fixed answers, with no file and no git. */
+	const fakes = (now: Record<string, string>, had: Record<string, string[]> = {}) => ({
+		header: (f: string) => now[f] ?? 'No header comment: say what this file covers.',
+		past: vi.fn(
+			(asked: string[]) => new Map(asked.filter((f) => f in had).map((f) => [f, new Set(had[f])]))
+		)
+	});
+
 	it('rebuilds by keeping each row’s Why, dropping gone files and adding new ones', () => {
 		const rows = readRows(
 			doc(['| `a.e2e.ts` | all | Kept \\| with a bar. |', '| `gone.e2e.ts` | phone | Gone. |'])
 		);
+		const { header, past } = fakes({ 'a.e2e.ts': 'A now.', 'b-flow.e2e.ts': 'B from its header.' });
 		const table = render(
-			rebuild(rows, new Map([...files].filter(([f]) => f !== 'tv-c.e2e.ts'))),
+			rebuild(rows, new Map([...files].filter(([f]) => f !== 'tv-c.e2e.ts')), header, past),
 			files
 		);
 		expect(table.split('\n').slice(2)).toEqual([
 			'| `a.e2e.ts` | devices | Kept \\| with a bar. |',
-			expect.stringMatching(/^\| `b-flow\.e2e\.ts` \| tablet-portrait \| .+ \|$/)
+			'| `b-flow.e2e.ts` | tablet-portrait | B from its header. |'
 		]);
+	});
+
+	it('refreshes a Why that is an earlier header of its file, and keeps one a person wrote', () => {
+		const two = new Map([
+			['a.e2e.ts', new Set(['phone'])],
+			['b.e2e.ts', new Set(['phone'])]
+		]);
+		const before = [
+			{ files: ['a.e2e.ts'], why: 'Old a.' },
+			{ files: ['b.e2e.ts'], why: 'Written by hand.' }
+		];
+		const { header, past } = fakes(
+			{ 'a.e2e.ts': 'New a.', 'b.e2e.ts': 'New b.' },
+			{ 'a.e2e.ts': ['Old a.'], 'b.e2e.ts': ['Old b.'] }
+		);
+		const after = rebuild(before, two, header, past);
+		expect(after).toEqual([
+			{ files: ['a.e2e.ts'], why: 'New a.' },
+			{ files: ['b.e2e.ts'], why: 'Written by hand.' }
+		]);
+		// Asked once, for both rows that differ from their header now.
+		expect(past).toHaveBeenCalledTimes(1);
+		expect(past).toHaveBeenCalledWith(['a.e2e.ts', 'b.e2e.ts']);
+		// The write names the refreshed row, and only it.
+		expect(refreshedFiles(before, after)).toEqual(['a.e2e.ts']);
+		// Run again on its own output, nothing moves: the header now is the Why.
+		expect(rebuild(after, two, header, past)).toEqual(after);
+	});
+
+	it('keeps a row of several files, even when its Why is one file’s earlier header', () => {
+		const two = new Map([
+			['a.e2e.ts', new Set(['phone'])],
+			['b.e2e.ts', new Set(['phone'])]
+		]);
+		const { header, past } = fakes(
+			{ 'a.e2e.ts': 'New a.', 'b.e2e.ts': 'New b.' },
+			{ 'a.e2e.ts': ['Old a.'], 'b.e2e.ts': ['Old b.'] }
+		);
+		const group = [{ files: ['a.e2e.ts', 'b.e2e.ts'], why: 'Old a.' }];
+		expect(rebuild(group, two, header, past)).toEqual(group);
+		// A group that lost all but one file still speaks for the group.
+		const shrunk = [{ files: ['a.e2e.ts', 'gone.e2e.ts'], why: 'Old a.' }];
+		expect(rebuild(shrunk, two, header, past)).toEqual([
+			{ files: ['a.e2e.ts'], why: 'Old a.' },
+			{ files: ['b.e2e.ts'], why: 'New b.' }
+		]);
+	});
+
+	it('leaves a row that is its header now alone, and asks no history for it', () => {
+		const one = new Map([
+			['a.e2e.ts', new Set(['phone'])],
+			['b.e2e.ts', new Set(['phone'])]
+		]);
+		const { header, past } = fakes(
+			{ 'a.e2e.ts': 'A now.', 'b.e2e.ts': 'B now.' },
+			{ 'a.e2e.ts': ['A now.'], 'b.e2e.ts': ['Old b.'] }
+		);
+		const rows = [
+			{ files: ['a.e2e.ts'], why: 'A now.' },
+			{ files: ['b.e2e.ts'], why: 'Old b.' }
+		];
+		expect(rebuild(rows, one, header, past)).toEqual([
+			{ files: ['a.e2e.ts'], why: 'A now.' },
+			{ files: ['b.e2e.ts'], why: 'B now.' }
+		]);
+		expect(past).toHaveBeenCalledWith(['b.e2e.ts']);
+		past.mockClear();
+		rebuild([rows[0]], new Map([['a.e2e.ts', new Set(['phone'])]]), header, past);
+		expect(past).not.toHaveBeenCalled();
+	});
+
+	it('reads a header’s bar as the table writes it, past and present alike', () => {
+		const file = (sentence: string) => `/**\n * ${sentence}\n * More.\n */\ntest('x', () => {});\n`;
+		expect(headerText(file('Old: a | b.'))).toBe('Old: a \\| b.');
+		// The doc's row holds the bar escaped; readRows keeps it so.
+		const rows = readRows(doc(['| `a.e2e.ts` | phone | Old: a \\| b. |']));
+		expect(rows[0].why).toBe('Old: a \\| b.');
+		const refreshed = rebuild(
+			rows,
+			new Map([['a.e2e.ts', new Set(['phone'])]]),
+			() => headerText(file('New: c | d.')),
+			() => new Map([['a.e2e.ts', new Set([headerText(file('Old: a | b.'))])]])
+		);
+		expect(refreshed).toEqual([{ files: ['a.e2e.ts'], why: 'New: c \\| d.' }]);
+	});
+
+	it('finds every header a file of this repository had, at any clone depth, and none for the rest', () => {
+		// links-door's last change is an ordinary commit, so the header it has
+		// at HEAD is one version the history names, however shallow the clone.
+		const file = 'links-door.e2e.ts';
+		const atHead = headerText(
+			execFileSync('git', ['show', `HEAD:tests/${file}`], { cwd: process.cwd(), encoding: 'utf8' })
+		);
+		expect(atHead).toMatch(/^The links review/);
+		const had = pastHeaders([file, 'no-such.e2e.ts']);
+		expect(had.get(file)).toContain(atHead);
+		expect(had.get(file)).not.toContain('A sentence no header ever had.');
+		expect(had.get('no-such.e2e.ts') ?? new Set()).toEqual(new Set());
+		// Outside any repository (a folder never made), it answers nothing and throws nothing.
+		const nowhere = join(tmpdir(), `e2e-table-no-such-root-${process.pid}`);
+		expect(pastHeaders([file], nowhere)).toEqual(new Map());
+	});
+
+	it('reads git’s answers: a deletion is no version, and a blob is cut by bytes, not characters', () => {
+		const zero = '0'.repeat(40);
+		const [x, y, z] = ['1', '2', '3'].map((d) => d.repeat(40));
+		const raw = [
+			`:100644 100644 ${x} ${y} M`,
+			'tests/a.e2e.ts',
+			`:100644 000000 ${y} ${zero} D`,
+			'tests/a.e2e.ts',
+			`:000000 100644 ${zero} ${z} A`,
+			'tests/b.e2e.ts',
+			''
+		].join('\0');
+		expect(blobsByFile(raw)).toEqual(
+			new Map([
+				['a.e2e.ts', new Set([y])],
+				['b.e2e.ts', new Set([z])]
+			])
+		);
+		const blobs = ['/** First. */\n', '/** A → b — c · d … */\n', '/** Last. */\n'];
+		const out = Buffer.concat([
+			...blobs.slice(0, 2).map((b) => Buffer.from(`${x} blob ${Buffer.byteLength(b)}\n${b}\n`)),
+			Buffer.from(`${zero} missing\n`),
+			Buffer.from(`${z} blob ${Buffer.byteLength(blobs[2])}\n${blobs[2]}\n`)
+		]);
+		expect(batchBlobs(out)).toEqual(blobs);
 	});
 
 	it('finds the skip expression in a doc, and splits it at its top level only', () => {

@@ -250,9 +250,10 @@ export function coverOnly(seriesKind: Kind, format: string): boolean {
 	const k = candidateKind({ format, country: '' });
 	if (k === null || !format) return false;
 	// The crossing is a novel's to its comic's entry, and the other way round:
-	// an anime's entry is another work, never a cover for one.
-	if (seriesKind === 'anime' || k === 'anime') return false;
-	return (seriesKind === 'novel') !== (k === 'novel');
+	// an anime's entry is another work, never a cover for one. Both sides ask
+	// the registry: a text kind (a novel) on one side, not on the other.
+	if (isAnime(seriesKind) || isAnime(k)) return false;
+	return (kindFacts(seriesKind).medium === 'text') !== (kindFacts(k).medium === 'text');
 }
 
 export type Pasted = { service: 'anilist' | 'mal'; id: number };
@@ -377,7 +378,7 @@ export function whyLine(
 export function formatLabel(c: Pick<Candidate, 'format' | 'country'>): string {
 	if (c.format === 'ONE_SHOT') return 'ONE SHOT';
 	const k = candidateKind(c);
-	if (k === 'anime') return c.format.replace(/_/g, ' ');
+	if (isAnime(k)) return c.format.replace(/_/g, ' ');
 	return (k ?? c.format.toLowerCase()).toUpperCase();
 }
 
