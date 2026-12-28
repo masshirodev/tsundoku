@@ -98,21 +98,25 @@
 	});
 
 	const base = $derived(resolve('/browse/[source]', { source: data.source.id }));
-	/** The ADDED band's parameters: said once, and never part of which list this is. */
+	/**
+	 * The ADDED band's parameters: said once, and never part of which list this
+	 * is; kept as the list pages on (`nextPage`).
+	 */
 	const ADDED_BAND = ['added', 'series', 'preview', 'queued', 'claim'];
 	/**
 	 * The band's own parameters, ADDED's and the two it opens: + NEW SHELF's
 	 * sheet (`new=shelf`) and a refusal. None is part of which list this is, and
 	 * none is carried onto another list: a tab or MORE ↓ built while NEW SHELF
-	 * was open took `new=shelf` with it.
+	 * was open took `new=shelf` with it. The next page is the same list, so
+	 * ADDED's ride along to it; `new` and `refused` never do.
 	 */
 	const SAID_ONCE = [...ADDED_BAND, 'new', 'refused'];
-	/** The current URL with some parameters changed; null removes one. */
-	function link(over: Record<string, string | null>): string {
+	/** The current URL with some parameters changed; null removes one. `keep` names band parameters that stay. */
+	function link(over: Record<string, string | null>, keep: readonly string[] = []): string {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a throwaway copy, never read reactively
 		const p = new URLSearchParams(page.url.searchParams);
 		// The ADDED band is said once, not carried onto the next list.
-		for (const k of SAID_ONCE) p.delete(k);
+		for (const k of SAID_ONCE) if (!keep.includes(k)) p.delete(k);
 		for (const [k, v] of Object.entries(over)) {
 			if (v === null) p.delete(k);
 			else p.set(k, v);
@@ -120,6 +124,14 @@
 		const s = p.toString();
 		return s ? `${base}?${s}` : base;
 	}
+	/**
+	 * The next page of this list, for MORE ↓ and the page-on as the end nears
+	 * alike: one builder, so the way on without script lands where the scroll
+	 * does. The band said over this list stays with it, with what ADD AND
+	 * DOWNLOAD queued and the claim UNDO posts; NEW SHELF's sheet and a
+	 * refusal do not.
+	 */
+	const nextPage = () => link({ pages: String(data.pages + 1) }, ADDED_BAND);
 	/**
 	 * Every way to another list of this source keeps `from`, the preview or
 	 * series a tag opened it from, so ← still returns there. The
@@ -391,7 +403,7 @@
 		if (!mayAskOn()) return;
 		going = true;
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- link() builds on base, from resolve()
-		void goto(link({ pages: String(data.pages + 1) }), {
+		void goto(nextPage(), {
 			// The same entry, not one per page, so back does not walk through them.
 			noScroll: true,
 			keepFocus: true,
@@ -849,7 +861,7 @@
 					     more calls at the source. -->
 					<a
 						class="go"
-						href={link({ pages: String(data.pages + 1) })}
+						href={nextPage()}
 						data-sveltekit-noscroll
 						data-sveltekit-preload-data="tap"
 						aria-disabled={asking}
