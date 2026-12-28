@@ -143,6 +143,18 @@ test('a sign-in that came back refused says so, and changes nothing', async ({ p
 	await expect(page.getByText('ANILIST SIGN-IN CANCELLED')).toBeVisible();
 });
 
+test('a sign-in whose answer was lost with the tab is not called failed', async ({ page }) => {
+	// What the way back sends when the relay lost its post (takeover.ts): the
+	// account may have been kept, so the band names the service and says it is
+	// not known. Self-hosted, the words are the workstation's.
+	await page.goto('/settings?signin=unsure&service=anilist');
+	const band = page.locator('.band').filter({ hasText: 'ANILIST' });
+	await expect(band).toBeVisible();
+	await expect(band.locator('.title')).toHaveText('ANILIST · NOTHING CHANGED');
+	await expect(band.locator('.detail')).toHaveText('THE WORKSTATION DID NOT ANSWER');
+	await expect(page.getByText('SIGN-IN FAILED')).toHaveCount(0);
+});
+
 test('a sign-in asked for with no app says, in the self-hosted app, where its keys go', async ({
 	page
 }) => {

@@ -264,6 +264,10 @@ INSTALL posts to EXTENSIONS' own `install` action
 installing follows EXTENSIONS' rules unchanged: a repository's signature is
 checked, and an untrusted one installs nothing. The row then says UNTRUSTED
 and offers only **REVIEW…**, which opens EXTENSIONS. Nothing installs silently.
+In a tab, a package whose INSTALL was lost with the tab that ran the server is
+not called a failure (it may have installed): the line says the change is not
+confirmed, the next package is posted all the same, and the rows, read again at
+the end, show what is installed.
 
 **ADD A REPOSITORY opens EXTENSIONS' repositories tab** rather than a paste
 field in the row: adding a repository is `browse`'s `addRepo` action, which

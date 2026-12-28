@@ -2268,7 +2268,22 @@ screen says the change is not confirmed (`notDone` or `unsure` in
 end page's UNHIDE, + ADD TO LIBRARY and DELETE (`THE CHANGE IS NOT CONFIRMED
 · …`, since the row's line may name none of the page's controls), the
 search's selection bar and its UNDO, and the series screen's shelf chips,
-KIND's CHANGE and a Work's UNDO.
+KIND's CHANGE and a Work's UNDO. So do these:
+
+- a library file's **UNDO THIS OPEN** (its sheet stays, says UNDO NOT
+  CONFIRMED · …, and the page under it is read again) and **INSTALL** (a lost
+  package is counted apart from one that did not install, and the drawers say
+  `THE CHANGE IS NOT CONFIRMED · …` instead of IT DID NOT INSTALL);
+- the edit page's **KIND** plan and its UNDO, whose band reads as the series
+  screen's (its SAVE already held: a lost answer has no `kind`, so it says
+  `noChange`);
+- a folder's and a cloud service's **scan** (`scanFolder`, `scanCloud`):
+  `started` stays false and the message is `notDone`, though some callers draw
+  no message at all (a folder's never do), so the reader sees only what the
+  next read of `/api/folder` or `/api/cloud` shows;
+- a catalogue's **sign-in coming back**: the way back sends
+  `?signin=unsure`, and SETTINGS' band names the service with `unsure` over
+  `noAnswer`, never SIGN-IN FAILED.
 
 Anything else that was lost (a screen's data, an endpoint) is still answered
 503 with "the tab that ran the server closed; try again".

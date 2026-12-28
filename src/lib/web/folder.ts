@@ -8,6 +8,9 @@
 import { deserialize } from '$app/forms';
 import { keepFolder, readKeptFolder, type FolderWay } from './folder-idb';
 import type { FolderAnswer } from './folder-view';
+import { editionHere } from './room';
+import { takenOver } from './takeover';
+import { notDone } from './words';
 
 /**
  * How this device opens a folder, by what the browser has, never by its
@@ -65,6 +68,11 @@ export async function scanFolder(): Promise<{ started: boolean; message?: string
 		headers: { 'x-sveltekit-action': 'true' }
 	});
 	const a = deserialize(await r.text());
+	// Lost with the tab that ran the server (takeover.ts): the scan may have
+	// started, so it is not said to have, nor called refused. The next read of
+	// `/api/folder` shows one that did.
+	if (a.type === 'failure' && takenOver(a.data))
+		return { started: false, message: notDone(editionHere(), 'change') };
 	if (a.type === 'failure') return { started: false, message: String(a.data?.scanMessage ?? '') };
 	return { started: a.type === 'redirect' || a.type === 'success' };
 }
