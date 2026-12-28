@@ -3,6 +3,8 @@ import { edition, hasDisk } from './edition.ts';
 import { queueOf, queueRows, waitsForRoom } from './engine/queue.ts';
 import { phoneQueue, syncPhone } from './engine/worker.ts';
 import { arrivedSince, seriesForKey } from './library-sources.ts';
+import { getDb } from './db.ts';
+import { visibleSeries } from './visibility.ts';
 import { queueView, type QueueItem, type QueueView } from '../library/downloads.ts';
 import { SOURCE_KINDS } from '../library/kinds.ts';
 
@@ -88,6 +90,28 @@ function roomMarks(v: QueueView): string {
 	return marked.length ? `|full:${marked.join(',')}` : '';
 }
 
+/**
+ * A server's books kept offline the viewer may see, each by its entry and
+ * state (doc/DOWNLOADS.md, "The queue"), so a book queued, starting, landing,
+ * failing or cancelled moves the screen, wherever it was pressed. Never their
+ * bytes: the series screen listens to the same version. Read through the
+ * queue's own rows and the visibility rule, not through opds/keep.ts, which
+ * every page's layout would then load (the OPDS client and the zip writer)
+ * with `ensureWatcher`. Empty without a book, so a queue of none has the
+ * version it always had.
+ */
+function keptBooks(reveal: boolean): string {
+	const db = getDb();
+	const seen = new Map<number, boolean>();
+	const shown = queueRows(db, 'opds').filter((r) => {
+		if (!seen.has(r.seriesId)) seen.set(r.seriesId, visibleSeries(db, r.seriesId, reveal) !== null);
+		return seen.get(r.seriesId);
+	});
+	return shown.length
+		? `|kept:${shown.map((r) => `${r.entryId}:${r.state}:${r.failure}`).join(',')}`
+		: '';
+}
+
 /** What one viewer can see of the queue, reduced to a version and the chapter downloading. */
 function messageFor(items: QueueItem[], running: boolean, reveal: boolean): LiveMessage {
 	const v = queueView(items, seriesForKey, reveal);
@@ -100,7 +124,7 @@ function messageFor(items: QueueItem[], running: boolean, reveal: boolean): Live
 			v.groups.map((g) => `${g.mangaId}:${g.count}`).join(',')
 		]
 			.join('|')
-			.concat(besides(reveal), roomMarks(v)),
+			.concat(besides(reveal), roomMarks(v), keptBooks(reveal)),
 		downloading: d && {
 			chapterId: d.chapterId,
 			fraction: d.progress,

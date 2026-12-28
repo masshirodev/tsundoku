@@ -3,7 +3,7 @@ import { engineDownLine } from '../waiting.ts';
 import type { HostFailure } from './streams.ts';
 import { hostLineIn } from './player.ts';
 import { m } from '../paraglide/messages.js';
-import { bytes, num, upper } from '../i18n/format.ts';
+import { bytes, bytesOf, num, upper } from '../i18n/format.ts';
 import {
 	KEY_PREFIX,
 	SOURCE_FAMILIES,
@@ -495,6 +495,88 @@ export function queueView(
 		g.span = !nums.length ? '' : unitSpan(lo, hi, g.episodes);
 	}
 	return { downloading, downloadingEpisode, failures, groups: [...groups.values()], queued };
+}
+
+// ---- a server's books kept offline -------------------------------------------------
+
+/**
+ * A server's book waiting in the queue, as the downloads screen lists it
+ * (opds/keep.ts' `keptQueue`; doc/DOWNLOADS.md, "The queue"): no chapter, so
+ * none of `queueView`'s groups, and cancelled by CANCEL on KEEP OFFLINE, never
+ * by the chapters' ✕.
+ */
+export type KeptBook = {
+	entryId: number;
+	/** Its number in the series, as its row on the series page says it. */
+	label: string;
+	name: string;
+	/** TOO BIG is a failure the queue made final at once: no try makes a book fit. */
+	state: 'queued' | 'downloading' | 'failed' | 'too-big';
+	tries: number;
+	/** Bytes come, and in all when the lane knows (the file's size, or what the server said). */
+	got: number;
+	total: number | null;
+	series: QueueSeries & { opens: boolean };
+	/** KEEP OFFLINE's count (`seriesKeepState`), or null when none of the series' books waits. */
+	keeping: { at: number; of: number } | null;
+};
+
+export type KeptGroup = {
+	series: KeptBook['series'];
+	/** Every book of it in the queue, in the queue's order: what CANCEL N takes out. */
+	books: KeptBook[];
+	keeping: KeptBook['keeping'];
+	/** One of its books is downloading: a book never waits for RESUME. */
+	active: boolean;
+	failed: number;
+};
+
+/** The books by series, in the queue's order: the order of each series' first book. */
+export function keptView(books: KeptBook[]): KeptGroup[] {
+	const groups = new Map<number, KeptGroup>();
+	for (const b of books) {
+		let g = groups.get(b.series.id);
+		if (!g) {
+			g = { series: b.series, books: [], keeping: b.keeping, active: false, failed: 0 };
+			groups.set(b.series.id, g);
+		}
+		g.books.push(b);
+		if (b.state === 'downloading') g.active = true;
+		if (b.state === 'failed' || b.state === 'too-big') g.failed++;
+	}
+	return [...groups.values()];
+}
+
+/**
+ * A kept series' meta line, as the series page's strip says it: `KEEPING
+ * BOOK 2 OF 3`, and, while none of its books waits, how many failed.
+ */
+export function keptMeta(g: Pick<KeptGroup, 'keeping' | 'failed'>): string {
+	if (g.keeping) return m.opds_lib_keeping({ at: num(g.keeping.at + 1), of: num(g.keeping.of) });
+	return failedCount(g.failed);
+}
+
+/**
+ * A kept book's status column: QUEUED; how much has come, `12 OF 40 MB`, for
+ * the one downloading; FAILED · 3 TRIES; or TOO BIG, for the room downloads
+ * may use, which is the browser's share in a tab and on THIS PHONE and the
+ * disk's on a computer ([disk]); [short], a phone's, says TOO BIG alone.
+ */
+export function keptStatus(b: KeptBook, disk: boolean, short = false): string {
+	switch (b.state) {
+		case 'downloading': {
+			if (b.total === null) return bytes(b.got, { zero: '0 MB' });
+			const of = bytesOf(b.got, b.total);
+			return m.opds_of({ got: of.part, total: of.total });
+		}
+		case 'failed':
+			return `${m.downloads_status_failed()} · ${tries(b.tries)}`;
+		case 'too-big':
+			if (short) return m.downloads_book_too_big_short();
+			return disk ? m.downloads_book_too_big_disk() : m.opds_too_big_row();
+		default:
+			return m.downloads_status_queued();
+	}
 }
 
 /** The QUEUE cell's count and the DOWNLOADS row's: what's waiting, then what failed. */

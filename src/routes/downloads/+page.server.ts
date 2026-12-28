@@ -20,18 +20,21 @@ import { downloadsHere, edition, hasDisk } from '$lib/server/edition';
 import { phoneAnswered, phoneQueue } from '$lib/server/engine/worker';
 import {
 	failedWhy,
+	keptView,
 	keyFamily,
 	queueView,
 	roomWaitOf,
 	type QueueView
 } from '$lib/library/downloads';
+import { cancelSeriesKeep, keptQueue } from '$lib/server/opds/keep';
 import { SOURCE_FAMILIES } from '$lib/library/kinds';
 import { m } from '$lib/paraglide/messages';
 
 /**
  * The download queue (Index Downloads 8–9, 12; doc/DOWNLOADS.md): what's
- * downloading, failures first, then series in the queue's order. Hidden means
- * hidden, here as everywhere: queueView() leaves out what reveal would hide,
+ * downloading, failures first, then series in the queue's order, then a
+ * server's books kept offline. Hidden means hidden, here as everywhere:
+ * queueView() leaves out what reveal would hide, keptQueue() never reads it,
  * and every action below acts only on what the viewer can see.
  */
 
@@ -63,6 +66,8 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 			: ('browser' as const);
 	/** Whether this edition downloads anything at all (doc/DOWNLOADS.md, "Where each edition downloads"). */
 	const here = SOURCE_FAMILIES.some((f) => downloadsHere(on, f));
+	const open = Number(url.searchParams.get('open')) || null;
+	const kept = keptBooks(reveal, open, hasDisk(on));
 	let q;
 	try {
 		q = await queue();
@@ -73,6 +78,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 			here,
 			stuck: false,
 			space,
+			kept,
 			view: null
 		};
 	}
@@ -83,7 +89,6 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		const family = keyFamily(g.key);
 		return family !== null && !downloadsHere(on, family);
 	});
-	const open = Number(url.searchParams.get('open')) || null;
 	const all = url.searchParams.get('more') === '1';
 	// What the engine's items don't carry, read from the queue's own rows by
 	// entry, and only when a failure or an opened group says it: why an episode
@@ -110,6 +115,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 		here,
 		stuck,
 		space,
+		kept,
 		view: {
 			running: q.running,
 			pausedAt: q.running ? null : pausedAt(),
@@ -183,6 +189,30 @@ function waits(
 	return roomSaid(phone) ? { why: 'full', limit: 0 } : null;
 }
 
+/**
+ * A server's books kept offline, by series (doc/DOWNLOADS.md, "The queue"):
+ * read beside the engine's queue, never through it, since a book needs no
+ * engine and PAUSE does not hold its lane. [open] lists a series' first
+ * books, as an opened group of chapters does; [disk] is whose room TOO BIG
+ * names, the disk's on a computer.
+ */
+function keptBooks(reveal: boolean, open: number | null, disk: boolean) {
+	const books = keptQueue(reveal);
+	return {
+		disk,
+		books: books.length,
+		groups: keptView(books).map((g) => ({
+			series: g.series,
+			keeping: g.keeping,
+			active: g.active,
+			failed: g.failed,
+			count: g.books.length,
+			open: g.series.id === open,
+			books: g.series.id === open ? g.books.slice(0, OPENED) : []
+		}))
+	};
+}
+
 /** The queue as the viewer may act on it, asked again: never a cached copy. */
 async function visible(cookies: Parameters<Actions[string]>[0]['cookies']): Promise<QueueView> {
 	const q = await queue();
@@ -238,6 +268,20 @@ export const actions: Actions = {
 			await dequeue(g.chapters.map((c) => c.chapterId));
 			return { ok: true };
 		}),
+
+	/**
+	 * CANCEL N on a server's series: every book of it out of the queue, the one
+	 * under way stopped, as the series page's CANCEL does (`cancelSeriesKeep`,
+	 * never `dequeue`, which would leave the lane's download running). Asked of
+	 * the books the viewer sees, read again; no engine is needed.
+	 */
+	keepCancel: async ({ request, cookies }) => {
+		const series = Number((await request.formData()).get('series'));
+		const g = keptView(keptQueue(isRevealed(cookies))).find((x) => x.series.id === series);
+		if (!g) return fail(404, { message: m.downloads_not_in_queue() });
+		cancelSeriesKeep(series);
+		return { ok: true };
+	},
 
 	/** ↑ TO THE TOP: a series ahead of the rest, its chapters in their own order. */
 	top: async ({ request, cookies }) =>

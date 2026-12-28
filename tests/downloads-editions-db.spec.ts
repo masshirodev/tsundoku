@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Edition } from '$lib/library/start';
+import { OPDS_PASSWORD, OPDS_USER, startOpdsServer, type OpdsServer } from './helpers/opds-server';
 import type { Room } from '$lib/web/room';
 
 /**
@@ -1792,6 +1793,106 @@ describe('a screen listening to the queue', () => {
 			stop();
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+});
+
+describe('a screen listening to the queue, with a server’s books kept offline', () => {
+	let calibre: OpdsServer;
+	beforeAll(async () => {
+		calibre = await startOpdsServer({ flavour: 'calibre' });
+	});
+	afterAll(() => calibre.close());
+	const keep = () => import('$lib/server/opds/keep');
+
+	/** The fake Calibre-Web's series s3, added as ADD adds it: its id and two books sent whole. */
+	async function orchard() {
+		const { parseAddress } = await import('$lib/opds/address');
+		const { checkServer } = await import('$lib/opds/check');
+		const servers = await import('$lib/server/opds/servers');
+		const client = await import('$lib/server/opds/client');
+		const opds = await import('$lib/server/opds/library');
+		const address = parseAddress(calibre.url);
+		if (typeof address === 'string') throw new Error(address);
+		const basic = { kind: 'basic' as const, user: OPDS_USER, password: OPDS_PASSWORD };
+		const found = await checkServer(address, (u, i) => fetch(u, i), basic);
+		if (found.kind !== 'found') throw new Error(found.kind);
+		const server = servers.listServers()[0] ?? servers.addServer(found, '', basic);
+		const href = `${calibre.url}/opds/x/series-s3`;
+		const id = opds.addSeries(server, href, await client.feedOf(server, href));
+		const books = opds.entriesOfBooks(id, opds.seriesKey(server, href));
+		const [b31, b33] = ['urn:fake:b31', 'urn:fake:b33'].map((urn) => books.get(urn)!.id);
+		return { id, b31, b33 };
+	}
+
+	it('lists the server’s books alone in their section, and a chapter queued beside them in its own', async () => {
+		on.edition = 'self';
+		const { id, b31 } = await orchard();
+		queue.enqueue([idOf(1)]);
+		queue.putLast([{ id: b31, seriesId: id }], Date.now(), db);
+		try {
+			expect((await keep()).keptQueue(true).map((b) => b.entryId)).toEqual([b31]);
+			const { load } = await import('../src/routes/downloads/+page.server');
+			const shown = (await (load as (e: unknown) => unknown)({
+				cookies: { get: () => undefined },
+				url: new URL('http://localhost/downloads')
+			})) as {
+				kept: { books: number; groups: { series: { id: number } }[] };
+				view: { queued: number; groups: { mangaId: number }[] };
+			};
+			expect(shown.kept.books).toBe(1);
+			expect(shown.kept.groups.map((g) => g.series.id)).toEqual([id]);
+			// The chapters' queue counts no book, so PAUSE and its band never do.
+			expect(shown.view.queued).toBe(1);
+			expect(shown.view.groups.map((g) => g.mangaId)).toEqual([seriesId]);
+		} finally {
+			(await keep()).forgetKeeps();
+		}
+	});
+
+	it('moves when a book is queued, lands or is cancelled, and a hidden series’ books move nothing for reveal off', async () => {
+		on.edition = 'self';
+		const { listen } = await import('$lib/server/downloads-watch');
+		const hears = async (reveal = true) => {
+			const said: string[] = [];
+			const stop = listen(
+				reveal,
+				(m) => void said.push(m.version),
+				() => {}
+			);
+			await vi.waitFor(() => expect(said.length).toBeGreaterThan(0));
+			stop();
+			return said[0];
+		};
+		const { id, b31, b33 } = await orchard();
+		// Queued as KEEP OFFLINE queues them, the passes run here (the lane is never started).
+		const putBooks = () =>
+			queue.putLast(
+				[b31, b33].map((e) => ({ id: e, seriesId: id })),
+				Date.now(),
+				db
+			);
+		try {
+			const empty = await hears();
+			// A queue with no book: the version as it always was.
+			expect(empty).toBe('run|0||');
+			putBooks();
+			const queued = await hears();
+			expect(queued).not.toBe(empty);
+			expect(await (await keep()).runKeepOnce(db)).toBe(1);
+			const landed = await hears();
+			expect(landed).not.toBe(queued);
+			(await keep()).cancelSeriesKeep(id);
+			expect(await hears()).toBe(empty);
+
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(id);
+			db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ?`).run(b31);
+			const unseen = await hears(false);
+			putBooks();
+			expect(await hears(false)).toBe(unseen);
+			expect(await hears(true)).not.toBe(empty);
+		} finally {
+			(await keep()).forgetKeeps();
 		}
 	});
 });

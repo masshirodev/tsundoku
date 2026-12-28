@@ -713,8 +713,16 @@ FOR 1.2 GB` with the size its lane wrote (`roomNeeded`; "A full device
 · 1 TRY`. It is decided by the row's failure, never by its words
   (`failedWhy`), wraps as the host's line does, and is the server's English in
   either language ([`I18N.md`](I18N.md)). A chapter's failure says no reason.
+- **KEPT OFFLINE** comes after the queue's sections: a server's books kept
+  offline, which wait in the same table in a lane of their own (`kind`
+  `opds`). A group per series with KEEPING BOOK n OF m, MORE ↓ for its books'
+  states, and CANCEL N as its one action (`?/keepCancel`); no ↑ TO THE TOP,
+  RETRY or ✕. What it shows and why is in [`OPDS.md`](OPDS.md), "Kept
+  offline". The QUEUE cell and the progress band count chapters, episodes
+  and novels only, and NOTHING QUEUED is not drawn while a book is listed.
 - **PAUSE / RESUME** in the top bar stops and starts the worker
-  (`settings.downloads_paused_at`). RESUME is the accent cell while paused, and
+  (`settings.downloads_paused_at`). It does not hold a server's book, whose
+  lane PAUSE leaves alone. RESUME is the accent cell while paused, and
   the band says since when, by tsundoku's own clock.
 - The library shows failures as a band, like POSSIBLE DUPLICATES:
   `05 DOWNLOADS FAILED`, the series, REVIEW →.
@@ -990,7 +998,11 @@ QUEUED → IMPORTING → plain without animation. So does a row the viewer sees
 taking or losing its mark for room, or its size changing (`roomMarks`: the
 rows' ids and sizes, added to the version only while one is marked, so an
 unmarked queue's version is as it always was): no count moves then, yet an
-opened group says NO ROOM. States and sizes only, never a download's bytes,
+opened group says NO ROOM. A server's books kept offline are in it too
+(`keptBooks`: each visible book's id, state and failure, read from
+`queueRows(db, 'opds')` and the series' visibility), so a book queued, started,
+landed, failed or cancelled redraws KEPT OFFLINE; with none queued the version
+is as it was. States and sizes only, never a download's bytes,
 since the series screen listens to the same version. What a viewer is sent is
 worked out from what reveal lets them see. Without script, a screen is as of
 its last load.

@@ -13,7 +13,14 @@
 	import { backLink } from '$lib/back';
 	import { coverSrc, seriesHref, withParam } from '$lib/library/links';
 	import { formatNumber } from '$lib/library/series';
-	import { count, offlineNeeds, queuedStatus, tries } from '$lib/library/downloads';
+	import {
+		count,
+		keptMeta,
+		keptStatus,
+		offlineNeeds,
+		queuedStatus,
+		tries
+	} from '$lib/library/downloads';
 	import { m } from '$lib/paraglide/messages';
 	import { bytes, num, upper } from '$lib/i18n/format';
 	import { readRoom, roomLeft, type Room } from '$lib/web/room';
@@ -27,11 +34,13 @@
 	/**
 	 * The download queue (doc/DOWNLOADS.md). Failures first, with RETRY and
 	 * ✕; then series in the queue's order, each opening (by URL, so without
-	 * script too) on ↑ TO THE TOP, CANCEL N and its next chapters. What
+	 * script too) on ↑ TO THE TOP, CANCEL N and its next chapters; then a
+	 * server's books kept offline, by series, with CANCEL N alone. What
 	 * finished is the NEW shelf's, linked from the band.
 	 */
 	let { data, form } = $props();
 	const v = $derived(data.view);
+	const kept = $derived(data.kept);
 	/**
 	 * The answer the band's ✕ cleared: only that answer, so the next
 	 * action's new `form` draws its own band.
@@ -134,7 +143,7 @@
 		<Band title={refusal} detail={m.refused_nothing()} ondismiss={dropAnswer} />
 	{/if}
 
-	{#if __WEB_EDITION__ && v && v.queued > 0}
+	{#if __WEB_EDITION__ && ((v && v.queued > 0) || kept.books > 0)}
 		<!-- A library never asked about (an import, a picked folder) is asked about once it downloads. -->
 		<KeepAsk />
 	{/if}
@@ -303,6 +312,104 @@
 		{/if}
 	{/if}
 
+	{#if kept.groups.length > 0}
+		{@const before = !v
+			? 0
+			: (v.failures.length > 0 ? 1 : 0) +
+				(v.groups.some((g) => g.episodes) ? 1 : 0) +
+				(v.groups.some((g) => !g.episodes) ? 1 : 0)}
+		<!-- A server's books kept offline (doc/OPDS.md, "Kept offline"): their own lane, a
+		     book at a time per server, which PAUSE does not hold. No ↑ TO THE TOP, RETRY or ✕:
+		     a book's TRY AGAIN is its own page's, and CANCEL N is the series page's CANCEL. -->
+		<SectionLabel index={before + 1} text={m.downloads_section_kept()} top={before ? 24 : 18}>
+			{#snippet right()}<span>{m.downloads_in_order({ n: count(kept.books) })}</span>{/snippet}
+		</SectionLabel>
+		<ol class="groups kept">
+			{#each kept.groups as g (g.series.id)}
+				<li class="group" class:open={g.open}>
+					<div class="g-row">
+						{#if g.series.opens}
+							<!-- eslint-disable svelte/no-navigation-without-resolve -- seriesHref() resolves -->
+							<a
+								class="g-cov"
+								href={seriesHref(g.series.id)}
+								aria-label={m.downloads_open_series({ title: g.series.title })}
+							>
+								<!-- eslint-enable svelte/no-navigation-without-resolve -->
+								<Cover
+									src={coverSrc(g.series.id, g.series.cover)}
+									hue={g.series.hue}
+									width={44}
+									height={62}
+								>
+									{#if g.series.hidden}<span class="hidden-badge">{m.downloads_hidden()}</span>{/if}
+								</Cover>
+							</a>
+						{:else}
+							<!-- A browsing record's book (read from a server's page) has no series screen. -->
+							<span class="g-cov"
+								><Cover
+									src={coverSrc(g.series.id, g.series.cover)}
+									hue={g.series.hue}
+									width={44}
+									height={62}
+								>
+									{#if g.series.hidden}<span class="hidden-badge">{m.downloads_hidden()}</span>{/if}
+								</Cover></span
+							>
+						{/if}
+						<div class="g-text">
+							<div class="g-t">{g.series.title}</div>
+							<div class="g-m">
+								{#if g.active}<span class="now">{m.downloads_now()}&nbsp;</span>{/if}<span
+									>{keptMeta(g)}</span
+								>
+							</div>
+						</div>
+						<!-- eslint-disable svelte/no-navigation-without-resolve -- withParam() keeps the current, resolved path -->
+						<a
+							class="g-more"
+							href={g.open
+								? withParam(page.url, 'open', null)
+								: withParam(page.url, 'open', String(g.series.id))}
+							data-sveltekit-noscroll
+							data-sveltekit-replacestate>{g.open ? m.downloads_less() : m.cover_more()}</a
+						>
+						<!-- eslint-enable svelte/no-navigation-without-resolve -->
+					</div>
+					{#if g.open}
+						<div class="g-acts one">
+							<form method="POST" action="?/keepCancel" use:enhance class="cell-form">
+								<input type="hidden" name="series" value={g.series.id} />
+								<button type="submit" disabled={!offline.online}
+									>{m.downloads_cancel_n({ n: count(g.count) })}</button
+								>
+							</form>
+						</div>
+						{#each g.books as b (b.entryId)}
+							<div class="g-ch">
+								<span class="c-n">{b.label}</span>
+								<span class="c-t">{b.name}</span>
+								<span class="c-s"
+									>{#if b.state === 'too-big'}<span class="long">{keptStatus(b, kept.disk)}</span
+										><span class="short">{keptStatus(b, kept.disk, true)}</span>{:else}{keptStatus(
+											b,
+											kept.disk
+										)}{/if}</span
+								>
+							</div>
+						{/each}
+						{#if g.count > g.books.length}
+							<div class="g-rest">
+								{m.downloads_rest_in_order({ n: count(g.count - g.books.length) })}
+							</div>
+						{/if}
+					{/if}
+				</li>
+			{/each}
+		</ol>
+	{/if}
+
 	{#snippet groupList(list: NonNullable<typeof v>['groups'])}
 		<ol class="groups">
 			{#each list as g (g.mangaId)}
@@ -390,8 +497,9 @@
 		</ol>
 	{/snippet}
 
-	{#if v && v.queued === 0 && v.failures.length === 0 && data.here}
-		<!-- Empty. A queue of hidden series alone draws this too, with reveal off. -->
+	{#if v && v.queued === 0 && v.failures.length === 0 && kept.books === 0 && data.here}
+		<!-- Empty. A queue of hidden series alone draws this too, with reveal off; a
+		     server's book listed above is something downloading, so it never does. -->
 		<section class="empty">
 			<div class="empty-label">{m.downloads_empty_label()}</div>
 			<h2>{m.downloads_empty_h()}</h2>
@@ -624,6 +732,10 @@
 	}
 	.g-acts .cell-form + .cell-form {
 		border-left: var(--hairline);
+	}
+	/* A kept series' one action, CANCEL N, takes the row. */
+	.g-acts.one {
+		grid-template-columns: 1fr;
 	}
 	.g-acts button {
 		flex: 1;

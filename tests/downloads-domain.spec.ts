@@ -22,6 +22,9 @@ import {
 	fileQueueMeta,
 	followQueue,
 	highlight,
+	keptMeta,
+	keptStatus,
+	keptView,
 	mostlyHidden,
 	nextToDownload,
 	offlineNeeds,
@@ -33,6 +36,7 @@ import {
 	roomWaitOf,
 	rowAction,
 	sourcesToSearch,
+	type KeptBook,
 	type QueueItem,
 	type QueueSeries
 } from '$lib/library/downloads';
@@ -364,6 +368,93 @@ describe('what an opened group’s row waits for', () => {
 			'SEM ESPAÇO',
 			'NA FILA'
 		]);
+	});
+});
+
+describe('a server’s books kept offline', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const orchard = {
+		id: 4,
+		title: 'Quiet Orchard',
+		hidden: false,
+		cover: null,
+		hue: 80,
+		opens: true
+	};
+	const harbor = { id: 9, title: 'Lantern Harbor', hidden: true, cover: 3, hue: 200, opens: false };
+	const book = (entryId: number, extra: Partial<KeptBook> = {}): KeptBook => ({
+		entryId,
+		label: String(entryId),
+		name: `Book ${entryId}`,
+		state: 'queued',
+		tries: 0,
+		got: 0,
+		total: null,
+		series: orchard,
+		keeping: { at: 0, of: 3 },
+		...extra
+	});
+
+	it('groups them by series, each where its first book stands, its books in the queue’s order', () => {
+		const groups = keptView([
+			book(7, { series: harbor, keeping: null, state: 'failed', tries: 3 }),
+			book(1, { state: 'downloading', got: 5, total: 10 }),
+			book(2),
+			book(8, { series: harbor, keeping: null, state: 'too-big', tries: 1 }),
+			book(3)
+		]);
+		// Harbor's first book stands first, though its id is the larger.
+		expect(
+			groups.map((g) => [g.series.id, g.books.map((b) => b.entryId), g.active, g.failed])
+		).toEqual([
+			[9, [7, 8], false, 2],
+			[4, [1, 2, 3], true, 0]
+		]);
+		expect(groups[0].series).toEqual(harbor);
+		expect(groups[1].keeping).toEqual({ at: 0, of: 3 });
+		expect(keptView([])).toEqual([]);
+	});
+
+	it('says KEEPING BOOK n OF m as the series page does, else how many failed, in both languages', () => {
+		expect(keptMeta({ keeping: { at: 0, of: 3 }, failed: 0 })).toBe('KEEPING BOOK 1 OF 3');
+		expect(keptMeta({ keeping: { at: 1, of: 3 }, failed: 1 })).toBe('KEEPING BOOK 2 OF 3');
+		expect(keptMeta({ keeping: null, failed: 2 })).toBe('2 FAILED');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(keptMeta({ keeping: { at: 1, of: 1200 }, failed: 0 })).toBe(
+			'GUARDANDO O LIVRO 2 DE 1.200'
+		);
+	});
+
+	it('says each book’s state, and TOO BIG for the room each edition’s downloads may use', () => {
+		const said = (disk: boolean, short = false) =>
+			[
+				book(1),
+				book(2, { state: 'downloading', got: 12_400_000, total: 40_000_000 }),
+				book(3, { state: 'downloading', got: 4_200_000 }),
+				book(4, { state: 'failed', tries: 3 }),
+				book(5, { state: 'too-big', tries: 1 })
+			].map((b) => keptStatus(b, disk, short));
+		// A tab and THIS PHONE: the browser's share.
+		expect(said(false)).toEqual([
+			'QUEUED',
+			'12.4 OF 40 MB',
+			'4.2 MB',
+			'FAILED · 3 TRIES',
+			'TOO BIG FOR THIS BROWSER’S SHARE'
+		]);
+		// A computer: the disk's room.
+		expect(said(true)[4]).toBe('TOO BIG FOR THE ROOM LEFT ON THE DISK');
+		expect(said(true, true)[4]).toBe('TOO BIG');
+		expect(said(false, true)[4]).toBe('TOO BIG');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said(true)).toEqual([
+			'NA FILA',
+			'12,4 DE 40 MB',
+			'4,2 MB',
+			'FALHOU · 3 TENTATIVAS',
+			'GRANDE DEMAIS PARA O ESPAÇO LIVRE NO DISCO'
+		]);
+		expect(said(false)[4]).toBe('GRANDE DEMAIS PARA A COTA DESTE NAVEGADOR');
 	});
 });
 
