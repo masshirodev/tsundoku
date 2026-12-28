@@ -19,6 +19,7 @@ const { getDb } = await import('$lib/server/db');
 const { seedSample, SAMPLE_ROWS, HIDDEN_TITLES, BOOK_SERIES_TITLE, WORK_ROWS, WORK_NAME } =
 	await import('$lib/server/fixtures');
 const lib = await import('$lib/server/library');
+const apiLibrary = await import('../src/routes/api/library/+server');
 const filtersMod = await import('$lib/library/filters');
 const { NO_FILTERS } = filtersMod;
 type Filters = import('$lib/library/filters').Filters;
@@ -394,6 +395,180 @@ describe('the FILTER panel (doc/FILTERS.md)', () => {
 		expect(titles(hidden).sort()).toEqual([...hiddenTitles].sort());
 		// Asked for with reveal off, it narrows nothing to hidden ones.
 		expect(list(only({ hidden: true }), false).some((c) => c.hidden)).toBe(false);
+	});
+
+	it('PUBLIC SCORE: each catalogue on its own scale, TMDB at its drawn tenth, hidden kept out in SQL', async () => {
+		const db = getDb();
+		const env = { key: process.env.TMDB_API_KEY, rc: process.env.TMDB_API_RC_TOKEN };
+		const { matches, publicScoreOf, PUBLIC_STEPS } = filtersMod;
+		const tiles = (reveal: boolean, filters?: Filters) =>
+			lib.listTiles({ reveal, shelf: 'all', filters });
+		const ids = (cards: { id: number }[]) => cards.map((c) => c.id).sort((a, b) => a - b);
+		const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
+		// A tile by what it is: the SQL's Work wears a passing part as its face, the
+		// unfiltered one the part CONTINUE would open, and both are the one Work.
+		const units = (cards: { id: number; tile?: { id: number } }[]) =>
+			cards.map((c) => (c.tile ? `work ${c.tile.id}` : `series ${c.id}`)).sort();
+		// The seed holds no film and no show: a score is read off the link row,
+		// whatever the series' kind, so series of the seed's kinds carry them.
+		const workTile = tiles(false).find((c) => c.tile?.name === WORK_NAME)!;
+		// A part that is not the Work's face on ALL, so a face read can't pass for it.
+		const part = workTile.tile!.parts.find((p) => p.seriesId !== workTile.id)!.seriesId;
+		const parts = new Set(workTile.tile!.parts.map((p) => p.seriesId));
+		const loose = everything().filter((c) => !parts.has(c.id));
+		const linked = loose.find((c) => c.title === 'The Greatest Estate Developer')!.id;
+		const free = loose.filter((c) => c.id !== linked);
+		const pick = (kind: string, n = 0) => free.filter((c) => c.kind === kind)[n].id;
+		const mean = pick('manga');
+		const show = pick('novel');
+		const filmUp = pick('manga', 1);
+		const filmDown = pick('manhwa');
+		const hidden = everything(true).find((c) => c.hidden)!.id;
+		const anilist = db.prepare(
+			`INSERT INTO series_links (series_id, anilist_id, via, linked_at, public_score, public_mean)
+			VALUES (?, ?, 'exact', 1, ?, ?)`
+		);
+		const season = db.prepare(
+			`INSERT INTO series_season_links (series_id, season, part, anilist_id, via, linked_at, public_score)
+			VALUES (?, ?, 1, ?, 'exact', 1, ?)`
+		);
+		const tmdb = db.prepare(
+			`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, linked_at, public_score, public_votes)
+			VALUES (?, ?, 'movie', 'review', 1, ?, 10)`
+		);
+		const inserted = [mean, part, hidden, show, filmUp, filmDown];
+		try {
+			process.env.TMDB_API_KEY = 'k';
+			delete process.env.TMDB_API_RC_TOKEN;
+			// The seed's one link row gains AniList's average; the rest are new rows.
+			db.prepare(`UPDATE series_links SET public_score = 84 WHERE series_id = ?`).run(linked);
+			anilist.run(mean, 990001, null, 72); // the mean, while AniList has no average
+			anilist.run(part, 990002, 86, 80);
+			anilist.run(hidden, 990003, 95, 95);
+			season.run(show, 1, 990004, 90);
+			season.run(show, 2, 990005, 70); // stands at 80, its seasons' average
+			tmdb.run(filmUp, 9901, 6.96); // drawn TMDB 7.0
+			tmdb.run(filmDown, 9902, 6.94); // drawn TMDB 6.9
+
+			const want: Record<number, number[]> = {
+				60: [linked, mean, part, show, filmUp, filmDown],
+				70: [linked, mean, part, show, filmUp],
+				80: [linked, part, show],
+				90: []
+			};
+			for (const reveal of [false, true])
+				for (const step of PUBLIC_STEPS) {
+					const filters = only({ publicMin: step });
+					// The hidden series, at 95, is on every step with reveal on and none with it off.
+					const expected = sorted(reveal ? [...want[step], hidden] : want[step]);
+					expect(ids(list(filters, reveal)), `${step}, reveal ${reveal}`).toEqual(expected);
+					// One part of the Work passes, so the Work is one tile of these.
+					const shown = tiles(reveal, filters);
+					expect(shown.length).toBe(expected.length);
+					expect(lib.countListed({ reveal, filters })).toBe(expected.length);
+					const band = lib.kindCounts({ reveal, shelf: 'all', filters });
+					expect(band.all).toBe(expected.length);
+					const byKind: Record<string, number> = {};
+					for (const c of shown) byKind[c.kind] = (byKind[c.kind] ?? 0) + 1;
+					expect(band.kinds).toEqual(byKind);
+				}
+			expect(ids(list(only({ publicMin: 90, hidden: true }), true))).toEqual([hidden]);
+			expect(ids(list(only({ publicMin: 70, hidden: true }), true))).toEqual([hidden]);
+
+			// What reaches the filter by itself: SELECT ALL's ids (every part shown of a
+			// Work on the shelf) and the next page's read, both through `listWhere`.
+			const at80 = tiles(false, only({ publicMin: 80 }));
+			const partsOf = (cards: typeof at80) =>
+				sorted(cards.flatMap((c) => (c.tile ? c.tile.parts.map((p) => p.seriesId) : [c.id])));
+			expect(
+				sorted(lib.tileIds({ reveal: false, shelf: 'all', filters: only({ publicMin: 80 }) }))
+			).toEqual(partsOf(at80));
+			const api = async (query: string) =>
+				(
+					await apiLibrary.GET({
+						url: new URL(`http://localhost/api/library?${query}`),
+						cookies: { get: () => undefined }
+					} as never)
+				).json();
+			const page = (await api('shelf=all&sort=title&offset=0&limit=60&public=80')) as {
+				series: typeof at80;
+			};
+			expect(units(page.series)).toEqual(units(at80));
+			const all = (await api('shelf=all&sort=title&public=80&ids=1')) as { ids: number[] };
+			expect(sorted(all.ids)).toEqual(partsOf(at80));
+
+			// The device's scores: the same values, and nothing hidden while reveal is off.
+			expect(lib.publicScores(false)).toEqual({
+				[linked]: 84,
+				[mean]: 72,
+				[part]: 86,
+				[show]: 80,
+				[filmUp]: 70,
+				[filmDown]: 69
+			});
+			expect(lib.publicScores(true)[hidden]).toBe(95);
+
+			// The device's rule over ALL, unfiltered, lists what the SQL lists, Work tiles included.
+			const agree = () => {
+				for (const reveal of [false, true]) {
+					const scores = lib.publicScores(reveal);
+					const all = tiles(reveal);
+					for (const step of PUBLIC_STEPS) {
+						const filters = only({ publicMin: step });
+						const device = all.filter((c) =>
+							matches({ ...c, publicScore: publicScoreOf(c, scores) }, filters)
+						);
+						expect(units(device), `device ${step}, reveal ${reveal}`).toEqual(
+							units(tiles(reveal, filters))
+						);
+					}
+				}
+			};
+			agree();
+
+			// A Work whose one passing part is hidden is not on the shelf: `picked` never sees it.
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(part);
+			try {
+				expect(ids(list(only({ publicMin: 80 }), false))).toEqual(sorted([linked, show]));
+				expect(tiles(false, only({ publicMin: 80 })).some((c) => c.tile)).toBe(false);
+				expect(lib.countListed({ reveal: false, filters: only({ publicMin: 80 }) })).toBe(2);
+				expect(lib.publicScores(false)[part]).toBeUndefined();
+				expect(tiles(true, only({ publicMin: 80 })).some((c) => c.tile?.name === WORK_NAME)).toBe(
+					true
+				);
+				agree();
+			} finally {
+				db.prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(part);
+			}
+
+			// No key, no TMDB: the films' kept scores pass no step, and the rest stand.
+			delete process.env.TMDB_API_KEY;
+			expect(ids(list(only({ publicMin: 60 }), false))).toEqual(sorted([linked, mean, part, show]));
+			expect(lib.publicScores(false)[filmUp]).toBeUndefined();
+			agree();
+
+			// The offer: something the viewer can see has a score.
+			expect(lib.anyPublicScore(false)).toBe(true);
+			db.prepare(`UPDATE series_links SET public_score = NULL WHERE series_id = ?`).run(linked);
+			db.prepare(`DELETE FROM series_links WHERE series_id IN (?, ?)`).run(mean, part);
+			db.prepare(`DELETE FROM series_season_links WHERE series_id = ?`).run(show);
+			process.env.TMDB_API_KEY = 'k';
+			expect(lib.anyPublicScore(false)).toBe(true); // the films, with the key
+			db.prepare(`DELETE FROM series_tmdb_links WHERE series_id IN (?, ?)`).run(filmUp, filmDown);
+			// Only the hidden series is scored now.
+			expect(lib.anyPublicScore(false)).toBe(false);
+			expect(lib.anyPublicScore(true)).toBe(true);
+		} finally {
+			if (env.key === undefined) delete process.env.TMDB_API_KEY;
+			else process.env.TMDB_API_KEY = env.key;
+			if (env.rc === undefined) delete process.env.TMDB_API_RC_TOKEN;
+			else process.env.TMDB_API_RC_TOKEN = env.rc;
+			const marks = inserted.map(() => '?').join(', ');
+			db.prepare(`DELETE FROM series_links WHERE series_id IN (${marks})`).run(...inserted);
+			db.prepare(`DELETE FROM series_season_links WHERE series_id IN (${marks})`).run(...inserted);
+			db.prepare(`DELETE FROM series_tmdb_links WHERE series_id IN (${marks})`).run(...inserted);
+			db.prepare(`UPDATE series_links SET public_score = NULL, public_mean = NULL`).run();
+		}
 	});
 });
 

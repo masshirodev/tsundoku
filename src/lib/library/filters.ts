@@ -1,6 +1,7 @@
 import { KINDS, kindFacts } from './kinds.ts';
 import { DEFAULT_MIN, minLabel, RATING_MAX } from './rating.ts';
-import { dateWords, upper } from '../i18n/format.ts';
+import { dateWords, num, upper } from '../i18n/format.ts';
+import { percent } from './labels.ts';
 import { m } from '../paraglide/messages.js';
 
 /**
@@ -11,6 +12,9 @@ import { m } from '../paraglide/messages.js';
  *
  *   ?min=8        rated 4+ (out of 10, written in five steps)
  *   ?rated=0      unrated
+ *   ?public=70    PUBLIC SCORE: AniList's users give it 70%+, or TMDB's 7+
+ *                 (one of 60, 70, 80, 90; each catalogue on its own scale,
+ *                 doc/RATINGS.md)
  *   ?fav=1|0      favourited, not favourited
  *   ?kind=manga   one kind of the registry's (KINDS): on the library the KIND
  *                 band writes it, on a person's page FILTER's KIND row
@@ -24,13 +28,20 @@ import { m } from '../paraglide/messages.js';
  *   ?hidden=1     hidden only; exists only while reveal is on
  *
  * Pure: the workstation turns these into SQL (src/lib/server/library.ts), and
- * the device filters the CACHED shelf and a person's page with `matches`.
+ * the device filters the CACHED and KEPT shelves and a person's page with
+ * `matches`.
  */
 
 export type Filters = {
 	/** Rated at least this, 1-10. Never with `unrated`. */
 	min: number | null;
 	unrated: boolean;
+	/**
+	 * PUBLIC SCORE at least this, out of 100: AniList's percent, and TMDB's
+	 * tenths at a tenth of it (70 is ANILIST 70% and TMDB 7.0). One of
+	 * PUBLIC_STEPS.
+	 */
+	publicMin: PublicStep | null;
 	fav: 0 | 1 | null;
 	/** One kind, inside whatever shelf or collection shows (TO READ's manga). */
 	kind: FilterKind | null;
@@ -81,9 +92,20 @@ const KIND_LABEL: Record<FilterKind, () => string> = {
 const kindWord = (k: FilterKind) => upper(KIND_LABEL[k]());
 const PROGRESSES: readonly Progress[] = ['unread', 'read'];
 
+/**
+ * PUBLIC SCORE's steps, on AniList's scale: each is its own cell, and the one
+ * number both catalogues are compared at (`publicScoreSql`,
+ * src/lib/server/library.ts), never drawn as one number (doc/RATINGS.md).
+ */
+export const PUBLIC_STEPS = [60, 70, 80, 90] as const;
+export type PublicStep = (typeof PUBLIC_STEPS)[number];
+/** A step in each catalogue's own words: AniList's percent, TMDB's tenths. */
+const publicScales = (n: PublicStep) => ({ anilist: percent(n / 100), tmdb: num(n / 10) });
+
 export const NO_FILTERS: Filters = {
 	min: null,
 	unrated: false,
+	publicMin: null,
 	fav: null,
 	kind: null,
 	form: null,
@@ -99,6 +121,7 @@ export const NO_FILTERS: Filters = {
 export const FILTER_PARAMS = [
 	'min',
 	'rated',
+	'public',
 	'fav',
 	'kind',
 	'form',
@@ -135,6 +158,8 @@ export function parseFilters(params: URLSearchParams, reveal: boolean): Filters 
 	return {
 		min,
 		unrated,
+		// A step exactly as written: `75` or `070` is no filter, so no row is on with no cell lit.
+		publicMin: PUBLIC_STEPS.find((s) => String(s) === params.get('public')) ?? null,
 		fav: bit(params.get('fav')),
 		kind: FILTER_KINDS.find((k) => k === params.get('kind')) ?? null,
 		form: FORMS.find((x) => x === params.get('form')) ?? null,
@@ -155,6 +180,7 @@ export function parseFilters(params: URLSearchParams, reveal: boolean): Filters 
 export function activeCount(f: Filters, countKind = true): number {
 	return (
 		Number(f.min !== null || f.unrated) +
+		Number(f.publicMin !== null) +
 		Number(f.fav !== null) +
 		Number(countKind && f.kind !== null) +
 		Number(f.form !== null) +
@@ -172,6 +198,7 @@ export function filterParams(f: Filters): [string, string][] {
 	const out: [string, string][] = [];
 	if (f.unrated) out.push(['rated', '0']);
 	else if (f.min !== null) out.push(['min', String(f.min)]);
+	if (f.publicMin !== null) out.push(['public', String(f.publicMin)]);
 	if (f.fav !== null) out.push(['fav', String(f.fav)]);
 	if (f.kind) out.push(['kind', f.kind]);
 	if (f.form) out.push(['form', f.form]);
@@ -210,6 +237,7 @@ export function filterWords(f: Filters): string[] {
 	if (f.kind) words.push(kindWord(f.kind));
 	if (f.min !== null) words.push(m.library_f_rated({ min: minLabel(f.min) }));
 	if (f.unrated) words.push(m.parts_unrated());
+	if (f.publicMin !== null) words.push(m.library_f_public(publicScales(f.publicMin)));
 	if (f.fav !== null) words.push(f.fav ? m.library_person_fav() : m.library_f_not_fav());
 	if (f.form) words.push(FORM_LABEL[f.form]());
 	if (f.lang) words.push(f.lang.toUpperCase());
@@ -309,7 +337,28 @@ export type Filterable = {
 	readCount?: number;
 	/** An entry has been opened, read to the end or not. */
 	opened?: boolean;
+	/**
+	 * PUBLIC SCORE on `publicScoreSql`'s scale (`publicScoreOf`): null is none,
+	 * which no step passes; a card without one (a person's page) isn't asked.
+	 */
+	publicScore?: number | null;
 };
+
+/**
+ * A card's public score on the device, from the scores a device shelf's load
+ * carries (`publicScores`, src/lib/server/library.ts: every series the viewer
+ * can see, by id). A series card has its own; a Work tile the best of its
+ * parts shown, as the SQL keeps a Work on the shelf when any part it can see
+ * passes, whichever part is its face. Null for none.
+ */
+export function publicScoreOf(
+	card: { id: number; tile?: { parts: readonly { seriesId: number }[] } | null },
+	scores: Readonly<Record<number, number>>
+): number | null {
+	const ids = card.tile ? card.tile.parts.map((p) => p.seriesId) : [card.id];
+	const known = ids.map((id) => scores[id]).filter((n) => n !== undefined);
+	return known.length ? Math.max(...known) : null;
+}
 
 /**
  * Where a card's reading stands. UNREAD (`?progress=unread`) is never opened
@@ -346,6 +395,12 @@ export function isOneOff(item: { kind?: string; entryCount?: number }): boolean 
 export function matches(item: Filterable, f: Filters): boolean {
 	if (f.min !== null && item.rating < f.min) return false;
 	if (f.unrated && item.rating !== 0) return false;
+	if (
+		f.publicMin !== null &&
+		item.publicScore !== undefined &&
+		(item.publicScore === null || item.publicScore < f.publicMin)
+	)
+		return false;
 	if (f.fav !== null && item.favourite !== (f.fav === 1)) return false;
 	if (f.kind && item.kind !== undefined && item.kind !== f.kind) return false;
 	if (f.form) {
@@ -401,11 +456,13 @@ export function filterRows(
 	/**
 	 * Which rows a screen has: the library draws KIND as its band, so its
 	 * panel has no KIND row and has FORM; a person's page keeps KIND and has
-	 * no FORM.
+	 * no FORM. `public` is PUBLIC SCORE's offer: something the viewer can see
+	 * has a score (the library's `anyPublicScore`); a person's page, whose
+	 * cards carry none, never offers it.
 	 */
-	rowsOn: { kind?: boolean; form?: boolean } = {}
+	rowsOn: { kind?: boolean; form?: boolean; public?: boolean } = {}
 ): Row[] {
-	const { kind: kindRow = true, form: formRow = false } = rowsOn;
+	const { kind: kindRow = true, form: formRow = false, public: scored = false } = rowsOn;
 	const set = (patch: Partial<Filters>): Filters => ({ ...f, ...patch });
 	const rows: Row[] = [
 		{
@@ -424,17 +481,33 @@ export function filterRows(
 					to: set({ min: f.min ?? DEFAULT_MIN, unrated: false })
 				}
 			]
-		},
-		{
-			key: 'fav',
-			label: m.library_person_fav(),
-			choices: [
-				{ label: m.ext_f_any(), on: f.fav === null, to: set({ fav: null }) },
-				{ label: m.library_person_fav(), on: f.fav === 1, to: set({ fav: 1 }) },
-				{ label: m.library_f_not_fav(), on: f.fav === 0, to: set({ fav: 0 }) }
-			]
 		}
 	];
+	// PUBLIC SCORE while something the viewer can see has one (`anyPublicScore`), as
+	// FOLLOWED is: with none, every step would only empty the grid.
+	if (scored || f.publicMin !== null)
+		rows.push({
+			key: 'public',
+			label: m.library_sort_public(),
+			choices: [
+				{ label: m.ext_f_any(), on: f.publicMin === null, to: set({ publicMin: null }) },
+				// Each step names both scales, AniList's percent beside TMDB's tenths: never one number.
+				...PUBLIC_STEPS.map((n) => ({
+					label: m.library_f_public_step(publicScales(n)),
+					on: f.publicMin === n,
+					to: set({ publicMin: n })
+				}))
+			]
+		});
+	rows.push({
+		key: 'fav',
+		label: m.library_person_fav(),
+		choices: [
+			{ label: m.ext_f_any(), on: f.fav === null, to: set({ fav: null }) },
+			{ label: m.library_person_fav(), on: f.fav === 1, to: set({ fav: 1 }) },
+			{ label: m.library_f_not_fav(), on: f.fav === 0, to: set({ fav: 0 }) }
+		]
+	});
 	if (formRow)
 		rows.push({
 			key: 'form',

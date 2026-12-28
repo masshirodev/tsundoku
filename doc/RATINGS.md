@@ -97,11 +97,31 @@ One that can't be had waits a day and keeps the score it has, and so does one
 whose entry is gone, for the week. A score asked again is no act of the
 reader's, so it never refuses the UNDO of LINK N SEASONS.
 
-**PUBLIC SCORE, a sort** ([`LIBRARY.md`](LIBRARY.md), "Sort and direction"),
-is the one place the two scales meet: TMDB's is read times ten. A show stands
-at the average of its seasons' entries and a Work at the average of its parts
-shown, which is a place in an order and is drawn nowhere. What has no score is
-last in both directions. Tests: `tests/public-scores-db.spec.ts`.
+**PUBLIC SCORE, a sort and a filter**, are the two places the scales meet,
+and both read one value (`publicScoreSql`, `src/lib/server/library.ts`):
+AniList's as it is, out of 100, and TMDB's at the tenth it is drawn at, times
+ten. A film TMDB gives 6.96 is drawn `TMDB 7.0` and read as 70; one at 6.94 is
+drawn 6.9 and read as 69. The tenth is taken first and multiplied after, as
+`toFixed(1)` draws it: `ROUND(6.85 * 10)` would be 69 where the screen says
+6.8. So two films drawn alike tie, and go A–Z, as RATING's ties do. A value
+exactly on a half (6.85) is rounded by SQLite's `ROUND`, which can differ from
+`toFixed` between SQLite builds (the server's better-sqlite3 and the web
+edition's), so no test rests on one. Without a TMDB key there is no TMDB score
+here either. A show linked a season at a time stands at the average of its
+seasons' entries, though the series screen draws one season's. In the order a
+Work stands at the average of its parts shown, which is a place in an order
+and is drawn nowhere; the filter takes a Work when any part shown passes.
+What has no score is last in both directions of the order, and passes no step
+of the filter.
+
+- **The sort** ([`LIBRARY.md`](LIBRARY.md), "Sort and direction"): best
+  first, what has none last.
+- **The filter** ([`FILTERS.md`](FILTERS.md), PUBLIC SCORE): see below.
+
+Tests: `tests/public-scores-db.spec.ts` (the order, and two films drawn alike
+tie), `tests/library-db.spec.ts` ('PUBLIC SCORE: each catalogue on its own
+scale…'), `tests/filters-domain.spec.ts` and `tests/i18n-domain.spec.ts` (the
+row and its words), `tests/filters-flow.e2e.ts` (the row in the panel).
 
 ## The RATED threshold
 
@@ -109,6 +129,17 @@ The slider in mode `min` (filled from the threshold up, no 0 cell, written in
 five steps: `minLabel`) is the rating row of the FILTER panel: `?min=8` narrows
 any shelf, and a `?shelf=rated4` link redirects to it
 ([`FILTERS.md`](FILTERS.md)).
+
+## The public threshold
+
+PUBLIC SCORE's row of the FILTER panel narrows any shelf to what AniList's and
+TMDB's users give at least a step: ANY, then `60%+ · 6+`, `70%+ · 7+`,
+`80%+ · 8+` and `90%+ · 9+`, `?public=60` to `?public=90`. Each cell names
+AniList's percent beside TMDB's tenths, and the section label names both
+catalogues, `ANILIST 70%+ · TMDB 7+`: the two scales are compared at one
+number and never drawn as one. The steps are fixed, so each is its own cell,
+with no AT LEAST beside them. The row is offered while something the viewer
+can see has a score, or while it is on ([`FILTERS.md`](FILTERS.md)).
 
 ## Accessibility
 

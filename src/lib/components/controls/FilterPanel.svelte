@@ -45,6 +45,7 @@
 		wide = false,
 		downloaded = true,
 		following = false,
+		scored = false,
 		reading = true,
 		kinds = [],
 		band = false,
@@ -71,6 +72,8 @@
 		downloaded?: boolean;
 		/** Something visible is followed: FOLLOWED is offered (doc/DOWNLOADS.md). */
 		following?: boolean;
+		/** Something visible has a public score: PUBLIC SCORE is offered (doc/FILTERS.md). */
+		scored?: boolean;
 		/** Off where cards don't know their progress (a person's page, which has its own UNREAD tab). */
 		reading?: boolean;
 		/** The kinds on the shelf: KIND is offered where there are two to tell apart. */
@@ -133,7 +136,8 @@
 	const rows = $derived(
 		filterRows(filters, languages, reveal, following, reading, kinds, {
 			kind: kindRow,
-			form: formRow
+			form: formRow,
+			public: scored
 		}).filter((r) => downloaded || r.key !== 'dl')
 	);
 	// CLEAR ALL clears what FILTER holds: on the library the kind is the band's, so it stays.

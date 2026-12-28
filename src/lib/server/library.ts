@@ -464,13 +464,19 @@ function progressTier(d: 'ASC' | 'DESC'): string {
 }
 
 /**
- * A series' public score out of 100, for PUBLIC SCORE's order alone: AniList's and
- * TMDB's scales are never drawn as one (doc/RATINGS.md, "What everyone gives it"). A
- * show linked a season at a time is the average of its entries'. NULL for none, which
- * is last whichever way the order runs.
+ * A series' public score out of 100, for PUBLIC SCORE's order and its filter
+ * (`?public=`): AniList's and TMDB's scales are never drawn as one (doc/RATINGS.md,
+ * "What everyone gives it"), only compared here. A show linked a season at a time is
+ * the average of its entries'. NULL for none, which is last whichever way the order
+ * runs and passes no step of the filter. With no TMDB key there is no TMDB score.
+ *
+ * TMDB's is read at the tenth it is drawn at (`TMDB 7.0`, `toFixed(1)`), then times
+ * ten: 6.96 is 70 and passes AT LEAST 70, as the screen says. Rounded to the tenth
+ * first: `ROUND(6.85 * 10)` is 69 where `toFixed(1)` says 6.8. Films drawn alike tie,
+ * and go A–Z as RATING's ties do. Only ever an alias goes into the text, never a value.
  */
 const publicScoreSql = (id: string) => `COALESCE(
-	${catalogueConfigured('tmdb') ? `(SELECT l.public_score * 10 FROM series_tmdb_links l WHERE l.series_id = ${id}),` : ''}
+	${catalogueConfigured('tmdb') ? `(SELECT ROUND(ROUND(l.public_score, 1) * 10) FROM series_tmdb_links l WHERE l.series_id = ${id}),` : ''}
 	(SELECT AVG(COALESCE(l.public_score, l.public_mean)) FROM series_season_links l WHERE l.series_id = ${id}),
 	(SELECT COALESCE(l.public_score, l.public_mean) FROM series_links l WHERE l.series_id = ${id}))`;
 
@@ -611,6 +617,12 @@ function filterClause(f: Filters | undefined, reveal: boolean): { sql: string; p
 	else if (f.min !== null) {
 		sql.push('s.rating >= ?');
 		params.push(f.min);
+	}
+	// Each series on its own score; a Work is on the shelf when any part shown passes
+	// (`picked`), as with every filter. NULL, no score, passes no step.
+	if (f.publicMin !== null) {
+		sql.push(`${publicScoreSql('s.id')} >= ?`);
+		params.push(f.publicMin);
 	}
 	if (f.fav !== null) {
 		sql.push('s.favourite = ?');
@@ -1730,6 +1742,39 @@ export function dismissScan(id: number, now = Date.now()): void {
 	getDb()
 		.prepare(`UPDATE scan_jobs SET dismissed_at = ? WHERE id = ? AND finished_at IS NOT NULL`)
 		.run(now, id);
+}
+
+/**
+ * Whether a series the viewer can see has a public score: PUBLIC SCORE is offered
+ * only then (doc/FILTERS.md), as FOLLOWED is, so an install with no catalogue link
+ * never draws a row that could only empty the grid. With none, it reads every
+ * visible series once.
+ */
+export function anyPublicScore(reveal: boolean): boolean {
+	return !!getDb()
+		.prepare(
+			`SELECT 1 FROM series s JOIN roots r ON r.id = s.root_id
+			WHERE ${libraryWhere(reveal)} AND ${publicScoreSql('s.id')} IS NOT NULL LIMIT 1`
+		)
+		.get();
+}
+
+/**
+ * Every visible series' public score, by id, on `publicScoreSql`'s scale: what a
+ * device shelf (CACHED, KEPT), whose cards are listed unfiltered and narrowed on
+ * the device, needs to answer `?public=` (`publicScoreOf`, src/lib/library/filters.ts).
+ * A series with none is left out. Only what the viewer can see.
+ */
+export function publicScores(reveal: boolean): Record<number, number> {
+	const rows = getDb()
+		.prepare(
+			`SELECT id, score FROM (
+				SELECT s.id AS id, ${publicScoreSql('s.id')} AS score
+				FROM series s JOIN roots r ON r.id = s.root_id WHERE ${libraryWhere(reveal)}
+			) WHERE score IS NOT NULL`
+		)
+		.all() as { id: number; score: number }[];
+	return Object.fromEntries(rows.map((r) => [r.id, r.score]));
 }
 
 /** Whether a series the viewer can see is followed: FOLLOWED is offered only then. */

@@ -6911,6 +6911,8 @@
 	"library_f_series": "SERIES",
 	"library_f_oneoff": "ONE-OFF",
 	"library_f_rated": "RATED {min}",
+	"library_f_public": "ANILIST {anilist}+ · TMDB {tmdb}+",
+	"library_f_public_step": "{anilist}+ · {tmdb}+",
 	"library_f_since": "SINCE {date}",
 	"library_rating_range": "rating must be 0-10",
 	"library_nothing_selected": "nothing selected",

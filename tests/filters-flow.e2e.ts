@@ -141,6 +141,33 @@ test('filters that leave nothing say so about the shelf, and one move clears the
 	await expect(page.locator('.grid .tile').first()).toBeVisible();
 });
 
+test('PUBLIC SCORE: a step is a link, named on both scales, and ANY takes the row with it', async ({
+	page
+}) => {
+	await page.goto('/?shelf=all&sort=title&public=80');
+	// The shared world has no public score (no fake catalogue answers AniList's
+	// averageScore or TMDB's vote_average, and no key is set), so a step leaves
+	// nothing, and the row is offered only because the filter is on. A scored
+	// series written here would change the panel, the order and the series
+	// screen the files beside this one read: library-db holds what passes.
+	await expect(page.getByText('Nothing on All matches these filters.')).toBeVisible();
+	await expect(page.getByText('· ANILIST 80%+ · TMDB 8+')).toBeVisible();
+	await expect(filterCell(page).locator('.badge')).toHaveText('1');
+	await openFilters(page);
+	const row = rowOf(page, 'PUBLIC SCORE');
+	await expect(row.getByRole('link', { name: '80%+ · 8+' })).toHaveAttribute(
+		'aria-current',
+		'true'
+	);
+	await expect(row.locator('[aria-current]')).toHaveCount(1);
+	await row.getByRole('link', { name: 'ANY' }).click();
+	await expect(page).not.toHaveURL(/public=/);
+	// Off, with nothing scored, it is not offered.
+	await expect(rowOf(page, 'PUBLIC SCORE')).toHaveCount(0);
+	await expect(rowOf(page, 'RATING')).toHaveCount(1);
+	await expect(page.locator('.grid .tile').first()).toBeVisible();
+});
+
 test('hidden means hidden: no HIDDEN and no LANGUAGE while reveal is off', async ({ page }) => {
 	await page.goto('/?shelf=all&hidden=1&lang=ja');
 	// The language isn't on the visible shelf, so it drops; HIDDEN is never asked.
