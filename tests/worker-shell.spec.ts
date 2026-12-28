@@ -312,6 +312,92 @@ describe('a download’s page in a tab has a time limit', () => {
 			await new Promise((r) => server.close(r));
 		}
 	});
+
+	/**
+	 * The engine's down mark is set and cleared only by engine/client.ts' own
+	 * calls (`unreachable`, and the next answer): driven here through `load`,
+	 * against an address nothing listens on, then against an engine that answers.
+	 */
+	async function heldPage(
+		run: (o: {
+			ask: (waitMs: number) => Promise<unknown>;
+			markDown: () => Promise<void>;
+			answer: () => Promise<void>;
+		}) => Promise<void>
+	) {
+		vi.useRealTimers();
+		const { createServer } = await import('node:http');
+		const held: import('node:http').ServerResponse[] = [];
+		const server = createServer((req, res) => {
+			if (req.url === '/image/slow') held.push(res);
+			else res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+		});
+		await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+		const port = (server.address() as import('node:net').AddressInfo).port;
+		const engine = `http://127.0.0.1:${port}`;
+		const real = process.env.ENGINE_URL;
+		const { fetchPage } = await import('$lib/server/engine/worker');
+		const client = await import('$lib/server/engine/client');
+		const post = async (at: string) => {
+			process.env.ENGINE_URL = at;
+			await client.load(new Uint8Array([1]), 1000).catch(() => {});
+			process.env.ENGINE_URL = engine;
+		};
+		process.env.ENGINE_URL = engine;
+		try {
+			await post(engine);
+			expect(client.engineDownSince()).toBeNull();
+			await run({
+				ask: (waitMs) => fetchPage(`${engine}/image/slow`, true, waitMs).catch((e: unknown) => e),
+				markDown: async () => {
+					await post('http://127.0.0.1:1');
+					expect(client.engineDownSince()).not.toBeNull();
+				},
+				answer: async () => {
+					await post(engine);
+					expect(client.engineDownSince()).toBeNull();
+				}
+			});
+		} finally {
+			await post(engine);
+			for (const r of held) r.destroy();
+			process.env.ENGINE_URL = real;
+			await new Promise((r) => server.close(r));
+		}
+	}
+
+	it('a page that never comes while the engine was marked down since the ask is a wait, not a try', async () => {
+		await heldPage(async ({ ask, markDown }) => {
+			const late = ask(400);
+			await markDown();
+			const e = await late;
+			expect(e).toMatchObject({ failure: 'down' });
+			// `runOnce` settles a `down` as a wait with no try spent ('an engine that
+			// is not answering spends no try', above; downloads-editions-db's tab).
+			expect((e as Error).message).toMatch(/stopped answering/);
+		});
+	});
+
+	it('a mark set and cleared again inside the wait still makes it a wait', async () => {
+		await heldPage(async ({ ask, markDown, answer }) => {
+			// Looked at every 200 ms: the mark stands for twice that.
+			const late = ask(1600);
+			await markDown();
+			await new Promise((r) => setTimeout(r, 450));
+			await answer();
+			expect(await late).toMatchObject({ failure: 'down' });
+		});
+	});
+
+	it('a mark left from before the ask is not this page’s: the source’s try', async () => {
+		await heldPage(async ({ ask, markDown }) => {
+			// Nothing has answered since, so it still stands, for as long as no call is made.
+			await markDown();
+			const e = await ask(300);
+			expect(e).toMatchObject({ failure: 'source' });
+			expect((e as Error).message).toMatch(/didn’t come/);
+		});
+	});
 });
 
 describe('one reading of the room', () => {
