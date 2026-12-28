@@ -728,9 +728,27 @@ or SIDES, or on another device.
   there (`recordReading` maps the page, not the place). Anything else, an old
   record with no fraction included, opens the page at its top.
 - **Opening, a reload and a step back in history** each scroll that point to
-  the reading line, once the page's box is laid out. Boxes are sized before
-  their images load (a guessed shape is kept by `reshaped`, a chapter arriving
-  above by `keepPlace`), so nothing above moves it afterwards.
+  the reading line, once the page's box is laid out. A page whose size the
+  manifest gives stays put after that: a chapter arriving above is kept by
+  `keepPlace`, an image above by Strip's `reshaped`, both keeping the top of
+  the page under the middle, which keeps the point too.
+- **A page whose box is a guess** (every page of a chapter read online, whose
+  manifest gives no sizes, and a stored page it could not measure) is
+  another matter. Its box is the strip's guess until its image arrives, and
+  images arriving above change the guess too, since the guesses wear the
+  last shape learned. Keeping its top would shrink the point by the guess
+  over the real height: a place at 0.70 of a guess 2.7 screens tall landed
+  at 0.13 of the page's real 14. So the place is **held** (ImageReader's
+  `pendingPlace`, Strip's `hold`): after every reshape, the same point of
+  that page goes back to the line. It is let go once the page has learned
+  its own size (and been put back a last time), or **the moment the reader
+  moves the strip themselves**: a wheel, a finger dragging, a key, or a press
+  anywhere but on a page (the scrubber, CH. ← / →, the scrollbar). A tap on
+  a page only shows the controls. Scrolls are no sign of the reader, since
+  the strip's own placing and keeping scroll too. A reader who has read on
+  is never pulled back. While it is held, the settles and the closes send
+  the held place, never one measured on the guessed box (which, near the
+  strip's ends, may not even reach the line).
 - **Once:** a mode switch to the strip later opens its page at the top.
 - **Two settles, on two timers.** The page's own still comes 800 ms after the
   page under the middle changes, whether the strip is still moving or not.
@@ -748,7 +766,11 @@ height, what the URL may carry) and `tests/reader-resume-flow.e2e.ts` ("the
 vertical strip resumes inside the page it was left on": pages three screens
 tall, left seven tenths down page 3; the row and the URL, then a reload, ▶
 CONTINUE with no `?p`, and a popstate into the reader; and a slow scroll that
-never stops still sending the page it reaches).
+never stops still sending the page it reaches). Its describe "a chapter read
+online" serves the reader's data with no sizes and 800 x 6000 images late:
+page 3 left at 0.7 is back at 0.7 once it and the pages above have arrived,
+and the row still says so; what is sent while the page is a guess is the held
+place; and a wheel before the image arrives lets the place go.
 
 Tested in `tests/reader-flow.e2e.ts`: across the band and back, that the page
 being read stays put through a rotation both ways, and that nothing moves when

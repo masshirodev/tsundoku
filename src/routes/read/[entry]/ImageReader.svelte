@@ -815,6 +815,10 @@
 		return !(p.w > 0 && p.h > 0) && !own ? { ...shape, guess: true } : shape;
 	};
 	function learnShape(entry: number, i: number, w: number, h: number) {
+		// The page held has its own size now: Strip's reshape, which read the
+		// hold before this, puts its point back once more, and from then on
+		// keeping its top (Strip, keepPlace) keeps the point too.
+		if (pendingPlace?.entry === entry && pendingPlace.page === i) pendingPlace = null;
 		const key = `${entry}:${i}`;
 		const had = learned.get(key);
 		if (had?.w !== w || had?.h !== h) learned.set(key, { w, h });
@@ -1230,6 +1234,9 @@
 	/** On the strip, the place at the reading line in page [p] of this chapter (strip-place.ts); else none. */
 	function placeNow(p: number): number | null {
 		if (mode !== 'vertical') return null;
+		// Opened at a place on a page still a guess: that place, never one
+		// measured on the guessed box, which its image is about to resize.
+		if (pendingPlace?.entry === data.entry.id && pendingPlace.page === p) return pendingPlace.in;
 		const el = document.querySelector(`[data-entry="${data.entry.id}"][data-index="${p}"]`);
 		if (!el) return null;
 		// The middle of the screen: the line Strip's `onpage` reads the page being read on.
@@ -1581,19 +1588,60 @@
 	}
 	/** The chapter the strip last settled on: a later run for it is its data again, not a jump. */
 	let settledOn: number | null = null;
+	/**
+	 * The place the strip was opened at, while the page it is in is still a
+	 * guess (a chapter read online, a page the manifest could not measure):
+	 * its box is the guessed shape, and every image that arrives on the way,
+	 * its own or one above it whose shape the guesses then wear, resizes it.
+	 * Strip's reshape puts this point back at the reading line each time
+	 * (`hold`), and the settles and closes send it rather than a place measured
+	 * on a box about to change. It ends when the page learns its own size
+	 * (`learnShape`), or as soon as the reader moves the strip themselves.
+	 */
+	let pendingPlace: { entry: number; page: number; in: number } | null = null;
+	const heldPlace = () =>
+		pendingPlace && { entry: pendingPlace.entry, index: pendingPlace.page, place: pendingPlace.in };
+	$effect(() => {
+		if (mode !== 'vertical') return;
+		// The reader's own moves: a wheel, a finger dragging, a key (the arrows,
+		// Page Down, a remote), and anything pressed outside the pages, the
+		// scrubber, CH. ← / → and the scrollbar among them. A tap on a page only
+		// shows the controls. Scrolls are no sign: the strip's own placing and
+		// keeping scroll too, and the reader must never be pulled back to the
+		// place once they have read on from it.
+		const letGo = (e: Event) => {
+			if (!pendingPlace) return;
+			if (e.type === 'pointerdown' && (e.target as Element | null)?.closest?.('[data-role="page"]'))
+				return;
+			pendingPlace = null;
+		};
+		const kinds = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
+		for (const k of kinds) addEventListener(k, letGo, { capture: true, passive: true });
+		return () => {
+			for (const k of kinds) removeEventListener(k, letGo, { capture: true });
+			// Out of the strip (a switch to paged) or gone: nothing left to hold.
+			pendingPlace = null;
+		};
+	});
+
 	function place() {
 		if (!placeAt) return;
 		const el = document.querySelector(`[data-entry="${placeAt.id}"][data-index="${placeAt.page}"]`);
 		if (!el) return;
 		if (placeAt.in === null) {
+			pendingPlace = null;
 			el.scrollIntoView({ block: 'start' });
 			return;
 		}
-		// The point of the page it was left at, back at the reading line. A page's
-		// box is sized before its image loads (a guessed one is kept by Strip's
-		// reshape, a chapter arriving above by keepPlace), so nothing above moves it.
+		// The point of the page it was left at, back at the reading line. A page
+		// whose box is its real size stays put after: a chapter arriving above is
+		// kept by keepPlace and an image above by Strip's reshape, both of which
+		// keep the page's top. A page still guessing is held until it has its size.
 		const r = el.getBoundingClientRect();
 		scrollBy({ top: placeBy(r.top, r.height, innerHeight / 2, placeAt.in), behavior: 'instant' });
+		pendingPlace = el.querySelector('[data-guessing]')
+			? { entry: placeAt.id, page: placeAt.page, in: placeAt.in }
+			: null;
 	}
 	afterNavigate(({ to, type }) => {
 		// Only for the entry this navigation arrived at: a placeAt left by
@@ -3096,6 +3144,7 @@
 					eager={stripEager(strip, data.entry.id, at)}
 					shape={(c, i, p) => shaped(c.id, i, p)}
 					onshape={(c, i, w, h) => learnShape(c.id, i, w, h)}
+					hold={heldPlace}
 					onpage={stripPage}
 					onend={(id) => id === data.entry.id && markFinished()}
 					ontap={(e) => {

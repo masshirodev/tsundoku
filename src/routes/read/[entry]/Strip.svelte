@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { keepPlaceBy } from '$lib/reader/smooth-scroll';
+	import { placeBy } from '$lib/reader/strip-place';
 	import { onMount, tick } from 'svelte';
 	import PageImage from './PageImage.svelte';
 	import { skipOffscreen } from '$lib/reader/offscreen';
@@ -31,6 +32,7 @@
 		eager = new Set(),
 		shape = (_c, _i, p) => p,
 		onshape,
+		hold = () => null,
 		onpage,
 		onend,
 		ontap,
@@ -58,6 +60,13 @@
 		shape?: (c: StripChapter, i: number, p: Page) => Page & { guess?: boolean };
 		/** A page read online arrived at this size. */
 		onshape?: (c: StripChapter, i: number, w: number, h: number) => void;
+		/**
+		 * A point of a page to keep at the reading line through a reshape,
+		 * instead of the top of the page under the middle: the place the strip
+		 * was opened at, while its page is still a guess (ImageReader's
+		 * `pendingPlace`). `place` is in ten-thousandths (strip-place.ts).
+		 */
+		hold?: () => { entry: number; index: number; place: number } | null;
 		/** A page crossed the middle of the screen: which chapter, which page. */
 		onpage: (chapter: number, i: number) => void;
 		/** A chapter's end came into view: it's read. */
@@ -160,6 +169,9 @@
 	 * keepPlace does for a chapter arriving above.
 	 */
 	async function reshaped(c: StripChapter, i: number, w: number, h: number) {
+		// Read before the reader learns the shape: the page held may be this one,
+		// and learning its own size is what lets the hold go.
+		const held = hold();
 		const anchor = stripSlotAtMiddle(root);
 		// Measured in the document, as ImageReader's keepPlace does, never on
 		// the screen. A reshape changes every page still guessing (they wear
@@ -175,6 +187,26 @@
 		const before = anchor ? anchor.getBoundingClientRect().top + y0 : undefined;
 		onshape?.(c, i, w, h);
 		await tick();
+		// A place held: the same point of its page back at the line. Keeping the
+		// page's top instead loses it whenever the page held is the guess that
+		// changed, or wears the shape just learned: the point drifts by the
+		// guess over the real height (a guess 2.7 screens tall that arrived at
+		// 14 put a place at 0.70 at 0.13).
+		const kept =
+			held && root?.querySelector(`[data-entry="${held.entry}"][data-index="${held.index}"]`);
+		if (held && kept) {
+			const r = kept.getBoundingClientRect();
+			const by = placeBy(r.top, r.height, innerHeight / 2, held.place);
+			if (Math.abs(by) < 1) return;
+			settling = true;
+			keepPlaceBy(by);
+			requestAnimationFrame(() =>
+				requestAnimationFrame(() => {
+					settling = false;
+				})
+			);
+			return;
+		}
 		if (!anchor?.isConnected || before === undefined) return;
 		const moved = anchor.getBoundingClientRect().top + scrollY - before;
 		const by = y0 + moved - scrollY;

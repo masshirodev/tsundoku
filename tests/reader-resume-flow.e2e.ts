@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
+import sharp from 'sharp';
 import { E2E_TOKEN } from '../playwright.config';
-import { placeOnPage } from '../src/lib/reader/strip-place';
+import { placeOnPage, storedPlace } from '../src/lib/reader/strip-place';
 import { expect, test } from './fixtures';
 
 /**
@@ -452,6 +453,87 @@ async function settledPlace(page: Page, entry: number, index: number) {
 	return last!;
 }
 
+/** The strip's place saved on [index] of [entry], as its settle sends it. */
+async function leaveAt(page: Page, series: number, entry: number, index: number, place: number) {
+	const res = await page.request.post(`${base}/api/reading`, {
+		data: {
+			seriesId: series,
+			entryId: entry,
+			kind: 'page',
+			page: index,
+			offset: storedPlace(index, place),
+			durationMs: 0
+		},
+		headers: { origin: base }
+	});
+	expect(res.ok()).toBe(true);
+}
+
+/**
+ * Every page size in a SvelteKit `__data.json` made 0 x 0. Its nodes are
+ * devalue's flat arrays, where an object's values are indices into the same
+ * array: each `{w, h}` is pointed at one 0 added at the end.
+ */
+function zeroSizes(text: string): string {
+	return text
+		.split('\n')
+		.map((line) => {
+			if (!line.trim()) return line;
+			const json = JSON.parse(line) as { nodes?: unknown[]; data?: unknown[] };
+			const fix = (node: unknown) => {
+				const flat = (node as { data?: unknown } | null)?.data;
+				if (!Array.isArray(flat)) return;
+				let zero = -1;
+				for (const o of flat.slice()) {
+					if (!o || typeof o !== 'object' || Array.isArray(o)) continue;
+					const keys = Object.keys(o);
+					if (keys.length !== 2 || !('w' in o) || !('h' in o)) continue;
+					if (zero < 0) zero = flat.push(0) - 1;
+					Object.assign(o, { w: zero, h: zero });
+				}
+			};
+			json.nodes?.forEach(fix);
+			fix(json);
+			return JSON.stringify(json);
+		})
+		.join('\n');
+}
+
+/**
+ * Chapter [entry] as a chapter read online draws it: no page has a size in
+ * the reader's data (src/lib/server/pages/online.ts serves 0 x 0), so every
+ * box is the strip's guess, and its images, a long-strip source's, are
+ * 800 x 6000 and arrive [late] ms after they are asked for. Opened by ▶
+ * CONTINUE, a navigation inside the app: a document load would wait behind
+ * the held images for its own scripts, every connection to the server taken.
+ */
+async function continueOnline(page: Page, series: number, entry: number, late: number) {
+	const tall = await sharp({
+		create: { width: 800, height: 6000, channels: 3, background: { r: 40, g: 50, b: 70 } }
+	})
+		.png()
+		.toBuffer();
+	await page.route(`**/api/entries/${entry}/pages/*`, async (route) => {
+		await new Promise((r) => setTimeout(r, late));
+		await route.fulfill({
+			status: 200,
+			headers: { 'content-type': 'image/png', 'cache-control': 'private, no-store' },
+			body: tall
+		});
+	});
+	await page.route(`**/read/${entry}/__data.json*`, async (route) => {
+		const res = await route.fetch();
+		await route.fulfill({ response: res, body: zeroSizes(await res.text()) });
+	});
+	await openSeries(page, series);
+	await continueLink(page).click();
+	await page.waitForURL(new RegExp(`/read/${entry}`));
+}
+
+/** Whether page [index] of [entry] is still a guess, its image not in. */
+const guessing = (page: Page, entry: number, index: number) =>
+	page.locator(`[data-entry="${entry}"][data-index="${index}"] [data-guessing]`);
+
 test.describe('the vertical strip resumes inside the page it was left on', () => {
 	// The app's own zoom on the strip: each seeded page three screens tall, a
 	// manhwa's long page. A fresh document reads it from the device's settings.
@@ -521,6 +603,93 @@ test.describe('the vertical strip resumes inside the page it was left on', () =>
 		await page.goForward();
 		await expect(third).toBeVisible({ timeout: 15_000 });
 		expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+	});
+
+	test.describe('a chapter read online', () => {
+		// The page images are this test's own (`continueOnline`); a service worker
+		// would answer them past `page.route`.
+		test.use({ serviceWorkers: 'block' });
+
+		test('left partway down a page read online: its image, far taller than the guess, keeps that point', async ({
+			page
+		}) => {
+			const { series, entry } = row('Lookism', 492);
+			await leaveAt(page, series, entry, 2, 7000);
+			await continueOnline(page, series, entry, 2500);
+			// Placed on a guess: page 3's box is the strip's, not its image's.
+			await expect(guessing(page, entry, 2)).toBeAttached({ timeout: 15_000 });
+			const guessed = await page
+				.locator(`[data-entry="${entry}"][data-index="2"]`)
+				.evaluate((el) => el.getBoundingClientRect().height / innerHeight);
+			// Page 3 and the pages above it in, each far taller than the guess.
+			// Page 1 ends up screens above the line, too far for a lazy image to
+			// be asked for: asked for here, it arrives above the place, later.
+			await expect(guessing(page, entry, 2)).toHaveCount(0, { timeout: 20_000 });
+			await page
+				.locator(`[data-entry="${entry}"][data-index="0"] img`)
+				.evaluate((img: HTMLImageElement) => (img.loading = 'eager'));
+			for (const i of [0, 1])
+				await expect(guessing(page, entry, i)).toHaveCount(0, { timeout: 20_000 });
+			const real = await page
+				.locator(`[data-entry="${entry}"][data-index="2"]`)
+				.evaluate((el) => el.getBoundingClientRect().height / innerHeight);
+			expect(real).toBeGreaterThan(guessed * 3);
+			expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+			// Still for longer than both settles wait: what they sent is that point too.
+			await page.waitForTimeout(1500);
+			const { place, offset } = row('Lookism', 492);
+			expect(place).toBe(2);
+			expect(Math.abs(placeOnPage(offset, 2)! - 7000)).toBeLessThanOrEqual(10);
+			expect(Number(new URL(page.url()).searchParams.get('in'))).toBeCloseTo(7000, -1);
+		});
+
+		test('while a page read online is a guess, what the strip sends is the place it opened at', async ({
+			page
+		}) => {
+			// Three hundredths down page 1 of a chapter read alone (CHAPTERS: STOP AT
+			// THE END), with nothing above its first page but the stop band: on the
+			// guess, a box under three screens tall, the strip cannot scroll that
+			// point down to the middle, and what the line crosses is not the place.
+			await page.addInitScript(() =>
+				localStorage.setItem('tsundoku.reader.chapters', JSON.stringify('stop'))
+			);
+			const { series, entry } = row('Lookism', 491);
+			await leaveAt(page, series, entry, 0, 300);
+			await continueOnline(page, series, entry, 8000);
+			await expect(guessing(page, entry, 0)).toBeAttached({ timeout: 15_000 });
+			const measured = await settledPlace(page, entry, 0);
+			expect(
+				measured,
+				'the arrangement: the guess cannot bring the place to the line'
+			).toBeGreaterThan(0.05);
+			// The page's settle has run on the guess by now, and the image is still on its way.
+			await page.waitForTimeout(1500);
+			await expect(guessing(page, entry, 0)).toBeAttached();
+			expect(row('Lookism', 491)).toMatchObject({ place: 0, offset: storedPlace(0, 300) });
+			expect(new URL(page.url()).searchParams.get('in')).toBe('300');
+			// Its image in, tall enough: the point at the line.
+			await expect(guessing(page, entry, 0)).toHaveCount(0, { timeout: 20_000 });
+			expect(await settledPlace(page, entry, 0)).toBeCloseTo(0.03, 2);
+		});
+
+		test('a reader who scrolls on before the image arrives is not pulled back to the place', async ({
+			page
+		}) => {
+			const { series, entry } = row('Lookism', 488);
+			await leaveAt(page, series, entry, 2, 7000);
+			await continueOnline(page, series, entry, 5000);
+			await expect(guessing(page, entry, 2)).toBeAttached({ timeout: 15_000 });
+			expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+			// Read on, by the wheel, while page 3 is still a guess.
+			await page.mouse.move(400, 400);
+			await page.mouse.wheel(0, 600);
+			const readOn = await settledPlace(page, entry, 2);
+			expect(readOn).toBeGreaterThan(0.75);
+			await expect(guessing(page, entry, 2)).toHaveCount(0, { timeout: 20_000 });
+			// Its image in, about seven times the guess: the strip keeps the page's
+			// top where the reader left it, far from seven tenths down.
+			expect(await settledPlace(page, entry, 2)).toBeLessThan(0.5);
+		});
 	});
 
 	test('a strip scrolled on without a stop still sends each page it settles on, before it stops', async ({
