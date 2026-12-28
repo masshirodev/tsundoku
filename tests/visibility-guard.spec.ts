@@ -26,7 +26,7 @@ const WORK = 'seenWorkOr404';
 const WRAPPERS: Record<string, { file: string; calls: string }> = {
 	// The series screen's actions: the guard, then the page they act on.
 	target: { file: 'src/routes/series/[id]/+page.server.ts', calls: SERIES },
-	// The download page's load and actions: the guard, then the series page.
+	// The download page's load and actions: the guard alone; the load then reads one row for its title.
 	seenBook: { file: 'src/routes/read/[entry]/download/+page.server.ts', calls: ENTRY },
 	// MOVE's three doors: `seriesPage`, which asks the guard's lookup first.
 	movable: { file: 'src/routes/series/[id]/move/access.server.ts', calls: 'seriesPage' },

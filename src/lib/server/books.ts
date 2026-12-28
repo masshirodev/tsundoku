@@ -2374,6 +2374,23 @@ function applyHidden(db: Database.Database, id: number, hidden: number) {
 }
 
 /**
+ * A season move changes how many series a source holds (`sourceUse`, kept a
+ * minute): a merge or ADD TO A SHOW folds the seasons' keys into one show, and
+ * a take-out or UNGROUP gives them back. Called with a door's committed
+ * result: a forget inside the body would run before the commit, and a
+ * `sourceUse()` read later in the same transaction would keep rows a rollback
+ * then takes back. Nested in another door's transaction (ADD TO A SHOW's UNDO
+ * takes out through `takeOutSeason`, a take-out's UNDO puts back through
+ * `append`) it runs before the outer commit, which is still safe, as
+ * `setHidden` says: the database is synchronous, and a rollback costs one
+ * fresh count.
+ */
+function seasonsMoved<T>(made: T): T {
+	forgetSourceUse();
+	return made;
+}
+
+/**
  * Put every series back exactly: the show's own row too. Returns nothing; the
  * caller deletes the journal once this has committed.
  */
@@ -2753,7 +2770,7 @@ export function mergeSeasons(opts: {
 	const db = getDb();
 	const now = opts.now ?? Date.now();
 	const covers = keepSeasonCovers(db, opts.seriesIds);
-	return db
+	const made = db
 		.transaction((): MergeResult => {
 			const order = opts.seriesIds;
 			if (new Set(order).size !== order.length) throw new GroupingError('a season is named twice');
@@ -2923,6 +2940,7 @@ export function mergeSeasons(opts: {
 			return { seriesId: target, seasons: order.length, order };
 		})
 		.immediate();
+	return seasonsMoved(made);
 }
 
 /** What a series knows of a merge it is the show of, for the band and the screen. */
@@ -3223,7 +3241,7 @@ function append(
 	const db = getDb();
 	const now = opts.now ?? Date.now();
 	const covers = keepSeasonCovers(db, opts.seriesIds);
-	return db
+	const made = db
 		.transaction((): AppendResult => {
 			const target = opts.showId;
 			const ids = opts.seriesIds;
@@ -3330,6 +3348,7 @@ function append(
 			return { seriesId: target, added: [...ids], seasons: journal.order.length, at: now };
 		})
 		.immediate();
+	return seasonsMoved(made);
 }
 
 /** The appends a show's band can still undo: each one's moment and the seasons it brought, by number. */
@@ -3465,7 +3484,7 @@ export function putSeasonBack(
 export function ungroupSeasons(seriesId: number, now = Date.now()): number[] {
 	void now;
 	const db = getDb();
-	return db
+	const made = db
 		.transaction((): number[] => {
 			const journal = readJournal(db, seriesId);
 			if (!journal) throw new GroupingError('this series is not a merged show');
@@ -3475,6 +3494,7 @@ export function ungroupSeasons(seriesId: number, now = Date.now()): number[] {
 			return journal.order;
 		})
 		.immediate();
+	return seasonsMoved(made);
 }
 
 /** A Work of one cannot exist: after a take-out, end any that was left. */
@@ -3557,7 +3577,7 @@ export function renumberSeasons(seriesId: number, seasons: number[], now = Date.
  */
 export function takeOutSeason(seriesId: number, season: number, now = Date.now()): number {
 	const db = getDb();
-	return db
+	const made = db
 		.transaction((): number => {
 			let journal = readJournal(db, seriesId);
 			if (!journal) throw new GroupingError('this series is not a merged show');
@@ -3905,4 +3925,5 @@ export function takeOutSeason(seriesId: number, season: number, now = Date.now()
 			return taken;
 		})
 		.immediate();
+	return seasonsMoved(made);
 }
