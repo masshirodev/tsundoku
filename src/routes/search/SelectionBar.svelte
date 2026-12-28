@@ -352,14 +352,18 @@
 				return;
 			}
 		}
+		// The press's series, taken once: the selection stays live while the
+		// POST is out, and a late answer acts on these, never on what is
+		// selected by then.
+		const ids = [...selected];
 		formData.delete('id');
-		for (const id of selected) formData.append('id', String(id));
-		const waits = bulkWaits(submitter, doing, [...selected], input.controller);
+		for (const id of ids) formData.append('id', String(id));
+		const waits = bulkWaits(submitter, doing, ids, input.controller);
 		const answer = await bulkAnswer(input);
 		if (!waits) return answer;
 		return async (opts) => {
 			if ((await waits(opts.result)) === 'queued') {
-				if (doing === 'hide') await hidWaiting();
+				if (doing === 'hide') await hidWaiting(ids);
 				return;
 			}
 			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
@@ -540,10 +544,11 @@
 	 * once, as an answered HIDE does, and the page draws it no more
 	 * (`notHiding`). The screen is not read again: with nobody answering, that
 	 * read would put the error page up. SELECT stays on, holding the series it
-	 * no longer draws, until it is ended.
+	 * no longer draws, until it is ended. [ids]: the press's, taken in the
+	 * submit function: the answer can come ANSWER_MS after the press, with
+	 * the selection changed since.
 	 */
-	const hidWaiting = async () => {
-		const ids = [...selected];
+	const hidWaiting = async (ids: number[]) => {
 		await forget({ series: ids, entries: [] });
 		saves.unname(ids);
 		hiding = false;
@@ -696,7 +701,7 @@
 		waits={{
 			address: (action) => action,
 			facts: (id) => waitFacts(Number(id)),
-			onqueued: hidWaiting
+			pressed: (ids) => ({ queued: () => hidWaiting(ids.map(Number)) })
 		}}
 		onclose={() => (hiding = false)}
 	/>

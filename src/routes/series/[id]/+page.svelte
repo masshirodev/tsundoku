@@ -1690,7 +1690,10 @@
 					{phone}
 					{onphone}
 					keptLine={hideKeptLine}
-					onhidden={() => (keeping.state ? void unkeepNow('all') : undefined)}
+					onhidden={(id) => {
+						// The series pressed, not the one shown now: a late answer can follow a link.
+						if (keeping.state) void unkeepItems(id, 'all').then(() => keeping.kick());
+					}}
 					bind:cta
 					bind:moreOpen
 					onmore={(m) => (more = m)}

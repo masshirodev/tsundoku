@@ -698,11 +698,16 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   dropped connection. The limit starts on the self-hosted app only, where a
   save can wait, and not on an engine whose `AbortSignal` has no `reason`
   ([`WAITING.md`](WAITING.md), "One request: `send`"). The answer can then
-  come up to 20 s after the press, with the reader gone elsewhere by a link:
-  the save still waits and a HIDE still takes the series off the device, but
-  the screen's own effects (leaving for the library, reading the screen
-  again, the error page) run only while the screen that pressed is still the
-  one shown (`stillShown`).
+  come up to 20 s after the press, with the reader gone elsewhere by a link
+  or the selection changed. The save still waits, and the device's part of
+  the answer (a HIDE forgetting what the device keeps of the series,
+  unnaming it on the library's bands, the phone letting go of what it kept)
+  works on the series and the selection taken at the press: a link to a
+  Work's next part reuses the series screen, and SELECT can be changed while
+  the POST is out, so what is shown by then is another series. The screen's
+  own effects (leaving for the library, reading the screen again, the error
+  page) run only while the screen that pressed is still the one shown
+  (`stillShown`).
 - **One item per field.** A later change replaces the one waiting, so FAV on
   then off sends one save, the last. The tap's own POST leaves at once; the
   item waiting for its field is held from any pass and taken back beside it,
@@ -1139,7 +1144,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   at the time limit and then sent, and such a HIDE left by a link before the
   limit, which still waits and leaves the reader where it went; and in
   incognito a chip given up after its screen was left by a link, which puts no
-  error page over the next one. The library's sheet (rating, FAV,
+  error page over the next one. The bulk bar's HIDE nobody answers, its
+  selection changed before the limit, taking off the device the series it
+  was pressed on and not those selected since; and the series screen's TAKE
+  OUT nobody answers, its sheet put away and the next part opened by its
+  link, the device and the phone letting go of the part pressed and not the
+  one shown. The library's sheet (rating, FAV,
   HIDE), the bulk bar's + SHELF over two, the series screen's HIDE ALL n
   refused as stale and told once, the EDIT sheet's SHELVES row and the band's
   chip of one shelf replacing each other, a list's STATUS waiting for its own

@@ -8,6 +8,8 @@ import { expect, readerReady, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
+import { withAppBridge } from './app-bridge-stub';
+import { ENTRIES } from '../src/lib/cache/buckets/entries';
 
 /**
  * A page kept offline waits on the device and is sent at the next connection
@@ -1899,6 +1901,128 @@ test('incognito, a + SHELF chip nobody answers cannot wait: given up after the s
 	} finally {
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		await context.clearCookies({ name: 'tsundoku_incognito' });
+	}
+});
+
+/**
+ * Something the device keeps of each of [ids] that `forget` drops: an EPUB
+ * copy in the entries bucket, named by its path alone (`idsInPath`).
+ */
+const epubPath = (id: number) => `/api/series/${id}/epub`;
+async function keepOnDevice(page: Page, ids: number[]) {
+	await page.evaluate(
+		async ({ bucket, paths }) => {
+			const c = await caches.open(bucket);
+			for (const p of paths) await c.put(p, new Response('kept'));
+		},
+		{ bucket: ENTRIES, paths: ids.map(epubPath) }
+	);
+}
+/** Which of [ids] the device still keeps something of. */
+async function keptOnDevice(page: Page, ids: number[]): Promise<number[]> {
+	const kept = await page.evaluate(
+		async ({ bucket, paths }) => {
+			const c = await caches.open(bucket);
+			return Promise.all(paths.map(async (p) => (await c.match(p)) !== undefined));
+		},
+		{ bucket: ENTRIES, paths: ids.map(epubPath) }
+	);
+	return ids.filter((_, i) => kept[i]);
+}
+
+test('the bulk bar: a HIDE nobody answers takes off the device the series it was pressed on, not the ones selected by the time it is given up', async ({
+	page
+}) => {
+	// Nothing reaches the workstation here: the press and the outbox's sends are held.
+	const [a, b, c] = [...bulkPair(4), bulkPair(6)[0]];
+	expect(new Set([a, b, c]).size).toBe(3);
+	await openShelfOf(page, [a, b, c], 'Selection changed');
+	await keepOnDevice(page, [a, b, c]);
+	const tile = (id: number) =>
+		page.locator(`.grid .tile button.open[data-focus-id="series-${id}"]`);
+	await page.route(libraryPost('bulk|hide'), () => {});
+	try {
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await tile(a).click();
+		await tile(b).click();
+		await expect(page.getByText('2 SELECTED')).toBeVisible();
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		// The POST still out: B let go, C taken.
+		await tile(b).click();
+		await tile(c).click();
+		await expect(tile(b)).toHaveAttribute('aria-pressed', 'false');
+		await expect(tile(c)).toHaveAttribute('aria-pressed', 'true');
+		await expect
+			.poll(async () => (await savesWaiting(page)).sort(), { timeout: ANSWER_MS + 10_000 })
+			.toEqual([`save:hide:${a}`, `save:hide:${b}`].sort());
+		// The pressed series' copies go with the waiting HIDE; C, selected since, keeps its own.
+		await expect.poll(() => keptOnDevice(page, [a, b, c])).toEqual([c]);
+		expect([a, b, c].map(hiddenNow)).toEqual([0, 0, 0]);
+	} finally {
+		for (const id of [a, b, c]) setHidden(id, 0);
+	}
+});
+
+test('the series screen: a TAKE OUT nobody answers, then the next part by its link: the device lets go of the part pressed, not the one shown', async ({
+	page
+}) => {
+	const [p1, p2] = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series ORDER BY work_id, position LIMIT 2'
+	).map((r) => r.id);
+	// The phone app's keeper, keeping nothing: the series screen then lets go of
+	// what it keeps of a series hidden, and each `unkeep` is logged.
+	await page.addInitScript(() => {
+		const asked: unknown[][] = [];
+		(window as unknown as { __keep: unknown[][] }).__keep = asked;
+		const meter = {
+			limit: 16_000_000_000,
+			reserve: 2_000_000_000,
+			kept: 0,
+			free: 41_000_000_000,
+			data: 'no',
+			queue: { items: 0, done: 0, network: 'wifi' }
+		};
+		(window as unknown as { TsundokuTV: Record<string, unknown> }).TsundokuTV = {
+			keepState: () => JSON.stringify({ ...meter, series: {} }),
+			keepList: () => JSON.stringify({ ...meter, series: [] }),
+			unkeep: (...a: unknown[]) => {
+				asked.push(['unkeep', ...a]);
+				return '1';
+			},
+			holds: () => undefined,
+			named: () => undefined
+		};
+	});
+	await withAppBridge(page);
+	const unkept = () =>
+		page.evaluate(() =>
+			((window as unknown as { __keep?: unknown[][] }).__keep ?? []).map((a) => String(a[2]))
+		);
+	const hidePart = (u: URL) =>
+		u.pathname === `/series/${p1}` && /^\?\/hidePart(&|$)/.test(u.search);
+	try {
+		await page.goto(`/series/${p1}`);
+		await keepOnDevice(page, [p1, p2]);
+		// Nothing reaches the workstation: the press and the outbox's send are held.
+		await page.route(hidePart, () => {});
+		await aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: 'Hide' });
+		await sheet.getByRole('button', { name: 'TAKE OUT', exact: true }).click();
+		// The POST still out: the sheet put away, and the Work's next part opened
+		// by its link, which reuses this screen for the other series.
+		await sheet.getByRole('button', { name: 'CANCEL', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		await page.locator('a.pn', { hasText: '→' }).click();
+		await page.waitForURL((u) => u.pathname === `/series/${p2}`);
+		await expect
+			.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+			.toEqual([`save:hide:${p1}`]);
+		await expect.poll(() => keptOnDevice(page, [p1, p2])).toEqual([p2]);
+		await expect.poll(unkept).toEqual([String(p1)]);
+		await expect(page).toHaveURL((u) => u.pathname === `/series/${p2}`);
+		expect(hiddenNow(p1)).toBe(0);
+	} finally {
+		setHidden(p1, 0);
 	}
 });
 

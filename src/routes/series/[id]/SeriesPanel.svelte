@@ -211,8 +211,13 @@
 		 * with nothing kept, where HIDE stays the one press it was.
 		 */
 		keptLine?: string;
-		/** A HIDE went through: the page lets go of what this phone kept. */
-		onhidden?: () => void;
+		/**
+		 * A HIDE of the series [id] went through or waits: the page lets go of
+		 * what this phone kept of it. [id] is the one pressed, taken at the
+		 * press: the answer can come ANSWER_MS later, after a link to another
+		 * series has reused this screen.
+		 */
+		onhidden?: (id: number) => void;
 		onedit: () => void;
 		/** DELETE: the page asks first (doc/DELETING.md). */
 		ondelete?: () => void;
@@ -438,13 +443,13 @@
 				// screen still shown leaves (it can be ANSWER_MS after the tap).
 				await forget({ series: [id], entries });
 				saves.unname([id]);
-				onhidden?.();
+				onhidden?.(id);
 				if (shown()) await goto(resolve('/'));
 				return;
 			}
 			if (hiding && (result.type === 'success' || result.type === 'redirect')) {
 				saves.unname([id]);
-				onhidden?.();
+				onhidden?.(id);
 			}
 			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
 			if (settle && !shown()) return;
@@ -2615,28 +2620,37 @@
 		waits={{
 			address: (action) => `${actionBase}${action}`,
 			facts: () => facts(),
-			// As `hid`'s: the device takes the series off now, and the screen
-			// leaves as a hidden series' does with reveal off. HIDE ALL n hides
-			// the Work whole, so the parts this screen names go too; TAKE OUT
-			// leaves them a Work, shown.
-			onqueued: async (action, shown) => {
+			// Taken at the press, as `hid` takes its series: a link to the
+			// Work's next part reuses this screen, and `series` and `work` are
+			// that part's by the time the answer comes.
+			pressed: () => {
 				const id = series.id;
-				const whole = action === '?/hideWork';
-				const off = [id, ...(whole ? [work.prev?.seriesId, work.next?.seriesId] : [])].filter(
-					(s): s is number => typeof s === 'number'
-				);
-				await forget({ series: off, entries: series.entries.map((e) => e.id) });
-				saves.unname(off);
-				hiding = false;
-				onhidden?.();
-				if (shown) await goto(resolve('/'));
+				const entries = series.entries.map((e) => e.id);
+				const parts = [work?.prev?.seriesId, work?.next?.seriesId];
+				return {
+					// As `hid`'s: the device takes the series off now, and the screen
+					// leaves as a hidden series' does with reveal off. HIDE ALL n hides
+					// the Work whole, so the parts it named go too; TAKE OUT leaves
+					// them a Work, shown.
+					queued: async (action, shown) => {
+						const whole = action === '?/hideWork';
+						const off = [id, ...(whole ? parts : [])].filter(
+							(s): s is number => typeof s === 'number'
+						);
+						await forget({ series: off, entries });
+						saves.unname(off);
+						hiding = false;
+						onhidden?.(id);
+						if (shown) await goto(resolve('/'));
+					},
+					taken: () => onhidden?.(id)
+				};
 			}
 		}}
 		ondone={async () => {
 			// The sheet's `update` does not re-read on success: the
 			// screen must, since HIDE ALL n changes the Work it draws.
 			hiding = false;
-			onhidden?.();
 			await invalidateAll();
 		}}
 		onclose={() => (hiding = false)}
