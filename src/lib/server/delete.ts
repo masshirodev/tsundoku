@@ -10,7 +10,13 @@ import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { dataPaths } from './data-dirs.ts';
 import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highlights.ts';
 import { bury } from './tombstones.ts';
-import { dropLeftovers, noLeftovers, removeSeries, seriesScopes } from './remove-series.ts';
+import {
+	addLeftovers,
+	dropLeftovers,
+	noLeftovers,
+	removeSeries,
+	seriesScopes
+} from './remove-series.ts';
 import { edition, hasDisk } from './edition.ts';
 import { roomMayHaveCome, syncPhone } from './engine/worker.ts';
 
@@ -256,7 +262,7 @@ export async function deleteBook(
 	const theirs = highlights ? heldByEntry(entryId, reveal, db) : [];
 	let removed = 0;
 	let copies: string[] = [];
-	let left = noLeftovers();
+	const left = noLeftovers();
 	const seriesGone = db
 		.transaction((): boolean => {
 			({ gone: removed, files: copies } = removeHighlightRows(theirs, db));
@@ -271,12 +277,17 @@ export async function deleteBook(
 			for (const scope of seriesScopes(db, seriesId, row.origin_key, own?.k ?? null))
 				bury(db, [entries[0].source_url], title || row.title, now, scope);
 			db.prepare(`DELETE FROM entries WHERE id = ?`).run(entryId);
+			// Its own files under the cover folder (episode picture, sprite, pages,
+			// book covers) go after the commit, as a whole series' do. Named here
+			// because its row is already gone when the series' last book takes
+			// the series: `removeSeries` lists only the entries still there.
+			left.entries.push(entryId);
 			const rest = db
 				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position, id`)
 				.all(seriesId) as { id: number }[];
 			if (rest.length === 0) {
 				// Its last book: the series goes, and its cover file after the commit.
-				left = removeSeries(db, seriesId);
+				addLeftovers(left, removeSeries(db, seriesId));
 				return true;
 			}
 			const set = db.prepare(`UPDATE entries SET position = ? WHERE id = ?`);
