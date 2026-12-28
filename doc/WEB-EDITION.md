@@ -1218,17 +1218,22 @@ app (`takesDownloadLinks`, `src/lib/web/download.ts`). A plain click on a same-o
 is fetched with `fetch()`, which always goes through the service worker, and
 saved from a blob under the name the answer's `Content-Disposition` gives. A
 modified click, another site's link and the blob link it makes itself are
-left to the browser. When the fetch fails, the address is opened as a page
-instead. The service worker sends an `/api/` address navigated to on to the
-server rather than answering it with the shell, so the reader at least sees
-the answer. `web/tests/web-edition.e2e.ts` saves the report in both browsers.
+left to the browser. When the fetch fails in a tab, the address is opened as
+a page instead. The service worker sends an `/api/` address navigated to on to
+the server rather than answering it with the shell, so the reader at least
+sees the answer. `web/tests/web-edition.e2e.ts` saves the report in both browsers.
 Inside the phone app, THIS PHONE's page and a paired computer's alike, the
 blob goes to the app instead, whose WebView saves no download, and Android asks
-where it goes ([`ANDROID.md`](ANDROID.md), "Saving a file").
+where it goes ([`ANDROID.md`](ANDROID.md), "Saving a file"). A fetch that fails
+there is logged (`console.warn`) and the page stays: the WebView would leave it
+for the raw answer, or a blank screen, and save nothing. Nothing is said on the
+page (`tests/web/download.spec.ts` holds both ways).
 
 SAVE THIS LIBRARY ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) is a POST the page makes
 itself, so nothing is taken over: it gathers the answer and saves it with the same
-`saveBlob`.
+`saveBlob`. So does SAVE CLIP's MP4 on a computer ([`HIGHLIGHTS.md`](HIGHLIGHTS.md),
+SAVE CLIP), which a tab never makes: there SAVE CLIP is a plain link to the MKV,
+taken over as any `download` link is.
 
 ## Other sites
 
@@ -2065,6 +2070,17 @@ where the start was (`At: starting the server`), the error as the browser
 printed it, and the browser, its system and the build (`Firefox 133 · Linux ·
 tsundoku 2026.11.25`). TRY AGAIN reloads the page.
 
+COPY and COPY THE ADDRESS copy as every COPY in the app does (`copyText`,
+`src/lib/clipboard.ts`, which `web/boot.js` imports): on a plain-http address,
+where `navigator.clipboard` is undefined, through a hidden text area and
+`execCommand('copy')`, and they say COPIED only for a copy that took. That is
+where these screens meet plain http: a browser gives no service worker to a
+plain-http address other than localhost (service workers are for secure
+contexts; not measured here), so a tab there stops at one of them, by the rules
+above Firefox's private window and elsewhere a browser too old.
+`web/tests/start.e2e.ts` takes the clipboard away to press COPY that way, since
+localhost is a secure context.
+
 The sections below are where each screen's second button leads, so they are
 written for the person reading that screen.
 
@@ -2268,7 +2284,42 @@ screen says the change is not confirmed (`notDone` or `unsure` in
 end page's UNHIDE, + ADD TO LIBRARY and DELETE (`THE CHANGE IS NOT CONFIRMED
 · …`, since the row's line may name none of the page's controls), the
 search's selection bar and its UNDO, and the series screen's shelf chips,
-KIND's CHANGE and a Work's UNDO.
+KIND's CHANGE and a Work's UNDO. So do these:
+
+- a library file's **UNDO THIS OPEN** (its sheet stays, says UNDO NOT
+  CONFIRMED · …, and the page under it is read again) and **INSTALL** (a lost
+  package is counted apart from one that did not install, and the drawers say
+  `THE CHANGE IS NOT CONFIRMED · …` instead of IT DID NOT INSTALL);
+- the edit page's **KIND** plan and its UNDO, whose band reads as the series
+  screen's (its SAVE already held: a lost answer has no `kind`, so it says
+  `noChange`);
+- a folder's and a cloud service's **scan** (`scanFolder`, `scanCloud`):
+  `started` stays false and the message is `notDone`, though some callers draw
+  no message at all (a folder's never do), so the reader sees only what the
+  next read of `/api/folder` or `/api/cloud` shows;
+- a catalogue's **sign-in coming back**: the way back sends
+  `?signin=unsure`, and SETTINGS' band names the service with `unsure` over
+  `noAnswer`, never SIGN-IN FAILED.
+
+Each of these is held by a case that goes red with its check removed.
+`takenOver` reads only the answer's shape, so most are self-hosted e2e cases
+that answer the post with `lostAnswer(…)` through `page.route`, `{ times: 1 }`
+(the service worker leaves a self-hosted POST alone), and the post never
+reaches the server: the end page's + ADD TO LIBRARY
+(`tests/browse-player-preview.e2e.ts`), the series screen's shelf chips
+(`tests/series-add-shelf.e2e.ts`), KIND's CHANGE (`tests/film-screen.e2e.ts`)
+and a Work's UNDO (`tests/other-forms-flow.e2e.ts`), the search's UNDO
+(`tests/search-bulk-flow.e2e.ts`), the edit page's KIND
+(`tests/series-kind-flow.e2e.ts`) and SETTINGS' band
+(`tests/tracking-flow.e2e.ts`). There the words are the workstation's
+(`NOTHING CHANGED · THE WORKSTATION DID NOT ANSWER`); `tests/web/words.spec.ts`
+holds each edition's. UNHIDE, DELETE and the search's selection bar are lost in
+a tab by `web/tests/web-edition.e2e.ts`, whose posts go to its own service
+worker, out of `page.route`'s sight. The two scans and INSTALL are unit cases
+(`tests/web/folder.spec.ts`, `tests/web/cloud-page.spec.ts`,
+`tests/web/takeover.spec.ts`). UNDO THIS OPEN and the way back from a
+catalogue have none: their only e2e paths are the web suite's library open and
+a real catalogue's redirect.
 
 Anything else that was lost (a screen's data, an endpoint) is still answered
 503 with "the tab that ran the server closed; try again".

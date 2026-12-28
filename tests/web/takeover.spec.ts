@@ -3,8 +3,8 @@
  * SvelteKit's own refusal, so the screen stays and the layout's band says
  * NOTHING CHANGED with TRY AGAIN; anything else gets the plain 503.
  */
-import { describe, expect, it } from 'vitest';
-import { parse } from 'devalue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parse, stringify } from 'devalue';
 import {
 	LOST_TEXT,
 	actionName,
@@ -13,6 +13,18 @@ import {
 	lostAnswer,
 	takenOver
 } from '$lib/web/takeover';
+import { editionHere } from '$lib/web/room';
+import { notDone } from '$lib/web/words';
+import { m } from '$lib/paraglide/messages';
+
+// `$lib/refresh` imports `$app/state`, which only a Kit build has.
+const refreshed = vi.hoisted(() => ({ times: 0 }));
+vi.mock('$lib/refresh', () => ({
+	refreshUnlessLeaving: async () => {
+		refreshed.times += 1;
+	}
+}));
+const { Installing } = await import('$lib/components/library-file/install.svelte');
 
 const action = (url: string) =>
 	new Request(url, { method: 'POST', headers: { 'x-sveltekit-action': 'true' }, body: 'a=1' });
@@ -72,5 +84,57 @@ describe('the band’s words for it', () => {
 		expect(takenOver({ message: 'REFUSED' })).toBeNull();
 		expect(takenOver(null)).toBeNull();
 		expect(takenOver(undefined)).toBeNull();
+	});
+});
+
+describe('INSTALL from a library file’s pages', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		refreshed.times = 0;
+	});
+
+	/** Each package's answer, as the relay or the library gives it. */
+	function answering(by: Record<string, 'lost' | 'refused' | 'installed'>) {
+		const asked: string[] = [];
+		vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+			const pkg = String((init.body as FormData).get('pkg'));
+			asked.push(pkg);
+			const req = new Request(`https://t.test${url}`, init);
+			if (by[pkg] === 'lost') return lostAnswer(req);
+			const refused = { type: 'failure', status: 400, data: stringify({ message: 'NO' }) };
+			const done = { type: 'success', status: 200, data: stringify({}) };
+			return new Response(JSON.stringify(by[pkg] === 'refused' ? refused : done));
+		});
+		return asked;
+	}
+
+	it('does not count a package lost with the tab as one that did not install', async () => {
+		const asked = answering({ a: 'lost', b: 'refused', c: 'lost', d: 'installed' });
+		const installing = new Installing();
+		await installing.install(['a', 'b', 'c', 'd']);
+		// The run goes on past a lost package: the tab that took over answers the next.
+		expect(asked).toEqual(['a', 'b', 'c', 'd']);
+		expect(installing.failed).toBe(1);
+		expect(installing.unsure).toBe(2);
+		expect(installing.said).toBe(
+			`${m.open_install_failed()} · ${notDone(editionHere(), 'change')}`
+		);
+		expect(installing.busy).toBe(false);
+		// The rows are read again, so one that did install is drawn done.
+		expect(refreshed.times).toBe(1);
+	});
+
+	it('says each alone, and nothing when every package installed', async () => {
+		answering({ a: 'lost', b: 'refused', c: 'installed' });
+		const installing = new Installing();
+		await installing.install(['a']);
+		expect([installing.failed, installing.unsure]).toEqual([0, 1]);
+		expect(installing.said).toBe(notDone(editionHere(), 'change'));
+		await installing.install(['b']);
+		expect([installing.failed, installing.unsure]).toEqual([1, 0]);
+		expect(installing.said).toBe(m.open_install_failed());
+		await installing.install(['c']);
+		expect([installing.failed, installing.unsure]).toEqual([0, 0]);
+		expect(installing.said).toBe('');
 	});
 });

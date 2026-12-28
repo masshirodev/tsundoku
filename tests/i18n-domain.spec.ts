@@ -299,6 +299,20 @@ describe('in Portuguese', () => {
 		);
 		expect(m.start_done_link_import()).toBe('REGISTRO DE IMPORTAÇÃO →');
 	});
+	it('the one forms of THE OTHER n STAY A WORK, n SERIES and the queue’s label are English', () => {
+		// HideSheet's count, GroupSheet's INTO list and the library's QUEUE cell.
+		expect(m.library_hide_other_stay({ count: 1, n: '1' })).toBe('THE OTHER 1 STAYS A WORK');
+		expect(m.library_hide_other_stay({ count: 2, n: '2' })).toBe('THE OTHER 2 STAY A WORK');
+		expect(m.library_group_n_series({ count: 1, n: '1' })).toBe('1 SERIES');
+		expect(m.library_group_n_series({ count: 2, n: '2' })).toBe('2 SERIES');
+		expect(m.library_queue_label({ count: 1, n: '1' })).toBe('Download queue, 1 chapter');
+		expect(m.library_queue_label({ count: 2, n: '2' })).toBe('Download queue, 2 chapters');
+		// Portuguese had them right, and keeps them.
+		overwriteGetLocale(() => 'pt-BR');
+		expect(m.library_hide_other_stay({ count: 1, n: '1' })).toBe('A OUTRA 1 FICA COMO OBRA');
+		expect(m.library_group_n_series({ count: 1, n: '1' })).toBe('1 SÉRIE');
+		expect(m.library_queue_label({ count: 1, n: '1' })).toBe('Fila de downloads, 1 capítulo');
+	});
 	it('the series screen’s two offers say their words from messages/', () => {
 		// English is the copy as it was: a phone screen's locators match it.
 		expect(m.offer_might_be_one_series()).toBe('MIGHT BE ONE SERIES');

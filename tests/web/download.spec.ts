@@ -5,7 +5,26 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PIECE } from '$lib/components/library-file/out';
-import { downloadLink, filenameFrom, saveBlob, takesDownloadLinks } from '$lib/web/download';
+import {
+	downloadLink,
+	filenameFrom,
+	saveBlob,
+	saveThroughServer,
+	takesDownloadLinks
+} from '$lib/web/download';
+
+// Enough of the DOM for the rule: an anchor class, and closest().
+class Anchor {
+	constructor(
+		public href: string,
+		private isDownload = true,
+		public download = ''
+	) {}
+	closest(sel: string) {
+		return sel === 'a[download]' && this.isDownload ? this : null;
+	}
+}
+(globalThis as { HTMLAnchorElement?: unknown }).HTMLAnchorElement = Anchor;
 
 describe('filenameFrom', () => {
 	it('reads a quoted name, an unquoted one, and prefers filename*', () => {
@@ -30,17 +49,6 @@ describe('filenameFrom', () => {
 
 describe('downloadLink', () => {
 	const ORIGIN = 'https://tsundoku.lt';
-	// Enough of the DOM for the rule: an anchor class, and closest().
-	class Anchor {
-		constructor(
-			public href: string,
-			private isDownload = true
-		) {}
-		closest(sel: string) {
-			return sel === 'a[download]' && this.isDownload ? this : null;
-		}
-	}
-	(globalThis as { HTMLAnchorElement?: unknown }).HTMLAnchorElement = Anchor;
 	const click = (target: unknown, over: Partial<MouseEvent> = {}) =>
 		({
 			target,
@@ -218,4 +226,100 @@ describe('saveBlob', () => {
 		await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('the app did not save a.md: failed'));
 		expect(anchors).toEqual([]);
 	});
+});
+
+describe('a taken link whose fetch fails', () => {
+	const ORIGIN = 'https://tsundoku.lt';
+	const HREF = `${ORIGIN}/api/report`;
+	const g = globalThis as { tsundokuSave?: unknown; __tsundokuApp?: unknown; document?: unknown };
+	let assign: ReturnType<typeof vi.fn>;
+	let warn: ReturnType<typeof vi.spyOn>;
+	let anchors: number;
+	let asked: string[];
+	/** A plain click on the report's download link, as the layout's handler gets it. */
+	const click = () => {
+		const e = {
+			target: new Anchor(HREF, true, 'report.txt'),
+			defaultPrevented: false,
+			button: 0,
+			metaKey: false,
+			ctrlKey: false,
+			shiftKey: false,
+			altKey: false,
+			preventDefault: vi.fn()
+		};
+		saveThroughServer(e as unknown as MouseEvent);
+		expect(e.preventDefault).toHaveBeenCalled();
+	};
+	/** Each way a fetch fails: no answer at all, and an error's answer. */
+	const FAILS: [string, () => Promise<Response>][] = [
+		['rejected', () => Promise.reject(new TypeError('Failed to fetch'))],
+		['500', async () => new Response('no', { status: 500 })]
+	];
+	// `save` is not awaited by the click: a tick or two settles it.
+	const settled = () => new Promise((r) => setTimeout(r, 20));
+
+	beforeEach(() => {
+		assign = vi.fn();
+		anchors = 0;
+		asked = [];
+		vi.stubGlobal('location', { origin: ORIGIN, assign });
+		g.document = {
+			createElement: () => ({ style: {}, click: () => anchors++, remove() {} }),
+			body: { append() {} }
+		};
+		warn = vi.spyOn(console, 'warn').mockReturnValue();
+	});
+	afterEach(() => {
+		delete g.tsundokuSave;
+		delete g.__tsundokuApp;
+		delete g.document;
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	/** The app's two doors, each enough for `saveDoorHere` to see it, and recording any call. */
+	const DOORS: [string, () => void][] = [
+		[
+			'on a computer’s page inside the app',
+			() => {
+				g.tsundokuSave = { onmessage: null, postMessage: (t: string) => asked.push(t) };
+			}
+		],
+		[
+			'on THIS PHONE',
+			() => {
+				g.__tsundokuApp = {
+					call: async (op: string) => {
+						asked.push(op);
+						return 'OK';
+					}
+				};
+			}
+		]
+	];
+
+	for (const [where, open] of DOORS)
+		for (const [how, fails] of FAILS)
+			it(`${where}, a ${how} fetch is logged and the page stays`, async () => {
+				open();
+				vi.stubGlobal('fetch', fails);
+				click();
+				await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+				expect(String(warn.mock.calls[0]![0])).toContain(HREF);
+				await settled();
+				expect(assign).not.toHaveBeenCalled();
+				expect(anchors).toBe(0);
+				// Nothing reached the door either: there were no bytes to hand it.
+				expect(asked).toEqual([]);
+			});
+
+	for (const [how, fails] of FAILS)
+		it(`in a tab, a ${how} fetch opens the address as a page`, async () => {
+			vi.stubGlobal('fetch', fails);
+			click();
+			await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(HREF));
+			expect(warn).not.toHaveBeenCalled();
+			expect(anchors).toBe(0);
+		});
 });

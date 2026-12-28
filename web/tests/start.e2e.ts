@@ -643,6 +643,48 @@ test.describe('could not start', () => {
 				await report.textContent()
 			);
 	});
+
+	test('COPY copies where the browser has no clipboard, as on a plain-http address', async ({
+		context,
+		page
+	}) => {
+		// A plain-http address that is not localhost is no secure context, and
+		// there `navigator.clipboard` is undefined; localhost is one, so the
+		// clipboard is taken away here. The hidden text area's `execCommand`
+		// copy is recorded and answered as a browser does.
+		await context.addInitScript(() => {
+			Object.defineProperty(Navigator.prototype, 'clipboard', {
+				get: () => undefined,
+				configurable: true
+			});
+			const copied: string[] = [];
+			(window as unknown as { copied: string[] }).copied = copied;
+			const exec = document.execCommand.bind(document);
+			document.execCommand = (command: string, ...rest: unknown[]) => {
+				if (command !== 'copy') return exec(command, ...(rest as [boolean, string]));
+				// copyText's area: the last one appended to the body, there while it copies.
+				const areas = document.querySelectorAll('body > textarea');
+				copied.push(areas[areas.length - 1]?.value ?? '');
+				return true;
+			};
+		});
+		await standInServer(context, [
+			{ type: 'tsundoku-step', step: 'server' },
+			{ type: 'tsundoku-failed', error: 'Error: an invented failure', name: 'Error', missing: [] }
+		]);
+		await page.goto('/');
+		await expect(page.locator('#web-start .ws-label')).toContainText('UNKNOWN', {
+			timeout: 30_000
+		});
+		expect(await page.evaluate(() => navigator.clipboard)).toBeUndefined();
+		const report = failure(page).locator('pre');
+		await expect(report).toContainText('Error: an invented failure');
+		await failure(page).getByRole('button', { name: 'COPY' }).click();
+		await expect(failure(page).getByRole('button', { name: 'COPIED' })).toBeVisible();
+		expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([
+			await report.textContent()
+		]);
+	});
 });
 
 test('a write the closing tab took is refused in the system’s band, and TRY AGAIN reaches the new server', async ({

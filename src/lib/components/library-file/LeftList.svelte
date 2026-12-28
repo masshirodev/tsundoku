@@ -16,8 +16,8 @@
 		oninstall
 	}: {
 		rows: LeftRow[];
-		/** Packages being installed, or that did not. */
-		installing?: { busy: boolean; failed: number } | null;
+		/** Packages being installed, and what became of those that did not (`Installing.said`). */
+		installing?: { busy: boolean; failed: number; said: string } | null;
 		oninstall: (pkgs: string[]) => void;
 	} = $props();
 
@@ -111,9 +111,7 @@
 			<div class="tx">
 				<div class="a">{w.a}</div>
 				<div class="b">
-					{w.b}{r.what === 'extensions' && installing?.failed
-						? ` · ${m.open_install_failed()}`
-						: ''}
+					{w.b}{r.what === 'extensions' && installing?.said ? ` · ${installing.said}` : ''}
 				</div>
 			</div>
 			{#if r.done}

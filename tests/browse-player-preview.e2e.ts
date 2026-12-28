@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { SOURCES } from './browse-world';
+import { lostAnswer } from '../src/lib/web/takeover';
 
 /**
  * The seek preview over the scrubber (doc/ANIME.md "The player"): a
@@ -948,6 +949,28 @@ test.describe('the reader end page for a browsing record', () => {
 			await expect(end.getByRole('button', { name: 'HIDE', exact: true })).toHaveCount(0);
 			await expect(end.getByRole('button', { name: 'DELETE', exact: true })).toHaveCount(0);
 			await expect(end.getByRole('button', { name: /REMOVE/ })).toHaveCount(0);
+			// + ADD lost with the tab that ran the server (takeover.ts): the line
+			// says the change is not confirmed, never COULD NOT SAVE, and + ADD is
+			// still offered. The post is answered here and never reaches the
+			// server, so nothing is added to the world.
+			const lost = lostAnswer(
+				new Request('https://t.test/?/add', {
+					method: 'POST',
+					headers: { 'x-sveltekit-action': 'true' }
+				})
+			);
+			const body = await lost.text();
+			await page.route(
+				(u) => u.pathname.startsWith('/downloads/source/') && u.search === '?/add',
+				(r) => r.fulfill({ status: lost.status, contentType: 'application/json', body }),
+				{ times: 1 }
+			);
+			await end.getByRole('button', { name: '+ ADD TO LIBRARY' }).click();
+			await expect(end.locator('.lib-err')).toBeVisible();
+			await expect(end.locator('.lib-err')).toHaveText(
+				'NOTHING CHANGED · THE WORKSTATION DID NOT ANSWER'
+			);
+			await expect(end.getByRole('button', { name: '+ ADD TO LIBRARY' })).toBeEnabled();
 		} catch (e) {
 			failed = e;
 		}

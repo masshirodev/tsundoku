@@ -115,8 +115,9 @@ SKIPPED WITH 02`), with no UNDO of their own: the skipped step's UNDO
   itself and the sidebar's row goes.
 - **01 names no repository.** It says where one comes from (ask the friend
   who gave you tsundoku, or search), what each kind holds and its file name,
-  and offers three search phrases to COPY (no clipboard over plain-http
-  Wi-Fi: the words are there to type). tsundoku never points at a repository,
+  and offers three search phrases to COPY, which copies over a plain-http
+  Wi-Fi address too (`copyText`'s fallback, `src/lib/clipboard.ts`), and the
+  words are there to type as well. tsundoku never points at a repository,
   but gives everything needed to find one.
 
 ## The two parts

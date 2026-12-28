@@ -27,6 +27,7 @@ import { appBridge, appEngine } from './app-bridge.js';
 import { pathOf, timingOn, timings } from './timing.js';
 import { withoutKeepaliveOrNoStore } from './keepalive.js';
 import { answerCallback } from '$lib/web/cloud/callback';
+import { copyText } from '$lib/clipboard';
 import { LANGUAGES_HEADER, tabLocale } from '$lib/i18n/locale';
 
 /** The Android app's native side, inside the app (doc/ANDROID-EDITION.md); else null. */
@@ -606,7 +607,11 @@ function fail(/** @type {unknown} */ e) {
 		failScreen(f, { host: location.host, userAgent: navigator.userAgent, build }, WORDS),
 		{
 			primary: () => location.reload(),
-			copy: (text) => navigator.clipboard.writeText(text)
+			// Every COPY's rule (`copyText`), the hidden text area on a plain-http
+			// address included. The screen says COPIED only for a copy that took.
+			copy: async (text) => {
+				if (!(await copyText(text))) throw new Error('nothing was copied');
+			}
 		},
 		WORDS
 	);

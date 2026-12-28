@@ -62,6 +62,12 @@ by stream: `console.log` is INFO, `console.error` is ERROR.
   repository's key, the keys it was signed with beside the expected one. Once
   the band on EXTENSIONS is dismissed, this is what a friend's REPORT
   shows instead ([`BROWSE.md`](BROWSE.md), "Extensions and repositories").
+- **AniList quiet**:
+  `tsundoku: AniList: rate limited, asked to wait <n> s; no call asks it again until <time>`,
+  INFO, once each time a 429 asks for longer than a minute. Every AniList
+  call (tracking, the links pass, the relations fill, public scores) answers
+  unreachable until that time, an hour at most ([`LINKS.md`](LINKS.md)); the calls refused meanwhile write nothing.
+  It names no title, query or token.
 - **Fingerprinting without chromaprint**: on a build whose ffmpeg has
   no chromaprint muxer and no `fpcalc` to fall back to, said once per run,
   naming the chromaprint package and `FPCALC`, so a friend's install can tell

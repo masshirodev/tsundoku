@@ -5,6 +5,7 @@
 	import { resolve } from '$app/paths';
 	import { SERVICE_NAME } from '$lib/library/tracking';
 	import { m } from '$lib/paraglide/messages';
+	import { takenOver } from '$lib/web/takeover';
 
 	/**
 	 * A sign-in with the build's public app, both ends (doc/TRACKING.md, "In the
@@ -36,7 +37,10 @@
 				body
 			});
 			const result = deserialize(await res.text());
-			if (result.type === 'success' || result.type === 'failure')
+			// Lost with the tab that ran the server (takeover.ts): the sign-in may
+			// have been kept, so the band must not say it failed.
+			if (result.type === 'failure' && takenOver(result.data)) outcome = 'unsure';
+			else if (result.type === 'success' || result.type === 'failure')
 				outcome = String(result.data?.outcome ?? 'failed');
 		} catch {
 			// No answer from the server: the band says the sign-in failed.

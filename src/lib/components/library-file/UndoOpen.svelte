@@ -6,6 +6,9 @@
 	import { num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import type { UndoSheet } from '$lib/server/library-file/opened';
+	import { editionHere } from '$lib/web/room';
+	import { takenOver } from '$lib/web/takeover';
+	import { noAnswer, nobodyAnswered, notDone } from '$lib/web/words';
 	import { atTime, line } from './words';
 
 	/**
@@ -31,6 +34,9 @@
 		if (sheet) return;
 		const res = await fetch(`/api/library-file/undo/${id}`).catch(() => null);
 		if (res?.ok) asked = (await res.json()) as UndoSheet;
+		// No answer (the relay's plain 503 in a tab) says nothing of the undo, so
+		// it is not called gone.
+		else if (nobodyAnswered(editionHere(), res)) failed = noAnswer(editionHere());
 		else failed = m.undo_gone();
 	}
 </script>
@@ -77,6 +83,12 @@
 					busy = false;
 					if (result.type === 'success') {
 						open = false;
+						await refreshUnlessLeaving();
+					} else if (result.type === 'failure' && takenOver(result.data)) {
+						// Lost with the tab that ran the server (takeover.ts): the undo
+						// may have run, so it is not denied, and the page under the
+						// sheet is read again to show what it did.
+						failed = notDone(editionHere(), 'undo');
 						await refreshUnlessLeaving();
 					} else if (result.type === 'failure')
 						failed = result.data?.notUndone === 'gone' ? m.undo_gone() : m.undo_failed();

@@ -1298,11 +1298,11 @@ result registry. The TV has no LocalLibrary, so its inputs do nothing, as before
   (`.thumbnails` alone can hold thousands); a folder its provider won't list is passed by
   and the rest walked. Any of that is logged (`a folder read in part: …`).
 - **A folder's files have no relative path** (unchecked, by reading: a `File` the WebView
-  makes from a Uri carries none). `openPickedFolder` (`src/lib/web/folder.ts`) takes the
-  folder's name from `webkitRelativePath` and reads an empty one as cancelled, so a
-  `webkitdirectory` press answered with a tree reads as nothing chosen until the page takes
-  a name from elsewhere. Only a tablet with a mouse presses that input; a phone's OPEN A
-  FOLDER picks files.
+  makes from a Uri carries none). `openPickedFolder` (`src/lib/web/folder.ts`) names such a
+  folder by a fixed name, `Folder` (`TREE_NAME`), and its files sit flat at its top
+  (`relOf`, `web/mount.js`), so its series group as loose files do, and two files of one
+  name in two subfolders collide ([`WEB-FOLDER.md`](WEB-FOLDER.md), "The mount"). Only a
+  tablet with a mouse presses that input; a phone's OPEN A FOLDER picks files.
 - **The input's callback is always answered**, with nothing when the sheet was closed (an
   empty list from the several sheet included), when a folder held no files, when no app
   opens one, and when a second press comes while one is up: a WebView's input is dead
@@ -1321,8 +1321,11 @@ it was written on); the sheets are a person's to check ("A file of the reader's 
 SAVE THIS LIBRARY on THIS PHONE ([`LIBRARY-FILE.md`](LIBRARY-FILE.md), "Each
 edition's way out") goes through `LibrarySave.kt`, because the app's WebView has
 no download listener: a blob's link does nothing there, without a word. So does
-every other file a page saves (`saveBlob`: SAVE A REPORT, HIGHLIGHTS' `.MD`, any
-`download` link), on THIS PHONE and on a paired computer's page. Six calls,
+every other file a page saves (`saveBlob`: SAVE A REPORT, HIGHLIGHTS' `.MD`, SAVE
+CLIP's MP4, any `download` link), on THIS PHONE and on a paired computer's page. A `download` link
+whose fetch fails stays on the page, the failure logged, where a tab would open the
+address as a page: the WebView would leave the page for the bare answer and save
+nothing ([`WEB-EDITION.md`](WEB-EDITION.md), "Saving a file"). Six calls,
 answered on one thread of their own in the order they come, by one saver, one
 save at a time. **Who may call them**: LOCAL's page, on `tsundokuNative`
 (its listener's origin rule is LOCAL's alone), and a paired computer's page, on
@@ -2397,9 +2400,10 @@ series as CBZs (one in a folder of its own, one a level deeper) and an EPUB:
 5. A tablet with a mouse (`wayHere` says `pick`), or `chrome://inspect` running
    `document.querySelector('[data-open-folder-input]').click()` on a phone: the log's mode
    for a `webkitdirectory` input. If it is 2, Android's folder sheet opens; choose the
-   folder above. Note whether the page reads it as cancelled (the relative-path limit in
-   "Choosing a file"): until `folder.ts` takes a name another way it will. If the mode is
-   another number, note it: `Picking.of` refuses it.
+   folder above. The library shows it as `Folder` (or, if the WebView's Files do carry a
+   relative path after all, under the folder's own name: note which), and its two series
+   and the book group as loose files do ("Choosing a file"). If the mode is another
+   number, note it: `Picking.of` refuses it.
 6. A folder of more than 5,000 files, or nine folders deep: the log says `a folder read in
 part`. A folder from Google Drive: whether its provider lists children at all, and how
    long the walk takes.

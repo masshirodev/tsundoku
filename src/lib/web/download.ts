@@ -15,6 +15,8 @@ import { saveDoorHere, saveThroughApp } from '$lib/components/library-file/out';
  * Inside the phone app the same click is taken, on THIS PHONE's page and on a
  * paired computer's: the WebView saves no download, so the blob goes to the
  * app, which asks Android where it goes (doc/ANDROID.md, "Saving a file").
+ * When the fetch fails there, the page stays: the WebView would open the raw
+ * answer, or a blank screen, and save nothing.
  */
 
 /** The name a `Content-Disposition` gives, or `fallback` when it gives none. */
@@ -66,6 +68,13 @@ export function saveThroughServer(e: MouseEvent): void {
 	void save(a);
 }
 
+/**
+ * The file behind a taken link, fetched and saved. When the fetch fails or is
+ * answered with an error: in a tab the address is opened as a page, which the
+ * service worker sends on to the server, so its answer is at least seen;
+ * inside the phone app the failure is logged and the page stays, since the
+ * WebView would leave it for a bare answer and save nothing.
+ */
 async function save(a: HTMLAnchorElement): Promise<void> {
 	const href = a.href;
 	const fallback = a.download || new URL(href).pathname.split('/').pop() || 'download';
@@ -73,9 +82,11 @@ async function save(a: HTMLAnchorElement): Promise<void> {
 	try {
 		res = await fetch(href, { credentials: 'same-origin' });
 		if (!res.ok) throw new Error(String(res.status));
-	} catch {
-		// Opened as a page instead: the service worker sends an /api/ address
-		// navigated to on to the server, so its answer is at least seen.
+	} catch (e) {
+		if (saveDoorHere() !== null) {
+			console.warn(`the file at ${href} could not be fetched to save: ${String(e)}`);
+			return;
+		}
 		location.assign(href);
 		return;
 	}

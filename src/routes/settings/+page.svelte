@@ -4,8 +4,10 @@
 		SERVER_OUT,
 		keptPlace,
 		logsPlace,
+		noAnswer,
 		oneValue,
 		signInsNeed,
+		unsure,
 		webviewWhere
 	} from '$lib/web/words';
 	import { updateRun } from '$lib/update-run.svelte';
@@ -1153,6 +1155,13 @@
 			return { title: m.settings_signin_cancelled({ name }), detail: m.save_nothing_changed() };
 		if (s.outcome === 'unconfigured')
 			return { title: m.settings_not_set_up({ name }), detail: unconfiguredDetail(data.edition) };
+		// The answer was lost with the tab that ran the server: the sign-in may
+		// have been kept (the TRACKING row below says), so it is not called failed.
+		if (s.outcome === 'unsure')
+			return {
+				title: `${name} · ${unsure(data.edition, 'change')}`,
+				detail: noAnswer(data.edition)
+			};
 		return { title: m.settings_signin_failed({ name }), detail: m.settings_nothing_changed_try() };
 	});
 

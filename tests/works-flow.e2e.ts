@@ -2022,7 +2022,7 @@ test('with reveal off, the series screen’s HIDE sheet on a half-hidden Work co
 	await page.goto(`/series/${shownPart}`);
 	await page.locator('.file-row').getByRole('button', { name: 'HIDE' }).click();
 	await expect(hide.getByRole('button', { name: 'HIDE ALL 2', exact: true })).toBeVisible();
-	await expect(hide.locator('form[action="?/hidePart"] .b')).toHaveText('THE OTHER 1 STAY A WORK');
+	await expect(hide.locator('form[action="?/hidePart"] .b')).toHaveText('THE OTHER 1 STAYS A WORK');
 	await hide.getByRole('button', { name: 'CANCEL' }).click();
 
 	// Put it back: the Work ended, and reveal off.

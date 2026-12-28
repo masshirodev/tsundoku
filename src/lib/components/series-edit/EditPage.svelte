@@ -57,7 +57,8 @@
 	import { m } from '$lib/paraglide/messages';
 	import { editionHere } from '$lib/web/room';
 	import { refreshUnlessLeaving } from '$lib/refresh';
-	import { noChange, SERVER_OUT } from '$lib/web/words';
+	import { takenOver } from '$lib/web/takeover';
+	import { noAnswer, noChange, SERVER_OUT, unsure } from '$lib/web/words';
 	import KindSheet from '../../../routes/series/[id]/KindSheet.svelte';
 	import type { EditView } from '../../../routes/series/[id]/edit/view.server';
 	import type { WorkEditView } from '../../../routes/work/[id]/edit/view.server';
@@ -269,13 +270,18 @@
 		await refreshUnlessLeaving();
 	}
 	/** Why nothing moved, in the server's words. */
-	const notSwitched = (result: ActionResult) => ({
-		done: m.edit_kind_not_switched(),
-		where: String(
-			(result.type === 'failure' && result.data?.message) || noChange(editionHere())
-		).toUpperCase(),
-		undo: false
-	});
+	const notSwitched = (result: ActionResult) =>
+		// Lost with the tab that ran the server: the move may have been made, so the
+		// band says it is not known, as the series screen's KIND band does.
+		result.type === 'failure' && takenOver(result.data)
+			? { done: unsure(editionHere(), 'change'), where: noAnswer(editionHere()), undo: false }
+			: {
+					done: m.edit_kind_not_switched(),
+					where: String(
+						(result.type === 'failure' && result.data?.message) || noChange(editionHere())
+					).toUpperCase(),
+					undo: false
+				};
 	/**
 	 * The band after its UNDO: gone once the switch is taken back. A 200 that
 	 * took nothing back (no record of the switch: a restart, or undone in

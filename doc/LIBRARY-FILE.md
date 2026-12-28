@@ -641,7 +641,11 @@ Anywhere else it is under NOT YET.
 
 ### UNDO
 
-Until the next open **has succeeded**, or for seven days (`UNDO_MS`). It climbs the copy
+Until the next open **has succeeded**, or for seven days (`UNDO_MS`). In a tab, an UNDO
+lost with the tab that ran the server (doc/WEB-EDITION.md, "Taking over") may have run:
+the sheet stays open, says UNDO NOT CONFIRMED · TSUNDOKU DID NOT ANSWER and reads the
+library again, never IT WAS NOT UNDONE. A sheet whose numbers got no answer says the
+server did not answer, not that it can't be undone any more. It climbs the copy
 first, since the app may have been updated, and makes the library equal to it in one
 transaction (`putBack`), leaving alone what is the same. `putback.ts` says for every table
 which it is:

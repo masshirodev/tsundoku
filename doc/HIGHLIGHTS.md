@@ -689,7 +689,14 @@ same switch.
   a tablet, where the browser can share a file, the MP4 goes to the share
   sheet; on a desktop (`desktop`, a fine pointer from 1024px) it downloads even
   though Chrome, Edge and Safari there say they could share it, and so it does
-  anywhere a browser cannot.
+  anywhere a browser cannot. It is saved as every file a page saves is
+  (`saveBlob`, `src/lib/web/download.ts`), so inside the phone app, on a paired
+  computer's page, it goes through the app's door to Android's "save to" sheet
+  ([`ANDROID.md`](ANDROID.md), "Saving a file"), where the app's WebView would
+  download nothing (it has no Web Share either, unchecked, so that page never
+  shares). `saveBlob` does not wait for Android's sheet, so the sheet says SAVED
+  · NAME as the file is handed over, as every save through the door does
+  (`tests/browse-player-clip.e2e.ts` stands the door in).
   Where no ffmpeg runs (a tab) there is no sheet: SAVE CLIP is a plain link to
   the MKV as kept, whose subtitles are its sidecars beside it, so the file
   saved has none inside ("In a tab").

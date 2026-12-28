@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { getDb } from './db.ts';
 import { retryAfter } from './outbound.ts';
+import { makeLine } from '../in-line.ts';
 import { catalogueClient } from './catalogue-clients.ts';
 import { tmdbPass, type TmdbPassResult } from './tmdb-links.ts';
 import {
@@ -122,9 +123,28 @@ let fetcher: Fetch = (...a) => fetch(...a);
 export const ANILIST_SPACING_MS = 2100;
 let spacing = ANILIST_SPACING_MS;
 let last = 0;
-let chain: Promise<unknown> = Promise.resolve();
-/** Until when AniList asked not to be asked: a 429 longer than `retryAfter`'s cap. */
+/**
+ * AniList's chain: one line under one key, so every AniList call, whoever
+ * asks, waits for the one before it. That is what spaces them, and what
+ * makes the calls queued behind a long 429 meet its `quietUntil` one at a
+ * time. Nothing inside `post` calls `anilist`, so it never waits on itself.
+ */
+const chain = makeLine();
+const ANILIST_KEY = 'anilist';
+/**
+ * Until when AniList is not asked: what a 429 longer than `retryAfter`'s cap
+ * asked for, an hour at most (`ANILIST_QUIET_MAX_MS`).
+ */
 let quietUntil = 0;
+/**
+ * The longest a 429 leaves AniList unasked, whatever it asked for: an hour.
+ * Past it the next call asks again, and the calls queued behind it reach
+ * `post` one at a time, through the chain, so they meet the new `quietUntil`
+ * if the answer is another long 429: one request asks, however many wait. A
+ * day's `Retry-After` would otherwise leave tracking, the links pass and the
+ * relations fill unreachable for a day, or until a restart.
+ */
+export const ANILIST_QUIET_MAX_MS = 3_600_000;
 /** The wait in hand, and whether nothing should hold the process for a wait any more. */
 let waiting: ReturnType<typeof setTimeout> | null = null;
 let released = false;
@@ -181,10 +201,16 @@ async function post(
 			// Asked to wait: as long as it says, then once more. Longer than the
 			// cap is not waited out: every AniList call is in this one chain,
 			// the TRACKING sheet's request among them, so the call answers as
-			// unreachable at once, and so does every call until then, unasked.
+			// unreachable at once, and so does every call until then, an hour at
+			// most, unasked.
 			const after = retryAfter(res.headers.get('retry-after'), 60);
 			if (!after.wait) {
-				quietUntil = Date.now() + after.ms;
+				quietUntil = Date.now() + Math.min(after.ms, ANILIST_QUIET_MAX_MS);
+				// Said once, where the window is set; the calls refused during it say nothing.
+				console.log(
+					`tsundoku: AniList: rate limited, asked to wait ${Math.round(after.ms / 1000)} s; ` +
+						`no call asks it again until ${new Date(quietUntil).toISOString()}`
+				);
 				throw new Unreachable('rate limited');
 			}
 			last = Date.now() + after.ms;
@@ -213,12 +239,7 @@ function anilist(
 	variables: Record<string, unknown>,
 	token?: string
 ): Promise<unknown> {
-	const run = chain.then(
-		() => post(query, variables, token),
-		() => post(query, variables, token)
-	);
-	chain = run.catch(() => undefined);
-	return run;
+	return chain.run(ANILIST_KEY, () => post(query, variables, token));
 }
 
 /** An AniList query as the signed-in user, for tracking (doc/TRACKING.md); the same one-at-a-time limit. */

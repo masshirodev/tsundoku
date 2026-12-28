@@ -25,6 +25,8 @@ vi.mock('$lib/web/cloud/kept', async (importOriginal) => {
 vi.mock('$app/forms', () => ({ deserialize: (t: string) => JSON.parse(t) }));
 
 const page = await import('$lib/web/cloud/page');
+const { notDone } = await import('$lib/web/words');
+const { editionHere } = await import('$lib/web/room');
 const { OAUTH_CHANNEL, RETURNED_KEY, SIGNIN_KEY } = await import('$lib/web/cloud/callback');
 
 type Popup = { location: { href: string }; close: () => void; focus: () => void; closed: boolean };
@@ -339,6 +341,25 @@ describe('the server worker and the library', () => {
 		answer = () =>
 			new Response(JSON.stringify({ type: 'failure', data: { scanMessage: 'SIGN IN AGAIN' } }));
 		expect(await page.scanCloud('drive')).toEqual({ started: false, message: 'SIGN IN AGAIN' });
+	});
+
+	it('does not call a scan lost with the tab refused, nor started', async () => {
+		// lostAnswer's failure once deserialized (takeover.ts): this file's
+		// `$app/forms` is JSON.parse, so `data` is given as the object devalue reads.
+		answer = () =>
+			new Response(
+				JSON.stringify({
+					type: 'failure',
+					status: 503,
+					data: { lost: 'takeover', action: 'scan' }
+				}),
+				{ status: 503 }
+			);
+		expect(await page.scanCloud('drive')).toEqual({
+			started: false,
+			message: notDone(editionHere(), 'change')
+		});
+		expect(requests.at(-1)!.url).toBe('/?/scan');
 	});
 
 	it('asks what the library says, and nothing when it can’t answer', async () => {

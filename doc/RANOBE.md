@@ -356,9 +356,10 @@ sent** (`sent_at`). A send is the difference:
 
 **When:** a chapter finished in the reader, MARK READ and MARK UNREAD, a
 mark-read-through, a rating or FAV set, and the pass. Always off the request,
-and one flush at a time. A send that fails keeps **RANOBE DID NOT ANSWER**,
-**RANOBE REFUSED THE TOKEN** or **RANOBE REFUSED IT**, and goes with the next
-flush.
+and one flush at a time. A send that fails keeps **RANOBE DID NOT ANSWER**
+(no answer, a 429 past the cap, or a server error, 5xx), **RANOBE REFUSED THE
+TOKEN** (401) or **RANOBE REFUSED IT** (any other refusal), and goes with the
+next flush.
 
 **A want made while its send is out still goes.** A read's or an unread's
 success is written whatever the unit says by then, because `sent_at` says
@@ -366,9 +367,13 @@ what Ranobe holds: a MARK UNREAD made while the read was out is taken back
 in the same flush, and a MARK READ made while the unread was out goes with
 the next. A failure is written only on a unit that still says what went, and
 on a work that still holds the rating and FAV that went, so an older send's
-failure never marks a newer want failed. Ranobe not answering, or answering
-for every row (a 5xx, the token's 401 or 403, a 429), ends the flush; a read
-or a batch it refuses is set aside and the rest go.
+failure never marks a newer want failed. Ranobe not answering (a thrown
+fetch, a timeout, a 429 past the cap or a second one), or refusing the token
+(401, 403), ends the flush. Anything else is the row's, **a 5xx included**: a
+read, a batch, an unread or a work it refuses or answers with a server error
+is set aside and the rest of the flush goes, so one row Ranobe keeps failing
+holds nothing behind it. Ranobe's rule, not the shared `stopsThePass`
+([`SENDING.md`](SENDING.md), "A failure: set aside, or stop", says why).
 
 **A 429** is waited out once, as long as its `Retry-After` says (in seconds
 or as a date), up to a minute. One that asks for longer, or a second 429, is
@@ -498,6 +503,11 @@ queue with AniList's: it's one review.
 
 ## Limits
 
+- **A read Ranobe answers with a 5xx holds the reads batched with it.** A
+  server error names no read, so the batch it came in (up to 500 reads, the
+  same ones each flush, in key order) is set aside whole and asked again with
+  the next flush; the batch is never split. The unreads and works after it
+  still go.
 - **A comic's chapter Ranobe doesn't count** is sent once Ranobe's count
   reaches it; a fraction only if an editor adds it as an extra there.
 - **NOT ON RANOBE for the siblings.** The sibling list only follows a LINK, so

@@ -333,8 +333,8 @@
 		{/if}
 	</div>
 	{#if by.missing > 0}
-		<div class="note" role={installing.failed ? 'alert' : undefined}>
-			{line(installing.failed > 0 && m.open_install_failed(), m.open_source_note())}
+		<div class="note" role={installing.said ? 'alert' : undefined}>
+			{line(installing.said, m.open_source_note())}
 		</div>
 	{/if}
 

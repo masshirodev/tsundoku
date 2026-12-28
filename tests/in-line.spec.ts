@@ -1,0 +1,195 @@
+import { describe, expect, it } from 'vitest';
+import { makeLine, skipIfBusy } from '../src/lib/in-line';
+
+/**
+ * The one-at-a-time rule every sender, the device's outbox and AniList's
+ * chain take their line from (doc/SENDING.md, "One at a time"), and the
+ * timers' skip beside it. Each case makes lines and guards of its own.
+ */
+
+/** A promise and the hand that settles it, for holding a run open. */
+function gate<T = void>() {
+	let open!: (v: T) => void;
+	let fail!: (e: unknown) => void;
+	const p = new Promise<T>((res, rej) => {
+		open = res;
+		fail = rej;
+	});
+	return { p, open, fail };
+}
+
+/** Let every queued promise callback run (a few macrotask turns). */
+const settle = async (turns = 5) => {
+	for (let i = 0; i < turns; i++) await new Promise((r) => setTimeout(r, 0));
+};
+
+describe('a line', () => {
+	it('starts a run only once the one before it under the key has settled', async () => {
+		const line = makeLine();
+		const order: string[] = [];
+		const first = gate();
+		const a = line.run('t:order', async () => {
+			order.push('a starts');
+			await first.p;
+			order.push('a ends');
+			return 'a';
+		});
+		const b = line.run('t:order', async () => {
+			order.push('b starts');
+			return 'b';
+		});
+		await settle();
+		expect(order).toEqual(['a starts']);
+		first.open();
+		expect(await a).toBe('a');
+		expect(await b).toBe('b');
+		expect(order).toEqual(['a starts', 'a ends', 'b starts']);
+	});
+
+	it('goes on after a run that threw, and each answers with its own result or error', async () => {
+		const line = makeLine();
+		const first = gate();
+		const a = line.run('t:throw', async () => {
+			await first.p;
+			throw new Error('a failed');
+		});
+		let bRan = false;
+		const b = line.run('t:throw', async () => {
+			bRan = true;
+			return 2;
+		});
+		first.open();
+		await expect(a).rejects.toThrow('a failed');
+		expect(await b).toBe(2);
+		expect(bRan).toBe(true);
+	});
+
+	it('runs two keys side by side', async () => {
+		const line = makeLine();
+		const held = gate();
+		const order: string[] = [];
+		const a = line.run('t:one', async () => {
+			await held.p;
+			order.push('one');
+		});
+		const b = line.run('t:two', async () => void order.push('two'));
+		await b;
+		expect(order).toEqual(['two']);
+		held.open();
+		await a;
+		expect(order).toEqual(['two', 'one']);
+	});
+
+	it('forgets a key once its last run has settled, and only then', async () => {
+		const line = makeLine();
+		const held = gate();
+		const a = line.run('t:forget', () => held.p);
+		const b = line.run('t:forget', async () => 1);
+		expect(line.has('t:forget')).toBe(true);
+		held.open();
+		await a;
+		await b;
+		await settle();
+		expect(line.has('t:forget')).toBe(false);
+	});
+
+	// The decision (doc/SENDING.md): re-entry is not refused, it waits forever,
+	// so no caller may do it. This case pins that it is never quietly allowed
+	// to run out of order.
+	it('a run that waits on its own key never finishes: callers must not re-enter', async () => {
+		const line = makeLine();
+		let inner = false;
+		let outer = false;
+		void line.run('t:reenter', async () => {
+			await line.run('t:reenter', async () => void (inner = true));
+			outer = true;
+		});
+		await settle(20);
+		expect(inner).toBe(false);
+		expect(outer).toBe(false);
+	});
+
+	it('keeps lines apart: the same key on two lines runs side by side', async () => {
+		const one = makeLine();
+		const two = makeLine();
+		const held = gate();
+		const order: string[] = [];
+		const a = one.run('same', async () => {
+			await held.p;
+			order.push('one');
+		});
+		const b = two.run('same', async () => void order.push('two'));
+		await b;
+		expect(order).toEqual(['two']);
+		expect(one.has('same')).toBe(true);
+		held.open();
+		await a;
+		expect(order).toEqual(['two', 'one']);
+	});
+});
+
+describe('skipIfBusy', () => {
+	it('a call made while its run is out does nothing, and settles at once', async () => {
+		const held = gate<string>();
+		let runs = 0;
+		const guarded = skipIfBusy(() => {
+			runs += 1;
+			return held.p;
+		});
+		const first = guarded();
+		// Settles with the run still out, never queued behind it.
+		expect(await guarded()).toBeUndefined();
+		expect(await guarded()).toBeUndefined();
+		expect(runs).toBe(1);
+		held.open('done');
+		expect(await first).toBe('done');
+		await settle();
+		// Skipped, not queued: nothing ran when the run ended.
+		expect(runs).toBe(1);
+	});
+
+	it('starts the run in the caller’s own turn', () => {
+		let runs = 0;
+		const guarded = skipIfBusy(async () => void (runs += 1));
+		void guarded();
+		expect(runs).toBe(1);
+	});
+
+	it('runs the next call after the run resolves, and after it throws, either way; the error reaches the call that started it', async () => {
+		let turn = 0;
+		const guarded = skipIfBusy(async () => {
+			turn += 1;
+			if (turn === 2) throw new Error('a late failure');
+			return turn;
+		});
+		expect(await guarded()).toBe(1);
+		await expect(guarded()).rejects.toThrow('a late failure');
+		expect(await guarded()).toBe(3);
+
+		let calls = 0;
+		const sync = skipIfBusy((): Promise<number> => {
+			calls += 1;
+			if (calls === 1) throw new Error('thrown before any promise');
+			return Promise.resolve(calls);
+		});
+		await expect(sync()).rejects.toThrow('thrown before any promise');
+		expect(await sync()).toBe(2);
+	});
+
+	it('hands its arguments to the run', async () => {
+		const guarded = skipIfBusy(async (a: number, b: string) => `${a}${b}`);
+		expect(await guarded(1, 'x')).toBe('1x');
+	});
+
+	it('keeps two guarded functions apart', async () => {
+		const held = gate();
+		const one = skipIfBusy(() => held.p);
+		let ran = false;
+		const two = skipIfBusy(async () => void (ran = true));
+		const first = one();
+		await two();
+		expect(ran).toBe(true);
+		held.open();
+		await first;
+	});
+});

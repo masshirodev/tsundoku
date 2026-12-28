@@ -63,7 +63,16 @@ A backing is one of:
 - a `FileSystemDirectoryHandle` the reader picked (Chrome, Edge);
 - the `File`s of `<input webkitdirectory>` (Firefox, Safari), this visit only;
 - a directory in this browser's own storage (OPFS) the files were copied
-  into (COPY IN, and a phone's files), which is a handle too.
+  into (COPY IN, and a phone's files), which is a handle too;
+- inside the phone app, the `File`s Android's folder sheet hands back to a
+  `webkitdirectory` input ([`ANDROID.md`](ANDROID.md), "Choosing a file").
+  Each comes from its own document Uri and carries **no relative path**, so the
+  folder is named `TREE_NAME` (`Folder`, `src/lib/web/folder.ts`, `pickedName`)
+  and its files sit **flat at its top** (`relOf`, `web/mount.js`): series group
+  as loose files do (below, "Copying in"), and two files of one name in two
+  subfolders collide, the later winning. A folder picked again this way is
+  `Folder` again, so CHOOSE AGAIN passes; one first named by a real path and
+  then picked as a tree is refused, naming both.
 
 **A mount that cannot be read is not an empty folder.** Before a later
 visit's ALLOW, after a refusal, after the folder moved, or in Firefox before
@@ -360,6 +369,11 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 - `tests/web/mount.spec.ts`: the mount over a fake handle tree and fake
   `File`s, `EROFS` on every write, a mount with no backing refusing.
 - `tests/web/folder-view.spec.ts`: every line the screens draw, and `wayHere`.
+- `tests/web/folder.spec.ts`: the page's side of a pick, over a stand-in relay,
+  IndexedDB and `/api/folder`: a folder named by its Files' relative path, a
+  tree's Files with none opened under `TREE_NAME`, nothing picked as
+  cancelled, CHOOSE AGAIN's compare, and the scan's three answers (lost with
+  the tab, refused, started).
 - `tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`: the plain
   folder, NOT READ, the claim order, RESCAN, REMOVE and the restore.
 - `tests/archive.spec.ts`: the decoder a CBR, a 7z or a tar is read by, and a

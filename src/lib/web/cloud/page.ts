@@ -38,6 +38,9 @@ import {
 	type Token
 } from './oauth';
 import { cloudConfig, redirectUri, type CloudService } from './services';
+import { editionHere } from '../room';
+import { takenOver } from '../takeover';
+import { notDone } from '../words';
 import type { CloudAnswer, CloudEntry } from './view';
 
 /** How a sign-in ended. */
@@ -435,6 +438,11 @@ export async function scanCloud(
 		headers: { 'x-sveltekit-action': 'true' }
 	});
 	const a = deserialize(await r.text());
+	// Lost with the tab that ran the server (takeover.ts): the scan may have
+	// started, so it is not said to have, nor called refused. SETTINGS and the
+	// sidebar's row read `/api/cloud` again after, which shows one that did.
+	if (a.type === 'failure' && takenOver(a.data))
+		return { started: false, message: notDone(editionHere(), 'change') };
 	if (a.type === 'failure') return { started: false, message: String(a.data?.scanMessage ?? '') };
 	return { started: a.type === 'redirect' || a.type === 'success' };
 }

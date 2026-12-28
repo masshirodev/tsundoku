@@ -5,13 +5,16 @@
 	import { desktop } from '$lib/device.svelte';
 	import { clock, copyName, sizeWord, type Highlight } from '$lib/library/highlights';
 	import type { ExportFacts, ExportFailure } from '$lib/server/highlights/export';
+	import { saveBlob } from '$lib/web/download';
 
 	/**
 	 * SAVE CLIP (Out.dc.html X2): two shapes of a kept clip. MKV is the clip as
 	 * kept, every track; MP4 is made on the workstation when asked, with the
 	 * chosen subtitle track burned into the picture, and not kept there. On a
-	 * phone the MP4 goes to the share sheet, anywhere else it downloads
-	 * (doc/HIGHLIGHTS.md, "The MP4").
+	 * phone the MP4 goes to the share sheet where the browser has one; anywhere
+	 * else it is saved as every file is (`saveBlob`): a download in a browser, and
+	 * Android's "save to" sheet through the phone app's door on a paired
+	 * computer's page (doc/HIGHLIGHTS.md, "The MP4").
 	 */
 	let { h, onclose }: { h: Highlight; onclose: () => void } = $props();
 
@@ -121,8 +124,10 @@
 
 	/**
 	 * To the share sheet off the desktop, where it takes a file (a phone, a
-	 * tablet), else a download. Desktop Chrome, Edge and Safari say they can
-	 * share a video file too, and there SAVE must still save it.
+	 * tablet), else saved through `saveBlob`: a download in a browser, the
+	 * app's door inside the phone app, whose WebView saves no download.
+	 * Desktop Chrome, Edge and Safari say they can share a video file too, and
+	 * there SAVE must still save it.
 	 */
 	async function hand(file: File) {
 		if (!desktop.current && navigator.canShare?.({ files: [file] })) {
@@ -136,14 +141,7 @@
 			}
 			return;
 		}
-		const url = URL.createObjectURL(file);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = file.name;
-		document.body.append(a);
-		a.click();
-		a.remove();
-		setTimeout(() => URL.revokeObjectURL(url), 60_000);
+		saveBlob(file, file.name);
 	}
 
 	function close() {
