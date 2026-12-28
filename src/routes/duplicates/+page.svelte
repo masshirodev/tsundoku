@@ -49,6 +49,8 @@
 		before: { queue: string[]; done: number } | null;
 		/** After a fold: OPEN → the folded book, once the fold is carried out. */
 		open?: number;
+		/** UNDO's claim: the moment the decision's answer gave, posted back (doc/UNDO.md). */
+		at?: number;
 	};
 	let undo = $state<Undo | null>(null);
 	/** The side the user tapped, against or with the pick; null follows the pick. */
@@ -198,21 +200,32 @@
 	let refused = $state<Refusal[]>([]);
 	let stuck = $state<Stuck[]>([]);
 
-	async function post(
-		body: object
-	): Promise<{ refused?: Refusal[]; failed?: Stuck[]; undone?: boolean } | null> {
+	type Answer = {
+		refused?: Refusal[];
+		failed?: Stuck[];
+		undone?: boolean;
+		at?: number;
+		/** An UNDO's refusal (a 409), in the server's own words: nothing changed. */
+		why?: string;
+	};
+	/**
+	 * POST to the review's API; null for no answer, or one that is not OK. An
+	 * UNDO asks for its refusal too (`refusals`): a 409's words come back as
+	 * `why`, so the band can say why nothing was undone.
+	 */
+	async function post(body: object, refusals = false): Promise<Answer | null> {
 		try {
 			const r = await fetch(resolve('/api/dupes'), {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
 				body: JSON.stringify(body)
 			});
+			if (refusals && r.status === 409) {
+				const why = ((await r.json().catch(() => ({}))) as { message?: string }).message;
+				return why ? { why } : null;
+			}
 			if (!r.ok) return null;
-			return (await r.json().catch(() => ({}))) as {
-				refused?: Refusal[];
-				failed?: Stuck[];
-				undone?: boolean;
-			};
+			return (await r.json().catch(() => ({}))) as Answer;
 		} catch {
 			return null;
 		}
@@ -274,7 +287,7 @@
 			done += 1;
 			batch = null;
 			unreject(refused, before);
-			undo = { title, detail, pair: key, before, open };
+			undo = { title, detail, pair: key, before, open, at: answer.at };
 		} else {
 			busy = false;
 			queue = [...queue.slice(1), key];
@@ -289,10 +302,17 @@
 		if (!u?.pair || !u.before || busy) return;
 		busy = true;
 		failed = null;
-		const answer = await post({ undo: u.pair });
+		const answer = await post({ undo: u.pair, at: u.at }, true);
 		busy = false;
 		if (!answer) {
 			failed = noChange(editionHere());
+			return;
+		}
+		// Decided again since (another tab's UNDO and decision of the pair):
+		// that decision stands. The band says why and keeps its UNDO, as the
+		// links review's does, and nothing changed.
+		if (answer.why) {
+			failed = `${answer.why} · ${m.links_nothing_undone()}`;
 			return;
 		}
 		// `{undone: false}` with a 200: a load carried the decision out

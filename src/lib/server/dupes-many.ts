@@ -1,4 +1,5 @@
 import { getDb } from './db.ts';
+import { RELINKED, SeasonUndoRefused } from './season-links.ts';
 import { takesFiles } from './delete.ts';
 import { HIDDEN_SQL } from './visibility.ts';
 import {
@@ -126,10 +127,15 @@ export async function settleMany(
 	return { ...before, batch, rowsRefused };
 }
 
-/** What waits for its UNDO: a batch, or a decision of the one-pair review. */
+/**
+ * What waits for its UNDO: a batch, or a decision of the one-pair review, and
+ * its claim, the moment it was decided (`at`, one for every row of a batch),
+ * which the UNDO posts back.
+ */
 export type WaitingNow = {
 	batch: number | null;
 	pair: string | null;
+	at: number;
 	books: number;
 	copies: number;
 };
@@ -139,9 +145,15 @@ export function waitingNow(reveal: boolean): WaitingNow | null {
 	if (move && !move.finishedAt) return null;
 	const rows = getDb()
 		.prepare(
-			`SELECT pair, decision, keep, batch FROM dupe_decisions WHERE applied_at IS NULL ORDER BY at, pair`
+			`SELECT pair, decision, keep, batch, at FROM dupe_decisions WHERE applied_at IS NULL ORDER BY at, pair`
 		)
-		.all() as { pair: string; decision: string; keep: number | null; batch: number | null }[];
+		.all() as {
+		pair: string;
+		decision: string;
+		keep: number | null;
+		batch: number | null;
+		at: number;
+	}[];
 	// One that failed waits to be tried again, and is no longer there to take back.
 	const fresh = rows.filter((r) => move?.items.get(r.pair)?.state !== 'failed');
 	const last = fresh.at(-1);
@@ -151,19 +163,41 @@ export function waitingNow(reveal: boolean): WaitingNow | null {
 	return {
 		batch: last.batch,
 		pair: last.batch === null ? last.pair : null,
+		at: last.at,
 		books: new Set(mine.map((r) => r.keep ?? r.pair)).size,
 		copies: mine.filter((r) => r.decision === 'keep').length
 	};
 }
 
-/** One UNDO for all of a batch: all its decisions forgotten, or none once its files have begun to move. */
-export function undoBatch(batch: number): boolean {
+/**
+ * One UNDO for all of a batch: all its decisions forgotten, or none once its files have begun to move.
+ *
+ * Only the batch `at` names (doc/UNDO.md): the moment `settleMany` wrote into
+ * every row of it, which SETTLE's answer and the waiting band give the page.
+ * A number is reused (the highest in use plus one), so after another tab's
+ * UNDO a SETTLE again is the same number: that batch is refused
+ * (`SeasonUndoRefused`, `RELINKED`) and waits. No batch is partial: its rows
+ * go together, or wait together. Carried out, or nothing there (UNDO twice),
+ * is nothing to take back (false); so is a claim of no moment, refused when a
+ * batch waits under the number.
+ */
+export function undoBatch(batch: number, at: number | null): boolean {
 	const begun = [...(move?.items.values() ?? [])];
 	if (begun.some((i) => i.batch === batch && i.state !== 'refused')) return false;
-	return (
-		getDb().prepare(`DELETE FROM dupe_decisions WHERE batch = ? AND applied_at IS NULL`).run(batch)
-			.changes > 0
-	);
+	const db = getDb();
+	return db.transaction((): boolean => {
+		const gone =
+			at !== null &&
+			db
+				.prepare(`DELETE FROM dupe_decisions WHERE batch = ? AND at = ? AND applied_at IS NULL`)
+				.run(batch, at).changes > 0;
+		if (gone) return true;
+		const other = db
+			.prepare(`SELECT 1 FROM dupe_decisions WHERE batch = ? AND at IS NOT ?`)
+			.get(batch, at);
+		if (other) throw new SeasonUndoRefused(RELINKED);
+		return false;
+	})();
 }
 
 // ---- the move ---------------------------------------------------------------------------

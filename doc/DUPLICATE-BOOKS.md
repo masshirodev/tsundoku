@@ -272,6 +272,18 @@ follow a committed one. What can fail there is the file move, which is not a
 refusal (the decision stays waiting, under `failed`). Only a refusal the fold,
 the grouping or the delete actually raises is treated as one.
 
+**UNDO takes back only the decision its band shows** (doc/UNDO.md). The
+decision's answer carries `at`, the moment `decide` wrote into its row, and
+the band posts it back with the pair (`{ undo: pair, at }`); the list's band
+posts the `at` its load's `waitingNow` read. A pair is decided again only once
+its decision is gone (another tab's UNDO, a refusal that dropped it), and the
+next decision writes the same pair with a new `at`: an UNDO naming the first
+is refused with a 409, `LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE`, the
+newer decision stays waiting, and the band keeps its UNDO, as the links
+review's does. A post with no `at` at all takes whatever decision of the pair
+waits, as before claims (an older page's, a script's). Two decisions of one
+pair in the same millisecond are one to it.
+
 UNDO after the decision was carried out says so (`THE DECISION WAS ALREADY
 CARRIED OUT · NOTHING CHANGED`) and takes nothing back; OPEN → after a fold
 opens the book unless the refusal or failure names that fold's own pair. An
@@ -339,6 +351,17 @@ the pairs as they are (`batchRefusal`) and records all of it or none.
 Going between the list and the one-pair review is not leaving. Both screens turn off
 the links' preloading: resting on ← LIBRARY would run the library's load, which is
 what ends the UNDO.
+
+The UNDO names its batch by number **and** moment (`{ undoMany: batch, at }`;
+`settleMany` writes one `at` into every row of the batch, and the waiting band
+reads it). A number alone is not a batch: it is the highest in use plus one, so
+after another tab's UNDO a SETTLE again is the same number. An UNDO whose batch
+is gone and whose number holds a batch of another moment is refused with a 409,
+`LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE`, and the newer batch waits; so
+is one that posts no `at` while a batch waits under the number. One whose batch
+is carried out, or whose files have begun to move, or that finds nothing (UNDO
+twice) answers `{ undone: false }`, and the list says `ALREADY BEING CARRIED
+OUT · NOTHING TAKEN BACK`.
 
 **The files move as a job** (`moveInBackground`), one move at a time with any other
 decision (`applyPending` is serialised). The library shows how far it is

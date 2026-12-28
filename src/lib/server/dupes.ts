@@ -2,6 +2,7 @@ import sharp from 'sharp';
 import type Database from 'better-sqlite3';
 import type { ReadStream } from 'node:fs';
 import { getDb } from './db.ts';
+import { RELINKED, SeasonUndoRefused } from './season-links.ts';
 import { fillLanguages } from './gallery-language.ts';
 import { VISIBLE_SQL } from './visibility.ts';
 import { manifest, readPage } from './pages/index.ts';
@@ -585,26 +586,46 @@ export async function deleteForCopy(
 	if (entryId === null && !holdsOne(seriesId))
 		throw new DupeRefused('the series holds other books');
 	if (pair.a.series && pair.b.series) throw new DupeRefused('both are in a series');
-	await decide(key, 'keep', mine === pair.a ? pair.b.entryId : pair.a.entryId, reveal);
+	// The decision's own moment, so the UNDO after a failed apply takes back
+	// this one and nothing decided since.
+	const now = Date.now();
+	await decide(key, 'keep', mine === pair.a ? pair.b.entryId : pair.a.entryId, reveal, now);
 	const { refused, failed } = await applyPending();
 	const no = refused.find((r) => r.pair === key);
 	if (no) throw new DupeRefused(no.reason);
 	const stuck = failed.find((f) => f.pair === key);
 	if (!stuck) return;
-	undoDecision(key);
+	undoDecision(key, now);
 	throw new Error(stuck.error);
 }
 
 /**
  * UNDO: the last decision forgotten, if it hasn't been carried out, nor is being:
  * one whose files have begun to move can't be taken back.
+ *
+ * Only the decision `at` names (doc/UNDO.md): the moment `decide` wrote, which
+ * the decision's answer gave the page. A pair is decided again only once its
+ * decision is gone (another tab's UNDO, a refusal that dropped it), and the
+ * next decision writes the same key with a new `at`: that one is refused
+ * (`SeasonUndoRefused`, `RELINKED`) and stays. A decision of its own carried
+ * out, or nothing there (UNDO twice), is nothing to take back (false). `at`
+ * absent takes whatever decision waits, as before claims: a post that names
+ * no decision at all (see the route).
  */
-export function undoDecision(key: string): boolean {
-	if (carrying.has(key)) return false;
-	return (
-		getDb().prepare(`DELETE FROM dupe_decisions WHERE pair = ? AND applied_at IS NULL`).run(key)
-			.changes > 0
-	);
+export function undoDecision(key: string, at?: number | null): boolean {
+	const db = getDb();
+	return db.transaction((): boolean => {
+		const row = db.prepare(`SELECT at, applied_at FROM dupe_decisions WHERE pair = ?`).get(key) as
+			{ at: number; applied_at: number | null } | undefined;
+		if (!row) return false;
+		if (at !== undefined && row.at !== at) throw new SeasonUndoRefused(RELINKED);
+		if (carrying.has(key) || row.applied_at !== null) return false;
+		return (
+			db
+				.prepare(`DELETE FROM dupe_decisions WHERE pair = ? AND at = ? AND applied_at IS NULL`)
+				.run(key, row.at).changes > 0
+		);
+	})();
 }
 
 /** The series two books are in now: before a decision, and after it, when they've moved. */

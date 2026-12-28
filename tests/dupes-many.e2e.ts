@@ -313,6 +313,101 @@ test('SETTLE waits for its UNDO, going to the review and back, and one UNDO take
 	expect(read<number>(waiting)).toBe(0);
 });
 
+test('UNDO after another tab took the batch back and settled again says so, and undoes nothing', async ({
+	page
+}) => {
+	await page.goto(`${BASE}/duplicates/many`);
+	await settle(page)
+		.getByRole('button', { name: /^SETTLE 12/ })
+		.click();
+	await page.getByRole('dialog').getByRole('button', { name: 'SETTLE 12' }).click();
+	await expect(page.getByText('12 BOOKS SETTLED · 13 COPIES WAIT TO GO')).toBeVisible();
+	const first = {
+		batch: read<number>(`SELECT batch FROM dupe_decisions WHERE applied_at IS NULL`),
+		at: read<number>(`SELECT at FROM dupe_decisions WHERE applied_at IS NULL`)
+	};
+
+	// Another tab: its UNDO, then the same rows settled again, under the same number.
+	const rows = (() => {
+		const db = new Database(dbPath, { readonly: true });
+		try {
+			const kept = db
+				.prepare(`SELECT pair, keep FROM dupe_decisions WHERE applied_at IS NULL`)
+				.all() as { pair: string; keep: number }[];
+			const goes = new Map<number, number[]>();
+			for (const k of kept)
+				goes.set(k.keep, [
+					...(goes.get(k.keep) ?? []),
+					...k.pair
+						.split(',')
+						.map(Number)
+						.filter((id) => id !== k.keep)
+				]);
+			return [...goes].map(([stay, go]) => ({ stay, goes: go }));
+		} finally {
+			db.close();
+		}
+	})();
+	const back = await page.request.post(`${BASE}/api/dupes`, {
+		data: { undoMany: first.batch, at: first.at }
+	});
+	expect(await back.json()).toEqual({ undone: true });
+	const again = await page.request.post(`${BASE}/api/dupes`, { data: { many: rows } });
+	expect(((await again.json()) as { batch: number }).batch).toBe(first.batch);
+	expect(read<number>(waiting)).toBe(13);
+	expect(read<number>(`SELECT at FROM dupe_decisions WHERE applied_at IS NULL`)).not.toBe(first.at);
+
+	// This tab's band still names the first batch: refused, and the second waits.
+	await page.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(page.locator('.alert')).toHaveText('LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE');
+	expect(read<number>(waiting)).toBe(13);
+	await expect(page.locator('.counter')).toHaveText('12 BOOKS');
+
+	// The band now names the second batch, and its UNDO takes it back.
+	await page.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(page.locator('.counter')).toHaveText('24 BOOKS');
+	expect(read<number>(waiting)).toBe(0);
+});
+
+test('the one-pair review’s UNDO after another tab took the decision back and decided again says so, and undoes nothing', async ({
+	page
+}) => {
+	await page.goto(`${BASE}/duplicates`);
+	// KEEP BOTH: offered whichever pair comes first, and it moves no file.
+	await page.getByRole('button', { name: 'KEEP BOTH', exact: true }).click();
+	await expect(page.locator('.review .band[role="status"]')).toContainText('KEPT BOTH');
+	const decided = `SELECT pair FROM dupe_decisions WHERE applied_at IS NULL`;
+	const at = `SELECT at FROM dupe_decisions WHERE applied_at IS NULL`;
+	const first = {
+		pair: read<string>(decided),
+		at: read<number>(at)
+	};
+
+	// Another tab: its UNDO, then the same pair decided again, under the same key.
+	const back = await page.request.post(`${BASE}/api/dupes`, {
+		data: { undo: first.pair, at: first.at }
+	});
+	expect(await back.json()).toEqual({ undone: true });
+	const again = await page.request.post(`${BASE}/api/dupes`, {
+		data: { pair: first.pair, decision: 'both' }
+	});
+	expect(again.ok()).toBe(true);
+	const second = read<number>(at);
+	expect(second).not.toBe(first.at);
+
+	// This tab's band still names the first: refused, and it keeps its UNDO.
+	await page.getByRole('button', { name: 'UNDO', exact: true }).click();
+	await expect(page.locator('.review .band[role="alert"]')).toHaveText(
+		'LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE'
+	);
+	await expect(page.getByRole('button', { name: 'UNDO', exact: true })).toBeVisible();
+	expect([read<string>(decided), read<number>(at)]).toEqual([first.pair, second]);
+
+	// The other tab's own UNDO, so the cases after start from nothing waiting.
+	await page.request.post(`${BASE}/api/dupes`, { data: { undo: first.pair, at: second } });
+	expect(read<number>(waiting)).toBe(0);
+});
+
 test('leaving moves the files, hands over what the reader did, and says so once', async ({
 	page
 }) => {
