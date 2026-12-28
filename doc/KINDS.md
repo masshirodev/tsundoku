@@ -339,11 +339,13 @@ paths that read a source again, and `tests/series-kind-flow.e2e.ts` the page.
 
 ## No new kind checks
 
-`tests/kinds.spec.ts` scans `src/` for a `kind` (a series', a source's, a
-candidate's) compared against one of `KINDS`' names, either way round:
+`tests/kinds.spec.ts` scans `src/` for a `kind`, or any name ending in `Kind`
+(a series', a source's, a candidate's), compared against one of `KINDS`'
+names, either way round:
 
 ```
 s.kind === 'anime'      kind !== 'novel'      'manga' === row.kind
+seriesKind === 'anime'      'novel' !== candidateKind
 ```
 
 the same comparison spelled through a family's kind, dotted or bracketed:
@@ -353,7 +355,9 @@ s.kind === SOURCE_KINDS.lnreader      SOURCE_KINDS[f] === r.kind
 ```
 
 and SQL, since the registry is not a column and SQL that filters by kind has
-to spell the kinds:
+to spell the kinds (there the name stays `kind`, the column's: an identifier
+ending in `Kind` is never SQL, and `type TmdbKind = 'movie' | 'show'` would
+read as `kind = 'movie'`):
 
 ```
 s.kind = 'anime'      kind != 'novel'      kind IN ('movie', …)
@@ -363,15 +367,16 @@ s.kind = 'anime'      kind != 'novel'      kind IN ('movie', …)
 other spelling is counted. A family asked as a family is not counted
 (`BrowseSource.family`, `familyOfKind(l.kind) === 'mihon'`), nor a
 download's or a device's own `kind`, nor a helper such as `movableKind`, nor a
-comparison between two variables.
+comparison between two variables, nor a call's result compared with a name
+(`candidateKind(c) === 'anime'`: the scan reads names, not calls).
 
 The scan is textual, so a mention in a comment counts and a line holding two
 comparisons counts once. This command prints the same lines:
 
 ```sh
 rg -n --glob '*.ts' --glob '*.svelte' --glob '!src/lib/library/kinds.ts' \
-  -e "\bkind\s*[!=]==?\s*(['\"](manga|manhwa|doujin|novel|anime|movie|show)['\"]|SOURCE_KINDS\b)" \
-  -e "(['\"](manga|manhwa|doujin|novel|anime|movie|show)['\"]|SOURCE_KINDS(\.\w+|\[[^\]]*\]))\s*[!=]==?\s*[A-Za-z_\$][\w\$.]*kind\b" \
+  -e "(\bkind|[A-Za-z_\$][\w\$]*Kind)\b\s*[!=]==?\s*(['\"](manga|manhwa|doujin|novel|anime|movie|show)['\"]|SOURCE_KINDS\b)" \
+  -e "(['\"](manga|manhwa|doujin|novel|anime|movie|show)['\"]|SOURCE_KINDS(\.\w+|\[[^\]]*\]))\s*[!=]==?\s*[A-Za-z_\$][\w\$.]*(kind|Kind)\b" \
   -e "\bkind\s*(=|!=|<>)\s*'(manga|manhwa|doujin|novel|anime|movie|show)'" \
   -e "\bkind\s+(NOT\s+)?IN\s*\(\s*'(manga|manhwa|doujin|novel|anime|movie|show)'" \
   src
