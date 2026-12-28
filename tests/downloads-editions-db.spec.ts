@@ -76,6 +76,7 @@ const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 const { attachWritten } = await import('$lib/server/import/index');
 const queue = await import('$lib/server/engine/queue');
 const worker = await import('$lib/server/engine/worker');
+const client = await import('$lib/server/engine/client');
 const { followNew } = await import('$lib/server/engine/backend');
 const { deleteSeries } = await import('$lib/server/delete');
 const { downloadedHere, downloadsFolder, removeDownloaded, settled, settleDownloaded } =
@@ -382,6 +383,122 @@ describe('a chapter in a tab', () => {
 		expect(r).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
 		expect(r.nextAt).toBeGreaterThan(tab.now());
 	});
+
+	/**
+	 * A page's wait in these cases (`pageWaitMs`, which only tests set): long
+	 * enough that a mark set once its first ask is seen lands inside it under
+	 * load, short enough that both attempts of a pass take a couple of seconds.
+	 */
+	const PAGE_WAIT = 1000;
+
+	/**
+	 * Holds every page ask until `release`, and says when the first and the
+	 * second have come: the page that never comes, while a case marks the
+	 * engine down between them.
+	 */
+	function holdPages() {
+		let release!: () => void;
+		const released = new Promise<void>((ok) => (release = ok));
+		const seen: (() => void)[] = [];
+		const asked = [0, 1].map((i) => new Promise<void>((ok) => (seen[i] = ok)));
+		let n = 0;
+		reply = async (p) => {
+			seen[n++]?.();
+			await released;
+			return { body: page(p) };
+		};
+		return { asked, release };
+	}
+
+	/**
+	 * Marks the engine down as engine/client.ts does, by a call refused at an
+	 * address nothing listens on, and points back at the stand-in at once: a page
+	 * asked while ENGINE_URL named that address would be refused at the port
+	 * instead of waiting, so no attempt may start in between.
+	 */
+	async function markDown() {
+		const url = process.env.ENGINE_URL;
+		process.env.ENGINE_URL = 'http://127.0.0.1:1';
+		await client.load(new Uint8Array([1]), 1000).catch(() => {});
+		process.env.ENGINE_URL = url;
+		expect(client.engineDownSince()).not.toBeNull();
+	}
+
+	/**
+	 * A call the stand-in answers, which clears the mark: else /downloads'
+	 * NOT ANSWERING reading (`notAnsweringSince`) stays for the cases after.
+	 * Asserts nothing, so a cleanup never hides the case's own failure.
+	 */
+	const clearMark = () => client.load(new Uint8Array([1]), 1000).catch(() => {});
+
+	it('a page that never comes, asked again while the engine stays marked down, is still a wait: no try', async () => {
+		pages = 1;
+		const { asked, release } = holdPages();
+		try {
+			queue.enqueue([idOf(1)]);
+			const pass = worker.runOnce({ ...tab, pageWaitMs: PAGE_WAIT });
+			await asked[0];
+			await markDown();
+			expect(await pass).toBe(0);
+			// Both attempts were asked, and both ran into the limit.
+			expect(marks).toHaveLength(2);
+			const [r] = queue.queueRows();
+			expect(r).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+			expect(r.nextAt).toBeGreaterThan(tab.now());
+			expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
+		} finally {
+			release();
+			await clearMark();
+		}
+	}, 20_000);
+
+	it('the next try takes its own reading: a page that never comes behind an engine that answers is the source’s', async () => {
+		pages = 1;
+		const { asked, release } = holdPages();
+		try {
+			queue.enqueue([idOf(1)]);
+			const pass = worker.runOnce({ ...tab, pageWaitMs: PAGE_WAIT });
+			await asked[0];
+			await markDown();
+			expect(await pass).toBe(0);
+			expect(queue.queueRows()[0]).toMatchObject({ tries: 0, failure: 'down' });
+			// The mark still stands, and the page still never comes. The next try's
+			// page list is answered, which clears the mark: what its pages meet is
+			// the source's, and the outage the try before met is not this try's.
+			expect(client.engineDownSince()).not.toBeNull();
+			const later = { ...tab, now: () => tab.now() + queue.DOWN_WAIT_MS, pageWaitMs: PAGE_WAIT };
+			expect(await worker.runOnce(later)).toBe(0);
+			expect(marks).toHaveLength(4);
+			expect(queue.queueRows()[0]).toMatchObject({ state: 'queued', tries: 1, failure: 'source' });
+		} finally {
+			release();
+			await clearMark();
+		}
+	}, 20_000);
+
+	it('an engine refused again during the second attempt, with nothing answered between, is the one outage: no try', async () => {
+		pages = 1;
+		const { asked, release } = holdPages();
+		try {
+			queue.enqueue([idOf(1)]);
+			const pass = worker.runOnce({ ...tab, pageWaitMs: PAGE_WAIT });
+			await asked[0];
+			await markDown();
+			const since = client.engineDownSince();
+			const count = client.engineDownMark();
+			await asked[1];
+			// A refusal while marked is the same mark: neither its time nor its count moves.
+			await markDown();
+			expect(client.engineDownSince()).toBe(since);
+			expect(client.engineDownMark()).toBe(count);
+			expect(await pass).toBe(0);
+			expect(marks).toHaveLength(2);
+			expect(queue.queueRows()[0]).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+		} finally {
+			release();
+			await clearMark();
+		}
+	}, 20_000);
 
 	it('whose backup can’t be written is kept back, never attached as a series of its own', async () => {
 		on.gzipFails = true;

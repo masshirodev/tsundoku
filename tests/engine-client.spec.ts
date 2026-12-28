@@ -21,6 +21,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
 	call,
+	engineDownMark,
 	engineDownSince,
 	engineImageToken,
 	engineMediaPath,
@@ -265,6 +266,60 @@ describe('what a failure means', () => {
 		loaded.add(handleOf(apkA));
 		await call(ext(apkA), 'getPopularManga', {}, { sourceId: '1' });
 		expect(engineDownSince()).toBeNull();
+	});
+
+	it('numbers each mark as it is set, and only then: not a refusal while marked, a timeout or the answer', async () => {
+		const { createServer } = await import('node:http');
+		const silent = createServer(() => {});
+		await new Promise<void>((ok) => silent.listen(0, '127.0.0.1', ok));
+		const quiet = `http://127.0.0.1:${(silent.address() as { port: number }).port}`;
+		const real = process.env.ENGINE_URL;
+		const ask = (timeoutMs?: number) =>
+			call(ext(apkA), 'getPopularManga', {}, { sourceId: '1', timeoutMs });
+		try {
+			loaded.add(handleOf(apkA));
+			await ask();
+			expect(engineDownSince()).toBeNull();
+			const before = engineDownMark();
+			// The first refusal sets a mark, and numbers it.
+			process.env.ENGINE_URL = 'http://127.0.0.1:9';
+			await expect(ask()).rejects.toMatchObject({ failure: 'down' });
+			const since = engineDownSince();
+			expect(since).toBeTypeOf('number');
+			expect(engineDownMark()).toBe(before + 1);
+			// A second while marked is the same mark: neither its time nor its number moves.
+			await new Promise((ok) => setTimeout(ok, 5));
+			await expect(ask()).rejects.toMatchObject({ failure: 'down' });
+			expect(engineDownSince()).toBe(since);
+			expect(engineDownMark()).toBe(before + 1);
+			// A slow source is no mark.
+			process.env.ENGINE_URL = quiet;
+			await expect(ask(200)).rejects.toMatchObject({ failure: 'source' });
+			expect(engineDownSince()).toBe(since);
+			expect(engineDownMark()).toBe(before + 1);
+			// An answer clears the mark and keeps its number.
+			process.env.ENGINE_URL = real;
+			await ask();
+			expect(engineDownSince()).toBeNull();
+			expect(engineDownMark()).toBe(before + 1);
+			// A timeout with no mark sets none.
+			process.env.ENGINE_URL = quiet;
+			await expect(ask(200)).rejects.toMatchObject({ failure: 'source' });
+			expect(engineDownSince()).toBeNull();
+			expect(engineDownMark()).toBe(before + 1);
+			// The next refusal is a new mark, with the next number.
+			process.env.ENGINE_URL = 'http://127.0.0.1:9';
+			await expect(ask()).rejects.toMatchObject({ failure: 'down' });
+			expect(engineDownSince()).toBeTypeOf('number');
+			expect(engineDownMark()).toBe(before + 2);
+		} finally {
+			process.env.ENGINE_URL = real;
+			// Cleared again, as the cases after this one expect.
+			loaded.add(handleOf(apkA));
+			await ask();
+			silent.closeAllConnections();
+			await new Promise((ok) => silent.close(ok));
+		}
 	});
 });
 

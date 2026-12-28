@@ -25,6 +25,17 @@ const solverUrl = () => process.env.ENGINE_SOLVER_URL ?? 'http://flaresolverr:81
 /** When the engine stopped answering, for NOT ANSWERING · SINCE 14:02. Null while it answers. */
 let downSince: number | null = null;
 export const engineDownSince = () => downSince;
+/**
+ * How many times the engine has been marked as not answering: it moves when
+ * a mark is set where there was none, never on a refusal while marked, never
+ * on the answer that clears it. A caller that read it before some work tells
+ * whether that work met a new mark by comparing the two numbers, which no two
+ * readings of the clock can do: a mark stamped in the millisecond the work
+ * began reads as the work's own, and the wall clock can step back
+ * (`runAnimeOnce`, doc/ANIME.md, "Downloading").
+ */
+let downMarks = 0;
+export const engineDownMark = () => downMarks;
 
 // Plain fields, not constructor parameter properties: the timer scripts run
 // under Node's type stripping, which can't load those.
@@ -85,7 +96,10 @@ function unreachable(e: unknown, timeoutMs: number): EngineError {
 			`The source took longer than ${Math.round(timeoutMs / 1000)} s to answer`,
 			'source'
 		);
-	downSince ??= Date.now();
+	if (downSince === null) {
+		downSince = Date.now();
+		downMarks++;
+	}
 	return new EngineError(`The engine is not answering (${(e as Error).message})`, 'down');
 }
 
