@@ -3043,6 +3043,7 @@
 	{selected}
 	{facts}
 	workFeet={data.workFeet}
+	known={series}
 	existing={data.existing}
 	existingVolumes={data.existingVolumes}
 	existingWorks={data.existingWorks}

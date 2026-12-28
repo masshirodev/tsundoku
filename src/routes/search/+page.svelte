@@ -972,6 +972,7 @@
 	{selecting}
 	{selected}
 	{facts}
+	known={data.result?.titles ?? []}
 	existing={sheetLists.existing}
 	existingVolumes={sheetLists.existingVolumes}
 	existingWorks={sheetLists.existingWorks}

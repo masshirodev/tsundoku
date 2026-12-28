@@ -32,10 +32,12 @@
 	import { forget } from '$lib/cache/sweep';
 	import {
 		formSaves,
+		partsKnown,
 		saveKeys,
 		saves,
 		selectionFacts,
 		stillShown,
+		type DrawnCard,
 		type SaveItem
 	} from '$lib/saves.svelte';
 
@@ -63,6 +65,7 @@
 		selected,
 		facts,
 		workFeet = {},
+		known = [],
 		existing,
 		existingVolumes,
 		existingWorks,
@@ -85,6 +88,12 @@
 		facts: ReadonlyMap<number, Picked>;
 		/** The page's own word on a selected series' Work, fresher than what was noted. */
 		workFeet?: Readonly<Record<string, { id: number; name: string } | undefined>>;
+		/**
+		 * The cards the page draws (the library's tiles, `/search`'s hits): a
+		 * HIDE ALL that waits takes off every part of each Work it knows, as
+		 * SeriesSheet's HIDE does. `workFeet` is the first page's alone.
+		 */
+		known?: readonly DrawnCard[];
 		existing: BookOption[];
 		existingVolumes: BookOption[];
 		existingWorks: WorkOption[];
@@ -544,15 +553,24 @@
 	 * once, as an answered HIDE does, and the page draws it no more
 	 * (`notHiding`). The screen is not read again: with nobody answering, that
 	 * read would put the error page up. SELECT stays on, holding the series it
-	 * no longer draws, until it is ended. [ids]: the press's, taken in the
-	 * submit function: the answer can come ANSWER_MS after the press, with
-	 * the selection changed since.
+	 * no longer draws, until it is ended. [ids]: the series the device lets
+	 * go of, taken in the submit function: the answer can come ANSWER_MS
+	 * after the press, with the selection (and the page's cards) changed since.
+	 * `saves.unname` takes the same list as `forget`, as SeriesSheet's does.
 	 */
 	const hidWaiting = async (ids: number[]) => {
 		await forget({ series: ids, entries: [] });
 		saves.unname(ids);
 		hiding = false;
 	};
+
+	/**
+	 * What a HIDE ALL over [ids] takes off the device: `/?/hideAll` hides
+	 * every part of each Work it touches whole, so the parts the page knows of
+	 * go with the pressed ones (`partsKnown`), and not only at the sweep after
+	 * the send. Read at the press, from the cards drawn then.
+	 */
+	const wholeOf = (ids: number[]) => [...new Set(ids.flatMap((id) => partsKnown(known, id)))];
 
 	/** After a HIDE's answer: the screen takes the re-read and ends SELECT. */
 	const whenHid = async () => {
@@ -701,7 +719,15 @@
 		waits={{
 			address: (action) => action,
 			facts: (id) => waitFacts(Number(id)),
-			pressed: (ids) => ({ queued: () => hidWaiting(ids.map(Number)) })
+			pressed: (ids) => {
+				const press = ids.map(Number);
+				// Both lists taken now: the answer may come with another selection drawn.
+				const whole = wholeOf(press);
+				// TAKE OUT takes the parts out of their Works, and the rest stay shown.
+				return {
+					queued: (action) => hidWaiting(action === '/?/hideAll' ? whole : press)
+				};
+			}
 		}}
 		onclose={() => (hiding = false)}
 	/>

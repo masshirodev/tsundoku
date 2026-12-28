@@ -1964,6 +1964,121 @@ test('the bulk bar: a HIDE nobody answers takes off the device the series it was
 	}
 });
 
+/** The seed's Work's parts, in order, and its search hit for each (a part, never the Work's own row). */
+const workParts = () =>
+	sql<{ id: number; title: string }>(
+		`SELECT s.id, s.title FROM work_series ws JOIN series s ON s.id = ws.series_id
+		WHERE ws.work_id = (SELECT MIN(work_id) FROM work_series) ORDER BY ws.position`
+	);
+const partHit = (page: Page, title: string) => page.locator('.hit:not(.work)', { hasText: title });
+
+for (const pressed of ['HIDE ALL', 'TAKE OUT'] as const)
+	test(`the bulk bar on /search: ${pressed} over one part of a Work, with nobody answering, takes off the device ${pressed === 'HIDE ALL' ? 'every part the page knows' : 'the part pressed alone'}`, async ({
+		page
+	}) => {
+		const parts = workParts();
+		expect(parts.length).toBeGreaterThanOrEqual(3);
+		const [first] = parts;
+		const ids = parts.map((p) => p.id);
+		// The Work's name is in every part's title: the search draws each part as a hit.
+		await page.goto(`/search?q=${encodeURIComponent(first.title.split(':')[0])}`);
+		for (const p of parts) await expect(partHit(page, p.title)).toBeVisible();
+		await keepOnDevice(page, ids);
+		// Nothing reaches the workstation here: the press and the outbox's sends are held.
+		await page.route(libraryPost('hideAll|hideParts'), () => {});
+		try {
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await partHit(page, first.title).click();
+			await expect(page.locator('.selected-count').first()).toHaveText('1 SELECTED');
+			await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+			const sheet = page.getByRole('dialog', { name: 'Hide' });
+			await sheet
+				.getByRole('button', { name: pressed === 'HIDE ALL' ? /^HIDE ALL/ : /^TAKE OUT/ })
+				.click();
+			await expect
+				.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+				.toEqual([`save:hide:${first.id}`]);
+			// At once, before any send: HIDE ALL hides the Work whole, TAKE OUT the part alone.
+			await expect
+				.poll(() => keptOnDevice(page, ids))
+				.toEqual(pressed === 'HIDE ALL' ? [] : ids.slice(1));
+			expect(ids.map(hiddenNow)).toEqual(ids.map(() => 0));
+		} finally {
+			for (const id of ids) setHidden(id, 0);
+		}
+	});
+
+test('the bulk bar on /search: HIDE ALL put away and another search drawn before it is given up still takes off every part it was pressed over', async ({
+	page
+}) => {
+	const parts = workParts();
+	const [first] = parts;
+	const ids = parts.map((p) => p.id);
+	await page.goto(`/search?q=${encodeURIComponent(first.title.split(':')[0])}`);
+	for (const p of parts) await expect(partHit(page, p.title)).toBeVisible();
+	await keepOnDevice(page, ids);
+	const held = libraryPost('hideAll');
+	await page.route(held, () => {});
+	try {
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await partHit(page, first.title).click();
+		await expect(page.locator('.selected-count').first()).toHaveText('1 SELECTED');
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: 'Hide' });
+		const out = page.waitForRequest((r) => r.method() === 'POST' && held(new URL(r.url())));
+		await sheet.getByRole('button', { name: /^HIDE ALL/ }).click();
+		await out;
+		// The POST still out: the sheet put away, and a search that finds none of the parts.
+		await sheet.getByRole('button', { name: 'CANCEL', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		const box = page.getByRole('searchbox');
+		await box.fill('Isekai');
+		await box.press('Enter');
+		await page.waitForURL(/[?&]q=Isekai/);
+		for (const p of parts) await expect(partHit(page, p.title)).toHaveCount(0);
+		await expect
+			.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+			.toEqual([`save:hide:${first.id}`]);
+		await expect.poll(() => keptOnDevice(page, ids)).toEqual([]);
+	} finally {
+		for (const id of ids) setHidden(id, 0);
+	}
+});
+
+test('the bulk bar: SELECT ALL over series the grid never drew, then a HIDE with nobody answering, waits for every one of them', async ({
+	page,
+	context
+}) => {
+	const ids = [
+		ownSeries('Unseen Selection One'),
+		ownSeries('Unseen Selection Two'),
+		ownSeries('Unseen Selection Three')
+	];
+	// A page of two: the third is never drawn, only read by id behind SELECT ALL.
+	await context.addCookies([{ name: 'tsundoku_grid_page', value: '2', url: base }]);
+	const pages = (u: URL) => u.pathname === '/api/library' && !u.searchParams.has('ids');
+	await page.route(pages, (route) =>
+		route.request().method() === 'GET' ? route.abort() : route.fallback()
+	);
+	try {
+		await openShelfOfSome(page, ids, 'Unseen selection', 2);
+		await page.route(libraryPost('bulk|hide'), () => {});
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.getByRole('button', { name: 'SELECT ALL' }).click();
+		await expect(page.getByText('3 SELECTED')).toBeVisible();
+		await expect(page.locator('.grid .tile')).toHaveCount(2);
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		// Taken as not hidden from SELECT ALL's read, the one the page never drew waits too.
+		await expect
+			.poll(async () => (await savesWaiting(page)).sort(), { timeout: ANSWER_MS + 10_000 })
+			.toEqual(ids.map((id) => `save:hide:${id}`).sort());
+		expect(ids.map(hiddenNow)).toEqual([0, 0, 0]);
+	} finally {
+		await context.clearCookies({ name: 'tsundoku_grid_page' });
+		for (const id of ids) deleteNow(id);
+	}
+});
+
 test('the series screen: a TAKE OUT nobody answers, then the next part by its link: the device lets go of the part pressed, not the one shown', async ({
 	page
 }) => {
@@ -2053,6 +2168,15 @@ async function openShelfOf(page: Page, ids: number[], name: string) {
 	await page.goto(`/?shelf=c:${shelf}`);
 	await expect(page.locator('.grid .tile')).toHaveCount(ids.length);
 	// Hydrated before the first right-click: one before it opens nothing.
+	await page.waitForLoadState('networkidle');
+	return shelf;
+}
+/** [openShelfOf] for a shelf longer than the grid's page: [drawn] of its tiles come first. */
+async function openShelfOfSome(page: Page, ids: number[], name: string, drawn: number) {
+	const shelf = shelfNamed(name);
+	putOnShelf(ids, shelf);
+	await page.goto(`/?shelf=c:${shelf}`);
+	await expect(page.locator('.grid .tile')).toHaveCount(drawn);
 	await page.waitForLoadState('networkidle');
 	return shelf;
 }

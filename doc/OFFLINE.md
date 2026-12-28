@@ -768,7 +768,13 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   sheet or the bar's sheet closes, and the library and the search draw the
   series no more (`notHiding`), nor the other parts of a Work a HIDE takes
   whole ([`LIBRARY.md`](LIBRARY.md), "The sheet and the bulk bar, with nobody
-  answering"). Neither screen is read again then: with nobody answering, that
+  answering"). Their kept copies go at once the same way: the sheet's HIDE
+  and the bar's HIDE ALL forget every part of each Work the page draws
+  (`partsKnown` over the press, read from the page's cards at the press,
+  since `/?/hideAll` hides each Work it touches whole), TAKE OUT forgets the
+  parts pressed alone, as it leaves the rest a Work, shown, and the bar's
+  plain HIDE, sent only for a selection the bar knows in no Work, forgets the
+  selection. Neither screen is read again then: with nobody answering, that
   read would put SvelteKit's error page up.
 - **Refused** (404 or 410: the series deleted, or hidden since; any other
   4xx): one band says how many, with no title, **1 CHANGE NOT SAVED · THE
@@ -1162,7 +1168,12 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   incognito a chip given up after its screen was left by a link, which puts no
   error page over the next one. The bulk bar's HIDE nobody answers, its
   selection changed before the limit, taking off the device the series it
-  was pressed on and not those selected since; and the series screen's TAKE
+  was pressed on and not those selected since; its HIDE ALL over one part of
+  a Work on `/search` taking off every part the page draws, TAKE OUT the
+  part pressed alone, and a HIDE ALL put away and another search drawn
+  before the limit still taking off every part it was pressed over; its
+  plain HIDE after SELECT ALL waiting for a series the grid never drew,
+  taken as not hidden from SELECT ALL's read; and the series screen's TAKE
   OUT nobody answers, its sheet put away and the next part opened by its
   link, the device and the phone letting go of the part pressed and not the
   one shown. The library's sheet (rating, FAV,
