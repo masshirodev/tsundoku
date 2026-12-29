@@ -9368,5 +9368,6 @@
 	"ranobe_added_first_read": "ADDED ON THE FIRST READ",
 	"ranobe_not_in_library_yet": "RANOBE · NOT IN YOUR LIBRARY YET",
 	"ranobe_half_read": "{unit} · {read} OF {of} CHAPTERS READ HERE",
-	"ranobe_half_sent_once": "SENT ONCE ALL {of} ARE"
+	"ranobe_half_sent_once": "SENT ONCE ALL {of} ARE",
+	"name_back_label": "Back"
 }

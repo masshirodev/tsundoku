@@ -780,23 +780,40 @@ test.describe('no English word is left on a Portuguese screen', () => {
 				.get() as { id: number }
 		).id;
 		db.close();
-		await page.context().addCookies([
-			{ name: 'tsundoku_lang', value: 'pt-BR', url: baseURL! },
-			{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
-		]);
-		// Into the reader by the router from the library, as a CONTINUE row opens
-		// it: the entry behind is the library, not the series ← SÉRIE names.
-		await page.goto('/');
-		await page.waitForLoadState('networkidle');
-		await page.evaluate((href) => {
-			const a = document.createElement('a');
-			a.href = href;
-			document.body.append(a);
-			a.click();
-			a.remove();
-		}, `/read/${entry}?p=last`);
-		await page.waitForURL(/\/read\//);
-		await readerReady(page);
+		/** Into the reader by the router from the library, as a CONTINUE row opens it. */
+		const reach = async (lang: 'en' | 'pt-BR') => {
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
+			// The entry behind is the library, not the series ← SÉRIE names.
+			await page.goto('/');
+			await page.waitForLoadState('networkidle');
+			await page.evaluate((href) => {
+				const a = document.createElement('a');
+				a.href = href;
+				document.body.append(a);
+				a.click();
+				a.remove();
+			}, `/read/${entry}?p=last`);
+			await page.waitForURL(/\/read\//);
+			await readerReady(page);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+		};
+		/**
+		 * The bar's ←, a labelled link: stepping to the library, not the series
+		 * its name says, it is named by `backLabel`, in the reader's language.
+		 */
+		const barBack = async () => {
+			const bars = page.locator('[data-reader-bar]');
+			await expect(async () => {
+				if (!(await bars.count())) await page.keyboard.press('Escape');
+				await expect(bars).toHaveCount(2, { timeout: 1_000 });
+			}).toPass();
+			return page.locator('[data-reader-bar] a.back');
+		};
+		await reach('pt-BR');
+		await expect(await barBack()).toHaveAccessibleName('Voltar');
 		const end = page.locator('[data-end-page]');
 		const vp = page.viewportSize()!;
 		await expect(async () => {
@@ -805,6 +822,9 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			await expect(end).toBeVisible({ timeout: 2_000 });
 		}).toPass();
 		await expect(end.locator('.foot [data-back-word]')).toHaveText('VOLTAR');
+		// In English the same step says Back, as every English spec reads it.
+		await reach('en');
+		await expect(await barBack()).toHaveAccessibleName('Back');
 	});
 
 	test('the text reader: its bars and its READING sheet', async ({ page, baseURL }) => {

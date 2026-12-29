@@ -83,6 +83,7 @@ import {
 	sizeWord
 } from '$lib/library/highlights';
 import { engineDownLine, enginePartLine } from '$lib/waiting';
+import { backLabel } from '$lib/back';
 import {
 	directionWord,
 	kindVerb,
@@ -4702,5 +4703,23 @@ describe('Ranobe’s lines on LISTS and TRACKING, in Portuguese', () => {
 		expect(sent()).toEqual(['VOL. 5', null, null, null, null]);
 		overwriteGetLocale(() => 'pt-BR');
 		expect(sent()).toEqual(['VOL. 5', null, null, null, null]);
+	});
+});
+
+describe('a ← link’s label when it steps to another screen, in Portuguese', () => {
+	const said = () => [
+		backLabel('back', 'Back to the series'),
+		backLabel('named', 'Back to the series')
+	];
+
+	it('says Back in English, and the link’s own name while the step lands on it', () => {
+		expect(said()).toEqual(['Back', 'Back to the series']);
+	});
+
+	it('says Voltar in Portuguese, said when asked and never at import', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual(['Voltar', 'Back to the series']);
+		overwriteGetLocale(() => 'en');
+		expect(said()[0]).toBe('Back');
 	});
 });
