@@ -323,7 +323,11 @@ half.
   leaves. The pinned KIND band's chosen cell is always in sight, so on a
   scrolled library BACK goes straight to the first CONTINUE card and the page's
   top; with the top in full view it goes straight to the toast that asks for
-  the second press. `BrowserBack`/`GoBack`
+  the second press. On the series screen a walk down the list scrolls the
+  list, not the page, a top band up or not (the screen's height subtracts the
+  bands' measured `--bands-h` beside reveal's `--banner-h`), so BACK from the
+  list, with the panel's ▶ CONTINUE in full view, is the app's at once
+  (`tests/tv-series.e2e.ts`, under incognito's band). `BrowserBack`/`GoBack`
   then take the history step themselves. **Escape does not itself leave a
   screen**: at the top `back()` returns false, and Escape is left to the
   browser, since it is also the way out of a filter panel, a lightbox and a

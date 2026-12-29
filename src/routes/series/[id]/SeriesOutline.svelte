@@ -239,7 +239,7 @@
 	@media (min-width: 1024px) {
 		.body {
 			flex-direction: row;
-			height: calc(100dvh - var(--header-h) - var(--banner-h, 0px));
+			height: calc(100dvh - var(--header-h) - var(--banner-h, 0px) - var(--bands-h, 0px));
 			flex: none;
 		}
 		.panel-col {
@@ -272,7 +272,9 @@
 		}
 		.body {
 			flex-direction: row;
-			height: calc(100dvh - var(--header-h) - var(--safe-y) - var(--banner-h, 0px));
+			height: calc(
+				100dvh - var(--header-h) - var(--safe-y) - var(--banner-h, 0px) - var(--bands-h, 0px)
+			);
 			flex: none;
 			gap: 32px;
 			padding: 0 var(--pad);

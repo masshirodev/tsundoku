@@ -152,6 +152,30 @@
 	// stayed until the next press, on every page.
 	let rescanNote = $state('');
 	const rescanShown = $derived(data.scanWaits ?? rescanNote);
+	/**
+	 * The height of every band above the route but reveal's (incognito, a lost
+	 * answer, RESCAN's note, the web edition's folder and cloud bands, the
+	 * stalled band), as `--bands-h` on `.app`: a screen sized to the viewport
+	 * subtracts it beside `--banner-h`, or the band pushes that screen past the
+	 * window's foot and the window scrolls (the series screen's TV columns,
+	 * whose list then walked the page down by the band's height). Measured,
+	 * not added up, since a band grows with a detail line and wraps; observed,
+	 * since bands come and go on any screen. Reveal's banner is left out: its
+	 * 52px `--banner-h` is right from the server's first paint. This one is
+	 * not set before hydration, so a load with a band up draws such a screen
+	 * the band's height too tall until the observer's first answer.
+	 */
+	let bands = $state<HTMLElement | null>(null);
+	let bandsH = $state(0);
+	$effect(() => {
+		const el = bands;
+		if (!el) return;
+		const put = () => (bandsH = el.getBoundingClientRect().height);
+		const seen = new ResizeObserver(put);
+		seen.observe(el);
+		put();
+		return () => seen.disconnect();
+	});
 	// Where the remote came from to reach the band's ✕ (the bar, on a TV): the
 	// ✕ goes with the band, and the mark goes back there rather than to the
 	// page's body, where nothing shows it until the next arrow.
@@ -505,7 +529,7 @@
 	<PrivacyShield />
 	{#if __WEB_EDITION__}<FolderLayer bands={false} /><CloudLayer bands={false} />{/if}
 {:else}
-	<div class="app" class:revealed={data.reveal}>
+	<div class="app" class:revealed={data.reveal} style:--bands-h={bandsH > 0 ? `${bandsH}px` : null}>
 		{#if !['/login', '/setup', '/welcome', '/pair/tv'].includes(page.url.pathname)}
 			<!--
 			The desktop sidebar. Rendered on every device and shown only on a
@@ -701,49 +725,52 @@
 					{/snippet}
 				</Banner>
 			{/if}
-			{#if data.incognito}
-				<!-- Dashed is Index's "not stored yet"; magenta stays reveal's. -->
-				<Band title={m.nav_incognito_title()} dashed>
-					{#snippet action()}
-						<form method="POST" action="/?/command" use:enhance>
-							<input type="hidden" name="command" value="incognito-end" />
-							<button type="submit">{m.nav_incognito_end()}</button>
-						</form>
-					{/snippet}
-				</Band>
-			{/if}
-			{#if lost}
-				<!-- A refusal: it reports what happened, so it has a ✕ (doc/BANDS.md). -->
-				<Band
-					title={[m.web_takeover_title(), actionWords(lost.action)].filter(Boolean).join(' · ')}
-					detail={m.web_takeover_detail()}
-					action={resend ? tryAgainCell : undefined}
-					ondismiss={() => (droppedLost = page.form)}
-				/>
-			{/if}
-			{#if rescanShown}
-				<!-- RESCAN's answer where there is no sidebar: MORE's RESCAN
+			<!-- Every band but reveal's, in one box so its height can be measured (`--bands-h`). -->
+			<div class="bands" bind:this={bands}>
+				{#if data.incognito}
+					<!-- Dashed is Index's "not stored yet"; magenta stays reveal's. -->
+					<Band title={m.nav_incognito_title()} dashed>
+						{#snippet action()}
+							<form method="POST" action="/?/command" use:enhance>
+								<input type="hidden" name="command" value="incognito-end" />
+								<button type="submit">{m.nav_incognito_end()}</button>
+							</form>
+						{/snippet}
+					</Band>
+				{/if}
+				{#if lost}
+					<!-- A refusal: it reports what happened, so it has a ✕ (doc/BANDS.md). -->
+					<Band
+						title={[m.web_takeover_title(), actionWords(lost.action)].filter(Boolean).join(' · ')}
+						detail={m.web_takeover_detail()}
+						action={resend ? tryAgainCell : undefined}
+						ondismiss={() => (droppedLost = page.form)}
+					/>
+				{/if}
+				{#if rescanShown}
+					<!-- RESCAN's answer where there is no sidebar: MORE's RESCAN
 				     closes MORE before it asks, so its note has no row to sit under.
 				     Band's shape, but the line wraps: a refusal names the folders it
 				     looked in, which a phone's width would cut. The desktop draws it
 				     under the sidebar's row instead (CSS, below).
 				     A refusal is put away with ✕; SCAN_WAITS is the server's queue and
 				     goes when the scan starts. -->
-				<div class="rescan-band" role="status">
-					<span>{rescanShown}</span>
-					{#if !data.scanWaits}
-						<button
-							type="button"
-							aria-label={m.chrome_close()}
-							onfocus={(e) =>
-								(bandFrom = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null)}
-							onclick={closeBand}>✕</button
-						>
-					{/if}
-				</div>
-			{/if}
-			{#if __WEB_EDITION__}<FolderLayer /><CloudLayer />{/if}
-			<StalledBand onback={stay} />
+					<div class="rescan-band" role="status">
+						<span>{rescanShown}</span>
+						{#if !data.scanWaits}
+							<button
+								type="button"
+								aria-label={m.chrome_close()}
+								onfocus={(e) =>
+									(bandFrom = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null)}
+								onclick={closeBand}>✕</button
+							>
+						{/if}
+					</div>
+				{/if}
+				{#if __WEB_EDITION__}<FolderLayer /><CloudLayer />{/if}
+				<StalledBand onback={stay} />
+			</div>
 			{#if cover === 'series'}
 				<SeriesOutline preview={waiting.preview ?? blankPreview} />
 			{:else if cover === 'screen'}
@@ -803,6 +830,13 @@
 	.main {
 		flex: 1;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	/* The bands keep the column they had as `.main`'s own children: one under
+	   another, full width, never shrunk. */
+	.bands {
+		flex-shrink: 0;
 		display: flex;
 		flex-direction: column;
 	}

@@ -73,7 +73,12 @@ under its KIND band, under the top bar) and the difference is made up. It
 moves the thing's own vertical scrollers first, innermost out, each measured
 against its own clip as well as the bars, and only then the page: the series
 screen's columns scroll themselves, so moving the page alone would do nothing
-and leave a row under the bar or the list's sticky head after ↑. A
+and leave a row under the bar or the list's sticky head after ↑. That holds
+with a top band up too (incognito's, RESCAN's note, the stalled band): the
+screen's height subtracts the bands' measured height (`--bands-h`, set by the
+root layout) beside reveal's `--banner-h`, so a walk down the list moves the
+list and not the page; without it, from the list's sixth ↓ on, a 48px band's
+height of page scrolled away under the walk. A
 `position: fixed` box ends the walk, because nothing outside it moves what is
 in it: a sheet drawn inside a column leaves the column alone. A bar is looked
 for at the middle of the thing's width, so one covering only its right part
@@ -797,6 +802,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   writes progress, so tablet-portrait only; it owns Hoshi no Umi no Tabibito);
   and, on the desktop, the page scrubber at the end page steps the page with
   the mark still on it.
+- `tests/tv-series.e2e.ts`: under incognito's band, the list (its read fold
+  opened) walked twelve rows down with `scrollY` 0 after every ↓ and the list
+  scrolled instead; then, with the panel's ▶ CONTINUE in full view, BACK
+  answering false with the pad on its row and neither the page nor the list
+  moved (red at the sixth ↓ without the bands' height in the TV body's).
 - `tests/tv-series-sections.e2e.ts`: the series screen's columns as sections,
   on a world of its own with a 60-chapter series: both directions at both
   ends of each column, crossing and the row left, and what ends that memory

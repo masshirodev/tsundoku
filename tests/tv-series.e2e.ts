@@ -40,6 +40,66 @@ test('the first arrow lands on ▶ CONTINUE', async ({ page }) => {
 	expect(onContinue).toBe(true);
 });
 
+/**
+ * A band over the screen (incognito's, here) takes its height from the
+ * viewport. The two columns are sized to what is left, so walking the list
+ * scrolls the list and never the page, and BACK from the list finds ▶ CONTINUE
+ * where it was, in full view: the app's at once, with nothing moved.
+ */
+test('under a top band the list walks without moving the page, and BACK from it is left to the app', async ({
+	page
+}) => {
+	await page
+		.context()
+		.addCookies([{ name: 'tsundoku_incognito', value: '1', url: 'http://localhost' }]);
+	await open(page);
+	await expect(page.locator('.main .band.dashed')).toBeVisible();
+	await page.keyboard.press('ArrowDown'); // ▶ CONTINUE, in the panel
+	await expect
+		.poll(() => page.evaluate(() => !!document.activeElement?.closest('.cta')))
+		.toBe(true);
+	await page.keyboard.press('ArrowRight'); // the list, on the chapter being read
+	// Up to the fold of read chapters and open it, so the list is longer than its column.
+	const onFold = () => page.evaluate(() => !!document.activeElement?.closest('li.fold'));
+	for (let i = 0; i < 6 && !(await onFold()); i++) await page.keyboard.press('ArrowUp');
+	expect(await onFold()).toBe(true);
+	await page.keyboard.press('Enter');
+	await expect(page.locator('.list-col li.fold')).toHaveCount(0);
+	// The fold's row goes with its press: the walk starts on the first row.
+	const first = page.locator('.list-col .entry-btn').first();
+	await first.evaluate((el) => el.focus({ preventScroll: true }));
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+	// Past where a row's foot reaches the screen's edge (the sixth, at a 48px band).
+	for (let i = 0; i < 12; i++) {
+		await page.keyboard.press('ArrowDown');
+		expect(await page.evaluate(() => window.scrollY), `scrollY after ↓ ${i + 1}`).toBe(0);
+	}
+	const list = await page.evaluate(
+		() => (document.querySelector('.list-col') as HTMLElement).scrollTop
+	);
+	expect(list, 'the list scrolled instead').toBeGreaterThan(0);
+	const row = await page.evaluateHandle(() => document.activeElement);
+	expect(await page.evaluate((r) => !!(r as Element)?.closest('.list-col'), row)).toBe(true);
+
+	// ▶ CONTINUE is the climb's start, and it is in full view: nothing to climb to.
+	const cta = page.locator('.panel-col .cta');
+	const ctaWhole = () =>
+		cta.evaluate((el) => {
+			const r = el.getBoundingClientRect();
+			if (r.top < 0 || r.bottom > innerHeight) return false;
+			const hit = document.elementFromPoint(r.left + r.width / 2, r.top + 1);
+			return !!hit && el.contains(hit);
+		});
+	expect(await ctaWhole()).toBe(true);
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
+	expect(await page.evaluate((r) => document.activeElement === r, row)).toBe(true);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	expect(
+		await page.evaluate(() => (document.querySelector('.list-col') as HTMLElement).scrollTop)
+	).toBe(list);
+});
+
 /** Which half-cell is the chosen one: its index is the value less one, -1 unrated. */
 const chosenOf = (halves: import('@playwright/test').Locator) =>
 	halves.evaluateAll((cells) => cells.findIndex((c) => c.getAttribute('aria-pressed') === 'true'));
