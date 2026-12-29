@@ -9,6 +9,7 @@ import {
 	NEVER_TRACKED_WHY,
 	OFFLINE_NOTE,
 	seasonCellTag,
+	seasonTabWord,
 	seasonWords,
 	sheetSeason,
 	type Cell,
@@ -785,6 +786,38 @@ describe('an anime’s seasons', () => {
 				expect(JSON.stringify(seasonWords(n, t))).not.toMatch(/SEASON 0/);
 	});
 
+	it('a season in two parts says the other part’s word on its right, on its own line and on a one-season show’s', () => {
+		const parts = (n: number, other: SeasonTrack['other']) => {
+			const i = show(n, 1);
+			i.tracking!.seasons![0] = { ...i.tracking!.seasons![0], part: 2, other };
+			return lines(i)[0].states[0];
+		};
+		const done = { part: 1, state: 'completed' as const, progress: 12, of: 12 };
+		expect(parts(3, done)).toEqual({
+			l: 'PART 2 · WATCHING · EP. 8 OF 12 · 8',
+			r: 'PART 1 COMPLETED',
+			quiet: false,
+			alert: false
+		});
+		expect(parts(1, done).r).toBe('PART 1 COMPLETED');
+		expect(parts(3, { part: 1, state: 'on_hold', progress: 4, of: 12 }).r).toBe(
+			'PART 1 ON HOLD 4 OF 12'
+		);
+		expect(parts(3, { part: 1, state: null, progress: 0, of: 12 }).r).toBe('PART 1 NOT LISTED');
+	});
+
+	it('EDIT’s season tab says COMPLETED by the status, else how far, else the status', () => {
+		const tab = (state: TrackFacts['state'], row = seasonRow(1)) =>
+			seasonTabWord(seasonTrack(1, [fact('anilist', { state })], { count: 24 }), row);
+		expect(tab(done)).toBe('COMPLETED');
+		expect(tab(watching)).toBe('EP. 8 / 12');
+		expect(tab({ status: 'reading', progress: 0, score: null })).toBe('WATCHING');
+		expect(tab({ status: 'on_hold', progress: 0, score: null })).toBe('ON HOLD');
+		expect(tab(null)).toBe('NOT LISTED');
+		expect(seasonTabWord(undefined, seasonRow(1))).toBe('NOT LISTED');
+		expect(tab(watching, seasonRow(1, { link: null }))).toBe('NOT LINKED');
+	});
+
 	it('Ranobe’s one line under the seasons, a rule above it', () => {
 		const i = show(4, 3, { ranobe: ranobe({}, { anime: true }) });
 		const r = lines(i).at(-1)!;
@@ -1264,6 +1297,126 @@ describe('DETAILS: the marks LISTS carries', () => {
 	it('nothing to list is nothing to mark', () => {
 		expect(listsMarks(null)).toEqual([]);
 		expect(sentWord(null)).toBe('');
+	});
+
+	/*
+	 * Ranobe's SENT, state by state: a novel's line, first, and an anime's,
+	 * under its seasons. Beside each, AniList's lines sent nothing, so no
+	 * other line answers first.
+	 */
+	const VOL5 = {
+		status: 'reading',
+		progress: { type: 'volume', number: '5', of: 6 },
+		rating: 8,
+		favourite: false
+	};
+	const EP8 = { ...VOL5, progress: { type: 'episode', number: '8', of: 24 } };
+	type RanobeIn = Partial<RanobeSeries['facts']>;
+	type Around = { offline?: boolean; neverTracked?: boolean; series?: Partial<RanobeSeries> };
+	const novelWith = (facts: RanobeIn = {}, o: Around = {}) =>
+		input({
+			kind: 'novel',
+			link: linked({ malId: null, anilistId: 108428, format: 'NOVEL', kind: 'novel' }),
+			tracking: tracking([fact('anilist')], {
+				catalogueTracks: false,
+				neverTracked: !!o.neverTracked
+			}),
+			ranobe: ranobe(o.series, { comic: false, counted: false, remote: VOL5, ...facts }),
+			offline: !!o.offline,
+			neverTracked: !!o.neverTracked
+		});
+	const animeWith = (facts: RanobeIn = {}, o: Around = {}) =>
+		input({
+			kind: 'anime',
+			link: linked({ kind: 'anime', format: 'TV' }),
+			seasons: [seasonRow(1), seasonRow(2)],
+			tracking: tracking([], {
+				openSeason: 1,
+				neverTracked: !!o.neverTracked,
+				seasons: [seasonTrack(1, [fact('anilist')]), seasonTrack(2, [fact('anilist')])]
+			}),
+			ranobe: ranobe(o.series, { anime: true, comic: true, counted: true, remote: EP8, ...facts }),
+			offline: !!o.offline,
+			neverTracked: !!o.neverTracked
+		});
+	const failedAtUnit = (unit: string) => ({ unit, error: 'RANOBE DID NOT ANSWER', at: NOW });
+	/** Every state of Ranobe's line, each with what the base's DETAILS said of it. */
+	const RANOBE_STATES: [string, ListsInput, string][] = [
+		['novel, sent 12 min ago', novelWith(), 'SENT VOL. 5'],
+		['novel, sent just now', novelWith({ sentAt: NOW }), 'SENT VOL. 5'],
+		[
+			'novel, sent, half a volume read',
+			novelWith({ half: { unit: 'e1:volume:6', read: 6, of: 9 } }),
+			'SENT VOL. 5'
+		],
+		['novel, offline', novelWith({}, { offline: true }), ''],
+		['novel, a failed send', novelWith({ failed: failedAtUnit('e1:volume:6') }), ''],
+		[
+			'novel, a failed send, offline',
+			novelWith({ failed: failedAtUnit('e1:volume:6') }, { offline: true }),
+			''
+		],
+		['novel, NEVER TRACKED', novelWith({}, { neverTracked: true }), ''],
+		['novel, hidden', novelWith({ hidden: true }, { series: { hidden: true } }), ''],
+		['novel, not on Ranobe', novelWith({ linked: false }, { series: { link: null } }), ''],
+		[
+			'novel, suggested',
+			novelWith({ linked: false, suggested: true }, { series: { link: null } }),
+			''
+		],
+		['novel, nothing sent yet, on Ranobe’s library', novelWith({ sentAt: null }), ''],
+		[
+			'novel, nothing sent yet, added on the first read',
+			novelWith({ sentAt: null, remote: null }),
+			''
+		],
+		['novel, sent, no progress named', novelWith({ remote: { ...VOL5, progress: null } }), ''],
+		['novel, no edition', novelWith({ edition: false }), ''],
+		['anime, sent 12 min ago', animeWith(), 'SENT EP. 8'],
+		['anime, sent just now', animeWith({ sentAt: NOW }), 'SENT EP. 8'],
+		['anime, offline', animeWith({}, { offline: true }), ''],
+		['anime, a failed send', animeWith({ failed: failedAtUnit('w:episode:9') }), ''],
+		[
+			'anime, a failed send, offline',
+			animeWith({ failed: failedAtUnit('w:episode:9') }, { offline: true }),
+			''
+		],
+		['anime, NEVER TRACKED', animeWith({}, { neverTracked: true }), ''],
+		['anime, hidden', animeWith({ hidden: true }, { series: { hidden: true } }), ''],
+		['anime, not on Ranobe', animeWith({ linked: false }, { series: { link: null } }), ''],
+		['anime, nothing sent yet', animeWith({ sentAt: null }), ''],
+		['anime, sent, no progress named', animeWith({ remote: { ...EP8, progress: null } }), ''],
+		['anime, no count', animeWith({ counted: false }), '']
+	];
+
+	it('Ranobe’s SENT, state by state, says what the line says was sent', () => {
+		expect(RANOBE_STATES.map(([state, i]) => [state, sentWord(listsRow(i))])).toEqual(
+			RANOBE_STATES.map(([state, , said]) => [state, said])
+		);
+		// AniList beside it sent nothing: no other line answered.
+		for (const [, i] of RANOBE_STATES)
+			expect(lines(i).filter((l) => l.key !== 'ranobe' && l.sent)).toEqual([]);
+	});
+
+	it('Ranobe’s line carries what it says was sent, as a fact, but on a NEVER TRACKED series', () => {
+		const sentOf = (i: ListsInput) => lines(i).find((l) => l.key === 'ranobe')?.sent;
+		expect(RANOBE_STATES.map(([state, i]) => [state, sentOf(i)])).toEqual(
+			RANOBE_STATES.map(([state, , said]) => [state, said ? said.replace(/^SENT /, '') : undefined])
+		);
+	});
+
+	it('says the unit as Ranobe names it, where the words could not: its own type, a lettered number', () => {
+		const at = (progress: { type: string; number: string; of: number | null }) =>
+			novelWith({ remote: { ...VOL5, progress } });
+		const part = at({ type: 'part', number: '3', of: null });
+		expect(lines(part)[0].states[0]).toMatchObject({
+			l: 'READING · PART 3 · 8',
+			r: 'SENT 12 MIN AGO'
+		});
+		expect(sentWord(listsRow(part))).toBe('SENT PART 3');
+		expect(sentWord(listsRow(at({ type: 'chapter', number: '12a', of: null })))).toBe(
+			'SENT CH. 12a'
+		);
 	});
 });
 
