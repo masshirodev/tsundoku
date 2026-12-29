@@ -577,19 +577,25 @@ export function spreadChoices(group: number[], rtl: boolean, kept: KeptPage[]): 
 	return [
 		{
 			label: `P. ${a + 1}`,
-			where: rtl ? 'RIGHT' : 'LEFT',
+			where: rtl ? say.reader_spread_right() : say.reader_spread_left(),
 			page: a,
 			pageEnd: null,
 			keptId: found(a, null)
 		},
 		{
 			label: `P. ${b + 1}`,
-			where: rtl ? 'LEFT' : 'RIGHT',
+			where: rtl ? say.reader_spread_left() : say.reader_spread_right(),
 			page: b,
 			pageEnd: null,
 			keptId: found(b, null)
 		},
-		{ label: 'BOTH', where: 'AS ONE', page: a, pageEnd: b, keptId: found(a, b) }
+		{
+			label: say.reader_spread_both(),
+			where: say.reader_spread_as_one(),
+			page: a,
+			pageEnd: b,
+			keptId: found(a, b)
+		}
 	];
 }
 

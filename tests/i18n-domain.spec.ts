@@ -80,7 +80,9 @@ import {
 	pageSheetLine,
 	quoteSheetHead,
 	quoteSheetLine,
-	sizeWord
+	sizeWord,
+	spreadChoices,
+	type KeptPage
 } from '$lib/library/highlights';
 import { engineDownLine, enginePartLine } from '$lib/waiting';
 import { backLabel } from '$lib/back';
@@ -4386,6 +4388,41 @@ describe('a highlight’s sheet in the readers, in Portuguese', () => {
 			'DESTAQUE · CH. 3 · ¶ 4',
 			`FEITO EM ${dayWord(MADE, NOW)} · KEPT ON THE WORKSTATION`,
 			`FEITO EM ${dayWord(MADE, NOW)} · GUARDADO NESTE APARELHO`
+		]);
+	});
+});
+
+describe('a spread’s choices in the image reader, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const kept: KeptPage[] = [
+		{ id: 7, page: 14, pageEnd: null, note: '', madeAt: 0, bytes: 0 },
+		{ id: 8, page: 13, pageEnd: 14, note: '', madeAt: 0, bytes: 0 }
+	];
+	const said = () => [
+		...spreadChoices([13, 14], true, []),
+		...spreadChoices([13, 14], false, kept)
+	];
+
+	it('says them in English byte for byte, the pages and the kept ids as they were', () => {
+		expect(said()).toEqual([
+			{ label: 'P. 14', where: 'RIGHT', page: 13, pageEnd: null, keptId: null },
+			{ label: 'P. 15', where: 'LEFT', page: 14, pageEnd: null, keptId: null },
+			{ label: 'BOTH', where: 'AS ONE', page: 13, pageEnd: 14, keptId: null },
+			{ label: 'P. 14', where: 'LEFT', page: 13, pageEnd: null, keptId: null },
+			{ label: 'P. 15', where: 'RIGHT', page: 14, pageEnd: null, keptId: 7 },
+			{ label: 'BOTH', where: 'AS ONE', page: 13, pageEnd: 14, keptId: 8 }
+		]);
+	});
+
+	it('says them in Portuguese, R→L and L→R, a kept choice still carrying its id', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			{ label: 'P. 14', where: 'DIREITA', page: 13, pageEnd: null, keptId: null },
+			{ label: 'P. 15', where: 'ESQUERDA', page: 14, pageEnd: null, keptId: null },
+			{ label: 'AMBAS', where: 'COMO UMA SÓ', page: 13, pageEnd: 14, keptId: null },
+			{ label: 'P. 14', where: 'ESQUERDA', page: 13, pageEnd: null, keptId: null },
+			{ label: 'P. 15', where: 'DIREITA', page: 14, pageEnd: null, keptId: 7 },
+			{ label: 'AMBAS', where: 'COMO UMA SÓ', page: 13, pageEnd: 14, keptId: 8 }
 		]);
 	});
 });

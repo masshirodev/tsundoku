@@ -9369,5 +9369,9 @@
 	"ranobe_not_in_library_yet": "RANOBE · NOT IN YOUR LIBRARY YET",
 	"ranobe_half_read": "{unit} · {read} OF {of} CHAPTERS READ HERE",
 	"ranobe_half_sent_once": "SENT ONCE ALL {of} ARE",
-	"name_back_label": "Back"
+	"name_back_label": "Back",
+	"reader_spread_right": "RIGHT",
+	"reader_spread_left": "LEFT",
+	"reader_spread_both": "BOTH",
+	"reader_spread_as_one": "AS ONE"
 }

@@ -9381,5 +9381,9 @@
 	"ranobe_not_in_library_yet": "RANOBE · AINDA NÃO ESTÁ NA SUA BIBLIOTECA",
 	"ranobe_half_read": "{unit} · {read} DE {of} CAPÍTULOS LIDOS AQUI",
 	"ranobe_half_sent_once": "ENVIADO QUANDO OS {of} FOREM",
-	"name_back_label": "Voltar"
+	"name_back_label": "Voltar",
+	"reader_spread_right": "DIREITA",
+	"reader_spread_left": "ESQUERDA",
+	"reader_spread_both": "AMBAS",
+	"reader_spread_as_one": "COMO UMA SÓ"
 }
