@@ -874,7 +874,13 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   enough for the outline to draw LOADING beside them; ← from the first
   collection's tab reaching ALL; and a focused tile while the grid becomes an
   outline: a KIND filter chosen under it gives the mark back, and one that
-  takes the tile away leaves the mark on its cell.
+  takes the tile away leaves the mark on its cell. And the climb's other half:
+  on a page scrolled 40 px (past `SCROLL_SLACK`, short of the top bar's foot)
+  with the pad put on a first-row tile by script, the first CONTINUE card's ▶
+  whole, uncovered at its four corners and in no sticky or fixed box, and the
+  KIND band's chosen cell in full view, BACK answering false with focus and
+  scroll unmoved (red with the climb taking every scrolled page as below its
+  top, whatever the start's box).
 - `tests/tv-reader.e2e.ts`: the reader's chrome as a focus row: OK brings it
   with focus on the scrubber, ↓ reaches READING, and the mode changes by keys
   alone.

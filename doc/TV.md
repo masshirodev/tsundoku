@@ -335,7 +335,9 @@ half.
   goes back natively only when it returns `false`. It is truthy whenever the
   page did something — closed a sheet, climbed a screen — and `false` only
   when there was nothing left to take. `tests/tv-keys.e2e.ts` and
-  `tests/tv-move.e2e.ts` pin both halves.
+  `tests/tv-move.e2e.ts` pin both halves, and `tests/tv-library-top.e2e.ts`
+  pins that a scrolled page whose start is whole and in no pinned bar answers
+  false at once.
 - **Focus stays in sight under pinned bars.** `reveal` scrolls the focused
   thing on screen, then out from under whatever sticky or fixed bars cover it
   (found with `elementFromPoint` at its edges, stacked bars included: the
