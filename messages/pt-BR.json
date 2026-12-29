@@ -9105,5 +9105,34 @@
 		}
 	],
 	"series_lib_downloaded_of": "{n} DE {of} BAIXADOS",
-	"series_lib_kept_from": "{n} DE {sources}"
+	"series_lib_kept_from": "{n} DE {sources}",
+	"ocr_not_detected": "NÃO DETECTADA COMO {language}",
+	"ocr_makes_ready": "O OCR DEIXA AS PÁGINAS PRONTAS PARA CONSULTA",
+	"ocr_chapters_of": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input total",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DE {total} CAPÍTULO",
+				"countPlural=*": "{n} DE {total} CAPÍTULOS"
+			}
+		}
+	],
+	"ocr_no_chapters": "NENHUM CAPÍTULO BAIXADO",
+	"ocr_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO FOI LIDO · NOVA TENTATIVA EM UMA SEMANA",
+				"countPlural=*": "{n} NÃO FORAM LIDOS · NOVA TENTATIVA EM UMA SEMANA"
+			}
+		}
+	],
+	"ocr_next": "{chapter} A SEGUIR"
 }

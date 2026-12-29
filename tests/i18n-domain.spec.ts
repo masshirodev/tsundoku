@@ -21,6 +21,7 @@ import { listedWords, seasonOut } from '../src/routes/series/[id]/show-words';
 import type { ShowSeasonLine } from '../src/routes/series/[id]/show-seasons.server';
 import { continueAction, continueCta, fileMeta, type SeriesEntry } from '$lib/library/series';
 import { entriesLine } from '$lib/reader/library-row';
+import { ocrLines, type OcrPlace } from '$lib/ocr/place';
 import { animeContinue } from '$lib/library/anime';
 import { filmAction } from '$lib/library/film';
 import type { TrackFacts } from '$lib/library/tracking';
@@ -3199,5 +3200,72 @@ describe('the FILE row’s words in Portuguese', () => {
 		const many = Array.from({ length: 1200 }, (_, i) => entry(i + 1, { bytes: 1000 }));
 		expect(fileMeta(many)).toBe('1.200 CBZ · 1,2 MB');
 		expect(fileMeta([...many, gone(1201)])).toBe('1.200 DE 1.201 BAIXADOS · 1.200 CBZ · 1,2 MB');
+	});
+});
+
+describe('the OCR row’s words in Portuguese', () => {
+	const place = (p: Partial<OcrPlace> = {}): OcrPlace => ({
+		reads: true,
+		language: 'japanese',
+		done: 41,
+		total: 58,
+		ahead: 0,
+		next: 'CH. 42',
+		failed: 0,
+		running: true,
+		notText: 0,
+		...p
+	});
+
+	it('says them in English, byte for byte', () => {
+		expect(ocrLines(place({ reads: false }))).toMatchObject({
+			a: 'NOT DETECTED AS JAPANESE',
+			b: 'OCR MAKES THE PAGES LOOKUP-READY'
+		});
+		expect(ocrLines(place({ reads: false, language: 'english' })).a).toBe(
+			'NOT DETECTED AS ENGLISH'
+		);
+		expect(ocrLines(place({ total: 0 })).a).toBe('NO CHAPTERS DOWNLOADED');
+		expect(ocrLines(place({ ahead: null, failed: 3, running: false }))).toMatchObject({
+			a: '41 OF 58 CHAPTERS',
+			b: "3 DIDN'T READ · TRIED AGAIN IN A WEEK"
+		});
+		expect(ocrLines(place({ ahead: 2 }))).toMatchObject({
+			a: '41 OF 58 CHAPTERS · QUEUED',
+			b: 'WAITING FOR 2 SERIES ON THE WORKSTATION'
+		});
+		expect(ocrLines(place({})).b).toBe('RUNNING ON THE WORKSTATION · CH. 42 NEXT');
+		expect(ocrLines(place({ running: false })).b).toBe('NEXT ON THE WORKSTATION · EVERY HALF HOUR');
+	});
+
+	it('says them in Portuguese, but the sentences that name the workstation', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(ocrLines(place({ reads: false }))).toMatchObject({
+			a: 'NÃO DETECTADA COMO JAPONÊS',
+			b: 'O OCR DEIXA AS PÁGINAS PRONTAS PARA CONSULTA'
+		});
+		expect(ocrLines(place({ reads: false, language: 'english' })).a).toBe(
+			'NÃO DETECTADA COMO INGLÊS'
+		);
+		// A language the table doesn't know is drawn as the library names it.
+		expect(ocrLines(place({ reads: false, language: 'klingon' })).a).toBe(
+			'NÃO DETECTADA COMO KLINGON'
+		);
+		expect(ocrLines(place({ total: 0 })).a).toBe('NENHUM CAPÍTULO BAIXADO');
+		expect(ocrLines(place({ ahead: null, failed: 3, running: false }))).toMatchObject({
+			a: '41 DE 58 CAPÍTULOS',
+			b: '3 NÃO FORAM LIDOS · NOVA TENTATIVA EM UMA SEMANA'
+		});
+		expect(ocrLines(place({ ahead: null, failed: 1, running: false })).b).toBe(
+			'1 NÃO FOI LIDO · NOVA TENTATIVA EM UMA SEMANA'
+		);
+		expect(ocrLines(place({ done: 1, total: 1200, ahead: 2 }))).toMatchObject({
+			a: '1 DE 1.200 CAPÍTULOS · NA FILA',
+			b: 'WAITING FOR 2 SERIES ON THE WORKSTATION'
+		});
+		// The workstation's sentences stay English (tests/web/words.spec.ts); the next
+		// chapter's piece is the reader's language, and CH. 42 is the queue's, as it comes.
+		expect(ocrLines(place({})).b).toBe('RUNNING ON THE WORKSTATION · CH. 42 A SEGUIR');
+		expect(ocrLines(place({ running: false })).b).toBe('NEXT ON THE WORKSTATION · EVERY HALF HOUR');
 	});
 });

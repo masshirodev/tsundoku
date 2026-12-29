@@ -471,21 +471,20 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			'.nocover-title',
 			'.title'
 		];
-		// Lines other modules write, still English (doc/I18N.md, "Limits"): OCR's
-		// (ocr/place.ts). They change with the series, so they are read off the
-		// page. CONTINUE's, its meta and the FILE row's are the reader's language.
-		const theirs = ['.ocr .oa', '.ocr .ob'];
+		// Phrases still English, each with its module (doc/I18N.md, "Limits").
+		// CONTINUE's, its meta, the FILE row's and OCR's lines are the reader's
+		// language, but OCR's sentences that name the workstation, which stay
+		// English as every one of their kind does (tests/web/words.spec.ts).
+		const known: Record<string, string> = {
+			NONE: 'catalogue.ts’ cover line',
+			'THE EPUB HAS NO IMAGE': 'catalogue.ts’ cover line',
+			'NEXT ON THE WORKSTATION · EVERY HALF HOUR': 'ocr/place.ts, names the workstation',
+			'RUNNING ON THE WORKSTATION': 'ocr/place.ts, names the workstation',
+			'WAITING FOR': 'ocr/place.ts, WAITING FOR N SERIES ON THE WORKSTATION',
+			'SERIES ON THE WORKSTATION': 'ocr/place.ts, WAITING FOR N SERIES ON THE WORKSTATION'
+		};
 		const left: Record<number, string[]> = {};
 		for (const id of series) {
-			await page.goto(`/series/${id}`);
-			const known: Record<string, string> = {
-				NONE: 'catalogue.ts’ cover line',
-				'THE EPUB HAS NO IMAGE': 'catalogue.ts’ cover line'
-			};
-			for (const sel of theirs)
-				for (const t of await page.locator(sel).allInnerTexts())
-					for (const part of t.split(' · '))
-						if (/[A-Z]{3}/.test(part)) known[part.replace(/^▶ /, '').trim()] = sel;
 			const words = await leftovers(page, baseURL!, `/series/${id}`, allow, { hide, known });
 			if (words.length) left[id] = words;
 		}

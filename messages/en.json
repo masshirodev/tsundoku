@@ -9093,5 +9093,34 @@
 		}
 	],
 	"series_lib_downloaded_of": "{n} OF {of} DOWNLOADED",
-	"series_lib_kept_from": "{n} FROM {sources}"
+	"series_lib_kept_from": "{n} FROM {sources}",
+	"ocr_not_detected": "NOT DETECTED AS {language}",
+	"ocr_makes_ready": "OCR MAKES THE PAGES LOOKUP-READY",
+	"ocr_chapters_of": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input total",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} OF {total} CHAPTERS",
+				"countPlural=*": "{n} OF {total} CHAPTERS"
+			}
+		}
+	],
+	"ocr_no_chapters": "NO CHAPTERS DOWNLOADED",
+	"ocr_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DIDN'T READ · TRIED AGAIN IN A WEEK",
+				"countPlural=*": "{n} DIDN'T READ · TRIED AGAIN IN A WEEK"
+			}
+		}
+	],
+	"ocr_next": "{chapter} NEXT"
 }
