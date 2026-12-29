@@ -109,6 +109,32 @@ async function openComparison(page: import('@playwright/test').Page): Promise<vo
 	await expect(page.locator('form.confirm button.go')).toBeVisible();
 }
 
+test('↑ back to ← in the bar that stays, on a scrolled comparison: BACK takes the page to its top before it leaves', async ({
+	page
+}) => {
+	await openComparison(page);
+	// Down the comparison to its MOVE bar by keys, as a remote walks it: the
+	// first ↓ takes the page's start, the top bar's ←, and the rest scroll.
+	for (let i = 0; i < 12 && !(await focusedIs(page, 'form.confirm button.go')); i++) {
+		await page.keyboard.press('ArrowDown');
+	}
+	expect(await focusedIs(page, 'form.confirm button.go')).toBe(true);
+	// And up to ←, which never left the screen, so the page is not scrolled back for it.
+	for (let i = 0; i < 12 && !(await focusedIs(page, 'header.bar a.back')); i++) {
+		await page.keyboard.press('ArrowUp');
+	}
+	expect(await focusedIs(page, 'header.bar a.back')).toBe(true);
+	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1);
+
+	// The pad is already on the start, but the screen is not at its top: BACK
+	// takes the page there and keeps the press.
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(true);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	expect(await focusedIs(page, 'header.bar a.back')).toBe(true);
+	// Now at the top, the next BACK is the app's.
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
+});
+
 test('a page left within a pixel of its top is at its top: BACK from under ← is left to the app at once', async ({
 	page
 }) => {

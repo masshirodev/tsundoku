@@ -564,7 +564,11 @@ of them in `keys.ts`, and `tests/tv-keys.e2e.ts` walks them.
      judged by full view alone). The top allows `SCROLL_SLACK`'s pixel, as ↑'s
      own test for it does (`canScroll`): `reveal()` scrolls by fractional rect
      deltas, and Chromium reads a scroll to 0.5 back as 1, so a page a pixel
-     down is at its top for BACK as it is for ↑. That one `scrollTo(0)` is the only script that
+     down is at its top for BACK as it is for ↑. ↑ reaches such a start
+     without moving the page (MOVE's ← from its comparison's MOVE bar), so the
+     pad can already be on it with the page scrolled: BACK then takes the page
+     to its top (`scrollTo(0)`, no focus move) and keeps the press, and the
+     next BACK is the app's. That one `scrollTo(0)` is the only script that
      scrolls after BACK (checked by logging every `scrollTo`, `scrollBy`,
      `scrollIntoView` and `scrollTop` write with its stack for 6 s after BACK
      from deep in the grid). What could still move the library off the top is
@@ -835,7 +839,9 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   with ← in full view in that bar, BACK answering false at once; and on the
   comparison left a pixel from its top (a scroll to 0.5, read back as more
   than 0 and at most 1) with the pad on the stop under ←, BACK answering false
-  and nothing moved.
+  and nothing moved; and ↑ from the comparison's MOVE bar back to ← in its bar,
+  the page still scrolled: BACK taking the page to its top with the pad kept
+  on ← (true), then answering false.
 - `tests/tv-browse-focus.e2e.ts`: the mark on BROWSE's tiles: POPULAR,
   LATEST, a search, back from a preview and under FILTER's scrim, each
   reading the cover's computed ring and hitting all four sides and corners

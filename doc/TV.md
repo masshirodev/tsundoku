@@ -317,10 +317,13 @@ half.
   is its start) is in sight from anywhere on the page, so it counts as the top
   only with the page scrolled to the top (to within a pixel, `SCROLL_SLACK`, as
   ↑'s own test for the top allows): from the bottom of MOVE's comparison
-  BACK climbs to ← and the page's top, then leaves. The pinned KIND band's
-  chosen cell is always in sight, so on a scrolled library BACK goes straight to
-  the first CONTINUE card and the page's top; with the top in full view it goes
-  straight to the toast that asks for the second press. `BrowserBack`/`GoBack`
+  BACK climbs to ← and the page's top, then leaves. ↑ reaches ← without moving
+  the page, so the pad can already be on it with the comparison scrolled: BACK
+  then takes the page to its top and keeps the press, and the next BACK
+  leaves. The pinned KIND band's chosen cell is always in sight, so on a
+  scrolled library BACK goes straight to the first CONTINUE card and the page's
+  top; with the top in full view it goes straight to the toast that asks for
+  the second press. `BrowserBack`/`GoBack`
   then take the history step themselves. **Escape does not itself leave a
   screen**: at the top `back()` returns false, and Escape is left to the
   browser, since it is also the way out of a filter panel, a lightbox and a
