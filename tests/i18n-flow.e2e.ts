@@ -689,6 +689,41 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		}
 	});
 
+	test('the edit page names the kind in the reader’s language', async ({ page, baseURL }) => {
+		// Read, never changed: the first visible manga whose kind nobody set by
+		// hand, so its KIND row draws the kind itself rather than whose it is.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const series = (
+			db
+				.prepare(
+					`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'manga' AND s.kind_set_at IS NULL
+					ORDER BY s.id LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		// KIND's own choice for the kind it is now, drawn at every width, and the
+		// summary's KIND row, whose column only a desktop shows.
+		const kindNow = page.locator('[data-kinds] button[data-kind="manga"] .kw');
+		const kindRow = page.locator('a.row[data-whose="kind"] .meta:not(.ink)');
+		for (const [lang, word] of [
+			['pt-BR', 'MANGÁ'],
+			['en', 'MANGA']
+		] as const) {
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
+			await page.goto(`/series/${series}/edit`);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+			await expect(kindNow).toHaveText(word);
+			await kindNow.scrollIntoViewIfNeeded();
+			await expect(kindNow).toBeInViewport();
+			await expect(kindRow).toHaveText(word);
+		}
+	});
+
 	test('the image reader: its bars, its READING sheet and its end page', async ({
 		page,
 		baseURL

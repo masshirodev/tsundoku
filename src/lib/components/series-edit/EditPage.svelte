@@ -12,7 +12,8 @@
 	import Badge from '$lib/components/content/Badge.svelte';
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { num } from '$lib/i18n/format';
-	import { kindLabel, sheetMeta } from '$lib/library/labels';
+	import { kindName } from '$lib/i18n/kinds';
+	import { sheetMeta } from '$lib/library/labels';
 	import {
 		bookCoverSrc,
 		coverSrc,
@@ -627,7 +628,7 @@
 			: c.fact === 'status'
 				? statusWord(v)
 				: c.fact === 'kind'
-					? kindLabel(v as Kind)
+					? kindName(v as Kind)
 					: v.trim() || m.edit_empty();
 	const conflictName = (c: Conflict) => (c.cover ? coverWhat(c.cover.of) : word(c.fact));
 
@@ -642,7 +643,7 @@
 	);
 	const backWord = isWork ? m.work_edit_back() : m.edit_back();
 	const backLabel = isWork ? m.work_edit_back_label() : m.edit_back_label();
-	const kindWord = $derived(work ? '' : kindLabel(view.series.kind));
+	const kindWord = $derived(work ? '' : kindName(view.series.kind));
 	/** The cover as it is served now: a Work's own, else its face's. */
 	const servedCover = $derived(
 		view.work?.cover
@@ -1152,7 +1153,7 @@
 							<div class="row src" data-source-row="kind">
 								<div class="lab wide">{m.edit_source()}</div>
 								<div class="val">
-									<span class="meta">{m.edit_kind_came({ kind: kindLabel(kindCame) })}</span>
+									<span class="meta">{m.edit_kind_came({ kind: kindName(kindCame) })}</span>
 								</div>
 								{#if kinds?.offers.some((o) => o.kind === kindCame && o.refused === null)}
 									<div class="offers">
