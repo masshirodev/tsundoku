@@ -23,6 +23,16 @@ const tileByTitle = (page: Page, title: string) =>
 		})
 	});
 
+/** Follows an in-app link the way a tap on one does: SvelteKit's router takes it. */
+const follow = (page: Page, path: string) =>
+	page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, path);
+
 test.describe('a browser that speaks Portuguese', () => {
 	test.use({ locale: 'pt-BR' });
 
@@ -626,6 +636,15 @@ test.describe('no English word is left on a Portuguese screen', () => {
 				await expect(page.locator('.bar-title')).toContainText(
 					lang === 'en' ? 'SEASON 1' : 'TEMPORADA 1'
 				);
+				// Pushed from the library, MOVE's ← steps back there rather than to the
+				// series it names, and says the language's BACK.
+				await page.goto('/');
+				await page.waitForLoadState('networkidle');
+				await follow(page, `/series/${first}/move?season=1`);
+				await page.waitForURL(/\/move\?season=1$/);
+				await expect(page.locator('a.back [data-back-word]')).toHaveText(
+					lang === 'en' ? 'BACK' : 'VOLTAR'
+				);
 				// KIND, on the film: CHANGE, then a kind picked so the plan draws. Never MAKE IT A ….
 				await read(`/series/${film}`);
 				await page.locator('.kind-row button').first().click();
@@ -860,6 +879,26 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		// In English the same step says Back, as every English spec reads it.
 		await reach('en');
 		await expect(await barBack()).toHaveAccessibleName('Back');
+	});
+
+	test('SETTINGS opened from a series says VOLTAR on its ←', async ({ page, baseURL }) => {
+		// back-link-flow walks the same way in English and reads BACK; the step
+		// lands on the series, not the library ← BIBLIOTECA names. Incognito: read only.
+		await page.context().addCookies([
+			{ name: 'tsundoku_lang', value: 'pt-BR', url: baseURL! },
+			{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+		]);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.locator('.grid .tile').first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/settings');
+		await page.waitForURL(/\/settings$/);
+		await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		const word = page.locator('.bar a.back [data-back-word]');
+		await expect(word).toHaveText('VOLTAR');
+		await expect(word).toBeInViewport();
 	});
 
 	test('the text reader: its bars and its READING sheet', async ({ page, baseURL }) => {
