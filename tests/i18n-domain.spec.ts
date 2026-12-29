@@ -34,7 +34,14 @@ import { entriesLine } from '$lib/reader/library-row';
 import { ocrLines, type OcrPlace } from '$lib/ocr/place';
 import { animeContinue } from '$lib/library/anime';
 import { filmAction } from '$lib/library/film';
-import type { TrackFacts } from '$lib/library/tracking';
+import {
+	STATUS_LABEL,
+	STATUSES,
+	statusLabel,
+	statusWord,
+	type TrackFacts
+} from '$lib/library/tracking';
+import { coverLines, viaLabel, type CoverFacts } from '$lib/library/catalogue';
 import type { LinkState } from '$lib/server/catalogue';
 import {
 	browserLanguages,
@@ -3325,5 +3332,122 @@ describe('the series’ meta line, a chapter’s title and a volume’s head in 
 		expect(volumeMeta({ chapters: 1, read: 0 })).toBe('1 CAPÍTULO');
 		expect(volumeMeta({ chapters: 1200, read: 1 })).toBe('1.200 CAPÍTULOS · 1 LIDO');
 		expect(volumeMeta({ chapters: 11, read: 4 })).toBe('11 CAPÍTULOS · 4 LIDOS');
+	});
+});
+
+describe('the COVER row, a link’s source and a list’s status in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const cover = (o: Partial<CoverFacts> = {}): CoverFacts => ({
+		key: '',
+		url: false,
+		urlFailed: false,
+		downloaded: 1,
+		kind: 'manga',
+		linkCover: false,
+		...o
+	});
+	const both = (f: CoverFacts) => {
+		const l = coverLines(f);
+		return [l.a, l.b];
+	};
+	const VIAS = ['mihon', 'list', 'exact', 'review', 'relations', 'pasted', 'other'];
+
+	it('says them in English byte for byte', () => {
+		expect(both(cover())).toEqual(['NONE', '']);
+		expect(both(cover({ kind: 'novel' }))).toEqual(['NONE', 'THE EPUB HAS NO IMAGE']);
+		expect(both(cover({ downloaded: 0, url: true, urlFailed: true }))).toEqual([
+			'NONE',
+			'MIHON’S COVER URL IS DEAD · NOTHING DOWNLOADED'
+		]);
+		expect(both(cover({ kind: 'anime', urlFailed: true, downloaded: 0 }))).toEqual([
+			'NONE',
+			'ITS SOURCE’S COVER IS DEAD · NOTHING DOWNLOADED'
+		]);
+		expect(both(cover({ key: 'link:tmdb:1', kind: 'movie' }))).toEqual(['FROM THE TMDB LINK', '']);
+		expect(both(cover({ key: 'link:anilist:1' }))).toEqual(['FROM THE ANILIST LINK', '']);
+		expect(both(cover({ key: 'chosen:a', linkCover: true }))).toEqual([
+			'CHOSEN BY HAND',
+			'COMES BEFORE THE LINK’S'
+		]);
+		expect(both(cover({ key: 'book:1' }))).toEqual(['ITS FIRST BOOK’S', '']);
+		expect(both(cover({ key: 'edition:1' }))).toEqual(['THE OPENING EDITION’S', '']);
+		expect(both(cover({ key: 'file:a' }))).toEqual(['FROM THE FILES', '']);
+		expect(both(cover({ key: 'epub:a' }))).toEqual(['THE EPUB’S OWN', '']);
+		expect(both(cover({ key: 'url:a' }))).toEqual(['FROM MIHON’S COVER URL', '']);
+		expect(both(cover({ key: 'url:a', kind: 'show' }))).toEqual(['FROM THE SOURCE’S COVER', '']);
+		expect(both(cover({ key: 'page:1', pageOf: 'CH. 1' }))).toEqual(['FIRST PAGE OF CH. 1', '']);
+		expect(both(cover({ key: 'page:1', linkCover: true }))).toEqual([
+			'FIRST PAGE OF THE FIRST CHAPTER',
+			'THE LINK’S COVER DIDN’T LOAD'
+		]);
+		expect(both(cover({ drawn: true }))).toEqual(['KEPT UNTIL ITS SOURCE IS ASKED', '']);
+		expect(VIAS.map(viaLabel)).toEqual([
+			'FROM MIHON’S MAL TRACKER',
+			'FROM YOUR ANILIST LIST',
+			'THE SAME TITLE ON ANILIST',
+			'CHOSEN IN THE REVIEW',
+			'FROM ANILIST’S RELATIONS',
+			'PASTED',
+			''
+		]);
+		expect(STATUSES.map((s) => statusWord(s))).toEqual(STATUSES.map((s) => STATUS_LABEL[s]));
+		expect(statusWord('reading', true)).toBe('WATCHING');
+		expect(statusWord('completed', true)).toBe('COMPLETED');
+	});
+
+	it('says them in Portuguese, with an entry’s label as it is', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(both(cover())).toEqual(['NENHUMA', '']);
+		expect(both(cover({ kind: 'novel' }))).toEqual(['NENHUMA', 'O EPUB NÃO TEM IMAGEM']);
+		expect(both(cover({ downloaded: 0, url: true, urlFailed: true }))).toEqual([
+			'NENHUMA',
+			'O URL DE CAPA DO MIHON NÃO CARREGA · NADA BAIXADO'
+		]);
+		expect(both(cover({ kind: 'anime', urlFailed: true, downloaded: 0 }))).toEqual([
+			'NENHUMA',
+			'A CAPA DA FONTE NÃO CARREGA · NADA BAIXADO'
+		]);
+		expect(both(cover({ key: 'link:tmdb:1', kind: 'movie' }))).toEqual(['DO VÍNCULO DO TMDB', '']);
+		expect(both(cover({ key: 'link:anilist:1' }))).toEqual(['DO VÍNCULO DO ANILIST', '']);
+		expect(both(cover({ key: 'chosen:a', linkCover: true }))).toEqual([
+			'ESCOLHIDA À MÃO',
+			'VEM ANTES DA DO VÍNCULO'
+		]);
+		expect(both(cover({ key: 'book:1' }))).toEqual(['A DO PRIMEIRO LIVRO', '']);
+		expect(both(cover({ key: 'edition:1' }))).toEqual(['A DA EDIÇÃO DE ABERTURA', '']);
+		expect(both(cover({ key: 'file:a' }))).toEqual(['DOS ARQUIVOS', '']);
+		expect(both(cover({ key: 'epub:a' }))).toEqual(['A DO PRÓPRIO EPUB', '']);
+		expect(both(cover({ key: 'url:a' }))).toEqual(['DO URL DE CAPA DO MIHON', '']);
+		expect(both(cover({ key: 'url:a', kind: 'show' }))).toEqual(['DA CAPA DA FONTE', '']);
+		expect(both(cover({ key: 'page:1', pageOf: 'CH. 1' }))).toEqual([
+			'PRIMEIRA PÁGINA DE CH. 1',
+			''
+		]);
+		expect(both(cover({ key: 'page:1', linkCover: true }))).toEqual([
+			'PRIMEIRA PÁGINA DO PRIMEIRO CAPÍTULO',
+			'A CAPA DO VÍNCULO NÃO CARREGOU'
+		]);
+		expect(both(cover({ drawn: true }))).toEqual(['MANTIDA ATÉ A FONTE SER CONSULTADA', '']);
+		expect(VIAS.map(viaLabel)).toEqual([
+			'DO RASTREADOR MAL DO MIHON',
+			'DA SUA LISTA DO ANILIST',
+			'O MESMO TÍTULO NO ANILIST',
+			'ESCOLHIDO NA REVISÃO',
+			'DAS RELAÇÕES DO ANILIST',
+			'COLADO',
+			''
+		]);
+		expect(STATUSES.map((s) => statusWord(s))).toEqual([
+			'LENDO',
+			'PLANEJANDO',
+			'PAUSADO',
+			'COMPLETO',
+			'ABANDONADO'
+		]);
+		expect(statusWord('reading', true)).toBe('ASSISTINDO');
+		expect(statusWord('dropped', true)).toBe('ABANDONADO');
+		// The row's identity stays English: TrackingSheet compares it.
+		expect(statusLabel('completed', true)).toBe('COMPLETED');
+		expect(statusLabel('reading', true)).toBe('WATCHING');
 	});
 });

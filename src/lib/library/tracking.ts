@@ -7,6 +7,8 @@
 
 import { isAnime } from './catalogue.ts';
 import { agoWord, clockWord } from '../i18n/format.ts';
+// `say`, since `m` is MAL's fact in `mainList`.
+import { m as say } from '../paraglide/messages.js';
 import type { Edition } from './start.ts';
 import type { Kind } from './types.ts';
 
@@ -165,6 +167,23 @@ export type TrackFacts = {
  */
 export const statusLabel = (status: Status, live = false): string =>
 	live && status === 'reading' ? 'WATCHING' : STATUS_LABEL[status];
+
+/** Each status's word in the reader's language, a function read when drawn. */
+const STATUS_WORD: Record<Status, () => string> = {
+	reading: say.tracking_status_reading,
+	planning: say.tracking_status_planning,
+	on_hold: say.tracking_status_on_hold,
+	completed: say.tracking_status_completed,
+	dropped: say.tracking_status_dropped
+};
+
+/**
+ * `statusLabel` in the reader's language, for a row that only draws it.
+ * `statusLabel` stays English: it is the status's identity, which a caller
+ * compares (TrackingSheet's tab word asks it for COMPLETED).
+ */
+export const statusWord = (status: Status, live = false): string =>
+	live && status === 'reading' ? say.tracking_status_watching() : STATUS_WORD[status]();
 
 /**
  * The list an entry's line speaks for: the first linked list that is signed

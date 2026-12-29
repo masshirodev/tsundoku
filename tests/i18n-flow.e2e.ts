@@ -378,10 +378,7 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		await page.goto('/links');
 		const title = (await page.locator('.series .title').first().innerText()).trim();
 		expect(title).not.toBe('');
-		const known = {
-			[title]: 'the series’ title, data',
-			NONE: 'catalogue.ts’ cover line, English (Limits)'
-		};
+		const known = { [title]: 'the series’ title, data' };
 		expect(
 			await leftovers(
 				page,
@@ -471,12 +468,11 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			'.title'
 		];
 		// Phrases still English, each with its module (doc/I18N.md, "Limits").
-		// CONTINUE's, its meta, the FILE row's and OCR's lines are the reader's
-		// language, but OCR's sentences that name the workstation, which stay
-		// English as every one of their kind does (tests/web/words.spec.ts).
+		// CONTINUE's, its meta, the meta line's, the FILE, COVER and OCR rows'
+		// lines are the reader's language, but OCR's sentences that name the
+		// workstation, which stay English as every one of their kind does
+		// (tests/web/words.spec.ts).
 		const known: Record<string, string> = {
-			NONE: 'catalogue.ts’ cover line',
-			'THE EPUB HAS NO IMAGE': 'catalogue.ts’ cover line',
 			'NEXT ON THE WORKSTATION · EVERY HALF HOUR': 'ocr/place.ts, names the workstation',
 			'RUNNING ON THE WORKSTATION': 'ocr/place.ts, names the workstation',
 			'WAITING FOR': 'ocr/place.ts, WAITING FOR N SERIES ON THE WORKSTATION',
@@ -649,7 +645,6 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			expect(pt.source).toContain('2 DE 12 LANÇADOS');
 			// Phrases still English, each with its module (doc/I18N.md, "Limits").
 			const known: Record<string, string> = {
-				'FROM YOUR ANILIST LIST': 'catalogue.ts viaLabel',
 				'ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.':
 					'words.ts filesGo, the workstation',
 				'SOURCE 7': 'src/lib/server/move sourceLabel, a source with no name',
