@@ -511,9 +511,9 @@ TypeScript. Each part is checked against the real thing in
     whatever it is asked (`imageOrientation: 'none'` included, in Chromium 153 and
     Firefox 155), so the orientation is taken out of the bytes first (`asStored`).
   - **`stats()`**, each channel's `mean` and `stdev` only
-    (`anime/pictures.ts`). Nothing reaches it in a tab: the frame it measures
-    comes from ffmpeg, which is never asked for one here
-    ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
+    (`anime/pictures.ts`). It runs in a tab on a frame of a kept episode drawn
+    by WebCodecs (`anime/pictures.ts` `drawnFrame`); a stream's frame is never
+    taken there ([`ANIME.md`](ANIME.md), "Episode pictures").
   - **a page's copy** for HIGHLIGHT on a page (`highlights/pages.ts`,
     `pageCopy`): `rotate().png()`, then for a spread each page's upright size
     by `rotate().metadata()` (the picture it decoded is the one drawn next), a

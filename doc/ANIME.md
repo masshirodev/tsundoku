@@ -1915,10 +1915,12 @@ same player.
 | Saying what of a kept file the browser can't play        | no need: a copy plays it      | yes, over the picture                                  | no: nothing is kept there                  |
 
 **What needs ffmpeg is never begun** (`runsFfmpeg` in
-`src/lib/server/edition.ts`, asked by `pictures.ts`, `skip-marks.ts`,
-`sprites.ts` and `streams.ts`). Each of those doors used to ask the source for
-the episode's videos first and find out afterwards: opening a series asked once
-for every episode without a picture, and playing one asked for the next two.
+`src/lib/server/edition.ts`, asked among others by `pictures.ts`,
+`skip-marks.ts`, `sprites.ts`, `streams.ts`, and `highlights/clips.ts`, whose
+`cut` is ffmpeg's on a computer and a copy of the packets elsewhere). Each of
+the first four used to ask the source for the episode's videos first and find
+out afterwards: opening a series asked once for every episode without a
+picture, and playing one asked for the next two.
 An episode that has a file lists it with no height and no audio tracks, which
 ffprobe reads, and with no error; its subtitle tracks are the ones kept beside
 it, read by their names. A tab's kept file has one audio track anyway: an HLS
