@@ -96,13 +96,28 @@ export function sentWord(lists: Lists | null): string {
 		if (item.type !== 'line') continue;
 		if (item.line.sent) return m.series_details_sent({ what: item.line.sent });
 		for (const s of item.line.states) {
-			// Ranobe's lines are written in English by its own module: read from their words.
-			if (s.alert || s.quiet || !/(^|· )SENT /.test(s.r)) continue;
+			// Ranobe's line carries no `sent` (lists.ts copies its words alone), so
+			// its right half is read in the reader's language, and its unit from
+			// what Ranobe says, which `ranobe.ts` draws as it comes (`CH.`, `VOL.`).
+			if (s.alert || s.quiet || !saysSent(s.r)) continue;
 			const unit = /\b(?:CH|EP|VOL)\. [\d.]+/.exec(s.l);
 			if (unit) return m.series_details_sent({ what: unit[0] });
 		}
 	}
 	return '';
+}
+
+/**
+ * Whether a right half says it was sent, in LISTS' own words (`SENT 12 MIN
+ * AGO`, `ENVIADO HÁ 12 MIN`, `… · SENT JUST NOW`): the messages Ranobe's line
+ * is written with (`ranobeLines`), matched in the language they were said in.
+ */
+function saysSent(r: string): boolean {
+	const [head, tail] = m.series_lists_sent_ago({ when: '\u0000' }).split('\u0000');
+	const now = m.series_lists_sent_now();
+	return r
+		.split(' · ')
+		.some((part) => part === now || (part.startsWith(head) && part.endsWith(tail)));
 }
 
 /**

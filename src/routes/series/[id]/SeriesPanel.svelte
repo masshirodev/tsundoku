@@ -101,7 +101,7 @@
 		sourceMark,
 		type DetailsRunning
 	} from './details';
-	import { listsRow, type SheetAt } from './lists';
+	import { listsRow, seasonCellTag, type SheetAt } from './lists';
 	import type { RanobeSeries } from '$lib/server/ranobe-review';
 	import type { PendingFailed, Refusal } from '$lib/server/dupes';
 	import type { SeriesDownloads } from '$lib/server/downloads';
@@ -1858,7 +1858,7 @@
 					{#each show as l (l.number)}
 						<div class="ln" data-season={l.number}>
 							<span class="tg" class:now={l.number === watchingSeason}
-								>{m.series_lists_season_tag({ season: l.number })}</span
+								>{seasonCellTag(l.number)}</span
 							>
 							<span class="tx">
 								<span class="a">{l.source}</span>

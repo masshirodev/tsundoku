@@ -3,6 +3,8 @@ import { formatNumber } from './series.ts';
 import type { Edition } from './start.ts';
 import { copyPlace, keptPlace } from '../web/words.ts';
 import { bytes, dayKey, dayWord, durationWord, foldFinds, monthWord } from '../i18n/format.ts';
+// `say`, since `m` is a match and a minute in this module.
+import { m as say } from '../paraglide/messages.js';
 
 /**
  * Highlights (doc/HIGHLIGHTS.md): the rules the
@@ -575,19 +577,25 @@ export function spreadChoices(group: number[], rtl: boolean, kept: KeptPage[]): 
 	return [
 		{
 			label: `P. ${a + 1}`,
-			where: rtl ? 'RIGHT' : 'LEFT',
+			where: rtl ? say.reader_spread_right() : say.reader_spread_left(),
 			page: a,
 			pageEnd: null,
 			keptId: found(a, null)
 		},
 		{
 			label: `P. ${b + 1}`,
-			where: rtl ? 'LEFT' : 'RIGHT',
+			where: rtl ? say.reader_spread_left() : say.reader_spread_right(),
 			page: b,
 			pageEnd: null,
 			keptId: found(b, null)
 		},
-		{ label: 'BOTH', where: 'AS ONE', page: a, pageEnd: b, keptId: found(a, b) }
+		{
+			label: say.reader_spread_both(),
+			where: say.reader_spread_as_one(),
+			page: a,
+			pageEnd: b,
+			keptId: found(a, b)
+		}
 	];
 }
 
@@ -601,21 +609,27 @@ export function ruleSide(side: 'left' | 'right' | 'center', rtl: boolean): 'left
 	return rtl ? 'right' : 'left';
 }
 
-/** The page sheet's head: HIGHLIGHT · CH. 42 · P. 14, or P. 14–15 for BOTH. */
+/** The page sheet's head: HIGHLIGHT · CH. 42 · P. 14, or P. 14–15 for BOTH, in the reader's language. */
 export function pageSheetHead(entryName: string, k: Pick<KeptPage, 'page' | 'pageEnd'>): string {
 	const p =
 		k.pageEnd === null
 			? `P. ${k.page + 1}`
 			: `P. ${Math.min(k.page, k.pageEnd) + 1}–${Math.max(k.page, k.pageEnd) + 1}`;
-	return ['HIGHLIGHT', entryName.toUpperCase(), p].filter(Boolean).join(' · ');
+	return [say.reader_menu_highlight(), entryName.toUpperCase(), p].filter(Boolean).join(' · ');
 }
 
-/** The page sheet's line: MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB, or where else [on] keeps it. */
+/**
+ * The page sheet's line: MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB, or
+ * where else [on] keeps it. MADE is the reader's language; the place is
+ * words.ts', English as every sentence naming the workstation is, so the line
+ * is half Portuguese in Portuguese (doc/I18N.md, "Limits").
+ */
 export const pageSheetLine = (
 	k: Pick<KeptPage, 'madeAt' | 'bytes'>,
 	now: number,
 	on: Edition = 'self'
-) => `MADE ${dayWord(k.madeAt, now)} · ${copyPlace(on)} · ${sizeWord(k.bytes)}`;
+) =>
+	`${say.reader_hl_made({ day: dayWord(k.madeAt, now) })} · ${copyPlace(on)} · ${sizeWord(k.bytes)}`;
 
 // ---- a passage kept from the text reader -----------------------------------------------
 
@@ -939,13 +953,18 @@ export function wordAround(text: string, at: number, locale?: string): Word | nu
 	return words.find((w) => w.start > pos) ?? words.at(-1) ?? null;
 }
 
-/** The sheet's and the panel's head: HIGHLIGHT · CH. 3 · ¶ 4. */
+/** The sheet's and the panel's head: HIGHLIGHT · CH. 3 · ¶ 4, in the reader's language. */
 export const quoteSheetHead = (entryName: string, q: Pick<TextSpan, 'block'>) =>
-	['HIGHLIGHT', entryName.toUpperCase(), `¶ ${q.block + 1}`].filter(Boolean).join(' · ');
+	[say.reader_menu_highlight(), entryName.toUpperCase(), `¶ ${q.block + 1}`]
+		.filter(Boolean)
+		.join(' · ');
 
-/** The sheet's line: MADE 2 NOV · KEPT ON THE WORKSTATION, or where else [on] keeps it. */
+/**
+ * The sheet's line: MADE 2 NOV · KEPT ON THE WORKSTATION, or where else [on]
+ * keeps it; MADE in the reader's language, the place last and words.ts'.
+ */
 export const quoteSheetLine = (madeAt: number, now: number, on: Edition = 'self') =>
-	`MADE ${dayWord(madeAt, now)} · ${keptPlace(on)}`;
+	`${say.reader_hl_made({ day: dayWord(madeAt, now) })} · ${keptPlace(on)}`;
 
 /** How long the end handle waits at the page's end before the page turns. */
 export const HOLD_TURN_MS = 600;

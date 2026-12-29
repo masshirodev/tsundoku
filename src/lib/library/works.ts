@@ -10,6 +10,7 @@
 import { m } from '../paraglide/messages.js';
 import { sharedStart, titleWords } from './books.ts';
 import { dateWords, num } from '../i18n/format.ts';
+import { kindName } from '../i18n/kinds.ts';
 import { kindFacts } from './kinds.ts';
 import { count, kindLabel, unitLabel } from './labels.ts';
 import type { Direction } from './series.ts';
@@ -298,7 +299,7 @@ export const PART_NONE: WorkFoot = { segments: [], label: null, upNext: false };
  * as the Work's (doc/WORKS.md, "A Work's rating and FAV").
  */
 export const partWords = (n: number, of: number, partial = false): string =>
-	partial ? `PART ${n}` : `PART ${n} OF ${of}`;
+	partial ? m.works_part_n({ n: num(n) }) : m.works_part_n_of({ n: num(n), of: num(of) });
 
 export function workFoot(parts: WorkPart[], partial = false): WorkFoot {
 	const ordered = inOrder(parts);
@@ -419,13 +420,25 @@ export function workKinds(parts: WorkPart[]): string {
 	return `WORK · ${kinds.join(' + ')}`;
 }
 
-/** WATCH for an episode, READ for a page. */
-export const kindVerb = (kind: Kind) => (kindFacts(kind).medium === 'video' ? 'WATCH' : 'READ');
+/**
+ * WATCH for an episode, READ for a page: the English identity, which `workVerb`
+ * answers and the Work screen's run rows still draw (that screen is English).
+ */
+const verbOf = (kind: Kind) => (kindFacts(kind).medium === 'video' ? 'WATCH' : 'READ');
+
+/**
+ * The verb in the reader's language, for the sentences that take one
+ * (`reader_end_play`, `reader_end_verb_online`, `player_screen_next_in_work`):
+ * their Portuguese reads `LER`, `ASSISTIR` there, so the word comes from here
+ * and never from `verbOf`.
+ */
+export const kindVerb = (kind: Kind): string =>
+	verbOf(kind) === 'WATCH' ? m.works_verb_watch() : m.works_verb_read();
 
 /** What CONTINUE does with the part it opens: WATCH, READ, or null once the run is read. */
 export function workVerb(parts: WorkPart[]): 'READ' | 'WATCH' | null {
 	const current = continuePart(parts);
-	return current ? kindVerb(current.kind) : null;
+	return current ? verbOf(current.kind) : null;
 }
 
 /** What a run row's status column says: the ink, and the quieter line under it. */
@@ -460,7 +473,7 @@ export function runStatus(
 	const state = partState(p);
 	if (state === 'read-through' || state === 'caught-up')
 		return {
-			ink: state === 'caught-up' ? 'CAUGHT UP ✓' : `${kindVerb(p.kind)} ✓`,
+			ink: state === 'caught-up' ? 'CAUGHT UP ✓' : `${verbOf(p.kind)} ✓`,
 			sub: p.finishedAt ? `FINISHED ${monthOf(opts)(p.finishedAt)}` : ''
 		};
 	if (state === 'not-started')
@@ -517,10 +530,10 @@ export function workHeld(parts: WorkPart[]): string {
  * SCROLLS, never a manga's R→L.
  */
 export function directionWord(direction: Direction): string {
-	if (direction === 'vertical' || direction === 'scroll') return 'SCROLLS';
-	if (direction === 'rtl') return 'R→L';
-	if (direction === 'ltr') return 'L→R';
-	return 'PAGED';
+	if (direction === 'vertical' || direction === 'scroll') return m.works_reads_scrolls();
+	if (direction === 'rtl') return m.works_reads_rtl();
+	if (direction === 'ltr') return m.works_reads_ltr();
+	return m.works_reads_paged();
 }
 
 /**
@@ -531,24 +544,35 @@ export function directionWord(direction: Direction): string {
  * It comes from `unitLabel`, the accent's own word, so one part never says two:
  * a novel's part reads "NOVEL · 12 VOLUMES" above "▶ READ · VOL. 1".
  */
-const PLURAL_UNIT: Record<ReturnType<typeof unitLabel>, string> = {
-	EP: 'EPISODES',
-	VOL: 'VOLUMES',
-	CH: 'CHAPTERS'
+const UNITS: Record<string, (n: number) => string> = {
+	EP: (n) => m.works_n_episodes({ count: n, n: num(n) }),
+	VOL: (n) => m.works_n_volumes({ count: n, n: num(n) }),
+	CH: (n) => m.works_n_chapters({ count: n, n: num(n) })
 };
 
+/**
+ * A film has no unit (`unitLabel` is empty): its line leaves the count out, as
+ * the sheet's meta does, and its one entry is downloaded or not, so its words are
+ * the film's own (`BAIXADO`, where a count of chapters says `TODOS BAIXADOS`).
+ */
 export function workPartMeta(
 	p: { kind: Kind; entries: number; downloaded: number },
 	direction: Direction
 ): string {
-	const unit = PLURAL_UNIT[unitLabel(p.kind)];
-	const downloaded =
-		p.entries > 0 && p.downloaded >= p.entries
-			? 'ALL DOWNLOADED'
+	const unit = UNITS[unitLabel(p.kind)];
+	const all = p.entries > 0 && p.downloaded >= p.entries;
+	const downloaded = !unit
+		? all
+			? m.works_film_downloaded()
+			: m.works_film_not_downloaded()
+		: all
+			? m.reader_end_all_downloaded()
 			: p.downloaded > 0
-				? `${count(p.downloaded)} OF ${count(p.entries)} DOWNLOADED`
-				: 'NOT DOWNLOADED';
-	return `${kindLabel(p.kind)} · ${count(p.entries)} ${unit} · ${downloaded} · ${directionWord(direction)}`;
+				? m.reader_end_some_downloaded({ done: num(p.downloaded), of: num(p.entries) })
+				: m.works_part_none_downloaded();
+	return [kindName(p.kind), unit?.(p.entries), downloaded, directionWord(direction)]
+		.filter(Boolean)
+		.join(' · ');
 }
 
 /** The words beside the end page's next part that depend on what it is. */
@@ -569,22 +593,28 @@ export type NextPartWords = {
  * with the unit added to DOWNLOAD FIRST 10 so every kind
  * says what ten of.
  */
-const STREAMED: Record<ReturnType<typeof kindFacts>['medium'], string> = {
-	pages: 'STREAMED PAGES',
-	text: 'STREAMED TEXT',
-	video: 'STREAMED VIDEO'
+const STREAMED: Record<ReturnType<typeof kindFacts>['medium'], () => string> = {
+	pages: () => m.works_streamed_pages(),
+	text: () => m.works_streamed_text(),
+	video: () => m.works_streamed_video()
+};
+
+const FIRST_TEN: Record<string, () => string> = {
+	EP: () => m.works_download_first_episodes({ n: num(10) }),
+	VOL: () => m.works_download_first_volumes({ n: num(10) }),
+	CH: () => m.works_download_first_chapters({ n: num(10) })
 };
 
 export function nextPartWords(kind: Kind): NextPartWords {
 	const medium = kindFacts(kind).medium;
-	const plays = medium === 'video' ? 'STREAMS' : 'READS ONLINE';
 	return {
-		online: (source) => `${plays} FROM ${source.toUpperCase()}`,
-		streamed: STREAMED[medium],
+		online: (source) =>
+			medium === 'video'
+				? m.works_streams_from({ source: source.toUpperCase() })
+				: m.works_reads_online_from({ source: source.toUpperCase() }),
+		streamed: STREAMED[medium](),
 		// A film has no unit and no list: there are no "first ten" to download.
-		downloadFirst: unitLabel(kind)
-			? `DOWNLOAD FIRST 10 ${PLURAL_UNIT[unitLabel(kind)]}`
-			: 'DOWNLOAD IT'
+		downloadFirst: FIRST_TEN[unitLabel(kind)]?.() ?? m.works_download_film()
 	};
 }
 

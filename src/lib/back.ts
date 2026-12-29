@@ -14,6 +14,7 @@
 
 import { goto } from '$app/navigation';
 import type { ActionResult, NavigationType, SubmitFunction } from '@sveltejs/kit';
+import { m } from './paraglide/messages.js';
 
 const KEY = 'tsundoku.history';
 const INDEX = 'sveltekit:history';
@@ -257,15 +258,24 @@ export function returnLink(a: HTMLAnchorElement) {
  * here: two screens opening each other for good.
  *
  * Its words follow `backWords`: a `[data-back-word]` inside it says `BACK`,
- * and its `aria-label` says `Back`, while the step lands on a screen other
- * than the one it names. `word` and `label` are the names, when they change
- * with the page; left out, they are the link's own as the server drew them.
- * `back` is the other-screen word on a translated screen (HELP, GET
- * STARTED), `BACK` when left out; the `aria-label`'s `Back` has no such
- * option, since no translated ← carries a label.
+ * and its `aria-label` says `Back` (`backLabel`), while the step lands on a
+ * screen other than the one it names. `word` and `label` are the names, when
+ * they change with the page; left out, they are the link's own as the server
+ * drew them. `back` is the other-screen word on a translated screen (HELP,
+ * GET STARTED), `BACK` when left out. The `aria-label`'s word has no option:
+ * every labelled ← already carries its name as a message, so its other-screen
+ * word is the reader's language too, said each time the link decides.
  * The link keeps the width its name gave it, so the bar does not move.
  */
 export type BackNames = { word?: string; label?: string; back?: string };
+
+/**
+ * A labelled ←'s `aria-label`: `Back` (`Voltar`) while the step lands on
+ * another screen, its own name while it lands on the one it names. Said when
+ * asked, never at import, so it follows the language of the moment.
+ */
+export const backLabel = (now: 'named' | 'back', label: string): string =>
+	now === 'back' ? m.name_back_label() : label;
 
 export function backLink(a: HTMLAnchorElement, names: BackNames = {}) {
 	const span = () => a.querySelector<HTMLElement>('[data-back-word]');
@@ -282,7 +292,7 @@ export function backLink(a: HTMLAnchorElement, names: BackNames = {}) {
 		}
 		if (now === 'named') a.style.minWidth = '';
 		if (s && word !== null) s.textContent = now === 'back' ? back : word;
-		if (label !== null) a.setAttribute('aria-label', now === 'back' ? 'Back' : label);
+		if (label !== null) a.setAttribute('aria-label', backLabel(now, label));
 		shown = now;
 	};
 	const click = (e: MouseEvent) => {

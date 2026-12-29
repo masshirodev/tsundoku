@@ -4,6 +4,7 @@
  * comes from now, so the choice is an informed one.
  */
 import { AUTOMATIC, coverFrom, type CoverChoice } from './cover-pick.ts';
+import { m } from '../paraglide/messages.js';
 
 /** What the pressed page can become: a single doujin is one tile; a book in a series is two; a chapter is the series'. */
 export type MenuKind = 'single' | 'book' | 'series';
@@ -25,19 +26,23 @@ export type SeriesCover = {
 	automatic: Automatic;
 };
 
-/** A kept picture, in the menu's words. */
+/**
+ * A kept picture, in the menu's words and the reader's language: a phrase a
+ * case, since Portuguese builds the possessive the other way round (A CAPA
+ * DE MIHON). A name is data.
+ */
 export function pictureWords(from: string): string {
 	const f = coverFrom(from);
 	const name = f?.name.toUpperCase() ?? '';
-	if (f?.what === 'mine') return 'A PICTURE OF YOURS';
-	if (f?.what === 'web') return `A PICTURE FROM ${name}`;
-	if (f?.what === 'source') return name ? `${name}’S COVER` : 'THE SOURCE’S COVER';
-	if (f?.what === 'link') return `${name}’S COVER`;
-	if (f?.what === 'files') return name ? `${name}’S OWN COVER` : 'THE FILES’ COVER';
-	if (f?.what === 'epub') return name ? `${name}’S EPUB` : 'THE EPUB’S COVER';
-	if (f?.what === 'first') return name ? `${name} · P. 1` : 'P. 1';
-	if (f?.what === 'frame') return `A FRAME OF ${name}`;
-	return 'A PICTURE';
+	if (f?.what === 'mine') return m.cover_w_mine();
+	if (f?.what === 'web') return m.cover_w_web({ host: name });
+	if (f?.what === 'source') return name ? m.cover_w_of({ name }) : m.cover_w_source();
+	if (f?.what === 'link') return m.cover_w_of({ name });
+	if (f?.what === 'files') return name ? m.cover_menu_own({ name }) : m.cover_w_files();
+	if (f?.what === 'epub') return name ? m.cover_w_epub({ name }) : m.cover_w_epub_only();
+	if (f?.what === 'first') return name ? m.cover_w_page({ entry: name, page: '1' }) : pageName(0);
+	if (f?.what === 'frame') return m.cover_w_frame({ entry: name });
+	return m.cover_w_picture();
 }
 
 export type MenuRow = {
@@ -48,48 +53,56 @@ export type MenuRow = {
 	isThis: boolean;
 	/** "NOW P. 1 · AUTOMATIC", or, when it's this page, "AUTOMATIC WOULD BE P. 1". */
 	line: string;
+	/** What `line` names, without its NOW or AUTOMATIC WOULD BE: the band's WAS reads it. */
+	was: string;
 	/** The button: SET AS BOOK COVER, or BACK TO AUTOMATIC. */
 	action: string;
 };
 
 const pageName = (page: number) => `P. ${page + 1}`;
 
+const chosen = (what: string) => m.cover_menu_chosen({ what });
+
 export const bookNow = (b: BookCover) =>
 	b.own?.picture
-		? `${pictureWords(b.own.from)} · CHOSEN`
+		? chosen(pictureWords(b.own.from))
 		: b.coverPage !== null
-			? `${pageName(b.coverPage)} · CHOSEN`
-			: b.hasFile
-				? 'FROM THE FILES · AUTOMATIC'
-				: 'P. 1 · AUTOMATIC';
-export const bookAutomatic = (b: BookCover) => (b.hasFile ? 'THE FILES’ COVER' : 'P. 1');
+			? chosen(pageName(b.coverPage))
+			: m.cover_menu_automatic({ what: b.hasFile ? m.catalogue_cover_files() : pageName(0) });
+export const bookAutomatic = (b: BookCover) => (b.hasFile ? m.cover_w_files() : pageName(0));
 
-const AUTO: Record<Automatic, string> = {
-	book: 'THE FIRST BOOK’S COVER',
-	file: 'THE FILES’ COVER',
-	url: 'THE SOURCE SITE’S',
-	link: 'THE ANILIST LINK’S',
-	page: 'P. 1',
-	none: 'NO COVER'
+/** What automatic would give, in the reader's language: functions, said when drawn. */
+const AUTO: Record<Automatic, () => string> = {
+	book: m.cover_menu_first_book_cover,
+	file: m.cover_w_files,
+	url: m.cover_menu_site,
+	link: m.cover_menu_link,
+	page: () => pageName(0),
+	none: m.cover_w_none
 };
-const AUTO_NOW: Record<Automatic, string> = {
-	book: 'FROM THE FIRST BOOK',
-	file: 'FROM THE FILES',
-	url: 'FROM THE SOURCE SITE',
-	link: 'FROM THE ANILIST LINK',
-	page: 'P. 1 · AUTOMATIC',
-	none: 'NONE YET'
+/** Where the cover comes from now, with no page chosen. */
+const AUTO_NOW: Record<Automatic, () => string> = {
+	book: m.cover_menu_from_first_book,
+	file: m.catalogue_cover_files,
+	url: m.cover_menu_from_site,
+	link: m.catalogue_cover_anilist_link,
+	page: () => m.cover_menu_automatic({ what: pageName(0) }),
+	none: m.cover_menu_none_yet
 };
 
 /** A chosen series cover names its chapter when it isn't the one pressed in. */
 export function seriesNow(s: SeriesCover, entry: number, labelOf: (id: number) => string): string {
 	const c = s.chosen;
-	if (c?.picture) return `${pictureWords(c.from ?? '')} · CHOSEN`;
-	if (!c || c.entry === null || c.page === null) return AUTO_NOW[s.automatic];
+	if (c?.picture) return chosen(pictureWords(c.from ?? ''));
+	if (!c || c.entry === null || c.page === null) return AUTO_NOW[s.automatic]();
 	const where = c.entry === entry ? '' : `${labelOf(c.entry).toUpperCase()} · `;
-	return `${where}${pageName(c.page)} · CHOSEN`;
+	return chosen(`${where}${pageName(c.page)}`);
 }
-export const seriesAutomatic = (s: SeriesCover) => AUTO[s.automatic];
+export const seriesAutomatic = (s: SeriesCover) => AUTO[s.automatic]();
+
+/** A row's line from what it names: NOW …, or AUTOMATIC WOULD BE … on this page. */
+const lineOf = (isThis: boolean, was: string) =>
+	isThis ? m.cover_menu_would_be({ what: was }) : m.edit_cover_now({ what: was });
 
 /** The rows for page `page` (0-based) of entry `entry`. */
 export function menuRows(o: {
@@ -105,35 +118,51 @@ export function menuRows(o: {
 		!o.series.chosen?.picture &&
 		o.series.chosen?.entry === o.entry &&
 		o.series.chosen.page === o.page;
-	const book = (): MenuRow => ({
-		target: 'book',
-		label: 'BOOK',
-		isThis: bookIsThis,
-		line: bookIsThis ? `AUTOMATIC WOULD BE ${bookAutomatic(o.book)}` : `NOW ${bookNow(o.book)}`,
-		action: bookIsThis ? 'BACK TO AUTOMATIC' : 'SET AS BOOK COVER'
+	const row = (
+		target: Target,
+		label: string,
+		isThis: boolean,
+		was: string,
+		set: string
+	): MenuRow => ({
+		target,
+		label,
+		isThis,
+		line: lineOf(isThis, was),
+		was,
+		action: isThis ? m.cover_back_auto() : set
 	});
-	const series = (): MenuRow => ({
-		target: 'series',
-		label: 'SERIES',
-		isThis: seriesIsThis,
-		line: seriesIsThis
-			? `AUTOMATIC WOULD BE ${seriesAutomatic(o.series)}`
-			: `NOW ${seriesNow(o.series, o.entry, o.labelOf)}`,
-		action: seriesIsThis ? 'BACK TO AUTOMATIC' : 'SET AS SERIES COVER'
-	});
+	const book = () =>
+		row(
+			'book',
+			m.cover_book(),
+			bookIsThis,
+			bookIsThis ? bookAutomatic(o.book) : bookNow(o.book),
+			m.cover_menu_set_book()
+		);
+	const series = () =>
+		row(
+			'series',
+			m.cover_menu_series(),
+			seriesIsThis,
+			seriesIsThis ? seriesAutomatic(o.series) : seriesNow(o.series, o.entry, o.labelOf),
+			m.cover_menu_set_series()
+		);
 	if (o.kind === 'series') return [series()];
 	if (o.kind === 'book') return [book(), series()];
 	// A single doujin: the book and its series are one tile, one row.
 	return [
-		{
-			target: 'cover',
-			label: 'COVER',
-			isThis: seriesIsThis,
-			line: seriesIsThis
-				? `AUTOMATIC WOULD BE ${bookAutomatic(o.book)}`
-				: `NOW ${o.series.chosen ? seriesNow(o.series, o.entry, o.labelOf) : bookNow(o.book)}`,
-			action: seriesIsThis ? 'BACK TO AUTOMATIC' : 'SET AS COVER'
-		}
+		row(
+			'cover',
+			m.series_pages_cover(),
+			seriesIsThis,
+			seriesIsThis
+				? bookAutomatic(o.book)
+				: o.series.chosen
+					? seriesNow(o.series, o.entry, o.labelOf)
+					: bookNow(o.book),
+			m.cover_menu_set_cover()
+		)
 	];
 }
 
@@ -144,14 +173,18 @@ export function bandFor(
 	title: string
 ): { title: string; detail: string } {
 	const what =
-		row.target === 'book' ? 'BOOK COVER' : row.target === 'series' ? 'SERIES COVER' : 'COVER';
-	const was = row.line.replace(/^NOW /, '').replace(' · ', ', ');
+		row.target === 'book'
+			? m.cover_menu_band_book()
+			: row.target === 'series'
+				? m.cover_menu_band_series()
+				: m.series_pages_cover();
+	const said = (was: string) => m.cover_menu_band_was({ title: title.toUpperCase(), was });
 	if (row.isThis)
 		return {
-			title: `${what} · AUTOMATIC, ${row.line.replace(/^AUTOMATIC WOULD BE /, '')}`,
-			detail: `${title.toUpperCase()} · WAS ${pageName(page)}`
+			title: m.cover_menu_band_automatic({ what, automatic: row.was }),
+			detail: said(pageName(page))
 		};
-	return { title: `${what} · ${pageName(page)}`, detail: `${title.toUpperCase()} · WAS ${was}` };
+	return { title: `${what} · ${pageName(page)}`, detail: said(row.was.replace(' · ', ', ')) };
 }
 
 /**

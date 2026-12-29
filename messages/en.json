@@ -9070,5 +9070,308 @@
 	"player_part_cell_settings": "Playback settings",
 	"player_part_cell_subs": "{track} subtitles",
 	"player_part_cell_subs_burned": "subtitles in the picture",
-	"player_part_cell_subs_off": "subtitles off"
+	"player_part_cell_subs_off": "subtitles off",
+	"series_lib_continue": "CONTINUE",
+	"series_lib_start": "START",
+	"series_lib_read_from": "READ FROM P. {page}",
+	"series_lib_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} BOOK", "countPlural=*": "{n} BOOKS" }
+		}
+	],
+	"series_lib_time_left": "{time} LEFT",
+	"series_lib_streams": "STREAMS",
+	"series_lib_play": "PLAY",
+	"series_lib_time_of": "{at} OF {length}",
+	"series_lib_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} FOLDER", "countPlural=*": "{n} FOLDERS" }
+		}
+	],
+	"series_lib_downloaded_of": "{n} OF {of} DOWNLOADED",
+	"series_lib_kept_from": "{n} FROM {sources}",
+	"ocr_not_detected": "NOT DETECTED AS {language}",
+	"ocr_makes_ready": "OCR MAKES THE PAGES LOOKUP-READY",
+	"ocr_chapters_of": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input total",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} OF {total} CHAPTERS",
+				"countPlural=*": "{n} OF {total} CHAPTERS"
+			}
+		}
+	],
+	"ocr_no_chapters": "NO CHAPTERS DOWNLOADED",
+	"ocr_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DIDN'T READ · TRIED AGAIN IN A WEEK",
+				"countPlural=*": "{n} DIDN'T READ · TRIED AGAIN IN A WEEK"
+			}
+		}
+	],
+	"ocr_next": "{chapter} NEXT",
+	"series_lib_doujin_series": "DOUJIN SERIES",
+	"series_lib_web_novel": "WEB NOVEL",
+	"series_lib_status_hiatus": "HIATUS",
+	"series_lib_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} CHAPTER", "countPlural=*": "{n} CHAPTERS" }
+		}
+	],
+	"series_lib_n_read": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} READ", "countPlural=*": "{n} READ" }
+		}
+	],
+	"catalogue_cover_source_dead": "ITS SOURCE’S COVER IS DEAD",
+	"catalogue_cover_mihon_dead": "MIHON’S COVER URL IS DEAD",
+	"catalogue_cover_nothing_downloaded": "NOTHING DOWNLOADED",
+	"catalogue_cover_epub_no_image": "THE EPUB HAS NO IMAGE",
+	"catalogue_cover_before_link": "COMES BEFORE THE LINK’S",
+	"catalogue_cover_tmdb_link": "FROM THE TMDB LINK",
+	"catalogue_cover_anilist_link": "FROM THE ANILIST LINK",
+	"catalogue_cover_chosen": "CHOSEN BY HAND",
+	"catalogue_cover_first_book": "ITS FIRST BOOK’S",
+	"catalogue_cover_edition": "THE OPENING EDITION’S",
+	"catalogue_cover_files": "FROM THE FILES",
+	"catalogue_cover_epub": "THE EPUB’S OWN",
+	"catalogue_cover_source": "FROM THE SOURCE’S COVER",
+	"catalogue_cover_mihon_url": "FROM MIHON’S COVER URL",
+	"catalogue_cover_page_of": "FIRST PAGE OF {of}",
+	"catalogue_cover_first_page": "FIRST PAGE OF THE FIRST CHAPTER",
+	"catalogue_cover_link_failed": "THE LINK’S COVER DIDN’T LOAD",
+	"catalogue_cover_kept": "KEPT UNTIL ITS SOURCE IS ASKED",
+	"catalogue_cover_none": "NONE",
+	"catalogue_via_mihon": "FROM MIHON’S MAL TRACKER",
+	"catalogue_via_list": "FROM YOUR ANILIST LIST",
+	"catalogue_via_exact": "THE SAME TITLE ON ANILIST",
+	"catalogue_via_review": "CHOSEN IN THE REVIEW",
+	"catalogue_via_relations": "FROM ANILIST’S RELATIONS",
+	"catalogue_via_pasted": "PASTED",
+	"tracking_status_reading": "READING",
+	"tracking_status_watching": "WATCHING",
+	"tracking_status_planning": "PLANNING",
+	"tracking_status_on_hold": "ON HOLD",
+	"tracking_status_completed": "COMPLETED",
+	"tracking_status_dropped": "DROPPED",
+	"series_kind_refused_episodes": "ONE ENTRY · THIS HAS {n}",
+	"series_kind_refused_grouped": "{n} SEASONS GROUPED · UNGROUP FIRST",
+	"series_kind_refused_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A SEASON HAS A FOLDER OF ITS OWN",
+				"countPlural=*": "{n} SEASONS HAVE FOLDERS OF ITS OWN"
+			}
+		}
+	],
+	"series_kind_change_film_episode": "THE FILM BECOMES EPISODE 1 OF A LIST",
+	"series_kind_change_episode_film": "THE EPISODE BECOMES THE FILM",
+	"series_kind_change_collection": "ITS COLLECTION GOES",
+	"series_kind_change_tmdb_movie": "TMDB IS ASKED AGAIN, AS A MOVIE",
+	"series_kind_change_tmdb_show": "TMDB IS ASKED AGAIN, AS A SHOW, AND ASKS YOU BEFORE IT LINKS",
+	"series_kind_change_anilist_links": "LOSES ITS ANILIST LINKS, ONE FOR EACH OF {n} SEASONS",
+	"series_kind_change_anilist_link": "LOSES ITS ANILIST LINK",
+	"series_kind_change_lists_keep": "ANILIST AND MAL KEEP WHAT THEY HAVE, AND NOTHING MORE IS SENT TO THEM",
+	"series_kind_change_ranobe_link": "LOSES ITS RANOBE LINK",
+	"series_kind_change_tmdb_link": "LOSES ITS TMDB LINK",
+	"series_kind_change_no_key": "{name} HAS NO KEY HERE, SO IT HAS NO LINK YET",
+	"series_kind_change_asked": "{name} IS ASKED BY ITS TITLE, AND ASKS YOU BEFORE IT LINKS",
+	"series_kind_stays_progress": "PROGRESS",
+	"series_kind_stays_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} EPISODE WATCHED", "countPlural=*": "{n} EPISODES WATCHED" }
+		}
+	],
+	"series_kind_stays_rating": "RATING AND FAV",
+	"series_kind_stays_names": "ITS NAMES",
+	"series_kind_stays_shelves": "SHELVES AND TAGS",
+	"series_kind_stays_work": "THE WORK IT IS IN",
+	"series_kind_stays_marks": "SKIP MARKS AND PICTURES",
+	"series_around_n_ep": "{n} EP",
+	"series_around_from": "FROM {day}",
+	"series_around_of_in_library": "{n} of {total} in the library",
+	"series_around_tmdb_lists_missing": "TMDB LISTS {n} · {seasons} NOT IN THE LIBRARY",
+	"series_around_tmdb_lists_all": "TMDB LISTS {n} · ALL IN THE LIBRARY",
+	"series_around_season_out": "SEASON {season} IS OUT · NOT IN YOUR LIBRARY",
+	"series_around_no_series": "NO SERIES HOLDS IT",
+	"series_around_this_film": "THIS FILM",
+	"series_around_part": "PART {n}",
+	"series_around_parts": "PARTS {from} – {to}",
+	"series_around_part_of": "PART {n} OF {total}",
+	"series_around_in_library_not_work": "IN THE LIBRARY · NOT IN THE WORK",
+	"series_around_all_in_work": "ALL {n} IN THE WORK",
+	"series_around_n_in_work": "{n} IN THE WORK",
+	"series_around_n_in_library": "{n} IN LIBRARY",
+	"series_around_n_not": "{n} NOT",
+	"series_around_n_of_in_library": "{n} OF {total} IN THE LIBRARY",
+	"series_around_not_a_work": "NOT A WORK",
+	"series_around_next_season": "NEXT SEASON",
+	"series_around_announced": "ANNOUNCED",
+	"series_around_airing": "AIRING",
+	"series_around_extras": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "+ {n} EXTRA", "countPlural=*": "+ {n} EXTRAS" }
+		}
+	],
+	"series_forms_n_vol": "{n} VOL.",
+	"series_anime_downloaded": "DOWNLOADED",
+	"series_anime_n_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} WATCHED", "countPlural=*": "{n} WATCHED" }
+		}
+	],
+	"series_anime_n_here": "{n} HERE",
+	"series_anime_here_of": "{tag} · {n} of {total} here",
+	"series_anime_tags_stream": [
+		{
+			"declarations": ["input count", "input tags", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{tags} STREAMS · NOTHING DOWNLOADED",
+				"countPlural=*": "{tags} STREAM · NOTHING DOWNLOADED"
+			}
+		}
+	],
+	"series_anime_all_tag": "ALL",
+	"series_anime_confirm_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DOWNLOAD {n} EPISODE?",
+				"countPlural=*": "DOWNLOAD {n} EPISODES?"
+			}
+		}
+	],
+	"series_anime_confirm_span": "{span} · EVERY EPISODE WITH NO FILE",
+	"series_anime_confirm_about": "ABOUT {each} AN EPISODE · {total} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT",
+	"series_anime_confirm_asking": "THE SIZE IS ASKED OF THE SOURCE…",
+	"series_anime_confirm_to": "TO {folder}",
+	"series_anime_confirm_minutes": "AN EPISODE TAKES MINUTES",
+	"series_anime_confirm_behind": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "BEHIND {n} OTHER IN THE QUEUE",
+				"countPlural=*": "BEHIND {n} OTHERS IN THE QUEUE"
+			}
+		}
+	],
+	"cover_menu_own": "{name}’S OWN COVER",
+	"cover_menu_chosen": "{what} · CHOSEN",
+	"cover_menu_automatic": "{what} · AUTOMATIC",
+	"cover_menu_first_book_cover": "THE FIRST BOOK’S COVER",
+	"cover_menu_site": "THE SOURCE SITE’S",
+	"cover_menu_link": "THE ANILIST LINK’S",
+	"cover_menu_from_first_book": "FROM THE FIRST BOOK",
+	"cover_menu_from_site": "FROM THE SOURCE SITE",
+	"cover_menu_none_yet": "NONE YET",
+	"cover_menu_series": "SERIES",
+	"cover_menu_would_be": "AUTOMATIC WOULD BE {what}",
+	"cover_menu_set_book": "SET AS BOOK COVER",
+	"cover_menu_set_series": "SET AS SERIES COVER",
+	"cover_menu_set_cover": "SET AS COVER",
+	"cover_menu_band_book": "BOOK COVER",
+	"cover_menu_band_series": "SERIES COVER",
+	"cover_menu_band_automatic": "{what} · AUTOMATIC, {automatic}",
+	"cover_menu_band_was": "{title} · WAS {was}",
+	"reader_hl_made": "MADE {day}",
+	"works_verb_read": "READ",
+	"works_verb_watch": "WATCH",
+	"works_part_n": "PART {n}",
+	"works_part_n_of": "PART {n} OF {of}",
+	"works_reads_scrolls": "SCROLLS",
+	"works_reads_rtl": "R→L",
+	"works_reads_ltr": "L→R",
+	"works_reads_paged": "PAGED",
+	"works_n_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} CHAPTER", "countPlural=*": "{n} CHAPTERS" }
+		}
+	],
+	"works_n_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} VOLUME", "countPlural=*": "{n} VOLUMES" }
+		}
+	],
+	"works_n_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} EPISODE", "countPlural=*": "{n} EPISODES" }
+		}
+	],
+	"works_part_none_downloaded": "NOT DOWNLOADED",
+	"works_film_downloaded": "ALL DOWNLOADED",
+	"works_film_not_downloaded": "NOT DOWNLOADED",
+	"works_streams_from": "STREAMS FROM {source}",
+	"works_reads_online_from": "READS ONLINE FROM {source}",
+	"works_streamed_pages": "STREAMED PAGES",
+	"works_streamed_text": "STREAMED TEXT",
+	"works_streamed_video": "STREAMED VIDEO",
+	"works_download_first_chapters": "DOWNLOAD FIRST {n} CHAPTERS",
+	"works_download_first_volumes": "DOWNLOAD FIRST {n} VOLUMES",
+	"works_download_first_episodes": "DOWNLOAD FIRST {n} EPISODES",
+	"works_download_film": "DOWNLOAD IT",
+	"waiting_engine_not_answering": "NOT ANSWERING · {where}",
+	"waiting_engine_tab": "THE EXTENSION ENGINE IN THIS TAB",
+	"ranobe_line_hidden": "NOTHING SENT · HIDDEN SERIES STAY OFF RANOBE",
+	"ranobe_line_suggested": "RANOBE · SUGGESTED, WAITING FOR YOUR REVIEW",
+	"ranobe_nothing_sent_yet": "NOTHING SENT YET",
+	"ranobe_line_linked_after": "LINKED IN THE PASS AFTER YOU APPROVE IT ON RANOBE",
+	"ranobe_reads_stay": "NOTHING SENT · READS STAY HERE",
+	"ranobe_waiting_chapter_count": "RANOBE · WAITING ON ITS CHAPTER COUNT",
+	"ranobe_waiting_episode_count": "RANOBE · WAITING ON ITS EPISODE COUNT",
+	"ranobe_no_count_chapters": "RANOBE DOESN’T COUNT THIS WORK’S CHAPTERS YET · READS GO ONCE IT DOES",
+	"ranobe_no_count_episodes": "RANOBE DOESN’T COUNT THIS WORK’S EPISODES YET · READS GO ONCE IT DOES",
+	"ranobe_waiting_edition": "RANOBE · WAITING ON AN EDITION",
+	"ranobe_no_edition_next": "NO {lang} EDITION ON RANOBE · ONE IS SUGGESTED IN THE NEXT PASS",
+	"ranobe_no_edition_refused": "NO {lang} EDITION ON RANOBE · THE ONE SUGGESTED WAS REFUSED",
+	"ranobe_new_token_settings": "A NEW TOKEN IN {settings} › {catalogues}, THEN TRY AGAIN",
+	"ranobe_new_token_env": "A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN",
+	"ranobe_work_has_no": "THE WORK HAS NO {unit} · TRIED AGAIN WITH THE NEXT SEND",
+	"ranobe_edition_has_no": "THE EDITION HAS NO {unit} · TRIED AGAIN WITH THE NEXT SEND",
+	"ranobe_last_said": "{said} · AS RANOBE LAST SAID",
+	"ranobe_nothing_yet": "NOTHING ON RANOBE YET",
+	"ranobe_unit_not_sent": "RANOBE · {unit} NOT SENT",
+	"ranobe_on_your_library": "ON YOUR LIBRARY",
+	"ranobe_added_first_read": "ADDED ON THE FIRST READ",
+	"ranobe_not_in_library_yet": "RANOBE · NOT IN YOUR LIBRARY YET",
+	"ranobe_half_read": "{unit} · {read} OF {of} CHAPTERS READ HERE",
+	"ranobe_half_sent_once": "SENT ONCE ALL {of} ARE",
+	"name_back_label": "Back",
+	"reader_spread_right": "RIGHT",
+	"reader_spread_left": "LEFT",
+	"reader_spread_both": "BOTH",
+	"reader_spread_as_one": "AS ONE"
 }

@@ -3,7 +3,9 @@ import type { Kind, Rating, SeriesCard } from './types.ts';
 import { kindFacts, kindLayout } from './kinds.ts';
 import { baseToEdition } from './editions.ts';
 import type { PageRow } from './dupes.ts';
-import { bytes as sizeOf } from '../i18n/format.ts';
+import { bytes as sizeOf, num } from '../i18n/format.ts';
+import { kindName, unitWord } from '../i18n/kinds.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * The series screen's rules, as pure functions. Everything the screen derives
@@ -193,7 +195,9 @@ export function entryStatus(e: SeriesEntry, state: EntryState, kind: Kind, short
 export function entryTitle(e: SeriesEntry, kind: Kind): string {
 	const n = formatNumber(e.number);
 	if (kindFacts(kind).medium === 'text') return e.title ? `${n} — ${e.title}` : e.label;
-	return e.title ? `Chapter ${n} - ${e.title}` : `Chapter ${n}`;
+	// The reader's own word for it (`spelledOut`, reader.ts).
+	const chapter = `${m.reader_lib_chapter()} ${n}`;
+	return e.title ? `${chapter} - ${e.title}` : chapter;
 }
 
 /** What says which volume an entry is in; `available` is 0 or 1 read straight from a row. */
@@ -366,8 +370,8 @@ export function continueCta(o: {
 	if (outline)
 		return {
 			opens: null,
-			label: 'CONTINUE',
-			short: 'CONTINUE',
+			label: m.series_lib_continue(),
+			short: m.series_lib_continue(),
 			dimmed: null,
 			whole: false,
 			stop: 'none'
@@ -375,7 +379,9 @@ export function continueCta(o: {
 	const opening = openingOf(o.editions);
 	if (opening) {
 		const label =
-			!o.editions!.read && opening.at !== null ? `READ FROM P. ${opening.at + 1}` : action.label;
+			!o.editions!.read && opening.at !== null
+				? m.series_lib_read_from({ page: num(opening.at + 1) })
+				: action.label;
 		return {
 			opens: opening.edition.entryId,
 			label,
@@ -390,7 +396,7 @@ export function continueCta(o: {
 		return {
 			opens: null,
 			label: action.label,
-			short: 'NOT READ YET',
+			short: m.opds_not_read_yet(),
 			dimmed: 'not-yet',
 			whole: false,
 			stop: 'inert'
@@ -399,7 +405,7 @@ export function continueCta(o: {
 		return {
 			opens: null,
 			label: action.label,
-			short: 'NO FILE',
+			short: m.series_panel_no_file(),
 			dimmed: 'no-file',
 			whole: false,
 			stop: 'inert'
@@ -459,6 +465,10 @@ export function addedMonth(ms: number): string {
 	return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+/** "P. 5 OF 24": where a reader is in an entry's pages, said as the reader's own line says it. */
+const pageOf = (page: number, pages: number) =>
+	m.reader_lib_page_of({ n: num(page), total: num(pages) });
+
 /** The big accent button, and the facts to its right. */
 export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 	label: string;
@@ -473,18 +483,19 @@ export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 		const books = booksOf(entries);
 		if (!cur)
 			return {
-				label: 'READ AGAIN',
-				meta: `${books.length} BOOKS`,
+				label: m.series_panel_read_again(),
+				meta: m.series_lib_books({ count: books.length, n: num(books.length) }),
 				short: '',
 				entry: books[0] ?? null
 			};
 		const n = books.indexOf(cur) + 1;
 		const p = entryProgress(cur);
 		const started = books.some((e) => e.readAt !== null || e.lastOpenedAt !== null);
+		const book = m.history_book({ n: String(n) });
 		return {
-			label: started ? 'CONTINUE' : 'START',
-			meta: p ? `BOOK ${n} · P. ${p.page} OF ${cur.pageCount}` : `BOOK ${n}`,
-			short: `BOOK ${n}`,
+			label: started ? m.series_lib_continue() : m.series_lib_start(),
+			meta: p ? `${book} · ${pageOf(p.page, cur.pageCount)}` : book,
+			short: book,
 			entry: cur
 		};
 	}
@@ -493,24 +504,25 @@ export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 		// even when its row sorts before the book's.
 		const book = booksOf(entries)[0] ?? null;
 		const pages = book?.pageCount ?? 0;
-		if (!book) return { label: 'READ', meta: '', short: '', entry: null };
+		if (!book) return { label: m.series_book_read_word(), meta: '', short: '', entry: null };
+		const meta = m.series_panel_pages({ count: pages, n: num(pages) });
 		if (book.readAt !== null)
-			return { label: 'READ AGAIN', meta: `${pages} PAGES`, short: '', entry: book };
+			return { label: m.series_panel_read_again(), meta, short: '', entry: book };
 		const p = entryProgress(book);
 		if (p && p.page > 1) {
 			return {
-				label: `READ FROM P. ${p.page}`,
-				meta: `${pages} PAGES`,
-				short: `P. ${p.page}`,
+				label: m.series_lib_read_from({ page: num(p.page) }),
+				meta,
+				short: `P. ${num(p.page)}`,
 				entry: book
 			};
 		}
-		return { label: 'READ', meta: `${pages} PAGES`, short: '', entry: book };
+		return { label: m.series_book_read_word(), meta, short: '', entry: book };
 	}
 	if (!cur) {
 		const first = entries[0] ?? null;
 		return {
-			label: 'READ AGAIN',
+			label: m.series_panel_read_again(),
 			meta: first ? first.label.toUpperCase() : '',
 			short: '',
 			entry: first
@@ -522,17 +534,22 @@ export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 	const where = !place
 		? cur.label.toUpperCase()
 		: place.chapter === null
-			? `VOL. ${place.volume} · ${cur.label.toUpperCase()}`
-			: `VOL. ${place.volume} · CH. ${place.chapter}`;
+			? `${unitWord('VOL')}. ${place.volume} · ${cur.label.toUpperCase()}`
+			: `${unitWord('VOL')}. ${place.volume} · ${unitWord('CH')}. ${place.chapter}`;
 	const started = entries.some((e) => e.readAt !== null || e.lastOpenedAt !== null);
 	const p = entryProgress(cur);
 	const detail =
 		p && kindFacts(kind).medium === 'text'
 			? `${where} · ${Math.round(p.fraction * 100)}%`
 			: p
-				? `${where} · P. ${p.page} OF ${cur.pageCount}`
+				? `${where} · ${pageOf(p.page, cur.pageCount)}`
 				: where;
-	return { label: started ? 'CONTINUE' : 'START', meta: detail, short: where, entry: cur };
+	return {
+		label: started ? m.series_lib_continue() : m.series_lib_start(),
+		meta: detail,
+		short: where,
+		entry: cur
+	};
 }
 
 // ---- the list ----------------------------------------------------------------
@@ -611,8 +628,10 @@ export function volumeCached(entries: number[], cached: Set<number>): boolean {
 
 /** "11 CHAPTERS · 4 READ", the head's meta line: 0 read says nothing after the count. */
 export function volumeMeta(v: Pick<VolumeHead, 'chapters' | 'read'>): string {
-	const chapters = `${v.chapters} ${v.chapters === 1 ? 'CHAPTER' : 'CHAPTERS'}`;
-	return v.read > 0 ? `${chapters} · ${v.read} READ` : chapters;
+	const chapters = m.series_lib_chapters({ count: v.chapters, n: num(v.chapters) });
+	return v.read > 0
+		? `${chapters} · ${m.series_lib_n_read({ count: v.read, n: num(v.read) })}`
+		: chapters;
 }
 
 /**
@@ -847,16 +866,34 @@ export function volumeTicks(
 
 // ---- metadata ------------------------------------------------------------------
 
+/**
+ * A source's publishing status, said in the reader's language where it is
+ * one of these words, keyed by the stored word, each message's English the
+ * word in capitals; any other word is the source's own, drawn as it gave it.
+ */
+const STATUS: Record<string, () => string> = {
+	ongoing: m.edit_ongoing,
+	completed: m.downloads_preview_completed,
+	hiatus: m.series_lib_status_hiatus,
+	cancelled: m.edit_cancelled
+};
+const statusSaid = (status: string) => {
+	const word = status.toLowerCase();
+	return Object.hasOwn(STATUS, word) ? STATUS[word]() : status.toUpperCase();
+};
+
 /** "MANHWA · MIHON · ONGOING" */
 export function seriesMeta(s: Pick<SeriesPage, 'kind' | 'source' | 'status' | 'entries'>): string {
 	// A doujin's books, never the hand-made extras beside them.
 	const books = booksOf(s.entries).length;
-	if (isBookSeries(s)) return `DOUJIN SERIES · ${books} BOOKS`;
-	const kind = kindFacts(s.kind).medium === 'text' ? 'WEB NOVEL' : s.kind.toUpperCase();
+	const booksWord = m.series_lib_books({ count: books, n: num(books) });
+	if (isBookSeries(s)) return `${m.series_lib_doujin_series()} · ${booksWord}`;
+	// The kind as every line in the reader's language names it; a text kind is WEB NOVEL.
+	const kind = kindFacts(s.kind).medium === 'text' ? m.series_lib_web_novel() : kindName(s.kind);
 	const parts = [kind];
 	if (s.source) parts.push(s.source.toUpperCase());
-	if (kindFacts(s.kind).grouping === 'books') parts.push(books === 1 ? '1 BOOK' : `${books} BOOKS`);
-	else if (s.status) parts.push(s.status.toUpperCase());
+	if (kindFacts(s.kind).grouping === 'books') parts.push(booksWord);
+	else if (s.status) parts.push(statusSaid(s.status));
 	return parts.join(' · ');
 }
 
@@ -915,7 +952,8 @@ export function parseTag(raw: string): SeriesTag | null {
  */
 export function fileMeta(entries: SeriesEntry[], queue: string[] = []): string {
 	const onDisk = entries.filter((e) => e.available);
-	if (onDisk.length === 0 && entries.length > 0) return ['NOT DOWNLOADED', ...queue].join(' · ');
+	if (onDisk.length === 0 && entries.length > 0)
+		return [m.series_list_not_downloaded(), ...queue].join(' · ');
 	const byExt = new Map<string, Set<string>>();
 	let bytes = 0;
 	for (const e of onDisk) {
@@ -925,16 +963,27 @@ export function fileMeta(entries: SeriesEntry[], queue: string[] = []): string {
 		files.add(e.file || `#${e.id}`);
 		byExt.set(ext, files);
 	}
-	const kinds = [...byExt.entries()].map(
-		([ext, files]) => `${files.size} ${ext === 'FOLDER' && files.size > 1 ? 'FOLDERS' : ext}`
+	// An extension is a format, the same word in every language; a folder of
+	// loose images is FOLDER (`FOLDER` stays the key it is grouped under).
+	const kinds = [...byExt.entries()].map(([ext, files]) =>
+		ext === 'FOLDER'
+			? m.series_lib_folders({ count: files.size, n: num(files.size) })
+			: `${num(files.size)} ${ext}`
 	);
 	const partial =
-		onDisk.length < entries.length ? `${onDisk.length} OF ${entries.length} DOWNLOADED` : '';
+		onDisk.length < entries.length
+			? m.series_lib_downloaded_of({ n: num(onDisk.length), of: num(entries.length) })
+			: '';
 	// A moved series' kept chapters say whose they are (doc/MOVE.md): a file
 	// from the source it left is still a file the series has.
 	const kept = entries.filter((e) => e.originSource);
-	const keptFrom = [...new Set(kept.map((e) => e.originSource))];
-	const from = kept.length ? `${kept.length} FROM ${keptFrom.join(' AND ').toUpperCase()}` : '';
+	const keptFrom = [...new Set(kept.map((e) => e.originSource.toUpperCase()))];
+	const from = kept.length
+		? m.series_lib_kept_from({
+				n: num(kept.length),
+				sources: keptFrom.reduce((a, b) => m.series_kind_and({ a, b }))
+			})
+		: '';
 	// What's queued and failed follows the count it will change (Index Series Download, FILE).
 	return [partial, from, ...queue, ...kinds, sizeOf(bytes)].filter(Boolean).join(' · ');
 }

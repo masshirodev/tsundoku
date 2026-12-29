@@ -1,4 +1,6 @@
 import type { PackId } from '../languages/types.ts';
+import { num } from '../i18n/format.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * Where a series stands with OCR on the workstation (src/lib/server/ocr/),
@@ -27,8 +29,22 @@ export type OcrPlace = {
 };
 
 /**
+ * A pack's language by the library's name for it (`japanese`), as SETTINGS
+ * names it, in the reader's language; a name the table doesn't know is drawn
+ * as the library writes it.
+ */
+const LANGUAGE: Record<string, () => string> = {
+	japanese: m.settings_opt_japanese,
+	english: m.settings_opt_english
+};
+const languageName = (language: string) =>
+	Object.hasOwn(LANGUAGE, language) ? LANGUAGE[language]() : language.toUpperCase();
+
+/**
  * The series screen's OCR row (Index Japanese 4a): two lines, a bar while
  * running, and OCR offered when the series isn't seen as the pack's language.
+ * The sentences that name the workstation stay English, as every one of
+ * their kind does (doc/I18N.md, "Limits"; tests/web/words.spec.ts counts them).
  */
 export function ocrLines(p: OcrPlace): {
 	a: string;
@@ -38,29 +54,30 @@ export function ocrLines(p: OcrPlace): {
 } {
 	if (!p.reads)
 		return {
-			a: `NOT DETECTED AS ${p.language.toUpperCase()}`,
-			b: 'OCR MAKES THE PAGES LOOKUP-READY',
+			a: m.ocr_not_detected({ language: languageName(p.language) }),
+			b: m.ocr_makes_ready(),
 			bar: null,
 			offer: true
 		};
-	const count = `${p.done} OF ${p.total} CHAPTERS`;
-	if (p.total === 0) return { a: 'NO CHAPTERS DOWNLOADED', b: null, bar: null, offer: false };
+	const count = m.ocr_chapters_of({ count: p.total, n: num(p.done), total: num(p.total) });
+	if (p.total === 0) return { a: m.ocr_no_chapters(), b: null, bar: null, offer: false };
 	if (p.done >= p.total) return { a: count, b: null, bar: null, offer: false };
 	if (p.ahead === null)
 		return {
 			a: count,
-			b: `${p.failed} DIDN'T READ · TRIED AGAIN IN A WEEK`,
+			b: m.ocr_failed({ count: p.failed, n: num(p.failed) }),
 			bar: null,
 			offer: false
 		};
 	if (p.ahead > 0)
 		return {
-			a: `${count} · QUEUED`,
+			a: `${count} · ${m.downloads_status_queued()}`,
 			b: `WAITING FOR ${p.ahead} SERIES ON THE WORKSTATION`,
 			bar: null,
 			offer: false
 		};
-	const next = p.next ? ` · ${p.next} NEXT` : '';
+	// `next` is the queue's own CH. 42 (src/lib/server/ocr/queue.ts), drawn as it comes.
+	const next = p.next ? ` · ${m.ocr_next({ chapter: p.next })}` : '';
 	return p.running
 		? { a: count, b: `RUNNING ON THE WORKSTATION${next}`, bar: p.done / p.total, offer: false }
 		: { a: count, b: `NEXT ON THE WORKSTATION · EVERY HALF HOUR`, bar: null, offer: false };

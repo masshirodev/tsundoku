@@ -1,3 +1,7 @@
+import { num } from '../i18n/format.ts';
+// `say`, since `m` is a met entry in formNodes' sort.
+import { m as say } from '../paraglide/messages.js';
+
 /**
  * The seasons around an anime series (doc/SERIES.md, "The seasons
  * around it"; doc/LINKS.md, "The relation cache"): every TV season before the
@@ -306,7 +310,7 @@ export function walkSeasons(graph: RelGraph, from: WalkFrom): Walked {
 export type AroundHead = {
 	/** The AniList entry's id: the row's key. */
 	key: number;
-	/** `SEASON 2`, `SEASON` (unnumbered), `NEXT SEASON`, or an extra's format: `MOVIE`, `OVA`. */
+	/** `SEASON 2`, `SEASON` (unnumbered), `NEXT SEASON` in the reader's language, or an extra's format, AniList's: `MOVIE`, `OVA`. */
 	label: string;
 	/** What AniList says of it, as facts: `12 EP`, `AIRING`, `ANNOUNCED · 2027`. */
 	facts: string[];
@@ -371,35 +375,39 @@ export function formNodes(
 		.map((m) => m.n);
 }
 
-/** An entry's AniList facts as plain words: its format, its status, what it counts. */
+/**
+ * An entry's AniList facts as plain words: its format and its status, AniList's
+ * own words (data, as LISTS draws a format), and what it counts in the
+ * reader's language.
+ */
 export function formFacts(n: RelNode): string[] {
 	return [
 		formatWord(n.format),
 		(n.status ?? '').replace(/_/g, ' '),
-		n.chapters ? `${n.chapters} CH.` : '',
-		n.volumes ? `${n.volumes} VOL.` : '',
-		n.episodes ? `${n.episodes} EP.` : ''
+		n.chapters ? say.keep_n_ch({ n: num(n.chapters) }) : '',
+		n.volumes ? say.series_forms_n_vol({ n: num(n.volumes) }) : '',
+		n.episodes ? say.keep_n_ep({ n: num(n.episodes) }) : ''
 	].filter(Boolean);
 }
 
 /**
  * AniList's facts about an entry, as plain words (the card: `ANNOUNCED ·
- * 2027`, `AIRING`, `12 EP`): its status when it isn't finished, its year
- * while it isn't out, and its episodes when AniList counts them. A finished
- * entry says only its episodes.
+ * 2027`, `AIRING`, `12 EP`) in the reader's language: its status when it
+ * isn't finished, its year while it isn't out, and its episodes when AniList
+ * counts them. A finished entry says only its episodes.
  */
 export function relFacts(n: RelNode): string[] {
-	const status: Record<string, string> = {
-		NOT_YET_RELEASED: 'ANNOUNCED',
-		RELEASING: 'AIRING',
-		CANCELLED: 'CANCELLED',
-		HIATUS: 'ON HIATUS'
+	const status: Record<string, () => string> = {
+		NOT_YET_RELEASED: say.series_around_announced,
+		RELEASING: say.series_around_airing,
+		CANCELLED: say.edit_cancelled,
+		HIATUS: say.edit_hiatus
 	};
 	const out: string[] = [];
-	const said = n.status ? status[n.status] : undefined;
+	const said = n.status ? status[n.status]?.() : undefined;
 	if (said) out.push(said);
 	if (n.status === 'NOT_YET_RELEASED' && n.year) out.push(String(n.year));
-	if (n.episodes) out.push(`${n.episodes} EP`);
+	if (n.episodes) out.push(say.series_around_n_ep({ n: num(n.episodes) }));
 	return out;
 }
 
@@ -450,26 +458,29 @@ export function seasonsAround(
 	};
 	// `before` starts at the chain's first season: its position is its number.
 	const before = walked.before.map((id, i) =>
-		head(id, walked.truncated ? 'SEASON' : `SEASON ${i + 1}`)
+		head(
+			id,
+			walked.truncated ? say.series_tracking_season() : say.series_panel_season_n({ n: i + 1 })
+		)
 	);
 	const next: AroundHead =
 		walked.next === null
 			? {
 					key: 0,
-					label: 'NEXT SEASON',
+					label: say.series_around_next_season(),
 					facts: [],
 					title: '',
 					seriesId: null,
 					query: titleStem(o.title)
 				}
-			: head(walked.next, 'NEXT SEASON');
+			: head(walked.next, say.series_around_next_season());
 	const extras = walked.extras.map((id) => head(id, formatWord(node(id).format)));
 	const counts = new Map<string, number>();
 	for (const x of extras) counts.set(x.label, (counts.get(x.label) ?? 0) + 1);
 	const extrasLine = extras.length
 		? [
-				`+ ${extras.length} EXTRA${extras.length === 1 ? '' : 'S'}`,
-				...[...counts].map(([label, n]) => `${n} ${label}`)
+				say.series_around_extras({ count: extras.length, n: num(extras.length) }),
+				...[...counts].map(([label, n]) => `${num(n)} ${label}`)
 			].join(' · ')
 		: '';
 	return { before, next, extras, extrasLine };

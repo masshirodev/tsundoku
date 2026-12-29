@@ -7,6 +7,8 @@
 import { anilistType, anilistTypeOf, kindFacts, type KindFacts } from './kinds.ts';
 import type { Kind } from './types.ts';
 import { titleFold } from '../i18n/format.ts';
+// `say`, since `m` is a match's name in this module's regex callbacks.
+import { m as say } from '../paraglide/messages.js';
 export type { Kind };
 
 /** One AniList entry, as the review and the series screen need it. */
@@ -491,21 +493,21 @@ export function idsLine(anilistId: number | null, malId: number | null): string 
 		.join(' · ');
 }
 
-/** Where a link came from, as the series screen's LINK row says it. */
+/** Where a link came from, as the series screen's LINK row says it, in the reader's language. */
 export function viaLabel(via: string): string {
 	switch (via) {
 		case 'mihon':
-			return 'FROM MIHON’S MAL TRACKER';
+			return say.catalogue_via_mihon();
 		case 'list':
-			return 'FROM YOUR ANILIST LIST';
+			return say.catalogue_via_list();
 		case 'exact':
-			return 'THE SAME TITLE ON ANILIST';
+			return say.catalogue_via_exact();
 		case 'review':
-			return 'CHOSEN IN THE REVIEW';
+			return say.catalogue_via_review();
 		case 'relations':
-			return 'FROM ANILIST’S RELATIONS';
+			return say.catalogue_via_relations();
 		case 'pasted':
-			return 'PASTED';
+			return say.catalogue_via_pasted();
 		default:
 			return '';
 	}
@@ -546,41 +548,48 @@ const fromAniyomi = (kind: Kind): boolean =>
  * The COVER row (Series Link 1k, Link Review's COVER): where the cover comes
  * from, and why the sources before it gave nothing. The order is
  * doc/COVERS.md's: chosen, a book's, the files, Mihon's URL, the link, a page.
+ * Said in the reader's language; the entry's label (`pageOf`) is data. The
+ * lines are only drawn, never compared or stored.
  */
 export function coverLines(f: CoverFacts): { a: string; b: string } {
 	const why = [
 		f.urlFailed
 			? fromAniyomi(f.kind)
-				? 'ITS SOURCE’S COVER IS DEAD'
-				: 'MIHON’S COVER URL IS DEAD'
+				? say.catalogue_cover_source_dead()
+				: say.catalogue_cover_mihon_dead()
 			: '',
-		f.downloaded === 0 ? 'NOTHING DOWNLOADED' : '',
+		f.downloaded === 0 ? say.catalogue_cover_nothing_downloaded() : '',
 		// A book of text's cover comes from its EPUB, which a downloaded one has.
-		kindFacts(f.kind).medium === 'text' && f.downloaded > 0 ? 'THE EPUB HAS NO IMAGE' : ''
+		kindFacts(f.kind).medium === 'text' && f.downloaded > 0
+			? say.catalogue_cover_epub_no_image()
+			: ''
 	]
 		.filter(Boolean)
 		.join(' · ');
-	const before = f.linkCover ? 'COMES BEFORE THE LINK’S' : '';
+	const before = f.linkCover ? say.catalogue_cover_before_link() : '';
 	const k = f.key;
-	if (k.startsWith('link:tmdb:')) return { a: 'FROM THE TMDB LINK', b: why };
-	if (k.startsWith('link:')) return { a: 'FROM THE ANILIST LINK', b: why };
-	if (k.startsWith('chosen:')) return { a: 'CHOSEN BY HAND', b: before };
-	if (k.startsWith('book:')) return { a: 'ITS FIRST BOOK’S', b: before };
-	if (k.startsWith('edition:')) return { a: 'THE OPENING EDITION’S', b: before };
-	if (k.startsWith('file:')) return { a: 'FROM THE FILES', b: before };
-	if (k.startsWith('epub:')) return { a: 'THE EPUB’S OWN', b: before };
+	if (k.startsWith('link:tmdb:')) return { a: say.catalogue_cover_tmdb_link(), b: why };
+	if (k.startsWith('link:')) return { a: say.catalogue_cover_anilist_link(), b: why };
+	if (k.startsWith('chosen:')) return { a: say.catalogue_cover_chosen(), b: before };
+	if (k.startsWith('book:')) return { a: say.catalogue_cover_first_book(), b: before };
+	if (k.startsWith('edition:')) return { a: say.catalogue_cover_edition(), b: before };
+	if (k.startsWith('file:')) return { a: say.catalogue_cover_files(), b: before };
+	if (k.startsWith('epub:')) return { a: say.catalogue_cover_epub(), b: before };
 	// An Aniyomi series' picture is the engine's, not a Mihon backup's URL.
 	if (k.startsWith('url:'))
 		return {
-			a: fromAniyomi(f.kind) ? 'FROM THE SOURCE’S COVER' : 'FROM MIHON’S COVER URL',
+			a: fromAniyomi(f.kind) ? say.catalogue_cover_source() : say.catalogue_cover_mihon_url(),
 			b: before
 		};
 	if (k.startsWith('page:'))
 		return {
-			a: `FIRST PAGE OF ${f.pageOf ?? 'THE FIRST CHAPTER'}`,
-			b: f.linkCover ? 'THE LINK’S COVER DIDN’T LOAD' : why
+			a:
+				f.pageOf === undefined
+					? say.catalogue_cover_first_page()
+					: say.catalogue_cover_page_of({ of: f.pageOf }),
+			b: f.linkCover ? say.catalogue_cover_link_failed() : why
 		};
 	// No key, and the picture before still drawn: a pass that may ask its source replaces it.
-	if (k === '' && f.drawn) return { a: 'KEPT UNTIL ITS SOURCE IS ASKED', b: why };
-	return { a: 'NONE', b: why };
+	if (k === '' && f.drawn) return { a: say.catalogue_cover_kept(), b: why };
+	return { a: say.catalogue_cover_none(), b: why };
 }

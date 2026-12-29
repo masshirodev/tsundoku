@@ -9082,5 +9082,308 @@
 	"player_part_cell_settings": "Configurações de reprodução",
 	"player_part_cell_subs": "legendas em {track}",
 	"player_part_cell_subs_burned": "legendas na imagem",
-	"player_part_cell_subs_off": "legendas desligadas"
+	"player_part_cell_subs_off": "legendas desligadas",
+	"series_lib_continue": "CONTINUAR",
+	"series_lib_start": "COMEÇAR",
+	"series_lib_read_from": "LER DA P. {page}",
+	"series_lib_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} LIVRO", "countPlural=*": "{n} LIVROS" }
+		}
+	],
+	"series_lib_time_left": "FALTAM {time}",
+	"series_lib_streams": "POR STREAMING",
+	"series_lib_play": "TOCAR",
+	"series_lib_time_of": "{at} DE {length}",
+	"series_lib_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} PASTA", "countPlural=*": "{n} PASTAS" }
+		}
+	],
+	"series_lib_downloaded_of": "{n} DE {of} BAIXADOS",
+	"series_lib_kept_from": "{n} DE {sources}",
+	"ocr_not_detected": "NÃO DETECTADA COMO {language}",
+	"ocr_makes_ready": "O OCR DEIXA AS PÁGINAS PRONTAS PARA CONSULTA",
+	"ocr_chapters_of": [
+		{
+			"declarations": [
+				"input count",
+				"input n",
+				"input total",
+				"local countPlural = count: plural"
+			],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} DE {total} CAPÍTULO",
+				"countPlural=*": "{n} DE {total} CAPÍTULOS"
+			}
+		}
+	],
+	"ocr_no_chapters": "NENHUM CAPÍTULO BAIXADO",
+	"ocr_failed": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} NÃO FOI LIDO · NOVA TENTATIVA EM UMA SEMANA",
+				"countPlural=*": "{n} NÃO FORAM LIDOS · NOVA TENTATIVA EM UMA SEMANA"
+			}
+		}
+	],
+	"ocr_next": "{chapter} A SEGUIR",
+	"series_lib_doujin_series": "SÉRIE DE DOUJINS",
+	"series_lib_web_novel": "WEB NOVEL",
+	"series_lib_status_hiatus": "EM HIATO",
+	"series_lib_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} CAPÍTULO", "countPlural=*": "{n} CAPÍTULOS" }
+		}
+	],
+	"series_lib_n_read": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} LIDO", "countPlural=*": "{n} LIDOS" }
+		}
+	],
+	"catalogue_cover_source_dead": "A CAPA DA FONTE NÃO CARREGA",
+	"catalogue_cover_mihon_dead": "O URL DE CAPA DO MIHON NÃO CARREGA",
+	"catalogue_cover_nothing_downloaded": "NADA BAIXADO",
+	"catalogue_cover_epub_no_image": "O EPUB NÃO TEM IMAGEM",
+	"catalogue_cover_before_link": "VEM ANTES DA DO VÍNCULO",
+	"catalogue_cover_tmdb_link": "DO VÍNCULO DO TMDB",
+	"catalogue_cover_anilist_link": "DO VÍNCULO DO ANILIST",
+	"catalogue_cover_chosen": "ESCOLHIDA À MÃO",
+	"catalogue_cover_first_book": "A DO PRIMEIRO LIVRO",
+	"catalogue_cover_edition": "A DA EDIÇÃO DE ABERTURA",
+	"catalogue_cover_files": "DOS ARQUIVOS",
+	"catalogue_cover_epub": "A DO PRÓPRIO EPUB",
+	"catalogue_cover_source": "DA CAPA DA FONTE",
+	"catalogue_cover_mihon_url": "DO URL DE CAPA DO MIHON",
+	"catalogue_cover_page_of": "PRIMEIRA PÁGINA DE {of}",
+	"catalogue_cover_first_page": "PRIMEIRA PÁGINA DO PRIMEIRO CAPÍTULO",
+	"catalogue_cover_link_failed": "A CAPA DO VÍNCULO NÃO CARREGOU",
+	"catalogue_cover_kept": "MANTIDA ATÉ A FONTE SER CONSULTADA",
+	"catalogue_cover_none": "NENHUMA",
+	"catalogue_via_mihon": "DO RASTREADOR MAL DO MIHON",
+	"catalogue_via_list": "DA SUA LISTA DO ANILIST",
+	"catalogue_via_exact": "O MESMO TÍTULO NO ANILIST",
+	"catalogue_via_review": "ESCOLHIDO NA REVISÃO",
+	"catalogue_via_relations": "DAS RELAÇÕES DO ANILIST",
+	"catalogue_via_pasted": "COLADO",
+	"tracking_status_reading": "LENDO",
+	"tracking_status_watching": "ASSISTINDO",
+	"tracking_status_planning": "PLANEJANDO",
+	"tracking_status_on_hold": "PAUSADO",
+	"tracking_status_completed": "COMPLETO",
+	"tracking_status_dropped": "ABANDONADO",
+	"series_kind_refused_episodes": "UMA ENTRADA · ESTA TEM {n}",
+	"series_kind_refused_grouped": "{n} TEMPORADAS AGRUPADAS · DESAGRUPE ANTES",
+	"series_kind_refused_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "UMA TEMPORADA TEM PASTA PRÓPRIA",
+				"countPlural=*": "{n} TEMPORADAS TÊM PASTAS PRÓPRIAS"
+			}
+		}
+	],
+	"series_kind_change_film_episode": "O FILME VIRA O EPISÓDIO 1 DE UMA LISTA",
+	"series_kind_change_episode_film": "O EPISÓDIO VIRA O FILME",
+	"series_kind_change_collection": "A COLEÇÃO SAI",
+	"series_kind_change_tmdb_movie": "O TMDB É CONSULTADO DE NOVO, COMO FILME",
+	"series_kind_change_tmdb_show": "O TMDB É CONSULTADO DE NOVO, COMO SÉRIE DE TV, E PERGUNTA A VOCÊ ANTES DE VINCULAR",
+	"series_kind_change_anilist_links": "PERDE OS VÍNCULOS DO ANILIST, UM PARA CADA UMA DAS {n} TEMPORADAS",
+	"series_kind_change_anilist_link": "PERDE O VÍNCULO DO ANILIST",
+	"series_kind_change_lists_keep": "ANILIST E MAL FICAM COM O QUE TÊM, E NADA MAIS É ENVIADO A ELES",
+	"series_kind_change_ranobe_link": "PERDE O VÍNCULO DO RANOBE",
+	"series_kind_change_tmdb_link": "PERDE O VÍNCULO DO TMDB",
+	"series_kind_change_no_key": "O {name} NÃO TEM CHAVE AQUI, ENTÃO AINDA NÃO HÁ VÍNCULO",
+	"series_kind_change_asked": "O {name} É CONSULTADO PELO TÍTULO, E PERGUNTA A VOCÊ ANTES DE VINCULAR",
+	"series_kind_stays_progress": "PROGRESSO",
+	"series_kind_stays_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} EPISÓDIO VISTO", "countPlural=*": "{n} EPISÓDIOS VISTOS" }
+		}
+	],
+	"series_kind_stays_rating": "NOTA E FAV",
+	"series_kind_stays_names": "OS NOMES",
+	"series_kind_stays_shelves": "ESTANTES E TAGS",
+	"series_kind_stays_work": "A OBRA EM QUE ESTÁ",
+	"series_kind_stays_marks": "MARCAS DE PULO E IMAGENS",
+	"series_around_n_ep": "{n} EP",
+	"series_around_from": "A PARTIR DE {day}",
+	"series_around_of_in_library": "{n} de {total} na biblioteca",
+	"series_around_tmdb_lists_missing": "O TMDB LISTA {n} · {seasons} FORA DA BIBLIOTECA",
+	"series_around_tmdb_lists_all": "O TMDB LISTA {n} · TODAS NA BIBLIOTECA",
+	"series_around_season_out": "TEMPORADA {season} LANÇADA · FORA DA SUA BIBLIOTECA",
+	"series_around_no_series": "NENHUMA SÉRIE A TEM",
+	"series_around_this_film": "ESTE FILME",
+	"series_around_part": "PARTE {n}",
+	"series_around_parts": "PARTES {from} – {to}",
+	"series_around_part_of": "PARTE {n} DE {total}",
+	"series_around_in_library_not_work": "NA BIBLIOTECA · FORA DA OBRA",
+	"series_around_all_in_work": "TODAS AS {n} NA OBRA",
+	"series_around_n_in_work": "{n} NA OBRA",
+	"series_around_n_in_library": "{n} NA BIBLIOTECA",
+	"series_around_n_not": "{n} FORA",
+	"series_around_n_of_in_library": "{n} DE {total} NA BIBLIOTECA",
+	"series_around_not_a_work": "NÃO É UMA OBRA",
+	"series_around_next_season": "PRÓXIMA TEMPORADA",
+	"series_around_announced": "ANUNCIADA",
+	"series_around_airing": "EM EXIBIÇÃO",
+	"series_around_extras": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "+ {n} EXTRA", "countPlural=*": "+ {n} EXTRAS" }
+		}
+	],
+	"series_forms_n_vol": "{n} VOL.",
+	"series_anime_downloaded": "BAIXADO",
+	"series_anime_n_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} VISTO", "countPlural=*": "{n} VISTOS" }
+		}
+	],
+	"series_anime_n_here": "{n} AQUI",
+	"series_anime_here_of": "{tag} · {n} de {total} aqui",
+	"series_anime_tags_stream": [
+		{
+			"declarations": ["input count", "input tags", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{tags} POR STREAMING · NADA BAIXADO",
+				"countPlural=*": "{tags} POR STREAMING · NADA BAIXADO"
+			}
+		}
+	],
+	"series_anime_all_tag": "TODOS",
+	"series_anime_confirm_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "BAIXAR {n} EPISÓDIO?",
+				"countPlural=*": "BAIXAR {n} EPISÓDIOS?"
+			}
+		}
+	],
+	"series_anime_confirm_span": "{span} · TODO EPISÓDIO SEM ARQUIVO",
+	"series_anime_confirm_about": "CERCA DE {each} POR EPISÓDIO · {total} NO TOTAL · PELO BITRATE DA FONTE, ENTÃO É APROXIMADO",
+	"series_anime_confirm_asking": "A FONTE É CONSULTADA SOBRE O TAMANHO…",
+	"series_anime_confirm_to": "PARA {folder}",
+	"series_anime_confirm_minutes": "UM EPISÓDIO LEVA MINUTOS",
+	"series_anime_confirm_behind": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ATRÁS DE {n} OUTRO NA FILA",
+				"countPlural=*": "ATRÁS DE {n} OUTROS NA FILA"
+			}
+		}
+	],
+	"cover_menu_own": "A CAPA PRÓPRIA DE {name}",
+	"cover_menu_chosen": "{what} · ESCOLHIDA",
+	"cover_menu_automatic": "{what} · AUTOMÁTICA",
+	"cover_menu_first_book_cover": "A CAPA DO PRIMEIRO LIVRO",
+	"cover_menu_site": "A DO SITE DA FONTE",
+	"cover_menu_link": "A DO VÍNCULO DO ANILIST",
+	"cover_menu_from_first_book": "DO PRIMEIRO LIVRO",
+	"cover_menu_from_site": "DO SITE DA FONTE",
+	"cover_menu_none_yet": "NENHUMA AINDA",
+	"cover_menu_series": "SÉRIE",
+	"cover_menu_would_be": "A AUTOMÁTICA SERIA {what}",
+	"cover_menu_set_book": "USAR COMO CAPA DO LIVRO",
+	"cover_menu_set_series": "USAR COMO CAPA DA SÉRIE",
+	"cover_menu_set_cover": "USAR COMO CAPA",
+	"cover_menu_band_book": "CAPA DO LIVRO",
+	"cover_menu_band_series": "CAPA DA SÉRIE",
+	"cover_menu_band_automatic": "{what} · AUTOMÁTICA, {automatic}",
+	"cover_menu_band_was": "{title} · ERA {was}",
+	"reader_hl_made": "FEITO EM {day}",
+	"works_verb_read": "LER",
+	"works_verb_watch": "ASSISTIR",
+	"works_part_n": "PARTE {n}",
+	"works_part_n_of": "PARTE {n} DE {of}",
+	"works_reads_scrolls": "ROLA",
+	"works_reads_rtl": "D→E",
+	"works_reads_ltr": "E→D",
+	"works_reads_paged": "PAGINADO",
+	"works_n_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} CAPÍTULO", "countPlural=*": "{n} CAPÍTULOS" }
+		}
+	],
+	"works_n_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} VOLUME", "countPlural=*": "{n} VOLUMES" }
+		}
+	],
+	"works_n_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} EPISÓDIO", "countPlural=*": "{n} EPISÓDIOS" }
+		}
+	],
+	"works_part_none_downloaded": "NENHUM BAIXADO",
+	"works_film_downloaded": "BAIXADO",
+	"works_film_not_downloaded": "NÃO BAIXADO",
+	"works_streams_from": "POR STREAMING DE {source}",
+	"works_reads_online_from": "LEITURA ONLINE DE {source}",
+	"works_streamed_pages": "PÁGINAS POR STREAMING",
+	"works_streamed_text": "TEXTO POR STREAMING",
+	"works_streamed_video": "VÍDEO POR STREAMING",
+	"works_download_first_chapters": "BAIXAR OS {n} PRIMEIROS CAPÍTULOS",
+	"works_download_first_volumes": "BAIXAR OS {n} PRIMEIROS VOLUMES",
+	"works_download_first_episodes": "BAIXAR OS {n} PRIMEIROS EPISÓDIOS",
+	"works_download_film": "BAIXAR O FILME",
+	"waiting_engine_not_answering": "NÃO RESPONDE · {where}",
+	"waiting_engine_tab": "O MOTOR DAS EXTENSÕES NESTA ABA",
+	"ranobe_line_hidden": "NADA ENVIADO · SÉRIES OCULTAS FICAM FORA DO RANOBE",
+	"ranobe_line_suggested": "RANOBE · SUGERIDA, À ESPERA DA SUA REVISÃO",
+	"ranobe_nothing_sent_yet": "NADA ENVIADO AINDA",
+	"ranobe_line_linked_after": "VINCULADA NA RODADA DEPOIS QUE VOCÊ APROVAR NO RANOBE",
+	"ranobe_reads_stay": "NADA ENVIADO · AS LEITURAS FICAM AQUI",
+	"ranobe_waiting_chapter_count": "RANOBE · À ESPERA DA CONTAGEM DE CAPÍTULOS",
+	"ranobe_waiting_episode_count": "RANOBE · À ESPERA DA CONTAGEM DE EPISÓDIOS",
+	"ranobe_no_count_chapters": "O RANOBE AINDA NÃO CONTA OS CAPÍTULOS DESTA OBRA · AS LEITURAS VÃO QUANDO CONTAR",
+	"ranobe_no_count_episodes": "O RANOBE AINDA NÃO CONTA OS EPISÓDIOS DESTA OBRA · AS LEITURAS VÃO QUANDO CONTAR",
+	"ranobe_waiting_edition": "RANOBE · À ESPERA DE UMA EDIÇÃO",
+	"ranobe_no_edition_next": "NENHUMA EDIÇÃO EM {lang} NO RANOBE · UMA É SUGERIDA NA PRÓXIMA RODADA",
+	"ranobe_no_edition_refused": "NENHUMA EDIÇÃO EM {lang} NO RANOBE · A SUGERIDA FOI RECUSADA",
+	"ranobe_new_token_settings": "UM TOKEN NOVO EM {settings} › {catalogues}, DEPOIS TENTE DE NOVO",
+	"ranobe_new_token_env": "UM RANOBE_TOKEN NOVO NO .ENV, DEPOIS TENTE DE NOVO",
+	"ranobe_work_has_no": "A OBRA NÃO TEM {unit} · TENTA DE NOVO NO PRÓXIMO ENVIO",
+	"ranobe_edition_has_no": "A EDIÇÃO NÃO TEM {unit} · TENTA DE NOVO NO PRÓXIMO ENVIO",
+	"ranobe_last_said": "{said} · COMO O RANOBE DISSE POR ÚLTIMO",
+	"ranobe_nothing_yet": "NADA NO RANOBE AINDA",
+	"ranobe_unit_not_sent": "RANOBE · {unit} NÃO ENVIADO",
+	"ranobe_on_your_library": "NA SUA BIBLIOTECA",
+	"ranobe_added_first_read": "ENTRA NA PRIMEIRA LEITURA",
+	"ranobe_not_in_library_yet": "RANOBE · AINDA NÃO ESTÁ NA SUA BIBLIOTECA",
+	"ranobe_half_read": "{unit} · {read} DE {of} CAPÍTULOS LIDOS AQUI",
+	"ranobe_half_sent_once": "ENVIADO QUANDO OS {of} FOREM",
+	"name_back_label": "Voltar",
+	"reader_spread_right": "DIREITA",
+	"reader_spread_left": "ESQUERDA",
+	"reader_spread_both": "AMBAS",
+	"reader_spread_as_one": "COMO UMA SÓ"
 }

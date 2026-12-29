@@ -473,13 +473,26 @@ export function remoteLine(r: NonNullable<RanobeFacts['remote']>): string {
 		.join(' · ');
 }
 
-/** SENT 12 MIN AGO, from the amount alone (`ago`), or SENT JUST NOW. */
-const sent = (amount: string | null) => (amount ? `SENT ${amount} AGO` : 'SENT JUST NOW');
+/**
+ * SENT 12 MIN AGO, from the amount alone (`ago`), or SENT JUST NOW: LISTS' own
+ * words (`series_lists_sent_*`), which DETAILS matches on Ranobe's line
+ * (details.ts' `saysSent`), since LISTS carries only a line's words.
+ */
+const sent = (amount: string | null) =>
+	amount ? say.series_lists_sent_ago({ when: amount }) : say.series_lists_sent_now();
+
+/** Ranobe's lead, a service's name and the same in every language: LISTS strips it (lists.ts' `bare`). */
+const LEAD = 'RANOBE · ';
 
 /**
  * The TRACKING row's lines for a novel: the first is what Ranobe
  * says, with what tsundoku did on the right; a second, quiet one only when
  * there's more to say. Null: no Ranobe line at all (no token).
+ *
+ * The lines are the reader's language, but for what Ranobe says (`remoteLine`,
+ * its units through `unitLabel`) and a failed send's stored error, which are
+ * drawn as they come. `sent` is the unit the first line says was sent
+ * (`VOL. 5`), null when it says nothing went: DETAILS' SENT word, as a fact.
  */
 export function ranobeLines(
 	f: RanobeFacts,
@@ -489,7 +502,7 @@ export function ranobeLines(
 		ago: (at: number, now: number) => string | null;
 		clock: (at: number) => string;
 	}
-): { lines: TrackLineOut[]; retry: boolean } | null {
+): { lines: TrackLineOut[]; retry: boolean; sent: string | null } | null {
 	if (!f.configured) return null;
 	const line = (l: string, r = '', strong = true, rStrong = false): TrackLineOut => ({
 		l,
@@ -497,98 +510,97 @@ export function ranobeLines(
 		strong,
 		rStrong
 	});
-	if (f.hidden)
-		return {
-			lines: [line('NOTHING SENT · HIDDEN SERIES STAY OFF RANOBE', '', false)],
-			retry: false
-		};
+	const only = (lines: TrackLineOut[]) => ({ lines, retry: false, sent: null });
+	if (f.hidden) return only([line(say.ranobe_line_hidden(), '', false)]);
 	if (!f.linked && f.suggested)
-		return {
-			lines: [
-				line('RANOBE · SUGGESTED, WAITING FOR YOUR REVIEW', 'NOTHING SENT YET'),
-				line('LINKED IN THE PASS AFTER YOU APPROVE IT ON RANOBE', '', false)
-			],
-			retry: false
-		};
-	if (!f.linked)
-		return {
-			lines: [line('NOT ON RANOBE', 'NOTHING SENT · READS STAY HERE', false)],
-			retry: false
-		};
+		return only([
+			line(say.ranobe_line_suggested(), say.ranobe_nothing_sent_yet()),
+			line(say.ranobe_line_linked_after(), '', false)
+		]);
+	if (!f.linked) return only([line(say.links_not_on_ranobe(), say.ranobe_reads_stay(), false)]);
 	if (f.comic && !f.counted)
-		return {
-			lines: [
-				line(`RANOBE · WAITING ON ITS ${f.anime ? 'EPISODE' : 'CHAPTER'} COUNT`, 'NOTHING SENT'),
-				line(
-					`RANOBE DOESN’T COUNT THIS WORK’S ${f.anime ? 'EPISODES' : 'CHAPTERS'} YET · READS GO ONCE IT DOES`,
-					'',
-					false
-				)
-			],
-			retry: false
-		};
+		return only([
+			line(
+				f.anime ? say.ranobe_waiting_episode_count() : say.ranobe_waiting_chapter_count(),
+				say.series_lists_nothing_sent()
+			),
+			line(f.anime ? say.ranobe_no_count_episodes() : say.ranobe_no_count_chapters(), '', false)
+		]);
 	if (!f.comic && !f.edition)
-		return {
-			lines: [
-				line('RANOBE · WAITING ON AN EDITION', 'NOTHING SENT'),
-				line(
-					`NO ${langName(f.lang)} EDITION ON RANOBE${f.suggestionRefused ? ' · THE ONE SUGGESTED WAS REFUSED' : ' · ONE IS SUGGESTED IN THE NEXT PASS'}`,
-					'',
-					false
-				)
-			],
-			retry: false
-		};
+		return only([
+			line(say.ranobe_waiting_edition(), say.series_lists_nothing_sent()),
+			line(
+				f.suggestionRefused
+					? say.ranobe_no_edition_refused({ lang: langWord(f.lang) })
+					: say.ranobe_no_edition_next({ lang: langWord(f.lang) }),
+				'',
+				false
+			)
+		]);
 	const said = f.remote ? remoteLine(f.remote) : '';
 	if (f.failed && !o.offline) {
 		const second =
 			f.failed.error === 'RANOBE REFUSED THE TOKEN'
 				? line(
 						f.tokenFrom === 'saved'
-							? 'A NEW TOKEN IN SETTINGS › CATALOGUES, THEN TRY AGAIN'
-							: 'A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN',
+							? say.ranobe_new_token_settings({
+									settings: say.name_settings(),
+									catalogues: say.settings_s_catalogues()
+								})
+							: say.ranobe_new_token_env(),
 						'',
 						false
 					)
 				: f.failed.error === 'RANOBE REFUSED IT'
 					? line(
-							`THE ${f.comic ? 'WORK' : 'EDITION'} HAS NO ${unitLabel(f.failed.unit)} · TRIED AGAIN WITH THE NEXT SEND`,
+							f.comic
+								? say.ranobe_work_has_no({ unit: unitLabel(f.failed.unit) })
+								: say.ranobe_edition_has_no({ unit: unitLabel(f.failed.unit) }),
 							'',
 							false
 						)
-					: line(said ? `${said} · AS RANOBE LAST SAID` : 'NOTHING ON RANOBE YET', '', false);
+					: line(said ? say.ranobe_last_said({ said }) : say.ranobe_nothing_yet(), '', false);
 		return {
 			lines: [
 				line(
-					`RANOBE · ${unitLabel(f.failed.unit)} NOT SENT`,
+					say.ranobe_unit_not_sent({ unit: unitLabel(f.failed.unit) }),
 					`${f.failed.error} · ${o.clock(f.failed.at)}`,
 					true,
 					true
 				),
 				second
 			],
-			retry: true
+			retry: true,
+			sent: null
 		};
 	}
 	const right = o.offline
 		? f.sentAt
-			? `AS OF ${o.clock(f.sentAt)}`
+			? say.series_lists_as_of({ time: o.clock(f.sentAt) })
 			: ''
 		: f.sentAt
 			? sent(o.ago(f.sentAt, o.now))
 			: f.remote
-				? 'ON YOUR LIBRARY'
-				: 'ADDED ON THE FIRST READ';
-	const lines = [line(said ? `RANOBE · ${said}` : 'RANOBE · NOT IN YOUR LIBRARY YET', right)];
+				? say.ranobe_on_your_library()
+				: say.ranobe_added_first_read();
+	const lines = [line(said ? `${LEAD}${said}` : say.ranobe_not_in_library_yet(), right)];
 	if (f.half && !o.offline)
 		lines.push(
 			line(
-				`${unitLabel(f.half.unit)} · ${f.half.read} OF ${f.half.of} CHAPTERS READ HERE`,
-				`SENT ONCE ALL ${f.half.of} ARE`,
+				say.ranobe_half_read({
+					unit: unitLabel(f.half.unit),
+					read: num(f.half.read),
+					of: num(f.half.of)
+				}),
+				say.ranobe_half_sent_once({ of: num(f.half.of) }),
 				false
 			)
 		);
-	return { lines, retry: false };
+	return {
+		lines,
+		retry: false,
+		sent: !o.offline && f.sentAt && f.remote?.progress ? unitLabel(f.remote.progress) : null
+	};
 }
 
 /**
