@@ -74,6 +74,13 @@ import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/
 import { collectionView, dayWords, showView, type HeldFilm } from '$lib/library/surroundings';
 import type { TmdbCollection } from '$lib/library/tmdb';
 import {
+	bandFor,
+	menuRows,
+	pictureWords,
+	type BookCover,
+	type SeriesCover
+} from '$lib/library/cover-menu';
+import {
 	formFacts,
 	seasonsAround,
 	type RelGraph,
@@ -4118,6 +4125,161 @@ describe('an anime’s episode lines, in Portuguese', () => {
 			'A FONTE É CONSULTADA SOBRE O TAMANHO…',
 			'PARA ANIME/LANTERN',
 			'UM EPISÓDIO LEVA MINUTOS'
+		]);
+	});
+});
+
+describe('the page menu’s rows and its band, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const labelOf = (id: number) => `Ch. ${id}`;
+	const auto: BookCover = { coverPage: null, hasFile: false };
+	const rows = (kind: 'single' | 'book' | 'series', book: BookCover, series: SeriesCover) =>
+		menuRows({ kind, entry: 3, page: 13, book, series, labelOf });
+	const drawn = (r: ReturnType<typeof rows>) =>
+		r.map((x) => [x.label, x.line, x.action].join(' | '));
+	const said = () => {
+		const book = rows('book', auto, { chosen: null, automatic: 'url' });
+		const back = rows(
+			'book',
+			{ coverPage: 13, hasFile: false },
+			{ chosen: null, automatic: 'link' }
+		);
+		return {
+			book: drawn(book),
+			back: drawn(back),
+			chosen: drawn(
+				rows(
+					'book',
+					{ coverPage: 2, hasFile: true },
+					{ chosen: { entry: 7, page: 4 }, automatic: 'book' }
+				)
+			),
+			single: drawn(
+				rows('single', { coverPage: null, hasFile: true }, { chosen: null, automatic: 'none' })
+			),
+			autos: (['book', 'file', 'page', 'none'] as const).map(
+				(automatic) => rows('series', auto, { chosen: null, automatic })[0].line
+			),
+			would: (['book', 'url', 'none'] as const).map(
+				(automatic) => rows('series', auto, { chosen: { entry: 3, page: 13 }, automatic })[0].line
+			),
+			band: [
+				bandFor(book[0], 13, 'Summer Afternoon'),
+				bandFor(back[0], 13, 'Summer Afternoon'),
+				bandFor(book[1], 13, 'Lantern')
+			],
+			pictures: [
+				'mine:',
+				'web:pics.example',
+				'source:Mihon',
+				'source:',
+				'link:AniList',
+				'files:Cbz',
+				'files:',
+				'epub:Book',
+				'epub:',
+				'first:Ch. 1',
+				'first:',
+				'frame:Ep. 2',
+				'other'
+			].map(pictureWords)
+		};
+	};
+
+	it('says them in English byte for byte', () => {
+		const s = said();
+		expect(s.book).toEqual([
+			'BOOK | NOW P. 1 · AUTOMATIC | SET AS BOOK COVER',
+			'SERIES | NOW FROM THE SOURCE SITE | SET AS SERIES COVER'
+		]);
+		expect(s.back).toEqual([
+			'BOOK | AUTOMATIC WOULD BE P. 1 | BACK TO AUTOMATIC',
+			'SERIES | NOW FROM THE ANILIST LINK | SET AS SERIES COVER'
+		]);
+		expect(s.chosen).toEqual([
+			'BOOK | NOW P. 3 · CHOSEN | SET AS BOOK COVER',
+			'SERIES | NOW CH. 7 · P. 5 · CHOSEN | SET AS SERIES COVER'
+		]);
+		expect(s.single).toEqual(['COVER | NOW FROM THE FILES · AUTOMATIC | SET AS COVER']);
+		expect(s.autos).toEqual([
+			'NOW FROM THE FIRST BOOK',
+			'NOW FROM THE FILES',
+			'NOW P. 1 · AUTOMATIC',
+			'NOW NONE YET'
+		]);
+		expect(s.would).toEqual([
+			'AUTOMATIC WOULD BE THE FIRST BOOK’S COVER',
+			'AUTOMATIC WOULD BE THE SOURCE SITE’S',
+			'AUTOMATIC WOULD BE NO COVER'
+		]);
+		expect(s.band).toEqual([
+			{ title: 'BOOK COVER · P. 14', detail: 'SUMMER AFTERNOON · WAS P. 1, AUTOMATIC' },
+			{ title: 'BOOK COVER · AUTOMATIC, P. 1', detail: 'SUMMER AFTERNOON · WAS P. 14' },
+			{ title: 'SERIES COVER · P. 14', detail: 'LANTERN · WAS FROM THE SOURCE SITE' }
+		]);
+		expect(s.pictures).toEqual([
+			'A PICTURE OF YOURS',
+			'A PICTURE FROM PICS.EXAMPLE',
+			'MIHON’S COVER',
+			'THE SOURCE’S COVER',
+			'ANILIST’S COVER',
+			'CBZ’S OWN COVER',
+			'THE FILES’ COVER',
+			'BOOK’S EPUB',
+			'THE EPUB’S COVER',
+			'CH. 1 · P. 1',
+			'P. 1',
+			'A FRAME OF EP. 2',
+			'A PICTURE'
+		]);
+	});
+
+	it('says them in Portuguese, a chapter’s label and a site as they are', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const s = said();
+		expect(s.book).toEqual([
+			'LIVRO | AGORA P. 1 · AUTOMÁTICA | USAR COMO CAPA DO LIVRO',
+			'SÉRIE | AGORA DO SITE DA FONTE | USAR COMO CAPA DA SÉRIE'
+		]);
+		expect(s.back).toEqual([
+			'LIVRO | A AUTOMÁTICA SERIA P. 1 | VOLTAR À AUTOMÁTICA',
+			'SÉRIE | AGORA DO VÍNCULO DO ANILIST | USAR COMO CAPA DA SÉRIE'
+		]);
+		expect(s.chosen).toEqual([
+			'LIVRO | AGORA P. 3 · ESCOLHIDA | USAR COMO CAPA DO LIVRO',
+			'SÉRIE | AGORA CH. 7 · P. 5 · ESCOLHIDA | USAR COMO CAPA DA SÉRIE'
+		]);
+		expect(s.single).toEqual(['CAPA | AGORA DOS ARQUIVOS · AUTOMÁTICA | USAR COMO CAPA']);
+		expect(s.autos).toEqual([
+			'AGORA DO PRIMEIRO LIVRO',
+			'AGORA DOS ARQUIVOS',
+			'AGORA P. 1 · AUTOMÁTICA',
+			'AGORA NENHUMA AINDA'
+		]);
+		expect(s.would).toEqual([
+			'A AUTOMÁTICA SERIA A CAPA DO PRIMEIRO LIVRO',
+			'A AUTOMÁTICA SERIA A DO SITE DA FONTE',
+			'A AUTOMÁTICA SERIA NENHUMA CAPA'
+		]);
+		expect(s.band).toEqual([
+			{ title: 'CAPA DO LIVRO · P. 14', detail: 'SUMMER AFTERNOON · ERA P. 1, AUTOMÁTICA' },
+			{ title: 'CAPA DO LIVRO · AUTOMÁTICA, P. 1', detail: 'SUMMER AFTERNOON · ERA P. 14' },
+			{ title: 'CAPA DA SÉRIE · P. 14', detail: 'LANTERN · ERA DO SITE DA FONTE' }
+		]);
+		expect(s.pictures).toEqual([
+			'UMA IMAGEM SUA',
+			'UMA IMAGEM DE PICS.EXAMPLE',
+			'A CAPA DE MIHON',
+			'A CAPA DA FONTE',
+			'A CAPA DE ANILIST',
+			'A CAPA PRÓPRIA DE CBZ',
+			'A CAPA DOS ARQUIVOS',
+			'O EPUB DE BOOK',
+			'A CAPA DO EPUB',
+			'CH. 1 · P. 1',
+			'P. 1',
+			'UM QUADRO DE EP. 2',
+			'UMA IMAGEM'
 		]);
 	});
 });

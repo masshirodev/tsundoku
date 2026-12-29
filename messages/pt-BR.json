@@ -9294,5 +9294,23 @@
 				"countPlural=*": "ATRÁS DE {n} OUTROS NA FILA"
 			}
 		}
-	]
+	],
+	"cover_menu_own": "A CAPA PRÓPRIA DE {name}",
+	"cover_menu_chosen": "{what} · ESCOLHIDA",
+	"cover_menu_automatic": "{what} · AUTOMÁTICA",
+	"cover_menu_first_book_cover": "A CAPA DO PRIMEIRO LIVRO",
+	"cover_menu_site": "A DO SITE DA FONTE",
+	"cover_menu_link": "A DO VÍNCULO DO ANILIST",
+	"cover_menu_from_first_book": "DO PRIMEIRO LIVRO",
+	"cover_menu_from_site": "DO SITE DA FONTE",
+	"cover_menu_none_yet": "NENHUMA AINDA",
+	"cover_menu_series": "SÉRIE",
+	"cover_menu_would_be": "A AUTOMÁTICA SERIA {what}",
+	"cover_menu_set_book": "USAR COMO CAPA DO LIVRO",
+	"cover_menu_set_series": "USAR COMO CAPA DA SÉRIE",
+	"cover_menu_set_cover": "USAR COMO CAPA",
+	"cover_menu_band_book": "CAPA DO LIVRO",
+	"cover_menu_band_series": "CAPA DA SÉRIE",
+	"cover_menu_band_automatic": "{what} · AUTOMÁTICA, {automatic}",
+	"cover_menu_band_was": "{title} · ERA {was}"
 }

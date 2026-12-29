@@ -9282,5 +9282,23 @@
 				"countPlural=*": "BEHIND {n} OTHERS IN THE QUEUE"
 			}
 		}
-	]
+	],
+	"cover_menu_own": "{name}’S OWN COVER",
+	"cover_menu_chosen": "{what} · CHOSEN",
+	"cover_menu_automatic": "{what} · AUTOMATIC",
+	"cover_menu_first_book_cover": "THE FIRST BOOK’S COVER",
+	"cover_menu_site": "THE SOURCE SITE’S",
+	"cover_menu_link": "THE ANILIST LINK’S",
+	"cover_menu_from_first_book": "FROM THE FIRST BOOK",
+	"cover_menu_from_site": "FROM THE SOURCE SITE",
+	"cover_menu_none_yet": "NONE YET",
+	"cover_menu_series": "SERIES",
+	"cover_menu_would_be": "AUTOMATIC WOULD BE {what}",
+	"cover_menu_set_book": "SET AS BOOK COVER",
+	"cover_menu_set_series": "SET AS SERIES COVER",
+	"cover_menu_set_cover": "SET AS COVER",
+	"cover_menu_band_book": "BOOK COVER",
+	"cover_menu_band_series": "SERIES COVER",
+	"cover_menu_band_automatic": "{what} · AUTOMATIC, {automatic}",
+	"cover_menu_band_was": "{title} · WAS {was}"
 }
