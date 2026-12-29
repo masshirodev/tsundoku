@@ -2837,6 +2837,15 @@ describe('a merged show’s SOURCE row in Portuguese', () => {
 		expect(seasonOut(line({}))).toBe(false);
 	});
 
+	it('says a count of 1,000 or more with its separator in English too, and a kept copy as it was', () => {
+		// A count is num() in an English line too (doc/I18N.md); the server's
+		// English `listed`, what a copy kept before the counts draws, says 1200.
+		expect(listedWords(line({ n: 1200, listed: '1200 EP. LISTED' }))).toBe('1,200 EP. LISTED');
+		expect(listedWords(line({ n: 999, listed: '999 EP. LISTED' }))).toBe('999 EP. LISTED');
+		const kept = line({ listed: '1200 EP. LISTED', n: undefined, of: undefined });
+		expect(listedWords(kept)).toBe('1200 EP. LISTED');
+	});
+
 	it('says it in Portuguese from the counts', () => {
 		overwriteGetLocale(() => 'pt-BR');
 		expect(listedWords(line({}))).toBe('28 EP. LISTADOS');

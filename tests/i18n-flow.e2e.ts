@@ -1,6 +1,8 @@
 import type { Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, readerReady, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
 
@@ -494,6 +496,211 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			if (words.length) left[id] = words;
 		}
 		expect(left).toEqual({});
+	});
+
+	test('the series screen’s sheets, and a merged show’s SOURCE row', async ({
+		page,
+		context,
+		baseURL
+	}) => {
+		// A merged show and a film of the case's own, in the hidden root, read
+		// with reveal on and incognito, and deleted below, as the player's case
+		// does: the seed has neither. The show is made the way the app makes one,
+		// two anime series grouped by GROUP · ONE SHOW, never a journal written by
+		// hand; KIND opens only on a film or a TV show. Every title's words are
+		// under four letters, so the check never reads them as words.
+		await revealOn(context);
+		await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: baseURL! }]);
+		const library = join(tmpdir(), 'tsundoku-e2e-empty-library');
+		const onDisk = () =>
+			existsSync(library) ? readdirSync(library, { recursive: true }).map(String).sort() : [];
+		const before = onDisk();
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+		const hiddenRoot = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 1 LIMIT 1`).get() as { id: number }
+		).id;
+		const now = Date.UTC(2026, 10, 6, 12);
+		const TITLES = ['Ao Mi', 'Ao Mi 2', 'Ao Fu'];
+		// A season as seasons-group-frame seeds one: its folder is nowhere on
+		// disk and no episode has a file, so the merge names no file to move.
+		const season = (title: string, i: number, aired: number) => {
+			const id = Number(
+				db
+					.prepare(
+						`INSERT INTO series (root_id, title, kind, status, source, path, origin_key,
+							source_url, added_at, indexed_at, in_library, hue)
+						VALUES (?, ?, 'anime', 'ongoing', 'Kakkoi', ?, ?, ?, ?, ?, 1, 200)`
+					)
+					.run(
+						hiddenRoot,
+						title,
+						`/x/ao-mi-${i}`,
+						`aniyomi:7:/ao-mi-${i}`,
+						`https://example.test/ao-mi-${i}`,
+						now,
+						now
+					).lastInsertRowid
+			);
+			db.prepare(`INSERT INTO anime_series (series_id, folder) VALUES (?, ?)`).run(
+				id,
+				`Anime/Ao Mi ${i}`
+			);
+			db.prepare(
+				`INSERT INTO series_season_links (series_id, season, part, via, linked_at, year, episodes)
+				VALUES (?, 1, 1, 'list', ?, 2026, ?)`
+			).run(id, now, aired);
+			for (let n = 1; n <= 2; n++)
+				db.prepare(
+					`INSERT INTO entries (series_id, position, label, title, added_at, page_count, file,
+						available, duration_s, season, episode_number, source_url, origin_source)
+					VALUES (?, ?, ?, '', ?, 0, '', 0, 1440, 1, ?, ?, '')`
+				).run(id, n, `Ep. ${n}`, now, n, `https://example.test/ao-mi-${i}/${n}`);
+			return id;
+		};
+		// Season 1 lists all its catalogue counts (EP. LISTED), season 2 two of twelve (OUT).
+		const first = season(TITLES[0], 1, 2);
+		const second = season(TITLES[1], 2, 12);
+		const film = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, in_library, source, origin_key)
+					VALUES (?, ?, 'movie', ?, 1, 'aniyomi', 'aniyomi:9:/film/ao-fu')`
+				)
+				.run(hiddenRoot, TITLES[2], now).lastInsertRowid
+		);
+		db.prepare(
+			`INSERT INTO entries (series_id, position, label, added_at) VALUES (?, 1, ?, ?)`
+		).run(film, TITLES[2], now);
+		db.close();
+		try {
+			const form = new URLSearchParams({ answer: 'show', name: TITLES[0] });
+			form.append('series', String(first));
+			form.append('series', String(second));
+			const r = await page.request.post('/?/group', {
+				data: form.toString(),
+				headers: {
+					'content-type': 'application/x-www-form-urlencoded',
+					accept: 'text/html',
+					origin: baseURL!
+				},
+				maxRedirects: 0
+			});
+			expect(r.status()).toBe(303);
+			expect(r.headers()['location']).toMatch(new RegExp(`/series/${first}(\\?|$)`));
+			// The show's data: titles, the source's name, paths and folders
+			// (KIND's FROM and TO rows are paths).
+			const hide = ['h1', '.names', '.show-sources .a', '.path', '.t', '.title', '.paths'];
+			const read = async (path: string) => {
+				await page.goto(path);
+				await page.waitForLoadState('networkidle');
+				await page.addStyleTag({ content: `${hide.join(', ')} { display: none !important; }` });
+				// The phone folds the panel's rows under DETAILS: open it where it is.
+				const details = page.locator('.details-line').first();
+				if (await details.isVisible()) await details.click();
+			};
+			const sheet = page.getByRole('dialog');
+			/** A sheet's words, once it is open under its own name, then closed. */
+			const opened = async (name: string | RegExp) => {
+				await expect(page.getByRole('dialog', { name })).toBeVisible();
+				const text = await sheet.innerText();
+				await page.keyboard.press('Escape');
+				await expect(sheet).toHaveCount(0);
+				return text;
+			};
+			/** What the screens and sheets draw in [lang], each by its own name. */
+			const drawn = async (lang: 'en' | 'pt-BR') => {
+				await context.addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL! }]);
+				const out: Record<string, string> = {};
+				await read(`/series/${first}`);
+				await expect(page.locator('html')).toHaveAttribute('lang', lang);
+				out.source = await page.locator('.show-sources').innerText();
+				out.tags = await page
+					.locator('.show-sources .tg')
+					.allInnerTexts()
+					.then((t) => t.join(' '));
+				// TRACKING: LISTS' first line's EDIT.
+				await page
+					.locator('[data-row="lists"] [data-line] button[type="button"].c')
+					.first()
+					.click();
+				out.tracking = await opened(lang === 'en' ? 'Tracking' : 'Acompanhamento');
+				// DELETE: read, closed, never pressed.
+				await page
+					.getByRole('button', { name: lang === 'en' ? 'DELETE' : 'EXCLUIR', exact: true })
+					.click();
+				out.delete = await opened(lang === 'en' ? 'DELETE AO MI?' : 'EXCLUIR AO MI?');
+				// MOVE → for season 1: a screen, read as a page.
+				await read(`/series/${first}/move?season=1`);
+				out.move = await page.locator('body').innerText();
+				await expect(page.locator('.bar-title')).toContainText(
+					lang === 'en' ? 'SEASON 1' : 'TEMPORADA 1'
+				);
+				// KIND, on the film: CHANGE, then a kind picked so the plan draws. Never MAKE IT A ….
+				await read(`/series/${film}`);
+				await page.locator('.kind-row button').first().click();
+				await expect(sheet).toBeVisible();
+				await sheet.locator('button.k').first().click();
+				await expect(sheet.locator('button.k').first()).toHaveAttribute('aria-pressed', 'true');
+				out.kind = await opened(lang === 'en' ? 'Kind: Ao Fu' : 'Tipo: Ao Fu');
+				return out;
+			};
+			const en = await drawn('en');
+			const pt = await drawn('pt-BR');
+			// The SOURCE row in the reader's language: its label, LISTS' tags, both counts.
+			expect(pt.source).toContain('FONTE');
+			expect(pt.tags).toBe('T1 T2');
+			expect(en.tags).toBe('S1 S2');
+			expect(pt.source).toContain('2 EP. LISTADOS');
+			expect(pt.source).toContain('2 DE 12 LANÇADOS');
+			// Phrases still English, each with its module (doc/I18N.md, "Limits").
+			const known: Record<string, string> = {
+				'FROM YOUR ANILIST LIST': 'catalogue.ts viaLabel',
+				'NOT DOWNLOADED': 'series.ts fileMeta, inside DELETE’s entriesLine',
+				'ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.':
+					'words.ts filesGo, the workstation',
+				'SOURCE 7': 'src/lib/server/move sourceLabel, a source with no name',
+				'THE FILM BECOMES EPISODE 1 OF A LIST': 'kind-switch.ts changesOf',
+				'ANILIST IS ASKED BY ITS TITLE, AND ASKS YOU BEFORE IT LINKS': 'kind-switch.ts changesOf',
+				'PROGRESS · RATING AND FAV · ITS NAMES · SHELVES AND TAGS · THE WORK IT IS IN · THE SOURCE':
+					'kind-switch.ts stays'
+			};
+			const words = (o: Record<string, string>) => {
+				let text = Object.values(o).join('\n');
+				for (const phrase of Object.keys(known)) text = text.replaceAll(phrase, ' ');
+				return new Set(text.match(/\p{L}{4,}/gu) ?? []);
+			};
+			const allow = {
+				...SHARED,
+				ANIYOMI: 'an app, the film’s source in KIND’s head',
+				STATUS: 'the same word (edit_fact_status)',
+				LINK: 'COLAR UM LINK, the same word',
+				SITE: 'the same word',
+				site: 'the same word',
+				anime: 'a kind, the same word'
+			};
+			const enWords = words(en);
+			const left = [...words(pt)].filter((w) => enWords.has(w) && !Object.hasOwn(allow, w)).sort();
+			expect(left).toEqual([]);
+		} finally {
+			// The show's row first: its merge's journal cascades, and with it the
+			// reservation whose trigger takes the absorbed season's placeholder
+			// (db.ts). Then the film, and the second season, should the merge
+			// never have happened.
+			const clean = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!);
+			clean.prepare(`DELETE FROM series WHERE id = ?`).run(first);
+			clean.prepare(`DELETE FROM series WHERE id IN (?, ?)`).run(film, second);
+			const leftRows = clean
+				.prepare(
+					`SELECT (SELECT COUNT(*) FROM series WHERE id IN (?, ?, ?) OR title IN (?, ?, ?))
+						+ (SELECT COUNT(*) FROM season_reservations WHERE merge = ?) AS n`
+				)
+				.get(first, second, film, ...TITLES, first) as { n: number };
+			clean.close();
+			// A placeholder left would sit in every later file's database. Soft, so
+			// a failure of the case's own is the one reported.
+			expect.soft(leftRows.n).toBe(0);
+			expect.soft(onDisk()).toEqual(before);
+		}
 	});
 
 	test('the image reader: its bars, its READING sheet and its end page', async ({
