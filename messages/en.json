@@ -9342,5 +9342,7 @@
 	"works_download_first_chapters": "DOWNLOAD FIRST {n} CHAPTERS",
 	"works_download_first_volumes": "DOWNLOAD FIRST {n} VOLUMES",
 	"works_download_first_episodes": "DOWNLOAD FIRST {n} EPISODES",
-	"works_download_film": "DOWNLOAD IT"
+	"works_download_film": "DOWNLOAD IT",
+	"waiting_engine_not_answering": "NOT ANSWERING · {where}",
+	"waiting_engine_tab": "THE EXTENSION ENGINE IN THIS TAB"
 }

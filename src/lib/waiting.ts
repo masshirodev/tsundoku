@@ -96,12 +96,17 @@ const engineWhere = (on: Edition) =>
 /**
  * The same under SOURCES NOT ANSWERING, where a chapter or an episode waits. On
  * a computer's app the server did answer, and the line says so; in a tab and on
- * the phone there is only the engine to name.
+ * the phone there is only the engine to name. A tab's and a phone's are said in
+ * the reader's language; the workstation's sentence stays a literal here, as
+ * every sentence naming the workstation does (tests/web/words.spec.ts counts
+ * them). `engineDownLine` keeps `engineWhere`'s words until its band is swept.
  */
 export const enginePartLine = (on: Edition) =>
 	on === 'self'
 		? 'THE WORKSTATION ANSWERED · THE PART THAT TALKS TO SOURCES DID NOT'
-		: `NOT ANSWERING · ${engineWhere(on)}`;
+		: m.waiting_engine_not_answering({
+				where: on === 'local' ? m.words_engine_device() : m.waiting_engine_tab()
+			});
 
 /**
  * What an engine that is starting is doing (handoff `web-edition-states`, the

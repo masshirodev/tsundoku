@@ -80,6 +80,7 @@ import {
 	quoteSheetLine,
 	sizeWord
 } from '$lib/library/highlights';
+import { engineDownLine, enginePartLine } from '$lib/waiting';
 import {
 	directionWord,
 	kindVerb,
@@ -4443,5 +4444,35 @@ describe('a Work’s next part in the readers, in Portuguese', () => {
 		expect(m.player_screen_next_in_work({ verb: kindVerb('manga') })).toBe(
 			'A SEGUIR NA OBRA · LER'
 		);
+	});
+});
+
+describe('the engine under SOURCES NOT ANSWERING, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const said = () => [
+		enginePartLine('self'),
+		enginePartLine('web'),
+		enginePartLine('local'),
+		// The band's line is another module's, swept later: it stays as it was.
+		engineDownLine(true, 'web')
+	];
+
+	it('says it in English byte for byte', () => {
+		expect(said()).toEqual([
+			'THE WORKSTATION ANSWERED · THE PART THAT TALKS TO SOURCES DID NOT',
+			'NOT ANSWERING · THE EXTENSION ENGINE IN THIS TAB',
+			'NOT ANSWERING · THE EXTENSION ENGINE ON THIS DEVICE',
+			'○ NOT ANSWERING · THE EXTENSION ENGINE IN THIS TAB'
+		]);
+	});
+
+	it('says a tab’s and a phone’s in Portuguese, the workstation’s sentence English', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'THE WORKSTATION ANSWERED · THE PART THAT TALKS TO SOURCES DID NOT',
+			'NÃO RESPONDE · O MOTOR DAS EXTENSÕES NESTA ABA',
+			'NÃO RESPONDE · O MOTOR DAS EXTENSÕES NESTE APARELHO',
+			'○ NOT ANSWERING · THE EXTENSION ENGINE IN THIS TAB'
+		]);
 	});
 });

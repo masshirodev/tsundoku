@@ -9354,5 +9354,7 @@
 	"works_download_first_chapters": "BAIXAR OS {n} PRIMEIROS CAPÍTULOS",
 	"works_download_first_volumes": "BAIXAR OS {n} PRIMEIROS VOLUMES",
 	"works_download_first_episodes": "BAIXAR OS {n} PRIMEIROS EPISÓDIOS",
-	"works_download_film": "BAIXAR O FILME"
+	"works_download_film": "BAIXAR O FILME",
+	"waiting_engine_not_answering": "NÃO RESPONDE · {where}",
+	"waiting_engine_tab": "O MOTOR DAS EXTENSÕES NESTA ABA"
 }
