@@ -3348,7 +3348,7 @@ test('a book’s rating that waited, its book moved to another series before it 
 	}
 });
 
-test('a book’s sheet left open while its book moved to another series: a rating tap is refused, said on the screen, with no error page and nothing written', async ({
+test('a book’s sheet left open while its book moved to another series: a rating or FAV tap is refused and said in the sheet, in sight, with no error page and nothing written', async ({
 	page
 }) => {
 	const id = seriesNamed('Kaori Mama');
@@ -3360,10 +3360,8 @@ test('a book’s sheet left open while its book moved to another series: a ratin
 		const rating = was.rating === 3 ? 4 : 3;
 		await page.goto(`/series/${id}`);
 		await page.waitForLoadState('networkidle');
-		await page
-			.getByRole('region', { name: 'Books' })
-			.getByRole('button', { name: /Festival Duty/ })
-			.click({ button: 'right' });
+		const books = page.getByRole('region', { name: 'Books' });
+		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
 		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
 		await expect(sheet).toBeVisible();
 		putBack = moveAway(book);
@@ -3382,7 +3380,65 @@ test('a book’s sheet left open while its book moved to another series: a ratin
 			'aria-pressed',
 			'false'
 		);
+		// Said where the tap was made, and in sight: the screen's band is at the top
+		// of the page, under the sheet's scrim.
+		const said = sheet.getByText('THAT BOOK IS NOT IN THIS SERIES · NOTHING CHANGED');
+		await expect(said).toBeInViewport();
 		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(bookStored(book)).toEqual(was);
+		// The next tap takes the line back as it goes out. Held, and the sheet
+		// closed and another book's opened before the refusal comes back: it is
+		// said on the screen's band, never in that other book's sheet.
+		const fav = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookFavourite';
+		let release = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		await page.route(fav, async (route) => {
+			await held;
+			await route.continue();
+		});
+		const favAnswered = page.waitForResponse((r) => fav(new URL(r.url())));
+		await sheet.getByRole('button', { name: /^FAV/ }).click();
+		await expect(said).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		const other = page.getByRole('dialog', { name: /Night Duty/ });
+		await books.getByRole('button', { name: /Night Duty/ }).click({ button: 'right' });
+		await expect(other).toBeVisible();
+		release();
+		expect(await (await favAnswered).json()).toMatchObject({ type: 'failure', status: 400 });
+		await page.unroute(fav);
+		// Nothing on the screen changes once a refusal is settled (the band already
+		// says it): two frames after the answer, its callback has run and drawn.
+		await page.evaluate(
+			() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+		);
+		await expect(other.getByText('THAT BOOK IS NOT IN THIS SERIES')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(other).toHaveCount(0);
+		expect(bookStored(book)).toEqual(was);
+		// Closed with no line up, nothing is read; the moved book is still drawn.
+		// Refused once more, then closed, the screen is read again and the moved
+		// book leaves Books, as the base's re-read after its 200 did, and the next
+		// book's sheet starts with no line.
+		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
+		await expect(sheet).toBeVisible();
+		const favAgain = page.waitForResponse((r) => fav(new URL(r.url())));
+		await sheet.getByRole('button', { name: /^FAV/ }).click();
+		expect(await (await favAgain).json()).toMatchObject({ type: 'failure', status: 400 });
+		await expect(said).toBeInViewport();
+		await expect(sheet.getByRole('button', { name: /^FAV/ })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		await expect(books.getByRole('button', { name: /Festival Duty/ })).toHaveCount(0);
+		await books.getByRole('button', { name: /Night Duty/ }).click({ button: 'right' });
+		await expect(other).toBeVisible();
+		await expect(other.getByText('THAT BOOK IS NOT IN THIS SERIES')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(other).toHaveCount(0);
 		expect(await savesWaiting(page)).toEqual([]);
 		expect(bookStored(book)).toEqual(was);
 	} finally {

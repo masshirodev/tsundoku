@@ -1228,10 +1228,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   tab's, a closed app, a refusal told on the next screen out, incognito); a
   book rated on its sheet and then in the reader, one item; a book's rating
   that waited while the book moved to another series, refused when sent and
-  told once on the book's own band, never the series'; a rating tapped on a
-  book's sheet left open while the book moved, refused, said in the series
-  screen's refusal band with the sheet still open, with no error page and
-  nothing written; the Work
+  told once on the book's own band, never the series'; a rating and a FAV
+  tapped on a book's sheet left open while the book moved, refused and said
+  in the sheet, in sight, under its rating and FAV row, the line gone at the
+  next tap and never drawn in another book's sheet, and the book gone from
+  Books once the sheet closes, with no error page and nothing written; the Work
   screen's RATING refused as stale and told once on the Work's own band,
   never the series', and off for a page that cannot see every part; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
   taken off sending nothing, a book's TAG put back leaving nothing; and the

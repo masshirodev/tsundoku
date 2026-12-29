@@ -98,10 +98,17 @@ THAT BOOK IS NOT IN THIS SERIES, and nothing is written. An item that waited
 for such a book is refused when sent and told once, on the book's own band,
 **1 CHANGE NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED** (its series gone
 or hidden since, the series' own 404, is told there too). A sheet left open
-on a moved book says it in the series screen's refusal band, at the top of
-the screen, drawn at once while the sheet stays open and still draws the
-stored value; the image reader's end page says NOT SAVED, and its band on
-the next screen out is the readers' answered failure ([`READER.md`](READER.md)).
+on a moved book says it in the sheet, on a line right under the rating and
+FAV row, **THAT BOOK IS NOT IN THIS SERIES · NOTHING CHANGED**, in sight while
+the sheet stays open and still draws the stored value. The series screen's
+refusal band says it too, but at the top of the screen, under the sheet's
+scrim. The line goes at the next rating or FAV tap, and when the sheet shows
+another book or closes; a refusal answered after the sheet moved on is told
+on the band alone. A refusal reads nothing again, so the moved book stays in
+Books while its sheet is up; closing a sheet that showed the line reads the
+screen again, and the book leaves Books. The image reader's end page says
+NOT SAVED, and its band on the next screen out is the readers' answered
+failure ([`READER.md`](READER.md)).
 The same value sent again still matches its row, so a save sent twice is
 stored both times.
 
