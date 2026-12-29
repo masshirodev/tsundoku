@@ -6,6 +6,7 @@
  */
 
 import { m as say } from '../paraglide/messages.js';
+import { num } from '../i18n/format.ts';
 
 /** A video as the engine answers getVideoList (doc/EXTENSION-ENGINE.md). */
 export type EngineVideo = {
@@ -798,9 +799,12 @@ export function qualityName(q: { label: string; height: number | null }): string
 	);
 }
 
-/** A server's qualities in a few words: "UP TO 2160P", or how many when no height is known. */
+/** A server's qualities in a few words, in the reader's language: "UP TO 2160P", or how many when no height is known. */
 export function qualitiesLine(qs: { label: string; height: number | null }[]): string {
 	const top = Math.max(0, ...qs.map((q) => q.height ?? 0));
-	if (top) return `UP TO ${top}P`;
-	return qs.length === 1 ? qualityName(qs[0]) : `${qs.length} QUALITIES`;
+	// The height stays as the stream names it (2160P), never a count's 2.160.
+	if (top) return say.player_screen_qualities_up_to({ top: String(top) });
+	return qs.length === 1
+		? qualityName(qs[0])
+		: say.player_screen_qualities_n({ count: qs.length, n: num(qs.length) });
 }

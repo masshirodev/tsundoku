@@ -2637,7 +2637,7 @@
 		// A press on the controls, a sheet or an overlay is theirs, not the page's.
 		const t = e.target as HTMLElement;
 		down = t.closest(
-			'header, footer, [role="dialog"], .contents, .scrim, .screen, .loading, [aria-label="Lookup"], .sb, .hd, .hl-band'
+			'header, footer, [role="dialog"], .contents, .scrim, .screen, .loading, [data-lookup], .sb, .hd, .hl-band'
 		)
 			? null
 			: {

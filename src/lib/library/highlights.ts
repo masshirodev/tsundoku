@@ -541,19 +541,6 @@ export function cellState(o: {
 	return 'idle';
 }
 
-/**
- * The cell's words. The strip names its page (HIGHLIGHT P. 23), so
- * a page half off the screen is never a guess; paged, the page is the one on
- * the screen.
- */
-export function cellLabel(state: CellState, o: { strip: boolean; page: number }): string {
-	if (state === 'incognito') return 'INCOGNITO';
-	if (state === 'keeping') return 'KEEPING…';
-	if (state === 'kept') return '✓ HIGHLIGHTED';
-	if (state === 'offline') return '○ HIGHLIGHT';
-	return o.strip ? `HIGHLIGHT P. ${o.page + 1}` : 'HIGHLIGHT';
-}
-
 export type SpreadChoice = {
 	/** P. 14, or BOTH. */
 	label: string;

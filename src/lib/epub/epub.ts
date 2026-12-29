@@ -10,6 +10,10 @@
  * reader hands it to the browser's own DOMParser.
  */
 
+// Relative, with its extension: the import script loads this module under
+// node's strip-types, where `$lib` means nothing.
+import { m as say } from '../paraglide/messages.js';
+
 export type ManifestItem = { id: string; href: string; type: string; props: string[] };
 export type SpineItem = { href: string; linear: boolean };
 export type TocPoint = { label: string; href: string; depth: number };
@@ -38,6 +42,7 @@ export type Package = {
 	rtl: boolean;
 };
 
+/** Said in the reader's language when thrown; the import swallows it. */
 export class EpubError extends Error {}
 
 // ---- text -----------------------------------------------------------------
@@ -132,7 +137,7 @@ export function parseContainer(xml: string): string {
 	const root = openTags(xml, 'rootfile')
 		.map(attrs)
 		.find((a) => (a['media-type'] ?? 'application/oebps-package+xml').includes('oebps-package'));
-	if (!root?.['full-path']) throw new EpubError('CONTAINER.XML NAMES NO PACKAGE');
+	if (!root?.['full-path']) throw new EpubError(say.reader_tlib_container_no_package());
 	return root['full-path'];
 }
 

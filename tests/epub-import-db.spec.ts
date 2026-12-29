@@ -161,6 +161,23 @@ describe('volumes grouped into one novel', () => {
 		expect(await epubFiles(id, false, 'elsewhere.epub')).toBeNull();
 	});
 
+	it('refuses a book that is not a zip in the request’s language', async () => {
+		const { BrokenBook, epubFiles } = await import('$lib/server/epub');
+		const { overwriteGetLocale } = await import('$lib/paraglide/runtime');
+		const refusal = () => epubFiles(idOf('broken'), false).catch((e: unknown) => e);
+		try {
+			const en = await refusal();
+			expect(en).toBeInstanceOf(BrokenBook);
+			expect((en as Error).message).toBe('NOT A ZIP: NO END OF CENTRAL DIRECTORY');
+			overwriteGetLocale(() => 'pt-BR');
+			expect(((await refusal()) as Error).message).toBe(
+				'NÃO É UM ZIP: FALTA O FIM DO DIRETÓRIO CENTRAL'
+			);
+		} finally {
+			overwriteGetLocale(() => 'en');
+		}
+	});
+
 	it('changes nothing on a rescan: no copy, no reordering, nothing marked missing', async () => {
 		const before = vol();
 		const r = await runImport(library);

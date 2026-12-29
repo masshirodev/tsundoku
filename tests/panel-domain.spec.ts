@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boxInCrop } from '$lib/ocr/blocks';
-import { firstWord, ordinal, placement, wordCells } from '$lib/languages/panel';
+import { firstWord, placement, wordCells } from '$lib/languages/panel';
 import { inflection, posLabel } from '$lib/languages/ja/panel';
 
 describe('where the lookup panel goes', () => {
@@ -52,21 +52,6 @@ describe('the entry', () => {
 	it('shows the form met beside the one looked up', () => {
 		expect(inflection('描いた', '描く')).toBe('描いた ← 描く');
 		expect(inflection('東門', '東門')).toBe('');
-	});
-
-	it('counts lookups in words', () => {
-		expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal)).toEqual([
-			'1ST',
-			'2ND',
-			'3RD',
-			'4TH',
-			'11TH',
-			'12TH',
-			'13TH',
-			'21ST',
-			'22ND',
-			'101ST'
-		]);
 	});
 });
 

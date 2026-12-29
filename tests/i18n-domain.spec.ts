@@ -80,6 +80,9 @@ import {
 } from '$lib/library/highlights';
 import { engineDownLine, enginePartLine } from '$lib/waiting';
 import { backLabel } from '$lib/back';
+import { refusedDetail } from '$lib/cache/pending-highlights';
+import { Zip, UnzipError } from '$lib/epub/unzip';
+import { EpubError, parseContainer } from '$lib/epub/epub';
 import {
 	directionWord,
 	kindVerb,
@@ -116,7 +119,7 @@ import {
 	valueLabel,
 	type RowDef
 } from '$lib/settings/catalog';
-import { LANGS, langName, langWord } from '$lib/library/streams';
+import { LANGS, langName, langWord, qualitiesLine } from '$lib/library/streams';
 import { langName as ranobeLangName, langWord as ranobeLangWord } from '$lib/library/ranobe';
 import { lookSummary, TODAYS_LOOK } from '$lib/library/player';
 import { audioLine, overrideLine, subsLine } from '$lib/settings/lines';
@@ -4942,5 +4945,211 @@ describe('a ← link’s label when it steps to another screen, in Portuguese', 
 		expect(said()).toEqual(['Voltar', 'Back to the series']);
 		overwriteGetLocale(() => 'en');
 		expect(said()[0]).toBe('Back');
+	});
+});
+
+describe('LOOK UP’s panel, and the words the readers and the player draw from modules, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+
+	/** The panel's words, each branch its own (LookupPanel.svelte). */
+	const panel = () => [
+		m.lookup_label(),
+		m.lookup_head({ context: 'CH. 1 · ¶ 2' }),
+		m.lookup_not_text(),
+		m.lookup_close_label(),
+		m.lookup_words_failed(),
+		m.lookup_reading_words(),
+		m.lookup_common(),
+		m.lookup_no_meanings_offline(),
+		m.lookup_not_in_dictionary(),
+		m.lookup_page(),
+		m.lookup_select_more(),
+		m.lookup_not_logged_no_candidates(),
+		m.lookup_not_logged(),
+		m.lookup_no_mining({ lang: ranobeLangWord('en') }),
+		m.lookup_logged_here(),
+		m.lookup_to_send(),
+		m.lookup_logged(),
+		m.lookup_logged_nth({ nth: 3, n: num(3) }),
+		m.lookup_session({ n: num(12) })
+	];
+
+	it('says the panel’s words, its English byte for byte', () => {
+		expect(panel()).toEqual([
+			'Lookup',
+			'LOOKUP · CH. 1 · ¶ 2',
+			'NOT TEXT',
+			'Close lookup',
+			'THE WORDS DIDN’T LOAD',
+			'READING THE WORDS',
+			'COMMON',
+			'○ NO MEANINGS OFFLINE',
+			'NOT IN THE DICTIONARY',
+			'PAGE ↗',
+			'SELECT MORE',
+			'NOT LOGGED · NO CANDIDATES',
+			'NOT LOGGED',
+			'NO MINING IN ENGLISH',
+			'LOGGED ON THIS DEVICE',
+			'TO SEND',
+			'LOGGED',
+			'LOGGED · 3RD LOOKUP',
+			'12 THIS SESSION'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(panel()).toEqual([
+			'Consulta',
+			'CONSULTA · CH. 1 · ¶ 2',
+			'NÃO É TEXTO',
+			'Fechar a consulta',
+			'AS PALAVRAS NÃO CARREGARAM',
+			'LENDO AS PALAVRAS',
+			'COMUM',
+			'○ SEM SIGNIFICADOS OFFLINE',
+			'NÃO ESTÁ NO DICIONÁRIO',
+			'PÁGINA ↗',
+			'SELECIONAR MAIS',
+			'NÃO REGISTRADA · SEM CANDIDATOS',
+			'NÃO REGISTRADA',
+			'SEM MINERAÇÃO EM INGLÊS',
+			'REGISTRADA NESTE DISPOSITIVO',
+			'PARA ENVIAR',
+			'REGISTRADA',
+			'REGISTRADA · 3ª CONSULTA',
+			'12 NESTA SESSÃO'
+		]);
+	});
+
+	it('counts lookups as ordinals, the teens and the thousands too', () => {
+		const nth = (k: number) => m.lookup_logged_nth({ nth: k, n: num(k) });
+		expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101, 111, 112, 113].map(nth)).toEqual(
+			['1ST', '2ND', '3RD', '4TH', '11TH', '12TH', '13TH', '21ST', '22ND', '101ST']
+				.concat(['111TH', '112TH', '113TH'])
+				.map((o) => `LOGGED · ${o} LOOKUP`)
+		);
+		expect(nth(1000)).toBe('LOGGED · 1,000TH LOOKUP');
+		overwriteGetLocale(() => 'pt-BR');
+		expect([1, 2, 11, 1000].map(nth)).toEqual([
+			'REGISTRADA · 1ª CONSULTA',
+			'REGISTRADA · 2ª CONSULTA',
+			'REGISTRADA · 11ª CONSULTA',
+			'REGISTRADA · 1.000ª CONSULTA'
+		]);
+	});
+
+	it('says a highlight refused on arrival, the source’s line the image reader’s own', () => {
+		expect([refusedDetail('gone'), refusedDetail('source')]).toEqual([
+			'ITS SERIES OR CHAPTER IS GONE',
+			'THE SOURCE DID NOT SEND IT'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect([refusedDetail('gone'), refusedDetail('source')]).toEqual([
+			'A SÉRIE OU O CAPÍTULO NÃO EXISTE MAIS',
+			'A FONTE NÃO ENVIOU A PÁGINA'
+		]);
+	});
+
+	it('says the player’s wait on a site’s check, its English the one the module held', () => {
+		expect(m.reader_wait_first_call_takes()).toBe(
+			'THE FIRST CALL OF THE DAY TAKES 20–45 S · THEN SECONDS'
+		);
+	});
+
+	it('says a server’s qualities, the height as the stream gives it', () => {
+		const line = () => [
+			qualitiesLine([
+				{ label: '2160p', height: 2160 },
+				{ label: '720p', height: 720 }
+			]),
+			qualitiesLine([
+				{ label: 'a', height: null },
+				{ label: 'b', height: null }
+			]),
+			qualitiesLine([{ label: 'Auto', height: null }])
+		];
+		expect(line()).toEqual(['UP TO 2160P', '2 QUALITIES', 'AUTO']);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(line()).toEqual(['ATÉ 2160P', '2 QUALIDADES', 'AUTO']);
+	});
+
+	it('says the image reader’s HIGHLIGHT cell in each state, its English pinned here', () => {
+		const cell = () => [
+			m.reader_image_hl_cell(),
+			m.reader_menu_highlighted(),
+			m.keep_keeping(),
+			m.reader_image_hl_cell_offline(),
+			m.clip_incognito(),
+			m.reader_image_hl_cell_page({ page: num(23) })
+		];
+		expect(cell()).toEqual([
+			'HIGHLIGHT',
+			'✓ HIGHLIGHTED',
+			'KEEPING…',
+			'○ HIGHLIGHT',
+			'INCOGNITO',
+			'HIGHLIGHT P. 23'
+		]);
+	});
+
+	/** A zip of one stored member at offset 0, or of none; `local: false` leaves its header out. */
+	const zip = (o: { members: 0 | 1; method?: number; local?: boolean; count?: number }) => {
+		const local = o.members && o.local !== false ? 30 : 0;
+		const central = o.members ? 46 + 1 : 0;
+		const b = new Uint8Array(local + central + 22);
+		const v = new DataView(b.buffer);
+		if (local) v.setUint32(0, 0x04034b50, true);
+		if (central) {
+			v.setUint32(local, 0x02014b50, true);
+			v.setUint16(local + 10, o.method ?? 0, true);
+			v.setUint16(local + 28, 1, true);
+			b[local + 46] = 'x'.charCodeAt(0);
+		}
+		const end = local + central;
+		v.setUint32(end, 0x06054b50, true);
+		v.setUint16(end + 10, o.count ?? o.members, true);
+		v.setUint32(end + 16, o.count === undefined ? local : 0, true);
+		return b;
+	};
+	/** What an EPUB's broken zip says, in the order unzip.ts meets them. */
+	const broken = async () => {
+		const said: string[] = [];
+		const fail = async (f: () => unknown) => {
+			try {
+				await f();
+				said.push('(no error)');
+			} catch (e) {
+				said.push(e instanceof UnzipError || e instanceof EpubError ? e.message : String(e));
+			}
+		};
+		await fail(() => new Zip(new Uint8Array(10)));
+		await fail(() => new Zip(zip({ members: 0, count: 0xffff })));
+		await fail(() => new Zip(zip({ members: 0, count: 1 })));
+		await fail(() => new Zip(zip({ members: 0 })).bytesOf('OEBPS/ch1.xhtml'));
+		await fail(() => new Zip(zip({ members: 1, local: false })).bytesOf('x'));
+		await fail(() => new Zip(zip({ members: 1, method: 99 })).bytesOf('x'));
+		await fail(() => parseContainer('<container><rootfiles/></container>'));
+		return said;
+	};
+
+	it('says an EPUB’s broken zip and its missing package, its English byte for byte', async () => {
+		expect(await broken()).toEqual([
+			'NOT A ZIP',
+			'ZIP64 IS NOT SUPPORTED',
+			'CORRUPT CENTRAL DIRECTORY',
+			'OEBPS/ch1.xhtml NOT FOUND',
+			'CORRUPT ENTRY x',
+			'UNSUPPORTED COMPRESSION IN x',
+			'CONTAINER.XML NAMES NO PACKAGE'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(await broken()).toEqual([
+			'NÃO É UM ZIP',
+			'ZIP64 NÃO É SUPORTADO',
+			'DIRETÓRIO CENTRAL CORROMPIDO',
+			'OEBPS/ch1.xhtml NÃO ENCONTRADO',
+			'ENTRADA x CORROMPIDA',
+			'COMPRESSÃO NÃO SUPORTADA EM x',
+			'O CONTAINER.XML NÃO INDICA NENHUM PACOTE'
+		]);
 	});
 });

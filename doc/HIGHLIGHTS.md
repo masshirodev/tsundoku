@@ -128,7 +128,7 @@ MOVED band says `2 HIGHLIGHTS LOST THEIR WAY BACK` when it took any (`?lost=`).
 ## Pages
 
 The store is `src/lib/server/highlights/pages.ts`; the reader's rules are in
-`src/lib/library/highlights.ts` (`cellState`, `cellLabel`, `spreadChoices`,
+`src/lib/library/highlights.ts` (`cellState`, `spreadChoices`,
 `pageTicks`, `ruleSide`, `pageSheetHead`, `pageSheetLine`). The reader's side
 is in [`READER.md`](READER.md), "Highlights".
 

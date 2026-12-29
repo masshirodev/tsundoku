@@ -55,6 +55,3 @@ export const CHECK_ASK_MS = 10_000;
 /** The band's second line: "ASKED 18 S AGO · A FIRST VISIT TAKES 20–45 S · QUICK AFTER THAT". */
 export const checkLine = (elapsed: number) =>
 	`ASKED ${Math.floor(elapsed / 1000)} S AGO · A FIRST VISIT TAKES 20–45 S · QUICK AFTER THAT`;
-
-/** What a reader's and the player's wait say while a site's check is passed. */
-export const FIRST_CALL = 'THE FIRST CALL OF THE DAY TAKES 20–45 S · THEN SECONDS';

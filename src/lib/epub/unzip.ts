@@ -6,6 +6,11 @@
  * Also runs in node (the specs), which has the same stream.
  */
 
+// Relative, with its extension: four flows load this module in the Playwright
+// process, outside Vite, where `$lib` means nothing.
+import { m as say } from '../paraglide/messages.js';
+
+/** Said in the reader's language when thrown: the text reader draws it under BROKEN EPUB. */
 export class UnzipError extends Error {}
 
 /** What the reader reads a book through: a zip in memory, or one on the workstation. */
@@ -38,14 +43,14 @@ export class Zip implements ZipReader {
 				break;
 			}
 		}
-		if (at < 0) throw new UnzipError('NOT A ZIP');
+		if (at < 0) throw new UnzipError(say.reader_tlib_not_a_zip());
 		const count = v.getUint16(at + 10, true);
 		let p = v.getUint32(at + 16, true);
-		if (count === 0xffff || p === 0xffffffff) throw new UnzipError('ZIP64 IS NOT SUPPORTED');
+		if (count === 0xffff || p === 0xffffffff) throw new UnzipError(say.reader_tlib_zip64());
 		this.members = new Map();
 		for (let i = 0; i < count; i++) {
 			if (p + 46 > bytes.length || v.getUint32(p, true) !== CENTRAL)
-				throw new UnzipError('CORRUPT CENTRAL DIRECTORY');
+				throw new UnzipError(say.reader_tlib_corrupt_directory());
 			const nameLen = v.getUint16(p + 28, true);
 			const extraLen = v.getUint16(p + 30, true);
 			const commentLen = v.getUint16(p + 32, true);
@@ -67,14 +72,15 @@ export class Zip implements ZipReader {
 
 	async bytesOf(name: string): Promise<Uint8Array> {
 		const m = this.members.get(name);
-		if (!m) throw new UnzipError(`${name} NOT FOUND`);
+		if (!m) throw new UnzipError(say.reader_tlib_not_found({ name }));
 		const v = this.view;
-		if (v.getUint32(m.offset, true) !== LOCAL) throw new UnzipError(`CORRUPT ENTRY ${name}`);
+		if (v.getUint32(m.offset, true) !== LOCAL)
+			throw new UnzipError(say.reader_tlib_corrupt_entry({ name }));
 		const start =
 			m.offset + 30 + v.getUint16(m.offset + 26, true) + v.getUint16(m.offset + 28, true);
 		const raw = this.bytes.subarray(start, start + m.compressedSize);
 		if (m.method === 0) return raw;
-		if (m.method !== 8) throw new UnzipError(`UNSUPPORTED COMPRESSION IN ${name}`);
+		if (m.method !== 8) throw new UnzipError(say.reader_tlib_unsupported_compression({ name }));
 		const stream = new Blob([raw as BlobPart])
 			.stream()
 			.pipeThrough(new DecompressionStream('deflate-raw'));

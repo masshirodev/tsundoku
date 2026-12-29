@@ -25,6 +25,7 @@ import { mergeNotes } from '$lib/library/highlights';
 import { editionHere } from '$lib/web/room';
 import { refusedIt } from '$lib/web/words';
 import { send } from '$lib/net/send';
+import { m } from '$lib/paraglide/messages';
 import {
 	arrival,
 	changed,
@@ -112,9 +113,9 @@ export const SOURCE_WAIT_MS = 5 * 60_000;
 /** What the reader is told of one refused on arrival. */
 export function refusedDetail(why: RefusedWhy): string {
 	return why === 'gone'
-		? 'ITS SERIES OR CHAPTER IS GONE'
+		? m.reader_hl_refused_gone()
 		: why === 'source'
-			? 'THE SOURCE DID NOT SEND IT'
+			? m.reader_image_source_did_not_send()
 			: refusedIt(editionHere());
 }
 
