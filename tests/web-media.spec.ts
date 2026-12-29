@@ -5,7 +5,8 @@
  * asked (twice the episode), and the MKV made by copying packets, read back.
  * Then the writer both go through, and a clip cut from a kept episode the same
  * way (doc/HIGHLIGHTS.md, "Clips"): from the key frame before MARK IN, at zero,
- * its length and its room. And what a kept episode holds, read with no ffmpeg
+ * its length and its room; and one cut from a stream, read a slice at a time
+ * from where its range starts. And what a kept episode holds, read with no ffmpeg
  * (`media/holds.ts`), on files ffmpeg makes here. And the turn every one of
  * those jobs takes in a tab (`media/turn.ts`): one at a time, in the order
  * asked, a failed one freeing the next.
@@ -30,6 +31,7 @@ import { HEAD, NoRoom, NotKeptYet, ROOM_TIMES, SLICE, keep } from '../src/lib/se
 import { headAndBody, joinInto } from '../src/lib/server/media/write';
 import {
 	NoRoom as ClipNoRoom,
+	NotKeptYet as ClipNotKeptYet,
 	ROOM_TIMES as CLIP_ROOM_TIMES,
 	cutClip,
 	keyBefore
@@ -380,7 +382,7 @@ describe('a clip cut from a kept episode', () => {
 			const got = await cutClip({ file, from: 13.3, to: 21.7, path, fits: yes });
 			// The key frame at or before 13.3: one each 2 s from 0.007.
 			expect(got.start).toBeCloseTo(12.007, 3);
-			expect(await keyBefore(file, 13.3)).toBe(got.start);
+			expect(await keyBefore({ file }, 13.3)).toBe(got.start);
 			expect(got.end).toBe(21.7);
 			const back = await readBack(path);
 			expect(back.tracks).toEqual(['video:vp9', 'audio:opus']);
@@ -432,6 +434,91 @@ describe('a clip cut from a kept episode', () => {
 		writeFileSync(notVideo, 'not a video');
 		await expect(cutClip({ file: notVideo, from: 1, to: 3, path, fits: yes })).rejects.toThrow();
 		rmSync(notVideo);
+		expect(clips()).toEqual([]);
+	});
+});
+
+describe('a clip cut from a stream', () => {
+	const yes = async () => true;
+	const clips = () => readdirSync(work).filter((f) => f.startsWith('stream-'));
+	const segment = (route: string) => Number(/^\/s\/(\d+)\.m4s$/.exec(route)?.[1] ?? NaN);
+
+	it.each(['mp4', 'hls'] as const)(
+		'%s: starts on the key frame before MARK IN, as the kept one does, read a slice at a time',
+		async (show) => {
+			const { ask, asked } = server(
+				show === 'mp4' ? new Map([['/v.mp4', video('episode.mp4')]]) : segmented()
+			);
+			const src = show === 'mp4' ? '/v.mp4' : '/s/list.m3u8';
+			const path = join(work, `stream-${show}.mkv.part`);
+			const got = await cutClip({ src, ask, from: 13.3, to: 21.7, path, fits: yes });
+			const cutAsked = asked.slice();
+			// The stream's own key frame: a tab's keep moves the kept one to 12.007 (its sound's pre-skip).
+			expect(got.start).toBeCloseTo(12, 3);
+			expect(got.end).toBe(21.7);
+			expect(await keyBefore({ src, ask }, 13.3)).toBe(got.start);
+			const back = await readBack(path);
+			expect(back.tracks).toEqual(['video:vp9', 'audio:opus']);
+			expect(Math.abs(back.seconds - (21.7 - got.start))).toBeLessThan(0.1);
+			expect(got).toMatchObject({ codec: 'vp9', bytes: readFileSync(path).length });
+			// The stand-in throws on an ask past a slice; none was.
+			expect(cutAsked.every((a) => a.bytes <= SLICE)).toBe(true);
+			if (show === 'mp4') {
+				// The first slice, asked to know what the video is, is the one mediabunny reads.
+				expect(cutAsked.filter((a) => a.range === `bytes=0-${SLICE - 1}`)).toHaveLength(1);
+			} else {
+				// 12 to 21.7 is segments 2 and 3. mediabunny reads the first and the last for
+				// where the episode starts and ends, and the one before the range for its key
+				// frame, a slice each; the segments after the range are never asked.
+				const read = new Set(cutAsked.map((a) => segment(a.route)));
+				expect(read.has(2) && read.has(3)).toBe(true);
+				expect([4, 5, 6, 7, 8].filter((i) => read.has(i))).toEqual([]);
+			}
+			expect(clips()).toEqual([`stream-${show}.mkv.part`]);
+			rmSync(path);
+		}
+	);
+
+	it('asks for twice the clip’s likely room from the host’s size, and refuses before a byte', async () => {
+		const bytes = video('episode.mp4');
+		const { ask } = server(new Map([['/v.mp4', bytes]]));
+		const needs: number[] = [];
+		const path = join(work, 'stream-room.mkv.part');
+		const err = await cutClip({
+			src: '/v.mp4',
+			ask,
+			from: 30.5,
+			to: 40,
+			path,
+			fits: async (need) => (needs.push(need), false)
+		}).catch((e) => e);
+		expect(err).toBeInstanceOf(ClipNoRoom);
+		const share = (40 - 30) / 60;
+		expect(needs).toHaveLength(1);
+		expect(needs[0] / (bytes.length * share * CLIP_ROOM_TIMES)).toBeCloseTo(1, 1);
+		expect(clips()).toEqual([]);
+	});
+
+	it('refuses a kind no tab reads before a byte, and leaves nothing of a host that failed', async () => {
+		const ts = new Map([['/t.m3u8', Buffer.from('#EXTM3U\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST')]]);
+		const path = join(work, 'stream-bad.mkv.part');
+		await expect(
+			cutClip({ src: '/t.m3u8', ask: server(ts).ask, from: 1, to: 3, path, fits: yes })
+		).rejects.toBeInstanceOf(ClipNotKeptYet);
+		expect(clips()).toEqual([]);
+		// A segment inside the range that isn't there.
+		const files = segmented();
+		files.delete('/s/3.m4s');
+		await expect(
+			cutClip({
+				src: '/s/list.m3u8',
+				ask: server(files).ask,
+				from: 13.3,
+				to: 21.7,
+				path,
+				fits: yes
+			})
+		).rejects.toThrow();
 		expect(clips()).toEqual([]);
 	});
 });

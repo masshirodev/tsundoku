@@ -29,6 +29,8 @@ import sharp from 'sharp';
  * from that key frame, its still where the worker draws frames, the room asked
  * first, and the sweep and THIS PHONE. The episode is the web suite's MP4,
  * kept as a tab keeps it (media/keep.ts): key frames each 2 s, from 0.007.
+ * With none kept, the same MP4 is its stream, served as the server's media
+ * route serves it (`serveMedia`), its key frames from 0.
  * ffmpeg is pointed at nothing, so a step that reached for it would fail.
  */
 const work = mkdtempSync(join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'clips-tab-db-'));
@@ -42,16 +44,57 @@ const on = vi.hoisted(() => ({
 	file: null as string | null,
 	room: null as { usage: number; quota: number } | null,
 	/** The worker's frame: a PNG where it draws frames, none where it doesn't. */
-	frame: null as Uint8Array | null
+	frame: null as Uint8Array | null,
+	/** The episode's streams, as `episodeStreams` answers; [fresh] each time it was asked. */
+	streams: null as unknown,
+	fresh: [] as boolean[],
+	/** What the media route serves by token: a video's bytes, or a playlist's text. */
+	media: new Map<string, { type: string; body: Uint8Array }>(),
+	subtitles: new Map<string, string>(),
+	/** Each range the media route was asked, by token. */
+	asked: [] as { token: string; range: string }[],
+	/** Runs at each ask, before it is answered. */
+	onAsk: null as null | (() => void)
 }));
 vi.mock('$lib/server/edition', async (orig) => ({
 	...(await orig<typeof import('$lib/server/edition')>()),
 	edition: () => on.edition
 }));
-vi.mock('$lib/server/anime/streams', async (orig) => ({
-	...(await orig<typeof import('$lib/server/anime/streams')>()),
-	episodeFile: () => on.file
-}));
+vi.mock('$lib/server/anime/streams', async (orig) => {
+	const real = await orig<typeof import('$lib/server/anime/streams')>();
+	return {
+		...real,
+		episodeFile: () => on.file,
+		episodeStreams: async (_entry: number, _reveal: boolean, fresh = false) => {
+			on.fresh.push(fresh);
+			return on.streams;
+		},
+		// As the route answers a player: a range of a file as a 206, a playlist whole.
+		serveMedia: async (token: string, range: string | null) => {
+			on.asked.push({ token, range: range ?? '' });
+			on.onAsk?.();
+			const f = on.media.get(token);
+			if (!f) throw new real.StreamError('not found', 404);
+			if (/mpegurl/.test(f.type))
+				return new Response(new Uint8Array(f.body), { headers: { 'content-type': f.type } });
+			const m = /^bytes=(\d+)-(\d+)$/.exec(range ?? '')!;
+			const from = Number(m[1]);
+			const to = Math.min(Number(m[2]), f.body.length - 1);
+			return new Response(new Uint8Array(f.body.subarray(from, to + 1)), {
+				status: 206,
+				headers: {
+					'content-type': f.type,
+					'content-range': `bytes ${from}-${to}/${f.body.length}`
+				}
+			});
+		},
+		serveSubtitle: async (token: string) => {
+			const text = on.subtitles.get(token);
+			if (text === undefined) throw new real.StreamError('not found', 404);
+			return new Response(text, { headers: { 'content-type': 'text/vtt' } });
+		}
+	};
+});
 vi.mock('$lib/server/media/frames', async (orig) => ({
 	...(await orig<typeof import('$lib/server/media/frames')>()),
 	frameAt: async () => {
@@ -64,6 +107,7 @@ const { getDb } = await import('$lib/server/db');
 const clips = await import('$lib/server/highlights/clips');
 const { removeHighlights } = await import('$lib/server/highlights');
 const { keep } = await import('$lib/server/media/keep');
+const { inTurn } = await import('$lib/server/media/turn');
 const { POST } = await import('../src/routes/api/highlights/clips/+server');
 const { GET: copyRoute } = await import('../src/routes/api/highlights/[id]/[file]/+server');
 const { load } = await import('../src/routes/highlights/+page.server');
@@ -129,6 +173,12 @@ beforeEach(() => {
 	on.file = episode;
 	on.room = null;
 	on.frame = null;
+	on.streams = null;
+	on.fresh = [];
+	on.media.clear();
+	on.subtitles.clear();
+	on.asked = [];
+	on.onAsk = null;
 	vi.stubGlobal('navigator', {
 		storage: { estimate: async () => on.room ?? {} }
 	});
@@ -334,6 +384,205 @@ describe('a kept episode, in a tab', () => {
 	});
 });
 
+describe('a streamed episode, in a tab', () => {
+	const VIDEO = 'v'.repeat(32);
+	const OTHER = 'o'.repeat(32);
+	const EN = 'e'.repeat(32);
+	const JA = 'j'.repeat(32);
+	const quality = (token: string, height = 360) => ({
+		label: `${height}p`,
+		height,
+		kind: 'file' as const,
+		src: `/api/anime/media/${token}`,
+		audio: [],
+		subtitles: [
+			{ lang: 'en', label: 'English', src: `/api/anime/subtitle/${EN}` },
+			{ lang: 'ja', label: 'Japanese', src: `/api/anime/subtitle/${JA}` }
+		]
+	});
+	const streams = (...tokens: string[]) => ({
+		entryId: entry,
+		servers: tokens.map((t, n) => ({ n, name: `Server ${n + 1}`, qualities: [quality(t)] })),
+		intro: null,
+		ending: null,
+		resolvedAt: 1
+	});
+	const mp4 = () => ({
+		type: 'video/mp4',
+		body: new Uint8Array(readFileSync(join(process.cwd(), 'web', 'tests', 'video', 'episode.mp4')))
+	});
+	beforeEach(() => {
+		on.file = null;
+		on.media.set(VIDEO, mp4());
+		on.subtitles.set(EN, vtt('en'));
+		on.subtitles.set(JA, vtt('ja'));
+		on.streams = streams(VIDEO);
+	});
+	/** The first slice of a video: asked once per read of what it is. */
+	const heads = () => on.asked.filter((a) => a.range === `bytes=0-${2 * 1024 * 1024 - 1}`).length;
+
+	it('is cut from the stream’s key frame before MARK IN, read a slice at a time, and the row says so', async () => {
+		const seen = new Set<string>();
+		on.onAsk = () => clips.clipJobs(true).forEach((j) => seen.add(j.step));
+		const asked = ask(13.3, 21.7);
+		expect(asked).toMatchObject({ from: 13.3, to: 21.7, streamed: true });
+		const j = await finished(asked.id);
+		expect(j).toMatchObject({ step: 'made', streamed: true });
+		// The stream is read while it is copied: that is the fetch.
+		expect([...seen]).toEqual(['fetching']);
+		// The stream's own key frame: no keep moved it.
+		expect(j.from).toBeCloseTo(12, 3);
+		const r = row(j.highlightId!);
+		expect(r).toMatchObject({ kind: 'clip', quality: 'mkv vp9 · copied', track: 'en' });
+		expect(r.clip_in).toBeCloseTo(12, 3);
+		expect(r.clip_out).toBe(21.7);
+		const back = await readBack(join(area, String(r.copy_path)));
+		expect(back.first).toBe(0);
+		expect(Math.abs(back.seconds - (21.7 - Number(r.clip_in)))).toBeLessThan(0.1);
+		// Each ask a bounded range of at most a slice, of the quality's own route.
+		expect(on.asked.every((a) => a.token === VIDEO)).toBe(true);
+		expect(
+			on.asked.every((a) => {
+				const m = /^bytes=(\d+)-(\d+)$/.exec(a.range);
+				return !!m && Number(m[2]) - Number(m[1]) < 2 * 1024 * 1024;
+			})
+		).toBe(true);
+		// Read once: no clip of this range was kept before, so no key frame is looked for first.
+		expect(heads()).toBe(1);
+		expect(on.fresh).toEqual([false]);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('keeps the stream’s subtitles beside it, cut and shifted from the key frame, named from the copy', async () => {
+		const j = await finished(ask(13.3, 21.7).id);
+		const id = j.highlightId!;
+		expect(inFolder('clips')).toEqual([`${id}.en.vtt`, `${id}.ja.vtt`, `${id}.mkv`]);
+		const en = readFileSync(join(area, 'clips', `${id}.en.vtt`), 'utf8');
+		expect(en).toContain('00:00:00.000 --> 00:00:01.000\nen line 12');
+		expect(en).toContain('00:00:01.000 --> 00:00:02.000\nen line 13');
+		expect(en).not.toContain('en line 11');
+		expect(en).not.toContain('en line 22');
+		expect(readFileSync(join(area, 'clips', `${id}.ja.vtt`), 'utf8')).toContain('ja line 13');
+		// A track that won't come is left out; the clip still is.
+		on.subtitles.delete(JA);
+		const other = await finished(ask(30.5, 33).id);
+		expect(other.step).toBe('made');
+		expect(inFolder('clips').filter((f) => f.startsWith(`${other.highlightId}.`))).toEqual([
+			`${other.highlightId}.en.vtt`,
+			`${other.highlightId}.mkv`
+		]);
+	});
+
+	it('asked again for the same range, finds the clip kept from the key frame, cut once', async () => {
+		const first = await finished(ask(13.3, 21.7).id);
+		const read = on.asked.length;
+		const again = await finished(ask(13.3, 21.7).id);
+		expect(again).toMatchObject({ step: 'made', highlightId: first.highlightId });
+		expect(again.from).toBeCloseTo(12, 3);
+		expect(rowCount()).toBe(1);
+		// Its key frame, looked for over the stream: a slice or a few, not the cut's.
+		expect(on.asked.length - read).toBeGreaterThan(0);
+		expect(on.asked.length - read).toBeLessThanOrEqual(read);
+	});
+
+	it('tries the next server when one fails, and says the stream stopped when none answers', async () => {
+		on.streams = streams(OTHER, VIDEO);
+		const j = await finished(ask(13.3, 21.7).id);
+		expect(j.step).toBe('made');
+		expect(new Set(on.asked.map((a) => a.token))).toEqual(new Set([OTHER, VIDEO]));
+
+		on.streams = streams(OTHER);
+		const failed = await finished(ask(30.5, 33).id);
+		expect(failed).toMatchObject({ step: 'failed', why: 'stream', stoppedAt: 30.5 });
+		on.streams = null;
+		const none = await finished(ask(40.5, 43).id);
+		expect(none).toMatchObject({ step: 'failed', why: 'stream', stoppedAt: 40.5 });
+		expect(rowCount()).toBe(1);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('a stream of a kind no tab reads is the file’s failure, with nothing written', async () => {
+		on.media.set(VIDEO, {
+			type: 'application/vnd.apple.mpegurl',
+			body: new TextEncoder().encode('#EXTM3U\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST')
+		});
+		const j = await finished(ask(13.3, 21.7).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'file' });
+		expect(rowCount()).toBe(0);
+		expect(inFolder('clips')).toEqual([]);
+	});
+
+	it('asks the room for twice the clip’s share of the stream, and is refused before a byte', async () => {
+		on.room = { usage: 0, quota: 1 };
+		const j = await finished(ask(13.3, 21.7).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'disk' });
+		expect(inFolder('clips')).toEqual([]);
+		expect(rowCount()).toBe(0);
+	});
+
+	it('✕ stops the reading at the next ask: no row, no part', async () => {
+		// The web suite's 360p HLS, a route each segment, each weighed past a slice with a
+		// `free` box, as world.ts serves it: many asks, where the MP4 is one.
+		const video = (name: string) =>
+			readFileSync(join(process.cwd(), 'web', 'tests', 'video', name));
+		const file = video('hls-360.mp4');
+		const list = video('hls-360.m3u8').toString();
+		const token = (name: string) => name.padEnd(32, '_');
+		const free = Buffer.alloc(2 * 1024 * 1024 + 4096);
+		free.writeUInt32BE(free.length, 0);
+		free.write('free', 4, 'latin1');
+		const init = /BYTERANGE="(\d+)@(\d+)"/.exec(list)!;
+		on.media.set(token('init'), {
+			type: 'video/mp4',
+			body: new Uint8Array(file.subarray(Number(init[2]), Number(init[2]) + Number(init[1])))
+		});
+		const segments = [...list.matchAll(/#EXT-X-BYTERANGE:(\d+)@(\d+)/g)].map((m, i) => {
+			const at = Number(m[2]);
+			on.media.set(token(`s${i}`), {
+				type: 'video/mp4',
+				body: new Uint8Array(Buffer.concat([file.subarray(at, at + Number(m[1])), free]))
+			});
+			return ['#EXTINF:6.0,', token(`s${i}`)];
+		});
+		on.media.set(VIDEO, {
+			type: 'application/vnd.apple.mpegurl',
+			body: new TextEncoder().encode(
+				[
+					'#EXTM3U',
+					'#EXT-X-VERSION:7',
+					'#EXT-X-TARGETDURATION:6',
+					`#EXT-X-MAP:URI="${token('init')}"`,
+					...segments.flat(),
+					'#EXT-X-ENDLIST'
+				].join('\n')
+			)
+		});
+		const once = await finished(ask(13.3, 21.7).id);
+		expect(once.step).toBe('made');
+		const all = on.asked.length;
+		expect(all).toBeGreaterThan(4);
+
+		on.asked = [];
+		let id = '';
+		on.onAsk = () => {
+			if (on.asked.length === 3) expect(clips.dropClip(id, true)).toBe(true);
+		};
+		id = ask(30.5, 37).id;
+		await vi.waitFor(() => expect(on.asked.length).toBeGreaterThanOrEqual(3), {
+			timeout: 5_000,
+			interval: 10
+		});
+		// The copy runs in the media jobs' turn: the next turn is once it is over.
+		await inTurn(async () => {});
+		expect(on.asked).toHaveLength(3);
+		expect(rowCount()).toBe(1);
+		expect(partsLeft()).toEqual([]);
+		// And the lane is free: the next KEEP is made.
+		on.onAsk = null;
+		expect((await finished(ask(40.5, 43).id)).step).toBe('made');
+	});
+});
+
 describe('what a tab and THIS PHONE refuse', () => {
 	const post = async (body: Record<string, unknown>) => {
 		try {
@@ -349,11 +598,12 @@ describe('what a tab and THIS PHONE refuse', () => {
 		}
 	};
 
-	it('a tab cuts no streamed episode: the KEEP is refused, nothing queued', async () => {
+	it('a tab’s KEEP of a streamed episode is taken as one', async () => {
 		on.file = null;
-		expect((await post({ entry, from: 13.3, to: 21.7 })).status).toBe(409);
-		expect(() => ask(13.3, 21.7)).toThrow(clips.ClipError);
-		expect(clips.clipJobs(true)).toEqual([]);
+		const r = (await post({ entry, from: 13.3, to: 21.7 })) as Response;
+		expect(r.status).toBe(202);
+		expect(await r.json()).toMatchObject({ streamed: true, step: 'waiting' });
+		expect(clips.clipJobs(true)).toHaveLength(1);
 	});
 
 	it('THIS PHONE makes none, kept or not', async () => {

@@ -5,8 +5,8 @@
  * (web/tests/video/world.ts says how its engine is like the real one, and how
  * it is not). Each plays, seeks ahead and back, draws its subtitles, and goes
  * on from its place after a reload; then what a player meets when hosts turn it
- * away, what the edition leaves out, a clip of a kept episode, and the bytes,
- * counted.
+ * away, what the edition leaves out, a clip of a kept episode and one of a
+ * stream, and the bytes, counted.
  *
  * The same walk runs once as the phone app sees it, its bridge stood in for.
  *
@@ -281,7 +281,7 @@ test('an MP4 episode plays, seeks, draws its subtitles and goes on after a reloa
 		expect(largest(engine)).toBe(VIDEO_SLICE);
 	}));
 
-test('SETTINGS’ QUALITY is the one asked for, and a streamed episode’s MARK IN says why it isn’t lit', async ({
+test('SETTINGS’ QUALITY is the one asked for, and a streamed episode’s MARK IN is lit while the tab is online', async ({
 	baseURL,
 	browserName
 }) =>
@@ -300,22 +300,31 @@ test('SETTINGS’ QUALITY is the one asked for, and a streamed episode’s MARK 
 		expect(asked).toContain('/hls/hls-180.mp4');
 		expect(asked.filter((p) => p.startsWith('/hls/360/'))).toEqual([]);
 
-		// A tab clips what it has kept: a stream's clip is the workstation's ffmpeg's.
+		// A tab clips a stream from the stream, while it can be read.
 		await wake(page);
-		const mark = page.getByRole('button', { name: 'Mark in: NOT KEPT HERE' });
-		await expect(mark.locator('visible=true')).toHaveAttribute('aria-disabled', 'true');
-		// I marks nothing, so there is no range for O and ENTER.
-		await page.keyboard.press('i');
-		await page.keyboard.press('o');
-		await page.keyboard.press('Enter');
-		await expect(page.getByRole('button', { name: /^Mark in at/ })).toHaveCount(0);
-		await expect(page.getByText(/WASN'T MADE/)).toHaveCount(0);
-		// The server answers for the clips it has none of, and refuses one of the stream.
-		expect(await clipsAsked(page)).toEqual({ listed: [200, []], kept: 409 });
+		const lit = page.locator('.cells').getByRole('button', { name: 'Mark in', exact: true });
+		await expect(lit).toHaveText('MARK IN');
+		await expect(lit).not.toHaveAttribute('aria-disabled', 'true');
+		// The server answers for the clips it has none of, and takes one of the stream.
+		expect(await clipsAsked(page)).toEqual({ listed: [200, []], kept: 202 });
 
-		// On a phone held upright it is a third of a 360 px row: one line, whole.
-		await page.setViewportSize({ width: 360, height: 780 });
-		expect(await markInFits(page, 'NOT KEPT HERE')).toEqual([1, true]);
+		// With the network off the stream can't be read, and a stream is all there is.
+		await page.context().setOffline(true);
+		try {
+			await wake(page);
+			const mark = page.getByRole('button', { name: 'Mark in: NOT KEPT HERE' });
+			await expect(mark.locator('visible=true')).toHaveAttribute('aria-disabled', 'true');
+			// I marks nothing, so there is no range for O and ENTER.
+			await page.keyboard.press('i');
+			await page.keyboard.press('o');
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('button', { name: /^Mark in at/ })).toHaveCount(0);
+			// On a phone held upright it is a third of a 360 px row: one line, whole.
+			await page.setViewportSize({ width: 360, height: 780 });
+			expect(await markInFits(page, 'NOT KEPT HERE')).toEqual([1, true]);
+		} finally {
+			await page.context().setOffline(false);
+		}
 	}));
 
 test('hosts that turn the video away are named, and the last one ends at NO SERVER', async ({
@@ -772,6 +781,102 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		await expect(page).toHaveURL(new RegExp(`open=${id}\\b`));
 		await expect.poll(shown).toEqual({ ...clipOf(id), showing: [true], defaults: [true] });
 	}));
+
+test('a streamed episode’s clip is made in the tab from the stream, a slice at a time, and plays', async ({
+	baseURL,
+	browserName
+}) =>
+	world(
+		{ baseURL, browserName },
+		'stream-clip',
+		async ({ page, engine }) => {
+			await playFirst(page, 'mp4');
+			await expect(page.locator('.player')).toBeVisible({ timeout: 60_000 });
+			await plays(page);
+			const episode = new URL(page.url()).pathname;
+			// A second past the stream's key frame at 12 (one each 2 s from 0), to 20.
+			await pausedAt(page, 13);
+			const bar = page.locator('.cells');
+			await page.keyboard.press('i');
+			await expect(bar.getByRole('button', { name: /Mark in at 0:13/ })).toBeVisible();
+			await pausedAt(page, 20);
+			await page.keyboard.press('o');
+			await bar.getByRole('button', { name: /^KEEP/ }).click();
+			const band = page.locator('.clipband');
+			await expect(band).toContainText('CLIP KEPT · 0:08', { timeout: 120_000 });
+			await expect(band).toContainText('0:12–0:20');
+			const open = await band.getByRole('link', { name: 'OPEN →' }).getAttribute('href');
+			const id = Number(/open=(\d+)/.exec(open!)![1]);
+
+			// It plays on HIGHLIGHTS, 8 s, with the stream's subtitles cut to it.
+			await page.goto(open!);
+			const video = page.locator('.clip video');
+			await expect(video).toHaveAttribute('src', new RegExp(`/api/highlights/${id}/copy`));
+			await video.evaluate(async (v: HTMLVideoElement) => {
+				v.muted = true;
+				await v.play();
+			});
+			await expect
+				.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+				.toBeGreaterThan(1);
+			expect(await video.evaluate((v: HTMLVideoElement) => Math.abs(v.duration - 8))).toBeLessThan(
+				0.1
+			);
+			const cues = await video.evaluate(async (v: HTMLVideoElement) => {
+				const el = v.querySelector('track');
+				if (!el) return null;
+				if (el.readyState < 2)
+					await new Promise((done) => {
+						el.addEventListener('load', done, { once: true });
+						el.addEventListener('error', done, { once: true });
+					});
+				return [...(v.textTracks[0].cues ?? [])].map((c) => [
+					(c as VTTCue).text,
+					c.startTime,
+					c.endTime
+				]);
+			});
+			// Line 2 runs 10 to 19.9 s in the episode: 0 to 7.9 in a clip from 12 to 20.
+			expect(cues).toEqual([['Line 2', 0, expect.closeTo(7.9, 2)]]);
+
+			// What the cut asks of the host, with no player reading beside it: a KEEP
+			// of 30.5 to 37 asked straight. The 32 MB file is read a slice at a time:
+			// its first (what the video is), then from the range's place on (the key
+			// frame at 30 is half way in), never what lies between, never the whole.
+			await page.goto('/');
+			const before = engine.videos.length;
+			const entry = Number(episode.split('/')[2]);
+			const kept = await page.evaluate(async (entry) => {
+				const r = await fetch('/api/highlights/clips', {
+					method: 'POST',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ entry, from: 30.5, to: 37 })
+				});
+				return r.status;
+			}, entry);
+			expect(kept).toBe(202);
+			await expect
+				.poll(
+					() =>
+						page.evaluate(async (entry) => {
+							const r = await fetch(`/api/highlights/clips?entry=${entry}`);
+							const jobs = (await r.json()) as { from: number; step: string }[];
+							return jobs.find((j) => j.from > 29)?.step;
+						}, entry),
+					{ timeout: 120_000 }
+				)
+				.toBe('made');
+			const cut = engine.videos.slice(before).filter((v) => v.url.endsWith('.mp4'));
+			expect(Math.max(...cut.map((v) => v.bytes))).toBeLessThanOrEqual(VIDEO_SLICE);
+			console.log(`stream clip: ${JSON.stringify(cut.map((v) => v.range))}`);
+			const starts = cut.map((v) => Number(/^bytes=(\d+)-/.exec(v.range ?? '')?.[1]));
+			expect(starts[0]).toBe(0);
+			// A slice before the key frame's share, for the index's rounding: no earlier.
+			expect(Math.min(...starts.slice(1))).toBeGreaterThan((30 / 60) * MP4_BYTES - 2 * VIDEO_SLICE);
+			expect(cut.reduce((sum, v) => sum + v.bytes, 0)).toBeLessThan(MP4_BYTES);
+		},
+		{ readahead: 'short' }
+	));
 
 test.describe('as the phone app sees it', () => {
 	test.skip(({ browserName }) => browserName !== 'chromium', 'the app’s WebView is a Chromium');

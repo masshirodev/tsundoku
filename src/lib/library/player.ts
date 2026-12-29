@@ -1229,20 +1229,21 @@ export function hlsConfig(at: number, inBrowser: boolean) {
  * Why no clip can be marked here, in the MARK IN cell's words, or null
  * (doc/HIGHLIGHTS.md, "Clips"). [cuts]: what cuts a clip here, if anything.
  * The workstation's `ffmpeg` cuts any episode, and needs the workstation to be
- * reached; a tab's packet `copy` is of a kept episode, made by the tab itself,
- * so a stream has none and being offline doesn't matter; THIS PHONE cuts none
- * (null). The edition comes before anything that may pass.
+ * reached; a tab's packet `copy` is made by the tab itself, of a kept episode
+ * at any time, and of a stream while the stream can be read, which is while the
+ * tab is online; THIS PHONE cuts none (null). The edition comes before anything
+ * that may pass.
  */
 export function clipReason(is: {
 	cuts: 'ffmpeg' | 'copy' | null;
-	/** The episode is kept here: a tab's only way to a clip. */
+	/** The episode is kept here: a tab cuts it offline as well. */
 	kept: boolean;
 	incognito: boolean;
 	online: boolean;
 }): string | null {
 	if (is.cuts === null) return say.clip_not_on_phone();
 	if (is.incognito) return say.clip_incognito();
-	if (is.cuts === 'copy') return is.kept ? null : say.clip_not_kept();
+	if (is.cuts === 'copy') return is.kept || is.online ? null : say.clip_not_kept();
 	// English on every screen: words.ts holds the sentences that name the
 	// workstation (doc/I18N.md, "Limits"), and a computer is the only place it shows.
 	return is.online ? null : '○ NEEDS THE WORKSTATION';

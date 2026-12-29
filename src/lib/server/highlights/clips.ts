@@ -17,12 +17,21 @@ import { getDb } from '../db.ts';
 import { highlightsArea } from '../data-dirs.ts';
 import { loopback } from '../anime/loopback.ts';
 import { streamsToTry } from '../anime/download.ts';
-import { episodeFile, episodeRow, episodeStreams } from '../anime/streams.ts';
+import {
+	StreamError,
+	episodeFile,
+	episodeRow,
+	episodeStreams,
+	serveMedia,
+	serveSubtitle
+} from '../anime/streams.ts';
 import { EngineError } from '../engine/client.ts';
 import { foundNoRoom, roomFor } from '../engine/lane.ts';
 import { drawsFrames, edition, runsFfmpeg } from '../edition.ts';
 import { forgetEncoders, listedEncoders } from '../encoders.ts';
 import { inTurn } from '../media/turn.ts';
+// Erased: the module itself is loaded only by `await import`, where no ffmpeg runs.
+import type { Episode } from '../media/clip.ts';
 import { drain } from '../../in-line.ts';
 import { fits } from '../../web/room.ts';
 import { iso3, progressSeconds, sidecarsOf, subtitleSidecar } from '../../library/anime-files.ts';
@@ -39,9 +48,10 @@ import { snapshot } from './pages.ts';
  * downloads: a stream is read through the loopback proxy. Exact to the frame, so
  * the video is encoded: a stream copy can only start on a keyframe.
  *
- * Where no ffmpeg runs (a tab) that copy is the clip: a kept episode's packets
- * from the key frame at or before MARK IN (`cutInTab`, media/clip.ts), and the
- * row's `clip_in` is that key frame's second, the file's real start.
+ * Where no ffmpeg runs (a tab) that copy is the clip: the packets from the key
+ * frame at or before MARK IN (`cutInTab`, media/clip.ts), of the kept episode
+ * or read from its stream a slice at a time, and the row's `clip_in` is that
+ * key frame's second, the file's real start.
  *
  * Partial files are `.part`, swept at the lane's first use, so a restart mid-cut
  * leaves neither a row nor a file.
@@ -96,7 +106,7 @@ let swept = false;
 export class ClipError extends Error {
 	constructor(
 		message: string,
-		readonly why: 'not_found' | 'bad_range' | 'not_kept' | 'not_here'
+		readonly why: 'not_found' | 'bad_range' | 'not_here'
 	) {
 		super(message);
 	}
@@ -906,17 +916,17 @@ const cut = (job: Job, area: ReturnType<typeof highlightsArea>): Promise<Made> =
 
 /**
  * A tab's clip, with no ffmpeg (src/lib/server/media/clip.ts): the packets
- * copied from the key frame at or before MARK IN, in the media jobs' turn. The
- * kept episode only: a stream is cut where ffmpeg runs (`clipReason`). Its
- * subtitles are the episode's sidecars, cut from the clip's real start to its
- * real end, and its still the clip's first frame, where the worker can draw one
- * (`drawsFrames`). A MARK OUT past the episode's end is its end in `Made`, and
- * reaches the job only with the row.
+ * copied from the key frame at or before MARK IN, in the media jobs' turn. Of
+ * the kept episode, or, with none, of its stream (`fromStream`), read through
+ * the server's own route a slice at a time while it is copied. Its subtitles
+ * are the episode's sidecars, or the stream's tracks, cut from the clip's real
+ * start to its real end, and its still the clip's first frame, where the
+ * worker can draw one (`drawsFrames`). A MARK OUT past the episode's end is
+ * its end in `Made`, and reaches the job only with the row.
  */
 async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Promise<Made> {
 	const file = episodeFile(job.entryId);
-	if (!file) throw new Failed('file');
-	job.streamed = false;
+	job.streamed = file === null;
 	const tag = randomBytes(6).toString('hex');
 	const names = [`${tag}.mkv.part`, `${tag}.mkv.body.part`, `${tag}.still.part`];
 	const made: Made = {
@@ -931,12 +941,14 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 	const stillPart = join(area.stills, names[2]);
 	const released = names.map(holdPart);
 	const media = await import('../media/clip.ts');
-	try {
-		await inTurn(async () => {
-			job.step = 'cutting';
+	// A stream is read while it is copied, so that is its fetch (1 of 2) and the
+	// still its cut; a kept file's copy is the cut.
+	const copy = (episode: Episode) =>
+		inTurn(async () => {
+			job.step = job.streamed ? 'fetching' : 'cutting';
 			job.percent = 0;
 			const got = await media.cutClip({
-				file,
+				...episode,
 				from: job.from,
 				to: job.to,
 				path: made.clip,
@@ -951,9 +963,24 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 			made.facts = { width: got.width, height: got.height };
 			made.quality = `mkv ${got.codec ?? 'video'} · copied`;
 			if (job.dropped) return;
+			job.step = 'cutting';
 			if (drawsFrames(edition())) made.still = await stillOf(made.clip, stillPart);
 		});
-		if (!job.dropped) made.subs = cutSidecars(file, made.start, made.end, area.clips, tag);
+	try {
+		if (file) {
+			await copy({ file });
+			if (!job.dropped) made.subs = cutSidecars(file, made.start, made.end, area.clips, tag);
+		} else {
+			const pick = await fromStream(job, copy, media);
+			if (!job.dropped)
+				made.subs = await streamSubtitles(
+					pick.quality.subtitles,
+					made.start,
+					made.end,
+					area.clips,
+					tag
+				);
+		}
 		return made;
 	} catch (e) {
 		for (const f of [...partsOf(made), stillPart]) rmSync(f, { force: true });
@@ -961,6 +988,101 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 	} finally {
 		for (const release of released) release();
 	}
+}
+
+const MEDIA_ROUTE = /^\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/;
+const SUBTITLE_ROUTE = /^\/api\/anime\/subtitle\/([A-Za-z0-9_-]{32})$/;
+
+/**
+ * The server's own video route, asked in the process, as a tab's keep asks it
+ * (anime/download.ts' `askRoute`): what a player's request reaches, so the
+ * host is asked through the same relay, and a slice at a time.
+ */
+async function askRoute(route: string, range: string): Promise<Response> {
+	const token = MEDIA_ROUTE.exec(route)?.[1];
+	if (!token) return new Response('not found', { status: 404 });
+	try {
+		return await serveMedia(token, range);
+	} catch (e) {
+		return new Response((e as Error).message, {
+			status: e instanceof StreamError ? e.status : 502
+		});
+	}
+}
+
+/** The episode's streams to read, nearest the quality asked first, as a download tries them. */
+async function streamPicks(job: Job) {
+	let streams;
+	try {
+		streams = await episodeStreams(job.entryId, true, job.fresh);
+	} catch (e) {
+		throw classify(e, 'stream');
+	}
+	return streams ? streamsToTry(streams.servers, job.height ?? 1080) : [];
+}
+
+/** A stream as `cutClip` reads it: a ✕ stops the reading at the next slice, not the copy's end. */
+const streamed = (job: Job, src: string): Episode => ({
+	src,
+	ask: (route, range) =>
+		job.dropped ? Promise.reject(new Failed('stream')) : askRoute(route, range)
+});
+
+/**
+ * A streamed episode's clip in a tab: each of its streams in turn until one
+ * is copied, as a tab's keep tries them, and the one that was. A stream of a
+ * kind no tab reads (media/keep.ts' `NotKeptYet`: an HLS of MPEG-TS segments,
+ * encrypted, or with its audio apart) is THE FILE COULDN'T BE READ, since the
+ * stream did answer; one whose host failed is THE STREAM STOPPED ANSWERING.
+ * No room and a server that isn't answering end the tries.
+ */
+async function fromStream(
+	job: Job,
+	copy: (episode: Episode) => Promise<void>,
+	media: typeof import('../media/clip.ts')
+) {
+	const tries = await streamPicks(job);
+	let last = new Failed('stream', job.from);
+	for (const pick of tries) {
+		try {
+			await copy(streamed(job, pick.quality.src));
+			return pick;
+		} catch (e) {
+			if (job.dropped || e instanceof media.NoRoom) throw e;
+			const f = e instanceof media.NotKeptYet ? new Failed('file') : classify(e, 'stream');
+			if (f.why === 'disk' || f.why === 'down') throw f;
+			last = f.why === 'stream' && f.stoppedAt === null ? new Failed('stream', job.from) : f;
+		}
+	}
+	throw last;
+}
+
+/**
+ * A stream's subtitle tracks, each asked of the server's own route, cut to the
+ * clip and shifted to its real start, as parts in [dir], in the stream's order.
+ * A track that won't come is left out; the clip still is.
+ */
+async function streamSubtitles(
+	tracks: { lang: string; src: string }[],
+	from: number,
+	to: number,
+	dir: string,
+	tag: string
+): Promise<Made['subs']> {
+	const out: Made['subs'] = [];
+	for (const [i, t] of tracks.entries()) {
+		const token = SUBTITLE_ROUTE.exec(t.src)?.[1];
+		if (!token) continue;
+		const path = join(dir, `${tag}.s${i}.vtt.part`);
+		try {
+			const res = await serveSubtitle(token);
+			writeFileSync(path, toVtt(cutCues(parseVtt(await res.text()), from, to)));
+			out.push({ path, lang: t.lang });
+		} catch {
+			rmSync(path, { force: true });
+		}
+	}
+	return out;
 }
 
 /** The clip's first frame, as a WebP where the browser writes one, else the PNG it gave. */
@@ -1235,13 +1357,28 @@ function writeRow(
 /**
  * A tab's clip already kept from the same key frame to the same out point: the
  * row's `clip_in` is the key frame's, not MARK IN, so `standing` alone can't
- * find it when it is asked again.
+ * find it when it is asked again. The key frame is looked for only when a
+ * clip ends there and starts before MARK IN: over a stream that costs a slice
+ * or a few of the host's, asked of the first stream a cut would read.
  */
 async function keptFromKey(job: Job, db: Database.Database): Promise<number | null> {
+	const near = db
+		.prepare(
+			`SELECT 1 FROM highlights WHERE kind = 'clip' AND entry_id = ? AND deleted_at IS NULL
+			AND ABS(clip_out - ?) < 0.05 AND clip_in < ? + 0.05 LIMIT 1`
+		)
+		.get(job.entryId, job.to, job.from);
+	if (!near) return null;
 	const file = episodeFile(job.entryId);
-	if (!file) return null;
 	const media = await import('../media/clip.ts');
-	const key = await inTurn(() => media.keyBefore(file, job.from)).catch(() => null);
+	let episode: Episode | null = file ? { file } : null;
+	if (!episode) {
+		const first = (await streamPicks(job).catch(() => []))[0];
+		episode = first ? streamed(job, first.quality.src) : null;
+	}
+	if (!episode) return null;
+	const at = episode;
+	const key = await inTurn(() => media.keyBefore(at, job.from)).catch(() => null);
 	return key === null ? null : standing(db, job.entryId, key, job.to);
 }
 
@@ -1347,9 +1484,6 @@ export function keepClip(ask: KeepClip, reveal: boolean, db: Database.Database =
 	if (!ep) throw new ClipError('no such episode', 'not_found');
 	const snap = snapshot(ask.entryId, reveal, db);
 	if (!snap) throw new ClipError('no such episode', 'not_found');
-	// A tab cuts a kept episode only (`cutInTab`): a stream's clip is ffmpeg's.
-	if (!runsFfmpeg(edition()) && episodeFile(ask.entryId) === null)
-		throw new ClipError('a streamed episode is clipped only where ffmpeg runs', 'not_kept');
 	const now = Date.now();
 	forgetOld(now);
 	// The page mirrors this to drop its own copy of a replaced failure (clip-marks.svelte.ts).

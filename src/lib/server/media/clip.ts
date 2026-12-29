@@ -9,12 +9,18 @@ import {
 	StreamTarget
 } from 'mediabunny';
 import { open, rm } from 'node:fs/promises';
+import { inputOf, whatItIs, type Ask } from './keep.ts';
 import { HEAD, headAndBody, joinInto } from './write.ts';
 
+export { NotKeptYet } from './keep.ts';
+
 /**
- * A clip cut from a kept episode with no ffmpeg (doc/HIGHLIGHTS.md, "Clips",
- * in a tab): mediabunny copies the packets from the key frame at or before
- * MARK IN to MARK OUT into an MKV, never decoding them. A copy can only start
+ * A clip cut with no ffmpeg (doc/HIGHLIGHTS.md, "Clips", in a tab), from a
+ * kept episode or from a stream: mediabunny copies the packets from the key
+ * frame at or before MARK IN to MARK OUT into an MKV, never decoding them. A
+ * stream is read as a tab keeps one (`keep.ts`): every ask a range of at most
+ * a slice, from where the range starts to no further past its end than
+ * mediabunny's cache reads ahead, never the whole episode. A copy can only start
  * on a key frame, so the clip begins up to a key frame's distance before MARK
  * IN (two seconds in the test videos), and says so: [Cut.start] is that
  * second. Imported only where no ffmpeg runs, and only by `await import`, so
@@ -45,9 +51,13 @@ export class NoRoom extends Error {
 	}
 }
 
-export type CutJob = {
-	/** The kept episode. */
-	file: string;
+/**
+ * What a clip is cut from: the kept file, or a stream's route on the server
+ * ([src], a whole file or a playlist), asked a slice at a time through [ask].
+ */
+export type Episode = { file: string } | { src: string; ask: Ask };
+
+export type CutJob = Episode & {
 	/** MARK IN and MARK OUT, in the episode's seconds. */
 	from: number;
 	to: number;
@@ -95,6 +105,16 @@ async function fileInput(path: string): Promise<{ input: Input; size: number }> 
 	return { input, size };
 }
 
+/**
+ * The episode as mediabunny's input, and its size when it is known: a stream's
+ * is what its host or its playlist says (`whatItIs`), and may not be.
+ */
+async function opened(ep: Episode): Promise<{ input: Input; size: number | null }> {
+	if ('file' in ep) return fileInput(ep.file);
+	const it = await whatItIs(ep.src, ep.ask);
+	return { input: inputOf(it, ep.ask), size: it.need };
+}
+
 /** mediabunny's codec names, as ffprobe's are on a computer's clip (`clipQuality`). */
 const CODECS: Record<string, string> = { avc: 'h264', hevc: 'hevc' };
 
@@ -112,9 +132,9 @@ async function keyOf(input: Input, at: number): Promise<number> {
 	return key ? key.timestamp : 0;
 }
 
-/** Where a clip of [file] from [at] would start: the key frame's second. */
-export async function keyBefore(file: string, at: number): Promise<number> {
-	const { input } = await fileInput(file);
+/** Where a clip of [ep] from [at] would start: the key frame's second. */
+export async function keyBefore(ep: Episode, at: number): Promise<number> {
+	const { input } = await opened(ep);
 	try {
 		return await keyOf(input, at);
 	} finally {
@@ -124,11 +144,13 @@ export async function keyBefore(file: string, at: number): Promise<number> {
 
 /**
  * Cuts one clip: finds the key frame at or before MARK IN, refuses before a
- * byte is written when twice the clip's likely size would not fit (`NoRoom`),
- * copies the packets into [job.path]. Leaves no part behind when it fails.
+ * byte is written when twice the clip's likely size would not fit (`NoRoom`;
+ * a stream whose size no one says is asked nothing, as a tab's keep isn't),
+ * copies the packets into [job.path]. A stream of a kind no tab reads is
+ * `NotKeptYet`, before a byte is written. Leaves no part behind when it fails.
  */
 export async function cutClip(job: CutJob): Promise<Cut> {
-	const { input, size } = await fileInput(job.file);
+	const { input, size } = await opened(job);
 	const body = bodyOf(job.path);
 	let sink: Awaited<ReturnType<typeof headAndBody>> | null = null;
 	try {
@@ -138,8 +160,10 @@ export async function cutClip(job: CutJob): Promise<Cut> {
 		// An out point past the episode's end is its end: the clip holds no more.
 		const end = length > 0 ? Math.min(job.to, length) : job.to;
 		// The file's bytes in proportion to the clip's share of it: its likely size.
-		const likely = length > 0 ? Math.ceil((size * (end - start)) / length) : size;
-		if (!(await job.fits(likely * ROOM_TIMES))) throw new NoRoom(likely * ROOM_TIMES);
+		const likely =
+			size === null ? null : length > 0 ? Math.ceil((size * (end - start)) / length) : size;
+		if (likely !== null && !(await job.fits(likely * ROOM_TIMES)))
+			throw new NoRoom(likely * ROOM_TIMES);
 		sink = await headAndBody(body);
 		const output = new Output({
 			format: new MkvOutputFormat(),
