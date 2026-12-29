@@ -32,7 +32,18 @@ import { kindName } from '$lib/i18n/kinds';
 import type { Kind } from '$lib/library/types';
 import { entriesLine } from '$lib/reader/library-row';
 import { ocrLines, type OcrPlace } from '$lib/ocr/place';
-import { animeContinue } from '$lib/library/anime';
+import {
+	animeConfirm,
+	animeContinue,
+	episodeCount,
+	episodeStatus,
+	seasonLabel,
+	seasonTag,
+	seriesCountLine,
+	showDownloadLines,
+	showHeadLine,
+	watchingAt
+} from '$lib/library/anime';
 import { filmAction } from '$lib/library/film';
 import {
 	STATUS_LABEL,
@@ -3965,5 +3976,148 @@ describe('the seasons around an anime and its other forms’ facts, in Portugues
 		expect(s.truncated).toEqual(['TEMPORADA · 12 EP', 'TEMPORADA · EM EXIBIÇÃO · 1.200 EP']);
 		expect(s.unknown).toBe('PRÓXIMA TEMPORADA');
 		expect(s.forms).toEqual(['MANGA', 'RELEASING', '1.200 CAP.', '3 VOL.', '12 EP.']);
+	});
+});
+
+describe('an anime’s episode lines, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	/** Episode `n` of `season`, 24 minutes long. */
+	const ep = (n: number, season: number | null, o: Partial<SeriesEntry> = {}) => ({
+		...entry(n, { id: 600 + (season ?? 0) * 100 + n, bytes: 0, available: false, ...o }),
+		episode: { durationS: 1440, season, number: n, note: '' as const, thumb: '', endingAt: null }
+	});
+	const show = [
+		ep(1, 1, { readAt: 1, available: true, bytes: 0 }),
+		ep(2, 1, { lastPosition: 600, available: true, bytes: 300_000_000 }),
+		ep(3, 1),
+		ep(1, 2),
+		ep(2, 2),
+		ep(1, 3)
+	];
+	const said = () => ({
+		status: [
+			episodeStatus(show[0], false),
+			episodeStatus(show[1], true),
+			episodeStatus({ ...show[1], lastPosition: null }, false),
+			episodeStatus({ ...show[0], readAt: null }, false),
+			episodeStatus(show[2], false)
+		],
+		heads: [
+			showHeadLine({ watched: 6, here: 3 }),
+			showHeadLine({ watched: 0, here: 1 }),
+			showHeadLine({ watched: 1, here: 0 }),
+			showHeadLine({ watched: 0 })
+		],
+		download: showDownloadLines(show),
+		single: showDownloadLines([...show.slice(0, 3), ep(1, 2)])?.b,
+		labels: [seasonLabel(2, 1, 12), seasonLabel(0, 3, 3), seasonTag(3), seasonTag(0)],
+		counts: [
+			episodeCount(show),
+			episodeCount([ep(1, null)]),
+			seriesCountLine(show),
+			seriesCountLine([ep(1, null, { readAt: 1 })])
+		],
+		at: [watchingAt(show[1], true), watchingAt(show[1], false, false), watchingAt(show[2], true)],
+		confirm: animeConfirm({
+			entries: show,
+			ids: [show[3].id, show[4].id],
+			elsewhere: 1,
+			each: 300_000_000,
+			free: 2_000_000_000,
+			folder: 'Anime/Lantern'
+		}),
+		asking: animeConfirm({
+			entries: show,
+			ids: [show[2].id, show[5].id],
+			elsewhere: 0,
+			each: null,
+			free: null,
+			folder: 'Anime/Lantern'
+		})
+	});
+
+	it('says them in English byte for byte', () => {
+		const s = said();
+		expect(s.status).toEqual([
+			'WATCHED',
+			'14:00 LEFT',
+			bytes(300_000_000),
+			'DOWNLOADED',
+			'NOT DOWNLOADED'
+		]);
+		expect(s.heads).toEqual([
+			'6 WATCHED · 3 HERE',
+			'NONE WATCHED · 1 HERE',
+			'1 WATCHED · STREAMS · NOTHING DOWNLOADED',
+			'STREAMS · NOTHING DOWNLOADED'
+		]);
+		expect(s.download).toEqual({ a: 'S1 · 2 of 3 here', b: 'S2, S3 STREAM · NOTHING DOWNLOADED' });
+		expect(s.single).toBe('S2 STREAMS · NOTHING DOWNLOADED');
+		expect(s.labels).toEqual(['SEASON 2 · EP. 1 – 12', 'OTHER · EP. 3', 'S3', 'ALL']);
+		expect(s.counts).toEqual([
+			'6 · 1 WATCHED',
+			'1 · NONE WATCHED',
+			'6 EPISODES · 3 SEASONS · 1 WATCHED',
+			'1 EPISODE · 1 WATCHED'
+		]);
+		expect(s.at).toEqual(['S1 EP. 2 · 14:00 LEFT', 'EP. 2 · 10:00', 'S1 EP. 3']);
+		expect(s.confirm).toEqual({
+			title: 'DOWNLOAD 2 EPISODES?',
+			lines: [
+				'EP. 1 – 2 · SEASON 2 · EVERY EPISODE WITH NO FILE',
+				`ABOUT ${bytes(300_000_000)} AN EPISODE · ${bytes(600_000_000)} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT`,
+				`TO ANIME/LANTERN · ${bytes(2_000_000_000)} FREE`,
+				'AN EPISODE TAKES MINUTES · BEHIND 1 OTHER IN THE QUEUE'
+			]
+		});
+		expect(s.asking.lines).toEqual([
+			'EP. 3 – 1 · EVERY EPISODE WITH NO FILE',
+			'THE SIZE IS ASKED OF THE SOURCE…',
+			'TO ANIME/LANTERN',
+			'AN EPISODE TAKES MINUTES'
+		]);
+	});
+
+	it('says them in Portuguese, a season’s tag as LISTS says it', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const s = said();
+		expect(s.status).toEqual([
+			'VISTO',
+			'FALTAM 14:00',
+			bytes(300_000_000),
+			'BAIXADO',
+			'NÃO BAIXADO'
+		]);
+		expect(s.heads).toEqual([
+			'6 VISTOS · 3 AQUI',
+			'NENHUM VISTO · 1 AQUI',
+			'1 VISTO · POR STREAMING · NADA BAIXADO',
+			'POR STREAMING · NADA BAIXADO'
+		]);
+		expect(s.download).toEqual({ a: 'T1 · 2 de 3 aqui', b: 'T2, T3 POR STREAMING · NADA BAIXADO' });
+		expect(s.single).toBe('T2 POR STREAMING · NADA BAIXADO');
+		expect(s.labels).toEqual(['TEMPORADA 2 · EP. 1 – 12', 'OUTROS · EP. 3', 'T3', 'TODOS']);
+		expect(s.counts).toEqual([
+			'6 · 1 VISTO',
+			'1 · NENHUM VISTO',
+			'6 EPISÓDIOS · 3 TEMPORADAS · 1 VISTO',
+			'1 EPISÓDIO · 1 VISTO'
+		]);
+		expect(s.at).toEqual(['S1 EP. 2 · FALTAM 14:00', 'EP. 2 · 10:00', 'S1 EP. 3']);
+		expect(s.confirm).toEqual({
+			title: 'BAIXAR 2 EPISÓDIOS?',
+			lines: [
+				'EP. 1 – 2 · TEMPORADA 2 · TODO EPISÓDIO SEM ARQUIVO',
+				`CERCA DE ${bytes(300_000_000)} POR EPISÓDIO · ${bytes(600_000_000)} NO TOTAL · PELO BITRATE DA FONTE, ENTÃO É APROXIMADO`,
+				`PARA ANIME/LANTERN · ${bytes(2_000_000_000)} LIVRES`,
+				'UM EPISÓDIO LEVA MINUTOS · ATRÁS DE 1 OUTRO NA FILA'
+			]
+		});
+		expect(s.asking.lines).toEqual([
+			'EP. 3 – 1 · TODO EPISÓDIO SEM ARQUIVO',
+			'A FONTE É CONSULTADA SOBRE O TAMANHO…',
+			'PARA ANIME/LANTERN',
+			'UM EPISÓDIO LEVA MINUTOS'
+		]);
 	});
 });

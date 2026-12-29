@@ -9248,5 +9248,51 @@
 			"match": { "countPlural=one": "+ {n} EXTRA", "countPlural=*": "+ {n} EXTRAS" }
 		}
 	],
-	"series_forms_n_vol": "{n} VOL."
+	"series_forms_n_vol": "{n} VOL.",
+	"series_anime_downloaded": "BAIXADO",
+	"series_anime_n_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} VISTO", "countPlural=*": "{n} VISTOS" }
+		}
+	],
+	"series_anime_n_here": "{n} AQUI",
+	"series_anime_here_of": "{tag} · {n} de {total} aqui",
+	"series_anime_tags_stream": [
+		{
+			"declarations": ["input count", "input tags", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{tags} POR STREAMING · NADA BAIXADO",
+				"countPlural=*": "{tags} POR STREAMING · NADA BAIXADO"
+			}
+		}
+	],
+	"series_anime_all_tag": "TODOS",
+	"series_anime_confirm_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "BAIXAR {n} EPISÓDIO?",
+				"countPlural=*": "BAIXAR {n} EPISÓDIOS?"
+			}
+		}
+	],
+	"series_anime_confirm_span": "{span} · TODO EPISÓDIO SEM ARQUIVO",
+	"series_anime_confirm_about": "CERCA DE {each} POR EPISÓDIO · {total} NO TOTAL · PELO BITRATE DA FONTE, ENTÃO É APROXIMADO",
+	"series_anime_confirm_asking": "A FONTE É CONSULTADA SOBRE O TAMANHO…",
+	"series_anime_confirm_to": "PARA {folder}",
+	"series_anime_confirm_minutes": "UM EPISÓDIO LEVA MINUTOS",
+	"series_anime_confirm_behind": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "ATRÁS DE {n} OUTRO NA FILA",
+				"countPlural=*": "ATRÁS DE {n} OUTROS NA FILA"
+			}
+		}
+	]
 }

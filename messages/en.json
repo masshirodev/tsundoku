@@ -9236,5 +9236,51 @@
 			"match": { "countPlural=one": "+ {n} EXTRA", "countPlural=*": "+ {n} EXTRAS" }
 		}
 	],
-	"series_forms_n_vol": "{n} VOL."
+	"series_forms_n_vol": "{n} VOL.",
+	"series_anime_downloaded": "DOWNLOADED",
+	"series_anime_n_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} WATCHED", "countPlural=*": "{n} WATCHED" }
+		}
+	],
+	"series_anime_n_here": "{n} HERE",
+	"series_anime_here_of": "{tag} · {n} of {total} here",
+	"series_anime_tags_stream": [
+		{
+			"declarations": ["input count", "input tags", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{tags} STREAMS · NOTHING DOWNLOADED",
+				"countPlural=*": "{tags} STREAM · NOTHING DOWNLOADED"
+			}
+		}
+	],
+	"series_anime_all_tag": "ALL",
+	"series_anime_confirm_title": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "DOWNLOAD {n} EPISODE?",
+				"countPlural=*": "DOWNLOAD {n} EPISODES?"
+			}
+		}
+	],
+	"series_anime_confirm_span": "{span} · EVERY EPISODE WITH NO FILE",
+	"series_anime_confirm_about": "ABOUT {each} AN EPISODE · {total} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT",
+	"series_anime_confirm_asking": "THE SIZE IS ASKED OF THE SOURCE…",
+	"series_anime_confirm_to": "TO {folder}",
+	"series_anime_confirm_minutes": "AN EPISODE TAKES MINUTES",
+	"series_anime_confirm_behind": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "BEHIND {n} OTHER IN THE QUEUE",
+				"countPlural=*": "BEHIND {n} OTHERS IN THE QUEUE"
+			}
+		}
+	]
 }

@@ -1,5 +1,5 @@
 import { currentEntry, formatNumber, type SeriesEntry } from './series.ts';
-import { bytes, durationWord } from '../i18n/format.ts';
+import { bytes, durationWord, num } from '../i18n/format.ts';
 import { m } from '../paraglide/messages.js';
 
 /**
@@ -77,11 +77,11 @@ export function episodeStatus(
 	e: E & Pick<SeriesEntry, 'available' | 'bytes'>,
 	current: boolean
 ): string {
-	if (e.readAt !== null) return 'WATCHED';
+	if (e.readAt !== null) return m.series_eps_watched();
 	const left = current ? secondsLeft(e) : null;
-	if (left !== null) return `${clock(left)} LEFT`;
-	if (e.available) return bytes(e.bytes, { zero: 'DOWNLOADED' });
-	return 'NOT DOWNLOADED';
+	if (left !== null) return m.series_lib_time_left({ time: clock(left) });
+	if (e.available) return bytes(e.bytes, { zero: m.series_anime_downloaded() });
+	return m.series_list_not_downloaded();
 }
 
 /** How far into a part-watched episode, 0-1, for its bar. */
@@ -193,13 +193,17 @@ function watchedRun<T extends E>(items: T[]): number {
  * each of its rows would otherwise say it alone.
  */
 export function showHeadLine(row: { watched: number; here?: number }): string {
-	const watched = row.watched ? `${row.watched} WATCHED` : 'NONE WATCHED';
-	if (!row.here)
-		return row.watched
-			? `${watched} · STREAMS · NOTHING DOWNLOADED`
-			: 'STREAMS · NOTHING DOWNLOADED';
-	return `${watched} · ${row.here} HERE`;
+	const watched = watchedWords(row.watched);
+	const streams = `${m.series_lib_streams()} · ${m.catalogue_cover_nothing_downloaded()}`;
+	if (!row.here) return row.watched ? `${watched} · ${streams}` : streams;
+	return `${watched} · ${m.series_anime_n_here({ n: num(row.here) })}`;
 }
+
+/** `6 WATCHED`, or NONE WATCHED before any, in the reader's language. */
+const watchedWords = (watched: number): string =>
+	watched
+		? m.series_anime_n_watched({ count: watched, n: num(watched) })
+		: m.series_eps_none_watched();
 
 /**
  * A merged show's DOWNLOAD row, said per season (doc/ANIME.md, "A merged
@@ -221,21 +225,24 @@ export function showDownloadLines<E2 extends E>(
 	const streaming = seasons.filter(
 		(s) => s.season !== at.season && here(s.season) === 0 && s.watched < s.count
 	);
-	const a = `S${at.season} · ${here(at.season)} of ${at.count} here`;
+	const tag = (season: number) => m.series_lists_season_tag({ season });
+	const a = m.series_anime_here_of({
+		tag: tag(at.season),
+		n: num(here(at.season)),
+		total: num(at.count)
+	});
 	if (!streaming.length) return { a, b: null };
-	const tags = streaming.map((s) => `S${s.season}`).join(', ');
-	return {
-		a,
-		b: `${tags} ${streaming.length === 1 ? 'STREAMS' : 'STREAM'} · NOTHING DOWNLOADED`
-	};
+	const tags = streaming.map((s) => tag(s.season)).join(', ');
+	return { a, b: m.series_anime_tags_stream({ count: streaming.length, tags }) };
 }
 
 /** A season's own words: "SEASON 2 · EP. 1 – 12"; season 0 is the episodes the source gave none. */
 export const seasonLabel = (season: number, from: number, to: number) =>
-	`${season > 0 ? `SEASON ${season}` : 'OTHER'} · EP. ${formatNumber(from)}${to !== from ? ` – ${formatNumber(to)}` : ''}`;
+	`${season > 0 ? m.series_panel_season_n({ n: season }) : m.series_lists_season_other()} · EP. ${formatNumber(from)}${to !== from ? ` – ${formatNumber(to)}` : ''}`;
 
 /** The short tag in front of a season's line: "S3", "S1"; "ALL" for a list with no seasons. */
-export const seasonTag = (season: number) => (season > 0 ? `S${season}` : 'ALL');
+export const seasonTag = (season: number) =>
+	season > 0 ? m.series_lists_season_tag({ season }) : m.series_anime_all_tag();
 
 /**
  * One season of an anime series, as the LINK and TRACKING rows count it
@@ -420,7 +427,7 @@ export function seasonPlan(seasons: number[], current: number, expanded: boolean
 /** "24 · 18 WATCHED", the list head's count; "24 · NONE WATCHED" before any. */
 export function episodeCount(entries: E[]): string {
 	const watched = entries.filter((e) => e.readAt !== null).length;
-	return `${entries.length} · ${watched ? `${watched} WATCHED` : 'NONE WATCHED'}`;
+	return `${num(entries.length)} · ${watchedWords(watched)}`;
 }
 
 /** The series' count line: "24 EPISODES · 2 SEASONS · 18 WATCHED". */
@@ -436,9 +443,9 @@ export function seriesCountLine(entries: E[]): string {
 export function seriesCountParts(entries: E[]): { size: string; watched: string } {
 	const seasons = new Set(entries.map((e) => e.episode?.season).filter((s) => s != null)).size;
 	const watched = entries.filter((e) => e.readAt !== null).length;
-	const parts = [`${entries.length} EPISODE${entries.length === 1 ? '' : 'S'}`];
-	if (seasons > 0) parts.push(`${seasons} SEASON${seasons === 1 ? '' : 'S'}`);
-	return { size: parts.join(' · '), watched: watched > 0 ? `${watched} WATCHED` : '' };
+	const parts = [m.downloads_added_episodes({ count: entries.length, n: num(entries.length) })];
+	if (seasons > 0) parts.push(m.library_group_n_seasons({ count: seasons, n: num(seasons) }));
+	return { size: parts.join(' · '), watched: watched > 0 ? watchedWords(watched) : '' };
 }
 
 /**
@@ -496,7 +503,9 @@ export function watchingAt(e: E, withSeason: boolean, left = true): string {
 	const label = episodeLabel(e, withSeason);
 	if (e.lastPosition === null || e.readAt !== null) return label;
 	const rest = left ? secondsLeft(e) : null;
-	return rest !== null ? `${label} · ${clock(rest)} LEFT` : `${label} · ${clock(e.lastPosition)}`;
+	return rest !== null
+		? `${label} · ${m.series_lib_time_left({ time: clock(rest) })}`
+		: `${label} · ${clock(e.lastPosition)}`;
 }
 
 /** A day's episodes in the history: "EP. 3 → 5", or "EP. 3" for one. */
@@ -536,16 +545,19 @@ export function animeConfirm(o: {
 	const span = picked.length
 		? `EP. ${formatNumber(episodeNumber(picked[0]))}${n > 1 ? ` – ${formatNumber(episodeNumber(picked[n - 1]))}` : ''}`
 		: '';
-	const where = seasons.length === 1 && seasons[0] !== null ? ` · SEASON ${seasons[0]}` : '';
+	const where =
+		seasons.length === 1 && seasons[0] !== null
+			? ` · ${m.series_panel_season_n({ n: seasons[0] })}`
+			: '';
 	return {
-		title: `DOWNLOAD ${n} EPISODE${n === 1 ? '' : 'S'}?`,
+		title: m.series_anime_confirm_title({ count: n, n: num(n) }),
 		lines: [
-			`${span}${where} · EVERY EPISODE WITH NO FILE`,
+			m.series_anime_confirm_span({ span: `${span}${where}` }),
 			o.each
-				? `ABOUT ${bytes(o.each)} AN EPISODE · ${bytes(o.each * n)} IN ALL · FROM THE SOURCE'S BITRATE, SO ABOUT`
-				: 'THE SIZE IS ASKED OF THE SOURCE…',
-			`TO ${o.folder.toUpperCase()}${o.free !== null ? ` · ${bytes(o.free)} FREE` : ''}`,
-			`AN EPISODE TAKES MINUTES${o.elsewhere ? ` · BEHIND ${o.elsewhere} OTHER${o.elsewhere === 1 ? '' : 'S'} IN THE QUEUE` : ''}`
+				? m.series_anime_confirm_about({ each: bytes(o.each), total: bytes(o.each * n) })
+				: m.series_anime_confirm_asking(),
+			`${m.series_anime_confirm_to({ folder: o.folder.toUpperCase() })}${o.free !== null ? ` · ${m.open_room_free({ size: bytes(o.free) })}` : ''}`,
+			`${m.series_anime_confirm_minutes()}${o.elsewhere ? ` · ${m.series_anime_confirm_behind({ count: o.elsewhere, n: num(o.elsewhere) })}` : ''}`
 		]
 	};
 }
