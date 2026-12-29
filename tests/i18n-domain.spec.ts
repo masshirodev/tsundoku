@@ -3212,7 +3212,7 @@ describe('a page’s modulepreloads, which the message modules multiply', async 
 	});
 });
 
-describe('the readers’ and the player’s sentences, said once', () => {
+describe('a sentence said once', () => {
 	const en = JSON.parse(
 		readFileSync(new URL('../messages/en.json', import.meta.url), 'utf8')
 	) as Record<string, unknown>;
@@ -3220,22 +3220,44 @@ describe('the readers’ and the player’s sentences, said once', () => {
 		readFileSync(new URL('../messages/pt-BR.json', import.meta.url), 'utf8')
 	) as Record<string, unknown>;
 
-	it('no reader_* or player_* sentence repeats another message’s English in other Portuguese', () => {
+	/**
+	 * Two keys whose one English is said in two Portuguese on purpose, each with
+	 * its reason. Only grammar earns a place here: the word agrees with what it
+	 * is said of, which English does not mark.
+	 */
+	const AGREES: Record<string, string> = {
+		'cloud_done_copied = folder_meta_copy':
+			'COPIADO of what a service’s scan read (its sibling LIDO DA NUVEM), COPIADA of the folder, a pasta (its siblings GUARDADA, ESCOLHIDA)'
+	};
+
+	/** Every pair of keys with one English of four words or more and two Portuguese. */
+	const clashes = () => {
+		const byEnglish = new Map<string, string[]>();
+		for (const k of Object.keys(en)) {
+			const words = en[k];
+			if (typeof words !== 'string' || words.split(/\s+/).length < 4) continue;
+			byEnglish.set(words, [...(byEnglish.get(words) ?? []), k]);
+		}
+		return [...byEnglish.values()].flatMap((keys) =>
+			keys.flatMap((k, i) =>
+				keys
+					.slice(i + 1)
+					.filter((o) => JSON.stringify(pt[o]) !== JSON.stringify(pt[k]))
+					.map((o) => [k, o].sort().join(' = '))
+			)
+		);
+	};
+
+	it('no message repeats another message’s English in other Portuguese', () => {
 		// A word on its own may differ by what it agrees with (LIDO, LIDA); a
 		// sentence of four words or more that reads the same in English is the
 		// same thing said, and two Portuguese versions of it are a slip. Reuse
 		// the first key instead of making another.
-		const mine = Object.keys(en).filter((k) => /^(reader|player)_/.test(k));
-		const clashes = mine.flatMap((k) => {
-			const words = en[k];
-			if (typeof words !== 'string' || words.split(/\s+/).length < 4) return [];
-			return Object.keys(en)
-				.filter(
-					(o) => o !== k && en[o] === words && JSON.stringify(pt[o]) !== JSON.stringify(pt[k])
-				)
-				.map((o) => `${k} = ${o}`);
-		});
-		expect(clashes).toEqual([]);
+		expect(clashes().filter((c) => !Object.hasOwn(AGREES, c))).toEqual([]);
+	});
+
+	it('allows only pairs that still differ, so an allowance cannot outlive its reason', () => {
+		expect(clashes().filter((c) => Object.hasOwn(AGREES, c))).toEqual(Object.keys(AGREES));
 	});
 });
 
