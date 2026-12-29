@@ -600,7 +600,10 @@ left. It decides which way the pages turn, never how the text runs.
   REMEMBER posts to the reader's own action
   (`/read/<entry>?/textDirection`), which only a book of text takes
   (`kindFacts(kind).medium`) and which, like the page, answers 404 for a
-  hidden series with reveal off. There is no SETTINGS default for it: L→R is
+  hidden series with reveal off. It is held as the rating is: on the
+  self-hosted app one nobody answered waits on the device under
+  `text-direction:<series>`, a field of its own, and SERIES DEFAULT is marked
+  while it is not stored ("The rating, FAV and REMEMBER" below). There is no SETTINGS default for it: L→R is
   the default everywhere. A novel
   kept R→L is counted under SETTINGS' LAYOUT, N SERIES DIFFER →, whose ✕
   puts it back on L→R ([`SETTINGS.md`](SETTINGS.md), "02 — Reading ·
@@ -648,7 +651,8 @@ reload, SCROLL untouched, vertical Japanese's row),
   to its end, so it never claims more on a row that has none (the image
   reader's, [`READER.md`](READER.md), "A phone's bottom row scrolls").
 - **READING** is the image reader's sheet with rows for text: LAYOUT (the
-  series', with REMEMBER), DIRECTION (the series', with REMEMBER),
+  series', with REMEMBER), DIRECTION (the series', with REMEMBER; each
+  REMEMBER waits on the device when nobody answers, below),
   COLUMNS, THEME, FONT, SIZE, LINE, MARGINS, WIDTH ("Pages" above),
   JUSTIFY, FURIGANA, DIM and the rating. FURIGANA's ALL and NONE work; UNKNOWN
   is disabled, since it needs a known-words list. It has no scrim, so changes show as
@@ -708,13 +712,23 @@ reload, SCROLL untouched, vertical Japanese's row),
   front and back matter are listed under their own labels in 44px rows and
   never count as chapters.
 
-**The rating and FAV** (the top bar's FAV, the READING sheet's RATING, the
-end of what is downloaded and the end page) save as the image reader's do,
-through the series screen's actions and keys: on the self-hosted app one that
-got no answer waits on the device, WAITING TO SEND on the slider and FAV
-dashed, and an answered failure reads NOT SAVED ([`READER.md`](READER.md),
-"The rating and FAV, with nobody answering"; [`OFFLINE.md`](OFFLINE.md),
-"Saves on it"). A refusal is told on the next screen out of the reader.
+**The rating, FAV and REMEMBER** (the top bar's FAV, the READING sheet's
+RATING, LAYOUT's and DIRECTION's REMEMBER, the end of what is downloaded and
+the end page) save as the image reader's do: on the self-hosted app one that
+got no answer waits on the device, WAITING TO SEND on the slider, FAV
+dashed, and a REMEMBER's SERIES DEFAULT note under the waiting mark's dashed
+underline (DIRECTION's only while its row applies: PAGED ONLY and VERTICAL
+TEXT READS R→L say nothing of what is stored); an answered failure reads NOT
+SAVED on the slider, leaves a REMEMBER's note marked, and REMEMBER's band, LAYOUT NOT SAVED or DIRECTION NOT SAVED, is told
+on the next screen out ([`READER.md`](READER.md), "The rating, FAV and
+REMEMBER, with nobody answering"; [`OFFLINE.md`](OFFLINE.md), "Saves on
+it"). The rating, FAV and LAYOUT use the series screen's actions and keys
+(LAYOUT is `direction:<series>`, the image reader's DIRECTION's key, one
+column); DIRECTION is `text-direction:<series>`, through
+`/read/<entry>?/textDirection`. A refusal is told on the next screen out of
+the reader. A REMEMBER that waits is where a reader opened from another
+screen starts; a whole page load starts at the stored value
+([`OFFLINE.md`](OFFLINE.md), "Limits").
 
 **Time left** comes from this device's reading speed (characters per minute,
 `tsundoku.text.speed`, with a page held over two minutes counted as a pause).

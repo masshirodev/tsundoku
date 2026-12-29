@@ -109,7 +109,19 @@ export const saveKeys = {
 	tag: (series: number, tag: SeriesTag) => `tag:${series}:${encodeURIComponent(tagText(tag))}`,
 	/** A TAG on one book of a series of books (`?/bookTag`, `?/bookUntag`). */
 	bookTag: (series: number, entry: number, tag: SeriesTag) =>
-		`book-tag:${series}:${entry}:${encodeURIComponent(tagText(tag))}`
+		`book-tag:${series}:${entry}:${encodeURIComponent(tagText(tag))}`,
+	/**
+	 * REMEMBER in the readers' READING sheet (`?/direction`): the image
+	 * reader's DIRECTION and a novel's LAYOUT, one field, since both are
+	 * `series.direction` and a series is one or the other by its kind. A
+	 * series' own even in a series of books: a direction is never a book's.
+	 */
+	direction: (series: number) => `direction:${series}`,
+	/**
+	 * REMEMBER on a book of text's DIRECTION (`/read/<entry>?/textDirection`):
+	 * another column, `series.text_direction`, so a field of its own.
+	 */
+	textDirection: (series: number) => `text-direction:${series}`
 };
 
 /** A tag as typed and as `parseTag` reads it back: `namespace:value`, or the bare value. */
@@ -268,6 +280,17 @@ export function notHiding<T extends DrawnCard>(cards: readonly T[]): readonly T[
 	);
 }
 
+/**
+ * A REMEMBER's band, by its key and the value it posts: LAYOUT NOT SAVED for a
+ * novel's PAGED or SCROLL (`direction:` holds a novel's layout), DIRECTION NOT
+ * SAVED otherwise. Never the value: the words are the band's, rebuilt from the
+ * item or raised by the reader, one function for both.
+ */
+export function rememberWords(key: string, value: string | undefined): string {
+	const layout = key.startsWith('direction:') && (value === 'paged' || value === 'scroll');
+	return layout ? m.save_layout_not_saved() : m.save_direction_not_saved();
+}
+
 /** The band's words for a save that waits with no band of this tab's: from its key and fields, never a title. */
 function waitingWords(key: string, fields: Record<string, string>): string {
 	const [field] = key.split(':', 1);
@@ -284,6 +307,8 @@ function waitingWords(key: string, fields: Record<string, string>): string {
 	// Never the tag's own text: the band outlives reveal and the screen it was made on.
 	if (field === 'tag' || field === 'book-tag')
 		return tagAdds(fields) ? m.save_tag_on_not_saved() : m.save_tag_off_not_saved();
+	if (field === 'direction' || field === 'text-direction')
+		return rememberWords(key, fields.direction);
 	return m.save_change_not_saved();
 }
 
@@ -752,7 +777,7 @@ export const formFields = (f: FormData): Record<string, string> =>
 
 /**
  * A tap on a screen that holds its value itself and reads nothing again
- * after a save (the readers' rating and FAV): saved in the field's turn, one
+ * after a save (the readers' rating, FAV and REMEMBER): saved in the field's turn, one
  * at a time per key behind the series screen's and the tile's
  * (`seriesSaves`), so a drag on the slider never lands out of order. Stored:
  * the screen keeps drawing its value. Waiting on the device: a band that

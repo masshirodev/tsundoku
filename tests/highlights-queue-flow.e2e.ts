@@ -3192,6 +3192,359 @@ test('incognito, the reader’s rating with no answer leaves nothing waiting and
 	await context.clearCookies({ name: 'tsundoku_incognito' });
 });
 
+// The readers' REMEMBER: the image reader's DIRECTION and a novel's LAYOUT
+// write one column through the series screen's `?/direction`, so they wait
+// under one key, `direction:<series>`; a book of text's DIRECTION writes
+// another through the reader's own `?/textDirection`, `text-direction:<series>`.
+
+/** The first visible manga the seed leaves on its kind's direction, R→L, and its first chapter. */
+const rtlManga = () =>
+	sql<{ id: number; entry: number }>(
+		`SELECT s.id, (SELECT e.id FROM entries e WHERE e.series_id = s.id ORDER BY e.position LIMIT 1)
+		AS entry FROM series s JOIN roots r ON r.id = s.root_id
+		WHERE s.hidden = 0 AND r.hidden = 0 AND s.kind = 'manga' AND s.direction IS NULL
+		ORDER BY s.id LIMIT 1`
+	)[0];
+type Directions = { direction: string | null; text_direction: string | null };
+const directions = (id: number) =>
+	sql<Directions>('SELECT direction, text_direction FROM series WHERE id = ?', id)[0];
+/** Put a series' two columns back as they were: `endOf` reads on by a tap on the left. */
+function setDirections(id: number, v: Directions) {
+	const db = new Database(dbPath);
+	try {
+		db.prepare('UPDATE series SET direction = ?, text_direction = ? WHERE id = ?').run(
+			v.direction,
+			v.text_direction,
+			id
+		);
+	} finally {
+		db.close();
+	}
+}
+const readingSheet = (page: Page) => page.getByRole('dialog', { name: 'Reading settings' });
+/** The waiting mark on a note: Index's text tag, its underline dashed. */
+const marked = (note: ReturnType<Page['locator']>) =>
+	note.evaluate((el) => {
+		const s = getComputedStyle(el);
+		return s.textDecorationLine.includes('underline') && s.textDecorationStyle === 'dashed';
+	});
+/** The image reader's READING sheet, from the controls' cell, which starts with the mode. */
+async function imageSheet(page: Page, mode: string) {
+	await controls(page);
+	await page.getByRole('button', { name: new RegExp(`${mode} · FIT SCREEN`) }).click();
+	await expect(readingSheet(page)).toBeVisible();
+	return readingSheet(page);
+}
+/** The text reader, open on [entry] with its text drawn. */
+async function openText(page: Page, entry: number) {
+	await page.goto(`/read/${entry}`);
+	await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+	await page.waitForLoadState('networkidle');
+}
+/** The text reader's READING sheet: the top margin brings the controls, and its cell opens it. */
+async function textSheet(page: Page, cell: RegExp) {
+	const button = page.getByRole('button', { name: cell });
+	await expect(async () => {
+		const v = page.viewportSize()!;
+		if (!(await button.isVisible())) await page.mouse.click(v.width / 2, 30);
+		await expect(button).toBeVisible({ timeout: 1_000 });
+	}).toPass();
+	await button.click();
+	await expect(readingSheet(page)).toBeVisible();
+	return readingSheet(page);
+}
+const rememberButtons = (sheet: ReturnType<Page['locator']>, names: string) =>
+	sheet.getByRole('button', { name: new RegExp(`^REMEMBER (${names})$`) });
+
+test('the image reader: REMEMBER on DIRECTION made offline waits, its note marked, and is sent and read back on the next open', async ({
+	page,
+	context
+}) => {
+	const { id, entry } = rtlManga();
+	const was = directions(id);
+	try {
+		await readAt(page, entry, 1);
+		let sheet = await imageSheet(page, 'R→L');
+		await expect(sheet.getByText('SERIES DEFAULT R→L')).toBeVisible();
+		expect(await marked(sheet.getByText('SERIES DEFAULT R→L'))).toBe(false);
+		await context.setOffline(true);
+		await sheet.getByRole('radio', { name: 'L→R' }).click();
+		await sheet.getByRole('button', { name: 'REMEMBER L→R' }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [`save:direction:${id}`]: { direction: 'ltr' } });
+		const note = sheet.getByText('SERIES DEFAULT L→R');
+		await expect(note).toBeInViewport();
+		await expect.poll(() => marked(note)).toBe(true);
+		await expect(rememberButtons(sheet, 'R→L|L→R|VERTICAL')).toHaveCount(0);
+		expect(directions(id)).toEqual(was);
+		await context.setOffline(false);
+		await expect.poll(() => directions(id).direction, { timeout: RETRY_MS * 2 }).toBe('ltr');
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		// Sent: the reader was read again, and the note draws the stored value, unmarked.
+		await expect.poll(() => marked(note)).toBe(false);
+		await expect(note).toBeVisible();
+		// The next open reads in it, and says so plainly.
+		await page.reload();
+		await readerReady(page);
+		sheet = await imageSheet(page, 'L→R');
+		await expect(sheet.getByText('SERIES DEFAULT L→R')).toBeVisible();
+		expect(await marked(sheet.getByText('SERIES DEFAULT L→R'))).toBe(false);
+		await expect(rememberButtons(sheet, 'R→L|L→R|VERTICAL')).toHaveCount(0);
+	} finally {
+		setDirections(id, was);
+	}
+});
+
+test('the text reader: REMEMBER on DIRECTION and on LAYOUT made offline wait as two items, each note marked, and are sent and read back on the next open', async ({
+	page,
+	context
+}) => {
+	const id = seriesNamed('Honzuki no Gekokujou');
+	const was = directions(id);
+	try {
+		await openText(page, firstEntry('Honzuki no Gekokujou'));
+		const sheet = await textSheet(page, /^PAGED · /);
+		await expect(sheet.getByText('SERIES DEFAULT PAGED')).toBeVisible();
+		await expect(sheet.getByText('SERIES DEFAULT L→R')).toBeVisible();
+		await context.setOffline(true);
+		// DIRECTION first: SCROLL dims its row, whose note then says PAGED ONLY.
+		await sheet.getByRole('radio', { name: 'R→L' }).click();
+		await sheet.getByRole('button', { name: 'REMEMBER R→L' }).click();
+		const direction = sheet.getByText('SERIES DEFAULT R→L');
+		await expect(direction).toBeInViewport();
+		await expect.poll(() => marked(direction)).toBe(true);
+		expect(await marked(sheet.getByText('SERIES DEFAULT PAGED'))).toBe(false);
+		await sheet.getByRole('radio', { name: 'SCROLL' }).click();
+		await sheet.getByRole('button', { name: 'REMEMBER SCROLL' }).click();
+		const layout = sheet.getByText('SERIES DEFAULT SCROLL');
+		await expect(layout).toBeInViewport();
+		await expect.poll(() => marked(layout)).toBe(true);
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({
+				[`save:text-direction:${id}`]: { direction: 'rtl' },
+				[`save:direction:${id}`]: { direction: 'scroll' }
+			});
+		expect(directions(id)).toEqual(was);
+		await context.setOffline(false);
+		await expect
+			.poll(() => directions(id), { timeout: RETRY_MS * 2 })
+			.toEqual({ direction: 'scroll', text_direction: 'rtl' });
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await expect.poll(() => marked(layout)).toBe(false);
+		// The next open: SCROLL, and R→L once PAGED is picked for the session.
+		await page.reload();
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator('.text-reader')).toHaveClass(/\bscroll\b/);
+		const again = await textSheet(page, /^SCROLL · /);
+		await expect(again.getByText('SERIES DEFAULT SCROLL')).toBeVisible();
+		expect(await marked(again.getByText('SERIES DEFAULT SCROLL'))).toBe(false);
+		await again.getByRole('radio', { name: 'PAGED' }).click();
+		await expect(again.getByText('SERIES DEFAULT R→L')).toBeVisible();
+		expect(await marked(again.getByText('SERIES DEFAULT R→L'))).toBe(false);
+		await expect(rememberButtons(again, 'R→L|L→R')).toHaveCount(0);
+		await expect(page.locator('.flow')).toHaveClass(/\brtl\b/);
+	} finally {
+		setDirections(id, was);
+	}
+});
+
+test('a REMEMBER that waits is where the reader starts when another screen opens it, and a whole load starts where the workstation is', async ({
+	page
+}) => {
+	const { id, entry } = rtlManga();
+	const was = directions(id);
+	// Only the POST is lost: the device stays online, so the series screen loads.
+	const remember = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/direction';
+	await page.route(remember, (route) => route.abort());
+	try {
+		await readAt(page, entry, 1);
+		const sheet = await imageSheet(page, 'R→L');
+		await sheet.getByRole('radio', { name: 'L→R' }).click();
+		await sheet.getByRole('button', { name: 'REMEMBER L→R' }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [`save:direction:${id}`]: { direction: 'ltr' } });
+		await page.goto(`/series/${id}`);
+		await page.getByRole('link', { name: /^▶ / }).first().click();
+		await page.waitForURL(/\/read\//);
+		await readerReady(page);
+		// Pushed to from the series screen: the layout had read the outbox long before.
+		let opened = await imageSheet(page, 'L→R');
+		await expect(opened.getByText('SERIES DEFAULT L→R')).toBeVisible();
+		await expect.poll(() => marked(opened.getByText('SERIES DEFAULT L→R'))).toBe(true);
+		await expect(rememberButtons(opened, 'R→L|L→R|VERTICAL')).toHaveCount(0);
+		expect(directions(id)).toEqual(was);
+		// A whole load starts before the outbox is read: the stored mode, the
+		// waiting one still said and marked, and REMEMBER offering the session's.
+		await page.reload();
+		await readerReady(page);
+		opened = await imageSheet(page, 'R→L');
+		await expect(opened.getByText('SERIES DEFAULT L→R')).toBeVisible();
+		await expect.poll(() => marked(opened.getByText('SERIES DEFAULT L→R'))).toBe(true);
+		await expect(opened.getByRole('button', { name: 'REMEMBER R→L' })).toBeVisible();
+		expect(await waitingFields(page)).toEqual({ [`save:direction:${id}`]: { direction: 'ltr' } });
+		expect(directions(id)).toEqual(was);
+	} finally {
+		setDirections(id, was);
+	}
+});
+
+test('the text reader opened from another screen starts in a LAYOUT and a DIRECTION that wait, each note marked', async ({
+	page
+}) => {
+	const id = seriesNamed('Honzuki no Gekokujou');
+	const was = directions(id);
+	const entry = firstEntry('Honzuki no Gekokujou');
+	const lost = (u: URL) =>
+		(u.pathname === `/series/${id}` && u.search === '?/direction') ||
+		(u.pathname === `/read/${entry}` && u.search === '?/textDirection');
+	await page.route(lost, (route) => route.abort());
+	try {
+		await openText(page, entry);
+		const sheet = await textSheet(page, /^PAGED · /);
+		await sheet.getByRole('radio', { name: 'R→L' }).click();
+		await sheet.getByRole('button', { name: 'REMEMBER R→L' }).click();
+		await sheet.getByRole('radio', { name: 'SCROLL' }).click();
+		await sheet.getByRole('button', { name: 'REMEMBER SCROLL' }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({
+				[`save:text-direction:${id}`]: { direction: 'rtl' },
+				[`save:direction:${id}`]: { direction: 'scroll' }
+			});
+		await page.goto(`/series/${id}`);
+		await page.locator('a[href^="/read/"]:visible').first().click();
+		await page.waitForURL(/\/read\//);
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+		await expect(page.locator('.text-reader')).toHaveClass(/\bscroll\b/);
+		const opened = await textSheet(page, /^SCROLL · /);
+		await expect.poll(() => marked(opened.getByText('SERIES DEFAULT SCROLL'))).toBe(true);
+		await expect(rememberButtons(opened, 'PAGED|SCROLL')).toHaveCount(0);
+		await opened.getByRole('radio', { name: 'PAGED' }).click();
+		await expect.poll(() => marked(opened.getByText('SERIES DEFAULT R→L'))).toBe(true);
+		await expect(rememberButtons(opened, 'R→L|L→R')).toHaveCount(0);
+		await expect(page.locator('.flow')).toHaveClass(/\brtl\b/);
+		expect(directions(id)).toEqual(was);
+	} finally {
+		setDirections(id, was);
+	}
+});
+
+/** Leave a save waiting on the device as another door, or another kind of series, could have. */
+const leaveWaiting = (page: Page, key: string, url: string, body: Record<string, string>) =>
+	page.evaluate(
+		([key, url, body]) =>
+			new Promise<void>((ok, no) => {
+				const r = indexedDB.open('tsundoku.highlights-queue');
+				r.onerror = () => no(r.error);
+				r.onsuccess = () => {
+					const t = r.result.transaction('items', 'readwrite');
+					t.objectStore('items').put({
+						key: `save:${key}`,
+						kind: 'save',
+						url,
+						body,
+						at: Date.now(),
+						tries: 0,
+						refused: null
+					});
+					t.oncomplete = () => {
+						r.result.close();
+						ok();
+					};
+					t.onerror = () => no(t.error);
+				};
+			}),
+		[key, url, body] as const
+	);
+
+test('a value waiting under REMEMBER’s key that a reader has no name for is not drawn: each starts in what the workstation has', async ({
+	page
+}) => {
+	// `series.direction` holds a comic's mode and a novel's layout: one that
+	// waited while the series' kind was changed elsewhere is the other's.
+	const manga = rtlManga();
+	const novel = seriesNamed('Honzuki no Gekokujou');
+	const lost = (u: URL) =>
+		(u.pathname === `/series/${manga.id}` || u.pathname === `/series/${novel}`) &&
+		u.search === '?/direction';
+	await page.route(lost, (route) => route.abort());
+	await readAt(page, manga.entry, 1);
+	await leaveWaiting(page, `direction:${manga.id}`, `/series/${manga.id}?/direction`, {
+		direction: 'scroll'
+	});
+	await leaveWaiting(page, `direction:${novel}`, `/series/${novel}?/direction`, {
+		direction: 'vertical'
+	});
+	await page.goto(`/series/${manga.id}`);
+	await page.getByRole('link', { name: /^▶ / }).first().click();
+	await page.waitForURL(/\/read\//);
+	await readerReady(page);
+	const sheet = await imageSheet(page, 'R→L');
+	await expect(sheet.getByText('SERIES DEFAULT R→L')).toBeVisible();
+	await page.goto(`/series/${novel}`);
+	await page.locator('a[href^="/read/"]:visible').first().click();
+	await page.waitForURL(/\/read\//);
+	await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+	await expect(page.locator('.text-reader')).not.toHaveClass(/\bscroll\b/);
+	const text = await textSheet(page, /^PAGED · /);
+	await expect(text.getByText('SERIES DEFAULT PAGED')).toBeVisible();
+	// Both still wait: drawing nothing of them takes nothing back.
+	expect(Object.keys(await waitingFields(page)).sort()).toEqual(
+		[`save:direction:${manga.id}`, `save:direction:${novel}`].sort()
+	);
+});
+
+test('incognito, the readers’ REMEMBER with no answer leaves nothing waiting', async ({
+	page,
+	context
+}) => {
+	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
+	const manga = rtlManga();
+	const novel = seriesNamed('Honzuki no Gekokujou');
+	const was = [directions(manga.id), directions(novel)] as const;
+	const novelEntry = firstEntry('Honzuki no Gekokujou');
+	const lost = (u: URL) =>
+		((u.pathname === `/series/${manga.id}` || u.pathname === `/series/${novel}`) &&
+			u.search === '?/direction') ||
+		(u.pathname === `/read/${novelEntry}` && u.search === '?/textDirection');
+	const sent = postsTo(page, lost);
+	await page.route(lost, (route) => route.abort());
+	try {
+		// The image reader's DIRECTION.
+		await readAt(page, manga.entry, 1);
+		const sheet = await imageSheet(page, 'R→L');
+		await sheet.getByRole('radio', { name: 'L→R' }).click();
+		await sheet.getByRole('button', { name: 'REMEMBER L→R' }).click();
+		// Pressed, and not dropped: the POST left, nothing was kept, and the
+		// note is marked as not stored.
+		await expect.poll(() => sent.length).toBe(1);
+		await expect.poll(() => marked(sheet.getByText('SERIES DEFAULT L→R'))).toBe(true);
+		await page.waitForTimeout(300);
+		expect(await queued(page)).toEqual([]);
+		// The text reader's DIRECTION, then its LAYOUT.
+		await openText(page, novelEntry);
+		const text = await textSheet(page, /^PAGED · /);
+		await text.getByRole('radio', { name: 'R→L' }).click();
+		await text.getByRole('button', { name: 'REMEMBER R→L' }).click();
+		await expect.poll(() => sent.length).toBe(2);
+		await expect.poll(() => marked(text.getByText('SERIES DEFAULT R→L'))).toBe(true);
+		await text.getByRole('radio', { name: 'SCROLL' }).click();
+		await text.getByRole('button', { name: 'REMEMBER SCROLL' }).click();
+		await expect.poll(() => sent.length).toBe(3);
+		await expect.poll(() => marked(text.getByText('SERIES DEFAULT SCROLL'))).toBe(true);
+		await page.waitForTimeout(300);
+		expect(await queued(page)).toEqual([]);
+		expect([directions(manga.id), directions(novel)]).toEqual(was);
+	} finally {
+		setDirections(manga.id, was[0]);
+		setDirections(novel, was[1]);
+		await context.clearCookies({ name: 'tsundoku_incognito' });
+	}
+});
+
 // A book's own rating and FAV, in a series of books: the book sheet's and the
 // reader's are one field, `book-rating:<series>:<entry>`.
 

@@ -687,6 +687,8 @@ NOT SAVED band ([`WAITING.md`](WAITING.md), "Writes that fail").
 | HIDE ALL n and TAKE OUT on a Work's part      | the series screen's HIDE sheet                                                                          | `?/hideWork`, `?/hidePart`                                | `hide:<series>`                                             |
 | HIDE ALL and TAKE OUT over a selection        | the bulk bar's HIDE sheet                                                                               | `/?/hideAll`, `/?/hideParts`, one item per series         | `hide:<series>`                                             |
 | RATE, FAV and the plain HIDE over a selection | the bulk bar (`?/bulk`)                                                                                 | `/?/rate`, `/?/favourite`, `/?/hide`, one item per series | `rating:<series>`, `fav:<series>`, `hide:<series>`          |
+| REMEMBER on DIRECTION or LAYOUT               | the readers' READING sheet                                                                              | `?/direction`                                             | `direction:<series>`                                        |
+| REMEMBER on a book's DIRECTION                | the text reader's READING sheet                                                                         | `/read/<entry>?/textDirection`                            | `text-direction:<series>`                                   |
 
 Each item is the request the online save posts, kept as it was posted: a form
 action's fields, or a cover's JSON to `/api/covers`. Every one of those **sets
@@ -777,7 +779,11 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   read again and the mark and the band go. The series screen's rating label
   reads **WAITING TO SEND** in place of NOT SAVED while its item waits, with
   its blocks still drawn inside the dashed outline: a waiting value is a
-  value, as the dashed shelf chips draw theirs.
+  value, as the dashed shelf chips draw theirs. The readers' READING sheet
+  draws a REMEMBER that is not stored (waiting, or failed in this tab) in its
+  SERIES DEFAULT note, the value it waits with under the dashed underline of
+  the one mark's text tag; the text reader's DIRECTION row marks only that
+  note, never PAGED ONLY. Pressed, REMEMBER goes, as it does once stored.
 - **HIDE offline** takes the series off the device at once, as a HIDE that
   answered does ("Hiding takes it off the device"): `forget` drops its kept
   copies and every screen copy, a band about it no longer says its name, and
@@ -809,7 +815,11 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   on bands of their own (below). The screen is read
   again, so the value is the workstation's. The readers draw no band: a
   refusal of a save made in one is counted on the device and told by the band
-  on the next screen out of the reader. **The library's actions refuse a
+  on the next screen out of the reader. A REMEMBER's two keys
+  (`direction:`, `text-direction:`) are the series' own, told on the series'
+  band: `?/direction` answers 404 for a series deleted or hidden since, and
+  `?/textDirection` for its chapter deleted, or the series hidden or gone
+  (two rarer answers make those words false: "Limits"). **The library's actions refuse a
   series gone, as the series screen's do**: `/?/rate`, `/?/favourite`,
   `/?/shelf`, `/?/hide`, `/?/hideAll`, `/?/hideParts` and the bar's `/?/bulk`
   leave out each series deleted since (and a merge's placeholder) and answer
@@ -1172,7 +1182,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   a refused setting, a refused Work's RATING and FAV, and a refused book's
   rating, FAV and TAG, each counted on a band of its own and forgotten apart
   from the rest, with each band's words
-  (`refusedBand`, `refusedWords`) in English and Portuguese. An enhanced
+  (`refusedBand`, `refusedWords`) in English and Portuguese. REMEMBER's two
+  keys, both told on the series' band, and a rebuilt REMEMBER band's words
+  (LAYOUT NOT SAVED for a novel's PAGED or SCROLL, DIRECTION NOT SAVED for
+  the rest and for every `text-direction:`; `rememberWords`, in both
+  languages). An enhanced
   form's time limit: `formSave`, `formSaveOrUndo` (both branches) and
   `formSaves` leave enhance's controller alone until `ANSWER_MS` and abort it
   then with a `TimeoutError`, an answer before it clears it, and none is
@@ -1237,7 +1251,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   NEW SHELF at three of its doors (the EDIT sheet, the library's sheet, the
   library's NEW SHELF sheet) leaving nothing waiting and making no shelf.
   The readers' rating and FAV (offline, a lost POST replaced by a second
-  tab's, a closed app, a refusal told on the next screen out, incognito); a
+  tab's, a closed app, a refusal told on the next screen out, incognito); the
+  readers' REMEMBER (the image reader's DIRECTION, and the text reader's
+  DIRECTION and LAYOUT as two items, each made offline, its note marked,
+  sent once back online and read back unmarked after a reload; one that
+  waits being where the reader starts when the series screen opens it, and
+  a whole load starting at the stored value with the waiting one still
+  marked; all three in incognito leaving nothing waiting); a
   book rated on its sheet and then in the reader, one item; a book's rating
   that waited while the book moved to another series, refused when sent and
   told once on the book's own band, never the series'; a rating and a FAV
@@ -1279,6 +1299,23 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
     kept, so offline it does not open, and what it would save is moot there.
     Its saves wait when the workstation stops answering while it is open.
+- **A REMEMBER that waits is where a reader starts only once the outbox has
+  been read.** The readers' mode, LAYOUT and DIRECTION are the session's,
+  taken once as the reader starts: from what waits under the series' key, else
+  from the page. A reader reached from another screen starts in the waiting
+  value, since the layout read the outbox long before. A whole page load
+  starts before that read lands, so it starts at the stored value: its
+  SERIES DEFAULT still says the waiting value, marked, and REMEMBER offers
+  the session's. A value that comes to wait after the first paint never
+  switches an open reader (it would move it between pages and the strip
+  under the reader's eyes).
+- **A refused REMEMBER is always told as THE SERIES IS GONE OR HIDDEN**, and
+  two answers make those words false, both rare: a 400 for a value that no
+  longer fits the series, its kind changed on another device since (`?/direction`
+  refuses a mode for a novel and a layout for a comic; `?/textDirection` a
+  series that is no longer a book of text); and `?/textDirection`'s 404 for
+  the one chapter it was posted from deleted since, with the series still
+  there. A series-route action for the text direction would end the second.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are

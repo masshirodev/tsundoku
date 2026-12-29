@@ -60,6 +60,15 @@ const PERSON = {
 		'text-decoration-color: var(--waiting-ink)'
 	]
 };
+/** A plain line of text: the underline comes with the mark, as BookSheet's people lines take it. */
+const NOTE = {
+	'.note.waits': [
+		'text-decoration: underline',
+		'text-underline-offset: 4px',
+		'text-decoration-style: var(--waiting-dash)',
+		'text-decoration-color: var(--waiting-ink)'
+	]
+};
 
 const ADOPTERS: Record<string, Record<string, string[]>> = {
 	'routes/series/[id]/BookSheet.svelte': {
@@ -77,6 +86,9 @@ const ADOPTERS: Record<string, Record<string, string[]>> = {
 	'routes/read/[entry]/TextChrome.svelte': CELL,
 	'routes/read/[entry]/EndPage.svelte': BOX,
 	'routes/read/[entry]/TextScreen.svelte': BOX,
+	// The READING sheets' SERIES DEFAULT, while a REMEMBER is not stored.
+	'routes/read/[entry]/ReadingSheet.svelte': NOTE,
+	'routes/read/[entry]/TextSheet.svelte': NOTE,
 	'routes/series/[id]/EditSheet.svelte': {
 		'.shelf.waits .box': ['border-style: var(--waiting-dash)'],
 		'.shelf.waits .box.on': [
