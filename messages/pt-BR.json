@@ -9237,5 +9237,16 @@
 	"series_around_n_in_library": "{n} NA BIBLIOTECA",
 	"series_around_n_not": "{n} FORA",
 	"series_around_n_of_in_library": "{n} DE {total} NA BIBLIOTECA",
-	"series_around_not_a_work": "NÃO É UMA OBRA"
+	"series_around_not_a_work": "NÃO É UMA OBRA",
+	"series_around_next_season": "PRÓXIMA TEMPORADA",
+	"series_around_announced": "ANUNCIADA",
+	"series_around_airing": "EM EXIBIÇÃO",
+	"series_around_extras": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "+ {n} EXTRA", "countPlural=*": "+ {n} EXTRAS" }
+		}
+	],
+	"series_forms_n_vol": "{n} VOL."
 }

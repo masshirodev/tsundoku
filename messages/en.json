@@ -9225,5 +9225,16 @@
 	"series_around_n_in_library": "{n} IN LIBRARY",
 	"series_around_n_not": "{n} NOT",
 	"series_around_n_of_in_library": "{n} OF {total} IN THE LIBRARY",
-	"series_around_not_a_work": "NOT A WORK"
+	"series_around_not_a_work": "NOT A WORK",
+	"series_around_next_season": "NEXT SEASON",
+	"series_around_announced": "ANNOUNCED",
+	"series_around_airing": "AIRING",
+	"series_around_extras": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "+ {n} EXTRA", "countPlural=*": "+ {n} EXTRAS" }
+		}
+	],
+	"series_forms_n_vol": "{n} VOL."
 }

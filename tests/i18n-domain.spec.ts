@@ -62,6 +62,13 @@ import { remoteLine, unitsLabel } from '$lib/library/ranobe';
 import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
 import { collectionView, dayWords, showView, type HeldFilm } from '$lib/library/surroundings';
 import type { TmdbCollection } from '$lib/library/tmdb';
+import {
+	formFacts,
+	seasonsAround,
+	type RelGraph,
+	type RelNode,
+	type Walked
+} from '$lib/library/seasons-around';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
 import {
 	deviceLabel,
@@ -3867,5 +3874,96 @@ describe('what surrounds a film or a show, in Portuguese', () => {
 		]);
 		expect(s.whole).toBe('THE LONG FERRY COLLECTION · TODAS AS 3 NA OBRA');
 		expect(s.folds).toEqual(['↑ PARTE 1 · 1 FORA', '↓ PARTES 6 – 8 · 1 NA BIBLIOTECA · 2 FORA']);
+	});
+});
+
+describe('the seasons around an anime and its other forms’ facts, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const node = (
+		id: number,
+		format: string,
+		status: string | null,
+		o: Partial<RelNode> = {}
+	): RelNode => ({
+		id,
+		type: 'ANIME',
+		format,
+		status,
+		episodes: null,
+		year: null,
+		title: { english: `Lantern ${id}`, romaji: null, native: null },
+		edges: [],
+		...o
+	});
+	const graph: RelGraph = {
+		nodes: Object.fromEntries(
+			[
+				node(1, 'TV', 'FINISHED', { episodes: 12 }),
+				node(2, 'TV', 'RELEASING', { episodes: 1200 }),
+				node(3, 'TV', 'NOT_YET_RELEASED', { year: 2027 }),
+				node(4, 'OVA', 'CANCELLED'),
+				node(5, 'OVA', 'HIATUS', { episodes: 2 }),
+				node(6, 'MOVIE', 'FINISHED')
+			].map((n) => [String(n.id), n])
+		)
+	};
+	const walk = (o: Partial<Walked>): Walked => ({
+		before: [1, 2],
+		firstAt: 2,
+		next: 3,
+		extras: [4, 5, 6],
+		needs: [],
+		truncated: false,
+		...o
+	});
+	const heads = (w: Walked) => {
+		const a = seasonsAround(graph, w, { title: 'Lantern Season 3', inLibrary: new Map() });
+		return [...a.before, a.next!, ...a.extras].map((h) => [h.label, ...h.facts].join(' · '));
+	};
+	const said = () => ({
+		heads: heads(walk({})),
+		line: seasonsAround(graph, walk({}), { title: 'Lantern', inLibrary: new Map() }).extrasLine,
+		one: seasonsAround(graph, walk({ extras: [6] }), { title: 'Lantern', inLibrary: new Map() })
+			.extrasLine,
+		truncated: heads(walk({ truncated: true, extras: [] })).slice(0, 2),
+		unknown: heads(walk({ next: null, extras: [] })).at(-1),
+		forms: formFacts(
+			node(7, 'MANGA', 'RELEASING', { type: 'MANGA', chapters: 1200, volumes: 3, episodes: 12 })
+		)
+	});
+
+	it('says them in English byte for byte, AniList’s formats as they are', () => {
+		const s = said();
+		expect(s.heads).toEqual([
+			'SEASON 1 · 12 EP',
+			'SEASON 2 · AIRING · 1,200 EP',
+			'NEXT SEASON · ANNOUNCED · 2027',
+			'OVA · CANCELLED',
+			'OVA · ON HIATUS · 2 EP',
+			'MOVIE'
+		]);
+		expect(s.line).toBe('+ 3 EXTRAS · 2 OVA · 1 MOVIE');
+		expect(s.one).toBe('+ 1 EXTRA · 1 MOVIE');
+		expect(s.truncated).toEqual(['SEASON · 12 EP', 'SEASON · AIRING · 1,200 EP']);
+		expect(s.unknown).toBe('NEXT SEASON');
+		expect(s.forms).toEqual(['MANGA', 'RELEASING', '1,200 CH.', '3 VOL.', '12 EP.']);
+	});
+
+	it('says them in Portuguese, AniList’s formats and statuses on OTHER FORMS as they are', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const s = said();
+		expect(s.heads).toEqual([
+			'TEMPORADA 1 · 12 EP',
+			'TEMPORADA 2 · EM EXIBIÇÃO · 1.200 EP',
+			'PRÓXIMA TEMPORADA · ANUNCIADA · 2027',
+			'OVA · CANCELADA',
+			'OVA · EM HIATO · 2 EP',
+			'MOVIE'
+		]);
+		expect(s.line).toBe('+ 3 EXTRAS · 2 OVA · 1 MOVIE');
+		expect(s.one).toBe('+ 1 EXTRA · 1 MOVIE');
+		expect(s.truncated).toEqual(['TEMPORADA · 12 EP', 'TEMPORADA · EM EXIBIÇÃO · 1.200 EP']);
+		expect(s.unknown).toBe('PRÓXIMA TEMPORADA');
+		expect(s.forms).toEqual(['MANGA', 'RELEASING', '1.200 CAP.', '3 VOL.', '12 EP.']);
 	});
 });
