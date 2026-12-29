@@ -24,8 +24,18 @@ import { expect, test } from './fixtures';
  * the comic's AniList line, not linked, is one.
  */
 
-const work = mkdtempSync(join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'tsundoku-tvl-'));
-const dbPath = join(work, 'tv-lists.sqlite');
+/**
+ * The world (a scratch folder, its seeded database, the preview on it) is
+ * the hooks', never the module's. The `tv` project is fully parallel, so the
+ * cases under these hooks are split into one group per worker, and each
+ * group runs `beforeAll` and `afterAll` once; a worker that takes a second
+ * group keeps this module as it loaded it. A world made at the module's load
+ * was the first group's, gone with its `afterAll`, and the next preview
+ * opened an empty database: every series a 404.
+ */
+let work = '';
+let dbPath = '';
+let ids: Ids;
 let preview: ChildProcess | null = null;
 let BASE = '';
 
@@ -39,8 +49,10 @@ function freePort(): Promise<number> {
 	});
 }
 
+type Ids = { comic: number; anime: number; linked: number };
+
 /** The sample library, then this file's series: rows only, and one linked in the seed. */
-function seed(): { comic: number; anime: number; linked: number } {
+function seed(): Ids {
 	rmSync(dbPath, { force: true });
 	execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
 		env: {
@@ -97,14 +109,16 @@ function seed(): { comic: number; anime: number; linked: number } {
 	}
 }
 
-const ids = seed();
-
 test.beforeAll(async () => {
-	// The hook seeds and waits up to 60 s for its own preview: 1.8 s alone at
-	// this commit, past the default 30 s once the box is loaded. In a
-	// hook, test.setTimeout sets the hook's own budget (Playwright's
-	// test.d.ts, "Changing timeout for a beforeAll").
+	// The hook makes this group's folder, seeds it and waits up to 60 s for
+	// its own preview: 2.4 s alone at this commit (the seed 1.2 s of it),
+	// past the default 30 s once the box is loaded. In a hook,
+	// test.setTimeout sets the hook's own budget (Playwright's test.d.ts,
+	// "Changing timeout for a beforeAll").
 	test.setTimeout(120_000);
+	work = mkdtempSync(join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'tsundoku-tvl-'));
+	dbPath = join(work, 'tv-lists.sqlite');
+	ids = seed();
 	const port = await freePort();
 	BASE = `http://localhost:${port}`;
 	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
@@ -136,7 +150,12 @@ test.beforeAll(async () => {
 
 test.afterAll(() => {
 	preview?.kill();
-	rmSync(work, { recursive: true, force: true });
+	preview = null;
+	// The hook may have thrown before its folder was made; and once removed,
+	// the path is cleared so nothing can use it again.
+	if (work) rmSync(work, { recursive: true, force: true });
+	work = '';
+	dbPath = '';
 });
 
 /** LISTS is in MORE's panel on a TV: the header's MORE, then OK, as a remote does. */
