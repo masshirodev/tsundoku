@@ -336,7 +336,10 @@ function ids(form: FormData): number[] {
  * `update()`, which draws SvelteKit's error page over the whole library
  * for an `error`. A failure is the bar's refusal (`workMessage`, the field
  * the library's bar and `/search` draw a refusal from), and the sheet
- * reads the series again and closes on its own.
+ * reads the series again and closes on its own. The tile's own FAV and
+ * rating (`write` in `+page.svelte`) tell this answer from no answer
+ * (`answeredGone`): no band and no retry, and the list is read again, so
+ * the tile goes.
  */
 function seenIds(form: FormData, reveal: boolean): number[] | null {
 	const named = ids(form);

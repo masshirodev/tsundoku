@@ -3655,3 +3655,53 @@ test('the library sheet and the bulk bar: a press for a series deleted in anothe
 		deleteNow(two);
 	}
 });
+
+test('the library tile: a FAV or rating tap for a series deleted in another tab raises no band, drops the tile, and is not sent again', async ({
+	page
+}) => {
+	const [one, two] = [
+		ownSeries('Deleted Under The Tile Fav'),
+		ownSeries('Deleted Under The Tile Rating')
+	];
+	try {
+		await openShelfOf(page, [one, two], 'Gone under the tiles');
+		const tiles = page.locator('.grid .tile');
+		const asked = libraryPost('favourite|rate');
+		// FAV on the first: deleted elsewhere, then tapped; the workstation answers 404.
+		deleteNow(one);
+		const favAnswer = page.waitForResponse((r) => libraryPost('favourite')(new URL(r.url())));
+		await tiles
+			.filter({ hasText: /Deleted Under The Tile Fav/i })
+			.getByRole('button', { name: 'Favourite' })
+			.click();
+		await favAnswer;
+		await expect(tiles).toHaveCount(1);
+		// The rating on the second, the same way.
+		deleteNow(two);
+		const rateAnswer = page.waitForResponse((r) => libraryPost('rate')(new URL(r.url())));
+		const left = tiles.filter({ hasText: /Deleted Under The Tile Rating/i });
+		await left.getByRole('button', { name: /^Rate, / }).click();
+		await left.getByRole('button', { name: 'Rate 6 of 10' }).click();
+		await rateAnswer;
+		await expect(tiles).toHaveCount(0);
+		// It answered: no NOT SAVED band, and nothing says it did not.
+		await expect(saveBands(page).filter({ hasText: 'NOT SAVED' })).toHaveCount(0);
+		await expect(page.getByText(/DID NOT ANSWER/)).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		// A move inside the app (not a load, which would empty the tab's memory)
+		// nudges every failed save: nothing is left to send again.
+		const again = postsTo(page, asked);
+		await page.locator('a.search-hint').click();
+		await page.waitForURL(/\/search$/);
+		// The nudge runs in `afterNavigate`, just after the address moves, and
+		// `networkidle` is the first load's, not this move's: the old code's
+		// RETRY was sent within that moment, so the absence is read after it.
+		await page.waitForTimeout(3_000);
+		expect(again).toEqual([]);
+		await expect(saveBands(page).filter({ hasText: 'NOT SAVED' })).toHaveCount(0);
+	} finally {
+		deleteNow(one);
+		deleteNow(two);
+	}
+});

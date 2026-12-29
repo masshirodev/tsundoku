@@ -564,6 +564,18 @@ export async function saveRequest(
 	return { saved: false, body: editionHere() === 'self' ? null : a.body };
 }
 
+/**
+ * Whether `saveRequest`'s [body] is the workstation saying the series is
+ * gone: deleted since, or hidden from this viewer since (an action's
+ * `fail(404)`, as the library's actions answer, `seenIds`). The workstation
+ * answered, so it is neither WORKSTATION DID NOT ANSWER nor anything a RETRY
+ * would change: the screen reads its list again instead.
+ */
+export function answeredGone(body: unknown): boolean {
+	const b = body as { type?: unknown; status?: unknown } | null;
+	return b?.type === 'failure' && b.status === 404;
+}
+
 /** `saveRequest` of a form action's fields: stored, not stored, or waiting on the device. */
 export async function saveAction(
 	key: string,
