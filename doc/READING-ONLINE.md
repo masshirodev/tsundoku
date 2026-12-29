@@ -74,8 +74,11 @@ it reads from").
 `src/lib/server/browsing.ts`. **FORGET** (the RECORD row's cell) and the prune
 do the same thing: the record's place and marks go (`read_at`,
 `last_position`, `last_opened_at` cleared) and `pruned_at` is set (migration
-51). **The row stays**: deleting a series cascades its reading log, and a
-forgotten record's HISTORY rows are kept, dimmed. Opening it again clears
+51). A preview's kept title goes with it (`forgetTitle`,
+`src/lib/server/engine/kept-answers.ts`; [`BROWSE.md`](BROWSE.md), "What it
+said last time"), or the next wait would draw what was forgotten. **The row
+stays**: deleting a series cascades its reading log, and a forgotten record's
+HISTORY rows are kept, dimmed. Opening it again clears
 `pruned_at` and starts another 30 days (`touchRecord`); ADD clears it too.
 
 The prune runs on FOLLOW's ten-minute step (`engine/run.ts`): every record
@@ -263,20 +266,19 @@ chapter 3 online, opening it directly, `no-store`).
 
 ## Phone, landscape and measurements
 
-On the phone and in the landscape panel the bar keeps both cells with
+On the phone and in the landscape panel the bar keeps both cells with + ADD
+short, ▶ CONTINUE's line shortens, RECORD's second line drops its date, the ↓
+cell is 56px, and + ADD leads HISTORY's long press.
 
-- ADD short, ▶ CONTINUE's line shortens, RECORD's second line drops its
-  date, the ↓ cell is 56px, and + ADD leads HISTORY's long press.
-
-* **The palette is the tokens.** The screens use the tokens (`text-2`,
+- **The palette is the tokens.** The screens use the tokens (`text-2`,
   `line-1`, `text-1`, `accent`, `text-prose` and the page), never hexes.
-* **The spacing is literal.** The theme has no length ladder, so the
+- **The spacing is literal.** The theme has no length ladder, so the
   hand-set values (24, 16, 14, 13, 12px and the rest) are the decision and
   are asserted as they are.
-* **`tests/browse-preview-frame.e2e.ts`** asserts a fresh preview's frame and
+- **`tests/browse-preview-frame.e2e.ts`** asserts a fresh preview's frame and
   every measured property of the bar, the identity, the CTA, the SOURCE row
   and the list head, whose two halves are spaced apart (`space-between`).
-* **`tests/browse-online-devices.e2e.ts`**: the phone's 56px cells and 52px
+- **`tests/browse-online-devices.e2e.ts`**: the phone's 56px cells and 52px
   rows with + ADD short, the landscape panel's 440px, the RECORD row's 68px
   and FORGET, the series rows' 72px ↓.
 

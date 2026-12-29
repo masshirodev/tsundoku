@@ -511,9 +511,9 @@ TypeScript. Each part is checked against the real thing in
     whatever it is asked (`imageOrientation: 'none'` included, in Chromium 153 and
     Firefox 155), so the orientation is taken out of the bytes first (`asStored`).
   - **`stats()`**, each channel's `mean` and `stdev` only
-    (`anime/pictures.ts`). Nothing reaches it in a tab: the frame it measures
-    comes from ffmpeg, which is never asked for one here
-    ([`ANIME.md`](ANIME.md), "In a tab and on THIS PHONE").
+    (`anime/pictures.ts`). It runs in a tab on a frame of a kept episode drawn
+    by WebCodecs (`anime/pictures.ts` `drawnFrame`); a stream's frame is never
+    taken there ([`ANIME.md`](ANIME.md), "Episode pictures").
   - **a page's copy** for HIGHLIGHT on a page (`highlights/pages.ts`,
     `pageCopy`): `rotate().png()`, then for a spread each page's upright size
     by `rotate().metadata()` (the picture it decoded is the one drawn next), a
@@ -1489,9 +1489,9 @@ under it:
 
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
   browser equivalent; an episode is kept with mediabunny instead of ffmpeg
-  ([`ANIME.md`](ANIME.md), "Downloading"), and a kept episode's clip is its
-  packets copied by mediabunny from the key frame before MARK IN, where a
-  computer's ffmpeg cuts on the frame and from a stream too
+  ([`ANIME.md`](ANIME.md), "Downloading"), and a clip, of a kept episode or,
+  online, of a stream, is its packets copied by mediabunny from the key frame
+  before MARK IN, where a computer's ffmpeg cuts on the frame
   ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "In a tab"); the engine and the novel plugins run in the tab
   ([`NOVELS.md`](NOVELS.md), "The browser host").
 - **No server-rendered HTML.** Every page is the shell, then its data. Layout
@@ -2241,8 +2241,10 @@ is in the browser, so each has its own answer for a tab and for THIS PHONE (c115
 
 - **They live in `src/lib/web/words.ts`**, a function a sentence, which takes the
   edition (`editionHere()` in a page, `edition()` on the server). The self-hosted
-  answer is the sentence the app always had; the others are messages. The engine's
-  are in `src/lib/waiting.ts` and downloading's in `src/lib/library/downloads.ts`.
+  answer is the sentence the app always had (a message for two: `allScope`, whose
+  ALL DEVICES names no machine, and `rescanReads`, RESCAN's first line, a message
+  already when it moved here); the others are messages. The engine's are in
+  `src/lib/waiting.ts` and downloading's in `src/lib/library/downloads.ts`.
 - **A write nobody answered is not denied.** A tab can close after its server made a
   change and before it said so ("Taking over", below), so here the line is `DELETE NOT
 CONFIRMED · TSUNDOKU DID NOT ANSWER`, where a computer's app says `NOT DELETED`.

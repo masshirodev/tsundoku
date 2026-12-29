@@ -1706,7 +1706,8 @@
 	// read on the workstation (doc/LANGUAGES.md, "OCR"; doc/JAPANESE.md). A tap
 	// on one opens the lookup in that pack; every other tap does what it always
 	// did. Kept chapters carry their text for offline.
-	// The page's `ocr`, or a kept copy's from before migration 83 (`readerPackId`).
+	// The page's `ocr` (`readerPackId`); a copy kept before migration 83 is
+	// brought to its shape by the sweep (`refreshOldReaders`).
 	const ocrData: ReaderOcrData = $derived(data.ocr);
 	const ocrPack = $derived.by(() => {
 		const id = readerPackId(ocrData);

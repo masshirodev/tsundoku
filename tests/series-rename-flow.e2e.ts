@@ -134,10 +134,10 @@ test.afterAll(() => {
 async function openDetails(page: Page) {
 	const line = page.locator('[data-row="details"]');
 	// Whether DETAILS folds rows here is SeriesPanel.svelte's media query (a
-	// phone's width, or a TV), known before the panel draws; the query lives
+	// phone's width), known before the panel draws; the query lives
 	// once, in tests/helpers/details-folds.ts. Read once with `isVisible()`, a
 	// line not drawn yet reads as "no fold", and FILE stays folded away
-	// (series-layout's copy: 2 runs of 20 on a loaded phone and TV).
+	// (series-layout's copy: 2 runs of 20 on a loaded phone).
 	const folds = await page.evaluate((query) => matchMedia(query).matches, DETAILS_FOLDS);
 	if (!folds) return;
 	await expect(line).toBeVisible();

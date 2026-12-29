@@ -978,9 +978,13 @@ Everything goes through `POST /api/reading` ([`READING-LOG.md`](READING-LOG.md))
   ([`NAVIGATION.md`](NAVIGATION.md), "A screen being left writes nothing"),
   when `close` carries the page;
 - `finish` on reaching the last page or crossing out of the chapter;
-- `close` on leaving (a beacon), in the strip with the place in the page:
-  a close with none clears the saved one, and the `pagehide` close of a
-  document being left comes after the navigation's own.
+- `close` on leaving: when the page itself goes, a beacon from a computer
+  (kept instead when the beacon can't go, and always kept in a tab and on THIS
+  PHONE, whose server goes with the page), and otherwise posted and kept until
+  the workstation has it ([`OFFLINE.md`](OFFLINE.md), "Reading offline doesn't
+  lose stats"); in the strip with the place in the page: a close with none
+  clears the saved one, and the `pagehide` close of a document being left
+  comes after the navigation's own.
 
 **A history entry into the reader opens the page it was left on**, incognito
 included: the reader keeps `?p=` in the entry as well as in the address bar

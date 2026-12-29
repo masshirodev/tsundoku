@@ -820,12 +820,12 @@ and in tablet landscape.
   wrote as `linked_at`), the band keeps it, and its UNDO posts it back.
   `undoLink` and a season's `undoSeasonLink` take the row only while it is
   still that one: a link made since, by another tab's LINK or a pass, even of
-  the same entry, is refused with a 409, `LINKED OR DECIDED AGAIN SINCE ·
-NOTHING UNDONE` in the band, and stands. A band drawn before the answer
-  carried a claim (a tab left open across an update) posts none and is
-  refused the same way, the safe side. A link already gone is nothing to take
-  back, and the band ends. Every `undo*` and its claim is in
-  [`UNDO.md`](UNDO.md).
+  the same entry, is refused with a 409,
+  `LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE` in the band, and stands. A
+  band drawn before the answer carried a claim (a tab left open across an
+  update) posts none and is refused the same way, the safe side. A link
+  already gone is nothing to take back, and the band ends. Every `undo*` and
+  its claim is in [`UNDO.md`](UNDO.md).
 - `?series=N` is one series only: FIND or CHANGE on its screen. It has no
   SKIP, and deciding goes back to the series, but for a season's LINK on an
   anime with more seasons whose answer has the rest of the show to offer,

@@ -878,12 +878,14 @@ the device restarting. Its rules are `KeepQueue.kt`'s, held by
 `KeepQueueTest.kt`:
 
 - An item is kept only once it is whole: a chapter's manifest and pages, a
-  book's EPUB, an episode's file, each written as `.part` and renamed.
+  book's EPUB, an episode's file, written into a `.part` folder, each file
+  synced to the disk with the item's record last, then renamed
+  ([`ANDROID.md`](ANDROID.md), "On the disk before it is named").
 - **Out of room is a wait, not a failure.** The queue stops before the first
   item that would pass the LIMIT or eat into the **2 GB** the app always
   leaves free, and waits; removing anything lets it go on by itself.
-- **A failure is tried again** three times (30 s, 2 min, 8 min), and again
-  whenever its computer answers after being away; the rest move on
+- **A failure is tried three times in all** (again after 30 s, then 2 min), and
+  again whenever its computer answers after being away; the rest move on
   meanwhile. Gone from the computer (a 404) is not tried again.
 - **THE FILE CHANGED is a routine re-copy**: a kept item whose computer has a
   newer version is queued again; the old copy stays, and counts, until the
@@ -947,7 +949,9 @@ same notification, which names no title.
 addresses: a page's address is a token of the engine's, gone with its process.
 The app asks its engine (`getPageList`, the very frame LOCAL would have sent),
 then fetches each page and writes the CBZ the server writes on a computer, page
-by page, as `.part`, then renamed (`LocalCopier`). A page is judged by its bytes.
+by page, as `.part`, synced to the disk once whole and then renamed
+(`LocalCopier`); a `.cbz` of 0 bytes is never listed as a chapter (`LocalFiles`).
+A page is judged by its bytes.
 The call carries the source's settings, which can hold a password: it is kept in
 the app's private storage, never logged, and gone with the item. LOCAL hands over
 the first 200 of its queue; the rest follow as those land, while it is open. One that

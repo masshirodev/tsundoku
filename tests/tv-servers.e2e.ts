@@ -906,7 +906,7 @@ test("the old APK's interface: two servers put the one in use beside the wordmar
 	await expect(cell(page)).toHaveCSS('column-gap', '10px');
 });
 
-test("the server's own name when the TV has none, and a long one clipped at 180 px", async ({
+test("the server's own name when the TV has none, and a long one clipped within the 200 px cell", async ({
 	page
 }) => {
 	const now = Date.now();

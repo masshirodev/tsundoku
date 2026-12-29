@@ -829,7 +829,7 @@ in SERVERS"); the TV flavour has none.
   `2 · THIS PHONE IN USE` or `3 · ZEN IN USE`. The TV keeps `ADD ANOTHER`.
 - **Its options** (a long press): WHERE (`ON THIS PHONE`), ITS NAME
   (`NOT RENAMED` or the rename), ITS OWN (what it holds), SPACE, and a line
-  with the device's free space (`41.0 GB FREE ON THE PHONE`). The actions are
+  with the device's free space (`41 GB FREE ON THE PHONE`). The actions are
   OPEN →, RENAME (the app's own page, `#rename=<LOCAL>`, which says
   `01 — THIS PHONE'S OWN LIBRARY · ITS NAME`; emptied, it is THIS PHONE again)
   and FREE SPACE →, which opens ON THIS PHONE: what the app keeps of every
@@ -2514,7 +2514,7 @@ queue.
    pages, and no `.part` left once the queue is done.
 4. A full limit waits: SETTINGS › 09 — THIS PHONE, LIMIT 4 GB, then ALL on a
    series larger than what is left: the sheet offers the part that fits.
-   Pick all: the band reads `4.0 GB REACHED · N WAIT`, nothing kept goes.
+   Pick all: the band reads `4 GB REACHED · N WAIT`, nothing kept goes.
    Raise the limit: the queue goes on by itself.
 5. Removing frees the space: ON THIS PHONE (SETTINGS › 09's KEPT, or MORE ›
    SERVERS › hold THIS PHONE › FREE SPACE →), SELECT a series, REMOVE: the

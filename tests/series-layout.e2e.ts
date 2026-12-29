@@ -260,10 +260,11 @@ async function openDetails(page: import('@playwright/test').Page): Promise<Locat
 	}
 	const line = page.locator('[data-row="details"]');
 	// Whether DETAILS folds rows here is SeriesPanel.svelte's media query (a
-	// phone's width), known before the panel draws; the query lives
-	// once, in tests/helpers/details-folds.ts, so it cannot drift from the
-	// app's. Read once with `isVisible()`, a line not drawn yet read as "no
-	// fold" on a loaded phone, and LAYOUT stayed folded away (2 runs of 20).
+	// phone's width), known before the panel draws; the tests' one copy of its
+	// phone clause is tests/helpers/details-folds.ts, which leaves out the TV
+	// clause (the TV took MORE's panel above). Read once with `isVisible()`, a
+	// line not drawn yet read as "no fold" on a loaded phone, and LAYOUT stayed
+	// folded away (2 runs of 20).
 	const folds = await page.evaluate((query) => matchMedia(query).matches, DETAILS_FOLDS);
 	if (folds) {
 		await expect(line).toBeVisible();

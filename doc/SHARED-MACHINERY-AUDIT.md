@@ -19,7 +19,10 @@ newest feature, and the older code beside it never adopted it. Examples:
 
 - The highlights queue says it is "the mechanism for any like it", and reading progress still
   runs its own older queue.
-- `readerCopy` guards what the device may cache, and one of the three cache writers calls it.
+- `readerCopy` guarded what the device may cache, and one of the three cache writers called it
+  (one module per bucket since c1507: every keep pass goes through `buckets/base.ts`, whose
+  `readerCopy` is the one check before any reader page is put, and the service worker keeps
+  only screens).
 - `refreshInBackground` states the rule for a poll, and four polls bypass it.
 - Ranobe's sender runs one pass at a time and marks a row sent only if it still wants what went;
   the AniList and MAL sender does neither.
@@ -76,8 +79,11 @@ c1494 is first: hiding is the library's privacy promise (`doc/PRIVACY.md`).
   for good. `pending-highlights.ts` is the template; one device outbox replaces all three, and
   **c1486 waits on it**, so it does not become a fourth.
 - **Sending to other services** (c1508). Five tables and three send loops (Tracking, Ranobe,
-  mining). Ranobe's `flush` is the template. About nine retry schedules; AniList waits out
-  `Retry-After` uncapped, three times, holding every AniList call; six "one at a time" chains.
+  mining). Ranobe's `flush` is the template. About nine retry schedules; AniList waited out
+  `Retry-After` uncapped, three times, holding every AniList call (since c1508 up to a minute,
+  `RETRY_AFTER_CAP_S`, in its chain and three tries at most, and a longer one leaves AniList
+  unasked for an hour at most since c1604; the senders share `src/lib/server/outbound.ts`,
+  [`SENDING.md`](SENDING.md)); six "one at a time" chains.
 - **Downloads** (c1509). Four worker loops around a well-shared `engine/queue.ts`, with
   different no-try waits, recovery and start and stop guards. The OPDS keep keeps its jobs in
   memory (no limit, no retry, gone at a restart) and its own room check keeps no reserve. Android
