@@ -857,8 +857,8 @@ made is lost to a restart without a word: the owner marks it again.
   another job says nothing about that KEEP.
 - **In a tab** the server answering is the tab's own, so where the band would
   name the workstation it says what `noAnswer` says (TSUNDOKU DID NOT ANSWER),
-  and a KEEP the tab refuses is a 409, NOT KEPT HERE (a streamed episode), or
-  THIS PHONE's 501, NOT ON THIS PHONE: both with ✕ and no TRY AGAIN.
+  and the KEEP a tab refuses is THIS PHONE's 501, NOT ON THIS PHONE, with ✕
+  and no TRY AGAIN. A tab takes a streamed episode's KEEP as a kept one's.
 - **ENTER is KEEP only when no other control has focus** (nothing focused, the
   track, or KEEP itself). A focused ✕, TRY AGAIN or transport cell keeps its own
   Enter. A kept box is no stop for a TV's pad (`data-focus-skip`), so ↑ from
@@ -900,6 +900,7 @@ A tab has no ffmpeg, so its clip is not encoded: `cutInTab` in `clips.ts`
 loads `src/lib/server/media/clip.ts` by `await import`, only where ffmpeg does
 not run (the self-hosted server never loads mediabunny), and in the media
 jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
+It cuts a kept episode from its file, and a streamed one from its stream.
 
 - **The packets are copied from the key frame at or before MARK IN** to MARK
   OUT, never decoded, into an MKV through the writer a kept episode goes
@@ -911,7 +912,10 @@ jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
   file's real start. The kept box over the track, the way back (`?t=`), the
   band's `CLIP KEPT · 0:07 · … · 0:12–0:20` and the length all agree with the
   file. A KEEP of the same range again is the clip already kept: the lane
-  finds the key frame first and asks for a row from it (`keptFromKey`).
+  finds the key frame first and asks for a row from it (`keptFromKey`). It
+  looks only when a kept clip ends at that MARK OUT and starts before MARK IN,
+  so a first KEEP looks for nothing; over a stream the look is a slice or a few
+  of the host's, asked of the first stream a cut would read.
 - **The job keeps MARK IN and MARK OUT as asked until its row is written.**
   The key frame and the clip's real end ride in `Made` and reach the job beside
   each other once the row is in (`runJob`). A MARK OUT past the episode's end
@@ -928,11 +932,87 @@ jobs' turn (`media/turn.ts`: never beside an episode kept or a sheet drawn).
   before zero; a shift tolerance moves the picture a frame late; the `expand`
   boundary starts the sound 0.4 s before zero, which a browser counts in the
   length. Each clip took 2 to 55 ms.
-- **Only a kept episode.** A streamed one's MARK IN says NOT KEPT HERE in a
-  tab, and the KEEP route refuses one (409). Reading a stream's range through
-  `keep.ts`' bounded `askingFetch` is the next step, not built: the stream's
-  host would be asked a slice at a time during the cut, and none of that is
-  measured. Offline, a kept episode's clip is cut as well as online.
+- **A streamed episode is cut from its stream**, read as a tab keeps one
+  (`keep.ts`): `whatItIs` reads the first slice (a playlist's master to its
+  best variant, then the media playlist), and `inputOf` hands mediabunny a
+  `UrlSource` whose every read is `askingFetch`'s, a range of at most a slice
+  (`SLICE`, the engine port's 2 MiB) of the server's own media route, asked in
+  the process (`askRoute`, as a tab's keep asks it), so the host is asked
+  through the same relay the player's requests take. The packets are copied as
+  they come: reading the stream is the job's fetch, so the band says FETCHING
+  … · 1 OF 2 while it reads and CUTTING · 2 OF 2 while the still is drawn. The
+  episode's streams are tried in turn, nearest the quality on the screen first
+  (`streamsToTry`, as a download tries them); an HLS master is read at its best
+  variant, as a tab keeps one. Its subtitles are the stream's tracks, asked of
+  the server's subtitle route (`serveSubtitle`), cut and shifted from the key
+  frame as the sidecars are. ✕ stops the reading at the next ask, not at the
+  copy's end. Offline a stream can't be read, so its MARK IN says NOT KEPT
+  HERE then (`clipReason`); a kept episode's clip is cut as well offline as
+  online.
+- **What a stream's clip asks of its host** (mediabunny 1.66.7, measured in
+  Node through `askingFetch` on the web suite's video made four minutes long
+  and weighed as its host weighs it, and in both browsers on the suite's own):
+  the first slice, to know what the video is, then **from the range's place
+  on**, never what lies before it, as a playlist or an MP4's index says where
+  (`web/tests/anime.e2e.ts` holds the MP4's to it). A 3-minute range is its own
+  bytes over a slice, plus the first: about (MiB a minute × 3) / 2 slices, 48
+  at the web host's 4.5 Mbit/s, about 90 at 8 Mbit/s, 27 at 2.5 Mbit/s; the
+  Node run asked 57 for 30 to 210 s at 32 MiB a minute, and 49 for 60 to 240,
+  a range late in an episode costing its own bytes and not the episode's. In
+  Firefox, on the same four minutes weighed the same way, 30 to 210 s asked 52
+  slices, 104 MiB, in 6.6 s, its 96 MiB share with the first slice and a few
+  read ahead. Past MARK OUT mediabunny reads ahead, at most as far as its
+  cache (`CACHE`, 16 MiB), while the copy runs: Node, quick to answer, read
+  on to the file's end (9 slices for 30.5 to 37 s of a 32 MiB minute); a tab,
+  one engine call at a time, had finished before it (each browser asked 4 or
+  5 for the same range). An HLS is asked by segment, the first and last of
+  the episode a slice each for where it starts and ends, the one before the
+  range for its key frame.
+- **Firefox's memory while a stream is cut** (Firefox 155, by hand: the PSS
+  of each of the browser's processes every 250 ms, on the web suite's world
+  with its MP4 made four minutes long by `make.sh`'s commands and weighed to
+  32 MiB a minute, 128 MiB; KEEPs asked straight with no player open, 8 s
+  apart, then the whole episode kept as the reference). The tab's content
+  process, which runs the page and the tab's server, is the one that moves.
+  Each line: the last sample before, the peak, and the lowest in the 7 s
+  after.
+
+  | Range         | Asks, read  | Took   | Content process          | All of Firefox              |
+  | ------------- | ----------- | ------ | ------------------------ | --------------------------- |
+  | 30 to 60      | 12, 24 MiB  | 1.9 s  | 179, 306, 216 MiB (+127) | 1674, 1904, 1797 MiB (+230) |
+  | 30 to 120     | 28, 56 MiB  | 3.5 s  | 207, 370, 253 MiB (+163) | 1789, 1993, 1868 MiB (+204) |
+  | 30 to 210     | 52, 104 MiB | 6.6 s  | 255, 461, 390 MiB (+206) | 1870, 2087, 2022 MiB (+217) |
+  | 30.5 to 210.5 | 52, 104 MiB | 6.7 s  | 391, 615, 142 MiB (+224) | 2026, 2235, 1664 MiB (+209) |
+  | 31 to 211     | 52, 104 MiB | 6.5 s  | 142, 390, 285 MiB (+248) | 1664, 1952, 1760 MiB (+288) |
+  | keep, whole   | 64, 128 MiB | 53.1 s | 317, 492, 180 MiB (+175) | 1804, 2095, 1652 MiB (+291) |
+
+  **The peak grows with the range**, less than in proportion: +127 MiB for
+  30 s, +163 for 90 s, +206 to +248 for 3 minutes. None of it is the clip
+  (the copy keeps mediabunny's cache and `write.ts`' head, and writes the
+  rest to the body on disk): it is the slices' garbage, each crossing the
+  engine port as base64 text held whole and copied on its way, and it stays
+  until Firefox collects. Two 3-minute cuts 8 s apart stacked to 615 MiB
+  before a collection took it to 142. **Keeping the episode climbs the same
+  way**, through the same relay at a quarter of the speed: +175, to 492 MiB,
+  before a collection mid-keep took it to about 210. So a 3-minute clip's
+  peak from a quiet start, 390 to 461 MiB (all of Firefox, 1952 to 2087), is
+  the keep's (492, and 2095), and the most measured, 615 (2235), was two
+  clips back to back. What bounds it is where Firefox collects, which a tab
+  meets keeping any episode; a range is never longer than `MAX_CLIP_S`
+  (3:00), and at 1080p (about 180 MiB) it reads what keeping a 6-minute
+  episode of the suite's does. The build stands on these numbers. On the
+  suite's own 60 s file (an earlier run) 7.5 s cuts rose about 29 MiB and
+  57 s ones 115 to 125, while keeping that 32 MiB whole, slowly (35 s), rose
+  43: a keep that slow was collected before it climbed far.
+
+- **A stream it can't read is said so.** One whose host failed on every
+  server, or no stream at all, is THE STREAM STOPPED ANSWERING at MARK IN; an
+  HLS of a kind no tab reads (MPEG-TS segments, encrypted, or with its audio
+  apart: `keep.ts`' `NotKeptYet`, before a byte is written) is THE FILE
+  COULDN'T BE READ, since the stream did answer; no room is NO ROOM ON THE
+  DISK, before a byte, from the host's size (or a playlist's likely one) in
+  the clip's share of the episode, twice, and asked of nothing when no size is
+  known, as a tab's keep isn't.
 - **Its subtitles are the episode's sidecars**, cut and shifted to zero from
   the clip's real start (the key frame, not MARK IN), and kept beside the copy,
   named from it by `subtitleSidecar`'s rule: `clips/<id>.<lang>.vtt`, and
@@ -1153,8 +1233,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   tile sheet.
 - **`cover` in the snapshot is never filled**: neither a page nor a quote
   writes it (a page's copy is its own picture).
-- **A tab cuts no streamed episode**, and its clip starts on the key frame
-  before MARK IN, not on MARK IN ("In a tab"). SAVE CLIP hands over the MKV
+- **A tab's clip starts on the key frame before MARK IN**, not on MARK IN
+  ("In a tab"), and a stream's is cut only while the tab is online, and only
+  of a kind a tab reads: an HLS of MPEG-TS segments, encrypted, or with its
+  audio apart is not, as for a tab's keep. SAVE CLIP hands over the MKV
   alone, with no subtitle inside it: they stay beside it, and `/highlights`
   plays them.
 - **THIS PHONE makes no clip.**
@@ -1188,8 +1270,15 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   keeps the range asked, the next ask replaces it, the row's `clip_out` is the
   episode's end, a sidecar's cue past it is left out), the still where frames
   are drawn, the same range twice, NO ROOM before
-  a byte, the sweep keeping a row's sidecars, a delete taking them, and the
-  refusals of a stream (409) and of THIS PHONE (501); and the copy route's
+  a byte, the sweep keeping a row's sidecars, a delete taking them; a streamed
+  episode cut from its stream (the stream's key frame, each ask a slice of the
+  media route, the fetch step, read once on a first KEEP), its subtitle tracks
+  cut from the key frame and one that won't come left out, the same range
+  twice found by a key frame looked for over the stream, the next server after
+  one that fails, THE STREAM STOPPED ANSWERING at MARK IN with none, THE FILE
+  COULDN'T BE READ for an HLS of MPEG-TS segments, NO ROOM before a byte, and ✕
+  stopping the reading of a weighed HLS at the next ask; a tab's KEEP of a
+  stream taken (202) and THIS PHONE's refused (501); and the copy route's
   ranges on a 5 MB clip of the case's own: a bounded one and a suffix in every
   edition, an open one to the end on a computer and a slice in a tab and on
   THIS PHONE, 416, the whole file with no range or several, the cache line on
@@ -1201,7 +1290,11 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   dispositions copied (one sound, and two with the second the default).
 - `tests/web-media.spec.ts`: the writer a tab's MKV goes through, and the
   clip's copy in Node: from the key frame at zero, its length, its room asked,
-  nothing left of a failure.
+  nothing left of a failure; and from a stream, an MP4 and an HLS each segment
+  past a slice: the stream's key frame, every ask a slice at most, the MP4's
+  first slice asked once, the HLS's segments after the range never asked, the
+  room from the host's size, an MPEG-TS playlist refused before a byte, and
+  nothing left of a segment that wasn't there.
 - `web/tests/anime.e2e.ts`, both browsers: a kept episode's clip marked a
   second past a key frame, CLIP KEPT, `/highlights` with its WebP still and
   its `<video>` playing, the copy's ranges through the tab's relay (206 as
@@ -1210,7 +1303,12 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   CLIP's MKV read for its length; a second clip kept with subtitles off (C),
   whose track is no default, and the list moving between the two in the page:
   the second's track not showing, the first's EN showing again; a streamed
-  episode's NOT KEPT HERE; THIS PHONE's NOT ON THIS PHONE, which makes none.
+  episode's MARK IN lit online, its KEEP taken (202), and NOT KEPT HERE with
+  the network off; a streamed episode's clip marked, CLIP KEPT from the
+  stream's key frame, playing 8 s on `/highlights` with `Line 2` cut to it, and
+  a KEEP asked straight read a slice at a time from its first and then from the
+  range's place on, never between, never whole; THIS PHONE's NOT ON THIS
+  PHONE, which makes none.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
   ffprobe, the phone's share sheet).

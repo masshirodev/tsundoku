@@ -131,8 +131,23 @@ async function capped(res: Response, cap: number): Promise<Uint8Array<ArrayBuffe
 	return out;
 }
 
-/** Reads what [src] is: a playlist and the route mediabunny is to read, or a file and its size. */
-async function whatItIs(src: string, ask: Ask) {
+/**
+ * What a video's route is, read from its first slice: the route mediabunny is
+ * to read (a media playlist's, when [src] is a master), its likely size, and
+ * that first slice, kept to be answered once more from memory.
+ */
+export type Found = {
+	src: string;
+	/** Its bytes, or a playlist's likely bytes (`likelyBytes`); null when neither is known. */
+	need: number | null;
+	seed: { route: string; range: string; res: Response } | null;
+};
+
+/**
+ * Reads what [src] is: a playlist and the route mediabunny is to read, or a
+ * file and its size. Throws `NotKeptYet` for a kind no tab reads.
+ */
+export async function whatItIs(src: string, ask: Ask): Promise<Found> {
 	const first = await ask(src, boundRange(null, SLICE));
 	if (!first.ok) throw new Error(`the video answered ${first.status}`);
 	const type = first.headers.get('content-type') ?? '';
@@ -183,6 +198,23 @@ async function whatItIs(src: string, ask: Ask) {
 }
 
 /**
+ * mediabunny's input over what `whatItIs` found: every read a range of at
+ * most a slice, asked of [ask], the first slice answered from memory. Also
+ * what a tab's clip of a streamed episode reads (media/clip.ts).
+ */
+export function inputOf(it: Found, ask: Ask): Input {
+	return new Input({
+		source: new UrlSource(ORIGIN + it.src, {
+			fetchFn: askingFetch(ask, it.seed),
+			maxCacheSize: CACHE,
+			// A failure is the queue's try, not a loop of mediabunny's own.
+			getRetryDelay: () => null
+		}),
+		formats: ALL_FORMATS
+	});
+}
+
+/**
  * Keeps one episode: asks what it is, refuses it before a byte is written when
  * it would not fit (`NoRoom`) or isn't kept here yet (`NotKeptYet`), copies its
  * packets into an MKV, and renames it into place. Leaves no `.partial` behind
@@ -197,15 +229,7 @@ export async function keep(job: KeepJob): Promise<Kept> {
 	const sink = await headAndBody(bodyPath);
 	let input: Input | null = null;
 	try {
-		input = new Input({
-			source: new UrlSource(ORIGIN + it.src, {
-				fetchFn: askingFetch(job.ask, it.seed),
-				maxCacheSize: CACHE,
-				// A failure is the queue's try, not a loop of mediabunny's own.
-				getRetryDelay: () => null
-			}),
-			formats: ALL_FORMATS
-		});
+		input = inputOf(it, job.ask);
 		const output = new Output({
 			format: new MkvOutputFormat(),
 			target: new StreamTarget(sink.writable)
