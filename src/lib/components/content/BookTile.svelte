@@ -14,6 +14,10 @@
 	 * The book in progress (or the one being moved while reordering) carries
 	 * the accent ring and an accent badge, as the last page opened does in a
 	 * single book.
+	 *
+	 * A rating or FAV drawn from the device, not stored yet (`waits`), is
+	 * marked as the library tile marks it (CoverTile's plain drawing): the
+	 * bars, or the FAV corner, in the waiting line (src/lib/styles/waiting.css).
 	 */
 	let {
 		title,
@@ -30,6 +34,7 @@
 		moving,
 		selectable = false,
 		selected = false,
+		waits = {},
 		onpress,
 		onlongpress,
 		focusId,
@@ -53,6 +58,11 @@
 		moving?: string;
 		selectable?: boolean;
 		selected?: boolean;
+		/**
+		 * Which of the drawn values are not stored yet: each waits under a key
+		 * of its own (`book-rating:`, `book-fav:`), so each is marked alone.
+		 */
+		waits?: { rating?: boolean; fav?: boolean };
 		onpress?: () => void;
 		onlongpress?: () => void;
 		/** Where focus comes back to after a trip away (doc/FOCUS.md). */
@@ -125,7 +135,19 @@
 	oncontextmenu={contextmenu}
 >
 	<Cover {src} {hue} ring={selected}>
-		{#if favourite}<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>{/if}
+		{#if waits.fav}
+			<!-- Not stored yet. Off, no badge is drawn to carry the mark, so the
+			     corner draws a ghost of it. -->
+			<span class="fav-plain unsaved">
+				{#if favourite}
+					<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>
+				{:else}
+					<span class="ghost" aria-hidden="true">☆</span>
+				{/if}
+			</span>
+		{:else if favourite}
+			<Badge tone="accent" corner="top-right">{m.dupes_fav()}</Badge>
+		{/if}
 		{#if number}
 			<span class="num" class:on={current || !!moving} class:big={!!moving}>{number}</span>
 		{/if}
@@ -142,7 +164,11 @@
 			<span class="bar"><span style:width="{Math.round(progress * 100)}%"></span></span>
 		{/if}
 	</span>
-	<RatingBars value={rating} />
+	{#if waits.rating}
+		<span class="rating-plain unsaved"><RatingBars value={rating} /></span>
+	{:else}
+		<RatingBars value={rating} />
+	{/if}
 </button>
 
 <style>
@@ -261,5 +287,36 @@
 		display: block;
 		height: 3px;
 		background: var(--accent);
+	}
+	/* The library tile's plain drawing of a value not stored (CoverTile): the
+	   corner's box, the bars' padding, and the ghost of a FAV turned off. */
+	.fav-plain {
+		position: absolute;
+		top: 0;
+		right: 0;
+		width: 44px;
+		height: 44px;
+	}
+	.rating-plain {
+		padding: 8px 10px;
+		margin: -8px -10px;
+	}
+	.ghost {
+		position: absolute;
+		top: 0;
+		right: 0;
+		padding: 2px 5px;
+		font: var(--type-badge);
+		background: var(--surface-page);
+		color: var(--text-2);
+		opacity: 0.75;
+	}
+	.rating-plain.unsaved,
+	.fav-plain.unsaved {
+		outline: var(--waiting-line);
+		outline-offset: var(--waiting-on-tile);
+	}
+	.fav-plain.unsaved .ghost {
+		color: var(--waiting-ink);
 	}
 </style>

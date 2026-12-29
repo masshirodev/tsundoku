@@ -30,7 +30,7 @@
 		children?: Snippet;
 	} = $props();
 
-	const background = $derived(
+	const fill = $derived(
 		dashed
 			? 'transparent'
 			: // The stripes stay underneath: an image that fails leaves the placeholder.
@@ -38,6 +38,12 @@
 				? `center / cover no-repeat url(${src}), ${coverPlaceholder(hue)}`
 				: coverPlaceholder(hue)
 	);
+	// Named apart from the property, so the directive names its value: Svelte
+	// 5.57 compiles the bare `style:background`, for the server, to the derived
+	// function itself, so a page drawn on the server carried the function's text
+	// as its background, neither picture nor stripes until hydration. Under one
+	// name, prettier-plugin-svelte folds `style:background={background}` back
+	// into the bare directive.
 </script>
 
 <div
@@ -47,7 +53,7 @@
 	class:sized={width != null && height != null}
 	style:width={width != null ? `${width}px` : undefined}
 	style:height={height != null ? `${height}px` : undefined}
-	style:background
+	style:background={fill}
 >
 	{#if label}<span class="label">{label}</span>{/if}
 	{#if stripeTitle && !src}<span class="stripe-title">{stripeTitle}</span>{/if}

@@ -3165,9 +3165,10 @@
 		border: 1px solid var(--line-2);
 		font: 500 14px var(--font-sans);
 	}
-	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as the band's chip. */
+	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as
+	   the band's chip (src/lib/styles/waiting.css). */
 	.chip.waits {
-		border-style: dashed;
+		border-style: var(--waiting-dash);
 	}
 	.none {
 		font: 500 12px var(--font-mono);
@@ -3307,10 +3308,11 @@
 		text-underline-offset: 4px;
 		text-decoration-color: var(--line-2);
 	}
-	/* A tag whose add waits on the device: not stored yet, its underline dashed. */
+	/* A tag whose add waits on the device: not stored yet, its underline
+	   dashed in the accent (src/lib/styles/waiting.css). */
 	.person.waits {
-		text-decoration-style: dashed;
-		text-decoration-color: var(--accent);
+		text-decoration-style: var(--waiting-dash);
+		text-decoration-color: var(--waiting-ink);
 	}
 	.person:active {
 		background: var(--surface-inverse);

@@ -248,16 +248,21 @@ async function documentsIn(
 	return found;
 }
 
-/** The shell caches holding each of `paths`, by path (absent: in none). */
+/**
+ * The shell caches holding each of `paths`, by path (absent: in none). A kept
+ * page names some two hundred files, its modulepreload tags among them, so
+ * each shell's keys are read once, as `settleShells` reads them, rather than
+ * one `match` per path per shell on every offline navigation.
+ */
 async function shellsHolding(paths: readonly string[]): Promise<Map<string, string>> {
-	const shells = (await caches.keys()).filter(isShell);
 	const held = new Map<string, string>();
-	for (const path of paths)
-		for (const name of shells)
-			if (await (await caches.open(name)).match(path)) {
-				held.set(path, name);
-				break;
-			}
+	if (!paths.length) return held;
+	for (const name of (await caches.keys()).filter(isShell)) {
+		const cache = await caches.open(name);
+		const has = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+		for (const path of paths) if (!held.has(path) && has.has(path)) held.set(path, name);
+		if (held.size === paths.length) break;
+	}
 	return held;
 }
 

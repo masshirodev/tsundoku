@@ -73,6 +73,15 @@ checks the agreement again, so the item ends one of three ways:
 - the Work was ended or made again under its id since (`made` no longer
   matches, `StaleWorkError`): refused as stale and told once.
 
+**Offline**, the Work screen opens from the copy the service worker kept of
+it, as any screen does ([`OFFLINE.md`](OFFLINE.md), "What is kept"), and its
+RATING and FAV wait there the same way, sent once the device is back online
+(highlights-queue-flow's 'the Work screen opens offline from its kept copy,
+and a RATING made there waits and is sent once the device is back online').
+The copy is kept when the screen is opened online with the worker in charge,
+so a Work never opened that way answers offline with the worker's plain
+`offline` (a 503), not the screen.
+
 A page that cannot see every part (one hidden, reveal off) has its cells off,
 as before, and nothing waits from it; reveal and incognito never queue.
 

@@ -236,6 +236,31 @@ fails:
 
 The value only goes back if you ask.
 
+**One mark.** "Drawn dashed" is one line, Index's "not stored yet": 1.5 px
+dashed in the accent. Its tokens are in `src/lib/styles/waiting.css`
+(`--waiting-line`, `--waiting-dash`, `--waiting-ink`, and the offsets
+`--waiting-in-cell`, `--waiting-on-tile` and `--waiting-outside`). The
+controls below keep their own selectors, which know their own `.on`, and read
+them, in one of five shapes:
+
+- a cell in a row of cells, outlined inside, the line taking the ink drawn
+  on the accent when the cell is on: FAV on a book's sheet, on the Work
+  screen, and in the image reader's and the text reader's top bars;
+- a tile, outlined at 3 px inside: the library tile's rating bars and FAV
+  corner, and a series of books' tile in the books grid, each with a ghost ☆
+  in the accent where a FAV turned off has no badge to carry the mark;
+- a filled box, its border turned dashed and, when on, the line just outside
+  it: the readers' FAV switches on their end screens (`EndPage`, and the
+  text reader's `TextScreen`), and the EDIT sheet's shelf rows;
+- a chip, its border turned dashed: the EDIT sheet's tags, and DETAILS'
+  shelves line;
+- a text tag, its underline dashed in the accent: the series screen's TAGS
+  line, and a book's circle, artist and author lines on its sheet.
+
+`tests/waiting-mark.spec.ts` holds each of these to the tokens. The ink on a
+cell that is on stays `--on-accent`, read at the control, since the readers
+set their own.
+
 **An answered failure, and a write that waits.** On the self-hosted app a
 save that got **no answer** at all (offline, `send`'s time limit, a page
 answering for the address) is not a failure: it waits on the device's outbox

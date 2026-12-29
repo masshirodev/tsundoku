@@ -754,10 +754,11 @@
 		background: var(--accent);
 		color: var(--on-accent);
 	}
-	/* Not stored yet (waiting on the device): a dashed outline inside the cell. */
+	/* Not stored yet (waiting on the device): the waiting line inside the
+	   cell (src/lib/styles/waiting.css). */
 	.fav.waits {
-		outline: 1.5px dashed var(--accent);
-		outline-offset: -5px;
+		outline: var(--waiting-line);
+		outline-offset: var(--waiting-in-cell);
 	}
 	.fav.on.waits {
 		outline-color: var(--on-accent);

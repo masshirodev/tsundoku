@@ -1,0 +1,36 @@
+/*
+ * Not stored yet: Index's mark for a value the workstation does not hold
+ * (waiting on the device to be sent, or a save that failed), a dashed line in
+ * the accent (doc/WAITING.md, "Writes that fail"). Written once here, and
+ * drawn in the shape of what carries it:
+ *
+ * - a cell in a row of cells (a FAV): an outline inside it,
+ *   `--waiting-in-cell`; on, the cell is the accent, so the line takes the
+ *   ink drawn on it, `--on-accent`;
+ * - a tile's rating bars and FAV corner: an outline at `--waiting-on-tile`,
+ *   and a ghost ☆ in `--waiting-ink` where no badge carries it;
+ * - a filled box (a toggle's track, a shelf's box): its border turned
+ *   `--waiting-dash`, and on, where the border is the fill, the line just
+ *   outside it, `--waiting-outside`;
+ * - a chip: its border turned `--waiting-dash`;
+ * - a text tag: its underline `--waiting-dash`, in `--waiting-ink`.
+ *
+ * Tokens, not a class: each control keeps its own selector, which knows its
+ * own `.on`, and so its weight. A class of one name here would weigh as much
+ * as focus.css' `:focus-visible { outline: none }`, loaded after it, and a
+ * focused waiting FAV on a TV would lose its line.
+ *
+ * `var(--accent)` is resolved where these are declared, on <html>, which is
+ * where colors.css sets it in both themes: a screen that set its own accent
+ * would not reach them. `--on-accent` stays at each control, since the
+ * readers pin their own on their root (ImageReader's `.reader`, TextReader's
+ * `.text-reader`), and a token holding it would carry <html>'s into them.
+ */
+:root {
+	--waiting-ink: var(--accent);
+	--waiting-dash: dashed;
+	--waiting-line: 1.5px dashed var(--accent);
+	--waiting-in-cell: -5px;
+	--waiting-on-tile: -3px;
+	--waiting-outside: 2px;
+}

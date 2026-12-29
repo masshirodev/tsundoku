@@ -314,7 +314,9 @@
 			<ul class="sugg">
 				{#each suggestions as s (s.namespace + ':' + s.value)}
 					<li>
-						<button type="submit" name="pick" value="{s.namespace}:{s.value}" disabled={s.onThis}>
+						<!-- Spelled as typed (`tagWords`): a bare tag has no `:` before it, which
+						     `parseTag` would read as an empty namespace and refuse. -->
+						<button type="submit" name="pick" value={tagWords(s)} disabled={s.onThis}>
 							<span class="dim">{s.namespace || 'tag'}</span>
 							<span class="v">{s.value}</span>
 							<span class="dim">{s.onThis ? m.series_tags_on_this() : count(s.count)}</span>
@@ -435,13 +437,14 @@
 		border-color: var(--accent);
 		background: var(--accent);
 	}
-	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as the band's chip. */
+	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as
+	   the band's chip (src/lib/styles/waiting.css). */
 	.shelf.waits .box {
-		border-style: dashed;
+		border-style: var(--waiting-dash);
 	}
 	.shelf.waits .box.on {
-		outline: 1.5px dashed var(--accent);
-		outline-offset: 2px;
+		outline: var(--waiting-line);
+		outline-offset: var(--waiting-outside);
 	}
 	.name {
 		flex: 1;
@@ -584,7 +587,7 @@
 	}
 	/* A tag whose add waits on the device to be sent: dashed, as the shelf rows. */
 	.chip.waits {
-		border-style: dashed;
+		border-style: var(--waiting-dash);
 	}
 	.chip button {
 		align-self: stretch;

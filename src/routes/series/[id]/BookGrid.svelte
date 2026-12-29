@@ -106,7 +106,7 @@
 	/**
 	 * A book's rating and FAV as drawn: the value waiting on the device to be
 	 * sent (the book sheet's or the reader's, doc/OFFLINE.md) over the stored
-	 * one. BookTile draws no "not stored yet" mark of its own.
+	 * one, and marked on the tile (`waitsOf`) exactly when it is that value.
 	 */
 	const ratingShown = (e: SeriesEntry): Rating => {
 		const w = saves.waitingValue(saveKeys.bookRating(series.id, e.id));
@@ -116,6 +116,15 @@
 		const w = saves.waitingValue(saveKeys.bookFav(series.id, e.id));
 		return w ? w.on === '1' : e.favourite;
 	};
+	/**
+	 * Which of them comes from the device, read as `ratingShown` and
+	 * `favShown` read it: not `saves.unsaved`, which also holds a press that
+	 * failed, whose value the grid does not draw.
+	 */
+	const waitsOf = (e: SeriesEntry) => ({
+		rating: saves.waitingValue(saveKeys.bookRating(series.id, e.id)) !== undefined,
+		fav: saves.waitingValue(saveKeys.bookFav(series.id, e.id)) !== undefined
+	});
 </script>
 
 <section class="list" aria-label={m.series_books_label()}>
@@ -162,6 +171,7 @@
 					hue={hueFor(e.title || series.title)}
 					rating={reordering ? 0 : ratingShown(e)}
 					favourite={!reordering && favShown(e)}
+					waits={reordering ? undefined : waitsOf(e)}
 					number={bookNumber(i)}
 					meta={reordering ? addedMonth(e.addedAt) : meta.text}
 					metaTone={!reordering && meta.state === 'progress' ? 'accent' : 'muted'}

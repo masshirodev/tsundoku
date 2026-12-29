@@ -3242,6 +3242,11 @@ test('a book rated on its sheet with nobody answering, then in the reader, is on
 		await page.keyboard.press('Escape');
 		await expect(sheet).toHaveCount(0);
 		await expect(tile.getByRole('img', { name: `Rated ${first} of 10` })).toBeVisible();
+		// Not stored yet: the tile's bars are marked as the library tile marks them.
+		const bars = tile.locator('.rating-plain.unsaved');
+		await expect(bars.getByRole('img')).toHaveAttribute('aria-label', `Rated ${first} of 10`);
+		expect(await bars.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+		await expect(tile.locator('.fav-plain.unsaved')).toHaveCount(0);
 		// The reader of the same book: the same field, so one item, the later value.
 		const end = await endOf(page, id);
 		await expect(end.locator('.rate-block .num')).toHaveText(String(first));
@@ -3258,7 +3263,85 @@ test('a book rated on its sheet with nobody answering, then in the reader, is on
 		expect(sent[0]).toMatch(new RegExp(`name="rating"\\r\\n\\r\\n${last}\\r\\n`));
 		// The series is not rated by its book.
 		expect(stored(id).rating).toBe(0);
+		// Stored, the tile draws it plain once the screen is read again.
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await expect(tile.getByRole('img', { name: `Rated ${last} of 10` })).toBeVisible();
+		await expect(tile.locator('.rating-plain.unsaved')).toHaveCount(0);
 	} finally {
+		setRootHidden(id, 1);
+	}
+});
+
+test('a book’s FAV tapped on its sheet with nobody answering is drawn on its tile, marked, on and off, until it is sent', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	setRootHidden(id, 0);
+	const book = lastEntryOf(id);
+	const was = bookStored(book);
+	const setFav = (on: number) => {
+		const db = new Database(dbPath);
+		try {
+			db.prepare('UPDATE entries SET favourite = ? WHERE id = ?').run(on, book);
+		} finally {
+			db.close();
+		}
+	};
+	// Stored off, so the first tap turns it on.
+	setFav(0);
+	try {
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookFavourite';
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		const books = page.getByRole('region', { name: 'Books' });
+		const tile = books.getByRole('button', { name: /Festival Duty/ });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		const corner = tile.locator('.fav-plain.unsaved');
+		const key = `save:book-fav:${id}:${book}`;
+		await expect(tile.getByText('FAV', { exact: true })).toHaveCount(0);
+		await tile.click({ button: 'right' });
+		await sheet.getByRole('button', { name: 'FAV' }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), on: '1' } });
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		// On, and not stored: the badge, marked.
+		await expect(corner).toContainText('FAV');
+		expect(await corner.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+		await expect(tile.locator('.rating-plain.unsaved')).toHaveCount(0);
+		// Off again with it still waiting: no badge to carry the mark, so the
+		// corner draws a ghost of it.
+		await tile.click({ button: 'right' });
+		await sheet.getByRole('button', { name: /FAV/ }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), on: '0' } });
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		await expect(corner).not.toContainText('FAV');
+		await expect(corner.locator('.ghost')).toHaveText('☆');
+		expect(await corner.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+		// On once more, and sent: stored, and the mark gone.
+		await tile.click({ button: 'right' });
+		await sheet.getByRole('button', { name: 'FAV' }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), on: '1' } });
+		await page.keyboard.press('Escape');
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await expect.poll(() => bookStored(book).favourite, { timeout: RETRY_MS * 2 }).toBe(1);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		expect(sent).toHaveLength(1);
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await expect(tile.getByText('FAV', { exact: true })).toBeVisible();
+		await expect(corner).toHaveCount(0);
+	} finally {
+		setFav(was.favourite);
 		setRootHidden(id, 1);
 	}
 });
@@ -3523,6 +3606,75 @@ test('the Work screen: RATING with nobody answering waits, and once the Work was
 	}
 });
 
+// The Work screen with the device offline: opened from the copy the service
+// worker kept (`tsundoku-screens`), as any screen is, so the worker is let in
+// here, where the rest of the file blocks it.
+test.describe('the Work screen, opened offline', () => {
+	test.use({ serviceWorkers: 'allow' });
+
+	test('the Work screen opens offline from its kept copy, and a RATING made there waits and is sent once the device is back online', async ({
+		page,
+		context
+	}) => {
+		// The worker precaches the whole build before it is in charge (offline-flow's `controlled`).
+		test.setTimeout(180_000);
+		const work = sql<{ id: number; made: number; name: string }>(
+			'SELECT id, created_at AS made, name FROM works ORDER BY id LIMIT 1'
+		)[0];
+		const parts = sql<{ id: number }>(
+			'SELECT series_id AS id FROM work_series WHERE work_id = ? ORDER BY position',
+			work.id
+		).map((p) => p.id);
+		const before = parts.map((p) => stored(p).rating);
+		expect(new Set(before).size).toBe(1);
+		const rating = before[0] === 8 ? 9 : 8;
+		const path = `/work/${work.id}`;
+		const keptScreens = () =>
+			page.evaluate(async () =>
+				(await (await caches.open('tsundoku-screens')).keys()).map((k) => new URL(k.url).pathname)
+			);
+		try {
+			await page.goto(path);
+			await page.waitForFunction(() => navigator.serviceWorker?.controller != null, null, {
+				timeout: 90_000
+			});
+			// The first load came before the worker was in charge: this one passes through it.
+			await page.goto(path);
+			await page.waitForLoadState('networkidle');
+			await expect.poll(keptScreens, { timeout: 30_000 }).toContain(path);
+
+			await context.setOffline(true);
+			await page.reload();
+			await expect(page.getByRole('heading', { name: work.name })).toBeVisible();
+			const row = page.locator('.rrow');
+			await row.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+			await expect
+				.poll(() => waitingFields(page))
+				.toEqual({
+					[`save:work-rating:${work.id}`]: { made: String(work.made), rating: String(rating) }
+				});
+			await expect(row.locator('.lab-top')).toHaveText('WAITING TO SEND');
+			await expect(row.locator('.num')).toHaveText(String(rating));
+			expect(parts.map((p) => stored(p).rating)).toEqual(before);
+
+			await context.setOffline(false);
+			await expect
+				.poll(() => parts.map((p) => stored(p).rating), { timeout: RETRY_MS * 2 })
+				.toEqual(parts.map(() => rating));
+			await expect.poll(() => savesWaiting(page)).toEqual([]);
+		} finally {
+			await context.setOffline(false);
+			const db = new Database(dbPath);
+			try {
+				for (const [i, p] of parts.entries())
+					db.prepare('UPDATE series SET rating = ? WHERE id = ?').run(before[i], p);
+			} finally {
+				db.close();
+			}
+		}
+	});
+});
+
 // DETAILS' shelves line and TAGS: what the EDIT sheet leaves waiting is drawn
 // there too, dashed; a TAG is an item per tag, and one that only undoes what
 // waits leaves nothing.
@@ -3662,43 +3814,89 @@ test('a book’s TAG taken off with nobody answering waits under the book; put b
 	setRootHidden(id, 0);
 	try {
 		const book = lastEntryOf(id);
-		tagBook(id, book, 'tag', 'e2e-book-off');
+		// A people tag, so the book's own sheet draws it as a line of its own:
+		// `author` sorts between the seed's `artist` and `circle`, and only two are drawn.
+		tagBook(id, book, 'author', 'e2e-book-off');
 		const lose = (u: URL) =>
 			u.pathname === `/series/${id}` && (u.search === '?/bookTag' || u.search === '?/bookUntag');
 		await page.route(lose, (route) => route.abort());
 		await page.goto(`/series/${id}`);
 		await page.waitForLoadState('networkidle');
 		const books = page.getByRole('region', { name: 'Books' });
-		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
-		await page
-			.getByRole('dialog', { name: /Festival Duty/ })
-			.getByRole('button', { name: 'TAGS' })
-			.click();
+		const tile = books.getByRole('button', { name: /Festival Duty/ });
+		const bookSheet = page.getByRole('dialog', { name: /Festival Duty/ });
 		const tags = page.getByRole('dialog', { name: 'Book tags' });
+		const people = bookSheet.locator('.head .person');
+		const line = people.filter({ hasText: 'author · e2e-book-off' });
+		// The book's sheet again, once Book tags is put away: TAGS closed it.
+		const sheetAgain = async () => {
+			await tags.getByRole('button', { name: 'DONE' }).click();
+			await expect(tags).toHaveCount(0);
+			await tile.click({ button: 'right' });
+			await expect(bookSheet).toBeVisible();
+		};
+		await tile.click({ button: 'right' });
+		await expect(people).toHaveText(['artist · Aoi Rin', 'author · e2e-book-off']);
+		await expect(line).not.toHaveClass(/waits/);
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
 		const chipOf = tags.locator('form.chip', { hasText: 'e2e-book-off' });
 		await expect(chipOf).toBeVisible();
-		const key = `save:book-tag:${id}:${book}:${encodeURIComponent('tag:e2e-book-off')}`;
-		const off = { entry: String(book), namespace: 'tag', value: 'e2e-book-off' };
-		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		const key = `save:book-tag:${id}:${book}:${encodeURIComponent('author:e2e-book-off')}`;
+		const off = { entry: String(book), namespace: 'author', value: 'e2e-book-off' };
+		await tags.getByRole('button', { name: 'Remove author:e2e-book-off' }).click();
 		await expect(chipOf).toHaveCount(0);
 		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
+		// The sheet leaves out a tag whose removal waits, as TAGS does, and the
+		// next one comes up in its place.
+		await sheetAgain();
+		await expect(people).toHaveText(['artist · Aoi Rin', 'circle · Hakka Kousha']);
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
 		// Put back while its removal waits, and stored: nothing is left to send.
 		const field = tags.getByRole('textbox', { name: /Add a tag/ });
-		await field.fill('tag:e2e-book-off');
+		await field.fill('author:e2e-book-off');
 		await field.press('Enter');
 		await expect(field).toHaveValue('');
 		await expect(chipOf).toBeVisible();
 		await expect(chipOf).not.toHaveClass(/waits/);
 		await expect.poll(() => waitingFields(page)).toEqual({});
+		await sheetAgain();
+		await expect(people).toHaveText(['artist · Aoi Rin', 'author · e2e-book-off']);
+		await expect(line).not.toHaveClass(/waits/);
 		// Taken off again: it waits, and is the one sent.
-		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
+		await tags.getByRole('button', { name: 'Remove author:e2e-book-off' }).click();
 		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
 		const sent = postsTo(page, lose);
 		await page.unroute(lose);
 		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
-		expect(bookTags(book)).not.toContain('tag:e2e-book-off');
+		expect(bookTags(book)).not.toContain('author:e2e-book-off');
 		expect(sent).toHaveLength(1);
 		expect(sent[0]).toMatch(/name="value"\r\n\r\ne2e-book-off\r\n/);
+
+		// Added with nobody answering: the sheet draws it, marked, where it will
+		// sit once stored, not after the stored ones (where the two-line cut drops it).
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await tile.click({ button: 'right' });
+		await expect(people).toHaveText(['artist · Aoi Rin', 'circle · Hakka Kousha']);
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
+		await field.fill('author:e2e-book-off');
+		await field.press('Enter');
+		await expect(field).toHaveValue('');
+		await expect(chipOf).toHaveClass(/waits/);
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), pick: 'author:e2e-book-off' } });
+		await sheetAgain();
+		await expect(people).toHaveText(['artist · Aoi Rin', 'author · e2e-book-off']);
+		await expect(line).toHaveClass(/waits/);
+		// Taken off before it was sent: undone on the device, nothing sent.
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
+		await tags.getByRole('button', { name: 'Remove author:e2e-book-off' }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({});
+		await page.unroute(lose);
+		expect(bookTags(book)).not.toContain('author:e2e-book-off');
 	} finally {
 		setRootHidden(id, 1);
 	}

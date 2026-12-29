@@ -14,10 +14,13 @@
  * So which build a copy needs is read from the copy itself, not stamped on
  * it: a stamp would miss every copy already on a device. The names are
  * content-hashed, so a cache holding them runs the page whatever build wrote
- * it. A page names only its entries and stylesheets (the rest is in the
- * `Link` header, and in the entries' own imports); a shell is a whole build,
- * kept at once (`addAll`), so the shell that holds an entry holds every file
- * that entry imports.
+ * it. A page names its entries, its stylesheets and its modulepreload tags
+ * (src/hooks.server.ts moves those out of the `Link` header), and the entries
+ * import the rest. A shell is not a whole build until its install ends: it is
+ * filled a hundred files at a time (`precache`), and an install cut part-way
+ * leaves the batches it added, which the worker still asks. So every file the
+ * page names is asked for, the preloaded ones too: a shell holding the entries
+ * may lack a chunk they import, and the page would draw and then fail offline.
  *
  * Pure rules on plain data: src/service-worker.ts reads the caches and acts.
  */
@@ -59,9 +62,9 @@ const IMPORT = /\bimport\(\s*"([^"\\]+)"\s*\)/g;
 export const isDocument = (contentType: string | null) => /^text\/html\b/i.test(contentType ?? '');
 
 /**
- * The build's files a kept page names: its `<link>`s (stylesheets, and a
- * `modulepreload` where a build writes one) outside any script, and the
- * `import("…")`s inside its scripts, as paths. SvelteKit names them relative
+ * The build's files a kept page names: its `<link>`s outside any script
+ * (stylesheets, and the modulepreload tags the hook writes into the head), and
+ * the `import("…")`s inside its scripts, as paths. SvelteKit names them relative
  * to the page (`./_app/…`, `../_app/…`), so they are resolved against `url`,
  * the address the copy is answered under, as the browser will: the library's
  * copy answered under `/series/7` names `/series/_app/immutable/…`, which no

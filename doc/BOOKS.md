@@ -110,7 +110,12 @@ screen again, and the book leaves Books. The image reader's end page says
 NOT SAVED, and its band on the next screen out is the readers' answered
 failure ([`READER.md`](READER.md)).
 The same value sent again still matches its row, so a save sent twice is
-stored both times.
+stored both times. The books grid draws a waiting rating and FAV on the
+book's tile, marked as the library tile marks one (the rating bars, or the
+FAV corner, in the waiting line, and a ghost ☆ for a FAV turned off, which
+has no badge to carry it): `BookTile`'s `waits`, set exactly when the drawn
+value is the device's. A tile drawn while reordering marks nothing, since it
+draws no rating or FAV then.
 
 A book's TAGS wait the same way, one item per tag
 (`book-tag:<series>:<entry>:<tag>`, [`SERIES.md`](SERIES.md)). Like the
@@ -118,7 +123,13 @@ rating and FAV, `?/bookTag` checks the book is the series', and says so in
 the TAGS field's own words (`tagMessage`): an add for a book moved since is
 refused (a 400) and, if it waited, told once on the book's band, as the
 rating is; a removal (`?/bookUntag`) of one moved is a 200 that changes
-nothing.
+nothing. The book's sheet draws its circle, artist and author lines (two at
+most) as the TAGS sheet draws the book's tags, through `tagsShown`: one whose
+removal waits is left out, and one whose add waits is drawn, underlined
+dashed. They keep the server's order (namespace, then value, as
+`ORDER BY t.namespace, t.value COLLATE NOCASE` sorts them), so an add waiting
+sits where it will once stored, and the two lines drawn are the same two
+whether it was sent or not.
 
 ### Where a book's origin lives
 
