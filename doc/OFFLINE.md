@@ -758,7 +758,10 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   nobody answered that could not wait is not read again (that read would put
   the error page up): the stored value stays drawn.
 - **The screen.** The value stays drawn dashed, Index's "not stored yet": it
-  is still not stored. Its band, one per key, says it **WAITS ON THIS DEVICE ·
+  is still not stored (the one mark, `src/lib/styles/waiting.css`;
+  [`WAITING.md`](WAITING.md), "One mark"). The library's tile and a series of
+  books' tile in the books grid mark a waiting rating and FAV alike: the
+  bars, or the FAV corner, a ghost ☆ where a FAV turned off has no badge. Its band, one per key, says it **WAITS ON THIS DEVICE ·
   SENT WHEN THE WORKSTATION ANSWERS**; RETRY sends now, and PUT BACK takes the
   item off the device before it puts the value back. What waits is read from
   the device (`saves.waiting`), so after a reload, and in every tab, the mark

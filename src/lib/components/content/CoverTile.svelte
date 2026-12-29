@@ -723,19 +723,20 @@
 	.dimmed {
 		opacity: 0.35;
 	}
-	/* Not stored yet: dashed, the same class and accent token the series
-	   screen's controls use (doc/WAITING.md). */
+	/* Not stored yet: the waiting line every control draws
+	   (src/lib/styles/waiting.css, doc/WAITING.md), at a tile's offset; the
+	   books grid's BookTile draws the same. */
 	.rating.unsaved,
 	.fav.unsaved,
 	.rating-plain.unsaved,
 	.fav-plain.unsaved {
-		outline: 1.5px dashed var(--accent);
-		outline-offset: -3px;
+		outline: var(--waiting-line);
+		outline-offset: var(--waiting-on-tile);
 	}
 	.fav.unsaved,
 	.fav.unsaved .ghost,
 	.fav-plain.unsaved .ghost {
-		color: var(--accent);
+		color: var(--waiting-ink);
 	}
 	.title {
 		font: var(--type-tile);

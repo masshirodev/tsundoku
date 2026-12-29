@@ -437,13 +437,14 @@
 		border-color: var(--accent);
 		background: var(--accent);
 	}
-	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as the band's chip. */
+	/* Waiting on the device to be sent: Index's "not stored yet", dashed, as
+	   the band's chip (src/lib/styles/waiting.css). */
 	.shelf.waits .box {
-		border-style: dashed;
+		border-style: var(--waiting-dash);
 	}
 	.shelf.waits .box.on {
-		outline: 1.5px dashed var(--accent);
-		outline-offset: 2px;
+		outline: var(--waiting-line);
+		outline-offset: var(--waiting-outside);
 	}
 	.name {
 		flex: 1;
@@ -586,7 +587,7 @@
 	}
 	/* A tag whose add waits on the device to be sent: dashed, as the shelf rows. */
 	.chip.waits {
-		border-style: dashed;
+		border-style: var(--waiting-dash);
 	}
 	.chip button {
 		align-self: stretch;

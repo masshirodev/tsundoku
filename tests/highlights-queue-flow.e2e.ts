@@ -3242,6 +3242,11 @@ test('a book rated on its sheet with nobody answering, then in the reader, is on
 		await page.keyboard.press('Escape');
 		await expect(sheet).toHaveCount(0);
 		await expect(tile.getByRole('img', { name: `Rated ${first} of 10` })).toBeVisible();
+		// Not stored yet: the tile's bars are marked as the library tile marks them.
+		const bars = tile.locator('.rating-plain.unsaved');
+		await expect(bars.getByRole('img')).toHaveAttribute('aria-label', `Rated ${first} of 10`);
+		expect(await bars.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+		await expect(tile.locator('.fav-plain.unsaved')).toHaveCount(0);
 		// The reader of the same book: the same field, so one item, the later value.
 		const end = await endOf(page, id);
 		await expect(end.locator('.rate-block .num')).toHaveText(String(first));
@@ -3258,7 +3263,85 @@ test('a book rated on its sheet with nobody answering, then in the reader, is on
 		expect(sent[0]).toMatch(new RegExp(`name="rating"\\r\\n\\r\\n${last}\\r\\n`));
 		// The series is not rated by its book.
 		expect(stored(id).rating).toBe(0);
+		// Stored, the tile draws it plain once the screen is read again.
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await expect(tile.getByRole('img', { name: `Rated ${last} of 10` })).toBeVisible();
+		await expect(tile.locator('.rating-plain.unsaved')).toHaveCount(0);
 	} finally {
+		setRootHidden(id, 1);
+	}
+});
+
+test('a book’s FAV tapped on its sheet with nobody answering is drawn on its tile, marked, on and off, until it is sent', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	setRootHidden(id, 0);
+	const book = lastEntryOf(id);
+	const was = bookStored(book);
+	const setFav = (on: number) => {
+		const db = new Database(dbPath);
+		try {
+			db.prepare('UPDATE entries SET favourite = ? WHERE id = ?').run(on, book);
+		} finally {
+			db.close();
+		}
+	};
+	// Stored off, so the first tap turns it on.
+	setFav(0);
+	try {
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookFavourite';
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		const books = page.getByRole('region', { name: 'Books' });
+		const tile = books.getByRole('button', { name: /Festival Duty/ });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		const corner = tile.locator('.fav-plain.unsaved');
+		const key = `save:book-fav:${id}:${book}`;
+		await expect(tile.getByText('FAV', { exact: true })).toHaveCount(0);
+		await tile.click({ button: 'right' });
+		await sheet.getByRole('button', { name: 'FAV' }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), on: '1' } });
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		// On, and not stored: the badge, marked.
+		await expect(corner).toContainText('FAV');
+		expect(await corner.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+		await expect(tile.locator('.rating-plain.unsaved')).toHaveCount(0);
+		// Off again with it still waiting: no badge to carry the mark, so the
+		// corner draws a ghost of it.
+		await tile.click({ button: 'right' });
+		await sheet.getByRole('button', { name: /FAV/ }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), on: '0' } });
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		await expect(corner).not.toContainText('FAV');
+		await expect(corner.locator('.ghost')).toHaveText('☆');
+		expect(await corner.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('dashed');
+		// On once more, and sent: stored, and the mark gone.
+		await tile.click({ button: 'right' });
+		await sheet.getByRole('button', { name: 'FAV' }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), on: '1' } });
+		await page.keyboard.press('Escape');
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await expect.poll(() => bookStored(book).favourite, { timeout: RETRY_MS * 2 }).toBe(1);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		expect(sent).toHaveLength(1);
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await expect(tile.getByText('FAV', { exact: true })).toBeVisible();
+		await expect(corner).toHaveCount(0);
+	} finally {
+		setFav(was.favourite);
 		setRootHidden(id, 1);
 	}
 });

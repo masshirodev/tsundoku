@@ -110,7 +110,12 @@ screen again, and the book leaves Books. The image reader's end page says
 NOT SAVED, and its band on the next screen out is the readers' answered
 failure ([`READER.md`](READER.md)).
 The same value sent again still matches its row, so a save sent twice is
-stored both times.
+stored both times. The books grid draws a waiting rating and FAV on the
+book's tile, marked as the library tile marks one (the rating bars, or the
+FAV corner, in the waiting line, and a ghost ☆ for a FAV turned off, which
+has no badge to carry it): `BookTile`'s `waits`, set exactly when the drawn
+value is the device's. A tile drawn while reordering marks nothing, since it
+draws no rating or FAV then.
 
 A book's TAGS wait the same way, one item per tag
 (`book-tag:<series>:<entry>:<tag>`, [`SERIES.md`](SERIES.md)). Like the

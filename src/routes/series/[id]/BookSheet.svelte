@@ -308,13 +308,13 @@
 		font: 400 14px var(--font-mono);
 		color: var(--text-2);
 	}
-	/* A tag whose add waits on the device: not stored yet, underlined dashed,
-	   as the series screen's TAGS line draws one. */
+	/* A tag whose add waits on the device: not stored yet, underlined with
+	   the waiting dash, as the series screen's TAGS line draws one. */
 	.person.waits {
 		text-decoration: underline;
 		text-underline-offset: 4px;
-		text-decoration-style: dashed;
-		text-decoration-color: var(--accent);
+		text-decoration-style: var(--waiting-dash);
+		text-decoration-color: var(--waiting-ink);
 	}
 	.label {
 		display: flex;
@@ -357,10 +357,11 @@
 		background: var(--accent);
 		color: var(--on-accent);
 	}
-	/* Not stored yet (waiting on the device, or failed): a dashed outline inside the cell. */
+	/* Not stored yet (waiting on the device, or failed): the waiting line
+	   inside the cell (src/lib/styles/waiting.css). */
 	.fav.waits {
-		outline: 1.5px dashed var(--accent);
-		outline-offset: -5px;
+		outline: var(--waiting-line);
+		outline-offset: var(--waiting-in-cell);
 	}
 	.fav.on.waits {
 		outline-color: var(--on-accent);

@@ -1233,14 +1233,15 @@
 		left: 22px;
 		background: var(--on-accent);
 	}
-	/* Not stored yet (waiting on the device, or failed): dashed, as the shelf chips. */
+	/* Not stored yet (waiting on the device, or failed): dashed, as the shelf
+	   chips (src/lib/styles/waiting.css). */
 	.track.waits {
-		border-style: dashed;
+		border-style: var(--waiting-dash);
 	}
-	/* On, the track's border is its fill: the dash goes just outside it. */
+	/* On, the track's border is its fill: the line goes just outside it. */
 	.track.on.waits {
-		outline: 1.5px dashed var(--accent);
-		outline-offset: 2px;
+		outline: var(--waiting-line);
+		outline-offset: var(--waiting-outside);
 	}
 	.note {
 		font: 400 12px var(--font-mono);
