@@ -9134,5 +9134,22 @@
 			}
 		}
 	],
-	"ocr_next": "{chapter} A SEGUIR"
+	"ocr_next": "{chapter} A SEGUIR",
+	"series_lib_doujin_series": "SÉRIE DE DOUJINS",
+	"series_lib_web_novel": "WEB NOVEL",
+	"series_lib_status_hiatus": "EM HIATO",
+	"series_lib_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} CAPÍTULO", "countPlural=*": "{n} CAPÍTULOS" }
+		}
+	],
+	"series_lib_n_read": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} LIDO", "countPlural=*": "{n} LIDOS" }
+		}
+	]
 }

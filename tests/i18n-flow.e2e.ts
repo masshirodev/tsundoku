@@ -437,16 +437,14 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		// Read, never changed: the first visible series of each kind with an entry.
 		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
 		const first = (kind: string) =>
-			(
-				db
-					.prepare(
-						`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
-						WHERE r.hidden = 0 AND s.kind = ? AND s.hidden = 0
-							AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id)
-						ORDER BY s.id LIMIT 1`
-					)
-					.get(kind) as { id: number }
-			).id;
+			db
+				.prepare(
+					`SELECT s.id, s.source FROM series s JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.kind = ? AND s.hidden = 0
+						AND EXISTS (SELECT 1 FROM entries e WHERE e.series_id = s.id)
+					ORDER BY s.id LIMIT 1`
+				)
+				.get(kind) as { id: number; source: string };
 		const series = [first('manga'), first('novel'), first('doujin')];
 		db.close();
 		const allow = {
@@ -458,10 +456,11 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			EPUB: 'a format'
 		};
 		// The series' own data: title (and the coverless cover's), names, description, shelves,
-		// tags, path, entry and volume titles.
+		// tags, path, entry and volume titles. The meta line above the title is read
+		// (seriesMeta), and its source's name is data, taken out below.
 		const hide = [
 			'h1',
-			'.names',
+			'.names > :not(.meta)',
 			'.about p',
 			'.chips .chip',
 			'.tags',
@@ -484,8 +483,11 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			'SERIES ON THE WORKSTATION': 'ocr/place.ts, WAITING FOR N SERIES ON THE WORKSTATION'
 		};
 		const left: Record<number, string[]> = {};
-		for (const id of series) {
-			const words = await leftovers(page, baseURL!, `/series/${id}`, allow, { hide, known });
+		for (const { id, source } of series) {
+			const words = await leftovers(page, baseURL!, `/series/${id}`, allow, {
+				hide,
+				known: source ? { ...known, [source.toUpperCase()]: 'the source’s name, data' } : known
+			});
 			if (words.length) left[id] = words;
 		}
 		expect(left).toEqual({});

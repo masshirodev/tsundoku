@@ -19,7 +19,17 @@ import { listsRow, type ListsInput } from '../src/routes/series/[id]/lists';
 import { detailsLine, listsMarks, sentWord } from '../src/routes/series/[id]/details';
 import { listedWords, seasonOut } from '../src/routes/series/[id]/show-words';
 import type { ShowSeasonLine } from '../src/routes/series/[id]/show-seasons.server';
-import { continueAction, continueCta, fileMeta, type SeriesEntry } from '$lib/library/series';
+import {
+	continueAction,
+	continueCta,
+	entryTitle,
+	fileMeta,
+	seriesMeta,
+	volumeMeta,
+	type SeriesEntry
+} from '$lib/library/series';
+import { kindName } from '$lib/i18n/kinds';
+import type { Kind } from '$lib/library/types';
 import { entriesLine } from '$lib/reader/library-row';
 import { ocrLines, type OcrPlace } from '$lib/ocr/place';
 import { animeContinue } from '$lib/library/anime';
@@ -3267,5 +3277,53 @@ describe('the OCR row’s words in Portuguese', () => {
 		// chapter's piece is the reader's language, and CH. 42 is the queue's, as it comes.
 		expect(ocrLines(place({})).b).toBe('RUNNING ON THE WORKSTATION · CH. 42 A SEGUIR');
 		expect(ocrLines(place({ running: false })).b).toBe('NEXT ON THE WORKSTATION · EVERY HALF HOUR');
+	});
+});
+
+describe('the series’ meta line, a chapter’s title and a volume’s head in Portuguese', () => {
+	const meta = (kind: Kind, entries: SeriesEntry[], status = 'ongoing', source = 'Mihon') =>
+		seriesMeta({ kind, source, status, entries });
+	const books = [entry(1), entry(2), entry(3)];
+
+	it('says them in English, byte for byte', () => {
+		expect(meta('manhwa', [entry(1)])).toBe('MANHWA · MIHON · ONGOING');
+		expect(meta('manga', [entry(1)], 'completed')).toBe('MANGA · MIHON · COMPLETED');
+		expect(meta('manga', [entry(1)], 'hiatus')).toBe('MANGA · MIHON · HIATUS');
+		expect(meta('manga', [entry(1)], 'cancelled')).toBe('MANGA · MIHON · CANCELLED');
+		expect(meta('manga', [entry(1)], 'licensed')).toBe('MANGA · MIHON · LICENSED');
+		expect(meta('novel', [entry(1)], 'completed', 'epub')).toBe('WEB NOVEL · EPUB · COMPLETED');
+		expect(meta('doujin', books, '', 'hentoid')).toBe('DOUJIN SERIES · 3 BOOKS');
+		expect(meta('doujin', [entry(1)], '', 'hentoid')).toBe('DOUJIN · HENTOID · 1 BOOK');
+		expect(meta('anime', [entry(1)], '', '')).toBe('ANIME');
+		expect(entryTitle(entry(388, { title: 'Ashes at Veyne' }), 'manga')).toBe(
+			'Chapter 388 - Ashes at Veyne'
+		);
+		expect(entryTitle(entry(12.5), 'manga')).toBe('Chapter 12.5');
+		expect(entryTitle(entry(212, { title: 'The Commission' }), 'novel')).toBe(
+			'212 — The Commission'
+		);
+		expect(volumeMeta({ chapters: 1, read: 0 })).toBe('1 CHAPTER');
+		expect(volumeMeta({ chapters: 11, read: 4 })).toBe('11 CHAPTERS · 4 READ');
+	});
+
+	it('says them in Portuguese: the kind as kindName says it, the source as it is', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(meta('manhwa', [entry(1)])).toBe('MANHWA · MIHON · EM ANDAMENTO');
+		expect(meta('manga', [entry(1)], 'completed')).toBe('MANGÁ · MIHON · CONCLUÍDA');
+		expect(meta('manga', [entry(1)], 'Hiatus')).toBe('MANGÁ · MIHON · EM HIATO');
+		expect(meta('manga', [entry(1)], 'cancelled')).toBe('MANGÁ · MIHON · CANCELADA');
+		// A status none of the words is the source's own, drawn as it gave it.
+		expect(meta('manga', [entry(1)], 'licensed')).toBe('MANGÁ · MIHON · LICENSED');
+		expect(meta('novel', [entry(1)], 'completed', 'epub')).toBe('WEB NOVEL · EPUB · CONCLUÍDA');
+		expect(meta('doujin', books, '', 'hentoid')).toBe('SÉRIE DE DOUJINS · 3 LIVROS');
+		expect(meta('doujin', [entry(1)], '', 'hentoid')).toBe('DOUJIN · HENTOID · 1 LIVRO');
+		expect(meta('movie', [entry(1)], '', '')).toBe(kindName('movie'));
+		expect(entryTitle(entry(388, { title: 'Ashes at Veyne' }), 'manga')).toBe(
+			'Capítulo 388 - Ashes at Veyne'
+		);
+		expect(entryTitle(entry(12.5), 'manga')).toBe('Capítulo 12.5');
+		expect(volumeMeta({ chapters: 1, read: 0 })).toBe('1 CAPÍTULO');
+		expect(volumeMeta({ chapters: 1200, read: 1 })).toBe('1.200 CAPÍTULOS · 1 LIDO');
+		expect(volumeMeta({ chapters: 11, read: 4 })).toBe('11 CAPÍTULOS · 4 LIDOS');
 	});
 });

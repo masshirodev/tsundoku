@@ -9122,5 +9122,22 @@
 			}
 		}
 	],
-	"ocr_next": "{chapter} NEXT"
+	"ocr_next": "{chapter} NEXT",
+	"series_lib_doujin_series": "DOUJIN SERIES",
+	"series_lib_web_novel": "WEB NOVEL",
+	"series_lib_status_hiatus": "HIATUS",
+	"series_lib_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} CHAPTER", "countPlural=*": "{n} CHAPTERS" }
+		}
+	],
+	"series_lib_n_read": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} READ", "countPlural=*": "{n} READ" }
+		}
+	]
 }

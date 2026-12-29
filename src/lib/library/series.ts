@@ -4,7 +4,7 @@ import { kindFacts, kindLayout } from './kinds.ts';
 import { baseToEdition } from './editions.ts';
 import type { PageRow } from './dupes.ts';
 import { bytes as sizeOf, num } from '../i18n/format.ts';
-import { unitWord } from '../i18n/kinds.ts';
+import { kindName, unitWord } from '../i18n/kinds.ts';
 import { m } from '../paraglide/messages.js';
 
 /**
@@ -195,7 +195,9 @@ export function entryStatus(e: SeriesEntry, state: EntryState, kind: Kind, short
 export function entryTitle(e: SeriesEntry, kind: Kind): string {
 	const n = formatNumber(e.number);
 	if (kindFacts(kind).medium === 'text') return e.title ? `${n} — ${e.title}` : e.label;
-	return e.title ? `Chapter ${n} - ${e.title}` : `Chapter ${n}`;
+	// The reader's own word for it (`spelledOut`, reader.ts).
+	const chapter = `${m.reader_lib_chapter()} ${n}`;
+	return e.title ? `${chapter} - ${e.title}` : chapter;
 }
 
 /** What says which volume an entry is in; `available` is 0 or 1 read straight from a row. */
@@ -626,8 +628,10 @@ export function volumeCached(entries: number[], cached: Set<number>): boolean {
 
 /** "11 CHAPTERS · 4 READ", the head's meta line: 0 read says nothing after the count. */
 export function volumeMeta(v: Pick<VolumeHead, 'chapters' | 'read'>): string {
-	const chapters = `${v.chapters} ${v.chapters === 1 ? 'CHAPTER' : 'CHAPTERS'}`;
-	return v.read > 0 ? `${chapters} · ${v.read} READ` : chapters;
+	const chapters = m.series_lib_chapters({ count: v.chapters, n: num(v.chapters) });
+	return v.read > 0
+		? `${chapters} · ${m.series_lib_n_read({ count: v.read, n: num(v.read) })}`
+		: chapters;
 }
 
 /**
@@ -862,16 +866,34 @@ export function volumeTicks(
 
 // ---- metadata ------------------------------------------------------------------
 
+/**
+ * A source's publishing status, said in the reader's language where it is
+ * one of these words, keyed by the stored word, each message's English the
+ * word in capitals; any other word is the source's own, drawn as it gave it.
+ */
+const STATUS: Record<string, () => string> = {
+	ongoing: m.edit_ongoing,
+	completed: m.downloads_preview_completed,
+	hiatus: m.series_lib_status_hiatus,
+	cancelled: m.edit_cancelled
+};
+const statusSaid = (status: string) => {
+	const word = status.toLowerCase();
+	return Object.hasOwn(STATUS, word) ? STATUS[word]() : status.toUpperCase();
+};
+
 /** "MANHWA · MIHON · ONGOING" */
 export function seriesMeta(s: Pick<SeriesPage, 'kind' | 'source' | 'status' | 'entries'>): string {
 	// A doujin's books, never the hand-made extras beside them.
 	const books = booksOf(s.entries).length;
-	if (isBookSeries(s)) return `DOUJIN SERIES · ${books} BOOKS`;
-	const kind = kindFacts(s.kind).medium === 'text' ? 'WEB NOVEL' : s.kind.toUpperCase();
+	const booksWord = m.series_lib_books({ count: books, n: num(books) });
+	if (isBookSeries(s)) return `${m.series_lib_doujin_series()} · ${booksWord}`;
+	// The kind as every line in the reader's language names it; a text kind is WEB NOVEL.
+	const kind = kindFacts(s.kind).medium === 'text' ? m.series_lib_web_novel() : kindName(s.kind);
 	const parts = [kind];
 	if (s.source) parts.push(s.source.toUpperCase());
-	if (kindFacts(s.kind).grouping === 'books') parts.push(books === 1 ? '1 BOOK' : `${books} BOOKS`);
-	else if (s.status) parts.push(s.status.toUpperCase());
+	if (kindFacts(s.kind).grouping === 'books') parts.push(booksWord);
+	else if (s.status) parts.push(statusSaid(s.status));
 	return parts.join(' · ');
 }
 
