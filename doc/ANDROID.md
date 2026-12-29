@@ -2897,9 +2897,13 @@ an older server's own reads against the message object.
   typed, the mark on NEXT unless the user moved it, a second BACK the same, and
   NEXT again inside the 2 s window pairing once), from ADD A SERVER (the
   library opens, a late answer or failure changes nothing), from CHANGE THE
-  ADDRESS (nothing moved) and from THIS PHONE's PAIR → (the next START does not
-  take the dropped answer); a `#lost=` for an origin not
-  in the list asks and probes nothing until CONNECT, while one in the list
+  ADDRESS (a late answer or failure moves nothing, and no not-answering screen
+  comes up) and from THIS PHONE's PAIR → (the next START does not take the
+  dropped answer); on a paused clock, CHANGE THE ADDRESS's new address failing,
+  then the not-answering screen's TRY AGAIN failing too, and NEXT for the same
+  address inside 2 s of that failure still checks it and moves the entry; a
+  `#lost=` for an origin not in the list asks and probes nothing until CONNECT,
+  while one in the list
   reaches the not-answering screen and its retry opens it; over 80 characters is
   refused through `#ask=`, `#connect=`, `#lost=` and `#long=` with the length's
   band, 80 exactly asks, and the band and an 80-character address fit a TV and a

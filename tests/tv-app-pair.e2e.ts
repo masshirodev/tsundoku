@@ -2104,38 +2104,104 @@ for (const ok of [true, false])
 		expect(across.probes).toEqual([TYPED]);
 	});
 
-test("CHANGE THE ADDRESS: BACK while NEXT is checking is the app's, and a late answer moves and saves nothing", async ({
+for (const ok of [true, false])
+	test(`CHANGE THE ADDRESS: BACK while NEXT is checking is the app's, and a late ${ok ? 'answer' : 'failure'} moves and saves nothing`, async ({
+		page
+	}) => {
+		const across = await stubAcross(page, three);
+		// The other servers the not-answering screen offers answer at once; HOME's
+		// own retry, should one tick, is held and never released.
+		across.answers.set(ZEN, false);
+		across.answers.set(STUDIO, false);
+		const navigations = await holdPairing(page, MOVED);
+		await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
+		await expect(page.locator('#lost-title')).toContainText('192.168.1.23:42143');
+		await page.locator('#change').click();
+		await expect(page.locator('#address-label')).toHaveText(
+			"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
+		);
+		await countAnswers(page);
+		await typeAndNext(page, '46');
+		await expect.poll(() => across.probes).toContain(MOVED);
+		await expect(page.locator('#next')).toBeDisabled();
+
+		// No step of the page's own here: the app takes a history step, or toasts
+		// with nothing to step back to, and this document runs on either way.
+		expect(await pressBack(page)).toBe(false);
+		await expectAddressBack(page, '46');
+
+		across.release(ok, MOVED);
+		await expect.poll(() => answersFor(page, MOVED)).toBe(1);
+		await settleAnswer(page);
+		await expectAddressBack(page, '46');
+		await expect(page.locator('#retry')).toBeHidden();
+		expectNothingChanged(page, across, navigations);
+		expect(across.opened).toEqual([]);
+		expect(across.probes.filter((at) => at === MOVED)).toEqual([MOVED]);
+	});
+
+/** How many times the page has asked the bridge to probe [at]. */
+const probesOf = (across: Across, at: string) => across.probes.filter((p) => p === at).length;
+
+test('CHANGE THE ADDRESS again after a retry that failed: NEXT for the same address inside 2 s of that failure is checked, and moves the entry', async ({
 	page
 }) => {
+	// A press is a new attempt: the not-answering screen's own retry, failing,
+	// fills the page's 2 s window for a repeated answer, and NEXT for the same
+	// address inside it must still count. Paused, so "inside 2 s" holds on a
+	// loaded box, where a real-time second NEXT would land after the window and
+	// pass whatever the page did. Installed and paused as the 5 s retry case
+	// above is, and for the same reasons; never 5 s on the not-answering
+	// screen, or its tick probes the new address again and `release` answers
+	// that probe instead.
+	await page.clock.install({ time: new Date('2026-11-04T10:00:00Z') });
+	await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 30_000));
 	const across = await stubAcross(page, three);
-	// The other servers the not-answering screen offers answer at once; HOME's
-	// own retry, should one tick, is held and never released.
 	across.answers.set(ZEN, false);
 	across.answers.set(STUDIO, false);
 	const navigations = await holdPairing(page, MOVED);
-	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
-	await expect(page.locator('#lost-title')).toContainText('192.168.1.23:42143');
+	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await page.clock.runFor(1000);
+	await expect(page.locator('html[data-routed]')).toHaveCount(1);
+	await countAnswers(page);
 	await page.locator('#change').click();
 	await expect(page.locator('#address-label')).toHaveText(
 		"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
 	);
-	await countAnswers(page);
+
+	// The new address does not answer: the not-answering screen, for it.
 	await typeAndNext(page, '46');
-	await expect.poll(() => across.probes).toContain(MOVED);
+	await expect.poll(() => probesOf(across, MOVED)).toBe(1);
+	across.release(false, MOVED);
+	await expect(page.locator('#lost-title')).toContainText('192.168.1.46:42143');
+	// The first failure's window closes before the retry's answer lands: a
+	// retry inside it is swallowed by the window itself and fills nothing.
+	await page.clock.runFor(2100);
+
+	// TRY AGAIN, and its failure lands: a repaint, and the window is filled.
+	await page.locator('#retry').click();
+	await expect.poll(() => probesOf(across, MOVED)).toBe(2);
+	across.release(false, MOVED);
+	await expect.poll(() => answersFor(page, MOVED)).toBe(2);
+	await expect(page.locator('#lost-meta')).toContainText('TRIED 2 TIMES');
+
+	// CHANGE THE ADDRESS is still that entry's, and the same address again.
+	await page.locator('#change').click();
+	await expect(page.locator('#address-label')).toHaveText(
+		"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
+	);
+	await typeAndNext(page, '46');
+	await expect.poll(() => probesOf(across, MOVED)).toBe(3);
 	await expect(page.locator('#next')).toBeDisabled();
-
-	// No step of the page's own here: the app takes a history step, or toasts
-	// with nothing to step back to, and this document runs on either way.
-	expect(await pressBack(page)).toBe(false);
-	await expectAddressBack(page, '46');
-
 	across.release(true, MOVED);
-	await expect.poll(() => answersFor(page, MOVED)).toBe(1);
-	await settleAnswer(page);
-	await expectAddressBack(page, '46');
-	expectNothingChanged(page, across, navigations);
+	await expect.poll(() => answersFor(page, MOVED)).toBe(3);
+	// `move` is a call, answered on the stand-in's timer, and the navigation
+	// waits for it.
+	await page.clock.runFor(200);
+	await expect.poll(() => across.moved).toEqual([[HOME, MOVED]]);
+	await expect.poll(() => navigations).toEqual([`${MOVED}/pair/tv`]);
+	expect(across.remembered).toEqual([]);
 	expect(across.opened).toEqual([]);
-	expect(across.probes.filter((at) => at === MOVED)).toEqual([MOVED]);
 });
 
 /** THIS PHONE's own library, which makes START's BACK the first screen again. */
