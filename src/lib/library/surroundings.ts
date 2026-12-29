@@ -1,6 +1,8 @@
 import { runtimeWords, type TmdbCollection, type TmdbShowFacts } from './tmdb.ts';
 import type { AroundHead, SeasonsAround } from './seasons-around.ts';
-import { dateWords } from '../i18n/format.ts';
+import { dateWords, num } from '../i18n/format.ts';
+// `say`, since `m` is a match and a month in this module.
+import { m as say } from '../paraglide/messages.js';
 
 /**
  * What surrounds a film or a show (doc/LINKS.md, "What surrounds it"). Pure:
@@ -93,12 +95,12 @@ export function showView(o: {
 	}
 	bySeason.set(own, { seriesId: o.seriesId, title: o.seriesTitle });
 	const heads: SeasonHead[] = seasons.map((s) => {
-		const count = `SEASON ${s.season} · ${s.episodes} EP`;
+		const count = `${say.series_panel_season_n({ n: s.season })} · ${say.series_around_n_ep({ n: num(s.episodes) })}`;
 		const here = bySeason.get(s.season);
 		if (s.season === own)
 			return {
 				season: s.season,
-				head: `${count} · THIS SERIES`,
+				head: `${count} · ${say.links_this_series()}`,
 				title: o.seriesTitle,
 				state: 'this',
 				seriesId: null
@@ -114,7 +116,7 @@ export function showView(o: {
 		const from = dayWords(s.airDate, o.now);
 		return {
 			season: s.season,
-			head: `${count} · TMDB${from ? ` · FROM ${from}` : ''}`,
+			head: `${count} · TMDB${from ? ` · ${say.series_around_from({ day: from })}` : ''}`,
 			title: o.showName,
 			state: 'missing',
 			seriesId: null
@@ -135,20 +137,25 @@ export function showView(o: {
 		of: seasons.length,
 		heads,
 		row: {
-			title: `${inLibrary} of ${seasons.length} in the library`,
+			title: say.series_around_of_in_library({ n: num(inLibrary), total: num(seasons.length) }),
 			meta: missing.length
-				? `TMDB LISTS ${seasons.length} · ${missing.map((h) => `S${h.season}`).join(', ')} NOT IN THE LIBRARY`
-				: `TMDB LISTS ${seasons.length} · ALL IN THE LIBRARY`,
+				? say.series_around_tmdb_lists_missing({
+						n: num(seasons.length),
+						seasons: missing
+							.map((h) => say.series_lists_season_tag({ season: h.season }))
+							.join(', ')
+					})
+				: say.series_around_tmdb_lists_all({ n: num(seasons.length) }),
 			findRest: missing.length > 0
 		},
 		band: next
 			? {
 					season: next.season,
-					title: `SEASON ${next.season} IS OUT · NOT IN YOUR LIBRARY`,
+					title: say.series_around_season_out({ season: next.season }),
 					meta: [
-						`TMDB · ${next.episodes} EP`,
-						next.airDate ? `FROM ${dayWords(next.airDate, o.now)}` : '',
-						'NO SERIES HOLDS IT'
+						`TMDB · ${say.series_around_n_ep({ n: num(next.episodes) })}`,
+						next.airDate ? say.series_around_from({ day: dayWords(next.airDate, o.now) }) : '',
+						say.series_around_no_series()
 					]
 						.filter(Boolean)
 						.join(' · ')
@@ -273,11 +280,13 @@ export function collectionView(o: {
 	const at = parts.findIndex((p) => p.id === o.thisId);
 	if (at < 0 || parts.length < 2) return null;
 	const name = o.collection.name.toUpperCase();
+	const thisFilm = (year: number | null) =>
+		`${say.series_around_this_film()}${year ? ` · ${year}` : ''}`;
 	const metaOf = (p: (typeof parts)[number], h: HeldFilm | undefined) =>
 		[
 			p.year ? String(p.year) : '',
 			h ? runtimeWords(h.runtime) : '',
-			h ? (h.watched ? 'WATCHED' : 'NOT WATCHED') : ''
+			h ? (h.watched ? say.series_eps_watched() : say.series_panel_not_watched()) : ''
 		]
 			.filter(Boolean)
 			.join(' · ');
@@ -292,11 +301,7 @@ export function collectionView(o: {
 				tag: `TMDB ${i + 1}`,
 				on: mine,
 				title: p.title,
-				meta: mine
-					? `THIS FILM${p.year ? ` · ${p.year}` : ''}`
-					: h
-						? metaOf(p, h)
-						: `${p.year ?? ''}`.trim(),
+				meta: mine ? thisFilm(p.year) : h ? metaOf(p, h) : `${p.year ?? ''}`.trim(),
 				cell: mine
 					? null
 					: inWork(p.id)
@@ -310,7 +315,7 @@ export function collectionView(o: {
 		const facts: CollectionRow[] = parts.flatMap((p, i): CollectionRow[] => {
 			if (p.id === o.thisId || inWork(p.id)) return [];
 			const h = o.held.get(p.id);
-			const words = `PART ${i + 1} · ${partName(p.title, o.collection.name)}`;
+			const words = `${say.series_around_part({ n: i + 1 })} · ${partName(p.title, o.collection.name)}`;
 			return [
 				h
 					? {
@@ -318,7 +323,7 @@ export function collectionView(o: {
 							tag: '',
 							on: false,
 							title: words,
-							meta: 'IN THE LIBRARY · NOT IN THE WORK',
+							meta: say.series_around_in_library_not_work(),
 							cell: { label: 'IN LIBRARY →', seriesId: h.seriesId }
 						}
 					: {
@@ -326,14 +331,18 @@ export function collectionView(o: {
 							tag: '',
 							on: false,
 							title: words,
-							meta: 'NOT IN THE LIBRARY',
+							meta: say.series_film_not_in_library(),
 							cell: { label: 'FIND', title: p.title }
 						}
 			];
 		});
 		return {
 			mode: 'work',
-			line: `${name} · ${count === parts.length ? `ALL ${count}` : count} IN THE WORK`,
+			line: `${name} · ${
+				count === parts.length
+					? say.series_around_all_in_work({ n: num(count) })
+					: say.series_around_n_in_work({ n: num(count) })
+			}`,
 			facts,
 			rows
 		};
@@ -344,14 +353,16 @@ export function collectionView(o: {
 		const mine = p.id === o.thisId;
 		return {
 			key: p.id,
-			tag: `PART ${i + 1}`,
+			tag: say.series_around_part({ n: i + 1 }),
 			on: mine,
 			title: p.title,
 			meta: mine
-				? `THIS FILM${p.year ? ` · ${p.year}` : ''}`
+				? thisFilm(p.year)
 				: h
 					? metaOf(p, h)
-					: [p.year ? String(p.year) : '', 'NOT IN THE LIBRARY'].filter(Boolean).join(' · '),
+					: [p.year ? String(p.year) : '', say.series_film_not_in_library()]
+							.filter(Boolean)
+							.join(' · '),
 			cell: mine
 				? null
 				: h
@@ -363,11 +374,18 @@ export function collectionView(o: {
 		const list = parts.slice(from, to);
 		const here = list.filter((p) => o.held.has(p.id)).length;
 		const not = list.length - here;
-		const span = list.length === 1 ? `PART ${from + 1}` : `PARTS ${from + 1} – ${to}`;
+		const span =
+			list.length === 1
+				? say.series_around_part({ n: from + 1 })
+				: say.series_around_parts({ from: from + 1, to });
+		const counts = [
+			here ? say.series_around_n_in_library({ n: num(here) }) : '',
+			not ? say.series_around_n_not({ n: num(not) }) : ''
+		];
 		return {
 			type: 'fold',
 			above,
-			words: `${above ? '↑' : '↓'} ${span} · ${[here ? `${here} IN LIBRARY` : '', not ? `${not} NOT` : ''].filter(Boolean).join(' · ')}`,
+			words: `${above ? '↑' : '↓'} ${span} · ${counts.filter(Boolean).join(' · ')}`,
 			parts: list.map((p) => p.id),
 			// SHOW draws these in the fold's place.
 			rows: list.map((p, k) => rowOf(p, from + k))
@@ -391,10 +409,10 @@ export function collectionView(o: {
 	return {
 		mode: 'parts',
 		name,
-		at: `PART ${at + 1} OF ${parts.length}`,
+		at: say.series_around_part_of({ n: at + 1, total: num(parts.length) }),
 		items,
 		foot: {
-			words: `${here} OF ${parts.length} IN THE LIBRARY${group ? ' · NOT A WORK' : ''}`,
+			words: `${say.series_around_n_of_in_library({ n: num(here), total: num(parts.length) })}${group ? ` · ${say.series_around_not_a_work()}` : ''}`,
 			group
 		}
 	};

@@ -60,7 +60,8 @@ import { count as downloadsCount } from '$lib/library/downloads';
 import { n as previewN } from '$lib/import/backup-preview';
 import { remoteLine, unitsLabel } from '$lib/library/ranobe';
 import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
-import { dayWords } from '$lib/library/surroundings';
+import { collectionView, dayWords, showView, type HeldFilm } from '$lib/library/surroundings';
+import type { TmdbCollection } from '$lib/library/tmdb';
 import { countLine, importDoneLine, startView, trailDone } from '../src/lib/library/start';
 import {
 	deviceLabel,
@@ -3695,3 +3696,176 @@ describe('the COVER row, a link’s source and a list’s status in Portuguese',
 		});
 	});
 }
+
+describe('what surrounds a film or a show, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const NOW = Date.UTC(2026, 10, 12);
+	const show = (seasons: [number, number, string | null][], title = 'Harbour Lights Season 2') =>
+		showView({
+			facts: {
+				id: 1,
+				inProduction: true,
+				next: null,
+				seasons: seasons.map(([season, episodes, airDate]) => ({
+					season,
+					episodes,
+					airDate,
+					name: `Season ${season}`
+				}))
+			},
+			showName: 'Harbour Lights',
+			seriesId: 2,
+			seriesTitle: title,
+			held: [{ seriesId: 1, title: 'Harbour Lights' }],
+			declined: new Set(),
+			now: NOW
+		})!;
+	const four = (): [number, number, string | null][] => [
+		[1, 10, '2020-01-01'],
+		[2, 8, '2024-01-01'],
+		[3, 8, '2026-11-03'],
+		[4, 1200, '2027-02-01']
+	];
+	const parts = (n: number): TmdbCollection => ({
+		id: 1,
+		name: 'The Long Ferry Collection',
+		parts: Array.from({ length: n }, (_, i) => ({
+			id: 11 + i,
+			title: i ? `The Long Ferry: Part ${i + 1}` : 'The Long Ferry',
+			year: 2020 + i,
+			date: null
+		}))
+	});
+	const held = (o: Record<number, Partial<HeldFilm>>) =>
+		new Map(
+			Object.entries(o).map(([id, h]) => [
+				Number(id),
+				{ seriesId: Number(id) * 10, watched: false, runtime: null, workId: null, ...h }
+			])
+		);
+	const film = (
+		n: number,
+		thisId: number,
+		h: Map<number, HeldFilm>,
+		workId: number | null = null
+	) => collectionView({ collection: parts(n), thisId, held: h, workId })!;
+	const said = () => {
+		const v = show(four());
+		const parted = film(3, 11, held({ 12: { watched: true, runtime: 100 }, 13: {} }));
+		const lone = film(3, 11, held({ 13: {} }));
+		const work = film(3, 11, held({ 12: { workId: 5 }, 13: {} }), 5);
+		const whole = film(3, 11, held({ 12: { workId: 5 }, 13: { workId: 5 } }), 5);
+		const folded = film(8, 13, held({ 16: {} }));
+		return {
+			heads: v.heads.map((h) => h.head),
+			row: [v.row.title, v.row.meta],
+			band: [v.band?.title, v.band?.meta],
+			all: show([
+				[1, 10, '2020-01-01'],
+				[2, 8, '2024-01-01']
+			]).row.meta,
+			parted:
+				parted.mode === 'parts'
+					? [
+							parted.at,
+							parted.foot.words,
+							...parted.items.map((i) => (i.type === 'row' ? `${i.row.tag} | ${i.row.meta}` : ''))
+						]
+					: [],
+			lone:
+				lone.mode === 'parts'
+					? [lone.foot.words, ...lone.items.map((i) => (i.type === 'row' ? i.row.meta : ''))]
+					: [],
+			work:
+				work.mode === 'work'
+					? [
+							work.line,
+							...work.facts.map((f) => `${f.title} | ${f.meta}`),
+							work.rows[0].tag,
+							work.rows[0].meta
+						]
+					: [],
+			whole: whole.mode === 'work' ? whole.line : '',
+			folds:
+				folded.mode === 'parts'
+					? folded.items.flatMap((i) => (i.type === 'fold' ? [i.words] : []))
+					: []
+		};
+	};
+
+	it('says it in English byte for byte', () => {
+		const s = said();
+		expect(s.heads).toEqual([
+			'SEASON 1 · 10 EP',
+			'SEASON 2 · 8 EP · THIS SERIES',
+			'SEASON 3 · 8 EP · TMDB · FROM 3 NOV',
+			'SEASON 4 · 1,200 EP · TMDB · FROM 1 FEB 2027'
+		]);
+		expect(s.row).toEqual(['2 of 4 in the library', 'TMDB LISTS 4 · S3, S4 NOT IN THE LIBRARY']);
+		expect(s.band).toEqual([
+			'SEASON 3 IS OUT · NOT IN YOUR LIBRARY',
+			'TMDB · 8 EP · FROM 3 NOV · NO SERIES HOLDS IT'
+		]);
+		expect(s.all).toBe('TMDB LISTS 2 · ALL IN THE LIBRARY');
+		expect(s.parted).toEqual([
+			'PART 1 OF 3',
+			'3 OF 3 IN THE LIBRARY · NOT A WORK',
+			'PART 1 | THIS FILM · 2020',
+			'PART 2 | 2021 · 1 H 40 · WATCHED',
+			'PART 3 | 2022 · NOT WATCHED'
+		]);
+		expect(s.lone).toEqual([
+			'2 OF 3 IN THE LIBRARY · NOT A WORK',
+			'THIS FILM · 2020',
+			'2021 · NOT IN THE LIBRARY',
+			'2022 · NOT WATCHED'
+		]);
+		expect(s.work).toEqual([
+			'THE LONG FERRY COLLECTION · 2 IN THE WORK',
+			'PART 3 · PART 3 | IN THE LIBRARY · NOT IN THE WORK',
+			'TMDB 1',
+			'THIS FILM · 2020'
+		]);
+		expect(s.whole).toBe('THE LONG FERRY COLLECTION · ALL 3 IN THE WORK');
+		expect(s.folds).toEqual(['↑ PART 1 · 1 NOT', '↓ PARTS 6 – 8 · 1 IN LIBRARY · 2 NOT']);
+	});
+
+	it('says it in Portuguese, a day as dayWords says it and a title as it is', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		const s = said();
+		const nov = dayWords('2026-11-03', NOW);
+		expect(s.heads).toEqual([
+			'TEMPORADA 1 · 10 EP',
+			'TEMPORADA 2 · 8 EP · ESTA SÉRIE',
+			`TEMPORADA 3 · 8 EP · TMDB · A PARTIR DE ${nov}`,
+			`TEMPORADA 4 · 1.200 EP · TMDB · A PARTIR DE ${dayWords('2027-02-01', NOW)}`
+		]);
+		expect(s.row).toEqual(['2 de 4 na biblioteca', 'O TMDB LISTA 4 · T3, T4 FORA DA BIBLIOTECA']);
+		expect(s.band).toEqual([
+			'TEMPORADA 3 LANÇADA · FORA DA SUA BIBLIOTECA',
+			`TMDB · 8 EP · A PARTIR DE ${nov} · NENHUMA SÉRIE A TEM`
+		]);
+		expect(s.all).toBe('O TMDB LISTA 2 · TODAS NA BIBLIOTECA');
+		expect(s.parted).toEqual([
+			'PARTE 1 DE 3',
+			'3 DE 3 NA BIBLIOTECA · NÃO É UMA OBRA',
+			'PARTE 1 | ESTE FILME · 2020',
+			'PARTE 2 | 2021 · 1 H 40 · VISTO',
+			'PARTE 3 | 2022 · NÃO VISTO'
+		]);
+		expect(s.lone).toEqual([
+			'2 DE 3 NA BIBLIOTECA · NÃO É UMA OBRA',
+			'ESTE FILME · 2020',
+			'2021 · FORA DA BIBLIOTECA',
+			'2022 · NÃO VISTO'
+		]);
+		expect(s.work).toEqual([
+			'THE LONG FERRY COLLECTION · 2 NA OBRA',
+			'PARTE 3 · PART 3 | NA BIBLIOTECA · FORA DA OBRA',
+			'TMDB 1',
+			'ESTE FILME · 2020'
+		]);
+		expect(s.whole).toBe('THE LONG FERRY COLLECTION · TODAS AS 3 NA OBRA');
+		expect(s.folds).toEqual(['↑ PARTE 1 · 1 FORA', '↓ PARTES 6 – 8 · 1 NA BIBLIOTECA · 2 FORA']);
+	});
+});
