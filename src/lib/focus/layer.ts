@@ -18,6 +18,7 @@ import {
 	canScroll,
 	directionOf,
 	nextInDirection,
+	SCROLL_SLACK,
 	stepInSection,
 	type Direction,
 	type ScrollView
@@ -471,7 +472,10 @@ function sendEscape(node: HTMLElement): void {
  * cell), BACK is not taken, and goes straight to the app (a history step, or
  * the second press it asks for) rather than cost a press to move focus. A start
  * in a bar that stays on screen (MOVE's ← in its `TopBar`) is in full view
- * from anywhere, so it counts as landed only while the page is at its top.
+ * from anywhere, so it counts as landed only while the page is at its top:
+ * within `SCROLL_SLACK`, as ↑'s own test for the top allows. reveal()
+ * scrolls by rect deltas, which are fractional, so the page can be left a
+ * pixel from its top (Chromium reads a scroll to 0.5 back as 1).
  */
 function climb(): boolean {
 	// Climbing is a remote's idea. On a keyboard, Escape belongs to whatever
@@ -498,8 +502,10 @@ function climb(): boolean {
 	);
 	const start = declared.find(inViewport) ?? declared[0] ?? startOf(document.body);
 	// A start in a pinned bar (TopBar) is in view from anywhere on the screen: it
-	// says the screen is at its top only when the page is.
-	const atTop = start && inFullView(start) && !(window.scrollY > 0 && inPinnedBar(start));
+	// says the screen is at its top only when the page is, within
+	// `SCROLL_SLACK`, as ↑'s own test for the top allows.
+	const atTop =
+		start && inFullView(start) && !(window.scrollY > SCROLL_SLACK && inPinnedBar(start));
 	if (start && start !== active && !atTop) {
 		// The top of the screen, header and all, not just enough of it to show the start.
 		window.scrollTo({ top: 0, behavior: 'instant' });

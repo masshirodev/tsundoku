@@ -315,7 +315,8 @@ half.
   given to the app at once, which takes its history step or asks for the
   second press. A start in a bar that stays on screen (MOVE's top bar, whose ←
   is its start) is in sight from anywhere on the page, so it counts as the top
-  only with the page scrolled to the top: from the bottom of MOVE's comparison
+  only with the page scrolled to the top (to within a pixel, `SCROLL_SLACK`, as
+  ↑'s own test for the top allows): from the bottom of MOVE's comparison
   BACK climbs to ← and the page's top, then leaves. The pinned KIND band's
   chosen cell is always in sight, so on a scrolled library BACK goes straight to
   the first CONTINUE card and the page's top; with the top in full view it goes
