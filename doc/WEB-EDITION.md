@@ -2241,8 +2241,9 @@ is in the browser, so each has its own answer for a tab and for THIS PHONE (c115
 
 - **They live in `src/lib/web/words.ts`**, a function a sentence, which takes the
   edition (`editionHere()` in a page, `edition()` on the server). The self-hosted
-  answer is the sentence the app always had (a message where it names no machine:
-  `rescanReads`, `allScope`); the others are messages. The engine's are in
+  answer is the sentence the app always had (a message for two: `allScope`, whose
+  ALL DEVICES names no machine, and `rescanReads`, RESCAN's first line, a message
+  already when it moved here); the others are messages. The engine's are in
   `src/lib/waiting.ts` and downloading's in `src/lib/library/downloads.ts`.
 - **A write nobody answered is not denied.** A tab can close after its server made a
   change and before it said so ("Taking over", below), so here the line is `DELETE NOT
