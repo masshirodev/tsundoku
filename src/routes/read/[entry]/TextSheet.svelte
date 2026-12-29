@@ -42,6 +42,7 @@
 	let {
 		layout,
 		seriesLayout,
+		seriesLayoutUnsaved = false,
 		settings,
 		size,
 		lineHeight,
@@ -49,6 +50,7 @@
 		vertical,
 		direction,
 		seriesDirection,
+		seriesDirectionUnsaved = false,
 		width,
 		dim,
 		cursor,
@@ -68,6 +70,12 @@
 	}: {
 		layout: Layout;
 		seriesLayout: Layout;
+		/**
+		 * The series' layout, or its direction, is not stored: a REMEMBER
+		 * waiting on the device, or failed (doc/OFFLINE.md, "Saves on it").
+		 * Its SERIES DEFAULT note is marked.
+		 */
+		seriesLayoutUnsaved?: boolean;
 		settings: TextSettings;
 		/** The size and line height in use, the device's defaults included. */
 		size: number;
@@ -77,6 +85,7 @@
 		/** Which way PAGED turns, this session's and the series'. */
 		direction: TextDirection;
 		seriesDirection: TextDirection;
+		seriesDirectionUnsaved?: boolean;
 		/** WIDTH: this series' own, else the device's last choice. */
 		width: TextWidth;
 		dim: number;
@@ -183,7 +192,8 @@
 				{/each}
 			</div>
 			<div class="under">
-				<span class="note">{m.reader_sheet_series_default({ mode: layoutName(seriesLayout) })}</span
+				<span class="note" class:waits={seriesLayoutUnsaved}
+					>{m.reader_sheet_series_default({ mode: layoutName(seriesLayout) })}</span
 				>
 				{#if layout !== seriesLayout}
 					<button type="button" class="remember" onclick={onremember}
@@ -216,7 +226,8 @@
 						>{vertical ? m.reader_tui_vertical_reads_rtl() : m.reader_sheet_paged_only()}</span
 					>
 				{:else}
-					<span class="note"
+					<!-- Only SERIES DEFAULT is marked: PAGED ONLY says nothing of what is stored. -->
+					<span class="note" class:waits={seriesDirectionUnsaved}
 						>{m.reader_sheet_series_default({ mode: textDirectionName(seriesDirection) })}</span
 					>
 					{#if direction !== seriesDirection}
@@ -637,6 +648,16 @@
 	.note {
 		font: 400 13px var(--font-mono);
 		color: var(--text-2);
+	}
+	/*
+	 * The series' value is not stored yet (a REMEMBER waiting on the device,
+	 * or failed): the waiting mark's text tag (src/lib/styles/waiting.css).
+	 */
+	.note.waits {
+		text-decoration: underline;
+		text-underline-offset: 4px;
+		text-decoration-style: var(--waiting-dash);
+		text-decoration-color: var(--waiting-ink);
 	}
 	.remember {
 		display: flex;

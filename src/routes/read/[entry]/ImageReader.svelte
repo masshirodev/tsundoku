@@ -94,6 +94,7 @@
 		saveKeys,
 		saveRequest,
 		saves,
+		rememberWords,
 		type FailedSave
 	} from '$lib/saves.svelte';
 	import { seriesSaves } from '$lib/serial-saves';
@@ -186,11 +187,21 @@
 	const stored = <T,>(name: string, fallback: T): T => readLocal(KEY + name, fallback);
 	const store = (name: string, value: Json) => writeLocal(KEY + name, value);
 
-	// The series' mode is where a session starts, not a binding to it.
+	/**
+	 * A mode posted for the series, when it is one this reader reads: what
+	 * waits under `direction:` is checked before it is drawn, since the
+	 * column holds a novel's layout too.
+	 */
+	const asMode = (v: string | undefined): Mode | undefined =>
+		v === 'rtl' || v === 'ltr' || v === 'vertical' ? v : undefined;
+	// The series' mode is where a session starts, not a binding to it: a
+	// REMEMBER still waiting on the device when the reader starts is where it
+	// starts too, read once here (doc/OFFLINE.md, "Limits": a whole page load
+	// starts before the outbox is read).
 	// svelte-ignore state_referenced_locally
-	let mode = $state<Mode>(data.series.mode);
-	// svelte-ignore state_referenced_locally
-	let seriesMode = $state<Mode>(data.series.mode);
+	let mode = $state<Mode>(
+		asMode(saves.waitingValue(saveKeys.direction(data.series.id))?.direction) ?? data.series.mode
+	);
 	let fit = $state<Fit>('screen');
 	let spreadsOn = $state(false);
 	let dim = $state(0);
@@ -576,15 +587,6 @@
 		if (favNow?.key === key && !seriesSaves.pending(key)) favNow = null;
 	};
 
-	async function action(name: string, form: Record<string, string>) {
-		const body = new FormData();
-		for (const [k, v] of Object.entries(form)) body.set(k, v);
-		await fetch(seriesAction(name), {
-			method: 'POST',
-			body,
-			headers: { 'x-sveltekit-action': 'true' }
-		}).catch(() => undefined);
-	}
 	function rate(n: number) {
 		// Taken now: a save that waits its turn still posts what was tapped, where.
 		const key = ratingKey;
@@ -628,9 +630,41 @@
 			done: () => dropFav(key)
 		});
 	}
+
+	// REMEMBER on DIRECTION: the series screen's `?/direction` and its key,
+	// which a novel's LAYOUT shares (one column), held as the rating is: on
+	// the self-hosted app one nobody answered waits on the device, and the
+	// note under the row is marked while it is not stored.
+	const modeKey = $derived(saveKeys.direction(data.series.id));
+	/** The mode last remembered, by its key: it stands as `ratingNow` does. */
+	let modeNow = $state<{ key: string; value: Mode } | null>(null);
+	/** What the series reads as: remembered here, else waiting on the device, else stored. */
+	const seriesMode = $derived(
+		modeNow?.key === modeKey
+			? modeNow.value
+			: (asMode(saves.waitingValue(modeKey)?.direction) ?? data.series.mode)
+	);
+	const seriesModeUnsaved = $derived(saves.unsaved(modeKey));
+	const dropMode = (key: string) => {
+		if (modeNow?.key === key && !seriesSaves.pending(key)) modeNow = null;
+	};
 	function remember() {
-		seriesMode = mode;
-		void action('direction', { direction: mode });
+		// Taken now, as the rating's are.
+		const key = modeKey;
+		const url = seriesAction('direction');
+		const fields = { direction: mode };
+		const facts = saveFacts();
+		modeNow = { key, value: mode };
+		void saveHeld({
+			key,
+			save: () => saveAction(key, url, fields, facts),
+			band: () => ({
+				what: rememberWords(key, fields.direction),
+				putBackLabel: m.save_put_back(),
+				putBack: () => dropMode(key)
+			}),
+			done: () => dropMode(key)
+		});
 	}
 
 	// ---- pages and position ------------------------------------------------------------
@@ -3545,6 +3579,7 @@
 		<ReadingSheet
 			{mode}
 			{seriesMode}
+			{seriesModeUnsaved}
 			{fit}
 			spreads={spreadsOn}
 			{sides}

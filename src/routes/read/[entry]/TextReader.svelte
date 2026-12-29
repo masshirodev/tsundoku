@@ -9,7 +9,7 @@
 	import { readLocal, writeLocal } from '$lib/settings/local';
 	import type { Json } from '$lib/settings/catalog';
 	import { onMount, tick, untrack } from 'svelte';
-	import { saveAction, saveHeld, saveKeys, saves } from '$lib/saves.svelte';
+	import { rememberWords, saveAction, saveHeld, saveKeys, saves } from '$lib/saves.svelte';
 	import { seriesSaves } from '$lib/serial-saves';
 	import { m } from '$lib/paraglide/messages';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -121,6 +121,7 @@
 		textMode,
 		textPageLabel,
 		textSettings,
+		parseTextDirection,
 		type Layout,
 		type Speed,
 		type TextDirection,
@@ -171,18 +172,30 @@
 	let settings = $state<TextSettings>({ ...DEFAULT_SETTINGS });
 	let dim = $state(0);
 	let speed = $state<Speed>({ chars: 0, ms: 0 });
+	/**
+	 * A layout posted for the series, when it is one: what waits under
+	 * `direction:` is checked before it is drawn, since the column holds a
+	 * comic's mode too.
+	 */
+	const asLayout = (v: string | undefined): Layout | undefined =>
+		v === 'paged' || v === 'scroll' ? v : undefined;
+	// LAYOUT and DIRECTION are the session's, starting from the series': a
+	// REMEMBER still waiting on the device when the reader starts is where
+	// they start too, read once here (doc/OFFLINE.md, "Limits": a whole page
+	// load starts before the outbox is read).
 	// svelte-ignore state_referenced_locally
-	let layout = $state<Layout>(data.layout);
-	// svelte-ignore state_referenced_locally
-	let seriesLayout = $state<Layout>(data.layout);
+	let layout = $state<Layout>(
+		asLayout(saves.waitingValue(saveKeys.direction(data.series.id))?.direction) ?? data.layout
+	);
 	/**
 	 * Which way PAGED turns a horizontal book: this session's, until
 	 * REMEMBER makes it the series', as LAYOUT is and as the image reader's MODE is.
 	 */
 	// svelte-ignore state_referenced_locally
-	let direction = $state<TextDirection>(data.textDirection);
-	// svelte-ignore state_referenced_locally
-	let seriesDirection = $state<TextDirection>(data.textDirection);
+	let direction = $state<TextDirection>(
+		parseTextDirection(saves.waitingValue(saveKeys.textDirection(data.series.id))?.direction) ??
+			data.textDirection
+	);
 	let sw = $state(800);
 	let sh = $state(1280);
 	onMount(() => {
@@ -1287,15 +1300,6 @@
 	const dropFav = (key: string) => {
 		if (favNow?.key === key && !seriesSaves.pending(key)) favNow = null;
 	};
-	async function action(name: string, form: Record<string, string>) {
-		const body = new FormData();
-		for (const [k, v] of Object.entries(form)) body.set(k, v);
-		await fetch(seriesAction(name), {
-			method: 'POST',
-			body,
-			headers: { 'x-sveltekit-action': 'true' }
-		}).catch(() => undefined);
-	}
 	function rate(n: number) {
 		// Taken now: a save that waits its turn still posts what was tapped, where.
 		const key = ratingKey;
@@ -1334,20 +1338,72 @@
 			done: () => dropFav(key)
 		});
 	}
+
+	// REMEMBER on LAYOUT (the series screen's `?/direction`, the key the image
+	// reader's DIRECTION shares: one column) and on DIRECTION (this route's
+	// `?/textDirection`, `series.text_direction`, a field of its own), each
+	// held as the rating is: on the self-hosted app one nobody answered waits
+	// on the device, and its note is marked while it is not stored.
+	const layoutKey = $derived(saveKeys.direction(series.id));
+	const directionKey = $derived(saveKeys.textDirection(series.id));
+	/** The value last remembered, by its key: each stands as `ratingNow` does. */
+	let layoutNow = $state<{ key: string; value: Layout } | null>(null);
+	let directionNow = $state<{ key: string; value: TextDirection } | null>(null);
+	/** What the series reads as: remembered here, else waiting on the device, else stored. */
+	const seriesLayout = $derived(
+		layoutNow?.key === layoutKey
+			? layoutNow.value
+			: (asLayout(saves.waitingValue(layoutKey)?.direction) ?? data.layout)
+	);
+	const seriesDirection = $derived(
+		directionNow?.key === directionKey
+			? directionNow.value
+			: (parseTextDirection(saves.waitingValue(directionKey)?.direction) ?? data.textDirection)
+	);
+	const seriesLayoutUnsaved = $derived(saves.unsaved(layoutKey));
+	const seriesDirectionUnsaved = $derived(saves.unsaved(directionKey));
+	const dropLayout = (key: string) => {
+		if (layoutNow?.key === key && !seriesSaves.pending(key)) layoutNow = null;
+	};
+	const dropDirection = (key: string) => {
+		if (directionNow?.key === key && !seriesSaves.pending(key)) directionNow = null;
+	};
+	/** REMEMBER on LAYOUT: the series' from now on, on every device. */
 	function remember() {
-		seriesLayout = layout;
-		void action('direction', { direction: layout });
+		// Taken now, as the rating's are.
+		const key = layoutKey;
+		const url = seriesAction('direction');
+		const fields = { direction: layout };
+		const facts = saveFacts();
+		layoutNow = { key, value: layout };
+		void saveHeld({
+			key,
+			save: () => saveAction(key, url, fields, facts),
+			band: () => ({
+				what: rememberWords(key, fields.direction),
+				putBackLabel: m.save_put_back(),
+				putBack: () => dropLayout(key)
+			}),
+			done: () => dropLayout(key)
+		});
 	}
 	/** REMEMBER on DIRECTION: the series' from now on, on every device. */
 	function rememberDirection() {
-		seriesDirection = direction;
-		const body = new FormData();
-		body.set('direction', direction);
-		void fetch(`${resolve('/read/[entry]', { entry: String(data.entry.id) })}?/textDirection`, {
-			method: 'POST',
-			body,
-			headers: { 'x-sveltekit-action': 'true' }
-		}).catch(() => undefined);
+		const key = directionKey;
+		const url = `${resolve('/read/[entry]', { entry: String(data.entry.id) })}?/textDirection`;
+		const fields = { direction };
+		const facts = saveFacts();
+		directionNow = { key, value: direction };
+		void saveHeld({
+			key,
+			save: () => saveAction(key, url, fields, facts),
+			band: () => ({
+				what: rememberWords(key, fields.direction),
+				putBackLabel: m.save_put_back(),
+				putBack: () => dropDirection(key)
+			}),
+			done: () => dropDirection(key)
+		});
 	}
 	// Asked at the end of the book only while unrated, so it never asks twice.
 	// svelte-ignore state_referenced_locally
@@ -3324,6 +3380,7 @@
 		<TextSheet
 			{layout}
 			{seriesLayout}
+			{seriesLayoutUnsaved}
 			{settings}
 			size={f.fontSize}
 			lineHeight={f.lineHeight}
@@ -3331,6 +3388,7 @@
 			{vertical}
 			{direction}
 			{seriesDirection}
+			{seriesDirectionUnsaved}
 			{width}
 			{dim}
 			{rating}

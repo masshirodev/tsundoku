@@ -6,6 +6,7 @@ import {
 	postAction,
 	refusedBand,
 	refusedWords,
+	rememberWords,
 	saveAction,
 	saveActions,
 	notHiding,
@@ -510,6 +511,16 @@ describe('saves that wait on the device', () => {
 		expect(saveKeys.deviceSetting('d1', 'reader.zoom')).toBe('setting:d1:reader.zoom');
 	});
 
+	it('REMEMBER’s keys: the series’ direction or layout one field, a book of text’s direction another, the series second', () => {
+		expect(saveKeys.direction(5)).toBe('direction:5');
+		expect(saveKeys.textDirection(5)).toBe('text-direction:5');
+		for (const k of [saveKeys.direction(5), saveKeys.textDirection(5)])
+			expect(k.split(':')[1]).toBe('5');
+		// Told on the series' band, refused for the series gone or hidden since.
+		expect(refusedBand(saveKeys.direction(5))).toBe('series');
+		expect(refusedBand(saveKeys.textDirection(5))).toBe('series');
+	});
+
 	it("a book's, a Work's and a TAG's keys keep the series apart, and a tag's own colon is encoded", () => {
 		expect(saveKeys.bookRating(5, 41)).toBe('book-rating:5:41');
 		expect(saveKeys.bookFav(5, 41)).toBe('book-fav:5:41');
@@ -664,6 +675,34 @@ describe('saves that wait on the device', () => {
 		const what = (k: string) => saves.bands.find((b) => b.key === k)?.what;
 		expect(what('tracking:5:all')).toBe('LIST STATUS NOT SAVED');
 		expect(what('setting:anime.audio')).toBe('SETTING NOT SAVED');
+	});
+
+	it('a band rebuilt for a REMEMBER says LAYOUT for a novel’s and DIRECTION otherwise, never the value', async () => {
+		await queueSave('direction:5', '/series/5?/direction', { form: { direction: 'paged' } }, {});
+		await queueSave('direction:6', '/series/6?/direction', { form: { direction: 'scroll' } }, {});
+		await queueSave('direction:7', '/series/7?/direction', { form: { direction: 'ltr' } }, {});
+		await queueSave('direction:8', '/series/8?/direction', { form: { direction: 'vertical' } }, {});
+		await queueSave(
+			'text-direction:9',
+			'/read/41?/textDirection',
+			{ form: { direction: 'rtl' } },
+			{}
+		);
+		await saves.reread();
+		const what = (k: string) => saves.bands.find((b) => b.key === k)?.what;
+		expect(what('direction:5')).toBe('LAYOUT NOT SAVED');
+		expect(what('direction:6')).toBe('LAYOUT NOT SAVED');
+		expect(what('direction:7')).toBe('DIRECTION NOT SAVED');
+		expect(what('direction:8')).toBe('DIRECTION NOT SAVED');
+		expect(what('text-direction:9')).toBe('DIRECTION NOT SAVED');
+		// The reader's own band says the same words: one function for both.
+		expect(rememberWords('direction:5', 'scroll')).toBe('LAYOUT NOT SAVED');
+		expect(rememberWords('direction:7', 'rtl')).toBe('DIRECTION NOT SAVED');
+		// A book of text's DIRECTION is never a layout, whatever it posts.
+		expect(rememberWords('text-direction:9', 'paged')).toBe('DIRECTION NOT SAVED');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(rememberWords('direction:5', 'paged')).toBe('LAYOUT NÃO SALVO');
+		expect(rememberWords('text-direction:9', 'rtl')).toBe('DIREÇÃO NÃO SALVA');
 	});
 
 	it('waits(key): read from the device, or this tab’s waiting band, never an answered failure', async () => {

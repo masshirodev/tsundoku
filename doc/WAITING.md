@@ -255,7 +255,9 @@ them, in one of five shapes:
 - a chip, its border turned dashed: the EDIT sheet's tags, and DETAILS'
   shelves line;
 - a text tag, its underline dashed in the accent: the series screen's TAGS
-  line, and a book's circle, artist and author lines on its sheet.
+  line, a book's circle, artist and author lines on its sheet, and the
+  readers' READING sheets' SERIES DEFAULT note while its REMEMBER is not
+  stored.
 
 `tests/waiting-mark.spec.ts` holds each of these to the tokens. The ink on a
 cell that is on stays `--on-accent`, read at the control, since the readers
@@ -267,7 +269,7 @@ answering for the address) is not a failure: it waits on the device's outbox
 and is sent when the workstation answers, in this tab or another (doc/OFFLINE.md,
 "Saves on it", which lists every door: the series screen and its sheets, the
 book's sheet, the Work screen, the library's tile, sheet and bulk bar,
-SETTINGS, and the readers' rating and FAV). Its
+SETTINGS, and the readers' rating, FAV and REMEMBER). Its
 value is drawn dashed as above, since it is still not stored, and its band
 keeps the shape: the same words, then "WAITS ON THIS DEVICE · SENT WHEN THE
 WORKSTATION ANSWERS" in place of "TRIES AGAIN WITH THE NEXT REQUEST" (on the

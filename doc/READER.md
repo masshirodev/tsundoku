@@ -267,7 +267,9 @@ With the controls up, a click only puts them away, as a tap does.
 
 The mode starts from the series' direction (or its kind's default). The
 READING sheet changes it **for the session**, and REMEMBER makes it the
-series' own, using the series screen's `direction` action. FIT (width, height
+series' own, using the series screen's `direction` action, and waits on the
+device when nobody answers ("The rating, FAV and REMEMBER, with nobody
+answering"). FIT (width, height
 or screen), SPREADS, CROP BORDERS, WIDE PAGES, SIDES and DIM belong to the
 **device**, kept in this browser's `localStorage` under `tsundoku.reader.*`:
 they're about the screen, not the book. They're read and written through
@@ -1012,7 +1014,7 @@ reader shows it:
 Rating and FAV still save, through the series screen's actions (a book in a
 series of books rates itself).
 
-## The rating and FAV, with nobody answering
+## The rating, FAV and REMEMBER, with nobody answering
 
 The end page's RATING and FAV, the READING sheet's RATING and the top bar's
 FAV save through the series screen's own actions, under its keys
@@ -1038,7 +1040,22 @@ not read again for it.
   raised here, and a refusal of a waiting save, are told by the band on the
   next screen out of the reader, once. The refusal is counted on the device,
   so it survives the reader's close.
-- REMEMBER on DIRECTION still posts on its own and drops its failure.
+- **REMEMBER on DIRECTION** saves the same way, held in its field's turn
+  (`saveHeld`), under the key a novel's LAYOUT shares, since both are
+  `series.direction`: `direction:<series>`, the series' own even in a series
+  of books. On the self-hosted app one nobody answered waits on the device
+  (never in a hidden series, with reveal on or in incognito), and the
+  READING sheet's SERIES DEFAULT note says the remembered mode under the
+  waiting mark's dashed underline while it is not stored, waiting or failed;
+  once the outbox has sent it, the reader is read again and the note draws
+  what the workstation has, unmarked. Its band, DIRECTION NOT SAVED with PUT
+  BACK, is told on the next screen out, as the rating's; a refusal is told
+  on the series' band. An answered failure, or no answer where nothing may
+  wait (a tab, THIS PHONE, incognito, reveal, a hidden series), raises that
+  band too, where before the reader dropped it. A REMEMBER that waits is
+  the mode a reader starts in when another screen opens it; a whole page
+  load starts at the stored mode, its note still marked
+  ([`OFFLINE.md`](OFFLINE.md), "Limits").
 
 **The screen stays awake** while the reader is open (`navigator.wakeLock`),
 re-acquired when the app comes back to the foreground. A browser that refuses

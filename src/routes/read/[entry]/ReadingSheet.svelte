@@ -27,6 +27,7 @@
 	let {
 		mode,
 		seriesMode,
+		seriesModeUnsaved = false,
 		fit,
 		spreads,
 		sides,
@@ -60,6 +61,11 @@
 		mode: Mode;
 		/** What the series reads as: its own direction, or its kind's default. */
 		seriesMode: Mode;
+		/**
+		 * The series' mode is not stored: a REMEMBER waiting on the device, or
+		 * failed (doc/OFFLINE.md, "Saves on it"). SERIES DEFAULT is marked.
+		 */
+		seriesModeUnsaved?: boolean;
 		fit: Fit;
 		spreads: boolean;
 		/** Vertical: each side's margin, percent of the screen's width. */
@@ -205,7 +211,9 @@
 					{/each}
 				</div>
 				<div class="under">
-					<span class="note">{m.reader_sheet_series_default({ mode: modeName(seriesMode) })}</span>
+					<span class="note" class:waits={seriesModeUnsaved}
+						>{m.reader_sheet_series_default({ mode: modeName(seriesMode) })}</span
+					>
 					{#if mode !== seriesMode}
 						<button type="button" class="remember" onclick={onremember}
 							>{m.reader_sheet_remember({ mode: modeName(mode) })}</button
@@ -651,6 +659,16 @@
 	.note {
 		font: 400 13px var(--font-mono);
 		color: var(--text-2);
+	}
+	/*
+	 * The series' value is not stored yet (a REMEMBER waiting on the device,
+	 * or failed): the waiting mark's text tag (src/lib/styles/waiting.css).
+	 */
+	.note.waits {
+		text-decoration: underline;
+		text-underline-offset: 4px;
+		text-decoration-style: var(--waiting-dash);
+		text-decoration-color: var(--waiting-ink);
 	}
 	.remember {
 		display: flex;
