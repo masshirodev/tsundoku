@@ -471,10 +471,10 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			'.nocover-title',
 			'.title'
 		];
-		// Lines other modules write, still English (doc/I18N.md, "Limits"): the FILE
-		// row's (series.ts), OCR's (ocr/place.ts). They change with the series, so
-		// they are read off the page. CONTINUE's and its meta are the reader's language.
-		const theirs = ['.file-meta', '.ocr .oa', '.ocr .ob'];
+		// Lines other modules write, still English (doc/I18N.md, "Limits"): OCR's
+		// (ocr/place.ts). They change with the series, so they are read off the
+		// page. CONTINUE's, its meta and the FILE row's are the reader's language.
+		const theirs = ['.ocr .oa', '.ocr .ob'];
 		const left: Record<number, string[]> = {};
 		for (const id of series) {
 			await page.goto(`/series/${id}`);
@@ -649,7 +649,6 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			// Phrases still English, each with its module (doc/I18N.md, "Limits").
 			const known: Record<string, string> = {
 				'FROM YOUR ANILIST LIST': 'catalogue.ts viaLabel',
-				'NOT DOWNLOADED': 'series.ts fileMeta, inside DELETE’s entriesLine',
 				'ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.':
 					'words.ts filesGo, the workstation',
 				'SOURCE 7': 'src/lib/server/move sourceLabel, a source with no name',

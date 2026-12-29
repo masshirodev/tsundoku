@@ -19,7 +19,8 @@ import { listsRow, type ListsInput } from '../src/routes/series/[id]/lists';
 import { detailsLine, listsMarks, sentWord } from '../src/routes/series/[id]/details';
 import { listedWords, seasonOut } from '../src/routes/series/[id]/show-words';
 import type { ShowSeasonLine } from '../src/routes/series/[id]/show-seasons.server';
-import { continueAction, continueCta, type SeriesEntry } from '$lib/library/series';
+import { continueAction, continueCta, fileMeta, type SeriesEntry } from '$lib/library/series';
+import { entriesLine } from '$lib/reader/library-row';
 import { animeContinue } from '$lib/library/anime';
 import { filmAction } from '$lib/library/film';
 import type { TrackFacts } from '$lib/library/tracking';
@@ -2967,32 +2968,33 @@ describe('the readers’ and the player’s sentences, said once', () => {
 	});
 });
 
+/** A chapter, or with `o` a book, an episode or a film's one entry. */
+const entry = (number: number, o: Partial<SeriesEntry> = {}): SeriesEntry => ({
+	id: 500 + number,
+	number,
+	label: `Ch. ${number}`,
+	title: '',
+	readAt: null,
+	lastPosition: null,
+	lastOpenedAt: null,
+	pageCount: 20,
+	file: `${number}.cbz`,
+	bytes: 1_000_000,
+	rating: 0,
+	favourite: false,
+	addedAt: number,
+	coverPage: null,
+	available: true,
+	locator: '',
+	matter: '',
+	lastOffset: null,
+	volume: '',
+	originSource: '',
+	tags: [],
+	...o
+});
+
 describe('CONTINUE’s words in Portuguese', () => {
-	/** A chapter, or with `o` a book, an episode or a film's one entry. */
-	const entry = (number: number, o: Partial<SeriesEntry> = {}): SeriesEntry => ({
-		id: 500 + number,
-		number,
-		label: `Ch. ${number}`,
-		title: '',
-		readAt: null,
-		lastPosition: null,
-		lastOpenedAt: null,
-		pageCount: 20,
-		file: `${number}.cbz`,
-		bytes: 1_000_000,
-		rating: 0,
-		favourite: false,
-		addedAt: number,
-		coverPage: null,
-		available: true,
-		locator: '',
-		matter: '',
-		lastOffset: null,
-		volume: '',
-		originSource: '',
-		tags: [],
-		...o
-	});
 	const read = { readAt: 1, lastOpenedAt: 1 };
 	const at = (page: number) => ({ lastPosition: page - 1, lastOpenedAt: 9 });
 	const manga = (...entries: SeriesEntry[]) => ({ kind: 'manga' as const, entries });
@@ -3163,5 +3165,39 @@ describe('CONTINUE’s words in Portuguese', () => {
 			filmAction([film({ readAt: new Date(2026, 10, 3, 20).getTime() })], 118, now)
 		).toMatchObject({ label: 'VER DE NOVO', meta: 'VISTO 3 NOV', short: 'VISTO 3 NOV' });
 		expect(filmAction([], 118, now).label).toBe('TOCAR');
+	});
+});
+
+describe('the FILE row’s words in Portuguese', () => {
+	const gone = (n: number, o: Partial<SeriesEntry> = {}) => entry(n, { available: false, ...o });
+	const folder = (n: number) => entry(n, { file: '' });
+
+	it('says them in English, byte for byte', () => {
+		expect(fileMeta([entry(1), entry(2)])).toBe('2 CBZ · 2 MB');
+		expect(fileMeta([gone(1), gone(2)], ['3 QUEUED'])).toBe('NOT DOWNLOADED · 3 QUEUED');
+		expect(fileMeta([entry(1), gone(2), gone(3)])).toBe('1 OF 3 DOWNLOADED · 1 CBZ · 1 MB');
+		expect(fileMeta([folder(1)])).toBe('1 FOLDER · 1 MB');
+		expect(fileMeta([folder(1), folder(2)])).toBe('2 FOLDERS · 2 MB');
+		expect(
+			fileMeta([entry(1, { originSource: 'Asura' }), entry(2, { originSource: 'Bato' }), entry(3)])
+		).toBe('2 FROM ASURA AND BATO · 3 CBZ · 3 MB');
+		expect(fileMeta([entry(1, { originSource: 'Asura' })])).toBe('1 FROM ASURA · 1 CBZ · 1 MB');
+		expect(entriesLine([entry(1), entry(2)])).toBe('2 ENTRIES · 2 CBZ · 2 MB');
+	});
+
+	it('says them in Portuguese, and a count of 1,000 or more with its separator', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(fileMeta([entry(1), entry(2)])).toBe('2 CBZ · 2 MB');
+		expect(fileMeta([gone(1), gone(2)], ['3 NA FILA'])).toBe('NÃO BAIXADO · 3 NA FILA');
+		expect(fileMeta([entry(1), gone(2), gone(3)])).toBe('1 DE 3 BAIXADOS · 1 CBZ · 1 MB');
+		expect(fileMeta([folder(1)])).toBe('1 PASTA · 1 MB');
+		expect(fileMeta([folder(1), folder(2)])).toBe('2 PASTAS · 2 MB');
+		expect(
+			fileMeta([entry(1, { originSource: 'Asura' }), entry(2, { originSource: 'Bato' }), entry(3)])
+		).toBe('2 DE ASURA E BATO · 3 CBZ · 3 MB');
+		expect(entriesLine([entry(1), entry(2)])).toBe('2 ITENS · 2 CBZ · 2 MB');
+		const many = Array.from({ length: 1200 }, (_, i) => entry(i + 1, { bytes: 1000 }));
+		expect(fileMeta(many)).toBe('1.200 CBZ · 1,2 MB');
+		expect(fileMeta([...many, gone(1201)])).toBe('1.200 DE 1.201 BAIXADOS · 1.200 CBZ · 1,2 MB');
 	});
 });

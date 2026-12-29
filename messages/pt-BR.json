@@ -9096,5 +9096,14 @@
 	"series_lib_time_left": "FALTAM {time}",
 	"series_lib_streams": "POR STREAMING",
 	"series_lib_play": "TOCAR",
-	"series_lib_time_of": "{at} DE {length}"
+	"series_lib_time_of": "{at} DE {length}",
+	"series_lib_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} PASTA", "countPlural=*": "{n} PASTAS" }
+		}
+	],
+	"series_lib_downloaded_of": "{n} DE {of} BAIXADOS",
+	"series_lib_kept_from": "{n} DE {sources}"
 }

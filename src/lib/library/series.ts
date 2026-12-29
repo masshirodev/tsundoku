@@ -930,7 +930,8 @@ export function parseTag(raw: string): SeriesTag | null {
  */
 export function fileMeta(entries: SeriesEntry[], queue: string[] = []): string {
 	const onDisk = entries.filter((e) => e.available);
-	if (onDisk.length === 0 && entries.length > 0) return ['NOT DOWNLOADED', ...queue].join(' · ');
+	if (onDisk.length === 0 && entries.length > 0)
+		return [m.series_list_not_downloaded(), ...queue].join(' · ');
 	const byExt = new Map<string, Set<string>>();
 	let bytes = 0;
 	for (const e of onDisk) {
@@ -940,16 +941,27 @@ export function fileMeta(entries: SeriesEntry[], queue: string[] = []): string {
 		files.add(e.file || `#${e.id}`);
 		byExt.set(ext, files);
 	}
-	const kinds = [...byExt.entries()].map(
-		([ext, files]) => `${files.size} ${ext === 'FOLDER' && files.size > 1 ? 'FOLDERS' : ext}`
+	// An extension is a format, the same word in every language; a folder of
+	// loose images is FOLDER (`FOLDER` stays the key it is grouped under).
+	const kinds = [...byExt.entries()].map(([ext, files]) =>
+		ext === 'FOLDER'
+			? m.series_lib_folders({ count: files.size, n: num(files.size) })
+			: `${num(files.size)} ${ext}`
 	);
 	const partial =
-		onDisk.length < entries.length ? `${onDisk.length} OF ${entries.length} DOWNLOADED` : '';
+		onDisk.length < entries.length
+			? m.series_lib_downloaded_of({ n: num(onDisk.length), of: num(entries.length) })
+			: '';
 	// A moved series' kept chapters say whose they are (doc/MOVE.md): a file
 	// from the source it left is still a file the series has.
 	const kept = entries.filter((e) => e.originSource);
-	const keptFrom = [...new Set(kept.map((e) => e.originSource))];
-	const from = kept.length ? `${kept.length} FROM ${keptFrom.join(' AND ').toUpperCase()}` : '';
+	const keptFrom = [...new Set(kept.map((e) => e.originSource.toUpperCase()))];
+	const from = kept.length
+		? m.series_lib_kept_from({
+				n: num(kept.length),
+				sources: keptFrom.reduce((a, b) => m.series_kind_and({ a, b }))
+			})
+		: '';
 	// What's queued and failed follows the count it will change (Index Series Download, FILE).
 	return [partial, from, ...queue, ...kinds, sizeOf(bytes)].filter(Boolean).join(' · ');
 }

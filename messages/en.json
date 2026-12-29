@@ -9084,5 +9084,14 @@
 	"series_lib_time_left": "{time} LEFT",
 	"series_lib_streams": "STREAMS",
 	"series_lib_play": "PLAY",
-	"series_lib_time_of": "{at} OF {length}"
+	"series_lib_time_of": "{at} OF {length}",
+	"series_lib_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} FOLDER", "countPlural=*": "{n} FOLDERS" }
+		}
+	],
+	"series_lib_downloaded_of": "{n} OF {of} DOWNLOADED",
+	"series_lib_kept_from": "{n} FROM {sources}"
 }
