@@ -1610,10 +1610,39 @@
 				}
 			};
 
+			/*
+			 * The opening the ALREADY IN SERVERS band promises: a moment to read
+			 * the band, then the app's `open`. Kept by its handle so that what
+			 * the user does in that moment ends it, or the server opens over
+			 * whatever they chose instead: BACK from ADD A SERVER has already
+			 * asked for the library in use, and both are loadUrls, the second
+			 * one winning. Ended by BACK (backFromAddress), by any press of NEXT
+			 * (probe), by TYPE THE WHOLE ADDRESS, which empties the field the
+			 * band was about, and by a second launch (route). Typing alone
+			 * does not end it: a press is what makes a new attempt. A plain
+			 * clearTimeout, which the oldest TV WebViews have.
+			 */
+			let opening = null;
+			/*
+			 * Ends an opening still waiting, and its band with it. Only then:
+			 * the same band carries the question's line, which stays.
+			 */
+			function dropOpening() {
+				if (opening === null) return;
+				clearTimeout(opening);
+				opening = null;
+				document.getElementById('already').hidden = true;
+				screens.address.classList.remove('with-band');
+			}
+
 			function probe() {
 				// CONNECT is one press: Enter in the field while its answer is
 				// out must not ask a second time.
 				if (asking && next.disabled) return;
+				// A press is a new attempt, whatever it turns out to ask, so an
+				// opening still waiting ends here; one cleared before the next
+				// is started, or an earlier one could no longer be stopped.
+				dropOpening();
 				const at = origin();
 				if (!at) {
 					checking.textContent = whole
@@ -1631,13 +1660,22 @@
 				const there = mode !== 'pair' ? known(at) : null;
 				if (there) {
 					stopRetry();
+					// This press replaces an attempt still out (Enter in the field
+					// while NEXT checks another address): its late answer must
+					// neither pair that address nor bring the not-answering screen
+					// over the band, and NEXT is live again, as CHECKING is gone.
+					lastOrigin = '';
+					next.disabled = false;
 					const band = document.getElementById('already');
 					document.getElementById('already-line').textContent =
 						`ALREADY IN SERVERS AS ${String(there.shown).toUpperCase()} · OPENING`;
 					band.hidden = false;
 					screens.address.classList.add('with-band');
 					checking.textContent = '';
-					setTimeout(() => bridge.send('open', there.origin), 1200);
+					opening = setTimeout(() => {
+						opening = null;
+						bridge.send('open', there.origin);
+					}, 1200);
 					return;
 				}
 				lastOrigin = at;
@@ -1672,6 +1710,8 @@
 					addressAs('pair');
 					return;
 				}
+				// The field the band was about is emptied for another address.
+				dropOpening();
 				whole = !whole;
 				last.value = '';
 				fill();
@@ -1824,7 +1864,9 @@
 			 * out, a NEXT or CONNECT already pressed included, before it does
 			 * whatever it does there: the user has said otherwise. Its answer,
 			 * landing later, no longer matches lastOrigin, so it stores nothing,
-			 * leaves for no /pair/tv and brings no not-answering screen.
+			 * leaves for no /pair/tv and brings no not-answering screen. An
+			 * opening the ALREADY IN SERVERS band still waits on is dropped the
+			 * same way, band and all, so that server never opens.
 			 *
 			 * It is dropped first because no step here ends this document at
 			 * once. Opening the library (ADD, the question) is a loadUrl, so the
@@ -1836,14 +1878,15 @@
 			 * document stays.
 			 *
 			 * When the page stays, #address goes back to what it was before the
-			 * press: the dropped answer would otherwise be the only thing that
-			 * ever lifted CHECKING and the disabled button. Disabling the button
-			 * took the mark off it, so the mark goes back to the button it was
-			 * pressed on, or OK would do nothing here; a mark the user moved
-			 * stays where they put it.
+			 * press, an opening's band gone: the dropped answer would otherwise
+			 * be the only thing that ever lifted CHECKING and the disabled
+			 * button. Disabling the button took the mark off it, so the mark
+			 * goes back to the button it was pressed on, or OK would do nothing
+			 * here; a mark the user moved stays where they put it.
 			 */
 			function backFromAddress() {
 				lastOrigin = '';
+				dropOpening();
 				const wasChecking = next.disabled;
 				if (backStep && backStep()) return true;
 				next.disabled = false;
@@ -2340,6 +2383,10 @@
 			 */
 			let routed = 0;
 			async function route() {
+				// A second launch replaces what was up, an opening still waiting
+				// included, which would otherwise open over the new screen. Ended
+				// before the bridge is read, so it cannot fire during the read.
+				dropOpening();
 				const at = ++routed;
 				delete document.documentElement.dataset.routed;
 				await readAll();
