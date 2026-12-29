@@ -958,27 +958,53 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   bytes over a slice, plus the first: about (MiB a minute × 3) / 2 slices, 48
   at the web host's 4.5 Mbit/s, about 90 at 8 Mbit/s, 27 at 2.5 Mbit/s; the
   Node run asked 57 for 30 to 210 s at 32 MiB a minute, and 49 for 60 to 240,
-  a range late in an episode costing its own bytes and not the episode's. Past
-  MARK OUT mediabunny reads ahead, at most as far as its cache (`CACHE`, 16
-  MiB), while the copy runs: Node, quick to answer, read on to the file's end
-  (9 slices for 30.5 to 37 s of a 32 MiB minute); a tab, one engine call at a
-  time, had finished before it (each browser asked 4 or 5 for the same range). An HLS is asked by segment, the first and
-  last of the episode a slice each for where it starts and ends, the one
-  before the range for its key frame.
-- **Firefox's memory while a stream is cut** (Firefox 155, by hand: the
-  summed PSS of the browser's processes every 250 ms, four cuts of 56 to 57.5 s
-  of the suite's 32 MiB MP4 one after another, 7.5 s ones before and after,
-  and the whole episode kept as the reference): the tab's content process,
-  which runs the page and the tab's server, rose by about 29 MiB over a short
-  cut and 115 to 125 MiB over each long one, which read the 32 MiB in 2.4 s,
-  and none of it stayed: across three long cuts its floor crept up by GC's
-  lag (166 to 276 MiB), and after the fourth it was 142 MiB, under where it
-  began. The rise is the slices' garbage, each copied through the relay, not
-  the clip held: the copy keeps mediabunny's cache and `write.ts`' head and
-  writes the rest to the body on disk. Keeping the same 32 MiB whole took 35 s
-  and rose by 43 MiB. So the peak follows how fast the slices come and when
-  the collector runs, not how long the range is, and a 3-minute range reads
-  no more than keeping its episode does.
+  a range late in an episode costing its own bytes and not the episode's. In
+  Firefox, on the same four minutes weighed the same way, 30 to 210 s asked 52
+  slices, 104 MiB, in 6.6 s, its 96 MiB share with the first slice and a few
+  read ahead. Past MARK OUT mediabunny reads ahead, at most as far as its
+  cache (`CACHE`, 16 MiB), while the copy runs: Node, quick to answer, read
+  on to the file's end (9 slices for 30.5 to 37 s of a 32 MiB minute); a tab,
+  one engine call at a time, had finished before it (each browser asked 4 or
+  5 for the same range). An HLS is asked by segment, the first and last of
+  the episode a slice each for where it starts and ends, the one before the
+  range for its key frame.
+- **Firefox's memory while a stream is cut** (Firefox 155, by hand: the PSS
+  of each of the browser's processes every 250 ms, on the web suite's world
+  with its MP4 made four minutes long by `make.sh`'s commands and weighed to
+  32 MiB a minute, 128 MiB; KEEPs asked straight with no player open, 8 s
+  apart, then the whole episode kept as the reference). The tab's content
+  process, which runs the page and the tab's server, is the one that moves.
+  Each line: the last sample before, the peak, and the lowest in the 7 s
+  after.
+
+  | Range         | Asks, read  | Took   | Content process          | All of Firefox              |
+  | ------------- | ----------- | ------ | ------------------------ | --------------------------- |
+  | 30 to 60      | 12, 24 MiB  | 1.9 s  | 179, 306, 216 MiB (+127) | 1674, 1904, 1797 MiB (+230) |
+  | 30 to 120     | 28, 56 MiB  | 3.5 s  | 207, 370, 253 MiB (+163) | 1789, 1993, 1868 MiB (+204) |
+  | 30 to 210     | 52, 104 MiB | 6.6 s  | 255, 461, 390 MiB (+206) | 1870, 2087, 2022 MiB (+217) |
+  | 30.5 to 210.5 | 52, 104 MiB | 6.7 s  | 391, 615, 142 MiB (+224) | 2026, 2235, 1664 MiB (+209) |
+  | 31 to 211     | 52, 104 MiB | 6.5 s  | 142, 390, 285 MiB (+248) | 1664, 1952, 1760 MiB (+288) |
+  | keep, whole   | 64, 128 MiB | 53.1 s | 317, 492, 180 MiB (+175) | 1804, 2095, 1652 MiB (+291) |
+
+  **The peak grows with the range**, less than in proportion: +127 MiB for
+  30 s, +163 for 90 s, +206 to +248 for 3 minutes. None of it is the clip
+  (the copy keeps mediabunny's cache and `write.ts`' head, and writes the
+  rest to the body on disk): it is the slices' garbage, each crossing the
+  engine port as base64 text held whole and copied on its way, and it stays
+  until Firefox collects. Two 3-minute cuts 8 s apart stacked to 615 MiB
+  before a collection took it to 142. **Keeping the episode climbs the same
+  way**, through the same relay at a quarter of the speed: +175, to 492 MiB,
+  before a collection mid-keep took it to about 210. So a 3-minute clip's
+  peak from a quiet start, 390 to 461 MiB (all of Firefox, 1952 to 2087), is
+  the keep's (492, and 2095), and the most measured, 615 (2235), was two
+  clips back to back. What bounds it is where Firefox collects, which a tab
+  meets keeping any episode; a range is never longer than `MAX_CLIP_S`
+  (3:00), and at 1080p (about 180 MiB) it reads what keeping a 6-minute
+  episode of the suite's does. The build stands on these numbers. On the
+  suite's own 60 s file (an earlier run) 7.5 s cuts rose about 29 MiB and
+  57 s ones 115 to 125, while keeping that 32 MiB whole, slowly (35 s), rose
+  43: a keep that slow was collected before it climbed far.
+
 - **A stream it can't read is said so.** One whose host failed on every
   server, or no stream at all, is THE STREAM STOPPED ANSWERING at MARK IN; an
   HLS of a kind no tab reads (MPEG-TS segments, encrypted, or with its audio
