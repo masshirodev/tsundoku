@@ -73,7 +73,12 @@ under its KIND band, under the top bar) and the difference is made up. It
 moves the thing's own vertical scrollers first, innermost out, each measured
 against its own clip as well as the bars, and only then the page: the series
 screen's columns scroll themselves, so moving the page alone would do nothing
-and leave a row under the bar or the list's sticky head after ↑. A
+and leave a row under the bar or the list's sticky head after ↑. That holds
+with a top band up too (incognito's, RESCAN's note, the stalled band): the
+screen's height subtracts the bands' measured height (`--bands-h`, set by the
+root layout) beside reveal's `--banner-h`, so a walk down the list moves the
+list and not the page; without it, from the list's sixth ↓ on, a 48px band's
+height of page scrolled away under the walk. A
 `position: fixed` box ends the walk, because nothing outside it moves what is
 in it: a sheet drawn inside a column leaves the column alone. A bar is looked
 for at the middle of the thing's width, so one covering only its right part
@@ -561,7 +566,14 @@ of them in `keys.ts`, and `tests/tv-keys.e2e.ts` walks them.
      `position: sticky` or `fixed`) is in view from anywhere on the page, so it
      counts as the top only when the page itself is scrolled to the top
      (`inPinnedBar`; a screen that scrolls a box of its own, not the page, is
-     judged by full view alone). That one `scrollTo(0)` is the only script that
+     judged by full view alone). The top allows `SCROLL_SLACK`'s pixel, as ↑'s
+     own test for it does (`canScroll`): `reveal()` scrolls by fractional rect
+     deltas, and Chromium reads a scroll to 0.5 back as 1, so a page a pixel
+     down is at its top for BACK as it is for ↑. ↑ reaches such a start
+     without moving the page (MOVE's ← from its comparison's MOVE bar), so the
+     pad can already be on it with the page scrolled: BACK then takes the page
+     to its top (`scrollTo(0)`, no focus move) and keeps the press, and the
+     next BACK is the app's. That one `scrollTo(0)` is the only script that
      scrolls after BACK (checked by logging every `scrollTo`, `scrollBy`,
      `scrollIntoView` and `scrollTop` write with its stack for 6 s after BACK
      from deep in the grid). What could still move the library off the top is
@@ -620,6 +632,12 @@ and once it is there holds it for 180 frames while the page can redraw the
 tiles; the reader's first key, tap, wheel or finger
 scroll ends it (each held frame scrolls the tile into view, so a wheel left
 running would be pulled back).
+
+**On the screen, only a reader's own input ends the hold**, so focus a script
+puts somewhere else during it is taken back by the next frame: a test that
+focuses a stop right after a way back presses a key first, as a remote would
+(`tests/tv-library-top.e2e.ts`, the forgetting case, whose OK on REVIEW →
+landed on the held CONTINUE card in up to 10 runs of 15 before it did).
 
 **One restore at a time.** Leaving the screen or a newer trip back (another
 `restoreFocus`) ends the one still running. Leaving is told by `saveFocus`, run
@@ -790,6 +808,11 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   writes progress, so tablet-portrait only; it owns Hoshi no Umi no Tabibito);
   and, on the desktop, the page scrubber at the end page steps the page with
   the mark still on it.
+- `tests/tv-series.e2e.ts`: under incognito's band, the list (its read fold
+  opened) walked twelve rows down with `scrollY` 0 after every ↓ and the list
+  scrolled instead; then, with the panel's ▶ CONTINUE in full view, BACK
+  answering false with the pad on its row and neither the page nor the list
+  moved (red at the sixth ↓ without the bands' height in the TV body's).
 - `tests/tv-series-sections.e2e.ts`: the series screen's columns as sections,
   on a world of its own with a 60-chapter series: both directions at both
   ends of each column, crossing and the row left, and what ends that memory
@@ -829,7 +852,12 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   with the step still running inside it.
 - `tests/tv-move.e2e.ts`: BACK from the bottom of MOVE's comparison climbing
   to the top bar's ← and the page's top, then answering false; at the top,
-  with ← in full view in that bar, BACK answering false at once.
+  with ← in full view in that bar, BACK answering false at once; and on the
+  comparison left a pixel from its top (a scroll to 0.5, read back as more
+  than 0 and at most 1) with the pad on the stop under ←, BACK answering false
+  and nothing moved; and ↑ from the comparison's MOVE bar back to ← in its bar,
+  the page still scrolled: BACK taking the page to its top with the pad kept
+  on ← (true), then answering false.
 - `tests/tv-browse-focus.e2e.ts`: the mark on BROWSE's tiles: POPULAR,
   LATEST, a search, back from a preview and under FILTER's scrim, each
   reading the cover's computed ring and hitting all four sides and corners
@@ -852,7 +880,12 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   never takes focus.
 - `tests/tv-library-top.e2e.ts` also has the forgetting: left by a key from
   SERIES TO LINK's REVIEW →, which has no id, BACK brings back no CONTINUE
-  card an earlier visit left from, for 30 frames.
+  card an earlier visit left from, for 30 frames. REVIEW → is reached as a
+  remote would, a key first (→ to ▶) to end the earlier way back's hold, then
+  focus, and is still focused five frames on before OK. With no key, the hold
+  took the band back from it within a frame, and OK sometimes opened the
+  card's series instead; with the key taken out, the five-frame check is red
+  5 of 5.
 - `tests/tv-library-top.e2e.ts`: the pinned rows never covering the first
   row's focus ring (`reveal()`'s bar step), and one BACK from deep in the
   grid landing on the first CONTINUE card at the top and staying there, every
@@ -862,7 +895,13 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   enough for the outline to draw LOADING beside them; ← from the first
   collection's tab reaching ALL; and a focused tile while the grid becomes an
   outline: a KIND filter chosen under it gives the mark back, and one that
-  takes the tile away leaves the mark on its cell.
+  takes the tile away leaves the mark on its cell. And the climb's other half:
+  on a page scrolled 40 px (past `SCROLL_SLACK`, short of the top bar's foot)
+  with the pad put on a first-row tile by script, the first CONTINUE card's ▶
+  whole, uncovered at its four corners and in no sticky or fixed box, and the
+  KIND band's chosen cell in full view, BACK answering false with focus and
+  scroll unmoved (red with the climb taking every scrolled page as below its
+  top, whatever the start's box).
 - `tests/tv-reader.e2e.ts`: the reader's chrome as a focus row: OK brings it
   with focus on the scrubber, ↓ reaches READING, and the mode changes by keys
   alone.

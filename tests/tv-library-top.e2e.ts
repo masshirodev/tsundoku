@@ -442,6 +442,83 @@ test('BACK pressed while ↓ past the last row still scrolls lands at the top an
 	expect([...new Set(frames)], 'scrollY over 2 s after BACK').toEqual([0]);
 });
 
+/**
+ * The climb's other half: a start out of any pinned bar counts as the top
+ * whenever it is in full view, the page scrolled or not. Focus is put on a
+ * first-row tile by script, with no scroll, because a key into the grid
+ * scrolls far enough to put the first CONTINUE card under the pinned bar; the
+ * page is then scrolled a little, past the pixel of slack and short of the
+ * top bar's foot.
+ */
+test('on a page scrolled a little, with its start whole and in no pinned bar, BACK from a tile is left to the app at once', async ({
+	page
+}) => {
+	const N = 40;
+	await page.goto('/?sort=title');
+	const tile = page.locator('.grid[data-back-climb] .tile button.open').first();
+	await expect(tile).toBeVisible();
+	await tile.evaluate((el) => el.focus({ preventScroll: true }));
+	await page.evaluate((y) => window.scrollTo({ top: y, behavior: 'instant' }), N);
+
+	const premise = await page.evaluate(() => {
+		const inView = (el: Element) => {
+			const r = el.getBoundingClientRect();
+			return (
+				r.width > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth
+			);
+		};
+		// Nothing drawn over it: each corner, a pixel in, hits the element itself.
+		const uncovered = (el: Element) => {
+			const r = el.getBoundingClientRect();
+			return [
+				[r.left + 1, r.top + 1],
+				[r.right - 1, r.top + 1],
+				[r.left + 1, r.bottom - 1],
+				[r.right - 1, r.bottom - 1]
+			].every(([x, y]) => {
+				const hit = document.elementFromPoint(x, y);
+				return !!hit && el.contains(hit);
+			});
+		};
+		const pinned = (el: Element) => {
+			for (let n: Element | null = el; n && n !== document.body; n = n.parentElement) {
+				const p = getComputedStyle(n).position;
+				if (p === 'sticky' || p === 'fixed') return true;
+			}
+			return false;
+		};
+		// The climb's start: the first declared start on screen.
+		const start = [...document.querySelectorAll('[data-focus-start]')].find(
+			(el) => el.getBoundingClientRect().width > 0 && inView(el)
+		);
+		const chosen = document.querySelector('.kinds .kc.on');
+		return {
+			scrollY: window.scrollY,
+			startInContinue: !!start?.closest('.cont'),
+			startInView: !!start && inView(start),
+			startUncovered: !!start && uncovered(start),
+			startPinned: !!start && pinned(start),
+			focusOnTile: !!document.activeElement?.closest('.grid[data-back-climb] .tile'),
+			chosenInFullView: !!chosen && inView(chosen) && uncovered(chosen)
+		};
+	});
+	expect(premise).toEqual({
+		scrollY: N,
+		startInContinue: true,
+		startInView: true,
+		startUncovered: true,
+		startPinned: false,
+		focusOnTile: true,
+		// So the grid's own climb to it falls through to the start.
+		chosenInFullView: true
+	});
+
+	const before = await page.evaluateHandle(() => document.activeElement);
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
+	expect(await page.evaluate((t) => document.activeElement === t, before)).toBe(true);
+	expect(await page.evaluate(() => window.scrollY)).toBe(N);
+});
+
 /** `scrollY` at every frame for `ms`, read in the page so no sample is missed between round trips. */
 const stillFor = (page: Page, ms: number) =>
 	page.evaluate(
@@ -527,8 +604,18 @@ test('left by a key from something with no focus id, BACK does not bring back a 
 	await page.waitForURL((u) => u.pathname === '/');
 	await expect(band).toBeFocused();
 	// Then left by OK on SERIES TO LINK's REVIEW →, which has no id to remember.
+	// The way back holds the band for a while (restoreFocus), and a remote's
+	// first key ends that hold; a script's focus is no key, so the hold took
+	// the band back from REVIEW → within a frame, and OK opened the card's
+	// series instead. A remote reaches REVIEW → by keys: one key first (→ to
+	// ▶, the card's other stop), as a person's would be.
+	await page.keyboard.press('ArrowRight');
+	await expect(page.locator('.cont > .row').first().locator('button.go')).toBeFocused();
 	const review = page.getByRole('link', { name: 'Review the series to link' });
 	await review.focus();
+	// A few frames on, nothing has taken it back.
+	for (let i = 0; i < 5; i++) await page.evaluate(() => new Promise(requestAnimationFrame));
+	expect(await review.evaluate((el) => el === document.activeElement)).toBe(true);
 	await page.keyboard.press('Enter');
 	await page.waitForURL((u) => u.pathname === '/links');
 	await page.goBack();

@@ -94,6 +94,71 @@ test('a candidate opens the comparison, and BACK climbs before it leaves', async
 	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
 });
 
+/** Whether the focused element matches `selector`. */
+const focusedIs = (page: import('@playwright/test').Page, selector: string) =>
+	page.evaluate((s) => !!document.activeElement?.matches(s), selector);
+
+/** The comparison of MOVE's first candidate, as a remote opens it. */
+async function openComparison(page: import('@playwright/test').Page): Promise<void> {
+	await openMove(page);
+	const candidate = page.locator('a.cand').first();
+	await expect(candidate).toBeVisible();
+	await candidate.focus();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(/to=/);
+	await expect(page.locator('form.confirm button.go')).toBeVisible();
+}
+
+test('↑ back to ← in the bar that stays, on a scrolled comparison: BACK takes the page to its top before it leaves', async ({
+	page
+}) => {
+	await openComparison(page);
+	// Down the comparison to its MOVE bar by keys, as a remote walks it: the
+	// first ↓ takes the page's start, the top bar's ←, and the rest scroll.
+	for (let i = 0; i < 12 && !(await focusedIs(page, 'form.confirm button.go')); i++) {
+		await page.keyboard.press('ArrowDown');
+	}
+	expect(await focusedIs(page, 'form.confirm button.go')).toBe(true);
+	// And up to ←, which never left the screen, so the page is not scrolled back for it.
+	for (let i = 0; i < 12 && !(await focusedIs(page, 'header.bar a.back')); i++) {
+		await page.keyboard.press('ArrowUp');
+	}
+	expect(await focusedIs(page, 'header.bar a.back')).toBe(true);
+	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1);
+
+	// The pad is already on the start, but the screen is not at its top: BACK
+	// takes the page there and keeps the press.
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(true);
+	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	expect(await focusedIs(page, 'header.bar a.back')).toBe(true);
+	// Now at the top, the next BACK is the app's.
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
+});
+
+test('a page left within a pixel of its top is at its top: BACK from under ← is left to the app at once', async ({
+	page
+}) => {
+	await openComparison(page);
+	await page.keyboard.press('ArrowDown'); // the page's start, the top bar's ←
+	expect(await focusedIs(page, 'header.bar a.back')).toBe(true);
+	await page.keyboard.press('ArrowDown'); // the next stop down, which scrolls the page to it
+	expect(await focusedIs(page, 'header.bar a.back')).toBe(false);
+	const stop = await page.evaluateHandle(() => document.activeElement);
+
+	// Back to a fraction of a pixel from the top, where reveal's rect-delta
+	// scrolls can leave a page (a TV's WebView runs at twice the scale). This
+	// Chromium reads 0.5 back as 1, which is still within the slack ↑'s own
+	// test for the top allows (`SCROLL_SLACK`).
+	await page.evaluate(() => window.scrollTo({ top: 0.5, behavior: 'instant' }));
+	const y = await page.evaluate(() => window.scrollY);
+	expect(y).toBeGreaterThan(0);
+	expect(y).toBeLessThanOrEqual(1);
+
+	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
+	expect(await page.evaluate((s) => document.activeElement === s, stop)).toBe(true);
+	expect(await page.evaluate(() => window.scrollY)).toBe(y);
+});
+
 test('at the top of MOVE, with ← in full view in its bar, BACK is left to the app at once', async ({
 	page
 }) => {

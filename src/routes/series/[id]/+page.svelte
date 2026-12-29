@@ -2461,7 +2461,7 @@
 		}
 		.body {
 			flex-direction: row;
-			height: calc(100dvh - var(--header-h) - var(--banner-h, 0px));
+			height: calc(100dvh - var(--header-h) - var(--banner-h, 0px) - var(--bands-h, 0px));
 			flex: none;
 		}
 		.panel-col {
@@ -2473,7 +2473,7 @@
 		.list-col {
 			flex: 1;
 			overflow-y: auto;
-			--rail-h: calc(100dvh - var(--header-h) - var(--banner-h, 0px) - 52px);
+			--rail-h: calc(100dvh - var(--header-h) - var(--banner-h, 0px) - var(--bands-h, 0px) - 52px);
 		}
 	}
 
@@ -2615,7 +2615,9 @@
 		 */
 		.body {
 			flex-direction: row;
-			height: calc(100dvh - var(--header-h) - var(--safe-y) - var(--banner-h, 0px));
+			height: calc(
+				100dvh - var(--header-h) - var(--safe-y) - var(--banner-h, 0px) - var(--bands-h, 0px)
+			);
 			flex: none;
 			gap: 32px;
 			padding: 0 var(--pad);
@@ -2632,7 +2634,10 @@
 			/* Under the list's 36px head, and inside its hairline border (1px above
 			   and below, the TV's own): with the border counted the list was 2px
 			   taller than the column, and a short list's last ↓ scrolled 2px. */
-			--rail-h: calc(100dvh - var(--header-h) - var(--safe-y) - var(--banner-h, 0px) - 36px - 2px);
+			--rail-h: calc(
+				100dvh - var(--header-h) - var(--safe-y) - var(--banner-h, 0px) - var(--bands-h, 0px) -
+					36px - 2px
+			);
 		}
 		/* No room for the stack here: a TV has no pointer for the band to take,
 		   and its two columns let the band cover the list's last rows by design,

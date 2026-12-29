@@ -315,11 +315,19 @@ half.
   given to the app at once, which takes its history step or asks for the
   second press. A start in a bar that stays on screen (MOVE's top bar, whose ←
   is its start) is in sight from anywhere on the page, so it counts as the top
-  only with the page scrolled to the top: from the bottom of MOVE's comparison
-  BACK climbs to ← and the page's top, then leaves. The pinned KIND band's
-  chosen cell is always in sight, so on a scrolled library BACK goes straight to
-  the first CONTINUE card and the page's top; with the top in full view it goes
-  straight to the toast that asks for the second press. `BrowserBack`/`GoBack`
+  only with the page scrolled to the top (to within a pixel, `SCROLL_SLACK`, as
+  ↑'s own test for the top allows): from the bottom of MOVE's comparison
+  BACK climbs to ← and the page's top, then leaves. ↑ reaches ← without moving
+  the page, so the pad can already be on it with the comparison scrolled: BACK
+  then takes the page to its top and keeps the press, and the next BACK
+  leaves. The pinned KIND band's chosen cell is always in sight, so on a
+  scrolled library BACK goes straight to the first CONTINUE card and the page's
+  top; with the top in full view it goes straight to the toast that asks for
+  the second press. On the series screen a walk down the list scrolls the
+  list, not the page, a top band up or not (the screen's height subtracts the
+  bands' measured `--bands-h` beside reveal's `--banner-h`), so BACK from the
+  list, with the panel's ▶ CONTINUE in full view, is the app's at once
+  (`tests/tv-series.e2e.ts`, under incognito's band). `BrowserBack`/`GoBack`
   then take the history step themselves. **Escape does not itself leave a
   screen**: at the top `back()` returns false, and Escape is left to the
   browser, since it is also the way out of a filter panel, a lightbox and a
@@ -331,7 +339,9 @@ half.
   goes back natively only when it returns `false`. It is truthy whenever the
   page did something — closed a sheet, climbed a screen — and `false` only
   when there was nothing left to take. `tests/tv-keys.e2e.ts` and
-  `tests/tv-move.e2e.ts` pin both halves.
+  `tests/tv-move.e2e.ts` pin both halves, and `tests/tv-library-top.e2e.ts`
+  pins that a scrolled page whose start is whole and in no pinned bar answers
+  false at once.
 - **Focus stays in sight under pinned bars.** `reveal` scrolls the focused
   thing on screen, then out from under whatever sticky or fixed bars cover it
   (found with `elementFromPoint` at its edges, stacked bars included: the
