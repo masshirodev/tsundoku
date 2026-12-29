@@ -682,7 +682,7 @@ test('a kept screen whose files no cache holds is never the answer, and an updat
 			if (new URL(k.url).pathname !== path) continue;
 			const res = (await cache.match(k))!;
 			const html = (await res.text()).replace(
-				/entry\/start\.[\w-]+\.js/,
+				/entry\/start\.[\w-]+\.js/g,
 				'entry/start.Gone0000.js'
 			);
 			await cache.put(k, new Response(html, { headers: res.headers }));

@@ -25,17 +25,20 @@ import { shellName } from '../src/lib/web/builds';
  * are that build's own; build B's are invented.
  */
 
-type Build = { start: string; app: string; css: string[] };
+/** A build's entries and stylesheets, and the chunks its pages preload besides the entries. */
+type Build = { start: string; app: string; css: string[]; preloads: string[] };
 
 const A: Build = {
 	start: 'entry/start.CJRp4PsR.js',
 	app: 'entry/app.Br-UlLbz.js',
-	css: ['assets/0.DjLXoR9U.css', 'assets/4.N3hFJ8-f.css']
+	css: ['assets/0.DjLXoR9U.css', 'assets/4.N3hFJ8-f.css'],
+	preloads: ['chunks/Dw3kR1aa.js', 'chunks/messages.Bq0Lm2xp.js', 'nodes/4.Hs7c2Qe1.js']
 };
 const B: Build = {
 	start: 'entry/start.Dq7nW2xe.js',
 	app: 'entry/app.K3vT9pLs.js',
-	css: ['assets/0.Pw4cR8sz.css', 'assets/4.N3hFJ8-f.css']
+	css: ['assets/0.Pw4cR8sz.css', 'assets/4.N3hFJ8-f.css'],
+	preloads: ['chunks/Kq2mV8tn.js', 'chunks/messages.Hc4xP0re.js', 'nodes/4.Zr5wL1po.js']
 };
 
 /** A page of `build`, as `vite preview` serves it from `dir` (`.` or `..`). */
@@ -88,7 +91,23 @@ const page = (build: Build, dir: string, title = 'An Invented Series') => `<!doc
 const files = (build: Build) =>
 	[...build.css, build.start, build.app].map((f) => `/_app/immutable/${f}`);
 
-/** A shell cache holding exactly these paths (a whole build, in the worker). */
+/** The chunks a page of `build` preloads besides its entries, as paths. */
+const chunks = (build: Build) => build.preloads.map((f) => `/_app/immutable/${f}`);
+
+/**
+ * A page of `build` with its modulepreload tags, as src/hooks.server.ts'
+ * `modulepreloadTags` writes them: one per line before `</head>`, the entries
+ * again and every chunk they import.
+ */
+const preloaded = (build: Build, dir: string) =>
+	page(build, dir).replace(
+		'</head>',
+		`${[build.start, build.app, ...build.preloads]
+			.map((f) => `<link rel="modulepreload" href="${dir}/_app/immutable/${f}">`)
+			.join('\n\t\t')}\n\t</head>`
+	);
+
+/** A shell cache holding exactly these paths: a whole build, or the batches a cut install added. */
 const shell = (build: string, paths: string[]): Shell => {
 	const has = new Set(paths);
 	return { name: shellName(build), has: (p) => has.has(p) };
@@ -157,6 +176,11 @@ describe('the files a kept document needs', () => {
 		]);
 	});
 
+	it('reads the modulepreload tags the hook moves into the head: the entries, the stylesheets and every preloaded chunk', () => {
+		const named = namedChunks(preloaded(A, '.'), HOME);
+		expect(named.sort()).toEqual([...files(A), ...chunks(A)].sort());
+	});
+
 	it('tells a build’s shell from the other caches', () => {
 		expect(isShell(shellName('A'))).toBe(true);
 		expect(isShell('tsundoku-screens')).toBe(false);
@@ -168,6 +192,31 @@ describe('the files a kept document needs', () => {
 		expect(isDocument('text/html; charset=utf-8')).toBe(true);
 		expect(isDocument('application/json')).toBe(false);
 		expect(isDocument(null)).toBe(false);
+	});
+});
+
+describe('build B’s install cut part-way, its page kept while A’s worker is in charge', () => {
+	// The worker fills B's shell a hundred files at a time (`precache` in
+	// src/service-worker.ts) and keeps what it added when the install fails,
+	// and A's worker kept B's page when the server answered with it.
+	const shellA = shell('A', [...files(A), ...chunks(A)]);
+	const partB = shell('B', files(B));
+	const has = (shells: Shell[]) => (p: string) => shells.some((s) => s.has(p));
+
+	it('a shell holding the entries and stylesheets but not one preloaded chunk does not serve the copy', () => {
+		const named = namedChunks(preloaded(B, '.'), SEARCH);
+		expect(named).toEqual(expect.arrayContaining(chunks(B)));
+		expect(servable(named, has([shellA, partB]))).toBe(false);
+		// Once the install finishes, it does.
+		const wholeB = shell('B', [...files(B), ...chunks(B)]);
+		expect(servable(named, has([shellA, wholeB]))).toBe(true);
+	});
+
+	it('the answer goes past it to an older copy that runs, or to nothing (the 503)', () => {
+		const copyB = { document: true, chunks: namedChunks(preloaded(B, '.'), SEARCH) };
+		const libraryA = { document: true, chunks: namedChunks(preloaded(A, '.'), SEARCH) };
+		expect(pickKept([copyB, libraryA], has([shellA, partB]))).toEqual({ pick: 1, refused: [0] });
+		expect(pickKept([copyB], has([shellA, partB]))).toEqual({ pick: null, refused: [0] });
 	});
 });
 

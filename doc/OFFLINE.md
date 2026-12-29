@@ -282,9 +282,10 @@ hidden title, even when reveal was on the last time the library loaded.
 A kept screen, and a chapter's reader page in `tsundoku-entries`, are HTML
 naming the files of the build that drew them: its stylesheets and SvelteKit's
 `start` and `app` entries, which the page's inline boot imports (the rest of
-the build is named in the `Link` header and in those entries' own imports).
-After an update the server no longer has them. Served then, such a copy draws,
-its scripts 404, and SvelteKit's client stands on its bare
+the build is named in the page's `<link rel="modulepreload">` tags, which
+`src/hooks.server.ts` moves out of the `Link` header, and in those entries'
+own imports). After an update the server no longer has them. Served then,
+such a copy draws, its scripts 404, and SvelteKit's client stands on its bare
 `500 | Internal Error`: seen after 2026.12.14, when a navigation's request
 failed and the worker answered with a screen kept by the build before
 (c1386). So (`src/lib/cache/kept-shells.ts`):
@@ -292,11 +293,16 @@ failed and the worker answered with a screen kept by the build before
 - **Which build a copy needs is read from the copy**, not stamped on it: a
   stamp would miss every copy already on a device. The names are
   content-hashed, so any cache holding them runs the page, whatever build
-  wrote it, and a shell is a whole build, kept at once. The boot's imports
-  are read only in the double quotes SvelteKit writes: the screen's data in
-  the boot escapes a double quote but not a single one, so a title or a
-  description saying `import('./_app/immutable/…')` names no file, and its
-  screen is not refused offline for it.
+  wrote it. Every file the page names is asked for, its modulepreload tags
+  too, not only the entries: a shell is filled a hundred files at a time
+  (`precache`), and an install cut part-way leaves the batches it added in
+  a shell the worker still asks, so a shell may hold a page's entries and
+  not a chunk they import. Answered then, the page would draw and stand on
+  the bare 500 once that import failed. The boot's imports are read only in
+  the double quotes SvelteKit writes: the screen's data in the boot escapes
+  a double quote but not a single one, so a title or a description saying
+  `import('./_app/immutable/…')` names no file, and its screen is not refused
+  offline for it.
 - **A copy is answered only when its files are at hand.** When the network
   fails, each kept document in the caches the request falls back to, then the
   library's copy, is checked in turn: one whose files are in no shell is
@@ -1117,8 +1123,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   and again after a pass cut short.
 - `tests/service-worker-builds.spec.ts`: the rules of a screen kept under an
   older build (`kept-shells.ts`), on pages taken from a real build: the files
-  a page names, read past a title that looks like one; a copy passed over
-  for the library's, or for the 503; which shells an update keeps, and which
+  a page names, read past a title that looks like one, its modulepreload
+  tags included; a copy passed over for the library's, or for the 503, and
+  so is one whose shell an install cut part-way left holding its entries
+  but not its preloaded chunks; which shells an update keeps, and which
   copies it deletes.
 - `tests/offline-flow.e2e.ts`: the production service worker end to end. It
   caches ahead, reads the next chapter with the network cut, queues the
@@ -1134,7 +1142,8 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   workstation will not give again is let go, its pages and marker kept. A
   first keep cut off at a page leaves no reader page or data for the worker
   to serve offline, while the chapter after it is kept whole. A kept screen rewritten to
-  name a `start` no cache has is not the answer offline (the 503 under
+  name a `start` no cache has (every mention of it, its boot's import as well
+  as its head's modulepreload tag) is not the answer offline (the 503 under
   `/series/<id>`; the library's copy at `/search`, which runs), and the worker
   installed again keeps the old shell a kept screen names, drops the one
   nothing names, answers the kept one's file offline, and deletes the screen
