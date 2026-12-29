@@ -1224,19 +1224,31 @@ export const actions: Actions = {
 		return { ok: true };
 	},
 
+	/**
+	 * A book's rating and FAV match the book by this series: one moved to
+	 * another series since (a sheet left open, a save that waited on the
+	 * device), deleted, or not named at all changes no row, and is refused as
+	 * `?/bookTag` refuses it, so the outbox tells it and the sheet's screen
+	 * says it, instead of a 200 for a save that went nowhere. A 400, not a
+	 * 404: the series is there (`target` answers 404 when it is not), and a
+	 * failure 404 reads as the series gone (`answeredGone`). The same value
+	 * sent again still matches its row, so a resend is stored as before.
+	 */
 	bookRate: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const form = await request.formData();
 		const rating = parseRating(form.get('rating'));
 		if (rating === undefined) return fail(400, { message: m.library_rating_range() });
-		setBookRating(s.id, Number(form.get('entry')), rating);
+		if (setBookRating(s.id, Number(form.get('entry')), rating) === 0)
+			return fail(400, { message: m.series_page_book_not_here() });
 		return { ok: true };
 	},
 
 	bookFavourite: async ({ request, params, cookies }) => {
 		const s = target(params, cookies);
 		const form = await request.formData();
-		setBookFavourite(s.id, Number(form.get('entry')), form.get('on') === '1');
+		if (setBookFavourite(s.id, Number(form.get('entry')), form.get('on') === '1') === 0)
+			return fail(400, { message: m.series_page_book_not_here() });
 		return { ok: true };
 	},
 

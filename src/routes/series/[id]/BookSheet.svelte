@@ -9,12 +9,13 @@
 	import { booksOf, entryProgress, type SeriesEntry, type SeriesPage } from '$lib/library/series';
 	import { readHref } from '$lib/library/links';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
+	import { num, upper } from '$lib/i18n/format';
 	import { kindName } from '$lib/i18n/kinds';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { navigating, page as app } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { formFields, formSave, saveKeys, saves, stillShown } from '$lib/saves.svelte';
+	import { refreshUnlessLeaving } from '$lib/refresh';
 
 	/**
 	 * A book's sheet inside a series of books: the library's sheet scoped to
@@ -60,6 +61,30 @@
 		if (!book) moving = false;
 	});
 
+	/**
+	 * The server's refusal of this book's rating or FAV, said in the sheet under
+	 * the row that was tapped. The series screen's band says it too, but at the
+	 * top of the page, under the sheet's scrim, out of the reader's sight. Taken
+	 * back at the next tap, and when the sheet shows another book or closes.
+	 */
+	let refused = $state('');
+	const shownId = $derived(book?.id ?? null);
+	$effect(() => {
+		void shownId;
+		refused = '';
+	});
+
+	/**
+	 * A refusal answered with no re-read (`update` reads the page again only on
+	 * success), so the book that moved away is still in Books: read it once the
+	 * sheet is closed, never while its line is up.
+	 */
+	function closing() {
+		const stale = refused !== '';
+		onclose();
+		if (stale) void refreshUnlessLeaving();
+	}
+
 	const ratingKey = $derived(book ? saveKeys.bookRating(series.id, book.id) : '');
 	const favKey = $derived(book ? saveKeys.bookFav(series.id, book.id) : '');
 	const ratingWaiting = $derived(saves.waitingValue(ratingKey));
@@ -73,11 +98,15 @@
 	 * settled before `update`, which would put the error page up for a POST
 	 * nobody answered: one that waits on the device skips it, and the sheet
 	 * draws the waiting value. Who may leave it waiting is taken at the press.
+	 * A refusal with words of its own is said in the sheet, if it still shows
+	 * the book pressed.
 	 */
 	const saving =
 		(key: (series: number, entry: number) => string, action: string): SubmitFunction =>
 		({ formData, controller }) => {
 			if (!book) return;
+			refused = '';
+			const pressed = book.id;
 			const fields = formFields(formData);
 			const url = `${resolve('/series/[id]', { id: String(series.id) })}?/${action}`;
 			const facts = {
@@ -91,6 +120,10 @@
 				if ((await settle(result, url, fields, facts)) === 'queued') return;
 				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
 				if (!shown()) return;
+				const said = result.type === 'failure' ? result.data?.message : undefined;
+				if (typeof said === 'string' && book?.id === pressed) {
+					refused = `${upper(said)} · ${m.refused_nothing()}`;
+				}
 				await update();
 			};
 		};
@@ -104,7 +137,7 @@
 	};
 </script>
 
-<Sheet open={book !== null} {onclose} label={book?.title ?? m.series_book_label()}>
+<Sheet open={book !== null} onclose={closing} label={book?.title ?? m.series_book_label()}>
 	{#if book}
 		<div class="head">
 			<Cover hue={hueFor(book.title || series.title)} width={96} height={139} />
@@ -158,6 +191,9 @@
 				</button>
 			</form>
 		</div>
+		{#if refused}
+			<div class="msg" aria-live="polite">{refused}</div>
+		{/if}
 
 		<div class="series-row">
 			<div class="label">{m.series_book_series()}</div>
@@ -258,6 +294,12 @@
 		align-items: stretch;
 		height: 64px;
 		border-bottom: var(--hairline);
+	}
+	.msg {
+		padding: 8px var(--pad);
+		border-bottom: var(--hairline);
+		font: var(--type-meta);
+		color: var(--text-2);
 	}
 	.rate-form {
 		flex: 1;

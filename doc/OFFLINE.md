@@ -579,7 +579,16 @@ repeat with what it already made**, or sets a value rather than adding one.
 So these never wait, on purpose, and keep their failure offline:
 
 - **UNHIDE**, anywhere (the series screen, EndPage, the bulk bar): the series
-  is hidden until it answers, and a hidden series leaves nothing.
+  is hidden until it answers, and a hidden series leaves nothing. The bulk
+  bar's UNHIDE nobody answered, the plain cell and a Work's `?/showAll`
+  alike, says so over the bar, **NOT SHOWN · THE WORKSTATION DID NOT ANSWER
+  · TRY AGAIN**, with SELECT still on, rather than letting its host `update`
+  into SvelteKit's error page; so does the bar's RATE, FAV or plain HIDE
+  that could not wait (reveal, incognito), with `lostWords`' **NOT SAVED ·
+  THE WORKSTATION DID NOT ANSWER** (`waitThenSubmit` in
+  `src/routes/search/SelectionBar.svelte`, for the library and `/search`
+  alike). The next press clears the line, so its own answer is the one
+  read.
 - **+ NEW SHELF**, at each of its doors (the series screen's EDIT sheet,
   opened from its band or its own + NEW SHELF; the library's sheet; the
   library's NEW SHELF sheet and BROWSE's ADDED band, `?/newShelf` and
@@ -782,8 +791,13 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   selection. Neither screen is read again then: with nobody answering, that
   read would put SvelteKit's error page up.
 - **Refused** (404 or 410: the series deleted, or hidden since; any other
-  4xx): one band says how many, with no title, **1 CHANGE NOT SAVED · THE
-  SERIES IS GONE OR HIDDEN**, and its OK forgets them. The screen is read
+  4xx): a band says how many, with no title, and its OK forgets them. There
+  is one band per kind of key, each in words true of what its keys name, and
+  one rule decides a key's band for the count and the OK alike
+  (`refusedBand`, `src/lib/saves.svelte.ts`), so each OK forgets only what
+  its own band told: a series' save is told as **1 CHANGE NOT SAVED · THE
+  SERIES IS GONE OR HIDDEN**, a Work's RATING or FAV, a book's and a setting
+  on bands of their own (below). The screen is read
   again, so the value is the workstation's. The readers draw no band: a
   refusal of a save made in one is counted on the device and told by the band
   on the next screen out of the reader. **The library's actions refuse a
@@ -804,13 +818,24 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   SvelteKit's error page). **HIDE ALL n on the series screen posts the
   Work's moment of making**, so one that waited and meets a Work made again
   since answers `fail(400, { stale })`: it is refused and told, since hiding
-  whatever Work holds the series now is not what was pressed. **The Work
+  whatever Work holds the series now is not what was pressed. Its key is the
+  series' own (`hide:<series>`), so it is told on the series' band. **The Work
   screen's RATING and FAV post it too**, and the workstation checks again
   that the parts agree: one waiting behind a part's own rating or FAV, which
   the outbox sends first (oldest first), finds them differing and is refused
   (`WorkError`, a 400), and one for a Work made again since is refused as
-  stale; each is told once, and the part's value is kept
-  ([`WORKS.md`](WORKS.md), "A Work's rating and FAV"). A refused **setting** is not about
+  stale, as is one for a Work ended since, or hidden since while reveal is
+  off (`idOf`). Each is told once, on the Work's own band (its keys are
+  `work-rating:` and `work-fav:`), **1 CHANGE NOT SAVED · THE WORK ENDED,
+  WAS HIDDEN OR CHANGED**, whose OK forgets only the Work's, and the part's
+  value is kept ([`WORKS.md`](WORKS.md), "A Work's rating and FAV"). **A
+  book's rating, FAV or TAG** (`book-rating:`, `book-fav:`, `book-tag:`) is
+  refused for its series gone or hidden since (the series' 404), or for the
+  book deleted or moved to another series since (`?/bookRate`,
+  `?/bookFavourite` and `?/bookTag` answer a 400 for a book that is not the
+  series'), and told on the book's own band, **1 CHANGE NOT SAVED · THE BOOK
+  IS GONE, HIDDEN OR MOVED**, whose OK forgets only the books'
+  ([`BOOKS.md`](BOOKS.md)). A refused **setting** is not about
   a series (a value the workstation won't take, a device gone), so it is
   counted apart and told on a band of its own, **1 SETTING NOT SAVED · THE
   WORKSTATION REFUSED IT**, whose OK forgets only the settings.
@@ -1132,7 +1157,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   half way, takes back the ones put); the key builders; the waiting values
   each screen draws (`shelvesShown`, `waits`, the series a waiting HIDE takes
   off and the Work tile a TAKE OUT leaves); `formSaves` and `saveActions`; and
-  a refused setting counted and forgotten apart from the rest. An enhanced
+  a refused setting, a refused Work's RATING and FAV, and a refused book's
+  rating, FAV and TAG, each counted on a band of its own and forgotten apart
+  from the rest, with each band's words
+  (`refusedBand`, `refusedWords`) in English and Portuguese. An enhanced
   form's time limit: `formSave`, `formSaveOrUndo` (both branches) and
   `formSaves` leave enhance's controller alone until `ANSWER_MS` and abort it
   then with a `TimeoutError`, an answer before it clears it, and none is
@@ -1144,7 +1172,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   and plain HIDE the same, against `?/bulk`; a Work's rating sent after its
   part's, refused, and one for a Work made again, refused as stale; the four
   tag actions sent twice, and a book's tag refused for a book not the
-  series'; and the library's saves for a series gone: each saving action
+  series'; a book's rating and its FAV, each the same value sent twice and
+  stored both times, then refused for the book moved to another series of
+  books since, THAT BOOK IS NOT IN THIS SERIES, with nothing written; and the
+  library's saves for a series gone: each saving action
   answers 404 for a series deleted since and writes nothing, a press over
   several saves the ones still there, RATING and FAV refuse a series hidden
   since with reveal off and take it with reveal on, a HIDE and a shelf for a
@@ -1195,12 +1226,22 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   library's NEW SHELF sheet) leaving nothing waiting and making no shelf.
   The readers' rating and FAV (offline, a lost POST replaced by a second
   tab's, a closed app, a refusal told on the next screen out, incognito); a
-  book rated on its sheet and then in the reader, one item; the Work
-  screen's RATING refused as stale, and off for a page that cannot see every
-  part; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
+  book rated on its sheet and then in the reader, one item; a book's rating
+  that waited while the book moved to another series, refused when sent and
+  told once on the book's own band, never the series'; a rating and a FAV
+  tapped on a book's sheet left open while the book moved, refused and said
+  in the sheet, in sight, under its rating and FAV row, the line gone at the
+  next tap and never drawn in another book's sheet, and the book gone from
+  Books once the sheet closes, with no error page and nothing written; the Work
+  screen's RATING refused as stale and told once on the Work's own band,
+  never the series', and off for a page that cannot see every part; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
   taken off sending nothing, a book's TAG put back leaving nothing; and the
   bulk bar's RATE and FAV over two, its plain HIDE over two, and its UNHIDE
-  leaving nothing; a rating from the library's sheet that waited for a series
+  with nobody answering leaving nothing and saying NOT SHOWN over the bar,
+  with no error page and SELECT still on, then shown and SELECT ended once
+  answered; the next press's own refusal drawn in that line's place; a
+  Work's UNHIDE (`?/showAll`) the same; and its FAV that cannot wait (reveal
+  on) saying NOT SAVED there, with no error page; a rating from the library's sheet that waited for a series
   deleted since, refused when sent and told; and the sheet's and the bar's
   RATE for a series deleted in another tab, answered 404 with no error page.
   `tests/library-flow.e2e.ts` ("a tile tap while the workstation is out waits
@@ -1222,15 +1263,7 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   their failure by design. What is left:
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
     kept, so offline it does not open, and what it would save is moot there.
-    Its saves wait when the workstation stops answering while it is open;
-  - `?/bookRate` and `?/bookFavourite` answer a book moved to another series
-    since with 200, so a save for it is never told ([`BOOKS.md`](BOOKS.md));
-  - a Work's refusal is told on the series' band, **THE SERIES IS GONE OR
-    HIDDEN**: the refused count has no words of its own for a Work whose
-    parts disagree or that was made again;
-  - the bulk bar's **UNHIDE** with nobody answering keeps its failure as
-    SvelteKit's error page, as it always did: it is not settled before
-    `update`, since it never waits.
+    Its saves wait when the workstation stops answering while it is open.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are

@@ -1,24 +1,17 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { refusedIt, saveNoAnswer } from '$lib/web/words';
-	import { saves, type FailedSave } from '$lib/saves.svelte';
+	import { saveNoAnswer } from '$lib/web/words';
+	import { REFUSED_BANDS, refusedWords, saves, type FailedSave } from '$lib/saves.svelte';
 	import { m } from '$lib/paraglide/messages';
-	import { num } from '$lib/i18n/format';
 
 	/**
 	 * Writes that didn't go through (Loading States 1o), pinned to the bottom,
 	 * one band each: this tab's failures and every save waiting on the device
-	 * (`saves.bands`), and one band for the waiting saves the workstation
-	 * refused since (doc/OFFLINE.md, "Saves on it"), with the settings it
-	 * refused on a band of their own.
+	 * (`saves.bands`), and the waiting saves the workstation refused since
+	 * (doc/OFFLINE.md, "Saves on it"), one band per kind of key, each in words
+	 * true of its own (`refusedBand`): a series', a Work's, a book's, a setting's.
 	 */
-
-	/**
-	 * A refused setting's band: its count, and the reason in `words.ts`' own
-	 * (`refusedIt`, which names the workstation on a computer).
-	 */
-	const settingsRefused = (n: number) =>
-		m.save_settings_refused({ count: n, n: num(n), reason: refusedIt(editionHere()) });
+	const anyRefused = $derived(REFUSED_BANDS.some((b) => saves.refused[b] > 0));
 
 	let stack = $state<HTMLDivElement | null>(null);
 	/** The bands the last draw held: a newest band not among them is a failure just added. */
@@ -67,31 +60,23 @@
 	});
 </script>
 
-{#if saves.bands.length > 0 || saves.refused > 0 || saves.refusedSettings > 0}
+{#if saves.bands.length > 0 || anyRefused}
 	<!-- One band each, stacked in the same shape: the newest sits where a lone band does. -->
 	<div class="stack" bind:this={stack}>
-		{#if saves.refused > 0}
-			<!-- No title: no waiting save holds one. The screen was read again, so it shows what is stored. -->
-			<div class="band" role="alert">
-				<div class="text">
-					<div class="what">{m.save_refused({ count: saves.refused })}</div>
+		{#each REFUSED_BANDS as band (band)}
+			{#if saves.refused[band] > 0}
+				<!-- No title: no waiting save holds one. The screen was read again, so it shows what is stored.
+				     Each OK forgets only what its own band told. -->
+				<div class="band" role="alert">
+					<div class="text">
+						<div class="what">{refusedWords(band, saves.refused[band])}</div>
+					</div>
+					<button type="button" class="retry" onclick={() => saves.forgetRefused(band)}
+						>{m.save_refused_ok()}</button
+					>
 				</div>
-				<button type="button" class="retry" onclick={() => saves.forgetRefused()}
-					>{m.save_refused_ok()}</button
-				>
-			</div>
-		{/if}
-		{#if saves.refusedSettings > 0}
-			<!-- A setting is refused for its own reasons (a value it won't take, a device gone): never the series' words. -->
-			<div class="band" role="alert">
-				<div class="text">
-					<div class="what">{settingsRefused(saves.refusedSettings)}</div>
-				</div>
-				<button type="button" class="retry" onclick={() => saves.forgetRefused(true)}
-					>{m.save_refused_ok()}</button
-				>
-			</div>
-		{/if}
+			{/if}
+		{/each}
 		{#each saves.bands as f (f.key)}
 			<div class="band" role="alert">
 				<div class="text">

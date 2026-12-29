@@ -91,15 +91,34 @@ A book's rating and FAV set with nobody answering wait on the device, keyed by
 the series and the book (`book-rating:<series>:<entry>`,
 `book-fav:<series>:<entry>`), from its sheet and from the readers alike
 ([`SERIES.md`](SERIES.md), "FAV and the rating"; [`OFFLINE.md`](OFFLINE.md),
-"Saves on it"). An item for a book moved to another series since it was put is not refused:
-`?/bookRate` and `?/bookFavourite` write by series and entry, so it answers
-200, goes to no row, and is not told.
+"Saves on it"). `?/bookRate` and `?/bookFavourite` write by series and entry,
+and refuse what changes no row, as `?/bookTag` does: a book moved to another
+series since, a book deleted since, or a post that names no book is a 400,
+THAT BOOK IS NOT IN THIS SERIES, and nothing is written. An item that waited
+for such a book is refused when sent and told once, on the book's own band,
+**1 CHANGE NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED** (its series gone
+or hidden since, the series' own 404, is told there too). A sheet left open
+on a moved book says it in the sheet, on a line right under the rating and
+FAV row, **THAT BOOK IS NOT IN THIS SERIES · NOTHING CHANGED**, in sight while
+the sheet stays open and still draws the stored value. The series screen's
+refusal band says it too, but at the top of the screen, under the sheet's
+scrim. The line goes at the next rating or FAV tap, and when the sheet shows
+another book or closes; a refusal answered after the sheet moved on is told
+on the band alone. A refusal reads nothing again, so the moved book stays in
+Books while its sheet is up; closing a sheet that showed the line reads the
+screen again, and the book leaves Books. The image reader's end page says
+NOT SAVED, and its band on the next screen out is the readers' answered
+failure ([`READER.md`](READER.md)).
+The same value sent again still matches its row, so a save sent twice is
+stored both times.
 
 A book's TAGS wait the same way, one item per tag
-(`book-tag:<series>:<entry>:<tag>`, [`SERIES.md`](SERIES.md)). Unlike the
-rating, `?/bookTag` checks the book is the series': an add for a book moved
-since is refused (a 400) and told once; a removal (`?/bookUntag`) of one
-moved is a 200 that changes nothing.
+(`book-tag:<series>:<entry>:<tag>`, [`SERIES.md`](SERIES.md)). Like the
+rating and FAV, `?/bookTag` checks the book is the series', and says so in
+the TAGS field's own words (`tagMessage`): an add for a book moved since is
+refused (a 400) and, if it waited, told once on the book's band, as the
+rating is; a removal (`?/bookUntag`) of one moved is a 200 that changes
+nothing.
 
 ### Where a book's origin lives
 

@@ -7014,6 +7014,26 @@
 			}
 		}
 	],
+	"save_refused_work": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} MUDANÇA NÃO SALVA · A OBRA ACABOU, FOI OCULTADA OU MUDOU",
+				"countPlural=*": "{count} MUDANÇAS NÃO SALVAS · A OBRA ACABOU, FOI OCULTADA OU MUDOU"
+			}
+		}
+	],
+	"save_refused_book": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} MUDANÇA NÃO SALVA · O LIVRO FOI APAGADO, OCULTADO OU MOVIDO",
+				"countPlural=*": "{count} MUDANÇAS NÃO SALVAS · O LIVRO FOI APAGADO, OCULTADO OU MOVIDO"
+			}
+		}
+	],
 	"save_refused_ok": "OK",
 	"library_importing": "IMPORTANDO · {what}",
 	"library_import_of": "{n} DE {total} SÉRIES",

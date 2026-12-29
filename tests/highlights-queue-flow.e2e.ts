@@ -3263,6 +3263,190 @@ test('a book rated on its sheet with nobody answering, then in the reader, is on
 	}
 });
 
+/**
+ * [book] moved out of its series behind the page's back, into a series of the
+ * case's own: what MOVE TO leaves for the old series' actions, which match a
+ * book by its series. The answer puts it back exactly, then deletes that
+ * series; call it in `finally`.
+ */
+function moveAway(book: number): () => void {
+	const home = sql<{ series: number; position: number }>(
+		'SELECT series_id AS series, position FROM entries WHERE id = ?',
+		book
+	)[0];
+	const away = ownSeries('Where The Book Went');
+	const put = (series: number, position: number) => {
+		const db = new Database(dbPath);
+		try {
+			db.prepare('UPDATE entries SET series_id = ?, position = ? WHERE id = ?').run(
+				series,
+				position,
+				book
+			);
+		} finally {
+			db.close();
+		}
+	};
+	put(away, 1);
+	return () => {
+		put(home.series, home.position);
+		deleteNow(away);
+	};
+}
+
+test('a book’s rating that waited, its book moved to another series before it was sent, is refused and told once on the book’s band', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	// The seed's one series of books sits in a hidden folder, and a hidden series leaves nothing.
+	setRootHidden(id, 0);
+	let putBack = () => {};
+	try {
+		const book = lastEntryOf(id);
+		const was = bookStored(book);
+		const rating = was.rating === 3 ? 4 : 3;
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookRate';
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await page
+			.getByRole('region', { name: 'Books' })
+			.getByRole('button', { name: /Festival Duty/ })
+			.click({ button: 'right' });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		await sheet.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({
+				[`save:book-rating:${id}:${book}`]: { entry: String(book), rating: String(rating) }
+			});
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		putBack = moveAway(book);
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+		});
+		await page.unroute(lose);
+		const told = saveBands(page).filter({ hasText: 'THE BOOK IS GONE, HIDDEN OR MOVED' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED/, {
+			timeout: RETRY_MS * 2
+		});
+		await expect(saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' })).toHaveCount(
+			0
+		);
+		expect(asked).toBe(1);
+		expect(bookStored(book)).toEqual(was);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect(told).toHaveCount(0);
+		await expect.poll(() => queued(page)).toEqual([]);
+		expect(asked).toBe(1);
+		expect(bookStored(book)).toEqual(was);
+	} finally {
+		putBack();
+		setRootHidden(id, 1);
+	}
+});
+
+test('a book’s sheet left open while its book moved to another series: a rating or FAV tap is refused and said in the sheet, in sight, with no error page and nothing written', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	setRootHidden(id, 0);
+	let putBack = () => {};
+	try {
+		const book = lastEntryOf(id);
+		const was = bookStored(book);
+		const rating = was.rating === 3 ? 4 : 3;
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		const books = page.getByRole('region', { name: 'Books' });
+		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		await expect(sheet).toBeVisible();
+		putBack = moveAway(book);
+		const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookRate';
+		const answered = page.waitForResponse((r) => rate(new URL(r.url())));
+		await sheet.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+		// The action's own refusal, in the body: a failure the workstation answered.
+		expect(await (await answered).json()).toMatchObject({ type: 'failure', status: 400 });
+		const band = page.getByRole('status').filter({ hasText: 'THAT BOOK IS NOT IN THIS SERIES' });
+		await expect(band).toBeVisible();
+		await expect(band).toContainText('NOTHING CHANGED');
+		// Drawn at once, with the sheet still open over it; the sheet draws the stored value.
+		await expect(sheet).toBeVisible();
+		await expect(sheet.locator('.lab-top')).toHaveText('RATING');
+		await expect(sheet.getByRole('button', { name: `Rate ${rating} of 10` })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		// Said where the tap was made, and in sight: the screen's band is at the top
+		// of the page, under the sheet's scrim.
+		const said = sheet.getByText('THAT BOOK IS NOT IN THIS SERIES · NOTHING CHANGED');
+		await expect(said).toBeInViewport();
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(bookStored(book)).toEqual(was);
+		// The next tap takes the line back as it goes out. Held, and the sheet
+		// closed and another book's opened before the refusal comes back: it is
+		// said on the screen's band, never in that other book's sheet.
+		const fav = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookFavourite';
+		let release = () => {};
+		const held = new Promise<void>((r) => (release = r));
+		await page.route(fav, async (route) => {
+			await held;
+			await route.continue();
+		});
+		const favAnswered = page.waitForResponse((r) => fav(new URL(r.url())));
+		await sheet.getByRole('button', { name: /^FAV/ }).click();
+		await expect(said).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		const other = page.getByRole('dialog', { name: /Night Duty/ });
+		await books.getByRole('button', { name: /Night Duty/ }).click({ button: 'right' });
+		await expect(other).toBeVisible();
+		release();
+		expect(await (await favAnswered).json()).toMatchObject({ type: 'failure', status: 400 });
+		await page.unroute(fav);
+		// Nothing on the screen changes once a refusal is settled (the band already
+		// says it): two frames after the answer, its callback has run and drawn.
+		await page.evaluate(
+			() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+		);
+		await expect(other.getByText('THAT BOOK IS NOT IN THIS SERIES')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(other).toHaveCount(0);
+		expect(bookStored(book)).toEqual(was);
+		// Closed with no line up, nothing is read; the moved book is still drawn.
+		// Refused once more, then closed, the screen is read again and the moved
+		// book leaves Books, as the base's re-read after its 200 did, and the next
+		// book's sheet starts with no line.
+		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
+		await expect(sheet).toBeVisible();
+		const favAgain = page.waitForResponse((r) => fav(new URL(r.url())));
+		await sheet.getByRole('button', { name: /^FAV/ }).click();
+		expect(await (await favAgain).json()).toMatchObject({ type: 'failure', status: 400 });
+		await expect(said).toBeInViewport();
+		await expect(sheet.getByRole('button', { name: /^FAV/ })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		await expect(books.getByRole('button', { name: /Festival Duty/ })).toHaveCount(0);
+		await books.getByRole('button', { name: /Night Duty/ }).click({ button: 'right' });
+		await expect(other).toBeVisible();
+		await expect(other.getByText('THAT BOOK IS NOT IN THIS SERIES')).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await expect(other).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(bookStored(book)).toEqual(was);
+	} finally {
+		putBack();
+		setRootHidden(id, 1);
+	}
+});
+
 // The Work screen's RATING and FAV: every part at once, posting the Work's
 // moment of making, under the Work's own keys.
 
@@ -3310,10 +3494,14 @@ test('the Work screen: RATING with nobody answering waits, and once the Work was
 			if (r.method() === 'POST' && rate(new URL(r.url()))) asked++;
 		});
 		await page.unroute(rate);
-		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
-		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+		// Told on the Work's own band, in a Work's words: never the series'.
+		const told = saveBands(page).filter({ hasText: 'THE WORK ENDED, WAS HIDDEN OR CHANGED' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE WORK ENDED, WAS HIDDEN OR CHANGED/, {
 			timeout: RETRY_MS * 2
 		});
+		await expect(saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' })).toHaveCount(
+			0
+		);
 		expect(asked).toBe(1);
 		expect(parts.map((p) => stored(p).rating)).toEqual(before);
 		await told.getByRole('button', { name: 'OK' }).click();
@@ -3602,6 +3790,9 @@ test('the bulk bar: a plain HIDE over two series with nobody answering takes bot
 	}
 });
 
+/** The bar's line for a press nobody answered that could not wait (`notRead`), on the self-hosted app. */
+const NOT_SHOWN = 'NOT SHOWN · THE WORKSTATION DID NOT ANSWER · TRY AGAIN';
+
 test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under reveal as it must', async ({
 	page
 }) => {
@@ -3619,14 +3810,121 @@ test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under r
 		});
 		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
 		await expect.poll(() => asked).toBe(1);
-		// The failure it keeps is the base's: SvelteKit's error page, drawn once
-		// the press has settled, and only then is the device read.
-		await expect(page.getByText('Something went wrong on this screen.')).toBeVisible();
+		// Said over the bar, as the bar's other refusals are, once the press has
+		// settled: never SvelteKit's error page.
+		await expect(page.locator('.fold-refused')).toHaveText(NOT_SHOWN);
+		await expect(errorPage(page)).toHaveCount(0);
 		expect(await savesWaiting(page)).toEqual([]);
 		expect(ids.map(hiddenNow)).toEqual([1, 1]);
+		// SELECT stays on: only a success ends it.
+		await expect(bar(page)).toBeVisible();
+		await expect(page.getByText('2 SELECTED')).toBeVisible();
+		// The workstation back: UNHIDE again shows both, and SELECT ends.
+		await page.unroute(lose);
+		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
+		await expect.poll(() => ids.map(hiddenNow)).toEqual([0, 0]);
+		await expect(bar(page)).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(asked).toBe(2);
 	} finally {
 		for (const id of ids) setHidden(id, 0);
 	}
+});
+
+test('the bulk bar: after UNHIDE’s NOT SHOWN, the next press’s own refusal is the line drawn', async ({
+	page
+}) => {
+	const id = ownSeries('Hidden Then Gone Under The Bar');
+	setHidden(id, 1);
+	try {
+		await command(page, '/reveal');
+		await openShelfOf(page, [id], 'Unhide then gone');
+		const lose = libraryPost('bulk');
+		await page.route(lose, (route) => route.abort());
+		await selectAll(page, 1);
+		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
+		await expect(page.locator('.fold-refused')).toHaveText(NOT_SHOWN);
+		// Deleted elsewhere, then a RATE the workstation answers with its refusal.
+		await page.unroute(lose);
+		deleteNow(id);
+		const answered = page.waitForResponse((r) => lose(new URL(r.url())));
+		await bar(page).getByRole('button', { name: 'Rate 6 of 10' }).click();
+		expect((await (await answered).json()).status).toBe(404);
+		await expect(page.locator('.fold-refused')).toHaveText('THE SERIES IS GONE OR HIDDEN');
+		await expect(bar(page)).toBeVisible();
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+	} finally {
+		deleteNow(id);
+	}
+});
+
+test('the bulk bar: a Work’s UNHIDE (every part hidden) with nobody answering says so over the bar, and answered, shows the Work whole', async ({
+	page
+}) => {
+	const work = sql<{ id: number }>('SELECT id FROM works ORDER BY id LIMIT 1')[0].id;
+	const parts = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series WHERE work_id = ? ORDER BY position',
+		work
+	).map((p) => p.id);
+	expect(parts.length).toBeGreaterThan(1);
+	for (const p of parts) setHidden(p, 1);
+	try {
+		await command(page, '/reveal');
+		// The Work's one tile, standing for every part on the shelf.
+		await openShelfOfSome(page, parts, 'Work unhide', 1);
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.locator('.grid .tile').click();
+		await expect(page.getByText(`${parts.length} SELECTED`)).toBeVisible();
+		// The UNHIDE drawn for a Work's parts is the Work's own cell.
+		const cell = bar(page).getByRole('button', { name: 'UNHIDE', exact: true });
+		await expect(cell).toHaveAttribute('formaction', '/?/showAll');
+		const lose = libraryPost('showAll');
+		await page.route(lose, (route) => route.abort());
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+		});
+		await cell.click();
+		await expect.poll(() => asked).toBe(1);
+		await expect(page.locator('.fold-refused')).toHaveText(NOT_SHOWN);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(parts.map(hiddenNow)).toEqual(parts.map(() => 1));
+		await expect(bar(page)).toBeVisible();
+		await page.unroute(lose);
+		await cell.click();
+		await expect.poll(() => parts.map(hiddenNow)).toEqual(parts.map(() => 0));
+		await expect(bar(page)).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+	} finally {
+		for (const p of parts) setHidden(p, 0);
+	}
+});
+
+test('the bulk bar: a FAV that cannot wait (reveal on) with nobody answering says NOT SAVED over the bar, with no error page and nothing kept', async ({
+	page
+}) => {
+	const ids = bulkPair(2);
+	const before = ids.map(stored);
+	await command(page, '/reveal');
+	await openShelfOf(page, ids, 'Bulk fav under reveal');
+	const lose = libraryPost('bulk|favourite');
+	await page.route(lose, (route) => route.abort());
+	await selectAll(page, 2);
+	let asked = 0;
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+	});
+	await bar(page).getByRole('button', { name: 'FAV', exact: true }).click();
+	await expect.poll(() => asked).toBe(1);
+	await expect(page.locator('.fold-refused')).toHaveText(
+		'NOT SAVED · THE WORKSTATION DID NOT ANSWER'
+	);
+	await expect(errorPage(page)).toHaveCount(0);
+	await expect(bar(page)).toBeVisible();
+	expect(await savesWaiting(page)).toEqual([]);
+	expect(ids.map(stored)).toEqual(before);
 });
 
 /**
