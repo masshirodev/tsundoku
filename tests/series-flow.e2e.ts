@@ -373,6 +373,40 @@ test('a tapped suggestion wins over the half-typed text beside it', async ({ pag
 	await expect(sheet.getByRole('button', { name: 'Remove genre:isekai' })).toHaveCount(0);
 });
 
+// The seed has no tag without a namespace, and a suggestion only offers one
+// some visible series carries: so the case stores one first, typed bare. Its
+// value is this file's own, since every flow file shares the database.
+test('a suggested tag with no namespace is added as it is spelled', async ({ page }) => {
+	const bare = 'flowbaresuggested';
+	const sheet = page.getByRole('dialog', { name: 'Shelves and tags' });
+	const field = sheet.getByRole('textbox', { name: /Add a tag/ });
+	const remove = sheet.getByRole('button', { name: `Remove ${bare}`, exact: true });
+	const edit = async (title: string) => {
+		await open(page, title);
+		await page.getByRole('button', { name: 'EDIT' }).nth(1).click();
+		await expect(field).toBeVisible();
+	};
+	await edit('Return of the Mount Hua Sect');
+	await field.fill(bare);
+	await field.press('Enter');
+	await expect(remove).toBeVisible();
+	try {
+		await edit('Lookism');
+		await field.fill(bare.slice(0, 8));
+		// A bare tag's suggestion says `tag` where a namespace would be.
+		await sheet.getByRole('button', { name: `tag ${bare} 1`, exact: true }).click();
+		await expect(remove).toBeVisible();
+		await expect(sheet.locator('.msg')).toHaveCount(0);
+	} finally {
+		// Whatever was stored, on both series, comes off again.
+		for (const title of ['Lookism', 'Return of the Mount Hua Sect']) {
+			await edit(title);
+			if (await remove.isVisible()) await remove.click();
+			await expect(remove).toHaveCount(0);
+		}
+	}
+});
+
 test('the cover resumes, as ▶ CONTINUE does', async ({ page }) => {
 	await open(page, 'Tower of God');
 	const cta = await page

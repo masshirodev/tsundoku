@@ -314,7 +314,9 @@
 			<ul class="sugg">
 				{#each suggestions as s (s.namespace + ':' + s.value)}
 					<li>
-						<button type="submit" name="pick" value="{s.namespace}:{s.value}" disabled={s.onThis}>
+						<!-- Spelled as typed (`tagWords`): a bare tag has no `:` before it, which
+						     `parseTag` would read as an empty namespace and refuse. -->
+						<button type="submit" name="pick" value={tagWords(s)} disabled={s.onThis}>
 							<span class="dim">{s.namespace || 'tag'}</span>
 							<span class="v">{s.value}</span>
 							<span class="dim">{s.onThis ? m.series_tags_on_this() : count(s.count)}</span>
