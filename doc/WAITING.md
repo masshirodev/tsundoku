@@ -465,7 +465,13 @@ box names the chapter: "CH. 43 · P. 1".
   - a slow series opening with the tile's title and counts, and CONTINUE
     disabled until known;
   - not answering, and ← BACK;
-  - a rating that doesn't save staying dashed until PUT BACK.
+  - a rating the workstation refuses (the action's own 500) staying dashed,
+    NOT SAVED through RETRY, until PUT BACK: an answered failure, which never
+    waits (a save nobody answers waits on the device: `highlights-queue-flow`'s
+    'a rating and FAV made offline wait on the device, and are sent when it is
+    back online');
+  - the failed-save stack on a phone: the newest band scrolled into view, a key
+    that failed again moved to the end, a long title clamped to two lines.
 - `tests/back-link-flow.e2e.ts` holds a navigation away from `/search` past
   the 10 s, once the search has taken `go=1` off its address: reached by the
   router and opened by address, ← BACK stays on `/search?q=a`, in the same

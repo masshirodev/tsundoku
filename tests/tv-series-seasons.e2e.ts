@@ -21,11 +21,20 @@ import { previewId, startTagWorld, type TagWorld } from './helpers/tag-world';
  * running the link pass against a stand-in AniList, and serves the build on a
  * port the OS hands out. Read only after the pass: nothing here writes.
  */
-const work = mkdtempSync(
-	join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'tsundoku-tvssn-')
-);
-const dbPath = join(work, 'tv-seasons.sqlite');
-const library = join(work, 'library');
+/**
+ * The top-level world (a scratch folder, its seeded database, the relation
+ * cache the pass fills, the stand-ins and the preview) is the hooks', never
+ * the module's. The `tv` project is fully parallel, so the cases under these
+ * hooks are split into one group per worker, and each group runs
+ * `beforeAll` and `afterAll` once; a worker that takes a second group keeps
+ * this module as it loaded it. A world made at the module's load was the
+ * first group's, gone with its `afterAll`, and the next pass ran on an empty
+ * database.
+ */
+let work = '';
+let dbPath = '';
+let library = '';
+let ids: Ids;
 let preview: ChildProcess | null = null;
 let anilist: Server | null = null;
 let engine: Server | null = null;
@@ -252,8 +261,6 @@ function seed(): Ids {
 	}
 }
 
-const ids = seed();
-
 /**
  * The pass, by its own command: `yarn run links` with no search, against the
  * stand-in. Asynchronous: the stand-in answers from this process, which a
@@ -279,10 +286,15 @@ async function runPass(anilistPort: number): Promise<string> {
 }
 
 test.beforeAll(async () => {
-	// The hook seeds, runs the pass against the stand-in (about 2 s a request,
-	// AniList's own spacing) and waits for its own preview: the house budget
-	// is 120 s so a loaded box fails a case, never the hook.
+	// The hook makes this group's folder, seeds it, runs the pass against the
+	// stand-in (about 2 s a request, AniList's own spacing) and waits for its
+	// own preview: 24.5 s alone at this commit (the seed 1.2 s of it), and
+	// the house budget is 120 s so a loaded box fails a case, never the hook.
 	test.setTimeout(120_000);
+	work = mkdtempSync(join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'tsundoku-tvssn-'));
+	dbPath = join(work, 'tv-seasons.sqlite');
+	library = join(work, 'library');
+	ids = seed();
 	const anilistPort = await freePort();
 	anilist = createServer((req: IncomingMessage, res: ServerResponse) => {
 		let body = '';
@@ -351,11 +363,19 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
 	preview?.kill();
+	preview = null;
 	for (const s of [anilist, engine]) {
 		s?.closeAllConnections();
 		if (s) await new Promise((ok) => s.close(ok));
 	}
-	rmSync(work, { recursive: true, force: true });
+	anilist = null;
+	engine = null;
+	// The hook may have thrown before its folder was made; and once removed,
+	// the path is cleared so nothing can use it again.
+	if (work) rmSync(work, { recursive: true, force: true });
+	work = '';
+	dbPath = '';
+	library = '';
 });
 
 const list = (page: Page) => page.getByRole('region', { name: 'Episodes' });

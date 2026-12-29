@@ -1,10 +1,11 @@
-import type { Page } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures';
 
 /**
  * Waiting (doc/WAITING.md): the screens between a tap and the next one, with
- * the network slowed on purpose. Nothing here writes to the database: the one
- * write it makes is refused on its way out.
+ * the network slowed on purpose. Nothing here writes to the database: every
+ * save it makes is refused by the workstation (`refuse`), so none is stored
+ * and none waits on the device.
  */
 test.describe.configure({ mode: 'serial' });
 // Three cases slow a screen's `__data.json` with page.route, and the service
@@ -12,6 +13,16 @@ test.describe.configure({ mode: 'serial' });
 // route (src/service-worker.ts; doc/TESTING.md, "Load"). Nothing here reads
 // offline; offline-flow owns that.
 test.use({ serviceWorkers: 'block' });
+
+/**
+ * Refuse a save as the workstation does when its action throws: a 500 with
+ * SvelteKit's own body. Not `abort()`: a save nobody answers waits on the
+ * self-hosted app's device (doc/OFFLINE.md, "What waits: no answer only"), and
+ * this file means a failure the workstation answered. The body is the one an
+ * action that throws sends, so `send` and `enhance` both read it as an answer.
+ */
+const refuse = (route: Route) =>
+	route.fulfill({ status: 500, json: { type: 'error', error: { message: 'Internal Error' } } });
 
 /** Hold a screen's data for `ms` before letting it through. */
 async function slow(page: Page, pattern: string, ms: number) {
@@ -84,7 +95,7 @@ test('a rating that doesn’t save stays, dashed, until PUT BACK', async ({ page
 	await page.goto('/?sort=title');
 	await page.locator('.grid .tile', { hasText: 'Dungeon Meshi' }).click();
 	await page.waitForURL(/\/series\/\d+/);
-	await page.route('**/series/*?/rate', (route) => route.abort());
+	await page.route('**/series/*?/rate', refuse);
 	const panel = page.getByRole('region', { name: 'About this series' });
 	await expect(panel.getByRole('button', { name: 'Rate 10 of 10' })).toHaveAttribute(
 		'aria-pressed',
@@ -113,7 +124,8 @@ test('a rating that doesn’t save stays, dashed, until PUT BACK', async ({ page
  * pinned to the bottom, oldest first, and scrolls past 60dvh, so the newest
  * band must be scrolled into view when it lands, and a band's long title is
  * clamped. Phone width, under the 599 px query. Eight FAVs on library tiles,
- * each refused on its way out, overflow 60dvh of 740 px (a band is 76 px or more).
+ * each refused by the workstation (`refuse`), overflow 60dvh of 740 px (a band
+ * is 76 px or more).
  */
 test.describe('the save band stack on a phone', () => {
 	test.use({ viewport: { width: 360, height: 740 } });
@@ -143,7 +155,7 @@ test.describe('the save band stack on a phone', () => {
 		const posted: string[] = [];
 		await page.route(isFav, (route) => {
 			posted.push(route.request().postData() ?? '');
-			return route.abort();
+			return refuse(route);
 		});
 		await page.goto('/?shelf=all&sort=title');
 		const tiles = page.locator('.grid .tile:not(.work)');
@@ -161,7 +173,9 @@ test.describe('the save band stack on a phone', () => {
 			await tap(tile);
 			await expect(bands).toHaveCount(i + 1);
 		}
-		expect(posted.length).toBeGreaterThanOrEqual(8);
+		// One POST a tap: a refused save is tried again only by a navigation's
+		// nudge, and nothing waits on the device to be sent again.
+		expect(posted).toHaveLength(8);
 
 		// Past 60dvh the stack scrolls, and the newest is in view, the oldest not.
 		const newest = await place(page, 7);
@@ -185,6 +199,7 @@ test.describe('the save band stack on a phone', () => {
 		await tap(long);
 		await expect(bands).toHaveCount(7);
 		await expect(bands.last()).toContainText(LONG.toUpperCase());
+		expect(posted).toHaveLength(9);
 		await expect(bands.first()).not.toContainText(LONG.toUpperCase());
 		await expect.poll(async () => (await place(page, 6)).inStack).toBe(true);
 		expect((await place(page, 6)).inViewport).toBe(true);
