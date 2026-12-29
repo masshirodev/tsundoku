@@ -12,7 +12,7 @@
 	import { num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import type { Kind } from '$lib/library/types';
-	import { ago, clock, SERVICE_NAME, STATUSES, statusLabel } from '$lib/library/tracking';
+	import { ago, clock, SERVICE_NAME, STATUSES, statusWord } from '$lib/library/tracking';
 	import { ranobeLines } from '$lib/library/ranobe';
 	import type { LinkState } from '$lib/server/catalogue';
 	import type { SeasonTrack, Tracking } from '$lib/server/tracking';
@@ -22,6 +22,7 @@
 		listState,
 		mainList,
 		seasonCellTag,
+		seasonTabWord,
 		seasonWords,
 		sheetSeason,
 		type SheetAt
@@ -266,18 +267,6 @@
 				};
 			})
 	);
-	/** The season's own short word under its tab: "COMPLETED", "EP. 8 / 24", "NOT LINKED". */
-	function tabWord(t: SeasonTrack | undefined, row: SeasonRow): string {
-		if (!row.link) return m.series_tracking_tab_not_linked();
-		const main = t ? listState(t.facts) : null;
-		if (!main) return m.series_lists_not_listed();
-		// The English status is compared below; it is tracking.ts' word, drawn as it is.
-		const label = statusLabel(main.status ?? 'reading', true);
-		const of = t?.facts.find((f) => f.linked)?.of ?? null;
-		const where = main.progress > 0 ? `${ep} ${main.progress}${of ? ` / ${of}` : ''}` : '';
-		return label === 'COMPLETED' ? label : where || label;
-	}
-
 	// ---- Ranobe's sheet ------------------------------------------------------------
 	const rnb = $derived(at.list === 'ranobe');
 	const rnbTrack = $derived(
@@ -383,7 +372,7 @@
 					>
 						<span class="no">{seasonCellTag(row.season)}</span>
 						<span class="w"
-							>{tabWord(
+							>{seasonTabWord(
 								tracking?.seasons?.find((s) => s.season === row.season),
 								row
 							)}</span
@@ -476,7 +465,7 @@
 							disabled={statusOff}
 							class:on={s === status}
 							class:waits={s === statusWaits}
-							aria-pressed={s === status}>{statusLabel(s, anime)}</button
+							aria-pressed={s === status}>{statusWord(s, anime)}</button
 						>
 					{/each}
 				</form>
@@ -525,7 +514,7 @@
 						<div class="v">
 							<span>
 								{[
-									st.other.state ? statusLabel(st.other.state, true) : m.series_lists_not_listed(),
+									st.other.state ? statusWord(st.other.state, true) : m.series_lists_not_listed(),
 									st.other.progress > 0
 										? st.other.of
 											? m.series_lists_progress_of({

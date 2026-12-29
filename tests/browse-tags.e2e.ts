@@ -667,3 +667,34 @@ test('a page the bfcache shows again clears its busy mark: the preview’s genre
 	await expect(page.locator('.tag-wait')).toHaveCount(0);
 	await expect(romance).not.toHaveAttribute('aria-busy');
 });
+
+test('a tag’s sheet says where to look in the reader’s language', async ({ page, context }) => {
+	world.reset();
+	// The tag world's own preview: a cookie ignores the port, and this context is the case's own.
+	await context.addCookies([{ name: 'tsundoku_lang', value: 'pt-BR', url: world.base }]);
+	const home = series(world.ids.tagged);
+	await open(page, home);
+	await expect(page.getByRole('heading', { name: 'Tagbearer Heir' })).toBeVisible();
+
+	await tagsRow(page).getByRole('link', { name: 'Romance', exact: true }).click();
+	const sheet = page.getByRole('dialog', { name: 'Procurar Romance' });
+	await expect(sheet).toBeInViewport();
+	// The namespace is the tag's own key (data), drawn as stored in either language.
+	await expect(sheet.locator('.ns')).toHaveText('GENRE');
+	await expect(sheet.getByRole('navigation', { name: 'Onde procurar' })).toBeInViewport();
+	await expect(sheet.getByRole('link')).toHaveText([/NA BIBLIOTECA/, /EM TAG SOURCE/]);
+	await expect(sheet.getByRole('button', { name: 'Fechar' })).toBeInViewport();
+	await sheet.getByRole('link', { name: /NA BIBLIOTECA/ }).click();
+	await expect(page).toHaveURL(/\/\?tag=genre%3ARomance$/);
+	await expect(page.locator('.grid .tile', { hasText: 'Tagbearer Heir' })).toBeVisible();
+
+	// The same sheet in English: the cookie, not the sheet, chose the words.
+	await context.addCookies([{ name: 'tsundoku_lang', value: 'en', url: world.base }]);
+	await open(page, home);
+	await tagsRow(page).getByRole('link', { name: 'Romance', exact: true }).click();
+	const english = page.getByRole('dialog', { name: 'Look for Romance' });
+	await expect(english).toBeInViewport();
+	await expect(english.getByRole('link')).toHaveText([/IN THE LIBRARY/, /IN TAG SOURCE/]);
+	await expect(english.getByRole('navigation', { name: 'Where to look' })).toBeInViewport();
+	await expect(english.getByRole('button', { name: 'Close' })).toBeInViewport();
+});

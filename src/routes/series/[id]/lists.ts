@@ -25,7 +25,7 @@ import {
 	listState,
 	mainList,
 	SERVICE_NAME,
-	statusLabel,
+	statusWord,
 	type TrackFacts
 } from '$lib/library/tracking';
 import { ranobeLines } from '$lib/library/ranobe';
@@ -106,7 +106,10 @@ export type Line = {
 	small: boolean;
 	meta: string;
 	states: StateLine[];
-	/** What its states say was sent (`CH. 214`), for DETAILS' folded line, so it is never read back from the words. */
+	/**
+	 * What its states say was sent (`CH. 214`; Ranobe's `VOL. 5`, from `ranobeLines`), for
+	 * DETAILS' folded line, so it is never read back from the words.
+	 */
 	sent?: string;
 	/**
 	 * NOT SAVED · …: the last STATUS tap for this line's season got no answer
@@ -293,7 +296,7 @@ type ListState = NonNullable<TrackFacts['state']>;
 /** "READING · CH. 214 · 9", "WATCHING · EP. 8 OF 24 · 8". */
 function stateWords(s: ListState, kind: Kind, of: number | null = null): string {
 	return [
-		s.status ? statusLabel(s.status, isVideo(kind)) : '',
+		s.status ? statusWord(s.status, isVideo(kind)) : '',
 		s.progress > 0
 			? of
 				? m.series_lists_progress_of({ unit: unitOf(kind), progress: s.progress, total: of })
@@ -813,13 +816,31 @@ function otherPart(sv: SeasonTrack): string | undefined {
 	if (!o) return undefined;
 	return [
 		m.series_lists_part({ part: o.part }),
-		o.state ? statusLabel(o.state, true) : m.series_lists_not_listed(),
+		o.state ? statusWord(o.state, true) : m.series_lists_not_listed(),
 		o.state !== 'completed' && o.progress > 0
 			? m.series_lists_n_of({ progress: o.progress, total: o.of ?? '—' })
 			: ''
 	]
 		.filter(Boolean)
 		.join(' ');
+}
+
+/**
+ * A season's own short word under its tab in EDIT's sheet: its status when
+ * it is COMPLETED, else how far it is (`EP. 8 / 24`), else its status; `NOT
+ * LISTED` and `NOT LINKED` when there is none. COMPLETED is decided by the
+ * status, never by the drawn word, which is the reader's language.
+ */
+export function seasonTabWord(t: SeasonTrack | null | undefined, row: SeasonRow): string {
+	if (!row.link) return m.series_tracking_tab_not_linked();
+	const main = t ? listState(t.facts) : null;
+	if (!main) return m.series_lists_not_listed();
+	const status = main.status ?? 'reading';
+	const label = statusWord(status, true);
+	const of = t?.facts.find((f) => f.linked)?.of ?? null;
+	const where =
+		main.progress > 0 ? `${unitWord('EP')}. ${main.progress}${of ? ` / ${of}` : ''}` : '';
+	return status === 'completed' ? label : where || label;
 }
 
 /** One season's line on an anime with several. */
@@ -1016,6 +1037,9 @@ function ranobeLine(i: ListsInput, under: boolean): Line {
 		small: !r.link && anime,
 		meta,
 		states,
+		// What Ranobe's first line says was sent (`VOL. 5`), as `ranobeLines` says it. A
+		// NEVER TRACKED series draws its reason instead of those lines, so it says nothing was.
+		sent: i.neverTracked ? undefined : (track?.sent ?? undefined),
 		cells: sortCells(cells),
 		under
 	};

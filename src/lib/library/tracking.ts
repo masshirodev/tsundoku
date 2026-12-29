@@ -19,13 +19,6 @@ export const SERVICE_NAME: Record<Service, string> = { anilist: 'ANILIST', mal: 
 /** A list status in tsundoku's words: the sheet's five (Series Link 1m). */
 export type Status = 'reading' | 'planning' | 'on_hold' | 'completed' | 'dropped';
 export const STATUSES: Status[] = ['reading', 'planning', 'on_hold', 'completed', 'dropped'];
-export const STATUS_LABEL: Record<Status, string> = {
-	reading: 'READING',
-	planning: 'PLANNING',
-	on_hold: 'ON HOLD',
-	completed: 'COMPLETED',
-	dropped: 'DROPPED'
-};
 
 const FROM: Record<Service, Record<string, Status>> = {
 	// AniList's MediaListStatus. REPEATING is reading again.
@@ -161,13 +154,6 @@ export type TrackFacts = {
 	linked: boolean;
 };
 
-/**
- * Tsundoku's status in the row's words. An anime is watched rather than read
- * (WATCHING): the underlying status is the same one.
- */
-export const statusLabel = (status: Status, live = false): string =>
-	live && status === 'reading' ? 'WATCHING' : STATUS_LABEL[status];
-
 /** Each status's word in the reader's language, a function read when drawn. */
 const STATUS_WORD: Record<Status, () => string> = {
 	reading: say.tracking_status_reading,
@@ -178,9 +164,12 @@ const STATUS_WORD: Record<Status, () => string> = {
 };
 
 /**
- * `statusLabel` in the reader's language, for a row that only draws it.
- * `statusLabel` stays English: it is the status's identity, which a caller
- * compares (TrackingSheet's tab word asks it for COMPLETED).
+ * Tsundoku's status in the row's words, in the reader's language: READING,
+ * LENDO. An anime is watched rather than read (WATCHING, ASSISTINDO): the
+ * underlying status is the same one. The one word for a status on every
+ * screen that draws it (LISTS' lines, TRACKING's STATUS, a season's tab and
+ * its other part); a rule decides by the `Status`, never by this word
+ * (lists.ts' `seasonTabWord` asks for `'completed'`).
  */
 export const statusWord = (status: Status, live = false): string =>
 	live && status === 'reading' ? say.tracking_status_watching() : STATUS_WORD[status]();

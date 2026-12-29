@@ -15,7 +15,8 @@ import { saves } from '../src/lib/saves.svelte';
 import { useOutboxStore, type OutboxItem } from '../src/lib/cache/outbox';
 import { queueSave } from '../src/lib/cache/pending-saves';
 import { CLIP_REFUSED, CLIP_WHY } from '../src/routes/read/[entry]/clip-marks.svelte';
-import { listsRow, type ListsInput } from '../src/routes/series/[id]/lists';
+import { listsRow, seasonTabWord, type ListsInput } from '../src/routes/series/[id]/lists';
+import type { SeasonTrack } from '$lib/server/tracking';
 import { detailsLine, listsMarks, sentWord } from '../src/routes/series/[id]/details';
 import { listedWords, seasonOut } from '../src/routes/series/[id]/show-words';
 import type { ShowSeasonLine } from '../src/routes/series/[id]/show-seasons.server';
@@ -45,15 +46,8 @@ import {
 	watchingAt
 } from '$lib/library/anime';
 import { filmAction } from '$lib/library/film';
-import {
-	ago as trackingAgo,
-	STATUS_LABEL,
-	STATUSES,
-	statusLabel,
-	statusWord,
-	type TrackFacts
-} from '$lib/library/tracking';
-import { coverLines, viaLabel, type CoverFacts } from '$lib/library/catalogue';
+import { ago as trackingAgo, STATUSES, statusWord, type TrackFacts } from '$lib/library/tracking';
+import { coverLines, viaLabel, type CoverFacts, type SeasonRow } from '$lib/library/catalogue';
 import type { LinkState } from '$lib/server/catalogue';
 import {
 	browserLanguages,
@@ -2871,7 +2865,7 @@ describe('the series screen’s LISTS and DETAILS in Portuguese', () => {
 		expect(sentWord(listsRow(sent()))).toBe('ENVIADO CAP. 214');
 	});
 
-	it('reads Ranobe’s SENT in the reader’s language from the words LISTS carries', () => {
+	it('reads Ranobe’s SENT in the reader’s language from the line’s own `sent`', () => {
 		const ranobe = (facts: Partial<RanobeFacts> = {}): RanobeSeries => ({
 			configured: true,
 			hidden: false,
@@ -2915,6 +2909,171 @@ describe('the series screen’s LISTS and DETAILS in Portuguese', () => {
 		expect(words()).toEqual(['SENT VOL. 5', 'SENT VOL. 5', '', '']);
 		overwriteGetLocale(() => 'pt-BR');
 		expect(words()).toEqual(['ENVIADO VOL. 5', 'ENVIADO VOL. 5', '', '']);
+	});
+
+	/** An anime's season: watching EP. 8 of 24, sent, on AniList alone. */
+	const seasonOf = (n: number, o: Partial<SeasonTrack> = {}): SeasonTrack => ({
+		season: n,
+		from: 1,
+		to: 24,
+		count: 24,
+		aired: 24,
+		watched: 8,
+		part: 1,
+		parts: [{ part: 1, from: 1, to: 24 }],
+		link: null,
+		facts: [
+			{
+				...fact('anilist', { state: { status: 'reading', progress: 8, score: 8 } }),
+				part: 1,
+				of: 24
+			}
+		],
+		other: null,
+		waits: null,
+		hidden: false,
+		coverOnly: false,
+		wrongKind: false,
+		...o
+	});
+	const rowOf = (n: number, o: Partial<SeasonRow> = {}): SeasonRow => ({
+		season: n,
+		from: 1,
+		to: 24,
+		count: 24,
+		aired: 24,
+		watched: 8,
+		link: {
+			anilistId: 100 + n,
+			malId: null,
+			title: `A Made-Up Show ${n}`,
+			via: 'review',
+			format: 'TV',
+			episodes: 24,
+			year: 2024,
+			resolvedAt: NOW
+		},
+		parts: [],
+		candidates: 0,
+		searched: true,
+		queued: false,
+		decision: null,
+		searchTitle: 'A Made-Up Show',
+		...o
+	});
+	const show = (tracks: SeasonTrack[]) =>
+		input({
+			kind: 'anime',
+			link: link({
+				anilistId: 101,
+				malId: null,
+				title: 'A Made-Up Show',
+				via: 'review',
+				ids: 'ANILIST 101',
+				resolving: false,
+				coverOnly: false,
+				wrongKind: false,
+				kind: 'anime',
+				format: 'TV',
+				country: null,
+				year: null
+			}),
+			seasons: tracks.map((t) => rowOf(t.season)),
+			tracking: {
+				facts: [],
+				hidden: false,
+				neverTracked: false,
+				coverOnly: false,
+				catalogueTracks: true,
+				links: [],
+				openSeason: tracks[0].season,
+				seasons: tracks
+			}
+		});
+	const linesOf = (i: ListsInput) =>
+		(listsRow(i)?.items ?? []).flatMap((x) => (x.type === 'line' ? [x.line] : []));
+	/** A season in two parts: part 2 being watched, part 1 done (or not), on its own line or AniList's. */
+	const twoParts = (other: SeasonTrack['other'], seasons = 2) =>
+		show([
+			seasonOf(1, { part: 2, other }),
+			...Array.from({ length: seasons - 1 }, (_, k) => seasonOf(k + 2))
+		]);
+
+	it('says a list’s status in the reader’s language: a comic’s line, a season’s, a season’s other part', () => {
+		const said = () => ({
+			comic: linesOf(sent())[0].states[0].l,
+			season: linesOf(show([seasonOf(1), seasonOf(2)]))[0].states[0].l,
+			done: linesOf(twoParts({ part: 1, state: 'completed', progress: 24, of: 24 }))[0].states[0],
+			partway: linesOf(twoParts({ part: 1, state: 'reading', progress: 5, of: 12 }))[0].states[0].r,
+			oneSeason: linesOf(twoParts({ part: 1, state: 'completed', progress: 24, of: 24 }, 1))[0]
+				.states[0].r
+		});
+		expect(said()).toEqual({
+			comic: 'READING · CH. 214 · 9',
+			season: 'WATCHING · EP. 8 OF 24 · 8',
+			done: {
+				l: 'PART 2 · WATCHING · EP. 8 OF 24 · 8',
+				r: 'PART 1 COMPLETED',
+				quiet: false,
+				alert: false
+			},
+			partway: 'PART 1 WATCHING 5 OF 12',
+			oneSeason: 'PART 1 COMPLETED'
+		});
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual({
+			comic: 'LENDO · CAP. 214 · 9',
+			season: 'ASSISTINDO · EP. 8 DE 24 · 8',
+			done: {
+				l: 'PARTE 2 · ASSISTINDO · EP. 8 DE 24 · 8',
+				r: 'PARTE 1 COMPLETO',
+				quiet: false,
+				alert: false
+			},
+			partway: 'PARTE 1 ASSISTINDO 5 DE 12',
+			oneSeason: 'PARTE 1 COMPLETO'
+		});
+	});
+
+	it('says a season tab’s word in the reader’s language, and COMPLETED by the status', () => {
+		const tab = (t: SeasonTrack | null, row = rowOf(1)) => seasonTabWord(t, row);
+		const state = (status: TrackFacts['state']) =>
+			seasonOf(1, { facts: [{ ...fact('anilist', { state: status }), part: 1, of: 24 }] });
+		const words = () => [
+			// Completed with its progress: the status, not EP. 24 / 24.
+			tab(state({ status: 'completed', progress: 24, score: null })),
+			tab(state({ status: 'completed', progress: 0, score: null })),
+			tab(state({ status: 'reading', progress: 8, score: 8 })),
+			tab(state({ status: 'reading', progress: 0, score: null })),
+			tab(state({ status: 'planning', progress: 0, score: null })),
+			tab(state({ status: 'dropped', progress: 3, score: null })),
+			tab(state(null)),
+			tab(null),
+			tab(seasonOf(1), rowOf(1, { link: null }))
+		];
+		expect(words()).toEqual([
+			'COMPLETED',
+			'COMPLETED',
+			'EP. 8 / 24',
+			'WATCHING',
+			'PLANNING',
+			'EP. 3 / 24',
+			'NOT LISTED',
+			'NOT LISTED',
+			'NOT LINKED'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(words()).toEqual([
+			'COMPLETO',
+			'COMPLETO',
+			'EP. 8 / 24',
+			'ASSISTINDO',
+			'PLANEJANDO',
+			'EP. 3 / 24',
+			'FORA DA LISTA',
+			'FORA DA LISTA',
+			'NÃO VINCULADA'
+		]);
 	});
 
 	it('marks a list not linked, and counts the marks, in Portuguese', () => {
@@ -3484,7 +3643,13 @@ describe('the COVER row, a link’s source and a list’s status in Portuguese',
 			'PASTED',
 			''
 		]);
-		expect(STATUSES.map((s) => statusWord(s))).toEqual(STATUSES.map((s) => STATUS_LABEL[s]));
+		expect(STATUSES.map((s) => statusWord(s))).toEqual([
+			'READING',
+			'PLANNING',
+			'ON HOLD',
+			'COMPLETED',
+			'DROPPED'
+		]);
 		expect(statusWord('reading', true)).toBe('WATCHING');
 		expect(statusWord('completed', true)).toBe('COMPLETED');
 	});
@@ -3540,9 +3705,6 @@ describe('the COVER row, a link’s source and a list’s status in Portuguese',
 		]);
 		expect(statusWord('reading', true)).toBe('ASSISTINDO');
 		expect(statusWord('dropped', true)).toBe('ABANDONADO');
-		// The row's identity stays English: TrackingSheet compares it.
-		expect(statusLabel('completed', true)).toBe('COMPLETED');
-		expect(statusLabel('reading', true)).toBe('WATCHING');
 	});
 });
 

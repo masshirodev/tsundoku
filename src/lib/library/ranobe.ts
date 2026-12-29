@@ -475,8 +475,8 @@ export function remoteLine(r: NonNullable<RanobeFacts['remote']>): string {
 
 /**
  * SENT 12 MIN AGO, from the amount alone (`ago`), or SENT JUST NOW: LISTS' own
- * words (`series_lists_sent_*`), which DETAILS matches on Ranobe's line
- * (details.ts' `saysSent`), since LISTS carries only a line's words.
+ * words (`series_lists_sent_*`). DETAILS never reads them: it takes the unit
+ * from `ranobeLines`' `sent`, which LISTS' Ranobe line carries.
  */
 const sent = (amount: string | null) =>
 	amount ? say.series_lists_sent_ago({ when: amount }) : say.series_lists_sent_now();

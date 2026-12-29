@@ -86,38 +86,18 @@ export function sourceMark(
 }
 
 /**
- * What was sent, in LISTS' own words: the line's state says where the list is
- * (`READING · CH. 214 · 9`) and its right half that it was sent (`SENT 12 MIN
- * AGO`, `ANILIST AND MAL · SENT …`), so the folded line says `SENT CH. 214`. A
- * list that sent nothing, or whose send failed, has no such word.
+ * What was sent, as the first LISTS line that says so carries it (`Line.sent`):
+ * the unit its state says was sent, set exactly where its right half says SENT
+ * (`READING · CH. 214 · 9` with `SENT 12 MIN AGO`), so the folded line says
+ * `SENT CH. 214`. Ranobe's line carries `ranobeLines`' own (`VOL. 5`, its unit
+ * as Ranobe names it). A list that sent nothing, or whose send failed, carries
+ * none. Never read back from the words, which are the reader's language.
  */
 export function sentWord(lists: Lists | null): string {
-	for (const item of lists?.items ?? []) {
-		if (item.type !== 'line') continue;
-		if (item.line.sent) return m.series_details_sent({ what: item.line.sent });
-		for (const s of item.line.states) {
-			// Ranobe's line carries no `sent` (lists.ts copies its words alone), so
-			// its right half is read in the reader's language, and its unit from
-			// what Ranobe says, which `ranobe.ts` draws as it comes (`CH.`, `VOL.`).
-			if (s.alert || s.quiet || !saysSent(s.r)) continue;
-			const unit = /\b(?:CH|EP|VOL)\. [\d.]+/.exec(s.l);
-			if (unit) return m.series_details_sent({ what: unit[0] });
-		}
-	}
+	for (const item of lists?.items ?? [])
+		if (item.type === 'line' && item.line.sent)
+			return m.series_details_sent({ what: item.line.sent });
 	return '';
-}
-
-/**
- * Whether a right half says it was sent, in LISTS' own words (`SENT 12 MIN
- * AGO`, `ENVIADO HÁ 12 MIN`, `… · SENT JUST NOW`): the messages Ranobe's line
- * is written with (`ranobeLines`), matched in the language they were said in.
- */
-function saysSent(r: string): boolean {
-	const [head, tail] = m.series_lists_sent_ago({ when: '\u0000' }).split('\u0000');
-	const now = m.series_lists_sent_now();
-	return r
-		.split(' · ')
-		.some((part) => part === now || (part.startsWith(head) && part.endsWith(tail)));
 }
 
 /**

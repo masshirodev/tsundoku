@@ -695,3 +695,104 @@ test('a refused UNDO of the WORK row’s TAKE OUT is a band, never an error page
 	expect(now(p, other).members.sort()).toEqual([p, idOf(X)].sort());
 	await b.close();
 });
+
+/** Each STATUS choice's words on one line and inside its cell, as drawn. */
+const statusFits = (sheet: import('@playwright/test').Locator) =>
+	sheet.locator('.st').evaluateAll((els) =>
+		els.map((el) => {
+			const range = document.createRange();
+			range.selectNodeContents(el);
+			const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+			return {
+				word: el.textContent?.trim(),
+				lines: tops.size,
+				inside: el.scrollWidth <= el.clientWidth
+			};
+		})
+	);
+
+test('a list’s status is said in the reader’s language on LISTS and in TRACKING', async ({
+	page,
+	context
+}) => {
+	await context.addCookies([{ name: 'tsundoku_lang', value: 'pt-BR', url: BASE }]);
+	await page.goto(`${BASE}/series/${ids.comic}`);
+	const a = line(page, 'anilist');
+	await expect(a.locator('.s .l')).toHaveText(['COMPLETO · CAP. 3']);
+	await a.getByRole('button', { name: 'EDITAR' }).click();
+	let sheet = page.getByRole('dialog', { name: 'Acompanhamento' });
+	const choices = sheet.locator('.st');
+	await expect(choices).toHaveText(['LENDO', 'PLANEJANDO', 'PAUSADO', 'COMPLETO', 'ABANDONADO']);
+	for (const c of await choices.all()) await expect(c).toBeInViewport();
+	await expect(sheet.getByRole('button', { name: 'COMPLETO' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	const fits = (await statusFits(sheet)).filter((f) => f.lines !== 1 || !f.inside);
+	expect(fits).toEqual([]);
+	// A tap sends, and the line says the new status in the same words.
+	await sheet.getByRole('button', { name: 'PAUSADO' }).click();
+	await expect(sheet.getByRole('button', { name: 'PAUSADO' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await sheet.getByRole('button', { name: 'PRONTO' }).click();
+	await expect(a.locator('.s .l')).toHaveText(['PAUSADO · CAP. 3']);
+
+	// The four seasons: S1's tab opens, WATCHING first, every tab not on a list yet.
+	await page.goto(`${BASE}/series/${ids.four}`);
+	await line(page, 's1').getByRole('button', { name: 'EDITAR' }).click();
+	sheet = page.getByRole('dialog', { name: 'Acompanhamento' });
+	await expect(sheet.locator('.tab.on .no')).toHaveText('T1');
+	await expect(sheet.locator('.st')).toHaveText([
+		'ASSISTINDO',
+		'PLANEJANDO',
+		'PAUSADO',
+		'COMPLETO',
+		'ABANDONADO'
+	]);
+	await expect(sheet.locator('.tab .w')).toHaveText([
+		'FORA DA LISTA',
+		'FORA DA LISTA',
+		'FORA DA LISTA',
+		'FORA DA LISTA'
+	]);
+	expect((await statusFits(sheet)).filter((f) => f.lines !== 1 || !f.inside)).toEqual([]);
+	await sheet.getByRole('button', { name: 'COMPLETO' }).click();
+	await expect(sheet.locator('.tab.on .w')).toHaveText('COMPLETO');
+	await expect(sheet.locator('.tab.on .w')).toBeInViewport();
+	// On a phone's width too, the longest words stay on one line in their cell.
+	const tablet = page.viewportSize()!;
+	await page.setViewportSize({ width: 360, height: 740 });
+	await expect(sheet.locator('.st').last()).toBeInViewport();
+	expect((await statusFits(sheet)).filter((f) => f.lines !== 1 || !f.inside)).toEqual([]);
+	await page.setViewportSize(tablet);
+	await sheet.getByRole('button', { name: 'PRONTO' }).click();
+	await expect(line(page, 's1').locator('.s .l').first()).toHaveText('COMPLETO');
+
+	// The same elements in English.
+	await context.addCookies([{ name: 'tsundoku_lang', value: 'en', url: BASE }]);
+	await page.goto(`${BASE}/series/${ids.four}`);
+	await expect(line(page, 's1').locator('.s .l').first()).toHaveText('COMPLETED');
+	await line(page, 's1').getByRole('button', { name: 'EDIT' }).click();
+	sheet = sheetOf(page);
+	await expect(sheet.locator('.tab.on .w')).toHaveText('COMPLETED');
+	await expect(sheet.locator('.st')).toHaveText([
+		'WATCHING',
+		'PLANNING',
+		'ON HOLD',
+		'COMPLETED',
+		'DROPPED'
+	]);
+	await sheet.getByRole('button', { name: 'DONE' }).click();
+	await page.goto(`${BASE}/series/${ids.comic}`);
+	await expect(a.locator('.s .l')).toHaveText(['ON HOLD · CH. 3']);
+	await a.getByRole('button', { name: 'EDIT' }).click();
+	await expect(sheetOf(page).locator('.st')).toHaveText([
+		'READING',
+		'PLANNING',
+		'ON HOLD',
+		'COMPLETED',
+		'DROPPED'
+	]);
+});
