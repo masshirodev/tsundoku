@@ -459,15 +459,17 @@ function sendEscape(node: HTMLElement): void {
 }
 
 /**
- * BACK climbs before it leaves: to
+ * BACK climbs before the app has it: to
  * the KIND band's chosen cell from a library grid (its container names the
- * target: `data-back-climb`), else to the screen's own start, else nowhere and
- * the screen is left.
+ * target: `data-back-climb`), else to the screen's own start, else nowhere,
+ * and nothing took it: the app takes a history step, or, on the library or
+ * with no earlier screen, asks for a second press before leaving.
  *
  * Only to a place out of sight: the climb is
  * the way back up a long screen. Where it would land is already in full view
  * (the series' ▶ CONTINUE above a short panel, the pinned KIND band's chosen
- * cell), BACK leaves at once instead of costing a press to move focus. A start
+ * cell), BACK is not taken, and goes straight to the app (a history step, or
+ * the second press it asks for) rather than cost a press to move focus. A start
  * in a bar that stays on screen (MOVE's ← in its `TopBar`) is in full view
  * from anywhere, so it counts as landed only while the page is at its top.
  */
