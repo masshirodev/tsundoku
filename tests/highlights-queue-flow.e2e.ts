@@ -3606,6 +3606,75 @@ test('the Work screen: RATING with nobody answering waits, and once the Work was
 	}
 });
 
+// The Work screen with the device offline: opened from the copy the service
+// worker kept (`tsundoku-screens`), as any screen is, so the worker is let in
+// here, where the rest of the file blocks it.
+test.describe('the Work screen, opened offline', () => {
+	test.use({ serviceWorkers: 'allow' });
+
+	test('the Work screen opens offline from its kept copy, and a RATING made there waits and is sent once the device is back online', async ({
+		page,
+		context
+	}) => {
+		// The worker precaches the whole build before it is in charge (offline-flow's `controlled`).
+		test.setTimeout(180_000);
+		const work = sql<{ id: number; made: number; name: string }>(
+			'SELECT id, created_at AS made, name FROM works ORDER BY id LIMIT 1'
+		)[0];
+		const parts = sql<{ id: number }>(
+			'SELECT series_id AS id FROM work_series WHERE work_id = ? ORDER BY position',
+			work.id
+		).map((p) => p.id);
+		const before = parts.map((p) => stored(p).rating);
+		expect(new Set(before).size).toBe(1);
+		const rating = before[0] === 8 ? 9 : 8;
+		const path = `/work/${work.id}`;
+		const keptScreens = () =>
+			page.evaluate(async () =>
+				(await (await caches.open('tsundoku-screens')).keys()).map((k) => new URL(k.url).pathname)
+			);
+		try {
+			await page.goto(path);
+			await page.waitForFunction(() => navigator.serviceWorker?.controller != null, null, {
+				timeout: 90_000
+			});
+			// The first load came before the worker was in charge: this one passes through it.
+			await page.goto(path);
+			await page.waitForLoadState('networkidle');
+			await expect.poll(keptScreens, { timeout: 30_000 }).toContain(path);
+
+			await context.setOffline(true);
+			await page.reload();
+			await expect(page.getByRole('heading', { name: work.name })).toBeVisible();
+			const row = page.locator('.rrow');
+			await row.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+			await expect
+				.poll(() => waitingFields(page))
+				.toEqual({
+					[`save:work-rating:${work.id}`]: { made: String(work.made), rating: String(rating) }
+				});
+			await expect(row.locator('.lab-top')).toHaveText('WAITING TO SEND');
+			await expect(row.locator('.num')).toHaveText(String(rating));
+			expect(parts.map((p) => stored(p).rating)).toEqual(before);
+
+			await context.setOffline(false);
+			await expect
+				.poll(() => parts.map((p) => stored(p).rating), { timeout: RETRY_MS * 2 })
+				.toEqual(parts.map(() => rating));
+			await expect.poll(() => savesWaiting(page)).toEqual([]);
+		} finally {
+			await context.setOffline(false);
+			const db = new Database(dbPath);
+			try {
+				for (const [i, p] of parts.entries())
+					db.prepare('UPDATE series SET rating = ? WHERE id = ?').run(before[i], p);
+			} finally {
+				db.close();
+			}
+		}
+	});
+});
+
 // DETAILS' shelves line and TAGS: what the EDIT sheet leaves waiting is drawn
 // there too, dashed; a TAG is an item per tag, and one that only undoes what
 // waits leaves nothing.

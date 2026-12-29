@@ -1237,7 +1237,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   next tap and never drawn in another book's sheet, and the book gone from
   Books once the sheet closes, with no error page and nothing written; the Work
   screen's RATING refused as stale and told once on the Work's own band,
-  never the series', and off for a page that cannot see every part; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
+  never the series', and off for a page that cannot see every part; the Work
+  screen opened with the device offline, from the copy the worker kept (the
+  one case in the file that lets the worker in), its RATING waiting and sent
+  to every part once the device is back online; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
   taken off sending nothing, a book's TAG put back leaving nothing; and the
   bulk bar's RATE and FAV over two, its plain HIDE over two, and its UNHIDE
   with nobody answering leaving nothing and saying NOT SHOWN over the bar,
