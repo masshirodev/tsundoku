@@ -46,6 +46,7 @@ import {
 } from '$lib/library/anime';
 import { filmAction } from '$lib/library/film';
 import {
+	ago as trackingAgo,
 	STATUS_LABEL,
 	STATUSES,
 	statusLabel,
@@ -69,7 +70,8 @@ import {
 import { bytes, dateWords, dayWord, decimal, monthWord, num, upper } from '$lib/i18n/format';
 import { count as downloadsCount } from '$lib/library/downloads';
 import { n as previewN } from '$lib/import/backup-preview';
-import { remoteLine, unitsLabel } from '$lib/library/ranobe';
+import { ranobeLines, remoteLine, unitsLabel, type RanobeFacts } from '$lib/library/ranobe';
+import type { RanobeSeries } from '$lib/server/ranobe-review';
 import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
 import { collectionView, dayWords, showView, type HeldFilm } from '$lib/library/surroundings';
 import type { TmdbCollection } from '$lib/library/tmdb';
@@ -2866,6 +2868,52 @@ describe('the series screen’s LISTS and DETAILS in Portuguese', () => {
 		expect(sentWord(listsRow(sent()))).toBe('ENVIADO CAP. 214');
 	});
 
+	it('reads Ranobe’s SENT in the reader’s language from the words LISTS carries', () => {
+		const ranobe = (facts: Partial<RanobeFacts> = {}): RanobeSeries => ({
+			configured: true,
+			hidden: false,
+			link: {
+				work: 'W7',
+				title: 'A Made-Up Lantern',
+				href: 'https://ranobe.example/works/7',
+				meta: 'RANOBE W7 · BY VOLUME'
+			},
+			unlinkedMeta: '',
+			facts: {
+				configured: true,
+				hidden: false,
+				linked: true,
+				suggested: false,
+				edition: true,
+				comic: false,
+				counted: false,
+				suggestionRefused: false,
+				lang: 'en',
+				remote: {
+					status: 'reading',
+					progress: { type: 'volume', number: '5', of: 6 },
+					rating: 8,
+					favourite: false
+				},
+				sentAt: NOW - 12 * 60_000,
+				failed: null,
+				half: null,
+				...facts
+			}
+		});
+		const novel = (facts: Partial<RanobeFacts> = {}, offline = false) =>
+			sentWord(listsRow(input({ kind: 'novel', ranobe: ranobe(facts), offline })));
+		const words = () => [
+			novel(),
+			novel({ sentAt: NOW }),
+			novel({}, true),
+			novel({ failed: { unit: 'e1:volume:6', error: 'RANOBE DID NOT ANSWER', at: NOW } })
+		];
+		expect(words()).toEqual(['SENT VOL. 5', 'SENT VOL. 5', '', '']);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(words()).toEqual(['ENVIADO VOL. 5', 'ENVIADO VOL. 5', '', '']);
+	});
+
 	it('marks a list not linked, and counts the marks, in Portuguese', () => {
 		overwriteGetLocale(() => 'pt-BR');
 		expect(listsMarks(listsRow(input({ link: link(null) })))).toEqual([
@@ -4474,5 +4522,185 @@ describe('the engine under SOURCES NOT ANSWERING, in Portuguese', () => {
 			'NÃO RESPONDE · O MOTOR DAS EXTENSÕES NESTE APARELHO',
 			'○ NOT ANSWERING · THE EXTENSION ENGINE IN THIS TAB'
 		]);
+	});
+});
+
+describe('Ranobe’s lines on LISTS and TRACKING, in Portuguese', () => {
+	const NOW = Date.UTC(2026, 10, 4, 12, 0);
+	const base: RanobeFacts = {
+		configured: true,
+		hidden: false,
+		linked: true,
+		edition: true,
+		comic: false,
+		counted: false,
+		suggested: false,
+		suggestionRefused: false,
+		lang: 'ja',
+		remote: {
+			status: 'reading',
+			progress: { type: 'volume', number: '5', of: 1_200 },
+			rating: 8,
+			favourite: false
+		},
+		sentAt: NOW - 12 * 60_000,
+		failed: null,
+		half: null
+	};
+	const o = { now: NOW, offline: false, ago: trackingAgo, clock: () => '09:14' };
+	const run = (f: Partial<RanobeFacts>, more: Partial<typeof o> = {}) =>
+		ranobeLines({ ...base, ...f }, { ...o, ...more });
+	const said = (f: Partial<RanobeFacts>, more: Partial<typeof o> = {}) =>
+		run(f, more)?.lines.map((l) => (l.r ? `${l.l} | ${l.r}` : l.l));
+	const failed = (error: string, f: Partial<RanobeFacts> = {}) =>
+		said({ failed: { unit: 'e1:volume:6', error, at: NOW }, ...f });
+	const all = () => [
+		said({ hidden: true }),
+		said({ linked: false, suggested: true }),
+		said({ linked: false }),
+		said({ comic: true, counted: false }),
+		said({ comic: true, counted: false, anime: true }),
+		said({ edition: false }),
+		said({ edition: false, suggestionRefused: true }),
+		failed('RANOBE REFUSED THE TOKEN', { tokenFrom: 'saved' }),
+		failed('RANOBE REFUSED THE TOKEN'),
+		failed('RANOBE REFUSED IT'),
+		failed('RANOBE REFUSED IT', { comic: true, counted: true }),
+		failed('RANOBE DID NOT ANSWER'),
+		failed('RANOBE DID NOT ANSWER', { remote: null }),
+		said({}),
+		said({ sentAt: NOW }),
+		said({}, { offline: true }),
+		said({ sentAt: null }),
+		said({ sentAt: null, remote: null }),
+		said({ half: { unit: 'e1:volume:6', read: 6, of: 1_200 } })
+	];
+
+	it('says them in English, a count grouped', () => {
+		expect(all()).toEqual([
+			['NOTHING SENT · HIDDEN SERIES STAY OFF RANOBE'],
+			[
+				'RANOBE · SUGGESTED, WAITING FOR YOUR REVIEW | NOTHING SENT YET',
+				'LINKED IN THE PASS AFTER YOU APPROVE IT ON RANOBE'
+			],
+			['NOT ON RANOBE | NOTHING SENT · READS STAY HERE'],
+			[
+				'RANOBE · WAITING ON ITS CHAPTER COUNT | NOTHING SENT',
+				'RANOBE DOESN’T COUNT THIS WORK’S CHAPTERS YET · READS GO ONCE IT DOES'
+			],
+			[
+				'RANOBE · WAITING ON ITS EPISODE COUNT | NOTHING SENT',
+				'RANOBE DOESN’T COUNT THIS WORK’S EPISODES YET · READS GO ONCE IT DOES'
+			],
+			[
+				'RANOBE · WAITING ON AN EDITION | NOTHING SENT',
+				'NO JAPANESE EDITION ON RANOBE · ONE IS SUGGESTED IN THE NEXT PASS'
+			],
+			[
+				'RANOBE · WAITING ON AN EDITION | NOTHING SENT',
+				'NO JAPANESE EDITION ON RANOBE · THE ONE SUGGESTED WAS REFUSED'
+			],
+			[
+				'RANOBE · VOL. 6 NOT SENT | RANOBE REFUSED THE TOKEN · 09:14',
+				'A NEW TOKEN IN SETTINGS › CATALOGUES, THEN TRY AGAIN'
+			],
+			[
+				'RANOBE · VOL. 6 NOT SENT | RANOBE REFUSED THE TOKEN · 09:14',
+				'A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN'
+			],
+			[
+				'RANOBE · VOL. 6 NOT SENT | RANOBE REFUSED IT · 09:14',
+				'THE EDITION HAS NO VOL. 6 · TRIED AGAIN WITH THE NEXT SEND'
+			],
+			[
+				'RANOBE · VOL. 6 NOT SENT | RANOBE REFUSED IT · 09:14',
+				'THE WORK HAS NO VOL. 6 · TRIED AGAIN WITH THE NEXT SEND'
+			],
+			[
+				'RANOBE · VOL. 6 NOT SENT | RANOBE DID NOT ANSWER · 09:14',
+				'READING · VOL. 5 OF 1,200 · 8 · AS RANOBE LAST SAID'
+			],
+			['RANOBE · VOL. 6 NOT SENT | RANOBE DID NOT ANSWER · 09:14', 'NOTHING ON RANOBE YET'],
+			['RANOBE · READING · VOL. 5 OF 1,200 · 8 | SENT 12 MIN AGO'],
+			['RANOBE · READING · VOL. 5 OF 1,200 · 8 | SENT JUST NOW'],
+			['RANOBE · READING · VOL. 5 OF 1,200 · 8 | AS OF 09:14'],
+			['RANOBE · READING · VOL. 5 OF 1,200 · 8 | ON YOUR LIBRARY'],
+			['RANOBE · NOT IN YOUR LIBRARY YET | ADDED ON THE FIRST READ'],
+			[
+				'RANOBE · READING · VOL. 5 OF 1,200 · 8 | SENT 12 MIN AGO',
+				'VOL. 6 · 6 OF 1,200 CHAPTERS READ HERE | SENT ONCE ALL 1,200 ARE'
+			]
+		]);
+	});
+
+	it('says them in Portuguese, the RANOBE lead kept and what Ranobe says as it says it', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(all()).toEqual([
+			['NADA ENVIADO · SÉRIES OCULTAS FICAM FORA DO RANOBE'],
+			[
+				'RANOBE · SUGERIDA, À ESPERA DA SUA REVISÃO | NADA ENVIADO AINDA',
+				'VINCULADA NA RODADA DEPOIS QUE VOCÊ APROVAR NO RANOBE'
+			],
+			['NÃO ESTÁ NO RANOBE | NADA ENVIADO · AS LEITURAS FICAM AQUI'],
+			[
+				'RANOBE · À ESPERA DA CONTAGEM DE CAPÍTULOS | NADA ENVIADO',
+				'O RANOBE AINDA NÃO CONTA OS CAPÍTULOS DESTA OBRA · AS LEITURAS VÃO QUANDO CONTAR'
+			],
+			[
+				'RANOBE · À ESPERA DA CONTAGEM DE EPISÓDIOS | NADA ENVIADO',
+				'O RANOBE AINDA NÃO CONTA OS EPISÓDIOS DESTA OBRA · AS LEITURAS VÃO QUANDO CONTAR'
+			],
+			[
+				'RANOBE · À ESPERA DE UMA EDIÇÃO | NADA ENVIADO',
+				'NENHUMA EDIÇÃO EM JAPONÊS NO RANOBE · UMA É SUGERIDA NA PRÓXIMA RODADA'
+			],
+			[
+				'RANOBE · À ESPERA DE UMA EDIÇÃO | NADA ENVIADO',
+				'NENHUMA EDIÇÃO EM JAPONÊS NO RANOBE · A SUGERIDA FOI RECUSADA'
+			],
+			[
+				'RANOBE · VOL. 6 NÃO ENVIADO | RANOBE REFUSED THE TOKEN · 09:14',
+				'UM TOKEN NOVO EM CONFIGURAÇÕES › CATÁLOGOS, DEPOIS TENTE DE NOVO'
+			],
+			[
+				'RANOBE · VOL. 6 NÃO ENVIADO | RANOBE REFUSED THE TOKEN · 09:14',
+				'UM RANOBE_TOKEN NOVO NO .ENV, DEPOIS TENTE DE NOVO'
+			],
+			[
+				'RANOBE · VOL. 6 NÃO ENVIADO | RANOBE REFUSED IT · 09:14',
+				'A EDIÇÃO NÃO TEM VOL. 6 · TENTA DE NOVO NO PRÓXIMO ENVIO'
+			],
+			[
+				'RANOBE · VOL. 6 NÃO ENVIADO | RANOBE REFUSED IT · 09:14',
+				'A OBRA NÃO TEM VOL. 6 · TENTA DE NOVO NO PRÓXIMO ENVIO'
+			],
+			[
+				'RANOBE · VOL. 6 NÃO ENVIADO | RANOBE DID NOT ANSWER · 09:14',
+				'READING · VOL. 5 OF 1.200 · 8 · COMO O RANOBE DISSE POR ÚLTIMO'
+			],
+			['RANOBE · VOL. 6 NÃO ENVIADO | RANOBE DID NOT ANSWER · 09:14', 'NADA NO RANOBE AINDA'],
+			['RANOBE · READING · VOL. 5 OF 1.200 · 8 | ENVIADO HÁ 12 MIN'],
+			['RANOBE · READING · VOL. 5 OF 1.200 · 8 | ENVIADO AGORA'],
+			['RANOBE · READING · VOL. 5 OF 1.200 · 8 | ATÉ 09:14'],
+			['RANOBE · READING · VOL. 5 OF 1.200 · 8 | NA SUA BIBLIOTECA'],
+			['RANOBE · AINDA NÃO ESTÁ NA SUA BIBLIOTECA | ENTRA NA PRIMEIRA LEITURA'],
+			[
+				'RANOBE · READING · VOL. 5 OF 1.200 · 8 | ENVIADO HÁ 12 MIN',
+				'VOL. 6 · 6 DE 1.200 CAPÍTULOS LIDOS AQUI | ENVIADO QUANDO OS 1.200 FOREM'
+			]
+		]);
+	});
+
+	it('says what it sent as a field, the same in either language', () => {
+		const sent = () => [
+			run({})?.sent,
+			run({}, { offline: true })?.sent,
+			run({ sentAt: null })?.sent,
+			run({ failed: { unit: 'e1:volume:6', error: 'RANOBE DID NOT ANSWER', at: NOW } })?.sent,
+			run({ hidden: true })?.sent
+		];
+		expect(sent()).toEqual(['VOL. 5', null, null, null, null]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(sent()).toEqual(['VOL. 5', null, null, null, null]);
 	});
 });
