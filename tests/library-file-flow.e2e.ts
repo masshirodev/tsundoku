@@ -36,10 +36,29 @@ async function opened(file: Blob, password?: string) {
 	return { manifest, counts, db, titles };
 }
 
+/**
+ * The seed's sample titles the shared library shows now, read from its own
+ * database. Other flows on it delete, group and hide some of them (each flow
+ * file owns its series), in whatever order the run puts them beside this one.
+ */
+function shown(): string[] {
+	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+	try {
+		const titles = new Set(
+			db.prepare(`SELECT title FROM series WHERE hidden = 0`).pluck().all() as string[]
+		);
+		return SAMPLE_ROWS.map((row) => row.title).filter((title) => titles.has(title));
+	} finally {
+		db.close();
+	}
+}
+
 test('reveal off: the library as the screen shows it, under the install’s name and the day', async ({
 	request
 }) => {
+	const before = shown();
 	const { res, file } = await save(request, { hidden: true });
+	const after = new Set(shown());
 	expect(res.status()).toBe(200);
 	const headers = res.headers();
 	expect(headers['content-disposition']).toMatch(
@@ -49,7 +68,12 @@ test('reveal off: the library as the screen shows it, under the install’s name
 	const { manifest, counts, db, titles } = await opened(file);
 	expect(manifest).toMatchObject({ format: 2, edition: 'self' });
 	expect(Math.abs(Date.now() - manifest.savedAt)).toBeLessThan(120_000);
-	for (const row of SAMPLE_ROWS) expect(titles).toContain(row.title);
+	// Every sample title shown both before and after the save is in the file; one
+	// another flow took away or put back around it may be either way. Most of the
+	// seed stays put, so a read that found none would hold nothing.
+	const stayed = before.filter((title) => after.has(title));
+	expect(stayed.length).toBeGreaterThan(SAMPLE_ROWS.length / 2);
+	for (const title of stayed) expect(titles).toContain(title);
 	for (const hidden of HIDDEN_TITLES) expect(titles).not.toContain(hidden);
 	expect(counts.hidden).toBe(0);
 	// With everything asked for, the answer is the one it gives without asking.
