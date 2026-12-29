@@ -59,10 +59,3 @@ export function firstWord(tokens: { lookupable: boolean }[]): number {
 	const i = tokens.findIndex((t) => t.lookupable);
 	return i < 0 ? 0 : i;
 }
-
-/** "1ST", "2ND", "3RD", "4TH", "11TH". */
-export function ordinal(n: number): string {
-	const teen = n % 100 >= 11 && n % 100 <= 13;
-	const suffix = teen ? 'TH' : (['TH', 'ST', 'ND', 'RD'][n % 10] ?? 'TH');
-	return `${n}${n % 10 > 3 ? 'TH' : suffix}`;
-}

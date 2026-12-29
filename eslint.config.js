@@ -85,5 +85,26 @@ export default defineConfig(
 				parser: ts.parser
 			}
 		}
+	},
+	{
+		// A kind's English in a component is a line drawn in English on a
+		// Portuguese screen (doc/I18N.md, "Writing a screen's words"). The whole
+		// file, script included: the parser gives the instance script and the
+		// markup one tree, and a script's helper is drawn as surely as a mustache.
+		// The one call that passes is unitWord(unitLabel(…)), which translates the
+		// unit. The only no-restricted-syntax on .svelte files: a later block's
+		// options for a rule replace an earlier one's.
+		files: ['**/*.svelte'],
+		rules: {
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector:
+						"CallExpression[callee.name=/^(kindLabel|unitLabel)$/]:not(CallExpression[callee.name='unitWord'] > CallExpression)",
+					message:
+						'kindLabel and unitLabel are a kind’s English (labels.ts, and ranobe.ts’ namesakes): a drawn line calls kindName, and a unit unitWord(unitLabel(kind)) (doc/I18N.md, "Writing a screen’s words").'
+				}
+			]
+		}
 	}
 );

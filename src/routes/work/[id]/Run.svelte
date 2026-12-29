@@ -155,6 +155,7 @@
 					<span class="cvw"><Cover src={coverSrc(p.seriesId, p.cover)} hue={p.hue} /></span>
 					<span class="tx">
 						<span class="a">{p.title}</span>
+						<!-- eslint-disable no-restricted-syntax -- the Work screen is English (doc/I18N.md) -->
 						<span class="b">
 							<!-- The phone drops the status column into this line. -->
 							<span class="wide"
@@ -168,6 +169,7 @@
 								{/if}{st.sub}</span
 							>
 						</span>
+						<!-- eslint-enable no-restricted-syntax -->
 						<span class="tr"
 							><i
 								class:done={isFinished(p)}

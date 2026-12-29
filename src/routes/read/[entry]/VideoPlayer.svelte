@@ -136,7 +136,7 @@
 	} from '$lib/library/streams';
 	import { page } from '$app/state';
 	import { offline } from '$lib/offline.svelte';
-	import { FIRST_CALL, SiteCheck } from '$lib/site-check.svelte';
+	import { SiteCheck } from '$lib/site-check.svelte';
 	import { keepEpisodesAhead } from '$lib/cache/device';
 	import { flushPending, sendProgress } from '$lib/cache/pending';
 	import { refreshInBackground } from '$lib/refresh';
@@ -3991,7 +3991,7 @@
 							: phase === 'resolving'
 								? m.series_move_wait_seconds({ n: waited })
 								: phase === 'challenge'
-									? FIRST_CALL
+									? m.reader_wait_first_call_takes()
 									: phase === 'noServer'
 										? zipSaid && !keepQuality
 											? m.player_screen_no_server_to_try()

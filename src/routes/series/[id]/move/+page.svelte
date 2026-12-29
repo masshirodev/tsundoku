@@ -324,7 +324,7 @@
 		<a
 			class="cell back"
 			href={resolve('/series/[id]', { id: String(data.series.id) })}
-			use:backLink
+			use:backLink={{ back: m.name_back() }}
 			data-focus-mark="in"
 		>
 			← <span class="long" data-back-word>{m.links_back_series()}</span>

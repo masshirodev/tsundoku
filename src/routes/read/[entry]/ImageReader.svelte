@@ -2312,9 +2312,10 @@
 		})
 	);
 	/**
-	 * HIGHLIGHT's cell in the reader's language: highlights.ts' `cellLabel`
-	 * states, word for word in English (its spec pins those), drawn here
-	 * through messages.
+	 * HIGHLIGHT's cell in the reader's language, a word for each of
+	 * `cellState`'s states (i18n-domain pins the English). The strip names its
+	 * page (HIGHLIGHT P. 23), so a page half off the screen is never a guess;
+	 * paged, the page is the one on the screen.
 	 */
 	const cellWords = (state: CellState, strip: boolean, page: number): string => {
 		if (state === 'incognito') return m.clip_incognito();

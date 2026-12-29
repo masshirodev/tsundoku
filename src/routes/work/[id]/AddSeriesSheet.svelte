@@ -121,11 +121,13 @@
 							<span class="cov"><Cover src={coverSrc(s.seriesId, s.cover)} hue={s.hue} /></span>
 							<span class="tx">
 								<span class="a">{s.title}</span>
+								<!-- eslint-disable no-restricted-syntax -- the Work screen is English (doc/I18N.md) -->
 								<span class="b"
 									>{kindLabel(s.kind)}{s.inWork
 										? ` · IN ${s.inWork.toUpperCase()} · MOVES HERE`
 										: ' · NOT IN A WORK'}</span
 								>
+								<!-- eslint-enable no-restricted-syntax -->
 							</span>
 							<span class="nud">+</span>
 						</button>

@@ -1216,7 +1216,7 @@
 >
 	<div class="bar">
 		{#if !desktop.current}
-			<a class="back" href={resolve('/')} use:backLink
+			<a class="back" href={resolve('/')} use:backLink={{ back: m.name_back() }}
 				><span class="arrow">←</span><span data-back-word>{m.name_library()}</span></a
 			>
 		{/if}

@@ -4,7 +4,10 @@
 	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { offline } from '$lib/offline.svelte';
-	import { firstWord, ordinal, type Placement } from '$lib/languages/panel';
+	import { firstWord, type Placement } from '$lib/languages/panel';
+	import { langWord } from '$lib/library/ranobe';
+	import { num } from '$lib/i18n/format';
+	import { m } from '$lib/paraglide/messages';
 	import { queueLookup, type LookupBody } from '$lib/languages/lookups';
 	import type { Pack } from '$lib/languages';
 	import type { Entry, Token } from '$lib/languages/types';
@@ -212,25 +215,29 @@
 	}}
 />
 
+<!-- `data-lookup` is how the text reader's pointerdown knows a press is the panel's: the label is in the reader's language. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <section
 	class="panel {placement.kind}"
 	class:left={placement.kind === 'side' && placement.side === 'left'}
-	aria-label="Lookup"
+	aria-label={m.lookup_label()}
+	data-lookup
 	onpointerdown={(e) => e.stopPropagation()}
 	onpointerup={(e) => e.stopPropagation()}
 	onclick={(e) => e.stopPropagation()}
 >
 	<div class="head">
-		<span class="ctx">LOOKUP · {context}</span>
+		<span class="ctx">{m.lookup_head({ context })}</span>
 		{#if other}
 			<!-- A folded book (doc/EDITIONS.md): the same page in its other language. -->
 			<button type="button" class="cell" onclick={other.go}>{other.label}</button>
 		{/if}
 		{#if onnottext}
-			<button type="button" class="cell" onclick={onnottext}>NOT TEXT</button>
+			<button type="button" class="cell" onclick={onnottext}>{m.lookup_not_text()}</button>
 		{/if}
-		<button type="button" class="cell x" aria-label="Close lookup" onclick={onclose}>✕</button>
+		<button type="button" class="cell x" aria-label={m.lookup_close_label()} onclick={onclose}
+			>✕</button
+		>
 	</div>
 
 	<div
@@ -259,9 +266,9 @@
 				{/if}
 			{/each}
 		{:else if failed}
-			<span class="note">THE WORDS DIDN’T LOAD</span>
+			<span class="note">{m.lookup_words_failed()}</span>
 		{:else}
-			<span class="note">READING THE WORDS</span>
+			<span class="note">{m.lookup_reading_words()}</span>
 		{/if}
 	</div>
 
@@ -270,14 +277,14 @@
 			<div class="hw">
 				<span class="lemma" lang={pack.lang}>{head?.headword ?? token.lemma}</span>
 				{#if head?.reading}<span class="readings" lang={pack.lang}>{head.reading}</span>{/if}
-				{#if head?.common}<span class="common">COMMON</span>{/if}
+				{#if head?.common}<span class="common">{m.lookup_common()}</span>{/if}
 			</div>
 			{#if inflection}
 				<div class="infl" lang={pack.lang}>{inflection}</div>
 			{/if}
 			{#if offline.serverOut}
 				<div class="offline">
-					<div class="ot">○ NO MEANINGS OFFLINE</div>
+					<div class="ot">{m.lookup_no_meanings_offline()}</div>
 					<p>
 						{SERVER_OUT.meanings(pack.dictionary)}
 					</p>
@@ -288,7 +295,7 @@
 					<p>{missing.body}</p>
 				</div>
 			{:else if entries && shown.length === 0}
-				<div class="offline"><div class="ot">NOT IN THE DICTIONARY</div></div>
+				<div class="offline"><div class="ot">{m.lookup_not_in_dictionary()}</div></div>
 			{:else}
 				{#each shown as e, n (n)}
 					<div class="sense-block">
@@ -310,7 +317,7 @@
 					<div class="source">
 						<span>{head.source.name.toUpperCase()} · {head.source.licence.toUpperCase()}</span>
 						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a dictionary's own page, not a route of ours -->
-						<a href={head.source.url} target="_blank" rel="noreferrer">PAGE ↗</a>
+						<a href={head.source.url} target="_blank" rel="noreferrer">{m.lookup_page()}</a>
 					</div>
 				{/if}
 			{/if}
@@ -320,25 +327,29 @@
 	{#if onfoot && token?.lookupable}
 		<div class="keep">
 			{#if canKeep}
-				<button type="button" onclick={() => foot('highlight')}>HIGHLIGHT</button>
-				<button type="button" onclick={() => foot('note')}>NOTE</button>
+				<button type="button" onclick={() => foot('highlight')}>{m.reader_menu_highlight()}</button>
+				<button type="button" onclick={() => foot('note')}>{m.reader_hl_note()}</button>
 			{/if}
-			<button type="button" onclick={() => foot('more')}>SELECT MORE</button>
+			<button type="button" onclick={() => foot('more')}>{m.lookup_select_more()}</button>
 		</div>
 	{/if}
 	<div class="foot" class:dashed={incognito}>
 		{#if incognito}
-			<span class="fl">NOT LOGGED · NO CANDIDATES</span>
-			<span class="fr dashed">INCOGNITO</span>
+			<span class="fl">{m.lookup_not_logged_no_candidates()}</span>
+			<span class="fr dashed">{m.clip_incognito()}</span>
 		{:else if !pack.mining}
-			<span class="fl">NOT LOGGED</span>
-			<span class="fr">NO MINING IN {pack.name.toUpperCase()}</span>
+			<span class="fl">{m.lookup_not_logged()}</span>
+			<span class="fr">{m.lookup_no_mining({ lang: langWord(pack.lang) })}</span>
 		{:else if offline.serverOut || loggedHere}
-			<span class="fl">LOGGED ON THIS DEVICE</span>
-			<span class="fr">{offline.serverOut ? '○ OFFLINE' : 'TO SEND'}</span>
+			<span class="fl">{m.lookup_logged_here()}</span>
+			<span class="fr">{offline.serverOut ? m.reader_image_offline() : m.lookup_to_send()}</span>
 		{:else}
-			<span class="fl">LOGGED{counts ? ` · ${ordinal(counts.nth)} LOOKUP` : ''}</span>
-			<span class="fr">{counts ? `${counts.session} THIS SESSION` : ''}</span>
+			<span class="fl"
+				>{counts
+					? m.lookup_logged_nth({ nth: counts.nth, n: num(counts.nth) })
+					: m.lookup_logged()}</span
+			>
+			<span class="fr">{counts ? m.lookup_session({ n: num(counts.session) }) : ''}</span>
 		{/if}
 	</div>
 </section>

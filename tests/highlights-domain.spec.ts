@@ -21,7 +21,6 @@ import {
 	reanchor,
 	wordAround,
 	type TextSpan,
-	cellLabel,
 	cellState,
 	keepKey,
 	keptOn,
@@ -660,24 +659,6 @@ describe('the reader’s HIGHLIGHT cell', () => {
 						states.push(s);
 					}
 		expect(new Set(states)).toEqual(new Set(['idle', 'kept', 'keeping', 'offline', 'incognito']));
-	});
-
-	it('names each state, and the strip names its page', () => {
-		const all: CellState[] = ['idle', 'kept', 'keeping', 'offline', 'incognito'];
-		expect(all.map((s) => cellLabel(s, { strip: false, page: 13 }))).toEqual([
-			'HIGHLIGHT',
-			'✓ HIGHLIGHTED',
-			'KEEPING…',
-			'○ HIGHLIGHT',
-			'INCOGNITO'
-		]);
-		expect(all.map((s) => cellLabel(s, { strip: true, page: 22 }))).toEqual([
-			'HIGHLIGHT P. 23',
-			'✓ HIGHLIGHTED',
-			'KEEPING…',
-			'○ HIGHLIGHT',
-			'INCOGNITO'
-		]);
 	});
 
 	it('a spread is kept when either page or BOTH is, and a page on another screen is not', () => {

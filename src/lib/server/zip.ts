@@ -32,7 +32,17 @@ export type ZipMember = {
 	offset: number;
 };
 
-export class ZipError extends Error {}
+/** Which of `listZip`'s refusals a ZipError is, so a caller can say it in words of its own. */
+export type ZipWhy = 'no-end' | 'zip64' | 'past-end' | 'directory';
+
+export class ZipError extends Error {
+	/** Set by `listZip`'s own refusals; the message stays the format's English. */
+	readonly why: ZipWhy | undefined;
+	constructor(message: string, why?: ZipWhy) {
+		super(message);
+		this.why = why;
+	}
+}
 
 /** The largest member read: a page, a chapter's text, a book's picture are all far below it. */
 export const MAX_MEMBER_BYTES = 256 * 1024 * 1024;
@@ -65,21 +75,21 @@ export async function listZip(fh: FileHandle, fileSize: number): Promise<ZipMemb
 			break;
 		}
 	}
-	if (at < 0) throw new ZipError('not a zip: no end of central directory');
+	if (at < 0) throw new ZipError('not a zip: no end of central directory', 'no-end');
 	const count = tail.readUInt16LE(at + 10);
 	const dirSize = tail.readUInt32LE(at + 12);
 	const dirOffset = tail.readUInt32LE(at + 16);
 	if (count === 0xffff || dirOffset === 0xffffffff)
-		throw new ZipError('ZIP64 archives are not supported');
+		throw new ZipError('ZIP64 archives are not supported', 'zip64');
 	if (dirOffset + dirSize > fileSize)
-		throw new ZipError('central directory runs past the end of the file');
+		throw new ZipError('central directory runs past the end of the file', 'past-end');
 
 	const dir = await readAt(fh, dirOffset, dirSize);
 	const members: ZipMember[] = [];
 	let p = 0;
 	for (let i = 0; i < count; i++) {
 		if (p + 46 > dir.length || dir.readUInt32LE(p) !== CENTRAL)
-			throw new ZipError('corrupt central directory');
+			throw new ZipError('corrupt central directory', 'directory');
 		const flags = dir.readUInt16LE(p + 8);
 		const nameLength = dir.readUInt16LE(p + 28);
 		const extraLength = dir.readUInt16LE(p + 30);

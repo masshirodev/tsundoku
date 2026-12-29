@@ -5,8 +5,9 @@ import { getDb } from './db.ts';
 import { VISIBLE_SQL } from './visibility.ts';
 import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { sampleEpub } from './pages/sample-epub.ts';
-import { readMember, withZip } from './zip.ts';
+import { readMember, withZip, ZipError, type ZipWhy } from './zip.ts';
 import { Zip } from '../epub/unzip.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * A novel's EPUB, whole (doc/TEXT-READER.md). The reader downloads it once
@@ -130,6 +131,23 @@ export type BookFileInfo = { name: string; size: number };
 /** The file is there, but isn't a zip an EPUB can be read from. */
 export class BrokenBook extends Error {}
 
+/**
+ * A zip's refusal in the request's language, its English the format's own
+ * upper-cased. Any other failure is said as it came.
+ */
+const ZIP_SAID: Record<ZipWhy, () => string> = {
+	'no-end': m.reader_tlib_zip_no_end,
+	zip64: m.reader_tlib_zip64_archives,
+	'past-end': m.reader_tlib_directory_past_end,
+	directory: m.reader_tlib_corrupt_directory
+};
+const brokenWhy = (e: unknown): string =>
+	e instanceof ZipError && e.why
+		? ZIP_SAID[e.why]()
+		: e instanceof Error
+			? e.message.toUpperCase()
+			: m.reader_tlib_not_a_zip();
+
 /** An opened book's listing, kept for a few books: a chapter asks for several files. */
 type Listing = {
 	version: string;
@@ -183,7 +201,7 @@ async function listingOf(
 			members = await listZipOf(path);
 		} catch (e) {
 			if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-			throw new BrokenBook(e instanceof Error ? e.message.toUpperCase() : 'NOT A ZIP');
+			throw new BrokenBook(brokenWhy(e));
 		}
 		const byName = new Map(members.map((m) => [m.name, m]));
 		listing = {

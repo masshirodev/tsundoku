@@ -23,6 +23,16 @@ const tileByTitle = (page: Page, title: string) =>
 		})
 	});
 
+/** Follows an in-app link the way a tap on one does: SvelteKit's router takes it. */
+const follow = (page: Page, path: string) =>
+	page.evaluate((href) => {
+		const a = document.createElement('a');
+		a.href = href;
+		document.body.append(a);
+		a.click();
+		a.remove();
+	}, path);
+
 test.describe('a browser that speaks Portuguese', () => {
 	test.use({ locale: 'pt-BR' });
 
@@ -298,6 +308,25 @@ const SHARED: Record<string, string> = {
 	NOVELS: 'a kind, the same word',
 	ANIME: 'a kind, the same word'
 };
+
+/** Read, never changed: the first visible novel's first chapter. */
+function firstNovelChapter(): number {
+	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+	try {
+		return (
+			db
+				.prepare(
+					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
+					JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'novel'
+					ORDER BY s.id, e.position LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+	} finally {
+		db.close();
+	}
+}
 
 test.describe('no English word is left on a Portuguese screen', () => {
 	test('SETTINGS', async ({ page, baseURL }) => {
@@ -626,6 +655,15 @@ test.describe('no English word is left on a Portuguese screen', () => {
 				await expect(page.locator('.bar-title')).toContainText(
 					lang === 'en' ? 'SEASON 1' : 'TEMPORADA 1'
 				);
+				// Pushed from the library, MOVE's ← steps back there rather than to the
+				// series it names, and says the language's BACK.
+				await page.goto('/');
+				await page.waitForLoadState('networkidle');
+				await follow(page, `/series/${first}/move?season=1`);
+				await page.waitForURL(/\/move\?season=1$/);
+				await expect(page.locator('a.back [data-back-word]')).toHaveText(
+					lang === 'en' ? 'BACK' : 'VOLTAR'
+				);
 				// KIND, on the film: CHANGE, then a kind picked so the plan draws. Never MAKE IT A ….
 				await read(`/series/${film}`);
 				await page.locator('.kind-row button').first().click();
@@ -686,6 +724,41 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			// a failure of the case's own is the one reported.
 			expect.soft(leftRows.n).toBe(0);
 			expect.soft(onDisk()).toEqual(before);
+		}
+	});
+
+	test('the edit page names the kind in the reader’s language', async ({ page, baseURL }) => {
+		// Read, never changed: the first visible manga whose kind nobody set by
+		// hand, so its KIND row draws the kind itself rather than whose it is.
+		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
+		const series = (
+			db
+				.prepare(
+					`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'manga' AND s.kind_set_at IS NULL
+					ORDER BY s.id LIMIT 1`
+				)
+				.get() as { id: number }
+		).id;
+		db.close();
+		// KIND's own choice for the kind it is now, drawn at every width, and the
+		// summary's KIND row, whose column only a desktop shows.
+		const kindNow = page.locator('[data-kinds] button[data-kind="manga"] .kw');
+		const kindRow = page.locator('a.row[data-whose="kind"] .meta:not(.ink)');
+		for (const [lang, word] of [
+			['pt-BR', 'MANGÁ'],
+			['en', 'MANGA']
+		] as const) {
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
+			await page.goto(`/series/${series}/edit`);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+			await expect(kindNow).toHaveText(word);
+			await kindNow.scrollIntoViewIfNeeded();
+			await expect(kindNow).toBeInViewport();
+			await expect(kindRow).toHaveText(word);
 		}
 	});
 
@@ -827,20 +900,28 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		await expect(await barBack()).toHaveAccessibleName('Back');
 	});
 
+	test('SETTINGS opened from a series says VOLTAR on its ←', async ({ page, baseURL }) => {
+		// back-link-flow walks the same way in English and reads BACK; the step
+		// lands on the series, not the library ← BIBLIOTECA names. Incognito: read only.
+		await page.context().addCookies([
+			{ name: 'tsundoku_lang', value: 'pt-BR', url: baseURL! },
+			{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+		]);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.locator('.grid .tile').first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/settings');
+		await page.waitForURL(/\/settings$/);
+		await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+		const word = page.locator('.bar a.back [data-back-word]');
+		await expect(word).toHaveText('VOLTAR');
+		await expect(word).toBeInViewport();
+	});
+
 	test('the text reader: its bars and its READING sheet', async ({ page, baseURL }) => {
-		// Read, never changed: the first visible novel's first chapter.
-		const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { readonly: true });
-		const entry = (
-			db
-				.prepare(
-					`SELECT e.id FROM entries e JOIN series s ON s.id = e.series_id
-					JOIN roots r ON r.id = s.root_id
-					WHERE r.hidden = 0 AND s.hidden = 0 AND s.kind = 'novel'
-					ORDER BY s.id, e.position LIMIT 1`
-				)
-				.get() as { id: number }
-		).id;
-		db.close();
+		const entry = firstNovelChapter();
 		// The book's own data: its title and the chapter's.
 		const hide = ['.top .names .title', '.bottom .chapter .ch'];
 		/** What the reader draws in [lang]: the bars, then READING. */
@@ -892,6 +973,102 @@ test.describe('no English word is left on a Portuguese screen', () => {
 		};
 		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(allow, w)).sort();
 		expect(left).toEqual([]);
+	});
+
+	test('the text reader: LOOK UP’s panel, and a press on it stays on it', async ({
+		page,
+		baseURL
+	}) => {
+		// The seed's novels are books made from their entries' labels, in English
+		// (`sampleEpub`, served by `readEpubFile`), so LOOK UP answers from the
+		// preview's five-word English pack (`en-pack-setup.ts`). English mines
+		// nothing, so the panel logs nothing; incognito keeps the reading itself
+		// unwritten, and the foot reads its incognito branch.
+		const entry = firstNovelChapter();
+		/** The panel's own words in [lang], the dictionary's data left out. */
+		const drawn = async (lang: 'en' | 'pt-BR') => {
+			await page.context().addCookies([
+				{ name: 'tsundoku_lang', value: lang, url: baseURL! },
+				{ name: 'tsundoku_incognito', value: '1', url: baseURL! }
+			]);
+			// A paragraph's page: the chapter's heading sits on a page of its own.
+			await page.goto(`/read/${entry}?at=1.0`);
+			await expect(page.locator('html')).toHaveAttribute('lang', lang);
+			await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+			await page.waitForLoadState('networkidle');
+			const at = await page.evaluate(() => {
+				const b = [...document.querySelectorAll<HTMLElement>('.blocks p')].find((e) => {
+					const r = e.getBoundingClientRect();
+					return r.width > 0 && r.right > 0 && r.left < innerWidth;
+				});
+				if (!b) throw new Error('no paragraph is on this page');
+				const t = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode()!;
+				const r = document.createRange();
+				r.setStart(t, 2);
+				r.setEnd(t, 3);
+				const c = r.getClientRects()[0];
+				return { x: c.left + c.width / 2, y: c.top + c.height / 2 };
+			});
+			// A long press selects the word, and the bar's LOOK UP opens the panel.
+			await page.mouse.move(at.x, at.y);
+			await page.mouse.down();
+			await page.waitForFunction(() => !!document.querySelector('.sel'), null, {
+				timeout: 15_000
+			});
+			await page.mouse.up();
+			const bar = page.locator('.sb[role="toolbar"]');
+			await bar.getByRole('button', { name: lang === 'en' ? 'LOOK UP' : 'CONSULTAR' }).click();
+			const panel = page.getByRole('region', { name: lang === 'en' ? 'Lookup' : 'Consulta' });
+			await expect(panel.locator('.words .w.on')).toBeVisible({ timeout: 15_000 });
+			// The book is English, and its words are the English pack's.
+			await expect(panel.locator('.words')).toHaveAttribute('lang', 'en');
+			const ctx = await panel.locator('.head .ctx').innerText();
+			// A word the pack holds: its senses, its part of speech, its source.
+			await panel.locator('.words').getByRole('button', { name: 'large', exact: true }).click();
+			await expect(panel.locator('.sense').first()).toBeVisible();
+			const data = await page.addStyleTag({
+				content: `[data-lookup] :is(.head .ctx, .words, .hw .lemma, .infl, .pos, .sense, .source span) { display: none !important; }`
+			});
+			let text = await panel.innerText();
+			await data.evaluate((e) => (e as Element).remove());
+			// And one it does not: the panel says so.
+			await panel.locator('.words').getByRole('button', { name: 'How', exact: true }).click();
+			await expect(panel.locator('.entry .offline')).toBeVisible();
+			text += '\n' + (await panel.locator('.entry .offline').innerText());
+			return { panel, ctx, text, words: new Set(text.match(/\p{L}{4,}/gu) ?? []) };
+		};
+		const en = await drawn('en');
+		expect(en.ctx).toMatch(/^LOOKUP · /);
+		for (const w of ['SELECT MORE', 'NOT LOGGED · NO CANDIDATES', 'INCOGNITO', 'PAGE ↗'])
+			expect(en.text).toContain(w);
+		expect(en.text).toContain('NOT IN THE DICTIONARY');
+		const pt = await drawn('pt-BR');
+		expect(pt.ctx).toMatch(/^CONSULTA · /);
+		for (const w of ['SELECIONAR MAIS', 'NÃO REGISTRADA · SEM CANDIDATOS', 'ANÔNIMO', 'PÁGINA ↗'])
+			expect(pt.text).toContain(w);
+		expect(pt.text).toContain('NÃO ESTÁ NO DICIONÁRIO');
+		await expect(pt.panel.getByRole('button', { name: 'Fechar a consulta' })).toBeVisible();
+		const left = [...pt.words].filter((w) => en.words.has(w) && !Object.hasOwn(SHARED, w)).sort();
+		expect(left).toEqual([]);
+
+		// A press inside the Portuguese panel is the panel's: the page under it
+		// neither turns nor closes the panel, a tap or a swipe.
+		const page0 = await page.locator('.flow').evaluate((f) => f.style.transform);
+		const frames = () =>
+			page.evaluate(
+				() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+			);
+		const foot = await pt.panel.locator('.foot').boundingBox();
+		await page.mouse.click(foot!.x + 8, foot!.y + foot!.height / 2);
+		await frames();
+		await expect(pt.panel).toBeVisible();
+		await page.mouse.move(foot!.x + foot!.width - 8, foot!.y + foot!.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(foot!.x + 8, foot!.y + foot!.height / 2, { steps: 8 });
+		await page.mouse.up();
+		await frames();
+		await expect(pt.panel).toBeVisible();
+		expect(await page.locator('.flow').evaluate((f) => f.style.transform)).toBe(page0);
 	});
 
 	test.describe('the player, its videos answered here', () => {
@@ -996,6 +1173,10 @@ test.describe('no English word is left on a Portuguese screen', () => {
 				expect(pt.text).toContain('QUALIDADE');
 				expect(pt.text).toContain('TECLAS');
 				expect(en.text).toContain('KEYS');
+				// The one quality's line: UP and TO are under four letters, so the
+				// sweep cannot see them, and the line itself is read.
+				expect(en.text).toContain('UP TO 360P');
+				expect(pt.text).toContain('ATÉ 360P');
 				const allow = {
 					...SHARED,
 					ANIME: 'a kind, the same word',

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { num } from '$lib/i18n/format';
-	import { kindLabel } from '$lib/library/labels';
+	import { kindName } from '$lib/i18n/kinds';
 	import { catalogueName, catalogueOf } from '$lib/library/catalogues';
 	import { changesWithSave, kindFacts, type Kind } from '$lib/library/kinds';
 	import { m } from '$lib/paraglide/messages';
@@ -63,12 +63,12 @@
 
 	const said = $derived.by((): { head: string; detail: string; prose: boolean } | null => {
 		const o = kind.offers.find((x) => x.kind === (looked === now ? picked : (looked ?? picked)));
-		const from = kindLabel(now);
+		const from = kindName(now);
 		if (!o)
 			return kind.offers.some((x) => x.plan)
 				? { head: m.edit_kind_video_head(), detail: m.edit_kind_video_detail(), prose: false }
 				: null;
-		const to = kindLabel(o.kind);
+		const to = kindName(o.kind);
 		if (!can(o)) return { ...kindWhy(now, o), prose: true };
 		if (o.plan)
 			return {
@@ -125,7 +125,7 @@
 			onblur={() => (looked = null)}
 			onclick={() => press(o)}
 		>
-			<span class="kw">{kindLabel(o.kind)}</span><span class="s">{sub(o)}</span>
+			<span class="kw">{kindName(o.kind)}</span><span class="s">{sub(o)}</span>
 		</button>
 	{/each}
 </div>

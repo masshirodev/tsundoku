@@ -8735,6 +8735,7 @@
 	"reader_hl_label": "Highlight",
 	"reader_hl_kept_page": "The kept page",
 	"reader_hl_note": "NOTE",
+	"reader_hl_refused_gone": "ITS SERIES OR CHAPTER IS GONE",
 	"reader_hl_note_placeholder": "A few lines of your own",
 	"reader_hl_note_not_saved": "NOTE NOT SAVED · IT STAYS HERE",
 	"reader_hl_save_image": "SAVE IMAGE",
@@ -8816,6 +8817,36 @@
 	"reader_tui_page_aria": "Page in chapter",
 	"reader_tui_selection_aria": "Selection",
 	"reader_tui_look_up": "LOOK UP",
+	"lookup_label": "Lookup",
+	"lookup_head": "LOOKUP · {context}",
+	"lookup_not_text": "NOT TEXT",
+	"lookup_close_label": "Close lookup",
+	"lookup_words_failed": "THE WORDS DIDN’T LOAD",
+	"lookup_reading_words": "READING THE WORDS",
+	"lookup_common": "COMMON",
+	"lookup_no_meanings_offline": "○ NO MEANINGS OFFLINE",
+	"lookup_not_in_dictionary": "NOT IN THE DICTIONARY",
+	"lookup_page": "PAGE ↗",
+	"lookup_select_more": "SELECT MORE",
+	"lookup_not_logged_no_candidates": "NOT LOGGED · NO CANDIDATES",
+	"lookup_not_logged": "NOT LOGGED",
+	"lookup_no_mining": "NO MINING IN {lang}",
+	"lookup_logged_here": "LOGGED ON THIS DEVICE",
+	"lookup_to_send": "TO SEND",
+	"lookup_logged": "LOGGED",
+	"lookup_logged_nth": [
+		{
+			"declarations": ["input nth", "input n", "local nthPlural = nth: plural type=ordinal"],
+			"selectors": ["nthPlural"],
+			"match": {
+				"nthPlural=one": "LOGGED · {n}ST LOOKUP",
+				"nthPlural=two": "LOGGED · {n}ND LOOKUP",
+				"nthPlural=few": "LOGGED · {n}RD LOOKUP",
+				"nthPlural=*": "LOGGED · {n}TH LOOKUP"
+			}
+		}
+	],
+	"lookup_session": "{n} THIS SESSION",
 	"reader_tui_hold_to_turn": "HOLD TO TURN →",
 	"reader_tui_why_drm": "This file is encrypted for another reading app. tsundoku opens DRM-free EPUBs only, so nothing in it can be shown.",
 	"reader_tui_why_broken": "The file is damaged: part of what makes it an EPUB is missing, so its text can’t be found.",
@@ -8834,6 +8865,14 @@
 	"reader_tlib_locked_adobe": "LOCKED · ADOBE DRM",
 	"reader_tlib_locked_encrypted": "LOCKED · ENCRYPTED",
 	"reader_tlib_not_found": "{name} NOT FOUND",
+	"reader_tlib_zip64": "ZIP64 IS NOT SUPPORTED",
+	"reader_tlib_corrupt_directory": "CORRUPT CENTRAL DIRECTORY",
+	"reader_tlib_corrupt_entry": "CORRUPT ENTRY {name}",
+	"reader_tlib_unsupported_compression": "UNSUPPORTED COMPRESSION IN {name}",
+	"reader_tlib_container_no_package": "CONTAINER.XML NAMES NO PACKAGE",
+	"reader_tlib_zip_no_end": "NOT A ZIP: NO END OF CENTRAL DIRECTORY",
+	"reader_tlib_zip64_archives": "ZIP64 ARCHIVES ARE NOT SUPPORTED",
+	"reader_tlib_directory_past_end": "CENTRAL DIRECTORY RUNS PAST THE END OF THE FILE",
 	"reader_tlib_spine_empty": "THE SPINE IS EMPTY",
 	"reader_tlib_package_unparsed": "THE PACKAGE WOULD NOT PARSE",
 	"reader_tlib_width_page": "PAGE",
@@ -8984,6 +9023,17 @@
 	"player_screen_server": "SERVER",
 	"player_screen_server_n": "SERVER {n}",
 	"player_screen_playing_line": "● PLAYING · {qualities}",
+	"player_screen_qualities_up_to": "UP TO {top}P",
+	"player_screen_qualities_n": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} QUALITY",
+				"countPlural=*": "{n} QUALITIES"
+			}
+		}
+	],
 	"player_screen_stopped": "STOPPED {at}",
 	"player_screen_stalls": "STALLS FOR {s} S → THE NEXT, BY ITSELF",
 	"player_screen_stalls_keeps": "STALLS FOR {s} S → THE NEXT THAT KEEPS IT, BY ITSELF",
