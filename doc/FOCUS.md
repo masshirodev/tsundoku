@@ -633,6 +633,12 @@ tiles; the reader's first key, tap, wheel or finger
 scroll ends it (each held frame scrolls the tile into view, so a wheel left
 running would be pulled back).
 
+**On the screen, only a reader's own input ends the hold**, so focus a script
+puts somewhere else during it is taken back by the next frame: a test that
+focuses a stop right after a way back presses a key first, as a remote would
+(`tests/tv-library-top.e2e.ts`, the forgetting case, whose OK on REVIEW →
+landed on the held CONTINUE card in up to 10 runs of 15 before it did).
+
 **One restore at a time.** Leaving the screen or a newer trip back (another
 `restoreFocus`) ends the one still running. Leaving is told by `saveFocus`, run
 on every navigation: a step through history (a popstate), or a navigation to
@@ -874,7 +880,12 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   never takes focus.
 - `tests/tv-library-top.e2e.ts` also has the forgetting: left by a key from
   SERIES TO LINK's REVIEW →, which has no id, BACK brings back no CONTINUE
-  card an earlier visit left from, for 30 frames.
+  card an earlier visit left from, for 30 frames. REVIEW → is reached as a
+  remote would, a key first (→ to ▶) to end the earlier way back's hold, then
+  focus, and is still focused five frames on before OK. With no key, the hold
+  took the band back from it within a frame, and OK sometimes opened the
+  card's series instead; with the key taken out, the five-frame check is red
+  5 of 5.
 - `tests/tv-library-top.e2e.ts`: the pinned rows never covering the first
   row's focus ring (`reveal()`'s bar step), and one BACK from deep in the
   grid landing on the first CONTINUE card at the top and staying there, every

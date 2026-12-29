@@ -604,8 +604,18 @@ test('left by a key from something with no focus id, BACK does not bring back a 
 	await page.waitForURL((u) => u.pathname === '/');
 	await expect(band).toBeFocused();
 	// Then left by OK on SERIES TO LINK's REVIEW →, which has no id to remember.
+	// The way back holds the band for a while (restoreFocus), and a remote's
+	// first key ends that hold; a script's focus is no key, so the hold took
+	// the band back from REVIEW → within a frame, and OK opened the card's
+	// series instead. A remote reaches REVIEW → by keys: one key first (→ to
+	// ▶, the card's other stop), as a person's would be.
+	await page.keyboard.press('ArrowRight');
+	await expect(page.locator('.cont > .row').first().locator('button.go')).toBeFocused();
 	const review = page.getByRole('link', { name: 'Review the series to link' });
 	await review.focus();
+	// A few frames on, nothing has taken it back.
+	for (let i = 0; i < 5; i++) await page.evaluate(() => new Promise(requestAnimationFrame));
+	expect(await review.evaluate((el) => el === document.activeElement)).toBe(true);
 	await page.keyboard.press('Enter');
 	await page.waitForURL((u) => u.pathname === '/links');
 	await page.goBack();
