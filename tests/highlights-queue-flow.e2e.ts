@@ -3734,6 +3734,9 @@ test('the bulk bar: a plain HIDE over two series with nobody answering takes bot
 	}
 });
 
+/** The bar's line for a press nobody answered that could not wait (`notRead`), on the self-hosted app. */
+const NOT_SHOWN = 'NOT SHOWN · THE WORKSTATION DID NOT ANSWER · TRY AGAIN';
+
 test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under reveal as it must', async ({
 	page
 }) => {
@@ -3751,14 +3754,121 @@ test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under r
 		});
 		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
 		await expect.poll(() => asked).toBe(1);
-		// The failure it keeps is the base's: SvelteKit's error page, drawn once
-		// the press has settled, and only then is the device read.
-		await expect(page.getByText('Something went wrong on this screen.')).toBeVisible();
+		// Said over the bar, as the bar's other refusals are, once the press has
+		// settled: never SvelteKit's error page.
+		await expect(page.locator('.fold-refused')).toHaveText(NOT_SHOWN);
+		await expect(errorPage(page)).toHaveCount(0);
 		expect(await savesWaiting(page)).toEqual([]);
 		expect(ids.map(hiddenNow)).toEqual([1, 1]);
+		// SELECT stays on: only a success ends it.
+		await expect(bar(page)).toBeVisible();
+		await expect(page.getByText('2 SELECTED')).toBeVisible();
+		// The workstation back: UNHIDE again shows both, and SELECT ends.
+		await page.unroute(lose);
+		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
+		await expect.poll(() => ids.map(hiddenNow)).toEqual([0, 0]);
+		await expect(bar(page)).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(asked).toBe(2);
 	} finally {
 		for (const id of ids) setHidden(id, 0);
 	}
+});
+
+test('the bulk bar: after UNHIDE’s NOT SHOWN, the next press’s own refusal is the line drawn', async ({
+	page
+}) => {
+	const id = ownSeries('Hidden Then Gone Under The Bar');
+	setHidden(id, 1);
+	try {
+		await command(page, '/reveal');
+		await openShelfOf(page, [id], 'Unhide then gone');
+		const lose = libraryPost('bulk');
+		await page.route(lose, (route) => route.abort());
+		await selectAll(page, 1);
+		await bar(page).getByRole('button', { name: 'UNHIDE', exact: true }).click();
+		await expect(page.locator('.fold-refused')).toHaveText(NOT_SHOWN);
+		// Deleted elsewhere, then a RATE the workstation answers with its refusal.
+		await page.unroute(lose);
+		deleteNow(id);
+		const answered = page.waitForResponse((r) => lose(new URL(r.url())));
+		await bar(page).getByRole('button', { name: 'Rate 6 of 10' }).click();
+		expect((await (await answered).json()).status).toBe(404);
+		await expect(page.locator('.fold-refused')).toHaveText('THE SERIES IS GONE OR HIDDEN');
+		await expect(bar(page)).toBeVisible();
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+	} finally {
+		deleteNow(id);
+	}
+});
+
+test('the bulk bar: a Work’s UNHIDE (every part hidden) with nobody answering says so over the bar, and answered, shows the Work whole', async ({
+	page
+}) => {
+	const work = sql<{ id: number }>('SELECT id FROM works ORDER BY id LIMIT 1')[0].id;
+	const parts = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series WHERE work_id = ? ORDER BY position',
+		work
+	).map((p) => p.id);
+	expect(parts.length).toBeGreaterThan(1);
+	for (const p of parts) setHidden(p, 1);
+	try {
+		await command(page, '/reveal');
+		// The Work's one tile, standing for every part on the shelf.
+		await openShelfOfSome(page, parts, 'Work unhide', 1);
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.locator('.grid .tile').click();
+		await expect(page.getByText(`${parts.length} SELECTED`)).toBeVisible();
+		// The UNHIDE drawn for a Work's parts is the Work's own cell.
+		const cell = bar(page).getByRole('button', { name: 'UNHIDE', exact: true });
+		await expect(cell).toHaveAttribute('formaction', '/?/showAll');
+		const lose = libraryPost('showAll');
+		await page.route(lose, (route) => route.abort());
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+		});
+		await cell.click();
+		await expect.poll(() => asked).toBe(1);
+		await expect(page.locator('.fold-refused')).toHaveText(NOT_SHOWN);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(parts.map(hiddenNow)).toEqual(parts.map(() => 1));
+		await expect(bar(page)).toBeVisible();
+		await page.unroute(lose);
+		await cell.click();
+		await expect.poll(() => parts.map(hiddenNow)).toEqual(parts.map(() => 0));
+		await expect(bar(page)).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+	} finally {
+		for (const p of parts) setHidden(p, 0);
+	}
+});
+
+test('the bulk bar: a FAV that cannot wait (reveal on) with nobody answering says NOT SAVED over the bar, with no error page and nothing kept', async ({
+	page
+}) => {
+	const ids = bulkPair(2);
+	const before = ids.map(stored);
+	await command(page, '/reveal');
+	await openShelfOf(page, ids, 'Bulk fav under reveal');
+	const lose = libraryPost('bulk|favourite');
+	await page.route(lose, (route) => route.abort());
+	await selectAll(page, 2);
+	let asked = 0;
+	page.on('request', (r) => {
+		if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+	});
+	await bar(page).getByRole('button', { name: 'FAV', exact: true }).click();
+	await expect.poll(() => asked).toBe(1);
+	await expect(page.locator('.fold-refused')).toHaveText(
+		'NOT SAVED · THE WORKSTATION DID NOT ANSWER'
+	);
+	await expect(errorPage(page)).toHaveCount(0);
+	await expect(bar(page)).toBeVisible();
+	expect(await savesWaiting(page)).toEqual([]);
+	expect(ids.map(stored)).toEqual(before);
 });
 
 /**

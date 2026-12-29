@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { editionHere } from '$lib/web/room';
-	import { filesOf, notDone } from '$lib/web/words';
+	import { filesOf, noAnswer, notDone } from '$lib/web/words';
 	import { deserialize, enhance } from '$app/forms';
 	import { kindFacts } from '$lib/library/kinds';
 	import { invalidateAll } from '$app/navigation';
@@ -32,6 +32,7 @@
 	import { forget } from '$lib/cache/sweep';
 	import {
 		formSaves,
+		lostWords,
 		partsKnown,
 		saveKeys,
 		saves,
@@ -229,7 +230,9 @@
 	let deleteFailed = $state(false);
 	/**
 	 * A cell that would not act on a selection it could not read whole (a
-	 * plain HIDE or UNHIDE): why, said over the bar, until the selection moves.
+	 * plain HIDE or UNHIDE), or a press nobody answered that could not wait:
+	 * why, said over the bar, until the selection moves or the next press
+	 * goes out.
 	 */
 	let notRead = $state('');
 	$effect(() => {
@@ -367,16 +370,31 @@
 		const ids = [...selected];
 		formData.delete('id');
 		for (const id of ids) formData.append('id', String(id));
+		// This press is the newer word: a line an earlier one left (NOT SHOWN,
+		// NOT SAVED) is drawn before the host's refusal, and would hide it.
+		notRead = '';
 		const waits = bulkWaits(submitter, doing, ids, input.controller);
+		// UNHIDE never waits (doc/OFFLINE.md, "What never waits"), the Work's
+		// `?/showAll` included: the same cell to the user (`endsSelect`).
+		const unhide = plainUnhide || new URLSearchParams(input.action.search).has('/showAll');
 		const answer = await bulkAnswer(input);
-		if (!waits) return answer;
+		if (!waits && !unhide) return answer;
 		return async (opts) => {
-			if ((await waits(opts.result)) === 'queued') {
+			if (waits && (await waits(opts.result)) === 'queued') {
 				if (doing === 'hide') await hidWaiting(ids);
 				return;
 			}
 			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
-			if (!shown()) return;
+			if (waits && !shown()) return;
+			// Nobody answered, and it did not wait: either host's answer would
+			// `update`, and SvelteKit puts its error page up for an error. Said
+			// over the bar instead, which stays, with SELECT on.
+			if (opts.result.type === 'error' && opts.result.status === undefined) {
+				notRead = waits
+					? lostWords()
+					: [m.library_bar_not_shown(), noAnswer(editionHere()), m.save_try_again()].join(' · ');
+				return;
+			}
 			return answer ? answer(opts) : opts.update();
 		};
 	};

@@ -579,7 +579,16 @@ repeat with what it already made**, or sets a value rather than adding one.
 So these never wait, on purpose, and keep their failure offline:
 
 - **UNHIDE**, anywhere (the series screen, EndPage, the bulk bar): the series
-  is hidden until it answers, and a hidden series leaves nothing.
+  is hidden until it answers, and a hidden series leaves nothing. The bulk
+  bar's UNHIDE nobody answered, the plain cell and a Work's `?/showAll`
+  alike, says so over the bar, **NOT SHOWN · THE WORKSTATION DID NOT ANSWER
+  · TRY AGAIN**, with SELECT still on, rather than letting its host `update`
+  into SvelteKit's error page; so does the bar's RATE, FAV or plain HIDE
+  that could not wait (reveal, incognito), with `lostWords`' **NOT SAVED ·
+  THE WORKSTATION DID NOT ANSWER** (`waitThenSubmit` in
+  `src/routes/search/SelectionBar.svelte`, for the library and `/search`
+  alike). The next press clears the line, so its own answer is the one
+  read.
 - **+ NEW SHELF**, at each of its doors (the series screen's EDIT sheet,
   opened from its band or its own + NEW SHELF; the library's sheet; the
   library's NEW SHELF sheet and BROWSE's ADDED band, `?/newShelf` and
@@ -1227,7 +1236,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   never the series', and off for a page that cannot see every part; DETAILS' shelves line and TAGS drawing what waits; a TAG added then
   taken off sending nothing, a book's TAG put back leaving nothing; and the
   bulk bar's RATE and FAV over two, its plain HIDE over two, and its UNHIDE
-  leaving nothing; a rating from the library's sheet that waited for a series
+  with nobody answering leaving nothing and saying NOT SHOWN over the bar,
+  with no error page and SELECT still on, then shown and SELECT ended once
+  answered; the next press's own refusal drawn in that line's place; a
+  Work's UNHIDE (`?/showAll`) the same; and its FAV that cannot wait (reveal
+  on) saying NOT SAVED there, with no error page; a rating from the library's sheet that waited for a series
   deleted since, refused when sent and told; and the sheet's and the bar's
   RATE for a series deleted in another tab, answered 404 with no error page.
   `tests/library-flow.e2e.ts` ("a tile tap while the workstation is out waits
@@ -1249,10 +1262,7 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   their failure by design. What is left:
   - the library's sheet itself: it reads `/api/series/<id>`, which is not
     kept, so offline it does not open, and what it would save is moot there.
-    Its saves wait when the workstation stops answering while it is open;
-  - the bulk bar's **UNHIDE** with nobody answering keeps its failure as
-    SvelteKit's error page, as it always did: it is not settled before
-    `update`, since it never waits.
+    Its saves wait when the workstation stops answering while it is open.
 - **Hidden series can't be read offline,** by design.
 - **A screen never kept, offline, is `503 offline`** below the top level:
   the library's copy runs only one level down (`/search`), since its files are
