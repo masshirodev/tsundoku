@@ -9082,5 +9082,19 @@
 	"player_part_cell_settings": "Configurações de reprodução",
 	"player_part_cell_subs": "legendas em {track}",
 	"player_part_cell_subs_burned": "legendas na imagem",
-	"player_part_cell_subs_off": "legendas desligadas"
+	"player_part_cell_subs_off": "legendas desligadas",
+	"series_lib_continue": "CONTINUAR",
+	"series_lib_start": "COMEÇAR",
+	"series_lib_read_from": "LER DA P. {page}",
+	"series_lib_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} LIVRO", "countPlural=*": "{n} LIVROS" }
+		}
+	],
+	"series_lib_time_left": "FALTAM {time}",
+	"series_lib_streams": "POR STREAMING",
+	"series_lib_play": "TOCAR",
+	"series_lib_time_of": "{at} DE {length}"
 }

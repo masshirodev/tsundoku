@@ -3,7 +3,9 @@ import type { Kind, Rating, SeriesCard } from './types.ts';
 import { kindFacts, kindLayout } from './kinds.ts';
 import { baseToEdition } from './editions.ts';
 import type { PageRow } from './dupes.ts';
-import { bytes as sizeOf } from '../i18n/format.ts';
+import { bytes as sizeOf, num } from '../i18n/format.ts';
+import { unitWord } from '../i18n/kinds.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * The series screen's rules, as pure functions. Everything the screen derives
@@ -366,8 +368,8 @@ export function continueCta(o: {
 	if (outline)
 		return {
 			opens: null,
-			label: 'CONTINUE',
-			short: 'CONTINUE',
+			label: m.series_lib_continue(),
+			short: m.series_lib_continue(),
 			dimmed: null,
 			whole: false,
 			stop: 'none'
@@ -375,7 +377,9 @@ export function continueCta(o: {
 	const opening = openingOf(o.editions);
 	if (opening) {
 		const label =
-			!o.editions!.read && opening.at !== null ? `READ FROM P. ${opening.at + 1}` : action.label;
+			!o.editions!.read && opening.at !== null
+				? m.series_lib_read_from({ page: num(opening.at + 1) })
+				: action.label;
 		return {
 			opens: opening.edition.entryId,
 			label,
@@ -390,7 +394,7 @@ export function continueCta(o: {
 		return {
 			opens: null,
 			label: action.label,
-			short: 'NOT READ YET',
+			short: m.opds_not_read_yet(),
 			dimmed: 'not-yet',
 			whole: false,
 			stop: 'inert'
@@ -399,7 +403,7 @@ export function continueCta(o: {
 		return {
 			opens: null,
 			label: action.label,
-			short: 'NO FILE',
+			short: m.series_panel_no_file(),
 			dimmed: 'no-file',
 			whole: false,
 			stop: 'inert'
@@ -459,6 +463,10 @@ export function addedMonth(ms: number): string {
 	return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
+/** "P. 5 OF 24": where a reader is in an entry's pages, said as the reader's own line says it. */
+const pageOf = (page: number, pages: number) =>
+	m.reader_lib_page_of({ n: num(page), total: num(pages) });
+
 /** The big accent button, and the facts to its right. */
 export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 	label: string;
@@ -473,18 +481,19 @@ export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 		const books = booksOf(entries);
 		if (!cur)
 			return {
-				label: 'READ AGAIN',
-				meta: `${books.length} BOOKS`,
+				label: m.series_panel_read_again(),
+				meta: m.series_lib_books({ count: books.length, n: num(books.length) }),
 				short: '',
 				entry: books[0] ?? null
 			};
 		const n = books.indexOf(cur) + 1;
 		const p = entryProgress(cur);
 		const started = books.some((e) => e.readAt !== null || e.lastOpenedAt !== null);
+		const book = m.history_book({ n: String(n) });
 		return {
-			label: started ? 'CONTINUE' : 'START',
-			meta: p ? `BOOK ${n} · P. ${p.page} OF ${cur.pageCount}` : `BOOK ${n}`,
-			short: `BOOK ${n}`,
+			label: started ? m.series_lib_continue() : m.series_lib_start(),
+			meta: p ? `${book} · ${pageOf(p.page, cur.pageCount)}` : book,
+			short: book,
 			entry: cur
 		};
 	}
@@ -493,24 +502,25 @@ export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 		// even when its row sorts before the book's.
 		const book = booksOf(entries)[0] ?? null;
 		const pages = book?.pageCount ?? 0;
-		if (!book) return { label: 'READ', meta: '', short: '', entry: null };
+		if (!book) return { label: m.series_book_read_word(), meta: '', short: '', entry: null };
+		const meta = m.series_panel_pages({ count: pages, n: num(pages) });
 		if (book.readAt !== null)
-			return { label: 'READ AGAIN', meta: `${pages} PAGES`, short: '', entry: book };
+			return { label: m.series_panel_read_again(), meta, short: '', entry: book };
 		const p = entryProgress(book);
 		if (p && p.page > 1) {
 			return {
-				label: `READ FROM P. ${p.page}`,
-				meta: `${pages} PAGES`,
-				short: `P. ${p.page}`,
+				label: m.series_lib_read_from({ page: num(p.page) }),
+				meta,
+				short: `P. ${num(p.page)}`,
 				entry: book
 			};
 		}
-		return { label: 'READ', meta: `${pages} PAGES`, short: '', entry: book };
+		return { label: m.series_book_read_word(), meta, short: '', entry: book };
 	}
 	if (!cur) {
 		const first = entries[0] ?? null;
 		return {
-			label: 'READ AGAIN',
+			label: m.series_panel_read_again(),
 			meta: first ? first.label.toUpperCase() : '',
 			short: '',
 			entry: first
@@ -522,17 +532,22 @@ export function continueAction(series: Pick<SeriesPage, 'kind' | 'entries'>): {
 	const where = !place
 		? cur.label.toUpperCase()
 		: place.chapter === null
-			? `VOL. ${place.volume} · ${cur.label.toUpperCase()}`
-			: `VOL. ${place.volume} · CH. ${place.chapter}`;
+			? `${unitWord('VOL')}. ${place.volume} · ${cur.label.toUpperCase()}`
+			: `${unitWord('VOL')}. ${place.volume} · ${unitWord('CH')}. ${place.chapter}`;
 	const started = entries.some((e) => e.readAt !== null || e.lastOpenedAt !== null);
 	const p = entryProgress(cur);
 	const detail =
 		p && kindFacts(kind).medium === 'text'
 			? `${where} · ${Math.round(p.fraction * 100)}%`
 			: p
-				? `${where} · P. ${p.page} OF ${cur.pageCount}`
+				? `${where} · ${pageOf(p.page, cur.pageCount)}`
 				: where;
-	return { label: started ? 'CONTINUE' : 'START', meta: detail, short: where, entry: cur };
+	return {
+		label: started ? m.series_lib_continue() : m.series_lib_start(),
+		meta: detail,
+		short: where,
+		entry: cur
+	};
 }
 
 // ---- the list ----------------------------------------------------------------

@@ -3,6 +3,7 @@ import { runtimeWords, type TmdbTitle } from './tmdb.ts';
 import { dayWords } from './surroundings.ts';
 import { dayKey } from './history.ts';
 import { bytes, bytesOf } from '../i18n/format.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * A film's screen, the pure part. A film is a series of one entry with no
@@ -50,30 +51,45 @@ export function filmAction(entries: Entry[], runtimeMin: number | null, now: num
 	const e = entries[0] ?? null;
 	const lengthS = e?.episode?.durationS ?? (runtimeMin ? runtimeMin * 60 : null);
 	const length = lengthS ? minutes(lengthS) : '';
-	if (!e) return { label: 'PLAY', meta: '', short: '', entry: null, quiet: false, progress: null };
-	if (e.readAt !== null) {
-		const day = watchedDay(e.readAt, now);
+	if (!e)
 		return {
-			label: 'WATCH AGAIN',
-			meta: `WATCHED ${day}`,
-			short: `WATCHED ${day}`,
+			label: m.series_lib_play(),
+			meta: '',
+			short: '',
+			entry: null,
+			quiet: false,
+			progress: null
+		};
+	if (e.readAt !== null) {
+		const watched = m.series_panel_watched_for({ time: watchedDay(e.readAt, now) });
+		return {
+			label: m.series_panel_watch_again(),
+			meta: watched,
+			short: watched,
 			entry: e,
 			quiet: true,
 			progress: null
 		};
 	}
 	if (e.lastPosition !== null && e.lastPosition > 0 && lengthS) {
-		const left = Math.max(0, lengthS - e.lastPosition);
+		const left = m.series_lib_time_left({ time: minutes(Math.max(0, lengthS - e.lastPosition)) });
 		return {
-			label: `CONTINUE · ${minutes(left)} LEFT`,
-			meta: `${minutes(e.lastPosition)} OF ${length}`,
-			short: `${minutes(left)} LEFT`,
+			label: `${m.series_lib_continue()} · ${left}`,
+			meta: m.series_lib_time_of({ at: minutes(e.lastPosition), length }),
+			short: left,
 			entry: e,
 			quiet: false,
 			progress: Math.min(1, e.lastPosition / lengthS)
 		};
 	}
-	return { label: 'PLAY', meta: length, short: length, entry: e, quiet: false, progress: null };
+	return {
+		label: m.series_lib_play(),
+		meta: length,
+		short: length,
+		entry: e,
+		quiet: false,
+		progress: null
+	};
 }
 
 /**

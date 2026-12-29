@@ -19,6 +19,9 @@ import { listsRow, type ListsInput } from '../src/routes/series/[id]/lists';
 import { detailsLine, listsMarks, sentWord } from '../src/routes/series/[id]/details';
 import { listedWords, seasonOut } from '../src/routes/series/[id]/show-words';
 import type { ShowSeasonLine } from '../src/routes/series/[id]/show-seasons.server';
+import { continueAction, continueCta, type SeriesEntry } from '$lib/library/series';
+import { animeContinue } from '$lib/library/anime';
+import { filmAction } from '$lib/library/film';
 import type { TrackFacts } from '$lib/library/tracking';
 import type { LinkState } from '$lib/server/catalogue';
 import {
@@ -2961,5 +2964,204 @@ describe('the readers’ and the player’s sentences, said once', () => {
 				.map((o) => `${k} = ${o}`);
 		});
 		expect(clashes).toEqual([]);
+	});
+});
+
+describe('CONTINUE’s words in Portuguese', () => {
+	/** A chapter, or with `o` a book, an episode or a film's one entry. */
+	const entry = (number: number, o: Partial<SeriesEntry> = {}): SeriesEntry => ({
+		id: 500 + number,
+		number,
+		label: `Ch. ${number}`,
+		title: '',
+		readAt: null,
+		lastPosition: null,
+		lastOpenedAt: null,
+		pageCount: 20,
+		file: `${number}.cbz`,
+		bytes: 1_000_000,
+		rating: 0,
+		favourite: false,
+		addedAt: number,
+		coverPage: null,
+		available: true,
+		locator: '',
+		matter: '',
+		lastOffset: null,
+		volume: '',
+		originSource: '',
+		tags: [],
+		...o
+	});
+	const read = { readAt: 1, lastOpenedAt: 1 };
+	const at = (page: number) => ({ lastPosition: page - 1, lastOpenedAt: 9 });
+	const manga = (...entries: SeriesEntry[]) => ({ kind: 'manga' as const, entries });
+	const doujin = (...entries: SeriesEntry[]) => ({ kind: 'doujin' as const, entries });
+	const step = (s: { kind: 'manga' | 'doujin' | 'novel'; entries: SeriesEntry[] }) => {
+		const a = continueAction(s);
+		return [a.label, a.meta, a.short];
+	};
+	const episode = (n: number, o: Partial<SeriesEntry> = {}, durationS: number | null = 1440) =>
+		entry(n, {
+			available: false,
+			episode: { durationS, season: 2, number: n, note: '', thumb: '', endingAt: null },
+			...o
+		});
+	const cta = (o: Partial<Parameters<typeof continueCta>[0]>) =>
+		continueCta({
+			action: { label: 'X', meta: '', short: '', entry: null },
+			editions: null,
+			outline: false,
+			anime: false,
+			readOnline: false,
+			notYet: [],
+			...o
+		});
+
+	it('says them in English, byte for byte', () => {
+		expect(step(manga(entry(1), entry(2)))).toEqual(['START', 'CH. 1', 'CH. 1']);
+		expect(step(manga(entry(1, read), entry(2, at(5))))).toEqual([
+			'CONTINUE',
+			'CH. 2 · P. 5 OF 20',
+			'CH. 2'
+		]);
+		expect(step(manga(entry(1, read))).slice(0, 2)).toEqual(['READ AGAIN', 'CH. 1']);
+		expect(step(doujin(entry(1), entry(2), entry(3)))).toEqual(['START', 'BOOK 1', 'BOOK 1']);
+		expect(step(doujin(entry(1, read), entry(2, at(5)), entry(3)))).toEqual([
+			'CONTINUE',
+			'BOOK 2 · P. 5 OF 20',
+			'BOOK 2'
+		]);
+		expect(step(doujin(entry(1, read), entry(2, read)))).toEqual(['READ AGAIN', '2 BOOKS', '']);
+		expect(step(doujin(entry(1)))).toEqual(['READ', '20 PAGES', '']);
+		expect(step(doujin(entry(1, at(5))))).toEqual(['READ FROM P. 5', '20 PAGES', 'P. 5']);
+		expect(step(doujin(entry(1, read)))).toEqual(['READ AGAIN', '20 PAGES', '']);
+		const vol = (n: number, v: string, o: Partial<SeriesEntry> = {}) =>
+			entry(n, { volume: v, file: `${v}.epub`, ...o });
+		expect(
+			step({ kind: 'novel', entries: [vol(1, 'A', read), vol(2, 'B', read), vol(3, 'B', at(4))] })
+		).toEqual(['CONTINUE', 'VOL. 2 · CH. 2 · 20%', 'VOL. 2 · CH. 2']);
+		expect(cta({ outline: true })).toMatchObject({ label: 'CONTINUE', short: 'CONTINUE' });
+		const book = { entryId: 7, base: true, rows: [] };
+		expect(cta({ editions: { editions: [book], opens: 7, at: 11, read: false } }).label).toBe(
+			'READ FROM P. 12'
+		);
+		const off = { label: 'START', meta: '', short: '', entry: { id: 3, available: false } };
+		expect(cta({ action: off, notYet: [3] }).short).toBe('NOT READ YET');
+		expect(cta({ action: off }).short).toBe('NO FILE');
+		expect(animeContinue([episode(1, read), episode(2, read)]).label).toBe('WATCH AGAIN');
+		expect(animeContinue([episode(1), episode(2)])).toMatchObject({
+			label: 'START',
+			meta: 'S2 · EP. 1 · STREAMS',
+			short: 'S2 EP. 1'
+		});
+		expect(
+			animeContinue([episode(1, read), episode(2, { lastPosition: 600, lastOpenedAt: 9 })])
+		).toMatchObject({
+			label: 'CONTINUE',
+			meta: 'S2 · EP. 2 · 14:00 LEFT',
+			short: 'S2 EP. 2 · 14:00 LEFT'
+		});
+		const now = Date.UTC(2026, 10, 12);
+		const film = (o: Partial<SeriesEntry> = {}) =>
+			entry(1, {
+				available: false,
+				episode: {
+					durationS: 118 * 60,
+					season: null,
+					number: null,
+					note: '',
+					thumb: '',
+					endingAt: null
+				},
+				...o
+			});
+		expect(filmAction([film()], 118, now)).toMatchObject({ label: 'PLAY', meta: '1 H 58' });
+		expect(filmAction([film({ lastPosition: 76 * 60 })], 118, now)).toMatchObject({
+			label: 'CONTINUE · 42 MIN LEFT',
+			meta: '1 H 16 OF 1 H 58',
+			short: '42 MIN LEFT'
+		});
+		expect(
+			filmAction([film({ readAt: new Date(2026, 10, 3, 20).getTime() })], 118, now)
+		).toMatchObject({ label: 'WATCH AGAIN', meta: 'WATCHED 3 NOV' });
+		expect(filmAction([], 118, now).label).toBe('PLAY');
+	});
+
+	it('says them in Portuguese, the producers’ and continueCta’s own', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(step(manga(entry(1), entry(2)))).toEqual(['COMEÇAR', 'CH. 1', 'CH. 1']);
+		expect(step(manga(entry(1, read), entry(2, at(5))))).toEqual([
+			'CONTINUAR',
+			'CH. 2 · P. 5 DE 20',
+			'CH. 2'
+		]);
+		expect(step(manga(entry(1, read))).slice(0, 2)).toEqual(['LER DE NOVO', 'CH. 1']);
+		expect(step(doujin(entry(1), entry(2), entry(3)))).toEqual(['COMEÇAR', 'LIVRO 1', 'LIVRO 1']);
+		expect(step(doujin(entry(1, read), entry(2, at(5)), entry(3)))).toEqual([
+			'CONTINUAR',
+			'LIVRO 2 · P. 5 DE 20',
+			'LIVRO 2'
+		]);
+		expect(step(doujin(entry(1, read), entry(2, read)))).toEqual(['LER DE NOVO', '2 LIVROS', '']);
+		expect(step(doujin(entry(1)))).toEqual(['LER', '20 PÁGINAS', '']);
+		expect(step(doujin(entry(1, at(5))))).toEqual(['LER DA P. 5', '20 PÁGINAS', 'P. 5']);
+		expect(step(doujin(entry(1, read)))).toEqual(['LER DE NOVO', '20 PÁGINAS', '']);
+		// A count of 1,000 or more takes the language's separator (num()).
+		expect(step(doujin(entry(1, { ...at(1200), pageCount: 1500 })))).toEqual([
+			'LER DA P. 1.200',
+			'1.500 PÁGINAS',
+			'P. 1.200'
+		]);
+		const vol = (n: number, v: string, o: Partial<SeriesEntry> = {}) =>
+			entry(n, { volume: v, file: `${v}.epub`, ...o });
+		expect(
+			step({ kind: 'novel', entries: [vol(1, 'A', read), vol(2, 'B', read), vol(3, 'B', at(4))] })
+		).toEqual(['CONTINUAR', 'VOL. 2 · CAP. 2 · 20%', 'VOL. 2 · CAP. 2']);
+		expect(cta({ outline: true })).toMatchObject({ label: 'CONTINUAR', short: 'CONTINUAR' });
+		const book = { entryId: 7, base: true, rows: [] };
+		expect(cta({ editions: { editions: [book], opens: 7, at: 11, read: false } }).label).toBe(
+			'LER DA P. 12'
+		);
+		const off = { label: 'COMEÇAR', meta: '', short: '', entry: { id: 3, available: false } };
+		expect(cta({ action: off, notYet: [3] }).short).toBe('AINDA NÃO LIDO');
+		expect(cta({ action: off }).short).toBe('SEM ARQUIVO');
+		expect(animeContinue([episode(1, read), episode(2, read)]).label).toBe('VER DE NOVO');
+		expect(animeContinue([episode(1), episode(2)])).toMatchObject({
+			label: 'COMEÇAR',
+			meta: 'T2 · EP. 1 · POR STREAMING',
+			short: 'T2 EP. 1'
+		});
+		expect(
+			animeContinue([episode(1, read), episode(2, { lastPosition: 600, lastOpenedAt: 9 })])
+		).toMatchObject({
+			label: 'CONTINUAR',
+			meta: 'T2 · EP. 2 · FALTAM 14:00',
+			short: 'T2 EP. 2 · FALTAM 14:00'
+		});
+		const now = Date.UTC(2026, 10, 12);
+		const film = (o: Partial<SeriesEntry> = {}) =>
+			entry(1, {
+				available: false,
+				episode: {
+					durationS: 118 * 60,
+					season: null,
+					number: null,
+					note: '',
+					thumb: '',
+					endingAt: null
+				},
+				...o
+			});
+		expect(filmAction([film()], 118, now)).toMatchObject({ label: 'TOCAR', meta: '1 H 58' });
+		expect(filmAction([film({ lastPosition: 76 * 60 })], 118, now)).toMatchObject({
+			label: 'CONTINUAR · FALTAM 42 MIN',
+			meta: '1 H 16 DE 1 H 58',
+			short: 'FALTAM 42 MIN'
+		});
+		expect(
+			filmAction([film({ readAt: new Date(2026, 10, 3, 20).getTime() })], 118, now)
+		).toMatchObject({ label: 'VER DE NOVO', meta: 'VISTO 3 NOV', short: 'VISTO 3 NOV' });
+		expect(filmAction([], 118, now).label).toBe('TOCAR');
 	});
 });

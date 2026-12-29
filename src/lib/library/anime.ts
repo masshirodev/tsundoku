@@ -1,5 +1,6 @@
 import { currentEntry, formatNumber, type SeriesEntry } from './series.ts';
 import { bytes, durationWord } from '../i18n/format.ts';
+import { m } from '../paraglide/messages.js';
 
 /**
  * Anime, the pure part (doc/ANIME.md): an anime series is episodes, and an
@@ -457,24 +458,31 @@ export function animeContinue(entries: (E & Pick<SeriesEntry, 'available' | 'lab
 	if (!cur) {
 		const first = entries[0] ?? null;
 		return {
-			label: 'WATCH AGAIN',
+			label: m.series_panel_watch_again(),
 			meta: first ? episodeLabel(first, seasons) : '',
 			short: '',
 			entry: first
 		};
 	}
 	const started = entries.some((e) => e.readAt !== null || e.lastOpenedAt !== null);
-	const where =
+	// The season's tag is LISTS' word (T2 in Portuguese); `episodeLabel`'s own
+	// S2 stays the library's and the history's, which draw it in English.
+	const tag =
 		seasons && cur.episode?.season != null
-			? `S${cur.episode.season} · ${episodeLabel(cur)}`
-			: episodeLabel(cur);
+			? m.series_lists_season_tag({ season: cur.episode.season })
+			: '';
+	const where = tag ? `${tag} · ${episodeLabel(cur)}` : episodeLabel(cur);
 	const left = secondsLeft(cur);
-	const meta =
-		left !== null ? `${where} · ${clock(left)} LEFT` : cur.available ? where : `${where} · STREAMS`;
+	const leftWords = left !== null ? m.series_lib_time_left({ time: clock(left) }) : '';
+	const meta = leftWords
+		? `${where} · ${leftWords}`
+		: cur.available
+			? where
+			: `${where} · ${m.series_lib_streams()}`;
 	return {
-		label: started ? 'CONTINUE' : 'START',
+		label: started ? m.series_lib_continue() : m.series_lib_start(),
 		meta,
-		short: `${episodeLabel(cur, seasons)}${left !== null ? ` · ${clock(left)} LEFT` : ''}`,
+		short: `${tag ? `${tag} ` : ''}${episodeLabel(cur)}${leftWords ? ` · ${leftWords}` : ''}`,
 		entry: cur
 	};
 }

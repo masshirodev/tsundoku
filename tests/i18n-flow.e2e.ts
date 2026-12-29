@@ -471,16 +471,10 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			'.nocover-title',
 			'.title'
 		];
-		// Lines other modules write, still English (doc/I18N.md, "Limits"): CONTINUE's
-		// (series.ts continueCta), its meta and the FILE row's (series.ts), OCR's
-		// (ocr/place.ts). They change with the series, so they are read off the page.
-		const theirs = [
-			'.cta > span:first-child',
-			'.cta-meta .long',
-			'.file-meta',
-			'.ocr .oa',
-			'.ocr .ob'
-		];
+		// Lines other modules write, still English (doc/I18N.md, "Limits"): the FILE
+		// row's (series.ts), OCR's (ocr/place.ts). They change with the series, so
+		// they are read off the page. CONTINUE's and its meta are the reader's language.
+		const theirs = ['.file-meta', '.ocr .oa', '.ocr .ob'];
 		const left: Record<number, string[]> = {};
 		for (const id of series) {
 			await page.goto(`/series/${id}`);

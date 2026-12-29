@@ -9070,5 +9070,19 @@
 	"player_part_cell_settings": "Playback settings",
 	"player_part_cell_subs": "{track} subtitles",
 	"player_part_cell_subs_burned": "subtitles in the picture",
-	"player_part_cell_subs_off": "subtitles off"
+	"player_part_cell_subs_off": "subtitles off",
+	"series_lib_continue": "CONTINUE",
+	"series_lib_start": "START",
+	"series_lib_read_from": "READ FROM P. {page}",
+	"series_lib_books": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} BOOK", "countPlural=*": "{n} BOOKS" }
+		}
+	],
+	"series_lib_time_left": "{time} LEFT",
+	"series_lib_streams": "STREAMS",
+	"series_lib_play": "PLAY",
+	"series_lib_time_of": "{at} OF {length}"
 }
