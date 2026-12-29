@@ -150,9 +150,11 @@ export function tagsShown(
  * true of what its keys name (doc/OFFLINE.md, "Saves on it"). A series' save
  * is refused for the series gone or hidden since; a Work's RATING or FAV for
  * the Work ended, hidden since or made again, or its parts no longer agreeing;
- * a setting for its own reasons (a value it won't take, a device gone).
+ * a book's rating, FAV or TAG for its series gone or hidden since, or the
+ * book deleted or moved to another series; a setting for its own reasons (a
+ * value it won't take, a device gone).
  */
-export const REFUSED_BANDS = ['series', 'work', 'settings'] as const;
+export const REFUSED_BANDS = ['series', 'work', 'book', 'settings'] as const;
 export type RefusedBand = (typeof REFUSED_BANDS)[number];
 
 /**
@@ -163,6 +165,7 @@ export type RefusedBand = (typeof REFUSED_BANDS)[number];
 export function refusedBand(key: string): RefusedBand {
 	if (key.startsWith('setting:')) return 'settings';
 	if (key.startsWith('work-')) return 'work';
+	if (key.startsWith('book-')) return 'book';
 	return 'series';
 }
 
@@ -172,6 +175,7 @@ export function refusedWords(band: RefusedBand, n: number): string {
 		// The reason in `words.ts`' own (`refusedIt`, which names the workstation on a computer).
 		return m.save_settings_refused({ count: n, n: num(n), reason: refusedIt(editionHere()) });
 	if (band === 'work') return m.save_refused_work({ count: n });
+	if (band === 'book') return m.save_refused_book({ count: n });
 	return m.save_refused({ count: n });
 }
 

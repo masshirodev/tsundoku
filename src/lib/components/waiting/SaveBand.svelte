@@ -9,7 +9,7 @@
 	 * one band each: this tab's failures and every save waiting on the device
 	 * (`saves.bands`), and the waiting saves the workstation refused since
 	 * (doc/OFFLINE.md, "Saves on it"), one band per kind of key, each in words
-	 * true of its own (`refusedBand`): a series', a Work's, a setting's.
+	 * true of its own (`refusedBand`): a series', a Work's, a book's, a setting's.
 	 */
 	const anyRefused = $derived(REFUSED_BANDS.some((b) => saves.refused[b] > 0));
 

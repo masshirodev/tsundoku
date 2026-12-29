@@ -7024,6 +7024,16 @@
 			}
 		}
 	],
+	"save_refused_book": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} CHANGE NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED",
+				"countPlural=*": "{count} CHANGES NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED"
+			}
+		}
+	],
 	"save_refused_ok": "OK",
 	"library_importing": "IMPORTING · {what}",
 	"library_import_of": "{n} OF {total} SERIES",

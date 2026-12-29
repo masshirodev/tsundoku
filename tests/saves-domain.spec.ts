@@ -925,21 +925,50 @@ describe('saves that wait on the device', () => {
 		};
 		const left = () => [...items.keys()].sort();
 		await refuse(['work-rating:3', 'work-fav:3', 'rating:5', 'setting:a.one']);
-		expect(saves.refused).toEqual({ series: 1, work: 2, settings: 1 });
+		expect(saves.refused).toEqual({ series: 1, work: 2, book: 0, settings: 1 });
 		// The series' OK, with the Work's still there: the Work's stay, and are still counted.
 		await saves.forgetRefused('series');
-		expect(saves.refused).toEqual({ series: 0, work: 2, settings: 1 });
+		expect(saves.refused).toEqual({ series: 0, work: 2, book: 0, settings: 1 });
 		expect(left()).toEqual(['save:setting:a.one', 'save:work-fav:3', 'save:work-rating:3']);
 		// The Work's OK, with a series' refused again beside it: only the Work's go.
 		await refuse(['rating:5']);
 		await saves.forgetRefused('work');
-		expect(saves.refused).toEqual({ series: 1, work: 0, settings: 1 });
+		expect(saves.refused).toEqual({ series: 1, work: 0, book: 0, settings: 1 });
 		expect(left()).toEqual(['save:rating:5', 'save:setting:a.one']);
 		await saves.forgetRefused('settings');
-		expect(saves.refused).toEqual({ series: 1, work: 0, settings: 0 });
+		expect(saves.refused).toEqual({ series: 1, work: 0, book: 0, settings: 0 });
 		expect(left()).toEqual(['save:rating:5']);
 		await saves.forgetRefused('series');
 		expect(items.size).toBe(0);
+	});
+
+	it('a refused book’s rating, FAV and TAG are counted on the book’s band, and its OK forgets only those', async () => {
+		vi.stubGlobal('fetch', answers({ type: 'failure', status: 400, data: '[]' }));
+		const keys = [
+			'book-rating:5:41',
+			'book-fav:5:41',
+			'book-tag:5:41:own',
+			'rating:5',
+			'work-fav:3'
+		];
+		for (const key of keys) {
+			const [field, id] = key.split(':');
+			const url = field.startsWith('work-') ? `/work/${id}?/favourite` : `/series/${id}?/x`;
+			await queueSave(key, url, { form: { entry: '41', rating: '4', on: '1' } }, {});
+		}
+		await flushOutbox();
+		await saves.reread();
+		expect(saves.refused).toEqual({ series: 1, work: 1, book: 3, settings: 0 });
+		await saves.forgetRefused('book');
+		expect(saves.refused).toEqual({ series: 1, work: 1, book: 0, settings: 0 });
+		expect([...items.keys()].sort()).toEqual(['save:rating:5', 'save:work-fav:3']);
+		// The series' and the Work's OK leave a book's alone.
+		await queueSave('book-rating:5:41', '/series/5?/bookRate', { form: { entry: '41' } }, {});
+		await flushOutbox();
+		await saves.forgetRefused('series');
+		await saves.forgetRefused('work');
+		expect(saves.refused).toEqual({ series: 0, work: 0, book: 1, settings: 0 });
+		expect([...items.keys()]).toEqual(['save:book-rating:5:41']);
 	});
 
 	it('each refusal band says why in words true of its keys, in both languages', () => {
@@ -947,6 +976,9 @@ describe('saves that wait on the device', () => {
 		expect(refusedBand('work-fav:3')).toBe('work');
 		expect(refusedBand('setting:a.one')).toBe('settings');
 		expect(refusedBand('setting:d1:a.two')).toBe('settings');
+		expect(refusedBand('book-rating:5:41')).toBe('book');
+		expect(refusedBand('book-fav:5:41')).toBe('book');
+		expect(refusedBand('book-tag:5:41:circle%3AX')).toBe('book');
 		for (const key of ['rating:5', 'fav:5', 'hide:5', 'shelf:5:1', 'tracking:5:all', 'tag:5:x'])
 			expect(refusedBand(key)).toBe('series');
 		expect(refusedWords('work', 1)).toBe(
@@ -956,12 +988,20 @@ describe('saves that wait on the device', () => {
 			'2 CHANGES NOT SAVED · THE WORK ENDED, WAS HIDDEN OR CHANGED'
 		);
 		expect(refusedWords('series', 1)).toBe('1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN');
+		expect(refusedWords('book', 1)).toBe('1 CHANGE NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED');
+		expect(refusedWords('book', 3)).toBe('3 CHANGES NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED');
 		overwriteGetLocale(() => 'pt-BR');
 		expect(refusedWords('work', 1)).toBe(
 			'1 MUDANÇA NÃO SALVA · A OBRA ACABOU, FOI OCULTADA OU MUDOU'
 		);
 		expect(refusedWords('work', 2)).toBe(
 			'2 MUDANÇAS NÃO SALVAS · A OBRA ACABOU, FOI OCULTADA OU MUDOU'
+		);
+		expect(refusedWords('book', 1)).toBe(
+			'1 MUDANÇA NÃO SALVA · O LIVRO FOI APAGADO, OCULTADO OU MOVIDO'
+		);
+		expect(refusedWords('book', 3)).toBe(
+			'3 MUDANÇAS NÃO SALVAS · O LIVRO FOI APAGADO, OCULTADO OU MOVIDO'
 		);
 		expect(refusedWords('series', 2)).toBe(
 			'2 MUDANÇAS NÃO SALVAS · A SÉRIE FOI APAGADA OU OCULTADA'

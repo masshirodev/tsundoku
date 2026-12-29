@@ -359,6 +359,88 @@ describe('a TAG sent twice ends where it ends sent once', () => {
 	});
 });
 
+const { BOOK_ROWS, BOOK_SERIES_TITLE } = await import('$lib/server/fixtures');
+const books = await import('$lib/server/books');
+
+describe('a book’s rating and FAV that waited while the book moved to another series', () => {
+	const idOf = (title: string) =>
+		lib.listSeries({ reveal: true }).find((s) => s.title === title)?.id;
+	const book = (entry: number) =>
+		getDb()
+			.prepare(`SELECT series_id AS series, rating, favourite FROM entries WHERE id = ?`)
+			.get(entry) as { series: number; rating: number; favourite: number };
+	/**
+	 * The seed's series of books, a second one made as books-db's MOVE TO case
+	 * makes one, and the first's first book, still the first's. The seed puts
+	 * that series in a hidden folder, so every send here is a viewer's with
+	 * reveal on: with it off, the series itself would answer 404 first.
+	 */
+	function twoSeriesOfBooks() {
+		const from = idOf(BOOK_SERIES_TITLE)!;
+		const to = books.groupIntoSeries({
+			seriesIds: [idOf(BOOK_ROWS[4].title)!, idOf(BOOK_ROWS[5].title)!],
+			name: 'Extras'
+		}).seriesId;
+		const entry = (
+			getDb()
+				.prepare(`SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1`)
+				.get(from) as { id: number }
+		).id;
+		return { from, to, entry, params: { id: String(from) } };
+	}
+	const NOT_HERE = 'THAT BOOK IS NOT IN THIS SERIES';
+
+	it('?/bookRate: the same value sent twice for a book still there is stored both times; for one moved since, refused, and nothing is written', async () => {
+		const { from, to, entry, params } = twoSeriesOfBooks();
+		const rate = (rating: number) =>
+			send(
+				seriesScreen.actions.bookRate,
+				{ entry: String(entry), rating: String(rating) },
+				params,
+				REVEAL_ON
+			);
+		const first = book(entry).rating === 7 ? 8 : 7;
+		expect(await rate(first)).toEqual({ ok: true });
+		expect(await rate(first)).toEqual({ ok: true });
+		expect(book(entry)).toMatchObject({ series: from, rating: first });
+		books.moveBook(from, entry, to);
+		const moved = book(entry);
+		const seriesBefore = marks();
+		const refused = await rate(first === 7 ? 3 : 2);
+		expect(refused.status).toBe(400);
+		expect(refused.data?.message).toBe(NOT_HERE);
+		expect(book(entry)).toEqual(moved);
+		expect(marks()).toEqual(seriesBefore);
+		// A post with no book at all is no book of the series' either.
+		const none = await send(seriesScreen.actions.bookRate, { rating: '5' }, params, REVEAL_ON);
+		expect(none.status).toBe(400);
+		expect(none.data?.message).toBe(NOT_HERE);
+	});
+
+	it('?/bookFavourite: the same value sent twice for a book still there is stored both times; for one moved since, refused, and nothing is written', async () => {
+		const { from, to, entry, params } = twoSeriesOfBooks();
+		const fav = (on: boolean) =>
+			send(
+				seriesScreen.actions.bookFavourite,
+				{ entry: String(entry), on: on ? '1' : '0' },
+				params,
+				REVEAL_ON
+			);
+		const on = book(entry).favourite === 0;
+		expect(await fav(on)).toEqual({ ok: true });
+		expect(await fav(on)).toEqual({ ok: true });
+		expect(book(entry)).toMatchObject({ series: from, favourite: on ? 1 : 0 });
+		books.moveBook(from, entry, to);
+		const moved = book(entry);
+		const seriesBefore = marks();
+		const refused = await fav(!on);
+		expect(refused.status).toBe(400);
+		expect(refused.data?.message).toBe(NOT_HERE);
+		expect(book(entry)).toEqual(moved);
+		expect(marks()).toEqual(seriesBefore);
+	});
+});
+
 // ---- a save for a series gone since: the library's actions refuse it ---------
 
 describe('the library’s saves for a series deleted or hidden since', () => {

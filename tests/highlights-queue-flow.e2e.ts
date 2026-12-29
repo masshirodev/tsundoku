@@ -3263,6 +3263,134 @@ test('a book rated on its sheet with nobody answering, then in the reader, is on
 	}
 });
 
+/**
+ * [book] moved out of its series behind the page's back, into a series of the
+ * case's own: what MOVE TO leaves for the old series' actions, which match a
+ * book by its series. The answer puts it back exactly, then deletes that
+ * series; call it in `finally`.
+ */
+function moveAway(book: number): () => void {
+	const home = sql<{ series: number; position: number }>(
+		'SELECT series_id AS series, position FROM entries WHERE id = ?',
+		book
+	)[0];
+	const away = ownSeries('Where The Book Went');
+	const put = (series: number, position: number) => {
+		const db = new Database(dbPath);
+		try {
+			db.prepare('UPDATE entries SET series_id = ?, position = ? WHERE id = ?').run(
+				series,
+				position,
+				book
+			);
+		} finally {
+			db.close();
+		}
+	};
+	put(away, 1);
+	return () => {
+		put(home.series, home.position);
+		deleteNow(away);
+	};
+}
+
+test('a book’s rating that waited, its book moved to another series before it was sent, is refused and told once on the book’s band', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	// The seed's one series of books sits in a hidden folder, and a hidden series leaves nothing.
+	setRootHidden(id, 0);
+	let putBack = () => {};
+	try {
+		const book = lastEntryOf(id);
+		const was = bookStored(book);
+		const rating = was.rating === 3 ? 4 : 3;
+		const lose = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookRate';
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await page
+			.getByRole('region', { name: 'Books' })
+			.getByRole('button', { name: /Festival Duty/ })
+			.click({ button: 'right' });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		await sheet.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({
+				[`save:book-rating:${id}:${book}`]: { entry: String(book), rating: String(rating) }
+			});
+		await page.keyboard.press('Escape');
+		await expect(sheet).toHaveCount(0);
+		putBack = moveAway(book);
+		let asked = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && lose(new URL(r.url()))) asked++;
+		});
+		await page.unroute(lose);
+		const told = saveBands(page).filter({ hasText: 'THE BOOK IS GONE, HIDDEN OR MOVED' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE BOOK IS GONE, HIDDEN OR MOVED/, {
+			timeout: RETRY_MS * 2
+		});
+		await expect(saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' })).toHaveCount(
+			0
+		);
+		expect(asked).toBe(1);
+		expect(bookStored(book)).toEqual(was);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect(told).toHaveCount(0);
+		await expect.poll(() => queued(page)).toEqual([]);
+		expect(asked).toBe(1);
+		expect(bookStored(book)).toEqual(was);
+	} finally {
+		putBack();
+		setRootHidden(id, 1);
+	}
+});
+
+test('a book’s sheet left open while its book moved to another series: a rating tap is refused, said on the screen, with no error page and nothing written', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	setRootHidden(id, 0);
+	let putBack = () => {};
+	try {
+		const book = lastEntryOf(id);
+		const was = bookStored(book);
+		const rating = was.rating === 3 ? 4 : 3;
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await page
+			.getByRole('region', { name: 'Books' })
+			.getByRole('button', { name: /Festival Duty/ })
+			.click({ button: 'right' });
+		const sheet = page.getByRole('dialog', { name: /Festival Duty/ });
+		await expect(sheet).toBeVisible();
+		putBack = moveAway(book);
+		const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/bookRate';
+		const answered = page.waitForResponse((r) => rate(new URL(r.url())));
+		await sheet.getByRole('button', { name: `Rate ${rating} of 10` }).click();
+		// The action's own refusal, in the body: a failure the workstation answered.
+		expect(await (await answered).json()).toMatchObject({ type: 'failure', status: 400 });
+		const band = page.getByRole('status').filter({ hasText: 'THAT BOOK IS NOT IN THIS SERIES' });
+		await expect(band).toBeVisible();
+		await expect(band).toContainText('NOTHING CHANGED');
+		// Drawn at once, with the sheet still open over it; the sheet draws the stored value.
+		await expect(sheet).toBeVisible();
+		await expect(sheet.locator('.lab-top')).toHaveText('RATING');
+		await expect(sheet.getByRole('button', { name: `Rate ${rating} of 10` })).toHaveAttribute(
+			'aria-pressed',
+			'false'
+		);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(bookStored(book)).toEqual(was);
+	} finally {
+		putBack();
+		setRootHidden(id, 1);
+	}
+});
+
 // The Work screen's RATING and FAV: every part at once, posting the Work's
 // moment of making, under the Work's own keys.
 

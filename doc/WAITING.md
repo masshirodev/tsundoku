@@ -273,8 +273,10 @@ one band per kind of key, each in words true of it: a series' save (the
 series deleted or hidden since) as "1 CHANGE NOT SAVED · THE SERIES IS GONE
 OR HIDDEN"; a Work's RATING or FAV (the Work ended, hidden since, made again,
 or its parts no longer agreeing) as "1 CHANGE NOT SAVED · THE WORK ENDED,
-WAS HIDDEN OR CHANGED"; a setting as "1 SETTING NOT SAVED · THE WORKSTATION
-REFUSED IT". Each OK forgets only its own band's.
+WAS HIDDEN OR CHANGED"; a book's rating, FAV or TAG (its series gone or
+hidden since, or the book deleted or moved since) as "1 CHANGE NOT SAVED ·
+THE BOOK IS GONE, HIDDEN OR MOVED"; a setting as "1 SETTING NOT SAVED · THE
+WORKSTATION REFUSED IT". Each OK forgets only its own band's.
 
 ### The stack covers nothing: sheets sit above it
 
