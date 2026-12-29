@@ -720,12 +720,17 @@ read a shelf series by series, `library-db` the most
   separate statements, so a series another connection deletes between the
   units and the cards (a script, a spec's own connection) has a unit and no
   card: `listTiles` and `tilesOf` leave that unit out, as `search` leaves out a
-  Work whose face it cannot read, and the next read draws the Work by its next
-  face (a Work left with one part has ended: `series_deleted_ends_work`). That
-  one read can list a tile fewer than `countTiles` counted, so a page's edge
-  can move by one. A delete between the cards and the parts draws the Work
-  once more under the face it had, whose cover is gone (its stripes), over the
-  parts that remain.
+  Work whose face it cannot read. `listTiles` then reads the page again, once,
+  so a page holds what it asked for: the grid reads a page shorter than it
+  asked for as the end of the shelf (`loadMore` in `src/routes/+page.svelte`),
+  and a page one short would leave every tile after it undrawn. The delete has
+  landed by then, so the page read again is the one a read just after the
+  delete gives: the Work under its next face (a Work left with one part has
+  ended: `series_deleted_ends_work`), or the unit after a gone series. A second
+  delete landing in that read leaves the page one short. `tilesOf` is not read
+  again: the ids it did not answer stay selected, and are asked again. A delete
+  between the cards and the parts draws the Work once more under the face it
+  had, whose cover is gone (its stripes), over the parts that remain.
 - **A Work tile's foot** is `workFoot`: one segment per part (done grey, now
   ink, to come dark) and `PART 2 OF 3`, `UP NEXT · PART 2` when CONTINUE's
   part has not been started. The phone's foot says `2 OF 3` / `NEXT`, in CSS.

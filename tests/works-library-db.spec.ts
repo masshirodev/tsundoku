@@ -448,29 +448,39 @@ describe('THE RUN counts what the library counts', () => {
 
 describe('a series deleted between the reads of a page', () => {
 	/**
-	 * `read` with the series `victim` deleted between its read of the units and
-	 * its read of the cards, as another connection may delete it (a script, a
-	 * spec's own handle): the reads are separate statements, so outside a
-	 * transaction each sees the database as it is then. This spec has one
-	 * connection, so the delete runs as the cards' statement (`cardsOf`, the
-	 * one whose SQL holds `vseries AS MATERIALIZED`) is prepared. `deletes`
-	 * counts those: a case asserts 1, so a renamed CTE turns it red rather than
-	 * green with nothing staged.
+	 * `read` with series deleted between a read of the units and the read of
+	 * the cards, as another connection may delete one (a script, a spec's own
+	 * handle): the reads are separate statements, so outside a transaction each
+	 * sees the database as it is then. This spec has one connection, so the
+	 * delete runs as the cards' statement (`cardsOf`, the one whose SQL holds
+	 * `vseries AS MATERIALIZED`) is prepared: `victims` in turn, one at each
+	 * such prepare, and none after them. `prepares` counts those statements and
+	 * `deletes` the deletes run, which each case asserts, so a renamed CTE turns
+	 * it red rather than green with nothing staged.
 	 */
-	function deletedBetweenReads<T>(victim: number, read: () => T): { result: T; deletes: number } {
+	function deletedBetweenReads<T>(
+		victims: number | number[],
+		read: () => T
+	): { result: T; deletes: number; prepares: number } {
+		const queue = Array.isArray(victims) ? [...victims] : [victims];
 		const db = getDb();
 		// The real `prepare`, bound before the spy, so the delete's own is not the spy's.
 		const prepare = db.prepare.bind(db);
 		let deletes = 0;
+		let prepares = 0;
 		const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
 			if (sql.includes('vseries AS MATERIALIZED')) {
-				deletes += 1;
-				prepare(`DELETE FROM series WHERE id = ?`).run(victim);
+				prepares += 1;
+				const victim = queue.shift();
+				if (victim !== undefined) {
+					prepare(`DELETE FROM series WHERE id = ?`).run(victim);
+					deletes += 1;
+				}
 			}
 			return prepare(sql);
 		}) as typeof db.prepare);
 		try {
-			return { result: read(), deletes };
+			return { result: read(), deletes, prepares };
 		} finally {
 			spy.mockRestore();
 		}
@@ -479,50 +489,126 @@ describe('a series deleted between the reads of a page', () => {
 	const all = { reveal: true, shelf: 'all' } as const;
 	/** Cards with no id: what a unit with no card would have been drawn as. */
 	const idless = (cards: { id?: unknown }[]) => cards.filter((c) => typeof c.id !== 'number');
+	const ids = (cards: { id: number }[]) => cards.map((c) => c.id);
 
-	it('the grid leaves out a Work whose face is gone, and the next read draws it by its next face', () => {
+	/**
+	 * A page of ALL by title that holds the tile at `at` (in `order`, a first
+	 * read of the same order): not the first page, and with tiles after it, so a
+	 * page one short would end the grid early (`loadMore` reads a short page as
+	 * the end of the shelf).
+	 */
+	const LIMIT = 4;
+	function pageAround(order: { id: number }[], at: number) {
+		const offset = Math.max(1, at - 1);
+		expect(at).toBeGreaterThanOrEqual(offset);
+		expect(at).toBeLessThan(offset + LIMIT);
+		expect(order.length).toBeGreaterThan(offset + LIMIT);
+		return { ...all, sort: 'title', limit: LIMIT, offset } as const;
+	}
+
+	it('the grid reads again past a Work whose face is gone, and draws it by its next face', () => {
 		const first = tiles(all);
 		const work = workTiles(all).find((t) => t.name === WORK_NAME)!;
 		expect(work.parts).toHaveLength(3);
 		const face = work.face.id;
 
-		const { result, deletes } = deletedBetweenReads(face, () => tiles(all));
+		const { result, deletes, prepares } = deletedBetweenReads(face, () => tiles(all));
 		expect(deletes).toBe(1);
 		expect(idless(result)).toEqual([]);
-		expect(result.some((c) => c.tile?.name === WORK_NAME)).toBe(false);
-		// That one read lists a tile fewer: the Work, under no face.
-		expect(result).toHaveLength(first.length - 1);
-
-		const again = workTiles(all).find((t) => t.name === WORK_NAME)!;
+		// The same read draws the Work, under its next face, with the parts left.
+		const drawn = result.find((c) => c.tile?.name === WORK_NAME);
+		expect(drawn, 'the Work, in the same read').toBeDefined();
+		const again = drawn!.tile!;
 		expect(again.face.id).not.toBe(face);
 		expect(again.parts).toHaveLength(2);
 		expect(again.parts.map((p) => p.seriesId)).not.toContain(face);
+		expect(result).toHaveLength(first.length);
+		expect(ids(result)).toEqual(ids(tiles(all)));
+		// Read twice: the units and cards again, after the read that lost one.
+		expect(prepares).toBe(2);
 	});
 
-	it('the grid leaves out a series in no Work that is gone, and draws no card without an id', () => {
+	it('the grid reads again past a series in no Work that is gone, and draws no card without an id', () => {
 		const first = tiles(all);
 		const lone = first.find((c) => c.work === null)!;
 
-		const { result, deletes } = deletedBetweenReads(lone.id, () => tiles(all));
+		const { result, deletes, prepares } = deletedBetweenReads(lone.id, () => tiles(all));
 		expect(deletes).toBe(1);
 		expect(idless(result)).toEqual([]);
-		expect(result.map((c) => c.id)).not.toContain(lone.id);
+		expect(ids(result)).not.toContain(lone.id);
 		expect(result).toHaveLength(first.length - 1);
+		expect(ids(result)).toEqual(ids(tiles(all)));
+		// Read twice: the units and cards again, after the read that lost one.
+		expect(prepares).toBe(2);
+	});
+
+	it('a page whose Work lost its face is read again, and holds what it asked for', () => {
+		const order = tiles({ ...all, sort: 'title' });
+		const at = order.findIndex((c) => c.tile?.name === WORK_NAME);
+		const face = order[at].tile!.face.id;
+		const page = pageAround(order, at);
+
+		const { result, deletes, prepares } = deletedBetweenReads(face, () => tiles(page));
+		expect(deletes).toBe(1);
+		expect(idless(result)).toEqual([]);
+		expect(result).toHaveLength(LIMIT);
+		expect(ids(result)).toEqual(ids(tiles(page)));
+		// Read twice: the units and cards again, after the read that lost one.
+		expect(prepares).toBe(2);
+	});
+
+	it('a page whose series in no Work is gone is read again, and holds what it asked for', () => {
+		const order = tiles({ ...all, sort: 'title' });
+		const at = order.findIndex((c, i) => c.work === null && i >= 2 && i < order.length - LIMIT);
+		const page = pageAround(order, at);
+
+		const { result, deletes, prepares } = deletedBetweenReads(order[at].id, () => tiles(page));
+		expect(deletes).toBe(1);
+		expect(idless(result)).toEqual([]);
+		expect(ids(result)).not.toContain(order[at].id);
+		expect(result).toHaveLength(LIMIT);
+		expect(ids(result)).toEqual(ids(tiles(page)));
+		// Read twice: the units and cards again, after the read that lost one.
+		expect(prepares).toBe(2);
+	});
+
+	it('a page read again that loses a series once more is one short, and draws no card without an id', () => {
+		const order = tiles({ ...all, sort: 'title' });
+		const at = order.findIndex((c) => c.tile?.name === WORK_NAME);
+		const page = pageAround(order, at);
+		// A second series on the same page, in no Work, gone in the read again.
+		const lone = order
+			.slice(page.offset, page.offset + LIMIT)
+			.find((c, i) => c.work === null && page.offset + i !== at)!;
+		expect(lone).toBeDefined();
+
+		const { result, deletes, prepares } = deletedBetweenReads(
+			[order[at].tile!.face.id, lone.id],
+			() => tiles(page)
+		);
+		expect(deletes).toBe(2);
+		expect(idless(result)).toEqual([]);
+		expect(ids(result)).not.toContain(lone.id);
+		expect(result).toHaveLength(LIMIT - 1);
+		// Read twice: the units and cards again, after the read that lost one.
+		expect(prepares).toBe(2);
 	});
 
 	it('a selection’s facts leave out a Work whose face is gone, and the next read draws it', () => {
-		const ids = WORK_ROWS.map((r) => idOf(r.title));
-		const before = lib.tilesOf(ids, true);
+		const asked = WORK_ROWS.map((r) => idOf(r.title));
+		const before = lib.tilesOf(asked, true);
 		expect(before).toHaveLength(1);
 		const face = before[0].tile!.face.id;
 
-		const { result, deletes } = deletedBetweenReads(face, () => lib.tilesOf(ids, true));
+		const { result, deletes, prepares } = deletedBetweenReads(face, () => lib.tilesOf(asked, true));
 		expect(deletes).toBe(1);
+		// No read again here: an id not answered stays selected, and is asked again.
+		expect(prepares).toBe(1);
 		expect(idless(result)).toEqual([]);
 		// Not answered: `POST /api/library` leaves an id it did not answer selected.
 		expect(result).toEqual([]);
 
-		const again = lib.tilesOf(ids, true);
+		const again = lib.tilesOf(asked, true);
 		expect(again).toHaveLength(1);
 		expect(again[0].tile!.face.id).not.toBe(face);
 		expect(again[0].tile!.parts).toHaveLength(2);
@@ -532,10 +618,11 @@ describe('a series deleted between the reads of a page', () => {
 		const lone = tiles(all).find((c) => c.work === null)!;
 		const other = tiles(all).find((c) => c.work === null && c.id !== lone.id)!;
 
-		const { result, deletes } = deletedBetweenReads(lone.id, () =>
+		const { result, deletes, prepares } = deletedBetweenReads(lone.id, () =>
 			lib.tilesOf([lone.id, other.id], true)
 		);
 		expect(deletes).toBe(1);
+		expect(prepares).toBe(1);
 		expect(idless(result)).toEqual([]);
 		expect(result.map((c) => c.id)).toEqual([other.id]);
 	});

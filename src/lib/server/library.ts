@@ -910,7 +910,9 @@ function unitOrder(sort: Sort, dir: Dir, shelf: string | undefined, seed = 1): s
  * cards in `cardsOf`, and every part of every Work on the page in
  * `partsOfWorks`. They are separate statements, so a series another
  * connection deletes between the units and the cards has a unit and no card:
- * `listTiles` and `tilesOf` leave that unit out.
+ * `listTiles` and `tilesOf` leave that unit out, and `listTiles` then reads
+ * the page again, once, so a page holds what it asked for (the grid reads a
+ * short page as the end of the shelf).
  */
 function unitQuery(where: string, vis: string, order: string, limit = ''): string {
 	return `
@@ -980,37 +982,55 @@ export function listTiles(
 	const where = listWhere(opts);
 	const sort = opts.sort ?? 'recent';
 	const order = unitOrder(sort, opts.dir ?? naturalDir(sort), opts.shelf, opts.seed);
-	const rows = getDb()
-		.prepare(unitQuery(where.sql, libraryWhere(opts.reveal), order, 'LIMIT ? OFFSET ?'))
-		.all(...where.params, opts.limit ?? -1, opts.offset ?? 0) as UnitRow[];
-	if (rows.length === 0) return [];
-	const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], opts.reveal);
-	const workIds = [...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))];
-	const parts = byWork(partsOfWorks(workIds, opts.reveal));
-	const covers = workCovers(workIds, opts.reveal);
-	const partial = partialWorks([...parts.values()].flat());
-	const out: GroupedCard[] = [];
-	for (const row of rows) {
-		const face = cards.get(row.seriesId);
-		// Deleted since the units were read (`unitQuery`): left out, as `search`
-		// leaves out a Work whose face it cannot read.
-		if (!face) continue;
-		if (row.workId == null) {
-			out.push({ ...face, work: null });
-			continue;
+	/** One read of the page: its tiles, and whether a unit was left out for want of its card. */
+	const read = (): { tiles: GroupedCard[]; short: boolean } => {
+		const rows = getDb()
+			.prepare(unitQuery(where.sql, libraryWhere(opts.reveal), order, 'LIMIT ? OFFSET ?'))
+			.all(...where.params, opts.limit ?? -1, opts.offset ?? 0) as UnitRow[];
+		if (rows.length === 0) return { tiles: [], short: false };
+		const cards = cardsOf([...new Set(rows.map((r) => r.seriesId))], opts.reveal);
+		const workIds = [
+			...new Set(rows.map((r) => r.workId).filter((id): id is number => id != null))
+		];
+		const parts = byWork(partsOfWorks(workIds, opts.reveal));
+		const covers = workCovers(workIds, opts.reveal);
+		const partial = partialWorks([...parts.values()].flat());
+		const tiles: GroupedCard[] = [];
+		let short = false;
+		for (const row of rows) {
+			const face = cards.get(row.seriesId);
+			// Deleted since the units were read (`unitQuery`): left out, as `search`
+			// leaves out a Work whose face it cannot read.
+			if (!face) {
+				short = true;
+				continue;
+			}
+			if (row.workId == null) {
+				tiles.push({ ...face, work: null });
+				continue;
+			}
+			tiles.push(
+				workCard(
+					row.workId,
+					row.workName ?? face.title,
+					face,
+					parts.get(row.workId) ?? [],
+					covers.get(row.workId) ?? null,
+					partial.has(row.workId)
+				)
+			);
 		}
-		out.push(
-			workCard(
-				row.workId,
-				row.workName ?? face.title,
-				face,
-				parts.get(row.workId) ?? [],
-				covers.get(row.workId) ?? null,
-				partial.has(row.workId)
-			)
-		);
-	}
-	return out;
+		return { tiles, short };
+	};
+	// A page with a unit left out is one tile short, and the grid reads a page
+	// shorter than it asked for as the end of the shelf (`loadMore`,
+	// src/routes/+page.svelte): every tile after it would go undrawn. So it is
+	// read once more. The delete has landed by then, so the units and the cards
+	// agree, and the page is the one a read just after the delete gives: the
+	// Work under its next face, or the unit after a gone series. A second delete
+	// landing inside that read leaves it one short, as the first would have.
+	const first = read();
+	return first.short ? read().tiles : first.tiles;
 }
 
 /**
