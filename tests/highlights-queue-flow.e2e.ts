@@ -3662,43 +3662,89 @@ test('a book’s TAG taken off with nobody answering waits under the book; put b
 	setRootHidden(id, 0);
 	try {
 		const book = lastEntryOf(id);
-		tagBook(id, book, 'tag', 'e2e-book-off');
+		// A people tag, so the book's own sheet draws it as a line of its own:
+		// `author` sorts between the seed's `artist` and `circle`, and only two are drawn.
+		tagBook(id, book, 'author', 'e2e-book-off');
 		const lose = (u: URL) =>
 			u.pathname === `/series/${id}` && (u.search === '?/bookTag' || u.search === '?/bookUntag');
 		await page.route(lose, (route) => route.abort());
 		await page.goto(`/series/${id}`);
 		await page.waitForLoadState('networkidle');
 		const books = page.getByRole('region', { name: 'Books' });
-		await books.getByRole('button', { name: /Festival Duty/ }).click({ button: 'right' });
-		await page
-			.getByRole('dialog', { name: /Festival Duty/ })
-			.getByRole('button', { name: 'TAGS' })
-			.click();
+		const tile = books.getByRole('button', { name: /Festival Duty/ });
+		const bookSheet = page.getByRole('dialog', { name: /Festival Duty/ });
 		const tags = page.getByRole('dialog', { name: 'Book tags' });
+		const people = bookSheet.locator('.head .person');
+		const line = people.filter({ hasText: 'author · e2e-book-off' });
+		// The book's sheet again, once Book tags is put away: TAGS closed it.
+		const sheetAgain = async () => {
+			await tags.getByRole('button', { name: 'DONE' }).click();
+			await expect(tags).toHaveCount(0);
+			await tile.click({ button: 'right' });
+			await expect(bookSheet).toBeVisible();
+		};
+		await tile.click({ button: 'right' });
+		await expect(people).toHaveText(['artist · Aoi Rin', 'author · e2e-book-off']);
+		await expect(line).not.toHaveClass(/waits/);
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
 		const chipOf = tags.locator('form.chip', { hasText: 'e2e-book-off' });
 		await expect(chipOf).toBeVisible();
-		const key = `save:book-tag:${id}:${book}:${encodeURIComponent('tag:e2e-book-off')}`;
-		const off = { entry: String(book), namespace: 'tag', value: 'e2e-book-off' };
-		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		const key = `save:book-tag:${id}:${book}:${encodeURIComponent('author:e2e-book-off')}`;
+		const off = { entry: String(book), namespace: 'author', value: 'e2e-book-off' };
+		await tags.getByRole('button', { name: 'Remove author:e2e-book-off' }).click();
 		await expect(chipOf).toHaveCount(0);
 		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
+		// The sheet leaves out a tag whose removal waits, as TAGS does, and the
+		// next one comes up in its place.
+		await sheetAgain();
+		await expect(people).toHaveText(['artist · Aoi Rin', 'circle · Hakka Kousha']);
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
 		// Put back while its removal waits, and stored: nothing is left to send.
 		const field = tags.getByRole('textbox', { name: /Add a tag/ });
-		await field.fill('tag:e2e-book-off');
+		await field.fill('author:e2e-book-off');
 		await field.press('Enter');
 		await expect(field).toHaveValue('');
 		await expect(chipOf).toBeVisible();
 		await expect(chipOf).not.toHaveClass(/waits/);
 		await expect.poll(() => waitingFields(page)).toEqual({});
+		await sheetAgain();
+		await expect(people).toHaveText(['artist · Aoi Rin', 'author · e2e-book-off']);
+		await expect(line).not.toHaveClass(/waits/);
 		// Taken off again: it waits, and is the one sent.
-		await tags.getByRole('button', { name: 'Remove tag:e2e-book-off' }).click();
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
+		await tags.getByRole('button', { name: 'Remove author:e2e-book-off' }).click();
 		await expect.poll(() => waitingFields(page)).toEqual({ [key]: off });
 		const sent = postsTo(page, lose);
 		await page.unroute(lose);
 		await expect.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 }).toEqual([]);
-		expect(bookTags(book)).not.toContain('tag:e2e-book-off');
+		expect(bookTags(book)).not.toContain('author:e2e-book-off');
 		expect(sent).toHaveLength(1);
 		expect(sent[0]).toMatch(/name="value"\r\n\r\ne2e-book-off\r\n/);
+
+		// Added with nobody answering: the sheet draws it, marked, where it will
+		// sit once stored, not after the stored ones (where the two-line cut drops it).
+		await page.route(lose, (route) => route.abort());
+		await page.goto(`/series/${id}`);
+		await page.waitForLoadState('networkidle');
+		await tile.click({ button: 'right' });
+		await expect(people).toHaveText(['artist · Aoi Rin', 'circle · Hakka Kousha']);
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
+		await field.fill('author:e2e-book-off');
+		await field.press('Enter');
+		await expect(field).toHaveValue('');
+		await expect(chipOf).toHaveClass(/waits/);
+		await expect
+			.poll(() => waitingFields(page))
+			.toEqual({ [key]: { entry: String(book), pick: 'author:e2e-book-off' } });
+		await sheetAgain();
+		await expect(people).toHaveText(['artist · Aoi Rin', 'author · e2e-book-off']);
+		await expect(line).toHaveClass(/waits/);
+		// Taken off before it was sent: undone on the device, nothing sent.
+		await bookSheet.getByRole('button', { name: 'TAGS' }).click();
+		await tags.getByRole('button', { name: 'Remove author:e2e-book-off' }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({});
+		await page.unroute(lose);
+		expect(bookTags(book)).not.toContain('author:e2e-book-off');
 	} finally {
 		setRootHidden(id, 1);
 	}

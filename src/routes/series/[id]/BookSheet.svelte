@@ -6,7 +6,13 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import RatingSlider from '$lib/components/controls/RatingSlider.svelte';
 	import { hueFor } from '$lib/library/cover';
-	import { booksOf, entryProgress, type SeriesEntry, type SeriesPage } from '$lib/library/series';
+	import {
+		booksOf,
+		entryProgress,
+		type SeriesEntry,
+		type SeriesPage,
+		type SeriesTag
+	} from '$lib/library/series';
 	import { readHref } from '$lib/library/links';
 	import { m } from '$lib/paraglide/messages';
 	import { num, upper } from '$lib/i18n/format';
@@ -14,7 +20,7 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { navigating, page as app } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { formFields, formSave, saveKeys, saves, stillShown } from '$lib/saves.svelte';
+	import { formFields, formSave, saveKeys, saves, stillShown, tagsShown } from '$lib/saves.svelte';
 	import { refreshUnlessLeaving } from '$lib/refresh';
 
 	/**
@@ -48,13 +54,37 @@
 		ontags?: (book: SeriesEntry) => void;
 	} = $props();
 
+	const compare = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
+	/**
+	 * A book's tags as the server sorts them (`ORDER BY t.namespace, t.value
+	 * COLLATE NOCASE`, src/lib/server/series.ts): NOCASE folds ASCII's letters
+	 * only, as library-file's `noCase` does.
+	 */
+	const serverOrder = (a: SeriesTag, b: SeriesTag) =>
+		compare(a.namespace, b.namespace) ||
+		compare(
+			a.value.replace(/[A-Z]/g, (c) => c.toLowerCase()),
+			b.value.replace(/[A-Z]/g, (c) => c.toLowerCase())
+		);
+
 	let moving = $state(false);
 	/** The books alone: an extra beside them is not numbered as one. */
 	const books = $derived(booksOf(series.entries));
 	const index = $derived(book ? books.findIndex((e) => e.id === book.id) : -1);
 	const page = $derived(book ? entryProgress(book)?.page : undefined);
+	/**
+	 * The circle, artist and author lines, as TAGS draws the book's tags
+	 * (`tagsShown`): less one whose removal waits on the device, and one whose
+	 * add waits drawn marked. In the server's order, not with the waiting ones
+	 * put last, so an add sits where it will once stored, and the two lines
+	 * drawn are the same two whether it was sent or not.
+	 */
 	const people = $derived(
-		book ? book.tags.filter((t) => ['circle', 'artist', 'author'].includes(t.namespace)) : []
+		book
+			? tagsShown(series.id, book.id, book.tags)
+					.filter((t) => ['circle', 'artist', 'author'].includes(t.namespace))
+					.sort(serverOrder)
+			: []
 	);
 
 	$effect(() => {
@@ -156,7 +186,7 @@
 							: ''}
 				</div>
 				{#each people.slice(0, 2) as p (p.namespace + p.value)}
-					<div class="meta">{p.namespace} · {p.value}</div>
+					<div class="meta person" class:waits={p.waits}>{p.namespace} · {p.value}</div>
 				{/each}
 			</div>
 		</div>
@@ -277,6 +307,14 @@
 	.meta {
 		font: 400 14px var(--font-mono);
 		color: var(--text-2);
+	}
+	/* A tag whose add waits on the device: not stored yet, underlined dashed,
+	   as the series screen's TAGS line draws one. */
+	.person.waits {
+		text-decoration: underline;
+		text-underline-offset: 4px;
+		text-decoration-style: dashed;
+		text-decoration-color: var(--accent);
 	}
 	.label {
 		display: flex;
