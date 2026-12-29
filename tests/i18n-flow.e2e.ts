@@ -647,11 +647,7 @@ test.describe('no English word is left on a Portuguese screen', () => {
 			const known: Record<string, string> = {
 				'ITS FILES MOVE TO THE TRASH FOLDER ON THE WORKSTATION.':
 					'words.ts filesGo, the workstation',
-				'SOURCE 7': 'src/lib/server/move sourceLabel, a source with no name',
-				'THE FILM BECOMES EPISODE 1 OF A LIST': 'kind-switch.ts changesOf',
-				'ANILIST IS ASKED BY ITS TITLE, AND ASKS YOU BEFORE IT LINKS': 'kind-switch.ts changesOf',
-				'PROGRESS · RATING AND FAV · ITS NAMES · SHELVES AND TAGS · THE WORK IT IS IN · THE SOURCE':
-					'kind-switch.ts stays'
+				'SOURCE 7': 'src/lib/server/move sourceLabel, a source with no name'
 			};
 			const words = (o: Record<string, string>) => {
 				let text = Object.values(o).join('\n');
@@ -665,7 +661,8 @@ test.describe('no English word is left on a Portuguese screen', () => {
 				LINK: 'COLAR UM LINK, the same word',
 				SITE: 'the same word',
 				site: 'the same word',
-				anime: 'a kind, the same word'
+				anime: 'a kind, the same word',
+				TAGS: 'KIND’s WHAT STAYS, ESTANTES E TAGS: the same word'
 			};
 			const enWords = words(en);
 			const left = [...words(pt)].filter((w) => enWords.has(w) && !Object.hasOwn(allow, w)).sort();

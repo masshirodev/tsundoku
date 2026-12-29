@@ -34,6 +34,9 @@ import { kindSet, type EntriesRefusal, type KindFact } from '../library/series-e
 import { kindDirection } from './series.ts';
 import { kindRefusal, readFacts, writeFacts } from './series-edit.ts';
 import { episodePath, filmFile } from '../library/anime-files.ts';
+import { num } from '../i18n/format.ts';
+// `say`, since `m` is a move's name in the plan's loops.
+import { m as say } from '../paraglide/messages.js';
 
 /**
  * The kind switch between the three video kinds (doc/FILMS-SHOWS.md, "Changing
@@ -60,7 +63,7 @@ export type KindMove = { from: string; to: string };
 export type KindSwitchPlan = {
 	from: Kind;
 	to: Kind;
-	/** Why it cannot, said on the kind it refuses (`ONE ENTRY · THIS HAS 8`); null when it can. */
+	/** Why it cannot, said on the kind it refuses (`ONE ENTRY · THIS HAS 8`) in the reader's language; null when it can. */
 	refused: string | null;
 	/** The same, for a page that says it in its own words, with how many of them. */
 	why: { why: 'episodes' | 'grouped' | 'folders'; n: number } | null;
@@ -68,8 +71,8 @@ export type KindSwitchPlan = {
 	here: boolean;
 	/**
 	 * The file is still on its way (Kind 4.4): the pick is allowed, the move is
-	 * not, and nothing queues it for later. `DOWNLOADING · 35%`, `QUEUED`; null
-	 * when nothing is under way.
+	 * not, and nothing queues it for later. `DOWNLOADING · 35%`, `QUEUED`, in
+	 * the reader's language; null when nothing is under way.
 	 */
 	busy: string | null;
 	/** What is renamed, absolute, from and to: the series' folder, or each file and its NFO. Empty when nothing is downloaded yet. */
@@ -80,9 +83,9 @@ export type KindSwitchPlan = {
 	files: { from: { dir: string; name: string }; to: { dir: string; name: string } }[];
 	/** Each file's entry, and its path in the new folder. */
 	episodes: { id: number; file: string }[];
-	/** What else changes, in the sheet's words. */
+	/** What else changes, in the sheet's words and the reader's language. */
 	changes: string[];
-	/** What stays. */
+	/** What stays, in the reader's language. */
 	stays: string[];
 };
 
@@ -215,17 +218,8 @@ export function planKindSwitch(
 	const toFilm = st.layout === 'film';
 	const why: KindSwitchPlan['why'] =
 		toFilm && entries.length > 1 ? { why: 'episodes', n: entries.length } : apart(seriesId, db);
-	const queued = db
-		.prepare(
-			`SELECT q.state, q.pages, q.done_pages FROM download_queue q JOIN entries e ON e.id = q.entry_id
-			WHERE e.series_id = ? AND q.state != 'failed' ORDER BY q.state = 'downloading' DESC LIMIT 1`
-		)
-		.get(seriesId) as { state: string; pages: number; done_pages: number } | undefined;
-	const busy = queued
-		? queued.state === 'downloading'
-			? `DOWNLOADING · ${queued.pages ? Math.round((queued.done_pages / queued.pages) * 100) : 0}%`
-			: 'QUEUED'
-		: null;
+	const queued = underWay(seriesId, db);
+	const busy = queued ? busyWord(queued) : null;
 	const folder = folderOf(s, library, db);
 	const whole = was.layout === st.layout;
 	// A film that becomes a show keeps its folder's name (Kind 4.2: `Shows/The
@@ -280,7 +274,7 @@ export function planKindSwitch(
 	return {
 		from: s.kind,
 		to,
-		refused: why ? REFUSED[why.why](why.n) : null,
+		refused: why ? REFUSED_WORD[why.why](why.n) : null,
 		why,
 		here: hasDisk(on) || episodes.length === 0,
 		busy,
@@ -291,29 +285,75 @@ export function planKindSwitch(
 		changes: changesOf(seriesId, s.kind, to, db),
 		stays: [
 			was.layout === 'film' || watched === 0
-				? 'PROGRESS'
-				: `${watched} EPISODE${watched === 1 ? '' : 'S'} WATCHED`,
-			'RATING AND FAV',
-			'ITS NAMES',
-			'SHELVES AND TAGS',
-			'THE WORK IT IS IN',
-			'THE SOURCE',
-			...(was.layout === 'film' ? [] : ['SKIP MARKS AND PICTURES'])
+				? say.series_kind_stays_progress()
+				: say.series_kind_stays_watched({ count: watched, n: num(watched) }),
+			say.series_kind_stays_rating(),
+			say.series_kind_stays_names(),
+			say.series_kind_stays_shelves(),
+			say.series_kind_stays_work(),
+			say.series_move_the_source(),
+			...(was.layout === 'film' ? [] : [say.series_kind_stays_marks()])
 		]
 	};
 }
 
-const REFUSED: Record<NonNullable<KindSwitchPlan['why']>['why'], (n: number) => string> = {
+type Why = NonNullable<KindSwitchPlan['why']>['why'];
+
+/**
+ * Why it can't, in English: the text of the error a switch or its UNDO is
+ * refused with, which stays English as every error's does (doc/I18N.md,
+ * "Limits"). The sheet's words are `REFUSED_WORD`'s.
+ */
+const REFUSED: Record<Why, (n: number) => string> = {
 	episodes: (n) => `ONE ENTRY · THIS HAS ${n}`,
 	grouped: (n) => `${n} SEASONS GROUPED · UNGROUP FIRST`,
 	folders: (n) => `${n === 1 ? 'A SEASON HAS A FOLDER' : `${n} SEASONS HAVE FOLDERS`} OF ITS OWN`
 };
 
-/** What else changes, in the sheet's words: the list it becomes, the link it loses and the one it is asked for. */
+/** Why it can't, as the sheet says it on the kind it refuses, in the reader's language. */
+const REFUSED_WORD: Record<Why, (n: number) => string> = {
+	episodes: (n) => say.series_kind_refused_episodes({ n: num(n) }),
+	grouped: (n) => say.series_kind_refused_grouped({ n: num(n) }),
+	folders: (n) => say.series_kind_refused_folders({ count: n, n: num(n) })
+};
+
+type UnderWay = { downloading: boolean; percent: number };
+
+/** The series' file still on its way, the one downloading first; null when none is. */
+function underWay(seriesId: number, db: Database.Database): UnderWay | null {
+	const q = db
+		.prepare(
+			`SELECT q.state, q.pages, q.done_pages FROM download_queue q JOIN entries e ON e.id = q.entry_id
+			WHERE e.series_id = ? AND q.state != 'failed' ORDER BY q.state = 'downloading' DESC LIMIT 1`
+		)
+		.get(seriesId) as { state: string; pages: number; done_pages: number } | undefined;
+	if (!q) return null;
+	const downloading = q.state === 'downloading';
+	return {
+		downloading,
+		percent: downloading && q.pages ? Math.round((q.done_pages / q.pages) * 100) : 0
+	};
+}
+
+/** The plan's `busy`, inside the sheet's sentence: DOWNLOADS' own words, `DOWNLOADING · 35%`, QUEUED. */
+const busyWord = (q: UnderWay): string =>
+	q.downloading
+		? say.downloads_status_downloading({ n: `${q.percent}%` })
+		: say.downloads_status_queued();
+
+/** The same in English, inside an error's text. */
+const busyEnglish = (q: UnderWay): string =>
+	q.downloading ? `downloading · ${q.percent}%` : 'queued';
+
+/**
+ * What else changes, in the sheet's words and the reader's language: the list
+ * it becomes, the link it loses and the one it is asked for. A catalogue's
+ * name is its own.
+ */
 function changesOf(seriesId: number, from: Kind, to: Kind, db: Database.Database): string[] {
 	const out: string[] = [];
-	if (storageOf(from).layout === 'film') out.push('THE FILM BECOMES EPISODE 1 OF A LIST');
-	else if (storageOf(to).layout === 'film') out.push('THE EPISODE BECOMES THE FILM');
+	if (storageOf(from).layout === 'film') out.push(say.series_kind_change_film_episode());
+	else if (storageOf(to).layout === 'film') out.push(say.series_kind_change_episode_film());
 	const tmdb = db
 		.prepare(`SELECT collection_id AS collection FROM series_tmdb_links WHERE series_id = ?`)
 		.get(seriesId) as { collection: number | null } | undefined;
@@ -324,34 +364,34 @@ function changesOf(seriesId: number, from: Kind, to: Kind, db: Database.Database
 				AND NOT EXISTS (SELECT 1 FROM series_season_links WHERE series_id = @id))`,
 		seriesId
 	);
-	if (tmdb?.collection != null) out.push('ITS COLLECTION GOES');
+	if (tmdb?.collection != null) out.push(say.series_kind_change_collection());
 	if (catalogueOf(from) === catalogueOf(to)) {
 		// TMDB "asks you before it links": the switch's search is the user's kind,
 		// which never links by itself (the action that calls it).
 		if (tmdb)
 			out.push(
 				catalogueType(to) === 'movie'
-					? 'TMDB IS ASKED AGAIN, AS A MOVIE'
-					: 'TMDB IS ASKED AGAIN, AS A SHOW, AND ASKS YOU BEFORE IT LINKS'
+					? say.series_kind_change_tmdb_movie()
+					: say.series_kind_change_tmdb_show()
 			);
 		return out;
 	}
 	if (links > 0)
 		out.push(
 			links > 1
-				? `LOSES ITS ANILIST LINKS, ONE FOR EACH OF ${links} SEASONS`
-				: 'LOSES ITS ANILIST LINK',
+				? say.series_kind_change_anilist_links({ n: num(links) })
+				: say.series_kind_change_anilist_link(),
 			// Its lists are the link's: with it gone there is nowhere to send, and nothing is taken back.
-			'ANILIST AND MAL KEEP WHAT THEY HAVE, AND NOTHING MORE IS SENT TO THEM'
+			say.series_kind_change_lists_keep()
 		);
 	if (count(db, `SELECT COUNT(*) AS n FROM ranobe_links WHERE series_id = @id`, seriesId))
-		out.push('LOSES ITS RANOBE LINK');
-	if (tmdb) out.push('LOSES ITS TMDB LINK');
+		out.push(say.series_kind_change_ranobe_link());
+	if (tmdb) out.push(say.series_kind_change_tmdb_link());
 	const name = catalogueName(catalogueOf(to)).toUpperCase();
 	out.push(
 		catalogueMissing(to) === 'no-key'
-			? `${name} HAS NO KEY HERE, SO IT HAS NO LINK YET`
-			: `${name} IS ASKED BY ITS TITLE, AND ASKS YOU BEFORE IT LINKS`
+			? say.series_kind_change_no_key({ name })
+			: say.series_kind_change_asked({ name })
 	);
 	return out;
 }
@@ -539,9 +579,9 @@ export async function switchKind(
 	settleMoves(db);
 	const plan = planKindSwitch(seriesId, to, library, db, on);
 	if (!plan) throw new Error('not a kind this series can switch to');
-	if (plan.refused) throw new Error(plan.refused);
-	if (plan.busy)
-		throw new Error(`the file is ${plan.busy.toLowerCase()}: it moves once it is here`);
+	if (plan.why) throw new Error(REFUSED[plan.why.why](plan.why.n));
+	const queued = plan.busy ? underWay(seriesId, db) : null;
+	if (queued) throw new Error(`the file is ${busyEnglish(queued)}: it moves once it is here`);
 	if (!plan.here) throw new Error('not yet in this library: no file moves here');
 	const s = row(db, seriesId)!;
 	const all = (sql: string) => db.prepare(sql).all(seriesId) as Rows;
@@ -671,13 +711,13 @@ export async function undoKindSwitch(
 	settleMoves(db);
 	const back = planKindSwitch(seriesId, u.kind, library, db, edition(), u.folder);
 	if (!back) return false;
-	if (back.busy)
-		throw new Error(`a file is ${back.busy.toLowerCase()}: they move back once it is here`);
+	const queued = back.busy ? underWay(seriesId, db) : null;
+	if (queued) throw new Error(`a file is ${busyEnglish(queued)}: they move back once it is here`);
 	if (back.why)
 		throw new Error(
 			back.why.why === 'episodes'
 				? `it has ${back.why.n} episodes now`
-				: (back.refused ?? '').toLowerCase()
+				: REFUSED[back.why.why](back.why.n).toLowerCase()
 		);
 	const went = (file: string) => u.moves.some((m) => isUnder(file, m.to));
 	const own = back.folder.from;

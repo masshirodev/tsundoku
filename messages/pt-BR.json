@@ -9182,5 +9182,42 @@
 	"tracking_status_planning": "PLANEJANDO",
 	"tracking_status_on_hold": "PAUSADO",
 	"tracking_status_completed": "COMPLETO",
-	"tracking_status_dropped": "ABANDONADO"
+	"tracking_status_dropped": "ABANDONADO",
+	"series_kind_refused_episodes": "UMA ENTRADA · ESTA TEM {n}",
+	"series_kind_refused_grouped": "{n} TEMPORADAS AGRUPADAS · DESAGRUPE ANTES",
+	"series_kind_refused_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "UMA TEMPORADA TEM PASTA PRÓPRIA",
+				"countPlural=*": "{n} TEMPORADAS TÊM PASTAS PRÓPRIAS"
+			}
+		}
+	],
+	"series_kind_change_film_episode": "O FILME VIRA O EPISÓDIO 1 DE UMA LISTA",
+	"series_kind_change_episode_film": "O EPISÓDIO VIRA O FILME",
+	"series_kind_change_collection": "A COLEÇÃO SAI",
+	"series_kind_change_tmdb_movie": "O TMDB É CONSULTADO DE NOVO, COMO FILME",
+	"series_kind_change_tmdb_show": "O TMDB É CONSULTADO DE NOVO, COMO SÉRIE DE TV, E PERGUNTA A VOCÊ ANTES DE VINCULAR",
+	"series_kind_change_anilist_links": "PERDE OS VÍNCULOS DO ANILIST, UM PARA CADA UMA DAS {n} TEMPORADAS",
+	"series_kind_change_anilist_link": "PERDE O VÍNCULO DO ANILIST",
+	"series_kind_change_lists_keep": "ANILIST E MAL FICAM COM O QUE TÊM, E NADA MAIS É ENVIADO A ELES",
+	"series_kind_change_ranobe_link": "PERDE O VÍNCULO DO RANOBE",
+	"series_kind_change_tmdb_link": "PERDE O VÍNCULO DO TMDB",
+	"series_kind_change_no_key": "O {name} NÃO TEM CHAVE AQUI, ENTÃO AINDA NÃO HÁ VÍNCULO",
+	"series_kind_change_asked": "O {name} É CONSULTADO PELO TÍTULO, E PERGUNTA A VOCÊ ANTES DE VINCULAR",
+	"series_kind_stays_progress": "PROGRESSO",
+	"series_kind_stays_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} EPISÓDIO VISTO", "countPlural=*": "{n} EPISÓDIOS VISTOS" }
+		}
+	],
+	"series_kind_stays_rating": "NOTA E FAV",
+	"series_kind_stays_names": "OS NOMES",
+	"series_kind_stays_shelves": "ESTANTES E TAGS",
+	"series_kind_stays_work": "A OBRA EM QUE ESTÁ",
+	"series_kind_stays_marks": "MARCAS DE PULO E IMAGENS"
 }

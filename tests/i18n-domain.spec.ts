@@ -3451,3 +3451,247 @@ describe('the COVER row, a link’s source and a list’s status in Portuguese',
 		expect(statusLabel('reading', true)).toBe('WATCHING');
 	});
 });
+
+{
+	// The kind switch's plan reads the database; the blocks above set it to memory,
+	// said again so this block stands alone. Nothing is on disk: no folder, no move.
+	process.env.DATABASE_PATH = ':memory:';
+	const { getDb } = await import('$lib/server/db');
+	const { planKindSwitch, switchKind } = await import('$lib/server/kind-switch');
+	const db = getDb();
+	const library = join(process.cwd(), 'temp', 'i18n-domain-switch');
+	const root = Number(
+		db.prepare(`INSERT INTO roots (name, path) VALUES ('Switch', '/i18n-domain-switch')`).run()
+			.lastInsertRowid
+	);
+	let made = 0;
+	/** A video of `n` entries, the first `watched` of them watched. */
+	function video(kind: Kind, n: number, watched = 0): number {
+		made += 1;
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, origin_key) VALUES (?, ?, ?, 0, ?)`
+				)
+				.run(root, `Switch ${made}`, kind, `aniyomi:7:/i18n-switch/${made}`).lastInsertRowid
+		);
+		for (let p = 1; p <= n; p++)
+			db.prepare(
+				`INSERT INTO entries (series_id, position, label, added_at, source_url, read_at) VALUES (?, ?, ?, 0, ?, ?)`
+			).run(id, p, `Ep. ${p}`, `/i18n-switch/${made}/${p}`, p <= watched ? 1 : null);
+		return id;
+	}
+	const queue = (id: number, state: 'queued' | 'downloading', pages = 0, done = 0) =>
+		db
+			.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, pages, done_pages, queued_at)
+				SELECT id, series_id, position, ?, ?, ?, 0 FROM entries WHERE series_id = ? ORDER BY position LIMIT 1`
+			)
+			.run(state, pages, done, id);
+	const anilist = (id: number) =>
+		db
+			.prepare(
+				`INSERT INTO series_links (series_id, anilist_id, mal_id, via, linked_at) VALUES (?, 11, 12, 'exact', 1)`
+			)
+			.run(id);
+	const seasonLinks = (id: number, n: number) => {
+		for (let s = 1; s <= n; s++)
+			db.prepare(
+				`INSERT INTO series_season_links (series_id, season, part, anilist_id, via, linked_at) VALUES (?, ?, 1, ?, 'review', 1)`
+			).run(id, s, 100 + s);
+	};
+	const tmdb = (id: number, media: 'movie' | 'tv', collection: number | null = null) =>
+		db
+			.prepare(
+				`INSERT INTO series_tmdb_links (series_id, tmdb_id, media, via, collection_id, linked_at) VALUES (?, 5, ?, 'exact', ?, 1)`
+			)
+			.run(id, media, collection);
+	const folders = (id: number, n: number) => {
+		for (let s = 1; s <= n; s++)
+			db.prepare(
+				`INSERT INTO series_season_facts (series_id, season, origin_key, folder) VALUES (?, ?, ?, ?)`
+			).run(id, s, `aniyomi:8:/${id}/${s}`, `Anime/Own ${id} ${s}`);
+	};
+
+	// An anime of two episodes, one watched, linked on AniList and Ranobe, a file on its way.
+	const linked = video('anime', 2, 1);
+	anilist(linked);
+	db.prepare(
+		`INSERT INTO ranobe_links (series_id, work, lang, via, linked_at) VALUES (?, 'w', 'en', 'pasted', 1)`
+	).run(linked);
+	queue(linked, 'downloading', 4, 2);
+	// A film in a TMDB collection, its file queued.
+	const film = video('movie', 1);
+	tmdb(film, 'movie', 9);
+	queue(film, 'queued');
+	// A show linked on TMDB, and an anime with a link for each of two seasons.
+	const show = video('show', 1);
+	tmdb(show, 'tv');
+	const seasons = video('anime', 1);
+	seasonLinks(seasons, 2);
+	// Refused: grouped from three seasons, and seasons in folders of their own.
+	const grouped = video('show', 1);
+	db.prepare(`INSERT INTO season_merges (series_id, made_at, facts) VALUES (?, 1, ?)`).run(
+		grouped,
+		JSON.stringify({ order: [1, 2, 3] })
+	);
+	const oneFolder = video('anime', 1);
+	folders(oneFolder, 1);
+	const twoFolders = video('anime', 1);
+	folders(twoFolders, 2);
+
+	const plan = (id: number, to: Kind) => {
+		const p = planKindSwitch(id, to, library, db, 'self');
+		if (!p) throw new Error(`no plan for ${id} → ${to}`);
+		return { refused: p.refused, busy: p.busy, changes: p.changes, stays: p.stays };
+	};
+	const said = () => ({
+		toFilm: plan(linked, 'movie'),
+		toShow: plan(linked, 'show'),
+		film: plan(film, 'show'),
+		show: plan(show, 'movie'),
+		toAnime: plan(show, 'anime').changes,
+		seasons: plan(seasons, 'show').changes[0],
+		grouped: plan(grouped, 'anime').refused,
+		oneFolder: plan(oneFolder, 'show').refused,
+		twoFolders: plan(twoFolders, 'show').refused
+	});
+
+	describe('the kind switch’s plan in Portuguese', () => {
+		afterEach(() => {
+			overwriteGetLocale(() => 'en');
+			vi.unstubAllEnvs();
+		});
+		// TMDB's key decides the last change: none here, one for the show's case.
+		const keyed = (key: string) => {
+			vi.stubEnv('TMDB_API_KEY', key);
+			vi.stubEnv('TMDB_API_RC_TOKEN', '');
+		};
+
+		it('says it in English byte for byte', () => {
+			keyed('');
+			const s = said();
+			expect(s.toFilm).toEqual({
+				refused: 'ONE ENTRY · THIS HAS 2',
+				busy: 'DOWNLOADING · 50%',
+				changes: [
+					'THE EPISODE BECOMES THE FILM',
+					'LOSES ITS ANILIST LINK',
+					'ANILIST AND MAL KEEP WHAT THEY HAVE, AND NOTHING MORE IS SENT TO THEM',
+					'LOSES ITS RANOBE LINK',
+					'TMDB HAS NO KEY HERE, SO IT HAS NO LINK YET'
+				],
+				stays: [
+					'1 EPISODE WATCHED',
+					'RATING AND FAV',
+					'ITS NAMES',
+					'SHELVES AND TAGS',
+					'THE WORK IT IS IN',
+					'THE SOURCE',
+					'SKIP MARKS AND PICTURES'
+				]
+			});
+			expect(s.film).toEqual({
+				refused: null,
+				busy: 'QUEUED',
+				changes: [
+					'THE FILM BECOMES EPISODE 1 OF A LIST',
+					'ITS COLLECTION GOES',
+					'TMDB IS ASKED AGAIN, AS A SHOW, AND ASKS YOU BEFORE IT LINKS'
+				],
+				stays: [
+					'PROGRESS',
+					'RATING AND FAV',
+					'ITS NAMES',
+					'SHELVES AND TAGS',
+					'THE WORK IT IS IN',
+					'THE SOURCE'
+				]
+			});
+			expect(s.show.changes).toEqual([
+				'THE EPISODE BECOMES THE FILM',
+				'TMDB IS ASKED AGAIN, AS A MOVIE'
+			]);
+			expect(s.toAnime).toEqual([
+				'LOSES ITS TMDB LINK',
+				'ANILIST IS ASKED BY ITS TITLE, AND ASKS YOU BEFORE IT LINKS'
+			]);
+			expect(s.seasons).toBe('LOSES ITS ANILIST LINKS, ONE FOR EACH OF 2 SEASONS');
+			expect(s.grouped).toBe('3 SEASONS GROUPED · UNGROUP FIRST');
+			expect(s.oneFolder).toBe('A SEASON HAS A FOLDER OF ITS OWN');
+			expect(s.twoFolders).toBe('2 SEASONS HAVE FOLDERS OF ITS OWN');
+			keyed('k');
+			expect(said().toShow.changes.at(-1)).toBe(
+				'TMDB IS ASKED BY ITS TITLE, AND ASKS YOU BEFORE IT LINKS'
+			);
+		});
+
+		it('says it in Portuguese, a catalogue’s name as it is', async () => {
+			keyed('');
+			overwriteGetLocale(() => 'pt-BR');
+			const s = said();
+			expect(s.toFilm).toEqual({
+				refused: 'UMA ENTRADA · ESTA TEM 2',
+				busy: 'BAIXANDO · 50%',
+				changes: [
+					'O EPISÓDIO VIRA O FILME',
+					'PERDE O VÍNCULO DO ANILIST',
+					'ANILIST E MAL FICAM COM O QUE TÊM, E NADA MAIS É ENVIADO A ELES',
+					'PERDE O VÍNCULO DO RANOBE',
+					'O TMDB NÃO TEM CHAVE AQUI, ENTÃO AINDA NÃO HÁ VÍNCULO'
+				],
+				stays: [
+					'1 EPISÓDIO VISTO',
+					'NOTA E FAV',
+					'OS NOMES',
+					'ESTANTES E TAGS',
+					'A OBRA EM QUE ESTÁ',
+					'A FONTE',
+					'MARCAS DE PULO E IMAGENS'
+				]
+			});
+			expect(s.film).toEqual({
+				refused: null,
+				busy: 'NA FILA',
+				changes: [
+					'O FILME VIRA O EPISÓDIO 1 DE UMA LISTA',
+					'A COLEÇÃO SAI',
+					'O TMDB É CONSULTADO DE NOVO, COMO SÉRIE DE TV, E PERGUNTA A VOCÊ ANTES DE VINCULAR'
+				],
+				stays: [
+					'PROGRESSO',
+					'NOTA E FAV',
+					'OS NOMES',
+					'ESTANTES E TAGS',
+					'A OBRA EM QUE ESTÁ',
+					'A FONTE'
+				]
+			});
+			expect(s.show.changes).toEqual([
+				'O EPISÓDIO VIRA O FILME',
+				'O TMDB É CONSULTADO DE NOVO, COMO FILME'
+			]);
+			expect(s.toAnime).toEqual([
+				'PERDE O VÍNCULO DO TMDB',
+				'O ANILIST É CONSULTADO PELO TÍTULO, E PERGUNTA A VOCÊ ANTES DE VINCULAR'
+			]);
+			expect(s.seasons).toBe('PERDE OS VÍNCULOS DO ANILIST, UM PARA CADA UMA DAS 2 TEMPORADAS');
+			expect(s.grouped).toBe('3 TEMPORADAS AGRUPADAS · DESAGRUPE ANTES');
+			expect(s.oneFolder).toBe('UMA TEMPORADA TEM PASTA PRÓPRIA');
+			expect(s.twoFolders).toBe('2 TEMPORADAS TÊM PASTAS PRÓPRIAS');
+			keyed('k');
+			expect(said().toShow.changes.at(-1)).toBe(
+				'O TMDB É CONSULTADO PELO TÍTULO, E PERGUNTA A VOCÊ ANTES DE VINCULAR'
+			);
+			// A switch refused says so in an error's text, English as every error's is,
+			// and nothing moves.
+			await expect(switchKind(linked, 'movie', library, db, 0, 'self')).rejects.toThrow(
+				/^ONE ENTRY · THIS HAS 2$/
+			);
+			await expect(switchKind(film, 'show', library, db, 0, 'self')).rejects.toThrow(
+				/^the file is queued: it moves once it is here$/
+			);
+			expect(plan(film, 'show').busy).toBe('NA FILA');
+		});
+	});
+}

@@ -9170,5 +9170,42 @@
 	"tracking_status_planning": "PLANNING",
 	"tracking_status_on_hold": "ON HOLD",
 	"tracking_status_completed": "COMPLETED",
-	"tracking_status_dropped": "DROPPED"
+	"tracking_status_dropped": "DROPPED",
+	"series_kind_refused_episodes": "ONE ENTRY · THIS HAS {n}",
+	"series_kind_refused_grouped": "{n} SEASONS GROUPED · UNGROUP FIRST",
+	"series_kind_refused_folders": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "A SEASON HAS A FOLDER OF ITS OWN",
+				"countPlural=*": "{n} SEASONS HAVE FOLDERS OF ITS OWN"
+			}
+		}
+	],
+	"series_kind_change_film_episode": "THE FILM BECOMES EPISODE 1 OF A LIST",
+	"series_kind_change_episode_film": "THE EPISODE BECOMES THE FILM",
+	"series_kind_change_collection": "ITS COLLECTION GOES",
+	"series_kind_change_tmdb_movie": "TMDB IS ASKED AGAIN, AS A MOVIE",
+	"series_kind_change_tmdb_show": "TMDB IS ASKED AGAIN, AS A SHOW, AND ASKS YOU BEFORE IT LINKS",
+	"series_kind_change_anilist_links": "LOSES ITS ANILIST LINKS, ONE FOR EACH OF {n} SEASONS",
+	"series_kind_change_anilist_link": "LOSES ITS ANILIST LINK",
+	"series_kind_change_lists_keep": "ANILIST AND MAL KEEP WHAT THEY HAVE, AND NOTHING MORE IS SENT TO THEM",
+	"series_kind_change_ranobe_link": "LOSES ITS RANOBE LINK",
+	"series_kind_change_tmdb_link": "LOSES ITS TMDB LINK",
+	"series_kind_change_no_key": "{name} HAS NO KEY HERE, SO IT HAS NO LINK YET",
+	"series_kind_change_asked": "{name} IS ASKED BY ITS TITLE, AND ASKS YOU BEFORE IT LINKS",
+	"series_kind_stays_progress": "PROGRESS",
+	"series_kind_stays_watched": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} EPISODE WATCHED", "countPlural=*": "{n} EPISODES WATCHED" }
+		}
+	],
+	"series_kind_stays_rating": "RATING AND FAV",
+	"series_kind_stays_names": "ITS NAMES",
+	"series_kind_stays_shelves": "SHELVES AND TAGS",
+	"series_kind_stays_work": "THE WORK IT IS IN",
+	"series_kind_stays_marks": "SKIP MARKS AND PICTURES"
 }
