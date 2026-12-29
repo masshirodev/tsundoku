@@ -9301,5 +9301,46 @@
 	"cover_menu_band_series": "SERIES COVER",
 	"cover_menu_band_automatic": "{what} · AUTOMATIC, {automatic}",
 	"cover_menu_band_was": "{title} · WAS {was}",
-	"reader_hl_made": "MADE {day}"
+	"reader_hl_made": "MADE {day}",
+	"works_verb_read": "READ",
+	"works_verb_watch": "WATCH",
+	"works_part_n": "PART {n}",
+	"works_part_n_of": "PART {n} OF {of}",
+	"works_reads_scrolls": "SCROLLS",
+	"works_reads_rtl": "R→L",
+	"works_reads_ltr": "L→R",
+	"works_reads_paged": "PAGED",
+	"works_n_chapters": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} CHAPTER", "countPlural=*": "{n} CHAPTERS" }
+		}
+	],
+	"works_n_volumes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} VOLUME", "countPlural=*": "{n} VOLUMES" }
+		}
+	],
+	"works_n_episodes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": { "countPlural=one": "{n} EPISODE", "countPlural=*": "{n} EPISODES" }
+		}
+	],
+	"works_part_none_downloaded": "NOT DOWNLOADED",
+	"works_film_downloaded": "ALL DOWNLOADED",
+	"works_film_not_downloaded": "NOT DOWNLOADED",
+	"works_streams_from": "STREAMS FROM {source}",
+	"works_reads_online_from": "READS ONLINE FROM {source}",
+	"works_streamed_pages": "STREAMED PAGES",
+	"works_streamed_text": "STREAMED TEXT",
+	"works_streamed_video": "STREAMED VIDEO",
+	"works_download_first_chapters": "DOWNLOAD FIRST {n} CHAPTERS",
+	"works_download_first_volumes": "DOWNLOAD FIRST {n} VOLUMES",
+	"works_download_first_episodes": "DOWNLOAD FIRST {n} EPISODES",
+	"works_download_film": "DOWNLOAD IT"
 }

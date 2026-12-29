@@ -81,6 +81,15 @@ import {
 	sizeWord
 } from '$lib/library/highlights';
 import {
+	directionWord,
+	kindVerb,
+	nextPartWords,
+	partWords,
+	workFoot,
+	workPartMeta,
+	type WorkPart
+} from '$lib/library/works';
+import {
 	bandFor,
 	menuRows,
 	pictureWords,
@@ -4328,5 +4337,111 @@ describe('a highlight’s sheet in the readers, in Portuguese', () => {
 			`FEITO EM ${dayWord(MADE, NOW)} · KEPT ON THE WORKSTATION`,
 			`FEITO EM ${dayWord(MADE, NOW)} · GUARDADO NESTE APARELHO`
 		]);
+	});
+});
+
+describe('a Work’s next part in the readers, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const part = (seriesId: number, position: number, read: number): WorkPart => ({
+		seriesId,
+		title: `Part ${position}`,
+		kind: 'manga',
+		rating: 0,
+		favourite: false,
+		cover: null,
+		position,
+		addedAt: position,
+		entries: 10,
+		read,
+		lastOpenedAt: read > 0 ? position : null,
+		status: '',
+		hidden: false
+	});
+	const said = () => {
+		const anime = nextPartWords('anime');
+		const novel = nextPartWords('novel');
+		const film = nextPartWords('movie');
+		return [
+			kindVerb('manga'),
+			kindVerb('anime'),
+			partWords(2, 3),
+			partWords(1_200, 1_201, true),
+			workFoot([part(1, 1, 10), part(2, 2, 4), part(3, 3, 0)]).label,
+			directionWord('scroll'),
+			directionWord('ltr'),
+			workPartMeta({ kind: 'manhwa', entries: 1_200, downloaded: 1_200 }, 'vertical'),
+			workPartMeta({ kind: 'anime', entries: 12, downloaded: 1 }, 'rtl'),
+			workPartMeta({ kind: 'novel', entries: 1, downloaded: 0 }, 'paged'),
+			workPartMeta({ kind: 'movie', entries: 1, downloaded: 0 }, 'paged'),
+			workPartMeta({ kind: 'movie', entries: 1, downloaded: 1 }, 'paged'),
+			anime.online('Fake Source'),
+			nextPartWords('manga').online('Fake Source'),
+			anime.streamed,
+			novel.streamed,
+			nextPartWords('manga').streamed,
+			anime.downloadFirst,
+			novel.downloadFirst,
+			nextPartWords('doujin').downloadFirst,
+			film.downloadFirst
+		];
+	};
+
+	it('says it in English, a count grouped and a film’s line without a unit', () => {
+		expect(said()).toEqual([
+			'READ',
+			'WATCH',
+			'PART 2 OF 3',
+			'PART 1,200',
+			'PART 2 OF 3',
+			'SCROLLS',
+			'L→R',
+			'MANHWA · 1,200 CHAPTERS · ALL DOWNLOADED · SCROLLS',
+			'ANIME · 12 EPISODES · 1 OF 12 DOWNLOADED · R→L',
+			'NOVEL · 1 VOLUME · NOT DOWNLOADED · PAGED',
+			'MOVIE · NOT DOWNLOADED · PAGED',
+			'MOVIE · ALL DOWNLOADED · PAGED',
+			'STREAMS FROM FAKE SOURCE',
+			'READS ONLINE FROM FAKE SOURCE',
+			'STREAMED VIDEO',
+			'STREAMED TEXT',
+			'STREAMED PAGES',
+			'DOWNLOAD FIRST 10 EPISODES',
+			'DOWNLOAD FIRST 10 VOLUMES',
+			'DOWNLOAD FIRST 10 CHAPTERS',
+			'DOWNLOAD IT'
+		]);
+	});
+
+	it('says it in Portuguese, the verb fitting the messages it goes into', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'LER',
+			'ASSISTIR',
+			'PARTE 2 DE 3',
+			'PARTE 1.200',
+			'PARTE 2 DE 3',
+			'ROLA',
+			'E→D',
+			'MANHWA · 1.200 CAPÍTULOS · TODOS BAIXADOS · ROLA',
+			'ANIME · 12 EPISÓDIOS · 1 DE 12 BAIXADOS · D→E',
+			'NOVEL · 1 VOLUME · NENHUM BAIXADO · PAGINADO',
+			'FILME · NÃO BAIXADO · PAGINADO',
+			'FILME · BAIXADO · PAGINADO',
+			'POR STREAMING DE FAKE SOURCE',
+			'LEITURA ONLINE DE FAKE SOURCE',
+			'VÍDEO POR STREAMING',
+			'TEXTO POR STREAMING',
+			'PÁGINAS POR STREAMING',
+			'BAIXAR OS 10 PRIMEIROS EPISÓDIOS',
+			'BAIXAR OS 10 PRIMEIROS VOLUMES',
+			'BAIXAR OS 10 PRIMEIROS CAPÍTULOS',
+			'BAIXAR O FILME'
+		]);
+		// The verb is the end page's and the player's input: the sentences it
+		// goes into read whole in Portuguese.
+		expect(m.reader_end_verb_online({ verb: kindVerb('anime') })).toBe('ASSISTIR ONLINE →');
+		expect(m.player_screen_next_in_work({ verb: kindVerb('manga') })).toBe(
+			'A SEGUIR NA OBRA · LER'
+		);
 	});
 });
