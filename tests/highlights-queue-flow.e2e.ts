@@ -10,6 +10,7 @@ import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
 import { withAppBridge } from './app-bridge-stub';
 import { ENTRIES } from '../src/lib/cache/buckets/entries';
+import { ownId } from './helpers/own-id';
 
 /**
  * A page kept offline waits on the device and is sent at the next connection
@@ -1963,6 +1964,121 @@ test('the bulk bar: a HIDE nobody answers takes off the device the series it was
 	}
 });
 
+/** The seed's Work's parts, in order, and its search hit for each (a part, never the Work's own row). */
+const workParts = () =>
+	sql<{ id: number; title: string }>(
+		`SELECT s.id, s.title FROM work_series ws JOIN series s ON s.id = ws.series_id
+		WHERE ws.work_id = (SELECT MIN(work_id) FROM work_series) ORDER BY ws.position`
+	);
+const partHit = (page: Page, title: string) => page.locator('.hit:not(.work)', { hasText: title });
+
+for (const pressed of ['HIDE ALL', 'TAKE OUT'] as const)
+	test(`the bulk bar on /search: ${pressed} over one part of a Work, with nobody answering, takes off the device ${pressed === 'HIDE ALL' ? 'every part the page knows' : 'the part pressed alone'}`, async ({
+		page
+	}) => {
+		const parts = workParts();
+		expect(parts.length).toBeGreaterThanOrEqual(3);
+		const [first] = parts;
+		const ids = parts.map((p) => p.id);
+		// The Work's name is in every part's title: the search draws each part as a hit.
+		await page.goto(`/search?q=${encodeURIComponent(first.title.split(':')[0])}`);
+		for (const p of parts) await expect(partHit(page, p.title)).toBeVisible();
+		await keepOnDevice(page, ids);
+		// Nothing reaches the workstation here: the press and the outbox's sends are held.
+		await page.route(libraryPost('hideAll|hideParts'), () => {});
+		try {
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await partHit(page, first.title).click();
+			await expect(page.locator('.selected-count').first()).toHaveText('1 SELECTED');
+			await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+			const sheet = page.getByRole('dialog', { name: 'Hide' });
+			await sheet
+				.getByRole('button', { name: pressed === 'HIDE ALL' ? /^HIDE ALL/ : /^TAKE OUT/ })
+				.click();
+			await expect
+				.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+				.toEqual([`save:hide:${first.id}`]);
+			// At once, before any send: HIDE ALL hides the Work whole, TAKE OUT the part alone.
+			await expect
+				.poll(() => keptOnDevice(page, ids))
+				.toEqual(pressed === 'HIDE ALL' ? [] : ids.slice(1));
+			expect(ids.map(hiddenNow)).toEqual(ids.map(() => 0));
+		} finally {
+			for (const id of ids) setHidden(id, 0);
+		}
+	});
+
+test('the bulk bar on /search: HIDE ALL put away and another search drawn before it is given up still takes off every part it was pressed over', async ({
+	page
+}) => {
+	const parts = workParts();
+	const [first] = parts;
+	const ids = parts.map((p) => p.id);
+	await page.goto(`/search?q=${encodeURIComponent(first.title.split(':')[0])}`);
+	for (const p of parts) await expect(partHit(page, p.title)).toBeVisible();
+	await keepOnDevice(page, ids);
+	const held = libraryPost('hideAll');
+	await page.route(held, () => {});
+	try {
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await partHit(page, first.title).click();
+		await expect(page.locator('.selected-count').first()).toHaveText('1 SELECTED');
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: 'Hide' });
+		const out = page.waitForRequest((r) => r.method() === 'POST' && held(new URL(r.url())));
+		await sheet.getByRole('button', { name: /^HIDE ALL/ }).click();
+		await out;
+		// The POST still out: the sheet put away, and a search that finds none of the parts.
+		await sheet.getByRole('button', { name: 'CANCEL', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		const box = page.getByRole('searchbox');
+		await box.fill('Isekai');
+		await box.press('Enter');
+		await page.waitForURL(/[?&]q=Isekai/);
+		for (const p of parts) await expect(partHit(page, p.title)).toHaveCount(0);
+		await expect
+			.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+			.toEqual([`save:hide:${first.id}`]);
+		await expect.poll(() => keptOnDevice(page, ids)).toEqual([]);
+	} finally {
+		for (const id of ids) setHidden(id, 0);
+	}
+});
+
+test('the bulk bar: SELECT ALL over series the grid never drew, then a HIDE with nobody answering, waits for every one of them', async ({
+	page,
+	context
+}) => {
+	const ids = [
+		ownSeries('Unseen Selection One'),
+		ownSeries('Unseen Selection Two'),
+		ownSeries('Unseen Selection Three')
+	];
+	// A page of two: the third is never drawn, only read by id behind SELECT ALL.
+	await context.addCookies([{ name: 'tsundoku_grid_page', value: '2', url: base }]);
+	const pages = (u: URL) => u.pathname === '/api/library' && !u.searchParams.has('ids');
+	await page.route(pages, (route) =>
+		route.request().method() === 'GET' ? route.abort() : route.fallback()
+	);
+	try {
+		await openShelfOfSome(page, ids, 'Unseen selection', 2);
+		await page.route(libraryPost('bulk|hide'), () => {});
+		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+		await page.getByRole('button', { name: 'SELECT ALL' }).click();
+		await expect(page.getByText('3 SELECTED')).toBeVisible();
+		await expect(page.locator('.grid .tile')).toHaveCount(2);
+		await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		// Taken as not hidden from SELECT ALL's read, the one the page never drew waits too.
+		await expect
+			.poll(async () => (await savesWaiting(page)).sort(), { timeout: ANSWER_MS + 10_000 })
+			.toEqual(ids.map((id) => `save:hide:${id}`).sort());
+		expect(ids.map(hiddenNow)).toEqual([0, 0, 0]);
+	} finally {
+		await context.clearCookies({ name: 'tsundoku_grid_page' });
+		for (const id of ids) deleteNow(id);
+	}
+});
+
 test('the series screen: a TAKE OUT nobody answers, then the next part by its link: the device lets go of the part pressed, not the one shown', async ({
 	page
 }) => {
@@ -2052,6 +2168,15 @@ async function openShelfOf(page: Page, ids: number[], name: string) {
 	await page.goto(`/?shelf=c:${shelf}`);
 	await expect(page.locator('.grid .tile')).toHaveCount(ids.length);
 	// Hydrated before the first right-click: one before it opens nothing.
+	await page.waitForLoadState('networkidle');
+	return shelf;
+}
+/** [openShelfOf] for a shelf longer than the grid's page: [drawn] of its tiles come first. */
+async function openShelfOfSome(page: Page, ids: number[], name: string, drawn: number) {
+	const shelf = shelfNamed(name);
+	putOnShelf(ids, shelf);
+	await page.goto(`/?shelf=c:${shelf}`);
+	await expect(page.locator('.grid .tile')).toHaveCount(drawn);
 	await page.waitForLoadState('networkidle');
 	return shelf;
 }
@@ -2615,7 +2740,10 @@ test('+ NEW SHELF with nobody answering, at each of its three doors, leaves noth
 	expect(shelves()).toBe(before + 1);
 });
 
-test('incognito, a setting the workstation keeps cannot wait: offline its rows dim and say so, and a press nobody answered leaves nothing and no error page', async ({
+/** A press that got no answer and could not wait: said beside its control (`lostWords`). */
+const NOT_SAVED = 'NOT SAVED · THE WORKSTATION DID NOT ANSWER';
+
+test('incognito, a setting the workstation keeps cannot wait: offline its rows dim and say so, and a press nobody answered leaves nothing and no error page, and says so', async ({
 	page,
 	context
 }) => {
@@ -2634,6 +2762,8 @@ test('incognito, a setting the workstation keeps cannot wait: offline its rows d
 		await at.getByRole('button', { name: '720P' }).click();
 		await asked;
 		await expect(at.getByRole('button', { name: '720P' })).toBeVisible();
+		// Nothing kept and nothing to send: the row says so, as no band would.
+		await expect(at.locator('.scope .lost')).toHaveText(NOT_SAVED);
 		await expect(page.locator('section.error')).toHaveCount(0);
 		expect(await savesWaiting(page)).toEqual([]);
 		expect(storedSetting('anime_download_quality')).toBeNull();
@@ -2658,7 +2788,37 @@ test('incognito, a setting the workstation keeps cannot wait: offline its rows d
 	}
 });
 
-test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page', async ({
+test('reveal on, a setting press nobody answered cannot wait either: its row says so, and the next press takes the word back', async ({
+	page
+}) => {
+	unsetSetting('anime_download_quality');
+	try {
+		await command(page, '/reveal');
+		await page.goto('/settings');
+		const at = settingRow(page, 'EPISODES AT');
+		await expect(at.getByRole('button', { name: '1080P' })).toHaveAttribute('aria-pressed', 'true');
+		await page.route(SET, (route) => route.abort());
+		const DATA = (u: URL) => u.pathname === '/settings/__data.json';
+		await page.route(DATA, (route) => route.abort());
+		const asked = page.waitForRequest((r) => r.method() === 'POST' && SET(new URL(r.url())));
+		await at.getByRole('button', { name: '720P' }).click();
+		await asked;
+		await expect(at.locator('.scope .lost')).toHaveText(NOT_SAVED);
+		await expect(page.locator('section.error')).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(storedSetting('anime_download_quality')).toBeNull();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		// Answered this time: stored, and the word for the lost press goes.
+		await at.getByRole('button', { name: '720P' }).click();
+		await expect.poll(() => storedSetting('anime_download_quality')).not.toBeNull();
+		await expect(at.locator('.scope .lost')).toHaveCount(0);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		unsetSetting('anime_download_quality');
+	}
+});
+
+test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page, and says so', async ({
 	page,
 	context
 }) => {
@@ -2688,6 +2848,8 @@ test('incognito, a list’s STATUS cannot wait: offline it is off and the line o
 		await asked;
 		await failed;
 		await expect(sheet).toBeVisible();
+		// Under STATUS, the sheet says the tap was not saved; nothing will send it.
+		await expect(sheet.getByRole('status')).toHaveText(NOT_SAVED);
 		await expect(done).toHaveAttribute('aria-pressed', 'false');
 		await expect(page.locator('section.error')).toHaveCount(0);
 		expect(await savesWaiting(page)).toEqual([]);
@@ -3391,5 +3553,155 @@ test('the bulk bar: UNHIDE with nobody answering leaves nothing waiting, under r
 		expect(ids.map(hiddenNow)).toEqual([1, 1]);
 	} finally {
 		for (const id of ids) setHidden(id, 0);
+	}
+});
+
+/**
+ * A series of the case's own, made beside a loose novel of the seed (its root),
+ * so deleting it shifts no other case's pick: the seed's own are found by place.
+ */
+function ownSeries(title: string): number {
+	const id = ownId();
+	const db = new Database(dbPath);
+	try {
+		const { root } = db
+			.prepare('SELECT root_id AS root FROM series WHERE id = ?')
+			.get(looseNovel(0)) as { root: number };
+		const now = Date.now();
+		db.prepare(
+			`INSERT INTO series (id, root_id, title, kind, hue, added_at, indexed_at)
+			VALUES (?, ?, ?, 'novel', 0, ?, ?)`
+		).run(id, root, title, now, now);
+	} finally {
+		db.close();
+	}
+	return id;
+}
+/** Deleted on the workstation behind the page's back, its shelves and the rest going with it. */
+function deleteNow(id: number) {
+	const db = new Database(dbPath);
+	try {
+		db.pragma('foreign_keys = ON');
+		db.prepare('DELETE FROM series WHERE id = ?').run(id);
+	} finally {
+		db.close();
+	}
+}
+/** SvelteKit's error page, drawn by `+error.svelte` over the screen for any status. */
+const errorPage = (page: Page) => page.locator('section.error');
+
+test('the library sheet: a rating that waited for a series deleted since is refused when sent, and the band says so', async ({
+	page
+}) => {
+	const id = ownSeries('Deleted While Its Rating Waited');
+	try {
+		await openShelfOf(page, [id], 'Gone since');
+		const lose = libraryPost('rate');
+		await page.route(lose, (route) => route.abort());
+		const sheet = await holdOnly(page);
+		await sheet.getByRole('button', { name: 'Rate 6 of 10' }).click();
+		await expect(sheet.locator('.lab-top')).toHaveText('WAITING TO SEND');
+		await expect.poll(() => savesWaiting(page)).toEqual([`save:rating:${id}`]);
+		await page.keyboard.press('Escape');
+		deleteNow(id);
+		const sent = postsTo(page, lose);
+		await page.unroute(lose);
+		await page.goto('/settings');
+		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+			timeout: RETRY_MS * 2
+		});
+		// It was sent and refused, not dropped unsent.
+		expect(sent.length).toBeGreaterThan(0);
+		await told.getByRole('button', { name: 'OK' }).click();
+		await expect.poll(() => queued(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+	} finally {
+		deleteNow(id);
+	}
+});
+
+test('the library sheet and the bulk bar: a press for a series deleted in another tab puts no error page up', async ({
+	page
+}) => {
+	const [one, two] = [ownSeries('Deleted Under The Sheet'), ownSeries('Deleted Under The Bar')];
+	try {
+		// The sheet: open on the tile, the series deleted elsewhere, then RATE.
+		await openShelfOf(page, [one], 'Gone under the sheet');
+		const sheet = await holdOnly(page);
+		deleteNow(one);
+		const answered = page.waitForResponse((r) => libraryPost('rate')(new URL(r.url())));
+		await sheet.getByRole('button', { name: 'Rate 6 of 10' }).click();
+		// A 404, in the body (a failure) or as the answer's own status (an error).
+		const answer = await answered;
+		expect((await answer.json()).status ?? answer.status()).toBe(404);
+		// It reads the series again, finds it gone and closes; the list drops the tile.
+		await expect(sheet).toBeHidden();
+		await expect(page.locator('.grid .tile')).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+
+		// The bar: the series selected, deleted elsewhere, then RATE over the selection.
+		await openShelfOf(page, [two], 'Gone under the bar');
+		await selectAll(page, 1);
+		deleteNow(two);
+		await bar(page).getByRole('button', { name: 'Rate 6 of 10' }).click();
+		await expect(page.locator('.fold-refused')).toContainText('THE SERIES IS GONE OR HIDDEN');
+		await expect(bar(page)).toBeVisible();
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+	} finally {
+		deleteNow(one);
+		deleteNow(two);
+	}
+});
+
+test('the library tile: a FAV or rating tap for a series deleted in another tab raises no band, drops the tile, and is not sent again', async ({
+	page
+}) => {
+	const [one, two] = [
+		ownSeries('Deleted Under The Tile Fav'),
+		ownSeries('Deleted Under The Tile Rating')
+	];
+	try {
+		await openShelfOf(page, [one, two], 'Gone under the tiles');
+		const tiles = page.locator('.grid .tile');
+		const asked = libraryPost('favourite|rate');
+		// FAV on the first: deleted elsewhere, then tapped; the workstation answers 404.
+		deleteNow(one);
+		const favAnswer = page.waitForResponse((r) => libraryPost('favourite')(new URL(r.url())));
+		await tiles
+			.filter({ hasText: /Deleted Under The Tile Fav/i })
+			.getByRole('button', { name: 'Favourite' })
+			.click();
+		await favAnswer;
+		await expect(tiles).toHaveCount(1);
+		// The rating on the second, the same way.
+		deleteNow(two);
+		const rateAnswer = page.waitForResponse((r) => libraryPost('rate')(new URL(r.url())));
+		const left = tiles.filter({ hasText: /Deleted Under The Tile Rating/i });
+		await left.getByRole('button', { name: /^Rate, / }).click();
+		await left.getByRole('button', { name: 'Rate 6 of 10' }).click();
+		await rateAnswer;
+		await expect(tiles).toHaveCount(0);
+		// It answered: no NOT SAVED band, and nothing says it did not.
+		await expect(saveBands(page).filter({ hasText: 'NOT SAVED' })).toHaveCount(0);
+		await expect(page.getByText(/DID NOT ANSWER/)).toHaveCount(0);
+		await expect(errorPage(page)).toHaveCount(0);
+		expect(await savesWaiting(page)).toEqual([]);
+		// A move inside the app (not a load, which would empty the tab's memory)
+		// nudges every failed save: nothing is left to send again.
+		const again = postsTo(page, asked);
+		await page.locator('a.search-hint').click();
+		await page.waitForURL(/\/search$/);
+		// The nudge runs in `afterNavigate`, just after the address moves, and
+		// `networkidle` is the first load's, not this move's: the old code's
+		// RETRY was sent within that moment, so the absence is read after it.
+		await page.waitForTimeout(3_000);
+		expect(again).toEqual([]);
+		await expect(saveBands(page).filter({ hasText: 'NOT SAVED' })).toHaveCount(0);
+	} finally {
+		deleteNow(one);
+		deleteNow(two);
 	}
 });

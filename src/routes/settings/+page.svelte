@@ -2,6 +2,7 @@
 	import { editionHere } from '$lib/web/room';
 	import {
 		SERVER_OUT,
+		allScope,
 		keptPlace,
 		logsPlace,
 		noAnswer,
@@ -52,6 +53,7 @@
 		ORIGINAL_ONLY,
 		resetMoves,
 		rowChanged,
+		rowValues,
 		scopeLabel,
 		sectionChanged,
 		sectionFor,
@@ -67,7 +69,7 @@
 		type Values
 	} from '$lib/settings/catalog';
 	import { deviceValues, plain, writeValue } from '$lib/settings/stamped';
-	import { saveActions, saveKeys, saves, type SaveItem } from '$lib/saves.svelte';
+	import { lostWords, saveActions, saveKeys, saves, type SaveItem } from '$lib/saves.svelte';
 	import { mayLeave } from '$lib/cache/privacy';
 	import {
 		deviceId,
@@ -668,6 +670,7 @@
 		);
 		// Read again only when the workstation answered: with nobody answering
 		// that read puts the error page up, whether the press waits or not.
+		// One that could not wait ('lost') says so on its row (`rowLost`).
 		if (r === true || r === false) await refreshUnlessLeaving();
 	}
 	/**
@@ -693,6 +696,18 @@
 			if (w) out[id] = 'v' in w ? (JSON.parse(w.v) as Json) : undefined;
 		}
 		return out;
+	}
+	/**
+	 * Whether the row's last press got no answer and could not wait
+	 * (`saves.lost`, marked by `saveActions`): nothing was kept and nothing
+	 * will be sent, so its scope cell says NOT SAVED until it is pressed again.
+	 */
+	function rowLost(row: RowDef): boolean {
+		return rowValues(row).some((id) => {
+			const d = valueDef(id);
+			if (d.where === 'library') return saves.lost(saveKeys.setting(id));
+			return !!other && saves.lost(saveKeys.deviceSetting(other.id, d.key));
+		});
 	}
 	/** Whether [id]'s value waits on this device to be sent. */
 	function waitsFor(id: ValueId): boolean {
@@ -1288,7 +1303,7 @@
 			{#if !wide.current}
 				<div class="legend">
 					<div class="lg">
-						<div class="lg-a">{m.settings_legend_all()}</div>
+						<div class="lg-a">{allScope(editionHere())}</div>
 						<div class="lg-b">{oneValue(editionHere())}</div>
 					</div>
 					<div class="lg">
@@ -1445,6 +1460,9 @@
 	{@const n = differCount(row)}
 	{@const list = itemsOf(row)}
 	<span class="sa" class:quiet={row.where === 'all' || needsWorkstation(row)}>{scopeOf(row)}</span>
+	{#if rowLost(row)}
+		<span class="lost" role="status">{lostWords()}</span>
+	{/if}
 	{#if n && !needsWorkstation(row)}
 		{#if list}
 			<button
@@ -1713,7 +1731,7 @@
 				<div class="meta not-tv">{m.open_row_note()}</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span><a
+					<span class="sa quiet">{allScope(data.edition)}</span><a
 						class="sa not-tv"
 						href={resolve('/import/log')}>{m.start_done_link_import()}</a
 					>
@@ -1800,7 +1818,7 @@
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 		{#if keyOpen}
@@ -1957,7 +1975,7 @@
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 		{#if rbOpen}
@@ -2103,7 +2121,7 @@
 				</div>
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 		{#if kmOpen}
@@ -2224,7 +2242,7 @@
 					</div>
 				</div>
 				{#if !phone.current}<div class="scope">
-						<span class="sa quiet">{m.settings_scope_all()}</span>
+						<span class="sa quiet">{allScope(data.edition)}</span>
 					</div>{/if}
 			</div>
 		{/if}
@@ -2246,11 +2264,11 @@
 				</form>
 				<div class="meta">{row.meta}</div>
 				{#if phone.current}<div class="scope inline">
-						<span class="sa quiet">{m.settings_scope_all()}</span>
+						<span class="sa quiet">{allScope(data.edition)}</span>
 					</div>{/if}
 			</div>
 			{#if !phone.current}<div class="scope">
-					<span class="sa quiet">{m.settings_scope_all()}</span>
+					<span class="sa quiet">{allScope(data.edition)}</span>
 				</div>{/if}
 		</div>
 	{/if}
@@ -2284,7 +2302,7 @@
 			</a>
 		</div>
 		{#if !phone.current}<div class="scope">
-				<span class="sa quiet">{m.settings_scope_all()}</span>
+				<span class="sa quiet">{allScope(data.edition)}</span>
 			</div>{/if}
 	</div>
 {/snippet}
@@ -2307,7 +2325,7 @@
 			</a>
 		</div>
 		{#if !phone.current}<div class="scope">
-				<span class="sa quiet">{m.settings_scope_all()}</span>
+				<span class="sa quiet">{allScope(data.edition)}</span>
 			</div>{/if}
 	</div>
 {/snippet}
@@ -4052,6 +4070,10 @@
 	}
 	.sa.quiet {
 		color: var(--text-2);
+	}
+	/* Its own class, not .sa: a row's scope words are one element, as the specs read them. */
+	.lost {
+		color: var(--text-1);
 	}
 	.sb,
 	.reset {

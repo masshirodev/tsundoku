@@ -17,7 +17,7 @@
 import { ENDONYMS, LOCALES } from '../i18n/locale.ts';
 import { lookSummary, readLook, TODAYS_LOOK } from '../library/player.ts';
 import type { Edition } from '../library/start.ts';
-import { defaultScope } from '../web/words.ts';
+import { allScope, defaultScope } from '../web/words.ts';
 import { kindName } from '../i18n/kinds.ts';
 import { m } from '../paraglide/messages.js';
 
@@ -1134,7 +1134,7 @@ const KIND_WORD: Record<DeviceKind, () => string> = {
 
 /** The scope cell's first words; `on`, the edition, says what a default is the default of. */
 export function scopeLabel(row: RowDef, device: string, on: Edition = 'self'): string {
-	if (row.where === 'all') return m.settings_scope_all();
+	if (row.where === 'all') return allScope(on);
 	if (row.where === 'default') return defaultScope(on);
 	if (row.where === 'episode') return m.settings_scope_episode();
 	return row.control.type === 'zoom' ? m.settings_scope_per_screen({ device }) : device;

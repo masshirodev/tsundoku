@@ -256,7 +256,14 @@ workstation **answered** with a failure (an action's `fail()`, a 5xx) is the
 workstation speaking: the bands above, as always. So is every failure in the
 web edition and on THIS PHONE, whose server is never out of reach, and in a
 hidden series, with reveal on or in incognito, which leave nothing on the
-device. The readers draw no band: a save made there that waits is drawn
+device. A press of those that got **no answer** keeps no band either:
+nothing was drawn that is not stored, so there is nothing to PUT BACK, and
+nothing will be sent, so nothing to RETRY. Its key is marked in
+`saves.lost` (by `formSave`, `formSaves`, `saveRequest` and `saveActions`,
+cleared at the key's next press), and the control that pressed says **NOT
+SAVED · THE WORKSTATION DID NOT ANSWER** beside it (`lostWords`, TSUNDOKU DID
+NOT ANSWER in a tab): a list's STATUS under the EDIT sheet's STATUS, a
+setting in its row's scope cell. The readers draw no band: a save made there that waits is drawn
 dashed in the reader, and its refusal is told on the next screen out. One
 that waited and is then refused (the series deleted or hidden since, or a
 Work made again or whose parts no longer agree) is told in one band, with no

@@ -46,7 +46,7 @@
 	import FocusLine from '$lib/components/content/FocusLine.svelte';
 	import GridOutline from '$lib/components/waiting/GridOutline.svelte';
 	import { waiting } from '$lib/waiting.svelte';
-	import { notHiding, saveAction, saves, type FailedSave } from '$lib/saves.svelte';
+	import { answeredGone, notHiding, saveRequest, saves, type FailedSave } from '$lib/saves.svelte';
 	import { seriesSaves, type Turn } from '$lib/serial-saves';
 	import ShelfTabs from '$lib/components/controls/ShelfTabs.svelte';
 	import FilterPanel from '$lib/components/controls/FilterPanel.svelte';
@@ -1475,7 +1475,17 @@
 		settle: () => void
 	) {
 		const id = Number(fields.id);
-		const save = () => saveAction(key, `/?/${action}`, fields, factsOf(id));
+		/**
+		 * Whether the last send was answered "gone" (`answeredGone`: the series
+		 * deleted, or hidden from this viewer, since). Set by each send, reset
+		 * before each run, so a run that sent nothing leaves it false.
+		 */
+		let gone = false;
+		const save = async () => {
+			const r = await saveRequest(key, `/?/${action}`, { form: fields }, factsOf(id));
+			gone = r.saved === false && answeredGone(r.body);
+			return r.saved;
+		};
 		/** Its band while it waits on the device: RETRY sends now, and its end lets go of the value. */
 		const waiting = (): FailedSave => ({
 			...failure(),
@@ -1485,6 +1495,7 @@
 			done: settle
 		});
 		saves.clear(key);
+		gone = false;
 		const turn = await seriesSaves.run(key, save);
 		if (!turn.latest) return;
 		// The reload is this turn's: the next tap's save waits for it to land,
@@ -1492,13 +1503,17 @@
 		// queue is the app's: a turn never settled would hold the key for the
 		// whole session.
 		try {
-			if (turn.ok || turn.earlierStored) await reloadList();
+			// Answered gone: the list read again no longer draws the tile.
+			if (turn.ok || turn.earlierStored || (gone && !turn.newer())) await reloadList();
 		} finally {
 			seriesSaves.settle(key);
 		}
 		// Not `pending()`: an older turn still reloading is pending too.
 		if (turn.newer()) return;
 		if (turn.ok) return settle();
+		// The workstation answered that the series is gone: no band (it did
+		// answer, and nothing would ever take the value), as the sheet closes.
+		if (gone) return settle();
 		// It waits on the device: the value stands, with its band, until it is sent.
 		if (turn.queued) return saves.fail(waiting());
 		saves.fail({
@@ -1508,10 +1523,11 @@
 				retrying.add(key);
 				let again: Turn;
 				try {
+					gone = false;
 					again = await seriesSaves.run(key, save);
 					if (again.latest) {
 						try {
-							if (again.ok) await reloadList();
+							if (again.ok || (gone && !again.newer())) await reloadList();
 						} finally {
 							seriesSaves.settle(key);
 						}
@@ -1524,6 +1540,11 @@
 					return false;
 				}
 				if (!again.latest) return again.ok;
+				// Gone since the band went up: it ends, as a first tap answered so would.
+				if (gone && !again.newer()) {
+					settle();
+					return true;
+				}
 				if (again.ok && !again.newer()) settle();
 				return again.ok;
 			}
@@ -3043,6 +3064,7 @@
 	{selected}
 	{facts}
 	workFeet={data.workFeet}
+	known={series}
 	existing={data.existing}
 	existingVolumes={data.existingVolumes}
 	existingWorks={data.existingWorks}

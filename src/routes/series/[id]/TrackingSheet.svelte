@@ -4,7 +4,7 @@
 	import { navigating } from '$app/state';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { mayLeave, type PrivacyFacts } from '$lib/cache/privacy';
-	import { formSave, saveKeys, saves, stillShown } from '$lib/saves.svelte';
+	import { formSave, lostWords, saveKeys, saves, stillShown } from '$lib/saves.svelte';
 	import Sheet from '$lib/components/chrome/Sheet.svelte';
 	import { anilistUrl, malUrl, viaLabel, type SeasonRow } from '$lib/library/catalogue';
 	import { kindUnit } from '$lib/library/kinds';
@@ -191,6 +191,12 @@
 	const statusKey = $derived(saveKeys.tracking(seriesId, anime ? seasonNo : null));
 	const statusWaits = $derived(saves.waitingValue(statusKey)?.status ?? null);
 	const status = $derived(statusWaits ?? listState(facts)?.status ?? null);
+	/**
+	 * The last STATUS tap got no answer and could not wait (`saves.lost`):
+	 * nothing changed and nothing will be sent, so the sheet says so under
+	 * STATUS, and the lists row on its line, until a tap of it again.
+	 */
+	const statusLost = $derived(saves.lost(statusKey));
 	/** Offline, STATUS is live only where it may wait: never with reveal or incognito on. */
 	const statusOff = $derived(offline && !mayLeave(saveFacts()));
 	/**
@@ -213,7 +219,8 @@
 			// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
 			if (!shown()) return;
 			// Nobody answered and it could not wait: `update` would put the error
-			// page up over the series screen. The stored status stays drawn.
+			// page up over the series screen. The stored status stays drawn, and
+			// `statusLost` says it was not saved.
 			if (result.type === 'error' && result.status === undefined) return;
 			await update();
 		};
@@ -470,6 +477,9 @@
 						>
 					{/each}
 				</form>
+				{#if statusLost}
+					<div class="note lost" role="status">{lostWords()}</div>
+				{/if}
 			{:else}
 				<div class="note">
 					{m.series_tracking_sign_in_first({
@@ -790,6 +800,11 @@
 	}
 	.note b {
 		font-weight: 500;
+		color: var(--text-1);
+	}
+	/* Under STATUS, tight to its grid: the word is about the tap just made. */
+	.note.lost {
+		padding-top: 8px;
 		color: var(--text-1);
 	}
 	.note p {

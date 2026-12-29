@@ -49,6 +49,13 @@ const SAYS: [string, (on: Edition) => string, string, string, string][] = [
 		'TSUNDOKU DID NOT ANSWER · TRIES AGAIN WITH THE NEXT REQUEST'
 	],
 	[
+		'a row kept for the whole library',
+		words.allScope,
+		'ALL DEVICES',
+		'FOR THE LIBRARY',
+		'FOR THE LIBRARY'
+	],
+	[
 		'a search nobody answered',
 		words.unanswered,
 		'the workstation did not answer',
@@ -386,10 +393,13 @@ describe('a sentence about the server', () => {
 		}
 	});
 
+	/** Rows whose self-hosted words are a message, translated: they name no workstation. */
+	const TRANSLATED = new Set(['RESCAN’s question', 'a row kept for the whole library']);
+
 	it('is the self-hosted app’s own in Portuguese too, where the screen is in English', () => {
 		overwriteGetLocale(() => 'pt-BR');
 		for (const [what, say, self] of SAYS)
-			if (what !== 'RESCAN’s question') expect(say('self'), what).toBe(self);
+			if (!TRANSLATED.has(what)) expect(say('self'), what).toBe(self);
 	});
 
 	it('has every function of the module in the table above', () => {

@@ -10,7 +10,9 @@ from.
 says what the three kinds mean.
 
 - **ALL DEVICES**: the workstation's `settings` table, one value everywhere.
-  Shown in text-2, as the quiet common case.
+  Shown in text-2, as the quiet common case. In a tab and on THIS PHONE it is
+  **FOR THE LIBRARY**, in the scope cells and the legend alike (`allScope` in
+  `src/lib/web/words.ts`, which `scopeLabel` asks too).
 - **THIS TABLET** (or THIS PHONE, THIS DESKTOP): the device's own value, kept in
   its browser and mirrored on the workstation (see "Devices"). Shown in ink.
 - **DEFAULT · EVERY DEVICE**: where things start, which a series can differ
@@ -514,7 +516,9 @@ change made to it waits on this device's outbox ([`OFFLINE.md`](OFFLINE.md),
   band that only this device's rows still change. A press the workstation
   never answered (offline not yet noticed) is not read again: with nobody
   answering that read would put the error page up; the stored value stays
-  drawn (`saveActions` answers `'lost'`).
+  drawn (`saveActions` answers `'lost'`), and the row's scope cell says
+  **NOT SAVED · THE WORKSTATION DID NOT ANSWER** under its scope words
+  (`saves.lost`, `lostWords`), until the row is pressed again.
 
 In the web edition and on THIS PHONE the server is in the browser, so with no
 network there is no band and every row still saves ([`OFFLINE.md`](OFFLINE.md), "Two
