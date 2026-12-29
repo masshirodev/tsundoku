@@ -1182,11 +1182,14 @@ mid-step in a case that passes alone. So:
   `browse-anime` waits for `/api/reading`'s `finish`), a mark the app draws when
   it is done (a setting's row is `.saved` once its action answered, which
   `browse-flow` waits for), or the thing that changed (`text-reader-flow`'s turn
-  waits for the flow's transform or the chapter's heading to move). A witness
-  must be something the action changes, and only it: the reader rewrites `?at=`
-  in the URL 800 ms after the previous turn, so a URL read as "this turn
-  happened" moves with no click at all. `waitForTimeout` is for asserting that
-  nothing happens in a while, and nothing else.
+  waits for the flow's transform or the chapter's heading to move, then for the
+  flow to stop moving, not only sliding: a slide into the next chapter starts a
+  whole step off and waits a frame before it slides, so a box read in that frame
+  is a page away). A witness must be something the action changes, and only
+  it: the reader rewrites `?at=` in the URL 800 ms after the previous turn, so
+  a URL read as "this turn happened" moves with no click at all.
+  `waitForTimeout` is for asserting that nothing happens in a while, and
+  nothing else.
 - **A red only load makes is forced at rest, not waited for.** Throttle the
   page's CPU through a CDP session, which only Chromium has (every project but
   the Firefox files), at the case's start, before its first `goto`, then run

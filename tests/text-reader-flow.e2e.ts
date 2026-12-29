@@ -48,13 +48,16 @@ const middle = async (page: Page) => {
  * Turn one page, and return once the reader has turned it and the page has
  * landed: the flow's transform (set to where the slide lands as it starts)
  * or the chapter's heading has moved, both of which the click changes
- * at once, and the flow has stopped sliding, so what is measured next is not
- * moving. A click the reader hadn't handled
- * yet was read as "no turn" under a loaded suite, and the next click turned
- * twice, past the page the test was looking for. The URL is no
- * witness: the reader rewrites `?at=` 800 ms after the *previous* turn, so it
- * can move with no click at all (measured: `?at=0.0` became
- * `?at=3.0` 900 ms after a turn, nothing clicked).
+ * at once, and the flow has stopped moving, so what is measured next is where
+ * the turn left it. Moving, not only sliding: into the next chapter the page
+ * starts a whole step off and waits a frame before it slides, and in that
+ * frame the flow is `.moving` but not yet `.sliding`; a box read there is a
+ * page away, and a click then is queued and taken as the slide lands. A click
+ * the reader hadn't handled yet was read as "no turn" under a loaded suite,
+ * and the next click turned twice, past the page the test was looking for.
+ * The URL is no witness: the reader rewrites `?at=` 800 ms after the
+ * *previous* turn, so it can move with no click at all (measured: `?at=0.0`
+ * became `?at=3.0` 900 ms after a turn, nothing clicked).
  */
 const forward = async (page: Page) => {
 	const where = () =>
@@ -68,7 +71,7 @@ const forward = async (page: Page) => {
 	const v = page.viewportSize()!;
 	await page.mouse.click(v.width - 8, v.height / 2);
 	await expect.poll(where).not.toBe(before);
-	await expect(page.locator('.flow')).not.toHaveClass(/sliding/);
+	await expect(page.locator('.flow')).not.toHaveClass(/\bmoving\b/);
 };
 
 test('a novel opens as text, turns, and carries on into the next chapter', async ({ page }) => {
