@@ -20,6 +20,15 @@ import sharp from 'sharp';
 mkdirSync(join(process.cwd(), 'temp'), { recursive: true });
 const scratch = mkdtempSync(join(process.cwd(), 'temp', 'web-duplicates-e2e-'));
 test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+/**
+ * A folder of a case's own under `scratch`, made again first: the file's
+ * `afterAll` removes it when a worker leaves the file, and a worker that comes
+ * back to the file later keeps this module, and its `scratch`, as loaded.
+ */
+const scratchDir = (prefix: string) => {
+	mkdirSync(scratch, { recursive: true });
+	return mkdtempSync(join(scratch, prefix));
+};
 
 /** A drawn page, its own for each [seed]: a tinted ground under shapes of every grey and some colour. */
 function drawn(seed: number, width: number, height: number) {
@@ -71,7 +80,7 @@ function book(root: string, id: number, title: string, hash: bigint, ext: string
 }
 
 async function folderOnDisk(): Promise<string> {
-	const root = join(mkdtempSync(join(scratch, 'pick-')), 'Drawings');
+	const root = join(scratchDir('pick-'), 'Drawings');
 	const numbers = Array.from({ length: PAGES }, (_, i) => i + 1);
 	const one = await Promise.all(numbers.map((n) => drawn(n, 1000, 1400).png().toBuffer()));
 	const two = await Promise.all(
