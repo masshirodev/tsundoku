@@ -565,7 +565,9 @@ device cache's keep asks too). No item holds a series' title, only ids and a
 label such as `P. 5`, because a 404 can't say whether a series is gone or
 hidden since. A press of theirs that got no answer is not stored and never
 sent; the EDIT sheet's STATUS and a SETTINGS row say so beside the control,
-NOT SAVED · THE WORKSTATION DID NOT ANSWER (`saves.lost`; [`WAITING.md`](WAITING.md),
+NOT SAVED · THE WORKSTATION DID NOT ANSWER, and so does the series screen's
+LISTS line for the season of the STATUS tapped, offline too, where that line
+offers OPEN ↗ instead of EDIT (`saves.lost`; [`WAITING.md`](WAITING.md),
 "Writes that fail").
 
 It sends once by two things together: one item per key on the device, and the

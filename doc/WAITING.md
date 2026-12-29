@@ -261,9 +261,12 @@ nothing was drawn that is not stored, so there is nothing to PUT BACK, and
 nothing will be sent, so nothing to RETRY. Its key is marked in
 `saves.lost` (by `formSave`, `formSaves`, `saveRequest` and `saveActions`,
 cleared at the key's next press), and the control that pressed says **NOT
-SAVED · THE WORKSTATION DID NOT ANSWER** beside it (`lostWords`, TSUNDOKU DID
-NOT ANSWER in a tab): a list's STATUS under the EDIT sheet's STATUS, a
-setting in its row's scope cell. The readers draw no band: a save made there that waits is drawn
+SAVED · THE WORKSTATION DID NOT ANSWER** beside it (`lostWords`; TSUNDOKU DID
+NOT ANSWER in every edition but the self-hosted one, a tab and THIS PHONE
+alike, since `noAnswer` answers so for each): a list's STATUS under the EDIT
+sheet's STATUS, and, once the sheet closes, on the series screen's LISTS
+line for the season tapped (a fold that holds that season says NOT SAVED in
+ink); a setting in its row's scope cell. The readers draw no band: a save made there that waits is drawn
 dashed in the reader, and its refusal is told on the next screen out. One
 that waited and is then refused (the series deleted or hidden since, or a
 Work made again or whose parts no longer agree) is told in one band, with no

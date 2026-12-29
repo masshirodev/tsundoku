@@ -322,7 +322,12 @@ tracked, signed in to a list) keeps EDIT; the rest of the sheet (CHANGE,
 UNLINK, FIND) still needs the workstation. With reveal or incognito on
 nothing waits on the device (`mayLeave`): offline the line offers OPEN ↗, a
 sheet already open draws STATUS off, and a tap the workstation never answered
-leaves the stored status drawn (no error page over the screen).
+leaves the stored status drawn (no error page over the screen) and says **NOT
+SAVED · THE WORKSTATION DID NOT ANSWER** under STATUS and on its season's
+line in LISTS (a fold holding that season says NOT SAVED), until that STATUS
+is tapped again. It is this tab's memory (`saves.lost`), so a reload forgets
+it, and it stays with its series: another series opened in-page says nothing
+of it.
 
 ## The screens
 

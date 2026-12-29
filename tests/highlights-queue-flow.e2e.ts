@@ -2394,8 +2394,12 @@ test('the SHELVES sheet: a row and the band’s chip of one shelf replace each o
 // seasons' links are this file's own rows; the sign-in is a row too, and
 // TSUNDOKU_ANILIST=off keeps every send here from leaving the workstation.
 
-/** A show of two seasons, each linked to an entry of its own, signed in to AniList. */
-function linkedShow(): number {
+/**
+ * A show of two seasons, each linked to an entry of its own, signed in to
+ * AniList. [tag] keys its origin, which is unique: a second show made in the
+ * same millisecond needs its own.
+ */
+function linkedShow(tag = String(Date.now())): number {
 	const db = new Database(dbPath);
 	try {
 		const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
@@ -2407,7 +2411,7 @@ function linkedShow(): number {
 					`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library, cover_key)
 					VALUES (?, 'Queue Status Show', 'anime', 'aniyomi', 210, ?, ?, ?, 1, '')`
 				)
-				.run(root, now, now, `aniyomi:1:/queue-status-${now}`).lastInsertRowid
+				.run(root, now, now, `aniyomi:1:/queue-status-${tag}`).lastInsertRowid
 		);
 		const put = db.prepare(
 			`INSERT INTO entries (series_id, position, label, season, episode_number, added_at, file, bytes, page_count, available, source_url)
@@ -2818,11 +2822,51 @@ test('reveal on, a setting press nobody answered cannot wait either: its row say
 	}
 });
 
-test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page, and says so', async ({
+/** A Work of these series, in this order; gone with `dropWork`. */
+function workOf(name: string, ids: number[]): number {
+	const db = new Database(dbPath);
+	try {
+		const work = ownId();
+		db.prepare(`INSERT INTO works (id, name, created_at, order_mode) VALUES (?, ?, ?, 'hand')`).run(
+			work,
+			name,
+			Date.now()
+		);
+		const put = db.prepare(
+			'INSERT INTO work_series (work_id, series_id, position) VALUES (?, ?, ?)'
+		);
+		ids.forEach((id, n) => put.run(work, id, n + 1));
+		return work;
+	} finally {
+		db.close();
+	}
+}
+/** The Work, and the ended row its delete leaves (`work_ended_kept`). */
+function dropWork(work: number) {
+	const db = new Database(dbPath);
+	try {
+		const row = db.prepare('SELECT name, created_at AS made FROM works WHERE id = ?').get(work) as
+			{ name: string; made: number } | undefined;
+		db.prepare('DELETE FROM work_series WHERE work_id = ?').run(work);
+		db.prepare('DELETE FROM works WHERE id = ?').run(work);
+		if (row)
+			db.prepare('DELETE FROM works_ended WHERE created_at = ? AND name = ?').run(
+				row.made,
+				row.name
+			);
+	} finally {
+		db.close();
+	}
+}
+
+test('incognito, a list’s STATUS cannot wait: offline it is off and the line offers OPEN ↗, and a tap nobody answered leaves nothing and no error page, and says so under STATUS and on the season’s line', async ({
 	page,
 	context
 }) => {
 	const id = linkedShow();
+	// The next part of a Work with it: another series this screen opens in-page.
+	const other = linkedShow(`next-${id}`);
+	const work = workOf('Queue Status Run', [id, other]);
 	await context.addCookies([{ name: 'tsundoku_incognito', value: '1', url: base }]);
 	try {
 		const sheet = await trackingOn(page, id, 2);
@@ -2856,21 +2900,50 @@ test('incognito, a list’s STATUS cannot wait: offline it is off and the line o
 		expect(statusWanted(id)).toEqual([]);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		await sheet.getByRole('button', { name: 'DONE' }).click();
+		// The sheet closed, the row says it on the season tapped (S2's tab), not
+		// on S1, where EDIT was pressed and the show is being watched.
+		const line = (n: number) => page.locator(`[data-row="lists"] [data-line="s${n}"]`);
+		await expect(sheet).toBeHidden();
+		await expect(line(2).getByRole('status')).toBeVisible();
+		await expect(line(2).getByRole('status')).toHaveText(NOT_SAVED);
+		await expect(line(1).getByRole('status')).toHaveCount(0);
 		// Offline, the line keeps no EDIT: OPEN ↗, as at the base.
 		await context.setOffline(true);
 		try {
 			const s1 = page.locator('[data-row="lists"] [data-line="s1"]');
 			await expect(s1.getByRole('link', { name: 'OPEN ↗' })).toBeVisible();
 			await expect(s1.getByRole('button', { name: 'EDIT' })).toHaveCount(0);
+			// S2 has no EDIT either, and still says it: the word is the season's, not EDIT's.
+			await expect(line(2).getByRole('link', { name: 'OPEN ↗' })).toBeVisible();
+			await expect(line(2).getByRole('button', { name: 'EDIT' })).toHaveCount(0);
+			await expect(line(2).getByRole('status')).toHaveText(NOT_SAVED);
 		} finally {
 			await context.setOffline(false);
 		}
 		await expect(page.locator('section.error')).toHaveCount(0);
+		// The Work's next part by its link reuses this screen: the word is this
+		// series', and does not follow to the other's S2.
+		await page.locator('a.pn', { hasText: '→' }).click();
+		await page.waitForURL((u) => u.pathname === `/series/${other}`);
+		// Only the next part has a part before it.
+		await expect(page.locator('a.pn', { hasText: '←' })).toBeVisible();
+		await expect(line(2)).toBeVisible();
+		await expect(line(2).getByRole('status')).toHaveCount(0);
+		await expect(page.getByText(NOT_SAVED)).toHaveCount(0);
+		// And back: this tab still knows the tap was lost, until STATUS is tapped again.
+		await page.locator('a.pn', { hasText: '←' }).click();
+		await page.waitForURL((u) => u.pathname === `/series/${id}`);
+		await expect(page.locator('a.pn', { hasText: '→' })).toBeVisible();
+		await expect(line(2).getByRole('status')).toHaveText(NOT_SAVED);
+		await expect(line(1).getByRole('status')).toHaveCount(0);
+		await expect(page.locator('section.error')).toHaveCount(0);
 	} finally {
 		await context.clearCookies({ name: 'tsundoku_incognito' });
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		dropWork(work);
 		signOut();
 		setHidden(id, 1);
+		setHidden(other, 1);
 	}
 });
 

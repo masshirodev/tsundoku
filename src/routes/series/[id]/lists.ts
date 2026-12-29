@@ -5,8 +5,10 @@
  * what was sent, and its cells.
  *
  * Everything here is derived from what the server already hands the panel
- * (`LinkState`, `Tracking`, `RanobeSeries`, an anime's `SeasonRow`s), so the
- * component only draws. No database, no network, no Svelte.
+ * (`LinkState`, `Tracking`, `RanobeSeries`, an anime's `SeasonRow`s), and
+ * from the tab's memory of a lost STATUS tap, handed in as a plain callback
+ * and its word (`lost`, `lostWord`), so the component only draws. No
+ * database, no network, no Svelte.
  */
 
 import { m } from '$lib/paraglide/messages';
@@ -41,6 +43,27 @@ export { listState, mainList };
 
 /** Which list EDIT opens the sheet on: AniList's (a season's, on an anime), or Ranobe's. */
 export type SheetAt = { list: 'anilist'; season: number | null } | { list: 'ranobe' };
+
+/**
+ * The season a STATUS set from the sheet goes to, and so its save key
+ * (`saveKeys.tracking`): the tab [picked] (the line EDIT was pressed on, or a
+ * tab pressed since), else the season being watched, else the first. Null on
+ * anything with no seasons, a comic's one line (`all`). It asks no kind, as
+ * the sheet never has (tests/kinds.spec.ts).
+ *
+ * The sheet keys its STATUS with it, and the row asks it with each line's own
+ * season to find the line a lost tap belongs on, so the two cannot disagree.
+ * Season 0 is a season (a flat list, or OTHER), so nothing here tests a
+ * season for truth.
+ */
+export function sheetSeason(
+	picked: number | null,
+	seasons: readonly { season: number }[] | null | undefined,
+	openSeason: number | null | undefined
+): number | null {
+	if (!seasons?.length) return null;
+	return picked ?? openSeason ?? seasons[0].season;
+}
 
 /**
  * One cell at a line's end. Its order is fixed: TRY AGAIN, SIGN
@@ -85,6 +108,12 @@ export type Line = {
 	states: StateLine[];
 	/** What its states say was sent (`CH. 214`), for DETAILS' folded line, so it is never read back from the words. */
 	sent?: string;
+	/**
+	 * NOT SAVED · …: the last STATUS tap for this line's season got no answer
+	 * and could not wait (`ListsInput.lost`). A field of its own, not a state
+	 * in `alert`, so DETAILS (`listsMarks`, `sentWord`) reads the line as before.
+	 */
+	lost?: string;
 	cells: Cell[];
 	/** Ranobe's line under an anime's seasons: a rule above it. */
 	under: boolean;
@@ -131,6 +160,14 @@ export type ListsInput = {
 	/** `resolve('/links')` and `resolve('/settings')`, so this stays free of `$app`. */
 	linksHref: string;
 	settingsHref: string;
+	/**
+	 * Whether the last STATUS tap for a season (`sheetSeason`'s answer: null
+	 * is the series' one line) got no answer and could not wait: the series
+	 * screen's `saves.lost` on `saveKeys.tracking`. Absent, nothing was lost.
+	 */
+	lost?: (season: number | null) => boolean;
+	/** The word a lost line says (`lostWords()`, kept in saves.svelte.ts); a fold says NOT SAVED. */
+	lostWord?: string;
 };
 
 const CELL_ORDER: Cell['key'][] = [
@@ -522,6 +559,17 @@ function editCell(
 		: null;
 }
 
+/**
+ * The word for a line whose EDIT opens the sheet on [picked]: keyed by the
+ * season the sheet would set (`sheetSeason`), never by EDIT itself, which
+ * offline with reveal or incognito on is OPEN ↗ or nothing, while the tap
+ * is still lost.
+ */
+function lostOn(i: ListsInput, picked: number | null): string | undefined {
+	if (!i.lost?.(sheetSeason(picked, i.seasons, i.tracking?.openSeason))) return undefined;
+	return i.lostWord ?? m.save_not_saved();
+}
+
 /** What the last search did, for a line not linked: never who ran it. */
 function searchWords(
 	s: {
@@ -753,6 +801,7 @@ function anilistLine(i: ListsInput, season: SeasonTrack | null, oneSeason: Seaso
 		meta,
 		states,
 		sent,
+		lost: lostOn(i, season ? season.season : null),
 		cells: sortCells(cells),
 		under: false
 	};
@@ -887,6 +936,7 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 		meta,
 		states,
 		sent,
+		lost: lostOn(i, sv.season),
 		cells: sortCells(cells),
 		under: false
 	};
@@ -976,6 +1026,9 @@ function foldWord(i: ListsInput, list: number[]): { word: string; ink: boolean }
 	const rows = list
 		.map((n) => i.seasons?.find((s) => s.season === n))
 		.filter((s): s is SeasonRow => !!s);
+	// A STATUS tap the sheet's tabs made for a season folded here: this tab's
+	// memory, gone at a reload or the next tap, so it is said before what stays.
+	if (list.some((n) => lostOn(i, n))) return { word: m.save_not_saved(), ink: true };
 	const unlinked = rows.filter((s) => !s.link && !s.parts.some((p) => p.link));
 	if (unlinked.length)
 		return {

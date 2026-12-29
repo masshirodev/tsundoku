@@ -56,6 +56,7 @@
 	import { resolve } from '$app/paths';
 	import {
 		formSave,
+		lostWords,
 		saveAction,
 		saveKeys,
 		saves,
@@ -674,7 +675,12 @@
 					privacy: { reveal: page.data.reveal === true, incognito: page.data.incognito === true },
 					now: Date.now(),
 					linksHref: resolve('/links'),
-					settingsHref: resolve('/settings')
+					settingsHref: resolve('/settings'),
+					// A STATUS tap the sheet lost says so on its season's line too.
+					// Read here, inside the derived, with this series' id: the panel
+					// is reused from one series to the next by in-page links.
+					lost: (season) => saves.lost(saveKeys.tracking(series.id, season)),
+					lostWord: lostWords()
 				})
 	);
 
