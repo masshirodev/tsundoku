@@ -2,7 +2,8 @@ import { untrack } from 'svelte';
 import type { ActionResult } from '@sveltejs/kit';
 import { ANSWER_MS, send } from '$lib/net/send';
 import { editionHere } from '$lib/web/room';
-import { noAnswer } from '$lib/web/words';
+import { noAnswer, refusedIt } from '$lib/web/words';
+import { num } from '$lib/i18n/format';
 import { m } from '$lib/paraglide/messages';
 import { onOutboxChange } from '$lib/cache/outbox';
 import type { PrivacyFacts } from '$lib/cache/privacy';
@@ -144,8 +145,35 @@ export function tagsShown(
 	return shown;
 }
 
-/** A setting's save: refused for its own reasons, told apart from a series' (`saves.refusedSettings`). */
-export const isSettingKey = (key: string) => key.startsWith('setting:');
+/**
+ * The bands a refused save is told on, in the order they stack: each in words
+ * true of what its keys name (doc/OFFLINE.md, "Saves on it"). A series' save
+ * is refused for the series gone or hidden since; a Work's RATING or FAV for
+ * the Work ended, hidden since or made again, or its parts no longer agreeing;
+ * a setting for its own reasons (a value it won't take, a device gone).
+ */
+export const REFUSED_BANDS = ['series', 'work', 'settings'] as const;
+export type RefusedBand = (typeof REFUSED_BANDS)[number];
+
+/**
+ * Which band tells a refused save, by its key: the one rule both the counts
+ * (`saves.reread`) and each band's OK (`saves.forgetRefused`) ask, so what a
+ * band counts is what its OK forgets.
+ */
+export function refusedBand(key: string): RefusedBand {
+	if (key.startsWith('setting:')) return 'settings';
+	if (key.startsWith('work-')) return 'work';
+	return 'series';
+}
+
+/** A refusal band's words: how many, and why, true of every key the band counts. */
+export function refusedWords(band: RefusedBand, n: number): string {
+	if (band === 'settings')
+		// The reason in `words.ts`' own (`refusedIt`, which names the workstation on a computer).
+		return m.save_settings_refused({ count: n, n: num(n), reason: refusedIt(editionHere()) });
+	if (band === 'work') return m.save_refused_work({ count: n });
+	return m.save_refused({ count: n });
+}
 
 /**
  * The shelves a series is on as drawn: the stored ones, with each shelf
@@ -255,6 +283,9 @@ function waitingWords(key: string, fields: Record<string, string>): string {
 	return m.save_change_not_saved();
 }
 
+const noneRefused = (): Record<RefusedBand, number> =>
+	Object.fromEntries(REFUSED_BANDS.map((b) => [b, 0])) as Record<RefusedBand, number>;
+
 class Saves {
 	/**
 	 * Oldest first, one per `key`. `$state.raw`: each change replaces the list,
@@ -270,14 +301,12 @@ class Saves {
 	waiting = $state.raw<ReadonlyMap<string, Record<string, string>>>(new Map());
 	/** Where each waiting save is sent, by key (`waitingUrl`). */
 	#urls = $state.raw<ReadonlyMap<string, string>>(new Map());
-	/** Saves the workstation refused since they waited (the series gone, or hidden since), not yet told. */
-	refused = $state(0);
 	/**
-	 * Settings the workstation refused since they waited (a value it won't
-	 * take, a device gone), not yet told: their own band, since the series'
-	 * words would be false of them.
+	 * Saves the workstation refused since they waited, not yet told, counted
+	 * by the band that tells them (`refusedBand`): one band's words would be
+	 * false of another's keys.
 	 */
-	refusedSettings = $state(0);
+	refused = $state.raw<Readonly<Record<RefusedBand, number>>>(noneRefused());
 	/**
 	 * Keys whose last press got no answer and could not wait: nothing was
 	 * stored and nothing will be sent (`lost`). This tab's memory, like
@@ -460,9 +489,9 @@ class Saves {
 		this.waiting = new Map(
 			waits.map((s) => [saveKeyOf(s), s.json ? {} : (s.body as Record<string, string>)])
 		);
-		const refused = all.filter((s) => s.refused).map(saveKeyOf);
-		this.refusedSettings = refused.filter(isSettingKey).length;
-		this.refused = refused.length - this.refusedSettings;
+		const refused = noneRefused();
+		for (const s of all) if (s.refused) refused[refusedBand(saveKeyOf(s))]++;
+		this.refused = refused;
 	}
 
 	/**
@@ -495,14 +524,10 @@ class Saves {
 		for (const f of gone) f.done?.();
 	}
 
-	/**
-	 * A refusal band's OK: the refused saves it told of go. [settings]: the
-	 * settings' band, else the series' one; each forgets only its own.
-	 */
-	async forgetRefused(settings = false): Promise<void> {
-		if (settings) this.refusedSettings = 0;
-		else this.refused = 0;
-		await forgetRefusedSaves((key) => isSettingKey(key) === settings);
+	/** A refusal band's OK: the refused saves [band] told of go, and only those. */
+	async forgetRefused(band: RefusedBand): Promise<void> {
+		this.refused = { ...this.refused, [band]: 0 };
+		await forgetRefusedSaves((key) => refusedBand(key) === band);
 		await this.reread();
 	}
 }

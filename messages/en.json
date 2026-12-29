@@ -7014,6 +7014,16 @@
 			}
 		}
 	],
+	"save_refused_work": [
+		{
+			"declarations": ["input count", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{count} CHANGE NOT SAVED · THE WORK ENDED, WAS HIDDEN OR CHANGED",
+				"countPlural=*": "{count} CHANGES NOT SAVED · THE WORK ENDED, WAS HIDDEN OR CHANGED"
+			}
+		}
+	],
 	"save_refused_ok": "OK",
 	"library_importing": "IMPORTING · {what}",
 	"library_import_of": "{n} OF {total} SERIES",

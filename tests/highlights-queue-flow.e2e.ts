@@ -3310,10 +3310,14 @@ test('the Work screen: RATING with nobody answering waits, and once the Work was
 			if (r.method() === 'POST' && rate(new URL(r.url()))) asked++;
 		});
 		await page.unroute(rate);
-		const told = saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' });
-		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN/, {
+		// Told on the Work's own band, in a Work's words: never the series'.
+		const told = saveBands(page).filter({ hasText: 'THE WORK ENDED, WAS HIDDEN OR CHANGED' });
+		await expect(told).toHaveText(/1 CHANGE NOT SAVED · THE WORK ENDED, WAS HIDDEN OR CHANGED/, {
 			timeout: RETRY_MS * 2
 		});
+		await expect(saveBands(page).filter({ hasText: 'THE SERIES IS GONE OR HIDDEN' })).toHaveCount(
+			0
+		);
 		expect(asked).toBe(1);
 		expect(parts.map((p) => stored(p).rating)).toEqual(before);
 		await told.getByRole('button', { name: 'OK' }).click();

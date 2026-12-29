@@ -268,12 +268,13 @@ sheet's STATUS, and, once the sheet closes, on the series screen's LISTS
 line for the season tapped (a fold that holds that season says NOT SAVED in
 ink); a setting in its row's scope cell. The readers draw no band: a save made there that waits is drawn
 dashed in the reader, and its refusal is told on the next screen out. One
-that waited and is then refused (the series deleted or hidden since, or a
-Work made again or whose parts no longer agree) is told in one band, with no
-title: "1 CHANGE NOT SAVED · THE SERIES IS
-GONE OR HIDDEN", and OK. A refused setting has a band of its own, "1 SETTING
-NOT SAVED · THE WORKSTATION REFUSED IT", since the series' words would be
-false of it.
+that waited and is then refused is told on a band with no title, and OK,
+one band per kind of key, each in words true of it: a series' save (the
+series deleted or hidden since) as "1 CHANGE NOT SAVED · THE SERIES IS GONE
+OR HIDDEN"; a Work's RATING or FAV (the Work ended, hidden since, made again,
+or its parts no longer agreeing) as "1 CHANGE NOT SAVED · THE WORK ENDED,
+WAS HIDDEN OR CHANGED"; a setting as "1 SETTING NOT SAVED · THE WORKSTATION
+REFUSED IT". Each OK forgets only its own band's.
 
 ### The stack covers nothing: sheets sit above it
 

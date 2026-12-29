@@ -4,6 +4,8 @@ import {
 	formSaveOrUndo,
 	formSaves,
 	postAction,
+	refusedBand,
+	refusedWords,
 	saveAction,
 	saveActions,
 	notHiding,
@@ -27,6 +29,7 @@ import {
 import { queueSave } from '../src/lib/cache/pending-saves';
 import { ANSWER_MS } from '../src/lib/net/send';
 import { coverSaveKey } from '../src/lib/library/cover-menu';
+import { overwriteGetLocale } from '$lib/paraglide/runtime';
 
 /** Which edition the page is: the self-hosted app's, unless a case says a tab's. */
 const here = vi.hoisted(() => ({ on: 'self' as 'self' | 'web' | 'local' }));
@@ -59,6 +62,7 @@ const keys = () => saves.failed.map((f) => f.key);
 
 afterEach(() => {
 	for (const k of keys()) saves.clear(k);
+	overwriteGetLocale(() => 'en');
 });
 
 describe('the list of failures', () => {
@@ -893,14 +897,75 @@ describe('saves that wait on the device', () => {
 		await queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
 		await flushOutbox();
 		await saves.reread();
-		expect(saves.refusedSettings).toBe(2);
-		expect(saves.refused).toBe(1);
-		await saves.forgetRefused(true);
-		expect(saves.refusedSettings).toBe(0);
-		expect(saves.refused).toBe(1);
-		await saves.forgetRefused();
-		expect(saves.refused).toBe(0);
+		expect(saves.refused.settings).toBe(2);
+		expect(saves.refused.series).toBe(1);
+		await saves.forgetRefused('settings');
+		expect(saves.refused.settings).toBe(0);
+		expect(saves.refused.series).toBe(1);
+		await saves.forgetRefused('series');
+		expect(saves.refused.series).toBe(0);
 		expect(items.size).toBe(0);
+	});
+
+	it('a refused Work’s RATING and FAV are counted on a band of their own, in words true of a Work, and each band’s OK forgets only its own', async () => {
+		vi.stubGlobal('fetch', answers({ type: 'failure', status: 400, data: '[]' }));
+		const refuse = async (keys: string[]) => {
+			for (const key of keys) {
+				const [field, id] = key.split(':');
+				const url =
+					field === 'setting'
+						? '/settings?/set'
+						: field.startsWith('work-')
+							? `/work/${id}?/${field === 'work-fav' ? 'favourite' : 'rate'}`
+							: `/series/${id}?/rate`;
+				await queueSave(key, url, { form: { rating: '4', on: '1', made: '1' } }, {});
+			}
+			await flushOutbox();
+			await saves.reread();
+		};
+		const left = () => [...items.keys()].sort();
+		await refuse(['work-rating:3', 'work-fav:3', 'rating:5', 'setting:a.one']);
+		expect(saves.refused).toEqual({ series: 1, work: 2, settings: 1 });
+		// The series' OK, with the Work's still there: the Work's stay, and are still counted.
+		await saves.forgetRefused('series');
+		expect(saves.refused).toEqual({ series: 0, work: 2, settings: 1 });
+		expect(left()).toEqual(['save:setting:a.one', 'save:work-fav:3', 'save:work-rating:3']);
+		// The Work's OK, with a series' refused again beside it: only the Work's go.
+		await refuse(['rating:5']);
+		await saves.forgetRefused('work');
+		expect(saves.refused).toEqual({ series: 1, work: 0, settings: 1 });
+		expect(left()).toEqual(['save:rating:5', 'save:setting:a.one']);
+		await saves.forgetRefused('settings');
+		expect(saves.refused).toEqual({ series: 1, work: 0, settings: 0 });
+		expect(left()).toEqual(['save:rating:5']);
+		await saves.forgetRefused('series');
+		expect(items.size).toBe(0);
+	});
+
+	it('each refusal band says why in words true of its keys, in both languages', () => {
+		expect(refusedBand('work-rating:3')).toBe('work');
+		expect(refusedBand('work-fav:3')).toBe('work');
+		expect(refusedBand('setting:a.one')).toBe('settings');
+		expect(refusedBand('setting:d1:a.two')).toBe('settings');
+		for (const key of ['rating:5', 'fav:5', 'hide:5', 'shelf:5:1', 'tracking:5:all', 'tag:5:x'])
+			expect(refusedBand(key)).toBe('series');
+		expect(refusedWords('work', 1)).toBe(
+			'1 CHANGE NOT SAVED · THE WORK ENDED, WAS HIDDEN OR CHANGED'
+		);
+		expect(refusedWords('work', 2)).toBe(
+			'2 CHANGES NOT SAVED · THE WORK ENDED, WAS HIDDEN OR CHANGED'
+		);
+		expect(refusedWords('series', 1)).toBe('1 CHANGE NOT SAVED · THE SERIES IS GONE OR HIDDEN');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(refusedWords('work', 1)).toBe(
+			'1 MUDANÇA NÃO SALVA · A OBRA ACABOU, FOI OCULTADA OU MUDOU'
+		);
+		expect(refusedWords('work', 2)).toBe(
+			'2 MUDANÇAS NÃO SALVAS · A OBRA ACABOU, FOI OCULTADA OU MUDOU'
+		);
+		expect(refusedWords('series', 2)).toBe(
+			'2 MUDANÇAS NÃO SALVAS · A SÉRIE FOI APAGADA OU OCULTADA'
+		);
 	});
 
 	it('a waiting HIDE takes its series off what a page draws, with the parts of its Work, and TAKE OUT only the one', async () => {
