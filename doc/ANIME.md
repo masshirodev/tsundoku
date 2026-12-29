@@ -1908,7 +1908,7 @@ same player.
 | An episode's picture from its source                     | yes                           | yes                                                    | yes                                        |
 | An episode's picture from a frame                        | yes                           | a kept file's, drawn here; a stream's: no              | no: nothing is kept there                  |
 | The seek preview                                         | a sprite, or a second picture | a kept file's sprite; a stream's: the time             | the second picture, where a pointer hovers |
-| Clips                                                    | yes                           | a kept file's, copied from a key frame; a stream's: no | no: MARK IN reads `NOT ON THIS PHONE`      |
+| Clips                                                    | yes                           | a kept file's or, online, a stream's, from a key frame | no: MARK IN reads `NOT ON THIS PHONE`      |
 | Keeping an episode                                       | yes                           | yes, with mediabunny ("Downloading")                   | no: it keeps no episode                    |
 | A downloaded file's audio tracks                         | yes, through a copy           | no: no ffmpeg to make the copy                         | no                                         |
 | A downloaded file's sound converted where it can't play  | yes, its copy's               | no: the file plays as it is                            | no                                         |

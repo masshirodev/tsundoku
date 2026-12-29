@@ -1489,9 +1489,9 @@ under it:
 
 - **Processes.** `child_process` (ffmpeg, OCR, starting the engine) has no
   browser equivalent; an episode is kept with mediabunny instead of ffmpeg
-  ([`ANIME.md`](ANIME.md), "Downloading"), and a kept episode's clip is its
-  packets copied by mediabunny from the key frame before MARK IN, where a
-  computer's ffmpeg cuts on the frame and from a stream too
+  ([`ANIME.md`](ANIME.md), "Downloading"), and a clip, of a kept episode or,
+  online, of a stream, is its packets copied by mediabunny from the key frame
+  before MARK IN, where a computer's ffmpeg cuts on the frame
   ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "In a tab"); the engine and the novel plugins run in the tab
   ([`NOVELS.md`](NOVELS.md), "The browser host").
 - **No server-rendered HTML.** Every page is the shell, then its data. Layout
@@ -2241,8 +2241,9 @@ is in the browser, so each has its own answer for a tab and for THIS PHONE (c115
 
 - **They live in `src/lib/web/words.ts`**, a function a sentence, which takes the
   edition (`editionHere()` in a page, `edition()` on the server). The self-hosted
-  answer is the sentence the app always had; the others are messages. The engine's
-  are in `src/lib/waiting.ts` and downloading's in `src/lib/library/downloads.ts`.
+  answer is the sentence the app always had (a message where it names no machine:
+  `rescanReads`, `allScope`); the others are messages. The engine's are in
+  `src/lib/waiting.ts` and downloading's in `src/lib/library/downloads.ts`.
 - **A write nobody answered is not denied.** A tab can close after its server made a
   change and before it said so ("Taking over", below), so here the line is `DELETE NOT
 CONFIRMED · TSUNDOKU DID NOT ANSWER`, where a computer's app says `NOT DELETED`.
