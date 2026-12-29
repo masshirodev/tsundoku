@@ -875,7 +875,9 @@ spacing is fixed literals on no ladder, pinned by
 
 **What draws it.** `src/routes/series/[id]/lists.ts` derives every word and
 cell from what the server already hands the panel (`LinkState`, `Tracking`,
-`RanobeSeries`, an anime's `SeasonRow`s); `ListsRow.svelte` only draws, and
+`RanobeSeries`, an anime's `SeasonRow`s), and from the tab's memory of a
+STATUS tap that was lost, which the panel hands in as a callback and its word
+(`lost`, `lostWord`); `ListsRow.svelte` only draws, and
 `TrackingSheet.svelte` is EDIT's sheet. `tests/series-lists.spec.ts` pins the
 rules; `tests/series-lists-flow.e2e.ts` reaches the states through the app's
 own actions.
@@ -903,7 +905,9 @@ anime with Ranobe's one line under them, a rule above it.
   so a chooser that read AniList first would show its stale word there.
 - **An anime's seasons**: three or fewer have a line each; more fold round the
   one being watched (its tag inverted), and the fold says the run's state
-  (`COMPLETED`, `2 NOT LINKED`, `A SEND FAILED`). SHOW draws every season.
+  (`NOT SAVED`, `2 NOT LINKED`, `A SEND FAILED`, `COMPLETED`, in that order of
+  precedence; `NOT SAVED` is a STATUS tap on a folded season's tab that was
+  lost). SHOW draws every season.
   Every season line carries its list's word; only the season being watched
   adds its meta and what was sent. A season in two parts leads with
   `PART 2 · `, part 1's word on the right and the send under it.
@@ -997,6 +1001,7 @@ clears, are asked again as for any new link.
 | Ranobe on an anime | one RNB line under the seasons, `RANOBE · ONE ENTRY FOR ALL 4 SEASONS`                                                                                                                                                                                                                               | series-layout (one season), the unit spec                                   |
 | Many seasons       | the fold, the watched season inverted, SHOW / HIDE                                                                                                                                                                                                                                                   | series-lists-flow                                                           |
 | A flat list        | one ANILIST line, no S tag, no SEASON 0 on the row or in the sheet                                                                                                                                                                                                                                   | links-flow                                                                  |
+| A STATUS not saved | `NOT SAVED · THE WORKSTATION DID NOT ANSWER` in ink under the states of the season tapped in the sheet (not the line EDIT was pressed on), offline beside OPEN ↗ too; a fold holding it says `NOT SAVED` in ink. This tab's memory: gone at that STATUS's next tap or a reload                       | highlights-queue-flow (incognito), the unit spec (every shape, a fold)      |
 
 **Per device.** The 440px panel and desktop: a 36px strip above the lines,
 tag 64, line 56, title 14, meta 12, cells 13, the drop 48. The phone: tag 60

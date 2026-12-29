@@ -10,6 +10,7 @@ import {
 	OFFLINE_NOTE,
 	seasonCellTag,
 	seasonWords,
+	sheetSeason,
 	type Cell,
 	type Line,
 	type ListsInput
@@ -792,6 +793,188 @@ describe('an anime’s seasons', () => {
 			under: true,
 			meta: 'RANOBE W1204 · ONE ENTRY FOR ALL 4 SEASONS'
 		});
+	});
+});
+
+describe('a STATUS tap nobody answered that could not wait', () => {
+	const WORD = 'NOT SAVED · THE WORKSTATION DID NOT ANSWER';
+	/** The series screen's `saves.lost` on `saveKeys.tracking`, for these seasons (null: `all`). */
+	const lostOn =
+		(...keys: (number | null)[]) =>
+		(season: number | null) =>
+			keys.includes(season);
+
+	it('the sheet and the row find the season through one rule: a comic, one season, a flat list, a picked tab', () => {
+		// A comic: no seasons, the series' one line (`all`), whatever was picked.
+		expect(sheetSeason(null, null, null)).toBeNull();
+		expect(sheetSeason(3, null, 3)).toBeNull();
+		expect(sheetSeason(null, [], 1)).toBeNull();
+		// A show of one season whose tracking does not hold it: EDIT names no
+		// season, so the one there is, or the one being watched.
+		expect(sheetSeason(null, [seasonRow(2)], undefined)).toBe(2);
+		expect(sheetSeason(null, [seasonRow(2)], 2)).toBe(2);
+		// A flat list: season 0 is a season, never read as none.
+		expect(sheetSeason(0, [seasonRow(0)], 0)).toBe(0);
+		expect(sheetSeason(null, [seasonRow(0)], 0)).toBe(0);
+		expect(sheetSeason(null, [seasonRow(0), seasonRow(1)], null)).toBe(0);
+		expect(sheetSeason(0, [seasonRow(0), seasonRow(1)], 1)).toBe(0);
+		// A picked tab wins over the season being watched, which wins over the first.
+		expect(sheetSeason(2, [seasonRow(1), seasonRow(2)], 1)).toBe(2);
+		expect(sheetSeason(null, [seasonRow(1), seasonRow(2)], 2)).toBe(2);
+		expect(sheetSeason(null, [seasonRow(1), seasonRow(2)], null)).toBe(1);
+	});
+
+	const show = (o: Partial<ListsInput> = {}) =>
+		input({
+			kind: 'anime',
+			link: linked({ kind: 'anime', format: 'TV' }),
+			seasons: [seasonRow(1), seasonRow(2)],
+			tracking: tracking([], {
+				openSeason: 1,
+				seasons: [1, 2].map((s) => seasonTrack(s, [fact('anilist'), fact('mal')]))
+			}),
+			lostWord: WORD,
+			...o
+		});
+	const line = (i: ListsInput, key: string) => lines(i).find((l) => l.key === key)!;
+
+	it('says it on the season tapped, not the one being watched or where EDIT was pressed', () => {
+		const i = show({ lost: lostOn(2) });
+		expect(line(i, 's2').lost).toBe(WORD);
+		expect(line(i, 's1').lost).toBeUndefined();
+		// A field of its own: the line's states and cells are the ones it had.
+		const quiet = show();
+		expect(line(i, 's2').states).toEqual(line(quiet, 's2').states);
+		expect(line(i, 's2').cells).toEqual(line(quiet, 's2').cells);
+		expect(line(show({ lost: lostOn(1) }), 's1').lost).toBe(WORD);
+		expect(line(show({ lost: lostOn(1) }), 's2').lost).toBeUndefined();
+	});
+
+	it('a line whose key is not lost says nothing, Ranobe’s never', () => {
+		const i = show({ lost: lostOn(3, null), ranobe: ranobe({}, { anime: true }) });
+		for (const l of lines(i)) expect(l.lost, l.key).toBeUndefined();
+		expect(lines(show()).every((l) => l.lost === undefined)).toBe(true);
+		const comic = input({
+			link: linked(),
+			tracking: tracking([fact('anilist'), fact('mal')]),
+			ranobe: ranobe(),
+			lost: lostOn(null)
+		});
+		expect(lines(comic).map((l) => [l.key, l.lost])).toEqual([
+			['anilist', 'NOT SAVED'],
+			['ranobe', undefined]
+		]);
+	});
+
+	it('a comic’s line is the series’ one key, a flat list’s season 0, one season’s its own', () => {
+		const comic = (lost: ListsInput['lost']) =>
+			lines(
+				input({ link: linked(), tracking: tracking([fact('anilist')]), lost, lostWord: WORD })
+			)[0].lost;
+		expect(comic(lostOn(null))).toBe(WORD);
+		expect(comic(lostOn(0, 1))).toBeUndefined();
+		const flat = (lost: ListsInput['lost']) =>
+			lines(
+				show({
+					seasons: [seasonRow(0)],
+					tracking: tracking([fact('anilist')], {
+						openSeason: 0,
+						seasons: [seasonTrack(0, [fact('anilist')])]
+					}),
+					lost
+				})
+			)[0];
+		expect(flat(lostOn(0)).key).toBe('anilist');
+		expect(flat(lostOn(0)).lost).toBe(WORD);
+		expect(flat(lostOn(null)).lost).toBeUndefined();
+		// One season the tracking does not hold: EDIT opens on no season, and
+		// the sheet sets the show's one season, so that is the key.
+		const one = (lost: ListsInput['lost']) =>
+			lines(show({ seasons: [seasonRow(3)], tracking: tracking([fact('anilist')]), lost }))[0];
+		expect(one(lostOn(3)).cells.find((c) => c.edit)?.edit).toEqual({
+			list: 'anilist',
+			season: null
+		});
+		expect(one(lostOn(3)).lost).toBe(WORD);
+		expect(one(lostOn(null)).lost).toBeUndefined();
+	});
+
+	it('offline with reveal or incognito on, the line keeps the word where EDIT is gone', () => {
+		for (const privacy of [{ reveal: true }, { incognito: true }]) {
+			const s2 = line(show({ offline: true, privacy, lost: lostOn(2) }), 's2');
+			expect(s2.cells.map((c) => c.label)).not.toContain('EDIT');
+			expect(s2.lost, JSON.stringify(privacy)).toBe(WORD);
+		}
+	});
+
+	it('a folded season says NOT SAVED on its fold, in ink, before what stays', () => {
+		const numbers = [1, 2, 3, 4, 5];
+		const many = (o: Partial<ListsInput>, rows = numbers.map((n) => seasonRow(n))) =>
+			listsRow(
+				show({
+					seasons: rows,
+					tracking: tracking([], {
+						openSeason: 2,
+						seasons: numbers.map((n) =>
+							seasonTrack(n, [
+								fact('anilist', {
+									state: { status: 'completed', progress: 12, score: 7 },
+									waiting:
+										n === 4 ? { progress: 9, failedAt: NOW, error: 'ANILIST DID NOT ANSWER' } : null
+								})
+							])
+						)
+					}),
+					...o
+				})
+			)!;
+		const fold = (r: ReturnType<typeof many>) =>
+			r.items.find((x) => x.type === 'fold') as { tag: string; word: string; ink: boolean };
+		// S2 open: S1 and S2 drawn, S3 – S5 folded. A failed send in S4 inks it.
+		expect(fold(many({}))).toMatchObject({ tag: 'S3 – S5', word: 'A SEND FAILED', ink: true });
+		expect(fold(many({ lost: lostOn(5) }))).toMatchObject({ word: 'NOT SAVED', ink: true });
+		// Before a season not linked, too.
+		const rows = numbers.map((n) => seasonRow(n, n === 3 ? { link: null } : {}));
+		expect(fold(many({}, rows)).word).toBe('1 NOT LINKED');
+		expect(fold(many({ lost: lostOn(5) }, rows)).word).toBe('NOT SAVED');
+		// A season drawn as a line says it on the line, and the fold keeps its word.
+		const drawn = many({ lost: lostOn(1) });
+		expect(fold(drawn).word).toBe('A SEND FAILED');
+		const drawnLines = drawn.items.flatMap((x) => (x.type === 'line' ? [x.line] : []));
+		expect(drawnLines.map((l) => [l.key, l.lost])).toEqual([
+			['s1', WORD],
+			['s2', undefined]
+		]);
+		// DETAILS names the fold, as it does a failed send in it.
+		expect(listsMarks(many({ lost: lostOn(5) }))).toEqual([
+			{ tag: 'S3 – S5', text: 'S3 – S5 · NOT SAVED' }
+		]);
+	});
+
+	it('DETAILS reads a line that says it as before: no mark, the same sent word', () => {
+		const sent = show({
+			tracking: tracking([], {
+				openSeason: 1,
+				seasons: [1, 2].map((s) =>
+					seasonTrack(s, [
+						fact('anilist', {
+							state: { status: 'reading', progress: 8, score: 8 },
+							sentAt: NOW - 12 * MIN
+						})
+					])
+				)
+			})
+		});
+		const lost = { ...sent, lost: lostOn(1, 2) };
+		expect(
+			lines(lost)
+				.filter((l) => l.lost)
+				.map((l) => l.key)
+		).toEqual(['s1', 's2']);
+		expect(listsMarks(listsRow(lost))).toEqual(listsMarks(listsRow(sent)));
+		expect(listsMarks(listsRow(lost))).toEqual([]);
+		expect(sentWord(listsRow(lost))).toBe(sentWord(listsRow(sent)));
+		expect(sentWord(listsRow(lost))).not.toBe('');
 	});
 });
 

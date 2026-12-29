@@ -80,6 +80,11 @@
 									{#if s.r}<span class="r" class:al={s.alert}>{s.r}</span>{/if}
 								</div>
 							{/each}
+							{#if l.lost}
+								<!-- A STATUS tap for this line's season that got no answer and
+								     could not wait: said until that STATUS is tapped again. -->
+								<div class="s"><span class="r al" role="status">{l.lost}</span></div>
+							{/if}
 						</div>
 						{#if l.cells.length}
 							<div class="cs" class:many={l.cells.length > 1}>

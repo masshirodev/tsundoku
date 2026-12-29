@@ -23,6 +23,7 @@
 		mainList,
 		seasonCellTag,
 		seasonWords,
+		sheetSeason,
 		type SheetAt
 	} from './lists';
 
@@ -89,9 +90,8 @@
 	$effect(() => {
 		if (open) picked = at.list === 'anilist' ? at.season : null;
 	});
-	const seasonNo = $derived(
-		anime ? (picked ?? tracking?.openSeason ?? seasons?.[0]?.season ?? 0) : null
-	);
+	// The one rule the lists row also asks, to say a lost tap on its season's line.
+	const seasonNo = $derived(sheetSeason(picked, seasons, tracking?.openSeason));
 	/** The season's own rows: its link (ENTRY) and its facts (STATUS, PROGRESS). */
 	const sv = $derived(
 		seasonNo === null ? null : (seasons?.find((s) => s.season === seasonNo) ?? null)
@@ -194,7 +194,10 @@
 	/**
 	 * The last STATUS tap got no answer and could not wait (`saves.lost`):
 	 * nothing changed and nothing will be sent, so the sheet says so under
-	 * STATUS, and the lists row on its line, until a tap of it again.
+	 * STATUS, and the lists row on its season's line (or the fold that holds
+	 * it, `foldWord`), until a tap of it again. Both find the key through
+	 * `sheetSeason`, so the row's line is the season tapped, not the line
+	 * EDIT was pressed on.
 	 */
 	const statusLost = $derived(saves.lost(statusKey));
 	/** Offline, STATUS is live only where it may wait: never with reveal or incognito on. */
@@ -220,7 +223,7 @@
 			if (!shown()) return;
 			// Nobody answered and it could not wait: `update` would put the error
 			// page up over the series screen. The stored status stays drawn, and
-			// `statusLost` says it was not saved.
+			// `statusLost` says it was not saved, here and on the lists row.
 			if (result.type === 'error' && result.status === undefined) return;
 			await update();
 		};
