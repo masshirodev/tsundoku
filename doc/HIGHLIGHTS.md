@@ -173,7 +173,7 @@ P. 23`.
   new typed lets them go, and BACK or the next chapter opening send them on the
   way out, unanswered; the three note sheets share one draft, `noteDraft` in
   `src/lib/reader/note-draft.svelte.ts`), `MADE 4 NOV · A COPY ON THE WORKSTATION · 1 MB` (the size is
-  `sizeWord`, the disk line's one rule), **SAVE IMAGE** (the copy, `?save=1`)
+  `sizeWord`, format.ts' `bytes` as every size is), **SAVE IMAGE** (the copy, `?save=1`)
   and **DELETE**, at once, with the band's **HIGHLIGHT DELETED · UNDO** (the
   same `UNDO_MS` as `/highlights`). On a TV the sheet is READING's 420px panel
   from the right, which the pad reaches, rather than the phone's bottom sheet.

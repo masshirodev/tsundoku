@@ -112,7 +112,7 @@ both halves through `scripts/serve.ts` itself.
 is 1 GB). A Mihon
 library of 373 series makes a backup well under 1 MB; a larger sample is
 2.4 MB. A file past the limit is refused on its first piece, before a byte is
-kept, with a sentence (`HUGE.TACHIBK · 100.0 MB · OVER THE 100 MB A BACKUP MAY
+kept, with a sentence (`HUGE.TACHIBK · 105 MB · OVER THE 100 MB A BACKUP MAY
 BE · NOTHING CHANGED`), never a 413 page.
 
 **Where the file is kept: the data folder's import area**,
@@ -401,8 +401,10 @@ differs:
   STOPPED with what it wrote, and the same file imported again merges those and
   brings in the rest.
 - **After it, links and covers** ask other sites through the fetcher. Without
-  one, a site that refuses cross-site reads leaves its series uncovered, and
-  `covers.ts` waits a week before it asks again.
+  one, a site that refuses cross-site reads leaves its series uncovered until a
+  pass asks with a fetcher: a tab's own refusal sets no week (`refusedByTab`,
+  `covers.ts`; [`WEB-EDITION.md`](WEB-EDITION.md), "A cover the tab could not
+  ask for is asked again").
 - **Bytes after the gzip's end** make the file NOT WHOLE here, where Node skips
   zeros there and reads a second gzip on. Mihon writes one gzip with nothing
   after it, so its own backups read the same in both.

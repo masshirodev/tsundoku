@@ -74,8 +74,11 @@ it reads from").
 `src/lib/server/browsing.ts`. **FORGET** (the RECORD row's cell) and the prune
 do the same thing: the record's place and marks go (`read_at`,
 `last_position`, `last_opened_at` cleared) and `pruned_at` is set (migration
-51). **The row stays**: deleting a series cascades its reading log, and a
-forgotten record's HISTORY rows are kept, dimmed. Opening it again clears
+51). A preview's kept title goes with it (`forgetTitle`,
+`src/lib/server/engine/kept-answers.ts`; [`BROWSE.md`](BROWSE.md), "What it
+said last time"), or the next wait would draw what was forgotten. **The row
+stays**: deleting a series cascades its reading log, and a forgotten record's
+HISTORY rows are kept, dimmed. Opening it again clears
 `pruned_at` and starts another 30 days (`touchRecord`); ADD clears it too.
 
 The prune runs on FOLLOW's ten-minute step (`engine/run.ts`): every record

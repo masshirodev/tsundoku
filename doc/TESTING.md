@@ -162,8 +162,9 @@ fixed at a visit's first question, and the case waits for it to be asked before
 REMOVE FILE.
 `web/tests/phone-downloads.e2e.ts` (Chromium only) is LOCAL with an app that keeps
 files in memory and copies when a case says so.
-`web/tests/not-yet.e2e.ts` holds what neither edition downloads: an episode and a
-novel's chapter.
+`web/tests/not-yet.e2e.ts` holds one case of what was missing once, an EPUB of the
+reader's own folder read with no not-yet row; a chapter downloaded is
+`web/tests/downloads.e2e.ts`', and a kept episode `web/tests/anime.e2e.ts`'.
 
 **The network off.** `web/tests/words.e2e.ts` picks a folder of forty-one series, sets
 the browser offline (and asks the host for a file, to see that it really is), and then

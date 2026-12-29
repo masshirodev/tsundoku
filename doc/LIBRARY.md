@@ -45,8 +45,13 @@ as a series that doesn't exist). A hidden root isn't even named as a shelf, and
 neither is a shelf that only hidden series are on (`listShelves`): not in the
 sidebar, the search or a sheet of shelves, on a Work's screen, or as already here
 in a preview of a backup or a library file. A shelf with nothing on it is still
-listed, and a shelf of both counts its visible series. Making a shelf by such a
-name is not refused: it is that shelf, listed once a visible series is on it. So
+listed, and a shelf of both counts its visible series. The ADDED band and the
+press band are the one exception: each keeps a shelf only its own hidden series
+are on, since the reader just put it there, and never one other hidden series
+were on when it looked (the ADDED band looks at each load, the press band at the
+tap), whose name is theirs ([`BROWSE.md`](BROWSE.md), "The band keeps the
+shelves only its own series is on", and "PUT ON A SHELF"). Making a shelf by such
+a name is not refused: it is that shelf, listed once a visible series is on it. So
 while reveal is off, a hidden title never reaches the browser at all.
 `tests/library-db.spec.ts` and `tests/library-flow.e2e.ts` both assert it.
 
@@ -426,9 +431,10 @@ Why the last row: offline, the worker answers a series it never kept with
 screen it could offer, and its files, named from the series' URL, are in no
 cache, so it cannot run there. The tap would land on an error page.
 Only a screen's whole document can be kept, because SvelteKit sends
-`__data.json` as `no-store` and the worker never stores that
-(`src/service-worker.ts`, `storable`; [`OFFLINE.md`](OFFLINE.md)), so a series
-opened from inside the app is not kept and a row is usually in this state.
+`__data.json` as `no-store` and the worker never stores that (`storable`, in
+`src/lib/cache/buckets/screens.ts`, which the worker asks;
+[`OFFLINE.md`](OFFLINE.md)), so a series opened from inside the app is not kept
+and a row is usually in this state.
 
 On a TV the card has **two stops**: ▶ is a 48 px ruled cell at the card's end,
 the first stop and what BACK climbs to, and the band is the rest. A trip to the
