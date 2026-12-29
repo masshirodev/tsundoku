@@ -219,12 +219,12 @@ const keptQuotes = (page: Page, entry: string) =>
 	);
 const entryOf = (page: Page) => new URL(page.url()).pathname.split('/')[2];
 
-/** One value every device has, off as the app starts: EPISODES AT, whose first choice is pressed. */
+/** One value kept for the library, off as the app starts: EPISODES AT, whose first choice is pressed. */
 async function changeASetting(page: Page): Promise<string> {
 	await page.goto('/settings?section=watching');
 	await booted(page);
 	const row = page.locator('[data-row="episodes-at"]');
-	await expect(row.locator('.scope .sa')).toHaveText('ALL DEVICES');
+	await expect(row.locator('.scope .sa')).toHaveText('FOR THE LIBRARY');
 	const other = row.locator('.seg button[aria-pressed="false"]').first();
 	const name = (await other.innerText()).trim();
 	await expect(other).toBeEnabled();
