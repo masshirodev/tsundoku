@@ -9312,5 +9312,6 @@
 	"cover_menu_band_book": "CAPA DO LIVRO",
 	"cover_menu_band_series": "CAPA DA SÉRIE",
 	"cover_menu_band_automatic": "{what} · AUTOMÁTICA, {automatic}",
-	"cover_menu_band_was": "{title} · ERA {was}"
+	"cover_menu_band_was": "{title} · ERA {was}",
+	"reader_hl_made": "FEITO EM {day}"
 }

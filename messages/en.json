@@ -9300,5 +9300,6 @@
 	"cover_menu_band_book": "BOOK COVER",
 	"cover_menu_band_series": "SERIES COVER",
 	"cover_menu_band_automatic": "{what} · AUTOMATIC, {automatic}",
-	"cover_menu_band_was": "{title} · WAS {was}"
+	"cover_menu_band_was": "{title} · WAS {was}",
+	"reader_hl_made": "MADE {day}"
 }

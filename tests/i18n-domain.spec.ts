@@ -66,13 +66,20 @@ import {
 	localeFromLanguages,
 	tabLocale
 } from '$lib/i18n/locale';
-import { bytes, dateWords, decimal, monthWord, num, upper } from '$lib/i18n/format';
+import { bytes, dateWords, dayWord, decimal, monthWord, num, upper } from '$lib/i18n/format';
 import { count as downloadsCount } from '$lib/library/downloads';
 import { n as previewN } from '$lib/import/backup-preview';
 import { remoteLine, unitsLabel } from '$lib/library/ranobe';
 import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
 import { collectionView, dayWords, showView, type HeldFilm } from '$lib/library/surroundings';
 import type { TmdbCollection } from '$lib/library/tmdb';
+import {
+	pageSheetHead,
+	pageSheetLine,
+	quoteSheetHead,
+	quoteSheetLine,
+	sizeWord
+} from '$lib/library/highlights';
 import {
 	bandFor,
 	menuRows,
@@ -4280,6 +4287,46 @@ describe('the page menu’s rows and its band, in Portuguese', () => {
 			'P. 1',
 			'UM QUADRO DE EP. 2',
 			'UMA IMAGEM'
+		]);
+	});
+});
+
+describe('a highlight’s sheet in the readers, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const NOW = new Date(2026, 10, 7, 12).getTime();
+	const MADE = new Date(2026, 10, 4, 12).getTime();
+	const said = () => [
+		pageSheetHead('Ch. 42', { page: 13, pageEnd: null }),
+		pageSheetHead('Ch. 42', { page: 14, pageEnd: 13 }),
+		pageSheetHead('', { page: 0, pageEnd: null }),
+		pageSheetLine({ madeAt: MADE, bytes: 1_500_000 }, NOW),
+		quoteSheetHead('Ch. 3', { block: 3 }),
+		quoteSheetLine(MADE, NOW),
+		quoteSheetLine(MADE, NOW, 'local')
+	];
+
+	it('says it in English byte for byte', () => {
+		expect(said()).toEqual([
+			'HIGHLIGHT · CH. 42 · P. 14',
+			'HIGHLIGHT · CH. 42 · P. 14–15',
+			'HIGHLIGHT · P. 1',
+			`MADE ${dayWord(MADE, NOW)} · A COPY ON THE WORKSTATION · ${sizeWord(1_500_000)}`,
+			'HIGHLIGHT · CH. 3 · ¶ 4',
+			`MADE ${dayWord(MADE, NOW)} · KEPT ON THE WORKSTATION`,
+			`MADE ${dayWord(MADE, NOW)} · KEPT ON THIS DEVICE`
+		]);
+	});
+
+	it('says it in Portuguese, the workstation’s place English, as words.ts says it', () => {
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'DESTAQUE · CH. 42 · P. 14',
+			'DESTAQUE · CH. 42 · P. 14–15',
+			'DESTAQUE · P. 1',
+			`FEITO EM ${dayWord(MADE, NOW)} · A COPY ON THE WORKSTATION · ${sizeWord(1_500_000)}`,
+			'DESTAQUE · CH. 3 · ¶ 4',
+			`FEITO EM ${dayWord(MADE, NOW)} · KEPT ON THE WORKSTATION`,
+			`FEITO EM ${dayWord(MADE, NOW)} · GUARDADO NESTE APARELHO`
 		]);
 	});
 });
