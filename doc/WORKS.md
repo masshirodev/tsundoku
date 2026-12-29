@@ -716,7 +716,16 @@ read a shelf series by series, `library-db` the most
 - **The reads are the same few, whatever the page's size**: the units, the cards of
   the parts drawn, every part of every Work on the page in one grouped
   pass (`partsOfWorks`), and those Works' covers and whole counts (`workCovers`,
-  `partialWorks`). `workParts` is never called once per tile.
+  `partialWorks`). `workParts` is never called once per tile. They are
+  separate statements, so a series another connection deletes between the
+  units and the cards (a script, a spec's own connection) has a unit and no
+  card: `listTiles` and `tilesOf` leave that unit out, as `search` leaves out a
+  Work whose face it cannot read, and the next read draws the Work by its next
+  face (a Work left with one part has ended: `series_deleted_ends_work`). That
+  one read can list a tile fewer than `countTiles` counted, so a page's edge
+  can move by one. A delete between the cards and the parts draws the Work
+  once more under the face it had, whose cover is gone (its stripes), over the
+  parts that remain.
 - **A Work tile's foot** is `workFoot`: one segment per part (done grey, now
   ink, to come dark) and `PART 2 OF 3`, `UP NEXT · PART 2` when CONTINUE's
   part has not been started. The phone's foot says `2 OF 3` / `NEXT`, in CSS.

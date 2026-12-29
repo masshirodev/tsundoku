@@ -908,7 +908,9 @@ function unitOrder(sort: Sort, dir: Dir, shelf: string | undefined, seed = 1): s
  *
  * Three independent reads, never one per tile: the units here, the page's
  * cards in `cardsOf`, and every part of every Work on the page in
- * `partsOfWorks`.
+ * `partsOfWorks`. They are separate statements, so a series another
+ * connection deletes between the units and the cards has a unit and no card:
+ * `listTiles` and `tilesOf` leave that unit out.
  */
 function unitQuery(where: string, vis: string, order: string, limit = ''): string {
 	return `
@@ -987,19 +989,28 @@ export function listTiles(
 	const parts = byWork(partsOfWorks(workIds, opts.reveal));
 	const covers = workCovers(workIds, opts.reveal);
 	const partial = partialWorks([...parts.values()].flat());
-	return rows.map((row) => {
-		const face = cards.get(row.seriesId)!;
-		if (row.workId == null) return { ...face, work: null };
-		const own = parts.get(row.workId) ?? [];
-		return workCard(
-			row.workId,
-			row.workName ?? face.title,
-			face,
-			own,
-			covers.get(row.workId) ?? null,
-			partial.has(row.workId)
+	const out: GroupedCard[] = [];
+	for (const row of rows) {
+		const face = cards.get(row.seriesId);
+		// Deleted since the units were read (`unitQuery`): left out, as `search`
+		// leaves out a Work whose face it cannot read.
+		if (!face) continue;
+		if (row.workId == null) {
+			out.push({ ...face, work: null });
+			continue;
+		}
+		out.push(
+			workCard(
+				row.workId,
+				row.workName ?? face.title,
+				face,
+				parts.get(row.workId) ?? [],
+				covers.get(row.workId) ?? null,
+				partial.has(row.workId)
+			)
 		);
-	});
+	}
+	return out;
 }
 
 /**
@@ -1035,18 +1046,28 @@ export function tilesOf(ids: readonly number[], reveal: boolean): GroupedCard[] 
 	const parts = byWork(partsOfWorks(workIds, reveal));
 	const covers = workCovers(workIds, reveal);
 	const partial = partialWorks([...parts.values()].flat());
-	return rows.map((row) => {
-		const face = cards.get(row.seriesId)!;
-		if (row.workId == null) return { ...face, work: null };
-		return workCard(
-			row.workId,
-			row.workName ?? face.title,
-			face,
-			parts.get(row.workId) ?? [],
-			covers.get(row.workId) ?? null,
-			partial.has(row.workId)
+	const out: GroupedCard[] = [];
+	for (const row of rows) {
+		const face = cards.get(row.seriesId);
+		// Deleted since the units were read: not answered, which the caller
+		// already reads as an id left selected (`/api/library`).
+		if (!face) continue;
+		if (row.workId == null) {
+			out.push({ ...face, work: null });
+			continue;
+		}
+		out.push(
+			workCard(
+				row.workId,
+				row.workName ?? face.title,
+				face,
+				parts.get(row.workId) ?? [],
+				covers.get(row.workId) ?? null,
+				partial.has(row.workId)
+			)
 		);
-	});
+	}
+	return out;
 }
 
 /**

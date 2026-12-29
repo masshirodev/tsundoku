@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -443,5 +443,100 @@ describe('THE RUN counts what the library counts', () => {
 			.get(id) as { n: number };
 		expect(loose.n).toBeGreaterThan(part.downloaded);
 		expect(loose.n).toBeGreaterThan(part.entries);
+	});
+});
+
+describe('a series deleted between the reads of a page', () => {
+	/**
+	 * `read` with the series `victim` deleted between its read of the units and
+	 * its read of the cards, as another connection may delete it (a script, a
+	 * spec's own handle): the reads are separate statements, so outside a
+	 * transaction each sees the database as it is then. This spec has one
+	 * connection, so the delete runs as the cards' statement (`cardsOf`, the
+	 * one whose SQL holds `vseries AS MATERIALIZED`) is prepared. `deletes`
+	 * counts those: a case asserts 1, so a renamed CTE turns it red rather than
+	 * green with nothing staged.
+	 */
+	function deletedBetweenReads<T>(victim: number, read: () => T): { result: T; deletes: number } {
+		const db = getDb();
+		// The real `prepare`, bound before the spy, so the delete's own is not the spy's.
+		const prepare = db.prepare.bind(db);
+		let deletes = 0;
+		const spy = vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+			if (sql.includes('vseries AS MATERIALIZED')) {
+				deletes += 1;
+				prepare(`DELETE FROM series WHERE id = ?`).run(victim);
+			}
+			return prepare(sql);
+		}) as typeof db.prepare);
+		try {
+			return { result: read(), deletes };
+		} finally {
+			spy.mockRestore();
+		}
+	}
+
+	const all = { reveal: true, shelf: 'all' } as const;
+	/** Cards with no id: what a unit with no card would have been drawn as. */
+	const idless = (cards: { id?: unknown }[]) => cards.filter((c) => typeof c.id !== 'number');
+
+	it('the grid leaves out a Work whose face is gone, and the next read draws it by its next face', () => {
+		const first = tiles(all);
+		const work = workTiles(all).find((t) => t.name === WORK_NAME)!;
+		expect(work.parts).toHaveLength(3);
+		const face = work.face.id;
+
+		const { result, deletes } = deletedBetweenReads(face, () => tiles(all));
+		expect(deletes).toBe(1);
+		expect(idless(result)).toEqual([]);
+		expect(result.some((c) => c.tile?.name === WORK_NAME)).toBe(false);
+		// That one read lists a tile fewer: the Work, under no face.
+		expect(result).toHaveLength(first.length - 1);
+
+		const again = workTiles(all).find((t) => t.name === WORK_NAME)!;
+		expect(again.face.id).not.toBe(face);
+		expect(again.parts).toHaveLength(2);
+		expect(again.parts.map((p) => p.seriesId)).not.toContain(face);
+	});
+
+	it('the grid leaves out a series in no Work that is gone, and draws no card without an id', () => {
+		const first = tiles(all);
+		const lone = first.find((c) => c.work === null)!;
+
+		const { result, deletes } = deletedBetweenReads(lone.id, () => tiles(all));
+		expect(deletes).toBe(1);
+		expect(idless(result)).toEqual([]);
+		expect(result.map((c) => c.id)).not.toContain(lone.id);
+		expect(result).toHaveLength(first.length - 1);
+	});
+
+	it('a selection’s facts leave out a Work whose face is gone, and the next read draws it', () => {
+		const ids = WORK_ROWS.map((r) => idOf(r.title));
+		const before = lib.tilesOf(ids, true);
+		expect(before).toHaveLength(1);
+		const face = before[0].tile!.face.id;
+
+		const { result, deletes } = deletedBetweenReads(face, () => lib.tilesOf(ids, true));
+		expect(deletes).toBe(1);
+		expect(idless(result)).toEqual([]);
+		// Not answered: `POST /api/library` leaves an id it did not answer selected.
+		expect(result).toEqual([]);
+
+		const again = lib.tilesOf(ids, true);
+		expect(again).toHaveLength(1);
+		expect(again[0].tile!.face.id).not.toBe(face);
+		expect(again[0].tile!.parts).toHaveLength(2);
+	});
+
+	it('a selection’s facts leave out a series in no Work that is gone', () => {
+		const lone = tiles(all).find((c) => c.work === null)!;
+		const other = tiles(all).find((c) => c.work === null && c.id !== lone.id)!;
+
+		const { result, deletes } = deletedBetweenReads(lone.id, () =>
+			lib.tilesOf([lone.id, other.id], true)
+		);
+		expect(deletes).toBe(1);
+		expect(idless(result)).toEqual([]);
+		expect(result.map((c) => c.id)).toEqual([other.id]);
 	});
 });
