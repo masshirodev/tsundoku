@@ -2104,38 +2104,104 @@ for (const ok of [true, false])
 		expect(across.probes).toEqual([TYPED]);
 	});
 
-test("CHANGE THE ADDRESS: BACK while NEXT is checking is the app's, and a late answer moves and saves nothing", async ({
+for (const ok of [true, false])
+	test(`CHANGE THE ADDRESS: BACK while NEXT is checking is the app's, and a late ${ok ? 'answer' : 'failure'} moves and saves nothing`, async ({
+		page
+	}) => {
+		const across = await stubAcross(page, three);
+		// The other servers the not-answering screen offers answer at once; HOME's
+		// own retry, should one tick, is held and never released.
+		across.answers.set(ZEN, false);
+		across.answers.set(STUDIO, false);
+		const navigations = await holdPairing(page, MOVED);
+		await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
+		await expect(page.locator('#lost-title')).toContainText('192.168.1.23:42143');
+		await page.locator('#change').click();
+		await expect(page.locator('#address-label')).toHaveText(
+			"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
+		);
+		await countAnswers(page);
+		await typeAndNext(page, '46');
+		await expect.poll(() => across.probes).toContain(MOVED);
+		await expect(page.locator('#next')).toBeDisabled();
+
+		// No step of the page's own here: the app takes a history step, or toasts
+		// with nothing to step back to, and this document runs on either way.
+		expect(await pressBack(page)).toBe(false);
+		await expectAddressBack(page, '46');
+
+		across.release(ok, MOVED);
+		await expect.poll(() => answersFor(page, MOVED)).toBe(1);
+		await settleAnswer(page);
+		await expectAddressBack(page, '46');
+		await expect(page.locator('#retry')).toBeHidden();
+		expectNothingChanged(page, across, navigations);
+		expect(across.opened).toEqual([]);
+		expect(across.probes.filter((at) => at === MOVED)).toEqual([MOVED]);
+	});
+
+/** How many times the page has asked the bridge to probe [at]. */
+const probesOf = (across: Across, at: string) => across.probes.filter((p) => p === at).length;
+
+test('CHANGE THE ADDRESS again after a retry that failed: NEXT for the same address inside 2 s of that failure is checked, and moves the entry', async ({
 	page
 }) => {
+	// A press is a new attempt: the not-answering screen's own retry, failing,
+	// fills the page's 2 s window for a repeated answer, and NEXT for the same
+	// address inside it must still count. Paused, so "inside 2 s" holds on a
+	// loaded box, where a real-time second NEXT would land after the window and
+	// pass whatever the page did. Installed and paused as the 5 s retry case
+	// above is, and for the same reasons; never 5 s on the not-answering
+	// screen, or its tick probes the new address again and `release` answers
+	// that probe instead.
+	await page.clock.install({ time: new Date('2026-11-04T10:00:00Z') });
+	await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 30_000));
 	const across = await stubAcross(page, three);
-	// The other servers the not-answering screen offers answer at once; HOME's
-	// own retry, should one tick, is held and never released.
 	across.answers.set(ZEN, false);
 	across.answers.set(STUDIO, false);
 	const navigations = await holdPairing(page, MOVED);
-	await open9(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
-	await expect(page.locator('#lost-title')).toContainText('192.168.1.23:42143');
+	await page.goto(`${page9}#lost=${encodeURIComponent(HOME)}`);
+	await page.clock.runFor(1000);
+	await expect(page.locator('html[data-routed]')).toHaveCount(1);
+	await countAnswers(page);
 	await page.locator('#change').click();
 	await expect(page.locator('#address-label')).toHaveText(
 		"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
 	);
-	await countAnswers(page);
+
+	// The new address does not answer: the not-answering screen, for it.
 	await typeAndNext(page, '46');
-	await expect.poll(() => across.probes).toContain(MOVED);
+	await expect.poll(() => probesOf(across, MOVED)).toBe(1);
+	across.release(false, MOVED);
+	await expect(page.locator('#lost-title')).toContainText('192.168.1.46:42143');
+	// The first failure's window closes before the retry's answer lands: a
+	// retry inside it is swallowed by the window itself and fills nothing.
+	await page.clock.runFor(2100);
+
+	// TRY AGAIN, and its failure lands: a repaint, and the window is filled.
+	await page.locator('#retry').click();
+	await expect.poll(() => probesOf(across, MOVED)).toBe(2);
+	across.release(false, MOVED);
+	await expect.poll(() => answersFor(page, MOVED)).toBe(2);
+	await expect(page.locator('#lost-meta')).toContainText('TRIED 2 TIMES');
+
+	// CHANGE THE ADDRESS is still that entry's, and the same address again.
+	await page.locator('#change').click();
+	await expect(page.locator('#address-label')).toHaveText(
+		"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
+	);
+	await typeAndNext(page, '46');
+	await expect.poll(() => probesOf(across, MOVED)).toBe(3);
 	await expect(page.locator('#next')).toBeDisabled();
-
-	// No step of the page's own here: the app takes a history step, or toasts
-	// with nothing to step back to, and this document runs on either way.
-	expect(await pressBack(page)).toBe(false);
-	await expectAddressBack(page, '46');
-
 	across.release(true, MOVED);
-	await expect.poll(() => answersFor(page, MOVED)).toBe(1);
-	await settleAnswer(page);
-	await expectAddressBack(page, '46');
-	expectNothingChanged(page, across, navigations);
+	await expect.poll(() => answersFor(page, MOVED)).toBe(3);
+	// `move` is a call, answered on the stand-in's timer, and the navigation
+	// waits for it.
+	await page.clock.runFor(200);
+	await expect.poll(() => across.moved).toEqual([[HOME, MOVED]]);
+	await expect.poll(() => navigations).toEqual([`${MOVED}/pair/tv`]);
+	expect(across.remembered).toEqual([]);
 	expect(across.opened).toEqual([]);
-	expect(across.probes.filter((at) => at === MOVED)).toEqual([MOVED]);
 });
 
 /** THIS PHONE's own library, which makes START's BACK the first screen again. */
@@ -2183,6 +2249,216 @@ test("from THIS PHONE's PAIR →, BACK while NEXT is checking drops it, so the n
 	await expect.poll(() => across.remembered).toEqual([TYPED]);
 	await expect.poll(() => navigations).toEqual([`${TYPED}/pair/tv`]);
 });
+
+// ---- the band's opening waits a moment, and BACK or a new press ends it ----
+
+/**
+ * A clock that moves only by `runFor`, installed before the stand-in and paused
+ * a margin ahead of the page's own clock, as the 5 s retry case's is and for
+ * the same reasons. The band's opening is 1.2 s after its press: in real time
+ * a BACK on a loaded box can land after it, and a case that is red under load
+ * with the page right proves nothing.
+ */
+async function pauseClock(page: Page) {
+	await page.clock.install({ time: new Date('2026-11-04T10:00:00Z') });
+	await page.clock.pauseAt(new Date((await page.evaluate(() => Date.now())) + 30_000));
+}
+
+/** `open9` on a paused clock: the stand-in answers every read on a timer. */
+async function open9Paused(page: Page, url: string) {
+	await page.goto(url);
+	await page.clock.runFor(1000);
+	await expect(page.locator('html[data-routed]')).toHaveCount(1);
+}
+
+const openedBy = (page: Page) => page.evaluate(() => window.__servers!.opened);
+
+/** STUDIO's band up, its opening still waiting. */
+async function expectOpening(page: Page) {
+	await expect(page.locator('#already')).toHaveText('ALREADY IN SERVERS AS STUDIO · OPENING');
+	await expect(page.locator('#address')).toHaveClass(/with-band/);
+	expect(await openedBy(page)).toEqual([]);
+}
+
+/** The band gone with the opening it promised, and the column under no band. */
+async function expectNoOpening(page: Page) {
+	await expect(page.locator('#already')).toBeHidden();
+	await expect(page.locator('#address')).not.toHaveClass(/with-band/);
+}
+
+test('ADD A SERVER: an address already in the list opens a moment after its band, not at once', async ({
+	page
+}) => {
+	// What every case below ends: without them, the opening comes on this
+	// clock too.
+	await pauseClock(page);
+	await stubServers(page, three);
+	await open9Paused(page, `${page9}#add`);
+	await typeAndNext(page, '61');
+	await expectOpening(page);
+	await page.clock.runFor(1000);
+	expect(await openedBy(page)).toEqual([]);
+	await page.clock.runFor(500);
+	expect(await openedBy(page)).toEqual([STUDIO]);
+});
+
+test('ADD A SERVER: BACK before an address already in the list opens returns to the library, and the other never opens', async ({
+	page
+}) => {
+	await pauseClock(page);
+	await stubServers(page, three);
+	await open9Paused(page, `${page9}#add`);
+	await typeAndNext(page, '61');
+	await expectOpening(page);
+
+	// The library in use opens, a loadUrl this document outlives, and the
+	// opening the band promised is not sent after it.
+	expect(await pressBack(page)).toBe(true);
+	expect(await openedBy(page)).toEqual([HOME]);
+	await page.clock.runFor(1500);
+	expect(await openedBy(page)).toEqual([HOME]);
+	expect(await page.evaluate(() => window.__servers!.probes)).toEqual([]);
+	expect(await page.evaluate(() => window.__servers!.remembered)).toEqual([]);
+});
+
+test("CHANGE THE ADDRESS: BACK before an address already in the list opens is the app's, the address step comes back without the band, and nothing opens", async ({
+	page
+}) => {
+	await pauseClock(page);
+	await stubServers(page, three);
+	await open9Paused(page, `${page9}#lost=${encodeURIComponent(HOME)}`);
+	await page.locator('#change').click();
+	await expect(page.locator('#address-label')).toHaveText(
+		"01 — LIVING ROOM'S NEW ADDRESS · ON ITS SCREEN, UNDER THE CODE"
+	);
+	await typeAndNext(page, '61');
+	await expectOpening(page);
+
+	// No step of the page's own: the app takes a history step, or toasts, and
+	// this document runs on, so the screen is put back as it was before NEXT.
+	expect(await pressBack(page)).toBe(false);
+	await expectAddressBack(page, '61');
+	await expectNoOpening(page);
+	await page.clock.runFor(1500);
+	expect(await openedBy(page)).toEqual([]);
+	await expectAddressBack(page, '61');
+	await expectNoOpening(page);
+
+	// NEXT again is a new press, and its opening comes.
+	await page.keyboard.press('Enter');
+	await expectOpening(page);
+	await page.clock.runFor(1500);
+	expect(await openedBy(page)).toEqual([STUDIO]);
+});
+
+test('ADD A SERVER: NEXT pressed again on an address already in the list opens it once, a moment after the last press', async ({
+	page
+}) => {
+	await pauseClock(page);
+	await stubServers(page, three);
+	await open9Paused(page, `${page9}#add`);
+	await typeAndNext(page, '61');
+	await expectOpening(page);
+	await page.clock.runFor(600);
+	await page.keyboard.press('Enter');
+	await expectOpening(page);
+	// 1.3 s after the first press, 0.7 s after the second.
+	await page.clock.runFor(700);
+	expect(await openedBy(page)).toEqual([]);
+	await page.clock.runFor(600);
+	expect(await openedBy(page)).toEqual([STUDIO]);
+	await page.clock.runFor(1500);
+	expect(await openedBy(page)).toEqual([STUDIO]);
+});
+
+test('ADD A SERVER: NEXT for a new address while an address already in the list waits to open checks the new one, and the other never opens', async ({
+	page
+}) => {
+	await pauseClock(page);
+	await stubServers(page, three, { [TYPED]: { ok: true, hold: true } });
+	await open9Paused(page, `${page9}#add`);
+	await typeAndNext(page, '61');
+	await expectOpening(page);
+	await page.locator('#last').fill('45');
+	await page.locator('#next').focus();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('#checking')).toHaveText('CHECKING 192.168.1.45:42143…');
+	await expectNoOpening(page);
+	await page.clock.runFor(1500);
+	expect(await openedBy(page)).toEqual([]);
+	expect(await page.evaluate(() => window.__servers!.probes)).toEqual([TYPED]);
+	await expect(page.locator('#checking')).toHaveText('CHECKING 192.168.1.45:42143…');
+});
+
+test('ADD A SERVER: TYPE THE WHOLE ADDRESS while an address already in the list waits to open empties the field, and the other never opens', async ({
+	page
+}) => {
+	await pauseClock(page);
+	await stubServers(page, three);
+	await open9Paused(page, `${page9}#add`);
+	await typeAndNext(page, '61');
+	await expectOpening(page);
+	await page.keyboard.press('ArrowDown');
+	await expect(page.locator('#whole-toggle')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('#last')).toHaveValue('');
+	await expectNoOpening(page);
+	await page.clock.runFor(1500);
+	expect(await openedBy(page)).toEqual([]);
+});
+
+test('a link arriving while an address already in the list waits to open asks its question, and the other never opens', async ({
+	page
+}) => {
+	await pauseClock(page);
+	await stubServers(page, three);
+	await open9Paused(page, `${page9}#add`);
+	await typeAndNext(page, '61');
+	await expectOpening(page);
+
+	// A second launch reaches the open document as a hash change.
+	await page.evaluate((at) => {
+		location.hash = `#ask=${encodeURIComponent(at)}`;
+	}, LINKED);
+	await expect(page.locator('html[data-routed]')).toHaveCount(0);
+	await page.clock.runFor(100);
+	await expect(page.locator('html[data-routed]')).toHaveCount(1);
+	const question = 'THIS ADDRESS CAME FROM A LINK · NOTHING IS SAVED UNTIL YOU PRESS CONNECT';
+	await expect(page.locator('#already')).toHaveText(question);
+	await expect(page.locator('#next')).toHaveText('CONNECT →');
+	await page.clock.runFor(1500);
+	expect(await openedBy(page)).toEqual([]);
+	await expect(page.locator('#already')).toHaveText(question);
+	await expect(page.locator('#address')).toHaveClass(/with-band/);
+	await expect(page.locator('#next')).toHaveText('CONNECT →');
+});
+
+for (const ok of [true, false])
+	test(`ADD A SERVER: an address already in the list pressed while another is checking drops that one, whose late ${ok ? 'answer' : 'failure'} pairs nothing`, async ({
+		page
+	}) => {
+		await pauseClock(page);
+		await stubServers(page, three, { [TYPED]: { ok, hold: true } });
+		const navigations = await holdPairing(page, TYPED);
+		await open9Paused(page, `${page9}#add`);
+		await typeAndNext(page, '45');
+		await expect(page.locator('#next')).toBeDisabled();
+		// Enter in the field submits its form, which a disabled NEXT does not
+		// stop: a phone's keyboard, or a TV's pad on the field.
+		await page.locator('#last').fill('61');
+		await page.locator('#last').press('Enter');
+		await expectOpening(page);
+		await expect(page.locator('#checking')).toHaveText('');
+		await expect(page.locator('#next')).toBeEnabled();
+
+		await answerHeld(page, TYPED, ok);
+		await expect(page.locator('#already')).toHaveText('ALREADY IN SERVERS AS STUDIO · OPENING');
+		await expect(page.locator('#retry')).toBeHidden();
+		await page.clock.runFor(1500);
+		expect(await page.evaluate(() => window.__servers!.remembered)).toEqual([]);
+		expect(navigations).toEqual([]);
+		expect(await openedBy(page)).toEqual([STUDIO]);
+	});
 
 // ---- #lost= is a fragment too ----------------------------------------------
 

@@ -94,7 +94,7 @@ test('a candidate opens the comparison, and BACK climbs before it leaves', async
 	expect(await page.evaluate(() => window.tsundokuBack!())).toBe(false);
 });
 
-test('at the top of MOVE, with ← in full view in its bar, BACK leaves at once', async ({
+test('at the top of MOVE, with ← in full view in its bar, BACK is left to the app at once', async ({
 	page
 }) => {
 	await openMove(page);
