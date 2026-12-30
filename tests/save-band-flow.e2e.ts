@@ -1,5 +1,5 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,10 +29,11 @@ import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
  * /highlights needs highlights, and the shared seed has none, so this file
  * seeds the seed into a database of its own, adds a quote and a clip, and
  * serves the same build on a port the OS gives it (highlights-flow's
- * arrangement); it writes nothing to the shared database, and nothing to its
- * own. /links' THE SAME WORK FOR THESE? comes only after a Ranobe LINK, which
- * writes, and needs a token and candidates, so its case has a world of its
- * own (`siblingsWorld`). It runs once, in tablet-portrait (a
+ * arrangement); it writes nothing to the shared database, and leaves nothing
+ * in its own (the import preview's case removes the preview its upload
+ * records). /links' THE SAME WORK FOR THESE? comes only after a Ranobe LINK,
+ * which writes, and needs a token and candidates, so its case has a world of
+ * its own (`siblingsWorld`). It runs once, in tablet-portrait (a
  * `*-flow.e2e.ts`), with a phone's width and the desktop's two panes as
  * describes of their own.
  */
@@ -949,6 +950,45 @@ async function carryTo(page: Page, path: string, at: RegExp) {
 	await expect(band(page)).toHaveCount(1);
 }
 
+/**
+ * The import previews named `name` in this worker's world. The preview
+ * server holds the database open, hence the busy timeout.
+ */
+function previewsNamed(name: string): { id: number; stored: string }[] {
+	const db = new Database(dbPath);
+	try {
+		db.pragma('busy_timeout = 5000');
+		return db
+			.prepare(`SELECT id, stored FROM imports WHERE file_name = ? ORDER BY id`)
+			.all(name) as { id: number; stored: string }[];
+	} finally {
+		db.close();
+	}
+}
+
+/**
+ * Removes the previews named `name` from this worker's world, each row and
+ * the upload its `stored` names (no route deletes a preview, and only a day
+ * clears one), and answers the paths it removed.
+ */
+function removePreviewsNamed(name: string): string[] {
+	const db = new Database(dbPath);
+	try {
+		db.pragma('busy_timeout = 5000');
+		const rows = db.prepare(`SELECT id, stored FROM imports WHERE file_name = ?`).all(name) as {
+			id: number;
+			stored: string;
+		}[];
+		for (const r of rows) {
+			if (r.stored) rmSync(r.stored, { force: true });
+			db.prepare(`DELETE FROM imports WHERE id = ?`).run(r.id);
+		}
+		return rows.map((r) => r.stored).filter(Boolean);
+	} finally {
+		db.close();
+	}
+}
+
 function footerCases() {
 	test('/words: SEND’s bar sits on the band, and its last row clears it at the end', async ({
 		page
@@ -1021,17 +1061,46 @@ function footerCases() {
 	test('a backup’s preview: IMPORT’s bar sits on the band, and the preview clears it', async ({
 		page
 	}) => {
-		const file = join(scratch, 'app.mihon_2026-11-04_09-00.tachibk');
+		const name = 'app.mihon_2026-11-04_09-00.tachibk';
+		const file = join(scratch, name);
+		expect(previewsNamed(name), 'no preview of this name before the upload').toEqual([]);
 		writeFileSync(file, gzipSync(backup(), { level: 0 }));
-		await carryTo(page, '/import', /\/import$/);
-		await page.getByLabel('The backup file').setInputFiles(file);
-		await page.waitForURL(/\/import\/\d+$/);
-		await expect(band(page)).toHaveCount(1);
-		const last = await footerOnStack(page, page.locator('form.confirm'), false);
-		// IMPORT writes the library: trial. CANCEL beside it writes nothing.
-		await expect(last).toHaveText(/^IMPORT \d+ SERIES →$/);
-		await last.click({ trial: true, timeout: 5_000 });
-		await lowerBand(page);
+		let stored: string[] = [];
+		let cleanup: unknown = null;
+		try {
+			await carryTo(page, '/import', /\/import$/);
+			await page.getByLabel('The backup file').setInputFiles(file);
+			await page.waitForURL(/\/import\/\d+$/);
+			await expect(band(page)).toHaveCount(1);
+			const last = await footerOnStack(page, page.locator('form.confirm'), false);
+			// IMPORT writes the library: trial. CANCEL beside it writes nothing.
+			await expect(last).toHaveText(/^IMPORT \d+ SERIES →$/);
+			await last.click({ trial: true, timeout: 5_000 });
+			await lowerBand(page);
+			// CANCEL is a plain link that discards nothing: it takes the page off
+			// the preview before the case removes what the upload recorded.
+			await page.locator('form.confirm').getByRole('link', { name: 'CANCEL' }).click();
+			await page.waitForURL(/\/import$/);
+			const rows = previewsNamed(name);
+			expect(rows, 'the upload recorded one preview').toHaveLength(1);
+			stored = rows.map((r) => r.stored);
+			expect(stored[0], 'its upload kept under this world').toContain(scratch);
+			expect(existsSync(stored[0]), 'its upload is on disk').toBe(true);
+		} finally {
+			// A red mid-case can leave a row too (the upload records it before the
+			// URL changes), so this runs whatever happened; its own failure is
+			// thrown below, so it never hides a red of the case's own steps.
+			try {
+				stored = [...stored, ...removePreviewsNamed(name)];
+				rmSync(file, { force: true });
+			} catch (e) {
+				cleanup = e;
+			}
+		}
+		if (cleanup) throw cleanup;
+		expect(previewsNamed(name), 'no preview of this name left').toEqual([]);
+		for (const path of stored) expect(existsSync(path), `${path} removed`).toBe(false);
+		expect(existsSync(file), 'the backup written for the case removed').toBe(false);
 	});
 
 	test('/links: the actions sit on the band and the tools on them, and the candidates clear both', async ({
