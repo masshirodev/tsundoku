@@ -74,10 +74,15 @@ Always spelled `yarn run`: Yarn 1's builtin `check` shadows the script and exits
 
 The hooks: `pre-commit` runs lint-staged. `pre-push` runs the hook-arming
 check, `check`, `lint` and the unit specs the push reaches (`--changed` against
-the upstream), and `tests/e2e-table.spec.ts` by name when the push adds, removes
-or renames an e2e file or touches this one: the spec reads both at run time, so
-`--changed` never reaches it. The e2e suite stays manual because it builds the
-app.
+the upstream), and `tests/e2e-table.spec.ts` by name when the push changes any
+e2e file in any way, `playwright.config.ts`, `tests/helpers/hydrated.ts` or this
+file. The spec reads all four at run time (each e2e file's imports for the
+fixtures' count, Playwright's own list for the projects and the titles a skip
+expression names, `hydrated.ts`' comment, and this file), so `--changed` never
+reaches it for them; an edit counts, since one that switches a file's `test`
+import or renames a test changes what it reads. That costs the spec's 35 s on
+every push touching one of them. The e2e suite stays manual because it builds
+the app.
 
 CI (`.github/workflows/ci.yml`) runs on a push to main and on every pull
 request: `check`, `lint` and the whole unit suite (with ffmpeg and chromaprint
