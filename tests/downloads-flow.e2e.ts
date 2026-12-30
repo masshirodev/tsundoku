@@ -2,11 +2,13 @@ import Database from 'better-sqlite3';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer as createNet, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { startPreview } from './highlights-preview';
 import { revealOn } from './helpers/reveal';
 
 /**
@@ -24,9 +26,13 @@ import { revealOn } from './helpers/reveal';
  * spec's (engine-worker-db.spec.ts).
  */
 
-const PORT = Number(process.env.PLAYWRIGHT_DOWNLOADS_PORT ?? 4192);
-const FAKE = Number(process.env.PLAYWRIGHT_DOWNLOADS_ENGINE_PORT ?? 4199);
-const BASE = `http://localhost:${PORT}`;
+/**
+ * Where this copy's preview answers, filled in by `beforeAll`. Both the
+ * preview's port and the fake engine's come from the OS, whatever a run sets:
+ * under `--repeat-each` each copy is a worker of its own, and two copies on
+ * fixed ports collide (EADDRINUSE, or one copy's cases on the other's server).
+ */
+const world = { base: '' };
 const dbPath = join(tmpdir(), `tsundoku-e2e-downloads-${process.pid}.sqlite`);
 const library = mkdtempSync(join(tmpdir(), 'tsundoku-e2e-downloads-library-'));
 let server: ChildProcess | null = null;
@@ -69,7 +75,8 @@ const chapters = (url: string, n: number) =>
 		chapter_number: -1
 	}));
 
-function startFake(): Promise<void> {
+/** Starts the fake on a port the OS gives, and answers that port. */
+function startFake(): Promise<number> {
 	fake = createServer((req, res) => {
 		if (down) return req.socket.destroy();
 		let raw = '';
@@ -124,7 +131,9 @@ function startFake(): Promise<void> {
 			res.writeHead(404).end('{}');
 		});
 	});
-	return new Promise((r) => fake!.listen(FAKE, '127.0.0.1', () => r()));
+	return new Promise((r) =>
+		fake!.listen(0, '127.0.0.1', () => r((fake!.address() as AddressInfo).port))
+	);
 }
 
 /**
@@ -254,8 +263,19 @@ function queued(): Map<number, string> {
 	}
 }
 
+const freePort = () =>
+	new Promise<number>((ok, no) => {
+		const probe = createNet();
+		probe.once('error', no);
+		probe.listen(0, '127.0.0.1', () => {
+			const { port } = probe.address() as AddressInfo;
+			probe.close(() => ok(port));
+		});
+	});
+
 test.describe.configure({ mode: 'serial' });
-test.use({ baseURL: BASE });
+// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
+test.use({ baseURL: async ({}, use) => use(world.base) });
 
 test.beforeAll(async () => {
 	// This hook seeds a database and spawns a preview, then polls up to 60 s
@@ -266,30 +286,36 @@ test.beforeAll(async () => {
 	// `test.setTimeout` sets the hook's own budget (Playwright's test.d.ts).
 	test.setTimeout(120_000);
 	seed();
-	await startFake();
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			ENGINE_URL: `http://127.0.0.1:${FAKE}`,
-			ENGINE_TOKEN: 'e2e-engine-token',
-			ENGINE_STORE: library,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: library,
-			COVER_DIR: join(library, 'covers'),
-			BACKUP_DIR: join(tmpdir(), 'tsundoku-e2e-backups')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the downloads preview never answered');
+	const engine = await startFake();
+	const port = await freePort();
+	world.base = `http://localhost:${port}`;
+	// startPreview, not a bare poll: with a port the OS handed out, something
+	// else may already answer there, and a poll that takes any answer would run
+	// the cases on that server; it also fails as soon as the preview exits.
+	server = await startPreview(
+		() =>
+			spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+				env: {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					ENGINE_URL: `http://127.0.0.1:${engine}`,
+					ENGINE_TOKEN: 'e2e-engine-token',
+					ENGINE_STORE: library,
+					TSUNDOKU_ANILIST: 'off',
+					LIBRARY_ROOT: library,
+					COVER_DIR: join(library, 'covers'),
+					// The copy's own data folder and backups, never the default
+					// home (the live app's ~/.local/share/tsundoku on a box that
+					// runs one) nor a fixed name another copy or file shares.
+					TSUNDOKU_HOME: join(library, 'home'),
+					BACKUP_DIR: join(library, 'backups')
+				},
+				stdio: 'ignore'
+			}),
+		world.base,
+		'the downloads preview'
+	);
 });
 
 test.afterAll(() => {
@@ -443,7 +469,7 @@ test('reveal on counts and names the hidden series (state 12)', async ({ page })
 test('NEXT 10 works without script, as a form post', async ({ browser }) => {
 	const ctx = await browser.newContext({
 		javaScriptEnabled: false,
-		baseURL: BASE,
+		baseURL: world.base,
 		storageState: test.info().project.use.storageState
 	});
 	const page = await ctx.newPage();
@@ -463,7 +489,7 @@ test('searching the sources works without script: the server waits for every sou
 }) => {
 	const ctx = await browser.newContext({
 		javaScriptEnabled: false,
-		baseURL: BASE,
+		baseURL: world.base,
 		storageState: test.info().project.use.storageState
 	});
 	const page = await ctx.newPage();
@@ -988,7 +1014,7 @@ test('an opened group says NO ROOM · WAITS FOR a size, shorter on a phone, and 
 			[600, 'pt-BR', 'SEM ESPAÇO · AGUARDA 1,2 GB', 'SEM ESPAÇO · 1,2 GB'],
 			[360, 'pt-BR', 'SEM ESPAÇO · 1,2 GB', 'SEM ESPAÇO · AGUARDA 1,2 GB']
 		] as const) {
-			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: BASE }]);
+			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: world.base }]);
 			await page.setViewportSize({ width, height: 900 });
 			await page.goto(`/downloads?open=${show}`);
 			const group = queueGroups(page).filter({ hasText: 'Tidewait Show' });
@@ -1028,7 +1054,7 @@ test('an opened group says NO ROOM · WAITS FOR a size, shorter on a phone, and 
 		await expect(failed.locator('.f-m')).toHaveText(
 			'FALHOU · AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET · 1 TENTATIVA'
 		);
-		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: BASE }]);
+		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: world.base }]);
 		await page.goto('/downloads');
 		await expect(failed.locator('.f-m')).toHaveText(
 			'FAILED · AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET · 1 TRY'
@@ -1088,7 +1114,7 @@ test('a server’s book kept offline is listed with nothing else queued, and NOT
 				VALUES (?, ?, 1, 'queued', 0, '', '', 0, ?)`
 			).run(book, shelf, Date.now() + 3_600_000);
 		})();
-		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: BASE }]);
+		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: world.base }]);
 		await page.goto('/downloads');
 		const kept = page.locator('.groups.kept > .group');
 		await expect(kept).toHaveCount(1);
