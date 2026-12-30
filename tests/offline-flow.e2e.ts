@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
+import { sampleEpub } from '../src/lib/server/pages/sample-epub';
+import { Zip } from '../src/lib/epub/unzip';
+import { zip } from '../src/lib/server/zip-write';
 import { startPreview } from './highlights-preview';
 import { expect, readerReady, test } from './helpers/hydrated';
 import { revealOn } from './helpers/reveal';
@@ -15,7 +18,10 @@ import { revealOn } from './helpers/reveal';
  * owns Drawing: Saikyou Mangaka (paged R→L, with chapters ahead) and its reading.
  * The case that hides Drawing does it on a seeded preview of its own, so
  * nothing on the shared database is hidden by this file: `japanese-flow` and
- * others read Drawing there at the same time.
+ * others read Drawing there at the same time. The text reader's SCROLL
+ * crossings offline read Honzuki no Gekokujou on a seeded preview of their
+ * own too (`seededWorld`): every seeded novel is read by other files, and a
+ * crossing writes a finish and a place.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -148,18 +154,19 @@ test('↓ CACHE and REMOVE CACHE act on the selection, with counts', async ({ pa
 });
 
 /**
- * The hide case's own server: a fresh seed on a preview on an OS port, as
- * `continue-row.e2e.ts`' `ownWorld` does. On the shared database Drawing is
- * read by other flow files at the same moment, and a hidden Drawing is a
- * series screen that answers 404 and a tile that is not there for them.
+ * A describe's own server: a fresh seed on a preview on an OS port, as
+ * `continue-row.e2e.ts`' `ownWorld` does, so what its cases write (a hide, a
+ * finish, a place) reaches no other spec. The describe's `baseURL` is the
+ * world's. Made in `beforeAll`, not at load: `playwright test --list` loads
+ * this file too.
  */
-test.describe('hiding, on a seed of its own', () => {
-	const work = join(tmpdir(), `tsundoku-e2e-offline-hide-${process.pid}`);
+function seededWorld(name: string) {
+	const work = join(tmpdir(), `tsundoku-e2e-offline-${name}-${process.pid}`);
+	const world = { base: '' };
 	let server: ChildProcess | null = null;
-	let base = '';
 
 	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
-	test.use({ baseURL: async ({}, use) => use(base) });
+	test.use({ baseURL: async ({}, use) => use(world.base) });
 
 	test.beforeAll(async () => {
 		test.setTimeout(120_000);
@@ -171,7 +178,7 @@ test.describe('hiding, on a seed of its own', () => {
 				probe.close(() => resolve(port));
 			});
 		});
-		base = `http://localhost:${port}`;
+		world.base = `http://localhost:${port}`;
 		rmSync(work, { recursive: true, force: true });
 		mkdirSync(join(work, 'library'), { recursive: true });
 		const env = {
@@ -190,8 +197,8 @@ test.describe('hiding, on a seed of its own', () => {
 					env: { ...env, TSUNDOKU_TOKEN: E2E_TOKEN, TSUNDOKU_ANILIST: 'off' },
 					stdio: 'ignore'
 				}),
-			base,
-			'the hide case’s preview'
+			world.base,
+			`the ${name} world’s preview`
 		);
 	});
 
@@ -201,11 +208,22 @@ test.describe('hiding, on a seed of its own', () => {
 		rmSync(work, { recursive: true, force: true });
 	});
 
+	return world;
+}
+
+/**
+ * The hide case's own server (`seededWorld`). On the shared database Drawing
+ * is read by other flow files at the same moment, and a hidden Drawing is a
+ * series screen that answers 404 and a tile that is not there for them.
+ */
+test.describe('hiding, on a seed of its own', () => {
+	const world = seededWorld('hide');
+
 	test('hiding a series takes what the tablet kept of it off the tablet', async ({ page }) => {
 		// 90 s for the worker, then two chapters and the sweep.
 		test.setTimeout(180_000);
 		const series = await seriesUrl(page);
-		expect(new URL(series).origin).toBe(base);
+		expect(new URL(series).origin).toBe(world.base);
 		const id = Number(series.match(/\/series\/(\d+)/)![1]);
 		const origin = new URL(series).origin;
 		await controlled(page);
@@ -774,5 +792,408 @@ test('a kept screen whose files no cache holds is never the answer, and an updat
 	await page.evaluate(async () => {
 		await caches.delete('tsundoku-shell-older-kept');
 		await (await caches.open('tsundoku-screens')).delete('/kept-under-an-older-build');
+	});
+});
+
+/**
+ * The text reader in SCROLL, offline, in a book whose whole download never
+ * arrived (doc/TEXT-READER.md, "Failure"). A novel is kept whole, as its
+ * EPUB; until that has arrived the reader reads it member by member, keeping
+ * each member it got in memory for the session (`RemoteZip`). So the chapter
+ * after the open one reads offline, its members already asked, and the one
+ * after that does not. The book is served here from one made from the
+ * seed's, as text-reader-flow's `serveBook` does, and its whole download is
+ * held: aborted, counted, and never kept.
+ */
+test.describe('SCROLL offline, a book whose whole download never arrived', () => {
+	seededWorld('scroll');
+	// `page.route` sees no request the service worker answers, and nothing
+	// here needs the worker: the members live in the page.
+	test.use({ serviceWorkers: 'block' });
+
+	const NOVEL = 'Honzuki no Gekokujou';
+	const NOT_ON_TABLET = 'THIS CHAPTER IS NOT ON THE TABLET';
+
+	/** The seed's book of 33 chapters, made as the server makes it; with [oneLine], that chapter is its heading alone. */
+	async function madeBook(oneLine?: number): Promise<Buffer> {
+		const label = (i: number) => `Vol. ${i}`;
+		const base = new Zip(
+			new Uint8Array(
+				sampleEpub({
+					title: NOVEL,
+					hue: 0,
+					chapters: Array.from({ length: 33 }, (_, i) => label(i + 1))
+				})
+			)
+		);
+		const files: { name: string; data: Buffer | string; deflate?: boolean }[] = [];
+		for (const name of base.names) {
+			const bytes = Buffer.from(await base.bytesOf(name));
+			const one = oneLine !== undefined && name === `OEBPS/ch${oneLine}.xhtml`;
+			if (one) expect(bytes.toString()).toContain(`<h1>${label(oneLine)}</h1>`);
+			files.push({
+				name,
+				data: one
+					? bytes
+							.toString()
+							.replace(/<body>[\s\S]*<\/body>/, `<body>\n<h1>${label(oneLine)}</h1>\n</body>`)
+					: bytes,
+				deflate: name !== 'mimetype'
+			});
+		}
+		return zip(files);
+	}
+
+	/**
+	 * Answer the reader's asks file by file from [epub], and hold its whole
+	 * download (`/api/series/<id>/epub?v=…`) by aborting it. Counts the aborts,
+	 * and every ask for a member, with the ones that failed and the ones
+	 * answered. `offline()` takes the context offline, and from then on a member
+	 * is refused as `fetch` is offline: `setOffline` stops nothing a route
+	 * answers (measured: the next chapter's member was answered from here after
+	 * it). `online()` brings both back.
+	 */
+	async function serveHeld(page: Page, epub: Buffer) {
+		const book = new Zip(new Uint8Array(epub));
+		const files = await Promise.all(
+			book.names.map(async (name) => ({ name, size: (await book.bytesOf(name)).length }))
+		);
+		let out = false;
+		const held = new Map<string, Promise<void>>();
+		const seen = {
+			whole: 0,
+			asked: [] as string[],
+			failed: [] as string[],
+			answered: [] as string[],
+			offline: async () => {
+				out = true;
+				await page.context().setOffline(true);
+			},
+			online: async () => {
+				out = false;
+				await page.context().setOffline(false);
+			},
+			/** Hold every ask for member [name] until the returned call, which fails them. */
+			hold: (name: string) => {
+				let release = () => {};
+				held.set(name, new Promise<void>((r) => (release = r)));
+				return release;
+			}
+		};
+		await page.route('**/api/series/*/epub/files?*', (r) => r.fulfill({ json: { files } }));
+		await page.route(
+			(u) => /^\/api\/series\/\d+\/epub$/.test(u.pathname),
+			(r) => {
+				seen.whole++;
+				return r.abort();
+			}
+		);
+		await page.route('**/api/series/*/epub/file?*', async (r) => {
+			const name = new URL(r.request().url()).searchParams.get('p') ?? '';
+			if (out) return r.abort('internetdisconnected');
+			const hold = held.get(name);
+			if (hold) return hold.then(() => r.abort('failed'));
+			if (!book.has(name)) return r.fulfill({ status: 404, body: 'not found' });
+			await r.fulfill({ body: Buffer.from(await book.bytesOf(name)) });
+		});
+		const member = (url: string) =>
+			/\/epub\/file\?/.test(url) ? (new URL(url).searchParams.get('p') ?? '') : null;
+		page.on('request', (q) => {
+			const name = member(q.url());
+			if (name) seen.asked.push(name);
+		});
+		page.on('requestfailed', (q) => {
+			const name = member(q.url());
+			if (name) seen.failed.push(name);
+		});
+		page.on('requestfinished', async (q) => {
+			const name = member(q.url());
+			if (name && (await q.response())?.ok()) seen.answered.push(name);
+		});
+		return seen;
+	}
+
+	/** The top margin: always the controls, never a word. */
+	const middle = async (page: Page) => {
+		const v = page.viewportSize()!;
+		await page.mouse.click(v.width / 2, 30);
+	};
+
+	/** The novel opened, in SCROLL, at [label] from CONTENTS, with the chapter after it standing under END. */
+	async function openInScroll(page: Page, label: string, next: string) {
+		await openScroll(page);
+		await fromContents(page, label);
+		await expect(page.locator('.blocks.next > *').first()).toHaveText(next);
+	}
+
+	/** The novel opened where the series screen opens it, then switched to SCROLL. */
+	async function openScroll(page: Page) {
+		await page.goto('/');
+		await page.locator('.grid .tile', { hasText: NOVEL }).click();
+		await page.waitForURL(/\/series\//);
+		await page
+			.getByRole('link', { name: /READ AGAIN|CONTINUE|START/ })
+			.first()
+			.click();
+		await page.waitForURL(/\/read\//);
+		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15000 });
+		await middle(page);
+		await page.getByRole('button', { name: /^PAGED · / }).click();
+		await page.getByRole('radio', { name: 'SCROLL' }).click();
+		await page.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.text-reader')).toHaveClass(/scroll/);
+	}
+
+	/** Chapter [label] opened from CONTENTS, at its start, as a reader does. */
+	async function fromContents(page: Page, label: string) {
+		await middle(page);
+		await page.getByRole('button', { name: 'CONTENTS' }).click();
+		const sheet = page.locator('.contents');
+		await expect(sheet.getByText('CONTENTS', { exact: true })).toBeVisible();
+		const earlier = sheet.getByRole('button', { name: /↑ 1 – / });
+		if (await earlier.count()) await earlier.click();
+		await sheet
+			.locator('.entry-btn')
+			.filter({ has: page.locator('.t').getByText(label, { exact: true }) })
+			.click();
+		await expect(sheet).toHaveCount(0);
+		await expect(page.locator('.blocks:not(.next) > *').first()).toHaveText(label);
+	}
+
+	/**
+	 * The next chapter's first block a few px short of the middle, then one
+	 * small scroll over it, which is the reader's own crossing (text-reader-flow's
+	 * `crossOnce`). Where that block stood before and after, and the heading
+	 * the chapter shown starts with then.
+	 */
+	async function crossOnce(page: Page, short = 5) {
+		return page.locator('.page').evaluate(async (n, short) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			const mid = n.clientHeight / 2;
+			const first = n.querySelector<HTMLElement>('.blocks.next > *')!;
+			const was = n.querySelector<HTMLElement>('.blocks:not(.next) > *')!.textContent;
+			n.scrollTop += first.getBoundingClientRect().top - (mid + short);
+			await frame();
+			await frame();
+			const firstBefore = first.getBoundingClientRect().top;
+			n.scrollTop += 10;
+			const head = () => n.querySelector<HTMLElement>('.blocks:not(.next) > *');
+			for (let i = 0; i < 240 && head()?.textContent === was; i++) await frame();
+			await frame();
+			await frame();
+			return {
+				firstBefore,
+				firstAfter: head()!.getBoundingClientRect().top,
+				heading: head()!.textContent ?? ''
+			};
+		}, short);
+	}
+
+	/** What stands under END: the chapter it names, what `.blocks.next` holds, and the next start band. */
+	const underEnd = (page: Page) =>
+		page.locator('.page').evaluate((n) => {
+			const next = n.querySelector<HTMLElement>('.blocks.next');
+			return {
+				names: n.querySelector('.flow > .sband .nx .t')?.textContent ?? null,
+				blocks: next?.children.length ?? null,
+				first: next?.firstElementChild?.textContent?.slice(0, 40) ?? null,
+				startBand: n.querySelectorAll('.flow > .sband + .cstart').length,
+				height: Math.round(next?.getBoundingClientRect().height ?? -1)
+			};
+		});
+
+	/** On to the bottom of the page, the reader's own way, and what the reader shows then. */
+	const scrollToBottom = (page: Page) =>
+		page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			for (let i = 0; i < 20; i++) {
+				n.scrollTop = n.scrollHeight;
+				await frame();
+			}
+			// A crossing waits on nothing but the chapter's read: a second or so.
+			for (let i = 0; i < 60; i++) await frame();
+			return {
+				heading: n.querySelector('.blocks:not(.next) > *')?.textContent ?? null,
+				atBottom: Math.abs(n.scrollTop + n.clientHeight - n.scrollHeight) <= 1
+			};
+		});
+
+	/** No EPUB of any series is in any cache on the device. */
+	const keptBooks = (page: Page) =>
+		page.evaluate(async () => {
+			const found: string[] = [];
+			for (const name of await caches.keys())
+				for (const req of await (await caches.open(name)).keys())
+					if (
+						/\/api\/series\/\d+\/epub(\?|$)/.test(
+							new URL(req.url).pathname + new URL(req.url).search
+						)
+					)
+						found.push(req.url);
+			return found;
+		});
+
+	const note = (type: string, value: unknown) =>
+		test.info().annotations.push({ type, description: JSON.stringify(value) });
+
+	test('crossed offline into a chapter whose next cannot be read, nothing stands under END, and no second crossing comes', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const held = await serveHeld(page, await madeBook());
+		await openInScroll(page, 'Vol. 2', 'Vol. 3');
+		const crossed = new URL(page.url()).pathname;
+
+		await held.offline();
+		const out = await crossOnce(page);
+		expect(out.heading).toBe('Vol. 3');
+		note('crossing', out);
+		await expect.poll(() => new URL(page.url()).pathname).not.toBe(crossed);
+		const into = new URL(page.url()).pathname;
+		// The chapter after it was asked for, offline, and the ask failed.
+		await expect
+			.poll(() => held.failed.filter((n) => n === 'OEBPS/ch4.xhtml').length)
+			.toBeGreaterThan(0);
+		// Nothing of the crossed chapter is left under END once that ask has failed.
+		await expect.soft(page.locator('.blocks.next > *')).toHaveCount(0);
+		const under = await underEnd(page);
+		note('under END', under);
+		expect.soft(under).toMatchObject({ names: 'Vol. 4', blocks: 0, startBand: 0 });
+
+		const bottom = await scrollToBottom(page);
+		note('at the bottom', { ...bottom, url: new URL(page.url()).pathname });
+		expect(bottom.atBottom).toBe(true);
+		await expect(page.getByText(NOT_ON_TABLET)).toHaveCount(0);
+		expect(bottom.heading).toBe('Vol. 3');
+		expect(new URL(page.url()).pathname).toBe(into);
+
+		// The whole book was held all along, and is kept nowhere on the device.
+		expect(held.whole).toBeGreaterThan(0);
+		expect(await keptBooks(page)).toEqual([]);
+		note('asks', { whole: held.whole, failed: held.failed });
+	});
+
+	test('crossed offline into a chapter whose next cannot be read, the bottom of the page asks for it again once back online, and the crossing into it comes', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const held = await serveHeld(page, await madeBook());
+		await openInScroll(page, 'Vol. 2', 'Vol. 3');
+
+		await held.offline();
+		const out = await crossOnce(page);
+		expect(out.heading).toBe('Vol. 3');
+		await expect
+			.poll(() => held.failed.filter((n) => n === 'OEBPS/ch4.xhtml').length)
+			.toBeGreaterThan(0);
+		await expect(page.locator('.blocks.next > *')).toHaveCount(0);
+		const into = new URL(page.url()).pathname;
+
+		await held.online();
+		// Down to the bottom once, and left there: a scroll on would cross into
+		// the chapter as soon as it stands under END.
+		await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			n.scrollTop = n.scrollHeight;
+			for (let i = 0; i < 3; i++) await frame();
+		});
+		await expect
+			.poll(() => held.answered.filter((n) => n === 'OEBPS/ch4.xhtml').length)
+			.toBeGreaterThan(0);
+		await expect(page.locator('.blocks.next > *').first()).toHaveText('Vol. 4');
+		const under = await underEnd(page);
+		// Its start on the screen, under the middle: what came is in view, and
+		// it is crossed into by reading on, not at once with its line above the top.
+		const start = await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			for (let i = 0; i < 10; i++) await frame();
+			const first = n.querySelector<HTMLElement>('.blocks.next > *');
+			return {
+				top: Math.round((first?.getBoundingClientRect().top ?? -1) - n.getBoundingClientRect().top),
+				client: n.clientHeight,
+				heading: n.querySelector('.blocks:not(.next) > *')?.textContent ?? null
+			};
+		});
+		note('under END, back online at the bottom', { ...under, ...start });
+		expect(under).toMatchObject({ names: 'Vol. 4', startBand: 1, first: 'Vol. 4' });
+		expect(start.heading).toBe('Vol. 3');
+		expect(start.top).toBeGreaterThan(start.client / 2);
+		expect(start.top).toBeLessThan(start.client);
+		expect(new URL(page.url()).pathname).toBe(into);
+
+		const on = await crossOnce(page);
+		note('the crossing into it', on);
+		expect(on.heading).toBe('Vol. 4');
+		await expect.poll(() => new URL(page.url()).pathname).not.toBe(into);
+		await expect(page.getByText(NOT_ON_TABLET)).toHaveCount(0);
+		note('asks', { failed: held.failed, answered: held.answered.filter((n) => /ch4/.test(n)) });
+	});
+
+	test('crossed offline into a one-line chapter whose next cannot be read, its line stays where the crossing put it', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		// Taller than the project's screen: under a line crossed at the middle of
+		// 1800 px stands more than END and the margin, so a page that ends at END
+		// would clamp the scroll and drop the line (text-reader-flow's room case).
+		await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+		const held = await serveHeld(page, await madeBook(3));
+		await openInScroll(page, 'Vol. 2', 'Vol. 3');
+
+		await held.offline();
+		const out = await crossOnce(page);
+		expect(out.heading).toBe('Vol. 3');
+		note('crossing', out);
+		expect(Math.abs(out.firstAfter - (out.firstBefore - 10))).toBeLessThanOrEqual(3);
+		await expect
+			.poll(() => held.failed.filter((n) => n === 'OEBPS/ch4.xhtml').length)
+			.toBeGreaterThan(0);
+		await expect.soft(page.locator('.blocks.next > *')).toHaveCount(0);
+		// Once the next chapter's ask has failed: where the line is now, a few frames on.
+		const line = await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			for (let i = 0; i < 10; i++) await frame();
+			return n.querySelector<HTMLElement>('.blocks:not(.next) > *')!.getBoundingClientRect().top;
+		});
+		const under = await underEnd(page);
+		note('after the failed ask', { line, ...under });
+		expect.soft(under).toMatchObject({ names: 'Vol. 4', blocks: 0, startBand: 0 });
+		expect(Math.abs(line - out.firstAfter)).toBeLessThanOrEqual(3);
+
+		const bottom = await scrollToBottom(page);
+		note('at the bottom', bottom);
+		await expect(page.getByText(NOT_ON_TABLET)).toHaveCount(0);
+		expect(bottom.heading).toBe('Vol. 3');
+		expect(held.whole).toBeGreaterThan(0);
+	});
+
+	test('a chapter left before its next one came, whose ask then fails, leaves the next of the chapter opened since', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const held = await serveHeld(page, await madeBook());
+		// Online: a member the workstation fails is the same road as one offline.
+		const release = held.hold('OEBPS/ch3.xhtml');
+		await openScroll(page);
+		await fromContents(page, 'Vol. 2');
+		await expect.poll(() => held.asked.includes('OEBPS/ch3.xhtml')).toBe(true);
+		// Gone on before Vol. 2's next came: Vol. 5 opens, and Vol. 6 under it.
+		await fromContents(page, 'Vol. 5');
+		await expect(page.locator('.blocks.next > *').first()).toHaveText('Vol. 6');
+		release();
+		await expect.poll(() => held.failed.includes('OEBPS/ch3.xhtml')).toBe(true);
+		// Vol. 2's ask failing says nothing of Vol. 5's next: it stays, frame after frame.
+		const kept = await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			const seen: number[] = [];
+			for (let i = 0; i < 30; i++) {
+				seen.push(n.querySelectorAll('.blocks.next > *').length);
+				await frame();
+			}
+			return { least: Math.min(...seen), first: n.querySelector('.blocks.next > *')?.textContent };
+		});
+		note('after the failed ask', kept);
+		expect(kept.least).toBeGreaterThan(0);
+		expect(kept.first).toBe('Vol. 6');
 	});
 });
