@@ -2,11 +2,13 @@
 
 Anime from Aniyomi's extensions, found, streamed, downloaded and watched
 inside tsundoku, as manga runs on Mihon's and novels on LNReader's
-([`DOWNLOADS.md`](DOWNLOADS.md), [`NOVELS.md`](NOVELS.md)). An anime is a
-series of its own kind, its episodes are entries, and an episode plays in
-tsundoku's own player, from a file on the workstation when there is one and
-streamed through tsundoku otherwise. Films and live-action shows share the
-player and the folders; they are described in
+([`DOWNLOADS.md`](DOWNLOADS.md), [`NOVELS.md`](NOVELS.md)). An Aniyomi
+backup opened on OPEN A FILE brings its library's anime in as these series,
+every episode NOT DOWNLOADED ([`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md)). An
+anime is a series of its own kind, its episodes are entries, and an episode
+plays in tsundoku's own player, from a file on the workstation when there is
+one and streamed through tsundoku otherwise. Films and live-action shows
+share the player and the folders; they are described in
 [`FILMS-SHOWS.md`](FILMS-SHOWS.md).
 
 ## Anime as a kind

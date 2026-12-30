@@ -69,8 +69,15 @@ The things a fresh machine would otherwise trip over, and how each is met:
 ## One data directory
 
 `TSUNDOKU_HOME` is the root every default derives from: `library/`,
-`covers/`, `trash/`, `engine/`, `ocr-scratch/`, and the database. Unset, it
-is the platform's place for app data:
+`covers/`, `trash/`, `engine/`, `ocr-scratch/`, `packs/`, `mokuro/`,
+`imports/`, `highlights/` and `cover-pictures/`; `repack/`, a downloaded
+file's track copies (each copy's folder goes with its copy, and the whole is
+emptied at the first copy after each start); `updates/`, the installers the
+in-app update downloads, a folder per version (each look for an update first
+removes every version not newer than the one running, and the last answer is
+kept beside the folder as `update-latest.json`); the release launcher's
+`logs/`; and the database.
+Unset, it is the platform's place for app data:
 
 | OS      | Default `TSUNDOKU_HOME`                          |
 | ------- | ------------------------------------------------ |

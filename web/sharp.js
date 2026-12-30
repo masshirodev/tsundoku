@@ -13,6 +13,10 @@
 //   sharp(input).stats()
 //     each channel's mean and deviation (src/lib/server/anime/pictures.ts)
 //   sharp(input).rotate().png().toBuffer({ resolveWithObject: true }), and
+//   for a spread, each page's sharp(input).rotate().metadata() first, and
+//   where the spread fits sharp(png).resize({ height }) of the shorter page,
+//   or where not sharp(input).rotate().resize({ width, height, fit: 'fill' }),
+//   each then .png().toBuffer({ resolveWithObject: true }), and
 //   sharp({ create }).composite([{ input, left, top }]).png().toBuffer(), and
 //   .resize({ width, height, fit: 'inside' }).webp({ quality }) after either
 //     a page's copy, one page or a spread (src/lib/server/highlights/pages.ts)
