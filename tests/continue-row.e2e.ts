@@ -1,20 +1,15 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { type Locator, type Page, type Request } from '@playwright/test';
-import { E2E_TOKEN } from '../playwright.config';
 import { markerPath } from '../src/lib/cache/policy';
 import { expect, hydrated, test } from './fixtures';
-import { startPreview } from './highlights-preview';
+import { ownWorld } from './helpers/own-world';
 
 /**
  * The library's CONTINUE row (doc/LIBRARY.md, "The CONTINUE row"):
  * ▶ centred by what is drawn rather than by a font's metrics, on every device
  * the row is drawn on, so a plain `*.e2e.ts` in the four device projects.
  * Read-only on the database the other projects share; a describe that needs the
- * row to hold still has a world of its own (`ownWorld`).
+ * row to hold still has a world of its own (`ownWorld`, from
+ * `tests/helpers/own-world.ts`).
  */
 
 /** The ink inside a cell, from its own pixels: what the eye gets, whatever drew it. */
@@ -306,68 +301,11 @@ test.describe('the band opens the entry, ▶ the reader', () => {
 });
 
 /**
- * The describe's own server: a fresh seed on a preview on an OS port, as the
- * frames do (`tests/works-library-frame.e2e.ts`). On the shared database the
- * row's series is Drawing's, and the flow files use it: they read more, and what
- * was read last is the first row. `only` is the one project to run in.
- */
-function ownWorld(name: string, only?: string) {
-	const work = join(tmpdir(), `tsundoku-e2e-continue-${name}-${process.pid}`);
-	let server: ChildProcess | null = null;
-	let base = '';
-
-	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
-	test.use({ baseURL: async ({}, use) => use(base) });
-
-	// eslint-disable-next-line no-empty-pattern -- as above
-	test.beforeAll(async ({}, info) => {
-		test.skip(!!only && info.project.name !== only, 'once');
-		test.setTimeout(120_000);
-		const port = await new Promise<number>((resolve, reject) => {
-			const probe = createServer();
-			probe.once('error', reject);
-			probe.listen(0, '127.0.0.1', () => {
-				const { port } = probe.address() as AddressInfo;
-				probe.close(() => resolve(port));
-			});
-		});
-		base = `http://localhost:${port}`;
-		rmSync(work, { recursive: true, force: true });
-		mkdirSync(join(work, 'library'), { recursive: true });
-		const env = {
-			...process.env,
-			DATABASE_PATH: join(work, 'library.sqlite'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			LIBRARY_ROOT: join(work, 'library')
-		};
-		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
-			env: { ...env, NODE_NO_WARNINGS: '1' },
-			stdio: 'pipe'
-		});
-		server = await startPreview(
-			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-					env: { ...env, TSUNDOKU_TOKEN: E2E_TOKEN, TSUNDOKU_ANILIST: 'off' },
-					stdio: 'ignore'
-				}),
-			base,
-			`the CONTINUE row's preview (${name})`
-		);
-	});
-
-	test.afterAll(() => {
-		server?.kill();
-		server = null;
-		rmSync(work, { recursive: true, force: true });
-	});
-}
-
-/**
  * A held press opens what a grid tile's hold opens.
  */
 test.describe('a held press on the row', () => {
 	const SERIES_READ = /\/api\/series\/\d+$/;
-	ownWorld('hold');
+	ownWorld('continue-hold');
 	/** The sheet of the row's series, named before the press that opens it. */
 	const sheetOf = async (page: Page) => {
 		const title = (await row(page).locator('.title').textContent())!.trim();
@@ -629,7 +567,7 @@ test.describe('a held press on the row', () => {
  * CONTINUE's four. So this too has a world of its own.
  */
 test.describe('a Work’s row', () => {
-	ownWorld('work', 'tablet-portrait');
+	ownWorld('continue-work', { only: 'tablet-portrait' });
 
 	test('takes no hold, so a held OK stays a press, and a tap still opens the Work', async ({
 		page

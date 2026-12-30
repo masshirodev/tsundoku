@@ -40,8 +40,10 @@ for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']) {
 // other repository's `playwright install` collects from that folder every
 // browser no install of its own still names, and this suite then fails at
 // launch with "Executable doesn't exist". The same path is in
-// playwright.web.config.ts and package.json's `test:e2e:install`; keep the
-// three equal. A path already set wins (a wave worktree's own copy), and CI
+// playwright.web.config.ts, fetcher/playwright.config.ts,
+// site/playwright.config.ts, site/captures.config.ts and package.json's
+// `test:e2e:install`; keep the six equal. A path already set wins (a wave
+// worktree's own copy), and CI
 // keeps Playwright's default, where .github/workflows/ installs. The runner
 // read the variable before this line ran, but it launches no browser: every
 // worker, and every browser a spec launches itself, starts after it.

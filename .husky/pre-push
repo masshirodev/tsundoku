@@ -79,12 +79,18 @@ else
 	fi
 	ok "unit tests passed"
 
-	# doc/TESTING.md's e2e table is read at run time, from the files and from
-	# Playwright's own list, so no import leads to it and `--changed` never picks
-	# its spec for an e2e file that came, went or was renamed, nor for the doc
-	# edited by hand. About 35 s, most of it Playwright listing its projects.
-	if [ -n "$(git diff --name-only --diff-filter=ADR "$base"...HEAD -- 'tests/*.e2e.ts' 'tests/**/*.e2e.ts')" ] ||
-		[ -n "$(git diff --name-only "$base"...HEAD -- doc/TESTING.md)" ]; then
+	# doc/TESTING.md's e2e table and fixtures' count are checked against what
+	# tests/e2e-table.spec.ts reads at run time: every e2e file's imports,
+	# Playwright's own list (playwright.config.ts gives each file its projects,
+	# and every title is matched against the doc's skip expression),
+	# tests/helpers/hydrated.ts' comment and the doc itself. No import leads to
+	# any of them, so `--changed` never picks the spec for them, and it runs by
+	# name when any of them changed: an e2e file edited counts as much as one
+	# added, removed or renamed, since an edit can switch its `test` import or
+	# rename a test. Git's pathspec `*` also matches `/`, so the one pattern
+	# takes an e2e file in a subfolder too. About 35 s, most of it Playwright
+	# listing its projects, on every push that touches one of them.
+	if [ -n "$(git diff --name-only "$base"...HEAD -- 'tests/*.e2e.ts' playwright.config.ts tests/helpers/hydrated.ts doc/TESTING.md)" ]; then
 		step "e2e table (doc/TESTING.md)"
 		if ! npx vitest run tests/e2e-table.spec.ts; then
 			fail "the e2e table is stale - run: yarn run e2e:table"
