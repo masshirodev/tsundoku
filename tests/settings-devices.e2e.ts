@@ -555,9 +555,7 @@ test('a TV walks to the EXTENSIONS row with the arrows and opens it', async ({
 		} finally {
 			db.close();
 		}
-		// The forms REPLACE opens are left out: `.pw-form` is set later in the sheet
-		// than the rule, so one would be drawn. No press a TV has opens one.
-		const kept = page.locator('.not-tv:not(.pw-form)');
+		const kept = page.locator('.not-tv');
 		const drawn = () =>
 			kept.evaluateAll((all) =>
 				all
