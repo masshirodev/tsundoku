@@ -369,8 +369,22 @@ that made it. Anything else stays `made: false`: another press over the same
 words (a second device, a later press here, the exact re-press of a waiting
 quote, which rides the same item but is a press of its own, with an id of its
 own), a body with no id (an item an older build queued, an older tab), a row
-with none, and the fold and the covering row
-below, which this press did not make whatever id it carries. A body's id of
+with none, and the fold and the covering row below, which this press did not
+make whatever id it carries.
+
+**The queue sends the id only where one sender is sure.** `landed` reads an
+item gone as taken back, which holds while one tab sends at a time: the
+outbox's lock, which a browser has only in a secure context. On a plain-http
+address (a phone reading a computer's app) two tabs can send one waiting
+quote at once, and the tab whose answer is read second finds the item landed
+by the other; told `made: true` by the press's id, it would DELETE the
+highlight just kept. So there the queue's POST leaves the id off
+(`postBody`), the repeat is told `made: false` as before the id, and a quote
+taken back during the repeat of a POST whose answer was lost keeps its row,
+as it did. The reader's own POST still carries it: one page reads its answer.
+(One narrower case stays without a lock, older than the id: the inserting
+POST's own answer read after the other tab landed the item still DELETEs what
+it made; doc/OFFLINE.md, "It sends once".) A body's id of
 another shape is dropped, never refused: a 400 would refuse the item and lose
 its words. No index: the row is found among the entry's live rows the keep
 reads anyway, and one press may insert twice where its first row no longer
@@ -509,7 +523,8 @@ NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's
   only when that POST `made` the row, so a press answered by an existing row
   leaves that row alone). `made` covers the press's own repeat too: a press
   whose first POST made the row and lost its answer waits on the device as the
-  same press, its id in the body, and the queue's repeat is told the row is its
+  same press, its id in the body, and the queue's repeat, which sends that id
+  where the outbox has its lock ("One per place"), is told the row is its
   own, so a DELETE pressed while that repeat is out still sets it aside. Nor
   is that row drawn again on the page that deleted the quote: the opened
   chapter's re-read (`redrawNewer`) can answer between the POST and the DELETE
@@ -1384,7 +1399,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   window) and every other repeat not (another press's, none, a row with none,
   a fold, a covering row), its id kept and never answered, the route's 201 to
   it; and both ends together, the queue's real pass on the real routes: a
-  repeat whose first answer was lost, taken back during it, sets its row aside.
+  repeat whose first answer was lost, taken back during it, sets its row
+  aside (with the lock, as Node has it), and two tabs without the lock
+  sending one queued quote at once, the second answer read after the other
+  tab landed it, delete nothing (neither POST carries the id).
 - `tests/highlights-novel-flow.e2e.ts`: the long press, handles, tap and
   swipe, a mouse's drag and H, HOLD TO TURN, the marker in both themes, the
   sheet, DELETE and UNDO, NOTE with a late answer, joining at every entry

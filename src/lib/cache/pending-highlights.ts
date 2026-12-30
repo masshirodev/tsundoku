@@ -446,9 +446,11 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 			// The item went while its POST was out. Two meanings, and only one of
 			// them is a DELETE: DON'T SEND or DELETE takes back what this POST made
 			// (`made: true`, which a quote's repeat whose first answer was lost is
-			// told too: its body carries its press's id), while a press covering it
-			// (`supersedeHighlight`) has had this row folded into the covering one,
-			// whose id it kept.
+			// told too where its body carries its press's id, `postBody`), while a
+			// press covering it (`supersedeHighlight`) has had this row folded into
+			// the covering one, whose id it kept. Without the outbox's lock there is
+			// a third: another tab sent the same item and landed it first, which a
+			// repeat without the id is told `made: false` for.
 			const covered = superseded.get(item.key) === item.at;
 			superseded.delete(item.key);
 			if (!covered && id && a?.made) {
@@ -471,6 +473,27 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 		row = { ...row, ...patch };
 	}
 	return { ...a, highlight: row };
+}
+
+/**
+ * The body a pass POSTs for [item]. A quote's body carries its press's id
+ * (`press`), so that press's repeat after a lost answer is told `made: true`
+ * and `landed` sets the row aside if the quote was taken back meanwhile. But
+ * `landed` reads an item gone as taken back, and that holds only with one
+ * sender: the outbox's lock across tabs, which a browser has only in a secure
+ * context (`pass` in `./outbox`). A plain-http address has none (a phone
+ * reading a computer's app), so two tabs can send one item at once, and the
+ * tab whose answer is read second finds the item landed by the other: told
+ * `made: true`, it would DELETE the row just kept. There the id is left off,
+ * and the repeat gets the answer a body without one gets (doc/HIGHLIGHTS.md,
+ * "One per place").
+ */
+function postBody(item: QueuedHighlight): Record<string, unknown> {
+	const locks = (globalThis.navigator as { locks?: unknown } | undefined)?.locks;
+	if (locks || !('press' in item.body)) return item.body;
+	const body = { ...item.body };
+	delete body.press;
+	return body;
 }
 
 /**
@@ -499,7 +522,7 @@ function highlightPass() {
 			const res = await send(item.url, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify(item.body)
+				body: JSON.stringify(postBody(item))
 			});
 			const status = res.redirected ? null : res.status;
 			const answer = res.ok ? res.body : null;
