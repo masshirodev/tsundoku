@@ -445,7 +445,9 @@ export const TABLES = {
 			copy_path: 'the copy’s bytes follow the record; the reader names the file',
 			still_path: 'the still’s bytes follow the record; the reader names the file',
 			copy_bytes: 'counted from the copy’s bytes',
-			deleted_at: 'a deleted highlight waits to be purged, and is never written'
+			deleted_at: 'a deleted highlight waits to be purged, and is never written',
+			press_id:
+				'one device’s mark against sending one press twice; a file’s highlights are already one per place'
 		}
 	},
 

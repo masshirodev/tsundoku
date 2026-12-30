@@ -22,7 +22,7 @@
 	import { offline } from '$lib/offline.svelte';
 	import { cacheBook } from '$lib/cache/device';
 	import { MemberUnavailable } from '$lib/epub/remote';
-	import { flushPending, sendProgress } from '$lib/cache/pending';
+	import { eventId, flushPending, sendProgress } from '$lib/cache/pending';
 	import { entryDocs } from '$lib/epub/epub';
 	import {
 		HOLD_TURN_MS,
@@ -1453,8 +1453,13 @@
 	/** Long press and drag select, except on a TV, on the end page and with something over the page. */
 	const selectable = $derived(!tvScreen.current && !atEnd && !!chapter && !failure);
 	const QUOTES_URL = resolve('/api/highlights/quotes');
-	/** A quote on screen; `waiting` is its queue key while it waits on the device. */
-	type Shown = KeptQuote & { waiting?: string };
+	/**
+	 * A quote on screen; `waiting` is its queue key while it waits on the device.
+	 * `press` is the id its press was made with (`keepSpan`), on the temp and on
+	 * a waiting copy, which is drawn from the item's body: every body built from
+	 * one carries it, so each try of that press is known as its own (`QuoteBody`).
+	 */
+	type Shown = KeptQuote & { waiting?: string; press?: string };
 	let quotes = $state<Shown[]>([]);
 	/** Rows this chapter has since lost, so a list asked for before that can't bring them back. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
@@ -1993,7 +1998,7 @@
 		// somewhere: the queue's own write (`queueCovering`) or the
 		// workstation's answer (`sendQuote`) supersedes it, and a press that is kept
 		// nowhere leaves it waiting as it was, note and all.
-		const temp: KeptQuote = {
+		const temp: Shown = {
 			...place,
 			id: nextTemp--,
 			quote: parts.quote,
@@ -2005,7 +2010,10 @@
 			// The oldest note there is, as the workstation's fold keeps.
 			note: joined.find((j) => j.note.trim() !== '')?.note ?? '',
 			madeAt: oldest?.madeAt ?? Date.now(),
-			state: 'ok'
+			state: 'ok',
+			// Made here, once: the online POST and every try of the item it may wait as
+			// carry it, so a resend whose first answer was lost is told its row is its own.
+			press: eventId()
 		};
 		quotes = [...quotes.filter((q) => !joined.includes(q)), temp];
 		const saved = joined.filter((j) => !j.waiting);

@@ -445,8 +445,10 @@ async function landed(item: QueuedHighlight, answer: unknown): Promise<unknown> 
 		if (!latest) {
 			// The item went while its POST was out. Two meanings, and only one of
 			// them is a DELETE: DON'T SEND or DELETE takes back what this POST made
-			// (`made: true`), while a press covering it (`supersedeHighlight`) has
-			// had this row folded into the covering one, whose id it kept.
+			// (`made: true`, which a quote's repeat whose first answer was lost is
+			// told too: its body carries its press's id), while a press covering it
+			// (`supersedeHighlight`) has had this row folded into the covering one,
+			// whose id it kept.
 			const covered = superseded.get(item.key) === item.at;
 			superseded.delete(item.key);
 			if (!covered && id && a?.made) {

@@ -1017,7 +1017,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(104);
+		expect(db.pragma('user_version', { simple: true })).toBe(105);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1104,6 +1104,8 @@ describe('migration 84: a highlight’s id is never handed out again', () => {
 					a.sql
 						.replace('CREATE TABLE "highlights" (', 'CREATE TABLE highlights (')
 						.replace('id INTEGER PRIMARY KEY AUTOINCREMENT,', 'id INTEGER PRIMARY KEY,')
+						// The one column a later rung adds (105), where SQLite's ALTER writes it.
+						.replace('deleted_at INTEGER, press_id TEXT,', 'deleted_at INTEGER,')
 				).toBe(b.sql);
 			else expect(a.sql, b.name).toBe(b.sql);
 		}
@@ -1499,7 +1501,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(104);
+		expect(conn.pragma('user_version', { simple: true })).toBe(105);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1680,7 +1682,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(104);
+		expect(conn.pragma('user_version', { simple: true })).toBe(105);
 	});
 });
 
@@ -1806,7 +1808,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(104);
+		expect(conn.pragma('user_version', { simple: true })).toBe(105);
 	});
 });
 
@@ -1919,7 +1921,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(104);
+		expect(conn.pragma('user_version', { simple: true })).toBe(105);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2129,13 +2131,6 @@ describe('migration 103: the decisions settled together', () => {
 });
 
 describe('migration 104: a word Kumiko refused', () => {
-	// The top migration's own block says it is the top; the next one moves this line.
-	it('is the top of a fresh database', () => {
-		const conn = new Database(':memory:');
-		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(104);
-	});
-
 	it('adds both empty to every word, whatever its status, run twice or once', () => {
 		const conn = new Database(':memory:');
 		climb(conn, 103);
@@ -2186,6 +2181,52 @@ describe('migration 104: a word Kumiko refused', () => {
 			'failed_at',
 			'error'
 		]);
+	});
+});
+
+describe('migration 105: the press a quote’s row was inserted by', () => {
+	// The top migration's own block says it is the top; the next one moves this line.
+	it('is the top of a fresh database', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(105);
+	});
+
+	it('adds it empty to every highlight already there, of every kind, run twice or once', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 104);
+		conn.exec(`
+			INSERT INTO highlights (kind, series_title, series_kind, block, block_offset, end_block,
+				end_offset, quote, colour, note, made_at)
+			VALUES ('quote', 'T', 'novel', 0, 2, 0, 9, 'the words', 'yellow', 'a note', 1);
+			INSERT INTO highlights (kind, series_title, series_kind, page, made_at)
+			VALUES ('page', 'T', 'manga', 4, 2);
+		`);
+		const rows = () =>
+			conn.prepare(`SELECT id, kind, quote, note, press_id FROM highlights ORDER BY id`).all();
+		const before = [
+			{ id: 1, kind: 'quote', quote: 'the words', note: 'a note', press_id: null },
+			{ id: 2, kind: 'page', quote: '', note: '', press_id: null }
+		];
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(105);
+		expect(rows()).toEqual(before);
+		conn.pragma('user_version = 104');
+		climb(conn);
+		expect(rows()).toEqual(before);
+		const columns = conn.prepare(`SELECT name FROM pragma_table_info('highlights')`).pluck().all();
+		expect(columns.filter((c) => c === 'press_id')).toEqual(['press_id']);
+		// Nullable and with no index: one press may insert twice (its first row
+		// moved, DETACHED or purged), and that second insert must not throw.
+		conn.exec(`
+			INSERT INTO highlights (kind, series_title, series_kind, block, block_offset, end_block,
+				end_offset, quote, colour, made_at, press_id)
+			VALUES ('quote', 'T', 'novel', 1, 0, 1, 4, 'a', 'yellow', 3, 'p'),
+				('quote', 'T', 'novel', 2, 0, 2, 4, 'b', 'yellow', 4, 'p');
+		`);
+		expect(conn.prepare(`SELECT COUNT(*) FROM highlights WHERE press_id = 'p'`).pluck().get()).toBe(
+			2
+		);
 	});
 });
 

@@ -22,13 +22,21 @@ import {
  *
  * The rules this keeps:
  *
- * - **One highlight per place, recognised by columns that exist** (no migration):
+ * - **One highlight per place, recognised by migration 72's columns**:
  *   `kind`, `entry_id`, `block`, `block_offset`, `end_block`, `end_offset`.
  *   Those four numbers and not the words, because the same words twice in a
  *   chapter are two highlights, and the words are not a place. A repeat
  *   (the reader's queue resends after a tab dies between its POST and its removal;
  *   a second device; a double press) answers the one already there, `made:
  *   false`, and writes nothing but a note it did not have.
+ * - **Except the press's own repeat, which answers `made: true`**: a body
+ *   carries its press's id (`press`), the row its INSERT made keeps it
+ *   (`press_id`, migration 105), and a later try of that same press, its first
+ *   answer lost, is told that row is its own, on the same place or brought back
+ *   inside its UNDO window. So the queue's `landed` sets it aside when the press
+ *   was taken back meanwhile. A fold and a covering row were not made by the
+ *   press, and stay `made: false` whatever it carries; so does a body with no
+ *   id, an older client's, and a row made with none.
  * - **A note in the body is never dropped** (`mergeNotes`): on all three paths
  *   that don't insert, a note written while the press waited on the device is
  *   kept. A true resend carries a note the row already holds, and writes nothing.
@@ -69,6 +77,9 @@ type Row = {
 	state: 'ok' | 'detached';
 };
 
+/** A row as `keepQuote` reads it: with the press that inserted it, which no answer carries. */
+type PressedRow = Row & { press_id: string | null };
+
 const toQuote = (r: Row): KeptQuote => ({
 	id: r.id,
 	block: r.block,
@@ -105,6 +116,8 @@ export function quoteHighlights(
 }
 
 const LIMIT = { quote: 20_000, side: 256, paragraph: 40_000, note: NOTE_LIMIT };
+/** A press's id as `eventId` makes it: 32 lower-case hex digits. */
+const PRESS = /^[0-9a-f]{32}$/;
 
 export class QuoteError extends Error {
 	constructor(
@@ -141,7 +154,11 @@ export function validQuote(b: Partial<QuoteBody> | null): QuoteBody {
 		colour: (COLOURS as readonly string[]).includes(b.colour as string)
 			? (b.colour as Colour)
 			: 'yellow',
-		note: text(b.note).trim().slice(0, LIMIT.note)
+		note: text(b.note).trim().slice(0, LIMIT.note),
+		// Only the shape the reader makes (`eventId`). Anything else is no id, never
+		// a refusal: a 400 is the queue's `refused`, which empties the item's body
+		// and loses the reader's words over a field that only spares a row.
+		...(typeof b.press === 'string' && PRESS.test(b.press) ? { press: b.press } : {})
 	};
 	if (!Number.isInteger(q.entry) || q.entry <= 0) throw new QuoteError('an entry', 'bad');
 	if (!validSpan(q)) throw new QuoteError('a place', 'bad');
@@ -187,11 +204,18 @@ function snapshot(entryId: number, reveal: boolean, db: Database.Database): Snap
 const live = (db: Database.Database, entryId: number) =>
 	db
 		.prepare(
-			`SELECT ${COLUMNS} FROM highlights h
+			`SELECT ${COLUMNS}, h.press_id FROM highlights h
 			WHERE h.kind = 'quote' AND h.entry_id = ? AND h.deleted_at IS NULL AND h.state = 'ok'
 			ORDER BY h.made_at, h.id`
 		)
-		.all(entryId) as Row[];
+		.all(entryId) as PressedRow[];
+
+/**
+ * Whether [body]'s own press inserted the row that keeps [pressId]. A row with
+ * none (null) is no press's, and a body with none (undefined) has no row of its
+ * own: the two never compare equal.
+ */
+const pressedBy = (body: QuoteBody, pressId: string | null) => pressId === body.press;
 
 /** A quote's number columns as a span. */
 const spanOf = (r: Row): TextSpan => ({
@@ -205,13 +229,13 @@ const spanOf = (r: Row): TextSpan => ({
 const inWindow = (db: Database.Database, entryId: number, s: TextSpan, now: number) =>
 	db
 		.prepare(
-			`SELECT id, note FROM highlights
+			`SELECT id, note, press_id FROM highlights
 			WHERE kind = 'quote' AND entry_id = ? AND block = ? AND block_offset = ?
 				AND end_block = ? AND end_offset = ? AND deleted_at IS NOT NULL AND deleted_at >= ?
 			ORDER BY deleted_at DESC, id DESC LIMIT 1`
 		)
 		.get(entryId, s.block, s.offset, s.endBlock, s.endOffset, now - UNDO_MS) as
-		{ id: number; note: string } | undefined;
+		{ id: number; note: string; press_id: string | null } | undefined;
 
 const byId = (db: Database.Database, id: number) =>
 	toQuote(db.prepare(`SELECT ${COLUMNS} FROM highlights h WHERE h.id = ?`).get(id) as Row);
@@ -250,10 +274,12 @@ export function keepQuote(
 					r.end_offset === body.endOffset
 			);
 			if (same) {
+				// A later try of the press that inserted it, its first answer lost.
+				const made = pressedBy(body, same.press_id);
 				const note = mergeNotes(same.note, body.note);
-				if (note === same.note) return { highlight: toQuote(same), made: false, folded: [] };
+				if (note === same.note) return { highlight: toQuote(same), made, folded: [] };
 				db.prepare(`UPDATE highlights SET note = ? WHERE id = ?`).run(note, same.id);
-				return { highlight: byId(db, same.id), made: false, folded: [] };
+				return { highlight: byId(db, same.id), made, folded: [] };
 			}
 
 			const inside = rows.filter((r) => contains(body, spanOf(r)));
@@ -314,7 +340,10 @@ export function keepQuote(
 					body.context,
 					back.id
 				);
-				return { highlight: byId(db, back.id), made: false, folded: [] };
+				// Its own press's row, set aside by that press's take-back and brought
+				// back by its UNDO's requeue, is that press's again: answered `made`, so
+				// a second take-back during this POST sets it aside once more.
+				return { highlight: byId(db, back.id), made: pressedBy(body, back.press_id), folded: [] };
 			}
 
 			const id = Number(
@@ -322,8 +351,9 @@ export function keepQuote(
 					.prepare(
 						`INSERT INTO highlights (kind, series_id, entry_id, origin_key, number, season, block,
 							block_offset, end_block, end_offset, series_title, series_kind, entry_label, entry_title,
-							volume, quote, quote_before, quote_after, paragraph, context, colour, note, made_at, hidden)
-						VALUES ('quote', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+							volume, quote, quote_before, quote_after, paragraph, context, colour, note, made_at, hidden,
+							press_id)
+						VALUES ('quote', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 					)
 					.run(
 						snap.series_id,
@@ -348,7 +378,8 @@ export function keepQuote(
 						body.colour,
 						body.note,
 						now,
-						snap.hidden
+						snap.hidden,
+						body.press ?? null
 					).lastInsertRowid
 			);
 			return { highlight: byId(db, id), made: true, folded: [] };

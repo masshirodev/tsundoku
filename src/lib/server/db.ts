@@ -2370,6 +2370,22 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		const has = conn.prepare(`SELECT name FROM pragma_table_info('mined')`).pluck().all();
 		if (!has.includes('failed_at')) conn.exec(`ALTER TABLE mined ADD COLUMN failed_at INTEGER`);
 		if (!has.includes('error')) conn.exec(`ALTER TABLE mined ADD COLUMN error TEXT`);
+	},
+
+	// Migration 105: the id a quote's press is given on the device that pressed it
+	// (doc/HIGHLIGHTS.md, "One per place"), kept on the row that press's POST
+	// inserted, in `press_id`. A POST whose answer was lost is sent again with the
+	// same id, and the repeat is answered with that row as this press's own
+	// (`made: true`), so a take-back meanwhile still sets it aside. Null is a row
+	// no press with an id inserted: every row from before this, a page, a clip, a
+	// row an older client's press made, a library file's. No index, unique or
+	// otherwise: `keepQuote` finds the row among the entry's live rows it reads
+	// anyway, and a second row with one id is allowed, since a press can insert
+	// again where its first row no longer answers (moved by its chapter's text,
+	// DETACHED, purged). Run again, it changes nothing.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('highlights')`).pluck().all();
+		if (!has.includes('press_id')) conn.exec(`ALTER TABLE highlights ADD COLUMN press_id TEXT`);
 	}
 ];
 

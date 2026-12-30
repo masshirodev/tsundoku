@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AnchorChange, QuoteBody, TextSpan } from '$lib/library/highlights';
+import type { QueuedHighlight, QueueStore } from '$lib/cache/pending-highlights';
 
 // Before anything imports db.ts: getDb() reads these once.
 process.env.DATABASE_PATH = ':memory:';
@@ -16,6 +17,9 @@ const { getDb } = await import('$lib/server/db');
 const hl = await import('$lib/server/highlights');
 const { keepQuote, quoteHighlights, QuoteError, setAnchors, validQuote } =
 	await import('$lib/server/highlights/quotes');
+const { POST: quotePost } = await import('../src/routes/api/highlights/quotes/+server');
+const { DELETE: rowDelete } = await import('../src/routes/api/highlights/[id]/+server');
+const queue = await import('$lib/cache/pending-highlights');
 
 /**
  * Highlights, the store's half (doc/HIGHLIGHTS.md, "Quotes"):
@@ -141,6 +145,126 @@ describe('keepQuote', () => {
 		expect(again.highlight.note).toBe('');
 		expect(again.highlight.quote).toBe(first.highlight.quote);
 		expect(count(entry)).toBe(1);
+	});
+
+	describe('a press sent twice, its first answer lost: the repeat is told the row is its own', () => {
+		// Two presses' ids, as `eventId` makes them.
+		const A = 'a'.repeat(32);
+		const B = '0123456789abcdef'.repeat(2);
+		const pressOf = (id: number) =>
+			db.prepare(`SELECT press_id FROM highlights WHERE id = ?`).pluck().get(id);
+
+		it('the press that inserted it: `made`, the same row, and nothing written', () => {
+			const { entry } = novel();
+			const b = body(entry, span(4, 12), { press: A });
+			const first = keepQuote(b, false, { db, now: at(0) });
+			expect(first.made).toBe(true);
+			expect(pressOf(first.highlight.id)).toBe(A);
+			const changes = db.prepare('SELECT total_changes() AS n').pluck();
+			const before = changes.get();
+			const again = keepQuote(b, false, { db, now: at(1000) });
+			expect(again.made).toBe(true);
+			expect(again.highlight.id).toBe(first.highlight.id);
+			expect(again.folded).toEqual([]);
+			expect(changes.get()).toBe(before);
+			expect(count(entry)).toBe(1);
+		});
+
+		it('its repeat still writes a note the row lacks, and is still its own', () => {
+			const { entry } = novel();
+			const first = keepQuote(body(entry, span(4, 12), { press: A }), false, { db, now: at(0) });
+			const again = keepQuote(
+				body(entry, span(4, 12), { press: A, note: 'typed meanwhile' }),
+				false,
+				{
+					db,
+					now: at(1000)
+				}
+			);
+			expect(again.made).toBe(true);
+			expect(again.highlight).toMatchObject({ id: first.highlight.id, note: 'typed meanwhile' });
+			expect(count(entry)).toBe(1);
+		});
+
+		it('the same place pressed by another press, or by a body with no id: `made: false`', () => {
+			const { entry } = novel();
+			const first = keepQuote(body(entry, span(4, 12), { press: A }), false, { db, now: at(0) });
+			const other = keepQuote(body(entry, span(4, 12), { press: B }), false, { db, now: at(1) });
+			expect(other.made).toBe(false);
+			expect(other.highlight.id).toBe(first.highlight.id);
+			const none = keepQuote(body(entry, span(4, 12)), false, { db, now: at(2) });
+			expect(none.made).toBe(false);
+			// The row keeps the press that inserted it, whoever asks after.
+			expect(pressOf(first.highlight.id)).toBe(A);
+		});
+
+		it('a row inserted with no id (before the rung, or by an older client) is no press’s own', () => {
+			const { entry } = novel();
+			const old = keepQuote(body(entry, span(4, 12)), false, { db, now: at(0) });
+			expect(pressOf(old.highlight.id)).toBeNull();
+			const again = keepQuote(body(entry, span(4, 12), { press: A }), false, { db, now: at(1) });
+			expect(again.made).toBe(false);
+			expect(pressOf(old.highlight.id)).toBeNull();
+		});
+
+		it('a fold and a covering row stay `made: false`, even under the id of the row they meet', () => {
+			const { entry } = novel();
+			// A body that takes the row in: the row is rewritten to the body's span.
+			const inner = keepQuote(body(entry, span(2, 9), { press: A }), false, { db, now: at(0) });
+			const fold = keepQuote(body(entry, span(0, 20), { press: A }), false, { db, now: at(1) });
+			expect(fold.highlight.id).toBe(inner.highlight.id);
+			expect(fold.made).toBe(false);
+			// A body inside a row: that row answers it.
+			const { entry: other } = novel();
+			const outer = keepQuote(body(other, span(0, 20), { press: B }), false, { db, now: at(0) });
+			const covered = keepQuote(body(other, span(2, 9), { press: B }), false, { db, now: at(1) });
+			expect(covered.highlight.id).toBe(outer.highlight.id);
+			expect(covered.made).toBe(false);
+		});
+
+		it('its own row set aside and brought back inside the window by that press is its own again', () => {
+			const { entry } = novel();
+			const b = body(entry, span(1, 7), { press: A });
+			const first = keepQuote(b, false, { db, now: at(0) }).highlight;
+			hl.deleteHighlight(first.id, false, NOW + 1000, db);
+			const back = keepQuote(b, false, { db, now: at(2000) });
+			expect(back.highlight.id).toBe(first.id);
+			expect(back.made).toBe(true);
+			// Another press's revive of it is not.
+			hl.deleteHighlight(first.id, false, NOW + 3000, db);
+			const theirs = keepQuote({ ...b, press: B }, false, { db, now: at(4000) });
+			expect(theirs.highlight.id).toBe(first.id);
+			expect(theirs.made).toBe(false);
+		});
+
+		it('the id is kept, and never answered: not by the POST, the reader’s list or a row', () => {
+			const { entry } = novel();
+			const kept = keepQuote(body(entry, span(4, 12), { press: A }), false, { db, now: at(0) });
+			const again = keepQuote(body(entry, span(4, 12), { press: A }), false, { db, now: at(1) });
+			const answers = [kept.highlight, again.highlight, ...quoteHighlights(entry, false, db)];
+			for (const a of answers) expect(JSON.stringify(a)).not.toContain(A);
+			expect(JSON.stringify(hl.getHighlight(kept.highlight.id, false, db))).not.toContain(A);
+		});
+
+		it('the route answers the press’s own repeat 201, as its first, and another’s 200', async () => {
+			const { entry } = novel();
+			const post = async (b: QuoteBody) => {
+				const res = (await quotePost({
+					request: new Request('http://t/api/highlights/quotes', {
+						method: 'POST',
+						headers: { 'content-type': 'application/json' },
+						body: JSON.stringify(b)
+					}),
+					cookies: { get: () => undefined }
+				} as never)) as Response;
+				return { status: res.status, made: ((await res.json()) as { made: boolean }).made };
+			};
+			const b = body(entry, span(4, 12), { press: A });
+			expect(await post(b)).toEqual({ status: 201, made: true });
+			expect(await post(b)).toEqual({ status: 201, made: true });
+			expect(await post({ ...b, press: B })).toEqual({ status: 200, made: false });
+			expect(count(entry)).toBe(1);
+		});
 	});
 
 	describe('a note in the body is never dropped', () => {
@@ -467,6 +591,87 @@ describe('keepQuote', () => {
 	});
 });
 
+describe('both ends: the queue’s repeat whose first answer was lost, its quote taken back during it', () => {
+	/** The queue's store, a Map behind the same four calls (as highlights-queue.spec's). */
+	function memory(): QueueStore & { items: Map<string, QueuedHighlight> } {
+		const items = new Map<string, QueuedHighlight>();
+		return {
+			items,
+			all: async () => [...items.values()],
+			get: async (k) => items.get(k),
+			put: async (i) => void items.set(i.key, i),
+			remove: async (k) => void items.delete(k)
+		};
+	}
+	afterEach(() => {
+		// A timer the pass left behind is not the next case's.
+		queue.useQueueStore(memory());
+		vi.unstubAllGlobals();
+	});
+	const cookies = { get: () => undefined };
+
+	it('the repeat is answered as the press’s own, and its DELETE sets the row aside', async () => {
+		const store = memory();
+		queue.useQueueStore(store);
+		const { entry } = novel();
+		const s = span(3, 11);
+		const key = queue.quoteKey(entry, s.block, s.offset, s.endBlock, s.endOffset);
+		const b = body(entry, s, { press: 'c'.repeat(32) });
+		await queue.queueHighlight({
+			key,
+			url: '/api/highlights/quotes',
+			body: b as unknown as Record<string, unknown>,
+			entry,
+			label: '¶ 1'
+		});
+		const posts: QuoteBody[] = [];
+		const deletes: string[] = [];
+		// The app's own routes on this database: the queue's fetch reaches them,
+		// and only the answers are dropped or held.
+		vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+			const u = new URL(url, 'http://t');
+			if (u.pathname === '/api/highlights/quotes' && init.method === 'POST') {
+				posts.push(JSON.parse(String(init.body)));
+				const res = (await quotePost({
+					request: new Request(u, { method: 'POST', body: init.body }),
+					cookies
+				} as never)) as Response;
+				// The first try made the row, and its answer never came back.
+				if (posts.length === 1) throw new TypeError('Failed to fetch');
+				// The reader takes the quote back while the repeat is out.
+				await queue.takeBackHighlight(key);
+				return res;
+			}
+			const row = /^\/api\/highlights\/(\d+)$/.exec(u.pathname);
+			if (row && init.method === 'DELETE') {
+				deletes.push(u.pathname);
+				return (await rowDelete({ params: { id: row[1] }, cookies } as never)) as Response;
+			}
+			throw new Error(`not this case's: ${init.method} ${url}`);
+		});
+		const rows = () =>
+			db
+				.prepare(`SELECT id, deleted_at FROM highlights WHERE entry_id = ? AND kind = 'quote'`)
+				.all(entry) as { id: number; deleted_at: number | null }[];
+
+		await queue.flushHighlights();
+		// No answer is `stop`: the item waits, and the row is there.
+		expect(posts).toHaveLength(1);
+		expect(store.items.has(key)).toBe(true);
+		const [made] = rows();
+		expect(made.deleted_at).toBeNull();
+
+		await queue.flushHighlights();
+		expect(posts).toHaveLength(2);
+		expect(posts[1].press).toBe(posts[0].press);
+		expect(store.items.size).toBe(0);
+		// The repeat's end found the quote gone, and set aside what its press made.
+		expect(deletes).toEqual([`/api/highlights/${made.id}`]);
+		expect(rows()).toEqual([{ id: made.id, deleted_at: expect.any(Number) }]);
+		expect(quoteHighlights(entry, false, db)).toEqual([]);
+	});
+});
+
 describe('validQuote: what a body from outside must be', () => {
 	const ok = body(5, span(1, 3));
 	it('passes a good one, its note trimmed', () => {
@@ -474,6 +679,24 @@ describe('validQuote: what a body from outside must be', () => {
 	});
 	it('an unknown colour is the default', () => {
 		expect(validQuote({ ...ok, colour: 'green' as never }).colour).toBe('yellow');
+	});
+	it('keeps a press’s id of the shape the reader makes', () => {
+		const press = '0123456789abcdef'.repeat(2);
+		expect(validQuote({ ...ok, press })).toEqual({ ...ok, press });
+	});
+	it.each([
+		['upper-case', 'A'.repeat(32)],
+		['one digit short', 'a'.repeat(31)],
+		['one digit long', 'a'.repeat(33)],
+		['not hex', 'g'.repeat(32)],
+		['empty', ''],
+		['a number', 7],
+		['an object', { id: 'a'.repeat(32) }],
+		['null', null]
+	])('drops a press’s id that is %s, and keeps the rest', (_, press) => {
+		const kept = validQuote({ ...ok, press } as never);
+		expect(kept).toEqual(ok);
+		expect('press' in kept).toBe(false);
 	});
 	it.each([
 		['null', null],

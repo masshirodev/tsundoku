@@ -641,7 +641,11 @@ just before the POST, and again after: what was revised during it, and a colour
 chosen for a row that turned out to exist already, goes to the row the answer
 named by PATCH, beside the endpoint (`/api/highlights/<id>`). An item taken back during
 its POST has what that POST **made** set aside by DELETE, and only that: an answer
-of a row already there leaves the row. Taken back because a later press covers it
+of a row already there leaves the row. A quote's POST carries its press's id, so
+when an earlier try of the same item made the row and lost its answer, the
+repeat is answered with that row as **made** too, and set aside the same way
+(doc/HIGHLIGHTS.md, "One per place"); a page's POST carries none, and its
+repeat is still an answer of a row already there. Taken back because a later press covers it
 (a selection joining a waiting quote), and only once that press is kept, written
 on the device or answered by the workstation, the item is **superseded** instead
 (a press kept nowhere leaves it waiting): the
@@ -1212,7 +1216,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   hidden, cover-only, reveal or incognito on), on a comic's line and a
   season's.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
-  once, and the trying again; a rating, FAV, a shelf, HIDE, a list's STATUS
+  once, and the trying again (a quote whose first POST lost its answer, taken
+  back during the repeat, has its row DELETEd: the repeat carries its press's
+  id and is answered as made); a rating, FAV, a shelf, HIDE, a list's STATUS
   and a setting waiting beside the highlights, all sent oldest first; a
   book's rating, a Work's, a TAG and a book's TAG too, with their fields. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,

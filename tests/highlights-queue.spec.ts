@@ -1076,6 +1076,33 @@ describe('a quote waits like a page', () => {
 			expect(left.map((i) => i.key)).toEqual([second]);
 		});
 
+		it('its first answer lost, and taken back during the repeat: the repeat is its own, so what it made is set aside', async () => {
+			// The press's id rides in the body, so every try of the item carries it.
+			const press = 'e'.repeat(32);
+			await queueHighlight(quote({ note: '', colour: 'yellow', press }), 1);
+			// The first POST made the row, and its answer never came back: `stop`.
+			fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+			await flushHighlights();
+			expect(calls('POST')).toHaveLength(1);
+			expect(store.items.has(key)).toBe(true);
+			// The workstation's rule, stood in: the row is that press's own only
+			// when the repeat carries the id the row was inserted with.
+			fetchMock.mockImplementationOnce(async (_url: string, init: RequestInit) => {
+				await takeBackHighlight(key);
+				const own = JSON.parse(String(init.body)).press === press;
+				return answer(own ? 201 : 200, { ...made(), made: own });
+			});
+			fetchMock.mockResolvedValueOnce(answer(200, { ok: true }));
+			await flushHighlights();
+			const posted = calls('POST').map((c) => JSON.parse(String((c[1] as RequestInit).body)));
+			expect(posted).toHaveLength(2);
+			expect(posted.map((b) => b.press)).toEqual([press, press]);
+			const deletes = calls('DELETE');
+			expect(deletes).toHaveLength(1);
+			expect(deletes[0][0]).toBe('/api/highlights/41');
+			expect(store.items.size).toBe(0);
+		});
+
 		it('taken back during a POST that answered an existing row: that row is left alone', async () => {
 			await queueHighlight(quote({ note: '', colour: 'yellow' }), 1);
 			holding(() => takeBackHighlight(key), 200, { ...made(), made: false });
