@@ -480,7 +480,9 @@ target is covered, and could pass where a finger at the end lands on the band).
 The footers: `tests/save-band-flow.e2e.ts` carries a FAV's band from the
 library by a plain link to `/words`, `/duplicates`, `/duplicates/many` (SETTLE
 pressed for real, and its Confirm sheet on the stack), `/settings/save`, ON
-THIS PHONE, the import preview and `/links`, on a tablet and a phone, and
+THIS PHONE, the import preview and `/links` in both its states (its
+candidates, and THE SAME WORK FOR THESE? after a Ranobe LINK, in a world of
+its own, since the LINK writes), on a tablet and a phone, and
 reads each footer on the stack while pinned (in a 480px window where the page
 would not otherwise run past), then at the scroll's end the block above it
 ending on or above it, and its last control clear of the stack and reached by
