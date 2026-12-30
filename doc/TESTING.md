@@ -83,7 +83,9 @@ reaches it for them; an edit counts, since one that switches a file's `test`
 import or renames a test changes what it reads. That costs the spec's 35 s on
 every push touching one of them. `tests/sticky-footers.spec.ts` reads every
 component's stylesheet at run time the same way, so `--changed` never picks it
-for a component's change: the gate and CI's whole unit run hold it. The e2e
+for a component's change, and `tests/worker-stubs.spec.ts` reads every e2e file
+and `src/service-worker.ts`, so it is never picked for theirs: the gate and
+CI's whole unit run hold both. The e2e
 suite stays manual because it builds the app.
 
 CI (`.github/workflows/ci.yml`) runs on a push to main and on every pull
@@ -1408,7 +1410,11 @@ mid-step in a case that passes alone. So:
     (`/api/series/<id>/epub`), an episode's file (`/api/anime/file/<id>`),
     its subtitles and its videos (`/api/anime/episode/<id>/videos`), a
     chapter's `pages` and `text`, `/read/<id>` and its `__data.json`; and,
-    network first, every navigation and every `__data.json`.
+    network first, every navigation and every `__data.json`. Its table is
+    `tests/helpers/worker-paths.ts`, with sample URLs for each test the
+    handler makes: `tests/worker-stubs.spec.ts` parses the handler and fails
+    on a test with no entry, on an entry whose test is gone, on a sample its
+    own test does not answer, and on an entry this list does not name.
   - **What it leaves to the network**, where a stub always sees the request:
     any request that is not a GET (a form action, every POST), another
     origin, every other `/api/` path (`/api/library`, `/api/command`,
@@ -1436,16 +1442,40 @@ mid-step in a case that passes alone. So:
     `plain`, above) takes `plain.describe` and `plain.use`: Playwright refuses
     a case inside a describe of another test type.
   - **`serviceWorkers` is a context option.** A page from the fixtures'
-    context, `page` or `context.newPage()`, takes the describe's; a context
-    made with `browser.newContext()` passes `{ serviceWorkers: 'block' }`
-    itself, as `deploy-reload` does.
-  - **Finding the cases is not a line grep.** `rg -n '\.route\(' tests/*.e2e.ts`
-    lists the stubs; for each, ask whether its matcher can match one of the
-    worker's paths, and whether a block covers where it runs. A file-level
-    block can sit below the helpers (`browse-strip-guess`), and a describe's
-    `test.use` can carry it in a const (`browse-player-stall`'s `DESKTOP`);
-    a stub inside a helper runs wherever the helper is called, so follow
-    every call (`tv-player-host-refused`'s `play()`).
+    context, `page` or `context.newPage()`, takes the describe's. So does a
+    context made while a case or a hook runs (`browser.newContext()`,
+    `browser.newPage()`, even a browser launched by hand), unless its own
+    options name `serviceWorkers`: Playwright 1.63 copies the case's context
+    options into every context made inside it
+    (`runBeforeCreateBrowserContext`, `node_modules/playwright/lib/index.js`).
+    Passing `{ serviceWorkers: 'block' }` there anyway, as `deploy-reload`
+    does, keeps the block when the case's `use` changes.
+  - **`tests/worker-stubs.spec.ts` finds the cases**, which a line grep
+    cannot. It reads every `tests/*.e2e.ts`, and the modules under `tests/`
+    they import, with the TypeScript parser, and fails on each `.route(` whose
+    matcher reaches one of the table's samples and that runs with no block.
+    It follows a matcher through consts, imports and templates of consts, and
+    runs a function matcher that reads only consts (`library-more`'s
+    `isPageRead`); a function that reads a value only the case knows is ruled
+    out by any test it ands that the spec can run, and is otherwise unread,
+    which needs a block. It follows a stub inside a helper to every call,
+    across modules (`strip-reshape`'s `asuraPages`, `tv-player-host-refused`'s
+    `play()`), with the matcher each call gives (`deploy-reload`'s
+    `missing()`), and a helper that holds cases into each describe it is
+    called in (`save-band-flow`'s `footerCases()`); a helper nothing calls
+    is skipped. It finds the block in the innermost `use` that sets
+    `serviceWorkers` around the case, a describe's or the file's wherever it
+    sits (`browse-strip-guess`'s is below its helpers), through a const
+    (`browse-player-stall`'s `DESKTOP`), `as const` and a spread from an
+    import (`...reshapeUse`); an inner `'allow'` takes it away
+    (`highlights-queue-flow`'s offline Work screen). A page is followed to
+    the context that made it, whose own `serviceWorkers` wins. What it cannot
+    check: navigations (a URL matcher cannot say whether the page navigates
+    to it or fetches it, and the worker answers every navigation), and the
+    stubs in its `ALLOWED` list, each with its reason (at the base, one:
+    `band-dismiss-flow`'s `**/*`, which holds only the POST `undoMove`).
+    Its failure names the file, the line, the titles, the matcher, the
+    worker paths it reaches and why it counts as unblocked.
   - **A block is proved by forcing the worker's claim, then at 8x** ("Load",
     "A red only load makes is forced at rest").
 - **A press held for the app's timer lets go on the app's state.** The reader's
