@@ -181,6 +181,9 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		let had = await readMarker<Marker>(cache, marker);
 		const keptBefore = had !== null;
 		if (keptBefore) {
+			// Whatever it answers, a kept chapter keeps what the device had: a
+			// copy is only replaced by one `readerCopy` passes, and a refresh cut
+			// short, refused or met by reveal leaves the old copy, which opens.
 			await readerPages(cache, entryId);
 			// Read again, since another keep pass may have let this chapter go
 			// while its copies were asked for, and what the refresh put after
@@ -201,11 +204,16 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 			await cache.put(url, new Response(body, { headers: res.headers }));
 		}
 		await cache.put(manifestPath(entryId), manifestRes);
-		// A first keep's copies are its last asks, so a cut there must not end in
-		// a marker: unanswered (or a 5xx, which may answer later), what it put
-		// goes and the next pass keeps the chapter whole.
-		if (!had && (await readerPages(cache, entryId)) === 'unanswered') {
-			await dropCopies();
+		// A first keep is marked only with both reader copies kept: a marker
+		// without them lists and counts a chapter that does not open offline.
+		// Its copies are its last asks, so a cut there (`unanswered`), reveal
+		// turned on since the pass began (`revealed`) or a copy `readerCopy`
+		// refused (`refused`) ends here: what it put of them goes, and the next
+		// pass asks for the chapter whole again. Unless another tab's pass (each
+		// tab runs its own) kept it whole meanwhile: the marker is read again,
+		// and a chapter marked since keeps the copies its marker stands for.
+		if (!had && (await readerPages(cache, entryId)) !== 'kept') {
+			if (!(await readMarker<Marker>(cache, marker))) await dropCopies();
 			return false;
 		}
 		const m: Marker = {
@@ -234,23 +242,33 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 }
 
 /**
- * How a reader copy's asks went: both answered (whether or not either was
- * kept), the page rendered while reveal is on (so neither is kept), or one
- * not answered, or answered with the workstation's own failure (a 5xx), which
- * may answer later.
+ * How a reader copy's asks went, each state its own value:
+ * - `kept`: both answered, and both copies put;
+ * - `refused`: both answered, and `readerCopy` refused one or both (a
+ *   redirect, the load's own 404 or error), so that one was not put and what
+ *   the device held under its name stays;
+ * - `revealed`: the page rendered while reveal is on, so neither is kept (and
+ *   the data is not asked);
+ * - `unanswered`: one not answered, or answered with the workstation's own
+ *   failure (a 5xx), which may answer later.
  */
-type ReaderAsk = 'answered' | 'revealed' | 'unanswered';
+type ReaderAsk = 'kept' | 'refused' | 'revealed' | 'unanswered';
 
 /** The reader's page and its data for one entry, each kept only if `readerCopy` says so. */
 async function readerPages(cache: Cache, entryId: number): Promise<ReaderAsk> {
 	const page = await ask(`/read/${entryId}`, { credentials: 'same-origin' });
 	// The page rendered while reveal is on: its data was too, and neither is kept.
 	if (page?.ok && revealed(page)) return 'revealed';
-	if (page && (await readerCopy(page, false))) await cache.put(`/read/${entryId}`, page);
+	const pagePut = !!page && (await readerCopy(page, false));
+	if (pagePut) await cache.put(`/read/${entryId}`, page);
 	const data = await ask(`/read/${entryId}/__data.json`, { credentials: 'same-origin' });
-	if (data && (await readerCopy(data, true))) await cache.put(`/read/${entryId}/__data.json`, data);
+	const dataPut = !!data && (await readerCopy(data, true));
+	if (dataPut) await cache.put(`/read/${entryId}/__data.json`, data);
 	const failed = (r: Response | null) => !r || r.status >= 500;
-	return failed(page) || failed(data) ? 'unanswered' : 'answered';
+	if (failed(page) || failed(data)) return 'unanswered';
+	// Told by the asks' own answers, not by reading the bucket back: a copy
+	// an earlier pass left there would pass for one this pass kept.
+	return pagePut && dataPut ? 'kept' : 'refused';
 }
 
 /** A kept chapter's reader page and data, as text (null: not kept). */
@@ -300,7 +318,10 @@ export async function refreshOldReaders(): Promise<boolean> {
 		const asks = await Promise.all(
 			old.slice(i, i + OLD_AT_ONCE).map(async (id) => ({ id, how: await readerPages(cache, id) }))
 		);
-		if (asks.some((a) => a.how !== 'answered')) return false;
+		// Cut short or met by reveal: stop, and ask again later. Answered, kept
+		// or refused alike, goes on: a copy the workstation refused is still old,
+		// and that is the one let go below.
+		if (asks.some((a) => a.how === 'unanswered' || a.how === 'revealed')) return false;
 		for (const { id } of asks)
 			if (entryBucket.oldReader(await readerKept(cache, id))) {
 				await cache.delete(`/read/${id}`);

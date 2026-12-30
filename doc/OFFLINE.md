@@ -99,10 +99,21 @@ just before the marker: the service worker serves a kept reader page whenever
 the workstation can't be reached, so a copy written before a pass that was
 then cut off would open a reader whose pages fail instead of the offline
 fallback, and a copy with no marker is one no drop names and the budget never
-counts. Since those copies are the pass's last asks, a first keep whose reader
-asks go unanswered (the workstation gone after the last page, or a 5xx) is not
-marked either: whatever copy it put goes, the pass fails, and the next one
-keeps the chapter whole. A put that fails after the copies (storage full at the
+counts. Since those copies are the pass's last asks, a first keep is marked
+only once it has kept both: one whose reader asks go unanswered (the
+workstation gone after the last page, or a 5xx), meet reveal turned on since
+the pass began (the page comes `no-store`, below), or are refused (a copy
+`readerCopy` will not keep, below: a redirect, the load's own 404 or its error)
+is not marked either. Whatever copy it put goes, the pass fails, and the next
+one asks for the chapter whole again; such a chapter is not listed or counted,
+and SELECT's ↓ CACHE, which runs the same pass, leaves its row without ↓. A
+refusal that does not change costs that much on every pass: a folded book's
+own entry, open while another edition is the one it opens in, redirects there
+for good, so its pages are asked again each time it is opened and it is never
+marked (a shadowed chapter is never asked: `keepFor` chooses among the
+series' entries, which leave those out). The marker is read again before the
+copies go: another tab runs passes of its own, and one that kept the chapter
+whole meanwhile keeps the copies its marker stands for. A put that fails after the copies (storage full at the
 data or the marker) takes them back off too. What such a pass does leave, its OCR text and
 the pages it put before the cut, opens nothing offline (the worker serves the
 text only to a reader, and a page only when that page of that chapter is asked
@@ -1131,10 +1142,16 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   breaking off or unable to be put, a manifest that is not JSON) keeps its
   copies, and so does one whose new marker can't be put after its refresh.
   A first keep cut off at its reader page, or at its data after the page copy
-  was put, is not marked or listed and keeps no copy; so is a kept chapter let
-  go during its refresh and then cut off at its reader asks. A kept chapter
-  whose refresh is cut off at its reader page stays kept with its copies as
-  they were. A chapter with no pages beside its series' books is let go
+  was put, is not marked or listed and keeps no copy; so is one whose reader
+  page answers a 5xx, meets reveal, or redirects with its data, one whose data
+  is a load error or whose page is the load's 404 (the copy it put of the
+  other goes), and a kept chapter let go during its refresh and then cut off
+  at its reader asks or refused its data. One another tab keeps whole while
+  its reader asks are refused keeps that tab's marker and copies. A kept
+  chapter whose refresh is cut off at its reader page, meets reveal or is
+  refused stays kept with its copies as they were. A kept chapter let go while
+  its refresh asks, whose data then cannot be put, is not marked and keeps the
+  page put after the drop: a race no pass closes yet. A chapter with no pages beside its series' books is let go
   alone, by a drop or REMOVE CACHE, and listed with no book, whether its
   marker says it is a chapter's or was kept before markers did (told by its
   manifest), or its manifest has gone since; an old book's marker still takes
