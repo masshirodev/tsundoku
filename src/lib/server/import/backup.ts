@@ -319,13 +319,14 @@ async function readLnZip(
 		}
 	}
 	const { backup, damaged } = readLnBackup(texts);
-	const { library, browsed } = lnreaderLibrary(backup);
-	// The members that didn't read are named, not taken for an empty library.
+	const { library, browsed, unkeyed } = lnreaderLibrary(backup);
+	// The members that didn't read, and the novels no key can carry, are
+	// named, not taken for an empty library or offered as IMPORT 0 SERIES.
 	if (library === 0)
 		return {
 			ok: false,
 			app: 'lnreader',
-			reason: nothingToBringIn('lnreader', { browsed, damaged: [...damaged, ...unread] })
+			reason: nothingToBringIn('lnreader', { browsed, damaged: [...damaged, ...unread], unkeyed })
 		};
 	return { ok: true, app: 'lnreader', backup, damaged: [...damaged, ...unread] };
 }

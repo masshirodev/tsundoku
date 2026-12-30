@@ -667,6 +667,63 @@ describe('an LNReader backup', () => {
 		});
 	});
 
+	it('one whose library holds only novels no key can carry is refused naming them, not offered as IMPORT 0 SERIES', async () => {
+		const odd = (id: number, name: string) => ({
+			name: `NovelAndChapters/${id}.json`,
+			data: JSON.stringify({ id, path: `novel/${id}`, pluginId: 'bad id!', name, inLibrary: true }),
+			deflate: true
+		});
+		const probe = new Uint8Array(
+			zip([{ name: 'Version.json', data: '{"version":"2.0.0"}' }, odd(81, 'Novel 1')])
+		);
+		const r = await upload(probe, 'lnreader_backup_2026-12-21_10-00.zip');
+		expect(r).toEqual({
+			state: 'refused',
+			id: expect.any(Number),
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({
+			state: 'refused',
+			app: 'lnreader',
+			seriesTotal: 0,
+			stored: ''
+		});
+
+		// No novel a key can carry, one that can't be, and one that doesn't read: both named.
+		const mixed = new Uint8Array(
+			zip([
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				odd(82, 'Novel 2'),
+				{ name: 'NovelAndChapters/83.json', data: '{ "name": "Torn Page", "pluginId": 7 }' }
+			])
+		);
+		expect(await b.readBackupFile(mixed, 'mixed.zip')).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 2 · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: Torn Page'
+		});
+
+		// A preview read before this rule was kept with 0 series; it reads its file
+		// again, so it is refused now, and its IMPORT starts nothing.
+		const stored = join(area, 'kept-before.zip');
+		writeFileSync(stored, probe);
+		const before = Number(
+			db()
+				.prepare(
+					`INSERT INTO imports (created_at, app, file_name, file_bytes, origin, state, refusal, series_total, stored)
+					VALUES (?, 'lnreader', 'kept-before.zip', ?, 'desktop', 'read', '', 0, ?)`
+				)
+				.run(Date.now(), probe.length, stored).lastInsertRowid
+		);
+		const why =
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1';
+		expect(await b.previewImport(before, true)).toMatchObject({ ok: false, reason: why });
+		expect(await b.startBackupImport(before)).toEqual({ started: false, reason: why });
+		expect(b.importRow(before)).toMatchObject({ state: 'read', seriesTotal: 0 });
+	});
+
 	it('a novel ADD made keeps its cover when the backup holds LNReader’s blank for it', async () => {
 		// Written as ADD writes it: planNovel's plan, the cover publicCover dropped.
 		const path = 'novel/blank-cover';

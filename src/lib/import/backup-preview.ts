@@ -418,21 +418,34 @@ const seriesWord = (app: BackupApp, n: number): string =>
  * only browsed. A file whose series didn't read names them instead: a record
  * that didn't decode can't say whether it was in the library, so they are
  * counted as in the file, and the empty library it would otherwise look like
- * is never claimed. English, as every refusal the server stores
- * (`imports.refusal`) is: `refusalLines` reads its prefix back.
+ * is never claimed. `unkeyed`: an LNReader library's novels no key can carry,
+ * named with the preview's own why (LEFT OUT's `import_left_unkeyed`).
+ * English, as every refusal the server stores (`imports.refusal`) is:
+ * `refusalLines` reads its prefix back.
  */
 export function nothingToBringIn(
 	app: BackupApp,
-	left: { browsed: number; damaged: readonly string[] }
+	left: { browsed: number; damaged: readonly string[]; unkeyed?: readonly string[] }
 ): string {
 	const head = `NOTHING TO BRING IN · ${backupLabelOf(app)}`;
-	const { browsed, damaged } = left;
-	if (damaged.length === 0) return `${head} · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`;
+	const { browsed, damaged, unkeyed = [] } = left;
+	if (damaged.length === 0 && unkeyed.length === 0)
+		return `${head} · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`;
+	const k = unkeyed.length;
 	const n = damaged.length;
 	return [
 		head,
 		...(browsed > 0 ? [`${browsed} ONLY BROWSED`] : []),
-		`${n} ${seriesWord(app, n)} IN IT ${n === 1 ? 'DOESN’T' : 'DON’T'} READ AS ${APP_NAMES[app]}’S: ${titlesWords(damaged)}`
+		...(k > 0
+			? [
+					`${k} ${seriesWord(app, k)} FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: ${titlesWords(unkeyed)}`
+				]
+			: []),
+		...(n > 0
+			? [
+					`${n} ${seriesWord(app, n)} IN IT ${n === 1 ? 'DOESN’T' : 'DON’T'} READ AS ${APP_NAMES[app]}’S: ${titlesWords(damaged)}`
+				]
+			: [])
 	].join(' · ');
 }
 

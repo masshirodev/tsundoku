@@ -19,6 +19,7 @@ import {
 } from '$lib/import/backup-preview';
 import {
 	lnMemberOf,
+	lnreaderLibrary,
 	lnreaderRead,
 	lnTimeOf,
 	planLnNovel,
@@ -641,6 +642,16 @@ describe('an LNReader backup', () => {
 		expect(read.sourcesNamed.map((s) => s.id)).toEqual(['ln:madeup.novels', 'ln:madeup_two']);
 	});
 
+	it('counts in its library only the novels a key can carry, as IMPORT plans them, and names the rest', () => {
+		const { backup: b } = readLnBackup(lnMembers());
+		expect(lnreaderLibrary(b)).toEqual({ library: 2, browsed: 1, unkeyed: ['Odd Plugin Tale'] });
+		const odd = readLnBackup(
+			lnMembers([{ id: 21, path: 'novel/1', pluginId: 'bad id!', name: 'Novel 1', chapters: [] }])
+		).backup;
+		expect(lnreaderLibrary(odd)).toEqual({ library: 0, browsed: 0, unkeyed: ['Novel 1'] });
+		expect(lnreaderRead(odd, [], new Map(), NOW).series).toEqual([]);
+	});
+
 	it('previews its novels, missing plugins on EXTENSIONS’ novels tab, INSTALL by `ln:<id>`', () => {
 		const { backup: b, damaged } = readLnBackup(lnMembers());
 		const p = previewBackup(
@@ -706,6 +717,21 @@ describe('a backup nothing of whose library can come in', () => {
 		);
 		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: titles })).toBe(
 			'NOTHING TO BRING IN · LNREADER BACKUP · 6 NOVELS IN IT DON’T READ AS LNREADER’S: One · Two · Three · Four · Five · AND 1 MORE'
+		);
+	});
+
+	it('names an LNReader library’s novels no key can carry, and why, beside what didn’t read', () => {
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: [], unkeyed: ['Novel 1'] })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1'
+		);
+		expect(
+			nothingToBringIn('lnreader', {
+				browsed: 1,
+				damaged: ['Salt and Lanterns'],
+				unkeyed: ['Novel 1', '']
+			})
+		).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 ONLY BROWSED · 2 NOVELS FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1 · UNTITLED · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: Salt and Lanterns'
 		);
 	});
 

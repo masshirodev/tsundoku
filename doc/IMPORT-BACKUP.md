@@ -162,7 +162,8 @@ name in capitals and ends NOTHING CHANGED (`NOTES.ZIP · A ZIP WITH NO LNREADER 
 none of whose library can come in, said as such (`nothingToBringIn`,
 `backup-preview.ts`, one sentence for all three apps): an empty library, with
 how many series were only browsed, or a file whose series didn't read, named
-("Damaged series", below). The refused row on the pick screen
+("Damaged series", below), as are an LNReader library's novels no key can
+carry ([`IMPORT-LNREADER.md`](IMPORT-LNREADER.md), "A plugin id must parse"). The refused row on the pick screen
 (`refusalLines`, `backup-preview.ts`) draws two lines, a heading (NOT A BACKUP
 TSUNDOKU READS, TOO LARGE TO BE A BACKUP, THE FILE DID NOT ARRIVE, or NOTHING
 TO BRING IN) and then that sentence, with a 3px ink rule, as a failed row is
