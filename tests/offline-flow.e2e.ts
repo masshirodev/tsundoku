@@ -1,15 +1,9 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { E2E_TOKEN } from '../playwright.config';
 import { sampleEpub } from '../src/lib/server/pages/sample-epub';
 import { Zip } from '../src/lib/epub/unzip';
 import { zip } from '../src/lib/server/zip-write';
-import { startPreview } from './highlights-preview';
 import { expect, readerReady, test } from './helpers/hydrated';
+import { ownWorld } from './helpers/own-world';
 import { revealOn } from './helpers/reveal';
 
 /**
@@ -20,8 +14,8 @@ import { revealOn } from './helpers/reveal';
  * nothing on the shared database is hidden by this file: `japanese-flow` and
  * others read Drawing there at the same time. The text reader's SCROLL
  * crossings offline read Honzuki no Gekokujou on a seeded preview of their
- * own too (`seededWorld`): every seeded novel is read by other files, and a
- * crossing writes a finish and a place.
+ * own too (`ownWorld`, from `tests/helpers/own-world.ts`): every seeded novel
+ * is read by other files, and a crossing writes a finish and a place.
  */
 test.describe.configure({ mode: 'serial' });
 
@@ -66,11 +60,13 @@ async function seriesUrl(page: Page) {
 
 async function controlled(page: Page) {
 	// The service worker has to be in charge before anything is cached. It
-	// precaches the whole build first (about 1,400 files), from the preview
-	// every other test's context is also precaching from. Measured: 10-16 s
-	// with six fresh contexts
-	// and nothing else at a load average of 25, and past 30 s in two of three
-	// whole loaded runs. The step is slow, not stuck, so it gets 90 s.
+	// precaches the whole build first (about 900 files), from the preview the
+	// page is served by, which in a whole run every other context of the
+	// shared server is precaching from too; a context on a world of its own
+	// (the hide case's) precaches from a preview no other context shares.
+	// Measured on the shared one: 10-16 s with six fresh contexts and nothing
+	// else at a load average of 25, and past 30 s in two of three whole loaded
+	// runs. The step is slow, not stuck, so it gets 90 s.
 	await page.waitForFunction(() => navigator.serviceWorker?.controller !== null, null, {
 		timeout: 90_000
 	});
@@ -154,70 +150,12 @@ test('↓ CACHE and REMOVE CACHE act on the selection, with counts', async ({ pa
 });
 
 /**
- * A describe's own server: a fresh seed on a preview on an OS port, as
- * `continue-row.e2e.ts`' `ownWorld` does, so what its cases write (a hide, a
- * finish, a place) reaches no other spec. The describe's `baseURL` is the
- * world's. Made in `beforeAll`, not at load: `playwright test --list` loads
- * this file too.
- */
-function seededWorld(name: string) {
-	const work = join(tmpdir(), `tsundoku-e2e-offline-${name}-${process.pid}`);
-	const world = { base: '' };
-	let server: ChildProcess | null = null;
-
-	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
-	test.use({ baseURL: async ({}, use) => use(world.base) });
-
-	test.beforeAll(async () => {
-		test.setTimeout(120_000);
-		const port = await new Promise<number>((resolve, reject) => {
-			const probe = createServer();
-			probe.once('error', reject);
-			probe.listen(0, '127.0.0.1', () => {
-				const { port } = probe.address() as AddressInfo;
-				probe.close(() => resolve(port));
-			});
-		});
-		world.base = `http://localhost:${port}`;
-		rmSync(work, { recursive: true, force: true });
-		mkdirSync(join(work, 'library'), { recursive: true });
-		const env = {
-			...process.env,
-			DATABASE_PATH: join(work, 'library.sqlite'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			LIBRARY_ROOT: join(work, 'library')
-		};
-		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
-			env: { ...env, NODE_NO_WARNINGS: '1' },
-			stdio: 'pipe'
-		});
-		server = await startPreview(
-			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-					env: { ...env, TSUNDOKU_TOKEN: E2E_TOKEN, TSUNDOKU_ANILIST: 'off' },
-					stdio: 'ignore'
-				}),
-			world.base,
-			`the ${name} world’s preview`
-		);
-	});
-
-	test.afterAll(() => {
-		server?.kill();
-		server = null;
-		rmSync(work, { recursive: true, force: true });
-	});
-
-	return world;
-}
-
-/**
- * The hide case's own server (`seededWorld`). On the shared database Drawing
+ * The hide case's own server (`ownWorld`). On the shared database Drawing
  * is read by other flow files at the same moment, and a hidden Drawing is a
  * series screen that answers 404 and a tile that is not there for them.
  */
 test.describe('hiding, on a seed of its own', () => {
-	const world = seededWorld('hide');
+	const world = ownWorld('offline-hide');
 
 	test('hiding a series takes what the tablet kept of it off the tablet', async ({ page }) => {
 		// 90 s for the worker, then two chapters and the sweep.
@@ -806,7 +744,7 @@ test('a kept screen whose files no cache holds is never the answer, and an updat
  * held: aborted, counted, and never kept.
  */
 test.describe('SCROLL offline, a book whose whole download never arrived', () => {
-	seededWorld('scroll');
+	ownWorld('offline-scroll');
 	// `page.route` sees no request the service worker answers, and nothing
 	// here needs the worker: the members live in the page.
 	test.use({ serviceWorkers: 'block' });

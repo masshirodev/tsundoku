@@ -1290,6 +1290,12 @@ mid-step in a case that passes alone. So:
     `works-library-frame`, `work-row-frame` and `work-group-frame`, which only
     seed, 90 s. `work-screen-frame` has no hook: it reads the seed's Work on
     the shared preview.
+  - `ownWorld`'s `beforeAll` (`tests/helpers/own-world.ts`), which seeds a
+    describe's own world and waits for its preview (`offline-flow`'s hide and
+    SCROLL describes, `continue-row`'s held presses and Work's row), 90 s:
+    `startPreview` polls 60 s before it fails as itself, and in a two-worker
+    batch of five flow files at a load of 9-10.6 the seed took 1.5-2.1 s and
+    the preview 3.2-4.3 s to answer (1.2-1.4 s and 2.6-3.2 s alone).
   - `motion`'s "a deeper screen slides in…" polls 15 s for the back move:
     0.2-4.1 s after the popstate at a load of 40-44, where expect's 5 s ran out
     past 53.
