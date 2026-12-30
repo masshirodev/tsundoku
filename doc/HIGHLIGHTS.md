@@ -445,7 +445,11 @@ device's read is in neither: the list predates its row, and the device doesn't
 hold it any more. So when the list was taken early and the reader is online, it
 is asked again once the device has been read, and any row not drawn yet is
 drawn. A waiting quote over exactly that row's words gives way to it: the
-workstation answers that quote's POST with the same row.
+workstation answers that quote's POST with the same row. The chapter's other
+read of its rows draws by the same rule (`adoptRows`), as the chapter opens and
+at the re-read a refusal makes ("A quote waits on the device", below): one
+marker stands over those words, the row's, never the row's beside the waiting
+copy's.
 
 ### DETACHED, and back
 
@@ -535,9 +539,15 @@ NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's
   its take-back, and a press's whose POST is out at its DELETE, before that
   POST answers. A re-read leaves a row over exactly those words undrawn, until
   the DELETE fails or UNDO puts them back, a press covers them, or the chapter
-  opens again. The cost: a row over the same words that this page did
-  not make (another device's, or one that stood there already, which `landed`
-  leaves standing) stays undrawn until then too.
+  opens again. That holds at the other re-read too, the one a refusal makes: a
+  refused quote of the chapter, told at the end of the queue's pass, has the
+  chapter's rows read again (`loadMarks`, to put back what a refused join
+  covered), and that list is held to the same words. The cost: a row over the
+  same words that this page did not make (another device's, or one that stood
+  there already, which `landed` leaves standing) stays undrawn until then too.
+  Once UNDO puts the words back, the next read of the chapter's rows draws
+  such a row in the waiting copy's place ("A list taken early is asked
+  again").
 
 **A waiting quote joined by a selection is superseded, not deleted, and only
 once the join is kept.** The join's own press is what is sent (`keepSpan`), but
@@ -1411,7 +1421,16 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   ends, Japanese; a press whose POST made its row and lost its answer, deleted
   while the queue sends it again with the same id, which leaves no row; a
   waiting quote deleted as its send lands, which the
-  chapter's re-read does not draw again and UNDO puts back; a press deleted
+  chapter's re-read does not draw again and UNDO puts back; a waiting quote
+  deleted, then the re-read a refusal makes: another device's row over its
+  words stays undrawn, a press over them is drawn again once a join that took
+  that press's row in is refused, and after UNDO another device's row over
+  them is drawn in the waiting copy's place, one marker, its sheet waiting for
+  nothing (the copy kept back by a 502 in the same pass); a waiting quote
+  whose row the opened chapter's re-read brings, drawn once, as that row, and
+  one kept back by its source under another device's row, which the chapter
+  opens with as one marker, the row's; a
+  press deleted
   while its POST is out, which the re-read answering before that POST does
   not draw again, and whose row then goes; a note saved
   on a waiting quote whose send lands while the save reaches the device,

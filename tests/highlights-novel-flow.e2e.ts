@@ -3456,6 +3456,275 @@ test('a waiting quote deleted as its send lands is not drawn again by the opened
 });
 
 /**
+ * The chapter's quote lists the page asks for from here on, each answered as
+ * the database has it: the re-read a refusal makes (`loadMarks`, from the
+ * queue's tell). Before an answer goes, every marker drawn is marked, so
+ * `drawn()` waits for the repaint that answer leads to (`drawMarks` replaces
+ * them all), which needs a marker drawn when it lands.
+ */
+async function reReads(page: Page) {
+	const lists: number[][] = [];
+	await page.route(QUOTES_GET, async (r) => {
+		const res = await r.fetch();
+		lists.push(((await res.json()) as { quotes: { id: number }[] }).quotes.map((q) => q.id));
+		await page
+			.evaluate(() =>
+				document.querySelectorAll('.mk').forEach((m) => m.setAttribute('data-before', '1'))
+			)
+			.catch(() => undefined);
+		await r.fulfill({ response: res }).catch(() => undefined);
+	});
+	return {
+		lists,
+		/** A list answered, and what the page drew of it. */
+		async drawn() {
+			await expect.poll(() => lists.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+			await page.waitForFunction(
+				() => !!document.querySelector('.mk') && !document.querySelector('.mk[data-before]'),
+				null,
+				{ timeout: 10_000 }
+			);
+		}
+	};
+}
+
+/** A waiting quote's sheet, DELETE pressed: the band that offers UNDO, the words undrawn. */
+async function deleteWaiting(page: Page) {
+	await page.locator('.mk[data-h^="-"]').first().click();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	const deleted = band(page, 'HIGHLIGHT DELETED');
+	await expect(deleted).toBeVisible();
+	return deleted;
+}
+
+/** Marks the page, so a later look can tell it was never reloaded or opened again. */
+const markStay = (page: Page) =>
+	page.evaluate(() => ((window as unknown as { stayed?: boolean }).stayed = true));
+const stayed = (page: Page) =>
+	page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed);
+
+/**
+ * The re-read a refusal makes (`loadMarks`, told at the pass's end) leaves
+ * undrawn a row over exactly the words of a waiting quote this chapter took
+ * back, as the opened chapter's re-read does. The quote's own POST cannot have
+ * made it here (a pass sends one item at a time and tells a refusal at its
+ * end, after that POST's own end), so the row is another device's
+ * (`seedQuote`): the cost `takenBackHere`'s comment names. A kept row of the
+ * page's own stays drawn through the re-read.
+ */
+test('a row over a deleted waiting quote’s words stays undrawn at the re-read a refusal makes', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const kept = await keepWord(page, id, 8);
+	const own = quotesOf(id)[0].id as number;
+	// A quote waiting on the device beside it (`waitingQuote` expects the only marker).
+	await page.context().setOffline(true);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect(page.locator('.mk[data-h^="-"]')).toHaveText(w.word);
+	await expect.poll(async () => (await queued(page)).length).toBe(1);
+	const item = (await queued(page))[0];
+	await markStay(page);
+	await deleteWaiting(page);
+	await expect(page.locator('.mk')).toHaveCount(1);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	// Another device's row over exactly those words, from the item's own span.
+	seedQuote(id, item.body, 'yellow');
+	const other = quotesOf(id).find((q) => q.id !== own)!.id as number;
+
+	// A plain quote elsewhere waits, and the flush refuses it: the refusal's re-read.
+	const x = await word(page, 5);
+	await longPress(page, x.x, x.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(async () => (await queued(page)).length).toBe(1);
+	await expect(page.locator('.mk')).toHaveCount(2);
+	const lists = await reReads(page);
+	const posts = await refuseFirstPost(page);
+	await page.context().setOffline(false);
+	await expect(band(page, 'NOT KEPT')).toBeVisible({ timeout: 30_000 });
+	expect(posts()).toBe(1);
+	await lists.drawn();
+	// The list named the other device's row, and only the page's own is drawn.
+	expect(lists.lists).toHaveLength(1);
+	expect(lists.lists[0]).toEqual(expect.arrayContaining([own, other]));
+	await expect(page.locator('.mk')).toHaveCount(1);
+	await expect(page.locator(SETTLED)).toHaveText(kept.word);
+	await expect(page.locator(`.mk[data-h="${other}"]`)).toHaveCount(0);
+	expect(quotesOf(id).map((q) => q.id)).toEqual([own, other]);
+	expect(await stayed(page)).toBe(true);
+});
+
+/**
+ * Words a deleted waiting quote took back are the page's again once a press
+ * covers them (`keepSpan`): the row that press made is drawn by the re-read a
+ * refusal makes. A join that waits on the device takes the row in, and when
+ * the flush refuses the join, the row comes back only through that re-read's
+ * list (the page's own copy went with the join).
+ */
+test('a press over a deleted waiting quote’s words: a refused join’s re-read draws its row', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	await markStay(page);
+	await deleteWaiting(page);
+	await expect(page.locator('.mk')).toHaveCount(0);
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	// Online, the same word pressed again: a row of its own, drawn.
+	await page.context().setOffline(false);
+	await keepWord(page, id, 2);
+	const row = quotesOf(id)[0].id as number;
+	expect(quotesOf(id)).toHaveLength(1);
+
+	// Offline, a join over it and a later word waits on the device, the row taken in.
+	await page.context().setOffline(true);
+	const b = await word(page, 4);
+	await selectThrough(page, w, b);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(async () => (await queued(page)).length, { timeout: 30_000 }).toBe(1);
+	await expect(page.locator(SETTLED)).toHaveCount(0);
+
+	// The flush refuses the join, and the re-read brings the row back.
+	const lists = await reReads(page);
+	const posts = await refuseFirstPost(page);
+	await page.context().setOffline(false);
+	await expect(band(page, 'NOT KEPT')).toBeVisible({ timeout: 30_000 });
+	expect(posts()).toBe(1);
+	await expect(page.locator(SETTLED)).toHaveText(w.word);
+	await expect(page.locator(SETTLED)).toHaveAttribute('data-h', String(row));
+	await expect(page.locator('.mk')).toHaveCount(1);
+	expect(lists.lists).toEqual([[row]]);
+	expect(quotesOf(id).map((q) => q.id)).toEqual([row]);
+	expect(await stayed(page)).toBe(true);
+});
+
+/**
+ * The opened chapter's re-read (`redrawNewer`) brings the row a waiting
+ * quote's POST made before that POST answers: the row is drawn in the waiting
+ * copy's place (`adoptRows`), one marker and not the row's beside the copy's.
+ */
+test('a waiting quote whose row the opened chapter’s re-read brings is drawn once, as that row', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const held = await holdReReadAndPress(page);
+	// Opened again online: the list taken with the page predates the queue's send.
+	await page.context().setOffline(false);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.made, { timeout: 30_000 }).toBe(true);
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await expect(page.locator(SETTLED)).toHaveCount(0);
+	// The re-read lands with the row the queue's POST made, before that POST's answer.
+	await markRepaint(page, held.release);
+	await expect(page.locator('.mk')).toHaveCount(1);
+	await expect(page.locator(SETTLED)).toHaveText(w.word);
+	await expect(page.locator(SETTLED)).toHaveAttribute('data-h', String(quotesOf(id)[0].id));
+	held.answer();
+	await expect.poll(async () => (await queued(page)).length).toBe(0);
+	await expect(page.locator('.mk')).toHaveCount(1);
+	expect(quotesOf(id)).toHaveLength(1);
+});
+
+/**
+ * UNDO puts a deleted waiting quote's words back (`putBack`): another device's
+ * row over exactly them is the quote's row, and the re-read a refusal makes
+ * draws that row in the waiting copy's place, as the opened chapter's re-read
+ * does (`redrawNewer`). The quote still waits through that pass: its source
+ * kept it back once (a first 502 is a try for later), while a plain quote in
+ * the same pass was refused.
+ */
+test('UNDO of a deleted waiting quote: a refusal’s re-read draws another device’s row over its words in its place', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const item = (await queued(page))[0];
+	await markStay(page);
+	const deleted = await deleteWaiting(page);
+	await deleted.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await expect.poll(async () => (await queued(page)).map((i) => i.key)).toEqual([w.key]);
+	seedQuote(id, item.body, 'yellow');
+	const other = quotesOf(id)[0].id as number;
+
+	// A plain quote elsewhere waits too.
+	const x = await word(page, 5);
+	await longPress(page, x.x, x.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(async () => (await queued(page)).length).toBe(2);
+	await expect(page.locator('.mk')).toHaveCount(2);
+
+	// The flush: UNDO's quote is kept back by its source, the plain one refused.
+	const span = item.body;
+	const asked: number[] = [];
+	await page.route(QUOTES_POST, (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		const b = r.request().postDataJSON() as Record<string, unknown>;
+		const undone = ['block', 'offset', 'endBlock', 'endOffset'].every((k) => b[k] === span[k]);
+		asked.push(undone ? 502 : 400);
+		return r.fulfill({ status: undone ? 502 : 400, body: 'no' });
+	});
+	const lists = await reReads(page);
+	await page.context().setOffline(false);
+	await expect(band(page, 'NOT KEPT')).toBeVisible({ timeout: 30_000 });
+	await lists.drawn();
+	expect([...asked].sort()).toEqual([400, 502]);
+	expect(lists.lists).toEqual([[other]]);
+	// One marker over those words, the row's, and its sheet waits for nothing.
+	await expect(page.locator('.mk')).toHaveCount(1);
+	await expect(page.locator(SETTLED)).toHaveText(w.word);
+	await expect(page.locator(SETTLED)).toHaveAttribute('data-h', String(other));
+	await page.locator(SETTLED).click();
+	await expect(sheet(page)).toBeVisible();
+	await expect(sheet(page).getByText('WAITING TO BE SENT')).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	// The quote still waits on the device: its source's answer was a try for later.
+	const left = await queued(page);
+	expect(left.find((i) => i.key === w.key)?.refused ?? null).toBeNull();
+	expect(await stayed(page)).toBe(true);
+});
+
+/**
+ * The chapter's opening draws a row the same way (`loadMarks`, `adoptRows`):
+ * a quote still waiting on the device, kept back by its source, and another
+ * device's row over exactly its words are one marker, the row's.
+ */
+test('a waiting quote and another device’s row over its words: the chapter opens with one marker, the row’s', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const item = (await queued(page))[0];
+	seedQuote(id, item.body, 'yellow');
+	const other = quotesOf(id)[0].id as number;
+	// Its source keeps it back: a first 502 is a try for later, and it stays waiting.
+	let asked = 0;
+	await page.route(QUOTES_POST, (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		asked++;
+		return r.fulfill({ status: 502, body: 'no' });
+	});
+	await page.context().setOffline(false);
+	await expect.poll(() => asked, { timeout: 30_000 }).toBe(1);
+	await expect.poll(async () => (await queued(page))[0]?.key).toBe(w.key);
+	await open(page, id);
+	await expect(page.locator(SETTLED)).toHaveText(w.word);
+	await expect(page.locator(SETTLED)).toHaveAttribute('data-h', String(other));
+	await expect(page.locator('.mk')).toHaveCount(1);
+	expect((await queued(page)).map((i) => [i.key, i.refused ?? null])).toEqual([[w.key, null]]);
+	expect(asked).toBe(1);
+});
+
+/**
  * The device's next opening of the queue's database, held from `arm` until
  * `release`: one opening only, so a read or write after it goes as usual.
  * `opens` counts the openings since `arm`, the held one first.

@@ -1600,13 +1600,13 @@
 		// Made while this list was out: `quotes` was emptied as the chapter opened, so all of it is this chapter's.
 		const pressed = quotes.filter((q) => !fresh.some((f) => f.id === q.id));
 		const drawn = new Set(pressed.map((q) => q.waiting));
-		quotes = [
-			...fresh,
+		const copies = [
 			...pressed,
 			...waiting
 				.filter((i) => !drawn.has(i.key) && !covering.has(i.key))
 				.map((i): Shown => ({ ...(i.body as KeptQuote), id: nextTemp--, waiting: i.key }))
 		];
+		quotes = [...fresh, ...adoptRows(copies, fresh)];
 		drawMarks();
 		// A list taken early can predate a quote this browser sent since (another page
 		// of the app, or this one from another chapter): its row is not in the list
@@ -1621,6 +1621,29 @@
 		(outer.block < inner.block || (outer.block === inner.block && outer.offset <= inner.offset)) &&
 		(inner.endBlock < outer.endBlock ||
 			(inner.endBlock === outer.endBlock && inner.endOffset <= outer.endOffset));
+
+	/**
+	 * [shown] less each waiting copy over exactly the words of one of [rows]. A
+	 * waiting quote over exactly a row's words is that row: the endpoint answers
+	 * its POST with it (the `same` branch), so the row is what is drawn, whichever
+	 * read of the chapter's rows brings it (`loadMarks`, as the chapter opens and
+	 * at a refusal, and `redrawNewer`). What outlives the copy follows it there,
+	 * as `settleQuote` does for an answer: an open sheet, and a draft saved on it
+	 * (`currentOf` reads `settledAs`).
+	 */
+	function adoptRows(shown: Shown[], rows: KeptQuote[]): Shown[] {
+		const rowAt = new Map(rows.map((r) => [spanOf(r), r.id]));
+		for (const q of shown) {
+			const row = q.waiting ? rowAt.get(spanOf(q)) : undefined;
+			if (row === undefined) continue;
+			settledAs.set(q.id, row);
+			if (openId === q.id) {
+				openId = row;
+				openNoteFocus = false;
+			}
+		}
+		return shown.filter((q) => !(q.waiting && rowAt.has(spanOf(q))));
+	}
 
 	/** Rows the workstation holds for chapter [id] that the page doesn't draw yet. */
 	async function redrawNewer(id: number, load: number) {
@@ -1637,21 +1660,8 @@
 		// beside it, where a DELETE of the temp would leave the row's copy drawn.
 		const pressing = new Set(quotes.filter((q) => q.id < 0 && !q.waiting).map(spanOf));
 		const drawn = added.filter((r) => !pressing.has(spanOf(r)));
-		// A waiting quote over exactly a row's words is that row: the endpoint answers
-		// its POST with it (the `same` branch), so the row is what is drawn. What
-		// outlives the temp follows it there, as `settleQuote` does for an answer:
-		// an open sheet, and a draft saved on it (`currentOf` reads `settledAs`).
-		const rowAt = new Map(drawn.map((r) => [spanOf(r), r.id]));
-		for (const q of quotes) {
-			const row = q.waiting ? rowAt.get(spanOf(q)) : undefined;
-			if (row === undefined) continue;
-			settledAs.set(q.id, row);
-			if (openId === q.id) {
-				openId = row;
-				openNoteFocus = false;
-			}
-		}
-		quotes = [...quotes.filter((q) => !(q.waiting && rowAt.has(spanOf(q)))), ...drawn];
+		// A waiting quote over exactly a row's words is that row (`adoptRows`).
+		quotes = [...adoptRows(quotes, drawn), ...drawn];
 		drawMarks();
 	}
 
