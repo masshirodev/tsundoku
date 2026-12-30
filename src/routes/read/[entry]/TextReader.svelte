@@ -751,19 +751,29 @@
 		if (layout === 'scroll') void loadNext();
 	}
 
-	/** Scroll: the next chapter is already below this one, so reading carries on. */
-	async function loadNext() {
+	/** `loadNext`'s asks still out: `askNextAgain` adds none while one is. */
+	let nextAsks = 0;
+	/** When `askNextAgain` last asked, so a wheel held at the bottom offline asks once a second. */
+	let nextAskedAt = -Infinity;
+
+	/**
+	 * Scroll: the next chapter is already below this one, so reading carries on.
+	 * [again]: asked again from the bottom of the page (`askNextAgain`).
+	 */
+	async function loadNext(again = false) {
 		// The next volume is another download: it opens when reading reaches it,
 		// its start being the room drawn below the band, which crosses the
 		// middle of the screen as a chapter's start does (`onscroll`).
 		if (!book || !nextReadable || layout !== 'scroll' || nextReadable.file !== bookFile) return;
 		const shown = chapter;
+		nextAsks++;
 		try {
 			nextChapter = await chapterBlocks(book.zip, docsOf(book, index + 1), book.images);
 		} catch {
 			// Not to be read (offline before the book's whole download arrived, or
 			// a member the workstation refused): nothing of it stands under END,
-			// and reading stops there. A crossing leaves the chapter it crossed
+			// and reading stops there until it can (`askNextAgain`, at the bottom
+			// of the page). A crossing leaves the chapter it crossed
 			// into here, as a copy, until this replaces it; left, that copy would
 			// stand under an END naming the chapter after, and its first block
 			// would be crossed into again, into a chapter that fails. Unless
@@ -772,12 +782,15 @@
 			// eslint-disable-next-line svelte/no-dom-manipulating -- as blocksEl, above
 			if (chapter === shown) nextEl?.replaceChildren();
 			return;
+		} finally {
+			nextAsks--;
 		}
 		await tick();
 		// eslint-disable-next-line svelte/no-dom-manipulating -- as blocksEl, above
 		nextEl?.replaceChildren(...nextChapter.blocks);
 		// Its blocks are numbered from 0 too: only the current chapter answers positions.
 		for (const b of nextChapter.blocks) delete b.dataset.b;
+		if (again && chapter === shown) showNextStart();
 		// Its highlights are ready for the crossing, so they don't arrive after the text.
 		void fetchQuotes(nextReadable.id).then((q) => quotesOf.set(nextReadable.id, q));
 	}
@@ -1053,6 +1066,45 @@
 	}
 
 	/**
+	 * A next chapter asked for again from the bottom of the page lands where the
+	 * reader already is, past END: its start would stand above the middle,
+	 * high enough that the scroll its arrival makes (the browser keeps what it
+	 * anchors on in place, measured +78 px, the start band's height) crosses
+	 * into it at once, its first line above the screen (measured -88 px at
+	 * 1280). The screen is the empty room then, so nothing read moves: the page
+	 * goes back until that start stands at three quarters of the screen, END
+	 * and the band above it, and the crossing is the ordinary one.
+	 */
+	function showNextStart() {
+		const first = nextEl?.firstElementChild as HTMLElement | null;
+		if (!first || !pageEl) return;
+		const top = first.getBoundingClientRect().top - pageEl.getBoundingClientRect().top;
+		const at = pageEl.clientHeight * 0.75;
+		if (top >= at) return;
+		pageEl.scrollTop -= at - top;
+		ownTop = pageEl.scrollTop;
+	}
+
+	/**
+	 * SCROLL at the bottom with nothing under END: the next chapter could not
+	 * be read when it was asked for (`loadNext`'s catch), so it is asked for
+	 * again, as the reader goes on, by a scroll, a wheel or a key there. Once
+	 * it reads (back online, the whole book arrived, a file the workstation
+	 * failed sent after all) it stands under END and the crossing is the
+	 * ordinary one; offline the ask fails at once and nothing moves. RemoteZip
+	 * keeps no failure, so the ask is a new one.
+	 */
+	function askNextAgain() {
+		if (layout !== 'scroll' || atEnd || !scrollAtEnd()) return;
+		if (!nextReadable || nextReadable.file !== bookFile) return;
+		if (nextChapter || nextEl?.firstElementChild || nextAsks > 0) return;
+		const now = performance.now();
+		if (now - nextAskedAt < 1000) return;
+		nextAskedAt = now;
+		void loadNext(true);
+	}
+
+	/**
 	 * SCROLL: the scrollTop at which the chapter's last line reaches the bottom
 	 * of the screen, the 1 of `scrollFraction` and the scrubber's 99. The
 	 * blocks' bottom, not their height: the start band and the flow's
@@ -1156,7 +1208,7 @@
 			if (pageEl) ownTop = pageEl.scrollTop;
 			noteSpeed();
 			if (scrollFraction >= 0.999) markFinished();
-			reachScrollEnd();
+			if (!reachScrollEnd()) askNextAgain();
 		}, 250);
 	}
 
@@ -2996,8 +3048,10 @@
 				return;
 			}
 			// A chapter too short to scroll has no onscroll to end it (above).
-			if ((e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') && reachScrollEnd())
-				e.preventDefault();
+			if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
+				if (reachScrollEnd()) e.preventDefault();
+				else askNextAgain();
+			}
 			return;
 		}
 		const left = e.key === 'ArrowLeft';
@@ -3073,7 +3127,7 @@
 			}
 			if (e.deltaY > 0 && scrollAtEnd()) {
 				e.preventDefault();
-				reachScrollEnd();
+				if (!reachScrollEnd()) askNextAgain();
 			}
 			return;
 		}
@@ -3319,7 +3373,8 @@
 				{:else}
 					<!-- END, then the next chapter's start band, then its text, as it
 					     will stand once the crossing opens it. Empty, with no band, when
-					     that chapter can't be read (`loadNext`): reading stops at END. -->
+					     that chapter can't be read (`loadNext`): reading stops at END
+					     until it can (`askNextAgain`). -->
 					{#if nextChapter}{@render startBand(nextReadable, nextStartTitle)}{/if}
 					<div class="blocks next" bind:this={nextEl}></div>
 				{/if}
@@ -4034,7 +4089,8 @@
 	 * copy goes (`loadNext`): a chapter crossed into that is shorter than half
 	 * the screen would otherwise lose the room under its line, the scroll would
 	 * clamp, and the line would drop. Opened any other way with nothing to read
-	 * after it, the column is empty and there is no room: reading stops at END.
+	 * after it, the column is empty and there is no room: reading stops at END
+	 * until that chapter can be read (`askNextAgain`).
 	 */
 	.blocks.next:not(:empty),
 	.kept:not(:empty) ~ .blocks.next {

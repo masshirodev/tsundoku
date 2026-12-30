@@ -1211,9 +1211,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   blocked and the book's whole download never answered, the text reader in
   SCROLL crosses offline into a chapter whose next one can't be read: nothing
   stands under END, scrolling to the bottom crosses nowhere, and a one-line
-  chapter crossed into keeps its line where the crossing put it; a chapter
-  left before its next one came, whose ask then fails, leaves the next of the
-  chapter opened since (doc/TEXT-READER.md, "Failure").
+  chapter crossed into keeps its line where the crossing put it; back online,
+  the bottom of the page asks for that chapter again, it comes under END with
+  its band and its start in view, and the ordinary crossing takes it; a
+  chapter left before its next one came, whose ask then fails, leaves the
+  next of the chapter opened since (doc/TEXT-READER.md, "Failure").
 - `tests/keep-plan.spec.ts`: the computer's plan and which kept series it
   hides. `tests/keep-app.spec.ts`: reading the app's answers, the sums, the
   queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the

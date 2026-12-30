@@ -847,10 +847,11 @@ test.describe('SCROLL offline, a book whose whole download never arrived', () =>
 	/**
 	 * Answer the reader's asks file by file from [epub], and hold its whole
 	 * download (`/api/series/<id>/epub?v=…`) by aborting it. Counts the aborts,
-	 * and every ask for a member, with the ones that failed. `offline()` takes
-	 * the context offline, and from then on a member is refused as `fetch` is
-	 * offline: `setOffline` stops nothing a route answers (measured: the next
-	 * chapter's member was answered from here after it).
+	 * and every ask for a member, with the ones that failed and the ones
+	 * answered. `offline()` takes the context offline, and from then on a member
+	 * is refused as `fetch` is offline: `setOffline` stops nothing a route
+	 * answers (measured: the next chapter's member was answered from here after
+	 * it). `online()` brings both back.
 	 */
 	async function serveHeld(page: Page, epub: Buffer) {
 		const book = new Zip(new Uint8Array(epub));
@@ -863,9 +864,14 @@ test.describe('SCROLL offline, a book whose whole download never arrived', () =>
 			whole: 0,
 			asked: [] as string[],
 			failed: [] as string[],
+			answered: [] as string[],
 			offline: async () => {
 				out = true;
 				await page.context().setOffline(true);
+			},
+			online: async () => {
+				out = false;
+				await page.context().setOffline(false);
 			},
 			/** Hold every ask for member [name] until the returned call, which fails them. */
 			hold: (name: string) => {
@@ -899,6 +905,10 @@ test.describe('SCROLL offline, a book whose whole download never arrived', () =>
 		page.on('requestfailed', (q) => {
 			const name = member(q.url());
 			if (name) seen.failed.push(name);
+		});
+		page.on('requestfinished', async (q) => {
+			const name = member(q.url());
+			if (name && (await q.response())?.ok()) seen.answered.push(name);
 		});
 		return seen;
 	}
@@ -1061,6 +1071,62 @@ test.describe('SCROLL offline, a book whose whole download never arrived', () =>
 		expect(held.whole).toBeGreaterThan(0);
 		expect(await keptBooks(page)).toEqual([]);
 		note('asks', { whole: held.whole, failed: held.failed });
+	});
+
+	test('crossed offline into a chapter whose next cannot be read, the bottom of the page asks for it again once back online, and the crossing into it comes', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const held = await serveHeld(page, await madeBook());
+		await openInScroll(page, 'Vol. 2', 'Vol. 3');
+
+		await held.offline();
+		const out = await crossOnce(page);
+		expect(out.heading).toBe('Vol. 3');
+		await expect
+			.poll(() => held.failed.filter((n) => n === 'OEBPS/ch4.xhtml').length)
+			.toBeGreaterThan(0);
+		await expect(page.locator('.blocks.next > *')).toHaveCount(0);
+		const into = new URL(page.url()).pathname;
+
+		await held.online();
+		// Down to the bottom once, and left there: a scroll on would cross into
+		// the chapter as soon as it stands under END.
+		await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			n.scrollTop = n.scrollHeight;
+			for (let i = 0; i < 3; i++) await frame();
+		});
+		await expect
+			.poll(() => held.answered.filter((n) => n === 'OEBPS/ch4.xhtml').length)
+			.toBeGreaterThan(0);
+		await expect(page.locator('.blocks.next > *').first()).toHaveText('Vol. 4');
+		const under = await underEnd(page);
+		// Its start on the screen, under the middle: what came is in view, and
+		// it is crossed into by reading on, not at once with its line above the top.
+		const start = await page.locator('.page').evaluate(async (n) => {
+			const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+			for (let i = 0; i < 10; i++) await frame();
+			const first = n.querySelector<HTMLElement>('.blocks.next > *');
+			return {
+				top: Math.round((first?.getBoundingClientRect().top ?? -1) - n.getBoundingClientRect().top),
+				client: n.clientHeight,
+				heading: n.querySelector('.blocks:not(.next) > *')?.textContent ?? null
+			};
+		});
+		note('under END, back online at the bottom', { ...under, ...start });
+		expect(under).toMatchObject({ names: 'Vol. 4', startBand: 1, first: 'Vol. 4' });
+		expect(start.heading).toBe('Vol. 3');
+		expect(start.top).toBeGreaterThan(start.client / 2);
+		expect(start.top).toBeLessThan(start.client);
+		expect(new URL(page.url()).pathname).toBe(into);
+
+		const on = await crossOnce(page);
+		note('the crossing into it', on);
+		expect(on.heading).toBe('Vol. 4');
+		await expect.poll(() => new URL(page.url()).pathname).not.toBe(into);
+		await expect(page.getByText(NOT_ON_TABLET)).toHaveCount(0);
+		note('asks', { failed: held.failed, answered: held.answered.filter((n) => /ch4/.test(n)) });
 	});
 
 	test('crossed offline into a one-line chapter whose next cannot be read, its line stays where the crossing put it', async ({
