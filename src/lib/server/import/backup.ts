@@ -19,6 +19,7 @@ import {
 import {
 	backupLabelOf,
 	mihonRead,
+	nothingToBringIn,
 	previewBackup,
 	type BackupApp,
 	type BackupPreview,
@@ -26,6 +27,7 @@ import {
 	type LibraryFacts
 } from '../../import/backup-preview.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
+import type { Kind } from '../../library/types.ts';
 import {
 	aniyomiLibrary,
 	aniyomiRead,
@@ -40,7 +42,7 @@ import {
 	readLnBackup,
 	type LnBackup
 } from '../../import/lnreader-backup.ts';
-import { keyFamily } from '../../library/downloads.ts';
+import { keyFamily, sourceOfKey } from '../../library/downloads.ts';
 import { storageOf, type SourceFamily } from '../../library/kinds.ts';
 import { sourceKindOfKey } from '../engine/source-kind.ts';
 import { TSUNDOKU_DEVICE } from '../engine/device.ts';
@@ -201,7 +203,8 @@ export type Reading =
 /**
  * A file read, planned as IMPORT plans it (`BackupRead`): the one shape the
  * preview, IMPORT and its outcome read, whichever app wrote the file.
- * `leaveOut`: the categories left out on the preview, by name.
+ * `leaveOut`: the categories left out on the preview, by name. Each series is
+ * of the kind IMPORT writes (`withSourceKinds`).
  */
 export function plannedOf(
 	reading: Extract<Reading, { ok: true }>,
@@ -211,12 +214,34 @@ export function plannedOf(
 ): BackupRead {
 	switch (reading.app) {
 		case 'mihon':
-			return mihonRead(reading.backup, reading.damaged, now, leaveOut);
+			return withSourceKinds(mihonRead(reading.backup, reading.damaged, now, leaveOut), db);
 		case 'aniyomi':
-			return aniyomiRead(reading.backup, reading.damaged, now, leaveOut);
+			return withSourceKinds(aniyomiRead(reading.backup, reading.damaged, now, leaveOut), db);
 		case 'lnreader':
-			return lnreaderRead(reading.backup, reading.damaged, pluginNamesOf(db), now, leaveOut);
+			return withSourceKinds(
+				lnreaderRead(reading.backup, reading.damaged, pluginNamesOf(db), now, leaveOut),
+				db
+			);
 	}
+}
+
+/**
+ * Each planned series as the kind the writer makes it: the kind its source is
+ * set to serve, else the plan's own (write.ts' insert, `sourceKindOfKey(key)
+ * ?? kind`, the same expression), so the preview counts a films source's
+ * anime as the film IMPORT writes and a manhwa source's manga as a manhwa.
+ * Asked once per source per call: a backup holds thousands of series from a
+ * few sources. A series already here keeps its own kind at IMPORT; the
+ * preview shows the source's (doc/IMPORT-BACKUP.md, "The preview").
+ */
+function withSourceKinds(read: BackupRead, db: Database.Database): BackupRead {
+	const asked = new Map<string, Kind | null>();
+	const kindOf = (s: PlannedSeries): Kind => {
+		const source = `${keyFamily(s.originKey)} ${sourceOfKey(s.originKey)}`;
+		if (!asked.has(source)) asked.set(source, sourceKindOfKey(s.originKey, db));
+		return asked.get(source) ?? s.kind;
+	};
+	return { ...read, series: read.series.map((s) => ({ ...s, kind: kindOf(s) })) };
 }
 
 /**
@@ -318,12 +343,14 @@ async function readLnZip(
 		}
 	}
 	const { backup, damaged } = readLnBackup(texts);
-	const { library, browsed } = lnreaderLibrary(backup);
+	const { library, browsed, unkeyed } = lnreaderLibrary(backup);
+	// The members that didn't read, and the novels no key can carry, are
+	// named, not taken for an empty library or offered as IMPORT 0 SERIES.
 	if (library === 0)
 		return {
 			ok: false,
 			app: 'lnreader',
-			reason: `NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+			reason: nothingToBringIn('lnreader', { browsed, damaged: [...damaged, ...unread], unkeyed })
 		};
 	return { ok: true, app: 'lnreader', backup, damaged: [...damaged, ...unread] };
 }
@@ -387,11 +414,12 @@ export async function readBackupFile(
 		)
 			return notOne('NO LIBRARY IN IT: NOT AN ANIYOMI BACKUP');
 		const { library, browsed } = aniyomiLibrary(b);
+		// Its damaged series let it past the check above, and are named here.
 		if (library === 0)
 			return {
 				ok: false,
 				app: 'aniyomi',
-				reason: `NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+				reason: nothingToBringIn('aniyomi', { browsed, damaged: ani.damaged })
 			};
 		return { ok: true, app: 'aniyomi', backup: b, damaged: ani.damaged };
 	}
@@ -401,11 +429,8 @@ export async function readBackupFile(
 	const library = backup.manga.filter((m) => m.favorite && m.source !== '0').length;
 	if (library === 0) {
 		const browsed = backup.manga.filter((m) => !m.favorite).length;
-		return {
-			ok: false,
-			app: 'mihon',
-			reason: `NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
-		};
+		// Its damaged series let it past the check above, and are named here.
+		return { ok: false, app: 'mihon', reason: nothingToBringIn('mihon', { browsed, damaged }) };
 	}
 	return { ok: true, app: 'mihon', backup, damaged };
 }

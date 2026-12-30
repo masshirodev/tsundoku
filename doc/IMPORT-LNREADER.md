@@ -62,13 +62,15 @@ everywhere (`dropUpload`). In a tab a member is inflated by `web/zlib.js`.
 What it answers (each sentence starts with the file's name and ends NOTHING
 CHANGED, but NOTHING TO BRING IN):
 
-| The zip                                                        | The answer                                                                       |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| its directory doesn't read (cut short, ZIP64)                  | A ZIP THAT DOESN'T READ (app `''`)                                               |
-| no novel member and no `Version.json`: a CBZ, an EPUB, another | A ZIP WITH NO LNREADER NOVEL IN IT (app `''`)                                    |
-| the members it reads claim more than `MAX_RAW_BYTES` together  | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD (app `lnreader`)           |
-| nothing in LNReader's library                                  | NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED |
-| an LNReader backup                                             | its preview                                                                      |
+| The zip                                                        | The answer                                                                                          |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| its directory doesn't read (cut short, ZIP64)                  | A ZIP THAT DOESN'T READ (app `''`)                                                                  |
+| no novel member and no `Version.json`: a CBZ, an EPUB, another | A ZIP WITH NO LNREADER NOVEL IN IT (app `''`)                                                       |
+| the members it reads claim more than `MAX_RAW_BYTES` together  | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD (app `lnreader`)                              |
+| nothing in LNReader's library                                  | NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED                    |
+| none of its novels reads                                       | NOTHING TO BRING IN · LNREADER BACKUP · N NOVELS IN IT DON'T READ AS LNREADER'S: titles             |
+| its library only novels no key can carry                       | NOTHING TO BRING IN · LNREADER BACKUP · N NOVELS FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: titles |
+| an LNReader backup                                             | its preview                                                                                         |
 
 **A zip that isn't LNReader's is no app's** (`''`), so its log entry says A
 FILE · NOT READ: nothing in it says which app it would have been.
@@ -83,8 +85,12 @@ less than it inflates to stops at its claim (`readMember`).
 **Each member is foreign input.** Each novel is parsed on its own: one that
 isn't JSON, isn't an object, or has no `path` or `pluginId` is refused by its
 `name` (untitled when it has none) and the rest come in; one whose bytes
-don't inflate is refused untitled. A `Category.json` that doesn't read leaves
-the novels uncategorised.
+don't inflate is refused untitled. When no novel in the library reads, the
+refusal names those that didn't, as every app's does
+([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "Damaged series"): a field a real
+LNReader backup renamed (`plugin_id` for `pluginId`) fails every novel, and
+the sentence says so instead of calling the library empty. A `Category.json`
+that doesn't read leaves the novels uncategorised.
 
 **MADE** comes from the file's name, as any backup's (`madeAtOf`): a
 `YYYY-MM-DD_HH-MM` in it, or none.
@@ -96,7 +102,7 @@ the novels uncategorised.
 | a novel in the library                    | a novel series, `origin_key = lnreader:<pluginId>:<path>` (`novelKeyOf`), in the `Library` root |
 | a novel not `inLibrary`                   | **not imported**: 04 — LEFT OUT, BROWSED                                                        |
 | a local novel (`isLocal`, plugin `local`) | **not imported**: its files stayed on the phone (LEFT OUT, LOCAL)                               |
-| a plugin id no key can carry              | **not imported**, by its title: LEFT OUT, A PLUGIN ID TSUNDOKU CAN'T READ                       |
+| a plugin id no key can carry              | **not imported**, by its title: LEFT OUT, A PLUGIN ID TSUNDOKU CAN'T READ (below)               |
 | a chapter                                 | an entry, numbered and placed by `planNovel`, `available = 0`: NOT DOWNLOADED                   |
 | `unread` false                            | `read_at`: its `readTime`, else when it came in                                                 |
 | `readTime`                                | `last_opened_at`                                                                                |
@@ -137,7 +143,14 @@ series. `novel-plan.ts` is called, never changed; the importer wraps it:
 - **A plugin id must parse.** `parseNovelKey` (`library/downloads.ts`) takes
   `[A-Za-z0-9._-]+` only, and a key that doesn't parse is no family's: nothing
   would download it, follow it or read it online. Such a novel is left out by
-  its title, with that reason, and never written.
+  its title, with that reason, and never written. It is not counted in the
+  library either: the count that refuses a file (`lnreaderLibrary`) and the
+  plan (`lnreaderRead`) read one split of the library (`librarySplit`), so a
+  file whose library holds no other novel is refused, naming them with the
+  same why (`1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1`,
+  beside any that didn't read), and never offered as IMPORT 0 SERIES. A
+  preview read before that rule, kept with 0 series, reads its file again
+  when opened, so it shows the refusal, and its IMPORT starts nothing.
 
 ### Categories
 

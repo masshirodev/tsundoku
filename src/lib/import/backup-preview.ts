@@ -118,7 +118,10 @@ export type BackupPreview = {
 	withReading: number;
 	chaptersRead: number;
 	chapters: number;
-	/** `chaptersRead` and `chapters` by unit. */
+	/**
+	 * `chaptersRead` and `chapters` by unit, a film's entry in none (it has no
+	 * unit): empty for a file of films alone.
+	 */
 	units: UnitCount[];
 	alreadyHere: number;
 	newerReading: number;
@@ -348,9 +351,12 @@ export function previewBackup(read: BackupRead, facts: LibraryFacts): BackupPrev
 		};
 	});
 
+	// A kind with no unit (a film) is in no unit's count, as `kindUnit` asks of
+	// a screen that concatenates one: there is no word to count its entry in.
 	const units: UnitCount[] = [];
 	for (const s of series) {
 		const unit = kindUnit(s.kind);
+		if (!unit.long) continue;
 		const had = units.find((u) => u.unit.long === unit.long && u.unit.done === unit.done);
 		const u = had ?? { unit, read: 0, of: 0 };
 		if (!had) units.push(u);
@@ -397,10 +403,64 @@ export function seeAll(
 	return { rows: matching.slice(0, opts.shown ?? SEE_ALL_PAGE), matching: matching.length };
 }
 
+/** How many titles a refusal names before it counts the rest: it is one line on the pick screen and in the log's row. */
+export const REFUSAL_TITLES = 5;
+
+/** Titles as a refusal names them: the first few, untitled as UNTITLED (as LEFT OUT draws it), then how many more. */
+function titlesWords(titles: readonly string[]): string {
+	const named = titles.slice(0, REFUSAL_TITLES).map((t) => t || 'UNTITLED');
+	const more = titles.length - named.length;
+	return (more > 0 ? [...named, `AND ${more} MORE`] : named).join(' · ');
+}
+
+/** What a file's series are called in a refusal: LNReader's are novels, Mihon's and Aniyomi's series. */
+const seriesWord = (app: BackupApp, n: number): string =>
+	app === 'lnreader' ? (n === 1 ? 'NOVEL' : 'NOVELS') : 'SERIES';
+
+/**
+ * The refusal of a backup none of whose library can come in
+ * (doc/IMPORT-BACKUP.md, "Reading the file"), the one sentence each app's
+ * reader gives (`readBackupFile`). An empty library says so, with what was
+ * only browsed. A file whose series didn't read names them instead: a record
+ * that didn't decode can't say whether it was in the library, so they are
+ * counted as in the file, and the empty library it would otherwise look like
+ * is never claimed. `unkeyed`: an LNReader library's novels no key can carry,
+ * named with the preview's own why (LEFT OUT's `import_left_unkeyed`).
+ * English, as every refusal the server stores (`imports.refusal`) is:
+ * `refusalLines` reads its prefix back.
+ */
+export function nothingToBringIn(
+	app: BackupApp,
+	left: { browsed: number; damaged: readonly string[]; unkeyed?: readonly string[] }
+): string {
+	const head = `NOTHING TO BRING IN · ${backupLabelOf(app)}`;
+	const { browsed, damaged, unkeyed = [] } = left;
+	if (damaged.length === 0 && unkeyed.length === 0)
+		return `${head} · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`;
+	const k = unkeyed.length;
+	const n = damaged.length;
+	return [
+		head,
+		...(browsed > 0 ? [`${browsed} ONLY BROWSED`] : []),
+		...(k > 0
+			? [
+					`${k} ${seriesWord(app, k)} FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: ${titlesWords(unkeyed)}`
+				]
+			: []),
+		...(n > 0
+			? [
+					`${n} ${seriesWord(app, n)} IN IT ${n === 1 ? 'DOESN’T' : 'DON’T'} READ AS ${APP_NAMES[app]}’S: ${titlesWords(damaged)}`
+				]
+			: [])
+	].join(' · ');
+}
+
 /**
  * The refused row's two lines (Import-File-States C, D): the word, then the
  * reason. The reason is the server's sentence, which starts with the file's
- * name; NOTHING TO BRING IN is a backup with an empty library, said as such.
+ * name; NOTHING TO BRING IN is a backup none of whose library can come in
+ * (`nothingToBringIn`: an empty library, or one whose series didn't read),
+ * said as such.
  */
 export function refusalLines(reason: string): { a: string; b: string } {
 	const NOTHING = 'NOTHING TO BRING IN · ';

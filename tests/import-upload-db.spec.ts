@@ -24,13 +24,14 @@ process.env.IMPORT_DIR = area;
 const { getDb } = await import('$lib/server/db');
 const b = await import('$lib/server/import/backup');
 const log = await import('$lib/server/import/log');
-const { backup, CATEGORIES } = await import('./helpers/mihon-fixture');
+const { backup, CATEGORIES, WEEB } = await import('./helpers/mihon-fixture');
 const { encode } = await import('./helpers/protobuf-writer');
 const { zip } = await import('./helpers/zip-writer');
 const mihonBackup = await import('$lib/import/mihon-backup');
 const { encodeBackup } = mihonBackup;
 const { setRating, setFavourite, setInCollection, setHidden } = await import('$lib/server/library');
 const { setDirection } = await import('$lib/server/series');
+const { setSourceKind } = await import('$lib/server/engine/source-kind');
 const { saveSeries } = await import('$lib/server/series-edit');
 const { groupIntoSeries } = await import('$lib/server/books');
 const { BACKUP_LABEL } = await import('$lib/import/backup-preview');
@@ -273,6 +274,26 @@ describe('a file that is not a backup it reads', () => {
 			'NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
 		);
 	});
+
+	it('a backup none of whose series reads names them, as MIHON’s, instead of an empty library', async () => {
+		// A chapter whose bytes are cut off: a URL claiming 5 bytes, holding 1. The title still reads.
+		const broken = gz(
+			encode([
+				[
+					1,
+					[
+						[3, 'Broken Reel'],
+						[16, new Uint8Array([0x0a, 0x05, 0x41])]
+					]
+				]
+			])
+		);
+		const r = await refused(broken, 'broken-reel.tachibk');
+		expect(r.reason).toBe(
+			'NOTHING TO BRING IN · MIHON BACKUP · 1 SERIES IN IT DOESN’T READ AS MIHON’S: Broken Reel'
+		);
+		expect(b.importRow(r.id!)).toMatchObject({ state: 'refused', app: 'mihon', stored: '' });
+	});
 });
 
 describe('the preview, and IMPORT', () => {
@@ -312,6 +333,26 @@ describe('the preview, and IMPORT', () => {
 		expect(chip('To Read')).toMatchObject({ effect: 'shelf' });
 		expect((db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n).toBe(0);
 		expect(b.importRow(first)).toMatchObject({ state: 'read', origin: 'phone', seriesTotal: 4 });
+	});
+
+	it('counts a series as the kind its source is set to serve, as IMPORT writes it', async () => {
+		const weeb = (p: Awaited<ReturnType<typeof b.previewImport>>) =>
+			p?.ok
+				? p.preview.rows.filter((r) => r.sourceId === String(WEEB)).map((r) => [r.title, r.kind])
+				: [];
+		setSourceKind(String(WEEB), 'mihon', 'manhwa', db());
+		try {
+			const p = (await b.previewImport(first, true))!;
+			// The writer's own rule (`sourceKindOfKey`): its manga would be made a manhwa.
+			expect(weeb(p)).toEqual([['Drawing: Saikyou Mangaka', 'manhwa']]);
+			expect(p.ok && p.preview.kinds).toEqual([{ kind: 'manhwa', series: 4 }]);
+		} finally {
+			// AUTO again, for the cases after this one.
+			setSourceKind(String(WEEB), 'mihon', null, db());
+		}
+		expect(weeb(await b.previewImport(first, true))).toEqual([
+			['Drawing: Saikyou Mangaka', 'manga']
+		]);
 	});
 
 	it('a category named like an existing shelf adds to it', async () => {

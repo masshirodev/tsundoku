@@ -182,14 +182,21 @@ describe('an Aniyomi backup', () => {
 			same: null,
 			leftOut: { browsed: 2, local: 1, damaged: [] }
 		});
+		// Each as IMPORT writes it: the films source's anime is a film.
 		expect(p.preview.kinds).toEqual([
 			{ kind: 'manhwa', series: 3 },
-			{ kind: 'anime', series: 2 },
-			{ kind: 'manga', series: 1 }
+			{ kind: 'manga', series: 1 },
+			{ kind: 'anime', series: 1 },
+			{ kind: 'movie', series: 1 }
 		]);
+		expect(p.preview.rows.find((r) => r.title === 'The Last Ferry Home')).toMatchObject({
+			kind: 'movie',
+			chapters: 1
+		});
+		// A film has no unit: its one entry is in no unit's count.
 		expect(p.preview.units.map((u) => [u.unit.long, u.read, u.of])).toEqual([
 			['CHAPTER', 1, 8],
-			['EPISODE', 1, 4]
+			['EPISODE', 1, 3]
 		]);
 		expect(p.preview.missing.map((m) => [m.name, m.tab])).toEqual([
 			['Asura Scans', null],
@@ -202,6 +209,37 @@ describe('an Aniyomi backup', () => {
 			effect: 'shelf'
 		});
 		expect((db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n).toBe(0);
+	});
+
+	it('asks each source’s kind of its own family, where a manga and an anime source share an id', async () => {
+		// Both apps make a source's id the same way, from its name and language.
+		const SHARED = 7300000000000000013n;
+		const file = gz(
+			encode([
+				[
+					1,
+					[
+						[1, SHARED],
+						[2, '/manga/twin'],
+						[3, 'Twin Pages'],
+						[100, true]
+					]
+				],
+				anime(SHARED, '/anime/twin', 'Twin Reels', [[16, episode('/anime/twin/1', 1, 0)]])
+			])
+		);
+		setSourceKind(String(SHARED), 'aniyomi', 'movie', db());
+		try {
+			const r = await b.readBackupFile(file, 'twin.tachibk');
+			if (!r.ok) throw new Error(r.reason);
+			// A Mihon source can't serve films: the manga keeps the plan's kind, as the writer gives it.
+			expect(b.plannedOf(r, Date.now()).series.map((s) => [s.title, s.kind])).toEqual([
+				['Twin Pages', 'manga'],
+				['Twin Reels', 'movie']
+			]);
+		} finally {
+			setSourceKind(String(SHARED), 'aniyomi', null, db());
+		}
 	});
 
 	it('an Aniyomi file with anime and no manga is not refused as empty', async () => {
@@ -219,6 +257,32 @@ describe('an Aniyomi backup', () => {
 		expect(r).toMatchObject({
 			state: 'refused',
 			reason: 'NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
+		});
+	});
+
+	it('one whose only anime doesn’t read names it, as ANIYOMI’s, instead of an empty library', async () => {
+		// An episode whose bytes are cut off: a URL claiming 5 bytes, holding 1. The title still reads.
+		const broken = gz(
+			encode([
+				[
+					3,
+					[
+						[3, 'Broken Reel'],
+						[16, new Uint8Array([0x0a, 0x05, 0x41])]
+					]
+				]
+			])
+		);
+		const r = await upload(broken, 'broken-reel.tachibk');
+		expect(r).toEqual({
+			state: 'refused',
+			id: expect.any(Number),
+			reason:
+				'NOTHING TO BRING IN · ANIYOMI BACKUP · 1 SERIES IN IT DOESN’T READ AS ANIYOMI’S: Broken Reel'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({
+			state: 'refused',
+			app: 'aniyomi'
 		});
 	});
 
@@ -571,6 +635,131 @@ describe('an LNReader backup', () => {
 			app: 'lnreader',
 			reason: 'NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
 		});
+	});
+
+	it('one none of whose novels reads names them, as LNREADER’s, instead of an empty library', async () => {
+		// A renamed field, the likeliest change in a real file: `plugin_id`, not `pluginId`.
+		const renamed = (id: number, name: string) => ({
+			name: `NovelAndChapters/${id}.json`,
+			data: JSON.stringify({
+				id,
+				path: `novel/${id}`,
+				plugin_id: 'madeup.novels',
+				name,
+				inLibrary: true,
+				chapters: [lnChapter(`novel/${id}/1`, 1, true)]
+			}),
+			deflate: true
+		});
+		const bytes = new Uint8Array(
+			zip([
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				renamed(61, 'The Harbour Clockmaker'),
+				renamed(62, 'Salt and Lanterns'),
+				{ name: 'NovelAndChapters/63.json', data: '{ cut' }
+			])
+		);
+		const r = await upload(bytes, 'lnreader_backup_2026-12-20_10-00.zip');
+		expect(r).toEqual({
+			state: 'refused',
+			id: expect.any(Number),
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 3 NOVELS IN IT DON’T READ AS LNREADER’S: The Harbour Clockmaker · Salt and Lanterns · UNTITLED'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({
+			state: 'refused',
+			app: 'lnreader',
+			stored: ''
+		});
+	});
+
+	it('a novel whose bytes don’t inflate is named untitled there too, beside what was only browsed', async () => {
+		const name = 'NovelAndChapters/71.json';
+		const bytes = new Uint8Array(
+			zip([
+				{
+					name,
+					data: JSON.stringify({ id: 71, path: 'n/71', pluginId: 'madeup.novels' }),
+					deflate: true
+				},
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				{
+					name: 'NovelAndChapters/72.json',
+					data: JSON.stringify({
+						id: 72,
+						path: 'n/72',
+						pluginId: 'madeup.novels',
+						name: 'Browsed',
+						inLibrary: false
+					})
+				}
+			])
+		);
+		// The first member's deflate stream, from its first byte: a block of type 3, which no inflater takes.
+		bytes[30 + name.length] = 0xff;
+		expect(await b.readBackupFile(bytes, 'torn.zip')).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 1 ONLY BROWSED · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: UNTITLED'
+		});
+	});
+
+	it('one whose library holds only novels no key can carry is refused naming them, not offered as IMPORT 0 SERIES', async () => {
+		const odd = (id: number, name: string) => ({
+			name: `NovelAndChapters/${id}.json`,
+			data: JSON.stringify({ id, path: `novel/${id}`, pluginId: 'bad id!', name, inLibrary: true }),
+			deflate: true
+		});
+		const probe = new Uint8Array(
+			zip([{ name: 'Version.json', data: '{"version":"2.0.0"}' }, odd(81, 'Novel 1')])
+		);
+		const r = await upload(probe, 'lnreader_backup_2026-12-21_10-00.zip');
+		expect(r).toEqual({
+			state: 'refused',
+			id: expect.any(Number),
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({
+			state: 'refused',
+			app: 'lnreader',
+			seriesTotal: 0,
+			stored: ''
+		});
+
+		// No novel a key can carry, one that can't be, and one that doesn't read: both named.
+		const mixed = new Uint8Array(
+			zip([
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				odd(82, 'Novel 2'),
+				{ name: 'NovelAndChapters/83.json', data: '{ "name": "Torn Page", "pluginId": 7 }' }
+			])
+		);
+		expect(await b.readBackupFile(mixed, 'mixed.zip')).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 2 · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: Torn Page'
+		});
+
+		// A preview read before this rule was kept with 0 series; it reads its file
+		// again, so it is refused now, and its IMPORT starts nothing.
+		const stored = join(area, 'kept-before.zip');
+		writeFileSync(stored, probe);
+		const before = Number(
+			db()
+				.prepare(
+					`INSERT INTO imports (created_at, app, file_name, file_bytes, origin, state, refusal, series_total, stored)
+					VALUES (?, 'lnreader', 'kept-before.zip', ?, 'desktop', 'read', '', 0, ?)`
+				)
+				.run(Date.now(), probe.length, stored).lastInsertRowid
+		);
+		const why =
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1';
+		expect(await b.previewImport(before, true)).toMatchObject({ ok: false, reason: why });
+		expect(await b.startBackupImport(before)).toEqual({ started: false, reason: why });
+		expect(b.importRow(before)).toMatchObject({ state: 'read', seriesTotal: 0 });
 	});
 
 	it('a novel ADD made keeps its cover when the backup holds LNReader’s blank for it', async () => {
