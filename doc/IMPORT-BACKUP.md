@@ -444,6 +444,29 @@ series; and refuses a file cut short.
 The result page's merged row says READING ONLY MOVED FORWARD with no count:
 how many series' reading moved is not measured by the writer.
 
+The result page's row of series with no source names what they lack (the
+log's `sourcesLacking`, below), and its **ADD A REPOSITORY opens EXTENSIONS'
+repositories tab of each lacking source's family**: the anime tab for an
+Aniyomi source's, the novels tab for an LNReader plugin, Mihon's own tab
+otherwise. The tab is read from the keys of the series that still lack the
+source when the page is drawn (`lackingSources`, `import/log.ts`, through the
+preview's own `extensionsTabOf`), never stored: the stored id is a bare
+number for a Mihon and an Aniyomi source alike, and one id can be both, so an
+import stored before this opens the right tab too. When the lacking sources
+are on more than one tab (an Aniyomi file lacking a manga source and an anime
+one), the row draws one link per tab, each naming it (ADD A MANGA
+REPOSITORY, ADD AN ANIME REPOSITORY), in EXTENSIONS' order; a source id both
+families lack gives both. Like the names, a tab only a hidden series needs is
+not drawn with reveal off.
+
+Its **03 says what came in no files of, in its unit**: `0 CHAPTER FILES CAME
+IN` for a Mihon backup, `0 VOLUME FILES CAME IN` for an LNReader one, and
+`0 FILES CAME IN` where several units came in (an Aniyomi file's chapters and
+episodes) or none (a file of films alone), by the preview's own rule for NO
+FILES. The units are those of the series the import brought that the viewer
+may see (`importUnits`, `import/log.ts`, through `kindUnit`), so with reveal
+off a unit only hidden series have is not named.
+
 ### How long it takes
 
 In a tab a commit is slow: the database is a file in the browser's own storage.
@@ -525,7 +548,10 @@ extensions it lacks, the shelves it made and the categories left out, the
 series refused. The extensions are the result page's (`sourcesLacking`): the
 sources a series of it that the viewer may see still lacks, so one installed
 since the import is no longer named, and with reveal off one only a hidden
-series needs is not named at all (its name is that series' trail). The page
+series needs is not named at all (its name is that series' trail). The same
+read gives each source the EXTENSIONS tabs those series' keys are on, which
+the result page's ADD A REPOSITORY opens (above); the log draws the names
+alone. The page
 is not sent it either: the log's entry and the result page's row carry the
 outcome filtered (`visibleRow`, `import/log.ts`), never the stored row. The
 shelf names the file made go through `visibleRow` too (`visibleShelves`):

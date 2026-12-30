@@ -42,6 +42,10 @@ let server: ChildProcess | null = null;
 
 test.use({ baseURL: base });
 
+/** The result's ADD A REPOSITORY links: one per EXTENSIONS tab its lacking sources need. */
+const repositoryLinks = (page: Page) =>
+	page.locator('section[aria-label="The result"] a', { hasText: /^ADD AN? (\w+ )?REPOSITORY$/ });
+
 /** A backup on disk, as the friend's phone saved it; padded past one upload piece. */
 function backupFile(name: string, extra: number[] = [], pad = 0): string {
 	const more = Array.from({ length: pad }, (_, i) => [
@@ -160,6 +164,14 @@ test('a Mihon backup uploads in pieces, previews, imports, and lands in the log'
 	await expect(result).toContainText('NEW · ON THE NEW SHELF');
 	await expect(page.getByText("03 — DOWNLOADS AREN'T IN A BACKUP")).toBeVisible();
 	await expect(page.getByText('TO READ LEFT OUT')).toBeVisible();
+	// Mihon's sources are on EXTENSIONS' own tab.
+	await expect(repositoryLinks(page)).toHaveCount(1);
+	await expect(page.getByRole('link', { name: 'ADD A REPOSITORY', exact: true })).toHaveAttribute(
+		'href',
+		'/browse/extensions?tab=repos'
+	);
+	// Its series count in chapters.
+	await expect(page.getByText('0 CHAPTER FILES CAME IN', { exact: true })).toBeVisible();
 
 	// The library has them, on NEW.
 	await page.goto('/?shelf=new');
@@ -568,7 +580,8 @@ test.describe('the progress view, left by its ←', () => {
  * An Aniyomi backup, made up from the notes its importer was written from
  * (doc/IMPORT-ANIYOMI.md): Mihon's fixture, whose manga are Aniyomi's too,
  * with an anime half appended (protobuf messages concatenate). One show of
- * two episodes, one of them watched, from an invented source.
+ * two episodes, one of them watched, tracked on MyAnimeList, from an invented
+ * source.
  */
 function aniyomiFile(name: string): string {
 	const half = encode([
@@ -595,6 +608,14 @@ function aniyomiFile(name: string): string {
 						[2, 'Episode 2'],
 						[9, { f32: 2 }],
 						[10, 0]
+					]
+				],
+				// MyAnimeList, Aniyomi's tracker 1 as Mihon's: a link stored as Mihon's.
+				[
+					18,
+					[
+						[1, 1],
+						[100, 91_003n]
 					]
 				]
 			]
@@ -655,6 +676,36 @@ test('an Aniyomi backup previews its anime beside its manga, imports, and lands 
 		timeout: 20_000
 	});
 	await expect(page.getByRole('heading', { name: 'ANIYOMI BACKUP' })).toBeVisible();
+	// Its anime source on EXTENSIONS' anime tab, its manga ones on the manga tab:
+	// a link each, since one tab can't hold both.
+	await expect(repositoryLinks(page)).toHaveCount(2);
+	await expect(
+		page.getByRole('link', { name: 'ADD AN ANIME REPOSITORY', exact: true })
+	).toHaveAttribute('href', '/browse/extensions?kind=anime&tab=repos');
+	await expect(
+		page.getByRole('link', { name: 'ADD A MANGA REPOSITORY', exact: true })
+	).toHaveAttribute('href', '/browse/extensions?tab=repos');
+	// The two links leave the row's text readable on a phone and at the
+	// tablet rules' narrowest, and each label fits its link.
+	const noSourceRow = page.locator('section[aria-label="The result"] .r', {
+		has: page.locator('a', { hasText: /^ADD AN? (\w+ )?REPOSITORY$/ })
+	});
+	const projectViewport = page.viewportSize()!;
+	for (const width of [360, 600]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect
+			.poll(() => noSourceRow.locator('.tx').evaluate((el) => el.getBoundingClientRect().width), {
+				message: `the no-source row's text column at ${width} px`
+			})
+			.toBeGreaterThanOrEqual(150);
+		for (const link of await repositoryLinks(page).all()) {
+			const [label, box] = await link.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+			expect(label, `${await link.textContent()}'s label at ${width} px`).toBeLessThanOrEqual(box);
+		}
+	}
+	await page.setViewportSize(projectViewport);
+	// Chapters and episodes came in: no one unit to name.
+	await expect(page.getByText('0 FILES CAME IN', { exact: true })).toBeVisible();
 
 	// The anime, as anime, in the Anime root, every episode NOT DOWNLOADED.
 	const db = new Database(dbPath, { readonly: true });
@@ -665,8 +716,23 @@ test('an Aniyomi backup previews its anime beside its manga, imports, and lands 
 			FROM series s JOIN roots r ON r.id = s.root_id WHERE s.title = 'Harbour Lights After Rain'`
 		)
 		.get();
+	const showId = (
+		db.prepare(`SELECT id FROM series WHERE title = 'Harbour Lights After Rain'`).get() as {
+			id: number;
+		}
+	).id;
 	db.close();
 	expect(show).toEqual({ kind: 'anime', root: 'Anime', listed: 2, seen: 1 });
+
+	// Its MAL tracker's link is stored as a Mihon tracker's, and EDIT's ENTRY
+	// says it came from Aniyomi's: the series is an anime.
+	await page.goto(`/series/${showId}`);
+	const line = page.locator('[data-row="lists"] [data-line="anilist"]');
+	await expect(line.locator('.m')).toContainText('MAL 91003');
+	await line.getByRole('button', { name: 'EDIT' }).click();
+	await expect(
+		page.getByRole('dialog', { name: 'Tracking' }).locator('.sl', { hasText: 'ENTRY' })
+	).toContainText('FROM ANIYOMI’S MAL TRACKER');
 
 	await page.goto('/import/log');
 	await expect(page.getByText('ANIYOMI BACKUP · 4 SERIES')).toBeVisible();
@@ -731,6 +797,14 @@ test('an LNReader backup previews its novels, imports them into the novels’ ro
 	await expect(page.getByRole('heading', { name: '2 series came in.' })).toBeVisible({
 		timeout: 20_000
 	});
+	// Its plugins on EXTENSIONS' novels tab.
+	await expect(repositoryLinks(page)).toHaveCount(1);
+	await expect(page.getByRole('link', { name: 'ADD A REPOSITORY', exact: true })).toHaveAttribute(
+		'href',
+		'/browse/extensions?kind=novels&tab=repos'
+	);
+	// Its novels counted in the registry's unit, as the preview counted them.
+	await expect(page.getByText('0 VOLUME FILES CAME IN', { exact: true })).toBeVisible();
 	const db = new Database(dbPath, { readonly: true });
 	const novels = db
 		.prepare(

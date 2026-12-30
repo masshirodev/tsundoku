@@ -384,7 +384,9 @@
 
 		<div class="sl">
 			<div>{m.series_tracking_entry()}</div>
-			<div class="r">{entry ? viaLabel(entry.via) : ''}</div>
+			<!-- The series' own anime-ness, not the entry's kind (`kind` is AniList's
+			     reading of the linked entry): a MAL tracker on an anime is Aniyomi's. -->
+			<div class="r">{entry ? viaLabel(entry.via, anime) : ''}</div>
 		</div>
 		<div class="blk">
 			{#if entry}
