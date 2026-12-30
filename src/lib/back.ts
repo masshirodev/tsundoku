@@ -8,8 +8,11 @@
  *
  * Where each history entry was is noted as the app arrives on it, by
  * SvelteKit's own index in `history.state`, and kept for the tab in
- * sessionStorage. The decisions are the pure functions below, over that
- * index and those notes; the rest of this file only reads and writes them.
+ * sessionStorage. The entry the screen drawn arrived on is kept too, and so is
+ * the entry of a back or forward trip still on its way: a ← that ends a wait
+ * decides by them (`leftDrawn`, `stayOnDrawn`). The decisions are the pure
+ * functions below, over those indexes and those notes; the rest of this file
+ * only reads and writes them.
  */
 
 import { goto } from '$app/navigation';
@@ -138,11 +141,20 @@ function load(): Notes {
 	}
 }
 
-/** The last index this page noted; null until its first note, which is a whole load's. */
+/**
+ * The last index this page noted; null until its first note, which is a whole
+ * load's. Every landing notes (the root layout's `afterNavigate`), and so does
+ * a return from the back-forward cache, so this is also the entry of the
+ * screen drawn, while another is still on its way: what `stayOnDrawn` steps
+ * back to.
+ */
 let lastHere: number | null = null;
 const watchers = new Set<() => void>();
 
 function note(how: Arrival): void {
+	// Something landed: no trip and no step is on its way any more.
+	tripAt = null;
+	steppedFrom = null;
 	const i = index();
 	if (i === null) return;
 	const notes = noted(load(), i, location.href, how);
@@ -183,27 +195,77 @@ if (typeof window !== 'undefined')
 export const entryBehind = () => behind(index(), load());
 
 /**
- * How the navigation still on its way is coming, as the root layout's
- * `beforeNavigate` saw it (`noteNavigation`); null once it has landed.
+ * The entry a back or forward trip still on its way stands on, as the root
+ * layout's `beforeNavigate` saw it (`noteNavigation`); null for a tap, a link
+ * or a `goto`, and once anything lands. A trip moves the window first, so its
+ * own entry is the window's already when `beforeNavigate` runs; a push moves
+ * it only once its load answers. SvelteKit runs no `beforeNavigate` for a
+ * navigation that starts while another is on its way (a back taken during a
+ * wait), so the window can have moved on since: what counts is whether it is
+ * still on this entry (`leftDrawn`).
  */
-let coming: NavigationType | null = null;
+let tripAt: number | null = null;
 
-/** The root layout's `beforeNavigate` and `afterNavigate` say it, and nothing else. */
-export function noteNavigation(type: NavigationType | null): void {
-	coming = type;
+/** The entry `stayOnDrawn` stepped back from, until something lands. */
+let steppedFrom: number | null = null;
+
+/** The root layout's `beforeNavigate` says how each navigation comes, and nothing else does. */
+export function noteNavigation(type: NavigationType): void {
+	tripAt = type === 'popstate' ? index() : null;
 }
 
 /**
- * Whether the navigation still on its way already has its own history entry.
- * A back or forward trip (`popstate`) moves the window first, so the entry is
- * already the one being loaded; a push or a `goto` moves it only once its
- * load answers, so until then the entry is the screen being left. Read from
- * the navigation itself, not from the window's address against the one the
- * page draws: a screen that took a parameter off its address with
- * `replaceState` (the search's `go=1`) makes those differ on a push too. The
- * series' loading outline asks it.
+ * Where the window is while a screen is still on its way, against the entry
+ * of the screen drawn (`drawn`) and of a back or forward trip on its way
+ * (`trip`): how many steps back through history the drawn entry is (0 on
+ * it, or when an index is unknown, so no step is ever `history.go(0)`, which
+ * reloads), and whether the window is on the trip's own entry. A tap or a
+ * link leaves the window on the drawn entry until its load answers; a trip
+ * moves it to the trip's entry at once; a back or forward taken during the
+ * wait moves it to an entry that is neither.
  */
-export const entryIsArriving = (): boolean => coming === 'popstate';
+export function leftDrawn(
+	now: number | null,
+	drawn: number | null,
+	trip: number | null
+): { steps: number; onTrip: boolean } {
+	return {
+		steps: now !== null && drawn !== null ? drawn - now : 0,
+		onTrip: trip !== null && now === trip
+	};
+}
+
+/** `leftDrawn` for this tab, now. */
+export const leftDrawnNow = () => leftDrawn(index(), lastHere, tripAt);
+
+/**
+ * Ends a wait on the screen drawn, asking the workstation nothing: the stalled
+ * band's ← BACK, and the series outline's away from a trip (doc/WAITING.md,
+ * "Not answering"). While the window is on the drawn entry, a navigation to
+ * the address it shows, in its place: the window's, not the page's, since a
+ * screen that took a parameter off its own address (the search's `go=1`, by
+ * `replaceState`) moved the window and not `page`. Once the window has moved
+ * to another entry, that entry is the destination's, and a navigation in its
+ * place would write the screen over it: so a step back through history to the
+ * drawn entry, as far as the window moved, which SvelteKit lands on the page
+ * it still holds. With an index unknown, `drawnHref` (the page's address) in
+ * place. A second call before the step is taken (the window still on the
+ * entry it left: `history.state` moves only once the traversal ends) would
+ * step as far again, past the screen, and does nothing.
+ */
+export function stayOnDrawn(drawnHref: string): void {
+	const now = index();
+	if (steppedFrom !== null && now === steppedFrom) return;
+	const { steps } = leftDrawn(now, lastHere, tripAt);
+	if (steps !== 0) {
+		steppedFrom = now;
+		history.go(steps);
+		return;
+	}
+	const here = now === lastHere ? location.href : drawnHref;
+	// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL, or the page's
+	void goto(here, { replaceState: true, noScroll: true, keepFocus: true });
+}
 
 /** How far `stepsBack` looks. */
 const REACH = 10;

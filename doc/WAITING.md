@@ -100,9 +100,9 @@ screen took off its own address (the search's `go=1`, by `replaceState`)
 stays off. But once the window has moved to another entry (a back or forward
 trip, even one taken during the wait), that entry is the destination's, so
 there ← BACK steps back through history to the screen's own entry, as far as
-the window moved (`stay` in the root layout). The screen drawn is the one it
-lands on, nothing is fetched for it, and the destination's entry stays where it
-was: the same back or forward reaches it later. The step lands as a trip back
+the window moved (`stayOnDrawn`, `src/lib/back.ts`). The screen drawn is the
+one it lands on, nothing is fetched for it, and the destination's entry stays
+where it was: the same back or forward reaches it later. The step lands as a trip back
 does: at the place SvelteKit kept for that entry, or at the top when it kept
 none (where the navigation in place left the library and the search too, when
 measured), and with focus back on what the keyboard had focused when the trip

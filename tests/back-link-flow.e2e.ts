@@ -37,16 +37,18 @@ const follow = (page: Page, path: string) =>
 /**
  * Holds every page's data from now on, as a workstation not answering holds
  * it: the screen drawn included, so a way back that asked for anything would
- * stay waiting. `asked` counts the asks, `delivered` the answers let go.
+ * stay waiting. `asked` counts the asks, `urls` names them by path, and
+ * `delivered` counts the answers let go.
  */
 async function holdEveryData(page: Page) {
 	let release: () => void = () => {};
 	const held = new Promise<void>((r) => (release = r));
-	const counts = { asked: 0, delivered: 0 };
+	const counts = { asked: 0, delivered: 0, urls: [] as string[] };
 	await page.route(
 		(u) => u.pathname.endsWith('/__data.json'),
 		async (route) => {
 			counts.asked += 1;
+			counts.urls.push(new URL(route.request().url()).pathname);
 			await held;
 			await route.continue().catch(() => undefined);
 			counts.delivered += 1;
@@ -204,6 +206,47 @@ test.describe('a series whose data is held', () => {
 		await expect(page.locator('.series')).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});
+
+	test('after a back taken while the series loads, its ← steps back to the library it was opened from', async ({
+		page
+	}) => {
+		await page.goto('/duplicates');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/');
+		await page.waitForURL(/\/(\?.*)?$/);
+		await expect(page.locator('.grid .tile').first()).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		const library = await entry(page);
+		const hold = await holdEveryData(page);
+		const outline = page.locator('.series[aria-busy="true"]');
+		try {
+			await page.locator('.grid .tile').first().click();
+			await expect(outline).toBeVisible();
+			await expect(outline.locator('a.cell.back .back-label')).toHaveText('LIBRARY');
+			// A back while the series is on its way: SvelteKit runs no
+			// beforeNavigate for it, the window moves to the duplicates' entry,
+			// and the outline stays up, the series still being what is waited for.
+			await page.evaluate(() => history.back());
+			await expect.poll(() => pathOf(page)).toBe('/duplicates');
+			await expect(outline).toBeVisible();
+			const asked = hold.counts.asked;
+			await outline.locator('a.cell.back').click();
+			await expect(outline).toBeHidden();
+			await expect.poll(() => pathOf(page)).toBe('/');
+			expect(await entry(page)).toEqual(library);
+			expect(hold.counts.asked, 'the way back asked nothing').toBe(asked);
+			await expect(page.locator('.grid .tile').first()).toBeVisible();
+		} finally {
+			hold.release();
+		}
+		// The series' answer and the duplicates', let go now, open nothing.
+		await expect.poll(() => hold.counts.delivered).toBeGreaterThanOrEqual(2);
+		await page.waitForTimeout(500);
+		expect(pathOf(page)).toBe('/');
+		expect(await entry(page)).toEqual(library);
+		await expect(page.locator('.series')).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
 });
 
 test.describe('after a search took go=1 off its address', () => {
@@ -253,6 +296,96 @@ test.describe('after a search took go=1 off its address', () => {
 		expect(new URL(page.url()).pathname).toBe('/search');
 		expect(await indexOf(page)).toBe(search);
 		await expect(page.locator('.series')).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
+	/** The series' address, from a first visit, then the library and a search that took go=1 off its address. */
+	async function seriesFromSearch(page: Page) {
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.locator('.grid .tile').first().click();
+		await page.waitForURL(/\/series\/\d+/);
+		const href = new URL(page.url()).pathname;
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		return href;
+	}
+
+	test('after a back taken while the series loads, its ← steps back to the search it was opened from', async ({
+		page
+	}) => {
+		const href = await seriesFromSearch(page);
+		const search = await entry(page);
+		const hold = await holdEveryData(page);
+		const outline = page.locator('.series[aria-busy="true"]');
+		try {
+			await follow(page, href);
+			await expect(outline).toBeVisible();
+			await expect(outline.locator('a.cell.back .back-label')).toHaveText('BACK');
+			// A back while the series is on its way: SvelteKit runs no
+			// beforeNavigate for it, the window moves to the library's entry,
+			// and the outline stays up, the series still being what is waited for.
+			await page.evaluate(() => history.back());
+			await expect.poll(() => pathOf(page)).toBe('/');
+			await expect(outline).toBeVisible();
+			const asked = hold.counts.asked;
+			await outline.locator('a.cell.back').click();
+			await expect(outline).toBeHidden();
+			await expect.poll(() => pathOf(page)).toBe('/search');
+			expect(new URL(page.url()).searchParams.get('go')).toBeNull();
+			expect(await entry(page)).toEqual(search);
+			// The pointer over the ← preloads its own address, the library's
+			// (`data-sveltekit-preload-data="hover"`, src/app.html): that ask is
+			// the link's, not the way back's.
+			expect(
+				hold.counts.urls.slice(asked).filter((u) => u !== '/__data.json'),
+				'the way back asked nothing'
+			).toEqual([]);
+		} finally {
+			hold.release();
+		}
+		// The series' answer and the library's, let go now, open nothing.
+		await expect.poll(() => hold.counts.delivered).toBeGreaterThanOrEqual(2);
+		await page.waitForTimeout(500);
+		expect(pathOf(page)).toBe('/search');
+		expect(await entry(page)).toEqual(search);
+		await expect(page.locator('.series')).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
+	test('a back taken before the series’ outline shows: its ← names the search it steps back to', async ({
+		page
+	}) => {
+		const href = await seriesFromSearch(page);
+		const search = await entry(page);
+		const hold = await holdEveryData(page);
+		const outline = page.locator('.series[aria-busy="true"]');
+		try {
+			await follow(page, href);
+			// The progress line says the series' navigation has begun (its
+			// beforeNavigate ran). Then the back: with no tile to draw from, the
+			// outline shows only from a second in, so it mounts with the window
+			// already moved.
+			await expect(page.getByRole('progressbar', { name: 'Loading' }).first()).toBeVisible();
+			const upFirst = await page.evaluate(() => {
+				const up = document.querySelector('.series[aria-busy="true"]') !== null;
+				history.back();
+				return up;
+			});
+			expect(upFirst, 'the back came before the outline').toBe(false);
+			await expect.poll(() => pathOf(page)).toBe('/');
+			await expect(outline).toBeVisible();
+			await expect(outline.locator('a.cell.back .back-label')).toHaveText('BACK');
+			await outline.locator('a.cell.back').click();
+			await expect(outline).toBeHidden();
+			await expect.poll(() => pathOf(page)).toBe('/search');
+			expect(await entry(page)).toEqual(search);
+		} finally {
+			hold.release();
+		}
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});
 

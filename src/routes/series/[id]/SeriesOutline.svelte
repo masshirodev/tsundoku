@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
-	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { backWords, entryBehind, entryIsArriving, goBackTo } from '$lib/back';
+	import { page } from '$app/state';
+	import { backWords, entryBehind, goBackTo, leftDrawnNow, stayOnDrawn } from '$lib/back';
 	import NavLine from '$lib/components/waiting/NavLine.svelte';
 	import { kindFacts } from '$lib/library/kinds';
 	import { m } from '$lib/paraglide/messages';
@@ -22,41 +22,46 @@
 	let { preview }: { preview: SeriesPreview } = $props();
 
 	/**
-	 * ← while the series is still on its way. Which history entry is current
-	 * depends on how the series is coming (`entryIsArriving`, src/lib/back.ts):
+	 * ← while the series is still on its way. Which history entry the window is
+	 * on depends on how the series is coming, and on what was done since
+	 * (`leftDrawn`, src/lib/back.ts):
 	 *
 	 * - A tap or a link: SvelteKit pushes the series' entry only once its load
-	 *   answers, so the entry is still the screen being left, and a step back
-	 *   from there would land one screen too far. The series' own ← would land
-	 *   on that screen, so this one stays on it: a navigation to its own
-	 *   address in place, as the layout's stalled band makes (`stay`), which
-	 *   ends the one on its way.
-	 * - A back or forward trip: the browser is already on the series' own entry
+	 *   answers, so the window is still on the screen being left, and a step
+	 *   back from there would land one screen too far. The series' own ← would
+	 *   land on that screen, so this one stays on it: a navigation to the
+	 *   address the window shows, in its place, as the layout's stalled band
+	 *   makes (`stayOnDrawn`), which ends the one on its way.
+	 * - A back or forward trip: the window is already on the series' own entry
 	 *   (only `page` still draws the screen left), so writing that screen's
-	 *   address in place would put it over the series' entry. This one does what
-	 *   the series' own ← does from there: a step back, or the library in place
-	 *   when nothing of the app is behind (`goBackTo`).
+	 *   address in place would put it over the series' entry. This one does
+	 *   what the series' own ← does from there: a step back, or the library in
+	 *   place when nothing of the app is behind (`goBackTo`).
+	 * - A back or forward taken while the series is on its way (SvelteKit runs
+	 *   no `beforeNavigate` for it): the window is on the step's destination,
+	 *   neither the series' entry nor the screen's, and the series will not
+	 *   come, that navigation having replaced it. It steps back to the screen
+	 *   drawn, by as many entries as the window moved (`stayOnDrawn`), so it
+	 *   lands where its word said, asks nothing, and leaves the destination's
+	 *   entry in place.
 	 *
-	 * Which of the two is asked of the navigation itself (`entryIsArriving`),
-	 * not read off the addresses: a screen that took a parameter off its own
-	 * address (the search's `go=1`, by `replaceState`) moves the window and not
-	 * `page`, and the two would differ on a tap too.
+	 * A trip is told by the window still standing on the entry the trip went
+	 * to, as noted when it began: never by addresses, since a screen that took
+	 * a parameter off its own address (the search's `go=1`, by `replaceState`)
+	 * moves the window and not `page`, and the two would differ on a tap too.
 	 *
 	 * Its word is where it lands: LIBRARY when that is the library, BACK
 	 * otherwise (the series' own ← names the screen behind it, which this
-	 * one cannot know yet). On a tap that is the screen being left; on a trip,
-	 * the entry behind, as `backLink` words it.
+	 * one cannot know yet). On a trip that is the entry behind, as `backLink`
+	 * words it; otherwise the screen drawn.
 	 *
 	 * Without script, the library's address.
 	 */
 	function stay(e: MouseEvent) {
 		if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
 		e.preventDefault();
-		if (entryIsArriving()) goBackTo(resolve('/'));
-		// The window's address, not `page.url`: the screen as it now says it is,
-		// a parameter it took off (`go=1`) left off.
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL
-		else void goto(location.href, { replaceState: true, noScroll: true, keepFocus: true });
+		if (leftDrawnNow().onTrip) goBackTo(resolve('/'));
+		else stayOnDrawn(page.url.href);
 	}
 
 	const library = resolve('/');
@@ -65,8 +70,8 @@
 	const named = (() => {
 		if (!browser) return true;
 		const home = new URL(library, location.href);
-		if (entryIsArriving()) return backWords(home, entryBehind()?.href ?? null) === 'named';
-		return location.pathname === home.pathname;
+		if (leftDrawnNow().onTrip) return backWords(home, entryBehind()?.href ?? null) === 'named';
+		return page.url.pathname === home.pathname;
 	})();
 
 	const series = $derived<SeriesPage>({

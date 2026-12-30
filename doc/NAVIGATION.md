@@ -206,21 +206,32 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   would, from wherever history is. On a tap or a link the series has no
   history entry yet (SvelteKit pushes it only once the load answers), so it
   stays on the screen being left: a navigation to the address the window
-  shows, in its place, as the stalled band's ← BACK does (`stay`), which ends
-  the one on its way; a step back from there would land one screen too far.
+  shows, in its place, as the stalled band's ← BACK does (`stayOnDrawn`), which
+  ends the one on its way; a step back from there would land one screen too far.
   On a back or forward trip the browser is already on the series' own entry
   (only the page drawn is still the old one), so it steps back from there
   like the series' ← (`goBackTo`), never writing the old screen's address
-  over the series' entry. Which case it is, is asked of the navigation
-  itself: the root layout's `beforeNavigate` notes its type
-  (`noteNavigation`), and a `popstate` is a trip (`entryIsArriving`,
-  `src/lib/back.ts`). It was once read off the addresses (the window's
-  against the page's), which a screen that takes a parameter off its own
-  address with `replaceState` (the search's `go=1`) makes differ on a tap
-  too, and the ← then stepped one screen too far.
-  It says LIBRARY when it lands on the library and BACK otherwise: on a tap,
-  the screen being left; on a trip, the entry behind, worded as `backLink`
-  words it. It cannot name the screen as the series' own ← does, which
+  over the series' entry. And when a back or forward is taken while the series
+  is on its way (SvelteKit runs no `beforeNavigate` for it), the window is on
+  that step's destination, neither the series' entry nor the screen's, and the
+  series will not come: it steps back to the screen drawn, as far as the window
+  moved, as the stalled band's ← BACK does there. So it lands on the screen its
+  word named, asks nothing (the page drawn is the one landed on), and leaves
+  the destination's entry where it was; a navigation to the window's address
+  would have opened the destination instead, and waited on it.
+  Which case it is, is read from history indexes (`leftDrawn`,
+  `src/lib/back.ts`): the entry the screen drawn arrived on (`noteVisit`), and
+  the entry a back or forward trip went to, noted as it began (the root
+  layout's `beforeNavigate`, `noteNavigation`). The window on the trip's entry
+  is a trip; anywhere else, it steps to the drawn entry, or stays in place when
+  it is there. It was once asked of the navigation's type alone, which a back
+  taken during the wait never reports, and before that read off the addresses
+  (the window's against the page's), which a screen that takes a parameter off
+  its own address with `replaceState` (the search's `go=1`) makes differ on a
+  tap too, and the ← then stepped one screen too far.
+  It says LIBRARY when it lands on the library and BACK otherwise: on a trip,
+  the entry behind, worded as `backLink` words it; otherwise the screen drawn.
+  It cannot name the screen as the series' own ← does, which
   takes its name from the series' data.
   With nothing of the app behind on a trip, it opens the library in place,
   where the series' own ← opens the screen its data names (HISTORY, a shelf,
@@ -230,7 +241,10 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   Without script it is a link to the library.
   Tested in `tests/back-link-flow.e2e.ts` (a tap from the library, a back
   trip, and a tap from a search that took `go=1` off its address, each with
-  its word).
+  its word; a back taken while the series loads, from the library and from
+  the search, each landing on the screen drawn in its own entry with every
+  page's data held; and a back taken before the outline shows, which then
+  names the search it steps back to).
 - **Steps inside a flow stay as they are**: ← CANCEL, MOVE's
   (`series/[id]/move`), the pair page, the book view's ← inside the series
   screen (a `?book=` step), `/search`'s ←, which steps back while
@@ -243,7 +257,8 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   stay plain links to the library. The screen on its way has no history entry
   yet, as with the series outline above, so a step back would land one screen
   too far; were they to follow the series outline, it would be with its `stay`
-  and `entryIsArriving`, not a bare `use:backLink`.
+  and `leftDrawnNow`/`stayOnDrawn` (`src/lib/back.ts`), not a bare
+  `use:backLink`.
 - **Ways on that are not ←s**: GET STARTED's band, "BACK TO GET STARTED →"
   (`StartTrail.svelte`), and a HELP topic's ← and → to the topic before and
   after (`help/[topic]/+page.svelte`, `nav.near`): links, pushed.

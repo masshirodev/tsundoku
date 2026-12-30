@@ -1,19 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-// back.ts imports `goto` for the link's fallback; the rules below never call it.
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+// back.ts imports `goto` for the link's fallback and the stay in place; one
+// function, whatever copy of back.ts imports it.
+const goto = vi.hoisted(() => vi.fn());
+vi.mock('$app/navigation', () => ({ goto }));
 
-const {
-	KEEP,
-	backWords,
-	behind,
-	emptyNotes,
-	entryIsArriving,
-	noteNavigation,
-	noted,
-	parseNotes,
-	stepsBack
-} = await import('$lib/back');
+const { KEEP, backWords, behind, emptyNotes, leftDrawn, noted, parseNotes, stepsBack } =
+	await import('$lib/back');
 type Notes = ReturnType<typeof emptyNotes>;
 
 /**
@@ -196,20 +189,140 @@ describe('leaving a screen an action ended', () => {
 	});
 });
 
-describe('a navigation still on its way', () => {
-	it('a tap, a link or a goto has no entry of its own yet: the entry is the screen being left', () => {
+describe('where the window is while a screen is on its way, against the screen drawn', () => {
+	it('on the drawn entry (a tap or a link still loading): no step, and no trip', () => {
+		expect(leftDrawn(5, 5, null)).toEqual({ steps: 0, onTrip: false });
+	});
+	it('with an index unknown: no step, so never a history.go(0) or a go(NaN), both reloads', () => {
+		for (const [now, drawn] of [
+			[null, 5],
+			[5, null],
+			[null, null]
+		] as const)
+			expect(leftDrawn(now, drawn, null)).toEqual({ steps: 0, onTrip: false });
+	});
+	it('after a back: steps forward to the drawn entry, as far as the window moved', () => {
+		expect(leftDrawn(4, 5, null)).toEqual({ steps: 1, onTrip: false });
+		expect(leftDrawn(3, 5, null)).toEqual({ steps: 2, onTrip: false });
+	});
+	it('after a forward: steps back to it', () => {
+		expect(leftDrawn(6, 5, null)).toEqual({ steps: -1, onTrip: false });
+	});
+	it('on the entry of a trip still on its way: on the trip', () => {
+		expect(leftDrawn(6, 5, 6)).toEqual({ steps: -1, onTrip: true });
+		expect(leftDrawn(4, 5, 4)).toEqual({ steps: 1, onTrip: true });
+	});
+	it('moved off a trip’s entry (a back or forward taken during its wait): away, not the trip', () => {
+		expect(leftDrawn(7, 5, 6)).toEqual({ steps: -2, onTrip: false });
+		expect(leftDrawn(5, 5, 6)).toEqual({ steps: 0, onTrip: false });
+	});
+	it('the window’s index unknown, a trip noted: not on it', () => {
+		expect(leftDrawn(null, 5, 6)).toEqual({ steps: 0, onTrip: false });
+	});
+});
+
+describe('the tab’s stay on the screen drawn', () => {
+	/**
+	 * A fresh back.ts over a stand-in tab: `history.state` carries SvelteKit's
+	 * index (`at` moves it, as a traversal does), `history.go` is recorded, and
+	 * the window's address is the search's, with `go` taken off.
+	 */
+	async function tab() {
+		vi.resetModules();
+		goto.mockClear();
+		const now = { at: null as number | null };
+		const go = vi.fn();
+		vi.stubGlobal('history', {
+			get state() {
+				return now.at === null ? null : { 'sveltekit:history': now.at };
+			},
+			go
+		});
+		vi.stubGlobal('location', { href: 'http://app.test/search?q=a', origin: 'http://app.test' });
+		vi.stubGlobal('document', { referrer: '' });
+		const back = await import('$lib/back');
+		return { back, go, at: (i: number | null) => (now.at = i) };
+	}
+	const page = 'http://app.test/search?q=a&go=1';
+	const inPlace = { replaceState: true, noScroll: true, keepFocus: true };
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('on the drawn entry, a navigation to the window’s address in place, and no step', async () => {
+		const { back, go, at } = await tab();
+		at(5);
+		back.noteVisit();
+		back.stayOnDrawn(page);
+		expect(goto).toHaveBeenCalledExactlyOnceWith('http://app.test/search?q=a', inPlace);
+		expect(go).not.toHaveBeenCalled();
+	});
+
+	it('the window moved: a step back to the drawn entry, once until the step is taken', async () => {
+		const { back, go, at } = await tab();
+		at(5);
+		back.noteVisit();
+		at(4);
+		back.stayOnDrawn(page);
+		expect(go).toHaveBeenCalledExactlyOnceWith(1);
+		// A second press, the traversal not yet taken: nothing more.
+		back.stayOnDrawn(page);
+		expect(go).toHaveBeenCalledTimes(1);
+		expect(goto).not.toHaveBeenCalled();
+		// Taken and landed: the next stalled back's stay, from that same entry, steps again.
+		at(5);
+		back.noteVisit();
+		at(4);
+		back.stayOnDrawn(page);
+		expect(go).toHaveBeenCalledTimes(2);
+		expect(go).toHaveBeenLastCalledWith(1);
+		// And a forward's, the other way.
+		at(5);
+		back.noteVisit();
+		at(6);
+		back.stayOnDrawn(page);
+		expect(go).toHaveBeenLastCalledWith(-1);
+	});
+
+	it('an index unknown: the page’s address in place, or the window’s with neither known', async () => {
+		const { back, go, at } = await tab();
+		back.stayOnDrawn(page);
+		expect(goto).toHaveBeenLastCalledWith('http://app.test/search?q=a', inPlace);
+		at(5);
+		back.noteVisit();
+		at(null);
+		back.stayOnDrawn(page);
+		expect(goto).toHaveBeenLastCalledWith(page, inPlace);
+		expect(go).not.toHaveBeenCalled();
+	});
+
+	it('a trip is on its entry while the window stays there, and until something lands', async () => {
+		const { back, at } = await tab();
+		at(5);
+		back.noteVisit();
+		// A back trip: the window is on its entry when beforeNavigate runs.
+		at(4);
+		back.noteNavigation('popstate');
+		expect(back.leftDrawnNow()).toEqual({ steps: 1, onTrip: true });
+		// A back taken during its wait: no beforeNavigate, the window moves on.
+		at(3);
+		expect(back.leftDrawnNow()).toEqual({ steps: 2, onTrip: false });
+		// Something lands: nothing is on its way.
+		at(4);
+		back.noteVisit();
+		expect(back.leftDrawnNow()).toEqual({ steps: 0, onTrip: false });
+	});
+
+	it('a tap, a link, a goto or a form notes no trip, and takes back one noted', async () => {
+		const { back, at } = await tab();
+		at(5);
+		back.noteVisit();
 		for (const type of ['link', 'goto', 'form'] as const) {
-			noteNavigation(type);
-			expect(entryIsArriving()).toBe(false);
+			at(6);
+			back.noteNavigation('popstate');
+			// A newer navigation, the window still on that entry.
+			back.noteNavigation(type);
+			expect(back.leftDrawnNow()).toEqual({ steps: -1, onTrip: false });
 		}
-	});
-	it('a back or forward trip is on its own entry already', () => {
-		noteNavigation('popstate');
-		expect(entryIsArriving()).toBe(true);
-	});
-	it('once it has landed, nothing is on its way', () => {
-		noteNavigation('popstate');
-		noteNavigation(null);
-		expect(entryIsArriving()).toBe(false);
 	});
 });
