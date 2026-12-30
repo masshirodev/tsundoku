@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { expect, readerReady, test, waitsForHydration } from './fixtures';
+import { expect, hydrated, readerReady, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
@@ -1077,6 +1077,27 @@ async function holdWhere(page: Page, slot: ReturnType<Page['locator']>) {
 	return stripMenu(page);
 }
 
+/**
+ * `stripInto`, for a case that holds one of the opening's reads: [first] at its
+ * last page, opened by the page itself rather than the fixture's `goto`. That
+ * `goto` waits for the network to go quiet, for `QUIET_MS` (15 s) at most, and
+ * a held read never lets it: the wait would spend most of `send`'s `ANSWER_MS`
+ * (20 s) before the case let the read go, and a read past it is given up. The
+ * route is armed before this, since the strip asks for [next]'s list as [next]
+ * joins it, during the opening. Hydration is waited for as the fixture would.
+ */
+async function openStripHeld(page: Page, first: number, next: number) {
+	// Whole, so it opens from a page of another origin too (`about:blank`).
+	await page.evaluate((u) => location.assign(u), `${base}/read/${first}?p=last`);
+	await page.waitForURL(new RegExp(`/read/${first}(\\?|$)`));
+	await hydrated(page);
+	await readerReady(page);
+	await expect(page.locator('.reader')).toHaveClass(/vertical/);
+	const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
+	await expect(slot).toHaveCount(1, { timeout: 15_000 });
+	return slot;
+}
+
 // A chapter's list read for the strip can answer after the reader has crossed
 // into that chapter and its own load has landed: the read was asked first, and
 // lacks what was kept since, so it must not replace the load's list.
@@ -1097,26 +1118,40 @@ test('the strip: a read of the next chapter’s list that answers after the cros
 	}, next);
 	let fetched = () => {};
 	const answered = new Promise<void>((ok) => (fetched = ok));
-	let release = () => {};
-	const held = new Promise<void>((ok) => (release = ok));
+	let letGo = () => {};
+	const held = new Promise<void>((ok) => (letGo = ok));
+	// When the strip's first read of [next] reached the route, and how many
+	// reads of [next] had by its release, written on the run's report.
+	let askedAt = 0;
+	let reads = 0;
+	const release = () => {
+		if (askedAt) {
+			const gap = Date.now() - askedAt;
+			test.info().annotations.push({
+				type: 'held read',
+				description: `released ${gap} ms after it was asked; reads of the chapter: ${reads}`
+			});
+			askedAt = 0;
+		}
+		letGo();
+	};
 	try {
 		// [next]'s read, answered by the workstation and held from the page.
 		await page.route(
 			(u) => u.pathname === '/api/highlights/pages' && u.searchParams.get('entry') === String(next),
 			async (r) => {
 				if (r.request().method() !== 'GET') return r.fallback();
+				if (++reads === 1) askedAt = Date.now();
 				const response = await r.fetch();
 				fetched();
 				await held;
 				await r.fulfill({ response }).catch(() => {});
 			}
 		);
-		await page.goto(`/read/${first}?p=last`);
-		await readerReady(page);
-		await expect(page.locator('.reader')).toHaveClass(/vertical/);
-		const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
-		await expect(slot).toHaveCount(1, { timeout: 15_000 });
-		// Not `networkidle`: the held read never lets the network go idle.
+		// Opened without the fixture's `goto` (`openStripHeld`): its wait for a
+		// quiet network, which the held read never gives, would spend most of the
+		// time `send` gives that read before it is let go.
+		const slot = await openStripHeld(page, first, next);
 		await answered;
 		await markDocument(page);
 		// Kept now, after the read was answered without it.
@@ -1140,7 +1175,9 @@ test('the strip: a read of the next chapter’s list that answers after the cros
 		await page.keyboard.press('Escape');
 		await expect(menu).toHaveCount(0);
 
-		// The read asked before the crossing lands now.
+		// The read asked before the crossing lands now, well inside the time
+		// `send` gives it: past `ANSWER_MS` it would be given up, never read.
+		expect(Date.now() - askedAt).toBeLessThan(ANSWER_MS);
 		release();
 		await expect
 			.poll(() => page.evaluate(() => (window as unknown as { lateRead?: boolean }).lateRead))
