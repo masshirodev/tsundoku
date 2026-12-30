@@ -90,6 +90,9 @@ it:
   own.
 - **The kind is `planAnime`'s.** The writer lets the source's own kind win
   (`sourceKindOfKey`), so a source set to serve films gives a film, in `Movies`.
+  The preview counts the same kind the writer gives (`plannedOf` asks the same
+  expression, `withSourceKinds`), so that film is a MOVIE on the preview too,
+  counted in no unit, since a film has none.
 
 ### The place watched: milliseconds, assumed
 

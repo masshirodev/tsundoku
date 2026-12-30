@@ -118,7 +118,10 @@ export type BackupPreview = {
 	withReading: number;
 	chaptersRead: number;
 	chapters: number;
-	/** `chaptersRead` and `chapters` by unit. */
+	/**
+	 * `chaptersRead` and `chapters` by unit, a film's entry in none (it has no
+	 * unit): empty for a file of films alone.
+	 */
 	units: UnitCount[];
 	alreadyHere: number;
 	newerReading: number;
@@ -348,9 +351,12 @@ export function previewBackup(read: BackupRead, facts: LibraryFacts): BackupPrev
 		};
 	});
 
+	// A kind with no unit (a film) is in no unit's count, as `kindUnit` asks of
+	// a screen that concatenates one: there is no word to count its entry in.
 	const units: UnitCount[] = [];
 	for (const s of series) {
 		const unit = kindUnit(s.kind);
+		if (!unit.long) continue;
 		const had = units.find((u) => u.unit.long === unit.long && u.unit.done === unit.done);
 		const u = had ?? { unit, read: 0, of: 0 };
 		if (!had) units.push(u);

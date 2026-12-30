@@ -244,7 +244,14 @@ would be hidden.
 
 - **01 — WHAT IT HOLDS**: series and sources; up to three kinds, then WITH
   READING with what was read in each unit, asked of the kind (`kindUnit`):
-  `12 CHAPTERS READ · 30 EPISODES WATCHED` for an Aniyomi file. Below, how many are already here (by origin
+  `12 CHAPTERS READ · 30 EPISODES WATCHED` for an Aniyomi file. Each series
+  is counted as the kind IMPORT writes: its source's kind where one is set
+  (`withSourceKinds`, the writer's own `sourceKindOfKey(key) ?? kind`), so a
+  films source's anime is a MOVIE and a manhwa source's manga a MANHWA. A
+  series already here keeps its own kind at IMPORT, and its row still shows
+  its source's. A film has no unit, so it is in WITH READING's series count
+  but in no unit's (a file of films alone says WITH READING and NO FILES with
+  no count), and its row says WATCHED once seen, NOT STARTED before. Below, how many are already here (by origin
   key: a series' own, or a book's in a group, whose own key is on the book,
   [`BOOKS.md`](BOOKS.md), "Where a book's origin lives") and SEE ALL n →,
   which opens the list in place: a search, a tab per

@@ -346,6 +346,29 @@ describe('an Aniyomi backup', () => {
 		]);
 	});
 
+	it('counts a film in no unit, with others or alone, since a film has none', () => {
+		const { backup: b, damaged } = readAniyomiLenient(aniyomiFile());
+		const read = aniyomiRead(b, damaged, NOW);
+		// As `plannedOf` gives it for a source set to serve films: its two of four seen.
+		const film = (s: (typeof read.series)[number]) => ({ ...s, kind: 'movie' as const });
+		const p = previewBackup(
+			{ ...read, series: read.series.map((s) => (s.originKey === LANTERN ? film(s) : s)) },
+			facts()
+		);
+		expect(p.kinds.find((k) => k.kind === 'movie')).toEqual({ kind: 'movie', series: 1 });
+		expect(p.withReading).toBe(2);
+		expect(p.units.map((u) => [u.unit.long, u.unit.done, u.read, u.of])).toEqual([
+			['CHAPTER', 'READ', 1, 8],
+			['EPISODE', 'WATCHED', 0, 1]
+		]);
+		const alone = previewBackup(
+			{ ...read, series: read.series.filter((s) => s.originKey === LANTERN).map(film) },
+			facts()
+		);
+		expect(alone).toMatchObject({ series: 1, withReading: 1, units: [] });
+		expect(alone.rows).toMatchObject([{ kind: 'movie', read: 2, chapters: 4 }]);
+	});
+
 	it('previews as one file: both kinds, chapters read and episodes watched, an anime source missing on its tab', () => {
 		const { backup: b, damaged } = readAniyomiLenient(aniyomiFile());
 		const p = previewBackup(aniyomiRead(b, damaged, NOW), facts());

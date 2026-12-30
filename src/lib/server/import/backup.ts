@@ -27,6 +27,7 @@ import {
 	type LibraryFacts
 } from '../../import/backup-preview.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
+import type { Kind } from '../../library/types.ts';
 import {
 	aniyomiLibrary,
 	aniyomiRead,
@@ -41,7 +42,7 @@ import {
 	readLnBackup,
 	type LnBackup
 } from '../../import/lnreader-backup.ts';
-import { keyFamily } from '../../library/downloads.ts';
+import { keyFamily, sourceOfKey } from '../../library/downloads.ts';
 import { storageOf, type SourceFamily } from '../../library/kinds.ts';
 import { sourceKindOfKey } from '../engine/source-kind.ts';
 import { TSUNDOKU_DEVICE } from '../engine/device.ts';
@@ -202,7 +203,8 @@ export type Reading =
 /**
  * A file read, planned as IMPORT plans it (`BackupRead`): the one shape the
  * preview, IMPORT and its outcome read, whichever app wrote the file.
- * `leaveOut`: the categories left out on the preview, by name.
+ * `leaveOut`: the categories left out on the preview, by name. Each series is
+ * of the kind IMPORT writes (`withSourceKinds`).
  */
 export function plannedOf(
 	reading: Extract<Reading, { ok: true }>,
@@ -212,12 +214,34 @@ export function plannedOf(
 ): BackupRead {
 	switch (reading.app) {
 		case 'mihon':
-			return mihonRead(reading.backup, reading.damaged, now, leaveOut);
+			return withSourceKinds(mihonRead(reading.backup, reading.damaged, now, leaveOut), db);
 		case 'aniyomi':
-			return aniyomiRead(reading.backup, reading.damaged, now, leaveOut);
+			return withSourceKinds(aniyomiRead(reading.backup, reading.damaged, now, leaveOut), db);
 		case 'lnreader':
-			return lnreaderRead(reading.backup, reading.damaged, pluginNamesOf(db), now, leaveOut);
+			return withSourceKinds(
+				lnreaderRead(reading.backup, reading.damaged, pluginNamesOf(db), now, leaveOut),
+				db
+			);
 	}
+}
+
+/**
+ * Each planned series as the kind the writer makes it: the kind its source is
+ * set to serve, else the plan's own (write.ts' insert, `sourceKindOfKey(key)
+ * ?? kind`, the same expression), so the preview counts a films source's
+ * anime as the film IMPORT writes and a manhwa source's manga as a manhwa.
+ * Asked once per source per call: a backup holds thousands of series from a
+ * few sources. A series already here keeps its own kind at IMPORT; the
+ * preview shows the source's (doc/IMPORT-BACKUP.md, "The preview").
+ */
+function withSourceKinds(read: BackupRead, db: Database.Database): BackupRead {
+	const asked = new Map<string, Kind | null>();
+	const kindOf = (s: PlannedSeries): Kind => {
+		const source = `${keyFamily(s.originKey)} ${sourceOfKey(s.originKey)}`;
+		if (!asked.has(source)) asked.set(source, sourceKindOfKey(s.originKey, db));
+		return asked.get(source) ?? s.kind;
+	};
+	return { ...read, series: read.series.map((s) => ({ ...s, kind: kindOf(s) })) };
 }
 
 /**

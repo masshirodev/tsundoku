@@ -182,14 +182,21 @@ describe('an Aniyomi backup', () => {
 			same: null,
 			leftOut: { browsed: 2, local: 1, damaged: [] }
 		});
+		// Each as IMPORT writes it: the films source's anime is a film.
 		expect(p.preview.kinds).toEqual([
 			{ kind: 'manhwa', series: 3 },
-			{ kind: 'anime', series: 2 },
-			{ kind: 'manga', series: 1 }
+			{ kind: 'manga', series: 1 },
+			{ kind: 'anime', series: 1 },
+			{ kind: 'movie', series: 1 }
 		]);
+		expect(p.preview.rows.find((r) => r.title === 'The Last Ferry Home')).toMatchObject({
+			kind: 'movie',
+			chapters: 1
+		});
+		// A film has no unit: its one entry is in no unit's count.
 		expect(p.preview.units.map((u) => [u.unit.long, u.read, u.of])).toEqual([
 			['CHAPTER', 1, 8],
-			['EPISODE', 1, 4]
+			['EPISODE', 1, 3]
 		]);
 		expect(p.preview.missing.map((m) => [m.name, m.tab])).toEqual([
 			['Asura Scans', null],
@@ -202,6 +209,37 @@ describe('an Aniyomi backup', () => {
 			effect: 'shelf'
 		});
 		expect((db().prepare(`SELECT COUNT(*) n FROM series`).get() as { n: number }).n).toBe(0);
+	});
+
+	it('asks each source’s kind of its own family, where a manga and an anime source share an id', async () => {
+		// Both apps make a source's id the same way, from its name and language.
+		const SHARED = 7300000000000000013n;
+		const file = gz(
+			encode([
+				[
+					1,
+					[
+						[1, SHARED],
+						[2, '/manga/twin'],
+						[3, 'Twin Pages'],
+						[100, true]
+					]
+				],
+				anime(SHARED, '/anime/twin', 'Twin Reels', [[16, episode('/anime/twin/1', 1, 0)]])
+			])
+		);
+		setSourceKind(String(SHARED), 'aniyomi', 'movie', db());
+		try {
+			const r = await b.readBackupFile(file, 'twin.tachibk');
+			if (!r.ok) throw new Error(r.reason);
+			// A Mihon source can't serve films: the manga keeps the plan's kind, as the writer gives it.
+			expect(b.plannedOf(r, Date.now()).series.map((s) => [s.title, s.kind])).toEqual([
+				['Twin Pages', 'manga'],
+				['Twin Reels', 'movie']
+			]);
+		} finally {
+			setSourceKind(String(SHARED), 'aniyomi', null, db());
+		}
 	});
 
 	it('an Aniyomi file with anime and no manga is not refused as empty', async () => {
