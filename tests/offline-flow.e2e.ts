@@ -690,15 +690,30 @@ test('a kept screen whose files no cache holds is never the answer, and an updat
 			await caches.open('tsundoku-screens')
 		).put('/kept-under-an-older-build', html('start.Kept0000.js'));
 	});
-	const activated = page.evaluate(async () => {
-		const reg = await navigator.serviceWorker.register('/service-worker.js?installed-again');
-		const sw = reg.installing ?? reg.waiting ?? reg.active!;
-		if (sw.state !== 'activated')
-			await new Promise<void>((done) =>
-				sw.addEventListener('statechange', () => sw.state === 'activated' && done())
-			);
+	// Waited for by its own script URL, every state it passes kept: one that
+	// ends `redundant` (another registration job installing over it) fails
+	// here at once, and one that stops on the way fails at 60 s, each naming
+	// the states it saw, where a wait for `activated` alone ran out the test's
+	// budget with no word. At rest it is activated about 1 s after it starts.
+	const states = await page.evaluate(async () => {
+		const url = new URL('/service-worker.js?installed-again', location.href).href;
+		const reg = await navigator.serviceWorker.register(url);
+		const all = [reg.installing, reg.waiting, reg.active];
+		const sw = all.find((w) => w?.scriptURL === url);
+		if (!sw) return [`none at its URL; the registration has ${all.map((w) => w?.scriptURL)}`];
+		const seen: string[] = [sw.state];
+		if (sw.state === 'activated') return seen;
+		return new Promise<string[]>((done) => {
+			const timer = setTimeout(() => done([...seen, 'still so at 60 s']), 60_000);
+			sw.addEventListener('statechange', () => {
+				seen.push(sw.state);
+				if (sw.state !== 'activated' && sw.state !== 'redundant') return;
+				clearTimeout(timer);
+				done(seen);
+			});
+		});
 	});
-	await activated;
+	expect(states.at(-1), `the worker installed again: ${states.join(' → ')}`).toBe('activated');
 	const after = await page.evaluate(async () => ({
 		shells: (await caches.keys()).filter((k) => k.startsWith('tsundoku-shell-')).sort(),
 		screens: (await (await caches.open('tsundoku-screens')).keys()).map(
