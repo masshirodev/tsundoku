@@ -515,9 +515,10 @@ two old names, kept). It runs one at a time in a tab by a flag, and across the
 tabs of the app by a lock (`navigator.locks`, named as the database) where the
 browser has one. A plain-http address (a phone reading a computer's app) has
 no lock, since it needs a secure context; there the workstation's own repeat
-rules hold (one highlight per page, one reading per id), and the lock only
-spares the traffic. A write being sent by its own press right now is left to
-it.
+rules hold (one highlight per page, one reading per id), and the lock spares
+the traffic, and decides one thing more: a quote's POST carries its press's id
+only where the lock is (below, "It sends once"). A write being sent by its own
+press right now is left to it.
 
 **When it tries**, with no press: when the app opens and whenever the device's
 connection comes back (`+layout.svelte`, one flush for every kind), every 15
@@ -582,6 +583,22 @@ workstation answering the same write asked again with the one it already made
 two tabs without a lock). So **a new kind needs an endpoint that answers a
 repeat with what it already made**, or sets a value rather than adding one.
 
+The answer also says whether that write made it (`made`), and an item taken
+back while its POST was out has what that POST made set aside (below). A
+quote's repeat is told `made: true` when its body carries the press's id and
+the row is that press's, so a quote taken back during the repeat of a POST
+whose answer was lost is set aside too. That holds with one sender only: the
+pass reads an item gone as taken back, and two tabs without a lock can both
+send one item, the second answer read finding it landed by the other tab.
+Told `made: true`, that tab would DELETE the highlight just kept. So the pass
+sends the id only where the browser has the lock (`postBody` in
+`pending-highlights.ts`); on a plain-http address the repeat is told
+`made: false`, as before the id, and a quote taken back during the repeat of a
+POST whose answer was lost keeps its row. One narrower case stays there,
+older than the id: two tabs without a lock sending one item, the inserting
+POST's answer (`made: true`) read after the other tab landed the item, still
+DELETEs what it made.
+
 So these never wait, on purpose, and keep their failure offline:
 
 - **UNHIDE**, anywhere (the series screen, EndPage, the bulk bar): the series
@@ -641,7 +658,12 @@ just before the POST, and again after: what was revised during it, and a colour
 chosen for a row that turned out to exist already, goes to the row the answer
 named by PATCH, beside the endpoint (`/api/highlights/<id>`). An item taken back during
 its POST has what that POST **made** set aside by DELETE, and only that: an answer
-of a row already there leaves the row. Taken back because a later press covers it
+of a row already there leaves the row. A quote's POST carries its press's id
+where the outbox has its lock, so when an earlier try of the same item made
+the row and lost its answer, the repeat is answered with that row as **made**
+too, and set aside the same way (doc/HIGHLIGHTS.md, "One per place"; without a
+lock the id is left off, "It sends once" above); a page's POST carries none,
+and its repeat is still an answer of a row already there. Taken back because a later press covers it
 (a selection joining a waiting quote), and only once that press is kept, written
 on the device or answered by the workstation, the item is **superseded** instead
 (a press kept nowhere leaves it waiting): the
@@ -1212,7 +1234,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   hidden, cover-only, reveal or incognito on), on a comic's line and a
   season's.
 - `tests/highlights-queue.spec.ts`: the queue's rules, every answer and sending
-  once, and the trying again; a rating, FAV, a shelf, HIDE, a list's STATUS
+  once, and the trying again (a quote whose first POST lost its answer, taken
+  back during the repeat, has its row DELETEd: the repeat carries its press's
+  id and is answered as made, where the lock is); a rating, FAV, a shelf, HIDE, a list's STATUS
   and a setting waiting beside the highlights, all sent oldest first; a
   book's rating, a Work's, a TAG and a book's TAG too, with their fields. `tests/highlights-queue-flow.e2e.ts`: a page kept
   offline, through a reconnection, a closed app, a refusal, DON'T SEND,

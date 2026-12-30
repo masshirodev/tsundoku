@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { expect, readerReady, test } from './fixtures';
+import { expect, hydrated, readerReady, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
@@ -1077,6 +1077,27 @@ async function holdWhere(page: Page, slot: ReturnType<Page['locator']>) {
 	return stripMenu(page);
 }
 
+/**
+ * `stripInto`, for a case that holds one of the opening's reads: [first] at its
+ * last page, opened by the page itself rather than the fixture's `goto`. That
+ * `goto` waits for the network to go quiet, for `QUIET_MS` (15 s) at most, and
+ * a held read never lets it: the wait would spend most of `send`'s `ANSWER_MS`
+ * (20 s) before the case let the read go, and a read past it is given up. The
+ * route is armed before this, since the strip asks for [next]'s list as [next]
+ * joins it, during the opening. Hydration is waited for as the fixture would.
+ */
+async function openStripHeld(page: Page, first: number, next: number) {
+	// Whole, so it opens from a page of another origin too (`about:blank`).
+	await page.evaluate((u) => location.assign(u), `${base}/read/${first}?p=last`);
+	await page.waitForURL(new RegExp(`/read/${first}(\\?|$)`));
+	await hydrated(page);
+	await readerReady(page);
+	await expect(page.locator('.reader')).toHaveClass(/vertical/);
+	const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
+	await expect(slot).toHaveCount(1, { timeout: 15_000 });
+	return slot;
+}
+
 // A chapter's list read for the strip can answer after the reader has crossed
 // into that chapter and its own load has landed: the read was asked first, and
 // lacks what was kept since, so it must not replace the load's list.
@@ -1097,26 +1118,40 @@ test('the strip: a read of the next chapter’s list that answers after the cros
 	}, next);
 	let fetched = () => {};
 	const answered = new Promise<void>((ok) => (fetched = ok));
-	let release = () => {};
-	const held = new Promise<void>((ok) => (release = ok));
+	let letGo = () => {};
+	const held = new Promise<void>((ok) => (letGo = ok));
+	// When the strip's first read of [next] reached the route, and how many
+	// reads of [next] had by its release, written on the run's report.
+	let askedAt = 0;
+	let reads = 0;
+	const release = () => {
+		if (askedAt) {
+			const gap = Date.now() - askedAt;
+			test.info().annotations.push({
+				type: 'held read',
+				description: `released ${gap} ms after it was asked; reads of the chapter: ${reads}`
+			});
+			askedAt = 0;
+		}
+		letGo();
+	};
 	try {
 		// [next]'s read, answered by the workstation and held from the page.
 		await page.route(
 			(u) => u.pathname === '/api/highlights/pages' && u.searchParams.get('entry') === String(next),
 			async (r) => {
 				if (r.request().method() !== 'GET') return r.fallback();
+				if (++reads === 1) askedAt = Date.now();
 				const response = await r.fetch();
 				fetched();
 				await held;
 				await r.fulfill({ response }).catch(() => {});
 			}
 		);
-		await page.goto(`/read/${first}?p=last`);
-		await readerReady(page);
-		await expect(page.locator('.reader')).toHaveClass(/vertical/);
-		const slot = page.locator(`[data-role="page"][data-entry="${next}"][data-index="0"]`);
-		await expect(slot).toHaveCount(1, { timeout: 15_000 });
-		// Not `networkidle`: the held read never lets the network go idle.
+		// Opened without the fixture's `goto` (`openStripHeld`): its wait for a
+		// quiet network, which the held read never gives, would spend most of the
+		// time `send` gives that read before it is let go.
+		const slot = await openStripHeld(page, first, next);
 		await answered;
 		await markDocument(page);
 		// Kept now, after the read was answered without it.
@@ -1140,7 +1175,9 @@ test('the strip: a read of the next chapter’s list that answers after the cros
 		await page.keyboard.press('Escape');
 		await expect(menu).toHaveCount(0);
 
-		// The read asked before the crossing lands now.
+		// The read asked before the crossing lands now, well inside the time
+		// `send` gives it: past `ANSWER_MS` it would be given up, never read.
+		expect(Date.now() - askedAt).toBeLessThan(ANSWER_MS);
 		release();
 		await expect
 			.poll(() => page.evaluate(() => (window as unknown as { lateRead?: boolean }).lateRead))
@@ -1153,6 +1190,212 @@ test('the strip: a read of the next chapter’s list that answers after the cros
 		release();
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 		await forget(page, [first, next]);
+	}
+});
+
+// A change this reader made to a list is kept, to be made again on top of an
+// answer asked before it, until nothing asked before it can still answer: the
+// last navigation's load, and every read of a list still out. Here a press on
+// the chapter below is answered while that chapter's first read is out, so the
+// reader does not hold its list and the change waits; the reader crosses up a
+// chapter and back, two loads landing, and only then does that read land,
+// without the row.
+test('the strip: a press on the next chapter answered while its first read is out is still drawn when that read lands after two crossings', async ({
+	page
+}) => {
+	const [above, at, next] = [
+		entryAt('Tower of God', 7),
+		entryAt('Tower of God', 8),
+		entryAt('Tower of God', 9)
+	];
+	expect(keptPages(next)).toEqual([]);
+	// The first read's answer, marked once the page has read its body (`send`
+	// reads it as text). The reads after it are held to the end.
+	await page.addInitScript((entry) => {
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
+			if (this.url.includes(`/api/highlights/pages?entry=${entry}`))
+				void p.then(() => ((window as unknown as { firstRead: boolean }).firstRead = true));
+			return p;
+		};
+	}, next);
+	let fetched = () => {};
+	const answered = new Promise<void>((ok) => (fetched = ok));
+	let releaseFirst = () => {};
+	const firstHeld = new Promise<void>((ok) => (releaseFirst = ok));
+	let releaseRest = () => {};
+	const restHeld = new Promise<void>((ok) => (releaseRest = ok));
+	let reads = 0;
+	const here = (id: number) => new RegExp(`/read/${id}\\?p=\\d+(&|$)`);
+	try {
+		// Every read of [next]'s list, answered by the workstation as it is asked
+		// and held from the page: the first before the row is made, the ones
+		// after with it, which would bring the row whatever was kept.
+		await page.route(
+			(u) => u.pathname === '/api/highlights/pages' && u.searchParams.get('entry') === String(next),
+			async (r) => {
+				if (r.request().method() !== 'GET') return r.fallback();
+				const first = ++reads === 1;
+				const response = await r.fetch();
+				if (first) fetched();
+				await (first ? firstHeld : restHeld);
+				await r.fulfill({ response }).catch(() => {});
+			}
+		);
+		const slot = await openStripHeld(page, at, next);
+		await answered;
+		await markDocument(page);
+
+		// HIGHLIGHT THIS PAGE on [next]'s first page, from [at].
+		const menu = await holdBelow(page, slot);
+		await expect(page).toHaveURL(new RegExp(`/read/${at}(\\?|$)`));
+		const made = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && r.url().endsWith('/api/highlights/pages')
+		);
+		await menu.getByRole('button', { name: /HIGHLIGHT THIS PAGE/ }).click();
+		expect((await made).status()).toBe(201);
+		expect(keptPages(next)).toEqual([0]);
+		await expect(menu).toHaveCount(0);
+		// The answer asks [next]'s list again, since the reader holds none: held.
+		await expect.poll(() => reads).toBe(2);
+
+		// Up into [above], its last page across the middle: its load lands, and
+		// [next] leaves the strip, which is three chapters.
+		const vp = page.viewportSize()!;
+		const aboveLast = page.locator(`[data-role="page"][data-entry="${above}"]`).last();
+		await expect(async () => {
+			await aboveLast.evaluate(
+				(el, h) => window.scrollBy(0, el.getBoundingClientRect().bottom - h * 0.7),
+				vp.height
+			);
+			await expect(page).toHaveURL(here(above), { timeout: 1_000 });
+		}).toPass({ timeout: 20_000 });
+		await readerReady(page);
+		await expect(slot).toHaveCount(0);
+
+		// Back down into [at], its first page across the middle: its load lands,
+		// and [next] joins the strip again, its list asked again: held.
+		const atFirst = page.locator(`[data-role="page"][data-entry="${at}"][data-index="0"]`);
+		await expect(async () => {
+			await atFirst.evaluate(
+				(el, h) => window.scrollBy(0, el.getBoundingClientRect().top - h * 0.3),
+				vp.height
+			);
+			await expect(page).toHaveURL(here(at), { timeout: 1_000 });
+		}).toPass({ timeout: 20_000 });
+		await readerReady(page);
+		await expect(slot).toHaveCount(1, { timeout: 15_000 });
+		await expect.poll(() => reads).toBe(3);
+		// No list of [next] has reached the reader yet.
+		const before = await holdBelow(page, slot);
+		await expect(before.getByRole('button', { name: /HIGHLIGHT THIS PAGE/ })).toBeVisible();
+		await page.keyboard.press('Escape');
+		await expect(before).toHaveCount(0);
+
+		// The read asked before the press lands now, without the row: the press
+		// is made again on top of it.
+		releaseFirst();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { firstRead?: boolean }).firstRead))
+			.toBe(true);
+		const again = await holdBelow(page, slot);
+		await expect(again.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+		await expect(page).toHaveURL(here(at));
+		expect(await sameDocument(page)).toBe(true);
+	} finally {
+		releaseFirst();
+		releaseRest();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [above, at, next]);
+	}
+});
+
+// A press on the chapter below, its answer still out, and the strip crosses
+// into that chapter: the crossing's load is read before the row is made and
+// lands after the answer, and the press is made again on top of its list.
+test('the strip: a press on the next chapter whose answer is out as the strip crosses into it is still drawn once that chapter’s load lands', async ({
+	page
+}) => {
+	const [at, next] = [entryAt('Tower of God', 10), entryAt('Tower of God', 11)];
+	expect(keptPages(next)).toEqual([]);
+	// The press's answer, seen in the page as its body is read (`send` reads it
+	// as text): `keep()` draws from it right after.
+	await page.addInitScript(() => {
+		const text = Response.prototype.text;
+		Response.prototype.text = function (this: Response) {
+			const p = text.call(this);
+			if (this.url.endsWith('/api/highlights/pages'))
+				void p.then(() => ((window as unknown as { answered: number }).answered = 1));
+			return p;
+		};
+	});
+	let answer = () => {};
+	const answerHeld = new Promise<void>((ok) => (answer = ok));
+	let deliver = () => {};
+	const loadHeld = new Promise<void>((ok) => (deliver = ok));
+	let read = 0;
+	try {
+		// [next]'s list, read as it joins the strip: this reader holds it.
+		const joined = page.waitForResponse((r) =>
+			r.url().includes(`/api/highlights/pages?entry=${next}`)
+		);
+		const slot = await openStripHeld(page, at, next);
+		await joined;
+		await markDocument(page);
+		// The press waits before the workstation: no row until the answer.
+		await page.route(PAGES, async (r) => {
+			if (r.request().method() !== 'POST') return r.fallback();
+			await answerHeld;
+			await r.continue();
+		});
+		const menu = await holdBelow(page, slot);
+		await expect(page).toHaveURL(new RegExp(`/read/${at}(\\?|$)`));
+		await menu.getByRole('button', { name: /HIGHLIGHT THIS PAGE/ }).click();
+		await expect(menu).toHaveCount(0);
+		expect(keptPages(next)).toEqual([]);
+
+		// Into [next] the strip's own way: its load is read from the workstation
+		// before the row is made, and reaches the page only after the answer has.
+		// The load is SvelteKit's, with `x-sveltekit-invalidated`; the device's
+		// copy of the chapter for offline (`readerPages`) asks the same path bare.
+		await page.route(
+			(u) =>
+				u.pathname === `/read/${next}/__data.json` && u.searchParams.has('x-sveltekit-invalidated'),
+			async (r) => {
+				const response = await r.fetch();
+				read++;
+				await loadHeld;
+				await r.fulfill({ response }).catch(() => {});
+			}
+		);
+		const vp = page.viewportSize()!;
+		await expect(async () => {
+			if (!read)
+				await slot.evaluate(
+					(el, h) => window.scrollBy(0, el.getBoundingClientRect().top - h * 0.3),
+					vp.height
+				);
+			expect(read).toBeGreaterThan(0);
+		}).toPass({ timeout: 20_000 });
+		answer();
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { answered?: number }).answered))
+			.toBe(1);
+		expect(keptPages(next)).toEqual([0]);
+		deliver();
+		await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=\\d+(&|$)`));
+		await readerReady(page);
+		expect(await sameDocument(page)).toBe(true);
+		const kept = await holdWhere(page, slot);
+		await expect(kept.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
+		expect(keptPages(next)).toEqual([0]);
+		expect(await sameDocument(page)).toBe(true);
+	} finally {
+		answer();
+		deliver();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await forget(page, [at, next]);
 	}
 });
 
@@ -1332,6 +1575,114 @@ for (const way of ['a chip', 'a step back'] as const) {
 			await page.unrouteAll({ behavior: 'ignoreErrors' });
 			await context.unrouteAll({ behavior: 'ignoreErrors' });
 			await context.setOffline(false);
+			await reader.close();
+			await forget(page, [entry]);
+		}
+	});
+}
+
+// A clip still being cut is listed as KEEPING, and the screen reads its list
+// again once the clip is made. A refresh would take over a navigation on its
+// way and drop it, so that read waits for the navigation to land, as a send's
+// does. No clip is cut in this file's world: the poll is answered by a
+// stand-in, and the row the made clip stands for is a page kept online from
+// another tab, so that it passes the PAGES chip's filter.
+for (const way of ['a chip', 'a step back'] as const) {
+	test(`/highlights: a clip made while ${way} is on its way does not drop it, and its row shows once it lands`, async ({
+		page,
+		context
+	}) => {
+		const entry = entryAt('Chainsaw Man', way === 'a chip' ? 14 : 15);
+		expect(keptPages(entry)).toEqual([]);
+		const reader = waitsForHydration(await context.newPage());
+		// One page kept online first, so the list has rows and its chips are drawn.
+		await readAt(reader, entry, 2);
+		await cell(reader).click();
+		await expect(cell(reader)).toHaveText('✓ HIGHLIGHTED');
+		let jobs: unknown[] = [
+			{
+				id: 'j-held',
+				entryId: entry,
+				seriesId: 1,
+				seriesTitle: 'T',
+				entryLabel: 'Ep. 5',
+				from: 1,
+				to: 3,
+				streamed: true,
+				step: 'cutting',
+				percent: 40,
+				why: null,
+				stoppedAt: null,
+				highlightId: null,
+				finishedAt: null
+			}
+		];
+		let polls = 0;
+		await page.route('**/api/highlights/clips', (r) => {
+			if (r.request().method() !== 'GET') return r.fallback();
+			polls++;
+			return r.fulfill({ json: jobs });
+		});
+		let fetched = () => {};
+		const answered = new Promise<void>((ok) => (fetched = ok));
+		let release = () => {};
+		const held = new Promise<void>((ok) => (release = ok));
+		let asked = 0;
+		try {
+			await page.goto('/highlights');
+			await page.waitForLoadState('networkidle');
+			const keeping = page.locator('[data-keeping]');
+			await expect(keeping).toBeVisible();
+			const chip = page.locator('nav[aria-label="Filters"] a.chip', { hasText: /^PAGES/ });
+			if (way === 'a step back') {
+				// The step back is from the chip's filter to the whole list.
+				await chip.click();
+				await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+				await expect(chip).toHaveClass(/\bon\b/);
+			} else await expect(chip).not.toHaveClass(/\bon\b/);
+			await markDocument(page);
+			await readAt(reader, entry, 17);
+			// The workstation answers the navigation's read at once, before the
+			// row is made; the answer reaches the screen only once the clip is made.
+			await page.route('**/highlights/__data.json*', async (r) => {
+				asked++;
+				const response = await r.fetch();
+				fetched();
+				await held;
+				await r.fulfill({ response });
+			});
+			if (way === 'a chip') await chip.click();
+			else await page.evaluate(() => history.back());
+			await expect.poll(() => asked).toBeGreaterThan(0);
+			await answered;
+			await cell(reader).click();
+			await expect(cell(reader)).toHaveText('✓ HIGHLIGHTED');
+			await expect.poll(() => keptPages(entry)).toContain(16);
+			// The clip is made: the next poll finds no job, and the line goes.
+			const before = polls;
+			jobs = [];
+			await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThan(before);
+			await expect(keeping).toHaveCount(0);
+			release();
+			// The navigation lands where it was going.
+			if (way === 'a chip') {
+				await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+				await expect(chip).toHaveClass(/\bon\b/);
+			} else {
+				await expect(page).toHaveURL(/\/highlights$/);
+				await expect(chip).not.toHaveClass(/\bon\b/);
+			}
+			const [{ id }] = sql<{ id: number }>(
+				`SELECT id FROM highlights WHERE entry_id = ? AND page = 16 AND deleted_at IS NULL`,
+				entry
+			);
+			// And the row is in the list, with no reload.
+			await expect(page.locator(`[data-highlight="${id}"]`)).toBeVisible({ timeout: 10_000 });
+			expect(await sameDocument(page)).toBe(true);
+		} finally {
+			fetched();
+			release();
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
 			await reader.close();
 			await forget(page, [entry]);
 		}

@@ -5,7 +5,7 @@
 	import { place } from '$lib/web/words';
 	import { backLink } from '$lib/back';
 	import { enhance } from '$app/forms';
-	import { afterNavigate, goto, invalidateAll } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { navigating, page } from '$app/state';
 	import Band from '$lib/components/chrome/Band.svelte';
@@ -192,26 +192,31 @@
 	const backHref = $derived(
 		f.series !== null ? resolve('/series/[id]', { id: String(f.series) }) : resolve('/')
 	);
-	// A highlight kept offline goes from any screen, this one included, and from
-	// any tab of the app: one the workstation takes while this list is open is
-	// in it only once the list is read again. In the background: a refresh
-	// takes over any navigation on its way and drops it, and this screen
-	// navigates within itself (its chips, OPEN, ✕, the search), so a send
-	// landing then would make that tap do nothing (`refreshInBackground`,
-	// `$lib/refresh`). That navigation reads the list itself, but the
-	// workstation may have answered it before the row was made, so the list is
-	// read again once it lands.
-	/** A send's refresh skipped for a navigation on its way: read again once it lands. */
+	// The list gains a row this screen did not make in two ways while it is
+	// open: a highlight kept offline goes from any screen, this one included,
+	// and from any tab of the app, and a clip still being cut is made (the poll
+	// below). Either is in the list only once the list is read again. In the
+	// background: a refresh takes over any navigation on its way and drops it,
+	// and this screen navigates within itself (its chips, OPEN, ✕, the search,
+	// a step back), so a row landing then would make that tap do nothing
+	// (`refreshInBackground`, `$lib/refresh`; `retryDroppedLinks` presses a
+	// dropped link again, but not a step back or a `goto`). That navigation
+	// reads the list itself, but the workstation may have answered it before
+	// the row was made, so the list is read again once it lands.
+	/** A refresh for a new row skipped for a navigation on its way: read again once it lands. */
 	let skipped = false;
-	function refreshForSend() {
+	function refreshForNewRow() {
 		// What `refreshInBackground` skips for, asked here too: it does not say
-		// whether it skipped.
+		// whether it skipped. It also skips while a step back to another screen
+		// has moved the address before `navigating` shows it, and nothing is
+		// remembered then, for a clip as for a send: this screen is leaving, and
+		// coming back to it reads its list afresh.
 		if (navigating.to) skipped = true;
 		void refreshInBackground();
 	}
 	onMount(() =>
 		onQueueChange(({ sent }) => {
-			if (sent.length) refreshForSend();
+			if (sent.length) refreshForNewRow();
 		})
 	);
 	afterNavigate(() => {
@@ -220,7 +225,7 @@
 		// SvelteKit calls this before it clears `navigating`, so a refresh asked
 		// now would be skipped again; it is clear one microtask later. One that
 		// meets yet another navigation then is remembered the same way.
-		queueMicrotask(refreshForSend);
+		queueMicrotask(refreshForNewRow);
 	});
 
 	/**
@@ -242,8 +247,9 @@
 					keeping = ((await r.json()) as typeof keeping).filter((j) =>
 						['waiting', 'fetching', 'cutting'].includes(j.step)
 					);
-					// Finished while this page was open: the list has one more row.
-					if (keeping.length === 0 && was > 0 && on) await invalidateAll().catch(() => {});
+					// Finished while this page was open: the list has one more row, read
+					// as a send's is, never over a navigation on its way.
+					if (keeping.length === 0 && was > 0 && on) refreshForNewRow();
 				}
 			} catch {
 				// The next tick.

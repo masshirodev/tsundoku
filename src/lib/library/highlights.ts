@@ -654,6 +654,13 @@ export type QuoteBody = TextSpan & {
 	context: string;
 	colour: Colour;
 	note: string;
+	/**
+	 * The press's own id (`eventId`, 32 hex digits), made once on the device and
+	 * sent with every try of that press: the row its POST inserts keeps it, so a
+	 * repeat whose first answer was lost is told that row is its own (`quotes.ts`).
+	 * Absent from an older client's body, which is answered as before.
+	 */
+	press?: string;
 };
 
 /**

@@ -100,10 +100,14 @@ const clearQuotes = () => {
 };
 
 /**
- * A quote's row as a POST that reached the workstation once already made it: a
- * press whose answer was lost keeps its item on the device while the row is
- * here. The same span is what makes the endpoint answer the repeat with this row
- * (`src/lib/server/highlights/quotes.ts`, the `same` branch), never a second.
+ * A quote's row over a press's words that no press of this page made: one that
+ * stood there before it, or one an older client's POST made and lost the
+ * answer to. It is seeded with no press's id (`press_id`), so the endpoint
+ * answers the item's repeat with this row as somebody else's (`made: false`):
+ * the same span is what makes it answer with this row
+ * (`src/lib/server/highlights/quotes.ts`, the `same` branch), never a second. A
+ * row the item's own lost POST made would carry its id, and be answered as its
+ * own.
  */
 function seedQuote(entry: number, body: Record<string, unknown>, colour: string) {
 	const d = db();
@@ -925,6 +929,73 @@ test('offline: drawn at once, and it says it waits; the sheet edits what waits, 
 	await expect.poll(async () => (await queued(page)).length).toBe(0);
 	await expect(page.locator('.mk')).toHaveText(w.word);
 	await expect(page.locator('.nm')).toHaveCount(1);
+});
+
+/**
+ * A press whose POST made its row and lost its answer waits on the device as
+ * the same press: the item's body is the one the page posted, its id
+ * included, so the workstation answers the queue's repeat with that row as
+ * this press's own (`made: true`), and a DELETE pressed while the repeat is
+ * out sets it aside once that POST ends (`landed`). Without the id the repeat
+ * is answered as a row that stood there, which its end leaves standing.
+ */
+test('a press whose answer was lost after its row was made, deleted while the queue sends it again, leaves no row', async ({
+	page
+}) => {
+	const id = chapterId();
+	const posted: Record<string, unknown>[] = [];
+	let repeatMade = false;
+	let answer!: () => void;
+	const answered = new Promise<void>((ok) => (answer = ok));
+	await page.route(QUOTES_POST, async (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		posted.push(r.request().postDataJSON() as Record<string, unknown>);
+		// The workstation makes the row each time it is asked.
+		const res = await r.fetch();
+		// The page's own POST: its answer never comes back.
+		if (posted.length === 1) return r.abort();
+		repeatMade = true;
+		await answered;
+		await r.fulfill({ response: res }).catch(() => undefined);
+	});
+	const deletes: string[] = [];
+	await page.route(HIGHLIGHT_ROW, (r) => {
+		if (r.request().method() === 'DELETE') deletes.push(r.request().url());
+		return r.continue();
+	});
+	try {
+		await open(page, id);
+		const w = await word(page, 2);
+		await longPress(page, w.x, w.y);
+		await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+		// No answer: it waits on the device, and the row is already there.
+		await expect.poll(async () => (await queued(page)).length).toBe(1);
+		expect(quotesOf(id)).toHaveLength(1);
+		await expect(page.locator('.mk')).toHaveText(w.word);
+		// The queue sends it again, and the workstation's answer is held.
+		await expect.poll(() => repeatMade, { timeout: 30_000 }).toBe(true);
+		expect(quotesOf(id)).toHaveLength(1);
+		await page.locator('.mk').first().click();
+		await expect(sheet(page).getByText('WAITING TO BE SENT')).toBeVisible();
+		await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+		await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+		await expect(page.locator('.mk')).toHaveCount(0);
+		answer();
+		// The repeat's end finds the quote gone, and sets aside the row its press made.
+		await expect.poll(() => deletes.length, { timeout: 10_000 }).toBe(1);
+		await expect.poll(() => quotesOf(id).length).toBe(0);
+		expect(await queued(page)).toEqual([]);
+		// The page and the item posted the one press's id.
+		expect(posted).toHaveLength(2);
+		expect(posted[0].press).toMatch(/^[0-9a-f]{32}$/);
+		expect(posted[1].press).toBe(posted[0].press);
+		await open(page, id);
+		await expect(page.locator('.mk')).toHaveCount(0);
+		expect(quotesOf(id)).toHaveLength(0);
+	} finally {
+		answer();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	}
 });
 
 test('online with no answer: it waits, and DELETE takes it back with nothing asked', async ({
@@ -2904,8 +2975,8 @@ test('UNDO of a join deleted while its POST is out brings back the quote it cove
  * `j.waiting === key`). What the reader changed while it waited — a colour
  * chosen in the sheet — lives on the taken-back item, not on the drawn quote
  * alone, and must ride the new item: the endpoint answers the repeat with the row
- * it already holds (`made: false`), and only the item's `revised` says a colour
- * PATCH is owed.
+ * it already holds (`made: false`: the re-press is a press of its own, with an
+ * id of its own), and only the item's `revised` says a colour PATCH is owed.
  */
 test('the exact re-press of a waiting quote carries the colour the reader chose', async ({
 	page
@@ -2927,8 +2998,8 @@ test('the exact re-press of a waiting quote carries the colour the reader chose'
 	await page.keyboard.press('Escape');
 	await expect(sheet(page)).toHaveCount(0);
 
-	// Its earlier POST reached the workstation, but the answer was lost: the row
-	// is here, yellow, and the item stayed. Its own span is what finds it again.
+	// A row over its words is already there, yellow, and no press of this page
+	// made it (`seedQuote`), while the item stayed. Its own span is what finds it.
 	const item = (await queued(page))[0] as unknown as { body: Record<string, unknown> };
 	seedQuote(id, item.body, 'yellow');
 
@@ -2984,8 +3055,8 @@ test('UNDO of a waiting quote deleted in flight keeps the colour chosen while it
 	await expect.poll(async () => (await queued(page))[0]?.body.colour).toBe('blue');
 	await page.keyboard.press('Escape');
 	await expect(sheet(page)).toHaveCount(0);
-	// Its earlier POST reached the workstation, but the answer was lost: the row
-	// is here, yellow, and the item stayed.
+	// A row over its words is already there, yellow, and no press of this page
+	// made it (`seedQuote`), while the item stayed.
 	const item = (await queued(page))[0] as unknown as { body: Record<string, unknown> };
 	seedQuote(id, item.body, 'yellow');
 
@@ -3248,6 +3319,53 @@ test('a press made while the opened chapter is re-read is drawn once, and its DE
 	await expect(page.locator('.mk')).toHaveCount(0);
 });
 
+/**
+ * The other order of the case above: the press, sent online, is deleted while
+ * its POST is out, and only then does the opened chapter's re-read land, with
+ * the row that POST has made. The temp is gone from the page, so nothing
+ * stands over its words to say that row is this press's; its words, taken back
+ * at the DELETE, are what keep the row undrawn (`takenBackHere`), and the
+ * POST's end then takes the row back.
+ */
+test('a press deleted while its POST is out is not drawn again by the opened chapter’s re-read, and its row goes', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const held = await holdReReadAndPress(page);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.gets).toBeGreaterThanOrEqual(1);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(held.made, { timeout: 10_000 }).toBe(true);
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await page.evaluate(() => ((window as unknown as { stayed?: boolean }).stayed = true));
+	// Deleted while its POST is out: undrawn at once.
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	expect(quotesOf(id)).toHaveLength(1);
+	// The re-read lands with the row that POST made, before that POST's answer.
+	// Nothing new is drawn, so there is no repaint to wait for: the answer is
+	// waited for, and then two frames.
+	const reRead = page.waitForResponse((r) => /\/api\/highlights\/quotes\?entry=/.test(r.url()));
+	held.release();
+	await reRead;
+	await page.evaluate(
+		() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
+	);
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The POST's end: the DELETE goes to the row, and nothing is drawn.
+	held.answer();
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+	await expect.poll(() => quotesOf(id).length).toBe(0);
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// Not by a reload: the page is the one the DELETE was pressed on.
+	expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+});
+
 test('a waiting quote whose row the opened chapter’s re-read brings: its open sheet stays, and a note saved there is saved', async ({
 	page
 }) => {
@@ -3293,8 +3411,10 @@ test('a waiting quote deleted as its send lands is not drawn again by the opened
 		return r.fallback();
 	});
 	// Off the reader while the device goes online: a POST that page sent would
-	// lose its answer to the opening below, and the next would find its row
-	// already made (`made: false`), which that POST's end leaves standing.
+	// lose its answer to the opening below, and the queue would send it again.
+	// That repeat would be answered as the press's own (its id), so its end
+	// would still set the row aside, but the case races the re-read against
+	// one POST, and counts it.
 	await page.goto('about:blank');
 	await page.context().setOffline(false);
 	await openWithReReadHeld(page, id);
@@ -3562,8 +3682,8 @@ test('DISMISS takes only the refused join: the quote it covered stays waiting', 
  * path consumes its carry when it builds the band (`carryFor` reads the stash,
  * or `carriedBy` on the early-return path), so nothing waits on the
  * reader's press: leaving the band alone for its six seconds must draw nothing,
- * queue nothing, and bring nothing back. The row the press's lost answer had
- * already made is still the one row, as it was before the press.
+ * queue nothing, and bring nothing back. The row that was already over its
+ * words (`seedQuote`) is still the one row, as it was before the press.
  */
 test('a DELETE left un-undone in flight leaves nothing drawn and nothing waiting', async ({
 	page
@@ -3577,7 +3697,7 @@ test('a DELETE left un-undone in flight leaves nothing drawn and nothing waiting
 	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
 	await expect(page.locator('.mk')).toHaveText(w.word);
 	await expect.poll(async () => (await queued(page)).length).toBe(1);
-	// The item's earlier POST reached the workstation and its answer was lost: the row is there.
+	// A row over its words is already there, and no press of this page made it (`seedQuote`).
 	const item = (await queued(page))[0] as unknown as { body: Record<string, unknown> };
 	seedQuote(id, item.body, 'yellow');
 
@@ -3598,7 +3718,7 @@ test('a DELETE left un-undone in flight leaves nothing drawn and nothing waiting
 	await expect(page.locator('.mk')).toHaveCount(0);
 	expect((await queued(page)).filter((i) => !i.refused)).toHaveLength(0);
 	held.releaseQueue('abort');
-	// What the press's lost answer made is the row that was already there: one, yellow.
+	// The row that was already there stays: one, yellow.
 	await open(page, id);
 	await expect(page.locator(SETTLED)).toHaveText(w.word);
 	expect(quotesOf(id)).toHaveLength(1);

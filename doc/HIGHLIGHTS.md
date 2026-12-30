@@ -37,6 +37,11 @@ exports serve all three kinds, and the player makes a clip ("Clips").
 - **made_at**, **hidden**, the copy (`copy_path`, `still_path`, relative to
   the copies' folder, `copy_bytes`, `copy_width`, `copy_height`, `quality`,
   `tracks` and `track`), **state**, `orphaned_at`, `rejoin`, `deleted_at`.
+- **press_id**, a quote's only (migration 105): the id of the press whose POST
+  inserted the row, made on the device that pressed it, so that press's own
+  repeat is known (below, "One per place"). Null on every other row: a page,
+  a clip, a row from before the rung or from an older client, a library
+  file's (the file leaves it out: it means nothing in another database).
 
 **state** is `ok`, `orphan_series` (the series is not in the library),
 `orphan_entry` (the series is, the chapter or episode isn't) or `detached` (a
@@ -206,7 +211,8 @@ again when a send lands, from this tab or another (`onQueueChange`, through
 refresh would take it over and drop it, and this screen navigates within
 itself, its chips, OPEN, ✕ and the search; that navigation reads the list
 itself, and since the workstation may have answered it before the row was
-made, the list is read again once that navigation lands). Two presses are
+made, the list is read again once that navigation lands; a clip made while
+the screen is open is read the same way, "Clips" below). Two presses are
 one, and a
 resend (a tab that died between the POST and the removal, the same page kept on
 a second device) is the same one highlight, by the one-per-page rule below. A
@@ -346,7 +352,44 @@ are two highlights, and the numbers are the place. The same place again answers
 the row already there (`made: false`) and writes nothing, whether a second press
 or a resend (the offline queue resends when a tab dies between its POST and its
 removal, and a second device sends the same), **except a note the row doesn't
-have**. No migration of its own: those columns are migration 72's.
+have**. Those columns are migration 72's.
+
+**The press's own repeat is the one exception, and answers `made: true`.**
+`keepSpan` gives each press an id (`eventId`, 32 hex digits, as a reading event
+has; `crypto.randomUUID` is missing on plain http), and every body built from
+that press carries it as `press`: the POST the page sends, the item it waits as
+when that POST got no answer, what a join covering it puts back, and UNDO's
+requeue after a DELETE. The row its INSERT makes keeps it (`press_id`,
+migration 105). A later try of that press, its first answer lost (a
+navigation, a dropped connection, `send`'s 20 s limit), finds its own row on
+the same place, or set aside inside its UNDO window and brought back, and is
+told `made: true` (a 201, as its first try was): so the queue's `landed` sets
+the row aside when the quote was taken back meanwhile, as it does for a POST
+that made it. Anything else stays `made: false`: another press over the same
+words (a second device, a later press here, the exact re-press of a waiting
+quote, which rides the same item but is a press of its own, with an id of its
+own), a body with no id (an item an older build queued, an older tab), a row
+with none, and the fold and the covering row below, which this press did not
+make whatever id it carries.
+
+**The queue sends the id only where one sender is sure.** `landed` reads an
+item gone as taken back, which holds while one tab sends at a time: the
+outbox's lock, which a browser has only in a secure context. On a plain-http
+address (a phone reading a computer's app) two tabs can send one waiting
+quote at once, and the tab whose answer is read second finds the item landed
+by the other; told `made: true` by the press's id, it would DELETE the
+highlight just kept. So there the queue's POST leaves the id off
+(`postBody`), the repeat is told `made: false` as before the id, and a quote
+taken back during the repeat of a POST whose answer was lost keeps its row,
+as it did. The reader's own POST still carries it: one page reads its answer.
+(One narrower case stays without a lock, older than the id: the inserting
+POST's own answer read after the other tab landed the item still DELETEs what
+it made; doc/OFFLINE.md, "It sends once".) A body's id of
+another shape is dropped, never refused: a 400 would refuse the item and lose
+its words. No index: the row is found among the entry's live rows the keep
+reads anyway, and one press may insert twice where its first row no longer
+answers (moved by its chapter's text, DETACHED, purged), which a unique index
+would turn into a 500 the queue retries for good.
 
 ### A note in the body is never dropped
 
@@ -478,13 +521,20 @@ NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's
   same promise kept the hard way: a POST that fails isn't queued, and one that
   succeeded has its row set aside (the reader's own POST by DELETE; the queue's,
   only when that POST `made` the row, so a press answered by an existing row
-  leaves that row alone). Nor is that row drawn again on the page that
-  deleted the quote: the opened chapter's re-read (`redrawNewer`) can answer
-  between the queue's POST and the DELETE its end sends, naming the row by an
-  id the page never had. So the reader keeps the words of each waiting quote
-  it took back (`takenBackHere`), and a re-read leaves a row over exactly those
-  words undrawn, until UNDO puts them back, a press covers them, or the
-  chapter opens again. The cost: a row over the same words that this page did
+  leaves that row alone). `made` covers the press's own repeat too: a press
+  whose first POST made the row and lost its answer waits on the device as the
+  same press, its id in the body, and the queue's repeat, which sends that id
+  where the outbox has its lock ("One per place"), is told the row is its
+  own, so a DELETE pressed while that repeat is out still sets it aside. Nor
+  is that row drawn again on the page that deleted the quote: the opened
+  chapter's re-read (`redrawNewer`) can answer between the POST and the DELETE
+  its end sends, naming the row by an id the page never had, the queue's POST
+  of a waiting quote and the reader's own of a press alike. So the reader keeps
+  the words of each quote it took back (`takenBackHere`): a waiting one's at
+  its take-back, and a press's whose POST is out at its DELETE, before that
+  POST answers. A re-read leaves a row over exactly those words undrawn, until
+  the DELETE fails or UNDO puts them back, a press covers them, or the chapter
+  opens again. The cost: a row over the same words that this page did
   not make (another device's, or one that stood there already, which `landed`
   leaves standing) stays undrawn until then too.
 
@@ -868,7 +918,13 @@ made is lost to a restart without a word: the owner marks it again.
 - **A second KEEP** of the range already being cut is that job; of another range
   it waits its turn; of a range already kept it answers the clip that exists.
 - **Leaving or NEXT** does not stop a job; `/highlights` says KEEPING until it is
-  made. A series hidden while its clip is cut is hidden in the row (read at the
+  made, and then reads its list again for the clip's row as it does for a
+  page sent (`refreshForNewRow`, "Pages" above): never over a navigation on
+  its way (a chip, OPEN, ✕, the search, a step back), which a refresh would
+  take over and drop, and once more when that navigation lands, since the
+  workstation may have answered its list before the clip was made. A dropped
+  link would be pressed again (`retryDroppedLinks`, doc/NAVIGATION.md), but a
+  step back and the search's `goto` would not. A series hidden while its clip is cut is hidden in the row (read at the
   end) and off the poll with reveal off.
 - **CLIP KEPT's band** (A7) reads `CLIP KEPT · 1:32 · EP. 7 · 12:04–13:36`, then
   **NOTE**, then **OPEN →**, and stays 6 s while the controls are up (it waits
@@ -1324,7 +1380,11 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/highlights-pages-db.spec.ts`: keeping a page through the reader's
   own endpoint, the copy's size and format, the same page twice and two asks
   at once, a fetch that fails, a late answer with a retry, another writer's
-  row winning, BOTH in both directions, hidden, DELETE and MOVE after.
+  row winning, BOTH in both directions, hidden, DELETE and MOVE after; and
+  the strip's read of a chapter's kept pages (`GET ?entry=`): 400 for no
+  entry, an empty one, 0, a negative one, a fraction or words, and a hidden
+  series' rows left out with reveal off, beside a visible one's, and answered
+  with reveal on.
 - `tests/highlights-manga-flow.e2e.ts`: the cell and its states, the tick,
   the sheet with NOTE, DELETE and UNDO, H, a late answer, a failure and TRY
   AGAIN, offline, incognito, the page menu's row, the strip's page, a
@@ -1334,13 +1394,25 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/tv-highlights-manga.e2e.ts`: the TV's OK on the cell, the spread's
   choice by the pad, and MENU's row.
 - `tests/highlights-quote-db.spec.ts`: keeping a quote, the repeat, folding,
-  the UNDO window, re-anchoring and its events, what a body must be.
+  the UNDO window, re-anchoring and its events, what a body must be; a press's
+  own repeat answered `made` (on the same place and brought back inside the
+  window) and every other repeat not (another press's, none, a row with none,
+  a fold, a covering row), its id kept and never answered, the route's 201 to
+  it; and both ends together, the queue's real pass on the real routes: a
+  repeat whose first answer was lost, taken back during it, sets its row
+  aside (with the lock, as Node has it), and two tabs without the lock
+  sending one queued quote at once, the second answer read after the other
+  tab landed it, delete nothing (neither POST carries the id).
 - `tests/highlights-novel-flow.e2e.ts`: the long press, handles, tap and
   swipe, a mouse's drag and H, HOLD TO TURN, the marker in both themes, the
   sheet, DELETE and UNDO, NOTE with a late answer, joining at every entry
   point, DETACHED, incognito, a crossing's kept copy, offline and its three
-  ends, Japanese; a waiting quote deleted as its send lands, which the
-  chapter's re-read does not draw again and UNDO puts back; a note saved
+  ends, Japanese; a press whose POST made its row and lost its answer, deleted
+  while the queue sends it again with the same id, which leaves no row; a
+  waiting quote deleted as its send lands, which the
+  chapter's re-read does not draw again and UNDO puts back; a press deleted
+  while its POST is out, which the re-read answering before that POST does
+  not draw again, and whose row then goes; a note saved
   on a waiting quote whose send lands while the save reaches the device,
   which goes to the row the re-read drew (its device opening held); and a
   join deleted while its POST is out over a quote another tab sends: refused
@@ -1354,7 +1426,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/highlights-queue.spec.ts` and `tests/highlights-queue-flow.e2e.ts`:
   the offline queue's rules (among them a join refused on a device that will
   not write what it covered, or the join refused: it waits on, carrying its
-  covers, with nothing of them waiting twice), and a page kept offline end to end, from the
+  covers, with nothing of them waiting twice; and a quote whose first POST
+  lost its answer, taken back during the repeat, which carries the same id and
+  is answered as made, so its row is DELETEd), and a page kept offline end to end, from the
   cell and from the page menu's row; an open `/highlights` shows a page
   another tab sent with no reload, and a chip tapped while a send lands
   still lands; a chapter come back to without a reload draws a page another
@@ -1362,9 +1436,14 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   device's copy, and keeps a press answered while its load was out; in the
   strip, the page menu on the next chapter's page says a page kept there
   before is kept, and one pressed there is kept, with OPEN, and a read of
-  that chapter's list answered after its own load does not undo it; and an
+  that chapter's list answered after its own load does not undo it, nor, after
+  two crossings, a first read of it still out when a press there was answered;
+  and a press there whose answer is still out as the strip crosses into its
+  chapter is still kept once that chapter's load lands; and an
   open `/highlights` whose chip or step back was answered before a send's
-  row was made shows the row once that navigation lands.
+  row was made shows the row once that navigation lands, and the same for a
+  clip made while that chip or step back is on its way (the clips poll stood
+  in for), which lands where it was going.
 - `tests/highlights-preview.spec.ts`: the e2e files' preview refuses a port
   someone else serves.
 - `tests/backup-db.spec.ts`: the copies' mirror, a tab's clip's subtitles with
