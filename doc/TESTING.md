@@ -81,8 +81,10 @@ fixtures' count, Playwright's own list for the projects and the titles a skip
 expression names, `hydrated.ts`' comment, and this file), so `--changed` never
 reaches it for them; an edit counts, since one that switches a file's `test`
 import or renames a test changes what it reads. That costs the spec's 35 s on
-every push touching one of them. The e2e suite stays manual because it builds
-the app.
+every push touching one of them. `tests/sticky-footers.spec.ts` reads every
+component's stylesheet at run time the same way, so `--changed` never picks it
+for a component's change: the gate and CI's whole unit run hold it. The e2e
+suite stays manual because it builds the app.
 
 CI (`.github/workflows/ci.yml`) runs on a push to main and on every pull
 request: `check`, `lint` and the whole unit suite (with ffmpeg and chromaprint

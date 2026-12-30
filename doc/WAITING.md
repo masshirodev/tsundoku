@@ -440,6 +440,20 @@ The readers' own sheets and menus (`ImageReader`, `TextReader`,
 exempt: the layout mounts no `SaveBand` under `/read`, so no band is ever
 over them.
 
+`tests/sticky-footers.spec.ts` holds the rule. It reads every component's
+stylesheet with Svelte's own parser, rules inside `@media`, `@supports` and
+nesting included, and joins a selector's rules within a file, so a media
+query's `bottom: 0` override of a footer counts as that footer. It fails on any
+`position: sticky` rule whose `bottom` (or the bottom an `inset` shorthand
+sets) does not read `--save-band-h`, naming the file, the selector and the
+value. It allows exactly the two footers above, by file and selector, each for
+the reason given there: Confirm's `.two`, and the one sticky footer under
+`/read` that sets a `bottom`, VideoPlayer's
+`.player:not(.filled) .servers.over .foot` (CHOOSE's foot in a server's
+notice, with the player held upright).
+An allowed footer whose rule is renamed, moved or fixed fails too, so the list
+cannot outlive its footers.
+
 The stack is not a stop the focus layer moves: `src/lib/focus/geometry.ts`
 keeps treating it as pinned over the bottom edge (on a TV's two columns ↓
 reaches its buttons from a row it covers, and ↑ goes back to that row:
