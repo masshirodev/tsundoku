@@ -2434,7 +2434,10 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   `web/tests/downloads.e2e.ts` downloads a manga's chapters and a novel's into
   the tab and reads them with the network off, and
   `web/tests/phone-downloads.e2e.ts` does it in LOCAL with the app stood in for
-  ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition downloads").
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "Where each edition downloads"). In the
+  first, the end page's DELETE says nothing of files before any download of the
+  series, and that its files are erased once one of its chapters is downloaded
+  ([`DELETING.md`](DELETING.md)).
   `web/tests/opds.e2e.ts` adds a server of the reader's own through the
   fetcher and reads a book from it page by page ([`OPDS.md`](OPDS.md),
   "Tests"), and `web/tests/web-edition.e2e.ts` holds three of the edition's

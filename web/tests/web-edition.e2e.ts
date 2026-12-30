@@ -291,6 +291,9 @@ test('the end page’s DELETE says nothing of files the tab never downloaded', a
 	await expect(sheet).toContainText('ITS READING HISTORY GOES WITH IT.');
 	// The copied-in CBZ is not one this edition downloaded (`erases` is false), so
 	// no line of files: neither the workstation's trash nor this device's erasing.
+	// The other branch, a chapter the tab downloaded, is downloads.e2e.ts' 'the end
+	// page’s DELETE says nothing of files until the tab downloads a chapter, then
+	// that they are erased'.
 	await expect(sheet).not.toContainText('FILES');
 });
 
