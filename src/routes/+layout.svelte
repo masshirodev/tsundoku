@@ -481,14 +481,14 @@
 	/**
 	 * ← BACK while not answering: stay on the screen drawn, which ends the
 	 * wait and asks the workstation nothing (`stayOnDrawn`, src/lib/back.ts):
-	 * in place while the window is still on the drawn screen's entry, by a step
-	 * back to it once a back or forward trip has moved the window, so the
+	 * in place while the window is still on an entry of the drawn screen (its
+	 * own, or one a hash link added), by a step back to it once a back or
+	 * forward has moved the window to another navigation's entry, so the
 	 * destination's entry stays where it was. The step lands as a trip back
 	 * does: SvelteKit scrolls to the place it kept for the entry, or to the top
-	 * when it kept none (where the navigation in place left the library and
-	 * the search too, measured),
-	 * and `afterNavigate` puts focus back where the keyboard had it as the trip
-	 * began (`restoreFocus`).
+	 * when it kept none (where the navigation in place left the library and the
+	 * search too, measured), and `afterNavigate` puts focus back where the
+	 * keyboard had it as the trip began (`restoreFocus`).
 	 */
 	const stay = () => stayOnDrawn(page.url.href);
 

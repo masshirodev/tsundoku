@@ -247,6 +247,48 @@ test.describe('a series whose data is held', () => {
 		await expect(page.locator('.series')).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});
+	test('on an entry a hash link added, its ← ends the wait at one press, in place', async ({
+		page
+	}) => {
+		await page.goto('/duplicates');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/');
+		await page.waitForURL(/\/(\?.*)?$/);
+		await expect(page.locator('.grid .tile').first()).toBeVisible();
+		await page.waitForLoadState('networkidle');
+		const library = await indexOf(page);
+		// A link to a place on the same screen: the browser adds an entry, and
+		// SvelteKit gives it the next index with no navigation, so nothing lands
+		// and the library is still the screen drawn.
+		await follow(page, '#x');
+		await expect.poll(() => new URL(page.url()).hash).toBe('#x');
+		await expect.poll(() => indexOf(page)).toBe(library! + 1);
+		expect(pathOf(page)).toBe('/');
+		const hashed = await entry(page);
+		const hold = await holdEveryData(page);
+		const outline = page.locator('.series[aria-busy="true"]');
+		try {
+			await page.locator('.grid .tile').first().click();
+			await expect(outline).toBeVisible();
+			const asked = hold.counts.asked;
+			await outline.locator('a.cell.back').click();
+			await expect(outline).toBeHidden();
+			expect(pathOf(page)).toBe('/');
+			expect(new URL(page.url()).hash).toBe('#x');
+			expect(await entry(page)).toEqual(hashed);
+			expect(hold.counts.asked, 'the way back asked nothing').toBe(asked);
+			await expect(page.locator('.grid .tile').first()).toBeVisible();
+		} finally {
+			hold.release();
+		}
+		// The series' answer, let go now, opens nothing.
+		await expect.poll(() => hold.counts.delivered).toBeGreaterThanOrEqual(1);
+		await page.waitForTimeout(500);
+		expect(pathOf(page)).toBe('/');
+		expect(await entry(page)).toEqual(hashed);
+		await expect(page.locator('.series')).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
 });
 
 test.describe('after a search took go=1 off its address', () => {
@@ -632,6 +674,48 @@ test.describe('after a search took go=1 off its address', () => {
 		await page.waitForTimeout(500);
 		expect(new URL(page.url()).pathname).toBe('/search');
 		expect(await indexOf(page)).toBe(search);
+		await expect(stalled).toHaveCount(0);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+	test('on an entry a hash link added, the stalled band’s ← BACK ends the wait at one press, in place', async ({
+		page
+	}) => {
+		test.setTimeout(45_000);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		const search = await indexOf(page);
+		// A link to a place on the same screen: the browser adds an entry, and
+		// SvelteKit gives it the next index with no navigation, so nothing lands
+		// and the search is still the screen drawn.
+		await follow(page, '#x');
+		await expect.poll(() => new URL(page.url()).hash).toBe('#x');
+		await expect.poll(() => indexOf(page)).toBe(search! + 1);
+		expect(pathOf(page)).toBe('/search');
+		const hashed = await entry(page);
+		const hold = await holdEveryData(page);
+		const stalled = page.getByText('○ WORKSTATION NOT ANSWERING');
+		try {
+			await follow(page, '/history');
+			await expect(stalled).toBeVisible({ timeout: 12_000 });
+			const asked = hold.counts.asked;
+			await page.getByRole('button', { name: '← BACK' }).click();
+			await expect(stalled).toHaveCount(0);
+			expect(pathOf(page)).toBe('/search');
+			expect(new URL(page.url()).search, 'no go= put back').toBe('?q=a');
+			expect(new URL(page.url()).hash).toBe('#x');
+			// The entry the hash link added, in its place: none added, none left.
+			expect(await entry(page)).toEqual(hashed);
+			expect(hold.counts.asked, 'the way back asked nothing').toBe(asked);
+		} finally {
+			hold.release();
+		}
+		await expect.poll(() => hold.counts.delivered).toBeGreaterThanOrEqual(1);
+		await page.waitForTimeout(500);
+		expect(pathOf(page), 'the held HISTORY landed nowhere').toBe('/search');
+		expect(await entry(page)).toEqual(hashed);
 		await expect(stalled).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});

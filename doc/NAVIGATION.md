@@ -220,11 +220,16 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   the destination's entry where it was; a navigation to the window's address
   would have opened the destination instead, and waited on it.
   Which case it is, is read from history indexes (`leftDrawn`,
-  `src/lib/back.ts`): the entry the screen drawn arrived on (`noteVisit`), and
-  the entry a back or forward trip went to, noted as it began (the root
-  layout's `beforeNavigate`, `noteNavigation`). The window on the trip's entry
-  is a trip; anywhere else, it steps to the drawn entry, or stays in place when
-  it is there. It was once asked of the navigation's type alone, which a back
+  `src/lib/back.ts`): the entry the screen drawn arrived on and the navigation
+  that drew it (`noteVisit`), and the entry a back or forward trip went to,
+  noted as it began (the root layout's `beforeNavigate`, `noteNavigation`).
+  The window on the trip's entry is a trip. On another navigation's entry it
+  steps to the drawn entry. On one of the drawn screen's own entries it stays
+  in place: the one it arrived on, or one it added with no navigation (a hash
+  link, which SvelteKit numbers on with the same navigation index and the app
+  never notes). Moved means onto another navigation's entry, not any index past
+  the drawn one: a step from a hash link's entry back to the screen's would be
+  one SvelteKit takes without a navigation, which ends no wait. It was once asked of the navigation's type alone, which a back
   taken during the wait never reports, and before that read off the addresses
   (the window's against the page's), which a screen that takes a parameter off
   its own address with `replaceState` (the search's `go=1`) makes differ on a
@@ -243,8 +248,10 @@ the address's hash instead of pushing it ([`SETTINGS.md`](SETTINGS.md),
   trip, and a tap from a search that took `go=1` off its address, each with
   its word; a back taken while the series loads, from the library and from
   the search, each landing on the screen drawn in its own entry with every
-  page's data held; and a back taken before the outline shows, which then
-  names the search it steps back to).
+  page's data held; a back taken before the outline shows, which then
+  names the search it steps back to; and a hash link on the library before the
+  tap, after which one press ends the wait in place, in the hash link's
+  entry).
 - **Steps inside a flow stay as they are**: ← CANCEL, MOVE's
   (`series/[id]/move`), the pair page, the book view's ← inside the series
   screen (a `?book=` step), `/search`'s ←, which steps back while

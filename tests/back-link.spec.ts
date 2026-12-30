@@ -190,8 +190,11 @@ describe('leaving a screen an action ended', () => {
 });
 
 describe('where the window is while a screen is on its way, against the screen drawn', () => {
+	// Each entry is (SvelteKit's history index, its navigation index): the drawn
+	// screen's is (5, 2); an entry another navigation drew has another
+	// navigation index.
 	it('on the drawn entry (a tap or a link still loading): no step, and no trip', () => {
-		expect(leftDrawn(5, 5, null)).toEqual({ steps: 0, onTrip: false });
+		expect(leftDrawn(5, 5, null, 2, 2)).toEqual({ steps: 0, onTrip: false });
 	});
 	it('with an index unknown: no step, so never a history.go(0) or a go(NaN), both reloads', () => {
 		for (const [now, drawn] of [
@@ -199,49 +202,73 @@ describe('where the window is while a screen is on its way, against the screen d
 			[5, null],
 			[null, null]
 		] as const)
-			expect(leftDrawn(now, drawn, null)).toEqual({ steps: 0, onTrip: false });
+			expect(leftDrawn(now, drawn, null, 1, 2)).toEqual({ steps: 0, onTrip: false });
 	});
 	it('after a back: steps forward to the drawn entry, as far as the window moved', () => {
-		expect(leftDrawn(4, 5, null)).toEqual({ steps: 1, onTrip: false });
-		expect(leftDrawn(3, 5, null)).toEqual({ steps: 2, onTrip: false });
+		expect(leftDrawn(4, 5, null, 1, 2)).toEqual({ steps: 1, onTrip: false });
+		expect(leftDrawn(3, 5, null, 0, 2)).toEqual({ steps: 2, onTrip: false });
 	});
 	it('after a forward: steps back to it', () => {
-		expect(leftDrawn(6, 5, null)).toEqual({ steps: -1, onTrip: false });
+		expect(leftDrawn(6, 5, null, 3, 2)).toEqual({ steps: -1, onTrip: false });
+	});
+	it('on an entry the drawn screen added with no navigation (a hash link, a shallow push): no step', () => {
+		expect(leftDrawn(6, 5, null, 2, 2)).toEqual({ steps: 0, onTrip: false });
+		expect(leftDrawn(7, 5, null, 2, 2)).toEqual({ steps: 0, onTrip: false });
+		// And behind it, the drawn entry being such an entry.
+		expect(leftDrawn(4, 5, null, 2, 2)).toEqual({ steps: 0, onTrip: false });
+	});
+	it('a navigation index unknown, on either side: by the history index alone, as before', () => {
+		for (const [nowNav, drawnNav] of [
+			[null, 2],
+			[2, null],
+			[null, null]
+		] as const) {
+			expect(leftDrawn(6, 5, null, nowNav, drawnNav)).toEqual({ steps: -1, onTrip: false });
+			expect(leftDrawn(5, 5, null, nowNav, drawnNav)).toEqual({ steps: 0, onTrip: false });
+		}
 	});
 	it('on the entry of a trip still on its way: on the trip', () => {
-		expect(leftDrawn(6, 5, 6)).toEqual({ steps: -1, onTrip: true });
-		expect(leftDrawn(4, 5, 4)).toEqual({ steps: 1, onTrip: true });
+		expect(leftDrawn(6, 5, 6, 3, 2)).toEqual({ steps: -1, onTrip: true });
+		expect(leftDrawn(4, 5, 4, 1, 2)).toEqual({ steps: 1, onTrip: true });
 	});
 	it('moved off a trip’s entry (a back or forward taken during its wait): away, not the trip', () => {
-		expect(leftDrawn(7, 5, 6)).toEqual({ steps: -2, onTrip: false });
-		expect(leftDrawn(5, 5, 6)).toEqual({ steps: 0, onTrip: false });
+		expect(leftDrawn(7, 5, 6, 4, 2)).toEqual({ steps: -2, onTrip: false });
+		expect(leftDrawn(5, 5, 6, 2, 2)).toEqual({ steps: 0, onTrip: false });
 	});
 	it('the window’s index unknown, a trip noted: not on it', () => {
-		expect(leftDrawn(null, 5, 6)).toEqual({ steps: 0, onTrip: false });
+		expect(leftDrawn(null, 5, 6, null, 2)).toEqual({ steps: 0, onTrip: false });
 	});
 });
 
 describe('the tab’s stay on the screen drawn', () => {
 	/**
 	 * A fresh back.ts over a stand-in tab: `history.state` carries SvelteKit's
-	 * index (`at` moves it, as a traversal does), `history.go` is recorded, and
+	 * history index and navigation index (`at` moves them, as a traversal does;
+	 * each entry its own navigation unless told), `history.go` is recorded, and
 	 * the window's address is the search's, with `go` taken off.
 	 */
 	async function tab() {
 		vi.resetModules();
 		goto.mockClear();
-		const now = { at: null as number | null };
+		const now = { at: null as number | null, nav: null as number | null };
 		const go = vi.fn();
 		vi.stubGlobal('history', {
 			get state() {
-				return now.at === null ? null : { 'sveltekit:history': now.at };
+				return now.at === null
+					? null
+					: { 'sveltekit:history': now.at, 'sveltekit:navigation': now.nav };
 			},
 			go
 		});
-		vi.stubGlobal('location', { href: 'http://app.test/search?q=a', origin: 'http://app.test' });
+		const location = { href: 'http://app.test/search?q=a', origin: 'http://app.test' };
+		vi.stubGlobal('location', location);
 		vi.stubGlobal('document', { referrer: '' });
 		const back = await import('$lib/back');
-		return { back, go, at: (i: number | null) => (now.at = i) };
+		const at = (i: number | null, nav = i) => {
+			now.at = i;
+			now.nav = nav;
+		};
+		return { back, go, at, location };
 	}
 	const page = 'http://app.test/search?q=a&go=1';
 	const inPlace = { replaceState: true, noScroll: true, keepFocus: true };
@@ -255,6 +282,20 @@ describe('the tab’s stay on the screen drawn', () => {
 		back.noteVisit();
 		back.stayOnDrawn(page);
 		expect(goto).toHaveBeenCalledExactlyOnceWith('http://app.test/search?q=a', inPlace);
+		expect(go).not.toHaveBeenCalled();
+	});
+
+	it('on an entry a hash link added to the drawn screen: the window’s address in place, and no step', async () => {
+		const { back, go, at, location } = await tab();
+		at(5, 2);
+		back.noteVisit();
+		// The browser adds the entry, SvelteKit gives it the next index and the
+		// same navigation index, and nothing lands, so nothing notes it.
+		at(6, 2);
+		location.href = 'http://app.test/search?q=a#x';
+		expect(back.leftDrawnNow()).toEqual({ steps: 0, onTrip: false });
+		back.stayOnDrawn(page);
+		expect(goto).toHaveBeenCalledExactlyOnceWith('http://app.test/search?q=a#x', inPlace);
 		expect(go).not.toHaveBeenCalled();
 	});
 

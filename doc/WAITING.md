@@ -93,20 +93,27 @@ it is lost.
 
 From 10 s the band says how long it has been asking, and the request carries
 on. ← BACK stays where you are, which ends the wait and asks the workstation
-nothing. While the window is still on the screen's own history entry (a tap or
-a link: the next screen's entry is pushed only once its load answers), it
-navigates to the address the window shows, in its place, and a parameter the
-screen took off its own address (the search's `go=1`, by `replaceState`)
-stays off. But once the window has moved to another entry (a back or forward
-trip, even one taken during the wait), that entry is the destination's, so
-there ← BACK steps back through history to the screen's own entry, as far as
-the window moved (`stayOnDrawn`, `src/lib/back.ts`). The screen drawn is the
-one it lands on, nothing is fetched for it, and the destination's entry stays
-where it was: the same back or forward reaches it later. The step lands as a trip back
-does: at the place SvelteKit kept for that entry, or at the top when it kept
-none (where the navigation in place left the library and the search too, when
-measured), and with focus back on what the keyboard had focused when the trip
-began. A second press before the step is taken does nothing.
+nothing. While the window is still on one of the screen's own history entries
+(a tap or a link: the next screen's entry is pushed only once its load
+answers), it navigates to the address the window shows, in its place, and a
+parameter the screen took off its own address (the search's `go=1`, by
+`replaceState`) stays off. The screen's own entries are the one it arrived on
+and any it added with no navigation of its own: a hash link (`#…`) adds an
+entry that SvelteKit numbers on but gives the screen's navigation index, and
+the app notes nothing for it. But once the window has moved to another
+navigation's entry (a back or forward trip, even one taken during the wait),
+that entry is the destination's, so there ← BACK steps back through history to
+the screen's own entry, as far as the window moved (`stayOnDrawn`,
+`src/lib/back.ts`). Moved means onto another navigation's entry, not any index
+past the screen's: a step from a hash link's entry back to the screen's would
+be one SvelteKit takes without a navigation, which ends no wait. The screen
+drawn is the one it lands on, nothing is fetched for it, and the destination's
+entry stays where it was: the same back or forward reaches it later. The step
+lands as a trip back does: at the place SvelteKit kept for that entry, or at
+the top when it kept none (where the navigation in place left the library and
+the search too, when measured), and with focus back on what the keyboard had
+focused when the trip began. A second press before the step is taken does
+nothing.
 These bands say what is true now, so they carry no ✕ ([`BANDS.md`](BANDS.md)).
 
 A page that has arrived and still waits on a source has its own words
@@ -520,4 +527,7 @@ box names the chapter: "CH. 43 · P. 1".
   search's entry, `go` left off, and the same forward then reaches HISTORY.
   And when HISTORY stalls from the search and a back to the library is taken
   during the wait (its data held too), ← BACK stays on `/search`, the screen
-  drawn, in the search's own entry.
+  drawn, in the search's own entry. And after a hash link on the search
+  (`#x`: an entry SvelteKit numbers on, with no navigation) and a stall to
+  HISTORY, one press of ← BACK ends the wait in place on `/search?q=a#x`, in
+  the hash link's entry, asking nothing and adding no entry.
