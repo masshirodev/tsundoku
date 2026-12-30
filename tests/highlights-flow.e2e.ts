@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import { type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { UNDO_MS } from '../src/lib/server/highlights';
 
 /**
@@ -210,27 +210,24 @@ test.beforeAll(async () => {
 	} finally {
 		db.close();
 	}
-	server = await startPreview(
+	await startPreview(
 		() =>
-			spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-				env: {
-					...process.env,
-					DATABASE_PATH: dbPath,
-					TSUNDOKU_TOKEN: E2E_TOKEN,
-					TSUNDOKU_ANILIST: 'off',
-					LIBRARY_ROOT: join(scratch, 'library'),
-					TRASH_DIR: join(scratch, 'trash'),
-					TSUNDOKU_HOME: home
-				},
-				stdio: 'ignore'
-			}),
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: join(scratch, 'library'),
+				TRASH_DIR: join(scratch, 'trash'),
+				TSUNDOKU_HOME: home
+			})),
 		base,
 		'the highlights flow preview'
 	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	server = null;
 	rmSync(scratch, { recursive: true, force: true });
 });

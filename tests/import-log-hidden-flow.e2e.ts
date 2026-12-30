@@ -1,10 +1,11 @@
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 
 /**
@@ -178,12 +179,9 @@ test.beforeAll(async () => {
 		JSON.stringify({ shelves: ['Only Hidden Shelf'], leftOut: ['Skipped Category'], rated: 1 })
 	);
 	db.close();
-	// `vite` itself rather than `npx vite`, so the pid is the server's.
-	server = spawn(
-		process.execPath,
-		['node_modules/vite/bin/vite.js', 'preview', '--port', String(PORT), '--strictPort'],
-		{
-			env: {
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
 				...process.env,
 				DATABASE_PATH: dbPath,
 				TSUNDOKU_TOKEN: E2E_TOKEN,
@@ -191,22 +189,14 @@ test.beforeAll(async () => {
 				LIBRARY_ROOT: library,
 				COVER_DIR: join(home, 'covers'),
 				BACKUP_DIR: join(home, 'backups')
-			},
-			stdio: 'ignore'
-		}
+			})),
+		BASE,
+		'the import-log-hidden preview'
 	);
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the preview never answered');
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	rmSync(home, { recursive: true, force: true });
 });
 

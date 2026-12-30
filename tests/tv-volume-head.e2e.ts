@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import { E2E_TOKEN } from '../playwright.config';
 import { markerPath } from '../src/lib/cache/policy';
 import { samplePage } from '../src/lib/server/pages/sample';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { zip } from './helpers/zip-writer';
 
 /**
@@ -78,32 +79,25 @@ test.beforeAll(async ({}, testInfo) => {
 	});
 	const port = await freePort();
 	base = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			TSUNDOKU_HOME: join(work, 'home'),
-			LIBRARY_ROOT: join(work, 'library'),
-			COVER_DIR: join(work, 'covers'),
-			BACKUP_DIR: join(work, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(base, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	expect(up, 'the preview answered').toBe(true);
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				TSUNDOKU_HOME: join(work, 'home'),
+				LIBRARY_ROOT: join(work, 'library'),
+				COVER_DIR: join(work, 'covers'),
+				BACKUP_DIR: join(work, 'backups')
+			})),
+		base,
+		'the tv-volume-head preview'
+	);
 });
 
 test.afterAll(async () => {
-	preview?.kill();
+	await stopPreview(preview);
 	if (work) rmSync(work, { recursive: true, force: true });
 });
 

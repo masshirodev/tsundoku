@@ -1,12 +1,12 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, readerReady, test } from './fixtures';
 import { focusedControl, focusedControlNow } from './helpers/focused';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The reader on a TV (TV-Reader). Read-only on the shared database: it reads in
@@ -369,28 +369,25 @@ test.describe('DELETE on the end page', () => {
 			});
 		});
 		base = `http://localhost:${port}`;
-		preview = await startPreview(
+		await startPreview(
 			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-					env: {
-						...process.env,
-						DATABASE_PATH: dbPath,
-						TSUNDOKU_TOKEN: E2E_TOKEN,
-						TSUNDOKU_ANILIST: 'off',
-						LIBRARY_ROOT: join(work, 'library'),
-						COVER_DIR: join(work, 'covers'),
-						TSUNDOKU_HOME: join(work, 'home'),
-						BACKUP_DIR: join(work, 'backups')
-					},
-					stdio: 'ignore'
-				}),
+				(preview = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					TSUNDOKU_ANILIST: 'off',
+					LIBRARY_ROOT: join(work, 'library'),
+					COVER_DIR: join(work, 'covers'),
+					TSUNDOKU_HOME: join(work, 'home'),
+					BACKUP_DIR: join(work, 'backups')
+				})),
 			base,
 			'the end page preview'
 		);
 	});
 
-	test.afterAll(() => {
-		preview?.kill();
+	test.afterAll(async () => {
+		await stopPreview(preview);
 		if (work) rmSync(work, { recursive: true, force: true });
 	});
 

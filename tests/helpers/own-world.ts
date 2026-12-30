@@ -1,11 +1,11 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../../playwright.config';
 import { test } from '../fixtures';
-import { startPreview } from '../highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from '../highlights-preview';
 
 /** Where the world's preview answers, filled in by its `beforeAll`. */
 export type OwnWorld = { base: string };
@@ -26,9 +26,11 @@ export type OwnWorld = { base: string };
  * the preview are made in `beforeAll`, once per worker that runs the
  * describe, and both go in `afterAll`.
  *
- * - `name` names the world, its folder and its preview in an error. Give each
- *   world a name no other world in any file uses (`offline-hide`,
- *   `continue-work`): a record of the run's servers is kept by name.
+ * - `name` names the world, its folder and its preview, in an error and in
+ *   the line the next run's sweep says if it has to stop the preview (its
+ *   record is one per process, `startPreview`). Give each world a name no
+ *   other world in any file uses (`offline-hide`, `continue-work`), so either
+ *   points at one describe.
  * - `only` is the one project the describe runs in; the others skip it whole,
  *   so no other project seeds or serves a world it never uses.
  *
@@ -79,19 +81,21 @@ export function ownWorld(name: string, { only }: { only?: string } = {}): OwnWor
 			env: { ...env, NODE_NO_WARNINGS: '1' },
 			stdio: 'pipe'
 		});
-		server = await startPreview(
+		// Assigned inside `start`, so `afterAll` reaches it even while the poll waits.
+		await startPreview(
 			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-					env: { ...env, TSUNDOKU_TOKEN: E2E_TOKEN, TSUNDOKU_ANILIST: 'off' },
-					stdio: 'ignore'
-				}),
+				(server = spawnPreview(port, {
+					...env,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					TSUNDOKU_ANILIST: 'off'
+				})),
 			world.base,
 			`the ${name} world’s preview`
 		);
 	});
 
-	test.afterAll(() => {
-		server?.kill();
+	test.afterAll(async () => {
+		await stopPreview(server);
 		server = null;
 		if (work) rmSync(work, { recursive: true, force: true });
 		work = '';

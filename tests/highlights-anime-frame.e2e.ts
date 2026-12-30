@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The clip marks' measurements on the desktop (the design repository's
@@ -85,33 +86,16 @@ test.beforeAll(async () => {
 		TSUNDOKU_HOME: join(scratch, 'home')
 	};
 	delete env.ORIGIN;
-	server = spawn(
-		process.execPath,
-		[
-			'node_modules/vite/bin/vite.js',
-			'preview',
-			'--port',
-			String(PORT),
-			'--strictPort',
-			'--host',
-			'localhost'
-		],
-		{ env, stdio: 'ignore' }
+	await startPreview(
+		() => (server = spawnPreview(PORT, env, ['--host', 'localhost'])),
+		base,
+		'the highlights-anime-frame preview',
+		{ tries: 300, waitMs: 200 }
 	);
-	for (let i = 0; i < 300; i++) {
-		if (server.exitCode !== null) throw new Error('preview exited');
-		const up = await fetch(base).then(
-			(r) => r.status > 0,
-			() => false
-		);
-		if (up) return;
-		await new Promise((ok) => setTimeout(ok, 200));
-	}
-	throw new Error('preview did not start');
 });
 
 test.afterAll(async () => {
-	server?.kill('SIGTERM');
+	await stopPreview(server);
 	rmSync(scratch, { recursive: true, force: true });
 });
 

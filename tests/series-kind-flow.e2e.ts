@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { lostAnswer } from '../src/lib/web/takeover';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The edit page's KIND group end to end (doc/KINDS.md, "What may become what"):
@@ -107,30 +108,24 @@ test.beforeAll(async () => {
 		});
 	});
 	BASE = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...env,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			COVER_DIR: join(work, 'covers'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			BACKUP_DIR: join(work, 'backups'),
-			TSUNDOKU_ANILIST: 'off',
-			TMDB_API_KEY: '',
-			TMDB_API_RC_TOKEN: ''
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the kind preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...env,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				COVER_DIR: join(work, 'covers'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				BACKUP_DIR: join(work, 'backups'),
+				TSUNDOKU_ANILIST: 'off',
+				TMDB_API_KEY: '',
+				TMDB_API_RC_TOKEN: ''
+			})),
+		BASE,
+		'the kind preview'
+	);
 });
-test.afterAll(() => {
-	preview?.kill();
+test.afterAll(async () => {
+	await stopPreview(preview);
 	rmSync(work, { recursive: true, force: true });
 });
 

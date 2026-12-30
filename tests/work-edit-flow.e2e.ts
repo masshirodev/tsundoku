@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * A Work's edit page end to end (doc/WORKS.md, "Its names and its cover"): a Work
@@ -103,29 +104,23 @@ test.beforeAll(async () => {
 	});
 	const port = await freePort();
 	BASE = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...env,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			COVER_DIR: COVERS,
-			COVER_PICTURES_DIR: join(work, 'cover-pictures'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			BACKUP_DIR: join(work, 'backups'),
-			TSUNDOKU_ANILIST: 'off'
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the work edit preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...env,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				COVER_DIR: COVERS,
+				COVER_PICTURES_DIR: join(work, 'cover-pictures'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				BACKUP_DIR: join(work, 'backups'),
+				TSUNDOKU_ANILIST: 'off'
+			})),
+		BASE,
+		'the work edit preview'
+	);
 });
-test.afterAll(() => {
-	preview?.kill();
+test.afterAll(async () => {
+	await stopPreview(preview);
 	rmSync(work, { recursive: true, force: true });
 });
 

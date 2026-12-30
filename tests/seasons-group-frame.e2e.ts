@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * GROUP AS ONE SHOW's sheet, measured (doc/WORKS.md, "Per-season
@@ -54,30 +55,23 @@ test.beforeAll(async () => {
 		stdio: 'pipe'
 	});
 	seedAnime();
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-seasons-frame-empty-${process.pid}`),
-			TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-seasons-frame-home-${process.pid}`)
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(`${base}/`, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error('the seasons frame preview never answered');
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-seasons-frame-empty-${process.pid}`),
+				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-seasons-frame-home-${process.pid}`)
+			})),
+		base,
+		'the seasons frame preview'
+	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	server = null;
 	wipe();
 });

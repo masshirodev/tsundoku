@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
 import { WHEEL_QUIET_MS } from '../src/lib/reader/reader';
 import { expect, readerReady, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { revealOn } from './helpers/reveal';
 
 /**
@@ -52,22 +53,26 @@ test.beforeAll(async () => {
 		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
 		stdio: 'pipe'
 	});
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: libraryRoot,
-			TSUNDOKU_HOME: home
-		},
-		stdio: 'ignore'
-	});
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: libraryRoot,
+				TSUNDOKU_HOME: home
+			})),
+		base,
+		'the end-page-delete preview',
+		{ tries: 240, waitMs: 250 }
+	);
+	// Answering is not ready: the login page answering 200 is.
 	for (let i = 0; i < 240; i++) {
 		try {
 			if ((await fetch(`${base}/login`)).ok) break;
 		} catch {
-			// Not listening yet.
+			// Not ready yet.
 		}
 		await new Promise((r) => setTimeout(r, 250));
 	}
@@ -75,9 +80,9 @@ test.beforeAll(async () => {
 	db.pragma('busy_timeout = 5000');
 });
 
-test.afterAll(() => {
+test.afterAll(async () => {
 	db?.close();
-	server?.kill();
+	await stopPreview(server);
 	wipe();
 });
 

@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { createServer as tcp, type AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +11,7 @@ import { E2E_TOKEN } from '../playwright.config';
 import { zip } from '../src/lib/server/zip-write';
 import { expect, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The cover picker end to end (doc/COVERS.md, "The four ways"): a cover set each
@@ -239,30 +240,24 @@ test.beforeAll(async () => {
 	});
 	const port = await freePort();
 	BASE = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...env,
-			NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			COVER_DIR: join(work, 'covers'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			COVER_PICTURES_DIR: PICTURES,
-			BACKUP_DIR: join(work, 'backups'),
-			TSUNDOKU_ANILIST: 'off'
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the cover preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...env,
+				NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				COVER_DIR: join(work, 'covers'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				COVER_PICTURES_DIR: PICTURES,
+				BACKUP_DIR: join(work, 'backups'),
+				TSUNDOKU_ANILIST: 'off'
+			})),
+		BASE,
+		'the cover preview'
+	);
 });
 test.afterAll(async () => {
-	preview?.kill();
+	await stopPreview(preview);
 	site.closeAllConnections();
 	await new Promise((ok) => site.close(ok));
 	rmSync(work, { recursive: true, force: true });

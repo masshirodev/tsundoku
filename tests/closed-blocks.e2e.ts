@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import { chromium, devices, type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { HOST_ARGS } from './helpers/host-args';
 
 /**
@@ -311,29 +311,26 @@ test.describe('screens of a world of its own', () => {
 		} finally {
 			db.close();
 		}
-		server = await startPreview(
+		await startPreview(
 			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-					env: {
-						...process.env,
-						DATABASE_PATH: dbPath,
-						TSUNDOKU_TOKEN: E2E_TOKEN,
-						TSUNDOKU_ANILIST: 'off',
-						// Configured, so the first day lists the engine's sources; nothing here asks it.
-						ENGINE_URL: 'http://127.0.0.1:9',
-						ENGINE_TOKEN: 'e2e-engine-token',
-						LIBRARY_ROOT: join(scratch, 'library'),
-						TSUNDOKU_HOME: join(scratch, 'home')
-					},
-					stdio: 'ignore'
-				}),
+				(server = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					TSUNDOKU_ANILIST: 'off',
+					// Configured, so the first day lists the engine's sources; nothing here asks it.
+					ENGINE_URL: 'http://127.0.0.1:9',
+					ENGINE_TOKEN: 'e2e-engine-token',
+					LIBRARY_ROOT: join(scratch, 'library'),
+					TSUNDOKU_HOME: join(scratch, 'home')
+				})),
 			base,
 			'the closed-blocks preview'
 		);
 	});
 
-	test.afterAll(() => {
-		server?.kill();
+	test.afterAll(async () => {
+		await stopPreview(server);
 		server = null;
 		rmSync(scratch, { recursive: true, force: true });
 	});

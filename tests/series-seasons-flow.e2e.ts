@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -9,6 +9,7 @@ import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The series screen's seasons around an anime (doc/SERIES.md, "The
@@ -349,35 +350,29 @@ test.beforeAll(async () => {
 
 	const port = await freePort();
 	BASE = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST_URL: `http://127.0.0.1:${anilistPort}`,
-			TSUNDOKU_ANILIST: '',
-			ENGINE_URL: `http://127.0.0.1:${enginePort}`,
-			ENGINE_TOKEN: 'e2e-engine-token',
-			LIBRARY_ROOT: library,
-			COVER_DIR: join(work, 'covers'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			ENGINE_STORE: join(work, 'store'),
-			BACKUP_DIR: join(work, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(`${BASE}/`, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the seasons preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST_URL: `http://127.0.0.1:${anilistPort}`,
+				TSUNDOKU_ANILIST: '',
+				ENGINE_URL: `http://127.0.0.1:${enginePort}`,
+				ENGINE_TOKEN: 'e2e-engine-token',
+				LIBRARY_ROOT: library,
+				COVER_DIR: join(work, 'covers'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				ENGINE_STORE: join(work, 'store'),
+				BACKUP_DIR: join(work, 'backups')
+			})),
+		BASE,
+		'the seasons preview'
+	);
 });
 
 test.afterAll(async () => {
-	preview?.kill();
+	await stopPreview(preview);
 	for (const s of [anilist, engine]) {
 		s?.closeAllConnections();
 		if (s) await new Promise((ok) => s.close(ok));

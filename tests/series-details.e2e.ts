@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttp, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import type { Locator, Page } from '@playwright/test';
 import { expect, screenSettled, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { freePort, previewId, SOURCE, startTagWorld, type TagWorld } from './helpers/tag-world';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * DETAILS, the fold above the list (doc/SERIES.md "DETAILS"). On a phone the
@@ -392,33 +393,27 @@ test.describe('on a phone', () => {
 			await new Promise<void>((ok) => engine!.listen(enginePort, '127.0.0.1', () => ok()));
 			const port = await freePort();
 			base = `http://localhost:${port}`;
-			preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-				env: {
-					...process.env,
-					DATABASE_PATH: dbPath,
-					TSUNDOKU_TOKEN: E2E_TOKEN,
-					ENGINE_URL: `http://127.0.0.1:${enginePort}`,
-					ENGINE_TOKEN: 'e2e-engine-token',
-					ENGINE_STORE: join(work, 'store'),
-					TSUNDOKU_ANILIST: 'off',
-					TSUNDOKU_HOME: join(work, 'home'),
-					LIBRARY_ROOT: join(work, 'library'),
-					COVER_DIR: join(work, 'covers'),
-					BACKUP_DIR: join(work, 'backups')
-				},
-				stdio: 'ignore'
-			});
-			for (let i = 0; i < 120; i++) {
-				try {
-					if ((await fetch(base, { redirect: 'manual' })).status) return;
-				} catch {
-					await new Promise((r) => setTimeout(r, 500));
-				}
-			}
-			throw new Error('the fold world’s preview never answered');
+			await startPreview(
+				() =>
+					(preview = spawnPreview(port, {
+						...process.env,
+						DATABASE_PATH: dbPath,
+						TSUNDOKU_TOKEN: E2E_TOKEN,
+						ENGINE_URL: `http://127.0.0.1:${enginePort}`,
+						ENGINE_TOKEN: 'e2e-engine-token',
+						ENGINE_STORE: join(work, 'store'),
+						TSUNDOKU_ANILIST: 'off',
+						TSUNDOKU_HOME: join(work, 'home'),
+						LIBRARY_ROOT: join(work, 'library'),
+						COVER_DIR: join(work, 'covers'),
+						BACKUP_DIR: join(work, 'backups')
+					})),
+				base,
+				'the fold world’s preview'
+			);
 		});
 		test.afterAll(async () => {
-			preview?.kill();
+			await stopPreview(preview);
 			if (engine) {
 				engine.closeAllConnections();
 				await new Promise((ok) => engine!.close(ok));

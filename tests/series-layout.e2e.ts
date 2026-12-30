@@ -1,11 +1,12 @@
 import type { Locator } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, screenSettled, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { DETAILS_FOLDS } from './helpers/details-folds';
 import { E2E_TOKEN } from '../playwright.config';
 
@@ -441,32 +442,26 @@ test.describe('a one-season anime with Ranobe', () => {
 			});
 		});
 		base = `http://localhost:${port}`;
-		server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				RANOBE_TOKEN: 'rb_e2e_not_a_token',
-				TSUNDOKU_RANOBE: 'off',
-				TSUNDOKU_ANILIST: 'off',
-				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-series-ranobe-empty-${process.pid}`),
-				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-series-ranobe-home-${process.pid}`),
-				BACKUP_DIR: join(tmpdir(), `tsundoku-e2e-series-ranobe-backups-${process.pid}`)
-			},
-			stdio: 'ignore'
-		});
-		for (let i = 0; i < 120; i++) {
-			try {
-				if ((await fetch(base, { redirect: 'manual' })).status) return;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		throw new Error('the series Ranobe preview never answered');
+		await startPreview(
+			() =>
+				(server = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					RANOBE_TOKEN: 'rb_e2e_not_a_token',
+					TSUNDOKU_RANOBE: 'off',
+					TSUNDOKU_ANILIST: 'off',
+					LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-series-ranobe-empty-${process.pid}`),
+					TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-series-ranobe-home-${process.pid}`),
+					BACKUP_DIR: join(tmpdir(), `tsundoku-e2e-series-ranobe-backups-${process.pid}`)
+				})),
+			base,
+			'the series Ranobe preview'
+		);
 	});
 
-	test.afterAll(() => {
-		server?.kill();
+	test.afterAll(async () => {
+		await stopPreview(server);
 		server = null;
 		rmSync(dbPath, { force: true });
 	});

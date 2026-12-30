@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { lostAnswer } from '../src/lib/web/takeover';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * OTHER FORMS on the series screen (doc/SERIES.md, "OTHER FORMS"): FIND
@@ -150,33 +151,27 @@ test.beforeAll(async () => {
 	const port = await freePort();
 	const engine = await freePort();
 	BASE = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			ENGINE_URL: `http://127.0.0.1:${engine}`,
-			ENGINE_TOKEN: 'e2e-forms-token',
-			LIBRARY_ROOT: join(work, 'library'),
-			COVER_DIR: join(work, 'covers'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			TSUNDOKU_ANILIST: 'off',
-			BACKUP_DIR: join(work, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the forms preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				ENGINE_URL: `http://127.0.0.1:${engine}`,
+				ENGINE_TOKEN: 'e2e-forms-token',
+				LIBRARY_ROOT: join(work, 'library'),
+				COVER_DIR: join(work, 'covers'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				TSUNDOKU_ANILIST: 'off',
+				BACKUP_DIR: join(work, 'backups')
+			})),
+		BASE,
+		'the forms preview'
+	);
 });
 
-test.afterAll(() => {
-	preview?.kill();
+test.afterAll(async () => {
+	await stopPreview(preview);
 	rmSync(work, { recursive: true, force: true });
 });
 

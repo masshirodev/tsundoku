@@ -5,7 +5,7 @@
  * picture and a clip that return, and every drawn width. It serves a library of its own
  * on a free port, once, in tablet-portrait: each case sets the width it draws.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -18,6 +18,7 @@ import { climb } from '../src/lib/server/db.ts';
 import { sampleLibrary, T0 } from '../src/lib/server/library-file/sample.ts';
 import { saveLibrary } from '../src/lib/server/library-file/write.ts';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { revealOn } from './helpers/reveal';
 
 test.describe.configure({ mode: 'default', timeout: 120_000 });
@@ -54,27 +55,20 @@ async function serve(at: Install) {
 	db.exec(`DELETE FROM unlock_credentials`);
 	here(db);
 	db.close();
-	at.server = spawn('npx', ['vite', 'preview', '--port', new URL(at.base).port, '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: file,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			TSUNDOKU_IMPORT_COVERS: '0',
-			TSUNDOKU_HOME: at.home,
-			LIBRARY_ROOT: join(at.home, 'empty')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			await fetch(`${at.base}/`, { redirect: 'manual' });
-			return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error(`${at.base} never answered`);
+	await startPreview(
+		() =>
+			(at.server = spawnPreview(new URL(at.base).port, {
+				...process.env,
+				DATABASE_PATH: file,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				TSUNDOKU_IMPORT_COVERS: '0',
+				TSUNDOKU_HOME: at.home,
+				LIBRARY_ROOT: join(at.home, 'empty')
+			})),
+		at.base,
+		'the library-merge preview'
+	);
 }
 
 test.beforeAll(async () => {
@@ -82,9 +76,9 @@ test.beforeAll(async () => {
 	rmSync(scratch, { recursive: true, force: true });
 	await Promise.all([main].map(serve));
 });
-test.afterAll(() => {
+test.afterAll(async () => {
 	for (const at of [main]) {
-		at.server?.kill();
+		await stopPreview(at.server);
 		at.server = null;
 	}
 	rmSync(scratch, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNet, type AddressInfo } from 'node:net';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * Catalogue links from a remote (doc/LINKS.md): LINK N SEASONS pressed with OK,
@@ -153,28 +153,25 @@ test.beforeAll(async () => {
 	);
 	const port = await freePort();
 	base = `http://localhost:${port}`;
-	preview = await startPreview(
+	await startPreview(
 		() =>
-			spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-				env: {
-					...process.env,
-					DATABASE_PATH: dbPath,
-					TSUNDOKU_TOKEN: E2E_TOKEN,
-					TSUNDOKU_ANILIST_URL: `http://127.0.0.1:${fake}`,
-					LIBRARY_ROOT: join(work, 'library'),
-					COVER_DIR: join(work, 'covers'),
-					TSUNDOKU_HOME: join(work, 'home'),
-					BACKUP_DIR: join(work, 'backups')
-				},
-				stdio: 'ignore'
-			}),
+			(preview = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST_URL: `http://127.0.0.1:${fake}`,
+				LIBRARY_ROOT: join(work, 'library'),
+				COVER_DIR: join(work, 'covers'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				BACKUP_DIR: join(work, 'backups')
+			})),
 		base,
 		'the TV links preview'
 	);
 });
 
-test.afterAll(() => {
-	preview?.kill();
+test.afterAll(async () => {
+	await stopPreview(preview);
 	anilist?.close();
 	if (work) rmSync(work, { recursive: true, force: true });
 });

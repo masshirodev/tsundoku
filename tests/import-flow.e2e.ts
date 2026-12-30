@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib';
 import Database from 'better-sqlite3';
 import type { Page } from '@playwright/test';
 import { expect, test, waitsForHydration } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 import { backup } from './helpers/mihon-fixture';
 import { encode } from './helpers/protobuf-writer';
@@ -63,33 +64,26 @@ test.beforeAll(async () => {
 		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
 		stdio: 'pipe'
 	});
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			// Covers and links after an import reach the internet: not here.
-			TSUNDOKU_IMPORT_COVERS: '0',
-			LIBRARY_ROOT: library,
-			TSUNDOKU_HOME: join(scratch, 'home'),
-			IMPORT_DIR: join(scratch, 'imports')
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(`${base}/`, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error('the import flow preview never answered');
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				// Covers and links after an import reach the internet: not here.
+				TSUNDOKU_IMPORT_COVERS: '0',
+				LIBRARY_ROOT: library,
+				TSUNDOKU_HOME: join(scratch, 'home'),
+				IMPORT_DIR: join(scratch, 'imports')
+			})),
+		base,
+		'the import flow preview'
+	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	server = null;
 	rmSync(scratch, { recursive: true, force: true });
 });
