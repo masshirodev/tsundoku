@@ -2,15 +2,14 @@ import { test, expect } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { createServer as httpServer, type Server } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { langName, trackCodes } from '../src/lib/library/streams';
-import { muxArgs } from '../src/lib/library/anime-files';
 import { E2E_TOKEN } from '../playwright.config';
 import { startPreview } from './highlights-preview';
+import { loopbackMux, type MuxTrack } from './helpers/loopback-mux';
 
 /**
  * The settings sheet's AUDIO and SUBTITLES rows with many languages
@@ -343,9 +342,9 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
  * workstation makes a copy. The choice is written where a stream's is, which the browse server's other
  * cases read, so this runs on a seeded preview of its own, on an OS port (as
  * offline-flow's hide case does), with two episodes muxed by a download's own
- * arguments (`muxArgs`, its inputs over loopback): VP9 at a key frame every
- * 2 s, JA at 440 Hz and EN at 660 Hz, 30 s. What is heard is read off the
- * element by an AnalyserNode.
+ * arguments (`muxArgs`, its inputs over loopback: tests/helpers/loopback-mux.ts):
+ * VP9 at a key frame every 2 s, JA at 440 Hz and EN at 660 Hz, 30 s. What is
+ * heard is read off the element by an AnalyserNode.
  */
 test.describe('a downloaded episode with two audio tracks, on a seed of its own', () => {
 	const work = join(tmpdir(), `tsundoku-e2e-audio-${process.pid}`);
@@ -393,41 +392,19 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				...['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=30`],
 				...['-c:a', 'libopus', join(parts, `${name}.webm`)]
 			);
-		// The inputs as a download has them: over HTTP, never a local path
-		// (ffmpeg 9 refuses muxArgs' -headers before a file).
-		const site: Server = httpServer((req, res) => {
-			const p = join(parts, (req.url ?? '/').slice(1));
-			if (!/^\/[a-z]+\.webm$/.test(req.url ?? '') || !existsSync(p))
-				return res.writeHead(404).end();
-			res.writeHead(200, { 'content-type': 'video/webm', 'content-length': statSync(p).size });
-			createReadStream(p).pipe(res);
-		});
-		await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-		const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+		const site = await loopbackMux(parts);
 		try {
-			for (const n of [1, 2]) {
-				const args = muxArgs({
-					video: `${from}/video.webm`,
-					videoKind: 'file',
+			for (const n of [1, 2])
+				await site.mux(join(show, `${n}.mkv`), {
+					video: 'video.webm',
 					audio: [
-						{ url: `${from}/ja.webm`, lang: 'Japanese' },
-						{ url: `${from}/en.webm`, lang: 'English' }
+						{ file: 'ja.webm', lang: 'Japanese' },
+						{ file: 'en.webm', lang: 'English' }
 					],
-					subtitles: [],
-					header: 'X-Made-Up: 1',
-					out: join(show, `${n}.mkv`),
-					title: `Two Tracks ${n}`,
-					hlsReader: []
+					title: `Two Tracks ${n}`
 				});
-				await new Promise<void>((ok, no) => {
-					const p = spawn('ffmpeg', args, { stdio: 'ignore' });
-					p.once('error', no);
-					p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux ${n}: ${code}`))));
-				});
-			}
 		} finally {
-			site.closeAllConnections();
-			await new Promise((ok) => site.close(ok));
+			await site.close();
 		}
 
 		const port = await freePort();
@@ -983,34 +960,9 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				...['-stream_loop', '39', '-i', join(parts, 'video.webm')],
 				...['-c', 'copy', join(parts, 'long.webm')]
 			);
-			const site: Server = httpServer((req, res) => {
-				const p = join(parts, (req.url ?? '/').slice(1));
-				if (!/^\/[a-z0-9-]+\.(webm|mka)$/.test(req.url ?? '') || !existsSync(p))
-					return res.writeHead(404).end();
-				res.writeHead(200, { 'content-length': statSync(p).size });
-				createReadStream(p).pipe(res);
-			});
-			await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-			const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
-			const mux = (out: string, audio: { file: string; lang: string }[], video = 'video.webm') =>
-				new Promise<void>((ok, no) => {
-					const p = spawn(
-						'ffmpeg',
-						muxArgs({
-							video: `${from}/${video}`,
-							videoKind: 'file',
-							audio: audio.map((a) => ({ url: `${from}/${a.file}`, lang: a.lang })),
-							subtitles: [],
-							header: 'X-Made-Up: 1',
-							out: join(own, out),
-							title: out,
-							hlsReader: []
-						}),
-						{ stdio: 'ignore' }
-					);
-					p.once('error', no);
-					p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux ${out}: ${code}`))));
-				});
+			const site = await loopbackMux(parts);
+			const mux = (out: string, audio: MuxTrack[], video = 'video.webm') =>
+				site.mux(join(own, out), { video, audio, title: out });
 			try {
 				const ja = { file: 'ac3.mka', lang: 'Japanese' };
 				await mux('leaving.mkv', [
@@ -1021,8 +973,7 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				await mux('lone.mkv', [ja]);
 				await mux('long.mkv', [{ file: 'long-ac3.mka', lang: 'Japanese' }], 'long.webm');
 			} finally {
-				site.closeAllConnections();
-				await new Promise((ok) => site.close(ok));
+				await site.close();
 			}
 			const db = new Database(join(work, 'library.sqlite'));
 			try {
@@ -1409,40 +1360,18 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					...['-f', 'lavfi', '-i', 'sine=frequency=660:duration=1200'],
 					...['-c:a', 'libopus', join(parts, 'long-en.webm')]
 				);
-				const site: Server = httpServer((req, res) => {
-					const p = join(parts, (req.url ?? '/').slice(1));
-					if (!/^\/[a-z0-9-]+\.(webm|mka|mkv)$/.test(req.url ?? '') || !existsSync(p))
-						return res.writeHead(404).end();
-					res.writeHead(200, { 'content-length': statSync(p).size });
-					createReadStream(p).pipe(res);
-				});
-				await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-				const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+				const site = await loopbackMux(parts);
 				try {
-					await new Promise<void>((ok, no) => {
-						const p = spawn(
-							'ffmpeg',
-							muxArgs({
-								video: `${from}/hevc-long.mkv`,
-								videoKind: 'file',
-								audio: [
-									{ url: `${from}/long-ac3.mka`, lang: 'Japanese' },
-									{ url: `${from}/long-en.webm`, lang: 'English' }
-								],
-								subtitles: [],
-								header: 'X-Made-Up: 1',
-								out: join(own, 'hevc.mkv'),
-								title: 'hevc.mkv',
-								hlsReader: []
-							}),
-							{ stdio: 'ignore' }
-						);
-						p.once('error', no);
-						p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux hevc: ${code}`))));
+					await site.mux(join(own, 'hevc.mkv'), {
+						video: 'hevc-long.mkv',
+						audio: [
+							{ file: 'long-ac3.mka', lang: 'Japanese' },
+							{ file: 'long-en.webm', lang: 'English' }
+						],
+						title: 'hevc.mkv'
 					});
 				} finally {
-					site.closeAllConnections();
-					await new Promise((ok) => site.close(ok));
+					await site.close();
 				}
 				const db = new Database(join(work, 'library.sqlite'));
 				try {
@@ -1820,37 +1749,15 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=600'],
 					...['-c:a', 'libopus', join(parts, 'ja-long.webm')]
 				);
-				const site: Server = httpServer((req, res) => {
-					const p = join(parts, (req.url ?? '/').slice(1));
-					if (!/^\/[a-z0-9-]+\.webm$/.test(req.url ?? '') || !existsSync(p))
-						return res.writeHead(404).end();
-					res.writeHead(200, { 'content-length': statSync(p).size });
-					createReadStream(p).pipe(res);
-				});
-				await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-				const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+				const site = await loopbackMux(parts);
 				try {
-					await new Promise<void>((ok, no) => {
-						const p = spawn(
-							'ffmpeg',
-							muxArgs({
-								video: `${from}/hd.webm`,
-								videoKind: 'file',
-								audio: [{ url: `${from}/ja-long.webm`, lang: 'Japanese' }],
-								subtitles: [],
-								header: 'X-Made-Up: 1',
-								out: join(own, 'hd.mkv'),
-								title: 'hd.mkv',
-								hlsReader: []
-							}),
-							{ stdio: 'ignore' }
-						);
-						p.once('error', no);
-						p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux hd: ${code}`))));
+					await site.mux(join(own, 'hd.mkv'), {
+						video: 'hd.webm',
+						audio: [{ file: 'ja-long.webm', lang: 'Japanese' }],
+						title: 'hd.mkv'
 					});
 				} finally {
-					site.closeAllConnections();
-					await new Promise((ok) => site.close(ok));
+					await site.close();
 				}
 				// The reader's own subtitle file beside it, as another player would
 				// find it: one line over the whole ten minutes.

@@ -1,9 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import {
 	chmodSync,
-	createReadStream,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -14,10 +11,11 @@ import {
 	utimesSync,
 	writeFileSync
 } from 'node:fs';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isHttpError } from '@sveltejs/kit';
+import { loopbackMux, type LoopbackMux, type MuxTrack } from './helpers/loopback-mux';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -41,10 +39,10 @@ vi.mock('$lib/server/edition', async (real) => ({
  * always wins"): listed with the file's answer, and each track but the
  * first played from a copy the workstation makes when asked (repack.ts),
  * with the real ffmpeg on files a download's own arguments made (`muxArgs`,
- * its inputs served over loopback as a download's are). Every child is
- * judged by its pid, never a pattern: the owner's install runs its own.
+ * its inputs served over loopback as a download's are: `loopbackMux`, in
+ * tests/helpers/). Every child is judged by its pid, never a pattern: the
+ * owner's install runs its own.
  */
-const { muxArgs } = await import('$lib/library/anime-files');
 const { getDb } = await import('$lib/server/db');
 const { ensureNamedRoot } = await import('$lib/server/import/write');
 const streams = await import('$lib/server/anime/streams');
@@ -83,26 +81,10 @@ const picture = (name: string, keys?: string) =>
 		join(parts, name)
 	);
 
-let site: Server;
-let SITE = '';
+let site: LoopbackMux;
 /** An MKV as a download writes it: muxArgs' own arguments, its inputs over loopback. */
-async function mux(out: string, video: string, audio: { file: string; lang: string }[]) {
-	const args = muxArgs({
-		video: `${SITE}/${video}`,
-		videoKind: 'file',
-		audio: audio.map((a) => ({ url: `${SITE}/${a.file}`, lang: a.lang })),
-		subtitles: [],
-		header: 'X-Made-Up: 1',
-		out,
-		title: 'Made up',
-		hlsReader: []
-	});
-	await new Promise<void>((ok, no) => {
-		const p = spawn('ffmpeg', args, { stdio: 'ignore' });
-		p.once('error', no);
-		p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux of ${out}: ${code}`))));
-	});
-}
+const mux = (out: string, video: string, audio: MuxTrack[]) =>
+	site.mux(out, { video, audio, title: 'Made up' });
 
 const db = getDb();
 const root = ensureNamedRoot(db, 'Anime', join(library, 'Anime'), false);
@@ -268,16 +250,7 @@ beforeAll(async () => {
 	tone('es-stereo.webm', 990, 2);
 	track('ac3.mka', 330, 'ac3');
 	track('wide.mka', 550, 'flac', 8);
-	site = createServer((req, res) => {
-		const p = join(parts, (req.url ?? '/').slice(1));
-		if (!/^\/[a-z0-9-]+\.(webm|mka)$/.test(req.url ?? '') || !existsSync(p))
-			return res.writeHead(404).end();
-		const type = p.endsWith('.mka') ? 'audio/x-matroska' : 'video/webm';
-		res.writeHead(200, { 'content-type': type, 'content-length': statSync(p).size });
-		createReadStream(p).pipe(res);
-	});
-	await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-	SITE = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+	site = await loopbackMux(parts);
 	const ja = { file: 'ja.webm', lang: 'Japanese' };
 	const en = { file: 'en.webm', lang: 'English' };
 	await mux(join(show, 'two.mkv'), 'video.webm', [ja, en]);
@@ -416,8 +389,7 @@ afterEach(async () => {
 
 afterAll(async () => {
 	await repack.stopRepacks();
-	site.closeAllConnections();
-	await new Promise((ok) => site.close(ok));
+	await site?.close();
 	rmSync(work, { recursive: true, force: true });
 });
 

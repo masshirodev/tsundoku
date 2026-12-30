@@ -14,7 +14,10 @@
  * take an entry id from the form), a series by id, a Work by id, and the
  * phone's keep plan, which asks with reveal off whatever the cookie says
  * (`keepPlan` is stubbed there, since it refuses a hidden series by itself:
- * only the guard then decides).
+ * only the guard then decides), and an episode's track copy (its playlist,
+ * its let-go and its pieces), which asks the guard before the episode's row
+ * (`episodeRow` is watched there, since the row refuses a hidden series by
+ * itself: a 404 alone cannot tell which one refused).
  * tests/visibility-guard.spec.ts holds the shape (every `[id]` route calls a
  * guard); these hold what the guard does.
  */
@@ -40,6 +43,12 @@ vi.mock('$lib/server/keep', async (importOriginal) => {
 	const real = await importOriginal<typeof import('$lib/server/keep')>();
 	return { ...real, keepPlan: vi.fn(real.keepPlan) };
 });
+// The episode's own row, watched: a track copy's route must refuse a hidden
+// series at the guard, before it asks the row (which refuses it too).
+vi.mock('$lib/server/anime/streams', async (importOriginal) => {
+	const real = await importOriginal<typeof import('$lib/server/anime/streams')>();
+	return { ...real, episodeRow: vi.fn(real.episodeRow) };
+});
 
 const { getDb } = await import('$lib/server/db');
 const { parseAddress } = await import('$lib/opds/address');
@@ -64,6 +73,11 @@ const addable = await import('../src/routes/work/[id]/addable/+server');
 const works = await import('$lib/server/works');
 const manage = await import('$lib/server/engine/manage');
 const plugins = await import('$lib/server/novels/plugins');
+const { episodeRow } = await import('$lib/server/anime/streams');
+const { repackCopies } = await import('$lib/server/anime/repack');
+const { ensureNamedRoot } = await import('$lib/server/import/write');
+const copyRoute = await import('../src/routes/api/anime/file/[entry]/audio/[n]/+server');
+const pieceRoute = await import('../src/routes/api/anime/file/[entry]/audio/[n]/[piece]/+server');
 
 type Found = Extract<Awaited<ReturnType<typeof checkServer>>, { kind: 'found' }>;
 const BASIC = { kind: 'basic' as const, user: OPDS_USER, password: OPDS_PASSWORD };
@@ -543,6 +557,73 @@ describe('the route guards', () => {
 			const real = await vi.importActual<typeof import('$lib/server/keep')>('$lib/server/keep');
 			planned.mockImplementation(real.keepPlan);
 		}
+	});
+
+	it("refuse a hidden series' track copy with reveal off at the guard, before the episode's row is asked", async () => {
+		const db = getDb();
+		const root = ensureNamedRoot(db, 'Anime', join(work, 'library', 'Anime'), false);
+		const seriesId = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, origin_key, hidden, source, path)
+					VALUES (?, 'A Hidden Show', 'anime', 0, 'aniyomi:7000:/show/a-hidden-show', 1, 'Made Up Source', ?)`
+				)
+				.run(root, join(work, 'library', 'Anime', 'A Hidden Show')).lastInsertRowid
+		);
+		// Downloaded, as far as the row says: its file was never written.
+		const entry = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, title, added_at, source_url, season, episode_number, available, file)
+					VALUES (?, 1, 'Ep. 1', '', 0, '/ep/a-hidden-show/1', 1, 1, 1, 'one.mkv')`
+				)
+				.run(seriesId).lastInsertRowid
+		);
+		const holder = 'a'.repeat(32);
+		const event = (reveal: boolean, method: 'GET' | 'DELETE', piece?: string) => {
+			const query = method === 'DELETE' ? `?holder=${holder}` : '';
+			const url = new URL(`http://localhost/api/anime/file/${entry}/audio/1${query}`);
+			return {
+				params: { entry: String(entry), n: '1', ...(piece === undefined ? {} : { piece }) },
+				cookies: cookies(reveal),
+				url,
+				request: new Request(url, { method })
+			};
+		};
+		const playlist = (reveal: boolean) =>
+			outcome(() => (copyRoute.GET as unknown as Fn)(event(reveal, 'GET')));
+		const letGo = (reveal: boolean) =>
+			outcome(() => (copyRoute.DELETE as unknown as Fn)(event(reveal, 'DELETE')));
+		// A name the piece's pattern takes: one it refuses is a 404 before the row
+		// is asked, and would tell nothing.
+		const piece = (reveal: boolean) =>
+			outcome(() => (pieceRoute.GET as unknown as Fn)(event(reveal, 'GET', '0-0.0.m4s')));
+		const asked = vi.mocked(episodeRow);
+
+		for (const [name, ask] of [
+			['the playlist', playlist],
+			['the let-go', letGo],
+			['a piece', piece]
+		] as const) {
+			asked.mockClear();
+			expect(await ask(false), name).toEqual({ status: 404 });
+			expect(asked, name).not.toHaveBeenCalled();
+			expect(repackCopies(), name).toEqual([]);
+		}
+
+		// Reveal on: the guard lets each through to the row. The let-go of a copy
+		// nobody holds changes nothing; the playlist and the piece are a 404 at
+		// the missing file, after the guard and the row, not the guard's.
+		asked.mockClear();
+		expect(((await letGo(true)).value as Response).status).toBe(204);
+		expect(await playlist(true)).toEqual({ status: 404 });
+		expect(await piece(true)).toEqual({ status: 404 });
+		expect(asked.mock.calls).toEqual([
+			[entry, true],
+			[entry, true],
+			[entry, true]
+		]);
+		expect(repackCopies()).toEqual([]);
 	});
 
 	it('answer a Work hidden whole as a missing one with reveal off, on its reads and its writes', async () => {

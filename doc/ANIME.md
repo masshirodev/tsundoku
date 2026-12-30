@@ -1736,7 +1736,9 @@ pure parts in `src/lib/library/anime-files.ts`).
   - **Every route asks the guard** (`seenEntryOr404`, then the episode row),
     pieces and the let-go included, and reads its parameters by fixed
     patterns before any path is made. In a tab and on THIS PHONE they are a 404 before anything
-    starts.
+    starts. `tests/hidden-routes-db.spec.ts` holds that the guard refuses
+    a hidden series first, before the episode's row is asked (the row
+    refuses one too, so a 404 alone could be either).
   - **In the player** (`whatPlays` in `src/lib/library/player.ts`): the
     file's own track plays from the file, any other from its copy through
     hls.js. A pick in the sheet attaches again at the same second, as a
@@ -1885,10 +1887,14 @@ folder, a deleted file streaming again) and the download test in
 `tests/browse-anime.e2e.ts` (FIRST 4 on the series screen, the episode lane,
 the import, played from the file). A file's audio tracks and their copies
 are `tests/anime-repack-db.spec.ts`, with the real ffmpeg on files `muxArgs`
-makes: the listing, a copy holding the picture and its one track, the
-playlist against the one ffmpeg writes on uneven key frames, a piece waited
-for, one child for two asks, each way a child ends (judged by its pid) and
-its pieces go, and the guards.
+makes (its inputs served over loopback by `tests/helpers/loopback-mux.ts`,
+as are the episodes of `tests/browse-player-languages.e2e.ts`): the
+listing, a copy holding the picture and its one track, the playlist against
+the one ffmpeg writes on uneven key frames, a piece waited for, one child
+for two asks, each way a child ends (judged by its pid) and its pieces go,
+and the guards; `tests/hidden-routes-db.spec.ts` holds that the guard, not
+the episode's row, refuses a hidden series on the playlist, the let-go and
+a piece.
 
 ## In a tab and on THIS PHONE
 
