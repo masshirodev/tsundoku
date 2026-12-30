@@ -350,6 +350,18 @@
 	let paused = $state(true);
 	let stalled = $state<number | null>(null);
 	let stallSeconds = $state(0);
+	/**
+	 * When the BUFFERING panel's wait began, and its seconds. It is the stall's
+	 * start, save across a copy the workstation is still writing: its 503s and
+	 * hls.js's asks after them restart only the count that decides
+	 * (`stillWriting`), so the panel stays up through the whole wait and counts
+	 * from its start. Whatever else ends a count ends the wait: a landing, a
+	 * pause, a seek (a held key's every step), a detach.
+	 */
+	let waitFrom = $state<number | null>(null);
+	let waitSeconds = $state(0);
+	/** The wait is a copy still being written, which nothing moves at 15 S: the panel names no move. */
+	let waitWrites = $state(false);
 	/** [landed]: the server it moved to is playing, which a notice held past its 4 s lives to see. */
 	let serverNotice = $state<{ from: number; at: number; landed: boolean } | null>(null);
 	/** Focus is on the notice (its CHOOSE), so it stays until focus leaves (`holdNotice`). */
@@ -1189,11 +1201,14 @@
 			 * The workstation is still writing the copy's piece asked for: it
 			 * answered 503 (not written yet), and hls.js asks again. A converted
 			 * copy reaches a far second slowly (about 38 times real time for a 5.1
-			 * track here: 31 s to 20:00), and that is no stall, so the count starts
-			 * again at each answer and each ask again, and runs only between them
-			 * (an ask is held 8 s at most, `PIECE_WAIT_MS`, and hls.js waits at
-			 * most 8 s before the next). hls.js's own tries bound it: once they run
-			 * out the error is fatal, and the file plays at the same second.
+			 * track here: 31 s to 20:00), and that is no stall, so the count that
+			 * decides starts again at each answer and each ask again, and runs only
+			 * between them (an ask is held 8 s at most, `PIECE_WAIT_MS`, and hls.js
+			 * waits at most 8 s before the next). The panel's wait is not restarted
+			 * with it (`waitFrom`): BUFFERING stays up and counts from the wait's
+			 * start, and names no move at 15 S, since none comes. hls.js's own tries
+			 * bound it: once they run out the error is fatal, and the file plays at
+			 * the same second.
 			 *
 			 * A copy whose picture is encoded is not waited for so: a restart's
 			 * first piece comes in about a second (measured), so a piece still
@@ -1203,8 +1218,15 @@
 			 */
 			let writing = false;
 			const stillWriting = () => {
+				const from = stalled !== null ? waitFrom : null;
 				onStall('reset');
 				if (video && !video.paused && video.readyState < HAVE_FUTURE_DATA) onStall('waiting');
+				if (stalled === null) return;
+				// The same wait: only the count that decides started again.
+				waitWrites = true;
+				if (from === null) return;
+				waitFrom = from;
+				waitSeconds = stallElapsed(from, Date.now());
 			};
 			h.on(HlsClass.Events.FRAG_LOADING, () => {
 				if (hls === h && writing) stillWriting();
@@ -1543,12 +1565,17 @@
 		// so the panel (from 2 s) can't paint until the key is let go.
 		stalled = stallState.since;
 		stallSeconds = 0;
+		// A new count is a new wait, unless `stillWriting` carries the wait over it.
+		waitFrom = stalled;
+		waitSeconds = 0;
+		waitWrites = false;
 		stallTried = 0;
 		clearInterval(stallTimer);
 		if (stalled === null) return;
 		stallTimer = setInterval(() => {
 			if (stalled === null) return clearInterval(stallTimer);
 			stallSeconds = stallElapsed(stalled, Date.now());
+			waitSeconds = stallElapsed(waitFrom ?? stalled, Date.now());
 			if (stallSeconds < STALL_S) return;
 			if (keepQuality) {
 				// A move that keeps the quality, or a wait. Never `fail()`: it marks
@@ -3407,7 +3434,7 @@
 				<div class="to">{clock(seekFlash.to)}</div>
 			</div>
 		{/if}
-		{#if stalled !== null && stallSeconds >= 2 && !noticeHeld}
+		{#if stalled !== null && waitSeconds >= 2 && !noticeHeld}
 			{@const step = stallNext()}
 			{@const to = step && 'server' in step ? step.server : null}
 			{@const down = step && 'quality' in step ? server?.qualities[step.quality] : undefined}
@@ -3433,7 +3460,7 @@
 				<div class="body">
 					<div class="head">
 						<div>{m.player_screen_buffering()}</div>
-						<div>{m.reader_wait_seconds({ n: stallSeconds })}</div>
+						<div>{m.reader_wait_seconds({ n: waitSeconds })}</div>
 					</div>
 					<div class="ink"></div>
 					<div class="m">
@@ -3442,11 +3469,13 @@
 							of: num(order.length),
 							ahead: Math.max(0, Math.round(buffered - time)),
 							at: clock(time)
-						})}{to !== null
-							? ` · ${m.player_screen_buffer_moves({ to, s: STALL_S })}`
-							: down
-								? ` · ${m.player_screen_buffer_drops({ quality: qualityName(down), s: STALL_S })}`
-								: ''}
+						})}{waitWrites
+							? ''
+							: to !== null
+								? ` · ${m.player_screen_buffer_moves({ to, s: STALL_S })}`
+								: down
+									? ` · ${m.player_screen_buffer_drops({ quality: qualityName(down), s: STALL_S })}`
+									: ''}
 					</div>
 				</div>
 				{#if manual !== null}
@@ -3542,7 +3571,7 @@
 		     aside while a waiting box holds the middle: the two would overlap. -->
 		<div
 			class="cluster"
-			class:aside={(stalled !== null && stallSeconds >= 2) || !!serverNotice || !!qualityNotice}
+			class:aside={(stalled !== null && waitSeconds >= 2) || !!serverNotice || !!qualityNotice}
 		>
 			<button
 				type="button"

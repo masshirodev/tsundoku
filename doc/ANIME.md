@@ -1093,7 +1093,13 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
   again. A seek that never lands (a dead server fires no `seeked`) has been
   running from the last input, and steps a full 15 s after it. A paused
   player runs no clock; PLAY with nothing to play fires `waiting`, which
-  starts one. `seconds` are whole: 15 is a full 15 s.
+  starts one. `seconds` are whole: 15 is a full 15 s. A track's copy the
+  workstation is still writing (its 503, and hls.js's ask after each)
+  restarts the count that decides, not the panel's: BUFFERING stays up
+  through the whole wait and counts from its start (`waitFrom` in
+  `VideoPlayer.svelte`), and its line names no move at 15 S while the wait
+  is a write, since none comes. Everything else that ends a count (a
+  landing, a pause, a seek, a switch) ends the panel's too.
 - **ANOTHER SOURCE →** comes before TRY AGAIN on every NO SERVER (never on
   SOURCES NOT ANSWERING, where the engine is down and every source would
   fail). When the same series has failed the same way on more than one
@@ -1179,7 +1185,9 @@ downloaded episode's two tracks: listed, switched at the same second and
 heard, the pick kept and the next episode started on its copy, a copy that
 fails, a converted copy the workstation is still writing waited for through
 its 503s with the download kept, on a seek while playing, a far open
-(`?t=22`, then PLAY) and a switch back to the converted track, and offline
+(`?t=22`, then PLAY) and a switch back to the converted track, BUFFERING
+sampled every 100 ms through that wait (up, and counting on, until the
+landing), and offline
 the row offering the file's own track alone, unlit while a copy plays on and
 attaching nothing when pressed), at the TV's 420px panel
 by D-pad in `tests/tv-player.e2e.ts`, and their codes in
@@ -1817,7 +1825,9 @@ pure parts in `src/lib/library/anime-files.ts`).
     hls.js's asking again, and is no stall: the stall clock starts again at
     each 503 and at each ask hls.js sends after it, so it runs only between
     them (8 s at most) and never drops the download while the workstation
-    writes ("Limits"); anything else counts once hls.js gives up. A
+    writes ("Limits"), while the BUFFERING panel stays up and counts from
+    the wait's start ("What counts as a stall"); anything else counts once
+    hls.js gives up. A
     converted copy that fails is left the same way, and the file plays as it
     can (silent, for a sound this device cannot decode): the copy is not
     asked again, by the start or a switch, until a track is picked by hand,
@@ -2392,8 +2402,9 @@ the fixture clip).
   are passed from about minute 21 of a stereo track, minute 9.5 of a 5.1
   one, and minute 5.5 of a 7.1 one. The player waits for it, not counting
   the wait as a stall (`attach`: the clock starts again at each 503 and at
-  each ask after it), with the panel's BUFFERING showing, and keeps the
-  download. What bounds the wait is hls.js's own tries: six after the first
+  each ask after it), with the panel's BUFFERING showing throughout and
+  counting from the wait's start (about 54 S at the landing in the test
+  world's 50 s of 503s), and keeps the download. What bounds the wait is hls.js's own tries: six after the first
   ask, 1, 2, 4, 8, 8 and 8 s apart, each ask held 8 s by the server: 87.6 s
   measured, after which the error is final and the file plays at the same
   second as it is (silent, for a sound the device cannot decode). That is

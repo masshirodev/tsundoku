@@ -1425,6 +1425,75 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			await leaves(page);
 		});
 
+		type Sample = { t: number; panel: string | null; landed: boolean };
+		test('BUFFERING stays up through a converted copy’s long wait, counting from its start', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			await choose(page, 'JA');
+			const w = await stillWritten(page);
+			// The panel's words and whether the element has landed (something to
+			// play where it is, no seek pending), every 100 ms, from the page's own
+			// clock, as browse-player-stall's sampler reads them. Landed, not past
+			// a second: the element plays from 22 s at the landing, and is past
+			// 22.5 s only half a second later, with the panel rightly gone.
+			await page.addInitScript(() => {
+				const s = window as unknown as { __panels: Sample[] };
+				s.__panels = [];
+				setInterval(() => {
+					const v = document.querySelector<HTMLVideoElement>('.player video');
+					s.__panels.push({
+						t: performance.now(),
+						panel: document.querySelector('.panel.buffer')?.textContent ?? null,
+						landed: !!v && v.readyState >= 3 && !v.seeking && v.currentTime >= 22
+					});
+				}, 100);
+			});
+			await page.goto(`/read/${converted}?t=4`);
+			await playingFrom(page);
+			await press(page);
+			await page.evaluate(() => {
+				document.querySelector<HTMLVideoElement>('.player video')!.currentTime = 22;
+			});
+			await expect
+				.poll(async () => (await state(page)).at, { timeout: 80_000, intervals: [500] })
+				.toBeGreaterThan(22.5);
+			// Two seconds past the landing, for the panel to go.
+			await page.waitForTimeout(2_000);
+			expect(w.held.refused).toBeGreaterThanOrEqual(5);
+			expect(w.fresh()).toEqual([]);
+			const samples = await page.evaluate(
+				() => (window as unknown as { __panels: Sample[] }).__panels
+			);
+			const seconds = (p: string | null) =>
+				p === null ? null : Number(/BUFFERING\s*(\d+)\s*S/.exec(p)?.[1] ?? NaN);
+			const shown = samples.findIndex((s) => s.panel !== null);
+			const landed = samples.findIndex((s, i) => i > shown && s.landed);
+			expect(shown, 'the panel never showed').toBeGreaterThanOrEqual(0);
+			expect(landed, 'no landing sampled').toBeGreaterThan(shown);
+			const wait = samples.slice(shown, landed);
+			// Every sample of the wait shows it, and its number never goes down.
+			const gaps = wait.filter((s) => s.panel === null).map((s) => Math.round(s.t - wait[0].t));
+			expect(gaps, 'ms into the wait the panel was gone').toEqual([]);
+			const counted = wait.map((s) => seconds(s.panel)!);
+			const drops = counted.flatMap((n, i) =>
+				i > 0 && n < counted[i - 1] ? [`${counted[i - 1]} → ${n} at ${i * 100} ms`] : []
+			);
+			expect(drops).toEqual([]);
+			// The whole wait in one count: 30 S by 40 s into it, well past one answer's 8 s.
+			const by40 = wait.filter((s) => s.t - wait[0].t <= 40_000).at(-1)!;
+			expect(seconds(by40.panel)).toBeGreaterThanOrEqual(30);
+			// And gone within two seconds of the landing.
+			const after = samples.filter((s) => s.t > samples[landed].t + 2_000);
+			expect(after.length).toBeGreaterThan(0);
+			expect(after.filter((s) => s.panel !== null)).toEqual([]);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${w.held.refused} answers 503; the panel up ${Math.round(wait.at(-1)!.t - wait[0].t)} ms, last ${counted.at(-1)} S; its words: ${wait.at(-1)!.panel}`
+			});
+			await leaves(page);
+		});
+
 		test('a converted copy still being written is stopped when the player leaves', async ({
 			page
 		}) => {
