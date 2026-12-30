@@ -132,19 +132,22 @@ jar, as `read.e2e.ts` does, and skips without it: it walks to a chapter's
 first page cold and warm with the timing log on, holds the shape of each
 call's split and of the start's record, and attaches the records, a table and
 time to first page per browser (doc/WEB-EDITION.md, "Where a call's time
-goes"). Run it alone: `yarn run build:fetcher --dev`, then
-`TSUNDOKU_ENGINE_JAR=<the slim jar> yarn run test:web web/tests/engine-profile.e2e.ts --workers=2`.
+goes"). Run it alone:
+`TSUNDOKU_ENGINE_JAR=<the slim jar> yarn run test:web web/tests/engine-profile.e2e.ts --workers=2`
+(the suite's global setup builds the development fetcher, below).
 
 **The reader's own network.** `web/tests/own-network.e2e.ts` (c1156) needs no
 engine: a repository on `127.0.0.2`, which the development fetcher refuses, is
 added under REPOSITORIES, refused, allowed in the fetcher's own window, found,
 and its extension's icon drawn at 80 px. Chromium only, since Firefox's add-on window can't be driven ("Asking
 the reader", under "The fetcher extension"). It runs in `browsers.yml`'s
-`web` job, which builds the development fetcher for it (`yarn run
-build:fetcher --dev`) before `yarn run test:web`; by hand, build it first too.
-Any test that calls `fetcherBrowser` without that build fails at once, naming
-the command, rather than waiting a minute for a fetcher that isn't there (PR
-#18's first CI run did the waiting).
+`web` job. The development fetcher it loads is built by the suite's global
+setup on every run (below), by hand as in CI, where the job's own `yarn run
+build:fetcher --dev` before `yarn run test:web` is now a second build. A test
+that calls `fetcherBrowser` with no build (a run that skipped the setup)
+fails at once, naming the setup and the command, rather than waiting a
+minute for a fetcher that isn't there (PR #18's first CI run did the
+waiting).
 
 **Pages before pictures.** `web/tests/pictures-wait.e2e.ts` (c1149) needs no
 engine either: a repository of forty made-up extensions whose icons the test
@@ -156,10 +159,10 @@ drawn). At most four icons reach the site, and
 REPOSITORIES opens while they hang. Without the lanes six reach it, Chromium's
 own limit for one plain-http host, and the test fails there (checked on
 2026-12-07); a real repository's icons, on HTTP/2, have no such limit. Chromium only, and it needs the
-development fetcher built, as above.
+development fetcher, which the setup builds.
 
 **Chapters downloaded.** `web/tests/downloads.e2e.ts` needs the development fetcher,
-built as above, and for its last case the jar. Its engine is a stand-in behind the
+which the setup builds, and for its last case the jar. Its engine is a stand-in behind the
 real queue, with pages of about 2 MB each whose width says which they are, so a page
 drawn is known to be that page. Reading offline is proved by what did not happen:
 the reader's own cache is deleted first and the engine is asked for nothing. The full quota is Chromium's own, made small over CDP
@@ -200,7 +203,7 @@ behind a proxy that Firefox is pointed at, with a certificate made for the
 run (`openssl`); every other host is tunnelled to itself. In both, the
 site's hosts resolve to 127.0.0.1, so a request the test fails to answer
 fails rather than reaching the real site. By hand: build the jar (`./gradlew :browser:slimJar` in
-tsundoku-engine), `yarn run build:fetcher --dev`, then
+tsundoku-engine), then
 `TSUNDOKU_ENGINE_JAR=<the jar> yarn run test:web --project=chromium --project=firefox web/tests/install.e2e.ts web/tests/browse.e2e.ts web/tests/read.e2e.ts`.
 
 `yarn run test:web` is the web edition's browser test ([`WEB-EDITION.md`](WEB-EDITION.md),
@@ -215,6 +218,18 @@ them.
   never runs beside another build or under a running preview. A server
   already on the port is reused outside CI; after changing `web/` or the
   service worker, stop it, or the run tests the old build.
+- **It builds the development fetcher first, every run.** The config's
+  global setup (`web/tests/global-setup.ts`) runs `fetcher/build.ts --dev`
+  into `build-fetcher/development/` and `development-firefox/`, which the
+  specs that call `fetcherBrowser` load (thirteen of them: `anime`,
+  `browse`, `csp`, `downloads`, `engine-profile`, `engine-starting`,
+  `install`, `long-answer`, `novels`, `opds`, `own-network`,
+  `pictures-wait` and `read`). It takes under a second (0.3 s measured), so it
+  is built every run rather than only when missing, and a run never tests a
+  fetcher older than `src/lib/fetcher/` and what it bundles. It writes
+  nothing under `.svelte-kit/`, so it takes no build lock; it empties its own
+  folders first, so it is one runner at a time in a checkout, as everything
+  is.
 - **Chromium and Firefox**, every spec in both: the web edition has to work in
   each, and they differ exactly where it lives (service workers, OPFS, Web
   Locks).
@@ -298,7 +313,7 @@ config deletes the proxy variables and `fetcherBrowser` launches with none.
 
 Run it when `web/`, `src/service-worker.ts`, `src/lib/web/`, `vite.config.ts`
 or the forms change, and before a web edition card closes. About two minutes,
-the build included.
+the builds included.
 
 ## Temporary folders
 
