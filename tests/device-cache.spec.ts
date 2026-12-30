@@ -1410,6 +1410,13 @@ describe('a chapter’s keep pass', () => {
 		new Response('<!doctype html><p>reader</p>', {
 			headers: { 'content-type': 'text/html', 'cache-control': 'no-store' }
 		});
+	/** Nothing of [id] the pass put is left: no page, manifest or OCR text. */
+	const nothingOf = (id: number) =>
+		expect(
+			entries()
+				.held()
+				.filter((k) => k.startsWith(`/api/entries/${id}/`))
+		).toEqual([]);
 	/** A reader's `__data.json` whose load failed: a 200 whose node says so. */
 	const loadError = () =>
 		readerData({ type: 'data', nodes: [null, { type: 'error', error: { message: 'Not Found' } }] });
@@ -1425,23 +1432,43 @@ describe('a chapter’s keep pass', () => {
 
 	it('a first keep that meets reveal turned on at its reader page is not marked, and keeps no reader copy', async () => {
 		chapter(120, 'v1');
+		answers.set('/api/entries/120/text', data({ blocks: [] }));
 		answers.set('/read/120', revealedPage());
 		expect(await device.cacheEntry(SERIES, 120)).toBe(false);
 		await notKept(120);
-		// The pass did reach its pages: reveal came on after they were asked.
+		// The pass did reach its pages: reveal came on after they were asked. They
+		// stay for a later pass with reveal off, which finishes them.
 		expect(entries().held()).toEqual(
-			expect.arrayContaining(['/api/entries/120/pages/0?v=v1', '/api/entries/120/pages'])
+			expect.arrayContaining([
+				'/api/entries/120/pages/0?v=v1',
+				'/api/entries/120/pages/1?v=v1',
+				'/api/entries/120/pages',
+				'/api/entries/120/text'
+			])
 		);
 		expect(askedFor(120)).toEqual(['/read/120']);
 	});
 
-	it('a first keep whose reader page and data redirect elsewhere is not marked, and keeps no reader copy', async () => {
+	it('a first keep whose reader page and data redirect elsewhere is not marked, and keeps nothing of the chapter', async () => {
 		chapter(121, 'v1');
+		answers.set('/api/entries/121/text', data({ blocks: [] }));
 		// The page followed to another page's 200; its data, a redirect SvelteKit does not follow.
 		answers.set('/read/121', redirected);
 		answers.set('/read/121/__data.json', readerData({ type: 'redirect', location: '/read/9' }));
+		const put = vi.spyOn(await caches.open('tsundoku-entries'), 'put');
 		expect(await device.cacheEntry(SERIES, 121)).toBe(false);
 		await notKept(121);
+		// A refusal that may never change (a folded book's own entry redirects to
+		// its opening edition on every pass): no marker would ever count what it
+		// put, so none of it stays.
+		expect(put.mock.calls.map(([url]) => String(url))).toEqual(
+			expect.arrayContaining([
+				'/api/entries/121/text',
+				'/api/entries/121/pages/0?v=v1',
+				'/api/entries/121/pages'
+			])
+		);
+		nothingOf(121);
 	});
 
 	it('a first keep whose reader data is a load error is not marked, and the page copy it put goes', async () => {
@@ -1453,13 +1480,17 @@ describe('a chapter’s keep pass', () => {
 		await notKept(122);
 	});
 
-	it('a first keep whose reader page is the load’s 404 is not marked, and the data copy it put goes', async () => {
+	it('a first keep whose reader page is the load’s 404 is not marked, and the data copy and the pages it put go', async () => {
 		chapter(123, 'v1');
+		answers.set('/api/entries/123/text', data({ blocks: [] }));
 		answers.set('/read/123', new Response('not found', { status: 404 }));
 		const put = vi.spyOn(await caches.open('tsundoku-entries'), 'put');
 		expect(await device.cacheEntry(SERIES, 123)).toBe(false);
-		expect(put.mock.calls.map(([url]) => String(url))).toContain('/read/123/__data.json');
+		expect(put.mock.calls.map(([url]) => String(url))).toEqual(
+			expect.arrayContaining(['/read/123/__data.json', '/api/entries/123/pages/1?v=v1'])
+		);
 		await notKept(123);
+		nothingOf(123);
 	});
 
 	it('a kept chapter whose refresh meets reveal, or a refused copy, stays kept, its copies as they were', async () => {
@@ -1522,9 +1553,41 @@ describe('a chapter’s keep pass', () => {
 		expect(other).toBe(true);
 		expect(await markerVersion(127)).toBe('v1');
 		await copiesAsKept(127);
+		// The pages its marker stands for stay too, and what this pass put of them.
+		expect(entries().held()).toEqual(
+			expect.arrayContaining([
+				'/api/entries/127/pages/0?v=v1',
+				'/api/entries/127/pages/1?v=v1',
+				'/api/entries/127/pages'
+			])
+		);
 	});
 
-	it('a kept chapter let go while its refresh asks, whose data then cannot be put, is not marked, and keeps the page put after the drop', async () => {
+	it('a first keep refused at its reader asks, marked by another tab while its pages go, leaves the chapter not kept', async () => {
+		chapter(129, 'v1');
+		answers.set('/read/129', redirected);
+		answers.set('/read/129/__data.json', readerData({ type: 'redirect', location: '/read/9' }));
+		const cache = await caches.open('tsundoku-entries');
+		const del = cache.delete.bind(cache);
+		let other = false;
+		// The other tab's pass marks the chapter just as this one lets its manifest go.
+		vi.spyOn(cache, 'delete').mockImplementation(async (url: RequestInfo | URL) => {
+			if (String(url) === '/api/entries/129/pages' && !other) {
+				other = true;
+				await keptAt(129, 'v1');
+			}
+			return del(url);
+		});
+		expect(await device.cacheEntry(SERIES, 129)).toBe(false);
+		expect(other).toBe(true);
+		// Its marker would name pages and a manifest gone for good (a kept chapter's
+		// pages are never asked again): it goes, with its copies, and the next pass
+		// keeps the chapter whole.
+		await notKept(129);
+		nothingOf(129);
+	});
+
+	it('a kept chapter let go while its refresh asks, whose data then cannot be put, leaves the page put after the drop with no marker, a race no pass closes yet', async () => {
 		// A race the pass does not close: the drop lands at the page's ask, the
 		// page is put after it, and the throw at the data's put comes before the
 		// marker is read again, so the pass cannot know the copy is its own.

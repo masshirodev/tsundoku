@@ -99,30 +99,35 @@ just before the marker: the service worker serves a kept reader page whenever
 the workstation can't be reached, so a copy written before a pass that was
 then cut off would open a reader whose pages fail instead of the offline
 fallback, and a copy with no marker is one no drop names and the budget never
-counts. Since those copies are the pass's last asks, a first keep is marked
-only once it has kept both: one whose reader asks go unanswered (the
-workstation gone after the last page, or a 5xx), meet reveal turned on since
-the pass began (the page comes `no-store`, below), or are refused (a copy
-`readerCopy` will not keep, below: a redirect, the load's own 404 or its error)
-is not marked either. Whatever copy it put goes, the pass fails, and the next
-one asks for the chapter whole again; such a chapter is not listed or counted,
-and SELECT's ↓ CACHE, which runs the same pass, leaves its row without ↓. A
-refusal that does not change costs that much on every pass: a folded book's
-own entry, open while another edition is the one it opens in, redirects there
-for good, so its pages are asked again each time it is opened and it is never
-marked (a shadowed chapter is never asked: `keepFor` chooses among the
-series' entries, which leave those out). The marker is read again before the
-copies go: another tab runs passes of its own, and one that kept the chapter
-whole meanwhile keeps the copies its marker stands for. A put that fails after the copies (storage full at the
-data or the marker) takes them back off too. What such a pass does leave, its OCR text and
-the pages it put before the cut, opens nothing offline (the worker serves the
-text only to a reader, and a page only when that page of that chapter is asked
-for); a later pass that finishes keeps them, and the hide sweep lets them go by
-the entry's id. An entry that already has a
-marker is the other way round: at the same version it keeps its pages, but
-**its OCR text and the reader's page and data are fetched again on every
-pass**, before the version check: the pages keep their version, while what
-the reader is given changes with a release (migration 83 turned
+counts. Since those copies are the pass's last asks, a first keep is marked only
+once it has kept both: one whose reader asks go unanswered (the workstation gone
+after the last page, or a 5xx), meet reveal turned on since the pass began (the
+page comes `no-store`, below), or are refused (a copy `readerCopy` will not
+keep, below: a redirect, the load's own 404 or its error) is not marked either.
+Whatever copy it put goes, the pass fails, and such a chapter is not listed or
+counted; SELECT's ↓ CACHE, which runs the same pass, leaves its row without ↓. A
+cut or reveal leaves the rest of what the pass put, its OCR text and its pages,
+which open nothing offline (the worker serves the text only to a reader, and a
+page only when that page of that chapter is asked for): the next pass asks for
+the chapter whole again and, finishing, keeps them, and the hide sweep lets them
+go by the entry's id. A refusal leaves nothing of the entry: its pages, manifest
+and OCR text go too, by the names the pass put them under, since a refusal may
+not change and nothing unmarked is counted, listed, or reached by the budget, a
+drop or REMOVE CACHE. One that does not change costs that much on every pass: a
+folded book's own entry, open while another edition is the one it opens in,
+redirects there for good, so its pages are fetched and let go each time it is
+opened and it is never marked (a shadowed chapter is never asked: `keepFor`
+chooses among the series' entries, which leave those out). The marker is read
+again before anything goes: another tab runs passes of its own, and one that
+kept the chapter whole meanwhile keeps what its marker stands for. Read again
+once a refusal's pages have gone, a marker written meanwhile goes too, with its
+copies: it would name pages no longer there, which a kept chapter never asks for
+again, and the next pass keeps the chapter whole. A put that fails after the
+copies (storage full at the data or the marker) takes them back off too. An
+entry that already has a marker is the other way round: at the same version it
+keeps its pages, but **its OCR text and the reader's page and data are fetched
+again on every pass**, before the version check: the pages keep their version,
+while what the reader is given changes with a release (migration 83 turned
 `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a chapter after it is
 kept. The marker is read again after that refresh: another keep pass (one per
 chapter opened, none waiting for another) may have let the chapter go while
@@ -1154,25 +1159,29 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   copies, and so does one whose new marker can't be put after its refresh.
   A first keep cut off at its reader page, or at its data after the page copy
   was put, is not marked or listed and keeps no copy; so is one whose reader
-  page answers a 5xx, meets reveal, or redirects with its data, one whose data
-  is a load error or whose page is the load's 404 (the copy it put of the
-  other goes), and a kept chapter let go during its refresh and then cut off
-  at its reader asks or refused its data. One another tab keeps whole while
-  its reader asks are refused keeps that tab's marker and copies. A kept
-  chapter whose refresh is cut off at its reader page, meets reveal or is
+  page answers a 5xx or meets reveal (its pages, manifest and OCR text kept for
+  the pass that finishes them), one whose reader page redirects with its data or
+  is the load's 404, or whose data is a load error (the copy it put of the other
+  goes, and, refused, so does every page, the manifest and the OCR text it put:
+  nothing under `/api/entries/<id>/` stays after the redirect or the 404), and a
+  kept chapter let go during its refresh and then cut off at its reader asks or
+  refused its data. One another tab keeps whole while its reader asks are
+  refused keeps that tab's marker, copies and pages; one another tab marks while
+  a refusal's pages go loses that marker and its copies, so it is not kept. A
+  kept chapter whose refresh is cut off at its reader page, meets reveal or is
   refused stays kept with its copies as they were. A kept chapter let go while
   its refresh asks, whose data then cannot be put, is not marked and keeps the
-  page put after the drop: a race no pass closes yet. A chapter with no pages beside its series' books is let go
-  alone, by a drop or REMOVE CACHE, and listed with no book, whether its
-  marker says it is a chapter's or was kept before markers did (told by its
-  manifest), or its manifest has gone since; an old book's marker still takes
-  every EPUB of its series and leaves such a chapter; a marker whose body is
-  not an object is a chapter's. A drop of many entries leaves exactly what
-  letting each go in turn leaves (a chapter, a book's two entries, an old
-  book's marker, an entry never kept); REMOVE CACHE reads the bucket's keys
-  once and each marker once; the reader's keep pass reads them twice and lets
-  go what the budget says; and a chapter REMOVE CACHE lets go while its copies
-  are asked for is kept again whole.
+  page put after the drop: a race no pass closes yet. A chapter with no pages
+  beside its series' books is let go alone, by a drop or REMOVE CACHE, and
+  listed with no book, whether its marker says it is a chapter's or was kept
+  before markers did (told by its manifest), or its manifest has gone since; an
+  old book's marker still takes every EPUB of its series and leaves such a
+  chapter; a marker whose body is not an object is a chapter's. A drop of many
+  entries leaves exactly what letting each go in turn leaves (a chapter, a
+  book's two entries, an old book's marker, an entry never kept); REMOVE CACHE
+  reads the bucket's keys once and each marker once; the reader's keep pass
+  reads them twice and lets go what the budget says; and a chapter REMOVE CACHE
+  lets go while its copies are asked for is kept again whole.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing

@@ -208,13 +208,37 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// without them lists and counts a chapter that does not open offline.
 		// Its copies are its last asks, so a cut there (`unanswered`), reveal
 		// turned on since the pass began (`revealed`) or a copy `readerCopy`
-		// refused (`refused`) ends here: what it put of them goes, and the next
-		// pass asks for the chapter whole again. Unless another tab's pass (each
-		// tab runs its own) kept it whole meanwhile: the marker is read again,
-		// and a chapter marked since keeps the copies its marker stands for.
-		if (!had && (await readerPages(cache, entryId)) !== 'kept') {
-			if (!(await readMarker<Marker>(cache, marker))) await dropCopies();
-			return false;
+		// refused (`refused`) ends here, and what it put of the copies goes.
+		// A cut or reveal leaves the pages, manifest and OCR text for a later
+		// pass, which finishes them and marks them. A refusal may never change
+		// (a folded book's own entry redirects to its opening edition on every
+		// pass), and nothing unmarked is counted, listed, dropped by the budget
+		// or by REMOVE CACHE: they go too, by the names this pass put them
+		// under. Unless another tab's pass (each tab runs its own) kept the
+		// chapter whole meanwhile: the marker is read again, and a chapter
+		// marked since keeps what its marker stands for.
+		if (!had) {
+			const how = await readerPages(cache, entryId);
+			if (how !== 'kept') {
+				if (!(await readMarker<Marker>(cache, marker))) {
+					await dropCopies();
+					if (how === 'refused') {
+						await cache.delete(manifestPath(entryId));
+						for (let n = 0; n < manifest.pages.length; n++)
+							await cache.delete(pageUrl(entryId, n, manifest.version));
+						await cache.delete(`/api/entries/${entryId}/text`);
+						// Marked by another tab while these went: its marker now names
+						// pages that are gone, and a kept chapter's pages are never asked
+						// again, so it would never open. It goes, with its copies, and the
+						// next pass keeps the chapter whole.
+						if (await readMarker<Marker>(cache, marker)) {
+							await cache.delete(marker);
+							await dropCopies();
+						}
+					}
+				}
+				return false;
+			}
 		}
 		const m: Marker = {
 			seriesId,
