@@ -459,6 +459,14 @@ REPOSITORY, ADD AN ANIME REPOSITORY), in EXTENSIONS' order; a source id both
 families lack gives both. Like the names, a tab only a hidden series needs is
 not drawn with reveal off.
 
+Its **03 says what came in no files of, in its unit**: `0 CHAPTER FILES CAME
+IN` for a Mihon backup, `0 VOLUME FILES CAME IN` for an LNReader one, and
+`0 FILES CAME IN` where several units came in (an Aniyomi file's chapters and
+episodes) or none (a file of films alone), by the preview's own rule for NO
+FILES. The units are those of the series the import brought that the viewer
+may see (`importUnits`, `import/log.ts`, through `kindUnit`), so with reveal
+off a unit only hidden series have is not named.
+
 ### How long it takes
 
 In a tab a commit is slow: the database is a file in the browser's own storage.

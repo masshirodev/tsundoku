@@ -204,4 +204,12 @@ plugins PLUGINS.
 - **A backup in the library folder is not read**: LNReader's is read only on
   OPEN A FILE (HELP's THE LIBRARY FOLDER row says NOT YET for it).
 - **A preview counts a novel in volumes**, as the registry counts a novel
-  (`kindUnit`), though a plugin's entries are chapters.
+  (`kindUnit`), though LNReader counts chapters and a plugin's entries are
+  chapters. On purpose: the preview counts each series as IMPORT writes it
+  (its kind, [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), 01), and once written
+  every screen calls these entries VOL. (the series screen, a sheet's
+  `12 VOL · 3 READ`), so CHAPTERS on the preview would be true of LNReader and
+  false of the series a minute later; the result's 03 says VOLUME too
+  (`0 VOLUME FILES CAME IN`). The fix is the registry's (a plugin novel's
+  entries are chapters however they came, and BROWSE's ADD says VOL too), not
+  this preview's (`tests/import-backup-apps-db.spec.ts` holds it).

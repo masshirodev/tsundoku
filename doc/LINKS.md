@@ -196,7 +196,7 @@ draw.
 
 | Via         | How                                                                                        | Sure?        |
 | ----------- | ------------------------------------------------------------------------------------------ | ------------ |
-| `mihon`     | A MAL tracker (Mihon tracker 1) in a backup, at import                                     | Yes, at once |
+| `mihon`     | A MAL tracker (tracker 1) in a Mihon or Aniyomi backup, at import; Aniyomi's on an anime   | Yes, at once |
 | `exact`     | The background pass's AniList search found one entry whose title equals one of the series' | Yes, at once |
 | `review`    | The user chose a candidate in the review                                                   | By hand      |
 | `pasted`    | The user pasted an AniList or MAL link                                                     | By hand      |
@@ -1156,7 +1156,8 @@ ANIME`, and its CHANGE, the line's accent, is the way to fix it. OPEN ↗
   `targets()` reading it); without it `FROM EP. n` is part 1's count + 1 and
   nothing else.
 - **A link from the review or a pasted link fills no rating.** A score fills
-  one only from Mihon's MAL tracker or from the user's AniList list.
+  one only from a MAL tracker in a Mihon or Aniyomi backup, or from the
+  user's AniList list.
 - **MAL's status and chapter** from Mihon's backup aren't kept, only the
   score, for the fill.
 - **MAL is never searched**, and a MAL link AniList doesn't know can't be

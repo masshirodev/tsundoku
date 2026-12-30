@@ -883,7 +883,7 @@ function seasonLineOf(i: ListsInput, sv: SeasonRow, open: boolean): Line {
 				formatWords(l.format),
 				l.episodes && parts.length < 2 ? m.series_lists_episodes({ n: num(l.episodes) }) : '',
 				l.year ? String(l.year) : '',
-				hidden ? viaLabel(l.via) : l.malId ? `MAL ${l.malId}` : ''
+				hidden ? viaLabel(l.via, isAnime(i.kind)) : l.malId ? `MAL ${l.malId}` : ''
 			]
 				.filter(Boolean)
 				.join(' · ');

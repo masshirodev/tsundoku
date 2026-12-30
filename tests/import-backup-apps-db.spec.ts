@@ -81,8 +81,8 @@ const anime = (source: bigint, url: string, title: string, fields: Msg = []): Ms
 /**
  * Mihon's fixture with an anime half appended: protobuf messages
  * concatenate, so the two are one Aniyomi top level. A show of three
- * episodes (one seen, one half watched: 754.4 s, kept in milliseconds), a film
- * from a source set to serve films, and one only browsed.
+ * episodes (one seen, one half watched: 754.4 s, kept in milliseconds) and a
+ * MAL tracker, a film from a source set to serve films, and one only browsed.
  */
 function aniyomiFile(title = 'Lantern Keepers of the Tide', withManga = true): Uint8Array {
 	const half = encode([
@@ -90,7 +90,15 @@ function aniyomiFile(title = 'Lantern Keepers of the Tide', withManga = true): U
 			[16, episode('/anime/lantern-keepers/1', 1, 2, [[4, true]])],
 			[16, episode('/anime/lantern-keepers/2', 2, 1, [[6, 754_400]])],
 			[16, episode('/anime/lantern-keepers/3', 3, 0)],
-			[17, 1]
+			[17, 1],
+			// Tracked on MyAnimeList (Aniyomi's tracker 1, as Mihon's), with no score.
+			[
+				18,
+				[
+					[1, 1],
+					[100, 91_002n]
+				]
+			]
 		]),
 		anime(FILMS, '/film/last-ferry', 'The Last Ferry Home', [
 			[16, episode('/film/last-ferry', 1, 0)]
@@ -318,6 +326,13 @@ describe('an Aniyomi backup', () => {
 			{ source_url: '/anime/lantern-keepers/2', available: 0, read_at: null, last_position: 754 },
 			{ source_url: '/anime/lantern-keepers/3', available: 0, read_at: null, last_position: null }
 		]);
+		// Its MAL tracker is a link stored as a Mihon tracker's is: the series
+		// screen tells the app from the series being an anime, not from `via`.
+		expect(
+			db()
+				.prepare(`SELECT via, mal_id FROM series_links WHERE series_id = ?`)
+				.get(seriesBy(LANTERN)!.id)
+		).toEqual({ via: 'mihon', mal_id: 91_002 });
 		// Nothing is written into the library folder: a backup brings no files.
 		expect(readdirSync(library)).toEqual([]);
 		expect(row.outcome.noSource!.map((s) => s.name).sort()).toEqual([
@@ -423,6 +438,18 @@ describe('an Aniyomi backup', () => {
 		try {
 			expect(tabs(false)).toEqual([['Made-Up Twins', [null]]]);
 			expect(tabs(true)).toEqual([['Made-Up Twins', [null, 'anime']]]);
+		} finally {
+			db().prepare(`UPDATE series SET hidden = ? WHERE id = ?`).run(show.hidden, show.id);
+		}
+	});
+
+	it('says what came in by unit: the kinds the viewer may see, a film in none', () => {
+		expect(log.importUnits(first, true)).toEqual(['CHAPTER', 'EPISODE']);
+		const show = seriesBy(LANTERN)!;
+		db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(show.id);
+		try {
+			expect(log.importUnits(first, false)).toEqual(['CHAPTER']);
+			expect(log.importUnits(first, true)).toEqual(['CHAPTER', 'EPISODE']);
 		} finally {
 			db().prepare(`UPDATE series SET hidden = ? WHERE id = ?`).run(show.hidden, show.id);
 		}
@@ -588,6 +615,11 @@ describe('an LNReader backup', () => {
 		]);
 		// LNReader's default category is no chip.
 		expect(p.preview.categories.map((c) => c.name)).toEqual(['Reading Now']);
+		// A novel counts in the registry's unit, as every screen after IMPORT
+		// counts these entries (doc/IMPORT-LNREADER.md, "Limits").
+		expect(p.preview.units).toEqual([
+			{ unit: { short: 'VOL', long: 'VOLUME', done: 'READ' }, read: 1, of: 3 }
+		]);
 	});
 
 	it('IMPORT lands each novel where ADD would, NOT DOWNLOADED, with what was read', async () => {
@@ -645,6 +677,10 @@ describe('an LNReader backup', () => {
 				log.visibleRow(b.importRow(first)!, true).outcome.noSource!.map((s) => [s.name, s.tabs])
 			)
 		).toEqual({ 'Made-Up Novels': ['novels'], madeXup: ['novels'] });
+	});
+
+	it('says what came in in a novel’s unit', () => {
+		expect(log.importUnits(first, true)).toEqual(['VOLUME']);
 	});
 
 	it('a second backup is the same library: its novels are ALREADY HERE, and its words speak', async () => {

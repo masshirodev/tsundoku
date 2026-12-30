@@ -151,6 +151,15 @@
 				: tab === 'novels'
 					? 'ADD A NOVEL REPOSITORY'
 					: 'ADD A MANGA REPOSITORY';
+	/**
+	 * 03's 0 EPISODE FILES CAME IN, in the unit of what came in (`importUnits`):
+	 * one unit is named, as the preview's `noFiles` names one; several, or none
+	 * (films alone), are said without one.
+	 */
+	const filesCameIn = (units: string[]) =>
+		units.length === 1
+			? m.import_result_files_of({ n: n(0), unit: unitWord(units[0]) })
+			: m.import_result_files({ n: n(0) });
 	/** CH. 3 OF 40 READ, EP. 2 OF 12 WATCHED; a film, which has no unit to count, WATCHED. */
 	const rowRead = (kind: Kind, read: number, of: number) => {
 		const unit = kindUnit(kind);
@@ -837,7 +846,7 @@
 
 		<div class="lab">
 			<span>03 — DOWNLOADS AREN'T IN A BACKUP</span><span class="r wide"
-				>0 CHAPTER FILES CAME IN</span
+				>{filesCameIn(data.units)}</span
 			>
 		</div>
 		<div class="blk">

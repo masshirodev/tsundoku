@@ -170,6 +170,8 @@ test('a Mihon backup uploads in pieces, previews, imports, and lands in the log'
 		'href',
 		'/browse/extensions?tab=repos'
 	);
+	// Its series count in chapters.
+	await expect(page.getByText('0 CHAPTER FILES CAME IN', { exact: true })).toBeVisible();
 
 	// The library has them, on NEW.
 	await page.goto('/?shelf=new');
@@ -578,7 +580,8 @@ test.describe('the progress view, left by its ←', () => {
  * An Aniyomi backup, made up from the notes its importer was written from
  * (doc/IMPORT-ANIYOMI.md): Mihon's fixture, whose manga are Aniyomi's too,
  * with an anime half appended (protobuf messages concatenate). One show of
- * two episodes, one of them watched, from an invented source.
+ * two episodes, one of them watched, tracked on MyAnimeList, from an invented
+ * source.
  */
 function aniyomiFile(name: string): string {
 	const half = encode([
@@ -605,6 +608,14 @@ function aniyomiFile(name: string): string {
 						[2, 'Episode 2'],
 						[9, { f32: 2 }],
 						[10, 0]
+					]
+				],
+				// MyAnimeList, Aniyomi's tracker 1 as Mihon's: a link stored as Mihon's.
+				[
+					18,
+					[
+						[1, 1],
+						[100, 91_003n]
 					]
 				]
 			]
@@ -674,6 +685,8 @@ test('an Aniyomi backup previews its anime beside its manga, imports, and lands 
 	await expect(
 		page.getByRole('link', { name: 'ADD A MANGA REPOSITORY', exact: true })
 	).toHaveAttribute('href', '/browse/extensions?tab=repos');
+	// Chapters and episodes came in: no one unit to name.
+	await expect(page.getByText('0 FILES CAME IN', { exact: true })).toBeVisible();
 
 	// The anime, as anime, in the Anime root, every episode NOT DOWNLOADED.
 	const db = new Database(dbPath, { readonly: true });
@@ -684,8 +697,23 @@ test('an Aniyomi backup previews its anime beside its manga, imports, and lands 
 			FROM series s JOIN roots r ON r.id = s.root_id WHERE s.title = 'Harbour Lights After Rain'`
 		)
 		.get();
+	const showId = (
+		db.prepare(`SELECT id FROM series WHERE title = 'Harbour Lights After Rain'`).get() as {
+			id: number;
+		}
+	).id;
 	db.close();
 	expect(show).toEqual({ kind: 'anime', root: 'Anime', listed: 2, seen: 1 });
+
+	// Its MAL tracker's link is stored as a Mihon tracker's, and EDIT's ENTRY
+	// says it came from Aniyomi's: the series is an anime.
+	await page.goto(`/series/${showId}`);
+	const line = page.locator('[data-row="lists"] [data-line="anilist"]');
+	await expect(line.locator('.m')).toContainText('MAL 91003');
+	await line.getByRole('button', { name: 'EDIT' }).click();
+	await expect(
+		page.getByRole('dialog', { name: 'Tracking' }).locator('.sl', { hasText: 'ENTRY' })
+	).toContainText('FROM ANIYOMI’S MAL TRACKER');
 
 	await page.goto('/import/log');
 	await expect(page.getByText('ANIYOMI BACKUP · 4 SERIES')).toBeVisible();
@@ -756,6 +784,8 @@ test('an LNReader backup previews its novels, imports them into the novels’ ro
 		'href',
 		'/browse/extensions?kind=novels&tab=repos'
 	);
+	// Its novels counted in the registry's unit, as the preview counted them.
+	await expect(page.getByText('0 VOLUME FILES CAME IN', { exact: true })).toBeVisible();
 	const db = new Database(dbPath, { readonly: true });
 	const novels = db
 		.prepare(

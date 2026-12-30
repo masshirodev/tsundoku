@@ -5,6 +5,8 @@ import { droppedLine, type Dropped } from './fold.ts';
 import type { StartImport } from '../../library/start.ts';
 import { FILE_LABEL } from '../../library-file/name.ts';
 import { sourceOfKey } from '../../library/downloads.ts';
+import { kindUnit } from '../../library/kinds.ts';
+import type { Kind } from '../../library/types.ts';
 import {
 	EXTENSIONS_TABS,
 	extensionsTabOf,
@@ -89,6 +91,29 @@ export function importCounts(
 		)
 		.get(id) as ImportCounts;
 	return r;
+}
+
+/**
+ * The units the series an import brought count their entries in, of those the
+ * viewer may see: `kindUnit`'s long word (CHAPTER, EPISODE, VOLUME), each once,
+ * sorted. The result's 03 names the one unit no files came in of. A kind with
+ * no unit (a film) adds none, and with reveal off a unit only hidden series
+ * have is not given: it would say what kind of series is hidden.
+ */
+export function importUnits(
+	id: number,
+	reveal: boolean,
+	db: Database.Database = getDb()
+): string[] {
+	const kinds = db
+		.prepare(
+			`SELECT DISTINCT s.kind
+			FROM import_series i JOIN series s ON s.id = i.series_id JOIN roots r ON r.id = s.root_id
+			WHERE i.import_id = ? AND ${visibleWhere(reveal)}`
+		)
+		.pluck()
+		.all(id) as Kind[];
+	return [...new Set(kinds.map((k) => kindUnit(k).long).filter(Boolean))].sort();
 }
 
 /**

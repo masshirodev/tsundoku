@@ -699,6 +699,16 @@ describe('an anime’s seasons', () => {
 		]);
 	});
 
+	it('a hidden show says where each season’s link came from: a MAL tracker as Aniyomi’s', () => {
+		const h = show(2, 1);
+		h.seasons![0] = seasonRow(1, { link: { ...seasonRow(1).link!, via: 'mihon' } });
+		h.tracking = { ...h.tracking!, hidden: true };
+		expect(lines(h).map((l) => l.meta)).toEqual([
+			'TV · 12 EP. · 2024 · FROM ANIYOMI’S MAL TRACKER',
+			'TV · 12 EP. · 2024 · CHOSEN IN THE REVIEW'
+		]);
+	});
+
 	it('TRY AGAIN on a season names that season', () => {
 		const i = show(2, 2);
 		i.tracking!.seasons![1] = seasonTrack(2, [

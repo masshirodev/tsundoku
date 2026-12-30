@@ -493,11 +493,18 @@ export function idsLine(anilistId: number | null, malId: number | null): string 
 		.join(' · ');
 }
 
-/** Where a link came from, as the series screen's LINK row says it, in the reader's language. */
-export function viaLabel(via: string): string {
+/**
+ * Where a link came from, as the series screen's LINK row says it, in the
+ * reader's language. `anime` is whether the series is an anime (never the
+ * linked entry's kind): a `mihon` link is a backup's MAL tracker, and the only
+ * backup that brings anime is Aniyomi's (Mihon keeps none, and an anime's
+ * `malLink` is planned by `planAniyomiAnime` alone), so on an anime it is
+ * Aniyomi's tracker. The stored `via` says `mihon` for both apps.
+ */
+export function viaLabel(via: string, anime: boolean): string {
 	switch (via) {
 		case 'mihon':
-			return say.catalogue_via_mihon();
+			return anime ? say.catalogue_via_aniyomi() : say.catalogue_via_mihon();
 		case 'list':
 			return say.catalogue_via_list();
 		case 'exact':
