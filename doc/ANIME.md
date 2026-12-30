@@ -1177,8 +1177,11 @@ open list offline offering a downloaded file's own track alone) in
 `tests/browse-player-languages.e2e.ts` (and, on a preview of its own, a
 downloaded episode's two tracks: listed, switched at the same second and
 heard, the pick kept and the next episode started on its copy, a copy that
-fails, and offline the row offering the file's own track alone, unlit while
-a copy plays on and attaching nothing when pressed), at the TV's 420px panel
+fails, a converted copy the workstation is still writing waited for through
+its 503s with the download kept, on a seek while playing, a far open
+(`?t=22`, then PLAY) and a switch back to the converted track, and offline
+the row offering the file's own track alone, unlit while a copy plays on and
+attaching nothing when pressed), at the TV's 420px panel
 by D-pad in `tests/tv-player.e2e.ts`, and their codes in
 `tests/streams.spec.ts`. A host's reason, and CHOOSE by the keyboard, are in
 `tests/browse-player-host-refused.e2e.ts`, and by a remote in

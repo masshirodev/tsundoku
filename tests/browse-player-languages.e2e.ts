@@ -1304,6 +1304,127 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			});
 		});
 
+		/**
+		 * The round's 503 route on [converted]'s piece holding 22 s, as the seek
+		 * case's: each ask held 8 s and answered 503 for 50 s from the first,
+		 * then the piece. What it saw, and the `?fresh=1` asks the page made.
+		 */
+		async function stillWritten(page: Page) {
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			const held = { first: 0, refused: 0 };
+			await page.route(`**/api/anime/file/${converted}/audio/0/*.5.m4s`, async (route) => {
+				held.first ||= Date.now();
+				if (Date.now() - held.first >= 50_000) return route.continue();
+				held.refused++;
+				await new Promise((ok) => setTimeout(ok, 8_000));
+				return route.fulfill({
+					status: 503,
+					headers: { 'retry-after': '1', 'cache-control': 'no-store' },
+					body: 'not written yet'
+				});
+			});
+			const fresh = () =>
+				asked.filter(
+					(u) =>
+						u.pathname === `/api/anime/episode/${converted}/videos` && u.searchParams.has('fresh')
+				);
+			return { asked, held, fresh };
+		}
+		/**
+		 * Waits out the long run of 503s, checking as it goes, never after a
+		 * landing: past the stall clock from [from] (the press or the pick
+		 * that started the wait), and past the longest gap between two answers
+		 * (58 s from the first ask); then the landing past 22.5 s on the copy.
+		 */
+		async function waitsForTheCopy(
+			page: Page,
+			w: Awaited<ReturnType<typeof stillWritten>>,
+			from: number,
+			lists: string[]
+		) {
+			const { STALL_S } = await import('../src/lib/library/player');
+			await page.waitForTimeout(Math.max(0, from + (STALL_S + 4) * 1000 - Date.now()));
+			expect(w.fresh()).toEqual([]);
+			expect(w.held.refused).toBeGreaterThanOrEqual(2);
+			// Playing, so the stall clock runs: paused, it never would.
+			expect((await state(page)).paused).toBe(false);
+			await page.waitForTimeout(Math.max(0, w.held.first + 58_000 - Date.now()));
+			expect(w.fresh()).toEqual([]);
+			expect(w.held.refused).toBeGreaterThanOrEqual(5);
+			const waiting = await state(page);
+			expect(waiting.src).toMatch(/^blob:/);
+			expect(waiting.paused).toBe(false);
+			expect(listsAsked(w.asked, converted)).toEqual(lists);
+			await expect
+				.poll(async () => (await state(page)).at, { timeout: 10_000 })
+				.toBeGreaterThan(22.5);
+			expect((await state(page)).src).toMatch(/^blob:/);
+			expect(listsAsked(w.asked, converted)).toEqual(lists);
+			expect(w.fresh()).toEqual([]);
+		}
+		/**
+		 * The page left (its pagehide lets the copy go), and no ffmpeg of the
+		 * preview left writing, so the stop case after these finds its own one
+		 * alone. Not by the back link: the series screen it lands on starts
+		 * ffmpegs of its own (an episode's still, a seek preview's sprite),
+		 * which the stop case would count (measured: two at its start).
+		 */
+		async function leaves(page: Page) {
+			const pid = preview!.pid!;
+			await page.goto('about:blank');
+			await expect.poll(() => ffmpegsOf(pid), { timeout: 10_000 }).toEqual([]);
+		}
+
+		test('a far open waits for a converted copy the workstation is still writing, and keeps the download', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			await choose(page, 'JA');
+			const w = await stillWritten(page);
+			await page.goto(`/read/${converted}?t=22`);
+			// Not `playingFrom`: nothing can play at 22 s while its piece is held.
+			await expect(player(page).locator('.cells .grow')).toContainText('240P', {
+				timeout: 30_000
+			});
+			await press(page);
+			const pressed = Date.now();
+			// hls.js asked the piece at load, before the press.
+			expect(w.held.first).toBeGreaterThan(0);
+			await waitsForTheCopy(page, w, pressed, ['0 aac']);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${w.held.refused} answers 503 over ${Date.now() - w.held.first} ms, the press ${pressed - w.held.first} ms after the first ask`
+			});
+			await leaves(page);
+		});
+
+		test('a switch back to the converted track waits for the copy the workstation is still writing, and keeps the download', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			await choose(page, 'EN');
+			const w = await stillWritten(page);
+			await page.goto(`/read/${converted}?t=4`);
+			await playingFrom(page);
+			await press(page);
+			// EN, Opus: its plain copy, which the route never holds.
+			expect(listsAsked(w.asked, converted)).toEqual(['1 copy']);
+			const at = await seekTo(page, 22);
+			expect(at - 22).toBeGreaterThanOrEqual(-0.25);
+			await pick(page, 'Japanese');
+			const picked = Date.now();
+			// The attach plays by itself: the page has had its press.
+			await expect.poll(async () => (await state(page)).paused).toBe(false);
+			await waitsForTheCopy(page, w, picked, ['1 copy', '0 aac']);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${w.held.refused} answers 503 over ${Date.now() - w.held.first} ms, the pick ${w.held.first - picked} ms before the first ask`
+			});
+			await leaves(page);
+		});
+
 		test('a converted copy still being written is stopped when the player leaves', async ({
 			page
 		}) => {
