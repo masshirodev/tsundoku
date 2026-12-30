@@ -3025,7 +3025,7 @@
 	"undo_failed": "NÃO FOI DESFEITO · NADA MUDOU",
 	"refused_neither": "NÃO É UM ARQUIVO DE BIBLIOTECA NEM UM BACKUP QUE O TSUNDOKU LÊ",
 	"refused_nothing": "NADA MUDOU",
-	"refused_neither_do": "ELE LÊ UM ARQUIVO {file} SALVO PELO TSUNDOKU, E O {backup} DO MIHON",
+	"refused_neither_do": "ELE LÊ UM ARQUIVO {file} SALVO PELO TSUNDOKU, O {backup} DO MIHON OU DO ANIYOMI, E O {zip} DO LNREADER",
 	"refused_cut": "O ARQUIVO NÃO CHEGOU INTEIRO",
 	"refused_cut_what": "CHEGARAM {size} · CORTADO NA CÓPIA",
 	"refused_cut_do": "COPIE-O DE NOVO DE ONDE FOI SALVO E ESCOLHA-O OUTRA VEZ",
