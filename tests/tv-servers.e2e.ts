@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { focusedControl } from './helpers/focused';
 import { withAppBridge, type BridgeShape } from './app-bridge-stub';
 
 /**
@@ -135,9 +136,6 @@ async function openMore(page: Page) {
 	await expect(page.getByRole('dialog', { name: 'More' })).toBeVisible();
 	return page.getByRole('dialog', { name: 'More' });
 }
-
-const focusedText = (page: Page) =>
-	page.evaluate(() => (document.activeElement as HTMLElement | null)?.innerText.trim() ?? '');
 
 test('a page without the bridge draws no SERVERS row', async ({ page }) => {
 	const sheet = await openMore(page);
@@ -540,10 +538,10 @@ test('RESCAN in MORE: the remote reaches it, the question opens on CANCEL, and O
 	await sheet.locator('.row').first().focus();
 	let found = false;
 	for (let i = 0; i < 12 && !found; i++) {
-		if ((await focusedText(page)) === 'RESCAN') found = true;
+		if ((await focusedControl(page)) === 'RESCAN') found = true;
 		else await page.keyboard.press('ArrowDown');
 	}
-	expect(found).toBe(true);
+	expect(found, 'the pad reached RESCAN').toBe(true);
 	await page.keyboard.press('Enter');
 	const ask = page.getByRole('dialog', { name: 'RESCAN THE LIBRARY FOLDER?' });
 	await expect(ask).toBeVisible();
@@ -567,10 +565,10 @@ test('RESCAN in MORE, confirmed on an empty library: the band, its ✕ reached b
 	await sheet.locator('.row').first().focus();
 	let found = false;
 	for (let i = 0; i < 12 && !found; i++) {
-		if ((await focusedText(page)) === 'RESCAN') found = true;
+		if ((await focusedControl(page)) === 'RESCAN') found = true;
 		else await page.keyboard.press('ArrowDown');
 	}
-	expect(found).toBe(true);
+	expect(found, 'the pad reached RESCAN').toBe(true);
 	await page.keyboard.press('Enter');
 	const ask = page.getByRole('dialog', { name: 'RESCAN THE LIBRARY FOLDER?' });
 	await expect(ask.getByRole('button', { name: 'CANCEL' })).toBeFocused();
@@ -608,10 +606,10 @@ test('TO LINK is a stop the remote reaches in MORE', async ({ page }) => {
 	await sheet.locator('.row').first().focus();
 	let found = false;
 	for (let i = 0; i < 10 && !found; i++) {
-		if ((await focusedText(page)).startsWith('TO LINK')) found = true;
+		if ((await focusedControl(page))?.startsWith('TO LINK')) found = true;
 		else await page.keyboard.press('ArrowDown');
 	}
-	expect(found).toBe(true);
+	expect(found, 'the pad reached TO LINK').toBe(true);
 	await page.keyboard.press('Enter');
 	await page.waitForURL(/\/links$/);
 });

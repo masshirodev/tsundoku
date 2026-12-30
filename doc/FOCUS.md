@@ -64,8 +64,9 @@ CONTINUE card on the library, ▶ CONTINUE on a series); without one it is the
 first stop in the scope, or the top-left one on the page.
 
 **Scrolling** is `reveal()` in `layer.ts`: `scrollIntoView({ block: 'nearest',
-inline: 'nearest', behavior: 'instant' })` when the thing is off screen
-(instant, never smooth; in a uniform grid that moves a whole row), and then a
+inline: 'nearest', behavior: 'instant' })` when the thing is off screen and in
+no fixed box (instant, never smooth; in a uniform grid that moves a whole row),
+and then a
 `scrollBy` for whatever a pinned bar still covers. `nearest` counts a thing
 under a sticky or fixed bar as shown, so `uncovered()` finds the bars drawn
 over the thing's own top and bottom edges (stacked: the library's focus line
@@ -80,7 +81,17 @@ root layout) beside reveal's `--banner-h`, so a walk down the list moves the
 list and not the page; without it, from the list's sixth ↓ on, a 48px band's
 height of page scrolled away under the walk. A
 `position: fixed` box ends the walk, because nothing outside it moves what is
-in it: a sheet drawn inside a column leaves the column alone. A bar is looked
+in it: a sheet drawn inside a column leaves the column alone. Inside one
+`scrollIntoView` does not run either, since it scrolls every ancestor, the
+fixed box too, overflow hidden or not: the text reader's CONTENTS opened by a
+key moved the reader's root 113 px under the rising sheet, and on a TV, where
+the sheet comes from the right, 791 px sideways. The box's own scrollers are
+measured against their own clip there, not one cut to the screen, because the
+box's entrance brings it on screen: a sheet still under the screen's foot has
+a clip the screen cuts to nothing, and a row below the list's view stayed out
+of it. So a fixed box gets no `inline` half: the only horizontal rows inside
+one are the readers' bars of cells (`.cells`), and both fit a TV's 960 px in
+English and in Portuguese. A bar is looked
 for at the middle of the thing's width, so one covering only its right part
 (SELECT's bulk bar on a TV) does not count. A scrim or a sheet, half the
 screen or taller, is not a bar. The TV's focus line and pinned rows are
@@ -433,9 +444,9 @@ were. Where the focus goes follows the sheet, as a scope's start does:
   text reader's CONTENTS scrolls itself, as it mounts, to the series' current
   chapter (the unread one opened last), and the chapter in the reader is
   another one whenever an earlier one is reopened: focus landed on that row
-  out of the list's view. The list's own scroll also moves the reader's root
-  under the sheet while it rises; that settles back by itself, and the
-  reader's page ends where it was.
+  out of the list's view. The list scrolls only itself as it mounts, and the
+  reveal moves only the sheet's own scroller, so nothing under the sheet moves
+  while it rises.
 
 **Enter on a reader's control is the control's.** The readers read Enter
 themselves (a TV's OK brings the chrome), and on a computer the layer does
@@ -789,9 +800,12 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   taking focus on its declared start and giving it back to the cell; and
   the text reader's CONTENTS, opened by a key, landing on the chapter being
   read (the `start` it gives `focusScope`), and showing it when the list
-  opens on another chapter (the book's last one opened later), the reader's
-  page unmoved; a sheet that focuses one of its own controls as it appears
-  keeping focus there two frames on (the case fakes it on READING, since no
+  opens on another chapter, above it (the book's last chapter opened later)
+  and below it (an early chapter opened later, the reader on the last, whose
+  row starts below the list's view when a pointer opens the sheet; red with
+  the sheet's clip cut to the screen), the reader's page unmoved; a sheet
+  that focuses one of its own controls as it appears keeping focus there two
+  frames on (the case fakes it on READING, since no
   reader's sheet focuses anything but its declared start); and each reader's READING holding
   Tab, past its last control to its first and Shift+Tab back, opened by a key
   and, in the image reader, by a pointer.
@@ -808,6 +822,12 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   writes progress, so tablet-portrait only; it owns Hoshi no Umi no Tabibito);
   and, on the desktop, the page scrubber at the end page steps the page with
   the mark still on it.
+- `tests/text-reader-flow.e2e.ts` (tablet-portrait), in a world of its own:
+  the text reader's CONTENTS rising with nothing outside it scrolled, every
+  frame read, opened by a tap and opened by keys (Escape, Tab, Enter, through
+  `tests/helpers/reader-keys.ts`, which focus-hjkl shares), and on the key
+  path the row being read focused once it has risen (red at the frame check,
+  the reader's root at 113 px, with `scrollIntoView` run in a fixed box).
 - `tests/tv-series.e2e.ts`: under incognito's band, the list (its read fold
   opened) walked twelve rows down with `scrollY` 0 after every ↓ and the list
   scrolled instead; then, with the panel's ▶ CONTINUE in full view, BACK
@@ -817,8 +837,10 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   on a world of its own with a 60-chapter series: both directions at both
   ends of each column, crossing and the row left, and what ends that memory
   (a row gone, a fold closed, a reload, a new series) and what does not (a
-  sheet, ← then ← again); a sheet inside the column keeping its keys; off a
-  TV, the columns are no sections. A failed save's band: ↓ reaches it from a
+  sheet, ← then ← again); a row gone sends the way back to the row the
+  ordinary rule gives, the one in line with SHELVES, asserted by its words;
+  a sheet inside the column keeping its keys; off a TV, the columns are no
+  sections. A failed save's band: ↓ reaches it from a
   list's last row that ends above it, that it covers by 8 px, from a list of
   six and of seven rows, from a long list's last row wholly under it, and from
   `SHELVES` under it in the details column, never the list; ↑ from it back on
