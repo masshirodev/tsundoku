@@ -27,7 +27,7 @@
 	import { screenMove, type ScreenMove } from '$lib/motion';
 	import { saveFocus, restoreFocus, installFocusLayer } from '$lib/focus';
 	import { isFocusable } from '$lib/focus/dom';
-	import { noteNavigation, noteVisit } from '$lib/back';
+	import { noteNavigation, noteVisit, stayOnDrawn } from '$lib/back';
 	import { trail } from '$lib/start-trail.svelte';
 	import { waiting } from '$lib/waiting.svelte';
 	import { saves } from '$lib/saves.svelte';
@@ -400,7 +400,8 @@
 		// (doc/FOCUS.md, "Going back"). The screen is still the
 		// one being left, whatever the URL now says.
 		saveFocus(nav.from?.url ?? null, { url: nav.to.url, type: nav.type });
-		// How it comes, for the series' loading outline's ← (src/lib/back.ts).
+		// How it comes (a back or forward trip's own entry), for the ←s that
+		// end a wait: the stalled band's and the series outline's (src/lib/back.ts).
 		noteNavigation(nav.type);
 		const seq = ++navSeq;
 		const from = lastTap && Date.now() - lastTap.at < 400 ? lastTap.el : null;
@@ -422,19 +423,13 @@
 			() => seq === navSeq && waiting.end()
 		);
 	});
-	/** SvelteKit's index of the window's history entry, which a shallow `replaceState` keeps. */
-	const entryIndex = (): unknown =>
-		(history.state as Record<string, unknown> | null)?.['sveltekit:history'];
-	/** The index of the entry the drawn screen arrived on, for the stalled band's stay. */
-	let drawnEntry: unknown;
 	afterNavigate((navigation) => {
 		// The new screen is in the page and not yet painted: it moves in now. A
 		// screen whose outline already slid in only fades over it.
 		if (navigation.type !== 'enter') arrived = cover !== null && arriving ? 'fade' : arriving;
-		// Where this history entry is, so a back link can go back to it (src/lib/back.ts).
+		// Where this history entry is, so a back link can go back to it, and a
+		// stay to the screen drawn (src/lib/back.ts).
 		noteVisit();
-		drawnEntry = entryIndex();
-		noteNavigation(null);
 		// A trip back puts focus on what the screen was left from (src/lib/focus).
 		if (navigation.type === 'popstate') restoreFocus(page.url.pathname, page.url.search);
 		// A GET STARTED trip ends once its screen is left (src/lib/start-trail.svelte.ts).
@@ -484,20 +479,18 @@
 		cover: null
 	});
 	/**
-	 * ← BACK while not answering: stay here, which ends the wait. Here is the
-	 * address the window shows, not `page.url`: a screen that took a parameter
-	 * off its own address (the search's `go=1`, by `replaceState`) moved the
-	 * window and not `page`, and a stay on `page.url` put it back. But once the
-	 * window has moved to another entry (a back or forward trip, even one taken
-	 * during the wait, which runs no `beforeNavigate` while the stalled
-	 * navigation is in flight), it shows where it is going, and `page.url` is
-	 * all that is left of the screen.
+	 * ← BACK while not answering: stay on the screen drawn, which ends the
+	 * wait and asks the workstation nothing (`stayOnDrawn`, src/lib/back.ts):
+	 * in place while the window is still on an entry of the drawn screen (its
+	 * own, or one a hash link added), by a step back to it once a back or
+	 * forward has moved the window to another navigation's entry, so the
+	 * destination's entry stays where it was. The step lands as a trip back
+	 * does: SvelteKit scrolls to the place it kept for the entry, or to the top
+	 * when it kept none (where the navigation in place left the library and the
+	 * search too, measured), and `afterNavigate` puts focus back where the
+	 * keyboard had it as the trip began (`restoreFocus`).
 	 */
-	function stay() {
-		const here = entryIndex() === drawnEntry ? location.href : page.url.href;
-		// eslint-disable-next-line svelte/no-navigation-without-resolve -- the current URL
-		void goto(here, { replaceState: true, noScroll: true, keepFocus: true });
-	}
+	const stay = () => stayOnDrawn(page.url.href);
 
 	const activeShelf = $derived(page.url.searchParams.get('shelf') ?? (data.scan ? 'new' : 'all'));
 	// The sidebar keeps plain totals: on the desktop a filtered count lives in
