@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { expect, readerReady, test } from './fixtures';
+import { expect, readerReady, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { ANSWER_MS, RETRY_MS } from '../src/lib/cache/pending-highlights';
 import { startPreview } from './highlights-preview';
@@ -1332,6 +1332,114 @@ for (const way of ['a chip', 'a step back'] as const) {
 			await page.unrouteAll({ behavior: 'ignoreErrors' });
 			await context.unrouteAll({ behavior: 'ignoreErrors' });
 			await context.setOffline(false);
+			await reader.close();
+			await forget(page, [entry]);
+		}
+	});
+}
+
+// A clip still being cut is listed as KEEPING, and the screen reads its list
+// again once the clip is made. A refresh would take over a navigation on its
+// way and drop it, so that read waits for the navigation to land, as a send's
+// does. No clip is cut in this file's world: the poll is answered by a
+// stand-in, and the row the made clip stands for is a page kept online from
+// another tab, so that it passes the PAGES chip's filter.
+for (const way of ['a chip', 'a step back'] as const) {
+	test(`/highlights: a clip made while ${way} is on its way does not drop it, and its row shows once it lands`, async ({
+		page,
+		context
+	}) => {
+		const entry = entryAt('Chainsaw Man', way === 'a chip' ? 14 : 15);
+		expect(keptPages(entry)).toEqual([]);
+		const reader = waitsForHydration(await context.newPage());
+		// One page kept online first, so the list has rows and its chips are drawn.
+		await readAt(reader, entry, 2);
+		await cell(reader).click();
+		await expect(cell(reader)).toHaveText('✓ HIGHLIGHTED');
+		let jobs: unknown[] = [
+			{
+				id: 'j-held',
+				entryId: entry,
+				seriesId: 1,
+				seriesTitle: 'T',
+				entryLabel: 'Ep. 5',
+				from: 1,
+				to: 3,
+				streamed: true,
+				step: 'cutting',
+				percent: 40,
+				why: null,
+				stoppedAt: null,
+				highlightId: null,
+				finishedAt: null
+			}
+		];
+		let polls = 0;
+		await page.route('**/api/highlights/clips', (r) => {
+			if (r.request().method() !== 'GET') return r.fallback();
+			polls++;
+			return r.fulfill({ json: jobs });
+		});
+		let fetched = () => {};
+		const answered = new Promise<void>((ok) => (fetched = ok));
+		let release = () => {};
+		const held = new Promise<void>((ok) => (release = ok));
+		let asked = 0;
+		try {
+			await page.goto('/highlights');
+			await page.waitForLoadState('networkidle');
+			const keeping = page.locator('[data-keeping]');
+			await expect(keeping).toBeVisible();
+			const chip = page.locator('nav[aria-label="Filters"] a.chip', { hasText: /^PAGES/ });
+			if (way === 'a step back') {
+				// The step back is from the chip's filter to the whole list.
+				await chip.click();
+				await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+				await expect(chip).toHaveClass(/\bon\b/);
+			} else await expect(chip).not.toHaveClass(/\bon\b/);
+			await markDocument(page);
+			await readAt(reader, entry, 17);
+			// The workstation answers the navigation's read at once, before the
+			// row is made; the answer reaches the screen only once the clip is made.
+			await page.route('**/highlights/__data.json*', async (r) => {
+				asked++;
+				const response = await r.fetch();
+				fetched();
+				await held;
+				await r.fulfill({ response });
+			});
+			if (way === 'a chip') await chip.click();
+			else await page.evaluate(() => history.back());
+			await expect.poll(() => asked).toBeGreaterThan(0);
+			await answered;
+			await cell(reader).click();
+			await expect(cell(reader)).toHaveText('✓ HIGHLIGHTED');
+			await expect.poll(() => keptPages(entry)).toContain(16);
+			// The clip is made: the next poll finds no job, and the line goes.
+			const before = polls;
+			jobs = [];
+			await expect.poll(() => polls, { timeout: 10_000 }).toBeGreaterThan(before);
+			await expect(keeping).toHaveCount(0);
+			release();
+			// The navigation lands where it was going.
+			if (way === 'a chip') {
+				await expect(page).toHaveURL(/[?&]kind=page(&|$)/);
+				await expect(chip).toHaveClass(/\bon\b/);
+			} else {
+				await expect(page).toHaveURL(/\/highlights$/);
+				await expect(chip).not.toHaveClass(/\bon\b/);
+			}
+			const [{ id }] = sql<{ id: number }>(
+				`SELECT id FROM highlights WHERE entry_id = ? AND page = 16 AND deleted_at IS NULL`,
+				entry
+			);
+			// And the row is in the list, with no reload.
+			await expect(page.locator(`[data-highlight="${id}"]`)).toBeVisible({ timeout: 10_000 });
+			expect(await sameDocument(page)).toBe(true);
+		} finally {
+			fetched();
+			release();
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
 			await reader.close();
 			await forget(page, [entry]);
 		}
