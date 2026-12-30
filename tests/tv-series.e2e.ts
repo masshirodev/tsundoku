@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures';
+import { focusedControl } from './helpers/focused';
 
 /**
  * The series screen on a TV. It opens Boku no Kokoro no Yabai Yatsu, which no
@@ -434,7 +435,7 @@ test('LISTS on the TV: a strip, 56px lines with no meta, and ← → between a l
 	await expect(cells.first()).toHaveCSS('font-size', '15px');
 	// The house's inset focus mark, never the accent (focus.css, data-focus-mark="in").
 	await expect(cells.first()).toHaveAttribute('data-focus-mark', 'in');
-	const active = () => page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+	const active = () => focusedControl(page);
 	await cells.first().focus();
 	await page.keyboard.press('ArrowRight');
 	await expect.poll(active).toBe('PASTE A LINK');

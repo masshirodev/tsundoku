@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
+import { focusedControl as row, focusedControlNow as rowNow } from './helpers/focused';
 import { animationsDone } from './helpers/settled';
 import { freePort } from './helpers/tag-world';
 
@@ -206,51 +207,6 @@ const where = (page: Page) =>
 			y: Math.round(window.scrollY)
 		};
 	});
-
-/**
- * The focused control's words, or null while focus is on no control of its
- * own: `<body>`'s text holds every row's, and so does a focused column or
- * sheet, so a poll on their words would pass with the pad on nothing. A
- * control is a link, a button, a field, a widget's role or a focus id (a list
- * row's button carries `entry-<id>`).
- */
-const row = (page: Page) =>
-	page.evaluate(() => {
-		const a = document.activeElement as HTMLElement | null;
-		const control = [
-			'a[href]',
-			'button',
-			'input',
-			'select',
-			'textarea',
-			'[data-focus-id]',
-			...[
-				'button',
-				'link',
-				'menuitem',
-				'menuitemcheckbox',
-				'menuitemradio',
-				'option',
-				'tab',
-				'checkbox',
-				'radio',
-				'switch',
-				'slider',
-				'spinbutton',
-				'treeitem',
-				'gridcell'
-			].map((r) => `[role="${r}"]`)
-		].join(', ');
-		if (!a || a === document.body || !a.matches(control)) return null;
-		return a.innerText.trim().replace(/\s+/g, ' ');
-	});
-
-/** `row`, taken to compare with later: it fails here, as a null would equal a null there. */
-async function rowNow(page: Page): Promise<string> {
-	const words = await row(page);
-	expect(words, 'the pad is on a control').not.toBeNull();
-	return words!;
-}
 
 /**
  * Whether the focused thing can really be seen: what is drawn at its top edge,

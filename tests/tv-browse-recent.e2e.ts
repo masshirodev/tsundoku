@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { focusedControl } from './helpers/focused';
 import { SOURCE, startTagWorld, type TagWorld } from './helpers/tag-world';
 
 /**
@@ -30,11 +31,7 @@ async function padToFold(page: Page): Promise<void> {
 	const path: string[] = [];
 	for (let i = 0; i < 8; i++) {
 		if (await focusedIn(page, 'button.fold')) return;
-		path.push(
-			await page.evaluate(
-				() => (document.activeElement as HTMLElement | null)?.innerText?.trim().slice(0, 20) ?? ''
-			)
-		);
+		path.push(((await focusedControl(page)) ?? '(nothing)').slice(0, 20));
 		await page.keyboard.press('ArrowDown');
 	}
 	throw new Error(`the pad never reached RECENT; path ${path.join(' > ')}`);

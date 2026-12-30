@@ -727,6 +727,22 @@ slides the next screen 40px in and sheets rise ([`MOTION.md`](MOTION.md)), so a
 `tests/fixtures.ts` waits for the screen's animations; a sheet waits on its own
 (`el.getAnimations()`, as `tv-screens.e2e.ts` does).
 
+**Read the focused thing's words through one helper.** A spec that walks a
+screen by the pad and asks where focus went reads it with `focusedControl(page)`
+from `tests/helpers/focused.ts`: the focused control's drawn words
+(`innerText`, spaces collapsed), or null when focus is on no control. A control
+is a link, a button, a field, a `data-focus-id`, or a widget's role (button,
+link, menuitem and its two kinds, option, tab, checkbox, radio, switch, slider,
+spinbutton, treeitem, gridcell); a bare `[role]` is not, since dialogs and
+regions carry one. The rule exists because a container's text holds every row
+inside it: with focus on `<body>`, a column or a sheet, a poll for a row's words
+or a `toContain` passes while the pad is on nothing. Poll with the nullable
+read, which waits for a control to come; take `focusedControlNow(page)`, which
+fails on null, for a read you compare with a later one (two reads of nothing
+are equal) or use as a string (`.startsWith` on null throws, a red for the
+wrong reason). A spec that waits for every animation in the document takes
+`animationsDone` from `tests/helpers/settled.ts`, the one copy of that wait.
+
 **Check for sideways scrolling against the viewport as set, never
 `window.innerWidth`.** The `phone` project emulates a mobile browser, which
 widens its layout viewport to fit a page that overflows, so `innerWidth` grows

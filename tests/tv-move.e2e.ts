@@ -6,6 +6,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
+import { focusedControlNow } from './helpers/focused';
 
 /**
  * MOVE from a remote (doc/MOVE.md). The screens are not built on the focus
@@ -28,11 +29,11 @@ const TITLE = 'Lindenborough Heir';
 
 test.use({ baseURL: BROWSE });
 
-const focused = (page: import('@playwright/test').Page) =>
-	page.evaluate(() => ({
-		text: document.activeElement?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
-		cls: document.activeElement?.className ?? ''
-	}));
+/** The focused control's words (failing on no control) and its class. */
+const focused = async (page: import('@playwright/test').Page) => ({
+	text: await focusedControlNow(page),
+	cls: await page.evaluate(() => document.activeElement?.className ?? '')
+});
 
 async function openMove(page: import('@playwright/test').Page): Promise<void> {
 	await page.goto('/?sort=title');
