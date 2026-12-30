@@ -3,11 +3,12 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { startPreview } from './highlights-preview';
+import { enterOn, tabTo } from './helpers/reader-keys';
 
 /**
  * A keyboard's h j k l move focus as ← ↓ ↑ → do (doc/FOCUS.md, "h j k l"):
@@ -366,34 +367,6 @@ test.describe('the readers on a computer', () => {
 		}
 	}
 
-	/**
-	 * Escape brings the chrome; Tab until `name` has focus; Enter on it.
-	 * Escape is a toggle, and a pointer at the screen's top or bottom edge
-	 * brings the chrome up by itself (`hoverAction`, src/lib/reader/reader.ts).
-	 * Playwright's mouse rests at 0,0, which the browser reports as a move of
-	 * its own, so a reader listening by then has the chrome up already, and
-	 * Escape would put it away. The pointer goes to the middle first, which
-	 * puts away what it brought up, and Escape starts from the chrome down.
-	 */
-	async function enterOn(page: Page, name: RegExp) {
-		const view = page.viewportSize()!;
-		await page.mouse.move(view.width / 2, view.height / 2);
-		await expect(page.locator('footer.bottom')).toBeHidden();
-		await page.keyboard.press('Escape');
-		await expect(page.locator('footer.bottom')).toBeVisible();
-		for (let i = 0; i < 20; i++) {
-			const label = await page.evaluate(() => {
-				const el = document.activeElement as HTMLElement | null;
-				if (!el || el === document.body) return '';
-				return el.getAttribute('aria-label') ?? el.textContent ?? '';
-			});
-			if (name.test(label.replace(/\s+/g, ' ').trim())) break;
-			await page.keyboard.press('Tab');
-		}
-		await expect(page.locator(':focus')).toHaveText(name);
-		await page.keyboard.press('Enter');
-	}
-
 	test('Enter on the text reader’s READING cell opens its sheet', async ({ page }) => {
 		await page.goto(`${base}/read/${firstOf(`s.source = 'epub'`)}`);
 		await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
@@ -580,6 +553,18 @@ test.describe('the readers on a computer', () => {
 				.map((el) => `${el.tagName}.${el.className}: ${el.scrollTop},${el.scrollLeft}`);
 		}, dialog);
 
+	/** Whether `row` is wholly inside its scroller's clip, and on screen. */
+	const inItsListsView = (row: Locator) =>
+		row.evaluate((el) => {
+			let s = el.parentElement;
+			while (s && !['auto', 'scroll'].includes(getComputedStyle(s).overflowY)) s = s.parentElement;
+			const clip = (s ?? document.documentElement).getBoundingClientRect();
+			const r = el.getBoundingClientRect();
+			const top = Math.max(clip.top, 0);
+			const bottom = Math.min(clip.bottom, window.innerHeight);
+			return r.top >= top - 1 && r.bottom <= bottom + 1;
+		});
+
 	test('CONTENTS opened by a key shows the chapter being read when the list opens on another', async ({
 		page
 	}) => {
@@ -609,23 +594,11 @@ test.describe('the readers on a computer', () => {
 			// The list scrolled itself to the other chapter as it mounted; the
 			// focused row is in its scroller's view all the same.
 			await expect(page.locator(`#entry-${latest.id}`)).toHaveCount(1);
-			await expect
-				.poll(() =>
-					row.evaluate((el) => {
-						let s = el.parentElement;
-						while (s && !['auto', 'scroll'].includes(getComputedStyle(s).overflowY))
-							s = s.parentElement;
-						const clip = (s ?? document.documentElement).getBoundingClientRect();
-						const r = el.getBoundingClientRect();
-						const top = Math.max(clip.top, 0);
-						const bottom = Math.min(clip.bottom, window.innerHeight);
-						return r.top >= top - 1 && r.bottom <= bottom + 1;
-					})
-				)
-				.toBe(true);
-			// The list's own scroll on mount moves the reader's root (fixed,
-			// overflow hidden) while the sheet rises, and it settles back: what
-			// is asserted is where it ends.
+			await expect.poll(() => inItsListsView(row)).toBe(true);
+			// Nothing outside the sheet moves while it rises: the list scrolls
+			// only itself, and the reveal of the focused row moves only the list.
+			// text-reader-flow's key-path case reads every frame of that rise;
+			// this case asserts where it ends.
 			await expect
 				.poll(() => scrollsOutside(page, '.contents'), { message: 'the reader did not scroll' })
 				.toEqual(before);
@@ -633,6 +606,67 @@ test.describe('the readers on a computer', () => {
 			await expect(page.locator(`#entry-${reading.id}`)).toHaveCount(0);
 		} finally {
 			setOpened.run(latest.openedAt, latest.id);
+			d.close();
+		}
+	});
+
+	test('CONTENTS opened by a key shows the chapter being read when it lies below the list’s view', async ({
+		page
+	}) => {
+		// The mirror of the case above: the list opens on an early chapter (the
+		// unread one opened last), and the reader is on the book's last one, so
+		// the row being read starts below the list's view, while the sheet is
+		// still rising from under the screen's foot.
+		const d = new Database(dbPath);
+		const ids = d
+			.prepare(
+				`SELECT e.id, e.read_at AS readAt, e.last_opened_at AS openedAt FROM entries e
+					JOIN series s ON s.id = e.series_id
+					WHERE s.source = 'epub' AND e.matter = '' ORDER BY s.id, e.position`
+			)
+			.all() as { id: number; readAt: number | null; openedAt: number | null }[];
+		const early = ids.find((e) => e.readAt === null)!;
+		const reading = ids[ids.length - 1];
+		const setOpened = d.prepare('UPDATE entries SET last_opened_at = ? WHERE id = ?');
+		setOpened.run(Date.now() + 365 * 24 * 3600 * 1000, early.id);
+		try {
+			expect(ids.indexOf(reading) - ids.indexOf(early), 'far apart').toBeGreaterThan(10);
+			const row = page.locator(`#entry-${reading.id} .entry-btn`);
+
+			// Opened by a pointer, nothing hands the row focus or shows it: once
+			// the sheet has risen, the list stands on the early chapter and the
+			// row being read is below its clip.
+			await page.goto(`${base}/read/${reading.id}`);
+			await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+			await tabTo(page, /^CONTENTS$/);
+			await page.locator(':focus').click();
+			const sheet = page.locator('.contents');
+			await expect(page.locator(`#entry-${early.id}`)).toHaveCount(1);
+			await sheet.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+			expect(
+				await row.evaluate((el) => {
+					const clip = el.closest('.contents')!.getBoundingClientRect();
+					return el.getBoundingClientRect().top - clip.bottom;
+				}),
+				'the row starts below the list’s view'
+			).toBeGreaterThan(0);
+
+			// Opened by a key, the row takes focus as the sheet rises, is scrolled
+			// into the list's view, and nothing outside the sheet has moved.
+			await page.goto(`${base}/read/${reading.id}`);
+			await expect(page.locator('.blocks p').first()).toBeVisible({ timeout: 15_000 });
+			const before = await scrollsOutside(page, '.contents');
+			await enterOn(page, /^CONTENTS$/);
+			await expect(row).toBeFocused();
+			await expect(page.locator(`#entry-${early.id}`)).toHaveCount(1);
+			await expect.poll(() => inItsListsView(row)).toBe(true);
+			await expect
+				.poll(() => scrollsOutside(page, '.contents'), { message: 'the reader did not scroll' })
+				.toEqual(before);
+			await page.keyboard.press('Escape');
+			await expect(page.locator(`#entry-${reading.id}`)).toHaveCount(0);
+		} finally {
+			setOpened.run(early.openedAt, early.id);
 			d.close();
 		}
 	});

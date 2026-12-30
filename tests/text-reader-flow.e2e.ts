@@ -12,6 +12,7 @@ import { zip } from '../src/lib/server/zip-write';
 import { drawnFonts } from './helpers/fonts';
 import { expect, test } from './helpers/hydrated';
 import { startPreview } from './highlights-preview';
+import { tabTo } from './helpers/reader-keys';
 
 /**
  * The text reader (doc/TEXT-READER.md), against the seed's generated EPUBs.
@@ -352,21 +353,13 @@ test.describe('CONTENTS on a chapter in progress', () => {
 	});
 
 	/**
-	 * CONTENTS mounts below the screen and rises, and its list opens on the
-	 * series' current chapter by scrolling to it. Only the list's own scroller
-	 * may move: the reader's root is fixed with its overflow hidden, but a
-	 * script can still scroll it, and it moved under the rising sheet. Every
-	 * frame of the rise is read, not where it ends.
+	 * Records every frame of the sheet's rise from the next one on: each scroll
+	 * offset outside the sheet that is not 0 (the page's own first), the
+	 * reader root's largest `scrollTop`, until the sheet's box has stood still
+	 * for a few frames.
 	 */
-	test('CONTENTS rises already on the current chapter, and nothing under it scrolls', async ({
-		page
-	}) => {
-		await openBook(page);
-		await middle(page);
-		const button = page.getByRole('button', { name: 'CONTENTS' });
-		await expect(button).toBeVisible();
-		await page.evaluate(() => {
-			// Every scroll offset outside the sheet that is not 0, the page's own first.
+	const recordRise = (page: Page) =>
+		page.evaluate(() => {
 			const outside = () => {
 				const sheet = document.querySelector('.contents');
 				const all = [document.scrollingElement as HTMLElement, ...document.querySelectorAll('*')];
@@ -395,18 +388,32 @@ test.describe('CONTENTS on a chapter in progress', () => {
 			};
 			requestAnimationFrame(frame);
 		});
-		await button.click();
-		const rise = () =>
-			page.evaluate(
-				() =>
-					(
-						window as unknown as {
-							rise: { before: string[]; frames: string[][]; root: number; done: boolean };
-						}
-					).rise
-			);
+
+	/** What `recordRise` recorded, once the sheet has stopped. */
+	const risen = async (page: Page) => {
+		type Rise = { before: string[]; frames: string[][]; root: number; done: boolean };
+		const rise = () => page.evaluate(() => (window as unknown as { rise: Rise }).rise);
 		await expect.poll(async () => (await rise()).done).toBe(true);
-		const { before, frames, root } = await rise();
+		return rise();
+	};
+
+	/**
+	 * CONTENTS mounts below the screen and rises, and its list opens on the
+	 * series' current chapter by scrolling to it. Only the list's own scroller
+	 * may move: the reader's root is fixed with its overflow hidden, but a
+	 * script can still scroll it, and it moved under the rising sheet. Every
+	 * frame of the rise is read, not where it ends.
+	 */
+	test('CONTENTS rises already on the current chapter, and nothing under it scrolls', async ({
+		page
+	}) => {
+		await openBook(page);
+		await middle(page);
+		const button = page.getByRole('button', { name: 'CONTENTS' });
+		await expect(button).toBeVisible();
+		await recordRise(page);
+		await button.click();
+		const { before, frames, root } = await risen(page);
 		expect(frames.length).toBeLessThan(600);
 		expect(frames.filter((f) => JSON.stringify(f) !== JSON.stringify(before))).toEqual([]);
 		expect(root).toBe(0);
@@ -419,6 +426,26 @@ test.describe('CONTENTS on a chapter in progress', () => {
 		}, current);
 		expect(landed.scrolled).toBeGreaterThan(0);
 		expect(Math.abs(landed.gap)).toBeLessThanOrEqual(1);
+	});
+
+	/**
+	 * The same rise, CONTENTS opened by keys (Escape, Tab, Enter): one frame
+	 * after the sheet opens, while it is still below the screen's foot, the
+	 * focus layer hands the row being read focus and shows it (`handOff`,
+	 * `reveal`), and that reveal may move only the list. Every frame is read.
+	 */
+	test('CONTENTS opened by a key rises with nothing under it scrolled, on the row being read', async ({
+		page
+	}) => {
+		await openBook(page);
+		await tabTo(page, /^CONTENTS$/);
+		await recordRise(page);
+		await page.keyboard.press('Enter');
+		const { before, frames, root } = await risen(page);
+		expect(frames.length).toBeLessThan(600);
+		expect(frames.filter((f) => JSON.stringify(f) !== JSON.stringify(before))).toEqual([]);
+		expect(root).toBe(0);
+		await expect(page.locator(`#entry-${current} .entry-btn`)).toBeFocused();
 	});
 });
 

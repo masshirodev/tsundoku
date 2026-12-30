@@ -170,16 +170,29 @@ function take(el: HTMLElement): void {
  * row left under the bar or the list's sticky head stayed there. Each takes
  * what it can and the next one out takes the rest, as the browser's own
  * scroll chains.
+ *
+ * Inside a `position: fixed` box only the box's own scrollers move, and
+ * `scrollIntoView` never runs: it scrolls every ancestor, the fixed box too,
+ * overflow hidden or not. The text reader's CONTENTS, opened by a key, is
+ * handed its row a frame after it opens, still under the screen's foot, and
+ * `scrollIntoView` would scroll the reader's fixed root under the rising
+ * sheet (113 px; on a TV, where the sheet comes from the right, 791 px
+ * sideways). Those scrollers are measured by their own clip, not one cut to
+ * the screen, since the box's entrance brings it on screen: cut, it is empty
+ * while the sheet is below the screen, and a row below the list's view would
+ * stay there. That drops `inline: 'nearest'` for a fixed box, and nothing
+ * needs it: the only horizontal rows inside one are the readers' bars of
+ * cells, and both fit a TV's 960 px, in either language.
  */
 function reveal(el: HTMLElement): void {
 	const height = window.visualViewport?.height ?? window.innerHeight;
 	const width = window.visualViewport?.width ?? window.innerWidth;
 	const r = el.getBoundingClientRect();
-	if (r.top < 0 || r.left < 0 || r.bottom > height || r.right > width) {
+	const { scrollers, pageMoves } = scrollersAround(el);
+	if (pageMoves && (r.top < 0 || r.left < 0 || r.bottom > height || r.right > width)) {
 		el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
 	}
-	const { scrollers, pageMoves } = scrollersAround(el);
-	for (const scroller of scrollers) scrollToShow(el, scroller, height);
+	for (const scroller of scrollers) scrollToShow(el, scroller, height, pageMoves);
 	if (pageMoves) scrollToShow(el, null, height);
 }
 
@@ -198,21 +211,27 @@ function scrollersAround(el: HTMLElement): { scrollers: HTMLElement[]; pageMoves
 	return { scrollers, pageMoves: true };
 }
 
-/** Moves `scroller`, or the page, by whatever keeps `el` out of its clip and from under a bar. */
-function scrollToShow(el: HTMLElement, scroller: HTMLElement | null, height: number): void {
+/**
+ * Moves `scroller`, or the page, by whatever keeps `el` out of its clip and
+ * from under a bar. The clip is cut to the screen unless `onScreen` is false,
+ * for a scroller inside a fixed box (`reveal`).
+ */
+function scrollToShow(
+	el: HTMLElement,
+	scroller: HTMLElement | null,
+	height: number,
+	onScreen = true
+): void {
 	const now = el.getBoundingClientRect();
 	const clip = scroller?.getBoundingClientRect();
+	const clipTop = clip ? clip.top + (scroller as HTMLElement).clientTop : 0;
+	const clipBottom = clip ? clipTop + (scroller as HTMLElement).clientHeight : height;
 	const { top, bottom } = uncovered(
 		el,
 		now,
 		height,
-		clip ? Math.max(clip.top + (scroller as HTMLElement).clientTop, 0) : 0,
-		clip
-			? Math.min(
-					clip.top + (scroller as HTMLElement).clientTop + (scroller as HTMLElement).clientHeight,
-					height
-				)
-			: height
+		onScreen ? Math.max(clipTop, 0) : clipTop,
+		onScreen ? Math.min(clipBottom, height) : clipBottom
 	);
 	let by = 0;
 	if (now.top < top) by = now.top - top;
