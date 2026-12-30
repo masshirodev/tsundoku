@@ -685,6 +685,25 @@ test('an Aniyomi backup previews its anime beside its manga, imports, and lands 
 	await expect(
 		page.getByRole('link', { name: 'ADD A MANGA REPOSITORY', exact: true })
 	).toHaveAttribute('href', '/browse/extensions?tab=repos');
+	// The two links leave the row's text readable on a phone and at the
+	// tablet rules' narrowest, and each label fits its link.
+	const noSourceRow = page.locator('section[aria-label="The result"] .r', {
+		has: page.locator('a', { hasText: /^ADD AN? (\w+ )?REPOSITORY$/ })
+	});
+	const projectViewport = page.viewportSize()!;
+	for (const width of [360, 600]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect
+			.poll(() => noSourceRow.locator('.tx').evaluate((el) => el.getBoundingClientRect().width), {
+				message: `the no-source row's text column at ${width} px`
+			})
+			.toBeGreaterThanOrEqual(150);
+		for (const link of await repositoryLinks(page).all()) {
+			const [label, box] = await link.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+			expect(label, `${await link.textContent()}'s label at ${width} px`).toBeLessThanOrEqual(box);
+		}
+	}
+	await page.setViewportSize(projectViewport);
 	// Chapters and episodes came in: no one unit to name.
 	await expect(page.getByText('0 FILES CAME IN', { exact: true })).toBeVisible();
 
