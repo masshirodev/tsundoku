@@ -265,11 +265,11 @@ export function lnTimeOf(t: string | null): number {
 
 /**
  * LNReader's "no cover" picture (@libs/defaultCover), which its plugins store
- * for a novel whose site gives none. The twin of `DEFAULT_COVER` in
- * `src/lib/server/novels/source.ts`, which a pure module can't import: change
- * both together.
+ * for a novel whose site gives none. The one copy of its pattern: `lnCoverOf`
+ * below reads it, and so does `DEFAULT_COVER` in `src/lib/server/novels/source.ts`
+ * (BROWSE's ADD and the cover route), which imports it from this pure module.
  */
-const LN_DEFAULT_COVER = /lnreader-plugins\/.*coverNotAvailable\./;
+export const LN_DEFAULT_COVER = /lnreader-plugins\/.*coverNotAvailable\./;
 
 /**
  * A novel's cover as ADD keeps one (`publicCover`, `novels/source.ts`): an

@@ -21,6 +21,7 @@ import {
 import { lnSchema, lnValues, type LnFilters } from '../../library/lnreader-filters.ts';
 import type { FilterField } from '../../library/browse-filters.ts';
 import { novelNumbers, planNovel, releasedAt, type LnNovel } from '../../import/novel-plan.ts';
+import { LN_DEFAULT_COVER } from '../../import/lnreader-backup.ts';
 import type { SearchHit, SourceManga } from '../download-types.ts';
 import { browsedIds, siteOf } from '../engine/browse.ts';
 import { forgetFailedSolve } from './solver.ts';
@@ -187,8 +188,12 @@ export function novelMangaKey(id: string): string | null {
 	return ref ? novelKeyOf(ref.plugin, ref.path) : null;
 }
 
-/** LNReader's "no cover" picture (@libs/defaultCover): shown as tsundoku's own blank instead. */
-const DEFAULT_COVER = /lnreader-plugins\/.*coverNotAvailable\./;
+/**
+ * LNReader's "no cover" picture (@libs/defaultCover): shown as tsundoku's own
+ * blank instead. The importer's pattern (`LN_DEFAULT_COVER`, lnreader-backup.ts),
+ * so ADD and an LNReader backup's import refuse the same picture.
+ */
+const DEFAULT_COVER = LN_DEFAULT_COVER;
 
 // A cover is fetched by the server and served as one of tsundoku's URLs, as an
 // engine cover is (the browser never asks a plugin's site). The token stands

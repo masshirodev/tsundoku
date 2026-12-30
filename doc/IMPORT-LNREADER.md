@@ -133,8 +133,10 @@ series. `novel-plan.ts` is called, never changed; the importer wraps it:
   (`novel_listings`), else its id (`pluginNamesOf`, `backup.ts`).
 - **A novel's cover is kept as ADD keeps one** (`publicCover`, `novels/source.ts`):
   only an `http://` or `https://` address that isn't LNReader's "cover not
-  available" picture (`lnCoverOf`; its pattern is the twin of `DEFAULT_COVER`
-  in `novels/source.ts`). LNReader's plugins store that picture for a novel
+  available" picture (`lnCoverOf`). The picture's pattern is one export,
+  `LN_DEFAULT_COVER` in `lnreader-backup.ts`, which ADD's `DEFAULT_COVER` in
+  `novels/source.ts` reads too, so the two refuse the same picture by
+  construction. LNReader's plugins store that picture for a novel
   whose site gives none, and a cover the reader set in LNReader is a path on
   the phone, which nothing here can fetch. Either would be written as the
   series' site cover, which beats a linked one (`automaticCover`,
