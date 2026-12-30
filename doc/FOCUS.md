@@ -837,8 +837,10 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   on a world of its own with a 60-chapter series: both directions at both
   ends of each column, crossing and the row left, and what ends that memory
   (a row gone, a fold closed, a reload, a new series) and what does not (a
-  sheet, ← then ← again); a sheet inside the column keeping its keys; off a
-  TV, the columns are no sections. A failed save's band: ↓ reaches it from a
+  sheet, ← then ← again); a row gone sends the way back to the row the
+  ordinary rule gives, the one in line with SHELVES, asserted by its words;
+  a sheet inside the column keeping its keys; off a TV, the columns are no
+  sections. A failed save's band: ↓ reaches it from a
   list's last row that ends above it, that it covers by 8 px, from a list of
   six and of seven rows, from a long list's last row wholly under it, and from
   `SHELVES` under it in the details column, never the list; ↑ from it back on

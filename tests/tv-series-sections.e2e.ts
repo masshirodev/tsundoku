@@ -451,8 +451,27 @@ test('a row that is gone is forgotten: the way back takes the nearest', async ({
 	await open(page);
 	await padToShelves(page);
 	await page.keyboard.press('ArrowRight');
-	for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+	// The row → lands on from SHELVES: the one in line with it, by the
+	// ordinary rule, which is what the way back takes once the row left is gone.
+	const first = await rowNow(page);
+	const scrolled = (await where(page)).list.top;
+	// One ↓: on a TV's 540 px a second one scrolls the list.
+	await page.keyboard.press('ArrowDown');
 	const left = await rowNow(page);
+	// So that "the row in line with SHELVES" is still `first`: the ↓ did not
+	// scroll the list, and the row left is below `first`, so its removal moves
+	// nothing above it. And `first` is not the list's first row, which a way
+	// back that took the section's first row would land on.
+	expect((await where(page)).list.top, 'the ↓ did not scroll the list').toBe(scrolled);
+	const order = await page.evaluate(() =>
+		[...document.querySelectorAll<HTMLElement>('.list-col .entry-btn')]
+			.filter((el) => el.getClientRects().length > 0)
+			.map((el) => el.innerText.trim().replace(/\s+/g, ' '))
+	);
+	expect(order.indexOf(first), 'not the list’s first row').toBeGreaterThan(0);
+	expect(order.indexOf(left), 'the row left is below the first').toBeGreaterThan(
+		order.indexOf(first)
+	);
 	await page.keyboard.press('ArrowLeft');
 	// The chapters' `invalidate` is what really replaces a row; the element is what the layer holds.
 	await page.evaluate((text) => {
@@ -463,7 +482,7 @@ test('a row that is gone is forgotten: the way back takes the nearest', async ({
 	const now = await where(page);
 	expect(now.col, 'the pad still lands in the list').toBe('list');
 	// The whole words: `where`'s are cut to 30 characters, and would differ from any longer row's.
-	expect(await rowNow(page), 'on a row that exists').not.toBe(left);
+	expect(await rowNow(page), 'the row in line with SHELVES').toBe(first);
 });
 
 /*
