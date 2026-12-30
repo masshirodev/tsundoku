@@ -2,15 +2,14 @@ import { test, expect } from './fixtures';
 import type { Locator, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { createServer as httpServer, type Server } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { langName, trackCodes } from '../src/lib/library/streams';
-import { muxArgs } from '../src/lib/library/anime-files';
 import { E2E_TOKEN } from '../playwright.config';
 import { startPreview } from './highlights-preview';
+import { loopbackMux, type MuxTrack } from './helpers/loopback-mux';
 
 /**
  * The settings sheet's AUDIO and SUBTITLES rows with many languages
@@ -343,9 +342,9 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
  * workstation makes a copy. The choice is written where a stream's is, which the browse server's other
  * cases read, so this runs on a seeded preview of its own, on an OS port (as
  * offline-flow's hide case does), with two episodes muxed by a download's own
- * arguments (`muxArgs`, its inputs over loopback): VP9 at a key frame every
- * 2 s, JA at 440 Hz and EN at 660 Hz, 30 s. What is heard is read off the
- * element by an AnalyserNode.
+ * arguments (`muxArgs`, its inputs over loopback: tests/helpers/loopback-mux.ts):
+ * VP9 at a key frame every 2 s, JA at 440 Hz and EN at 660 Hz, 30 s. What is
+ * heard is read off the element by an AnalyserNode.
  */
 test.describe('a downloaded episode with two audio tracks, on a seed of its own', () => {
 	const work = join(tmpdir(), `tsundoku-e2e-audio-${process.pid}`);
@@ -393,41 +392,19 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				...['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=30`],
 				...['-c:a', 'libopus', join(parts, `${name}.webm`)]
 			);
-		// The inputs as a download has them: over HTTP, never a local path
-		// (ffmpeg 9 refuses muxArgs' -headers before a file).
-		const site: Server = httpServer((req, res) => {
-			const p = join(parts, (req.url ?? '/').slice(1));
-			if (!/^\/[a-z]+\.webm$/.test(req.url ?? '') || !existsSync(p))
-				return res.writeHead(404).end();
-			res.writeHead(200, { 'content-type': 'video/webm', 'content-length': statSync(p).size });
-			createReadStream(p).pipe(res);
-		});
-		await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-		const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+		const site = await loopbackMux(parts);
 		try {
-			for (const n of [1, 2]) {
-				const args = muxArgs({
-					video: `${from}/video.webm`,
-					videoKind: 'file',
+			for (const n of [1, 2])
+				await site.mux(join(show, `${n}.mkv`), {
+					video: 'video.webm',
 					audio: [
-						{ url: `${from}/ja.webm`, lang: 'Japanese' },
-						{ url: `${from}/en.webm`, lang: 'English' }
+						{ file: 'ja.webm', lang: 'Japanese' },
+						{ file: 'en.webm', lang: 'English' }
 					],
-					subtitles: [],
-					header: 'X-Made-Up: 1',
-					out: join(show, `${n}.mkv`),
-					title: `Two Tracks ${n}`,
-					hlsReader: []
+					title: `Two Tracks ${n}`
 				});
-				await new Promise<void>((ok, no) => {
-					const p = spawn('ffmpeg', args, { stdio: 'ignore' });
-					p.once('error', no);
-					p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux ${n}: ${code}`))));
-				});
-			}
 		} finally {
-			site.closeAllConnections();
-			await new Promise((ok) => site.close(ok));
+			await site.close();
 		}
 
 		const port = await freePort();
@@ -940,6 +917,240 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 	});
 
 	/**
+	 * The connection lost, then back once a progress send failed, so the
+	 * outbox holds what it sends at the return: the shortest span that leaves
+	 * something. The first to fail is the episode's opening (`open` and the
+	 * first `page`, once a second has played; measured 0.44 s after the
+	 * connection went), or else the next tick, 15 s on. Asserts that the
+	 * return read the page's data again: the kept progress POSTed, then the
+	 * page's `__data.json`, which reruns the track effect. Answers when that
+	 * GET was asked, and how long the connection was off.
+	 */
+	async function backAfterAFailedSend(page: Page, id: number, beforeBack = async () => {}) {
+		const reads: { at: number; failed: boolean }[] = [];
+		const data: number[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (r.method() === 'POST' && u.pathname === '/api/reading')
+				reads.push({ at: Date.now(), failed: false });
+			if (u.pathname === `/read/${id}/__data.json`) data.push(Date.now());
+		});
+		page.on('requestfailed', (r) => {
+			if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/reading')
+				reads.push({ at: Date.now(), failed: true });
+		});
+		await page.context().setOffline(true);
+		const off = Date.now();
+		await expect
+			.poll(() => reads.filter((r) => r.failed && r.at >= off).length, { timeout: 20_000 })
+			.toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		await beforeBack();
+		const back = Date.now();
+		await page.context().setOffline(false);
+		await expect
+			.poll(() => reads.filter((r) => !r.failed && r.at >= back).length, { timeout: 10_000 })
+			.toBeGreaterThan(0);
+		await expect.poll(() => data.filter((t) => t >= back).length, { timeout: 10_000 }).toBe(1);
+		return { data: data.find((t) => t >= back)!, offFor: back - off };
+	}
+	/** Counts the element's `emptied` from here: an attach empties it first. */
+	const countEmptied = (page: Page) =>
+		page.evaluate(() => {
+			const v = document.querySelector<HTMLVideoElement>('.player video')!;
+			const w = window as unknown as { emptied: number };
+			w.emptied = 0;
+			v.addEventListener('emptied', () => w.emptied++);
+		});
+	const emptied = (page: Page) =>
+		page.evaluate(() => (window as unknown as { emptied: number }).emptied);
+	/** The whole file in the element, so the connection going costs it nothing. */
+	const wholeFile = (page: Page) =>
+		expect
+			.poll(
+				() =>
+					page.evaluate(() => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						const b = v.buffered;
+						return b.length ? v.duration - b.end(b.length - 1) : Infinity;
+					}),
+				{ timeout: 30_000 }
+			)
+			.toBeLessThan(0.5);
+
+	test('booted offline, the file’s own track plays on when the connection comes back and the page’s data is read again', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'EN' }
+		});
+		expect(put.ok()).toBe(true);
+		const copies: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (u.pathname.includes('/audio/')) copies.push(u.pathname);
+		});
+		// The browser says it is offline while the network is up, until the
+		// connection really comes and goes: then it says what the browser says.
+		await page.addInitScript(() => {
+			let on = false;
+			Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => on });
+			addEventListener('online', () => (on = true));
+			addEventListener('offline', () => (on = false));
+		});
+		await page.goto(`/read/${first}?t=2`);
+		await playingFrom(page);
+		await press(page);
+		// Offline only the workstation makes EN's copy: the file, its own track.
+		expect((await state(page)).src).toBe(fileOf(first));
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		expect(tone(await heard(page))).toBe('JA');
+		expect(copies).toEqual([]);
+		await wholeFile(page);
+		await countEmptied(page);
+		try {
+			const { data, offFor } = await backAfterAFailedSend(page, first);
+			// Over a window after the page's data came, not one sample.
+			await page.waitForTimeout(Math.max(0, data + 2_500 - Date.now()));
+			expect(copies).toEqual([]);
+			expect(await emptied(page)).toBe(0);
+			const now = await state(page);
+			expect(now.src).toBe(fileOf(first));
+			expect(now.paused).toBe(false);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+			expect(tone(await heard(page))).toBe('JA');
+			// Before the next episode offers itself, 5 s before the end.
+			const end = (await state(page)).at;
+			expect(end).toBeLessThan(25);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `offline ${offFor} ms, ended at ${end.toFixed(1)} s`
+			});
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
+
+	test('a choice made elsewhere moves what plays at the same second once the page’s data is read again', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const choose = async (v: string) => {
+			const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+				data: { what: 'audio', v }
+			});
+			expect(put.ok()).toBe(true);
+		};
+		await choose('JA');
+		const copies: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (u.pathname.includes('/audio/')) copies.push(u.pathname);
+		});
+		await page.goto(`/read/${first}?t=2`);
+		await playingFrom(page);
+		await press(page);
+		// JA, the file's own track, attached online.
+		expect((await state(page)).src).toBe(fileOf(first));
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		await wholeFile(page);
+		// EN chosen elsewhere (another device, another tab): this page knows
+		// nothing of it until its data is read again.
+		await choose('EN');
+		expect(copies).toEqual([]);
+		try {
+			// Ready for the attach the return makes, armed as the connection
+			// comes back: it lands within a second, inside landing's 20 s.
+			let at = 0;
+			await backAfterAFailedSend(page, first, async () => {
+				await landing(page);
+				at = (await state(page)).at;
+			});
+			const where = await landed(page);
+			expect(where - at).toBeGreaterThanOrEqual(-0.25);
+			expect(where - at).toBeLessThan(1.5);
+			expect(copies).toContain(copyOf(first, 1));
+			expect((await state(page)).src).toMatch(/^blob:/);
+			await expect(player(page).locator('.cells .grow')).toContainText('EN');
+			expect(tone(await heard(page))).toBe('EN');
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
+
+	test('a clip kept after a copy failed names the track heard, by its place, and makes it the clip’s default', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const pid = preview!.pid!;
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'EN' }
+		});
+		expect(put.ok()).toBe(true);
+		// EN's copy failed (its ffmpeg did): the file plays its own track, JA.
+		let refused = 0;
+		const fails = (route: import('@playwright/test').Route) => {
+			refused++;
+			return route.fulfill({ status: 502, body: 'the copy failed' });
+		};
+		await page.route(`**/api/anime/file/${first}/audio/1/*.m4s`, fails);
+		await page.route(`**/api/anime/file/${first}/audio/1/*.init.mp4`, fails);
+		const posts: Record<string, unknown>[] = [];
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/highlights/clips')
+				posts.push(r.postDataJSON());
+		});
+		await page.goto(`/read/${first}?t=4`);
+		await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(0);
+		await expect.poll(async () => (await state(page)).src, { timeout: 30_000 }).toBe(fileOf(first));
+		await playingFrom(page);
+		await press(page);
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		expect(tone(await heard(page))).toBe('JA');
+
+		// MARK IN, two seconds, MARK OUT, KEEP: by the keys. PLAY's press left
+		// focus on it, and a button's ENTER is its own: off it, ENTER is KEEP.
+		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+		await page.keyboard.press('i');
+		await page.waitForTimeout(2_000);
+		await page.keyboard.press('o');
+		await page.keyboard.press('Enter');
+		await expect.poll(() => posts.length).toBe(1);
+		expect(posts[0]).toMatchObject({ audio: 'JA', audioAt: 0 });
+
+		// The clip the workstation cut: JA, the file's first track, its default.
+		await expect
+			.poll(
+				async () => {
+					const jobs = (await (
+						await page.request.get(`${base}/api/highlights/clips?entry=${first}`)
+					).json()) as { step: string }[];
+					return jobs.map((j) => j.step);
+				},
+				{ timeout: 60_000 }
+			)
+			.toContain('made');
+		const clips = join(work, 'home', 'highlights', 'clips');
+		const file = execFileSync('ls', ['-t', clips])
+			.toString()
+			.split('\n')
+			.find((n) => n.endsWith('.mkv'))!;
+		const audio = JSON.parse(
+			execFileSync('ffprobe', [
+				...['-v', 'error', '-select_streams', 'a'],
+				...['-show_entries', 'stream=index:stream_disposition=default:stream_tags=language'],
+				...['-of', 'json', join(clips, file)]
+			]).toString()
+		) as { streams: { disposition: { default: number }; tags?: { language?: string } }[] };
+		expect(audio.streams.map((s) => [s.tags?.language, s.disposition.default])).toEqual([
+			['jpn', 1],
+			['eng', 0]
+		]);
+		await expect.poll(() => ffmpegsOf(pid), { timeout: 10_000 }).toEqual([]);
+	});
+
+	/**
 	 * Episodes of a series of their own, on the same preview, so what another
 	 * case left held (a page closed without its pagehide) holds none of
 	 * these: each is muxed as a download is, from the parts above and an AC-3
@@ -983,34 +1194,9 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				...['-stream_loop', '39', '-i', join(parts, 'video.webm')],
 				...['-c', 'copy', join(parts, 'long.webm')]
 			);
-			const site: Server = httpServer((req, res) => {
-				const p = join(parts, (req.url ?? '/').slice(1));
-				if (!/^\/[a-z0-9-]+\.(webm|mka)$/.test(req.url ?? '') || !existsSync(p))
-					return res.writeHead(404).end();
-				res.writeHead(200, { 'content-length': statSync(p).size });
-				createReadStream(p).pipe(res);
-			});
-			await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-			const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
-			const mux = (out: string, audio: { file: string; lang: string }[], video = 'video.webm') =>
-				new Promise<void>((ok, no) => {
-					const p = spawn(
-						'ffmpeg',
-						muxArgs({
-							video: `${from}/${video}`,
-							videoKind: 'file',
-							audio: audio.map((a) => ({ url: `${from}/${a.file}`, lang: a.lang })),
-							subtitles: [],
-							header: 'X-Made-Up: 1',
-							out: join(own, out),
-							title: out,
-							hlsReader: []
-						}),
-						{ stdio: 'ignore' }
-					);
-					p.once('error', no);
-					p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux ${out}: ${code}`))));
-				});
+			const site = await loopbackMux(parts);
+			const mux = (out: string, audio: MuxTrack[], video = 'video.webm') =>
+				site.mux(join(own, out), { video, audio, title: out });
 			try {
 				const ja = { file: 'ac3.mka', lang: 'Japanese' };
 				await mux('leaving.mkv', [
@@ -1021,8 +1207,7 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 				await mux('lone.mkv', [ja]);
 				await mux('long.mkv', [{ file: 'long-ac3.mka', lang: 'Japanese' }], 'long.webm');
 			} finally {
-				site.closeAllConnections();
-				await new Promise((ok) => site.close(ok));
+				await site.close();
 			}
 			const db = new Database(join(work, 'library.sqlite'));
 			try {
@@ -1353,6 +1538,196 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 			});
 		});
 
+		/**
+		 * The round's 503 route on [converted]'s piece holding 22 s, as the seek
+		 * case's: each ask held 8 s and answered 503 for 50 s from the first,
+		 * then the piece. What it saw, and the `?fresh=1` asks the page made.
+		 */
+		async function stillWritten(page: Page) {
+			const asked: URL[] = [];
+			page.on('request', (r) => r.method() === 'GET' && asked.push(new URL(r.url())));
+			const held = { first: 0, refused: 0 };
+			await page.route(`**/api/anime/file/${converted}/audio/0/*.5.m4s`, async (route) => {
+				held.first ||= Date.now();
+				if (Date.now() - held.first >= 50_000) return route.continue();
+				held.refused++;
+				await new Promise((ok) => setTimeout(ok, 8_000));
+				return route.fulfill({
+					status: 503,
+					headers: { 'retry-after': '1', 'cache-control': 'no-store' },
+					body: 'not written yet'
+				});
+			});
+			const fresh = () =>
+				asked.filter(
+					(u) =>
+						u.pathname === `/api/anime/episode/${converted}/videos` && u.searchParams.has('fresh')
+				);
+			return { asked, held, fresh };
+		}
+		/**
+		 * Waits out the long run of 503s, checking as it goes, never after a
+		 * landing: past the stall clock from [from] (the press or the pick
+		 * that started the wait), and past the longest gap between two answers
+		 * (58 s from the first ask); then the landing past 22.5 s on the copy.
+		 */
+		async function waitsForTheCopy(
+			page: Page,
+			w: Awaited<ReturnType<typeof stillWritten>>,
+			from: number,
+			lists: string[]
+		) {
+			const { STALL_S } = await import('../src/lib/library/player');
+			await page.waitForTimeout(Math.max(0, from + (STALL_S + 4) * 1000 - Date.now()));
+			expect(w.fresh()).toEqual([]);
+			expect(w.held.refused).toBeGreaterThanOrEqual(2);
+			// Playing, so the stall clock runs: paused, it never would.
+			expect((await state(page)).paused).toBe(false);
+			await page.waitForTimeout(Math.max(0, w.held.first + 58_000 - Date.now()));
+			expect(w.fresh()).toEqual([]);
+			expect(w.held.refused).toBeGreaterThanOrEqual(5);
+			const waiting = await state(page);
+			expect(waiting.src).toMatch(/^blob:/);
+			expect(waiting.paused).toBe(false);
+			expect(listsAsked(w.asked, converted)).toEqual(lists);
+			await expect
+				.poll(async () => (await state(page)).at, { timeout: 10_000 })
+				.toBeGreaterThan(22.5);
+			expect((await state(page)).src).toMatch(/^blob:/);
+			expect(listsAsked(w.asked, converted)).toEqual(lists);
+			expect(w.fresh()).toEqual([]);
+		}
+		/**
+		 * The page left (its pagehide lets the copy go), and no ffmpeg of the
+		 * preview left writing, so the stop case after these finds its own one
+		 * alone. Not by the back link: the series screen it lands on starts
+		 * ffmpegs of its own (an episode's still, a seek preview's sprite),
+		 * which the stop case would count (measured: two at its start).
+		 */
+		async function leaves(page: Page) {
+			const pid = preview!.pid!;
+			await page.goto('about:blank');
+			await expect.poll(() => ffmpegsOf(pid), { timeout: 10_000 }).toEqual([]);
+		}
+
+		test('a far open waits for a converted copy the workstation is still writing, and keeps the download', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			await choose(page, 'JA');
+			const w = await stillWritten(page);
+			await page.goto(`/read/${converted}?t=22`);
+			// Not `playingFrom`: nothing can play at 22 s while its piece is held.
+			await expect(player(page).locator('.cells .grow')).toContainText('240P', {
+				timeout: 30_000
+			});
+			await press(page);
+			const pressed = Date.now();
+			// hls.js asked the piece at load, before the press.
+			expect(w.held.first).toBeGreaterThan(0);
+			await waitsForTheCopy(page, w, pressed, ['0 aac']);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${w.held.refused} answers 503 over ${Date.now() - w.held.first} ms, the press ${pressed - w.held.first} ms after the first ask`
+			});
+			await leaves(page);
+		});
+
+		test('a switch back to the converted track waits for the copy the workstation is still writing, and keeps the download', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			await choose(page, 'EN');
+			const w = await stillWritten(page);
+			await page.goto(`/read/${converted}?t=4`);
+			await playingFrom(page);
+			await press(page);
+			// EN, Opus: its plain copy, which the route never holds.
+			expect(listsAsked(w.asked, converted)).toEqual(['1 copy']);
+			const at = await seekTo(page, 22);
+			expect(at - 22).toBeGreaterThanOrEqual(-0.25);
+			await pick(page, 'Japanese');
+			const picked = Date.now();
+			// The attach plays by itself: the page has had its press.
+			await expect.poll(async () => (await state(page)).paused).toBe(false);
+			await waitsForTheCopy(page, w, picked, ['1 copy', '0 aac']);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${w.held.refused} answers 503 over ${Date.now() - w.held.first} ms, the pick ${w.held.first - picked} ms before the first ask`
+			});
+			await leaves(page);
+		});
+
+		type Sample = { t: number; panel: string | null; landed: boolean };
+		test('BUFFERING stays up through a converted copy’s long wait, counting from its start', async ({
+			page
+		}) => {
+			test.setTimeout(180_000);
+			await choose(page, 'JA');
+			const w = await stillWritten(page);
+			// The panel's words and whether the element has landed (something to
+			// play where it is, no seek pending), every 100 ms, from the page's own
+			// clock, as browse-player-stall's sampler reads them. Landed, not past
+			// a second: the element plays from 22 s at the landing, and is past
+			// 22.5 s only half a second later, with the panel rightly gone.
+			await page.addInitScript(() => {
+				const s = window as unknown as { __panels: Sample[] };
+				s.__panels = [];
+				setInterval(() => {
+					const v = document.querySelector<HTMLVideoElement>('.player video');
+					s.__panels.push({
+						t: performance.now(),
+						panel: document.querySelector('.panel.buffer')?.textContent ?? null,
+						landed: !!v && v.readyState >= 3 && !v.seeking && v.currentTime >= 22
+					});
+				}, 100);
+			});
+			await page.goto(`/read/${converted}?t=4`);
+			await playingFrom(page);
+			await press(page);
+			await page.evaluate(() => {
+				document.querySelector<HTMLVideoElement>('.player video')!.currentTime = 22;
+			});
+			await expect
+				.poll(async () => (await state(page)).at, { timeout: 80_000, intervals: [500] })
+				.toBeGreaterThan(22.5);
+			// Two seconds past the landing, for the panel to go.
+			await page.waitForTimeout(2_000);
+			expect(w.held.refused).toBeGreaterThanOrEqual(5);
+			expect(w.fresh()).toEqual([]);
+			const samples = await page.evaluate(
+				() => (window as unknown as { __panels: Sample[] }).__panels
+			);
+			const seconds = (p: string | null) =>
+				p === null ? null : Number(/BUFFERING\s*(\d+)\s*S/.exec(p)?.[1] ?? NaN);
+			const shown = samples.findIndex((s) => s.panel !== null);
+			const landed = samples.findIndex((s, i) => i > shown && s.landed);
+			expect(shown, 'the panel never showed').toBeGreaterThanOrEqual(0);
+			expect(landed, 'no landing sampled').toBeGreaterThan(shown);
+			const wait = samples.slice(shown, landed);
+			// Every sample of the wait shows it, and its number never goes down.
+			const gaps = wait.filter((s) => s.panel === null).map((s) => Math.round(s.t - wait[0].t));
+			expect(gaps, 'ms into the wait the panel was gone').toEqual([]);
+			const counted = wait.map((s) => seconds(s.panel)!);
+			const drops = counted.flatMap((n, i) =>
+				i > 0 && n < counted[i - 1] ? [`${counted[i - 1]} → ${n} at ${i * 100} ms`] : []
+			);
+			expect(drops).toEqual([]);
+			// The whole wait in one count: 30 S by 40 s into it, well past one answer's 8 s.
+			const by40 = wait.filter((s) => s.t - wait[0].t <= 40_000).at(-1)!;
+			expect(seconds(by40.panel)).toBeGreaterThanOrEqual(30);
+			// And gone within two seconds of the landing.
+			const after = samples.filter((s) => s.t > samples[landed].t + 2_000);
+			expect(after.length).toBeGreaterThan(0);
+			expect(after.filter((s) => s.panel !== null)).toEqual([]);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `${w.held.refused} answers 503; the panel up ${Math.round(wait.at(-1)!.t - wait[0].t)} ms, last ${counted.at(-1)} S; its words: ${wait.at(-1)!.panel}`
+			});
+			await leaves(page);
+		});
+
 		test('a converted copy still being written is stopped when the player leaves', async ({
 			page
 		}) => {
@@ -1409,40 +1784,18 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					...['-f', 'lavfi', '-i', 'sine=frequency=660:duration=1200'],
 					...['-c:a', 'libopus', join(parts, 'long-en.webm')]
 				);
-				const site: Server = httpServer((req, res) => {
-					const p = join(parts, (req.url ?? '/').slice(1));
-					if (!/^\/[a-z0-9-]+\.(webm|mka|mkv)$/.test(req.url ?? '') || !existsSync(p))
-						return res.writeHead(404).end();
-					res.writeHead(200, { 'content-length': statSync(p).size });
-					createReadStream(p).pipe(res);
-				});
-				await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-				const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+				const site = await loopbackMux(parts);
 				try {
-					await new Promise<void>((ok, no) => {
-						const p = spawn(
-							'ffmpeg',
-							muxArgs({
-								video: `${from}/hevc-long.mkv`,
-								videoKind: 'file',
-								audio: [
-									{ url: `${from}/long-ac3.mka`, lang: 'Japanese' },
-									{ url: `${from}/long-en.webm`, lang: 'English' }
-								],
-								subtitles: [],
-								header: 'X-Made-Up: 1',
-								out: join(own, 'hevc.mkv'),
-								title: 'hevc.mkv',
-								hlsReader: []
-							}),
-							{ stdio: 'ignore' }
-						);
-						p.once('error', no);
-						p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux hevc: ${code}`))));
+					await site.mux(join(own, 'hevc.mkv'), {
+						video: 'hevc-long.mkv',
+						audio: [
+							{ file: 'long-ac3.mka', lang: 'Japanese' },
+							{ file: 'long-en.webm', lang: 'English' }
+						],
+						title: 'hevc.mkv'
 					});
 				} finally {
-					site.closeAllConnections();
-					await new Promise((ok) => site.close(ok));
+					await site.close();
 				}
 				const db = new Database(join(work, 'library.sqlite'));
 				try {
@@ -1820,37 +2173,15 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 					...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=600'],
 					...['-c:a', 'libopus', join(parts, 'ja-long.webm')]
 				);
-				const site: Server = httpServer((req, res) => {
-					const p = join(parts, (req.url ?? '/').slice(1));
-					if (!/^\/[a-z0-9-]+\.webm$/.test(req.url ?? '') || !existsSync(p))
-						return res.writeHead(404).end();
-					res.writeHead(200, { 'content-length': statSync(p).size });
-					createReadStream(p).pipe(res);
-				});
-				await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-				const from = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+				const site = await loopbackMux(parts);
 				try {
-					await new Promise<void>((ok, no) => {
-						const p = spawn(
-							'ffmpeg',
-							muxArgs({
-								video: `${from}/hd.webm`,
-								videoKind: 'file',
-								audio: [{ url: `${from}/ja-long.webm`, lang: 'Japanese' }],
-								subtitles: [],
-								header: 'X-Made-Up: 1',
-								out: join(own, 'hd.mkv'),
-								title: 'hd.mkv',
-								hlsReader: []
-							}),
-							{ stdio: 'ignore' }
-						);
-						p.once('error', no);
-						p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux hd: ${code}`))));
+					await site.mux(join(own, 'hd.mkv'), {
+						video: 'hd.webm',
+						audio: [{ file: 'ja-long.webm', lang: 'Japanese' }],
+						title: 'hd.mkv'
 					});
 				} finally {
-					site.closeAllConnections();
-					await new Promise((ok) => site.close(ok));
+					await site.close();
 				}
 				// The reader's own subtitle file beside it, as another player would
 				// find it: one line over the whole ten minutes.

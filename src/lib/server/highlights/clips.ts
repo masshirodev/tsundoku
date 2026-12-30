@@ -93,6 +93,7 @@ export type ClipJob = {
 type Job = ClipJob & {
 	subtitle: string | null;
 	audio: string | null;
+	audioAt: number | null;
 	height: number | null;
 	fresh: boolean;
 	child: ChildProcess | null;
@@ -329,11 +330,24 @@ function dispositions(langs: string[], showing: string | null): string[] {
 	return langs.flatMap((_, i) => [`-disposition:s:${i}`, i === at ? 'default' : '0']);
 }
 /**
- * `-disposition` so that the track heard at KEEP is the clip's default. With no
- * match the track at `otherwise` is, or the file's own say stands when that is -1.
+ * `-disposition` so that the track heard at KEEP is the clip's default. [place]
+ * is where it is among [langs], for a downloaded file whose two tracks share a
+ * language (ES and ES-2 are both `spa`): it wins where the tag there agrees
+ * with [heard], else (a file downloaded again in another order) the first
+ * track of that language does. With no match the track at `otherwise` is, or
+ * the file's own say stands when that is -1.
  */
-function audioDispositions(langs: string[], heard: string | null, otherwise: number): string[] {
-	const found = heard ? langs.findIndex((l) => sameLang(heard, l)) : -1;
+function audioDispositions(
+	langs: string[],
+	heard: string | null,
+	otherwise: number,
+	place: number | null = null
+): string[] {
+	const placed =
+		heard && place !== null && place >= 0 && place < langs.length && sameLang(heard, langs[place])
+			? place
+			: -1;
+	const found = placed >= 0 ? placed : heard ? langs.findIndex((l) => sameLang(heard, l)) : -1;
 	const at = found >= 0 ? found : otherwise;
 	return at < 0 ? [] : langs.flatMap((_, i) => [`-disposition:a:${i}`, i === at ? 'default' : '0']);
 }
@@ -1171,7 +1185,8 @@ async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>):
 				...tracks.flatMap((t, i) =>
 					t.cut && t.lang ? [`-metadata:s:s:${i}`, `language=${t.lang}`] : []
 				),
-				...audioDispositions(f.audio, job.audio, -1),
+				// The output's track i is the file's track i (`0:a?`), so its place holds.
+				...audioDispositions(f.audio, job.audio, -1, job.audioAt),
 				...dispositions(
 					tracks.map((t) => t.lang),
 					job.subtitle
@@ -1462,6 +1477,11 @@ export type KeepClip = {
 	subtitle?: string | null;
 	/** The track heard at KEEP, the clip's default; null when there's no choice of one. */
 	audio?: string | null;
+	/**
+	 * Its place among a downloaded file's audio tracks, which tells two of one
+	 * language apart; none from a stream, or from a page older than this.
+	 */
+	audioAt?: number | null;
 	height?: number | null;
 	/** TRY AGAIN asks the stream afresh, as the player does, and replaces the failure. */
 	fresh?: boolean;
@@ -1518,6 +1538,7 @@ export function keepClip(ask: KeepClip, reveal: boolean, db: Database.Database =
 		finishedAt: before !== null ? now : null,
 		subtitle: ask.subtitle ?? null,
 		audio: ask.audio ?? null,
+		audioAt: ask.audioAt ?? null,
 		height: ask.height ?? null,
 		fresh: ask.fresh ?? false,
 		child: null,

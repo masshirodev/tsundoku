@@ -129,7 +129,12 @@ export class ClipMarks {
 
 	async keep(
 		playhead: number,
-		tracks: { subtitle: string | null; audio: string | null; height: number | null },
+		tracks: {
+			subtitle: string | null;
+			audio: string | null;
+			audioAt: number | null;
+			height: number | null;
+		},
 		fresh = false
 	) {
 		const r = this.range(playhead);
@@ -147,7 +152,12 @@ export class ClipMarks {
 	/** TRY AGAIN: asks the stream afresh (?fresh=1 in the player's words, A8). */
 	async retry(
 		job: ClipJob,
-		tracks: { subtitle: string | null; audio: string | null; height: number | null }
+		tracks: {
+			subtitle: string | null;
+			audio: string | null;
+			audioAt: number | null;
+			height: number | null;
+		}
 	) {
 		this.dismiss(job.id);
 		await this.#post({ entry: this.#entry, from: job.from, to: job.to, ...tracks, fresh: true });

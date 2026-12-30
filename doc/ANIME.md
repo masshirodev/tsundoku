@@ -1093,7 +1093,13 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
   again. A seek that never lands (a dead server fires no `seeked`) has been
   running from the last input, and steps a full 15 s after it. A paused
   player runs no clock; PLAY with nothing to play fires `waiting`, which
-  starts one. `seconds` are whole: 15 is a full 15 s.
+  starts one. `seconds` are whole: 15 is a full 15 s. A track's copy the
+  workstation is still writing (its 503, and hls.js's ask after each)
+  restarts the count that decides, not the panel's: BUFFERING stays up
+  through the whole wait and counts from its start (`waitFrom` in
+  `VideoPlayer.svelte`), and its line names no move at 15 S while the wait
+  is a write, since none comes. Everything else that ends a count (a
+  landing, a pause, a seek, a switch) ends the panel's too.
 - **ANOTHER SOURCE →** comes before TRY AGAIN on every NO SERVER (never on
   SOURCES NOT ANSWERING, where the engine is down and every source would
   fail). When the same series has failed the same way on more than one
@@ -1177,8 +1183,16 @@ open list offline offering a downloaded file's own track alone) in
 `tests/browse-player-languages.e2e.ts` (and, on a preview of its own, a
 downloaded episode's two tracks: listed, switched at the same second and
 heard, the pick kept and the next episode started on its copy, a copy that
-fails, and offline the row offering the file's own track alone, unlit while
-a copy plays on and attaching nothing when pressed), at the TV's 420px panel
+fails, a converted copy the workstation is still writing waited for through
+its 503s with the download kept, on a seek while playing, a far open
+(`?t=22`, then PLAY) and a switch back to the converted track, BUFFERING
+sampled every 100 ms through that wait (up, and counting on, until the
+landing), a page booted offline whose file plays on, unmoved, when the
+connection comes back and the outbox's send reads its data again, a choice
+made elsewhere moving what plays at the same second when that data comes,
+and offline
+the row offering the file's own track alone, unlit while a copy plays on and
+attaching nothing when pressed), at the TV's 420px panel
 by D-pad in `tests/tv-player.e2e.ts`, and their codes in
 `tests/streams.spec.ts`. A host's reason, and CHOOSE by the keyboard, are in
 `tests/browse-player-host-refused.e2e.ts`, and by a remote in
@@ -1456,7 +1470,9 @@ pure parts in `src/lib/library/anime-files.ts`).
     address, its pieces named `<version>.aac.<n>.m4s`): the picture
     stream-copied as in the plain copy, so it is cut at the same key frames
     and the same playlist lengths (`tests/anime-repack-db.spec.ts` compares
-    both against ffmpeg's own), and that one track encoded to AAC by
+    both against ffmpeg's own, on VP9 whose picture starts with its sound
+    and on H.264 with B-frames whose picture starts after it), and that one
+    track encoded to AAC by
     ffmpeg's native `aac` encoder, at 64 kb/s a channel (128k for stereo or
     less, 384k for 5.1; `aacRate`). It is for a device that decodes the
     picture but not the sound (AC-3, E-AC-3, DTS, TrueHD), or a track no
@@ -1673,7 +1689,17 @@ pure parts in `src/lib/library/anime-files.ts`).
     whole before the copy starts, from the file's key frames (ffprobe over
     the video's packets, once per file version: 0.5 s for a 1 GB file here)
     and the cut ffmpeg's muxer makes, the first key frame at or past each
-    4 s (`cutsOf`). So a start or a seek anywhere names its piece at once,
+    4 s (`cutsOf`). The 4 s count from the file's start
+    (`format=start_time`), not the picture's, and ffmpeg's muxer counts
+    from there too: measured on H.264 with B-frames whose picture starts
+    0.523 s after its sound, with a key frame 4.273 s into the file (3.75 s
+    into the picture), ffmpeg cut there, as `cutsOf` does, where counting
+    from the picture's start would not have. ffmpeg's playlist times its
+    first piece from the picture's first frame (3.75 s), ours from the
+    file's start (4.273 s), because the copy holds the sound from there;
+    every other piece is the same. The pieces carry the file's own times
+    either way, so the first piece's listed length is all that differs. So
+    a start or a seek anywhere names its piece at once,
     and a piece ffmpeg has not reached yet is waited for, up to 8 s (inside
     hls.js's 10 s to a first byte; then a 503, which hls.js asks again). The
     init segment is answered once the first piece is whole: ffmpeg opens it
@@ -1736,7 +1762,9 @@ pure parts in `src/lib/library/anime-files.ts`).
   - **Every route asks the guard** (`seenEntryOr404`, then the episode row),
     pieces and the let-go included, and reads its parameters by fixed
     patterns before any path is made. In a tab and on THIS PHONE they are a 404 before anything
-    starts.
+    starts. `tests/hidden-routes-db.spec.ts` holds that the guard refuses
+    a hidden series first, before the episode's row is asked (the row
+    refuses one too, so a 404 alone could be either).
   - **In the player** (`whatPlays` in `src/lib/library/player.ts`): the
     file's own track plays from the file, any other from its copy through
     hls.js. A pick in the sheet attaches again at the same second, as a
@@ -1757,7 +1785,13 @@ pure parts in `src/lib/library/anime-files.ts`).
     not hold, the label names the copy's track and the row offers the
     file's own, unlit; a press on it attaches the file at the same second.
     Coming back, the row offers every track again, and the file's own track
-    plays on until a track is picked.
+    plays on until a track is picked. The page's data, read again as the
+    outbox sends what waited at the return, works the tracks out again, and
+    leaves a quality attached while the server was out of reach as it is
+    (`attachedOffline` in `VideoPlayer.svelte`); a pick here attaches. A
+    choice made elsewhere (another device, another tab) that arrives with
+    the data over a quality attached online moves what plays at the same
+    second; over one attached offline it waits for a pick here too.
   - **What this device decodes decides how the file plays** (`playsAs`,
     `deviceDecodes` in `src/lib/library/player.ts`; `whatPlays` is it
     without its verdict, so the attach, a track switch and the label ask one
@@ -1812,7 +1846,9 @@ pure parts in `src/lib/library/anime-files.ts`).
     hls.js's asking again, and is no stall: the stall clock starts again at
     each 503 and at each ask hls.js sends after it, so it runs only between
     them (8 s at most) and never drops the download while the workstation
-    writes ("Limits"); anything else counts once hls.js gives up. A
+    writes ("Limits"), while the BUFFERING panel stays up and counts from
+    the wait's start ("What counts as a stall"); anything else counts once
+    hls.js gives up. A
     converted copy that fails is left the same way, and the file plays as it
     can (silent, for a sound this device cannot decode): the copy is not
     asked again, by the start or a switch, until a track is picked by hand,
@@ -1885,10 +1921,14 @@ folder, a deleted file streaming again) and the download test in
 `tests/browse-anime.e2e.ts` (FIRST 4 on the series screen, the episode lane,
 the import, played from the file). A file's audio tracks and their copies
 are `tests/anime-repack-db.spec.ts`, with the real ffmpeg on files `muxArgs`
-makes: the listing, a copy holding the picture and its one track, the
-playlist against the one ffmpeg writes on uneven key frames, a piece waited
-for, one child for two asks, each way a child ends (judged by its pid) and
-its pieces go, and the guards.
+makes (its inputs served over loopback by `tests/helpers/loopback-mux.ts`,
+as are the episodes of `tests/browse-player-languages.e2e.ts`): the
+listing, a copy holding the picture and its one track, the playlist against
+the one ffmpeg writes on uneven key frames, a piece waited for, one child
+for two asks, each way a child ends (judged by its pid) and its pieces go,
+and the guards; `tests/hidden-routes-db.spec.ts` holds that the guard, not
+the episode's row, refuses a hidden series on the playlist, the let-go and
+a piece.
 
 ## In a tab and on THIS PHONE
 
@@ -2383,8 +2423,9 @@ the fixture clip).
   are passed from about minute 21 of a stereo track, minute 9.5 of a 5.1
   one, and minute 5.5 of a 7.1 one. The player waits for it, not counting
   the wait as a stall (`attach`: the clock starts again at each 503 and at
-  each ask after it), with the panel's BUFFERING showing, and keeps the
-  download. What bounds the wait is hls.js's own tries: six after the first
+  each ask after it), with the panel's BUFFERING showing throughout and
+  counting from the wait's start (about 54 S at the landing in the test
+  world's 50 s of 503s), and keeps the download. What bounds the wait is hls.js's own tries: six after the first
   ask, 1, 2, 4, 8, 8 and 8 s apart, each ask held 8 s by the server: 87.6 s
   measured, after which the error is final and the file plays at the same
   second as it is (silent, for a sound the device cannot decode). That is

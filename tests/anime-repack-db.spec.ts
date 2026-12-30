@@ -1,9 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import {
 	chmodSync,
-	createReadStream,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -14,10 +11,11 @@ import {
 	utimesSync,
 	writeFileSync
 } from 'node:fs';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isHttpError } from '@sveltejs/kit';
+import { loopbackMux, type LoopbackMux, type MuxTrack } from './helpers/loopback-mux';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
@@ -41,10 +39,10 @@ vi.mock('$lib/server/edition', async (real) => ({
  * always wins"): listed with the file's answer, and each track but the
  * first played from a copy the workstation makes when asked (repack.ts),
  * with the real ffmpeg on files a download's own arguments made (`muxArgs`,
- * its inputs served over loopback as a download's are). Every child is
- * judged by its pid, never a pattern: the owner's install runs its own.
+ * its inputs served over loopback as a download's are: `loopbackMux`, in
+ * tests/helpers/). Every child is judged by its pid, never a pattern: the
+ * owner's install runs its own.
  */
-const { muxArgs } = await import('$lib/library/anime-files');
 const { getDb } = await import('$lib/server/db');
 const { ensureNamedRoot } = await import('$lib/server/import/write');
 const streams = await import('$lib/server/anime/streams');
@@ -83,26 +81,10 @@ const picture = (name: string, keys?: string) =>
 		join(parts, name)
 	);
 
-let site: Server;
-let SITE = '';
+let site: LoopbackMux;
 /** An MKV as a download writes it: muxArgs' own arguments, its inputs over loopback. */
-async function mux(out: string, video: string, audio: { file: string; lang: string }[]) {
-	const args = muxArgs({
-		video: `${SITE}/${video}`,
-		videoKind: 'file',
-		audio: audio.map((a) => ({ url: `${SITE}/${a.file}`, lang: a.lang })),
-		subtitles: [],
-		header: 'X-Made-Up: 1',
-		out,
-		title: 'Made up',
-		hlsReader: []
-	});
-	await new Promise<void>((ok, no) => {
-		const p = spawn('ffmpeg', args, { stdio: 'ignore' });
-		p.once('error', no);
-		p.once('close', (code) => (code === 0 ? ok() : no(new Error(`mux of ${out}: ${code}`))));
-	});
-}
+const mux = (out: string, video: string, audio: MuxTrack[]) =>
+	site.mux(out, { video, audio, title: 'Made up' });
 
 const db = getDb();
 const root = ensureNamedRoot(db, 'Anime', join(library, 'Anime'), false);
@@ -156,6 +138,14 @@ const pgs = episode(shown, 'pgs.mkv');
 const offGrid = episode(shown, 'off-grid.mkv');
 /** The same at 12 fps, a key frame every 125 frames (10.417 s): an encoder's reorder delay doubles in time. */
 const offGrid12 = episode(shown, 'off-grid-12.mkv');
+/**
+ * H.264 with B-frames and two AAC tracks, made as one MPEG-TS whose picture
+ * starts 0.5 s after its sound (0.523 s, with the AAC encoder's priming), and
+ * muxed as a download muxes one input. One key frame is forced at 4.273 s on
+ * the file's clock, which is 3.75 s on the picture's: whether a piece is cut
+ * there says which of the two ffmpeg counts its 4 s from.
+ */
+const late = episode(shown, 'late.mkv');
 
 /** The box the PGS track draws, and the spot read in it: green, opaque. */
 const BOX = { x: 40, y: 160, w: 240, h: 40 };
@@ -268,22 +258,27 @@ beforeAll(async () => {
 	tone('es-stereo.webm', 990, 2);
 	track('ac3.mka', 330, 'ac3');
 	track('wide.mka', 550, 'flac', 8);
-	site = createServer((req, res) => {
-		const p = join(parts, (req.url ?? '/').slice(1));
-		if (!/^\/[a-z0-9-]+\.(webm|mka)$/.test(req.url ?? '') || !existsSync(p))
-			return res.writeHead(404).end();
-		const type = p.endsWith('.mka') ? 'audio/x-matroska' : 'video/webm';
-		res.writeHead(200, { 'content-type': type, 'content-length': statSync(p).size });
-		createReadStream(p).pipe(res);
-	});
-	await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
-	SITE = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+	site = await loopbackMux(parts);
 	const ja = { file: 'ja.webm', lang: 'Japanese' };
 	const en = { file: 'en.webm', lang: 'English' };
 	await mux(join(show, 'two.mkv'), 'video.webm', [ja, en]);
 	await mux(join(show, 'one.mkv'), 'video.webm', [ja]);
 	await mux(join(show, 'none.mkv'), 'video.webm', []);
 	await mux(join(show, 'uneven.mkv'), 'uneven.webm', [ja, en]);
+	// One input, so the picture's offset is kept: two inputs each start at their own 0.
+	ffmpeg(
+		...['-itsoffset', '0.5', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24:duration=24'],
+		...['-f', 'lavfi', '-i', 'sine=frequency=440:duration=24.5'],
+		...['-f', 'lavfi', '-i', 'sine=frequency=660:duration=24.5'],
+		...['-map', '0:v', '-map', '1:a', '-map', '2:a', '-pix_fmt', 'yuv420p'],
+		// Not ultrafast, which makes no B-frames.
+		...['-c:v', 'libx264', '-preset', 'veryfast', '-bf', '2', '-g', '1000', '-sc_threshold', '0'],
+		...['-force_key_frames', '4.25,9.1,13.3,17.9,21.2'],
+		...['-c:a', 'aac', '-b:a', '64k'],
+		...['-metadata:s:a:0', 'language=jpn', '-metadata:s:a:1', 'language=eng'],
+		...['-f', 'mpegts', join(parts, 'late.ts')]
+	);
+	await mux(join(show, 'late.mkv'), 'late.ts', []);
 	// Two Spanish tracks, told apart by their place alone (the second is stereo).
 	await mux(join(show, 'three.mkv'), 'video.webm', [
 		ja,
@@ -416,8 +411,7 @@ afterEach(async () => {
 
 afterAll(async () => {
 	await repack.stopRepacks();
-	site.closeAllConnections();
-	await new Promise((ok) => site.close(ok));
+	await site?.close();
 	rmSync(work, { recursive: true, force: true });
 });
 
@@ -475,6 +469,39 @@ function piecesOf(playlist: string): string[] {
 }
 const lengthsOf = (playlist: string) =>
 	[...playlist.matchAll(/#EXTINF:([\d.]+),/g)].map((m) => Number(m[1]));
+
+/**
+ * [late]'s file as it was made, read: B-frames, and the picture's start less
+ * the file's (`format=start_time`, the origin `cutsOf` counts from).
+ */
+function lateFile() {
+	const j = JSON.parse(
+		execFileSync('ffprobe', [
+			...['-v', 'error', '-select_streams', 'v:0'],
+			...['-show_entries', 'stream=start_time,has_b_frames:format=start_time'],
+			...['-of', 'json', join(show, 'late.mkv')]
+		]).toString()
+	) as { streams: { start_time: string; has_b_frames: number }[]; format: { start_time: string } };
+	expect(j.streams[0].has_b_frames).toBeGreaterThan(0);
+	const offset = Number(j.streams[0].start_time) - Number(j.format.start_time);
+	expect(offset).toBeCloseTo(0.523, 3);
+	return { offset };
+}
+/**
+ * Our playlist against ffmpeg's on [late] (doc/ANIME.md, "The copy"): the same
+ * cuts. ffmpeg counts its 4 s from the file's start, as `cutsOf` does (it cut
+ * at the key frame 4.273 s into the file, 3.75 s into the picture), and times
+ * its first piece from the picture's first frame, so its first EXTINF is ours
+ * less the picture's [offset]. Every other but the last is equal; the last
+ * ends a frame or so short of the picture with B-frames (measured: 52 ms).
+ */
+function sameCuts(a: number[], b: number[], offset: number) {
+	expect(a.slice(0, -1)).toEqual([4.273, 4.875, 4.209, 4.583, 3.292]);
+	expect(a).toHaveLength(b.length);
+	expect(b[0]).toBeCloseTo(a[0] - offset, 3);
+	expect(a.slice(1, -1)).toEqual(b.slice(1, -1));
+	expect(Math.abs(a.at(-1)! - b.at(-1)!)).toBeLessThan(0.1);
+}
 
 /** Gone, by its pid: `kill(pid, 0)` throws ESRCH once nothing has that pid. */
 function alive(pid: number): boolean {
@@ -760,6 +787,14 @@ describe('a track’s copy', () => {
 		expect(lengthsOf(ours).slice(0, -1)).toEqual(lengthsOf(theirs).slice(0, -1));
 		expect(lengthsOf(ours)).toHaveLength(8);
 	});
+
+	it('lists the pieces ffmpeg cuts on H.264 with B-frames whose picture starts after its sound', async () => {
+		const { offset } = lateFile();
+		const ours = await (await ask(late, '1')).text();
+		await done(late, 1);
+		const theirs = readFileSync(join(copyOf(late, 1)!.dir, 'ffmpeg.m3u8'), 'utf8');
+		sameCuts(lengthsOf(ours), lengthsOf(theirs), offset);
+	}, 30_000);
 });
 
 describe('a copy whose sound is converted', () => {
@@ -796,6 +831,14 @@ describe('a copy whose sound is converted', () => {
 		expect(a.slice(0, -1)).toEqual(b.slice(0, -1));
 		expect(Math.abs(a.at(-1)! - b.at(-1)!)).toBeLessThan(0.05);
 		expect(readdirSync(dir).filter((n) => n.endsWith('.m4s'))).toHaveLength(a.length);
+	}, 40_000);
+
+	it('lists the pieces ffmpeg cuts on H.264 with B-frames whose picture starts after its sound', async () => {
+		const { offset } = lateFile();
+		const ours = await (await askAac(late, '1')).text();
+		await done(late, 1, 'aac');
+		const theirs = readFileSync(join(copyOf(late, 1, 'aac')!.dir, 'ffmpeg.m3u8'), 'utf8');
+		sameCuts(lengthsOf(ours), lengthsOf(theirs), offset);
 	}, 40_000);
 
 	it('is a copy of its own: the plain and the converted one never answer for each other', async () => {
