@@ -1414,7 +1414,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   device's copy, and keeps a press answered while its load was out; in the
   strip, the page menu on the next chapter's page says a page kept there
   before is kept, and one pressed there is kept, with OPEN, and a read of
-  that chapter's list answered after its own load does not undo it; and an
+  that chapter's list answered after its own load does not undo it, nor, after
+  two crossings, a first read of it still out when a press there was answered;
+  and a press there whose answer is still out as the strip crosses into its
+  chapter is still kept once that chapter's load lands; and an
   open `/highlights` whose chip or step back was answered before a send's
   row was made shows the row once that navigation lands, and the same for a
   clip made while that chip or step back is on its way (the clips poll stood
