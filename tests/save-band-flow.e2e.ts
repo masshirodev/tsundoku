@@ -1,5 +1,5 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,24 +11,30 @@ import { E2E_TOKEN } from '../playwright.config';
 import { withAppBridge } from './app-bridge-stub';
 import { backup } from './helpers/mihon-fixture';
 import { animationsDone } from './helpers/settled';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * A failed save's band stack covers nothing outside the library either
  * (doc/WAITING.md, "The stack covers nothing: sheets sit above it"): with a
  * band up, the series screen's bulk bar and the room under its list, its page
  * menu, and /highlights' open item, EXPORT and SAVE CLIP's sheet each sit on
- * the stack, and each one's last control is pressed as a finger presses it.
- * A control that writes or starts work is pressed with `trial`, which runs
- * Playwright's hit-target check (the band taking the pointer fails it) and
- * does nothing.
+ * the stack, and each one's last control is pressed as a finger presses it;
+ * so do the footers pinned at the foot of /words, /duplicates,
+ * /duplicates/many, /settings/save, ON THIS PHONE, the import preview and
+ * /links, in its candidates and in THE SAME WORK FOR THESE?, with a FAV's
+ * band carried in from the library. A control that writes or starts work is
+ * pressed with `trial`, which runs Playwright's hit-target check (the band
+ * taking the pointer fails it) and does nothing.
  *
  * /highlights needs highlights, and the shared seed has none, so this file
  * seeds the seed into a database of its own, adds a quote and a clip, and
  * serves the same build on a port the OS gives it (highlights-flow's
- * arrangement); it writes nothing to the shared database. It runs once, in
- * tablet-portrait (a `*-flow.e2e.ts`), with a phone's width and the desktop's
- * two panes as describes of their own.
+ * arrangement); it writes nothing to the shared database, and nothing to its
+ * own. /links' THE SAME WORK FOR THESE? comes only after a Ranobe LINK, which
+ * writes, and needs a token and candidates, so its case has a world of its
+ * own (`siblingsWorld`). It runs once, in tablet-portrait (a
+ * `*-flow.e2e.ts`), with a phone's width and the desktop's two panes as
+ * describes of their own.
  */
 test.describe.configure({ timeout: 60_000 });
 
@@ -808,6 +814,133 @@ async function footerOnStack(page: Page, footer: Locator, long: boolean) {
 	return last;
 }
 
+/** A world of `siblingsWorld`'s: its address and the first volume's id, filled in by its hook. */
+type SiblingsWorld = { base: string; first: number };
+let siblingsWorlds = 0;
+
+/**
+ * A describe's own world for /links' THE SAME WORK FOR THESE?, which the
+ * file's world cannot reach: it needs a Ranobe token and a novel with Ranobe
+ * candidates, and a novel with candidates leads the shared queue ("Ranobe
+ * first", `src/routes/links/+page.server.ts`), which would move the
+ * candidates cases off the item they read. LINK writes a link, too. So a
+ * fresh seed, three made-up volumes of one work (the first with two
+ * candidates, the other two waiting: its siblings), and a preview of the same
+ * build with a dummy token and Ranobe and AniList off, as ranobe-flow's world
+ * has, on a port the OS gives. `ownWorld` takes neither an environment nor a
+ * seed of its own, so this is its shape with both. Each call makes its own
+ * world, named by the call, and the budget is `ownWorld`'s, for its reasons
+ * (`tests/helpers/own-world.ts`).
+ */
+function siblingsWorld(): SiblingsWorld {
+	const name = `save-band-siblings-${++siblingsWorlds}`;
+	const world: SiblingsWorld = { base: '', first: 0 };
+	let work = '';
+	let worldServer: ChildProcess | null = null;
+
+	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
+	test.use({ baseURL: async ({}, use) => use(world.base) });
+
+	test.beforeAll(async () => {
+		test.setTimeout(90_000);
+		const port = await new Promise<number>((resolve, reject) => {
+			const probe = createServer();
+			probe.once('error', reject);
+			probe.listen(0, '127.0.0.1', () => {
+				const { port } = probe.address() as AddressInfo;
+				probe.close(() => resolve(port));
+			});
+		});
+		world.base = `http://localhost:${port}`;
+		work = mkdtempSync(join(tmpdir(), `tsundoku-e2e-world-${name}-`));
+		mkdirSync(join(work, 'library'));
+		const env = {
+			...process.env,
+			DATABASE_PATH: join(work, 'library.sqlite'),
+			TSUNDOKU_HOME: join(work, 'home'),
+			LIBRARY_ROOT: join(work, 'library')
+		};
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...env, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		const db = new Database(env.DATABASE_PATH);
+		try {
+			const root = (
+				db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number }
+			).id;
+			const now = Date.now();
+			const volume = (n: number) => {
+				const title = `Saltmarsh Cartographer, Vol. ${n}`;
+				const id = Number(
+					db
+						.prepare(
+							`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at) VALUES (?, ?, 'novel', 'epub', 200, ?, ?)`
+						)
+						.run(root, title, now, now).lastInsertRowid
+				);
+				for (let i = 1; i <= 3; i++)
+					db.prepare(
+						`INSERT INTO entries (series_id, position, label, added_at, file) VALUES (?, ?, ?, ?, ?)`
+					).run(id, i, `Chapter ${i}`, now, `${title}.epub`);
+				return id;
+			};
+			world.first = volume(2);
+			volume(3);
+			volume(5);
+			const found = ['w9900001', 'w9900002'];
+			db.prepare(
+				`INSERT INTO ranobe_searches (series_id, query, searched_at, found) VALUES (?, ?, ?, ?)`
+			).run(world.first, 'Saltmarsh Cartographer', now, found.length);
+			found.forEach((w, rank) =>
+				db
+					.prepare(
+						`INSERT INTO ranobe_candidates (series_id, work, rank, data) VALUES (?, ?, ?, ?)`
+					)
+					.run(
+						world.first,
+						w,
+						rank,
+						JSON.stringify({
+							work: w,
+							kind: 'light_novel',
+							title: rank ? 'Saltmarsh Cartographer: Ledger Tales' : 'Saltmarsh Cartographer',
+							matched: 'Saltmarsh Cartographer',
+							status: 'ongoing',
+							years: '2019–',
+							units: { volume: 6 },
+							cover: { url: `/nowhere/${w}.jpg`, sensitive: false }
+						})
+					)
+			);
+		} finally {
+			db.close();
+		}
+		// Assigned inside `start`, so `afterAll` reaches it even while the poll waits.
+		await startPreview(
+			() =>
+				(worldServer = spawnPreview(port, {
+					...env,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					RANOBE_TOKEN: 'rb_e2e_not_a_token',
+					TSUNDOKU_RANOBE: 'off',
+					TSUNDOKU_ANILIST: 'off'
+				})),
+			world.base,
+			`the ${name} world’s preview`
+		);
+	});
+
+	test.afterAll(async () => {
+		await stopPreview(worldServer);
+		worldServer = null;
+		if (work) rmSync(work, { recursive: true, force: true });
+		work = '';
+	});
+
+	return world;
+}
+
 /** From the library, with a FAV's band up, to `path` by a plain link. */
 async function carryTo(page: Page, path: string, at: RegExp) {
 	await raiseFav(page);
@@ -935,6 +1068,35 @@ function footerCases() {
 		await clearOfStack(page, lastControl(tools));
 		await lastControl(tools).click({ trial: true, timeout: 5_000 });
 		await lowerBand(page);
+	});
+
+	test.describe('/links, after a LINK that has siblings', () => {
+		const world = siblingsWorld();
+
+		test('THE SAME WORK FOR THESE?: its actions sit on the band, and the siblings clear them', async ({
+			page
+		}) => {
+			await carryTo(
+				page,
+				`/links?series=${world.first}&service=ranobe`,
+				/\/links\?series=\d+&service=ranobe$/
+			);
+			// LINK writes, in this describe's own world.
+			await page.locator('.cand').first().click();
+			await page.getByRole('button', { name: 'LINK A' }).click();
+			await expect(page.locator('.sibq')).toHaveText('THE SAME WORK FOR THESE?');
+			await expect(page.locator('.sib')).toHaveCount(2);
+			// Still one band: the LINK was not refused (/links draws a refusal as an alert too).
+			await expect(band(page)).toHaveCount(1);
+			// The block above the actions is the siblings' panel.
+			await expect(
+				page.locator('.review > .actions').locator('xpath=preceding-sibling::*[1]')
+			).toHaveClass(/\bsibs\b/);
+			const last = await footerOnStack(page, page.locator('.review > .actions'), false);
+			// With nothing ticked, the last action is dimmed: the hit test is its press.
+			await expect(last).toHaveText('TAP THE ONES THAT ARE');
+			await lowerBand(page);
+		});
 	});
 }
 

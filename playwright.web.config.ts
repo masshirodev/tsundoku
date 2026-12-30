@@ -57,6 +57,9 @@ const cloudEnv = Object.entries(CLOUD_TEST_ENV)
 export default defineConfig({
 	testDir: 'web/tests',
 	testMatch: '**/*.e2e.ts',
+	// The development fetcher, built for every run: the specs that load it
+	// failed at once in a worktree that had never built it.
+	globalSetup: './web/tests/global-setup.ts',
 	// Each test is its own browser context, so its own OPFS and service
 	// worker: they can run side by side.
 	fullyParallel: true,

@@ -160,10 +160,15 @@ export async function fetcherBrowser(
 	close: () => Promise<void>;
 }> {
 	// Without the build, the browser starts with no fetcher and the test waits a
-	// minute for an answer that cannot come: say what is missing instead.
+	// minute for an answer that cannot come: say what is missing instead. The
+	// suite's global setup builds it for every run (web/tests/global-setup.ts),
+	// so this is met only by a run that skipped that setup.
 	const build = browserName === 'firefox' ? FETCHER_FIREFOX : FETCHER;
 	if (!existsSync(join(build, 'manifest.json')))
-		throw new Error(`No fetcher build in ${build}: run \`yarn run build:fetcher --dev\` first.`);
+		throw new Error(
+			`No fetcher build in ${build}: the web suite's global setup (web/tests/global-setup.ts) ` +
+				'builds it, or run `yarn run build:fetcher --dev` first.'
+		);
 	const profile = mkdtempSync(join(process.cwd(), 'test-results', `${name}-profile-`));
 	const common = { headless: true, baseURL, viewport: { width: 1440, height: 900 } };
 	// Chromium puts a persistent profile's lock, a unix socket, in a folder it

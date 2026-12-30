@@ -125,6 +125,16 @@ async function streamReady(page: import('@playwright/test').Page): Promise<void>
 const bar = (page: import('@playwright/test').Page) => page.locator('.bottom .cells > :visible');
 
 /**
+ * A panel once it has slid in. `.rise` moves it in on `translate`, and its box
+ * read mid-slide is the slide's: at 26 of the slide's 240 ms its 420 px read as
+ * 419.99993896484375 or 420.00006103515625, the last bit of a float (doc/TESTING.md,
+ * "Measure a screen only once it has come to rest"). `toBeVisible` passes as
+ * soon as it is drawn.
+ */
+const slidIn = (panel: import('@playwright/test').Locator) =>
+	panel.evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)));
+
+/**
  * The fixture clip claiming ten minutes: at 8 s a 60 s jump and a 10 s
  * one both reach the same end, so the minute's landing could not be told from
  * the fine step's. The WebM's `Duration` (ID 0x4489, size 0x88, a double in
@@ -296,6 +306,7 @@ test.describe('a second quality in the videos', () => {
 
 		const panel = page.getByRole('dialog', { name: 'Playback settings' });
 		await expect(panel).toBeVisible();
+		await slidIn(panel);
 		expect((await panel.boundingBox())!.width).toBe(420);
 		// It opens on its first row, not on its ✕ (TV-Focus, "A PANEL"), on the
 		// quality in use: here the first, the one this server plays from.
@@ -510,6 +521,10 @@ test('the DIM range keeps ← → and lets ↑ leave it on a TV', async ({ page 
 
 	const dim = panel.getByRole('slider', { name: 'Dim' });
 	const at = () => dim.inputValue();
+	// The panel's scope focuses its start row (the quality in use) a frame after
+	// it opens: a frame that lands after DIM's focus takes it back, and the
+	// arrows go to the quality row. Once the start row has it, nothing moves it.
+	await expect(panel.locator('[data-focus-start]')).toBeFocused();
 	await dim.focus();
 	expect(await at()).toBe('0');
 	// A native range with no attribute keeps the arrows along its axis:
@@ -1164,6 +1179,7 @@ test.describe('many languages', () => {
 		await page.keyboard.press('Enter');
 		const panel = page.getByRole('dialog', { name: 'Playback settings' });
 		await expect(panel).toBeVisible();
+		await slidIn(panel);
 		expect((await panel.boundingBox())!.width).toBe(420);
 
 		// AUDIO: all eleven, wrapped, none over another, each at least a tap.
