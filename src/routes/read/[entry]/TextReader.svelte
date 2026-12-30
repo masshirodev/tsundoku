@@ -2526,6 +2526,11 @@
 		// Its POST is still out: that POST's own end is what decides what's left to do.
 		let trip: Sent | undefined;
 		if (q.id < 0 && inFlight.has(q.id)) {
+			// That POST can make its row before it answers, and a list read in the
+			// meantime (the chapter opened again) names that row by an id this page
+			// does not have yet: its words are left undrawn, as a waiting quote's are,
+			// until the DELETE fails or UNDO puts them back (`putBack`).
+			takenBackHere.set(spanOf(q), q);
 			deletedInFlight.add(q.id);
 			trip = await inFlight.get(q.id);
 			deletedInFlight.delete(q.id);

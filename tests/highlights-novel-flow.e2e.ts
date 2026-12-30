@@ -3319,6 +3319,53 @@ test('a press made while the opened chapter is re-read is drawn once, and its DE
 	await expect(page.locator('.mk')).toHaveCount(0);
 });
 
+/**
+ * The other order of the case above: the press, sent online, is deleted while
+ * its POST is out, and only then does the opened chapter's re-read land, with
+ * the row that POST has made. The temp is gone from the page, so nothing
+ * stands over its words to say that row is this press's; its words, taken back
+ * at the DELETE, are what keep the row undrawn (`takenBackHere`), and the
+ * POST's end then takes the row back.
+ */
+test('a press deleted while its POST is out is not drawn again by the opened chapter’s re-read, and its row goes', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const held = await holdReReadAndPress(page);
+	await openWithReReadHeld(page, id);
+	await expect.poll(held.gets).toBeGreaterThanOrEqual(1);
+	const w = await word(page, 2);
+	await longPress(page, w.x, w.y);
+	await bar(page).getByRole('button', { name: 'HIGHLIGHT' }).click();
+	await expect.poll(held.made, { timeout: 10_000 }).toBe(true);
+	await expect(page.locator('.mk')).toHaveText(w.word);
+	await page.evaluate(() => ((window as unknown as { stayed?: boolean }).stayed = true));
+	// Deleted while its POST is out: undrawn at once.
+	await page.locator('.mk').first().click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	expect(quotesOf(id)).toHaveLength(1);
+	// The re-read lands with the row that POST made, before that POST's answer.
+	// Nothing new is drawn, so there is no repaint to wait for: the answer is
+	// waited for, and then two frames.
+	const reRead = page.waitForResponse((r) => /\/api\/highlights\/quotes\?entry=/.test(r.url()));
+	held.release();
+	await reRead;
+	await page.evaluate(
+		() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
+	);
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// The POST's end: the DELETE goes to the row, and nothing is drawn.
+	held.answer();
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect.poll(() => held.deletes.length, { timeout: 10_000 }).toBe(1);
+	await expect.poll(() => quotesOf(id).length).toBe(0);
+	await expect(page.locator('.mk')).toHaveCount(0);
+	// Not by a reload: the page is the one the DELETE was pressed on.
+	expect(await page.evaluate(() => (window as unknown as { stayed?: boolean }).stayed)).toBe(true);
+});
+
 test('a waiting quote whose row the opened chapter’s re-read brings: its open sheet stays, and a note saved there is saved', async ({
 	page
 }) => {

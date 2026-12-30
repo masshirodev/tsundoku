@@ -509,13 +509,16 @@ NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's
   leaves that row alone). `made` covers the press's own repeat too: a press
   whose first POST made the row and lost its answer waits on the device as the
   same press, its id in the body, and the queue's repeat is told the row is its
-  own, so a DELETE pressed while that repeat is out still sets it aside. Nor is that row drawn again on the page that
-  deleted the quote: the opened chapter's re-read (`redrawNewer`) can answer
-  between the queue's POST and the DELETE its end sends, naming the row by an
-  id the page never had. So the reader keeps the words of each waiting quote
-  it took back (`takenBackHere`), and a re-read leaves a row over exactly those
-  words undrawn, until UNDO puts them back, a press covers them, or the
-  chapter opens again. The cost: a row over the same words that this page did
+  own, so a DELETE pressed while that repeat is out still sets it aside. Nor
+  is that row drawn again on the page that deleted the quote: the opened
+  chapter's re-read (`redrawNewer`) can answer between the POST and the DELETE
+  its end sends, naming the row by an id the page never had, the queue's POST
+  of a waiting quote and the reader's own of a press alike. So the reader keeps
+  the words of each quote it took back (`takenBackHere`): a waiting one's at
+  its take-back, and a press's whose POST is out at its DELETE, before that
+  POST answers. A re-read leaves a row over exactly those words undrawn, until
+  the DELETE fails or UNDO puts them back, a press covers them, or the chapter
+  opens again. The cost: a row over the same words that this page did
   not make (another device's, or one that stood there already, which `landed`
   leaves standing) stays undrawn until then too.
 
@@ -1378,7 +1381,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   ends, Japanese; a press whose POST made its row and lost its answer, deleted
   while the queue sends it again with the same id, which leaves no row; a
   waiting quote deleted as its send lands, which the
-  chapter's re-read does not draw again and UNDO puts back; a note saved
+  chapter's re-read does not draw again and UNDO puts back; a press deleted
+  while its POST is out, which the re-read answering before that POST does
+  not draw again, and whose row then goes; a note saved
   on a waiting quote whose send lands while the save reaches the device,
   which goes to the row the re-read drew (its device opening held); and a
   join deleted while its POST is out over a quote another tab sends: refused
