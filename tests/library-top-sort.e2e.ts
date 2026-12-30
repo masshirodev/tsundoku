@@ -156,16 +156,26 @@ test.describe('a sort that takes past 1 s', () => {
 		page
 	}) => {
 		await page.goto('/?shelf=all&sort=added');
-		// The data for the pick held 2.5 s: the outline goes up at 1 s.
+		// The data for the pick held until the case has read the outline, not
+		// on a timer the reads can lose under load: the outline goes up at 1 s,
+		// and the release comes once LOADING has been seen, so after it.
+		let release = () => {};
+		const held = new Promise<void>((r) => (release = r));
 		await page.route('**/__data.json?*sort=title*', async (route) => {
-			await new Promise((r) => setTimeout(r, 2500));
+			await held;
 			await route.continue().catch(() => undefined);
 		});
+		const focused = () =>
+			page.evaluate(() => (document.activeElement as HTMLElement | null)?.textContent?.trim());
 		await cell(page).focus();
 		await page.keyboard.press('Enter');
 		await expect(menu(page)).toBeVisible();
+		// The open list takes focus a frame after it is drawn (`focusScope`):
+		// an arrow before that is lost, and Enter would pick another sort.
+		await expect.poll(focused).toBe('RECENTLY ADDED');
 		await page.keyboard.press('ArrowDown');
 		await page.keyboard.press('ArrowDown');
+		await expect.poll(focused).toBe('TITLE');
 		// Every frame from the pick on: is LOADING drawn, and where is focus.
 		await page.evaluate(() => {
 			const w = window as unknown as { seen: { loading: boolean; on: string }[] };
@@ -198,6 +208,7 @@ test.describe('a sort that takes past 1 s', () => {
 		});
 		expect(fit.edge).toBeGreaterThanOrEqual(0);
 		expect(fit.gap).toBeGreaterThanOrEqual(0);
+		release();
 		await expect(page).toHaveURL(/sort=title/);
 		await expect(page.locator('.sort')).not.toHaveAttribute('aria-busy', 'true');
 		await expect(cell(page)).toHaveAccessibleName('Sort, TITLE');
