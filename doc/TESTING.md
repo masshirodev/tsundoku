@@ -665,13 +665,15 @@ launch with "Executable doesn't exist".
 not Playwright's shared `~/.cache/ms-playwright`. Any other repository's
 `playwright install` removes from the shared folder every browser no install
 of its own still names, so once every e2e run here
-failed at launch until the browsers were installed again. Both configs
-(`playwright.config.ts`, `playwright.web.config.ts`) set
-`PLAYWRIGHT_BROWSERS_PATH` to that folder, and `yarn run test:e2e:install`
-installs into it; the three name the same path. A fresh checkout runs
-`yarn run test:e2e:install` once; a bare `npx playwright install` installs to
-the shared folder, where the suite does not look, and the configs warn when
-the folder is missing. Two rules keep it out of the way:
+failed at launch until the browsers were installed again. Every Playwright
+config here (`playwright.config.ts`, `playwright.web.config.ts`,
+`fetcher/playwright.config.ts`, `site/playwright.config.ts` and
+`site/captures.config.ts`, so `yarn run test:fetcher`, `site:test` and
+`site:captures` too) sets `PLAYWRIGHT_BROWSERS_PATH` to that folder, and
+`yarn run test:e2e:install` installs into it; the six name the same path. A
+fresh checkout runs `yarn run test:e2e:install` once; a bare `npx playwright
+install` installs to the shared folder, where the suite does not look, and the
+configs warn when the folder is missing. Two rules keep it out of the way:
 
 - A `PLAYWRIGHT_BROWSERS_PATH` already in the environment wins, in the configs
   and the script alike. A worktree that may not write outside itself installs
@@ -682,9 +684,8 @@ the folder is missing. Two rules keep it out of the way:
 The runner reads the variable before a config sets it, which is harmless: the
 runner launches no browser. Every worker, and every browser a spec launches
 itself (`tv-pair-origins`, `settings-devices`, the web suite's
-`fetcherBrowser`), starts after the config has run, and finds the folder.
-`fetcher/playwright.config.ts` and `site/`'s configs (`yarn run test:fetcher`,
-`site:test`, `site:captures`) do not set it yet, and use the shared folder.
+`fetcherBrowser`, the Chromium of `fetcher/test/browsers.e2e.ts`, whose Firefox
+is the system's), starts after the config has run, and finds the folder.
 
 `playwright.config.ts` builds the app, seeds a fresh database in the run's own
 temporary folder (never the development one; "One folder per run", above), and

@@ -1,7 +1,24 @@
 import { defineConfig } from '@playwright/test';
 import { existsSync, mkdirSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// The browsers' folder of this repository's own, as in playwright.config.ts
+// (doc/TESTING.md, "E2E specs"): the same path, set the same way.
+if (!process.env.PLAYWRIGHT_BROWSERS_PATH && !process.env.CI) {
+	process.env.PLAYWRIGHT_BROWSERS_PATH = join(homedir(), '.cache', 'tsundoku', 'ms-playwright');
+}
+// Said once, by the runner: each worker loads this file again.
+if (
+	process.env.PLAYWRIGHT_BROWSERS_PATH &&
+	!process.env.TEST_WORKER_INDEX &&
+	!existsSync(process.env.PLAYWRIGHT_BROWSERS_PATH)
+) {
+	console.warn(
+		`No browsers at ${process.env.PLAYWRIGHT_BROWSERS_PATH}: run \`yarn run test:e2e:install\`, ` +
+			'not a bare `npx playwright install`, which installs to the shared folder.'
+	);
+}
 
 /**
  * `yarn run site:captures` (doc/WEBSITE.md, "Captures"): the app built and
