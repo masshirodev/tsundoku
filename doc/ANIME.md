@@ -1470,7 +1470,9 @@ pure parts in `src/lib/library/anime-files.ts`).
     address, its pieces named `<version>.aac.<n>.m4s`): the picture
     stream-copied as in the plain copy, so it is cut at the same key frames
     and the same playlist lengths (`tests/anime-repack-db.spec.ts` compares
-    both against ffmpeg's own), and that one track encoded to AAC by
+    both against ffmpeg's own, on VP9 whose picture starts with its sound
+    and on H.264 with B-frames whose picture starts after it), and that one
+    track encoded to AAC by
     ffmpeg's native `aac` encoder, at 64 kb/s a channel (128k for stereo or
     less, 384k for 5.1; `aacRate`). It is for a device that decodes the
     picture but not the sound (AC-3, E-AC-3, DTS, TrueHD), or a track no
@@ -1687,7 +1689,17 @@ pure parts in `src/lib/library/anime-files.ts`).
     whole before the copy starts, from the file's key frames (ffprobe over
     the video's packets, once per file version: 0.5 s for a 1 GB file here)
     and the cut ffmpeg's muxer makes, the first key frame at or past each
-    4 s (`cutsOf`). So a start or a seek anywhere names its piece at once,
+    4 s (`cutsOf`). The 4 s count from the file's start
+    (`format=start_time`), not the picture's, and ffmpeg's muxer counts
+    from there too: measured on H.264 with B-frames whose picture starts
+    0.523 s after its sound, with a key frame 4.273 s into the file (3.75 s
+    into the picture), ffmpeg cut there, as `cutsOf` does, where counting
+    from the picture's start would not have. ffmpeg's playlist times its
+    first piece from the picture's first frame (3.75 s), ours from the
+    file's start (4.273 s), because the copy holds the sound from there;
+    every other piece is the same. The pieces carry the file's own times
+    either way, so the first piece's listed length is all that differs. So
+    a start or a seek anywhere names its piece at once,
     and a piece ffmpeg has not reached yet is waited for, up to 8 s (inside
     hls.js's 10 s to a first byte; then a 503, which hls.js asks again). The
     init segment is answered once the first piece is whole: ffmpeg opens it
