@@ -273,6 +273,26 @@ describe('a file that is not a backup it reads', () => {
 			'NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
 		);
 	});
+
+	it('a backup none of whose series reads names them, as MIHON’s, instead of an empty library', async () => {
+		// A chapter whose bytes are cut off: a URL claiming 5 bytes, holding 1. The title still reads.
+		const broken = gz(
+			encode([
+				[
+					1,
+					[
+						[3, 'Broken Reel'],
+						[16, new Uint8Array([0x0a, 0x05, 0x41])]
+					]
+				]
+			])
+		);
+		const r = await refused(broken, 'broken-reel.tachibk');
+		expect(r.reason).toBe(
+			'NOTHING TO BRING IN · MIHON BACKUP · 1 SERIES IN IT DOESN’T READ AS MIHON’S: Broken Reel'
+		);
+		expect(b.importRow(r.id!)).toMatchObject({ state: 'refused', app: 'mihon', stored: '' });
+	});
 });
 
 describe('the preview, and IMPORT', () => {

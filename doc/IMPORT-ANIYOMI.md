@@ -50,7 +50,9 @@ backup with no anime in it at all carries none of them, reads as Mihon's, and
 its row, job and log say MIHON: that is what its manga are, and nothing in the
 file says otherwise. An Aniyomi file with anime and no manga is not refused as
 empty; with nothing in either library it is NOTHING TO BRING IN · ANIYOMI
-BACKUP.
+BACKUP. A file whose manga and anime all fail to decode is refused naming
+them, as SERIES (a damaged record can't say which it was), not as an empty
+library ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "Damaged series").
 
 ## What becomes what
 

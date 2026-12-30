@@ -140,24 +140,29 @@ edition, so other requests run while it is read. What may arrive meanwhile:
 Nothing is written while a file is read. `readBackupFile`
 (`src/lib/server/import/backup.ts`) answers, in this order:
 
-| The file                             | The reason                                                                      |
-| ------------------------------------ | ------------------------------------------------------------------------------- |
-| empty                                | AN EMPTY FILE                                                                   |
-| a zip (`PK`)                         | LNReader's: [`IMPORT-LNREADER.md`](IMPORT-LNREADER.md), "Reading the zip"       |
-| not gzipped                          | NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS                                   |
-| gzip that does not end               | A .tachibk THAT ISN'T WHOLE (CUT OFF IN THE COPY)                               |
-| gzip that unpacks past 1000 MB       | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD                           |
-| gzip whose contents are not protobuf | ITS CONTENTS DON'T READ AS A BACKUP                                             |
-| Aniyomi's (see below), holding none  | NO LIBRARY IN IT: NOT AN ANIYOMI BACKUP                                         |
-| Aniyomi's, nothing in its library    | NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED |
-| an Aniyomi backup                    | its preview                                                                     |
-| no manga and no categories           | NO LIBRARY IN IT: NOT A MIHON BACKUP                                            |
-| nothing in the app's library         | NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED   |
-| a Mihon backup                       | its preview                                                                     |
+| The file                             | The reason                                                                            |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| empty                                | AN EMPTY FILE                                                                         |
+| a zip (`PK`)                         | LNReader's: [`IMPORT-LNREADER.md`](IMPORT-LNREADER.md), "Reading the zip"             |
+| not gzipped                          | NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS                                         |
+| gzip that does not end               | A .tachibk THAT ISN'T WHOLE (CUT OFF IN THE COPY)                                     |
+| gzip that unpacks past 1000 MB       | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD                                 |
+| gzip whose contents are not protobuf | ITS CONTENTS DON'T READ AS A BACKUP                                                   |
+| Aniyomi's (see below), holding none  | NO LIBRARY IN IT: NOT AN ANIYOMI BACKUP                                               |
+| Aniyomi's, nothing in its library    | NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED       |
+| Aniyomi's, none of its series reads  | NOTHING TO BRING IN · ANIYOMI BACKUP · N SERIES IN IT DON'T READ AS ANIYOMI'S: titles |
+| an Aniyomi backup                    | its preview                                                                           |
+| no manga and no categories           | NO LIBRARY IN IT: NOT A MIHON BACKUP                                                  |
+| nothing in the app's library         | NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED         |
+| none of its series reads             | NOTHING TO BRING IN · MIHON BACKUP · N SERIES IN IT DON'T READ AS MIHON'S: titles     |
+| a Mihon backup                       | its preview                                                                           |
 
 The server's sentence for every refusal but NOTHING TO BRING IN starts with the file's
 name in capitals and ends NOTHING CHANGED (`NOTES.ZIP · A ZIP WITH NO LNREADER NOVEL IN IT · NOTHING CHANGED`); NOTHING TO BRING IN is a backup
-with an empty library, said as such. The refused row on the pick screen
+none of whose library can come in, said as such (`nothingToBringIn`,
+`backup-preview.ts`, one sentence for all three apps): an empty library, with
+how many series were only browsed, or a file whose series didn't read, named
+("Damaged series", below). The refused row on the pick screen
 (`refusalLines`, `backup-preview.ts`) draws two lines, a heading (NOT A BACKUP
 TSUNDOKU READS, TOO LARGE TO BE A BACKUP, THE FILE DID NOT ARRIVE, or NOTHING
 TO BRING IN) and then that sentence, with a 3px ink rule, as a failed row is
@@ -202,6 +207,20 @@ empty-library checks count both lists.
 bytes don't decode is refused by its title (or as untitled when even that is
 unreadable), and the rest come in. The preview's 04 — LEFT OUT and the
 result's 02 list them, REFUSED.
+
+**When nothing else in the file can come in, the refusal names them**
+instead of calling the library empty: `NOTHING TO BRING IN · MIHON BACKUP · 2
+SERIES IN IT DON'T READ AS MIHON'S: A Title · UNTITLED` (NOVELS for
+LNReader's), with `N ONLY BROWSED` before it when the file had any. A record
+that didn't decode can't say whether it was in the library or only browsed, so
+they are counted as in the file. It names the first five (`REFUSAL_TITLES`)
+and counts the rest (`AND 412 MORE`): a field a real backup renamed fails
+every series in it, and the refusal is one sentence, drawn under the pick
+screen's heading and the log's WHY. That renamed field is the likeliest sign
+that a format the importer was written from notes has changed, and this
+sentence is what shows it. The sentence stays English, as every refusal the
+server stores does: it is kept in the row and drawn again later, for whoever
+looks.
 
 ## The preview
 

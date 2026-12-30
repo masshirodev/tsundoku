@@ -62,13 +62,14 @@ everywhere (`dropUpload`). In a tab a member is inflated by `web/zlib.js`.
 What it answers (each sentence starts with the file's name and ends NOTHING
 CHANGED, but NOTHING TO BRING IN):
 
-| The zip                                                        | The answer                                                                       |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| its directory doesn't read (cut short, ZIP64)                  | A ZIP THAT DOESN'T READ (app `''`)                                               |
-| no novel member and no `Version.json`: a CBZ, an EPUB, another | A ZIP WITH NO LNREADER NOVEL IN IT (app `''`)                                    |
-| the members it reads claim more than `MAX_RAW_BYTES` together  | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD (app `lnreader`)           |
-| nothing in LNReader's library                                  | NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED |
-| an LNReader backup                                             | its preview                                                                      |
+| The zip                                                        | The answer                                                                              |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| its directory doesn't read (cut short, ZIP64)                  | A ZIP THAT DOESN'T READ (app `''`)                                                      |
+| no novel member and no `Version.json`: a CBZ, an EPUB, another | A ZIP WITH NO LNREADER NOVEL IN IT (app `''`)                                           |
+| the members it reads claim more than `MAX_RAW_BYTES` together  | IT UNPACKS TO MORE THAN THE 1000 MB A BACKUP MAY HOLD (app `lnreader`)                  |
+| nothing in LNReader's library                                  | NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · N ONLY BROWSED        |
+| none of its novels reads                                       | NOTHING TO BRING IN · LNREADER BACKUP · N NOVELS IN IT DON'T READ AS LNREADER'S: titles |
+| an LNReader backup                                             | its preview                                                                             |
 
 **A zip that isn't LNReader's is no app's** (`''`), so its log entry says A
 FILE · NOT READ: nothing in it says which app it would have been.
@@ -83,8 +84,12 @@ less than it inflates to stops at its claim (`readMember`).
 **Each member is foreign input.** Each novel is parsed on its own: one that
 isn't JSON, isn't an object, or has no `path` or `pluginId` is refused by its
 `name` (untitled when it has none) and the rest come in; one whose bytes
-don't inflate is refused untitled. A `Category.json` that doesn't read leaves
-the novels uncategorised.
+don't inflate is refused untitled. When no novel in the library reads, the
+refusal names those that didn't, as every app's does
+([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "Damaged series"): a field a real
+LNReader backup renamed (`plugin_id` for `pluginId`) fails every novel, and
+the sentence says so instead of calling the library empty. A `Category.json`
+that doesn't read leaves the novels uncategorised.
 
 **MADE** comes from the file's name, as any backup's (`madeAtOf`): a
 `YYYY-MM-DD_HH-MM` in it, or none.

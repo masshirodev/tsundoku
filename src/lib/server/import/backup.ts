@@ -19,6 +19,7 @@ import {
 import {
 	backupLabelOf,
 	mihonRead,
+	nothingToBringIn,
 	previewBackup,
 	type BackupApp,
 	type BackupPreview,
@@ -319,11 +320,12 @@ async function readLnZip(
 	}
 	const { backup, damaged } = readLnBackup(texts);
 	const { library, browsed } = lnreaderLibrary(backup);
+	// The members that didn't read are named, not taken for an empty library.
 	if (library === 0)
 		return {
 			ok: false,
 			app: 'lnreader',
-			reason: `NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+			reason: nothingToBringIn('lnreader', { browsed, damaged: [...damaged, ...unread] })
 		};
 	return { ok: true, app: 'lnreader', backup, damaged: [...damaged, ...unread] };
 }
@@ -387,11 +389,12 @@ export async function readBackupFile(
 		)
 			return notOne('NO LIBRARY IN IT: NOT AN ANIYOMI BACKUP');
 		const { library, browsed } = aniyomiLibrary(b);
+		// Its damaged series let it past the check above, and are named here.
 		if (library === 0)
 			return {
 				ok: false,
 				app: 'aniyomi',
-				reason: `NOTHING TO BRING IN · ANIYOMI BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
+				reason: nothingToBringIn('aniyomi', { browsed, damaged: ani.damaged })
 			};
 		return { ok: true, app: 'aniyomi', backup: b, damaged: ani.damaged };
 	}
@@ -401,11 +404,8 @@ export async function readBackupFile(
 	const library = backup.manga.filter((m) => m.favorite && m.source !== '0').length;
 	if (library === 0) {
 		const browsed = backup.manga.filter((m) => !m.favorite).length;
-		return {
-			ok: false,
-			app: 'mihon',
-			reason: `NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · ${browsed} ONLY BROWSED`
-		};
+		// Its damaged series let it past the check above, and are named here.
+		return { ok: false, app: 'mihon', reason: nothingToBringIn('mihon', { browsed, damaged }) };
 	}
 	return { ok: true, app: 'mihon', backup, damaged };
 }

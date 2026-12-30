@@ -222,6 +222,32 @@ describe('an Aniyomi backup', () => {
 		});
 	});
 
+	it('one whose only anime doesn’t read names it, as ANIYOMI’s, instead of an empty library', async () => {
+		// An episode whose bytes are cut off: a URL claiming 5 bytes, holding 1. The title still reads.
+		const broken = gz(
+			encode([
+				[
+					3,
+					[
+						[3, 'Broken Reel'],
+						[16, new Uint8Array([0x0a, 0x05, 0x41])]
+					]
+				]
+			])
+		);
+		const r = await upload(broken, 'broken-reel.tachibk');
+		expect(r).toEqual({
+			state: 'refused',
+			id: expect.any(Number),
+			reason:
+				'NOTHING TO BRING IN · ANIYOMI BACKUP · 1 SERIES IN IT DOESN’T READ AS ANIYOMI’S: Broken Reel'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({
+			state: 'refused',
+			app: 'aniyomi'
+		});
+	});
+
 	it('IMPORT lands each anime where ADD would, as its kind, and its manga in Mihon’s root', async () => {
 		expect(await b.startBackupImport(first)).toEqual({ started: true });
 		await b.settled();
@@ -570,6 +596,74 @@ describe('an LNReader backup', () => {
 			ok: false,
 			app: 'lnreader',
 			reason: 'NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · 1 ONLY BROWSED'
+		});
+	});
+
+	it('one none of whose novels reads names them, as LNREADER’s, instead of an empty library', async () => {
+		// A renamed field, the likeliest change in a real file: `plugin_id`, not `pluginId`.
+		const renamed = (id: number, name: string) => ({
+			name: `NovelAndChapters/${id}.json`,
+			data: JSON.stringify({
+				id,
+				path: `novel/${id}`,
+				plugin_id: 'madeup.novels',
+				name,
+				inLibrary: true,
+				chapters: [lnChapter(`novel/${id}/1`, 1, true)]
+			}),
+			deflate: true
+		});
+		const bytes = new Uint8Array(
+			zip([
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				renamed(61, 'The Harbour Clockmaker'),
+				renamed(62, 'Salt and Lanterns'),
+				{ name: 'NovelAndChapters/63.json', data: '{ cut' }
+			])
+		);
+		const r = await upload(bytes, 'lnreader_backup_2026-12-20_10-00.zip');
+		expect(r).toEqual({
+			state: 'refused',
+			id: expect.any(Number),
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 3 NOVELS IN IT DON’T READ AS LNREADER’S: The Harbour Clockmaker · Salt and Lanterns · UNTITLED'
+		});
+		expect(b.importRow(r.state === 'refused' ? r.id! : -1)).toMatchObject({
+			state: 'refused',
+			app: 'lnreader',
+			stored: ''
+		});
+	});
+
+	it('a novel whose bytes don’t inflate is named untitled there too, beside what was only browsed', async () => {
+		const name = 'NovelAndChapters/71.json';
+		const bytes = new Uint8Array(
+			zip([
+				{
+					name,
+					data: JSON.stringify({ id: 71, path: 'n/71', pluginId: 'madeup.novels' }),
+					deflate: true
+				},
+				{ name: 'Version.json', data: '{"version":"2.0.0"}' },
+				{
+					name: 'NovelAndChapters/72.json',
+					data: JSON.stringify({
+						id: 72,
+						path: 'n/72',
+						pluginId: 'madeup.novels',
+						name: 'Browsed',
+						inLibrary: false
+					})
+				}
+			])
+		);
+		// The first member's deflate stream, from its first byte: a block of type 3, which no inflater takes.
+		bytes[30 + name.length] = 0xff;
+		expect(await b.readBackupFile(bytes, 'torn.zip')).toEqual({
+			ok: false,
+			app: 'lnreader',
+			reason:
+				'NOTHING TO BRING IN · LNREADER BACKUP · 1 ONLY BROWSED · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: UNTITLED'
 		});
 	});
 

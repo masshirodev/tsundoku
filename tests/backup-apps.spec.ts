@@ -9,7 +9,14 @@ import {
 	readAniyomiLenient,
 	secondsOf
 } from '$lib/import/aniyomi-backup';
-import { mihonRead, previewBackup, type LibraryFacts } from '$lib/import/backup-preview';
+import {
+	mihonRead,
+	nothingToBringIn,
+	previewBackup,
+	REFUSAL_TITLES,
+	refusalLines,
+	type LibraryFacts
+} from '$lib/import/backup-preview';
 import {
 	lnMemberOf,
 	lnreaderRead,
@@ -666,5 +673,59 @@ describe('an LNReader backup', () => {
 			}
 		]);
 		expect(p.leftOut).toEqual({ browsed: 1, local: 1, damaged: [], unkeyed: ['Odd Plugin Tale'] });
+	});
+});
+
+describe('a backup nothing of whose library can come in', () => {
+	it('with nothing damaged, is an empty library, as before', () => {
+		expect(nothingToBringIn('mihon', { browsed: 2, damaged: [] })).toBe(
+			'NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · 2 ONLY BROWSED'
+		);
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: [] })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · 0 ONLY BROWSED'
+		);
+	});
+
+	it('names what didn’t read, untitled as UNTITLED, and keeps the browsed count it had', () => {
+		expect(nothingToBringIn('aniyomi', { browsed: 3, damaged: ['Broken Reel', ''] })).toBe(
+			'NOTHING TO BRING IN · ANIYOMI BACKUP · 3 ONLY BROWSED · 2 SERIES IN IT DON’T READ AS ANIYOMI’S: Broken Reel · UNTITLED'
+		);
+		expect(nothingToBringIn('mihon', { browsed: 0, damaged: [''] })).toBe(
+			'NOTHING TO BRING IN · MIHON BACKUP · 1 SERIES IN IT DOESN’T READ AS MIHON’S: UNTITLED'
+		);
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: ['Salt and Lanterns'] })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: Salt and Lanterns'
+		);
+	});
+
+	it('names the first few, and counts the rest', () => {
+		expect(REFUSAL_TITLES).toBe(5);
+		const titles = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: titles.slice(0, 5) })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 5 NOVELS IN IT DON’T READ AS LNREADER’S: One · Two · Three · Four · Five'
+		);
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: titles })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 6 NOVELS IN IT DON’T READ AS LNREADER’S: One · Two · Three · Four · Five · AND 1 MORE'
+		);
+	});
+
+	it('is drawn as NOTHING TO BRING IN, then the rest of the sentence', () => {
+		for (const reason of [
+			nothingToBringIn('mihon', { browsed: 1, damaged: [] }),
+			nothingToBringIn('aniyomi', { browsed: 0, damaged: ['Broken Reel'] }),
+			nothingToBringIn('lnreader', { browsed: 2, damaged: ['', 'Salt and Lanterns'] })
+		])
+			expect(refusalLines(reason)).toEqual({
+				a: 'NOTHING TO BRING IN',
+				b: reason.slice('NOTHING TO BRING IN · '.length)
+			});
+		expect(
+			refusalLines(
+				'NOTHING TO BRING IN · LNREADER BACKUP · 2 ONLY BROWSED · 2 NOVELS IN IT DON’T READ AS LNREADER’S: UNTITLED · Salt and Lanterns'
+			)
+		).toEqual({
+			a: 'NOTHING TO BRING IN',
+			b: 'LNREADER BACKUP · 2 ONLY BROWSED · 2 NOVELS IN IT DON’T READ AS LNREADER’S: UNTITLED · Salt and Lanterns'
+		});
 	});
 });
