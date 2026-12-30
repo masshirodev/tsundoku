@@ -25,7 +25,7 @@ export function refusedWords(
 			return {
 				a: m.refused_neither(),
 				b: b(size(file.bytes)),
-				c: m.refused_neither_do({ file: '.tsundoku', backup: '.tachibk' })
+				c: m.refused_neither_do({ file: '.tsundoku', backup: '.tachibk', zip: '.zip' })
 			};
 		// The file is written as it is made, so how much there was isn't in it.
 		case 'cut-short':

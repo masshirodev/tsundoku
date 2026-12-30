@@ -9,9 +9,17 @@ import {
 	readAniyomiLenient,
 	secondsOf
 } from '$lib/import/aniyomi-backup';
-import { mihonRead, previewBackup, type LibraryFacts } from '$lib/import/backup-preview';
+import {
+	mihonRead,
+	nothingToBringIn,
+	previewBackup,
+	REFUSAL_TITLES,
+	refusalLines,
+	type LibraryFacts
+} from '$lib/import/backup-preview';
 import {
 	lnMemberOf,
+	lnreaderLibrary,
 	lnreaderRead,
 	lnTimeOf,
 	planLnNovel,
@@ -338,6 +346,29 @@ describe('an Aniyomi backup', () => {
 		]);
 	});
 
+	it('counts a film in no unit, with others or alone, since a film has none', () => {
+		const { backup: b, damaged } = readAniyomiLenient(aniyomiFile());
+		const read = aniyomiRead(b, damaged, NOW);
+		// As `plannedOf` gives it for a source set to serve films: its two of four seen.
+		const film = (s: (typeof read.series)[number]) => ({ ...s, kind: 'movie' as const });
+		const p = previewBackup(
+			{ ...read, series: read.series.map((s) => (s.originKey === LANTERN ? film(s) : s)) },
+			facts()
+		);
+		expect(p.kinds.find((k) => k.kind === 'movie')).toEqual({ kind: 'movie', series: 1 });
+		expect(p.withReading).toBe(2);
+		expect(p.units.map((u) => [u.unit.long, u.unit.done, u.read, u.of])).toEqual([
+			['CHAPTER', 'READ', 1, 8],
+			['EPISODE', 'WATCHED', 0, 1]
+		]);
+		const alone = previewBackup(
+			{ ...read, series: read.series.filter((s) => s.originKey === LANTERN).map(film) },
+			facts()
+		);
+		expect(alone).toMatchObject({ series: 1, withReading: 1, units: [] });
+		expect(alone.rows).toMatchObject([{ kind: 'movie', read: 2, chapters: 4 }]);
+	});
+
 	it('previews as one file: both kinds, chapters read and episodes watched, an anime source missing on its tab', () => {
 		const { backup: b, damaged } = readAniyomiLenient(aniyomiFile());
 		const p = previewBackup(aniyomiRead(b, damaged, NOW), facts());
@@ -634,6 +665,16 @@ describe('an LNReader backup', () => {
 		expect(read.sourcesNamed.map((s) => s.id)).toEqual(['ln:madeup.novels', 'ln:madeup_two']);
 	});
 
+	it('counts in its library only the novels a key can carry, as IMPORT plans them, and names the rest', () => {
+		const { backup: b } = readLnBackup(lnMembers());
+		expect(lnreaderLibrary(b)).toEqual({ library: 2, browsed: 1, unkeyed: ['Odd Plugin Tale'] });
+		const odd = readLnBackup(
+			lnMembers([{ id: 21, path: 'novel/1', pluginId: 'bad id!', name: 'Novel 1', chapters: [] }])
+		).backup;
+		expect(lnreaderLibrary(odd)).toEqual({ library: 0, browsed: 0, unkeyed: ['Novel 1'] });
+		expect(lnreaderRead(odd, [], new Map(), NOW).series).toEqual([]);
+	});
+
 	it('previews its novels, missing plugins on EXTENSIONS’ novels tab, INSTALL by `ln:<id>`', () => {
 		const { backup: b, damaged } = readLnBackup(lnMembers());
 		const p = previewBackup(
@@ -666,5 +707,74 @@ describe('an LNReader backup', () => {
 			}
 		]);
 		expect(p.leftOut).toEqual({ browsed: 1, local: 1, damaged: [], unkeyed: ['Odd Plugin Tale'] });
+	});
+});
+
+describe('a backup nothing of whose library can come in', () => {
+	it('with nothing damaged, is an empty library, as before', () => {
+		expect(nothingToBringIn('mihon', { browsed: 2, damaged: [] })).toBe(
+			'NOTHING TO BRING IN · MIHON BACKUP · 0 SERIES IN ITS LIBRARY · 2 ONLY BROWSED'
+		);
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: [] })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 0 SERIES IN ITS LIBRARY · 0 ONLY BROWSED'
+		);
+	});
+
+	it('names what didn’t read, untitled as UNTITLED, and keeps the browsed count it had', () => {
+		expect(nothingToBringIn('aniyomi', { browsed: 3, damaged: ['Broken Reel', ''] })).toBe(
+			'NOTHING TO BRING IN · ANIYOMI BACKUP · 3 ONLY BROWSED · 2 SERIES IN IT DON’T READ AS ANIYOMI’S: Broken Reel · UNTITLED'
+		);
+		expect(nothingToBringIn('mihon', { browsed: 0, damaged: [''] })).toBe(
+			'NOTHING TO BRING IN · MIHON BACKUP · 1 SERIES IN IT DOESN’T READ AS MIHON’S: UNTITLED'
+		);
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: ['Salt and Lanterns'] })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: Salt and Lanterns'
+		);
+	});
+
+	it('names the first few, and counts the rest', () => {
+		expect(REFUSAL_TITLES).toBe(5);
+		const titles = ['One', 'Two', 'Three', 'Four', 'Five', 'Six'];
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: titles.slice(0, 5) })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 5 NOVELS IN IT DON’T READ AS LNREADER’S: One · Two · Three · Four · Five'
+		);
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: titles })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 6 NOVELS IN IT DON’T READ AS LNREADER’S: One · Two · Three · Four · Five · AND 1 MORE'
+		);
+	});
+
+	it('names an LNReader library’s novels no key can carry, and why, beside what didn’t read', () => {
+		expect(nothingToBringIn('lnreader', { browsed: 0, damaged: [], unkeyed: ['Novel 1'] })).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 NOVEL FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1'
+		);
+		expect(
+			nothingToBringIn('lnreader', {
+				browsed: 1,
+				damaged: ['Salt and Lanterns'],
+				unkeyed: ['Novel 1', '']
+			})
+		).toBe(
+			'NOTHING TO BRING IN · LNREADER BACKUP · 1 ONLY BROWSED · 2 NOVELS FROM A PLUGIN WHOSE ID NO SERIES CAN CARRY: Novel 1 · UNTITLED · 1 NOVEL IN IT DOESN’T READ AS LNREADER’S: Salt and Lanterns'
+		);
+	});
+
+	it('is drawn as NOTHING TO BRING IN, then the rest of the sentence', () => {
+		for (const reason of [
+			nothingToBringIn('mihon', { browsed: 1, damaged: [] }),
+			nothingToBringIn('aniyomi', { browsed: 0, damaged: ['Broken Reel'] }),
+			nothingToBringIn('lnreader', { browsed: 2, damaged: ['', 'Salt and Lanterns'] })
+		])
+			expect(refusalLines(reason)).toEqual({
+				a: 'NOTHING TO BRING IN',
+				b: reason.slice('NOTHING TO BRING IN · '.length)
+			});
+		expect(
+			refusalLines(
+				'NOTHING TO BRING IN · LNREADER BACKUP · 2 ONLY BROWSED · 2 NOVELS IN IT DON’T READ AS LNREADER’S: UNTITLED · Salt and Lanterns'
+			)
+		).toEqual({
+			a: 'NOTHING TO BRING IN',
+			b: 'LNREADER BACKUP · 2 ONLY BROWSED · 2 NOVELS IN IT DON’T READ AS LNREADER’S: UNTITLED · Salt and Lanterns'
+		});
 	});
 });

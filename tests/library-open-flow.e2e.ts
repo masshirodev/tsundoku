@@ -398,7 +398,7 @@ test.describe('into an empty library', () => {
 			},
 			'NOT A LIBRARY FILE OR A BACKUP TSUNDOKU READS',
 			'NOTES.PDF',
-			'IT READS A .tsundoku FILE SAVED BY TSUNDOKU, AND MIHON’S .tachibk'
+			'IT READS A .tsundoku FILE SAVED BY TSUNDOKU, MIHON’S OR ANIYOMI’S .tachibk, AND LNREADER’S .zip'
 		);
 		await refused(
 			{ ...whole, buffer: whole.buffer.subarray(0, Math.floor(whole.buffer.length / 2)) },

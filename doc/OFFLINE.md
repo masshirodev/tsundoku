@@ -96,63 +96,85 @@ The screens count markers, so an entry cut off half-way (offline mid-copy, the
 page closed) is never counted as cached, and the next open finishes it. A
 chapter kept for the first time gets its reader copies only after its pages,
 just before the marker: the service worker serves a kept reader page whenever
-the workstation can't be reached, so a copy written before a pass that was
-then cut off would open a reader whose pages fail instead of the offline
-fallback, and a copy with no marker is one no drop names and the budget never
-counts. Since those copies are the pass's last asks, a first keep is marked only
-once it has kept both: one whose reader asks go unanswered (the workstation gone
-after the last page, or a 5xx), meet reveal turned on since the pass began (the
-page comes `no-store`, below), or are refused (a copy `readerCopy` will not
-keep, below: a redirect, the load's own 404 or its error) is not marked either.
+the workstation can't be reached, so a copy written before a pass that was then
+cut off would open a reader whose pages fail instead of the offline fallback,
+and a copy with no marker is one no drop names and the budget never counts.
+Since those copies are the pass's last asks, a first keep is marked only once it
+has kept both: one whose reader asks go unanswered (the workstation gone after
+the last page, or a 5xx), meet reveal turned on since the pass began (the page
+comes `no-store`, below), or are refused (a copy `readerCopy` will not keep,
+below: a redirect, the load's own 404 or its error) is not marked either.
 Whatever copy it put goes, the pass fails, and such a chapter is not listed or
 counted; SELECT's ↓ CACHE, which runs the same pass, leaves its row without ↓. A
-cut or reveal leaves the rest of what the pass put, its OCR text and its pages,
-which open nothing offline (the worker serves the text only to a reader, and a
-page only when that page of that chapter is asked for): the next pass asks for
-the chapter whole again and, finishing, keeps them, and the hide sweep lets them
-go by the entry's id. A refusal leaves nothing of the entry: its pages, manifest
-and OCR text go too, by the names the pass put them under, since a refusal may
-not change and nothing unmarked is counted, listed, or reached by the budget, a
-drop or REMOVE CACHE. One that does not change costs that much on every pass: a
-folded book's own entry, open while another edition is the one it opens in,
-redirects there for good, so its pages are fetched and let go each time it is
-opened and it is never marked (a shadowed chapter is never asked: `keepFor`
-chooses among the series' entries, which leave those out). The marker is read
-again before anything goes: another tab runs passes of its own, and one that
-kept the chapter whole meanwhile keeps what its marker stands for. Read again
-once a refusal's pages have gone, a marker written meanwhile goes too, with its
-copies: it would name pages no longer there, which a kept chapter never asks for
-again, and the next pass keeps the chapter whole. A put that fails after the
-copies (storage full at the data or the marker) takes them back off too. An
-entry that already has a marker is the other way round: at the same version it
-keeps its pages, but **its OCR text and the reader's page and data are fetched
-again on every pass**, before the version check: the pages keep their version,
-while what the reader is given changes with a release (migration 83 turned
-`ocr: { japanese }` into `ocr: { pack }`) and OCR reads a chapter after it is
-kept. The marker is read again after that refresh: another keep pass (one per
-chapter opened, none waiting for another) may have let the chapter go while
-its copies were asked for, and what the refresh put after the drop would be
-copies with no marker. Then those copies go and the chapter is kept as a first
-keep, whole. Only a chapter the pass read no marker for (kept for the first
-time, or let go during the refresh) has its copies taken off when a put fails:
-a pass that fails before it reads the marker (an OCR text whose body breaks
-off, storage full at the text, a manifest that is not JSON) leaves a kept
-chapter's copies as they were. A copy is replaced only by this chapter's own reader
-(`readerCopy` in `src/lib/cache/buckets/base.ts`), so a failed pass never costs the
-device what it had: the page must be `ok` and not redirected (`fetch`
-follows a sign-in, or the load sending a folded book or a shadowed chapter on,
-to another page's 200), and `__data.json`, for which SvelteKit answers a
-redirect as a 200 `{ type: 'redirect' }` that is not followed and a load's
-error as a 200 whose node says `{ type: 'error' }`, must be `{ type: 'data' }`
-with no error node. Nor is either kept when the page was rendered while reveal
-is on: the hook marks it `no-store` then, and only the page can tell, since
-SvelteKit marks every `__data.json` `private, no-store` itself. **That one check passes every reader copy the
-device keeps**: a chapter's, a novel's (`cacheBook`) and an episode's
-(`cacheEpisode`). Signed out, the manifest asked first answers 401 and the
-pass stops before either. Every API answer (a chapter's manifest, page images
-and text; an episode's file, its subtitles and the answer naming them) is
-kept only `ok` and not redirected (`apiCopy`): `/api/` answers a 401 signed
-out, never a redirect.
+cut or reveal leaves the rest of what the pass put: one cut at a page leaves its
+OCR text and the pages before the cut, and no manifest, which is put after the
+last page; one cut at its reader asks, or met by reveal, leaves its OCR text,
+every page and the manifest (`/api/entries/<id>/pages`). None of it opens the
+chapter offline, which has no reader copy (the worker serves the text only to a
+reader, a page only when that page of that chapter is asked for, and the
+manifest network-first, so the kept one only when the workstation does not
+answer: the image reader asks for it to show the next chapter's first pages or
+lay that chapter on its strip, with no network only for a chapter with a marker,
+so with a network and the workstation asleep the strip can still draw such a
+chapter's pages): the next pass asks for the chapter whole again and, finishing,
+keeps them, and the hide sweep lets them go by the entry's id. A refusal leaves
+nothing of the entry: its pages, manifest and OCR text go too, by the names the
+pass put them under, since a refusal may not change and nothing unmarked is
+counted, listed, or reached by the budget, a drop or REMOVE CACHE. One that does
+not change costs that much on every pass: a folded book's own entry, open while
+another edition is the one it opens in, redirects there for good, so its pages
+are fetched and let go each time it is opened and it is never marked (a shadowed
+chapter is never asked: `keepFor` chooses among the series' entries, which leave
+those out). One chapter's pass runs in one tab at a time, by a Web Lock named
+for the entry (`tsundoku-keep-<id>`) and held through the whole pass, its
+failure included: another tab's pass of the chapter meanwhile answers false at
+once and asks nothing, as a second one in the same tab does. A browser with no
+Web Locks (one that has Cache Storage but is older than them: both need a secure
+context) runs two tabs' passes side by side, and for it the marker is read again
+before anything goes: a chapter another tab's pass finished meanwhile keeps what
+its marker stands for. That narrows the race to one read without closing it: a
+drop that reads no marker just after the other tab put its copies, and before it
+put its marker, takes those copies, and that tab then marks a chapter that opens
+the fallback offline. Read again once a refusal's pages have gone, a marker
+another tab wrote meanwhile goes too, with its copies: it would name pages no
+longer there, which a kept chapter never asks for again, and the next pass keeps
+the chapter whole. An entry that already has a marker is the other way round: at
+the same version it keeps its pages, but **its OCR text and the reader's page
+and data are fetched again on every pass**, before the version check: the pages
+keep their version, while what the reader is given changes with a release
+(migration 83 turned `ocr: { japanese }` into `ocr: { pack }`) and OCR reads a
+chapter after it is kept. The marker is read again after that refresh: a drop
+may have let the chapter go while its copies were asked for (a keep pass letting
+go what is behind it or over the budget, REMOVE CACHE, the hide sweep: none
+takes the lock, so on any browser a drop can land mid-pass), and what the
+refresh put after the drop would be copies with no marker. Then those copies go
+and the chapter is kept as a first keep, whole. Kept at an older version, it
+reads its marker once more before its new one goes in: gone, a drop landed
+during its pages and took the copies with it, and a new marker would list a
+chapter with no copy, so it is not marked, and its new pages wait unmarked for
+the next pass. And no reader copy is left without a marker: a pass that fails
+after asking for its copies (storage full at the data or the marker) reads the
+marker once more and takes them off unless one stands, a kept chapter let go
+during its refresh whose refresh then fails included. One whose marker stands
+keeps them (a kept chapter's, refreshed or not), and so does a pass that fails
+before it asks for them (an OCR text whose body breaks off, storage full at the
+text, a manifest that is not JSON, a first keep's page that cannot be put): any
+copy held then is a kept chapter's, or another tab's. A copy is replaced only by
+this chapter's own reader (`readerCopy` in `src/lib/cache/buckets/base.ts`), so
+a failed pass never costs the device what it had: the page must be `ok` and not
+redirected (`fetch` follows a sign-in, or the load sending a folded book or a
+shadowed chapter on, to another page's 200), and `__data.json`, for which
+SvelteKit answers a redirect as a 200 `{ type: 'redirect' }` that is not
+followed and a load's error as a 200 whose node says `{ type: 'error' }`, must
+be `{ type: 'data' }` with no error node. Nor is either kept when the page was
+rendered while reveal is on: the hook marks it `no-store` then, and only the
+page can tell, since SvelteKit marks every `__data.json` `private, no-store`
+itself. **That one check passes every reader copy the device keeps**: a
+chapter's, a novel's (`cacheBook`) and an episode's (`cacheEpisode`). Signed
+out, the manifest asked first answers 401 and the pass stops before either.
+Every API answer (a chapter's manifest, page images and text; an episode's file,
+its subtitles and the answer naming them) is kept only `ok` and not redirected
+(`apiCopy`): `/api/` answers a 401 signed out, never a redirect.
 
 **Where an entry's copies sit is one list** (`idsInPath`,
 `src/lib/cache/policy.ts`): the reader's drop (`dropEntry`), the player's
@@ -1145,43 +1167,55 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   is kept whole by the next pass), one another pass keeps meanwhile keeps that
   pass's marker, and one whose file is not kept is fetched again whole. The old-copy pass: only old copies asked, a few at a time,
   brought to today's shape, one that can't be refreshed losing its reader copy only,
-  and a pass that stops when nobody answers, a 5xx, or reveal. A chapter's
-  keep pass: a first keep cut off at a page leaves no reader copy and no
-  marker, and one that finishes puts its copies after its pages and manifest,
-  then the marker; a kept chapter has its copies replaced on every pass, at
-  its version (asking no page) or at an older one (even when the pass is cut,
-  its marker kept), and asked for once. A kept chapter another pass lets go
-  while its copies are asked for is kept again whole, or, cut at a page, left
-  with no copy, or, its marker unable to be put, left with none either; a
-  first keep whose marker can't be put (storage full) leaves no copy either.
-  A kept chapter whose pass fails before its marker is read (its OCR text
-  breaking off or unable to be put, a manifest that is not JSON) keeps its
-  copies, and so does one whose new marker can't be put after its refresh.
-  A first keep cut off at its reader page, or at its data after the page copy
-  was put, is not marked or listed and keeps no copy; so is one whose reader
-  page answers a 5xx or meets reveal (its pages, manifest and OCR text kept for
-  the pass that finishes them), one whose reader page redirects with its data or
-  is the load's 404, or whose data is a load error (the copy it put of the other
-  goes, and, refused, so does every page, the manifest and the OCR text it put:
-  nothing under `/api/entries/<id>/` stays after the redirect or the 404), and a
-  kept chapter let go during its refresh and then cut off at its reader asks or
-  refused its data. One another tab keeps whole while its reader asks are
-  refused keeps that tab's marker, copies and pages; one another tab marks while
-  a refusal's pages go loses that marker and its copies, so it is not kept. A
-  kept chapter whose refresh is cut off at its reader page, meets reveal or is
-  refused stays kept with its copies as they were. A kept chapter let go while
-  its refresh asks, whose data then cannot be put, is not marked and keeps the
-  page put after the drop: a race no pass closes yet. A chapter with no pages
-  beside its series' books is let go alone, by a drop or REMOVE CACHE, and
-  listed with no book, whether its marker says it is a chapter's or was kept
-  before markers did (told by its manifest), or its manifest has gone since; an
-  old book's marker still takes every EPUB of its series and leaves such a
-  chapter; a marker whose body is not an object is a chapter's. A drop of many
-  entries leaves exactly what letting each go in turn leaves (a chapter, a
-  book's two entries, an old book's marker, an entry never kept); REMOVE CACHE
-  reads the bucket's keys once and each marker once; the reader's keep pass
-  reads them twice and lets go what the budget says; and a chapter REMOVE CACHE
-  lets go while its copies are asked for is kept again whole.
+  and a pass that stops when nobody answers, a 5xx, or reveal. A chapter's keep
+  pass: a first keep cut off at a page leaves no reader copy, no marker and no
+  manifest, and one that finishes puts its copies after its pages and manifest,
+  then the marker; a kept chapter has its copies replaced on every pass, at its
+  version (asking no page) or at an older one (even when the pass is cut, its
+  marker kept), and asked for once. A kept chapter another pass lets go while
+  its copies are asked for is kept again whole, or, cut at a page, left with no
+  copy, or, its marker unable to be put, left with none either; a first keep
+  whose marker can't be put (storage full) leaves no copy either. A kept chapter
+  whose pass fails before its marker is read (its OCR text breaking off or
+  unable to be put, a manifest that is not JSON) keeps its copies, and so does
+  one whose new marker can't be put after its refresh. A first keep cut off at
+  its reader page (its pages and manifest kept), or at its data after the page
+  copy was put, is not marked or listed and keeps no copy; so is one whose
+  reader page answers a 5xx or meets reveal (its pages, manifest and OCR text
+  kept for the pass that finishes them), one whose reader page redirects with
+  its data or is the load's 404, or whose data is a load error (the copy it put
+  of the other goes, and, refused, so does every page, the manifest and the OCR
+  text it put: nothing under `/api/entries/<id>/` stays after the redirect or
+  the 404), and a kept chapter let go during its refresh and then cut off at its
+  reader asks or refused its data. With no lock, one another tab keeps whole
+  while its reader asks are refused keeps that tab's marker, copies and pages;
+  one another tab marks while a refusal's pages go loses that marker and its
+  copies, so it is not kept. A kept chapter whose refresh is cut off at its
+  reader page, meets reveal or is refused stays kept with its copies as they
+  were. A kept chapter let go while its refresh asks, whose data then cannot be
+  put, is not marked and keeps no copy: the page put after the drop goes. Where
+  the browser has a lock (`tsundoku-keep-<id>`, asked `ifAvailable`), another
+  tab's pass of a chapter whose first keep is out answers false and asks
+  nothing, while the pass asks and in its catch alike, and keeps the chapter
+  whole once it has ended; a lock the browser refuses answers false and asks
+  nothing. With no lock, a first keep whose reader page answers a 5xx, or whose
+  marker cannot be put, after another tab kept the chapter whole leaves that
+  tab's marker and copies; a second keep in the same tab answers false and asks
+  nothing; and a first keep that fails before it asks for its copies leaves
+  another tab's, put just before that tab's marker. A kept chapter at an older
+  version let go while its new pages are asked for is not marked over no copy.
+  Every case that neither takes the lock away nor puts a stand-in for it runs on
+  Node's own Web Locks. A chapter with no pages beside its series' books is let
+  go alone, by a drop or REMOVE CACHE, and listed with no book, whether its
+  marker says it is a chapter's or was kept before markers did (told by its
+  manifest), or its manifest has gone since; an old book's marker still takes
+  every EPUB of its series and leaves such a chapter; a marker whose body is not
+  an object is a chapter's. A drop of many entries leaves exactly what letting
+  each go in turn leaves (a chapter, a book's two entries, an old book's marker,
+  an entry never kept); REMOVE CACHE reads the bucket's keys once and each
+  marker once; the reader's keep pass reads them twice and lets go what the
+  budget says; and a chapter REMOVE CACHE lets go while its copies are asked for
+  is kept again whole.
 - `tests/series-db.spec.ts`: the forward-only replay rule.
 - `tests/outbox.spec.ts`: the outbox's one table of answers, every kind sent
   in order under one lock, the doorstep taken in once, and each kind listing

@@ -143,17 +143,74 @@ export async function listCached(): Promise<Marker[]> {
 	return listed(await snapshot(cache));
 }
 
+/**
+ * The chapters and episodes this tab is keeping right now: a second keep of
+ * one while its pass is out answers false and asks nothing (`cacheEntry`,
+ * `cacheEpisode`). Per module, so per tab: across tabs a chapter's pass is
+ * held by `cacheEntry`'s lock, and an episode's by nothing.
+ */
 const inFlight = new Set<number>();
 
-/** Cache one entry, whole. Already cached at this version: nothing to do. */
+/** Web Locks as a keep pass asks them. lib.dom types `navigator.locks` as always there. */
+type Locks = {
+	request<T>(
+		name: string,
+		o: { ifAvailable: boolean },
+		f: (lock: unknown) => Promise<T>
+	): Promise<T>;
+};
+
+/**
+ * Cache one entry, whole. Already cached at this version: nothing to do.
+ *
+ * One pass of a chapter at a time: in this tab by `inFlight`, and across the
+ * app's tabs by a Web Lock named for the entry (`tsundoku-keep-<id>`), as the
+ * outbox serialises its sends. The lock is held for the whole pass, its catch
+ * included, which can be minutes on a slow link: meanwhile another tab's pass
+ * of the chapter answers false at once, as a second one in this tab does, and
+ * that tab's `keepAhead` goes on to its next chapter. Nothing waits for it,
+ * and a closed tab lets it go.
+ *
+ * Every browser with Cache Storage has Web Locks but one older than them: both
+ * need a secure context. Without the lock, `inFlight` and the marker read again
+ * before each drop (`keep`) are all that stand between two tabs' passes, and a
+ * re-read narrows the window to one read without closing it: a drop that reads
+ * no marker just as the other tab has put its copies and not yet its marker
+ * takes those copies, and that tab then marks a chapter that opens the
+ * fallback offline.
+ *
+ * Nothing that lets a chapter go takes the lock (a keep pass's drops, REMOVE
+ * CACHE, `dropEntry`, the hide sweep), so on either road a drop can land in
+ * the middle of a pass: that is what the re-reads meet.
+ */
 export async function cacheEntry(seriesId: number, entryId: number): Promise<boolean> {
 	const cache = await open();
 	if (!cache || inFlight.has(entryId)) return false;
 	inFlight.add(entryId);
-	// Set only once the marker was read and there was none: from then on the
-	// reader copies are this pass's own, and the catch takes them off. Until
-	// that read it stays false, so a throw before it leaves a kept chapter's.
-	let first = false;
+	try {
+		// Read on every call, as the outbox reads it, never once at load.
+		const locks = (globalThis.navigator as { locks?: Locks } | undefined)?.locks;
+		if (!locks) return await keep(cache, seriesId, entryId);
+		return await locks.request(`tsundoku-keep-${entryId}`, { ifAvailable: true }, async (lock) =>
+			lock ? keep(cache, seriesId, entryId) : false
+		);
+	} catch {
+		// The lock itself refused (a document no longer active, an abort), and
+		// `keepAhead` does not catch: the pass never began, so nothing was asked.
+		return false;
+	} finally {
+		inFlight.delete(entryId);
+	}
+}
+
+/** One chapter's keep pass, under `cacheEntry`'s guards. Never throws. */
+async function keep(cache: Cache, seriesId: number, entryId: number): Promise<boolean> {
+	const marker = markerPath(seriesId, entryId);
+	// Set just before each ask for the reader copies: from then on a copy in the
+	// bucket may be one this pass put, and the catch takes them off unless a
+	// marker stands. Until then any copy held is a kept chapter's, or, with no
+	// lock, another tab's put just before its marker, and the catch leaves it.
+	let copiesAsked = false;
 	const dropCopies = async () => {
 		await cache.delete(`/read/${entryId}`);
 		await cache.delete(`/read/${entryId}/__data.json`);
@@ -177,21 +234,20 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// mid-way would open a reader whose pages fail, and with no marker no
 		// drop names it and the budget never counts it. Only this chapter's
 		// reader replaces a kept copy (`readerCopy`).
-		const marker = markerPath(seriesId, entryId);
 		let had = await readMarker<Marker>(cache, marker);
 		const keptBefore = had !== null;
 		if (keptBefore) {
 			// Whatever it answers, a kept chapter keeps what the device had: a
 			// copy is only replaced by one `readerCopy` passes, and a refresh cut
 			// short, refused or met by reveal leaves the old copy, which opens.
+			copiesAsked = true;
 			await readerPages(cache, entryId);
 			// Read again, since another keep pass may have let this chapter go
 			// while its copies were asked for, and what the refresh put after
 			// that drop would be copies with no marker: then it is a first keep.
 			had = await readMarker<Marker>(cache, marker);
 		}
-		first = !had;
-		if (keptBefore && first) await dropCopies();
+		if (keptBefore && !had) await dropCopies();
 		if (entryBucket.kept(had, { version: manifest.version })) return true;
 
 		let bytes = 0;
@@ -214,10 +270,12 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		// (a folded book's own entry redirects to its opening edition on every
 		// pass), and nothing unmarked is counted, listed, dropped by the budget
 		// or by REMOVE CACHE: they go too, by the names this pass put them
-		// under. Unless another tab's pass (each tab runs its own) kept the
-		// chapter whole meanwhile: the marker is read again, and a chapter
-		// marked since keeps what its marker stands for.
+		// under. Unless another tab's pass kept the chapter whole meanwhile,
+		// which only a browser with no Web Locks lets run beside this one: the
+		// marker is read again, and a chapter marked since keeps what its
+		// marker stands for.
 		if (!had) {
+			copiesAsked = true;
 			const how = await readerPages(cache, entryId);
 			if (how !== 'kept') {
 				if (!(await readMarker<Marker>(cache, marker))) {
@@ -227,10 +285,10 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 						for (let n = 0; n < manifest.pages.length; n++)
 							await cache.delete(pageUrl(entryId, n, manifest.version));
 						await cache.delete(`/api/entries/${entryId}/text`);
-						// Marked by another tab while these went: its marker now names
-						// pages that are gone, and a kept chapter's pages are never asked
-						// again, so it would never open. It goes, with its copies, and the
-						// next pass keeps the chapter whole.
+						// Marked by another tab with no lock while these went: its marker
+						// now names pages that are gone, and a kept chapter's pages are
+						// never asked again, so it would never open. It goes, with its
+						// copies, and the next pass keeps the chapter whole.
 						if (await readMarker<Marker>(cache, marker)) {
 							await cache.delete(marker);
 							await dropCopies();
@@ -239,6 +297,16 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 				}
 				return false;
 			}
+		}
+		// Kept before, and still marked after its refresh: a drop landing since
+		// (during the pages) took the marker and the reader copies, and a marker put
+		// now would list and count a chapter with no copy, which opens the
+		// fallback offline. So the marker is read once more: gone, the chapter
+		// is not marked, and its new pages stay unmarked for the next pass, as
+		// a cut's do.
+		if (had && !(await readMarker<Marker>(cache, marker))) {
+			await dropCopies();
+			return false;
 		}
 		const m: Marker = {
 			seriesId,
@@ -253,15 +321,19 @@ export async function cacheEntry(seriesId: number, entryId: number): Promise<boo
 		return true;
 	} catch {
 		// Offline, or the workstation went away mid-way: the marker is written
-		// last, so a half-cached entry is never counted as cached. A new one's
-		// reader copies go too, since a put can still fail after them (storage
-		// full at the data or the marker) and the worker would serve them; a
-		// kept one's stay, whether the throw came before its marker was read
-		// or after.
-		if (first) await dropCopies().catch(() => {});
+		// last, so a half-cached entry is never counted as cached. And no reader
+		// copy without a marker: the worker serves a kept copy offline, and with
+		// no marker no drop names it and the budget never counts it. So once
+		// the pass has asked for its copies, the marker is read again, and with
+		// none standing (a first keep whose data or marker could not be put, or
+		// a kept chapter let go during its refresh, whose refresh then threw)
+		// the copies go. A marker standing keeps them: a kept chapter's,
+		// refreshed or not, or, with no lock, another tab's that finished
+		// meanwhile. A throw before the copies were asked for leaves any copy
+		// held, which is a kept chapter's or another tab's.
+		if (copiesAsked && !(await readMarker<Marker>(cache, marker).catch(() => null)))
+			await dropCopies().catch(() => {});
 		return false;
-	} finally {
-		inFlight.delete(entryId);
 	}
 }
 
@@ -377,9 +449,10 @@ export async function dropEntry(entryId: number): Promise<void> {
  * The read is older, by the batch's last delete, than a read per entry was: a
  * key another pass puts after it is left, and one another pass puts again
  * under a URL it holds is deleted. That is the race of any drop landing in the
- * middle of a chapter's keep (doc/OFFLINE.md, "How an entry is cached"),
- * which `cacheEntry` meets by reading its marker again after its refresh; a
- * batch only widens its window by one loop.
+ * middle of a chapter's keep (doc/OFFLINE.md, "How an entry is cached"), which
+ * no lock stops: `cacheEntry` meets it by reading its marker again after its
+ * refresh, before a kept chapter's new marker and in its catch; a batch only
+ * widens its window by one loop.
  */
 async function dropAll(cache: Cache, s: Snapshot, ids: Iterable<number>): Promise<void> {
 	const entries = new Set<number>();

@@ -109,8 +109,17 @@
 				m.import_units_done({ n: n(u.read), units: units(u.unit), done: unitWord(u.unit.done) })
 			)
 			.join(' · ');
-	/** 40 CHAPTERS · NO CHAPTER FILES, or, for several units, each counted and NO FILES. */
+	/** WITH READING and what was read by unit; a file of films alone has no unit to count. */
+	const withReading = (list: UnitCount[]) =>
+		list.length > 0
+			? m.import_with_reading({ units: unitsDone(list) })
+			: m.import_with_reading_alone();
+	/**
+	 * 40 CHAPTERS · NO CHAPTER FILES, or, for several units, each counted and NO
+	 * FILES; NO FILES alone for a file of films, whose entries no unit counts.
+	 */
 	const noFiles = (list: UnitCount[]) => {
+		if (list.length === 0) return m.import_no_files_alone();
 		const counts = list
 			.map((u) => m.import_units_count({ n: n(u.of), units: units(u.unit) }))
 			.join(' · ');
@@ -118,14 +127,18 @@
 			? m.import_no_files_of({ counts, unit: unitWord(list[0].unit.long) })
 			: m.import_no_files({ counts });
 	};
-	/** CH. 3 OF 40 READ, EP. 2 OF 12 WATCHED. */
-	const rowRead = (kind: Kind, read: number, of: number) =>
-		m.import_row_read({
-			short: unitWord(kindUnit(kind).short),
-			n: n(read),
-			of: n(of),
-			done: unitWord(kindUnit(kind).done)
-		});
+	/** CH. 3 OF 40 READ, EP. 2 OF 12 WATCHED; a film, which has no unit to count, WATCHED. */
+	const rowRead = (kind: Kind, read: number, of: number) => {
+		const unit = kindUnit(kind);
+		return unit.short
+			? m.import_row_read({
+					short: unitWord(unit.short),
+					n: n(read),
+					of: n(of),
+					done: unitWord(unit.done)
+				})
+			: unitWord(unit.done);
+	};
 
 	// ---- following a run ---------------------------------------------------------
 	$effect(() => {
@@ -217,7 +230,7 @@
 			{/each}
 			<div>
 				<div class="v acc">{n(p.withReading)}</div>
-				<div class="t">{m.import_with_reading({ units: unitsDone(p.units) })}</div>
+				<div class="t">{withReading(p.units)}</div>
 			</div>
 			<!-- Four cells always, as the board draws them: fewer kinds leave a blank cell, not a gap. -->
 			{#each [0, 1, 2].slice(Math.min(3, p.kinds.length)) as i (i)}<div

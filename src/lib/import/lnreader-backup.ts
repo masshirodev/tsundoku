@@ -231,6 +231,18 @@ const isLibraryNovel = (n: LnBackupNovel): boolean => n.inLibrary && !isLocalNov
 const keyable = (n: LnBackupNovel): boolean =>
 	parseNovelKey(novelKeyOf(n.pluginId, n.path)) !== null;
 
+/**
+ * A file's library novels, split by whether a key can carry them: `keyed`
+ * is what IMPORT plans, `unkeyed` what it leaves out by title. The one split
+ * both the plan (`lnreaderRead`) and the count that refuses a file
+ * (`lnreaderLibrary`) read, so a file is never read for a library IMPORT
+ * would write nothing of.
+ */
+function librarySplit(backup: LnBackup): { keyed: LnBackupNovel[]; unkeyed: LnBackupNovel[] } {
+	const library = backup.novels.filter(isLibraryNovel);
+	return { keyed: library.filter(keyable), unkeyed: library.filter((n) => !keyable(n)) };
+}
+
 /** A novel's categories by name, LNReader's default one left out. */
 export function lnCategoryNames(n: LnBackupNovel, backup: LnBackup): string[] {
 	if (n.id === null) return [];
@@ -353,8 +365,7 @@ export function lnreaderRead(
 	leaveOut: ReadonlySet<string> = new Set()
 ): BackupRead {
 	const nameOf = (plugin: string) => pluginNames.get(plugin) || plugin;
-	const library = backup.novels.filter(isLibraryNovel);
-	const keyed = library.filter(keyable);
+	const { keyed, unkeyed } = librarySplit(backup);
 	const series = keyed.map((n) => planLnNovel(n, backup, nameOf(n.pluginId), now, leaveOut));
 	const categoriesOf = new Map<string, string[]>();
 	series.forEach((s, i) => categoriesOf.set(s.originKey, lnCategoryNames(keyed[i], backup)));
@@ -379,14 +390,24 @@ export function lnreaderRead(
 		browsed: backup.novels.filter((n) => !n.inLibrary && !isLocalNovel(n)).length,
 		local: backup.novels.filter(isLocalNovel).length,
 		damaged,
-		unkeyed: library.filter((n) => !keyable(n)).map((n) => n.name)
+		unkeyed: unkeyed.map((n) => n.name)
 	};
 }
 
-/** The novels an LNReader file's library holds, local and browsed ones not counted. */
-export function lnreaderLibrary(backup: LnBackup): { library: number; browsed: number } {
+/**
+ * The novels an LNReader file's library holds that IMPORT would write: local
+ * and browsed ones not counted, nor one no key can carry, which is named in
+ * `unkeyed` (the preview's LEFT OUT says the same).
+ */
+export function lnreaderLibrary(backup: LnBackup): {
+	library: number;
+	browsed: number;
+	unkeyed: string[];
+} {
+	const { keyed, unkeyed } = librarySplit(backup);
 	return {
-		library: backup.novels.filter(isLibraryNovel).length,
-		browsed: backup.novels.filter((n) => !n.inLibrary && !isLocalNovel(n)).length
+		library: keyed.length,
+		browsed: backup.novels.filter((n) => !n.inLibrary && !isLocalNovel(n)).length,
+		unkeyed: unkeyed.map((n) => n.name)
 	};
 }

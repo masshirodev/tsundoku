@@ -261,8 +261,10 @@ a fact of the **source**:
   its own. That one writer is every way in: a backup, ADD, an anime's ADD, a
   novel's, a sync, FOLLOW.
 - A source's settings page draws AUTO and the family's kinds only where there
-  is a choice ([`BROWSE.md`](BROWSE.md), "The kind it serves"), and SEARCH THE
-  SOURCES and BROWSE read the same answer (`kindOfSource`).
+  is a choice ([`BROWSE.md`](BROWSE.md), "The kind it serves"), SEARCH THE
+  SOURCES and BROWSE read the same answer (`kindOfSource`), and so does a
+  backup's preview, which counts each series as the writer will make it
+  (`withSourceKinds`, `import/backup.ts`).
 - A series' own kind is changed on its edit page (below, "What may become
   what"), and that changes nothing of what its source serves.
 - `sourceFamilyOf` is the inverse of `SOURCE_KINDS`: it decodes the word an

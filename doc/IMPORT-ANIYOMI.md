@@ -50,7 +50,9 @@ backup with no anime in it at all carries none of them, reads as Mihon's, and
 its row, job and log say MIHON: that is what its manga are, and nothing in the
 file says otherwise. An Aniyomi file with anime and no manga is not refused as
 empty; with nothing in either library it is NOTHING TO BRING IN · ANIYOMI
-BACKUP.
+BACKUP. A file whose manga and anime all fail to decode is refused naming
+them, as SERIES (a damaged record can't say which it was), not as an empty
+library ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "Damaged series").
 
 ## What becomes what
 
@@ -88,6 +90,9 @@ it:
   own.
 - **The kind is `planAnime`'s.** The writer lets the source's own kind win
   (`sourceKindOfKey`), so a source set to serve films gives a film, in `Movies`.
+  The preview counts the same kind the writer gives (`plannedOf` asks the same
+  expression, `withSourceKinds`), so that film is a MOVIE on the preview too,
+  counted in no unit, since a film has none.
 
 ### The place watched: milliseconds, assumed
 
