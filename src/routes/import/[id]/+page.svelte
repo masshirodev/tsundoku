@@ -13,6 +13,7 @@
 		APP_NAMES,
 		clock,
 		dayMonth,
+		EXTENSIONS_TABS,
 		extensionsQuery,
 		n,
 		refusalLines,
@@ -127,6 +128,38 @@
 			? m.import_no_files_of({ counts, unit: unitWord(list[0].unit.long) })
 			: m.import_no_files({ counts });
 	};
+	/**
+	 * The EXTENSIONS tabs the result's ADD A REPOSITORY opens: every tab a
+	 * lacking source is on, read from its series' keys when the row was sent
+	 * (`visibleRow`), in EXTENSIONS' order. A row naming none (its source was
+	 * installed when the import ran, and is gone since) keeps the app's own tab.
+	 */
+	const repositoryTabs = (
+		noSource: { tabs?: MissingSource['tab'][] }[] | undefined,
+		app: string
+	): MissingSource['tab'][] => {
+		const on = new Set((noSource ?? []).flatMap((s) => s.tabs ?? []));
+		const tabs = EXTENSIONS_TABS.filter((t) => on.has(t));
+		return tabs.length > 0 ? tabs : [app === 'lnreader' ? 'novels' : null];
+	};
+	/** One link per tab when the sources need several, each saying its tab. */
+	const repositoryWord = (tab: MissingSource['tab'], several: boolean) =>
+		!several
+			? 'ADD A REPOSITORY'
+			: tab === 'anime'
+				? 'ADD AN ANIME REPOSITORY'
+				: tab === 'novels'
+					? 'ADD A NOVEL REPOSITORY'
+					: 'ADD A MANGA REPOSITORY';
+	/**
+	 * 03's 0 EPISODE FILES CAME IN, in the unit of what came in (`importUnits`):
+	 * one unit is named, as the preview's `noFiles` names one; several, or none
+	 * (films alone), are said without one.
+	 */
+	const filesCameIn = (units: string[]) =>
+		units.length === 1
+			? m.import_result_files_of({ n: n(0), unit: unitWord(units[0]) })
+			: m.import_result_files({ n: n(0) });
 	/** CH. 3 OF 40 READ, EP. 2 OF 12 WATCHED; a film, which has no unit to count, WATCHED. */
 	const rowRead = (kind: Kind, read: number, of: number) => {
 		const unit = kindUnit(kind);
@@ -720,7 +753,8 @@
 				</div>
 			</div>
 			{#if e.counts.noSource > 0}
-				<div class="r ruled">
+				{@const tabs = repositoryTabs(o.noSource, e.app)}
+				<div class="r ruled" class:repos={tabs.length > 1}>
 					<div class="tx">
 						<div class="a">{n(e.counts.noSource)} series with no source</div>
 						<div class="b">
@@ -728,13 +762,25 @@
 							UNTIL IT'S INSTALLED
 						</div>
 					</div>
-					<a
-						class="ac go"
-						href="{resolve('/browse/extensions')}{extensionsQuery(
-							'repos',
-							e.app === 'lnreader' ? 'novels' : null
-						)}">ADD A REPOSITORY</a
-					>
+					{#if tabs.length > 1}
+						<!-- Several tabs: the links stacked in one column, so the row is the
+						     text plus one link's width, as a one-tab row is. -->
+						<div class="acs">
+							{#each tabs as tab (tab ?? 'manga')}
+								<a
+									class="ac go"
+									href="{resolve('/browse/extensions')}{extensionsQuery('repos', tab)}"
+									>{repositoryWord(tab, true)}</a
+								>
+							{/each}
+						</div>
+					{:else}
+						<a
+							class="ac go"
+							href="{resolve('/browse/extensions')}{extensionsQuery('repos', tabs[0])}"
+							>{repositoryWord(tabs[0], false)}</a
+						>
+					{/if}
 				</div>
 			{/if}
 			<!-- The one row that names the categories left out, so it is drawn for them
@@ -814,7 +860,7 @@
 
 		<div class="lab">
 			<span>03 — DOWNLOADS AREN'T IN A BACKUP</span><span class="r wide"
-				>0 CHAPTER FILES CAME IN</span
+				>{filesCameIn(data.units)}</span
 			>
 		</div>
 		<div class="blk">
@@ -1012,6 +1058,24 @@
 		gap: 12px;
 		margin-top: 40px;
 	}
+	/* The result's ADD … REPOSITORY links when the lacking sources are on several
+	   EXTENSIONS tabs: one column on the row's right, with the left hairline a
+	   lone link has, a hairline between, each its share of the row's height.
+	   Side by side they would take the text column's whole width. `.repos` (not
+	   `.tabs`, the KINDS strip's) on the row lifts these over the layout's
+	   `.imp .r .ac`, which Svelte's scoping would otherwise only tie. */
+	.acs {
+		display: flex;
+		flex-direction: column;
+		border-left: var(--hairline);
+	}
+	.r.repos .acs .ac {
+		flex: 1;
+		border-left: 0;
+	}
+	.r.repos .acs .ac + .ac {
+		border-top: var(--hairline);
+	}
 	@media (max-width: 599px) {
 		.wide {
 			display: none;
@@ -1024,6 +1088,19 @@
 		}
 		.ends .btn {
 			width: 100%;
+		}
+		/* A phone can't spare even one such link's width beside the text: the
+		   links take full-width lines of their own under it. */
+		.r.repos {
+			flex-wrap: wrap;
+		}
+		.r.repos .acs {
+			flex-basis: 100%;
+			border-left: 0;
+			border-top: var(--hairline);
+		}
+		.r.repos .acs .ac {
+			min-height: 48px;
 		}
 	}
 </style>

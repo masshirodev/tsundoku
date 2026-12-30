@@ -81,8 +81,8 @@ const anime = (source: bigint, url: string, title: string, fields: Msg = []): Ms
 /**
  * Mihon's fixture with an anime half appended: protobuf messages
  * concatenate, so the two are one Aniyomi top level. A show of three
- * episodes (one seen, one half watched: 754.4 s, kept in milliseconds), a film
- * from a source set to serve films, and one only browsed.
+ * episodes (one seen, one half watched: 754.4 s, kept in milliseconds) and a
+ * MAL tracker, a film from a source set to serve films, and one only browsed.
  */
 function aniyomiFile(title = 'Lantern Keepers of the Tide', withManga = true): Uint8Array {
 	const half = encode([
@@ -90,7 +90,15 @@ function aniyomiFile(title = 'Lantern Keepers of the Tide', withManga = true): U
 			[16, episode('/anime/lantern-keepers/1', 1, 2, [[4, true]])],
 			[16, episode('/anime/lantern-keepers/2', 2, 1, [[6, 754_400]])],
 			[16, episode('/anime/lantern-keepers/3', 3, 0)],
-			[17, 1]
+			[17, 1],
+			// Tracked on MyAnimeList (Aniyomi's tracker 1, as Mihon's), with no score.
+			[
+				18,
+				[
+					[1, 1],
+					[100, 91_002n]
+				]
+			]
 		]),
 		anime(FILMS, '/film/last-ferry', 'The Last Ferry Home', [
 			[16, episode('/film/last-ferry', 1, 0)]
@@ -318,6 +326,13 @@ describe('an Aniyomi backup', () => {
 			{ source_url: '/anime/lantern-keepers/2', available: 0, read_at: null, last_position: 754 },
 			{ source_url: '/anime/lantern-keepers/3', available: 0, read_at: null, last_position: null }
 		]);
+		// Its MAL tracker is a link stored as a Mihon tracker's is: the series
+		// screen tells the app from the series being an anime, not from `via`.
+		expect(
+			db()
+				.prepare(`SELECT via, mal_id FROM series_links WHERE series_id = ?`)
+				.get(seriesBy(LANTERN)!.id)
+		).toEqual({ via: 'mihon', mal_id: 91_002 });
 		// Nothing is written into the library folder: a backup brings no files.
 		expect(readdirSync(library)).toEqual([]);
 		expect(row.outcome.noSource!.map((s) => s.name).sort()).toEqual([
@@ -344,6 +359,99 @@ describe('an Aniyomi backup', () => {
 			]);
 		} finally {
 			db().prepare(`DELETE FROM engine_extensions WHERE pkg = 'apps.anime'`).run();
+		}
+	});
+
+	it('gives each lacking source the EXTENSIONS tab its series’ keys need, read when asked', () => {
+		const tabs = () =>
+			Object.fromEntries(
+				log.visibleRow(b.importRow(first)!, true).outcome.noSource!.map((s) => [s.name, s.tabs])
+			);
+		// The stored row names the sources alone: no tab is kept.
+		expect(b.importRow(first)!.outcome.noSource!.some((s) => 'tabs' in s)).toBe(false);
+		expect(tabs()).toEqual({
+			'Asura Scans': [null],
+			'Made-Up Films': ['anime'],
+			'Made-Up Shows': ['anime'],
+			'Weeb Central': [null]
+		});
+		installAnimeSource(SHOWS, 'Made-Up Shows');
+		try {
+			expect(tabs()).toEqual({
+				'Asura Scans': [null],
+				'Made-Up Films': ['anime'],
+				'Weeb Central': [null]
+			});
+		} finally {
+			db().prepare(`DELETE FROM engine_extensions WHERE pkg = 'apps.anime'`).run();
+		}
+	});
+
+	it('an outcome stored as ids and names alone still opens the anime tab for an aniyomi key', () => {
+		const stored = db().prepare(`SELECT outcome FROM imports WHERE id = ?`).pluck().get(first);
+		try {
+			db()
+				.prepare(`UPDATE imports SET outcome = ? WHERE id = ?`)
+				.run(JSON.stringify({ noSource: [{ id: String(SHOWS), name: 'Made-Up Shows' }] }), first);
+			expect(log.visibleRow(b.importRow(first)!, true).outcome.noSource).toEqual([
+				{ id: String(SHOWS), name: 'Made-Up Shows', tabs: ['anime'] }
+			]);
+		} finally {
+			db().prepare(`UPDATE imports SET outcome = ? WHERE id = ?`).run(stored, first);
+		}
+	});
+
+	it('a source id both families use gives both tabs, and none only a hidden series needs', async () => {
+		const TWINS = 7300000000000000014n;
+		const file = gz(
+			encode([
+				[
+					1,
+					[
+						[1, TWINS],
+						[2, '/manga/twin-tides'],
+						[3, 'Twin Tides'],
+						[100, true]
+					]
+				],
+				anime(TWINS, '/anime/twin-tides', 'Twin Tides on Screen', [
+					[16, episode('/anime/twin-tides/1', 1, 0)]
+				]),
+				[
+					101,
+					[
+						[1, 'Made-Up Twins'],
+						[2, TWINS]
+					]
+				]
+			])
+		);
+		const r = await upload(file, 'twin-tides.tachibk');
+		const id = r.state === 'read' ? r.id : -1;
+		expect(await b.startBackupImport(id)).toEqual({ started: true });
+		await b.settled();
+		const tabs = (reveal: boolean) =>
+			log.visibleRow(b.importRow(id)!, reveal).outcome.noSource!.map((s) => [s.name, s.tabs]);
+		expect(tabs(true)).toEqual([['Made-Up Twins', [null, 'anime']]]);
+		const show = seriesBy(animeKeyOf(String(TWINS), '/anime/twin-tides'))!;
+		db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(show.id);
+		try {
+			expect(tabs(false)).toEqual([['Made-Up Twins', [null]]]);
+			expect(tabs(true)).toEqual([['Made-Up Twins', [null, 'anime']]]);
+		} finally {
+			db().prepare(`UPDATE series SET hidden = ? WHERE id = ?`).run(show.hidden, show.id);
+		}
+	});
+
+	it('says what came in by unit: the kinds the viewer may see, a film in none', () => {
+		expect(log.importUnits(first, true)).toEqual(['CHAPTER', 'EPISODE']);
+		const show = seriesBy(LANTERN)!;
+		db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(show.id);
+		try {
+			expect(log.importUnits(first, false)).toEqual(['CHAPTER']);
+			expect(log.importUnits(first, true)).toEqual(['CHAPTER', 'EPISODE']);
+		} finally {
+			db().prepare(`UPDATE series SET hidden = ? WHERE id = ?`).run(show.hidden, show.id);
 		}
 	});
 
@@ -507,6 +615,11 @@ describe('an LNReader backup', () => {
 		]);
 		// LNReader's default category is no chip.
 		expect(p.preview.categories.map((c) => c.name)).toEqual(['Reading Now']);
+		// A novel counts in the registry's unit, as every screen after IMPORT
+		// counts these entries (doc/IMPORT-LNREADER.md, "Limits").
+		expect(p.preview.units).toEqual([
+			{ unit: { short: 'VOL', long: 'VOLUME', done: 'READ' }, read: 1, of: 3 }
+		]);
 	});
 
 	it('IMPORT lands each novel where ADD would, NOT DOWNLOADED, with what was read', async () => {
@@ -556,6 +669,18 @@ describe('an LNReader backup', () => {
 		} finally {
 			db().prepare(`DELETE FROM novel_plugins WHERE id IN ('made_up', 'madeup.novels')`).run();
 		}
+	});
+
+	it('gives each lacking plugin EXTENSIONS’ novels tab', () => {
+		expect(
+			Object.fromEntries(
+				log.visibleRow(b.importRow(first)!, true).outcome.noSource!.map((s) => [s.name, s.tabs])
+			)
+		).toEqual({ 'Made-Up Novels': ['novels'], madeXup: ['novels'] });
+	});
+
+	it('says what came in in a novel’s unit', () => {
+		expect(log.importUnits(first, true)).toEqual(['VOLUME']);
 	});
 
 	it('a second backup is the same library: its novels are ALREADY HERE, and its words speak', async () => {

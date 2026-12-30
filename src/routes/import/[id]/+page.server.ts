@@ -8,7 +8,7 @@ import {
 	startBackupImport,
 	type ImportRow
 } from '$lib/server/import/backup';
-import { backupEntry, sourcesLacking, visibleRow } from '$lib/server/import/log';
+import { backupEntry, importUnits, sourcesLacking, visibleRow } from '$lib/server/import/log';
 import { getDb } from '$lib/server/db';
 import { libraryRoot } from '$lib/server/import';
 import { join } from '$lib/server/fspath';
@@ -52,6 +52,9 @@ export const load: PageServerLoad = async ({ params, cookies, request }) => {
 		row: visibleRow(row, reveal),
 		entry: backupEntry(row, reveal),
 		lacking: sourcesLacking(id, reveal),
+		// What came in, by unit (CHAPTER, EPISODE…), of the series this viewer
+		// may see: 03 says which no files came in of.
+		units: importUnits(id, reveal),
 		// The one Mihon folder tsundoku reads downloads from (doc/IMPORT-MIHON.md):
 		// a folder of the computer's, so nothing to copy into where a browser or
 		// the phone is all there is. It reads Mihon's layout alone: another app's

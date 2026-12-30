@@ -24,7 +24,8 @@ import {
 	type BackupApp,
 	type BackupPreview,
 	type BackupRead,
-	type LibraryFacts
+	type LibraryFacts,
+	type MissingSource
 } from '../../import/backup-preview.ts';
 import type { PlannedSeries } from '../../import/plan.ts';
 import type { Kind } from '../../library/types.ts';
@@ -97,8 +98,15 @@ export type ImportOutcome = {
 	refused?: string[];
 	/** Titles of LNReader novels whose plugin id no key can carry: left out (doc/IMPORT-LNREADER.md). */
 	unkeyed?: string[];
-	/** Sources the file needs that no extension provided when it ran: id and the file's name for it. */
-	noSource?: { id: string; name: string }[];
+	/**
+	 * Sources the file needs that no extension provided when it ran: id and the
+	 * file's name for it. `tabs` is never stored: `visibleRow` (log.ts) fills it
+	 * when the row is sent, with the EXTENSIONS tab each source is on for the
+	 * series that still lack it, read from their keys, since the id alone can't
+	 * say (a manga source and an anime source can share one). So a row stored
+	 * before the tabs were read opens the right tab too.
+	 */
+	noSource?: { id: string; name: string; tabs?: MissingSource['tab'][] }[];
 	/** Extensions installed from the preview (by name). */
 	installed?: string[];
 	/** A library file's own (library-file/outcome.ts): it says what is hidden, so no load hands it on. */

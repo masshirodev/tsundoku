@@ -133,8 +133,10 @@ series. `novel-plan.ts` is called, never changed; the importer wraps it:
   (`novel_listings`), else its id (`pluginNamesOf`, `backup.ts`).
 - **A novel's cover is kept as ADD keeps one** (`publicCover`, `novels/source.ts`):
   only an `http://` or `https://` address that isn't LNReader's "cover not
-  available" picture (`lnCoverOf`; its pattern is the twin of `DEFAULT_COVER`
-  in `novels/source.ts`). LNReader's plugins store that picture for a novel
+  available" picture (`lnCoverOf`). The picture's pattern is one export,
+  `LN_DEFAULT_COVER` in `lnreader-backup.ts`, which ADD's `DEFAULT_COVER` in
+  `novels/source.ts` reads too, so the two refuse the same picture by
+  construction. LNReader's plugins store that picture for a novel
   whose site gives none, and a cover the reader set in LNReader is a path on
   the phone, which nothing here can fetch. Either would be written as the
   series' site cover, which beats a linked one (`automaticCover`,
@@ -187,7 +189,8 @@ HERE and THE SAME LNREADER LIBRARY hold for novels. A plugin is installed when
 `novel_plugins` has it and it did not fail, as an extension is; the preview's
 INSTALL posts `ln:<plugin id>`, which EXTENSIONS' own `install` action takes
 (`pluginOf`), and its REVIEW… and ADD A REPOSITORY open EXTENSIONS' novels
-tab. The log's NO SOURCE counts a novel against `novel_plugins`, comparing the
+tab, as the result page's ADD A REPOSITORY does (read from the novels' keys,
+[`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)). The log's NO SOURCE counts a novel against `novel_plugins`, comparing the
 key's prefix exactly (`lacksSource`, `log.ts`): a plugin id may hold `_`,
 which LIKE would read as any one character. The log heads a novel's missing
 plugins PLUGINS.
@@ -201,4 +204,12 @@ plugins PLUGINS.
 - **A backup in the library folder is not read**: LNReader's is read only on
   OPEN A FILE (HELP's THE LIBRARY FOLDER row says NOT YET for it).
 - **A preview counts a novel in volumes**, as the registry counts a novel
-  (`kindUnit`), though a plugin's entries are chapters.
+  (`kindUnit`), though LNReader counts chapters and a plugin's entries are
+  chapters. On purpose: the preview counts each series as IMPORT writes it
+  (its kind, [`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), 01), and once written
+  every screen calls these entries VOL. (the series screen, a sheet's
+  `12 VOL · 3 READ`), so CHAPTERS on the preview would be true of LNReader and
+  false of the series a minute later; the result's 03 says VOLUME too
+  (`0 VOLUME FILES CAME IN`). The fix is the registry's (a plugin novel's
+  entries are chapters however they came, and BROWSE's ADD says VOL too), not
+  this preview's (`tests/import-backup-apps-db.spec.ts` holds it).

@@ -3659,8 +3659,18 @@ describe('the COVER row, a link’s source and a list’s status in Portuguese',
 			'THE LINK’S COVER DIDN’T LOAD'
 		]);
 		expect(both(cover({ drawn: true }))).toEqual(['KEPT UNTIL ITS SOURCE IS ASKED', '']);
-		expect(VIAS.map(viaLabel)).toEqual([
+		expect(VIAS.map((v) => viaLabel(v, false))).toEqual([
 			'FROM MIHON’S MAL TRACKER',
+			'FROM YOUR ANILIST LIST',
+			'THE SAME TITLE ON ANILIST',
+			'CHOSEN IN THE REVIEW',
+			'FROM ANILIST’S RELATIONS',
+			'PASTED',
+			''
+		]);
+		// An anime's tracker can only have come from Aniyomi's backup.
+		expect(VIAS.map((v) => viaLabel(v, true))).toEqual([
+			'FROM ANIYOMI’S MAL TRACKER',
 			'FROM YOUR ANILIST LIST',
 			'THE SAME TITLE ON ANILIST',
 			'CHOSEN IN THE REVIEW',
@@ -3712,8 +3722,17 @@ describe('the COVER row, a link’s source and a list’s status in Portuguese',
 			'A CAPA DO VÍNCULO NÃO CARREGOU'
 		]);
 		expect(both(cover({ drawn: true }))).toEqual(['MANTIDA ATÉ A FONTE SER CONSULTADA', '']);
-		expect(VIAS.map(viaLabel)).toEqual([
+		expect(VIAS.map((v) => viaLabel(v, false))).toEqual([
 			'DO RASTREADOR MAL DO MIHON',
+			'DA SUA LISTA DO ANILIST',
+			'O MESMO TÍTULO NO ANILIST',
+			'ESCOLHIDO NA REVISÃO',
+			'DAS RELAÇÕES DO ANILIST',
+			'COLADO',
+			''
+		]);
+		expect(VIAS.map((v) => viaLabel(v, true))).toEqual([
+			'DO RASTREADOR MAL DO ANIYOMI',
 			'DA SUA LISTA DO ANILIST',
 			'O MESMO TÍTULO NO ANILIST',
 			'ESCOLHIDO NA REVISÃO',
@@ -3730,6 +3749,19 @@ describe('the COVER row, a link’s source and a list’s status in Portuguese',
 		]);
 		expect(statusWord('reading', true)).toBe('ASSISTINDO');
 		expect(statusWord('dropped', true)).toBe('ABANDONADO');
+	});
+});
+
+describe('an import result’s 03: the files that came in, by unit, in Portuguese', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	it('says one unit when one came in, and none for several or none', () => {
+		expect(m.import_result_files_of({ n: '0', unit: 'EPISODE' })).toBe('0 EPISODE FILES CAME IN');
+		expect(m.import_result_files({ n: '0' })).toBe('0 FILES CAME IN');
+		overwriteGetLocale(() => 'pt-BR');
+		expect(m.import_result_files_of({ n: '0', unit: 'EPISÓDIO' })).toBe(
+			'0 ARQUIVOS DE EPISÓDIO CHEGARAM'
+		);
+		expect(m.import_result_files({ n: '0' })).toBe('0 ARQUIVOS CHEGARAM');
 	});
 });
 

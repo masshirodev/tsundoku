@@ -68,7 +68,7 @@ library ([`IMPORT-BACKUP.md`](IMPORT-BACKUP.md), "Damaged series").
 | history (`lastRead`, `readDuration`)     | `last_opened_at`, and one `reading_events` row whose `page` is the place in seconds                  |
 | `dateAdded`                              | the series' `added_at`; with none, the earliest episode fetched                                      |
 | categories                               | rating, shelves, hiding and an `aniyomi:` tag, by Mihon's convention (below)                         |
-| a MyAnimeList tracker (tracker 1)        | the series' MAL link, `via = 'mihon'`, resolved in AniList's anime catalogue                         |
+| a MyAnimeList tracker (tracker 1)        | the series' MAL link, `via = 'mihon'`, resolved in AniList's anime catalogue; said as Aniyomi's      |
 | title, synopsis, status, genres, people  | as BROWSE's ADD writes them (`planAnime`)                                                            |
 
 **Each anime is planned by `planAnime`** (`src/lib/import/anime-plan.ts`), the
@@ -148,8 +148,12 @@ SOURCE counts an anime against the extensions' sources (`log.ts`).
 - **No downloads come in.** Aniyomi's downloaded episodes stay on the phone;
   every episode is NOT DOWNLOADED, and the result page offers no folder to copy
   them into (that folder reads Mihon's layout alone).
-- **Trackers other than MyAnimeList** are skipped, as Mihon's are. The link's
-  row on the series screen says FROM MIHON'S MAL TRACKER (`viaLabel`), since
-  the link is stored as Mihon's.
+- **Trackers other than MyAnimeList** are skipped, as Mihon's are. A MAL
+  tracker's link is stored as Mihon's (`via = 'mihon'`), and the series screen
+  says FROM ANIYOMI'S MAL TRACKER for it on an anime (`viaLabel`, asked whether
+  the series is an anime: every `mihon` link on an anime came from an Aniyomi
+  backup, since Mihon keeps no anime). An Aniyomi backup's **manga** are planned
+  as Mihon's, so their link still says FROM MIHON'S MAL TRACKER: telling those
+  apart needs the app stored with the link.
 - **A backup in the library's `Mihon/` folder is still read as Mihon's**: the
   folder scan is not this importer.
