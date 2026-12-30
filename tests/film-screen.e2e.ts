@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
 import { lostAnswer } from '../src/lib/web/takeover';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * A film's screen, end to end: the count line and the one cell, the stage in
@@ -135,31 +136,25 @@ test.beforeAll(async () => {
 	await new Promise<void>((ok) => tmdb!.listen(tmdbPort, '127.0.0.1', ok));
 	const port = await freePort();
 	BASE = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...env,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			TMDB_API_KEY: 'e2e',
-			TMDB_API_URL: `http://127.0.0.1:${tmdbPort}/3`,
-			COVER_DIR: join(work, 'covers'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			BACKUP_DIR: join(work, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(`${BASE}/`, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the film preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...env,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				TMDB_API_KEY: 'e2e',
+				TMDB_API_URL: `http://127.0.0.1:${tmdbPort}/3`,
+				COVER_DIR: join(work, 'covers'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				BACKUP_DIR: join(work, 'backups')
+			})),
+		BASE,
+		'the film preview'
+	);
 });
 
 test.afterAll(async () => {
-	preview?.kill();
+	await stopPreview(preview);
 	await new Promise<void>((ok) => (tmdb ? tmdb.close(() => ok()) : ok()));
 	if (work) rmSync(work, { recursive: true, force: true });
 });

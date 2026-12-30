@@ -1,9 +1,10 @@
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 
 /**
@@ -95,31 +96,25 @@ test.beforeAll(async () => {
 	// `test.setTimeout` sets the hook's own budget (Playwright's test.d.ts).
 	test.setTimeout(120_000);
 	seed();
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			RANOBE_TOKEN: 'rb_e2e_not_a_token',
-			TSUNDOKU_RANOBE: 'off',
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: join(tmpdir(), 'tsundoku-e2e-empty-library'),
-			BACKUP_DIR: join(tmpdir(), 'tsundoku-e2e-backups')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the Ranobe preview never answered');
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				RANOBE_TOKEN: 'rb_e2e_not_a_token',
+				TSUNDOKU_RANOBE: 'off',
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: join(tmpdir(), 'tsundoku-e2e-empty-library'),
+				BACKUP_DIR: join(tmpdir(), 'tsundoku-e2e-backups')
+			})),
+		BASE,
+		'the Ranobe preview'
+	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	rmSync(dbPath, { force: true });
 });
 

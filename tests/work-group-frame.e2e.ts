@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The GROUP sheet, AS a Work (doc/BOOKS.md, "The AS row").
@@ -61,30 +62,23 @@ test.beforeAll(async () => {
 		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
 		stdio: 'pipe'
 	});
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-work-group-empty-${process.pid}`),
-			TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-work-group-home-${process.pid}`)
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(`${base}/`, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error('the work-group preview never answered');
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-work-group-empty-${process.pid}`),
+				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-work-group-home-${process.pid}`)
+			})),
+		base,
+		'the work-group preview'
+	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	server = null;
 	rmSync(dbPath, { force: true });
 });

@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer as httpServer, type Server as HttpServer } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
@@ -8,6 +8,7 @@ import Database from 'better-sqlite3';
 import { devices, type Browser, type Page, type TestInfo } from '@playwright/test';
 import { expect, hydrated, test, readerReady } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The end of a series in a Work (doc/WORKS.md, "The end of a series"): the
@@ -257,30 +258,23 @@ test.beforeAll(async ({ browser }, info) => {
 	test.setTimeout(120_000);
 	seed();
 	prepare();
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			// `readsOnline` asks whether an installed extension serves the source.
-			// Nothing here reaches it; the address is one nothing listens on.
-			ENGINE_URL: 'http://127.0.0.1:9',
-			ENGINE_TOKEN: 'e2e',
-			LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-work-end-empty-${process.pid}`),
-			TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-work-end-home-${process.pid}`)
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(`${base}/`, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error('the work-end preview never answered');
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				// `readsOnline` asks whether an installed extension serves the source.
+				// Nothing here reaches it; the address is one nothing listens on.
+				ENGINE_URL: 'http://127.0.0.1:9',
+				ENGINE_TOKEN: 'e2e',
+				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-work-end-empty-${process.pid}`),
+				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-work-end-home-${process.pid}`)
+			})),
+		base,
+		'the work-end preview'
+	);
 
 	// Nine Works, each a pair this file owns: the database is its own, so no
 	// title has to be kept from any other spec.
@@ -315,8 +309,8 @@ test.beforeAll(async ({ browser }, info) => {
 	db.close();
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	server = null;
 	wipe();
 });
@@ -799,30 +793,24 @@ test.describe('DOWNLOAD FIRST 10 pressed again', () => {
 		await new Promise<void>((ok) => engine!.listen(enginePort, '127.0.0.1', ok));
 		const port = await freePort();
 		liveBase = `http://localhost:${port}`;
-		live = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				TSUNDOKU_ANILIST: 'off',
-				ENGINE_URL: `http://127.0.0.1:${enginePort}`,
-				ENGINE_TOKEN: 'e2e',
-				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-work-end-empty-${process.pid}`),
-				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-work-end-live-home-${process.pid}`)
-			},
-			stdio: 'ignore'
-		});
-		for (let i = 0; i < 120; i++) {
-			try {
-				if ((await fetch(`${liveBase}/`, { redirect: 'manual' })).status > 0) return;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		throw new Error('the live-engine preview never answered');
+		await startPreview(
+			() =>
+				(live = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					TSUNDOKU_ANILIST: 'off',
+					ENGINE_URL: `http://127.0.0.1:${enginePort}`,
+					ENGINE_TOKEN: 'e2e',
+					LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-work-end-empty-${process.pid}`),
+					TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-work-end-live-home-${process.pid}`)
+				})),
+			liveBase,
+			'the live-engine preview'
+		);
 	});
-	test.afterAll(() => {
-		live?.kill();
+	test.afterAll(async () => {
+		await stopPreview(live);
 		live = null;
 		engine?.close();
 		engine = null;

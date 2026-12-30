@@ -12,13 +12,14 @@
  * which the shared seed must not see.
  */
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as tcpServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 
 const dbPath = join(tmpdir(), `tsundoku-e2e-select-search-${process.pid}.sqlite`);
@@ -90,33 +91,27 @@ test.beforeAll(async () => {
 	} finally {
 		db.close();
 	}
-	server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			ENGINE_URL: 'http://127.0.0.1:1',
-			ENGINE_TOKEN: 'e2e-engine-token',
-			ENGINE_STORE: library,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: library,
-			COVER_DIR: join(library, 'covers'),
-			BACKUP_DIR: join(library, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(base, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the select-search preview never answered');
+	await startPreview(
+		() =>
+			(server = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				ENGINE_URL: 'http://127.0.0.1:1',
+				ENGINE_TOKEN: 'e2e-engine-token',
+				ENGINE_STORE: library,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: library,
+				COVER_DIR: join(library, 'covers'),
+				BACKUP_DIR: join(library, 'backups')
+			})),
+		base,
+		'the select-search preview'
+	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	rmSync(dbPath, { force: true });
 	rmSync(library, { recursive: true, force: true });
 });

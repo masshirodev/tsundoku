@@ -1,11 +1,12 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The text reader on a TV: its chrome -- OK brings it up as a focus row,
@@ -347,30 +348,24 @@ test.describe('the end of what is downloaded', () => {
 		}
 		const port = await freePort();
 		base = `http://localhost:${port}`;
-		preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				LIBRARY_ROOT: library,
-				TSUNDOKU_HOME: join(work, 'home'),
-				BACKUP_DIR: join(work, 'backups'),
-				TSUNDOKU_ANILIST: 'off'
-			},
-			stdio: 'ignore'
-		});
-		for (let i = 0; i < 120; i++) {
-			try {
-				if ((await fetch(`${base}/`, { redirect: 'manual' })).status) return;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		throw new Error('the TV text end preview never answered');
+		await startPreview(
+			() =>
+				(preview = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					LIBRARY_ROOT: library,
+					TSUNDOKU_HOME: join(work, 'home'),
+					BACKUP_DIR: join(work, 'backups'),
+					TSUNDOKU_ANILIST: 'off'
+				})),
+			base,
+			'the TV text end preview'
+		);
 	});
 
-	test.afterAll(() => {
-		preview?.kill();
+	test.afterAll(async () => {
+		await stopPreview(preview);
 		if (work) rmSync(work, { recursive: true, force: true });
 	});
 

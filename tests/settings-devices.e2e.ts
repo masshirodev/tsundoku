@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,7 @@ import { expect, test } from './fixtures';
 import { hydrated } from './helpers/hydration';
 import { E2E_TOKEN } from '../playwright.config';
 import { HOST_ARGS } from './helpers/host-args';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * SETTINGS › 08 — DEVICES' TV row, end to end, on two token installs of this
@@ -83,10 +84,12 @@ async function serve(at: Install, origin: string | null, extra: NodeJS.ProcessEn
 	if (origin) env.ORIGIN = origin;
 	Object.assign(env, extra);
 	const port = new URL(at.base).port;
-	at.server = spawn('npx', ['vite', 'preview', '--port', port, '--strictPort'], {
-		env,
-		stdio: 'ignore'
-	});
+	await startPreview(
+		() => (at.server = spawnPreview(port, env)),
+		at.base,
+		`the ${at.base} preview`
+	);
+	// Any answer is not enough: wait for the manifest's 200.
 	for (let i = 0; i < 120; i++) {
 		try {
 			if ((await fetch(`${at.base}/manifest.webmanifest`)).ok) return;
@@ -95,7 +98,7 @@ async function serve(at: Install, origin: string | null, extra: NodeJS.ProcessEn
 		}
 		await new Promise((r) => setTimeout(r, 500));
 	}
-	throw new Error(`the ${at.base} preview never answered`);
+	throw new Error(`the ${at.base} preview never served its manifest`);
 }
 
 const desktop = () => test.info().project.name === 'desktop';
@@ -116,9 +119,9 @@ test.beforeAll(async () => {
 	]);
 });
 
-test.afterAll(() => {
+test.afterAll(async () => {
 	for (const at of [door, bare, engine]) {
-		at.server?.kill();
+		await stopPreview(at.server);
 		at.server = null;
 		rmSync(at.db, { force: true });
 		rmSync(`${at.db}.home`, { recursive: true, force: true });

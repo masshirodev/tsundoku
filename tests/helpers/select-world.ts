@@ -1,10 +1,11 @@
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttp, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../../playwright.config';
+import { spawnPreview, startPreview, stopPreview } from '../highlights-preview';
 import { freePort } from './tag-world';
 
 /**
@@ -200,11 +201,13 @@ export async function startSelectWorld(name: string): Promise<SelectWorld> {
 	const engine = await startEngine(enginePort);
 	const port = await freePort();
 	const base = `http://localhost:${port}`;
-	const preview: ChildProcess = spawn(
-		'npx',
-		['vite', 'preview', '--port', String(port), '--strictPort'],
-		{
-			env: {
+	let preview: ChildProcess | null = null;
+	// The poll and its record are startPreview's (tests/highlights-preview.ts);
+	// a caller's `world?.stop()` finds nothing while this still waits, and the
+	// record is what names the preview to the next run's sweep then.
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
 				...process.env,
 				DATABASE_PATH: dbPath,
 				TSUNDOKU_TOKEN: E2E_TOKEN,
@@ -216,25 +219,16 @@ export async function startSelectWorld(name: string): Promise<SelectWorld> {
 				COVER_DIR: join(work, 'covers'),
 				ENGINE_STORE: join(work, 'store'),
 				BACKUP_DIR: join(work, 'backups')
-			},
-			stdio: 'ignore'
-		}
+			})),
+		base,
+		`the ${name} preview`
 	);
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(base, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error(`the ${name} preview never answered`);
 	return {
 		base,
 		db: dbPath,
 		later,
 		stop: async () => {
-			preview.kill();
+			await stopPreview(preview);
 			engine.closeAllConnections();
 			await new Promise((ok) => engine.close(ok));
 			rmSync(work, { recursive: true, force: true });

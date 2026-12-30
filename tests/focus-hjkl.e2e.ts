@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,7 +7,7 @@ import type { Locator, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, test } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { enterOn, tabTo } from './helpers/reader-keys';
 
 /**
@@ -241,27 +241,24 @@ test.describe('the readers on a computer', () => {
 			env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
 			stdio: 'pipe'
 		});
-		server = await startPreview(
+		await startPreview(
 			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(new URL(base).port), '--strictPort'], {
-					env: {
-						...process.env,
-						DATABASE_PATH: dbPath,
-						TSUNDOKU_TOKEN: E2E_TOKEN,
-						TSUNDOKU_ANILIST: 'off',
-						LIBRARY_ROOT: join(scratch, 'library'),
-						TRASH_DIR: join(scratch, 'trash'),
-						TSUNDOKU_HOME: join(scratch, 'home')
-					},
-					stdio: 'ignore'
-				}),
+				(server = spawnPreview(new URL(base).port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					TSUNDOKU_ANILIST: 'off',
+					LIBRARY_ROOT: join(scratch, 'library'),
+					TRASH_DIR: join(scratch, 'trash'),
+					TSUNDOKU_HOME: join(scratch, 'home')
+				})),
 			base,
 			'the h j k l preview'
 		);
 	});
 
-	test.afterAll(() => {
-		server?.kill();
+	test.afterAll(async () => {
+		await stopPreview(server);
 		server = null;
 		rmSync(scratch, { recursive: true, force: true });
 	});

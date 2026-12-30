@@ -1,11 +1,12 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page, TestInfo } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { hydrated } from './helpers/hydration';
 
 /**
@@ -41,7 +42,7 @@ const dbPath = join(work, 'differ.sqlite');
 let server: ChildProcess | null = null;
 
 test.beforeAll(async () => {
-	// One seed and one `vite preview` start, polled for up to 60 s.
+	// One seed and one `vite preview` start, polled for up to 60 s, then its manifest.
 	test.setTimeout(120_000);
 	execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
 		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
@@ -56,25 +57,21 @@ test.beforeAll(async () => {
 		TSUNDOKU_HOME: join(work, 'home')
 	};
 	delete env.ORIGIN;
-	// vite itself, not `npx vite`: stopping this pid then stops the server.
-	server = spawn(
-		process.execPath,
-		['node_modules/vite/bin/vite.js', 'preview', '--port', String(port), '--strictPort'],
-		{ env, stdio: 'ignore' }
-	);
+	await startPreview(() => (server = spawnPreview(port, env)), base, 'the settings-differ preview');
+	// Answering is not ready: the manifest answering 200 is.
 	for (let i = 0; i < 120; i++) {
 		try {
 			if ((await fetch(`${base}/manifest.webmanifest`)).ok) return;
 		} catch {
-			// Not up yet.
+			// Not ready yet.
 		}
 		await new Promise((r) => setTimeout(r, 500));
 	}
-	throw new Error(`the ${base} preview never answered`);
+	throw new Error(`the settings-differ preview answered on ${base} but never served its manifest`);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	server = null;
 	rmSync(work, { recursive: true, force: true });
 });

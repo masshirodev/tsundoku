@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import { E2E_TOKEN } from '../playwright.config';
 import { placeOnPage, storedPlace } from '../src/lib/reader/strip-place';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * Where ▶ CONTINUE opens a chapter (doc/TEXT-READER.md,
@@ -46,31 +47,35 @@ test.beforeAll(async () => {
 		env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
 		stdio: 'pipe'
 	});
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-resume-empty-${process.pid}`),
-			TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-resume-home-${process.pid}`)
-		},
-		stdio: 'ignore'
-	});
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-resume-empty-${process.pid}`),
+				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-resume-home-${process.pid}`)
+			})),
+		base,
+		'the reader-resume preview',
+		{ tries: 240, waitMs: 250 }
+	);
+	// Answering is not ready: the login page answering 200 is.
 	for (let i = 0; i < 240; i++) {
 		try {
 			if ((await fetch(`${base}/login`)).ok) break;
 		} catch {
-			// Not listening yet.
+			// Not ready yet.
 		}
 		await new Promise((r) => setTimeout(r, 250));
 	}
 	db = new Database(dbPath, { readonly: true });
 });
 
-test.afterAll(() => {
+test.afterAll(async () => {
 	db?.close();
-	server?.kill();
+	await stopPreview(server);
 	wipe();
 });
 

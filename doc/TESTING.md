@@ -347,25 +347,56 @@ run that is killed leaves its folder until the next run on the same `TMPDIR`.
 **A killed run's servers are stopped by the next run.** A runner killed
 outright (`kill -9`, a closed session) runs no global teardown, so a server a
 global setup started is reparented and serves on, with its database deleted
-under it by the next run's sweep. So `tests/friend-setup.ts` and
-`tests/browse-setup.ts` record their servers in the run's folder
-(`servers/friend.json` and `servers/browse.json`: the pid, the process's start
-time from `/proc`, the port; each before it waits for the server to answer, so
-a runner killed while it starts leaves it named too), and the sweep
-(`tests/helpers/run-servers.ts`), before it removes a folder whose runner is
-gone, stops each recorded server that is still the same process (SIGTERM, then
-SIGKILL after 5 s), and says so: `[run-dir] stopped the browse server (pid …,
-port …) left by run …, whose runner is gone`. The browse preview is spawned as
-`node node_modules/vite/bin/vite.js preview`, not through `npx`, so the pid
-recorded is the server's own. The runner is known the same way, by pid and
-start time: the run writes `runner.json` in its folder, and a folder whose pid
-is alive but names a process started at another time (the killed runner's pid,
-taken since) is a dead run's and is swept. A folder without `runner.json`, or
-with one that cannot be read, keeps the older rule: a live pid is a live run. A
-folder whose runner is alive (another checkout's run on the same `TMPDIR`) is
-never opened; a recorded pid whose start time no longer matches is left alone;
-nothing is stopped by name or pattern. Only folders under the run's own
-`TMPDIR` are seen.
+under it by the next run's sweep. A world an e2e file starts for itself is a
+child of its worker, and a worker outlives a runner killed alone: it sees its
+channel to the runner close, stops the running case, runs the `afterAll` of
+every suite it holds and exits, so the world's own `afterAll` stops it (the
+offline-flow hide world, measured: gone within 35 s of the runner's SIGKILL,
+with its Chromium). A world is left serving when its worker is killed too (the
+OOM killer, a kill of the run's whole tree), or when the runner dies while the
+hook is still waiting for the world's first answer. So every such server is
+recorded in the run's folder before it waits for that answer, so a runner
+killed while it starts leaves it named too: `tests/friend-setup.ts` and
+`tests/browse-setup.ts` record theirs, and every world's vite preview an e2e
+file starts goes through `startPreview` (`tests/highlights-preview.ts`), which
+records its child whenever `PLAYWRIGHT_RUN_DIR` is set, as
+`tests/helpers/run-dir.ts` sets it for every e2e run (a unit spec's preview is
+not recorded). Five worlds start a server of their own instead, with its
+database in the run's folder, and are not recorded: `node build` in
+`tests/auth.e2e.ts`, and `scripts/serve.ts` in `tests/friend-firewall.e2e.ts`,
+`tests/friend-pair-firefox.e2e.ts`, `tests/friend-tailnet.e2e.ts` and
+`tests/import-flow.e2e.ts`. A record is one
+file per process, `servers/<name>-<pid>.json` (`browse`, `friend`, `preview`),
+so two workers' worlds of one name never overwrite each other's: the pid, the
+process's start time from `/proc`, the port, and for a world the words its
+file calls it by. The sweep (`tests/helpers/run-servers.ts`), before it
+removes a folder whose runner is gone, stops each recorded server that is
+still the same process (SIGTERM, then SIGKILL after 5 s), and says so:
+`[run-dir] stopped the browse server (pid …, port …) left by run …, whose
+runner is gone`, or for a world `[run-dir] stopped the offline-hide world’s
+preview (pid …, port …) left by run …`. Every recorded preview is node
+itself (`node node_modules/vite/bin/vite.js preview`), never `npx`: npx is npm,
+which runs vite as its child, so the pid recorded would be npm's (the shared
+preview is the webServer's, stopped by Playwright, and is not recorded). npm passes a
+SIGTERM on to vite, but nothing passes on a SIGKILL: with npm's pid killed,
+vite was measured serving on, reparented, after the sweep had removed its
+database. So `startPreview` refuses a child that is not node itself, stops it
+and says to start it with `spawnPreview`. A new world starts its preview with
+`await startPreview(() => (server = spawnPreview(port, env)), base, 'the …
+preview')` in its hook (the variable set inside `start`, so `afterAll` reaches
+the child while the poll still waits) and ends it with `await
+stopPreview(server)` in its `afterAll`, before its folder is removed:
+`stopPreview` waits for the child to exit, which frees its port, so the next
+file on a pinned port (the Works frames take `PLAYWRIGHT_WORKS_PORT` one after
+another) is not refused by `startPreview` as "something else already answers".
+The runner is known the same way, by pid and start time: the run writes
+`runner.json` in its folder, and a folder whose pid is alive but names a
+process started at another time (the killed runner's pid, taken since) is a
+dead run's and is swept. A folder without `runner.json`, or with one that
+cannot be read, keeps the older rule: a live pid is a live run. A folder whose
+runner is alive (another checkout's run on the same `TMPDIR`) is never opened;
+a recorded pid whose start time no longer matches is left alone; nothing is
+stopped by name or pattern. Only folders under the run's own `TMPDIR` are seen.
 
 ## Unit specs
 

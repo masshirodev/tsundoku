@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { revealOn } from './helpers/reveal';
 import { withAppBridge } from './app-bridge-stub';
 import { E2E_TOKEN } from '../playwright.config';
@@ -92,20 +92,16 @@ const freePort = () =>
 		});
 	});
 
-/** Serves the build on a port the OS hands out, through the suite's guarded start. */
+/**
+ * Serves the build on a port the OS hands out, through the suite's guarded
+ * start. It sets `server` inside `start`, so `afterAll` reaches the child even
+ * while the poll waits.
+ */
 async function serve(env: NodeJS.ProcessEnv, what: string) {
 	const port = await freePort();
 	const url = `http://localhost:${port}`;
-	const child = await startPreview(
-		() =>
-			spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-				env,
-				stdio: 'ignore'
-			}),
-		url,
-		what
-	);
-	return { child, base: url };
+	await startPreview(() => (server = spawnPreview(port, env)), url, what);
+	return { base: url };
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -302,12 +298,11 @@ test.beforeAll(async ({}, info) => {
 		},
 		'grouped-tile'
 	);
-	server = started.child;
 	base = started.base;
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	server = null;
 	rmSync(root, { recursive: true, force: true });
 });

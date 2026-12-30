@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createNet, type AddressInfo } from 'node:net';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { revealOn } from './helpers/reveal';
 
 /**
@@ -292,34 +292,31 @@ test.beforeAll(async () => {
 	// startPreview, not a bare poll: with a port the OS handed out, something
 	// else may already answer there, and a poll that takes any answer would run
 	// the cases on that server; it also fails as soon as the preview exits.
-	server = await startPreview(
+	await startPreview(
 		() =>
-			spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-				env: {
-					...process.env,
-					DATABASE_PATH: dbPath,
-					TSUNDOKU_TOKEN: E2E_TOKEN,
-					ENGINE_URL: `http://127.0.0.1:${engine}`,
-					ENGINE_TOKEN: 'e2e-engine-token',
-					ENGINE_STORE: library,
-					TSUNDOKU_ANILIST: 'off',
-					LIBRARY_ROOT: library,
-					COVER_DIR: join(library, 'covers'),
-					// The copy's own data folder and backups, never the default
-					// home (the live app's ~/.local/share/tsundoku on a box that
-					// runs one) nor a fixed name another copy or file shares.
-					TSUNDOKU_HOME: join(library, 'home'),
-					BACKUP_DIR: join(library, 'backups')
-				},
-				stdio: 'ignore'
-			}),
+			(server = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				ENGINE_URL: `http://127.0.0.1:${engine}`,
+				ENGINE_TOKEN: 'e2e-engine-token',
+				ENGINE_STORE: library,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: library,
+				COVER_DIR: join(library, 'covers'),
+				// The copy's own data folder and backups, never the default
+				// home (the live app's ~/.local/share/tsundoku on a box that
+				// runs one) nor a fixed name another copy or file shares.
+				TSUNDOKU_HOME: join(library, 'home'),
+				BACKUP_DIR: join(library, 'backups')
+			})),
 		world.base,
 		'the downloads preview'
 	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	fake?.close();
 	rmSync(dbPath, { force: true });
 	rmSync(library, { recursive: true, force: true });

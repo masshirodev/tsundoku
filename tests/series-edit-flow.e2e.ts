@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { createServer as tcp, type AddressInfo } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,6 +8,7 @@ import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
 import { revealOn } from './helpers/reveal';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The edit page (doc/SERIES.md, "The edit page") end to end: its ways in, a
@@ -133,30 +134,24 @@ test.beforeAll(async () => {
 	});
 	const port = await freePort();
 	BASE = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...env,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			COVER_DIR: join(work, 'covers'),
-			TSUNDOKU_HOME: join(work, 'home'),
-			BACKUP_DIR: join(work, 'backups'),
-			TSUNDOKU_ANILIST: 'off',
-			ENGINE_URL: `http://127.0.0.1:${(engine.address() as AddressInfo).port}`,
-			ENGINE_TOKEN: 't'
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error('the edit preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...env,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				COVER_DIR: join(work, 'covers'),
+				TSUNDOKU_HOME: join(work, 'home'),
+				BACKUP_DIR: join(work, 'backups'),
+				TSUNDOKU_ANILIST: 'off',
+				ENGINE_URL: `http://127.0.0.1:${(engine.address() as AddressInfo).port}`,
+				ENGINE_TOKEN: 't'
+			})),
+		BASE,
+		'the edit preview'
+	);
 });
 test.afterAll(async () => {
-	preview?.kill();
+	await stopPreview(preview);
 	engine.closeAllConnections();
 	await new Promise((ok) => engine.close(ok));
 	rmSync(work, { recursive: true, force: true });

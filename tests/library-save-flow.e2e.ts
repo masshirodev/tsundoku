@@ -6,11 +6,11 @@
  * writes a setting, so it seeds and serves databases of its own on free ports,
  * once, in tablet-portrait: each case sets the width it draws.
  */
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
@@ -20,6 +20,7 @@ import { climb } from '../src/lib/server/db.ts';
 import { pictureBytes, sampleLibrary } from '../src/lib/server/library-file/sample.ts';
 import { stamp } from '../src/lib/backup/retention.ts';
 import { expect, test, waitsForHydration } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { revealOn } from './helpers/reveal';
 
 // In order and in one worker, but a red hides none after it: the next starts on a world of its own.
@@ -61,28 +62,21 @@ async function serve(at: Install, fill: (db: Database.Database) => void) {
 	if (db.pragma('user_version', { simple: true }) === 0) climb(db);
 	fill(db);
 	db.close();
-	at.server = spawn('npx', ['vite', 'preview', '--port', new URL(at.base).port, '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: at.db,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			TSUNDOKU_HOME: at.home,
-			LIBRARY_ROOT: join(at.home, 'empty'),
-			HIGHLIGHTS_DIR: join(at.home, 'highlights'),
-			BACKUP_DIR: join(at.home, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			await fetch(`${at.base}/`, { redirect: 'manual' });
-			return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error(`${at.base} never answered`);
+	await startPreview(
+		() =>
+			(at.server = spawnPreview(new URL(at.base).port, {
+				...process.env,
+				DATABASE_PATH: at.db,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				TSUNDOKU_HOME: at.home,
+				LIBRARY_ROOT: join(at.home, 'empty'),
+				HIGHLIGHTS_DIR: join(at.home, 'highlights'),
+				BACKUP_DIR: join(at.home, 'backups')
+			})),
+		at.base,
+		`the library-save ${basename(at.home)} preview`
+	);
 }
 
 test.beforeAll(async () => {
@@ -133,9 +127,9 @@ test.beforeAll(async () => {
 	]);
 });
 
-test.afterAll(() => {
+test.afterAll(async () => {
 	for (const at of [main, withThem, without, coversOnly]) {
-		at.server?.kill();
+		await stopPreview(at.server);
 		at.server = null;
 	}
 	rmSync(scratch, { recursive: true, force: true });

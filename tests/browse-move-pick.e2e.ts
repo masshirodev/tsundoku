@@ -1,11 +1,12 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createHttp, type Server } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 import { hydrated } from './helpers/hydration';
 
@@ -242,35 +243,28 @@ test.beforeAll(async () => {
 	engine = await startEngine(enginePort);
 	const port = await freePort();
 	base = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			ENGINE_URL: `http://127.0.0.1:${enginePort}`,
-			ENGINE_TOKEN: 'e2e-engine-token',
-			TSUNDOKU_ANILIST: 'off',
-			TSUNDOKU_HOME: join(work, 'home'),
-			LIBRARY_ROOT: join(work, 'library'),
-			COVER_DIR: join(work, 'covers'),
-			ENGINE_STORE: join(work, 'store'),
-			BACKUP_DIR: join(work, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(base, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error('the pick preview never answered');
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				ENGINE_URL: `http://127.0.0.1:${enginePort}`,
+				ENGINE_TOKEN: 'e2e-engine-token',
+				TSUNDOKU_ANILIST: 'off',
+				TSUNDOKU_HOME: join(work, 'home'),
+				LIBRARY_ROOT: join(work, 'library'),
+				COVER_DIR: join(work, 'covers'),
+				ENGINE_STORE: join(work, 'store'),
+				BACKUP_DIR: join(work, 'backups')
+			})),
+		base,
+		'the pick preview'
+	);
 });
 
 test.afterAll(async () => {
-	preview?.kill();
+	await stopPreview(preview);
 	engine?.closeAllConnections();
 	if (engine) await new Promise((ok) => engine!.close(ok));
 	if (work) rmSync(work, { recursive: true, force: true });

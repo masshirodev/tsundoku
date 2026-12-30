@@ -1,13 +1,13 @@
 import { type Page, type Route } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The grid's next page, reached by any trigger (doc/LIBRARY.md, "Pages",
@@ -408,26 +408,23 @@ test.describe('a page of repeats from a real shelf move', () => {
 			env: { ...process.env, DATABASE_PATH: dbPath, NODE_NO_WARNINGS: '1' },
 			stdio: 'pipe'
 		});
-		server = await startPreview(
+		await startPreview(
 			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-					env: {
-						...process.env,
-						DATABASE_PATH: dbPath,
-						TSUNDOKU_TOKEN: E2E_TOKEN,
-						TSUNDOKU_ANILIST: 'off',
-						LIBRARY_ROOT: join(scratch, 'library'),
-						TSUNDOKU_HOME: join(scratch, 'home')
-					},
-					stdio: 'ignore'
-				}),
+				(server = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					TSUNDOKU_ANILIST: 'off',
+					LIBRARY_ROOT: join(scratch, 'library'),
+					TSUNDOKU_HOME: join(scratch, 'home')
+				})),
 			base,
 			'library-more preview'
 		);
 	});
 
-	test.afterAll(() => {
-		server?.kill();
+	test.afterAll(async () => {
+		await stopPreview(server);
 		server = null;
 		rmSync(scratch, { recursive: true, force: true });
 	});

@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -11,7 +11,7 @@ import { Zip } from '../src/lib/epub/unzip';
 import { zip } from '../src/lib/server/zip-write';
 import { drawnFonts } from './helpers/fonts';
 import { expect, test } from './helpers/hydrated';
-import { startPreview } from './highlights-preview';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { tabTo } from './helpers/reader-keys';
 
 /**
@@ -79,27 +79,24 @@ function ownWorld(name: string, prepare?: (db: Database.Database) => void) {
 		}
 		const port = await freePort();
 		world.base = `http://localhost:${port}`;
-		preview = await startPreview(
+		await startPreview(
 			() =>
-				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-					env: {
-						...process.env,
-						DATABASE_PATH: dbPath,
-						TSUNDOKU_TOKEN: E2E_TOKEN,
-						LIBRARY_ROOT: library,
-						TSUNDOKU_HOME: join(work, 'home'),
-						BACKUP_DIR: join(work, 'backups'),
-						TSUNDOKU_ANILIST: 'off'
-					},
-					stdio: 'ignore'
-				}),
+				(preview = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					LIBRARY_ROOT: library,
+					TSUNDOKU_HOME: join(work, 'home'),
+					BACKUP_DIR: join(work, 'backups'),
+					TSUNDOKU_ANILIST: 'off'
+				})),
 			world.base,
 			`the text reader's ${name} preview`
 		);
 	});
 
-	test.afterAll(() => {
-		preview?.kill();
+	test.afterAll(async () => {
+		await stopPreview(preview);
 		preview = null;
 		if (work) rmSync(work, { recursive: true, force: true });
 	});

@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,6 +8,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { type Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { expect, test } from './helpers/hydrated';
 
 /**
@@ -330,31 +331,25 @@ test.describe('a fold the state refuses', () => {
 		world = seedWorld();
 		const port = await freePort();
 		BASE = `http://localhost:${port}`;
-		preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				LIBRARY_ROOT: library,
-				COVER_DIR: join(work, 'covers'),
-				TSUNDOKU_HOME: join(work, 'home'),
-				TSUNDOKU_ANILIST: 'off',
-				BACKUP_DIR: join(work, 'backups')
-			},
-			stdio: 'ignore'
-		});
-		for (let i = 0; i < 120; i++) {
-			try {
-				if ((await fetch(`${BASE}/duplicates`, { redirect: 'manual' })).status) return;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		throw new Error('the duplicates preview never answered');
+		await startPreview(
+			() =>
+				(preview = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					LIBRARY_ROOT: library,
+					COVER_DIR: join(work, 'covers'),
+					TSUNDOKU_HOME: join(work, 'home'),
+					TSUNDOKU_ANILIST: 'off',
+					BACKUP_DIR: join(work, 'backups')
+				})),
+			BASE,
+			'the duplicates preview'
+		);
 	});
 
-	test.afterAll(() => {
-		preview?.kill();
+	test.afterAll(async () => {
+		await stopPreview(preview);
 		rmSync(work, { recursive: true, force: true });
 	});
 
@@ -544,30 +539,24 @@ test.describe('OPEN → past a stuck decision', () => {
 		twinDirs = ['twin-a', 'twin-b'].map((d) => join(library2, d));
 		const port = await freePort();
 		BASE2 = `http://localhost:${port}`;
-		preview2 = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath2,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				LIBRARY_ROOT: library2,
-				COVER_DIR: join(work2, 'covers'),
-				TSUNDOKU_HOME: join(work2, 'home'),
-				TSUNDOKU_ANILIST: 'off',
-				BACKUP_DIR: join(work2, 'backups')
-			},
-			stdio: 'ignore'
-		});
-		for (let i = 0; i < 120; i++) {
-			try {
-				if ((await fetch(`${BASE2}/duplicates`, { redirect: 'manual' })).status) return;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		throw new Error('the second preview (BASE2) never answered');
+		await startPreview(
+			() =>
+				(preview2 = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath2,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					LIBRARY_ROOT: library2,
+					COVER_DIR: join(work2, 'covers'),
+					TSUNDOKU_HOME: join(work2, 'home'),
+					TSUNDOKU_ANILIST: 'off',
+					BACKUP_DIR: join(work2, 'backups')
+				})),
+			BASE2,
+			'the second preview (BASE2)'
+		);
 	});
 
-	test.afterAll(() => {
+	test.afterAll(async () => {
 		// Put the folders back before the tree is removed, whatever happened.
 		for (const d of twinDirs) {
 			try {
@@ -576,7 +565,7 @@ test.describe('OPEN → past a stuck decision', () => {
 				// Already gone, or never made.
 			}
 		}
-		preview2?.kill();
+		await stopPreview(preview2);
 		rmSync(work2, { recursive: true, force: true });
 	});
 

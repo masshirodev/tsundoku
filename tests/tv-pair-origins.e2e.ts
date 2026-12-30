@@ -1,4 +1,4 @@
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
@@ -14,6 +14,7 @@ import {
 	type Page
 } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { hydrated } from './helpers/hydration';
 import { HOST_ARGS } from './helpers/host-args';
 import { E2E_TOKEN } from '../playwright.config';
@@ -138,20 +139,21 @@ async function serve(at: Server) {
 		TSUNDOKU_E2E_CLOCK: at.clock,
 		NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import=${pathToFileURL(clockModule).href}`
 	};
-	at.child = spawn(
-		'npx',
-		['vite', 'preview', '--port', String(at.port), '--strictPort', '--host', '127.0.0.1'],
-		{ env, stdio: 'ignore' }
+	await startPreview(
+		() => (at.child = spawnPreview(at.port, env, ['--host', '127.0.0.1'])),
+		at.computer,
+		`the ${at.computer} preview`
 	);
+	// Any answer is not enough: the manifest must be served.
 	for (let i = 0; i < 120; i++) {
 		try {
 			if ((await fetch(`${at.computer}/manifest.webmanifest`)).ok) return;
 		} catch {
-			// Not up yet.
+			// Not served yet.
 		}
 		await new Promise((r) => setTimeout(r, 500));
 	}
-	throw new Error(`the ${at.computer} preview never answered`);
+	throw new Error(`the ${at.computer} preview never served its manifest`);
 }
 
 /** Moves a server's clock to `ms` past the real one; waits out the module's 50 ms reread. */
@@ -194,7 +196,7 @@ test.afterAll(async () => {
 	for (const c of computers.values()) await c.dispose().catch(() => {});
 	await browser?.close().catch(() => {});
 	await desk?.close().catch(() => {});
-	for (const at of [A, B, ...ownServers.splice(0)]) stop(at);
+	for (const at of [A, B, ...ownServers.splice(0)]) await stop(at);
 	rmSync(clockModule, { force: true });
 });
 
@@ -212,13 +214,13 @@ test.afterEach(async () => {
 			?.dispose()
 			.catch(() => {});
 		computers.delete(at);
-		stop(at);
+		await stop(at);
 	}
 });
 
 /** A server's process gone and its files with it. */
-function stop(at: Server) {
-	at.child?.kill();
+async function stop(at: Server) {
+	await stopPreview(at.child);
 	at.child = null;
 	for (const f of [at.db, `${at.db}-wal`, `${at.db}-shm`, at.clock]) rmSync(f, { force: true });
 	rmSync(`${at.db}.home`, { recursive: true, force: true });

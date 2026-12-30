@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { rmSync, readFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { E2E_TOKEN } from '../playwright.config';
 import { TODAYS_LOOK } from '../src/lib/library/player';
 import { expect, test } from './helpers/hydrated';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The player on a TV: the picture until a key, then all eight cells on one
@@ -1309,32 +1310,25 @@ test.describe('the Work card on a TV', () => {
 		part.run(work, anime, 1);
 		part.run(work, manga, 2);
 		db.close();
-		server = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				TSUNDOKU_ANILIST: 'off',
-				ENGINE_URL: 'http://127.0.0.1:9',
-				ENGINE_TOKEN: 'e2e',
-				LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-tv-work-empty-${process.pid}`),
-				TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-tv-work-home-${process.pid}`)
-			},
-			stdio: 'ignore'
-		});
-		let up = false;
-		for (let i = 0; i < 120 && !up; i++) {
-			try {
-				up = (await fetch(`${at()}/`, { redirect: 'manual' })).status > 0;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		if (!up) throw new Error('the Work preview never answered');
+		await startPreview(
+			() =>
+				(server = spawnPreview(port, {
+					...process.env,
+					DATABASE_PATH: dbPath,
+					TSUNDOKU_TOKEN: E2E_TOKEN,
+					TSUNDOKU_ANILIST: 'off',
+					ENGINE_URL: 'http://127.0.0.1:9',
+					ENGINE_TOKEN: 'e2e',
+					LIBRARY_ROOT: join(tmpdir(), `tsundoku-e2e-tv-work-empty-${process.pid}`),
+					TSUNDOKU_HOME: join(tmpdir(), `tsundoku-e2e-tv-work-home-${process.pid}`)
+				})),
+			at(),
+			'the Work preview'
+		);
 	});
 
-	test.afterAll(() => {
-		server?.kill();
+	test.afterAll(async () => {
+		await stopPreview(server);
 		server = null;
 		wipe();
 	});

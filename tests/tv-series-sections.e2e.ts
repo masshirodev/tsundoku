@@ -1,11 +1,12 @@
 import Database from 'better-sqlite3';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { focusedControl as row, focusedControlNow as rowNow } from './helpers/focused';
 import { animationsDone } from './helpers/settled';
 import { freePort } from './helpers/tag-world';
@@ -134,11 +135,10 @@ async function start() {
 	const { id, other, worked, pages, book, short, six, seven, one } = seed(dbPath);
 	const port = await freePort();
 	const base = `http://localhost:${port}`;
-	const preview: ChildProcess = spawn(
-		'npx',
-		['vite', 'preview', '--port', String(port), '--strictPort'],
-		{
-			env: {
+	let preview: ChildProcess | null = null;
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
 				...process.env,
 				DATABASE_PATH: dbPath,
 				TSUNDOKU_TOKEN: E2E_TOKEN,
@@ -147,19 +147,10 @@ async function start() {
 				LIBRARY_ROOT: join(work, 'library'),
 				COVER_DIR: join(work, 'covers'),
 				BACKUP_DIR: join(work, 'backups')
-			},
-			stdio: 'ignore'
-		}
+			})),
+		base,
+		'the tv-series-sections preview'
 	);
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(base, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	if (!up) throw new Error('the tv-series-sections preview never answered');
 	return {
 		base,
 		id,
@@ -172,7 +163,7 @@ async function start() {
 		seven,
 		one,
 		stop: async () => {
-			preview.kill();
+			await stopPreview(preview);
 			rmSync(work, { recursive: true, force: true });
 		}
 	};

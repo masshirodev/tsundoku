@@ -1,9 +1,10 @@
 import Database from 'better-sqlite3';
-import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { E2E_TOKEN } from '../playwright.config';
 
 /**
@@ -46,36 +47,28 @@ test.beforeAll(async () => {
 		DELETE FROM engine_repos; DELETE FROM novel_repos; DELETE FROM engine_extensions;
 		DELETE FROM novel_plugins; DELETE FROM scan_jobs;`);
 	db.close();
-	server = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			// Set up but not answering: EXTENSIONS and BROWSE exist, as on a friend's install.
-			ENGINE_URL: 'http://127.0.0.1:1',
-			ENGINE_TOKEN: 'e2e-engine-token',
-			ENGINE_STORE: library,
-			TSUNDOKU_ANILIST: 'off',
-			LIBRARY_ROOT: library,
-			COVER_DIR: join(library, 'covers'),
-			BACKUP_DIR: join(tmpdir(), 'tsundoku-e2e-backups')
-		},
-		stdio: 'ignore'
-	});
-	let last: unknown;
-	for (let i = 0; i < 120; i++) {
-		try {
-			if ((await fetch(BASE, { redirect: 'manual' })).status) return;
-		} catch (e) {
-			last = e;
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error(`the start preview never answered: ${String((last as Error)?.cause ?? last)}`);
+	await startPreview(
+		() =>
+			(server = spawnPreview(PORT, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				// Set up but not answering: EXTENSIONS and BROWSE exist, as on a friend's install.
+				ENGINE_URL: 'http://127.0.0.1:1',
+				ENGINE_TOKEN: 'e2e-engine-token',
+				ENGINE_STORE: library,
+				TSUNDOKU_ANILIST: 'off',
+				LIBRARY_ROOT: library,
+				COVER_DIR: join(library, 'covers'),
+				BACKUP_DIR: join(tmpdir(), 'tsundoku-e2e-backups')
+			})),
+		BASE,
+		'the start preview'
+	);
 });
 
-test.afterAll(() => {
-	server?.kill();
+test.afterAll(async () => {
+	await stopPreview(server);
 	rmSync(dbPath, { force: true });
 	rmSync(library, { recursive: true, force: true });
 });

@@ -6,11 +6,11 @@
  * library, so it serves databases of its own on free ports, once, in
  * tablet-portrait: each case sets the width it draws.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
@@ -19,6 +19,7 @@ import { climb } from '../src/lib/server/db.ts';
 import { sampleLibrary, T0 } from '../src/lib/server/library-file/sample.ts';
 import { saveLibrary } from '../src/lib/server/library-file/write.ts';
 import { expect, test, waitsForHydration } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 import { revealOn } from './helpers/reveal';
 
 test.describe.configure({ mode: 'default', timeout: 120_000 });
@@ -52,27 +53,20 @@ async function serve(at: Install) {
 	db.pragma('journal_mode = WAL');
 	climb(db);
 	db.close();
-	at.server = spawn('npx', ['vite', 'preview', '--port', new URL(at.base).port, '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: file,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			TSUNDOKU_ANILIST: 'off',
-			TSUNDOKU_IMPORT_COVERS: '0',
-			TSUNDOKU_HOME: at.home,
-			LIBRARY_ROOT: join(at.home, 'empty')
-		},
-		stdio: 'ignore'
-	});
-	for (let i = 0; i < 120; i++) {
-		try {
-			await fetch(`${at.base}/`, { redirect: 'manual' });
-			return;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	throw new Error(`${at.base} never answered`);
+	await startPreview(
+		() =>
+			(at.server = spawnPreview(new URL(at.base).port, {
+				...process.env,
+				DATABASE_PATH: file,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				TSUNDOKU_ANILIST: 'off',
+				TSUNDOKU_IMPORT_COVERS: '0',
+				TSUNDOKU_HOME: at.home,
+				LIBRARY_ROOT: join(at.home, 'empty')
+			})),
+		at.base,
+		`the library-open ${basename(at.home)} preview`
+	);
 }
 
 test.beforeAll(async () => {
@@ -80,9 +74,9 @@ test.beforeAll(async () => {
 	rmSync(scratch, { recursive: true, force: true });
 	await Promise.all([main, one, two].map(serve));
 });
-test.afterAll(() => {
+test.afterAll(async () => {
 	for (const at of [main, one, two]) {
-		at.server?.kill();
+		await stopPreview(at.server);
 		at.server = null;
 	}
 	rmSync(scratch, { recursive: true, force: true });

@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
+import { type ChildProcess, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttp, type Server } from 'node:http';
 import { createServer, type AddressInfo } from 'node:net';
@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, test } from './fixtures';
+import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
 
 /**
  * The engine's WebView, as BROWSE and SETTINGS say it (doc/BROWSE.md,
@@ -122,38 +123,31 @@ test.beforeAll(async () => {
 	engine = await startEngine(enginePort);
 	const port = await freePort();
 	base = `http://localhost:${port}`;
-	preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-		env: {
-			...process.env,
-			DATABASE_PATH: dbPath,
-			TSUNDOKU_TOKEN: E2E_TOKEN,
-			ENGINE_URL: `http://127.0.0.1:${enginePort}`,
-			ENGINE_TOKEN: 'e2e-engine-token',
-			// As a release's launcher tells the app (ops/release/launcher/plan.ts).
-			ENGINE_WEBVIEW_SWITCH: switchFile(),
-			ENGINE_WEBVIEW_DIR: chromium(),
-			TSUNDOKU_ANILIST: 'off',
-			TSUNDOKU_HOME: join(work, 'home'),
-			LIBRARY_ROOT: join(work, 'library'),
-			COVER_DIR: join(work, 'covers'),
-			ENGINE_STORE: join(work, 'store'),
-			BACKUP_DIR: join(work, 'backups')
-		},
-		stdio: 'ignore'
-	});
-	let up = false;
-	for (let i = 0; i < 120 && !up; i++) {
-		try {
-			up = (await fetch(base, { redirect: 'manual' })).status > 0;
-		} catch {
-			await new Promise((r) => setTimeout(r, 500));
-		}
-	}
-	expect(up, 'the preview answered').toBe(true);
+	await startPreview(
+		() =>
+			(preview = spawnPreview(port, {
+				...process.env,
+				DATABASE_PATH: dbPath,
+				TSUNDOKU_TOKEN: E2E_TOKEN,
+				ENGINE_URL: `http://127.0.0.1:${enginePort}`,
+				ENGINE_TOKEN: 'e2e-engine-token',
+				// As a release's launcher tells the app (ops/release/launcher/plan.ts).
+				ENGINE_WEBVIEW_SWITCH: switchFile(),
+				ENGINE_WEBVIEW_DIR: chromium(),
+				TSUNDOKU_ANILIST: 'off',
+				TSUNDOKU_HOME: join(work, 'home'),
+				LIBRARY_ROOT: join(work, 'library'),
+				COVER_DIR: join(work, 'covers'),
+				ENGINE_STORE: join(work, 'store'),
+				BACKUP_DIR: join(work, 'backups')
+			})),
+		base,
+		'the browse-webview preview'
+	);
 });
 
 test.afterAll(async () => {
-	preview?.kill();
+	await stopPreview(preview);
 	await new Promise<void>((ok) => (engine ? engine.close(() => ok()) : ok()));
 	if (work) rmSync(work, { recursive: true, force: true });
 });
