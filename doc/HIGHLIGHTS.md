@@ -149,9 +149,10 @@ is in [`READER.md`](READER.md), "Highlights".
   the PAGES grid's too and its rows are covers'. In the strip it opens on a
   page of the chapter above or below too, and knows that chapter's kept
   pages: the reader reads them as the chapter joins the strip, and again once
-  a press there is answered (`GET /api/highlights/pages?entry=`, hidden rows
-  left out without reveal, as the load leaves them), so a page kept there
-  earlier, or just now, says ✓ HIGHLIGHTED and OPEN as on the chapter shown.
+  a press there is answered while its list is not yet read
+  (`GET /api/highlights/pages?entry=`, hidden rows left out without reveal, as
+  the load leaves them), so a page kept there earlier, or just now, says ✓
+  HIGHLIGHTED and OPEN as on the chapter shown.
 - **A spread asks which**: the two pages in reading order (R→L: the right one
   first, `P. 14 · RIGHT`), then **BOTH · AS ONE**. A wide page shown alone is
   one page and does not ask.
@@ -170,8 +171,8 @@ P. 23`.
   jump, a step back) draws the list its load brings from the workstation, a
   page another tab or device kept meanwhile included, with what this reader
   changed since that load was asked made again on top. A load the device
-  answers from its own kept copy may be older than what this reader wrote
-  there, which stands instead.
+  answers from its own kept copy may be older than what this reader holds
+  there (a list it showed, read or changed), which stands instead.
 - **The page's sheet**: the copy, NOTE (saved when the field is left or the
   sheet closes; a save the workstation refused says NOTE NOT SAVED · IT STAYS
   HERE and keeps the sheet open once with the words, closing again with nothing

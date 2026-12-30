@@ -295,14 +295,14 @@ a tablet stack is not a column, and a desktop's browser scrolls for itself):
   ↑ back to the upper, and ↑ again gives the row. **When the band goes from
   under the pad** (PUT BACK, or a RETRY that stores), the pad goes back on the
   row ↓ left, with the mark and no further press, rather than falling to the
-  page with none: the layer watches the stop ↓ reached while the pad is on it (and the cells the
-  pad then walks to along the bands), and on its removal, a frame later, takes
-  the row if focus is still on nothing and no sheet is open. That holds for the
-  upper of two bands too: the pad goes to the row, not to the band that stays.
-  A RETRY that fails again keeps its band and its element, and the pad stays on
-  RETRY. `reveal` takes a bar for a top or a bottom one by
-  the half of the scroller's clip it sits in, so the band covering a row whole
-  is never read as a bar over its top. SELECT's bulk bar (`.bulk`) is the same
+  page with none: the layer watches the stop ↓ reached while the pad is on it
+  (and the cells the pad then walks to along the bands), and on its removal, a
+  frame later, takes the row if focus is still on nothing and no sheet is open.
+  That holds for the upper of two bands too: the pad goes to the row, not to the
+  band that stays. A RETRY that fails again keeps its band and its element, and
+  the pad stays on RETRY. `reveal` takes a bar for a top or a bottom one by the
+  half of the scroller's clip it sits in, so the band covering a row whole is
+  never read as a bar over its top. SELECT's bulk bar (`.bulk`) is the same
   shape and is reached the other way: in SELECT the list is the only column,
   wears no mark, and the ordinary rule reaches the bar.
 - **← and → cross**, to the nearest thing the other side, by the ordinary rule.
@@ -844,11 +844,15 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   list's last row that ends above it, that it covers by 8 px, from a list of
   six and of seven rows, from a long list's last row wholly under it, and from
   `SHELVES` under it in the details column, never the list; ↑ from it back on
-  the row left each time, the column unmoved; two bands taken upper first,
-  and ↑ from the lower to the upper and on to the row ↓ left. PUT BACK reached
-  again by a focus after the pad left the bands (↓ to it from the long list's
-  last row, ↑ back, fifteen rows up, then focus on PUT BACK): ↑ lands on the
-  row the ordinary rule gives, not the last row, and the list keeps its scroll.
+  the row left each time, the column unmoved; two bands taken upper first, and ↑
+  from the lower to the upper and on to the row ↓ left, which pins the walk, not
+  the way back's entry: the case runs on `world.short`'s 3-row list, where the
+  ordinary rule from the upper band lands on Chapter 3 too, and no other world
+  in the file reaches the upper band first (↓ from the last of 60, 7 or 6 rows,
+  or from `SHELVES`, reaches the lower). PUT BACK reached again by a focus after
+  the pad left the bands (↓ to it from the long list's last row, ↑ back, fifteen
+  rows up, then focus on PUT BACK): ↑ lands on the row the ordinary rule gives,
+  not the last row, and the list keeps its scroll.
   The band leaving under the pad: PUT BACK, a RETRY that stores (reached by →
   along the band), PUT BACK on the upper of two bands and PUT BACK reached from
   `SHELVES` each give the pad back to the row ↓ left, with the mark; a RETRY
