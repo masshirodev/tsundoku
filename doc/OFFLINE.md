@@ -1196,7 +1196,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   `/series/<id>`; the library's copy at `/search`, which runs), and the worker
   installed again keeps the old shell a kept screen names, drops the one
   nothing names, answers the kept one's file offline, and deletes the screen
-  that can never run.
+  that can never run. On a seeded preview of its own, with the service worker
+  blocked and the book's whole download never answered, the text reader in
+  SCROLL crosses offline into a chapter whose next one can't be read: nothing
+  stands under END, scrolling to the bottom crosses nowhere, and a one-line
+  chapter crossed into keeps its line where the crossing put it; a chapter
+  left before its next one came, whose ask then fails, leaves the next of the
+  chapter opened since (doc/TEXT-READER.md, "Failure").
 - `tests/keep-plan.spec.ts`: the computer's plan and which kept series it
   hides. `tests/keep-app.spec.ts`: reading the app's answers, the sums, the
   queue's band and the PHONE row's words. `tests/phone-app-keep.e2e.ts`: the

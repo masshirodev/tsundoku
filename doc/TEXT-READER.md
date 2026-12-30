@@ -131,6 +131,18 @@ made of.
   start crosses the middle, and its line reaches the top': crossed with its
   line 10 px up by the scroll alone, then at the top of the page; with the
   room kept only while the next chapter is loaded, the line dropped 230 px).
+  It stays after a crossing (while `.kept` holds what the crossing kept)
+  even when the chapter after can't be read and that copy goes, below, so a
+  chapter crossed into that is shorter than half the screen keeps its line
+  where the crossing put it: measured offline at 1800 px (`offline-flow`'s
+  'crossed offline into a one-line chapter whose next cannot be read, its
+  line stays where the crossing put it'), the line went from 905 to 895 px
+  by the scroll alone and stayed there once the ask for the chapter after
+  had failed; with the room only while the column holds anything it
+  dropped 307 px, to 1202, whichever came first, the crossing's scroll or
+  that failure (the scroll comes first by some 4.5 ms; held 300 ms behind
+  it in a scratch build, the line still ended at 895 with the room and at
+  1202 without).
   A next volume keeps nothing: it is crossed as an empty room
   under OPENING, nothing on screen runs on into it, and it opens at its own
   top. The kept part is not the chapter: it carries no `data-b` and is
@@ -259,7 +271,13 @@ colours (`.cstart` in `TextReader.svelte`):
   top, with the band showing, and the first line is kept at the height it
   stands at under the band, so a face arriving doesn't scroll the band away.
   Below this chapter: END, then the next chapter's start band (once its text
-  is ready), then its text. The crossing into the next chapter is its
+  is ready), then its text. When that text can't be read (offline before the
+  book's whole download arrived, or a file of it the workstation refused),
+  there is neither: END ends the chapter and reading stops at it. After a
+  crossing, the chapter crossed into stood there as a copy until the next
+  one replaced it; that copy goes, so nothing under END is crossed into
+  again (into a chapter that fails), and a screen of room stays (above).
+  The crossing into the next chapter is its
   first block passing the middle of the screen, and its first
   line stays where it stood, under its band ("Pages", above, for what is kept
   above it); a relayout right after keeps its first line where the crossing
@@ -768,8 +786,18 @@ chapter isn't downloaded. The contents list doesn't jump to one.
 There's always ← SERIES and LIBRARY.
 
 There is no offline band on a chapter's last page: a book is kept whole, so a
-next chapter that isn't cached only happens when the book never finished
-downloading, and that is the offline DID NOT OPEN.
+next chapter that can't be read offline only happens when the book's whole
+download never arrived (until it does, the reader asks for a chapter's files one
+by one, `RemoteZip`, and only what it got, or what the device cache kept around
+the chapter being read, answers offline). In PAGED, turning past the band into
+that chapter is the offline DID NOT OPEN (THIS CHAPTER IS NOT ON THE TABLET,
+with RETRY). In SCROLL nothing stands under END, so reading stops there and no
+crossing comes ("A chapter's start", SCROLL); END still names that chapter and
+says ↓ KEEP SCROLLING, since no word says it can't be read (measured in
+`offline-flow`'s 'SCROLL offline, a book whose whole download never arrived':
+before, the chapter crossed into stood under END as a copy, 15 blocks and 1294
+px at 1280 px, and scrolling on crossed into it, into THIS CHAPTER IS NOT ON THE
+TABLET).
 
 ## Limits
 

@@ -757,10 +757,20 @@
 		// its start being the room drawn below the band, which crosses the
 		// middle of the screen as a chapter's start does (`onscroll`).
 		if (!book || !nextReadable || layout !== 'scroll' || nextReadable.file !== bookFile) return;
+		const shown = chapter;
 		try {
 			nextChapter = await chapterBlocks(book.zip, docsOf(book, index + 1), book.images);
 		} catch {
-			// Offline and not kept: the band says so, and reading stops at it.
+			// Not to be read (offline before the book's whole download arrived, or
+			// a member the workstation refused): nothing of it stands under END,
+			// and reading stops there. A crossing leaves the chapter it crossed
+			// into here, as a copy, until this replaces it; left, that copy would
+			// stand under an END naming the chapter after, and its first block
+			// would be crossed into again, into a chapter that fails. Unless
+			// another chapter opened meanwhile, whose own ask has this column.
+			// The room a crossing needs stays without it (the CSS's `.kept`).
+			// eslint-disable-next-line svelte/no-dom-manipulating -- as blocksEl, above
+			if (chapter === shown) nextEl?.replaceChildren();
 			return;
 		}
 		await tick();
@@ -3308,7 +3318,8 @@
 					</div>
 				{:else}
 					<!-- END, then the next chapter's start band, then its text, as it
-					     will stand once the crossing opens it. -->
+					     will stand once the crossing opens it. Empty, with no band, when
+					     that chapter can't be read (`loadNext`): reading stops at END. -->
 					{#if nextChapter}{@render startBand(nextReadable, nextStartTitle)}{/if}
 					<div class="blocks next" bind:this={nextEl}></div>
 				{/if}
@@ -4018,9 +4029,15 @@
 	 * `nextChapter`: a crossing empties that at once, and its own scroll, which
 	 * keeps the line where it crossed, needs the room under it then, while the
 	 * crossed chapter's copy is still here and the chapter after it loads.
-	 * Empty (that chapter can't be read offline), there is nothing to make room for.
+	 * And kept after a crossing (`.kept` holds what it kept, filled before the
+	 * chapter after is asked for) even when that chapter can't be read and its
+	 * copy goes (`loadNext`): a chapter crossed into that is shorter than half
+	 * the screen would otherwise lose the room under its line, the scroll would
+	 * clamp, and the line would drop. Opened any other way with nothing to read
+	 * after it, the column is empty and there is no room: reading stops at END.
 	 */
-	.blocks.next:not(:empty) {
+	.blocks.next:not(:empty),
+	.kept:not(:empty) ~ .blocks.next {
 		min-height: 100dvh;
 	}
 	.sband .rule {
