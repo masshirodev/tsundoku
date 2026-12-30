@@ -726,7 +726,9 @@ not the app.
 slides the next screen 40px in and sheets rise ([`MOTION.md`](MOTION.md)), so a
 `boundingBox()` taken at once reads a moving box. `screenSettled(page)` in
 `tests/fixtures.ts` waits for the screen's animations; a sheet waits on its own
-(`el.getAnimations()`, as `tv-screens.e2e.ts` does).
+(`el.getAnimations()`, as `tv-screens.e2e.ts` does). What the screen does not
+hold, the save band's stack among it, waits on every finite animation in the
+document (`animationsDone(page)`).
 
 **Read the focused thing's words through one helper.** A spec that walks a
 screen by the pad and asks where focus went reads it with `focusedControl(page)`

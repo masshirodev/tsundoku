@@ -500,23 +500,30 @@ no waiting page.
 
 One classifier, `arrival`, for every kind:
 
-| Answer                              | Means     | The item, and the ones behind it                                               |
-| ----------------------------------- | --------- | ------------------------------------------------------------------------------ |
-| 2xx                                 | `sent`    | removed; the rest go on                                                        |
-| no answer, none in time, a redirect | `stop`    | kept; on a computer the pass ends and everything waits for the next one        |
-| 401, 403, 408, 429                  | `stop`    | kept, as above: signed out, incognito on now, a proxy's limit, slow down       |
-| 5xx                                 | `stop`    | kept, as above: the workstation isn't ready                                    |
-| 502, for a highlight                | `later`   | waits five minutes, the rest go on; told after three tries (its source failed) |
-| 404, 410                            | `refused` | gone (the series or chapter deleted, or hidden since): told, never sent again  |
-| any other 4xx                       | `refused` | refused for good: told, never sent again                                       |
+| Answer                              | Means     | The item, and the ones behind it                                                        |
+| ----------------------------------- | --------- | --------------------------------------------------------------------------------------- |
+| 2xx                                 | `sent`    | removed; the rest go on                                                                 |
+| no answer, none in time, a redirect | `stop`    | kept; on a computer the pass ends and everything waits for the next one                 |
+| 401, 403, 408, 429                  | `stop`    | kept, as above: signed out, incognito on now, a proxy's limit, slow down                |
+| 5xx                                 | `stop`    | kept, as above: the workstation isn't ready                                             |
+| 502, for a highlight                | `later`   | waits five minutes, the rest go on; told after three tries (its source failed)          |
+| 404, 410                            | `refused` | gone (the series or chapter deleted, or hidden since): told or dropped, by kind (below) |
+| any other 4xx                       | `refused` | refused for good: told or dropped, by kind (below)                                      |
 
 408 and 429 say something of this moment and nothing of the item. Before the
 outbox a highlight read them as refused, so a proxy's 429 lost a quote's
 words; now they wait like a 503. A redirect is a page answering for the
 address (the sign-in, a captive portal), not the workstation answering for the
 write. A kind may read a 2xx closer: reading takes only one that is JSON
-(above). A refused reading event is dropped, since nothing on screen waits for
-it; a refused highlight is kept, stripped, until the reader has been told.
+(above). A refused reading event is dropped, untold, since nothing on screen
+waits for it; a refused save is told on its band and kept, marked refused,
+until the band's OK forgets it ("Saves on it", below); a refused highlight is
+kept, stripped, until the reader has been told. Each is told (the event never
+is) and never sent again once the device has recorded the refusal (the event
+taken off, the save or the highlight marked refused); one the device will not
+record as refused (storage full) waits as it was and is sent again at the next
+pass, untold (HIGHLIGHTS.md, "A quote waits on the device"; a save's band
+reads the device, which still holds it waiting).
 
 ### One sender, and when it tries
 
@@ -646,15 +653,19 @@ reader's, by the `quote:` key prefix.
 
 **What the other tabs hear of a highlight:** a sent page goes with the
 workstation's answer and a sent passage with none.
-A page's answer is the kept row (`{ highlight }`), the same in every tab, so
-the tab that pressed it draws it kept, ✓ HIGHLIGHTED and its tick, without a
-reload, though another tab sent it. Every tab hears it, whatever chapter it
-reads, and an image reader draws it only into a chapter it holds: the one it
-shows, or one whose list it has written since it loaded. One reader serves
-every chapter it moves to, and a list it has written wins over that chapter's
-next load, so a heard row written into a chapter it never drew would stand as
-that chapter's whole list and hide the rest. A chapter it does not hold takes
-its list from its own load, the sent page included. The same holds for the
+A page's answer is the kept row (`{ highlight }`), the same in every tab, so the
+tab that pressed it draws it kept, ✓ HIGHLIGHTED and its tick, without a reload,
+though another tab sent it. Every tab hears it, whatever chapter it reads, and
+an image reader draws it only into a chapter it holds: the one it shows, one it
+has shown or whose list it has written since it loaded, or one whose list it has
+read for the strip, above or below the one shown. One reader serves every
+chapter it moves to. A list it holds stands over that chapter's next load only
+when that load is the device's kept copy (the workstation out of reach), which
+may be older; a load from the workstation replaces it, with this reader's
+changes since that load was asked made again on top. So a heard row written into
+a chapter it holds no list of would stand, offline, as that chapter's whole list
+and hide the rest. A chapter it does not hold takes its list from its own load,
+the sent page included. The same holds for the
 answer to its own press that lands after it has moved to another chapter, and
 for a note, a DELETE or an UNDO that answers late (`changeKept` in
 `ImageReader.svelte`). A passage's answer is written for the
