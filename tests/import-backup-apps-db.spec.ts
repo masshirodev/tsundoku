@@ -347,6 +347,87 @@ describe('an Aniyomi backup', () => {
 		}
 	});
 
+	it('gives each lacking source the EXTENSIONS tab its series’ keys need, read when asked', () => {
+		const tabs = () =>
+			Object.fromEntries(
+				log.visibleRow(b.importRow(first)!, true).outcome.noSource!.map((s) => [s.name, s.tabs])
+			);
+		// The stored row names the sources alone: no tab is kept.
+		expect(b.importRow(first)!.outcome.noSource!.some((s) => 'tabs' in s)).toBe(false);
+		expect(tabs()).toEqual({
+			'Asura Scans': [null],
+			'Made-Up Films': ['anime'],
+			'Made-Up Shows': ['anime'],
+			'Weeb Central': [null]
+		});
+		installAnimeSource(SHOWS, 'Made-Up Shows');
+		try {
+			expect(tabs()).toEqual({
+				'Asura Scans': [null],
+				'Made-Up Films': ['anime'],
+				'Weeb Central': [null]
+			});
+		} finally {
+			db().prepare(`DELETE FROM engine_extensions WHERE pkg = 'apps.anime'`).run();
+		}
+	});
+
+	it('an outcome stored as ids and names alone still opens the anime tab for an aniyomi key', () => {
+		const stored = db().prepare(`SELECT outcome FROM imports WHERE id = ?`).pluck().get(first);
+		try {
+			db()
+				.prepare(`UPDATE imports SET outcome = ? WHERE id = ?`)
+				.run(JSON.stringify({ noSource: [{ id: String(SHOWS), name: 'Made-Up Shows' }] }), first);
+			expect(log.visibleRow(b.importRow(first)!, true).outcome.noSource).toEqual([
+				{ id: String(SHOWS), name: 'Made-Up Shows', tabs: ['anime'] }
+			]);
+		} finally {
+			db().prepare(`UPDATE imports SET outcome = ? WHERE id = ?`).run(stored, first);
+		}
+	});
+
+	it('a source id both families use gives both tabs, and none only a hidden series needs', async () => {
+		const TWINS = 7300000000000000014n;
+		const file = gz(
+			encode([
+				[
+					1,
+					[
+						[1, TWINS],
+						[2, '/manga/twin-tides'],
+						[3, 'Twin Tides'],
+						[100, true]
+					]
+				],
+				anime(TWINS, '/anime/twin-tides', 'Twin Tides on Screen', [
+					[16, episode('/anime/twin-tides/1', 1, 0)]
+				]),
+				[
+					101,
+					[
+						[1, 'Made-Up Twins'],
+						[2, TWINS]
+					]
+				]
+			])
+		);
+		const r = await upload(file, 'twin-tides.tachibk');
+		const id = r.state === 'read' ? r.id : -1;
+		expect(await b.startBackupImport(id)).toEqual({ started: true });
+		await b.settled();
+		const tabs = (reveal: boolean) =>
+			log.visibleRow(b.importRow(id)!, reveal).outcome.noSource!.map((s) => [s.name, s.tabs]);
+		expect(tabs(true)).toEqual([['Made-Up Twins', [null, 'anime']]]);
+		const show = seriesBy(animeKeyOf(String(TWINS), '/anime/twin-tides'))!;
+		db().prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(show.id);
+		try {
+			expect(tabs(false)).toEqual([['Made-Up Twins', [null]]]);
+			expect(tabs(true)).toEqual([['Made-Up Twins', [null, 'anime']]]);
+		} finally {
+			db().prepare(`UPDATE series SET hidden = ? WHERE id = ?`).run(show.hidden, show.id);
+		}
+	});
+
 	it('a second backup is the same library: its anime are ALREADY HERE, and its words speak', async () => {
 		const r = await upload(aniyomiFile('Lantern Keepers'), 'aniyomi_2026-12-08_10-00.tachibk');
 		const second = r.state === 'read' ? r.id : -1;
@@ -556,6 +637,14 @@ describe('an LNReader backup', () => {
 		} finally {
 			db().prepare(`DELETE FROM novel_plugins WHERE id IN ('made_up', 'madeup.novels')`).run();
 		}
+	});
+
+	it('gives each lacking plugin EXTENSIONS’ novels tab', () => {
+		expect(
+			Object.fromEntries(
+				log.visibleRow(b.importRow(first)!, true).outcome.noSource!.map((s) => [s.name, s.tabs])
+			)
+		).toEqual({ 'Made-Up Novels': ['novels'], madeXup: ['novels'] });
 	});
 
 	it('a second backup is the same library: its novels are ALREADY HERE, and its words speak', async () => {

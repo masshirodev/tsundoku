@@ -13,6 +13,7 @@
 		APP_NAMES,
 		clock,
 		dayMonth,
+		EXTENSIONS_TABS,
 		extensionsQuery,
 		n,
 		refusalLines,
@@ -127,6 +128,29 @@
 			? m.import_no_files_of({ counts, unit: unitWord(list[0].unit.long) })
 			: m.import_no_files({ counts });
 	};
+	/**
+	 * The EXTENSIONS tabs the result's ADD A REPOSITORY opens: every tab a
+	 * lacking source is on, read from its series' keys when the row was sent
+	 * (`visibleRow`), in EXTENSIONS' order. A row naming none (its source was
+	 * installed when the import ran, and is gone since) keeps the app's own tab.
+	 */
+	const repositoryTabs = (
+		noSource: { tabs?: MissingSource['tab'][] }[] | undefined,
+		app: string
+	): MissingSource['tab'][] => {
+		const on = new Set((noSource ?? []).flatMap((s) => s.tabs ?? []));
+		const tabs = EXTENSIONS_TABS.filter((t) => on.has(t));
+		return tabs.length > 0 ? tabs : [app === 'lnreader' ? 'novels' : null];
+	};
+	/** One link per tab when the sources need several, each saying its tab. */
+	const repositoryWord = (tab: MissingSource['tab'], several: boolean) =>
+		!several
+			? 'ADD A REPOSITORY'
+			: tab === 'anime'
+				? 'ADD AN ANIME REPOSITORY'
+				: tab === 'novels'
+					? 'ADD A NOVEL REPOSITORY'
+					: 'ADD A MANGA REPOSITORY';
 	/** CH. 3 OF 40 READ, EP. 2 OF 12 WATCHED; a film, which has no unit to count, WATCHED. */
 	const rowRead = (kind: Kind, read: number, of: number) => {
 		const unit = kindUnit(kind);
@@ -720,6 +744,7 @@
 				</div>
 			</div>
 			{#if e.counts.noSource > 0}
+				{@const tabs = repositoryTabs(o.noSource, e.app)}
 				<div class="r ruled">
 					<div class="tx">
 						<div class="a">{n(e.counts.noSource)} series with no source</div>
@@ -728,13 +753,11 @@
 							UNTIL IT'S INSTALLED
 						</div>
 					</div>
-					<a
-						class="ac go"
-						href="{resolve('/browse/extensions')}{extensionsQuery(
-							'repos',
-							e.app === 'lnreader' ? 'novels' : null
-						)}">ADD A REPOSITORY</a
-					>
+					{#each tabs as tab (tab ?? 'manga')}
+						<a class="ac go" href="{resolve('/browse/extensions')}{extensionsQuery('repos', tab)}"
+							>{repositoryWord(tab, tabs.length > 1)}</a
+						>
+					{/each}
 				</div>
 			{/if}
 			<!-- The one row that names the categories left out, so it is drawn for them

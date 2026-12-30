@@ -217,6 +217,17 @@ const EXTENSIONS_TAB: Record<SourceFamily, MissingSource['tab']> = {
 	lnreader: 'novels'
 };
 
+/** EXTENSIONS' tabs in the order its own nav draws them: MANGA, ANIME, NOVELS. */
+export const EXTENSIONS_TABS: readonly MissingSource['tab'][] = [null, 'anime', 'novels'];
+
+/**
+ * EXTENSIONS' tab a series' source is on, by its key's family: the one rule
+ * the preview's missing sources and the result's ADD A REPOSITORY both ask. A
+ * key no family reads is put on Mihon's own tab, as the preview always did.
+ */
+export const extensionsTabOf = (key: string | null): MissingSource['tab'] =>
+	EXTENSIONS_TAB[keyFamily(key) ?? 'mihon'];
+
 /** EXTENSIONS at a tab (`available`, `repos`), on a family's own when it has one. */
 export const extensionsQuery = (tab: string, kind: MissingSource['tab'] | undefined): string =>
 	kind ? `?kind=${kind}&tab=${tab}` : `?tab=${tab}`;
@@ -297,7 +308,7 @@ export function previewBackup(read: BackupRead, facts: LibraryFacts): BackupPrev
 	for (const s of series) {
 		const id = sourceIdOf(s.originKey);
 		bySource.set(id, (bySource.get(id) ?? 0) + 1);
-		if (!tabOf.has(id)) tabOf.set(id, EXTENSIONS_TAB[keyFamily(s.originKey) ?? 'mihon']);
+		if (!tabOf.has(id)) tabOf.set(id, extensionsTabOf(s.originKey));
 	}
 	const missing: MissingSource[] = [...bySource]
 		.filter(([id]) => !facts.installed.has(id))

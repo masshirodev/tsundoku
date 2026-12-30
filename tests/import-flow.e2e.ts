@@ -42,6 +42,10 @@ let server: ChildProcess | null = null;
 
 test.use({ baseURL: base });
 
+/** The result's ADD A REPOSITORY links: one per EXTENSIONS tab its lacking sources need. */
+const repositoryLinks = (page: Page) =>
+	page.locator('section[aria-label="The result"] a', { hasText: /^ADD AN? (\w+ )?REPOSITORY$/ });
+
 /** A backup on disk, as the friend's phone saved it; padded past one upload piece. */
 function backupFile(name: string, extra: number[] = [], pad = 0): string {
 	const more = Array.from({ length: pad }, (_, i) => [
@@ -160,6 +164,12 @@ test('a Mihon backup uploads in pieces, previews, imports, and lands in the log'
 	await expect(result).toContainText('NEW · ON THE NEW SHELF');
 	await expect(page.getByText("03 — DOWNLOADS AREN'T IN A BACKUP")).toBeVisible();
 	await expect(page.getByText('TO READ LEFT OUT')).toBeVisible();
+	// Mihon's sources are on EXTENSIONS' own tab.
+	await expect(repositoryLinks(page)).toHaveCount(1);
+	await expect(page.getByRole('link', { name: 'ADD A REPOSITORY', exact: true })).toHaveAttribute(
+		'href',
+		'/browse/extensions?tab=repos'
+	);
 
 	// The library has them, on NEW.
 	await page.goto('/?shelf=new');
@@ -655,6 +665,15 @@ test('an Aniyomi backup previews its anime beside its manga, imports, and lands 
 		timeout: 20_000
 	});
 	await expect(page.getByRole('heading', { name: 'ANIYOMI BACKUP' })).toBeVisible();
+	// Its anime source on EXTENSIONS' anime tab, its manga ones on the manga tab:
+	// a link each, since one tab can't hold both.
+	await expect(repositoryLinks(page)).toHaveCount(2);
+	await expect(
+		page.getByRole('link', { name: 'ADD AN ANIME REPOSITORY', exact: true })
+	).toHaveAttribute('href', '/browse/extensions?kind=anime&tab=repos');
+	await expect(
+		page.getByRole('link', { name: 'ADD A MANGA REPOSITORY', exact: true })
+	).toHaveAttribute('href', '/browse/extensions?tab=repos');
 
 	// The anime, as anime, in the Anime root, every episode NOT DOWNLOADED.
 	const db = new Database(dbPath, { readonly: true });
@@ -731,6 +750,12 @@ test('an LNReader backup previews its novels, imports them into the novels’ ro
 	await expect(page.getByRole('heading', { name: '2 series came in.' })).toBeVisible({
 		timeout: 20_000
 	});
+	// Its plugins on EXTENSIONS' novels tab.
+	await expect(repositoryLinks(page)).toHaveCount(1);
+	await expect(page.getByRole('link', { name: 'ADD A REPOSITORY', exact: true })).toHaveAttribute(
+		'href',
+		'/browse/extensions?kind=novels&tab=repos'
+	);
 	const db = new Database(dbPath, { readonly: true });
 	const novels = db
 		.prepare(

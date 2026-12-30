@@ -189,7 +189,8 @@ HERE and THE SAME LNREADER LIBRARY hold for novels. A plugin is installed when
 `novel_plugins` has it and it did not fail, as an extension is; the preview's
 INSTALL posts `ln:<plugin id>`, which EXTENSIONS' own `install` action takes
 (`pluginOf`), and its REVIEW… and ADD A REPOSITORY open EXTENSIONS' novels
-tab. The log's NO SOURCE counts a novel against `novel_plugins`, comparing the
+tab, as the result page's ADD A REPOSITORY does (read from the novels' keys,
+[`IMPORT-BACKUP.md`](IMPORT-BACKUP.md)). The log's NO SOURCE counts a novel against `novel_plugins`, comparing the
 key's prefix exactly (`lacksSource`, `log.ts`): a plugin id may hold `_`,
 which LIKE would read as any one character. The log heads a novel's missing
 plugins PLUGINS.

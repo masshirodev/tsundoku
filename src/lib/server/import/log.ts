@@ -5,6 +5,11 @@ import { droppedLine, type Dropped } from './fold.ts';
 import type { StartImport } from '../../library/start.ts';
 import { FILE_LABEL } from '../../library-file/name.ts';
 import { sourceOfKey } from '../../library/downloads.ts';
+import {
+	EXTENSIONS_TABS,
+	extensionsTabOf,
+	type MissingSource
+} from '../../import/backup-preview.ts';
 import { whatIsHere } from '../library-file/here.ts';
 import { tidyOpens } from '../library-file/open.ts';
 import { fileEntry, type FileEntry } from '../library-file/opened.ts';
@@ -104,8 +109,10 @@ export function sourcesLacking(
  * result page send this, never the stored row.
  *
  * - `noSource`: only the sources a series this viewer may see still lacks
- *   (`sourcesLacking`'s rule). With reveal off a source only a hidden series
- *   needs is not named: the name is the series' trail.
+ *   (`sourcesLacking`'s rule), each with the EXTENSIONS tabs those series'
+ *   keys are on (`lackingSources`). With reveal off a source only a hidden
+ *   series needs is not named, and a tab only a hidden series needs is not
+ *   given: the name and the family are the series' trail.
  * - `shelves`: with reveal on, as stored. With reveal off, a name stays only
  *   while a series this import created, that the viewer may see, is on a
  *   shelf of that name now, matched as `ensureShelf` found it, so without
@@ -181,28 +188,41 @@ function visibleShelves(row: ImportRow, db: Database.Database): string[] {
 	return shelves.filter((_, i) => kept.has(i));
 }
 
+/**
+ * The stored sources a series of the import that the viewer may see still
+ * lacks, each with the EXTENSIONS tabs those series' keys are on
+ * (`extensionsTabOf`, the preview's own rule), in EXTENSIONS' order. The tab is
+ * read from the keys, never from the stored id: an id is a bare number for a
+ * Mihon and an Aniyomi source alike, and one id can be both, so a source a
+ * manga and an anime of this import lack gives both tabs.
+ */
 function lackingSources(
 	row: ImportRow,
 	reveal: boolean,
 	db: Database.Database
-): { id: string; name: string }[] {
+): { id: string; name: string; tabs: MissingSource['tab'][] }[] {
 	// Each key's source as the outcome names it (`sourceIdOf`): a number, or `ln:<plugin>`.
-	const ids = new Set(
-		(
-			db
-				.prepare(
-					`SELECT DISTINCT s.origin_key
-					FROM import_series i JOIN series s ON s.id = i.series_id JOIN roots r ON r.id = s.root_id
-					WHERE i.import_id = ? AND s.origin_key IS NOT NULL AND ${visibleWhere(reveal)}
-						AND ${lacksSource('s')}`
-				)
-				.pluck()
-				.all(row.id) as string[]
+	const tabs = new Map<string, Set<MissingSource['tab']>>();
+	const keys = db
+		.prepare(
+			`SELECT DISTINCT s.origin_key
+			FROM import_series i JOIN series s ON s.id = i.series_id JOIN roots r ON r.id = s.root_id
+			WHERE i.import_id = ? AND s.origin_key IS NOT NULL AND ${visibleWhere(reveal)}
+				AND ${lacksSource('s')}`
 		)
-			.map(sourceOfKey)
-			.filter((x): x is string => x !== null)
-	);
-	return (row.outcome.noSource ?? []).filter((x) => ids.has(x.id));
+		.pluck()
+		.all(row.id) as string[];
+	for (const key of keys) {
+		const id = sourceOfKey(key);
+		if (id === null) continue;
+		const of = tabs.get(id) ?? new Set();
+		of.add(extensionsTabOf(key));
+		tabs.set(id, of);
+	}
+	return (row.outcome.noSource ?? []).flatMap((x) => {
+		const of = tabs.get(x.id);
+		return of ? [{ ...x, tabs: EXTENSIONS_TABS.filter((t) => of.has(t)) }] : [];
+	});
 }
 
 /**
