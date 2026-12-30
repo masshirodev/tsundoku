@@ -1,5 +1,6 @@
 import { type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
+import { focusedControl } from './helpers/focused';
 import { GENRE, SOURCE, startTagWorld, type TagWorld } from './helpers/tag-world';
 
 /**
@@ -52,9 +53,6 @@ const recorded = async (page: Page) =>
 		focused: boolean;
 		line: string | null;
 	} | null;
-
-const focusedText = (page: Page) =>
-	page.evaluate(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() ?? '');
 
 type Mark = { row: string; inTags: boolean; text: string; toward: string | null };
 /** Where the focus mark is, and which arrow points from it to the value (inside the TAGS row). */
@@ -152,7 +150,7 @@ test('the pad reaches a tag, OK opens its sheet on the first row, BACK closes it
 
 	await page.keyboard.press('Escape');
 	await expect(sheet).toBeHidden();
-	expect(await focusedText(page)).toBe('Romance');
+	expect(await focusedControl(page)).toBe('Romance');
 	await expect
 		.poll(() =>
 			page.evaluate(() => !!(document.activeElement as HTMLElement | null)?.closest('.tags'))
@@ -233,7 +231,7 @@ test('the pad reaches every tag past a wrapped line and through + N MORE ↓, an
 	await expect(row.getByRole('button', { name: 'EDIT', exact: true })).toBeFocused();
 	for (const value of [long, 'Second', 'Romance', 'Circle One', 'Artist One', 'japanese']) {
 		await padTo(page, value);
-		expect(await focusedText(page)).toBe(value);
+		expect(await focusedControl(page)).toBe(value);
 	}
 	const more = row.locator('button.more');
 	await expect(more).toHaveText('+ 2 MORE ↓');
@@ -251,5 +249,5 @@ test('the pad reaches every tag past a wrapped line and through + N MORE ↓, an
 	await expect(sheet).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(sheet).toBeHidden();
-	expect(await focusedText(page)).toBe('Past The Cap');
+	expect(await focusedControl(page)).toBe('Past The Cap');
 });

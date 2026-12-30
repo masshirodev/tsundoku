@@ -11,11 +11,16 @@ import { Zip } from '../src/lib/epub/unzip';
 import { zip } from '../src/lib/server/zip-write';
 import { drawnFonts } from './helpers/fonts';
 import { expect, test } from './helpers/hydrated';
+import { startPreview } from './highlights-preview';
+import { tabTo } from './helpers/reader-keys';
 
 /**
  * The text reader (doc/TEXT-READER.md), against the seed's generated EPUBs.
  * This file owns Honzuki no Gekokujou, a novel read to the end, so reading it
- * again moves no CONTINUE row another spec counts.
+ * again moves no CONTINUE row another spec counts. The CONTENTS cases need one
+ * of its chapters unread, which would put it in progress on the CONTINUE row,
+ * so they make it unread in a world of their own (`ownWorld`), and the shared
+ * seed's copy is only ever read to the end.
  */
 const TITLE = 'Honzuki no Gekokujou';
 test.describe.configure({ mode: 'serial' });
@@ -26,6 +31,81 @@ test.describe.configure({ mode: 'serial' });
 // and the reader setting the English one (1 in 34 at two workers).
 // Nothing in this file reads offline; offline-flow owns that.
 test.use({ serviceWorkers: 'block' });
+
+function freePort(): Promise<number> {
+	return new Promise((ok) => {
+		const s = createServer();
+		s.listen(0, '127.0.0.1', () => {
+			const port = (s.address() as AddressInfo).port;
+			s.close(() => ok(port));
+		});
+	});
+}
+
+/**
+ * A describe's own server: the seed in a folder of its own, served on a port
+ * the OS gives, so what its cases write reaches no other spec. `prepare` runs
+ * on the seeded database before the preview starts, so the server never reads
+ * the seed's state first. The describe's `baseURL` is the world's, so
+ * `page.goto('/')` (and `openBook`) goes there. Made in `beforeAll`, not at
+ * load: `playwright test --list` loads this file too.
+ */
+function ownWorld(name: string, prepare?: (db: Database.Database) => void) {
+	const world = { base: '' };
+	let work = '';
+	let preview: ChildProcess | null = null;
+
+	// eslint-disable-next-line no-empty-pattern -- Playwright needs the object pattern
+	test.use({ baseURL: async ({}, use) => use(world.base) });
+
+	test.beforeAll(async () => {
+		test.setTimeout(120_000);
+		work = mkdtempSync(
+			join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), `tsundoku-text-${name}-`)
+		);
+		const dbPath = join(work, `${name}.sqlite`);
+		const library = join(work, 'library');
+		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
+			env: { ...process.env, DATABASE_PATH: dbPath, LIBRARY_ROOT: library, NODE_NO_WARNINGS: '1' },
+			stdio: 'pipe'
+		});
+		if (prepare) {
+			const db = new Database(dbPath);
+			try {
+				prepare(db);
+			} finally {
+				db.close();
+			}
+		}
+		const port = await freePort();
+		world.base = `http://localhost:${port}`;
+		preview = await startPreview(
+			() =>
+				spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
+					env: {
+						...process.env,
+						DATABASE_PATH: dbPath,
+						TSUNDOKU_TOKEN: E2E_TOKEN,
+						LIBRARY_ROOT: library,
+						TSUNDOKU_HOME: join(work, 'home'),
+						BACKUP_DIR: join(work, 'backups'),
+						TSUNDOKU_ANILIST: 'off'
+					},
+					stdio: 'ignore'
+				}),
+			world.base,
+			`the text reader's ${name} preview`
+		);
+	});
+
+	test.afterAll(() => {
+		preview?.kill();
+		preview = null;
+		if (work) rmSync(work, { recursive: true, force: true });
+	});
+
+	return world;
+}
 
 async function openBook(page: Page) {
 	await page.goto('/');
@@ -249,42 +329,37 @@ test('CONTENTS lists the book and opens a chapter', async ({ page }) => {
 	await expect(page.locator('.blocks h1')).toHaveText('Vol. 5');
 });
 
-/**
- * CONTENTS mounts below the screen and rises, and its list opens on the
- * series' current chapter by scrolling to it. Only the list's own scroller
- * may move: the reader's root is fixed with its overflow hidden, but a
- * script can still scroll it, and it moved under the rising sheet. Every
- * frame of the rise is read, not where it ends.
- */
-test('CONTENTS rises already on the current chapter, and nothing under it scrolls', async ({
-	page
-}) => {
-	// The book is read to its end, so the list would open on nothing: one
-	// chapter is made unread here, put back however the case ends. The fold
-	// takes the chapters read before it but two, so the list must scroll.
-	const db = new Database(process.env.PLAYWRIGHT_DATABASE_PATH!, { timeout: 30_000 });
-	const entries = db
-		.prepare(
-			`SELECT e.id, e.read_at AS readAt, e.last_opened_at AS openedAt, e.last_position AS at
-				FROM entries e JOIN series s ON s.id = e.series_id WHERE s.title = ? ORDER BY e.position`
-		)
-		.all(TITLE) as {
-		id: number;
-		readAt: number | null;
-		openedAt: number | null;
-		at: number | null;
-	}[];
-	expect(entries.length).toBeGreaterThan(20);
-	expect(entries.every((e) => e.readAt !== null)).toBe(true);
-	const current = entries[12];
-	db.prepare('UPDATE entries SET read_at = NULL WHERE id = ?').run(current.id);
-	try {
-		await openBook(page);
-		await middle(page);
-		const button = page.getByRole('button', { name: 'CONTENTS' });
-		await expect(button).toBeVisible();
-		await page.evaluate(() => {
-			// Every scroll offset outside the sheet that is not 0, the page's own first.
+// ---- CONTENTS on a chapter in progress --------------------------------------------
+//
+// The book is read to its end, so the list would open on nothing: these cases
+// need one chapter unread, and the fold takes the chapters read before it but
+// two, so the list must scroll. On the shared seed that chapter would put the
+// book in progress, heading the CONTINUE row the other flow files read, so the
+// describe makes it unread in a world of its own, before its preview starts.
+
+test.describe('CONTENTS on a chapter in progress', () => {
+	let current = 0;
+	ownWorld('contents', (db) => {
+		const entries = db
+			.prepare(
+				`SELECT e.id, e.read_at AS readAt FROM entries e JOIN series s ON s.id = e.series_id
+					WHERE s.title = ? ORDER BY e.position`
+			)
+			.all(TITLE) as { id: number; readAt: number | null }[];
+		expect(entries.length).toBeGreaterThan(20);
+		expect(entries.every((e) => e.readAt !== null)).toBe(true);
+		current = entries[12].id;
+		db.prepare('UPDATE entries SET read_at = NULL WHERE id = ?').run(current);
+	});
+
+	/**
+	 * Records every frame of the sheet's rise from the next one on: each scroll
+	 * offset outside the sheet that is not 0 (the page's own first), the
+	 * reader root's largest `scrollTop`, until the sheet's box has stood still
+	 * for a few frames.
+	 */
+	const recordRise = (page: Page) =>
+		page.evaluate(() => {
 			const outside = () => {
 				const sheet = document.querySelector('.contents');
 				const all = [document.scrollingElement as HTMLElement, ...document.querySelectorAll('*')];
@@ -313,18 +388,32 @@ test('CONTENTS rises already on the current chapter, and nothing under it scroll
 			};
 			requestAnimationFrame(frame);
 		});
-		await button.click();
-		const rise = () =>
-			page.evaluate(
-				() =>
-					(
-						window as unknown as {
-							rise: { before: string[]; frames: string[][]; root: number; done: boolean };
-						}
-					).rise
-			);
+
+	/** What `recordRise` recorded, once the sheet has stopped. */
+	const risen = async (page: Page) => {
+		type Rise = { before: string[]; frames: string[][]; root: number; done: boolean };
+		const rise = () => page.evaluate(() => (window as unknown as { rise: Rise }).rise);
 		await expect.poll(async () => (await rise()).done).toBe(true);
-		const { before, frames, root } = await rise();
+		return rise();
+	};
+
+	/**
+	 * CONTENTS mounts below the screen and rises, and its list opens on the
+	 * series' current chapter by scrolling to it. Only the list's own scroller
+	 * may move: the reader's root is fixed with its overflow hidden, but a
+	 * script can still scroll it, and it moved under the rising sheet. Every
+	 * frame of the rise is read, not where it ends.
+	 */
+	test('CONTENTS rises already on the current chapter, and nothing under it scrolls', async ({
+		page
+	}) => {
+		await openBook(page);
+		await middle(page);
+		const button = page.getByRole('button', { name: 'CONTENTS' });
+		await expect(button).toBeVisible();
+		await recordRise(page);
+		await button.click();
+		const { before, frames, root } = await risen(page);
 		expect(frames.length).toBeLessThan(600);
 		expect(frames.filter((f) => JSON.stringify(f) !== JSON.stringify(before))).toEqual([]);
 		expect(root).toBe(0);
@@ -334,15 +423,30 @@ test('CONTENTS rises already on the current chapter, and nothing under it scroll
 			const row = document.getElementById(`entry-${id}`)!.getBoundingClientRect();
 			const head = c.querySelector('.head')!.getBoundingClientRect();
 			return { scrolled: c.scrollTop, gap: row.top - head.bottom };
-		}, current.id);
+		}, current);
 		expect(landed.scrolled).toBeGreaterThan(0);
 		expect(Math.abs(landed.gap)).toBeLessThanOrEqual(1);
-	} finally {
-		db.prepare(
-			'UPDATE entries SET read_at = ?, last_opened_at = ?, last_position = ? WHERE id = ?'
-		).run(current.readAt, current.openedAt, current.at, current.id);
-		db.close();
-	}
+	});
+
+	/**
+	 * The same rise, CONTENTS opened by keys (Escape, Tab, Enter): one frame
+	 * after the sheet opens, while it is still below the screen's foot, the
+	 * focus layer hands the row being read focus and shows it (`handOff`,
+	 * `reveal`), and that reveal may move only the list. Every frame is read.
+	 */
+	test('CONTENTS opened by a key rises with nothing under it scrolled, on the row being read', async ({
+		page
+	}) => {
+		await openBook(page);
+		await tabTo(page, /^CONTENTS$/);
+		await recordRise(page);
+		await page.keyboard.press('Enter');
+		const { before, frames, root } = await risen(page);
+		expect(frames.length).toBeLessThan(600);
+		expect(frames.filter((f) => JSON.stringify(f) !== JSON.stringify(before))).toEqual([]);
+		expect(root).toBe(0);
+		await expect(page.locator(`#entry-${current} .entry-btn`)).toBeFocused();
+	});
 });
 
 test('a wide block opens whole, and an illustration full screen', async ({ page }) => {
@@ -672,71 +776,19 @@ test('in SCROLL, a relayout after the reader settles leaves the line where it st
 // ---- SCROLL across a volume's end ------------------------------------------------
 //
 // A novel grouped from two books is one download per volume (doc/TEXT-READER.md,
-// "Opening"). The shared seed has none, and grouping writes, so this block seeds a
-// database of its own, groups two of its novels through GROUP as volumes-flow does,
-// and serves the build on a port the OS gives. Nothing it writes reaches another spec.
+// "Opening"). The shared seed has none, and grouping writes, so this block has a
+// world of its own (`ownWorld`) and groups two of its novels through GROUP as
+// volumes-flow does. Nothing it writes reaches another spec.
 
 test.describe('a novel of two volumes, read in SCROLL', () => {
-	// Made in beforeAll, not at load: `playwright test --list` loads this file too.
-	let work = '';
-	let preview: ChildProcess | null = null;
-	let base = '';
-
-	function freePort(): Promise<number> {
-		return new Promise((ok) => {
-			const s = createServer();
-			s.listen(0, '127.0.0.1', () => {
-				const port = (s.address() as AddressInfo).port;
-				s.close(() => ok(port));
-			});
-		});
-	}
-
-	test.beforeAll(async () => {
-		work = mkdtempSync(
-			join(process.env.TMPDIR ?? join(process.cwd(), 'temp'), 'tsundoku-text-volumes-')
-		);
-		const dbPath = join(work, 'text-volumes.sqlite');
-		const library = join(work, 'library');
-		execFileSync(process.execPath, ['--experimental-strip-types', 'scripts/seed.ts'], {
-			env: { ...process.env, DATABASE_PATH: dbPath, LIBRARY_ROOT: library, NODE_NO_WARNINGS: '1' },
-			stdio: 'pipe'
-		});
-		const port = await freePort();
-		base = `http://localhost:${port}`;
-		preview = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPort'], {
-			env: {
-				...process.env,
-				DATABASE_PATH: dbPath,
-				TSUNDOKU_TOKEN: E2E_TOKEN,
-				LIBRARY_ROOT: library,
-				TSUNDOKU_HOME: join(work, 'home'),
-				BACKUP_DIR: join(work, 'backups'),
-				TSUNDOKU_ANILIST: 'off'
-			},
-			stdio: 'ignore'
-		});
-		for (let i = 0; i < 120; i++) {
-			try {
-				if ((await fetch(`${base}/`, { redirect: 'manual' })).status) return;
-			} catch {
-				await new Promise((r) => setTimeout(r, 500));
-			}
-		}
-		throw new Error('the two-volume preview never answered');
-	});
-
-	test.afterAll(() => {
-		preview?.kill();
-		if (work) rmSync(work, { recursive: true, force: true });
-	});
+	const world = ownWorld('volumes');
 
 	test('scrolling past the band opens the next volume, as a turn does in PAGED', async ({
 		page
 	}) => {
 		test.setTimeout(120_000);
 		// Two Isekai: Tensei Shitara Ken Deshita's 15 volumes, then Villainess Level 99's.
-		await page.goto(`${base}/?shelf=k:novel&sort=title`);
+		await page.goto(`${world.base}/?shelf=k:novel&sort=title`);
 		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 		for (const t of ['Tensei Shitara Ken Deshita', 'Villainess Level 99'])
 			await page.locator('.grid .tile', { hasText: t }).click();
@@ -783,7 +835,7 @@ test.describe('a novel of two volumes, read in SCROLL', () => {
 
 	/** The two novels grouped as one, or the series an earlier case grouped them into. */
 	async function openTwoIsekai(page: Page) {
-		await page.goto(`${base}/?shelf=k:novel&sort=title`);
+		await page.goto(`${world.base}/?shelf=k:novel&sort=title`);
 		const grouped = page.locator('.grid .tile', { hasText: 'Two Isekai' });
 		if (await grouped.count()) {
 			await grouped.click();
@@ -829,7 +881,7 @@ test.describe('a novel of two volumes, read in SCROLL', () => {
 		page
 	}) => {
 		test.setTimeout(120_000);
-		await page.goto(`${base}/?sort=title`);
+		await page.goto(`${world.base}/?sort=title`);
 		await page.locator('.grid .tile', { hasText: TITLE }).click();
 		await page.waitForURL(/\/series\//);
 		await page
@@ -988,7 +1040,7 @@ test.describe('a novel of two volumes, read in SCROLL', () => {
 	}
 	/** Open Honzuki in this block's own library, by the series screen's own link. */
 	async function openOwnBook(page: Page) {
-		await page.goto(`${base}/?sort=title`);
+		await page.goto(`${world.base}/?sort=title`);
 		await page.locator('.grid .tile', { hasText: TITLE }).click();
 		await page.waitForURL(/\/series\//);
 		await page
@@ -1271,7 +1323,7 @@ test.describe('a novel of two volumes, read in SCROLL', () => {
 		await expect(end.getByRole('button', { name: 'HIDE', exact: true })).toHaveCount(0);
 		// The file owns Honzuki: put its rating back.
 		await page.request.post(`/series/${seriesId}?/rate`, {
-			headers: { origin: new URL(base).origin, 'x-sveltekit-action': 'true' },
+			headers: { origin: new URL(world.base).origin, 'x-sveltekit-action': 'true' },
 			form: { rating: '10' }
 		});
 	});

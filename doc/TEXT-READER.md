@@ -707,10 +707,12 @@ reload, SCROLL untouched, vertical Japanese's row),
   reader's fixed root among them, up to 1160 px on a 1280 px screen before it
   settled back (`text-reader-flow`'s 'CONTENTS rises already on the current
   chapter, and nothing under it scrolls' reads every frame of the rise).
-  Opened by a key, the focus layer's own reveal of that row still moves the
-  root, some 110 px, and it settles back the same way ("Limits"). A book's
-  front and back matter are listed under their own labels in 44px rows and
-  never count as chapters.
+  Opened by a key it moves nothing either: the focus layer hands the row
+  being read focus as the sheet rises and moves only the list to show it
+  ([`FOCUS.md`](FOCUS.md), "Scrolling"), and 'CONTENTS opened by a key rises
+  with nothing under it scrolled, on the row being read' reads that rise's
+  every frame. A book's front and back matter are listed under their own
+  labels in 44px rows and never count as chapters.
 
 **The rating, FAV and REMEMBER** (the top bar's FAV, the READING sheet's
 RATING, LAYOUT's and DIRECTION's REMEMBER, the end of what is downloaded and
@@ -782,12 +784,6 @@ downloading, and that is the offline DID NOT OPEN.
 - **Scroll doesn't carry back into the previous chapter.** Scrolling up past
   the top (or past the end a crossing kept, which isn't the chapter) stops
   there, and `← CH.` goes back.
-- **CONTENTS opened by a key moves the page under it for a moment.** The
-  focus layer hands the sheet's row focus as the sheet rises, and its reveal
-  (`scrollIntoView({ block: 'nearest' })` on a row still below the screen)
-  scrolls the reader's fixed root with the list: about 110 px, back to 0 by
-  the rise's end, the reader's place unmoved. A tap moves nothing. The reveal
-  is the focus layer's ([`FOCUS.md`](FOCUS.md)).
 - **A very short last chapter drops as it is crossed into.** Nothing is
   under the book's last chapter (no END, no next chapter, so no room), and
   the crossing's own scroll clamps: the line moves down for the moment before

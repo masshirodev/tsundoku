@@ -5,6 +5,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { E2E_TOKEN } from '../playwright.config';
 import { expect, readerReady, test } from './fixtures';
+import { focusedControl, focusedControlNow } from './helpers/focused';
 import { startPreview } from './highlights-preview';
 
 /**
@@ -101,9 +102,7 @@ test('the end page takes the pad: its cells are reachable, and its ANOTHER SOURC
 	// The first arrow lands on the rating's first tick (the block stays
 	// once rated, so it is there on any series), and every cell is the pad's.
 	await page.keyboard.press('ArrowDown');
-	const text = await page.evaluate(
-		() => document.activeElement?.textContent?.replace(/\s+/g, ' ').trim() ?? ''
-	);
+	const text = await focusedControlNow(page);
 	expect(text.length).toBeGreaterThan(0);
 	expect(text).toMatch(/SERIES|LIBRARY|BACK|RATE|FAV|HIDE|^\d+$/i);
 });
@@ -243,9 +242,9 @@ test("on a vertical strip, an arrow past the chrome's last cell does not move th
 	// The chrome is up over the strip: the layer has the pad.
 	expect(await reader.evaluate((n) => n.hasAttribute('data-focus-off'))).toBe(false);
 
-	// Along the row to its last cell, where → finds nothing more.
-	const focused = () =>
-		page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+	// Along the row to its last cell, where → finds nothing more. Each read is
+	// a control's words, as two reads of nothing would be equal.
+	const focused = () => focusedControlNow(page);
 	let at = await focused();
 	for (let i = 0; i < 6; i++) {
 		await page.keyboard.press('ArrowRight');
@@ -420,11 +419,7 @@ test.describe('DELETE on the end page', () => {
 		const stops: string[] = [];
 		for (let i = 0; i < 20 && !(await onDelete()); i++) {
 			await page.keyboard.press('ArrowDown');
-			stops.push(
-				await page.evaluate(() =>
-					(document.activeElement?.textContent ?? '').replace(/\s+/g, ' ').trim()
-				)
-			);
+			stops.push((await focusedControl(page)) ?? '(nothing)');
 		}
 		expect(await onDelete(), `the stops on the way: ${JSON.stringify(stops)}`).toBe(true);
 
