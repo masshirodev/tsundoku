@@ -17,10 +17,23 @@
  * it, so the spec does not claim to check them.
  */
 
+import { existsSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
 /** The origin every sample is on; the worker answers only its own. */
 export const SAMPLE_ORIGIN = 'http://localhost:1';
 
 const at = (path: string) => `${SAMPLE_ORIGIN}${path}`;
+
+/** Every file under `static/`, as the path it is served on. */
+export const staticFiles = (dir = 'static'): string[] =>
+	existsSync(dir)
+		? readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+				e.isDirectory()
+					? staticFiles(join(dir, e.name))
+					: [`/${relative('static', join(dir, e.name)).split('\\').join('/')}`]
+			)
+		: [];
 
 export type WorkerPath = {
 	/** The handler's test on `path`, as written in `src/service-worker.ts`. */
@@ -35,15 +48,26 @@ export const WORKER_PATHS: WorkerPath[] = [
 	{
 		test: 'ASSETS.has(path)',
 		doc: 'the static files',
-		samples: [at('/manifest.webmanifest'), at('/icons/icon-192.png')]
+		// Every one, read when the table loads: a stub on any of them is a stub
+		// on the worker, and a hand-picked few let the rest through.
+		samples: staticFiles()
+			.filter((f) => !f.startsWith('/dict/'))
+			.map(at)
 	},
 	{
 		test: 'path.startsWith(IMMUTABLE)',
 		doc: '`/_app/immutable/`',
+		// One per folder a build writes there (read from `build/client/_app/
+		// immutable/`: assets, chunks, entry, nodes; no workers), and one per
+		// kind of file in it: a stub only counts when it hits a sample.
 		samples: [
-			at('/_app/immutable/nodes/0.abc123.js'),
+			at('/_app/immutable/chunks/B1a2c3D4.js'),
+			at('/_app/immutable/entry/app.abc123.js'),
 			at('/_app/immutable/entry/start.abc123.js'),
-			at('/_app/immutable/assets/0.abc123.css')
+			at('/_app/immutable/nodes/0.abc123.js'),
+			at('/_app/immutable/nodes/12.abc123.js'),
+			at('/_app/immutable/assets/0.abc123.css'),
+			at('/_app/immutable/assets/IBMPlexMono-Regular.abc123.woff2')
 		]
 	},
 	{

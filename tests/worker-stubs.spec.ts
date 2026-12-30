@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, posix, relative } from 'node:path';
+import { posix } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
 	NETWORK_SAMPLES,
 	SAMPLE_ORIGIN,
+	staticFiles,
 	WORKER_PATHS,
 	type WorkerPath
 } from './helpers/worker-paths';
@@ -22,8 +23,11 @@ import {
  *
  * The worker's paths are `tests/helpers/worker-paths.ts`' table, held against
  * the worker's own `fetch` handler below. A stub is followed through the
- * helpers that hold it to each place they are called, across modules; its
- * matcher through consts and imports; its page to the context that made it;
+ * helpers that hold it to each place they are called, across modules, and
+ * through a function run where it stands (a `new Promise` executor, an IIFE);
+ * one whose calls cannot be followed (an object's method) is read where it is
+ * written, and needs a block there. Its matcher is read through consts and
+ * imports; its page to the context that made it;
  * and the block to the innermost `use` around the case, a describe's or the
  * file's, through consts and spreads. A context made inside a case or a hook
  * takes that `use` too unless its own options name `serviceWorkers`
@@ -133,21 +137,15 @@ const regexOf = (literal: string) => {
 	return new RegExp(literal.slice(1, end), literal.slice(end + 1));
 };
 
+/** Where `yarn run build` writes `/_app/immutable/`, when a build is at hand. */
+const BUILT = 'build/client/_app/immutable';
+
 const IMMUTABLE_PREFIX = (() => {
 	const source = readFileSync('src/lib/cache/kept-shells.ts', 'utf8');
 	const found = /export const IMMUTABLE = '([^']+)'/.exec(source);
 	if (!found) throw new Error('src/lib/cache/kept-shells.ts: no IMMUTABLE');
 	return found[1];
 })();
-
-const staticFiles = (dir = 'static'): string[] =>
-	existsSync(dir)
-		? readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-				e.isDirectory()
-					? staticFiles(join(dir, e.name))
-					: [`/${relative('static', join(dir, e.name)).split('\\').join('/')}`]
-			)
-		: [];
 
 /**
  * A handler test, run on a path. `ASSETS` is the build's files (all under
@@ -338,37 +336,90 @@ const titleOf = (call: ts.CallExpression, program: Program): string => {
 	return squash(call.expression.getText());
 };
 
-/** Where a function sits: the callback of a case or hook, a named helper, or neither. */
+/** Where a function sits: the callback of a case or hook, a helper, or neither. */
 type Frame =
 	| { kind: 'root'; fn: Fn; call: ts.CallExpression }
-	| { kind: 'helper'; fn: Fn; name?: string }
+	/**
+	 * A helper: a function the walk finds by its name, or, with `untraced`
+	 * saying why, one whose calls it cannot follow (an object's method, a
+	 * function stored in a property or passed nameless).
+	 */
+	| { kind: 'helper'; fn: Fn; name?: string; untraced?: string }
 	| { kind: 'module'; sf: ts.SourceFile };
 
-const helperName = (fn: Fn): string | undefined => {
-	if (
-		(ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) &&
-		fn.name &&
-		ts.isIdentifier(fn.name)
-	)
-		return fn.name.text;
-	const p = fn.parent;
-	if (p && ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return p.name.text;
+/** The function as its parent sees it: through the parentheses around it. */
+const outerOf = (fn: Fn): ts.Node => {
+	let n: ts.Node = fn;
+	while (n.parent && ts.isParenthesizedExpression(n.parent)) n = n.parent;
+	return n;
+};
+
+/**
+ * How a function is reached from the code around it: as an argument of a call
+ * (a case's callback, a step, a handler), run where it stands (an executor
+ * `new Promise` runs at once, an IIFE), or neither: a helper.
+ */
+const placeOf = (fn: Fn): { call: ts.CallExpression } | 'here' | undefined => {
+	const outer = outerOf(fn);
+	const p = outer.parent;
+	if (!p) return undefined;
+	if (ts.isCallExpression(p) && p.arguments.includes(outer as ts.Expression)) return { call: p };
+	if (ts.isCallExpression(p) && p.expression === outer) return 'here';
+	if (ts.isNewExpression(p) && p.arguments?.includes(outer as ts.Expression)) return 'here';
 	return undefined;
 };
+
+/** A helper's name, when the walk can find its calls by it; else why not. */
+const helperOf = (fn: Fn): { name: string } | { untraced: string } => {
+	if (ts.isFunctionDeclaration(fn) && fn.name) return { name: fn.name.text };
+	const outer = outerOf(fn);
+	const p = outer.parent;
+	if (p && ts.isVariableDeclaration(p) && p.initializer === outer && ts.isIdentifier(p.name))
+		return { name: p.name.text };
+	const named = (n: ts.PropertyName | undefined) =>
+		n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? `\`${n.text}\`` : 'it';
+	if (ts.isMethodDeclaration(fn))
+		return {
+			untraced: `${named(fn.name)} is ${ts.isClassLike(fn.parent) ? 'a class’s' : 'an object’s'} method`
+		};
+	if (p && (ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p)))
+		return { untraced: `${named(p.name)} is a function stored in a property` };
+	return {
+		untraced: `a function with no name, ${p ? `in ${ts.SyntaxKind[p.kind]}` : 'alone'}`
+	};
+};
+
+const helperFrame = (fn: Fn): Extract<Frame, { kind: 'helper' }> => ({
+	kind: 'helper',
+	fn,
+	...helperOf(fn)
+});
 
 const frameOf = (node: ts.Node, program: Program): Frame => {
 	for (let n = node.parent; n; n = n.parent) {
 		if (!isFn(n)) continue;
-		const call = n.parent;
-		if (call && ts.isCallExpression(call) && call.arguments.includes(n as ts.Expression)) {
-			const kind = callKind(call, program);
-			if (kind === 'case' || kind === 'hook') return { kind: 'root', fn: n, call };
+		const place = placeOf(n);
+		if (place === 'here') continue; // run where it stands, inside whatever holds it
+		if (place) {
+			const kind = callKind(place.call, program);
+			if (kind === 'case' || kind === 'hook') return { kind: 'root', fn: n, call: place.call };
 			if (kind === 'describe') return { kind: 'module', sf: node.getSourceFile() };
 			continue; // a callback inside the case: a step, a handler, a `.map`
 		}
-		return { kind: 'helper', fn: n, name: helperName(n) };
+		return helperFrame(n);
 	}
 	return { kind: 'module', sf: node.getSourceFile() };
+};
+
+/** The case or hook a node sits in, as written, through any function around it. */
+const lexicalRoot = (node: ts.Node, program: Program): ts.CallExpression | undefined => {
+	for (let n = node.parent; n; n = n.parent) {
+		if (!isFn(n)) continue;
+		const place = placeOf(n);
+		if (place && place !== 'here' && ['case', 'hook'].includes(callKind(place.call, program) ?? ''))
+			return place.call;
+	}
+	return undefined;
 };
 
 const isExported = (fn: Fn): boolean => {
@@ -432,6 +483,7 @@ const MAX_DEPTH = 8;
 const envsOf = (frame: Frame, program: Program, depth = 0): Env[] => {
 	if (frame.kind !== 'helper') return [{ frame }];
 	if (depth > MAX_DEPTH) return [{ frame, unread: 'helpers nested past the walk’s depth' }];
+	if (frame.untraced) return [{ frame, unread: frame.untraced }];
 	const envs: Env[] = [];
 	for (const id of sitesOf(frame, program)) {
 		const call = id.parent;
@@ -620,16 +672,19 @@ const chainsOf = (node: ts.Node, program: Program, depth = 0): Scope[][] => {
 	const scopes: Scope[] = [];
 	for (let n = node.parent; n; n = n.parent) {
 		if (!isFn(n)) continue;
-		const call = n.parent;
-		if (call && ts.isCallExpression(call) && call.arguments.includes(n as ts.Expression)) {
-			if (callKind(call, program) === 'describe')
-				scopes.push({ body: n.body!, title: titleOf(call, program) });
+		const place = placeOf(n);
+		if (place === 'here') continue;
+		if (place) {
+			if (callKind(place.call, program) === 'describe')
+				scopes.push({ body: n.body!, title: titleOf(place.call, program) });
 			continue;
 		}
 		// A helper holding cases (`footerCases()`): its `use` counts, and the
-		// chain goes on at each place it is called.
+		// chain goes on at each place it is called; one whose calls the walk
+		// cannot follow goes on where it is written.
 		scopes.push({ body: n.body! });
-		const frame = { kind: 'helper' as const, fn: n, name: helperName(n) };
+		const frame = helperFrame(n);
+		if (frame.untraced) continue;
 		if (depth > MAX_DEPTH) return [scopes];
 		return sitesOf(frame, program).flatMap((id) =>
 			chainsOf(id, program, depth + 1).map((outer) => [...scopes, ...outer])
@@ -1065,25 +1120,31 @@ const unblockedStubs = (files: Files, paths: WorkerPath[] = WORKER_PATHS) => {
 			const receiver = (call.expression as ts.PropertyAccessExpression).expression;
 			const matcherText = squash(call.arguments[0].getText());
 			for (const env of envsOf(frameOf(call, program), program)) {
-				const m = env.unread
-					? ({ kind: 'unread', why: env.unread } as const)
-					: matcherOf(call.arguments[0], env, program);
+				const root = rootOf(env);
+				// A function whose calls the walk cannot follow (an object's method,
+				// one passed on as a value): no case is known to run it, so it is
+				// read where it is written, and the block around it decides.
+				const untraced = root.frame.kind === 'helper' ? root.unread : undefined;
+				const m = matcherOf(call.arguments[0], env, program);
 				const hit = reached(m, paths);
 				if (Array.isArray(hit) && hit.length === 0) continue;
 				const reaches = Array.isArray(hit)
 					? hit.map((p) => p.doc).join(', ')
 					: `a matcher it cannot read (${hit.unread})`;
-				const ctx: Ctx = env.unread
-					? { kind: 'unread', why: env.unread }
-					: contextOf(receiver, env, program);
-				const root = rootOf(env);
+				const read = contextOf(receiver, env, program);
+				const ctx: Ctx = untraced && read.kind === 'unread' ? { kind: 'fixture' } : read;
 				const chains =
 					root.frame.kind === 'root'
 						? chainsOf(root.frame.call, program).map((chain) => ({
 								chain,
 								call: root.frame.kind === 'root' ? root.frame.call : undefined
 							}))
-						: [{ chain: [] as Scope[], call: undefined }];
+						: untraced
+							? chainsOf(call, program).map((chain) => ({
+									chain,
+									call: lexicalRoot(call, program)
+								}))
+							: [{ chain: [] as Scope[], call: undefined }];
 				for (const { chain, call: rootCall } of chains) {
 					// A stub in a helper module is named with the file of each case
 					// that runs it: two files can hold cases of one title.
@@ -1114,6 +1175,7 @@ const unblockedStubs = (files: Files, paths: WorkerPath[] = WORKER_PATHS) => {
 						else if (sw === 'allow') why = `serviceWorkers is 'allow' in ${where}`;
 					}
 					if (!why) continue;
+					if (untraced) why = `${why}, and its calls are not followed: ${untraced}`;
 					const finding = {
 						file: sf.fileName,
 						line: line(call),
@@ -1201,6 +1263,34 @@ describe('the worker’s paths', () => {
 		}
 	});
 
+	it('sample every static file but the dictionary, and every folder a build writes under `/_app/immutable/`', () => {
+		const assets = WORKER_PATHS.find((p) => p.test === 'ASSETS.has(path)')!;
+		expect(assets.samples.map((u) => new URL(u).pathname).sort()).toEqual(
+			[...statics].filter((f) => !f.startsWith('/dict/')).sort()
+		);
+		expect(assets.samples).toContain(`${SAMPLE_ORIGIN}/icons/icon-512.png`);
+		const immutable = WORKER_PATHS.find((p) => p.test === 'path.startsWith(IMMUTABLE)')!;
+		const folders = new Set(
+			immutable.samples.map((u) => new URL(u).pathname.slice(IMMUTABLE_PREFIX.length).split('/')[0])
+		);
+		expect([...folders].sort()).toEqual(['assets', 'chunks', 'entry', 'nodes']);
+		for (const entry of ['app.', 'start.'])
+			expect(
+				immutable.samples.some((u) => u.includes(`/entry/${entry}`)),
+				entry
+			).toBe(true);
+	});
+
+	// Only where a build is at hand: a folder a later SvelteKit writes, and no
+	// sample stands for, shows up here.
+	it.skipIf(!existsSync(BUILT))('sample each folder of the build at hand', () => {
+		const immutable = WORKER_PATHS.find((p) => p.test === 'path.startsWith(IMMUTABLE)')!;
+		const sampled = new Set(
+			immutable.samples.map((u) => new URL(u).pathname.slice(IMMUTABLE_PREFIX.length).split('/')[0])
+		);
+		expect(readdirSync(BUILT).filter((f) => !sampled.has(f))).toEqual([]);
+	});
+
 	it('has samples for every test a URL can show', () => {
 		expect(WORKER_PATHS.filter((p) => !p.samples.length).map((p) => p.test)).toEqual([
 			"req.mode === 'navigate'"
@@ -1272,6 +1362,9 @@ describe('the walk', () => {
 			["'**/api/entries/*/pages/*'"],
 			["'**/api/series/*/epub?*'"],
 			["'**/_app/immutable/nodes/0.*.js'"],
+			["'**/_app/immutable/chunks/*.js'"],
+			["'**/_app/immutable/entry/app.*.js'"],
+			["'**/icons/icon-512.png'"],
 			["'**/__data.json*'"],
 			['/\\/read\\/\\d+/'],
 			["new RegExp('/api/anime/file/\\\\d+$')"],
@@ -1470,6 +1563,55 @@ describe('the walk', () => {
 			]);
 		});
 
+		it('is climbed through a `new Promise` executor, as a callback inside the case is', () => {
+			const held = `test('t', async ({ page }) => {\n\tawait new Promise<void>((arrived) => {\n\t\tvoid page.route('**/api/entries/*/pages/*', (r) => {\n\t\t\tarrived();\n\t\t\treturn r.continue();\n\t\t});\n\t});\n});\n`;
+			expect(one(held)).toEqual([
+				"tests/a.e2e.ts:4 t '**/api/entries/*/pages/*' :: nothing sets serviceWorkers (no describe and not the file)"
+			]);
+			expect(
+				one(
+					`test.describe('blocked', () => {\n\ttest.use({ serviceWorkers: 'block' });\n${held}});\n`
+				)
+			).toEqual([]);
+		});
+
+		it('is climbed through a function invoked on the spot', () => {
+			expect(
+				one(
+					"test('t', async ({ page }) => {\n\tconst held = (async () => {\n\t\tawait page.route('**/__data.json', (r) => r.continue());\n\t})();\n\tawait held;\n});\n"
+				)
+			).toEqual([
+				"tests/a.e2e.ts:4 t '**/__data.json' :: nothing sets serviceWorkers (no describe and not the file)"
+			]);
+		});
+
+		it('whose calls cannot be followed is judged by the block around it, and says why', () => {
+			const method =
+				"const stubs = {\n\tasync pages(page) {\n\t\tawait page.route('**/api/entries/*/pages/*', (r) => r.continue());\n\t}\n};\n";
+			const stored =
+				"const stubs = {\n\tpages: async (page) => {\n\t\tawait page.route('**/api/entries/*/pages/*', (r) => r.continue());\n\t}\n};\n";
+			const calls = "test('t', async ({ page }) => stubs.pages(page));\n";
+			expect(one(method + calls)).toEqual([
+				"tests/a.e2e.ts:4  '**/api/entries/*/pages/*' :: nothing sets serviceWorkers (no describe and not the file), and its calls are not followed: `pages` is an object’s method"
+			]);
+			expect(one(stored + calls)).toEqual([
+				"tests/a.e2e.ts:4  '**/api/entries/*/pages/*' :: nothing sets serviceWorkers (no describe and not the file), and its calls are not followed: `pages` is a function stored in a property"
+			]);
+			expect(one(`test.use({ serviceWorkers: 'block' });\n${method}${calls}`)).toEqual([]);
+			// Written inside a case, it is named by that case, and its describe's block counts.
+			const inside = `test('t', async ({ page }) => {\n\t${method.replaceAll('\n', '\n\t')}await stubs.pages(page);\n});\n`;
+			expect(one(inside)).toEqual([
+				"tests/a.e2e.ts:5 t '**/api/entries/*/pages/*' :: nothing sets serviceWorkers (no describe and not the file), and its calls are not followed: `pages` is an object’s method"
+			]);
+			expect(
+				one(
+					`test.describe('blocked', () => {\n\ttest.use({ serviceWorkers: 'block' });\n${inside}});\n`
+				)
+			).toEqual([]);
+			// Off the worker's paths it reaches nothing, whoever calls it.
+			expect(one(method.replace('/api/entries/*/pages/*', '/api/library') + calls)).toEqual([]);
+		});
+
 		it('that nothing calls is skipped, and one passed on as a value is unread', () => {
 			expect(
 				one(
@@ -1481,6 +1623,12 @@ describe('the walk', () => {
 					"async function passed(page) {\n\tawait page.route('**/__data.json', (r) => r.continue());\n}\nconst all = [passed];\n"
 				)
 			).toHaveLength(1);
+			// Read where it is written, so a block around it there holds it.
+			expect(
+				one(
+					"test.use({ serviceWorkers: 'block' });\nasync function passed(page) {\n\tawait page.route('**/__data.json', (r) => r.continue());\n}\nconst all = [passed];\n"
+				)
+			).toEqual([]);
 		});
 	});
 });

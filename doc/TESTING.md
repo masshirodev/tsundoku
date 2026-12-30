@@ -1471,6 +1471,11 @@ mid-step in a case that passes alone. So:
     cannot. It reads every `tests/*.e2e.ts`, and the modules under `tests/`
     they import, with the TypeScript parser, and fails on each `.route(` whose
     matcher reaches one of the table's samples and that runs with no block.
+    The samples are every file under `static/` but the dictionary, read when
+    the table loads, and a file of each folder a build writes under
+    `/_app/immutable/` (`chunks/`, `entry/app.` and `entry/start.`, `nodes/`,
+    `assets/`), held against the build at hand when there is one: a stub
+    counts only when it hits a sample.
     It follows a matcher through consts, imports and templates of consts, and
     runs a function matcher that reads only consts (`library-more`'s
     `isPageRead`); a function that reads a value only the case knows is ruled
@@ -1479,8 +1484,14 @@ mid-step in a case that passes alone. So:
     across modules (`strip-reshape`'s `asuraPages`, `tv-player-host-refused`'s
     `play()`), with the matcher each call gives (`deploy-reload`'s
     `missing()`), and a helper that holds cases into each describe it is
-    called in (`save-band-flow`'s `footerCases()`); a helper nothing calls
-    is skipped. It finds the block in the innermost `use` that sets
+    called in (`save-band-flow`'s `footerCases()`). A function run where it
+    stands is part of the code around it: a `new Promise` executor, the
+    suite's way to hold a request until it arrives (`library-flow`'s
+    `isHeld`), or one invoked on the spot. A function whose calls the walk
+    cannot follow (an object's method, a function stored in a property or
+    passed on as a value) is read where it is written and needs a block
+    around it there, and its failure says so; only a named helper nothing
+    calls is skipped. It finds the block in the innermost `use` that sets
     `serviceWorkers` around the case, a describe's or the file's wherever it
     sits (`browse-strip-guess`'s is below its helpers), through a const
     (`browse-player-stall`'s `DESKTOP`), `as const` and a spread from an
