@@ -4122,11 +4122,13 @@
 	}
 	/* The TV never imports: the row says so, with no button and nothing to focus. */
 	@media (pointer: none) and (min-width: 900px) {
-		/* `.cell` and `.cell-form` come later in this sheet with the same weight, so a
-		   bare `.not-tv` lost to them and the TV could focus ADD KEY or CHOOSE A FILE. */
+		/* `.cell`, `.cell-form` and `.pw-form` come later in this sheet with the same
+		   weight, so a bare `.not-tv` lost to them: the TV could focus ADD KEY or
+		   CHOOSE A FILE, and would draw a key's form REPLACE opened. */
 		.not-tv,
 		.cell.not-tv,
-		.cell-form.not-tv {
+		.cell-form.not-tv,
+		.pw-form.not-tv {
 			display: none;
 		}
 		.tv-only {

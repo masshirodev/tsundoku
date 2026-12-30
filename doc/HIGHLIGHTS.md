@@ -445,7 +445,33 @@ device's read is in neither: the list predates its row, and the device doesn't
 hold it any more. So when the list was taken early and the reader is online, it
 is asked again once the device has been read, and any row not drawn yet is
 drawn. A waiting quote over exactly that row's words gives way to it: the
-workstation answers that quote's POST with the same row.
+workstation answers that quote's POST with the same row. The chapter's other
+read of its rows draws by the same rule (`adoptRows`), as the chapter opens and
+at the re-read a refusal makes ("A quote waits on the device", below): one
+marker stands over those words, the row's, never the row's beside the waiting
+copy's. That marker is all the page draws of the quote, which still waits on
+the device, so the row keeps the copies it was drawn in the place of
+(`adoptedBy`), and its DELETE takes them off the device too. Before the
+DELETE is asked, not after: the queue could send one in between, and its send
+would find the place empty and bring the row back (the UNDO window), or make a
+new one. A DELETE that fails queues them again as they were. A refused copy,
+which has no body left to send, is simply gone, as DISMISS would have it. UNDO
+is the DELETE's inverse: the row back first, then each copy queued again as it
+was, its note, `covers` and `revised` with it, so the workstation answers its
+send with this very row and only the row is drawn, one marker as before, with
+nothing waiting twice. Re-queued rather than left on the device all along, so
+that the DELETE and its UNDO each do one thing to the queue; the cost is a
+fresh try count. The record is dropped as the chapter opens again, and once a
+copy is sent or refused. A DETACHED row is never drawn in a copy's place: the
+list carries those at their old numbers, and the workstation answers a send
+only with a live one. One thing is left open: a copy whose POST is already out
+when its row is deleted is taken back from the device, but that POST still
+lands. Should it reach the workstation after the DELETE, it brings the row
+back within the UNDO window, undrawn until the chapter opens again; and where
+the row is that POST's own (the opened chapter's re-read drew it), `landed`
+DELETEs it too, and should that DELETE land first, the reader's is answered
+404 and read as not done (`src/lib/cache/` keeps no per-key send lock the
+reader could wait on).
 
 ### DETACHED, and back
 
@@ -535,9 +561,15 @@ NOT KEPT` when several, with DISMISS. The row keeps no words (the queue's
   its take-back, and a press's whose POST is out at its DELETE, before that
   POST answers. A re-read leaves a row over exactly those words undrawn, until
   the DELETE fails or UNDO puts them back, a press covers them, or the chapter
-  opens again. The cost: a row over the same words that this page did
-  not make (another device's, or one that stood there already, which `landed`
-  leaves standing) stays undrawn until then too.
+  opens again. That holds at the other re-read too, the one a refusal makes: a
+  refused quote of the chapter, told at the end of the queue's pass, has the
+  chapter's rows read again (`loadMarks`, to put back what a refused join
+  covered), and that list is held to the same words. The cost: a row over the
+  same words that this page did not make (another device's, or one that stood
+  there already, which `landed` leaves standing) stays undrawn until then too.
+  Once UNDO puts the words back, the next read of the chapter's rows draws
+  such a row in the waiting copy's place ("A list taken early is asked
+  again").
 
 **A waiting quote joined by a selection is superseded, not deleted, and only
 once the join is kept.** The join's own press is what is sent (`keepSpan`), but
@@ -1411,7 +1443,18 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   ends, Japanese; a press whose POST made its row and lost its answer, deleted
   while the queue sends it again with the same id, which leaves no row; a
   waiting quote deleted as its send lands, which the
-  chapter's re-read does not draw again and UNDO puts back; a press deleted
+  chapter's re-read does not draw again and UNDO puts back; a waiting quote
+  deleted, then the re-read a refusal makes: another device's row over its
+  words stays undrawn, a press over them is drawn again once a join that took
+  that press's row in is refused, and after UNDO another device's row over
+  them is drawn in the waiting copy's place, one marker, its sheet waiting for
+  nothing (the copy kept back by a 502 in the same pass); a waiting quote
+  whose row the opened chapter's re-read brings, drawn once, as that row, and
+  one kept back by its source under another device's row, which the chapter
+  opens with as one marker, the row's, whose DELETE takes the quote off the
+  device too (so does the one a refusal's re-read drew), and whose UNDO puts
+  the row back as that one marker with the quote waiting once, its note kept; a
+  press deleted
   while its POST is out, which the re-read answering before that POST does
   not draw again, and whose row then goes; a note saved
   on a waiting quote whose send lands while the save reaches the device,

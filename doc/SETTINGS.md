@@ -353,8 +353,9 @@ line). Nothing is managed from here.
 - Tests: `tests/settings-extensions-db.spec.ts` (the counts against
   EXTENSIONS' load, reveal, an install and an update, no engine) and
   `tests/settings-devices.e2e.ts` (an install of its own with the engine set
-  up: the row, its tap landing on EXTENSIONS, a TV's arrows reaching it, and
-  no 07 without the engine).
+  up: the row, its tap landing on EXTENSIONS, a TV's arrows reaching it, the
+  same TV drawing none of the key and token rows' cells, nor the forms REPLACE
+  opens or the questions REMOVE asks, and no 07 without the engine).
 
 **WEBVIEW**, after EXTENSIONS (WI-FI's row again: its OFF | ON, meta lines
 and two-cell strip): the engine's headless browser

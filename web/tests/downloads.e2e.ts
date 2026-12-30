@@ -383,6 +383,62 @@ test('a chapter downloads across a reload, reads with the network off, and gives
 	);
 });
 
+/**
+ * Chapter [n] of the series at [path], read online or from its file to the end
+ * page, and that page's DELETE pressed: the sheet it opens, its lines drawn.
+ * Chapter [n] is the series' last, so the end page is the series' own, the
+ * one with DELETE (EndPage.svelte's `series` variant).
+ */
+async function endPageDelete(page: Page, path: string, n: number) {
+	await open(page, path);
+	await row(page, n).locator('.entry-btn').click();
+	await expect(page).toHaveURL(/\/read\/\d+/);
+	const end = page.locator('[data-end-page]');
+	await expect(async () => {
+		await page.keyboard.press('PageDown');
+		await expect(end).toBeVisible({ timeout: 1_000 });
+	}).toPass({ timeout: 60_000 });
+	await end.getByRole('button', { name: 'DELETE', exact: true }).click();
+	const sheet = page.locator('[data-end-sheet]').getByRole('dialog');
+	await expect(sheet).toContainText('DELETE LANTERN BAY?');
+	await expect(sheet).toContainText('ITS READING HISTORY GOES WITH IT.');
+	return sheet;
+}
+
+/**
+ * The end page's DELETE says what goes with a series (doc/DELETING.md): in a
+ * tab its files are erased only once this tab has downloaded one of them
+ * (`deleteAsk.erases`), and the self-hosted app's trash folder is never named.
+ * Before any download the same series says nothing of files, so a line drawn
+ * for every series in a tab is told apart from one drawn for a download. Its
+ * DELETE is never confirmed: nothing is deleted.
+ */
+test('the end page’s DELETE says nothing of files until the tab downloads a chapter, then that they are erased', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(420_000);
+	await world(
+		async ({ page, series }) => {
+			const path = series['Lantern Bay'];
+			// Read online, through the stand-in: nothing of the series is on the device.
+			const online = await endPageDelete(page, path, CHAPTERS);
+			await expect(online).not.toContainText('FILES');
+			await online.getByRole('button', { name: 'CANCEL', exact: true }).click();
+			await expect(online).toBeHidden();
+
+			// Its last chapter downloaded here: now the delete erases a file.
+			await open(page, path);
+			await select(page, [CHAPTERS], /^DOWNLOAD/);
+			await isHere(page, CHAPTERS);
+			const downloaded = await endPageDelete(page, path, CHAPTERS);
+			await expect(downloaded).toContainText('ITS FILES ARE ERASED FROM THIS DEVICE.');
+			await expect(downloaded).not.toContainText('TRASH');
+		},
+		{ baseURL, browserName, name: 'downloads-delete' }
+	);
+});
+
 test('a tab closed in the middle: the next one finishes it, alone or already open, once each', async ({
 	baseURL,
 	browserName
