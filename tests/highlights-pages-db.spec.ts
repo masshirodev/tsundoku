@@ -16,6 +16,9 @@ const { getDb } = await import('$lib/server/db');
 const hl = await import('$lib/server/highlights');
 const { keepPage, KeepError, pageHighlights } = await import('$lib/server/highlights/pages');
 const { deleteSeries } = await import('$lib/server/delete');
+const { revealValue, REVEAL_COOKIE } = await import('$lib/server/prefs');
+const { SESSION_COOKIE } = await import('$lib/server/session');
+const pagesRoute = await import('../src/routes/api/highlights/pages/+server');
 
 /**
  * Highlighted pages, the store's half (doc/HIGHLIGHTS.md, "Pages"): a
@@ -772,5 +775,66 @@ describe('hidden, and the pointer’s life after', () => {
 		db.prepare(`UPDATE series SET origin_key = 'mihon:300:/moved' WHERE id = ?`).run(again.series);
 		const back = addSeason(again.series);
 		expect(kept()).toMatchObject({ series_id: again.series, entry_id: back, state: 'ok' });
+	});
+});
+
+/**
+ * The strip's read of a chapter's kept pages (`GET /api/highlights/pages?entry=`),
+ * called as SvelteKit calls the route: what it answers, or the status it throws.
+ */
+describe('GET ?entry=: a chapter’s kept pages, for the strip', () => {
+	const SESSION = 'pages-get-session';
+	/** A request's cookies with reveal off, or on for this session. */
+	const cookies = (reveal: boolean) => {
+		const values = new Map<string, string>([[SESSION_COOKIE, SESSION]]);
+		if (reveal) values.set(REVEAL_COOKIE, revealValue(SESSION));
+		return { get: (n: string) => values.get(n) };
+	};
+	async function get(
+		query: string,
+		reveal = false
+	): Promise<{ status: number; body?: { highlights: { id: number }[] } }> {
+		try {
+			const r = (await pagesRoute.GET({
+				url: new URL(`http://t/api/highlights/pages${query}`),
+				cookies: cookies(reveal)
+			} as never)) as Response;
+			return { status: r.status, body: await r.json() };
+		} catch (e) {
+			const status = (e as { status?: number }).status;
+			if (typeof status !== 'number') throw e;
+			return { status };
+		}
+	}
+
+	it.each([
+		['no entry', ''],
+		['an empty one', '?entry='],
+		['0', '?entry=0'],
+		['a negative one', '?entry=-1'],
+		['a fraction', '?entry=1.5'],
+		['words', '?entry=abc']
+	])('answers 400 for %s', async (_, query) => {
+		expect(await get(query)).toEqual({ status: 400 });
+	});
+
+	it('leaves a hidden series’ kept pages out with reveal off, and answers them with reveal on', async () => {
+		const shown = await downloaded('Read by the strip');
+		const hidden = await downloaded('Read by the strip, hidden', { hidden: 1 });
+		const seen = (await keepPage({ entryId: shown.entry, page: 1 }, false)).highlight;
+		const kept = (await keepPage({ entryId: hidden.entry, page: 0 }, true)).highlight;
+		const ids = (r: Awaited<ReturnType<typeof get>>) => r.body?.highlights.map((k) => k.id);
+
+		// Reveal off: the visible series' row, and none of the hidden one's.
+		const shownOff = await get(`?entry=${shown.entry}`);
+		expect(shownOff.status).toBe(200);
+		expect(ids(shownOff)).toEqual([seen.id]);
+		expect(await get(`?entry=${hidden.entry}`)).toEqual({ status: 200, body: { highlights: [] } });
+
+		// Reveal on, for this session: the hidden one's too.
+		const hiddenOn = await get(`?entry=${hidden.entry}`, true);
+		expect(hiddenOn.status).toBe(200);
+		expect(ids(hiddenOn)).toEqual([kept.id]);
+		expect(ids(await get(`?entry=${shown.entry}`, true))).toEqual([seen.id]);
 	});
 });

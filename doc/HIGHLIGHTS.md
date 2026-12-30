@@ -1365,7 +1365,11 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/highlights-pages-db.spec.ts`: keeping a page through the reader's
   own endpoint, the copy's size and format, the same page twice and two asks
   at once, a fetch that fails, a late answer with a retry, another writer's
-  row winning, BOTH in both directions, hidden, DELETE and MOVE after.
+  row winning, BOTH in both directions, hidden, DELETE and MOVE after; and
+  the strip's read of a chapter's kept pages (`GET ?entry=`): 400 for no
+  entry, an empty one, 0, a negative one, a fraction or words, and a hidden
+  series' rows left out with reveal off, beside a visible one's, and answered
+  with reveal on.
 - `tests/highlights-manga-flow.e2e.ts`: the cell and its states, the tick,
   the sheet with NOTE, DELETE and UNDO, H, a late answer, a failure and TRY
   AGAIN, offline, incognito, the page menu's row, the strip's page, a
