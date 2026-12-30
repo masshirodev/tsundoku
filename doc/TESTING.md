@@ -357,10 +357,15 @@ OOM killer, a kill of the run's whole tree), or when the runner dies while the
 hook is still waiting for the world's first answer. So every such server is
 recorded in the run's folder before it waits for that answer, so a runner
 killed while it starts leaves it named too: `tests/friend-setup.ts` and
-`tests/browse-setup.ts` record theirs, and every world an e2e file starts goes
-through `startPreview` (`tests/highlights-preview.ts`), which records its
-child whenever `PLAYWRIGHT_RUN_DIR` is set, as `tests/helpers/run-dir.ts` sets
-it for every e2e run (a unit spec's preview is not recorded). A record is one
+`tests/browse-setup.ts` record theirs, and every world's vite preview an e2e
+file starts goes through `startPreview` (`tests/highlights-preview.ts`), which
+records its child whenever `PLAYWRIGHT_RUN_DIR` is set, as
+`tests/helpers/run-dir.ts` sets it for every e2e run (a unit spec's preview is
+not recorded). Five worlds start a server of their own instead, with its
+database in the run's folder, and are not recorded: `node build` in
+`tests/auth.e2e.ts`, and `scripts/serve.ts` in `tests/friend-firewall.e2e.ts`,
+`tests/friend-pair-firefox.e2e.ts`, `tests/friend-tailnet.e2e.ts` and
+`tests/import-flow.e2e.ts`. A record is one
 file per process, `servers/<name>-<pid>.json` (`browse`, `friend`, `preview`),
 so two workers' worlds of one name never overwrite each other's: the pid, the
 process's start time from `/proc`, the port, and for a world the words its

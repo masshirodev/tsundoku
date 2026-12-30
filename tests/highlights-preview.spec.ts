@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
+import * as runServers from './helpers/run-servers';
 import { startedAt } from './helpers/run-servers';
 
 /**
@@ -32,6 +33,7 @@ afterEach(async () => {
 	}
 	for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true });
 	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
 });
 
 function runFolder() {
@@ -184,13 +186,16 @@ describe('startPreview', () => {
 
 	it('writes nothing without a run folder', async () => {
 		vi.stubEnv('PLAYWRIGHT_RUN_DIR', undefined);
+		const record = vi.spyOn(runServers, 'recordServer');
 		const base = await freeBase();
 		const child = await startPreview(() => answering(base), base, 'the frame', {
 			tries: 100,
 			waitMs: 50
 		});
 		expect(child.exitCode).toBeNull();
-		expect(existsSync('servers')).toBe(false);
+		// Nothing recorded anywhere: not in the cwd, not under tmpdir(), not in a
+		// folder of its own choosing.
+		expect(record).not.toHaveBeenCalled();
 	});
 
 	it('takes its run folder from PLAYWRIGHT_RUN_DIR when none is passed', async () => {
