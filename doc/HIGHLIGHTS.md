@@ -722,6 +722,11 @@ search and the open item are in the URL (`kind`, `series`, `lost`, `q`,
   image alone), SAVE IMAGE. A clip plays in place with its subtitles (a
   computer's inside its MKV, a tab's beside it as `<track>`s: "In a tab"),
   SAVE CLIP (the MKV, or an MP4 with a track burned in: "Getting them out").
+  On the desktop its height is `panelFit`'s `--panel-room`, which ends at its
+  column's end or at a failed save's stack, whichever comes first, so the
+  stack is taken off once, and a band that comes or goes is measured again
+  with no scroll ([`WAITING.md`](WAITING.md), "The stack covers nothing:
+  sheets sit above it").
 - **Orphans and DETACHED** are said, not hidden: a dashed tag, and no →. An
   orphan names its entry by the registry's unit, so a novel's says `FROM A
 VOLUME NO LONGER IN THE SERIES` (`kindFacts('novel').unit`).

@@ -2,11 +2,13 @@
 
 Anime from Aniyomi's extensions, found, streamed, downloaded and watched
 inside tsundoku, as manga runs on Mihon's and novels on LNReader's
-([`DOWNLOADS.md`](DOWNLOADS.md), [`NOVELS.md`](NOVELS.md)). An anime is a
-series of its own kind, its episodes are entries, and an episode plays in
-tsundoku's own player, from a file on the workstation when there is one and
-streamed through tsundoku otherwise. Films and live-action shows share the
-player and the folders; they are described in
+([`DOWNLOADS.md`](DOWNLOADS.md), [`NOVELS.md`](NOVELS.md)). An Aniyomi
+backup opened on OPEN A FILE brings its library's anime in as these series,
+every episode NOT DOWNLOADED ([`IMPORT-ANIYOMI.md`](IMPORT-ANIYOMI.md)). An
+anime is a series of its own kind, its episodes are entries, and an episode
+plays in tsundoku's own player, from a file on the workstation when there is
+one and streamed through tsundoku otherwise. Films and live-action shows
+share the player and the folders; they are described in
 [`FILMS-SHOWS.md`](FILMS-SHOWS.md).
 
 ## Anime as a kind
@@ -1479,9 +1481,16 @@ pure parts in `src/lib/library/anime-files.ts`).
     plain copy can carry: past 5.1 (`MOST_CHANNELS`) the track is downmixed
     to 5.1 and lists no plain copy (`copy: null`), since 7.1 AAC appends
     nothing in Chromium's MediaSource though it says it would (measured;
-    Firefox plays it). A plain and a converted copy of one track are two
-    copies, each with its own ffmpeg, folder and names, and never answer
-    for each other; any other `sound` is a 404 before anything starts.
+    Firefox plays it). That downmix (`-ac 6`) is measured from an 8-channel
+    FLAC track alone: this box's ffmpeg (9.0.2) writes E-AC-3, TrueHD and DTS
+    at 5.1 at most, and fed 7.1 it downmixes them itself, silently, and exits
+    0 with six channels written, and it writes no DTS-HD MA at all, so no
+    7.1 track of theirs could be made. Chromium plays the FLAC file as it is,
+    so the downmixed copy is played in a browser only in Firefox, by
+    `tests/browse-player-converted-firefox.e2e.ts`. A plain and a converted
+    copy of one track are two copies, each with its own ffmpeg, folder and
+    names, and never answer for each other; any other `sound` is a 404
+    before anything starts.
   - **A picture the device cannot take** (`?picture=<height>` on the
     track's address, with or without `sound=aac`, its pieces named
     `<version>[.aac].p<height>[.<holder>].<n>.m4s`; `convert.ts`, and the
@@ -1810,7 +1819,11 @@ pure parts in `src/lib/library/anime-files.ts`).
     - **`copy`**, the track's plain copy: MediaSource takes its picture and
       its sound in fMP4. Every other track of a decodable file, as before,
       and a file whose container alone is refused (FLAC in Matroska, which
-      Firefox plays silent and plays in fMP4: measured).
+      Firefox plays silent and plays in fMP4: measured, and run in Firefox by
+      `tests/browse-player-converted-firefox.e2e.ts`). Firefox given such a
+      file itself plays the first track it decodes instead, the wrong one
+      where a second is there (measured with a FLAC or an AC-3 track first
+      and an Opus one second: the Opus tone was heard).
     - **`aac`**, the copy with its sound converted: MediaSource takes the
       picture but not the sound (AC-3, E-AC-3, DTS, TrueHD; measured, AC-3
       in either browser plays its picture silent, with no error at all), or
@@ -1922,13 +1935,21 @@ folder, a deleted file streaming again) and the download test in
 the import, played from the file). A file's audio tracks and their copies
 are `tests/anime-repack-db.spec.ts`, with the real ffmpeg on files `muxArgs`
 makes (its inputs served over loopback by `tests/helpers/loopback-mux.ts`,
-as are the episodes of `tests/browse-player-languages.e2e.ts`): the
+as are the episodes of `tests/browse-player-languages.e2e.ts` and
+`tests/browse-player-converted-firefox.e2e.ts`): the
 listing, a copy holding the picture and its one track, the playlist against
 the one ffmpeg writes on uneven key frames, a piece waited for, one child
 for two asks, each way a child ends (judged by its pid) and its pieces go,
 and the guards; `tests/hidden-routes-db.spec.ts` holds that the guard, not
 the episode's row, refuses a hidden series on the playlist, the let-go and
-a piece.
+a piece. `tests/browse-player-converted-firefox.e2e.ts` runs the rule's
+Firefox answers on a world of its own, Firefox's own answers asked first: a
+FLAC track Firefox refuses only in Matroska plays through its plain copy, an
+AC-3 track through its copy converted to AAC, a 7.1 FLAC track through its
+copy converted and downmixed by `-ac 6`, and an Opus file and an HEVC file
+from the file itself, asking for no copy. Its probes (what the element
+plays, the tone it sends out, the copies asked, the preview's ffmpegs by
+pid) are `tests/helpers/player-probes.ts`', shared with the languages file.
 
 ## In a tab and on THIS PHONE
 
@@ -2407,21 +2428,27 @@ the fixture clip).
   cannot decode silent (or with no picture) and says nothing. In a tab, an
   MP3 track is not named, so Firefox, which refuses MP3 in Matroska, plays a
   kept Matroska file with one silent and says nothing either.
-- **The device's answers under test are Chromium's alone**: the browse
-  project's, on the Playwright build these tests run, which decodes H.264
-  and AAC. Firefox's were measured by hand, the same answers but FLAC (as
-  above) and HEVC (it plays it), and are not under test; no phone, TV or
-  Safari was asked.
+- **The device's answers under test are Chromium's and Firefox's alone**,
+  on the Playwright builds these tests run, both of which decode H.264 and
+  AAC: the browse project's Chromium, and Firefox in
+  `tests/browse-player-converted-firefox.e2e.ts`, which runs where the two
+  differ (FLAC, refused in Matroska and played through its plain copy; HEVC,
+  played as it is) and where Firefox alone plays a copy (the 7.1 FLAC
+  track's downmix), with an AC-3 track's conversion and an Opus file as it
+  is. What stays Chromium's alone is the same code in either browser, not a
+  device's answer: the 503 waits (hls.js asking again, the stall clock), a
+  converted copy that fails, and the player's leave. No phone, TV or Safari
+  was asked.
 - **A converted copy is slow to reach a far second, the more so the more
   channels it has**: encoding the sound is ffmpeg's whole cost, so a start, a
   seek, or a switch back to a converted track (whose copy was let go, and is
   written again from 0) far into the episode waits for it. Measured here
   (ffmpeg 9.0.2, a 24-minute file, time to 20:00): a stereo AC-3 track
   14.1-14.3 s (about 84 times real time), a 5.1 AC-3 track 31.4-31.6 s (about
-  38 times), a 7.1 track downmixed to 5.1 51.7-56.6 s (about 22 times); Opus
-  stereo 8.9 s; the plain copy 1 s. So the 15 s of the player's stall clock
-  are passed from about minute 21 of a stereo track, minute 9.5 of a 5.1
-  one, and minute 5.5 of a 7.1 one. The player waits for it, not counting
+  38 times), a 7.1 FLAC track downmixed to 5.1 51.7-56.6 s (about 22 times);
+  Opus stereo 8.9 s; the plain copy 1 s. So the 15 s of the player's stall
+  clock are passed from about minute 21 of a stereo track, minute 9.5 of a
+  5.1 one, and minute 5.5 of a 7.1 one. The player waits for it, not counting
   the wait as a stall (`attach`: the clock starts again at each 503 and at
   each ask after it), with the panel's BUFFERING showing throughout and
   counting from the wait's start (about 54 S at the landing in the test

@@ -407,8 +407,12 @@ Readers:
   `.many`); `/settings/save`'s `.confirm` (room on
   `.save`); ON THIS PHONE's `.foot` (room on `.phone-list`); the import
   preview's `.imp :global(.confirm)` in `import/+layout.svelte` (its own
-  `margin-bottom`); `/links`' `.actions`, with the tools pinned over them at
-  `calc(64px + var(--save-band-h, 0px))` (room on `.review`, at every width);
+  `margin-bottom`), a rule that lifts the library file's preview and password
+  screens the same way, since both are drawn under `/import/[id]` by
+  `FileScreen.svelte` (`OpenPreview.svelte`'s and `OpenLocked.svelte`'s
+  `.confirm`; no case runs either with a band up); `/links`' `.actions`, with
+  the tools pinned over them at `calc(64px + var(--save-band-h, 0px))` (room
+  on `.review`, at every width);
   a catalog's FILTER panel's `.foot` (`FilterForm.svelte`, no room: the
   results follow the panel, so the page's end is already the results'); and
   the web edition's `/cloud/[service]` `.foot`, Drive-Pick's and Drive-Back's
@@ -488,7 +492,7 @@ would not otherwise run past), then at the scroll's end the block above it
 ending on or above it, and its last control clear of the stack and reached by
 a press; and `/links` on a desktop with its tools on its actions, and back on
 the window's foot when the band goes. `tests/browse-save-band.e2e.ts` does
-MOVE's comparison on a tablet and a phone (MOVE pressed, and CANCEL), MOVE's
+MOVE's comparison on a tablet and a phone (MOVE by trial, CANCEL pressed), MOVE's
 two panes on a desktop (on the stack once, then on the window's foot when it
 goes), and a catalog's FILTER panel in a window it runs past (APPLY pressed).
 `web/tests/cloud.e2e.ts` does the Drive foot, in Chromium and Firefox, with
