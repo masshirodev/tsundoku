@@ -917,6 +917,169 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 	});
 
 	/**
+	 * The connection lost, then back once a progress send failed, so the
+	 * outbox holds what it sends at the return: the shortest span that leaves
+	 * something. The first to fail is the episode's opening (`open` and the
+	 * first `page`, once a second has played; measured 0.44 s after the
+	 * connection went), or else the next tick, 15 s on. Asserts that the
+	 * return read the page's data again: the kept progress POSTed, then the
+	 * page's `__data.json`, which reruns the track effect. Answers when that
+	 * GET was asked, and how long the connection was off.
+	 */
+	async function backAfterAFailedSend(page: Page, id: number, beforeBack = async () => {}) {
+		const reads: { at: number; failed: boolean }[] = [];
+		const data: number[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (r.method() === 'POST' && u.pathname === '/api/reading')
+				reads.push({ at: Date.now(), failed: false });
+			if (u.pathname === `/read/${id}/__data.json`) data.push(Date.now());
+		});
+		page.on('requestfailed', (r) => {
+			if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/reading')
+				reads.push({ at: Date.now(), failed: true });
+		});
+		await page.context().setOffline(true);
+		const off = Date.now();
+		await expect
+			.poll(() => reads.filter((r) => r.failed && r.at >= off).length, { timeout: 20_000 })
+			.toBeGreaterThan(0);
+		await page.waitForTimeout(500);
+		await beforeBack();
+		const back = Date.now();
+		await page.context().setOffline(false);
+		await expect
+			.poll(() => reads.filter((r) => !r.failed && r.at >= back).length, { timeout: 10_000 })
+			.toBeGreaterThan(0);
+		await expect.poll(() => data.filter((t) => t >= back).length, { timeout: 10_000 }).toBe(1);
+		return { data: data.find((t) => t >= back)!, offFor: back - off };
+	}
+	/** Counts the element's `emptied` from here: an attach empties it first. */
+	const countEmptied = (page: Page) =>
+		page.evaluate(() => {
+			const v = document.querySelector<HTMLVideoElement>('.player video')!;
+			const w = window as unknown as { emptied: number };
+			w.emptied = 0;
+			v.addEventListener('emptied', () => w.emptied++);
+		});
+	const emptied = (page: Page) =>
+		page.evaluate(() => (window as unknown as { emptied: number }).emptied);
+	/** The whole file in the element, so the connection going costs it nothing. */
+	const wholeFile = (page: Page) =>
+		expect
+			.poll(
+				() =>
+					page.evaluate(() => {
+						const v = document.querySelector<HTMLVideoElement>('.player video')!;
+						const b = v.buffered;
+						return b.length ? v.duration - b.end(b.length - 1) : Infinity;
+					}),
+				{ timeout: 30_000 }
+			)
+			.toBeLessThan(0.5);
+
+	test('booted offline, the file’s own track plays on when the connection comes back and the page’s data is read again', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'EN' }
+		});
+		expect(put.ok()).toBe(true);
+		const copies: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (u.pathname.includes('/audio/')) copies.push(u.pathname);
+		});
+		// The browser says it is offline while the network is up, until the
+		// connection really comes and goes: then it says what the browser says.
+		await page.addInitScript(() => {
+			let on = false;
+			Object.defineProperty(Navigator.prototype, 'onLine', { configurable: true, get: () => on });
+			addEventListener('online', () => (on = true));
+			addEventListener('offline', () => (on = false));
+		});
+		await page.goto(`/read/${first}?t=2`);
+		await playingFrom(page);
+		await press(page);
+		// Offline only the workstation makes EN's copy: the file, its own track.
+		expect((await state(page)).src).toBe(fileOf(first));
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		expect(tone(await heard(page))).toBe('JA');
+		expect(copies).toEqual([]);
+		await wholeFile(page);
+		await countEmptied(page);
+		try {
+			const { data, offFor } = await backAfterAFailedSend(page, first);
+			// Over a window after the page's data came, not one sample.
+			await page.waitForTimeout(Math.max(0, data + 2_500 - Date.now()));
+			expect(copies).toEqual([]);
+			expect(await emptied(page)).toBe(0);
+			const now = await state(page);
+			expect(now.src).toBe(fileOf(first));
+			expect(now.paused).toBe(false);
+			await expect(player(page).locator('.cells .grow')).toContainText('JA');
+			expect(tone(await heard(page))).toBe('JA');
+			// Before the next episode offers itself, 5 s before the end.
+			const end = (await state(page)).at;
+			expect(end).toBeLessThan(25);
+			test.info().annotations.push({
+				type: 'measured',
+				description: `offline ${offFor} ms, ended at ${end.toFixed(1)} s`
+			});
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
+
+	test('a choice made elsewhere moves what plays at the same second once the page’s data is read again', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const choose = async (v: string) => {
+			const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+				data: { what: 'audio', v }
+			});
+			expect(put.ok()).toBe(true);
+		};
+		await choose('JA');
+		const copies: string[] = [];
+		page.on('request', (r) => {
+			const u = new URL(r.url());
+			if (u.pathname.includes('/audio/')) copies.push(u.pathname);
+		});
+		await page.goto(`/read/${first}?t=2`);
+		await playingFrom(page);
+		await press(page);
+		// JA, the file's own track, attached online.
+		expect((await state(page)).src).toBe(fileOf(first));
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		await wholeFile(page);
+		// EN chosen elsewhere (another device, another tab): this page knows
+		// nothing of it until its data is read again.
+		await choose('EN');
+		expect(copies).toEqual([]);
+		try {
+			// Ready for the attach the return makes, armed as the connection
+			// comes back: it lands within a second, inside landing's 20 s.
+			let at = 0;
+			await backAfterAFailedSend(page, first, async () => {
+				await landing(page);
+				at = (await state(page)).at;
+			});
+			const where = await landed(page);
+			expect(where - at).toBeGreaterThanOrEqual(-0.25);
+			expect(where - at).toBeLessThan(1.5);
+			expect(copies).toContain(copyOf(first, 1));
+			expect((await state(page)).src).toMatch(/^blob:/);
+			await expect(player(page).locator('.cells .grow')).toContainText('EN');
+			expect(tone(await heard(page))).toBe('EN');
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
+
+	/**
 	 * Episodes of a series of their own, on the same preview, so what another
 	 * case left held (a page closed without its pagehide) holds none of
 	 * these: each is muxed as a download is, from the parts above and an AC-3

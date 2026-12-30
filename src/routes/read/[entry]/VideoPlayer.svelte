@@ -1149,6 +1149,16 @@
 	let attachedQuality: Quality | null = null;
 	let attachedSrc: string | null = null;
 	/**
+	 * Whether the last attach was made with the server out of reach, which
+	 * plays a marked file's own track whatever the choice. Coming back, the
+	 * page's data read again as the outbox sends reruns the track effect, which
+	 * leaves such an attach alone: the file's own track plays on until a track
+	 * is picked (doc/ANIME.md, "In the player"). Every attach sets it again, so
+	 * a pick here, a quality, NEXT or a new list ends it. Never true in a tab
+	 * and on THIS PHONE, whose server is never out (`offline.serverOut`).
+	 */
+	let attachedOffline = false;
+	/**
 	 * The copy the last attach holds, by the address its let-go goes to: its
 	 * playlist with this attach's holder. The workstation stops a copy once
 	 * nobody holds it (doc/ANIME.md, "When its ffmpeg stops"); a file or a
@@ -1181,6 +1191,7 @@
 		attachedEncoded = on.encoded !== undefined;
 		attachedQuality = q;
 		attachedSrc = src;
+		attachedOffline = offline.serverOut;
 		// Each attach holds its copy by an id of its own, which the workstation
 		// writes into every piece's name: another tab on the same copy has another.
 		if (copy) {
@@ -2771,10 +2782,16 @@
 		// A file has no track event to wait for: its first attach (`start`, after
 		// this effect has run in its `tick`) already takes the track worked out
 		// here. Worked out again over the quality already attached (the page's
-		// data reloaded with another series choice), it moves what plays, or
-		// the label would name a track the element does not play. A new list
-		// is a new quality, which attaches itself.
-		untrack(switchTrack);
+		// data reloaded with another series choice, made elsewhere), it moves
+		// what plays at the same second, or the label would name a track the
+		// element does not play. A new list is a new quality, which attaches
+		// itself. Not over a quality attached while the server was out of reach
+		// (`attachedOffline`): the data read again as the outbox sends at the
+		// return would attach the chosen track's copy unasked, and the file's
+		// own track plays on until a pick here, which attaches by itself. A
+		// choice made elsewhere waits for that pick too. In a tab and on THIS
+		// PHONE the server is never out, so this never holds there.
+		if (!attachedOffline) untrack(switchTrack);
 	});
 	$effect(() => {
 		void paused;

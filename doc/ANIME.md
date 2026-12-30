@@ -1187,7 +1187,10 @@ fails, a converted copy the workstation is still writing waited for through
 its 503s with the download kept, on a seek while playing, a far open
 (`?t=22`, then PLAY) and a switch back to the converted track, BUFFERING
 sampled every 100 ms through that wait (up, and counting on, until the
-landing), and offline
+landing), a page booted offline whose file plays on, unmoved, when the
+connection comes back and the outbox's send reads its data again, a choice
+made elsewhere moving what plays at the same second when that data comes,
+and offline
 the row offering the file's own track alone, unlit while a copy plays on and
 attaching nothing when pressed), at the TV's 420px panel
 by D-pad in `tests/tv-player.e2e.ts`, and their codes in
@@ -1770,7 +1773,13 @@ pure parts in `src/lib/library/anime-files.ts`).
     not hold, the label names the copy's track and the row offers the
     file's own, unlit; a press on it attaches the file at the same second.
     Coming back, the row offers every track again, and the file's own track
-    plays on until a track is picked.
+    plays on until a track is picked. The page's data, read again as the
+    outbox sends what waited at the return, works the tracks out again, and
+    leaves a quality attached while the server was out of reach as it is
+    (`attachedOffline` in `VideoPlayer.svelte`); a pick here attaches. A
+    choice made elsewhere (another device, another tab) that arrives with
+    the data over a quality attached online moves what plays at the same
+    second; over one attached offline it waits for a pick here too.
   - **What this device decodes decides how the file plays** (`playsAs`,
     `deviceDecodes` in `src/lib/library/player.ts`; `whatPlays` is it
     without its verdict, so the attach, a track switch and the label ask one
