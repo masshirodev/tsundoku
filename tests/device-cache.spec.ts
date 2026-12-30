@@ -1042,6 +1042,8 @@ describe('a chapter’s keep pass', () => {
 		expect(held).not.toContain(marker(101));
 		// The pass did reach the pages: the one before the cut is what it leaves.
 		expect(held).toContain('/api/entries/101/pages/0?v=v1');
+		// The manifest is put after the last page, so a cut before it leaves none.
+		expect(held).not.toContain('/api/entries/101/pages');
 	});
 
 	it('a first keep that finishes puts its reader copies after its pages and manifest, then the marker', async () => {
@@ -1344,9 +1346,13 @@ describe('a chapter’s keep pass', () => {
 		expect(held).not.toContain('/read/114');
 		expect(held).not.toContain('/read/114/__data.json');
 		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(114);
-		// The pass did reach the pages, and the cut came after them.
+		// The pass did reach the pages and the manifest, and the cut came after them.
 		expect(held).toEqual(
-			expect.arrayContaining(['/api/entries/114/pages/0?v=v1', '/api/entries/114/pages/1?v=v1'])
+			expect.arrayContaining([
+				'/api/entries/114/pages/0?v=v1',
+				'/api/entries/114/pages/1?v=v1',
+				'/api/entries/114/pages'
+			])
 		);
 	});
 
@@ -1530,12 +1536,60 @@ describe('a chapter’s keep pass', () => {
 		await notKept(126);
 	});
 
-	it('a first keep refused at its reader asks while another tab keeps the chapter whole leaves that tab’s marker and copies', async () => {
+	/**
+	 * Every case here runs on Node's own Web Locks (`navigator.locks`) unless it
+	 * puts another `navigator` in its place: [nav] for this case, the real one
+	 * put back as it ends. Never `vi.unstubAllGlobals()`: it would take away
+	 * the file's `caches` too.
+	 */
+	function navigatorFor(nav: object, finished: (f: () => void) => void) {
+		const real = globalThis.navigator;
+		vi.stubGlobal('navigator', nav);
+		finished(() => void vi.stubGlobal('navigator', real));
+	}
+	/** A browser with no Web Locks: each pass has only its own tab's guard. */
+	const noLock = (finished: (f: () => void) => void) => navigatorFor({}, finished);
+	/**
+	 * Web Locks as the browser gives them with `ifAvailable`: one holder per
+	 * name, and `null` for a second ask while it is held. Each ask recorded.
+	 */
+	function fakeLocks() {
+		const held = new Set<string>();
+		const asks: { name: string; ifAvailable: boolean }[] = [];
+		return {
+			asks,
+			locks: {
+				async request<T>(name: string, o: { ifAvailable: boolean }, f: (l: unknown) => T) {
+					asks.push({ name, ifAvailable: o.ifAvailable });
+					if (held.has(name)) return await f(null);
+					held.add(name);
+					try {
+						return await f({ name });
+					} finally {
+						held.delete(name);
+					}
+				}
+			}
+		};
+	}
+	/** The same module loaded again, as another tab of the app has it: its own `inFlight`. */
+	async function otherTab() {
+		vi.resetModules();
+		const other = (await import('$lib/cache/device')) as typeof device;
+		expect(other).not.toBe(device);
+		return other;
+	}
+
+	it('a first keep refused at its reader asks while another tab with no lock keeps the chapter whole leaves that tab’s marker and copies', async ({
+		onTestFinished
+	}) => {
+		noLock(onTestFinished);
 		chapter(127, 'v1');
 		const workstation = fetch;
 		let other = false;
-		// Each tab runs its own passes: the other one finishes this chapter while
-		// this pass asks for its reader page, which then answers a redirect.
+		// With no lock each tab runs its own passes: the other one finishes this
+		// chapter while this pass asks for its reader page, which then answers a
+		// redirect.
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string, init?: RequestInit) => {
@@ -1563,7 +1617,10 @@ describe('a chapter’s keep pass', () => {
 		);
 	});
 
-	it('a first keep refused at its reader asks, marked by another tab while its pages go, leaves the chapter not kept', async () => {
+	it('a first keep refused at its reader asks, marked by another tab with no lock while its pages go, leaves the chapter not kept', async ({
+		onTestFinished
+	}) => {
+		noLock(onTestFinished);
 		chapter(129, 'v1');
 		answers.set('/read/129', redirected);
 		answers.set('/read/129/__data.json', readerData({ type: 'redirect', location: '/read/9' }));
@@ -1587,10 +1644,11 @@ describe('a chapter’s keep pass', () => {
 		nothingOf(129);
 	});
 
-	it('a kept chapter let go while its refresh asks, whose data then cannot be put, leaves the page put after the drop with no marker, a race no pass closes yet', async () => {
-		// A race the pass does not close: the drop lands at the page's ask, the
-		// page is put after it, and the throw at the data's put comes before the
-		// marker is read again, so the pass cannot know the copy is its own.
+	it('a kept chapter let go while its refresh asks, whose data then cannot be put, keeps no reader copy and no marker', async () => {
+		// The drop lands at the page's ask, the page is put after it, and the
+		// throw at the data's put comes before the marker is read again. A drop
+		// takes no lock, so this runs the same where the browser has one: the
+		// pass's catch reads the marker again, finds none, and takes off the copy.
 		await keptAt(128, 'v1');
 		chapter(128, 'v1');
 		const workstation = fetch;
@@ -1617,7 +1675,263 @@ describe('a chapter’s keep pass', () => {
 		const held = entries().held();
 		expect(held).not.toContain(marker(128));
 		expect((await device.listCached()).map((m) => m.entryId)).not.toContain(128);
-		expect(held).toContain('/read/128');
+		expect(held).not.toContain('/read/128');
 		expect(held).not.toContain('/read/128/__data.json');
+	});
+
+	/** A storage-full throw from the bucket's `put`, for [when] it says so. */
+	function fullWhen(cache: Cache, when: (url: string) => boolean) {
+		const put = cache.put.bind(cache);
+		return vi
+			.spyOn(cache, 'put')
+			.mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+				if (when(String(url))) throw new DOMException('full', 'QuotaExceededError');
+				return put(url, res);
+			});
+	}
+	const manifestAsks = (id: number) =>
+		asked.filter((a) => a.url === `/api/entries/${id}/pages`).length;
+
+	it('a first keep where the browser has a lock is the one pass of that chapter: another tab’s answers false and asks nothing until it ends', async ({
+		onTestFinished
+	}) => {
+		const { locks, asks } = fakeLocks();
+		navigatorFor({ locks }, onTestFinished);
+		chapter(130, 'v1');
+		const b = await otherTab();
+		const workstation = fetch;
+		let started = false;
+		let during: boolean | undefined;
+		let manifestsDuring = 0;
+		// The other tab opens the same chapter while this pass asks for its reader
+		// page, which then answers the workstation's own failure.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/130' && !started) {
+					started = true;
+					during = await b.cacheEntry(SERIES, 130);
+					manifestsDuring = manifestAsks(130);
+					return new Response('bad gateway', { status: 502 });
+				}
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 130)).toBe(false);
+		expect(started).toBe(true);
+		expect(during).toBe(false);
+		// Only this pass's own manifest ask: the other tab's pass never began.
+		expect(manifestsDuring).toBe(1);
+		await notKept(130);
+		// Once this pass has ended, the other tab's keeps the chapter whole.
+		expect(await b.cacheEntry(SERIES, 130)).toBe(true);
+		const held = entries().held();
+		expect(held).toEqual(
+			expect.arrayContaining([marker(130), '/read/130', '/read/130/__data.json'])
+		);
+		expect(asks).toEqual([
+			{ name: 'tsundoku-keep-130', ifAvailable: true },
+			{ name: 'tsundoku-keep-130', ifAvailable: true },
+			{ name: 'tsundoku-keep-130', ifAvailable: true }
+		]);
+	});
+
+	it('a first keep where the browser has a lock holds it through its catch: another tab’s pass begun there answers false', async ({
+		onTestFinished
+	}) => {
+		const { locks } = fakeLocks();
+		navigatorFor({ locks }, onTestFinished);
+		chapter(131, 'v1');
+		const b = await otherTab();
+		const cache = await caches.open('tsundoku-entries');
+		let markers = 0;
+		// Storage full at this pass's marker only.
+		fullWhen(cache, (url) => url === marker(131) && ++markers === 1);
+		const del = cache.delete.bind(cache);
+		let started = false;
+		let during: boolean | undefined;
+		// The catch takes the copies off: the other tab opens the chapter just then.
+		vi.spyOn(cache, 'delete').mockImplementation(async (url: RequestInfo | URL) => {
+			if (String(url) === '/read/131' && !started) {
+				started = true;
+				during = await b.cacheEntry(SERIES, 131);
+			}
+			return del(url);
+		});
+		expect(await device.cacheEntry(SERIES, 131)).toBe(false);
+		expect(during).toBe(false);
+		await notKept(131);
+		expect(await b.cacheEntry(SERIES, 131)).toBe(true);
+		expect(entries().held()).toEqual(
+			expect.arrayContaining([marker(131), '/read/131', '/read/131/__data.json'])
+		);
+	});
+
+	it('a first keep with no lock whose reader page answers a 5xx after another tab kept the chapter whole leaves that tab’s marker and copies', async ({
+		onTestFinished
+	}) => {
+		noLock(onTestFinished);
+		chapter(132, 'v1');
+		const b = await otherTab();
+		const workstation = fetch;
+		let started = false;
+		let other: boolean | undefined;
+		// The other tab's whole pass runs inside this one's reader page ask, which
+		// then answers the workstation's own failure.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/132' && !started) {
+					started = true;
+					other = await b.cacheEntry(SERIES, 132);
+					return new Response('bad gateway', { status: 502 });
+				}
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 132)).toBe(false);
+		expect(other).toBe(true);
+		const held = entries().held();
+		expect(held).toEqual(
+			expect.arrayContaining([marker(132), '/read/132', '/read/132/__data.json'])
+		);
+		expect((await device.listCached()).map((m) => m.entryId)).toContain(132);
+	});
+
+	it('a first keep with no lock whose marker cannot be put after another tab kept the chapter whole leaves that tab’s marker and copies', async ({
+		onTestFinished
+	}) => {
+		noLock(onTestFinished);
+		chapter(133, 'v1');
+		const b = await otherTab();
+		const workstation = fetch;
+		let started = false;
+		let other: boolean | undefined;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/read/133' && !started) {
+					started = true;
+					other = await b.cacheEntry(SERIES, 133);
+				}
+				return workstation(url, init);
+			})
+		);
+		// Storage full at this pass's marker, which comes after the other tab's.
+		fullWhen(await caches.open('tsundoku-entries'), (url) => url === marker(133) && !!other);
+		expect(await device.cacheEntry(SERIES, 133)).toBe(false);
+		expect(other).toBe(true);
+		const held = entries().held();
+		expect(held).toEqual(
+			expect.arrayContaining([marker(133), '/read/133', '/read/133/__data.json'])
+		);
+		expect((await device.listCached()).map((m) => m.entryId)).toContain(133);
+	});
+
+	it('a second keep of a chapter in the same tab with no lock answers false and asks nothing while the first is out', async ({
+		onTestFinished
+	}) => {
+		noLock(onTestFinished);
+		chapter(134, 'v1');
+		const workstation = fetch;
+		let started = false;
+		let during: boolean | undefined;
+		let manifestsDuring = 0;
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				// Set before the second call, which asks through this same stand-in.
+				if (url === '/read/134' && !started) {
+					started = true;
+					during = await device.cacheEntry(SERIES, 134);
+					manifestsDuring = manifestAsks(134);
+				}
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 134)).toBe(true);
+		expect(during).toBe(false);
+		expect(manifestsDuring).toBe(1);
+		expect(await markerVersion(134)).toBe('v1');
+	});
+
+	it('a first keep with no lock that fails before it asks for its reader copies leaves another tab’s copies, put just before that tab’s marker', async ({
+		onTestFinished
+	}) => {
+		noLock(onTestFinished);
+		chapter(135, 'v1');
+		const b = await otherTab();
+		const cache = await caches.open('tsundoku-entries');
+		let atMarker = () => {};
+		const reached = new Promise<void>((r) => (atMarker = r));
+		let release = () => {};
+		const released = new Promise<void>((r) => (release = r));
+		let waiting = false;
+		const put = cache.put.bind(cache);
+		vi.spyOn(cache, 'put').mockImplementation(async (url: RequestInfo | URL, res: Response) => {
+			// The other tab stops between its copies and its marker until this pass
+			// has ended; this pass's second page then meets storage full.
+			if (String(url) === marker(135) && !waiting) {
+				waiting = true;
+				atMarker();
+				await released;
+			} else if (String(url) === '/api/entries/135/pages/1?v=v1' && waiting)
+				throw new DOMException('full', 'QuotaExceededError');
+			return put(url, res);
+		});
+		const other = b.cacheEntry(SERIES, 135);
+		await reached;
+		expect(await device.cacheEntry(SERIES, 135)).toBe(false);
+		// This pass never asked for its reader copies: the ones held are the other tab's.
+		expect(askedFor(135)).toEqual(['/read/135', '/read/135/__data.json']);
+		release();
+		expect(await other).toBe(true);
+		const held = entries().held();
+		expect(held).toEqual(
+			expect.arrayContaining([marker(135), '/read/135', '/read/135/__data.json'])
+		);
+	});
+
+	it('a kept chapter at an older version let go while its new pages are asked for is not marked again over no reader copy', async () => {
+		await keptAt(136, 'v0');
+		chapter(136, 'v1');
+		const workstation = fetch;
+		let dropped = false;
+		// Another pass drops it after its refresh and its marker read, at its first page.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init?: RequestInit) => {
+				if (url === '/api/entries/136/pages/0?v=v1' && !dropped) {
+					dropped = true;
+					await device.dropEntry(136);
+				}
+				return workstation(url, init);
+			})
+		);
+		expect(await device.cacheEntry(SERIES, 136)).toBe(false);
+		expect(dropped).toBe(true);
+		await notKept(136);
+		// Its new pages stay unmarked, as a cut's do, for the next pass.
+		expect(entries().held()).toEqual(
+			expect.arrayContaining(['/api/entries/136/pages/0?v=v1', '/api/entries/136/pages/1?v=v1'])
+		);
+	});
+
+	it('a keep whose lock is refused (a document no longer active) answers false, asks nothing, and leaves the chapter free for the next pass', async ({
+		onTestFinished
+	}) => {
+		const refused = {
+			request: async () => {
+				throw new DOMException('not active', 'InvalidStateError');
+			}
+		};
+		navigatorFor({ locks: refused }, onTestFinished);
+		chapter(137, 'v1');
+		// Never a throw: `keepAhead` awaits it without a catch.
+		expect(await device.cacheEntry(SERIES, 137)).toBe(false);
+		expect(asked).toEqual([]);
+		vi.stubGlobal('navigator', { locks: fakeLocks().locks });
+		expect(await device.cacheEntry(SERIES, 137)).toBe(true);
+		expect(await markerVersion(137)).toBe('v1');
 	});
 });
