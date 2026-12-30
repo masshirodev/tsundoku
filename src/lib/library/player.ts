@@ -1132,6 +1132,28 @@ export function tracksOffered<T extends { lang: string; src: string }>(
 }
 
 /**
+ * The audio track a clip names as the one heard at KEEP, which the clip makes
+ * its default (doc/HIGHLIGHTS.md, "Clips"): [heard], the track the element
+ * plays (after a copy failed, a marked file's own, whatever was chosen), else
+ * [chosen], else the quality's first; null where the quality lists none.
+ * [audioAt] is that track's place in the quality's list, sent only for a
+ * downloaded file the workstation marked (`fileTrack`), whose list is the
+ * file's own tracks in the file's order: it tells two tracks of one language
+ * apart (ES and ES-2), which the code alone cannot. A stream's list is its
+ * master's, not the file's, so it sends none, and the language decides.
+ */
+export function clipAudio(
+	q: { audio: { lang: string }[]; fileTrack?: number } | null,
+	heard: string | null,
+	chosen: string | null
+): { audio: string | null; audioAt: number | null } {
+	if (!q?.audio.length) return { audio: null, audioAt: null };
+	const audio = heard ?? chosen ?? q.audio[0].lang;
+	const at = q.fileTrack === undefined ? -1 : q.audio.findIndex((a) => a.lang === audio);
+	return { audio, audioAt: at >= 0 ? at : null };
+}
+
+/**
  * How far the buffer reaches from [t]: the end of the buffered range [t] is
  * in, else [t] itself. Not the last range's end: after a seek back that's
  * somewhere else in the episode, and the bar would draw a buffer the playhead

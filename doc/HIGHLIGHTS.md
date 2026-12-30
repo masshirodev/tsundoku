@@ -880,7 +880,17 @@ made is lost to a restart without a word: the owner marks it again.
   its own track, with the one showing at KEEP as the clip's default.
 - **Audio: a clip keeps every track, as it does subtitles, with the one heard at
   KEEP as its default** (with none matched, the track the master calls DEFAULT,
-  else the first). A downloaded file's come with the file. A streamed episode's
+  else the first). The one heard is the track the element plays, not the one
+  chosen: after a downloaded file's copy failed, the file plays its own track,
+  and the clip names that one (`clipAudio` in `src/lib/library/player.ts`). A
+  downloaded file's come with the file, and the player sends the heard
+  track's place among them beside its code (`audioAt`), since two tracks of
+  one language (ES and ES-2, both `spa` in the file) are not told apart by
+  the code alone; the place wins where the file's tag there agrees with the
+  code, else the language decides, as it does for a page that sends no
+  place. A stream's tracks are named by their language alone: its renditions
+  are the master's, not the quality's list, so the player sends no place for
+  one. A streamed episode's
   separate tracks (a master's `#EXT-X-MEDIA:TYPE=AUDIO` for the chosen variant's
   group, including the masters `serveMaster` makes, else the quality's own `audio`
   list when a master names none) are each fetched as an input of their own, trimmed
@@ -1401,6 +1411,18 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/browse-player-clip.e2e.ts`: MARK IN, OUT and KEEP through real ffmpeg,
   NOTE on the made band, and SAVE CLIP's sheet (the MP4 downloaded and read by
   ffprobe, the phone's share sheet).
+- `tests/browse-player-languages.e2e.ts` (its two-track world): a clip kept
+  by the keys after the chosen EN's copy failed names JA, the track heard, at
+  place 0 in its POST, and the clip ffmpeg cut has JA as its default.
+- `tests/highlights-clips-db.spec.ts`, among the lane's cases: a downloaded
+  file of JA, ES and ES, the heard track the default by its place (ES-2 at 2,
+  ES at 1), by its language where no place comes, where the place's tag is
+  another language's or the place is past the last track; and through the
+  POST, the place reaching the clip, and -1, 1.5, `'2'` and `true` taken as
+  none.
+- `tests/player.spec.ts`, `clipAudio`: the track heard over the one chosen,
+  the choice and then the first track where none is heard, and a place only
+  for a marked file's own list.
 - `tests/highlights-domain.spec.ts`: every line and order the screens derive,
   the search's mark on a row (the quote or the note it was found in, through
   the fold), and the quotes' rules: the words of a chapter, the 32 each side,

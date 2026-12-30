@@ -13,6 +13,7 @@ import {
 	cueAt,
 	deviceLang,
 	tracksOffered,
+	clipAudio,
 	hostLine,
 	hostLineIn,
 	clipReason,
@@ -712,6 +713,32 @@ describe('the tracks the AUDIO row offers', () => {
 		expect(tracksOffered(second, true)[0]).toBe(second.audio[1]);
 		expect(tracksOffered(second, true)[0].src).toBe(FILE);
 		tracksOffered(marked, false).forEach((t, i) => expect(t).toBe(marked.audio[i]));
+	});
+});
+
+describe('the audio track a clip names as heard', () => {
+	const track = (lang: string) => ({ lang });
+	// A downloaded file the workstation marked: its own tracks, in its order.
+	const marked = { audio: ['JA', 'ES', 'ES-2'].map(track), fileTrack: 0 };
+	const stream = { audio: ['ES', 'ES-2'].map(track) };
+
+	it('names the track heard over the one chosen, with its place in a marked file', () => {
+		// A copy failed: the file plays its own JA, whatever was chosen.
+		expect(clipAudio(marked, 'JA', 'ES-2')).toEqual({ audio: 'JA', audioAt: 0 });
+		expect(clipAudio(marked, 'ES-2', 'ES-2')).toEqual({ audio: 'ES-2', audioAt: 2 });
+		expect(clipAudio(marked, 'ES', 'ES-2')).toEqual({ audio: 'ES', audioAt: 1 });
+	});
+
+	it('falls back to the choice, then the first track, as the label does', () => {
+		expect(clipAudio(marked, null, 'ES-2')).toEqual({ audio: 'ES-2', audioAt: 2 });
+		expect(clipAudio(marked, null, null)).toEqual({ audio: 'JA', audioAt: 0 });
+	});
+
+	it('sends no place for a stream, a track the list does not hold, or a quality with none', () => {
+		expect(clipAudio(stream, 'ES-2', 'ES-2')).toEqual({ audio: 'ES-2', audioAt: null });
+		expect(clipAudio(marked, 'FR', 'FR')).toEqual({ audio: 'FR', audioAt: null });
+		expect(clipAudio({ audio: [] }, 'JA', 'JA')).toEqual({ audio: null, audioAt: null });
+		expect(clipAudio(null, 'JA', 'JA')).toEqual({ audio: null, audioAt: null });
 	});
 });
 

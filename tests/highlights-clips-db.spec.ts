@@ -710,6 +710,32 @@ const partsLeft = () =>
 	});
 const rowCount = () => (db().prepare(`SELECT COUNT(*) n FROM highlights`).get() as { n: number }).n;
 
+/**
+ * A downloaded file with two tracks of one language: JA, then ES twice
+ * (`spa`, which the player codes ES and ES-2), at three tones, made once.
+ */
+function threeTracks(): string {
+	const file = join(src, 'three.mkv');
+	if (existsSync(file)) return file;
+	ffmpeg([
+		...['-i', join(src, 'plain.mkv')],
+		...[440, 550, 660].flatMap((hz) => [
+			...['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=${LENGTH_S}`]
+		]),
+		...['-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:a'],
+		...['-c:v', 'copy', '-c:a', 'aac', '-shortest'],
+		...['-metadata:s:a:0', 'language=jpn'],
+		...['-metadata:s:a:1', 'language=spa'],
+		...['-metadata:s:a:2', 'language=spa'],
+		file
+	]);
+	return file;
+}
+/** Each audio track's default disposition in [file], in order. */
+const audioDefaults = (file: string) => audioStreams(file).map((s) => s.disposition.default);
+const clipOf = (j: { highlightId: number | null }) =>
+	join(area, String(row(j.highlightId!).copy_path));
+
 describe('a downloaded episode', () => {
 	beforeEach(() => {
 		stand.file = join(src, 'episode.mkv');
@@ -921,6 +947,28 @@ describe('a downloaded episode', () => {
 			expect(args?.[1] ?? null).toBe(want);
 		}
 	});
+
+	it('two tracks of one language: the one heard is the default by its place, where its tag agrees', async () => {
+		stand.file = threeTracks();
+		expect(audioStreams(stand.file).map((s) => s.tags?.language)).toEqual(['jpn', 'spa', 'spa']);
+		// A range made already answers at once with that clip: one range each.
+		const rows: [Partial<Parameters<typeof clips.keepClip>[0]>, number[]][] = [
+			[{ audio: 'ES-2', audioAt: 2 }, [0, 0, 1]],
+			[{ audio: 'ES', audioAt: 1 }, [0, 1, 0]],
+			// No place (a page older than this): the language decides, its first track.
+			[{ audio: 'ES-2' }, [0, 1, 0]],
+			// A place whose tag is another language's: the language decides.
+			[{ audio: 'ES-2', audioAt: 0 }, [0, 1, 0]],
+			// A place past the file's tracks: the language decides.
+			[{ audio: 'ES-2', audioAt: 3 }, [0, 1, 0]],
+			[{ audio: 'JA', audioAt: 0 }, [1, 0, 0]]
+		];
+		for (const [i, [o, want]] of rows.entries()) {
+			const { job: j } = await finished(ask(1 + i * 2, 2 + i * 2, o).id);
+			expect(j.step, JSON.stringify(o)).toBe('made');
+			expect(audioDefaults(clipOf(j)), JSON.stringify(o)).toEqual(want);
+		}
+	}, 120_000);
 
 	it('no track was showing: none is the default', async () => {
 		const { job: j } = await finished(ask(2, 3, { subtitle: null }).id);
@@ -1357,6 +1405,22 @@ describe('POST /api/highlights/clips', () => {
 		expect(asked.some((u) => u.includes(token('hi')))).toBe(true);
 		expect(asked.some((u) => u.includes(token('lo')))).toBe(false);
 	}, 40_000);
+	it('the heard track’s place reaches the clip: ES-2 at 2 is the default, not the first ES', async () => {
+		stand.file = threeTracks();
+		const r = await post({ entry, from: 2, to: 3, audio: 'ES-2', audioAt: 2 });
+		expect(r.status).toBe(202);
+		const { job: j } = await finished(((await r.json()) as { id: string }).id);
+		expect(audioDefaults(clipOf(j))).toEqual([0, 0, 1]);
+	}, 40_000);
+
+	for (const [n, audioAt] of [-1, 1.5, '2', true].entries())
+		it(`a place of ${JSON.stringify(audioAt)} is no place: the language decides`, async () => {
+			stand.file = threeTracks();
+			const r = await post({ entry, from: 4 + n * 2, to: 5 + n * 2, audio: 'ES-2', audioAt });
+			expect(r.status).toBe(202);
+			const { job: j } = await finished(((await r.json()) as { id: string }).id);
+			expect(audioDefaults(clipOf(j))).toEqual([0, 1, 0]);
+		}, 40_000);
 });
 
 describe('TRY AGAIN, on the lane', () => {

@@ -66,6 +66,7 @@
 		burnOf,
 		cannotPlay,
 		cannotLine,
+		clipAudio,
 		whatPlays,
 		type Decodes,
 		type FileHolds,
@@ -969,10 +970,14 @@
 		j.why === 'stream' && j.stoppedAt !== null
 			? m.player_screen_why_at({ why: CLIP_WHY.stream, at: clock(j.stoppedAt) })
 			: CLIP_WHY[j.why ?? 'stream'];
-	/** What a clip is asked for: the tracks on now, and the quality on the screen. */
+	/**
+	 * What a clip is asked for: the subtitle track on now, the audio track
+	 * heard (after a copy failed, the file's own, not the one chosen) with its
+	 * place in a marked file, and the quality on the screen.
+	 */
 	const clipTracks = $derived({
 		subtitle: subLang,
-		audio: quality?.audio.length ? (audioLang ?? quality.audio[0].lang) : null,
+		...clipAudio(quality, heard, audioLang),
 		height: quality?.height ?? null
 	});
 	/** ENTER is KEEP unless focus is on some other control, which has its own Enter. */

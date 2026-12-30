@@ -1079,6 +1079,77 @@ test.describe('a downloaded episode with two audio tracks, on a seed of its own'
 		}
 	});
 
+	test('a clip kept after a copy failed names the track heard, by its place, and makes it the clip’s default', async ({
+		page
+	}) => {
+		test.setTimeout(120_000);
+		const pid = preview!.pid!;
+		const put = await page.request.post(`${base}/api/anime/series/${seriesId}/choice`, {
+			data: { what: 'audio', v: 'EN' }
+		});
+		expect(put.ok()).toBe(true);
+		// EN's copy failed (its ffmpeg did): the file plays its own track, JA.
+		let refused = 0;
+		const fails = (route: import('@playwright/test').Route) => {
+			refused++;
+			return route.fulfill({ status: 502, body: 'the copy failed' });
+		};
+		await page.route(`**/api/anime/file/${first}/audio/1/*.m4s`, fails);
+		await page.route(`**/api/anime/file/${first}/audio/1/*.init.mp4`, fails);
+		const posts: Record<string, unknown>[] = [];
+		page.on('request', (r) => {
+			if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/highlights/clips')
+				posts.push(r.postDataJSON());
+		});
+		await page.goto(`/read/${first}?t=4`);
+		await expect.poll(() => refused, { timeout: 30_000 }).toBeGreaterThan(0);
+		await expect.poll(async () => (await state(page)).src, { timeout: 30_000 }).toBe(fileOf(first));
+		await playingFrom(page);
+		await press(page);
+		await expect(player(page).locator('.cells .grow')).toContainText('JA');
+		expect(tone(await heard(page))).toBe('JA');
+
+		// MARK IN, two seconds, MARK OUT, KEEP: by the keys. PLAY's press left
+		// focus on it, and a button's ENTER is its own: off it, ENTER is KEEP.
+		await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+		await page.keyboard.press('i');
+		await page.waitForTimeout(2_000);
+		await page.keyboard.press('o');
+		await page.keyboard.press('Enter');
+		await expect.poll(() => posts.length).toBe(1);
+		expect(posts[0]).toMatchObject({ audio: 'JA', audioAt: 0 });
+
+		// The clip the workstation cut: JA, the file's first track, its default.
+		await expect
+			.poll(
+				async () => {
+					const jobs = (await (
+						await page.request.get(`${base}/api/highlights/clips?entry=${first}`)
+					).json()) as { step: string }[];
+					return jobs.map((j) => j.step);
+				},
+				{ timeout: 60_000 }
+			)
+			.toContain('made');
+		const clips = join(work, 'home', 'highlights', 'clips');
+		const file = execFileSync('ls', ['-t', clips])
+			.toString()
+			.split('\n')
+			.find((n) => n.endsWith('.mkv'))!;
+		const audio = JSON.parse(
+			execFileSync('ffprobe', [
+				...['-v', 'error', '-select_streams', 'a'],
+				...['-show_entries', 'stream=index:stream_disposition=default:stream_tags=language'],
+				...['-of', 'json', join(clips, file)]
+			]).toString()
+		) as { streams: { disposition: { default: number }; tags?: { language?: string } }[] };
+		expect(audio.streams.map((s) => [s.tags?.language, s.disposition.default])).toEqual([
+			['jpn', 1],
+			['eng', 0]
+		]);
+		await expect.poll(() => ffmpegsOf(pid), { timeout: 10_000 }).toEqual([]);
+	});
+
 	/**
 	 * Episodes of a series of their own, on the same preview, so what another
 	 * case left held (a page closed without its pagehide) holds none of

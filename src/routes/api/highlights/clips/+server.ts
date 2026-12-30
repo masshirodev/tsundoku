@@ -33,6 +33,12 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 				to: body?.to,
 				subtitle: typeof body?.subtitle === 'string' ? body.subtitle : null,
 				audio: typeof body?.audio === 'string' ? body.audio : null,
+				// The heard track's place in a downloaded file: a whole number from
+				// 0, else none (an older page sends none), and the language decides.
+				audioAt:
+					typeof body?.audioAt === 'number' && Number.isInteger(body.audioAt) && body.audioAt >= 0
+						? body.audioAt
+						: null,
 				// A quality with no height sends null, and Number(null) is 0: the worst variant.
 				height:
 					typeof body?.height === 'number' && Number.isFinite(body.height) && body.height > 0
