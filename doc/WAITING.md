@@ -92,12 +92,21 @@ it is lost.
 ## Not answering
 
 From 10 s the band says how long it has been asking, and the request carries
-on. ← BACK stays where you are: it navigates to the address the window shows,
-which replaces the stalled navigation and costs nothing, and a parameter the
-screen took off its own address (the search's `go=1`, by `replaceState`) stays
-off. But once the window has moved to another entry (a back or forward trip,
-even one taken during the wait), it shows where it is going, so there ← BACK
-navigates to the screen's own address, the one drawn.
+on. ← BACK stays where you are, which ends the wait and asks the workstation
+nothing. While the window is still on the screen's own history entry (a tap or
+a link: the next screen's entry is pushed only once its load answers), it
+navigates to the address the window shows, in its place, and a parameter the
+screen took off its own address (the search's `go=1`, by `replaceState`)
+stays off. But once the window has moved to another entry (a back or forward
+trip, even one taken during the wait), that entry is the destination's, so
+there ← BACK steps back through history to the screen's own entry, as far as
+the window moved (`stay` in the root layout). The screen drawn is the one it
+lands on, nothing is fetched for it, and the destination's entry stays where it
+was: the same back or forward reaches it later. The step lands as a trip back
+does: at the place SvelteKit kept for that entry, or at the top when it kept
+none (where the navigation in place left the library and the search too, when
+measured), and with focus back on what the keyboard had focused when the trip
+began. A second press before the step is taken does nothing.
 These bands say what is true now, so they carry no ✕ ([`BANDS.md`](BANDS.md)).
 
 A page that has arrived and still waits on a source has its own words
@@ -503,6 +512,12 @@ box names the chapter: "CH. 43 · P. 1".
   the 10 s, once the search has taken `go=1` off its address: reached by the
   router and opened by address, ← BACK stays on `/search?q=a`, in the same
   history entry, before and after the held answer arrives. On a back trip
-  from HISTORY to the search that stalls, ← BACK stays on HISTORY. And when
-  HISTORY stalls from the search and a back to the library is taken during the
-  wait (its data held too), ← BACK stays on `/search`, the screen drawn.
+  from HISTORY to the search that stalls, ← BACK stays on HISTORY, by a step
+  to HISTORY's own entry with every page's data held, the history's length
+  unchanged, and the same back then reaches the search. On a forward trip
+  from the search to HISTORY that stalls, ← BACK, pressed twice before the
+  step is taken and once more on the step's own popstate, steps back to the
+  search's entry, `go` left off, and the same forward then reaches HISTORY.
+  And when HISTORY stalls from the search and a back to the library is taken
+  during the wait (its data held too), ← BACK stays on `/search`, the screen
+  drawn, in the search's own entry.

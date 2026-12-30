@@ -34,6 +34,29 @@ const follow = (page: Page, path: string) =>
 		a.remove();
 	}, path);
 
+/**
+ * Holds every page's data from now on, as a workstation not answering holds
+ * it: the screen drawn included, so a way back that asked for anything would
+ * stay waiting. `asked` counts the asks, `delivered` the answers let go.
+ */
+async function holdEveryData(page: Page) {
+	let release: () => void = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	const counts = { asked: 0, delivered: 0 };
+	await page.route(
+		(u) => u.pathname.endsWith('/__data.json'),
+		async (route) => {
+			counts.asked += 1;
+			await held;
+			await route.continue().catch(() => undefined);
+			counts.delivered += 1;
+		}
+	);
+	return { release: () => release(), counts };
+}
+
+const pathOf = (page: Page) => new URL(page.url()).pathname;
+
 test.beforeEach(async ({ page }) => {
 	await page
 		.context()
@@ -332,6 +355,107 @@ test.describe('after a search took go=1 off its address', () => {
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});
 
+	test('on a back trip that stalls, ← BACK steps back to HISTORY, and the same back then reaches the search', async ({
+		page
+	}) => {
+		test.setTimeout(45_000);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		const search = await indexOf(page);
+		await follow(page, '/history');
+		await expect.poll(() => pathOf(page)).toBe('/history');
+		await page.waitForLoadState('networkidle');
+		const before = await entry(page);
+		const hold = await holdEveryData(page);
+		const stalled = page.getByText('○ WORKSTATION NOT ANSWERING');
+		try {
+			await page.evaluate(() => history.back());
+			await expect(stalled).toBeVisible({ timeout: 12_000 });
+			expect(pathOf(page), 'the window is on the search’s entry').toBe('/search');
+			const asked = hold.counts.asked;
+			await page.getByRole('button', { name: '← BACK' }).click();
+			await expect(stalled).toHaveCount(0);
+			await expect.poll(() => pathOf(page)).toBe('/history');
+			// HISTORY's own entry, by a step: nothing written over the search's,
+			// and nothing asked of the workstation.
+			expect(await entry(page)).toEqual(before);
+			expect(hold.counts.asked, 'the way back asked nothing').toBe(asked);
+		} finally {
+			hold.release();
+		}
+		await expect.poll(() => hold.counts.delivered).toBeGreaterThanOrEqual(1);
+		await page.waitForTimeout(500);
+		expect(pathOf(page), 'the held search landed nowhere').toBe('/history');
+		expect(await entry(page)).toEqual(before);
+		// The search's entry is still the search's: the same back reaches it now.
+		await page.evaluate(() => history.back());
+		await expect.poll(() => pathOf(page)).toBe('/search');
+		expect(await indexOf(page)).toBe(search);
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
+	test('on a forward trip that stalls, ← BACK steps back to the search, and the same forward then reaches HISTORY', async ({
+		page
+	}) => {
+		test.setTimeout(45_000);
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await follow(page, '/search?q=a&go=1');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		const search = await indexOf(page);
+		await follow(page, '/history');
+		await expect.poll(() => pathOf(page)).toBe('/history');
+		await page.waitForLoadState('networkidle');
+		const historyAt = await indexOf(page);
+		await page.evaluate(() => history.back());
+		await expect.poll(() => pathOf(page)).toBe('/search');
+		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
+		await page.waitForLoadState('networkidle');
+		const before = await entry(page);
+		expect(before.index).toBe(search);
+		const hold = await holdEveryData(page);
+		const stalled = page.getByText('○ WORKSTATION NOT ANSWERING');
+		try {
+			await page.evaluate(() => history.forward());
+			await expect(stalled).toBeVisible({ timeout: 12_000 });
+			expect(pathOf(page), 'the window is on HISTORY’s entry').toBe('/history');
+			const asked = hold.counts.asked;
+			// Pressed again before the step lands, twice: before the window moves
+			// (a second step would go one entry past the search), and on the
+			// step's own popstate, the window on the search's entry and the
+			// screen not yet drawn again (a stay in place there, asking nothing).
+			await page.evaluate(() => {
+				const back = [...document.querySelectorAll('button')].find(
+					(b) => b.textContent === '← BACK'
+				)!;
+				addEventListener('popstate', () => back.click(), { once: true });
+				back.click();
+				back.click();
+			});
+			await expect(stalled).toHaveCount(0);
+			await expect.poll(() => pathOf(page)).toBe('/search');
+			expect(new URL(page.url()).search, 'no go= put back').toBe('?q=a');
+			expect(await entry(page)).toEqual(before);
+			expect(hold.counts.asked, 'the way back asked nothing').toBe(asked);
+		} finally {
+			hold.release();
+		}
+		await expect.poll(() => hold.counts.delivered).toBeGreaterThanOrEqual(1);
+		await page.waitForTimeout(500);
+		expect(pathOf(page), 'the held HISTORY landed nowhere').toBe('/search');
+		expect(await entry(page)).toEqual(before);
+		// HISTORY's entry is still HISTORY's: the same forward reaches it now.
+		await page.evaluate(() => history.forward());
+		await expect.poll(() => pathOf(page)).toBe('/history');
+		expect(await indexOf(page)).toBe(historyAt);
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+	});
+
 	test('after a back taken during the stall, the band’s ← BACK stays on the screen drawn', async ({
 		page
 	}) => {
@@ -341,6 +465,7 @@ test.describe('after a search took go=1 off its address', () => {
 		await follow(page, '/search?q=a&go=1');
 		await expect.poll(() => new URL(page.url()).search).toBe('?q=a');
 		await page.waitForLoadState('networkidle');
+		const search = await indexOf(page);
 		let release: () => void = () => {};
 		const held = new Promise<void>((r) => (release = r));
 		let delivered = 0;
@@ -364,6 +489,8 @@ test.describe('after a search took go=1 off its address', () => {
 			await page.getByRole('button', { name: '← BACK' }).click();
 			await expect(stalled).toHaveCount(0);
 			await expect.poll(() => new URL(page.url()).pathname).toBe('/search');
+			// By a step to the search's own entry: the library's entry is left the library's.
+			expect(await indexOf(page)).toBe(search);
 		} finally {
 			release();
 		}
@@ -371,6 +498,7 @@ test.describe('after a search took go=1 off its address', () => {
 		await expect.poll(() => delivered).toBeGreaterThanOrEqual(2);
 		await page.waitForTimeout(500);
 		expect(new URL(page.url()).pathname).toBe('/search');
+		expect(await indexOf(page)).toBe(search);
 		await expect(stalled).toHaveCount(0);
 		await page.unrouteAll({ behavior: 'ignoreErrors' });
 	});
