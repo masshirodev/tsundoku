@@ -3689,6 +3689,13 @@ test('UNDO of a deleted waiting quote: a refusal’s re-read draws another devic
 	// The quote still waits on the device: its source's answer was a try for later.
 	const left = await queued(page);
 	expect(left.find((i) => i.key === w.key)?.refused ?? null).toBeNull();
+	// Drawn in its place by that re-read, the row's DELETE takes it off the device too.
+	await page.locator(SETTLED).click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	await expect(band(page, 'HIGHLIGHT DELETED')).toBeVisible();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	expect((await queued(page)).filter((i) => i.key === w.key)).toEqual([]);
+	await expect.poll(() => quotesOf(id)).toEqual([]);
 	expect(await stayed(page)).toBe(true);
 });
 
@@ -3722,6 +3729,57 @@ test('a waiting quote and another device’s row over its words: the chapter ope
 	await expect(page.locator('.mk')).toHaveCount(1);
 	expect((await queued(page)).map((i) => [i.key, i.refused ?? null])).toEqual([[w.key, null]]);
 	expect(asked).toBe(1);
+});
+
+/**
+ * That one marker is all the page draws of the quote, so its DELETE is the
+ * quote's too: the row is set aside and the copy waiting on the device taken
+ * back with it, or its next send would find the place empty and bring the row
+ * back (`adoptedBy`). UNDO is the DELETE undone: the row back, drawn once, and
+ * the quote waiting again as it was, note included.
+ */
+test('a waiting quote and another device’s row over its words: the row’s DELETE takes the quote off the device, and UNDO puts both back', async ({
+	page
+}) => {
+	const id = chapterId();
+	await open(page, id);
+	const w = await waitingQuote(page);
+	const item = (await queued(page))[0];
+	seedQuote(id, item.body, 'yellow');
+	const other = quotesOf(id)[0].id as number;
+	let asked = 0;
+	await page.route(QUOTES_POST, (r) => {
+		if (r.request().method() !== 'POST') return r.continue();
+		asked++;
+		return r.fulfill({ status: 502, body: 'no' });
+	});
+	await page.context().setOffline(false);
+	await expect.poll(() => asked, { timeout: 30_000 }).toBe(1);
+	await expect.poll(async () => (await queued(page))[0]?.key).toBe(w.key);
+	await open(page, id);
+	await expect(page.locator('.mk')).toHaveCount(1);
+	await expect(page.locator(SETTLED)).toHaveAttribute('data-h', String(other));
+	await markStay(page);
+
+	await page.locator(SETTLED).click();
+	await sheet(page).getByRole('button', { name: 'DELETE' }).click();
+	const deleted = band(page, 'HIGHLIGHT DELETED');
+	await expect(deleted).toBeVisible();
+	await expect(page.locator('.mk')).toHaveCount(0);
+	expect((await queued(page)).filter((i) => i.key === w.key)).toEqual([]);
+	await expect.poll(() => quotesOf(id)).toEqual([]);
+
+	await deleted.getByRole('button', { name: 'UNDO' }).click();
+	await expect.poll(() => quotesOf(id).map((r) => r.id)).toEqual([other]);
+	await expect(page.locator(SETTLED)).toHaveText(w.word);
+	await expect(page.locator(SETTLED)).toHaveAttribute('data-h', String(other));
+	await expect(page.locator('.mk')).toHaveCount(1);
+	// Waiting again once, as it was: the note typed while it waited is still on it.
+	await expect.poll(async () => (await queued(page)).map((i) => i.key)).toEqual([w.key]);
+	const back = (await queued(page))[0];
+	expect(back.body.note).toBe(KEPT_NOTE);
+	expect(back.revised).toContain('note');
+	expect(await stayed(page)).toBe(true);
 });
 
 /**

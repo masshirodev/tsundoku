@@ -675,6 +675,7 @@
 		quotes = [];
 		goneHere.clear();
 		takenBackHere.clear();
+		adoptedBy.clear();
 		openId = null;
 		// Back to the top before the new text is in: the page is laid out for the
 		// last chapter, so this costs nothing, where after it the write would lay
@@ -1629,14 +1630,18 @@
 	 * read of the chapter's rows brings it (`loadMarks`, as the chapter opens and
 	 * at a refusal, and `redrawNewer`). What outlives the copy follows it there,
 	 * as `settleQuote` does for an answer: an open sheet, and a draft saved on it
-	 * (`currentOf` reads `settledAs`).
+	 * (`currentOf` reads `settledAs`); and the row keeps the copy, so its DELETE
+	 * takes the quote off the device too (`adoptedBy`). Only a live row: the list
+	 * carries DETACHED ones at their old numbers, and the `same` branch never
+	 * answers with one.
 	 */
 	function adoptRows(shown: Shown[], rows: KeptQuote[]): Shown[] {
-		const rowAt = new Map(rows.map((r) => [spanOf(r), r.id]));
+		const rowAt = new Map(rows.filter((r) => r.state === 'ok').map((r) => [spanOf(r), r.id]));
 		for (const q of shown) {
 			const row = q.waiting ? rowAt.get(spanOf(q)) : undefined;
 			if (row === undefined) continue;
 			settledAs.set(q.id, row);
+			adoptedBy.set(row, [...(adoptedBy.get(row) ?? []).filter((c) => c.waiting !== q.waiting), q]);
 			if (openId === q.id) {
 				openId = row;
 				openNoteFocus = false;
@@ -2039,6 +2044,34 @@
 	 */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
 	const takenInFlight = new Map<number, QueuedHighlight>();
+	/**
+	 * The waiting copies a row was drawn in the place of (`adoptRows`), by the
+	 * row's id: the reverse of `settledAs`. The quote still waits on the device,
+	 * and nothing drawn reaches it but the row, so the row's DELETE takes it back
+	 * too: left there, its next send would find the place empty and bring the
+	 * row back (the UNDO window), or make a new one. Forgotten once the item is
+	 * sent or refused, and as a chapter opens.
+	 */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never drawn
+	const adoptedBy = new Map<number, Shown[]>();
+	/** Sent or refused: the item [key] no longer waits, so no row stands for it. */
+	function forgetAdopted(key: string) {
+		for (const [row, copies] of adoptedBy) {
+			const left = copies.filter((c) => c.waiting !== key);
+			if (left.length) adoptedBy.set(row, left);
+			else adoptedBy.delete(row);
+		}
+	}
+	/** A taken-back item, to be queued again as it was: what it carried included. */
+	const again = (t: QueuedHighlight): NewHighlight => ({
+		key: t.key,
+		url: t.url,
+		body: t.body,
+		entry: t.entry,
+		label: t.label,
+		...(t.covers?.length ? { covers: t.covers } : {}),
+		...(t.revised?.length ? { revised: t.revised } : {})
+	});
 
 	/** The quote as it is now: a temp that has been answered is its row. */
 	function currentOf(held: Shown): Shown {
@@ -2399,6 +2432,7 @@
 			const sentElsewhere: string[] = [];
 			for (const { item, answer } of sent) {
 				if (!isQuoteKey(item.key)) continue;
+				forgetAdopted(item.key);
 				const made = (answer as { highlight?: KeptQuote; folded?: number[] } | null)?.highlight;
 				if (
 					made &&
@@ -2413,6 +2447,7 @@
 			}
 			if (sentElsewhere.length > 0 && mine !== undefined)
 				void adoptSent(mine, new Set(sentElsewhere));
+			for (const i of refused) if (isQuoteKey(i.key)) forgetAdopted(i.key);
 			if (refused.some((i) => isQuoteKey(i.key) && i.entry === mine)) {
 				const gone = quotes.filter((q) => refused.some((i) => i.key === q.waiting));
 				for (const q of gone) {
@@ -2627,6 +2662,20 @@
 			} else say(m.reader_image_highlight_deleted());
 			return;
 		}
+		// The waiting quotes this row was drawn in the place of leave the device
+		// first, before the DELETE is asked: taken back after it, the queue could
+		// send one in between and bring the row back. A DELETE that fails puts
+		// them back as they were, so neither the row nor its quote is lost.
+		const adopted = adoptedBy.get(id) ?? [];
+		adoptedBy.delete(id);
+		const taken: QueuedHighlight[] = [];
+		for (const c of adopted) {
+			const t = await takeBackHighlight(c.waiting!);
+			// A refused one keeps no body to send again: the DELETE takes it, as DISMISS would.
+			if (t && !t.refused) taken.push(t);
+			// Its words, as a waiting quote's taken back: a row its POST made goes undrawn.
+			takenBackHere.set(spanOf(c), c);
+		}
 		const ok = await fetch(resolve('/api/highlights/[id]', { id: String(id) }), {
 			method: 'DELETE'
 		}).then(
@@ -2634,6 +2683,8 @@
 			() => false
 		);
 		if (!ok) {
+			for (const t of taken) await queueHighlight(again(t));
+			if (adopted.length) adoptedBy.set(id, adopted);
 			putBack({ ...q, id, waiting: undefined }, of);
 			say(notDone(thisEdition, 'delete'));
 			return;
@@ -2641,11 +2692,24 @@
 		if (of === entry?.id) goneHere.add(id);
 		say(m.reader_image_highlight_deleted(), m.reader_image_undo(), () => {
 			hlBand = null;
-			void undoDelete(id, q, of);
+			void undoDelete(id, q, of, taken, adopted);
 		});
 	}
 
-	async function undoDelete(id: number, q: Shown, of: number) {
+	/**
+	 * The row back, and what its DELETE took off the device with it waiting again,
+	 * as it was (a note typed while it waited, `covers`, `revised`): the endpoint
+	 * answers its repeat with this very row (`same`), and only the row is drawn,
+	 * as before the DELETE. Queued after the row is back, so its send can't find
+	 * the place empty.
+	 */
+	async function undoDelete(
+		id: number,
+		q: Shown,
+		of: number,
+		taken: QueuedHighlight[] = [],
+		adopted: Shown[] = []
+	) {
 		const ok = await fetch(resolve('/api/highlights/[id]', { id: String(id) }), {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
@@ -2660,6 +2724,10 @@
 		}
 		// Its row and its note, where its words still are.
 		putBack({ ...q, id, waiting: undefined }, of);
+		const back: Shown[] = [];
+		for (const t of taken)
+			if (await queueHighlight(again(t))) back.push(...adopted.filter((c) => c.waiting === t.key));
+		if (back.length && of === entry?.id) adoptedBy.set(id, back);
 	}
 
 	/** The lookup panel's foot: HIGHLIGHT and NOTE the looked-up word, SELECT MORE. */
