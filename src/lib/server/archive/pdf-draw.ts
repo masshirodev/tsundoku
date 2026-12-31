@@ -196,9 +196,9 @@ let open: Slot | null = null;
  * late job can still be in the document when the next one starts:
  * - on the same path, they share it, and its minute runs from the last of
  *   them to end, never under the other;
- * - on another, the next lets it go under the late one, whose `readFile`,
- *   `getDocument` or page can't be stopped, which is harmless only because
- *   the late job has already been refused.
+ * - on another, the next lets it go under the late one, whose range reads
+ *   (`FileRanges`), `getDocument` or page can't be stopped, which is
+ *   harmless only because the late job has already been refused.
  */
 function documentOf(path: string): Slot {
 	if (open?.path === path) {
