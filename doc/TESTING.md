@@ -206,7 +206,10 @@ that: Chromium's `estimate` still says the usage and 10 GiB more, so the room it
 gives is the room the browser enforces, with no tenth kept back. Firefox has no such
 switch for one origin, so there the server worker's `estimate` is stood in, its quota
 fixed at a visit's first question, and the case waits for it to be asked before
-REMOVE FILE.
+REMOVE FILE. Its live-screen case keeps the series screen open 40 s, its chapter's
+pages held, before the chapter lands, and holds that the landing is heard there with
+no reload, however the stream is kept up; an annotation says how many streams the
+screen opened and the longest one's life (doc/DOWNLOADS.md, "In a tab").
 `web/tests/phone-downloads.e2e.ts` (Chromium only) is LOCAL with an app that keeps
 files in memory and copies when a case says so.
 `web/tests/not-yet.e2e.ts` holds one case of what was missing once, an EPUB of the

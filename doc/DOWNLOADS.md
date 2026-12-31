@@ -80,11 +80,25 @@ leads ([`WEB-EDITION.md`](WEB-EDITION.md), "One tab leads"). What is different:
 - **No network and no engine are waits, not failures.** The queue stands still
   with no network, and a chapter whose engine doesn't answer is asked again in
   30 s, its tries untouched, as on a computer.
-- **A live screen's stream is ended by the server every 15 s** and opened again by
-  the screen (`STREAM_MS`, `downloads-watch.ts`). Firefox ends a service worker,
-  and the stream passing through it, after about 30 s, and that `EventSource`
-  never tries again. What landed is part of what a stream says, since a chapter
-  can be queued and land while one is being opened.
+- **A live screen's stream is ended by the server every 15 s, in a tab and on
+  THIS PHONE**, and opened again by the screen (`STREAM_MS`, `downloads-watch.ts`;
+  `EventSource`'s own reconnect, about 3 s later in Chromium and 5 s in Firefox).
+  The end is there because a screen that closes tells that server nothing:
+  the service worker lets go of its own port alone, and no message carries the
+  cancel on to the leader or the server worker. Without it, a closed screen's
+  listener would stay for the tab's life, the watcher would look every 3 s
+  rather than 30, and the leader would keep the service worker awake for good
+  (left by a client navigation, a screen's listener stayed until the server's
+  end; one the browser cut stayed the same way). What landed is part of what a
+  stream says (`besides`), so a chapter queued and landed while the next one is
+  being opened is still told. Firefox no longer ends such a stream at about 30 s,
+  now that the service worker holds itself up while an answer is open: with the
+  end raised to 90 s, one stream lived 80 s in Firefox 155 and Chromium 153 and
+  heard a chapter land at 44 s (2026-12-31; [`WEB-EDITION.md`](WEB-EDITION.md),
+  "Kept awake while it answers"). Where Firefox did end the worker under a
+  stream (its limits at 15 s and no `awake`), the `EventSource` tried again.
+  `web/tests/downloads.e2e.ts` holds a screen open 40 s before its chapter lands,
+  in both browsers. THIS PHONE's WebView was not measured.
 - **The browser is asked to keep the storage** (`KeepAsk`) at a first download,
   as it is at a first ADD, when it never was: a library that came from an import
   or a picked folder may not have been.

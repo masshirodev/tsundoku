@@ -934,6 +934,103 @@ test('a novel’s chapter downloads into its book and reads with the network off
 	}
 });
 
+// ---- a live screen ----------------------------------------------------------
+
+type Stream = { type: 'open' | 'error' | 'message'; at: number; state: number };
+
+/**
+ * Records every `EventSource` the page makes, from inside it: each `open`,
+ * `error` and message, with its time and the source's `readyState` (0
+ * connecting, 1 open, 2 closed for good). A screen that shows the queue makes
+ * one, and leans on its own reconnect after the server ends a stream.
+ */
+const recordStreams = (context: BrowserContext) =>
+	context.addInitScript(() => {
+		const seen: Stream[] = [];
+		(window as unknown as { streams: Stream[] }).streams = seen;
+		const Real = window.EventSource;
+		window.EventSource = class extends Real {
+			constructor(url: string | URL, init?: EventSourceInit) {
+				super(url, init);
+				for (const type of ['open', 'error', 'message'] as const)
+					this.addEventListener(type, () =>
+						seen.push({ type, at: performance.now(), state: this.readyState })
+					);
+			}
+		};
+	});
+
+const streams = (page: Page) =>
+	page.evaluate(() => (window as unknown as { streams?: Stream[] }).streams ?? []);
+
+/** How many streams opened, and the longest one's life: from its open to the error that ended it, or to now. */
+function streamLives(seen: Stream[], now: number) {
+	const lives: number[] = [];
+	let opened: number | null = null;
+	for (const e of seen) {
+		if (e.type === 'open') opened = e.at;
+		else if (e.type === 'error' && opened !== null) {
+			lives.push(e.at - opened);
+			opened = null;
+		}
+	}
+	if (opened !== null) lives.push(now - opened);
+	return { opened: seen.filter((e) => e.type === 'open').length, longest: Math.max(0, ...lives) };
+}
+
+/**
+ * What a reader sees of the live queue, however the stream behind it is kept
+ * up: the tab's server ends each stream after STREAM_MS (15 s), the screen
+ * opens the next, and a browser may end the service worker passing one on
+ * (Firefox did at 30 s, before the worker held itself up while an answer is
+ * open). Why the server ends them, a closed screen's listener, is
+ * tests/downloads-editions-db.spec.ts'; here, that a chapter landing long after
+ * the screen opened is still heard.
+ */
+test('a live screen left open past half a minute still hears a chapter land', async ({
+	baseURL,
+	browserName
+}) => {
+	test.setTimeout(300_000);
+	await world(
+		async ({ page, context, engine, series }) => {
+			await recordStreams(context);
+			const release = holding(engine);
+			// The series screen, loaded whole so the recorder is in it, and kept: no
+			// reload or navigation from here on, which the mark below proves.
+			await open(page, series['Lantern Bay']);
+			await page.evaluate(() => ((window as unknown as { kept: boolean }).kept = true));
+			const opened = Date.now();
+			await select(page, [1], /^DOWNLOAD/);
+			await expect(row(page, 1)).toHaveClass(/dl-downloading/, { timeout: 60_000 });
+			// Past the 30 s after which Firefox ends a service worker with no event
+			// (dom.serviceWorkers.idle_timeout), and past two of the server's ends.
+			await page.waitForTimeout(Math.max(0, 40_000 - (Date.now() - opened)));
+			release();
+			try {
+				await isHere(page, 1);
+			} finally {
+				// Said on a red too: how many streams the screen had, and how they ended.
+				const now = await page.evaluate(() => performance.now());
+				const seen = await streams(page);
+				const { opened: count, longest } = streamLives(seen, now);
+				test.info().annotations.push({
+					type: 'streams',
+					description: `${count} opened in ${browserName}, the longest ${Math.round(longest / 1000)} s; ${seen
+						.filter((e) => e.type !== 'message')
+						.map((e) => `${e.type}@${Math.round(e.at / 1000)}s:${e.state}`)
+						.join(' ')}`
+				});
+			}
+			// Heard on the screen as it was: the same document, never reloaded.
+			expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
+			expect(Date.now() - opened).toBeGreaterThan(40_000);
+			expect((await streams(page)).some((e) => e.type === 'open')).toBe(true);
+		},
+		{ baseURL, browserName, name: 'downloads-live' }
+	);
+});
+
 test('through the real engine: a chapter’s pages come from the jar and are kept', async ({
 	baseURL,
 	browserName

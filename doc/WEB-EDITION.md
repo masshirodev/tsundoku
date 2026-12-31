@@ -96,7 +96,18 @@ cases lose the list without the keep-awake. If the worker is ended anyway
 (the tab gone quiet, a browser that caps a worker's life), the page still
 sees a clean end: the worker that would say otherwise is the one ended. A
 request the router makes for a link did not end this way in Firefox, even at
-5 s; only the page's own `fetch()` did.
+5 s; only the page's own `fetch()` did. A live screen's `EventSource` stream
+through the worker is kept up too (Firefox 155 and Chromium 153, 2026-12-31,
+the server's end raised to 90 s for the run): at the default limits one stream
+lived 80 s in both, and in Firefox without the `awake` too, the `fetch`
+event's own hold being enough that long; with both Firefox limits at 15 s it
+lived 80 s with the `awake`, and without it the worker was ended under it at
+36 s and 61 s, the `EventSource` opening a new stream each time. A stream the page stops reading,
+a screen closed or one the worker was ended under, is not told to the server:
+the service worker lets go of its own port alone, and nothing carries the
+cancel on to the leader or the server worker, so that answer stays open, and
+the leader's `awake` with it, until the server ends it
+([`DOWNLOADS.md`](DOWNLOADS.md), "In a tab").
 
 ### Pages before pictures
 

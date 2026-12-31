@@ -213,12 +213,20 @@ export function ensureWatcher() {
 }
 
 /**
- * How long one stream lasts where the server is the browser's own. Firefox ends
- * a service worker, and the stream it is passing on, after about 30 s, and that
- * EventSource never tries again: the screen stood still with the queue going on.
- * And a screen that closes tells this server nothing, so its listener would
- * stay for good. Ended here first, a stream is opened again by the screen that
- * still wants one, which remembers what it last heard.
+ * How long one stream lasts where the server is the browser's own: in a tab,
+ * and on THIS PHONE, whose web build runs in Android's WebView. A screen that
+ * closes tells this server nothing: the service worker lets go of its own port
+ * alone (src/lib/web/relay.ts), and no message carries the cancel on to the
+ * leader or to this worker, so the route's `abort` and `cancel` never fire.
+ * Without this end a closed screen's listener would stay for the tab's life,
+ * the watcher would look every 3 s rather than 30, and the leader would keep
+ * the service worker awake for good (web/boot.js, `keepAwake`); a stream the
+ * browser cuts under the page stays the same way. Ended here, a stream is
+ * opened again by the screen that still wants one (EventSource's own
+ * reconnect), which remembers what it last heard, and what landed meanwhile is
+ * told (`besides`). Firefox no longer ends such a stream at about 30 s: with
+ * this raised to 90 s, one stream lived 80 s in Firefox 155 and Chromium 153
+ * and heard a chapter land at 44 s (doc/DOWNLOADS.md, "In a tab").
  */
 const STREAM_MS = 15_000;
 
