@@ -152,7 +152,7 @@ after `node node_modules/kotoba/scripts/sync-dict.js static/dict` and
 `yarn run build:web`,
 `rg -l --no-ignore -uuu "refuse-saves|accept-saves|__tsundoku-test|__WEB_TEST_SEAMS__|refusingSaves|TSUNDOKU_WEB_TEST_SEAMS" build-web`
 finds nothing (exit 1), where the same build with the variable set finds
-`build-web/server/worker.js`.
+`build-web/server/worker.js`. `web/tests/cloud.e2e.ts`' band case uses it.
 
 **The profile walk.** `web/tests/engine-profile.e2e.ts` needs the engine's
 jar, as `read.e2e.ts` does, and skips without it: it walks to a chapter's

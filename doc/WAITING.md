@@ -523,10 +523,12 @@ mid-scroll after PUT BACK, and nothing pushed sideways at 412px and 360px,
 even by a source name longer than the window; MOVE's
 two panes on a desktop (on the stack once, then on the window's foot when it
 goes), and a catalog's FILTER panel in a window it runs past (APPLY pressed).
-`web/tests/cloud.e2e.ts` does the Drive foot, in Chromium and Firefox, with
-the stack stood in for (the variable written by hand and a fixed element of
-its height): a save fails in the web edition only in the tab's own server,
-which the page reaches through its service worker, out of `page.route`'s reach.
+`web/tests/cloud.e2e.ts` does the Drive foot, in Chromium and Firefox, on a
+real band: a save fails in the web edition only in the tab's own server, which
+the page reaches through its service worker, out of `page.route`'s reach, so
+the suite's build carries a switch that makes that server refuse saves
+(doc/TESTING.md, "The web edition"). A library FAV raises the band, and clicks
+carry it to Drive-Pick.
 `tests/tv-series-sections.e2e.ts` runs PageMenu's TV panel with the remote
 (the `tv` project, `pointer: none`): a band raised by a refused FAV, OK held on
 a page of the PAGES grid, the panel ending on the stack's top, ↓ reaching its
