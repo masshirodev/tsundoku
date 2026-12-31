@@ -134,7 +134,12 @@ phone, which the smoke machines have not got.
    with `--frozen-lockfile` and built with `TSUNDOKU_VERSION` set, which names
    the build so open tabs reload onto it. kotoba and tsundoku-engine must be
    committed; the engine's commit must be pushed, so anyone who asks for its
-   source can have it.
+   source can have it. Before the install, the checkout must hold every file
+   `ops/release/notices.ts` lists for a package its `yarn.lock` names (step
+   7): one missing fails the release in seconds, naming the file and the
+   ref, rather than after every build. A tag that depends on
+   libarchive-wasm but predates its file can't be released as it stands:
+   release a later commit.
 2. **Only what the server loads ships.** The packer reads the server build's
    imports (rollup writes each at the start of a line) and installs just
    those packages, a handful (`better-sqlite3`, `sharp`, `htmlparser2`,
@@ -168,7 +173,15 @@ phone, which the smoke machines have not got.
    only from a font fontconfig can read), unpacked by `ops/release/fonts.ts`
    from `@fontsource/ibm-plex-sans`'s WOFF files, a dependency already, so
    nothing is fetched; their SIL Open Font License goes beside them and into
-   `THIRD-PARTY-NOTICES.txt`.
+   `THIRD-PARTY-NOTICES.txt`. Its npm packages' entries come from
+   `ops/release/notices.ts` (`tests/release-notices.spec.ts` runs the same
+   code): each package's own top-level licence, copying or notice file, then
+   the files `EXTRA_NOTICES` lists for it, a blank line apart, read from the
+   tag's own `ops/release/notices/`, never from the tree the script runs
+   from. libarchive-wasm ships no licence file, and its wasm carries
+   libarchive, zlib, bzip2 and liblzma, so its entry is
+   `ops/release/notices/libarchive-wasm.txt` whole. A package with neither
+   still reads `(no licence file shipped by the project)`.
 
 ## Pinned
 
