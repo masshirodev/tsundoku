@@ -29,10 +29,22 @@ const cloud = {
 // app and secret, as before.
 const trackers = trackerAppsFrom(cloudEnv, web);
 
+// The web suite's own build alone turns this on (doc/TESTING.md, "The web
+// edition"): with it the tab's server can be told to refuse saves
+// (web/worker.js), so a case raises a real failed save's band, which no
+// `page.route` can, since the page reaches that server through its service
+// worker. Read from the process's environment and nothing else: never
+// through `loadEnv`, which also reads the checkout's `.env` and takes every
+// TSUNDOKU_ variable a release build is handed. Only
+// playwright.web.config.ts's build command sets it, so no build that ships
+// carries the switch, and a plain build folds every use of it away.
+const testSeams = web && process.env.TSUNDOKU_WEB_TEST_SEAMS === '1';
+
 const define = {
 	__WEB_EDITION__: JSON.stringify(web),
 	__CLOUD_CONFIG__: JSON.stringify(cloud),
-	__TRACKER_APPS__: JSON.stringify(trackers)
+	__TRACKER_APPS__: JSON.stringify(trackers),
+	__WEB_TEST_SEAMS__: JSON.stringify(testSeams)
 };
 
 export default defineConfig({

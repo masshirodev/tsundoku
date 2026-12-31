@@ -112,10 +112,15 @@ export default defineConfig({
 				// The dictionary first, as in playwright.config.ts: `build:web`
 				// refuses to build without static/dict, which git ignores and only
 				// an install fills, so a fresh worktree would stop here.
+				//
+				// `TSUNDOKU_WEB_TEST_SEAMS=1` is the test build's switch: the tab's
+				// server can then be told to refuse saves (web/worker.js;
+				// doc/TESTING.md, "The web edition"). This build alone sets it; a
+				// server reused from a build without it never refuses.
 				command:
 					`node scripts/build-lock.mjs --port ${port} ` +
 					`--prepare "node node_modules/kotoba/scripts/sync-dict.js static/dict" ` +
-					`--build "${cloudEnv} yarn run build:web" ` +
+					`--build "${cloudEnv} TSUNDOKU_WEB_TEST_SEAMS=1 yarn run build:web" ` +
 					`--serve "PORT=${port} yarn run serve:web"`,
 				port,
 				reuseExistingServer: !process.env.CI,

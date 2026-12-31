@@ -127,6 +127,33 @@ cases share is `web/tests/cloud-helpers.ts`.
 Firefox alike. A real client id or key is never written there
 ([`WEB-CLOUD.md`](WEB-CLOUD.md), "Testing").
 
+**A failed save.** No `page.route` can make a save fail in the web edition: the
+page reaches the tab's own server through its service worker. So the suite's
+build carries a switch that no other build has. `playwright.web.config.ts`'s
+build command sets `TSUNDOKU_WEB_TEST_SEAMS=1`, and `vite.config.ts` turns it
+into the build constant `__WEB_TEST_SEAMS__`, read from the process's
+environment alone, never through `loadEnv`, so a checkout's `.env` or a release's
+`TSUNDOKU_` variables can't turn it on. In that build the tab's server worker
+(`web/worker.js`) answers two addresses no route has: a POST to
+`/__tsundoku-test/refuse-saves` arms it, a POST to
+`/__tsundoku-test/accept-saves` disarms it, each with a 204 and no body. While it
+is armed, every form action (a POST with a `?/` search and
+`x-sveltekit-action: true`, as `send` and `use:enhance` post one) is answered
+500 with no body. The page reads that as the workstation's refusal: a FAV or a rating
+raises the NOT SAVED band, the same one `save-band-flow`'s 500 raises in the
+main suite. The settings page's saves read a 500 as a refusal and raise no band. The switch refuses
+until disarmed, not once: every navigation sends each failed save again
+(`saves.nudge`), and a one-shot refusal let the band go on the first click.
+Arm it from the page that saves, by `page.evaluate(() => fetch(…))`: it lives in
+that tab's worker, and a `page.goto` starts the tab again without it. Without
+the switch (any other build, or a server reused from one) both addresses
+answer 404, as any unknown address does. A plain build carries none of it:
+after `node node_modules/kotoba/scripts/sync-dict.js static/dict` and
+`yarn run build:web`,
+`rg -l --no-ignore -uuu "refuse-saves|accept-saves|__tsundoku-test|__WEB_TEST_SEAMS__|refusingSaves|TSUNDOKU_WEB_TEST_SEAMS" build-web`
+finds nothing (exit 1), where the same build with the variable set finds
+`build-web/server/worker.js`.
+
 **The profile walk.** `web/tests/engine-profile.e2e.ts` needs the engine's
 jar, as `read.e2e.ts` does, and skips without it: it walks to a chapter's
 first page cold and warm with the timing log on, holds the shape of each
