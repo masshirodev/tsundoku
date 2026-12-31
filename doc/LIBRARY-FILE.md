@@ -451,7 +451,8 @@ what the library file's own half does: `kept.ts`, `open.ts`, `swap.ts`,
 - **With reveal off it is the preview of the file reveal off would have saved**
   (`viewOf`): not only the hidden series go, but each shelf, source, extension,
   repository, server and cloud that is there only for one, by the writer's rule. So
-  do the source and the place of a part hidden here ("Hidden, four ways").
+  do the source and the place of a part hidden here, and of a series hidden here as a
+  whole, with that source's extension and repository ("Hidden, four ways").
 - **SERIES HIDDEN IN THE FILE COME IN HIDDEN** is on every preview, whatever the file
   holds.
 - **The room** is a guess from the counts (`roomToOpen`), with the copy for UNDO. A
@@ -559,6 +560,10 @@ title, its kind and when it was made.
   list's season. A season that comes in as a series of its own keeps the file's numbers, and
   so does a season found through a key a series here left, whose seasons can be several of
   the file's.
+  The preview reads the file's numbers by the same rule (`seasonNumbers`, `holds.ts`, which
+  the open's `factsOf` calls too), from every entry its one pass gathers, read or not, so it
+  maps and pairs the seasons as the write does: a key whose read episodes carry one number
+  and whose unread ones another is no one season in the preview either.
   Highlights keep the season they were made in: whether two are the same includes it.
 - **A season nobody here holds comes in as a series of its own** (`goes`, `facts.ts`), whether
   one season of the show is here or several. Put into the series that has another season, its
@@ -593,6 +598,13 @@ reading, and is not downloaded.
 | Settings                          | this library's, unless ALSO TAKE ITS SETTINGS                                                                                            |
 | A source's switches               | the file's, for a source this library neither has nor set anything on                                                                    |
 
+**The preview's example of a series that moves** names the furthest chapter read in the
+file, and the one MOVES TO says it will be read to after (`merged`, `merge.ts`). The file's
+is ordered by the file's own season numbers; the one after by the numbers here, where the
+write puts the file's chapters: a chapter only the file has is ordered among this library's
+under the number its season has here (`Match.seasons`), so a season here that is read
+further, under another key, stays the one after.
+
 **Opening the same file twice changes nothing the second time**, and
 `tests/library-merge-db.spec.ts` compares every row.
 
@@ -604,6 +616,10 @@ reading, and is not downloaded.
 | shown       | hidden | counted nowhere, the heading and SEE ALL included; stays hidden; takes the further reading |
 | hidden      | shown  | not counted; stays shown                                                                   |
 | hidden      | hidden | not counted                                                                                |
+
+With reveal off, a series shown in the file and hidden here names nothing it is from either: a source only
+such series are from is in neither SOURCES IT NEEDS nor REPOSITORIES, nor is its extension, its
+repository or a server or cloud only they are at (`viewOf`, `holds.ts`).
 
 TAKE THE FILE'S reaches only the series the preview counted: a rating nobody was shown is
 never changed. Mihon's preview counts a series hidden here as new (`previewBackup`); this one
@@ -618,9 +634,11 @@ waits for it, and neither is its extension's repository listed; a group whose fi
 the hidden one is told by the place of the next, so the hidden book's server or cloud is
 named nowhere, and a show whose own season is hidden is named by the first source left, as
 the file names it.
-That is asked of each key of the file's series (`toldPart`, `opened.ts`), so a part with no
-chapter listed counts too. LEFT TO DO's repositories row still names such a repository,
-since it is written when the open starts, before anything is matched. A chapter nobody has opened goes by its
+That is asked of each key of the file's series (`toldPart`, `facts.ts`), so a part with no
+chapter listed counts too. LEFT TO DO's repositories row names no such repository after the
+open either, though the open adds every repository of the file here whatever reveal is
+(EXTENSIONS lists them all): what it keeps for a viewer with reveal off is what the preview
+told one as the open began ("What is left to do"). A chapter nobody has opened goes by its
 book or its season (`unsaid`, over every chapter of the file's: `Chapter`, `holds.ts`), and its
 readings and highlights go with it. **Only the sizes are whole**: what the file weighs and the
 room it takes are the disk's. The hidden part's reading still moves forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
@@ -661,6 +679,16 @@ LEFT TO DO HERE is asked of the library each time it is drawn, on the result and
 log's entry. The row keeps what the file needed (`needs`), never whether it is done, so a
 row ticks wherever in the app it was done. With reveal off, a row only hidden series need
 is not there.
+
+**What it keeps for reveal off is what the preview with reveal off named**, worked out
+when OPEN is pressed from the library as it stood then, by the one function the preview
+asks too (`toldOfFile`, `facts.ts`), whatever reveal the open itself was done with. So the
+repositories row names no repository that only a series or a part hidden here came from, and the shelves
+UNDO counts leave out one that only a series hidden here is on. It is kept as it was then: a
+series hidden after the open still has its repository named, and whether the row is done is
+still asked each time. A row written before this rule keeps the list it
+was written with. The progress is not that list: it counts every series the file shows, as
+the write passes them (`follow`, `open.ts`).
 
 A tracker the file names is a sign-in for later, in the preview and as a row here, where
 this install can sign in to it at all: with its own app, or with the web build's public
@@ -715,7 +743,8 @@ column needs nothing, unless it is this disk's: then it goes in `NOW`.
 ### What the row keeps
 
 `imports.app` is `tsundoku`, and `outcome.file` (`outcome.ts`) holds what each viewer may be
-told, as `shown` and `all`. **It names hidden series, so no load hands the row on**: every
+told, as `shown` and `all`: `needs.shown` is what a viewer here with reveal off was told as
+the open began ("What is left to do"). **It names hidden series, so no load hands the row on**: every
 page's answer is made by `opened.ts`. Its columns and the job's count only what shows, since
 the band draws them whatever reveal is.
 

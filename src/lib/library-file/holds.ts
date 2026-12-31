@@ -46,6 +46,11 @@ export type FileSeries = {
 	covers: number;
 	/** The ones hidden by themselves, on a series that shows. */
 	hiddenHighlights: Marks;
+	/**
+	 * Each of its keys' season number, by the rule the open reads the file with
+	 * (`seasonNumbers`): what the preview maps and pairs the file's seasons by.
+	 */
+	seasonNumbers: ReadonlyMap<string, number | null>;
 	/** Its entries with something to say of reading: what a merge compares. */
 	reading: Mark[];
 	/** Every entry, in the file's order: what is counted of one, where part of it isn't the viewer's. */
@@ -112,6 +117,33 @@ export type Holds = {
 	uses: Map<string, Use>;
 };
 
+/**
+ * Each key's season number, from every number that reads it: its facts rows', and,
+ * for a series' own key, those of the seasons with no facts row its episodes with
+ * no origin of their own are at, read or not. A key read by several numbers (two
+ * seasons sharing it, like an own key several seasons fall back to) has none. The
+ * one rule for the open, which reads the file's database (`factsOf`, facts.ts), and
+ * the preview, which reads the file as it passes (`holdsCollector`).
+ */
+export function seasonNumbers(
+	read: ReadonlyMap<string, ReadonlySet<number | null>>
+): Map<string, number | null> {
+	const out = new Map<string, number | null>();
+	for (const [key, numbers] of read) if (numbers.size === 1) out.set(key, [...numbers][0]);
+	return out;
+}
+
+/** Notes one more number that reads [key] (`seasonNumbers`). */
+export function readsKey(
+	read: Map<string, Set<number | null>>,
+	key: string,
+	season: number | null
+): void {
+	const numbers = read.get(key) ?? new Set<number | null>();
+	read.set(key, numbers);
+	numbers.add(season);
+}
+
 const text = (v: unknown) => (typeof v === 'string' ? v : '');
 const num = (v: unknown) => (typeof v === 'number' ? v : 0);
 const orNull = (v: unknown) => (typeof v === 'number' ? v : null);
@@ -145,6 +177,8 @@ export function holdsCollector(): {
 	let now: {
 		s: FileSeries;
 		seasons: Map<number | null, string>;
+		/** Every number that reads each of its keys, until it closes (`seasonNumbers`). */
+		read: Map<string, Set<number | null>>;
 		browsed: boolean;
 	} | null = null;
 	/** Whose picture the next one is. */
@@ -166,6 +200,7 @@ export function holdsCollector(): {
 			return p.at === 'source' ? [p.id] : [];
 		});
 		s.sources = [...new Set(ids)];
+		s.seasonNumbers = seasonNumbers(now.read);
 		// BROWSE counts a source's library series, hidden ones too.
 		if (!now.browsed)
 			for (const id of s.sources) {
@@ -224,6 +259,7 @@ export function holdsCollector(): {
 				highlights: noMarks(),
 				hiddenHighlights: noMarks(),
 				covers: 0,
+				seasonNumbers: new Map(),
 				reading: [],
 				chapters: []
 			};
@@ -232,13 +268,18 @@ export function holdsCollector(): {
 					text(x.originKey) ? [[orNull(x.season), text(x.originKey)] as const] : []
 				)
 			);
-			now = { s, seasons, browsed: v.browsed === true };
+			const read = new Map<string, Set<number | null>>();
+			for (const [season, key] of seasons) readsKey(read, key, season);
+			now = { s, seasons, read, browsed: v.browsed === true };
 			(now.browsed ? browsed : series).push(s);
 			all.push(s);
 		} else if (t === 'entry' && now) {
 			const { s } = now;
 			const origin = v.origin as Values | null;
 			if (origin) s.partKeys.push(text(origin.originKey));
+			// A season with no facts row is read by the series' own key, whatever is said of it.
+			else if (s.key !== null && !now.seasons.has(orNull(v.season)))
+				readsKey(now.read, s.key, orNull(v.season));
 			if (v.shadowed !== true) s.entries++;
 			const home =
 				(origin && text(origin.originKey)) || (now.seasons.get(orNull(v.season)) ?? s.key);
@@ -350,7 +391,8 @@ export type ToldPart = { sources: readonly string[]; place: Place };
  * because the ones they are here are hidden (doc/LIBRARY-FILE.md, "Hidden, four
  * ways"). They are left out of everything counted from the file's series.
  * `parts`: series with a part hidden here, as they are told. A source or a place
- * only such a part is from is named nowhere.
+ * only such a part or such a series is from is named nowhere, nor the extension
+ * and the repository of that source.
  */
 export function viewOf(
 	h: Holds,
@@ -381,13 +423,17 @@ export function viewOf(
 		}
 	const shelves = h.shelves.filter((name) => on.get(noCase(name)) !== false);
 
-	/** A source a part hidden here is from, and no series this viewer is told of. */
-	const partOnly = (id: string) =>
-		[...parts].some(([s, p]) => s.sources.includes(id) && !p.sources.includes(id)) &&
+	/**
+	 * A source only what is hidden here is from: a part hidden here, or a series
+	 * hidden here as a whole, and no series this viewer is told of.
+	 */
+	const hiddenHereOnly = (id: string) =>
+		([...parts].some(([s, p]) => s.sources.includes(id) && !p.sources.includes(id)) ||
+			[...besides].some((s) => s.sources.includes(id))) &&
 		!series.some((s) => told(s).sources.includes(id));
 	const shown = (id: string, installed: boolean) => {
 		if (reveal) return true;
-		if (partOnly(id)) return false;
+		if (hiddenHereOnly(id)) return false;
 		const u = h.uses.get(id) ?? { series: 0, hidden: 0 };
 		if (h.sources.some((s) => s.id === id && s.hiddenSource) || mostlyHidden(u)) return false;
 		return installed || u.series > u.hidden;

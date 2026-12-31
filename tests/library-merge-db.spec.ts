@@ -615,6 +615,113 @@ describe('a show of the file’s with one season here', () => {
 		}
 	);
 
+	/** Season 1 here is the file's b, season 2 here another key, read in its episode 1. */
+	const hereShow = () => {
+		const id = series(getDb(), { title: 'Here show', kind: 'anime', origin_key: 'mihon:9:/b' });
+		run(
+			`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 1, 'mihon:9:/b'), (?, 2, 'mihon:9:/z')`,
+			id,
+			id
+		);
+		entry(getDb(), id, 1, { source_url: '/b/1', season: 1, episode_number: 1, label: 'Ep. 1' });
+		entry(getDb(), id, 2, {
+			source_url: '/z/1',
+			season: 2,
+			episode_number: 1,
+			label: 'z 1 here',
+			read_at: 400
+		});
+		return id;
+	};
+	const rowsOf = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT source_url AS at, season, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+			)
+			.all(id);
+
+	it.each([ON, OFF])(
+		'what is read after is ordered by the season numbers here, where the write puts the file’s chapters (%o)',
+		async (how) => {
+			const id = hereShow();
+			// The file's season a is 3, and its one read episode sits between b's two: a slice
+			// of the seasons taken by position, not by chapter, would put b's 3 in season 3.
+			const bytes = await show((db, show) => {
+				db.prepare(
+					`UPDATE series_season_facts SET season = 3 WHERE series_id = ? AND season = 1`
+				).run(show);
+				db.prepare(
+					`UPDATE series_season_links SET season = 3 WHERE series_id = ? AND season = 1`
+				).run(show);
+				db.prepare(`UPDATE entries SET season = 3 WHERE series_id = ? AND season = 1`).run(show);
+				db.prepare(`UPDATE entries SET read_at = NULL WHERE source_url = '/a/1'`).run();
+				entry(db, show, 20, {
+					source_url: '/a/3',
+					season: 3,
+					episode_number: 3,
+					label: 'a 3 there',
+					read_at: 600
+				});
+				entry(db, show, 21, {
+					source_url: '/b/3',
+					season: 2,
+					episode_number: 3,
+					label: 'b 3 there',
+					read_at: 601
+				});
+			});
+			const p = await preview(await taken(bytes), how.reveal!);
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({
+					title: 'The show',
+					what: 'moves',
+					file: 'b 3 there',
+					after: 'z 1 here'
+				})
+			);
+			await opened(bytes, how);
+			expect(rowsOf(id)).toEqual([
+				{ at: '/b/1', season: 1, read: 502 },
+				{ at: '/b/2', season: 1, read: null },
+				{ at: '/b/3', season: 1, read: 601 },
+				{ at: '/z/1', season: 2, read: 400 }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'what is read after a show whose every season is here is ordered by the numbers here too (%o)',
+		async (how) => {
+			const id = hereShow();
+			const bytes = await saved(
+				other((db) => {
+					const its = series(db, { title: 'Just b', kind: 'anime', origin_key: 'mihon:9:/b' });
+					db.prepare(
+						`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 2, 'mihon:9:/b')`
+					).run(its);
+					entry(db, its, 1, { source_url: '/b/1', season: 2, episode_number: 1, read_at: 500 });
+					entry(db, its, 3, {
+						source_url: '/b/3',
+						season: 2,
+						episode_number: 3,
+						label: 'b 3 there',
+						read_at: 501
+					});
+				})
+			);
+			const p = await preview(await taken(bytes), how.reveal!);
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'moves', file: 'b 3 there', after: 'z 1 here' })
+			);
+			await opened(bytes, how);
+			expect(rowsOf(id)).toEqual([
+				{ at: '/b/1', season: 1, read: 500 },
+				{ at: '/b/3', season: 1, read: 501 },
+				{ at: '/z/1', season: 2, read: 400 }
+			]);
+		}
+	);
+
 	it.each([ON, OFF])(
 		'a season that is a flat list here: an episode comes in with no season, and its link at season 0 (%o)',
 		async (how) => {
@@ -671,6 +778,96 @@ describe('a show of the file’s with one season here', () => {
 				{ at: '/k/1/2', season: 1 },
 				{ at: '/k/2/1', season: 2 },
 				{ at: '/k/2/2', season: 2 }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'a key two seasons of the file’s show share, read in one of them, is no one season in the preview either (%o)',
+		async (how) => {
+			const id = series(getDb(), { title: 'Here k', kind: 'anime', origin_key: 'mihon:9:/k' });
+			for (const n of [1, 2])
+				entry(getDb(), id, n, { source_url: `/k/1/${n}`, season: 1, episode_number: n });
+			const bytes = await saved(
+				other((db) => {
+					const show = series(db, { title: 'Both k', kind: 'anime', origin_key: 'mihon:9:/k' });
+					for (const season of [1, 2]) {
+						db.prepare(
+							`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, 'mihon:9:/k')`
+						).run(show, season);
+						for (const n of [1, 2])
+							entry(db, show, 2 * season + n, {
+								source_url: `/k/${season}/${n}`,
+								season,
+								episode_number: n,
+								read_at: season === 2 && n === 1 ? 777 : null
+							});
+					}
+				})
+			);
+			const p = await preview(await taken(bytes), how.reveal!);
+			// Its season 2 comes in beside season 1 here: what is read after is the file's.
+			expect(p.merge).toMatchObject({ moves: 1 });
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'moves', file: 'Ch. 5', after: 'Ch. 5' })
+			);
+			const done = await opened(bytes, how);
+			expect(told.fileEntry(importRow(done)!, how.reveal!)).toMatchObject({ moved: 1 });
+			expect(
+				getDb()
+					.prepare(
+						`SELECT source_url AS at, season, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+					)
+					.all(id)
+			).toEqual([
+				{ at: '/k/1/1', season: 1, read: null },
+				{ at: '/k/1/2', season: 1, read: null },
+				{ at: '/k/2/1', season: 2, read: 777 },
+				{ at: '/k/2/2', season: 2, read: null }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'an own key whose read episodes carry one number and its others another is no one season in the preview either (%o)',
+		async (how) => {
+			const id = series(getDb(), { title: 'Here q', kind: 'anime', origin_key: 'mihon:9:/q' });
+			// At a position of its own: two at one position are copies of one chapter.
+			entry(getDb(), id, 5, {
+				source_url: '/q/x',
+				season: 3,
+				episode_number: 1,
+				label: 'Here x'
+			});
+			const bytes = await saved(
+				other((db) => {
+					const its = series(db, { title: 'Theirs q', kind: 'anime', origin_key: 'mihon:9:/q' });
+					entry(db, its, 1, {
+						source_url: '/q/a',
+						season: 1,
+						episode_number: 1,
+						label: 'Theirs a',
+						read_at: 777
+					});
+					// Nothing to say of its reading: in no mark the preview pairs, and still a number of q's.
+					entry(db, its, 2, { source_url: '/q/b', season: 2, episode_number: 1 });
+				})
+			);
+			const p = await preview(await taken(bytes), how.reveal!);
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'moves', file: 'Theirs a', after: 'Theirs a' })
+			);
+			await opened(bytes, how);
+			expect(
+				getDb()
+					.prepare(
+						`SELECT source_url AS at, season, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+					)
+					.all(id)
+			).toEqual([
+				{ at: '/q/a', season: 1, read: 777 },
+				{ at: '/q/b', season: 2, read: null },
+				{ at: '/q/x', season: 3, read: null }
 			]);
 		}
 	);
@@ -1295,6 +1492,29 @@ describe('hidden, four ways', () => {
 		expect((await preview(id, true)).merge!.shelves).toEqual({ names: [], series: 0 });
 	});
 
+	it('a shelf of the file that only a series hidden here is on is one the open made only with reveal on', async () => {
+		make(getDb(), [2, 4], false);
+		const file = await saved(
+			other((db) => {
+				make(db, [3, 4], true);
+				const c = db
+					.prepare(`INSERT INTO collections (name, position) VALUES ('Second Way Only', 1)`)
+					.run().lastInsertRowid;
+				db.prepare(
+					`INSERT INTO collection_series (collection_id, series_id) SELECT ?, id FROM series WHERE title = 'Way 2'`
+				).run(c);
+			})
+		);
+		expect((await preview(await taken(file), false)).shelves).toEqual([]);
+		expect((await preview(await taken(file), true)).shelves).toEqual(['Second Way Only']);
+		const id = await opened(file, OFF);
+		expect(one(`SELECT COUNT(*) AS n FROM collections WHERE name = 'Second Way Only'`)).toEqual({
+			n: 1
+		});
+		expect(told.undoSheet(id, false)).toMatchObject({ shelves: 0 });
+		expect(told.undoSheet(id, true)).toMatchObject({ shelves: 1 });
+	});
+
 	it('a highlight hidden by itself is counted only with reveal on', async () => {
 		const marks = async (hide: boolean, reveal: boolean) => {
 			const file = await sampleFile(
@@ -1735,72 +1955,85 @@ describe('a series here with a part hidden', () => {
 	/** The hidden part is from source 8, which only the file has; the shown one from 9, installed here. */
 	const keyOf = (x: Part, hide: Part) => `mihon:${x === hide ? 8 : 9}:/${x}`;
 
-	it.each([
+	/**
+	 * The file holds both parts as one group or show, the [eight] one from source 8;
+	 * here holds each as a series of its own, the [eight] one hidden unless [shown].
+	 */
+	const eightfold = async (as: 'book' | 'season', eight: Part, shown = false) => {
+		const hide = eight;
+		const bytes = await saved(
+			other((db) => {
+				db.prepare(
+					`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://repo.made.up/eight', ?, 'f', 1)`
+				).run(REPO);
+				install(db, '8', EIGHT, 1);
+				install(db, '9', 'Ninefold');
+				// As a group is made: its books' one source name, and none for two.
+				const id = series(db, {
+					title: 'Both',
+					kind: as === 'book' ? 'doujin' : 'anime',
+					origin_key: as === 'book' ? null : keyOf('a', hide),
+					source: as === 'book' ? '' : hide === 'a' ? EIGHT : 'Ninefold'
+				});
+				(['a', 'b'] as const).forEach((x, i) => {
+					if (as === 'season')
+						db.prepare(
+							`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, ?)`
+						).run(id, i + 1, keyOf(x, hide));
+					const e = entry(db, id, i + 1, {
+						source_url: `/${x}/1`,
+						season: as === 'season' ? i + 1 : null
+					});
+					if (as === 'book')
+						db.prepare(`INSERT INTO entry_origins (entry_id, origin_key) VALUES (?, ?)`).run(
+							e,
+							keyOf(x, hide)
+						);
+				});
+			})
+		);
+		install(getDb(), '9', 'Ninefold');
+		for (const x of ['a', 'b'] as const) {
+			const secret = x === hide && !shown;
+			const id = series(getDb(), {
+				title: secret ? 'Secret series' : 'Open series',
+				kind: as === 'book' ? 'doujin' : 'anime',
+				origin_key: keyOf(x, hide),
+				hidden: secret ? 1 : 0
+			});
+			entry(getDb(), id, 1, { source_url: `/${x}/1`, season: as === 'season' ? 1 : null });
+		}
+		return bytes;
+	};
+	const sourcesOf = (p: Awaited<ReturnType<typeof preview>>) => ({
+		needs: p.needs.map((n) => [n.id, n.name]),
+		from: p.from.sources,
+		standing: p.rows.map((r) => r.standing),
+		repositories: p.repositories
+	});
+	/** LEFT TO DO's repositories row, as a viewer is told it after the open. */
+	const repositoriesLeft = (id: number, reveal: boolean) =>
+		told.fileResult(importRow(id)!, reveal).entry.left.find((r) => r.what === 'repositories');
+	const WORLDS = [
 		{ as: 'book', hide: 'b' },
 		{ as: 'book', hide: 'a' },
 		{ as: 'season', hide: 'b' },
 		// The show's own season: its key, its source's name and its place are the hidden part's.
 		{ as: 'season', hide: 'a' }
-	] as const)(
+	] as const;
+
+	it.each(WORLDS)(
 		'with reveal off, the hidden $as ($hide) names no source the file needs or comes from',
 		async ({ as, hide }) => {
-			const bytes = await saved(
-				other((db) => {
-					db.prepare(
-						`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://repo.made.up/eight', ?, 'f', 1)`
-					).run(REPO);
-					install(db, '8', EIGHT, 1);
-					install(db, '9', 'Ninefold');
-					// As a group is made: its books' one source name, and none for two.
-					const id = series(db, {
-						title: 'Both',
-						kind: as === 'book' ? 'doujin' : 'anime',
-						origin_key: as === 'book' ? null : keyOf('a', hide),
-						source: as === 'book' ? '' : hide === 'a' ? EIGHT : 'Ninefold'
-					});
-					(['a', 'b'] as const).forEach((x, i) => {
-						if (as === 'season')
-							db.prepare(
-								`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, ?)`
-							).run(id, i + 1, keyOf(x, hide));
-						const e = entry(db, id, i + 1, {
-							source_url: `/${x}/1`,
-							season: as === 'season' ? i + 1 : null
-						});
-						if (as === 'book')
-							db.prepare(`INSERT INTO entry_origins (entry_id, origin_key) VALUES (?, ?)`).run(
-								e,
-								keyOf(x, hide)
-							);
-					});
-				})
-			);
-			install(getDb(), '9', 'Ninefold');
-			for (const x of ['a', 'b'] as const) {
-				const secret = x === hide;
-				const id = series(getDb(), {
-					title: secret ? 'Secret series' : 'Open series',
-					kind: as === 'book' ? 'doujin' : 'anime',
-					origin_key: keyOf(x, hide),
-					hidden: secret ? 1 : 0
-				});
-				entry(getDb(), id, 1, { source_url: `/${x}/1`, season: as === 'season' ? 1 : null });
-			}
-			const sources = (p: Awaited<ReturnType<typeof preview>>) => ({
-				needs: p.needs.map((n) => [n.id, n.name]),
-				from: p.from.sources,
-				standing: p.rows.map((r) => r.standing),
-				repositories: p.repositories
-			});
-
+			const bytes = await eightfold(as, hide);
 			const p = await preview(await taken(bytes), false);
-			expect(sources(p)).toEqual({ needs: [], from: 1, standing: ['now'], repositories: [] });
+			expect(sourcesOf(p)).toEqual({ needs: [], from: 1, standing: ['now'], repositories: [] });
 			expect(JSON.stringify(p)).not.toContain(EIGHT);
 			expect(JSON.stringify(p)).not.toContain(REPO);
 			// A show is named by its own season's source, and that is the hidden part's here.
 			expect(p.rows[0].source).toBe(as === 'book' ? '' : 'Ninefold');
 
-			expect(sources(await preview(await taken(bytes), true))).toEqual({
+			expect(sourcesOf(await preview(await taken(bytes), true))).toEqual({
 				needs: [['8', EIGHT]],
 				from: 2,
 				standing: ['extension'],
@@ -1813,8 +2046,102 @@ describe('a series here with a part hidden', () => {
 			expect(JSON.stringify(result)).not.toContain(EIGHT);
 			expect(result.entry.left.find((r) => r.what === 'extensions')).toMatchObject({ done: true });
 			expect(result.standing).toMatchObject({ now: 1, extension: 0 });
+			// What only the hidden part came from is named nowhere, the repository included,
+			// though the open added it: with nothing left to name, the row is not drawn.
+			expect(JSON.stringify(result)).not.toContain(REPO);
+			expect(repositoriesLeft(id, false)).toBeUndefined();
+			expect(repositoriesLeft(id, true)).toEqual({
+				what: 'repositories',
+				done: true,
+				names: [REPO]
+			});
 		}
 	);
+
+	it.each(WORLDS)(
+		'opened with reveal on, the hidden $as ($hide)’s repository is still named to no viewer with reveal off',
+		async ({ as, hide }) => {
+			const id = await opened(await eightfold(as, hide), ON);
+			expect(JSON.stringify(told.fileResult(importRow(id)!, false))).not.toContain(REPO);
+			expect(repositoriesLeft(id, false)).toBeUndefined();
+			expect(repositoriesLeft(id, true)).toMatchObject({ names: [REPO] });
+		}
+	);
+
+	it.each(WORLDS)(
+		'with nothing hidden, the $as ($hide) from source 8 names its repository before and after the open',
+		async ({ as, hide }) => {
+			const bytes = await eightfold(as, hide, true);
+			expect(sourcesOf(await preview(await taken(bytes), false))).toMatchObject({
+				needs: [['8', EIGHT]],
+				repositories: [REPO]
+			});
+			// Here the open's series is the one it went to; the one the other part is here
+			// is no series the open wrote, and its repository is still the file's to name.
+			const id = await opened(bytes, OFF);
+			expect(repositoriesLeft(id, false)).toEqual({
+				what: 'repositories',
+				done: true,
+				names: [REPO]
+			});
+		}
+	);
+
+	it('with reveal off, what only series hidden here as a whole come from is named nowhere', async () => {
+		const FEED = 'https://far.made.up/feed';
+		const FAR = 'Faraway Stacks';
+		const keys = ['mihon:8:/x', `opds:${FEED}#one`, 'mihon:9:/y'];
+		const bytes = await saved(
+			other((db) => {
+				db.prepare(
+					`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://repo.made.up/eight', ?, 'f', 1)`
+				).run(REPO);
+				install(db, '8', EIGHT, 1);
+				install(db, '9', 'Ninefold');
+				db.prepare(
+					`INSERT INTO opds_servers (name, catalog, version, added_at) VALUES (?, ?, '1.2', 1)`
+				).run(FAR, FEED);
+				keys.forEach((k, i) =>
+					entry(db, series(db, { title: `Theirs ${i}`, origin_key: k }), 1, {
+						source_url: `/${i}/1`
+					})
+				);
+			})
+		);
+		// Here the first two are series of their own, hidden; the third shows.
+		install(getDb(), '9', 'Ninefold');
+		keys.forEach((k, i) =>
+			entry(
+				getDb(),
+				series(getDb(), { title: `Mine ${i}`, origin_key: k, hidden: i < 2 ? 1 : 0 }),
+				1,
+				{ source_url: `/${i}/1` }
+			)
+		);
+		const lists = (p: Awaited<ReturnType<typeof preview>>) => ({
+			needs: p.needs.map((n) => n.name),
+			repositories: p.repositories,
+			signIns: p.signIns.filter((s) => s.what === 'server').map((s) => s.name)
+		});
+
+		const p = await preview(await taken(bytes), false);
+		expect(p.series).toBe(1);
+		expect(lists(p)).toEqual({ needs: [], repositories: [], signIns: [] });
+		for (const word of [EIGHT, REPO, FAR, 'far.made.up'])
+			expect(JSON.stringify(p), word).not.toContain(word);
+		expect(lists(await preview(await taken(bytes), true))).toEqual({
+			needs: [EIGHT],
+			repositories: [REPO],
+			signIns: [FAR]
+		});
+
+		const id = await opened(bytes, OFF);
+		const off = JSON.stringify(told.fileResult(importRow(id)!, false));
+		for (const word of [REPO, FAR]) expect(off, word).not.toContain(word);
+		const on = told.fileResult(importRow(id)!, true).entry.left;
+		expect(on.find((r) => r.what === 'repositories')).toMatchObject({ names: [REPO] });
+		expect(on.find((r) => r.what === 'server')).toMatchObject({ name: FAR });
+	});
 
 	it('with reveal off, a hidden book’s server is named nowhere', async () => {
 		const FEED = 'https://far.made.up/feed';

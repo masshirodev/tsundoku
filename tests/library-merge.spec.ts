@@ -230,6 +230,28 @@ describe('a series', () => {
 		// Read in a chapter never listed here.
 		expect(at(read(7), unread(1))).toEqual(['moves', null, 'Ch. 7', 'Ch. 7']);
 	});
+	it('orders a chapter only the file has by its season here, and its own furthest by the file’s', () => {
+		const here = series({
+			marks: [
+				mark(1, { season: 1, label: 'S1 E1 here' }),
+				mark(1, { season: 2, label: 'S2 E1 here', home: 'mihon:1:/z', url: '/z/1', readAt: 3 })
+			]
+		});
+		// The file's season 2 is season 1 here, and its episode 3 nobody here has; its
+		// season 1 of another key, read to episode 5, stays 1.
+		const file = series({
+			marks: [
+				mark(3, { season: 2, label: 'S2 E3 there', url: '/ch/3', readAt: 4 }),
+				mark(5, { season: 1, label: 'S1 E5 there', home: 'mihon:1:/y', url: '/y/5', readAt: 4 })
+			]
+		});
+		const v = (seasons?: (number | null)[]) => {
+			const d = merged(file, here, { pairs: [null, null], seasons });
+			return [d.what, d.file, d.after];
+		};
+		expect(v([1, 1])).toEqual(['moves', 'S2 E3 there', 'S2 E1 here']);
+		expect(v()).toEqual(['moves', 'S2 E3 there', 'S2 E3 there']);
+	});
 	it('keeps its rating, takes one it has none of, and the file’s when ticked', () => {
 		expect([
 			ratingAfter(8, 6),

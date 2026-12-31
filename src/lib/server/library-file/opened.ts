@@ -9,10 +9,9 @@ import {
 	type FileSeries,
 	type FileSource,
 	type Holds,
-	type ToldPart,
 	type View
 } from '../../library-file/holds.ts';
-import { placeName, placeOf, serverOfFeed, type Place } from '../../library-file/places.ts';
+import { placeName, serverOfFeed, type Place } from '../../library-file/places.ts';
 import type { Refusal } from '../../library-file/refusal.ts';
 import type { Kind } from '../../library/kinds.ts';
 import { SERVICE_NAME } from '../../web/cloud/services.ts';
@@ -25,10 +24,10 @@ import { canSignIn } from '../tracking.ts';
 import { IN_LIBRARY_SQL, visibleWhere } from '../visibility.ts';
 import { placedSeries, standingOf, whatIsHere, type Here, type Standing } from './here.ts';
 import {
-	factsInFile,
 	factsOf,
 	matcher,
 	tallyOf,
+	toldOfFile,
 	type Match,
 	type Row as FactsRow,
 	type Tally
@@ -304,14 +303,16 @@ function linesOf(
 ): Line[] {
 	// Only browsed here: it comes into the library, as a new one does.
 	const m = t.match?.to.inLibrary ? t.match : null;
-	const one = (file: Facts, pairs?: (number | null)[]) => merged(file, m?.facts ?? null, { pairs });
+	// What is read after is told by the numbers here, where the write puts the file's chapters.
+	const one = (file: Facts, pairs?: (number | null)[], seasons?: (number | null)[]) =>
+		merged(file, m?.facts ?? null, { pairs, seasons });
 	const alone = (c: Chapter) =>
 		!unsaid(c) && (c.mark === null ? found!.goes(c.home) : found!.lands[c.mark]) === null;
 	const apart = t.match && !t.match.split ? s.chapters.filter(alone) : [];
 	if (!t.match || apart.length === 0) {
 		// Its other seasons are nobody's to speak of: what comes in is what is left.
 		const left = found && !found.split && !t.match ? s.chapters.filter((c) => !unsaid(c)) : [];
-		return [{ s, title: titleOf(s, left), tally, d: one(t.file, m?.pairs), m }];
+		return [{ s, title: titleOf(s, left), tally, d: one(t.file, m?.pairs, m?.seasons), m }];
 	}
 	const here = t.match.lands.flatMap((id, i) => (id === null ? [] : [i]));
 	const rest = t.match.lands.flatMap((id, i) => (id === null ? [i] : []));
@@ -325,7 +326,8 @@ function linesOf(
 			tally: stays,
 			d: one(
 				marks(here),
-				here.map((i) => match.pairs[i])
+				here.map((i) => match.pairs[i]),
+				here.map((i) => match.seasons[i])
 			),
 			m
 		},
@@ -347,32 +349,6 @@ function linesOf(
 	];
 }
 
-/**
- * What of a series' sources and place a viewer is told of: its own key's and its
- * parts' that go to no series hidden here (`told`, facts.ts). Asked of keys, not of
- * chapters, since a series or a season may have no chapter listed. Null when that
- * is all of them. `own`: whether its own key is one of them, whose source's name it
- * carries.
- */
-function toldPart(
-	s: FileSeries,
-	unsaid: (c: Pick<Chapter, 'mark' | 'home'>) => boolean
-): (ToldPart & { own: boolean }) | null {
-	// Each key once: a group's every book is one of its keys.
-	const keys = [...new Set([s.key, ...s.partKeys])].flatMap((k) => (k === null ? [] : [k]));
-	const kept = keys.filter((home) => !unsaid({ mark: null, home }));
-	if (kept.length === keys.length) return null;
-	const ids = kept.flatMap((k) => {
-		const p = placeOf([k]);
-		return p.at === 'source' ? [p.id] : [];
-	});
-	return {
-		sources: [...new Set(ids)],
-		place: placeOf(kept),
-		own: s.key === null || kept.includes(s.key)
-	};
-}
-
 /** One season of a show comes in under that season's name, where the file has it (swap.ts). */
 function titleOf(s: FileSeries, chapters: Chapter[]): string {
 	const seasons = new Set(chapters.map((c) => c.home));
@@ -387,26 +363,14 @@ export function filePreview(
 	db: Database.Database = getDb()
 ): FilePreview {
 	const rows = factsOf(db, 'main', goesIn(reveal ? 'all' : 'shown'));
-	const { match, told } = matcher(rows, reveal);
 	const lines = new Map<FileSeries, Line[]>();
 	const whole = new Map<FileSeries, Tally>();
 	/** Series here the file has something of, and their chapters it has as read. */
 	const matched = new Set<number>();
 	const readThere = new Set<number>();
-	/** Shown by the file and hidden here: this viewer is told of it nowhere. */
-	const besides = new Set<FileSeries>();
-	/** With a part hidden here: this viewer is told of the rest. */
-	const parts = new Map<FileSeries, ToldPart & { own: boolean }>();
-	for (const s of holds.series) {
-		const all = factsInFile(s);
-		const found = match(all);
-		const t = told(all, found, s.chapters);
-		if (!t) {
-			if (!s.hidden) besides.add(s);
-			continue;
-		}
-		const part = toldPart(s, t.unsaid);
-		if (part) parts.set(s, part);
+	/** `besides`: shown by the file and hidden here; `parts`: with a part hidden here. */
+	const { each, besides, parts } = toldOfFile(holds.series, matcher(rows, reveal));
+	for (const [s, { found, t }] of each) {
 		const tally = tallyOf(s, t.unsaid);
 		whole.set(s, tally);
 		lines.set(s, linesOf(s, t, found, tally, t.unsaid));

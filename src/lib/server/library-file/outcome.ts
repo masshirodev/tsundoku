@@ -20,7 +20,10 @@ export type FileOutcome = {
 	/** When the copy for UNDO was taken, and what it weighs. */
 	copiedAt?: number;
 	copyBytes?: number;
-	/** What the file needs of this install, as a file saved with reveal off would, and with it on. */
+	/**
+	 * What the file needs of this install: `shown`, what the preview told a viewer here
+	 * with reveal off as the open began (`toldOfFile`, facts.ts); `all`, everything.
+	 */
 	needs?: { shown: Needs; all: Needs };
 	/** Settings taken from it. */
 	settings?: number;
