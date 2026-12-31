@@ -126,8 +126,9 @@ cases share is `web/tests/cloud-helpers.ts`. Its `width` and `height` read the
 layout box (`offsetWidth`, `offsetHeight`), not the bounding box: a screen
 arriving slides in sideways, and a bounding box read mid-slide is mapped through
 the moving translate in floats, so a 52px cell read 51.999996 and a 56px one
-56.00003. The layout box is whole pixels, which no transform moves, so a size
-there is asserted to the pixel and no finer (a row laid out 67.78px tall reads
+56.00003. Every box they measure is in flow, and its layout box is whole
+pixels, which no transform moves, so a size there is asserted to the pixel and
+no finer (a row laid out 67.78px tall reads
 68). The OneDrive phone case waits for the screen to be still before it checks
 for sideways scrolling, which the slide does move.
 `context.route` reaches the server worker's own requests in Chromium and
@@ -824,11 +825,14 @@ slides the next screen 40px in and sheets rise ([`MOTION.md`](MOTION.md)), so a
 `tests/fixtures.ts` waits for the screen's animations; a sheet waits on its own
 (`el.getAnimations()`, as `tv-screens.e2e.ts` does). What the screen does not
 hold, the save band's stack among it, waits on every finite animation in the
-document (`animationsDone(page)`). A size alone need not wait: an element's
-`offsetWidth` and `offsetHeight` are its layout box, which no transform moves,
-in whole pixels (the web suite's cloud cases read them so, and a box laid out at
-a fraction reads a whole number); a position, an overflow, or anything read off
-`boundingBox()` still waits.
+document (`animationsDone(page)`). The size of an element in flow need not
+wait: its `offsetWidth` and `offsetHeight` are its layout box, which neither its
+own transform nor a sliding ancestor changes, in whole pixels (the web suite's
+cloud cases read them so, and a box laid out at a fraction reads a whole number).
+An element with `position: fixed` inside the arriving screen (a sheet, a scrim,
+a fixed bar) is laid out against the screen while it slides, since a translate
+makes the screen its containing block (`motion.css`), so its size waits for rest
+as a position, an overflow or a `boundingBox()` does.
 
 **Read the focused thing's words through one helper.** A spec that walks a
 screen by the pad and asks where focus went reads it with `focusedControl(page)`
