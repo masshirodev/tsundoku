@@ -250,7 +250,12 @@ measured**: this machine had no engine to run.
   source no installed extension has, an engine not answering or a source
   taking longer than the call's time), and its own name for anything else (a
   `SyntaxError` for an answer that is not JSON). The same holds when the
-  engine dropped a token for room (it keeps 4,096) without a restart.
+  engine dropped a token for room (it keeps 4,096) without a restart. That 404
+  can also be a token the engine still holds whose poster it could not
+  fetch (tsundoku-engine at `7933d34`, read in the code, not run;
+  [`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "API reference"): the pass
+  can't tell it from a forgotten one and asks all the same ("What it costs",
+  below).
   - **Once a pass.** An address that answers 404 again is a failure, as any
     other; a new one is kept, since the old one is dead for certain, and the
     week starts. Nothing loops: the next ask is the next pass's.
@@ -304,6 +309,20 @@ measured**: this machine had no engine to run.
     failing is asked at most four times in about 71 minutes
     ("Right after ADD"), then the week starts, and a try that makes the cover
     ends the tries.
+  - **A poster host that refuses the engine** costs the same, though nothing
+    was forgotten. The engine answers 404 for a poster it holds but could not
+    fetch, as for a token it forgot, so each due try spends one details call
+    in the extension's one-at-a-time lane: four in ADD's tries (the first and
+    the three of `NEW_COVER_RETRIES_MS`), then one per weekly pass. Each gets
+    the same live token back and logs that the engine forgot its picture and
+    its source gave it again, then fails as before: nothing is drawn wrong,
+    and the cost is engine calls and a log that misleads. At `7933d34` the
+    engine also marks a poster's original address failed for as long as it
+    runs, and the ask that hands the same token back keeps the mark
+    (`originalFailed`), so one failed fetch of it, even a passing one, makes
+    that token answer 404 until a resolver finds another address, the engine
+    drops the token for room, or it restarts. Read in the code, not run; it
+    holds until the engine answers such a poster with a status of its own.
   - **The COVER chooser's source option** reads the stored address and never
     asks again (a site is never asked while a screen waits): on a dead token it
     shows nothing until a pass has asked the source again.

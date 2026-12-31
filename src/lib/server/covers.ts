@@ -524,7 +524,9 @@ function deadline(ms: number): { signal: AbortSignal; clear: () => void } {
  * The site's cover, at the series' `cover_url`. `forgotten`: the last read was
  * the engine answering 404 for one of its own /image/ addresses, a token it
  * forgot when it restarted, which only asking the series' source renews
- * (`askedAgain`, read by the pass alone).
+ * (`askedAgain`, read by the pass alone). At tsundoku-engine `7933d34` that
+ * 404 is also a token it still holds whose poster it could not fetch, which
+ * the ask can't revive (doc/COVERS.md, "What it costs").
  */
 function remoteSource(s: SeriesRow): (Source & { forgotten: () => boolean }) | null {
 	if (!/^https?:\/\//.test(s.cover_url)) return null;
@@ -591,9 +593,10 @@ function remoteSource(s: SeriesRow): (Source & { forgotten: () => boolean }) | n
 					signal: wait.signal
 				});
 				if (!res.ok) {
-					// The engine's 404 is a token it forgot (a restart): asking the same
-					// address again can't help, but the pass may ask the source to renew it.
-					// A site's own /image/ path is the site's, and so is its 404.
+					// The engine's 404 is a token it forgot (a restart), or at `7933d34` a
+					// poster it could not fetch, which nothing here tells apart: asking the
+					// same address again can't help, but the pass may ask the source to
+					// renew it. A site's own /image/ path is the site's, and so is its 404.
 					forgotten = res.status === 404 && engineImageToken(url) !== null;
 					said(`answered ${res.status}`);
 					await res.body?.cancel().catch(() => undefined);
