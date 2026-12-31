@@ -350,7 +350,8 @@ export type ToldPart = { sources: readonly string[]; place: Place };
  * because the ones they are here are hidden (doc/LIBRARY-FILE.md, "Hidden, four
  * ways"). They are left out of everything counted from the file's series.
  * `parts`: series with a part hidden here, as they are told. A source or a place
- * only such a part is from is named nowhere.
+ * only such a part or such a series is from is named nowhere, nor the extension
+ * and the repository of that source.
  */
 export function viewOf(
 	h: Holds,
@@ -381,13 +382,17 @@ export function viewOf(
 		}
 	const shelves = h.shelves.filter((name) => on.get(noCase(name)) !== false);
 
-	/** A source a part hidden here is from, and no series this viewer is told of. */
-	const partOnly = (id: string) =>
-		[...parts].some(([s, p]) => s.sources.includes(id) && !p.sources.includes(id)) &&
+	/**
+	 * A source only what is hidden here is from: a part hidden here, or a series
+	 * hidden here as a whole, and no series this viewer is told of.
+	 */
+	const hiddenHereOnly = (id: string) =>
+		([...parts].some(([s, p]) => s.sources.includes(id) && !p.sources.includes(id)) ||
+			[...besides].some((s) => s.sources.includes(id))) &&
 		!series.some((s) => told(s).sources.includes(id));
 	const shown = (id: string, installed: boolean) => {
 		if (reveal) return true;
-		if (partOnly(id)) return false;
+		if (hiddenHereOnly(id)) return false;
 		const u = h.uses.get(id) ?? { series: 0, hidden: 0 };
 		if (h.sources.some((s) => s.id === id && s.hiddenSource) || mostlyHidden(u)) return false;
 		return installed || u.series > u.hidden;

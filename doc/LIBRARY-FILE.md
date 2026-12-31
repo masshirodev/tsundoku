@@ -451,7 +451,8 @@ what the library file's own half does: `kept.ts`, `open.ts`, `swap.ts`,
 - **With reveal off it is the preview of the file reveal off would have saved**
   (`viewOf`): not only the hidden series go, but each shelf, source, extension,
   repository, server and cloud that is there only for one, by the writer's rule. So
-  do the source and the place of a part hidden here ("Hidden, four ways").
+  do the source and the place of a part hidden here, and of a series hidden here as a
+  whole, with that source's extension and repository ("Hidden, four ways").
 - **SERIES HIDDEN IN THE FILE COME IN HIDDEN** is on every preview, whatever the file
   holds.
 - **The room** is a guess from the counts (`roomToOpen`), with the copy for UNDO. A
@@ -605,6 +606,10 @@ reading, and is not downloaded.
 | hidden      | shown  | not counted; stays shown                                                                   |
 | hidden      | hidden | not counted                                                                                |
 
+With reveal off, a series shown in the file and hidden here names nothing it is from either: a source only
+such series are from is in neither SOURCES IT NEEDS nor REPOSITORIES, nor is its extension, its
+repository or a server or cloud only they are at (`viewOf`, `holds.ts`).
+
 TAKE THE FILE'S reaches only the series the preview counted: a rating nobody was shown is
 never changed. Mihon's preview counts a series hidden here as new (`previewBackup`); this one
 does not.
@@ -667,7 +672,7 @@ is not there.
 **What it keeps for reveal off is what the preview with reveal off named**, worked out
 when OPEN is pressed from the library as it stood then, by the one function the preview
 asks too (`toldOfFile`, `facts.ts`), whatever reveal the open itself was done with. So the
-repositories row names no repository that only a part hidden here came from, and the shelves
+repositories row names no repository that only a series or a part hidden here came from, and the shelves
 UNDO counts leave out one that only a series hidden here is on. It is kept as it was then: a
 series hidden after the open still has its repository named, and whether the row is done is
 still asked each time. A row written before this rule keeps the list it

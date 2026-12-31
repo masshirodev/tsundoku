@@ -1890,6 +1890,62 @@ describe('a series here with a part hidden', () => {
 		}
 	);
 
+	it('with reveal off, what only series hidden here as a whole come from is named nowhere', async () => {
+		const FEED = 'https://far.made.up/feed';
+		const FAR = 'Faraway Stacks';
+		const keys = ['mihon:8:/x', `opds:${FEED}#one`, 'mihon:9:/y'];
+		const bytes = await saved(
+			other((db) => {
+				db.prepare(
+					`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://repo.made.up/eight', ?, 'f', 1)`
+				).run(REPO);
+				install(db, '8', EIGHT, 1);
+				install(db, '9', 'Ninefold');
+				db.prepare(
+					`INSERT INTO opds_servers (name, catalog, version, added_at) VALUES (?, ?, '1.2', 1)`
+				).run(FAR, FEED);
+				keys.forEach((k, i) =>
+					entry(db, series(db, { title: `Theirs ${i}`, origin_key: k }), 1, {
+						source_url: `/${i}/1`
+					})
+				);
+			})
+		);
+		// Here the first two are series of their own, hidden; the third shows.
+		install(getDb(), '9', 'Ninefold');
+		keys.forEach((k, i) =>
+			entry(
+				getDb(),
+				series(getDb(), { title: `Mine ${i}`, origin_key: k, hidden: i < 2 ? 1 : 0 }),
+				1,
+				{ source_url: `/${i}/1` }
+			)
+		);
+		const lists = (p: Awaited<ReturnType<typeof preview>>) => ({
+			needs: p.needs.map((n) => n.name),
+			repositories: p.repositories,
+			signIns: p.signIns.filter((s) => s.what === 'server').map((s) => s.name)
+		});
+
+		const p = await preview(await taken(bytes), false);
+		expect(p.series).toBe(1);
+		expect(lists(p)).toEqual({ needs: [], repositories: [], signIns: [] });
+		for (const word of [EIGHT, REPO, FAR, 'far.made.up'])
+			expect(JSON.stringify(p), word).not.toContain(word);
+		expect(lists(await preview(await taken(bytes), true))).toEqual({
+			needs: [EIGHT],
+			repositories: [REPO],
+			signIns: [FAR]
+		});
+
+		const id = await opened(bytes, OFF);
+		const off = JSON.stringify(told.fileResult(importRow(id)!, false));
+		for (const word of [REPO, FAR]) expect(off, word).not.toContain(word);
+		const on = told.fileResult(importRow(id)!, true).entry.left;
+		expect(on.find((r) => r.what === 'repositories')).toMatchObject({ names: [REPO] });
+		expect(on.find((r) => r.what === 'server')).toMatchObject({ name: FAR });
+	});
+
 	it('with reveal off, a hidden book’s server is named nowhere', async () => {
 		const FEED = 'https://far.made.up/feed';
 		const FAR = 'Faraway Stacks';
