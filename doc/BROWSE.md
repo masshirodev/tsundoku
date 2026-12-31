@@ -1858,10 +1858,16 @@ are found by those words and a locator matches by substring.
   package (a plugin's own id included); the band and its UNDO putting a mixed
   selection back mixed; a ticked row removed elsewhere counted as not changed;
   HIDE leaving the list and UNDO bringing the row back; UPDATE narrowed to the
-  selection with BACK TO as its UNDO; and REMOVE's sheet, an OBSOLETE row
-  staying installed, and no UNDO. `tests/extensions-select-db.spec.ts` holds
+  selection with BACK TO as its UNDO; REMOVE's sheet, an OBSOLETE row
+  staying installed, and no UNDO; and the band's ✕ taking every parameter its
+  press wrote, from each band's own address and after a real press, while
+  SELECT and its ticks stay. `tests/extensions-select-db.spec.ts` holds
   the transaction, the facts, the language BROWSE does not list, a plugin's
-  one id, the refusal whole, and REMOVE's obsolete rule. The frame is
+  one id, the refusal whole, and REMOVE's obsolete rule; the real presses'
+  redirects read against `BAND_PARAMS` (every name they write is in it, and
+  every name in it is written by one), `bandQuery`'s keys typed by it; and the
+  facts' round trip, a malformed part dropped with its neighbours kept, and
+  no more than `FACTS_MAX` parts read. The frame is
   `tests/browse-extensions-select-frame.e2e.ts`, the tablet's selecting state.
   The browse world's seeded packages have no repository listing, so they are
   all NEEDS A HAND: the frame asserts the tab row, one section label and its

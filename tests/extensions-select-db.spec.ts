@@ -1233,8 +1233,12 @@ describe('the band’s parameters are said once', () => {
 	});
 
 	it('bandQuery takes no name the band’s ✕ does not clear', () => {
+		// The type checker is what this line pins: `nope` is not in BAND_PARAMS,
+		// so ✕ would leave it behind, and `yarn run check` fails both on the call
+		// without the directive and on the directive once it is unused. What
+		// bandQuery writes at run time for such a name is not the claim.
 		// @ts-expect-error `nope` is not in BAND_PARAMS, so ✕ would leave it behind
-		expect(band.bandQuery('flags', { nope: '1' })).toBe('band=flags&nope=1');
+		band.bandQuery('flags', { nope: '1' });
 		// An absent key writes nothing, never `of=undefined`.
 		expect(band.bandQuery('flags', { of: undefined, chg: 2 })).toBe('band=flags&chg=2');
 	});

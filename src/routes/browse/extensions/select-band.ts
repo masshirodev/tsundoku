@@ -5,7 +5,8 @@
  * reads too). The band (`SelectBand.svelte`) and the server
  * (`select.server.ts`, `+page.server.ts`) both import it, so it imports nothing
  * from `$lib/server/` or any `*.server.ts`, not even a type: SvelteKit refuses
- * a server-only module that client code reaches, and only when it builds.
+ * a server-only module that client code reaches, in the dev server and the
+ * build; svelte-check and Vitest do not, so neither would catch one.
  */
 
 import { PACKAGE_ID } from '$lib/browse/package-id';
