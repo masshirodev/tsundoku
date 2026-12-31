@@ -515,23 +515,30 @@ TypeScript. Each part is checked against the real thing in
     by WebCodecs (`anime/pictures.ts` `drawnFrame`); a stream's frame is never
     taken there ([`ANIME.md`](ANIME.md), "Episode pictures").
   - **a page's copy** for HIGHLIGHT on a page (`highlights/pages.ts`,
-    `pageCopy`): `rotate().png()`, then for a spread each page's upright size
-    by `rotate().metadata()` (the picture it decoded is the one drawn next), a
+    `pageCopy`): each page's upright size first, by `rotate().metadata()`
+    (its `autoOrient`; the picture it decoded is the one drawn next), one
+    page and a spread alike. A page within WebP's 16383 px is drawn by
+    `rotate().png()` and then `webp()`; a spread's pages are drawn so, a
     picture made with `sharp({ create })`, the pages drawn over it by
     `composite()`, and `resize({ fit: 'inside' })` to WebP's 16383 px before
     `webp()`. `toBuffer({ resolveWithObject: true })` answers `{ data, info }`,
     its `format` the one the browser really encoded: a canvas hands back PNG
-    for a WebP past 16383 px. A spread wider than WebP allows is fitted page by
-    page first, each drawn straight at its share by `resize()` with both sides
-    and `fit: 'fill'`, and only then composited, so no canvas is larger than the
-    copy and one past the browser's canvas is kept (the limits measured:
+    for a WebP past 16383 px. A page longer than WebP allows is drawn straight
+    at its fitted size by `resize()` with both sides and `fit: 'fill'`, then
+    `webp()`; a spread wider than WebP allows is fitted page by page first,
+    each drawn straight at its share the same way, and only then composited.
+    So neither one page nor a spread draws a canvas larger than the copy, and
+    one past the browser's canvas is kept (the limits measured:
     Chromium drew 16384 × 16384 and refused 20000 × 20000 at `convertToBlob`;
     Firefox drew 20000 × 20000 and refused 20000 × 30000; the fitted spread is
     at most 16383 × 16383, under both). Each page is still decoded whole by
     `createImageBitmap`: whether a browser decodes one page past its canvas's
     limit (two pages of 10000 × 30000, 300 million pixels each) was not
     measured. `tests/web-edition.spec.ts` holds it on a canvas stood in for,
-    with a limit scaled down.
+    with a limit scaled down, and a page stored on its side (EXIF's
+    orientation 6) on the stand-in and on real sharp, where `metadata()`'s
+    `width` and `height` are the stored size and only `autoOrient` is the
+    upright one.
   - **`trim({ threshold })`**, a page's plain border for CROP BORDERS
     (`pages/crops.ts`), by `trimBox`: sharp 0.34's rule, the top-left pixel as
     the background, each channel smoothed by a 3 × 3 median first (the edges

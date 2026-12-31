@@ -825,32 +825,33 @@ describe('a page’s copy and its border, on a canvas stood in for', () => {
 		expect(encoded.at(-1)).toBe('image/webp->webp');
 	});
 
+	/** pages.ts itself, on the stand-in: its chains as they are, not as a case re-types them. */
+	async function pageCopyInATab() {
+		vi.doMock('sharp', () => ({ default: webSharp }));
+		vi.resetModules();
+		return (await import('$lib/server/highlights/pages')).pageCopy;
+	}
+	const page = (width: number, height: number, background: string) =>
+		realSharp({ create: { width, height, channels: 3, background } })
+			.png()
+			.toBuffer();
+	/** The colour at (x, y) of a copy, as real sharp reads it. */
+	async function colourAt(webp: Buffer, x: number, y: number) {
+		const { data, info } = await realSharp(webp)
+			.removeAlpha()
+			.raw()
+			.toBuffer({ resolveWithObject: true });
+		const at = (y * info.width + x) * 3;
+		return [...data.subarray(at, at + 3)];
+	}
+	const red = (c: number[]) => c[0] > 150 && c[2] < 100;
+	const blue = (c: number[]) => c[2] > 150 && c[0] < 100;
+
 	describe('a spread wider than WebP allows, past the canvas the browser draws', () => {
-		/** pages.ts itself, on the stand-in: its chains as they are, not as a case re-types them. */
-		async function pageCopyInATab() {
-			vi.doMock('sharp', () => ({ default: webSharp }));
-			vi.resetModules();
-			return (await import('$lib/server/highlights/pages')).pageCopy;
-		}
 		afterEach(() => {
 			vi.doUnmock('sharp');
 			vi.resetModules();
 		});
-		const page = (width: number, height: number, background: string) =>
-			realSharp({ create: { width, height, channels: 3, background } })
-				.png()
-				.toBuffer();
-		/** The colour at (x, y) of a copy, as real sharp reads it. */
-		async function colourAt(webp: Buffer, x: number, y: number) {
-			const { data, info } = await realSharp(webp)
-				.removeAlpha()
-				.raw()
-				.toBuffer({ resolveWithObject: true });
-			const at = (y * info.width + x) * 3;
-			return [...data.subarray(at, at + 3)];
-		}
-		const red = (c: number[]) => c[0] > 150 && c[2] < 100;
-		const blue = (c: number[]) => c[2] > 150 && c[0] < 100;
 		// 18000 x 20 drawn whole is past it; each page, and the spread fitted to 16383 x 18, are not.
 		const CAP = 16384 * 20;
 
@@ -901,6 +902,89 @@ describe('a page’s copy and its border, on a canvas stood in for', () => {
 			expect(made).toEqual(expect.arrayContaining(['400x20', '200x10', '400x20', '800x20']));
 			expect(red(await colourAt(copy.webp, 390, 10))).toBe(true);
 			expect(blue(await colourAt(copy.webp, 410, 10))).toBe(true);
+		});
+	});
+
+	describe('one page longer than WebP allows, past the canvas the browser draws', () => {
+		afterEach(() => {
+			vi.doUnmock('sharp');
+			vi.resetModules();
+		});
+		/** A page of [width] x [height], its top half [top] and its bottom half [bottom]. */
+		const twoTone = (width: number, height: number, top: string, bottom: string) =>
+			realSharp({ create: { width, height, channels: 3, background: top } })
+				.composite([
+					{
+						input: { create: { width, height: height / 2, channels: 3, background: bottom } },
+						left: 0,
+						top: height / 2
+					}
+				])
+				.png()
+				.toBuffer();
+		// 20 x 20000 drawn whole is past it; the copy, fitted to 16 x 16383, is not.
+		const CAP = 16384 * 20;
+
+		it('is drawn straight at its fitted size, so it is kept', async () => {
+			const { made, encoded } = canvasBrowser({ cap: CAP });
+			const pageCopy = await pageCopyInATab();
+			const copy = await pageCopy([await twoTone(20, 20000, '#dc1414', '#1414dc')], false);
+			expect([copy.width, copy.height]).toEqual([Math.round((20 * 16383) / 20000), 16383]);
+			expect((await realSharp(copy.webp).metadata()).format).toBe('webp');
+			expect(encoded).toEqual(['image/webp->webp']);
+			// No canvas larger than the copy: the page is never drawn whole.
+			expect(made).toEqual(['16x16383']);
+			expect(red(await colourAt(copy.webp, 8, 100))).toBe(true);
+			expect(blue(await colourAt(copy.webp, 8, 16283))).toBe(true);
+		});
+
+		it('stored on its side, is fitted by its upright size, on the stand-in as on real sharp', async () => {
+			// Stored 20000 x 20, its left half red; EXIF's orientation 6 turns it upright.
+			const stored = await realSharp({
+				create: { width: 20000, height: 20, channels: 3, background: '#dc1414' }
+			})
+				.composite([
+					{
+						input: { create: { width: 10000, height: 20, channels: 3, background: '#1414dc' } },
+						left: 10000,
+						top: 0
+					}
+				])
+				.jpeg()
+				.withMetadata({ orientation: 6 })
+				.toBuffer();
+			// Where real sharp's own turn puts each half: the upright page's top and bottom.
+			const up = await realSharp(stored).rotate().png().toBuffer();
+			expect(await realSharp(up).metadata()).toMatchObject({ width: 20, height: 20000 });
+			const [top, bottom] = [await colourAt(up, 10, 100), await colourAt(up, 10, 19900)];
+			expect([red(top), blue(top), red(bottom), blue(bottom)].filter(Boolean)).toHaveLength(2);
+			expect(red(top)).not.toBe(red(bottom));
+			const { made } = canvasBrowser({ cap: CAP });
+			const inATab = await (await pageCopyInATab())([stored], false);
+			expect(made).toEqual(['16x16383']);
+			vi.doUnmock('sharp');
+			vi.resetModules();
+			const onAComputer = await (
+				await import('$lib/server/highlights/pages')
+			).pageCopy([stored], false);
+			for (const copy of [inATab, onAComputer]) {
+				expect([copy.width, copy.height]).toEqual([16, 16383]);
+				expect(red(await colourAt(copy.webp, 8, 100))).toBe(red(top));
+				expect(red(await colourAt(copy.webp, 8, 16283))).toBe(red(bottom));
+			}
+		});
+
+		it('within WebP’s limit, is drawn upright at its size as before, then made WebP', async () => {
+			const { made, encoded } = canvasBrowser({ cap: CAP });
+			const pageCopy = await pageCopyInATab();
+			const sideways = await realSharp(await drawnPage(5, 60, 90))
+				.jpeg()
+				.withMetadata({ orientation: 6 })
+				.toBuffer();
+			const copy = await pageCopy([sideways], false);
+			expect([copy.width, copy.height]).toEqual([90, 60]);
+			expect(made).toEqual(['90x60', '90x60']);
+			expect(encoded).toEqual(['image/png->png', 'image/webp->webp']);
 		});
 	});
 

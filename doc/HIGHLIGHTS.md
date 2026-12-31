@@ -229,9 +229,10 @@ off.
 **In a tab and on THIS PHONE** the server is in the browser, so a press with no
 network goes straight to it ([`OFFLINE.md`](OFFLINE.md), "Two questions"): a
 passage is kept at once. A page is kept too: its copy is made in the browser by
-the `sharp` stand-in (`web/sharp.js`). A spread wider than WebP allows is fitted
-page by page before it is composited, so no canvas larger than the copy is
-drawn and a spread past the browser's canvas is kept; each page is still
+the `sharp` stand-in (`web/sharp.js`). A page longer than WebP allows is drawn
+straight at its fitted size, and a spread wider than WebP allows is fitted page
+by page before it is composited, so no canvas larger than the copy is drawn and
+a page or a spread past the browser's canvas is kept; each page is still
 decoded whole, and whether a browser decodes a single page past its canvas's
 limit was not measured ([`WEB-EDITION.md`](WEB-EDITION.md), "The stand-ins"). The lines
 here that name the workstation say this browser or this device there

@@ -121,7 +121,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 			pausedAt: q.running ? null : pausedAt(),
 			queued: v.queued,
 			/** Why everything listed waits, if it does; said only of what the viewer sees. */
-			waits: v.queued === 0 || hasDisk(on) ? null : waits(phone),
+			waits: v.queued === 0 || hasDisk(on) ? null : waits(phone, reveal),
 			downloading: v.downloading && {
 				chapterId: v.downloading.chapterId,
 				title: v.downloading.series?.title ?? v.downloading.mangaTitle,
@@ -176,20 +176,25 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
  * row's NO ROOM · WAITS FOR says it instead (doc/DOWNLOADS.md, "A full device
  * waits").
  *
- * On THIS PHONE a novel is this server's to download, into the browser's
- * storage, so it can wait for room the app knows nothing of. The app's own
- * reason wins; otherwise that wait is said as a tab says it, but only while the
- * app's queue stands still too (downloads-watch.ts' `roomSaid`, which tells why),
- * so NO ROOM LEFT never stands over the app's live download. downloads-watch.ts'
- * `besides` tells a screen when either moves.
+ * In a tab, and on THIS PHONE where a novel is this server's to download into
+ * the browser's storage and can wait for room the app knows nothing of, the
+ * want of room is said only while the queue stands still as [reveal] lets the
+ * viewer see it: no lane without a mark has a row of theirs queued, and no row
+ * of theirs is DOWNLOADING (downloads-watch.ts' `roomSaid`, which tells why),
+ * so NO ROOM LEFT never stands over a live download in either. The mark, and
+ * the lanes it holds, are the device's, whoever's series carries it. A tab's
+ * network, or the app's network or PAUSE, holds the whole queue, and then the
+ * want of room is said whatever the rows say. The app's own reason wins over
+ * it. downloads-watch.ts' `besides` tells a screen when either moves.
  */
 function waits(
-	phone: ReturnType<typeof phoneQueue>
+	phone: ReturnType<typeof phoneQueue>,
+	reveal: boolean
 ): { why: 'full' | 'limit' | 'wifi'; limit: number } | null {
 	const why = phone?.waiting;
 	if (phone && (why === 'full' || why === 'limit' || why === 'wifi'))
 		return { why, limit: phone.limit };
-	return roomSaid(phone) ? { why: 'full', limit: 0 } : null;
+	return roomSaid(phone, reveal) ? { why: 'full', limit: 0 } : null;
 }
 
 /**
