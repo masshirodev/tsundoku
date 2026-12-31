@@ -9,10 +9,10 @@ same Linux bundle, installed with `ops/workstation/install-release.sh`
 ## Making one
 
 ```sh
+yarn run release --fetch-only         # every pinned archive still downloads and matches
 git push origin main                  # the commit to ship, on origin first
 git tag release/2026.10.29            # the commit to ship
 git push origin release/2026.10.29    # the tag too: git push never sends one by itself
-yarn run release --fetch-only         # every pinned archive still downloads and matches
 yarn run release 2026.10.29           # both platforms, from that tag
 ops/release/android-apk.sh 2026.10.29 # both apps, from that tag, with the keystore
 ops/release/smoke.sh 2026.10.29       # every bundle, where tsundoku has never been
@@ -27,7 +27,12 @@ one. Versions are dates, `YYYY.MM.DD[.N]`, and tags are `release/<version>`,
 never `v*`.
 
 `yarn run release --fetch-only` builds nothing: it downloads every pinned
-archive and checks its SHA-256 ("Pinned", below). It comes before the build
+archive and checks its SHA-256 ("Pinned", below). It runs first, on the
+commit to ship, from a clean tree, **before that commit is pushed and
+tagged**: a build reads the working tree's `ops/release/versions.json`, not
+the tag's, and a version whose build or smoke test fails keeps its tag
+(below), so a dead pin found after the tag would either burn the version or
+ship pins the tag does not hold. It also has to come before the build
 because a build fetches the pins only inside its platform loop, after the
 app's and the engine's builds, so a pin whose host has deleted it would fail
 the release late.
@@ -248,8 +253,12 @@ for a check of every pin.
 
 `--pins <file>` points it at another pins file, of the same shape as
 `versions.json`; it is how `tests/release-pins.spec.ts` runs the script
-against archives its own server on 127.0.0.1 serves. It is a flag, never an
-environment variable, and it is read only beside `--fetch-only`: a build given
+against archives its own server on 127.0.0.1 serves. A relative path is read
+from the folder the command was typed in, which yarn leaves in `INIT_CWD`
+(`yarn run` starts the script in the repository's root), or from the current
+folder when nothing set `INIT_CWD`; the first line printed names the file
+read, as a whole path. It is a flag, never an environment variable, and it
+is read only beside `--fetch-only`: a build given
 `--pins` exits 2 before it starts, so no pins file but `versions.json` can
 reach a bundle.
 

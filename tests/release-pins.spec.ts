@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -207,11 +207,12 @@ type Ran = { code: number | null; lines: string[]; all: string };
 /**
  * Node in a child, asynchronously: the server answers on this process's own
  * event loop, which a synchronous spawn would block until undici gave up.
+ * `env` is laid over `childEnv()`; a variable set to undefined is left out.
  */
-async function node(argv: string[], limit = 20_000): Promise<Ran> {
+async function node(argv: string[], limit = 20_000, env: NodeJS.ProcessEnv = {}): Promise<Ran> {
 	const child = spawn(process.execPath, argv, {
 		cwd: root,
-		env: childEnv(),
+		env: { ...childEnv(), ...env },
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 	let stdout = '';
@@ -492,6 +493,37 @@ describe('yarn run release --fetch-only', () => {
 		expect(ran.all).toContain('--pins');
 		expect(standIns()).toBe('');
 		expect(leftUnder(releaseDir)).toEqual([]);
+	}, 30_000);
+
+	// `yarn run` starts the script in the package root; the folder the command was
+	// typed in is INIT_CWD. Vitest's own environment carries one when yarn or npx
+	// started it, so each case sets it or leaves it out.
+	const SCRIPT = ['--experimental-strip-types', 'ops/release/release.ts'];
+
+	it('reads a relative --pins from the folder it was typed in, yarn’s INIT_CWD', async () => {
+		const file = writePins(pinsOf());
+		const ran = await node([...SCRIPT, '--fetch-only', '--pins', basename(file)], 20_000, {
+			INIT_CWD: world
+		});
+		expect(ran.code, ran.all).toBe(0);
+		expect(ran.lines[0]).toBe(
+			`Every pinned archive in ${file}, downloaded from its host and checked:`
+		);
+		expect(ran.all).toMatch(/8 pinned archives: 8 matched\./);
+		expect(fenced).toEqual([]);
+	}, 30_000);
+
+	it('reads a relative --pins from the current folder when nothing set INIT_CWD', async () => {
+		const file = writePins(pinsOf());
+		const ran = await node([...SCRIPT, '--fetch-only', '--pins', relative(root, file)], 20_000, {
+			INIT_CWD: undefined
+		});
+		expect(ran.code, ran.all).toBe(0);
+		expect(ran.lines[0]).toBe(
+			`Every pinned archive in ${file}, downloaded from its host and checked:`
+		);
+		expect(ran.all).toMatch(/8 pinned archives: 8 matched\./);
+		expect(fenced).toEqual([]);
 	}, 30_000);
 
 	it('reads ops/release/versions.json without --pins, and asks only its hosts, through the fence', async () => {
