@@ -19,7 +19,7 @@
 	import ShelfPicker from '../ShelfPicker.svelte';
 	import NewShelfSheet from '../NewShelfSheet.svelte';
 	import type { AddedBand } from './added.server';
-	import { ADDED_DISMISS } from './added-band';
+	import { ADDED_DISMISS, addedPost } from './added-band';
 	import { m } from '$lib/paraglide/messages';
 	import { upper } from '$lib/i18n/format';
 
@@ -115,11 +115,18 @@
 	const naming = $derived(!!shelve && page.url.searchParams.get('new') === 'shelf');
 	/** A chip's post: without script the answer is a load of this URL, so it carries the band (as UNDO's does). */
 	const shelveSubmit = $derived(
-		`${shelve}&added=hidden&series=${band.seriesId}&preview=${encodeURIComponent(band.preview)}` +
-			(band.queued ? `&queued=${encodeURIComponent(band.queued)}` : '') +
-			(band.claim ? `&claim=${encodeURIComponent(band.claim)}` : '') +
-			(from ? `&from=${encodeURIComponent(from)}` : '') +
-			(catalog ? `&catalog=${encodeURIComponent(catalog)}` : '')
+		addedPost(
+			shelve,
+			{
+				added: 'hidden',
+				series: String(band.seriesId),
+				preview: band.preview,
+				queued: band.queued || undefined,
+				claim: band.claim || undefined,
+				catalog: catalog || undefined
+			},
+			from || undefined
+		)
 	);
 	/**
 	 * A chip put on: remembered as the last chosen, once the write answered.
@@ -159,10 +166,18 @@
 	 * the action carries them, and the answer is this band again, refusing.
 	 */
 	const submit = $derived(
-		`${undo}&added=hidden&series=${band.seriesId}&preview=${encodeURIComponent(band.preview)}` +
-			(band.queued ? `&queued=${encodeURIComponent(band.queued)}` : '') +
-			(band.claim ? `&claim=${encodeURIComponent(band.claim)}` : '') +
-			(from ? `&from=${encodeURIComponent(from)}` : '')
+		// No `catalog` in the address: the form posts it as a field.
+		addedPost(
+			undo,
+			{
+				added: 'hidden',
+				series: String(band.seriesId),
+				preview: band.preview,
+				queued: band.queued || undefined,
+				claim: band.claim || undefined
+			},
+			from || undefined
+		)
 	);
 </script>
 

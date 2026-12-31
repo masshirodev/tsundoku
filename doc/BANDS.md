@@ -39,7 +39,9 @@ parameters (`clearBandUrl`'s `pendingClear`; `band-dismiss-flow`, "two ✕
 during a slow load").
 
 **A URL band's names are said once**, in a plain module beside its route that
-imports nothing, so its ✕ and its writers read the same list:
+imports nothing of the server's (SELECT's imports `PACKAGE_ID`, a plain
+module of `$lib`'s; the others import nothing at all), so its ✕ and its
+writers read the same list:
 
 | Band                                         | Its list                                                                                   |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -56,15 +58,35 @@ Each writer builds its query through its module's own function
 first five walk the list, in its order, which is the order their writers
 wrote before): a name a writer starts writing goes into the list, or
 `yarn run check` refuses it, and so ✕ clears it. The ADDED band's ✕ also
-takes `new`, its + NEW SHELF sheet open, which the band writes itself.
-`tests/band-params-db.spec.ts` calls every writer as SvelteKit does and reads
-each redirect against its band's list (between them, a band's writers write
-every name it holds). The sign-in band's three ways back all build it through
+takes `new`, its + NEW SHELF sheet open, which the band writes itself. The
+ADDED band's two posts without script (a chip's `?/shelve` and UNDO's
+`?/undoAdd`) build their addresses through `addedPost`, which walks
+`ADDED_PARAMS` the same way and encodes each value as the band always did,
+with the screen's `from` where the band wrote it; BROWSE's source page takes
+what it keeps as the list pages on and what its other links drop from the same
+module (`ADDED_KEPT_ON`, the band's names less `refused` and `catalog`;
+`ADDED_SAID_ONCE`, what its ✕ takes less `catalog`, which rides every
+link). The sign-in band's three ways back all build it through
 `signinQuery`: the server's own sign-in route
 (`settings/catalogues/[service]/+server.ts`), the public app's load and the
 tab's page (`return/+page.server.ts`, `return/+page.svelte`). The tab's page
 first narrows its action's answer with `signinOutcome`, which says `failed`
 for any word outside `SIGNIN_OUTCOMES`, as the band reads one.
+
+`tests/band-params-db.spec.ts` reads each writer's address against its band's
+list, and between them a band's writers write every name it holds. The
+server's writers are driven as SvelteKit drives them, with the library stood
+in for: the actions (the Work screen's TAKE OUT and UNGROUP; the series
+screen's HIDE ALL, TAKE OUT, MOVE BACK, UNDO of a move, RENUMBER, UNGROUP, a
+season taken out and ADD TO SHOW; MOVE's screen; the library's GROUP, as a
+show and into a series; the preview's ADD and ADD AND DOWNLOAD, inside reveal
+and out; a source page's UNDO refused once its source is not found; CONCEAL),
+the public app's load and the server's sign-in GET (refused, unconfigured,
+signed in and failed). The writers that run in the browser cannot be driven
+from a unit case, a component's markup and a client `goto`, so the functions
+they write through are read instead: `addedPost` against the bytes the band's
+hand-written template wrote, the source page's two lists against their
+members, and `signinOutcome` over every outcome and stray answers.
 
 **A URL band's ✕ navigates, and SvelteKit resets `form` on navigation**, so it
 also clears any form-answer band on screen, and that band's UNDO goes with it

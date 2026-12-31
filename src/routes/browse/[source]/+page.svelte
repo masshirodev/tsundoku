@@ -33,6 +33,7 @@
 	import { isSettled, type Settled } from '$lib/library/settled';
 	import ResultTile from './ResultTile.svelte';
 	import AddedBand from '../AddedBand.svelte';
+	import { ADDED_KEPT_ON, ADDED_SAID_ONCE } from '../added-band';
 	import { SiteCheck, checkLine } from '$lib/site-check.svelte';
 	import { WebViewWatch } from '$lib/webview-watch.svelte';
 	import { NEEDS, parseWebViewError } from '$lib/webview';
@@ -99,18 +100,20 @@
 
 	const base = $derived(resolve('/browse/[source]', { source: data.source.id }));
 	/**
-	 * The ADDED band's parameters: said once, and never part of which list this
-	 * is; kept as the list pages on (`nextPage`).
+	 * The ADDED band's parameters kept as the list pages on (`nextPage`), from
+	 * the band's own list (`ADDED_KEPT_ON`, `added-band.ts`): never part of which
+	 * list this is. Not `catalog`, which rides every link, nor `refused`.
 	 */
-	const ADDED_BAND = ['added', 'series', 'preview', 'queued', 'claim'];
+	const ADDED_BAND = ADDED_KEPT_ON;
 	/**
 	 * The band's own parameters, ADDED's and the two it opens: + NEW SHELF's
-	 * sheet (`new=shelf`) and a refusal. None is part of which list this is, and
-	 * none is carried onto another list: a tab or MORE ↓ built while NEW SHELF
-	 * was open took `new=shelf` with it. The next page is the same list, so
-	 * ADDED's ride along to it; `new` and `refused` never do.
+	 * sheet (`new=shelf`) and a refusal (`ADDED_SAID_ONCE`, `added-band.ts`).
+	 * None is part of which list this is, and none is carried onto another
+	 * list: a tab or MORE ↓ built while NEW SHELF was open took `new=shelf` with
+	 * it. The next page is the same list, so ADDED's ride along to it; `new` and
+	 * `refused` never do. `catalog` is not among them: it rides every link.
 	 */
-	const SAID_ONCE = [...ADDED_BAND, 'new', 'refused'];
+	const SAID_ONCE = ADDED_SAID_ONCE;
 	/** The current URL with some parameters changed; null removes one. `keep` names band parameters that stay. */
 	function link(over: Record<string, string | null>, keep: readonly string[] = []): string {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a throwaway copy, never read reactively
