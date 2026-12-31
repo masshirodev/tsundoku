@@ -560,6 +560,10 @@ title, its kind and when it was made.
   list's season. A season that comes in as a series of its own keeps the file's numbers, and
   so does a season found through a key a series here left, whose seasons can be several of
   the file's.
+  The preview reads the file's numbers by the same rule (`seasonNumbers`, `holds.ts`, which
+  the open's `factsOf` calls too), from every entry its one pass gathers, read or not, so it
+  maps and pairs the seasons as the write does: a key whose read episodes carry one number
+  and whose unread ones another is no one season in the preview either.
   Highlights keep the season they were made in: whether two are the same includes it.
 - **A season nobody here holds comes in as a series of its own** (`goes`, `facts.ts`), whether
   one season of the show is here or several. Put into the series that has another season, its

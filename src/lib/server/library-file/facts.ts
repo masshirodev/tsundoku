@@ -1,5 +1,11 @@
 import type Database from 'better-sqlite3';
-import type { Chapter, FileSeries, ToldPart } from '../../library-file/holds.ts';
+import {
+	readsKey,
+	seasonNumbers,
+	type Chapter,
+	type FileSeries,
+	type ToldPart
+} from '../../library-file/holds.ts';
 import {
 	finder,
 	pair,
@@ -26,30 +32,12 @@ export type Row = HereFacts & {
 	entryIds: number[];
 	/**
 	 * Each season's number, by its key: the one number that reads it, among its facts
-	 * rows' and, for its own key, the seasons with no facts row its episodes are at.
-	 * A key read by several numbers (two seasons sharing it) has none. `null` is a
-	 * flat list.
+	 * rows' and, for its own key, the seasons with no facts row its episodes are at
+	 * (`seasonNumbers`, holds.ts, the rule the preview reads a file by too). A key
+	 * read by several numbers (two seasons sharing it) has none. `null` is a flat list.
 	 */
 	seasons: ReadonlyMap<string, number | null>;
 };
-
-/**
- * The number each key's chapters carry, where they carry one: a key whose chapters
- * carry several has none, since it is no one season.
- */
-function numbersOf(marks: readonly Mark[]): Map<string, number | null> {
-	const out = new Map<string, number | null>();
-	const several = new Set<string>();
-	for (const { home, season } of marks) {
-		if (home === null || several.has(home)) continue;
-		if (!out.has(home)) out.set(home, season);
-		else if (out.get(home) !== season) {
-			out.delete(home);
-			several.add(home);
-		}
-	}
-	return out;
-}
 
 export function factsOf(
 	db: Database.Database,
@@ -103,12 +91,10 @@ export function factsOf(
 	const seasonKey = new Map<string, string>();
 	/** Every number that reads each key of a series: its facts rows', and its own key's episodes'. */
 	const read = new Map<number, Map<string, Set<number | null>>>();
-	const readers = (id: number, key: string) => {
+	const readers = (id: number) => {
 		const of = read.get(id) ?? new Map<string, Set<number | null>>();
 		read.set(id, of);
-		const numbers = of.get(key) ?? new Set<number | null>();
-		of.set(key, numbers);
-		return numbers;
+		return of;
 	};
 	for (const r of all<{ id: number; season: number; key: string }>(
 		`SELECT series_id AS id, season, origin_key AS key FROM ${schema}.series_season_facts WHERE origin_key IS NOT NULL`
@@ -116,7 +102,7 @@ export function factsOf(
 		onto(r.id, 'partKeys', r.key);
 		onto(r.id, 'seasonKeys', r.key);
 		seasonKey.set(`${r.id} ${r.season}`, r.key);
-		readers(r.id, r.key).add(r.season);
+		readsKey(readers(r.id), r.key, r.season);
 	}
 	for (const r of all<{ id: number; key: string }>(
 		`SELECT series_id AS id, origin_key AS key FROM ${schema}.series_former_keys ORDER BY left_at DESC`
@@ -160,7 +146,7 @@ export function factsOf(
 		if (e.origin !== null) (s.partKeys as string[]).push(e.origin);
 		// A season with no facts row is read by the series' own key.
 		if (e.origin === null && s.key !== null && !seasonKey.has(`${s.id} ${e.season}`))
-			readers(s.id, s.key).add(e.season);
+			readsKey(readers(s.id), s.key, e.season);
 		(s.marks as Mark[]).push({
 			url: e.url,
 			formerUrls: [e.former, ...(left.get(e.id) ?? []).map((l) => l.url)].filter((u) => u !== ''),
@@ -177,16 +163,21 @@ export function factsOf(
 		});
 		s.entryIds.push(e.id);
 	}
-	// A key two seasons share, like an own key several seasons fall back to, is no one season.
-	for (const [id, of] of read)
-		for (const [key, numbers] of of)
-			if (numbers.size === 1)
-				(out.get(id)?.seasons as Map<string, number | null> | undefined)?.set(key, [...numbers][0]);
+	for (const [id, of] of read) {
+		const row = out.get(id);
+		if (row) row.seasons = seasonNumbers(of);
+	}
 	return out;
 }
 
-/** A file's series, from what its one pass gathered (holds.ts). */
-export const factsInFile = (s: FileSeries): Facts => ({
+/**
+ * A file's series, from what its one pass gathered (holds.ts), with its seasons'
+ * numbers by the rule the open reads its database by: from every entry, not only
+ * the ones with something to say of reading.
+ */
+export const factsInFile = (
+	s: FileSeries
+): Facts & { seasons: ReadonlyMap<string, number | null> } => ({
 	key: s.key,
 	partKeys: s.partKeys,
 	seasonKeys: s.seasonKeys,
@@ -197,7 +188,8 @@ export const factsInFile = (s: FileSeries): Facts => ({
 	rating: s.rating,
 	favourite: s.favourite,
 	shelves: s.shelves,
-	marks: s.reading
+	marks: s.reading,
+	seasons: s.seasonNumbers
 });
 
 /** How much of a file's series a viewer is told of: what is `unsaid` is in none of it. */
@@ -268,8 +260,8 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 	const { find, holds } = finder([...here.values()] as (Keys & { id: number })[], (id) =>
 		shows(here.get(id)!)
 	);
-	/** `file`: with its seasons' numbers where it is read from a database; else they are its chapters'. */
-	const match = (file: Facts & { seasons?: ReadonlyMap<string, number | null> }): Match | null => {
+	/** `file`: with its seasons' numbers, the open's from its database and the preview's from holds.ts, by one rule. */
+	const match = (file: Facts & { seasons: ReadonlyMap<string, number | null> }): Match | null => {
 		const id = find(file);
 		const to = id === null ? null : here.get(id)!;
 		if (!to) return null;
@@ -309,7 +301,7 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 				!before(home);
 			return season ? null : (home !== null && before(home)?.id) || to.id;
 		};
-		const theirs = file.seasons ?? numbersOf(file.marks);
+		const theirs = file.seasons;
 		/**
 		 * A season is told by its key, and here it can have another number. Not across
 		 * keys the two sides know it by (`moved`), nor through a key a series here left,

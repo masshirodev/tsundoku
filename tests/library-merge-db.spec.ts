@@ -676,6 +676,96 @@ describe('a show of the file’s with one season here', () => {
 	);
 
 	it.each([ON, OFF])(
+		'a key two seasons of the file’s show share, read in one of them, is no one season in the preview either (%o)',
+		async (how) => {
+			const id = series(getDb(), { title: 'Here k', kind: 'anime', origin_key: 'mihon:9:/k' });
+			for (const n of [1, 2])
+				entry(getDb(), id, n, { source_url: `/k/1/${n}`, season: 1, episode_number: n });
+			const bytes = await saved(
+				other((db) => {
+					const show = series(db, { title: 'Both k', kind: 'anime', origin_key: 'mihon:9:/k' });
+					for (const season of [1, 2]) {
+						db.prepare(
+							`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, 'mihon:9:/k')`
+						).run(show, season);
+						for (const n of [1, 2])
+							entry(db, show, 2 * season + n, {
+								source_url: `/k/${season}/${n}`,
+								season,
+								episode_number: n,
+								read_at: season === 2 && n === 1 ? 777 : null
+							});
+					}
+				})
+			);
+			const p = await preview(await taken(bytes), how.reveal!);
+			// Its season 2 comes in beside season 1 here: what is read after is the file's.
+			expect(p.merge).toMatchObject({ moves: 1 });
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'moves', file: 'Ch. 5', after: 'Ch. 5' })
+			);
+			const done = await opened(bytes, how);
+			expect(told.fileEntry(importRow(done)!, how.reveal!)).toMatchObject({ moved: 1 });
+			expect(
+				getDb()
+					.prepare(
+						`SELECT source_url AS at, season, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+					)
+					.all(id)
+			).toEqual([
+				{ at: '/k/1/1', season: 1, read: null },
+				{ at: '/k/1/2', season: 1, read: null },
+				{ at: '/k/2/1', season: 2, read: 777 },
+				{ at: '/k/2/2', season: 2, read: null }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'an own key whose read episodes carry one number and its others another is no one season in the preview either (%o)',
+		async (how) => {
+			const id = series(getDb(), { title: 'Here q', kind: 'anime', origin_key: 'mihon:9:/q' });
+			// At a position of its own: two at one position are copies of one chapter.
+			entry(getDb(), id, 5, {
+				source_url: '/q/x',
+				season: 3,
+				episode_number: 1,
+				label: 'Here x'
+			});
+			const bytes = await saved(
+				other((db) => {
+					const its = series(db, { title: 'Theirs q', kind: 'anime', origin_key: 'mihon:9:/q' });
+					entry(db, its, 1, {
+						source_url: '/q/a',
+						season: 1,
+						episode_number: 1,
+						label: 'Theirs a',
+						read_at: 777
+					});
+					// Nothing to say of its reading: in no mark the preview pairs, and still a number of q's.
+					entry(db, its, 2, { source_url: '/q/b', season: 2, episode_number: 1 });
+				})
+			);
+			const p = await preview(await taken(bytes), how.reveal!);
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'moves', file: 'Theirs a', after: 'Theirs a' })
+			);
+			await opened(bytes, how);
+			expect(
+				getDb()
+					.prepare(
+						`SELECT source_url AS at, season, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+					)
+					.all(id)
+			).toEqual([
+				{ at: '/q/a', season: 1, read: 777 },
+				{ at: '/q/b', season: 2, read: null },
+				{ at: '/q/x', season: 3, read: null }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
 		'a key two seasons of a show here share is no one season: a reading pairs within its own number (%o)',
 		async (how) => {
 			const id = series(getDb(), { title: 'Here x', kind: 'anime', origin_key: 'mihon:9:/x' });
