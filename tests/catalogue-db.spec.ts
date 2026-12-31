@@ -1,7 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
+// Thumbnails of this file's own, never the platform's data folder, gone after it.
+const work = mkdtempSync(join(tmpdir(), 'tsundoku-catalogue-'));
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+const covers = join(work, 'covers');
+process.env.COVER_DIR = covers;
 
 const { getDb } = await import('$lib/server/db');
 const { seedSample } = await import('$lib/server/fixtures');
@@ -942,6 +950,141 @@ describe('the series screen', () => {
 		const id = idOf('Tower of God');
 		db.prepare(`UPDATE series SET cover_key = 'link:anilist:85143' WHERE id = ?`).run(id);
 		expect(cat.linkState(id)?.cover.a).toBe('FROM THE ANILIST LINK');
+	});
+});
+
+/**
+ * LINK's line on the review: whether the cover pass LINK starts would draw the
+ * link's cover over what is drawn now, by what that pass reads first
+ * (covers.ts, `refreshCover`), not by whether anything is drawn.
+ */
+describe('what LINK says of the cover', () => {
+	const site = 'https://covers.example/quiet-harbour.jpg';
+	let id = 0;
+	let entry = 0;
+	beforeEach(() => {
+		const root = (
+			db.prepare(`SELECT id FROM roots WHERE hidden = 0 LIMIT 1`).get() as { id: number }
+		).id;
+		id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, in_library) VALUES (?, 'Quiet Harbour', 'manga', ?, 1)`
+				)
+				.run(root, NOW).lastInsertRowid
+		);
+		entry = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, added_at, file, available) VALUES (?, 1, 'Ch. 1', ?, 'Ch. 1.cbz', 1)`
+				)
+				.run(id, NOW).lastInsertRowid
+		);
+	});
+	afterEach(() => {
+		forgetSerie(id);
+		// Ids are handed out again: no file of this series is the next one's.
+		rmSync(join(covers, `${id}.webp`), { force: true });
+	});
+
+	const item = () => cat.reviewItem(id, false)!;
+	const cover = (o: Record<string, string | number | null>) =>
+		db
+			.prepare(
+				`UPDATE series SET ${Object.keys(o)
+					.map((k) => `${k} = ?`)
+					.join(', ')} WHERE id = ?`
+			)
+			.run(...Object.values(o), id);
+
+	it('says the link’s cover over a first page drawn in its place', () => {
+		cover({ cover_key: `page:${entry}:Ch. 1.cbz`, cover_at: NOW });
+		expect(item().hasCover).toBe(true);
+		expect(item().coverFromLink).toBe(true);
+	});
+
+	/** A file under the id, as a picture kept with no key has. */
+	const drawnFile = () => {
+		mkdirSync(covers, { recursive: true });
+		writeFileSync(join(covers, `${id}.webp`), 'thumb');
+	};
+	// Kept with no key over a file made under another, as a take-out leaves it.
+	const other = `url:https://covers.example/the-show.jpg`;
+
+	it('says the link’s cover over a picture kept with no key, its site inside its week', () => {
+		drawnFile();
+		cover({
+			cover_key: '',
+			cover_file_key: other,
+			cover_at: NOW,
+			cover_url: site,
+			cover_failed_at: Date.now() - 3600_000
+		});
+		expect(item().hasCover).toBe(true);
+		expect(item().coverFromLink).toBe(true);
+	});
+
+	it('says the cover stays over a picture nobody stamped while its site may answer', () => {
+		drawnFile();
+		cover({ cover_key: '', cover_at: NOW, cover_url: site, cover_failed_at: null });
+		expect(item().coverFromLink).toBe(false);
+		// Inside its week too: only its site replaces it.
+		cover({ cover_failed_at: Date.now() - 3600_000 });
+		expect(item().coverFromLink).toBe(false);
+	});
+
+	it('says the link’s cover when the site is due again: it most often fails again', () => {
+		drawnFile();
+		cover({
+			cover_key: '',
+			cover_file_key: other,
+			cover_at: NOW,
+			cover_url: site,
+			cover_failed_at: null
+		});
+		expect(item().coverFromLink).toBe(true);
+	});
+
+	it('says the link’s cover when nothing is drawn', () => {
+		expect(item().hasCover).toBe(false);
+		expect(item().coverFromLink).toBe(true);
+	});
+
+	it('says the cover stays when the site’s picture under its address is drawn', () => {
+		mkdirSync(covers, { recursive: true });
+		writeFileSync(join(covers, `${id}.webp`), 'thumb');
+		// Made by a pass: the file was made under the key it wears.
+		cover({
+			cover_key: `url:${site}`,
+			cover_file_key: `url:${site}`,
+			cover_at: NOW,
+			cover_url: site
+		});
+		expect(item().coverFromLink).toBe(false);
+		// Its file gone, or the site's address changed since, it is made again: the site is asked, then the link.
+		rmSync(join(covers, `${id}.webp`));
+		expect(item().coverFromLink).toBe(true);
+		writeFileSync(join(covers, `${id}.webp`), 'thumb');
+		cover({ cover_url: 'https://covers.example/moved.jpg' });
+		expect(item().coverFromLink).toBe(true);
+	});
+
+	it('says the link’s cover over the site’s key on a file made under another', () => {
+		mkdirSync(covers, { recursive: true });
+		writeFileSync(join(covers, `${id}.webp`), 'thumb');
+		// What a move that copies a key without its file leaves: the pass makes it again.
+		cover({
+			cover_key: `url:${site}`,
+			cover_file_key: `page:${entry}:Ch. 1.cbz`,
+			cover_at: NOW,
+			cover_url: site
+		});
+		expect(item().coverFromLink).toBe(true);
+	});
+
+	it('says the cover stays when a page of the series is chosen, even one not drawn yet', () => {
+		cover({ cover_entry: entry, cover_page: 0, cover_key: '', cover_at: null });
+		expect(item().coverFromLink).toBe(false);
 	});
 });
 

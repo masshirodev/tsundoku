@@ -167,6 +167,7 @@ export const TABLES = {
 			rating5: LEGACY,
 			scan_job_id: HISTORY,
 			cover_key: DISK,
+			cover_file_key: DISK,
 			cover_at: DISK,
 			cover_failed_at: DISK,
 			backup_said: 'what the backup in this install’s folder said last',

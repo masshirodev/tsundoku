@@ -720,8 +720,35 @@ does the first page, which shows only when the link has no cover or its cover
 didn't load. That's the point of the order: a scanlator's credits page
 shouldn't beat a real cover. The link's cover is fetched only in a remote
 pass, never while a screen waits. LINK in the review starts one for that
-series in the background, since the pass may be hours off, and its band says
-**ITS COVER COMES FROM THE LINK**.
+series in the background, since the pass may be hours off.
+
+### What LINK's band says of the cover
+
+An AniList LINK's band says what that pass will draw, read by the order above
+(`linkTakesCover`, covers.ts, which reads the chain the pass reads, `fresh`
+included). It says **COVER STAYS AS IT IS** when the pass stops before the
+link: a page or a picture chosen by hand, an edition's, a first book's or the
+files' own source, the site's picture already drawn under its current address,
+or a picture nobody stamped while its site may still answer (migration 106's
+anime, films and shows, which only their site replaces; doc/COVERS.md, "What
+keeps a choice"). It also says it when the entry has no cover, since the link
+then gives nothing. Every other drawn picture gives way, so the band says **ITS
+COVER COMES FROM THE LINK** over a first page, over a picture kept with no key
+over a file made under another (what a take-out leaves), over the site's
+picture once its address changed or its file went, and where nothing is
+drawn. Whether a picture is drawn (`hasCover`) never
+decides it: that is what the tile and the item's cover read.
+
+A site that is not drawn and whose week is over is asked before the link, and
+the band can't say "the site's, else the link's" with two words. It says the
+link's: a site whose cover never came most often fails again, and **COVER
+STAYS** would be wrong whichever answers.
+
+An anime's band doesn't ask which season's link the cover will read
+(`linkCover`: the open season's, else season 1's). When another season's link
+is already drawn and the one LINK writes doesn't take its place, the band
+still says **ITS COVER COMES FROM THE LINK**, and the pass keeps the one
+drawn. TMDB's and Ranobe's bands say nothing of the cover.
 
 ## The screens
 

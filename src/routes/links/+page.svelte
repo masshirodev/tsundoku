@@ -558,7 +558,10 @@
 				{ link: c.anilistId, pasted: !!pasted },
 				// The queue's item names its season, and so does the band.
 				m.links_linked({ title: `${seasonWord(named)}${c.title.toUpperCase()}` }),
-				`${c.ids} · ${it.hasCover ? m.links_cover_stays() : m.links_cover_from_link()}`,
+				// What the cover pass LINK starts will draw, not whether a picture is
+				// drawn now: a first page or a kept picture gives way to the link's
+				// cover, and an entry with no cover gives nothing (doc/LINKS.md, "Covers").
+				`${c.ids} · ${'coverFromLink' in it && it.coverFromLink && c.coverUrl ? m.links_cover_from_link() : m.links_cover_stays()}`,
 				'link'
 			);
 			return;

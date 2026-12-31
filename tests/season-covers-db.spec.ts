@@ -54,16 +54,18 @@ beforeEach(() => {
 	mkdirSync(covers, { recursive: true });
 	db.exec(`INSERT INTO roots (id, name, path, hidden) VALUES (1, 'Aniyomi', '/lib/Anime', 0)`);
 	for (const id of [ONE, TWO, THREE, FOUR]) {
+		// Each file is its key's picture, so the row is stamped with that key (migration 106).
 		db.prepare(
 			`INSERT INTO series (id, root_id, title, kind, hue, added_at, source, path, origin_key,
-				public, in_library, cover_url, cover_key, cover_at)
-			VALUES (?, 1, ?, 'anime', 1, ?, 'Aniyomi', '', ?, 1, 1, ?, ?, ?)`
+				public, in_library, cover_url, cover_key, cover_file_key, cover_at)
+			VALUES (?, 1, ?, 'anime', 1, ?, 'Aniyomi', '', ?, 1, 1, ?, ?, ?, ?)`
 		).run(
 			id,
 			`Tide ${id}`,
 			T,
 			`aniyomi:7:/tide-${id}`,
 			`https://pictures.example/${id}.jpg`,
+			`url:https://pictures.example/${id}.jpg`,
 			`url:https://pictures.example/${id}.jpg`,
 			T
 		);
@@ -123,10 +125,12 @@ async function remotePass(): Promise<string[]> {
 	return asked;
 }
 const coverOf = (id: number) =>
-	db.prepare(`SELECT cover_key AS key, cover_url AS url FROM series WHERE id = ?`).get(id) as {
-		key: string;
-		url: string;
-	};
+	db
+		.prepare(
+			`SELECT cover_key AS key, cover_file_key AS stamp, cover_url AS url, cover_at AS at
+			FROM series WHERE id = ?`
+		)
+		.get(id) as { key: string; stamp: string | null; url: string; at: number | null };
 const thumb = (id: number) => readFileSync(join(covers, `${id}.webp`));
 
 describe('a merge keeps each season’s cover', () => {
@@ -250,6 +254,96 @@ describe('a season’s cover goes where the season goes', () => {
 	});
 });
 
+describe('a thumbnail keeps the key it was made under', () => {
+	/** What a move that copies a key without its file leaves: another row's key over this row's own file. */
+	const copyKey = (from: number, to: number) =>
+		db
+			.prepare(
+				`UPDATE series SET cover_url = (SELECT cover_url FROM series WHERE id = ?),
+				cover_key = (SELECT cover_key FROM series WHERE id = ?) WHERE id = ?`
+			)
+			.run(from, from, to);
+
+	it('makes again a row whose key names a picture its file lacks', async () => {
+		copyKey(ONE, THREE);
+		expect(coverOf(THREE)).toMatchObject({
+			key: 'url:https://pictures.example/11.jpg',
+			stamp: 'url:https://pictures.example/13.jpg'
+		});
+		// A pass that can make nothing: the key goes, the file stays drawn, as a take-out leaves it.
+		await pass();
+		expect(coverOf(THREE)).toMatchObject({ key: '', stamp: 'url:https://pictures.example/13.jpg' });
+		expect(coverOf(THREE).at).not.toBeNull();
+		expect(thumb(THREE).toString()).toBe(picture(THREE));
+		// One that may ask the site makes the picture the key names.
+		const asked = await remotePass();
+		expect(asked).toEqual(['https://pictures.example/11.jpg']);
+		expect(coverOf(THREE)).toMatchObject({
+			key: 'url:https://pictures.example/11.jpg',
+			stamp: 'url:https://pictures.example/11.jpg'
+		});
+		expect(thumb(THREE).toString()).not.toBe(picture(THREE));
+		// Made, it is fresh: nothing is asked again.
+		expect(await remotePass()).toEqual([]);
+	});
+
+	it('makes again, straight from its site, a row whose key reached it without its file', async () => {
+		copyKey(TWO, FOUR);
+		expect(await remotePass()).toEqual(['https://pictures.example/12.jpg']);
+		expect(coverOf(FOUR).stamp).toBe('url:https://pictures.example/12.jpg');
+	});
+
+	it('takes a file away only with the key it was made under', async () => {
+		// The source gone and nothing to stand in: a stamped file goes with its key.
+		db.prepare(`UPDATE series SET cover_url = '' WHERE id IN (?, ?, ?)`).run(ONE, TWO, THREE);
+		db.prepare(`UPDATE series SET cover_file_key = NULL WHERE id IN (?, ?)`).run(TWO, THREE);
+		rmSync(join(covers, `${THREE}.webp`));
+		await pass();
+		expect(coverOf(ONE)).toMatchObject({ key: '', at: null });
+		expect(existsSync(join(covers, `${ONE}.webp`))).toBe(false);
+		// A file nobody stamped is no proof of the key: kept drawn, and the key goes alone.
+		expect(coverOf(TWO)).toMatchObject({ key: '', stamp: null });
+		expect(coverOf(TWO).at).not.toBeNull();
+		expect(thumb(TWO).toString()).toBe(picture(TWO));
+		// With no file to keep, nothing is drawn: no version is left to claim one.
+		expect(coverOf(THREE)).toMatchObject({ key: '', at: null });
+	});
+
+	it('is the live row’s at UNGROUP, not the journal’s: a show made again while merged is not made twice', async () => {
+		// Season 1's row as one put back from a journal written before the stamp:
+		// its key, and no stamp, so its first pass makes it.
+		db.prepare(`UPDATE series SET cover_file_key = NULL WHERE id = ?`).run(ONE);
+		const show = merge(ONE, TWO);
+		expect(await remotePass()).toEqual(['https://pictures.example/11.jpg']);
+		expect(coverOf(show).stamp).toBe('url:https://pictures.example/11.jpg');
+		books.ungroupSeasons(show);
+		// The journal's row says no stamp, but the file under the id was made since.
+		expect(coverOf(ONE)).toMatchObject({
+			key: 'url:https://pictures.example/11.jpg',
+			stamp: 'url:https://pictures.example/11.jpg'
+		});
+		expect(await remotePass()).toEqual([]);
+	});
+
+	it('a show whose picture was made again while merged: UNGROUP’s first season makes its own', async () => {
+		const show = merge(ONE, TWO);
+		db.prepare(`UPDATE series SET cover_url = 'https://pictures.example/31.jpg' WHERE id = ?`).run(
+			show
+		);
+		expect(await remotePass()).toEqual(['https://pictures.example/31.jpg']);
+		const shows = thumb(show);
+		books.ungroupSeasons(show);
+		// The file under the first season's id is the show's picture: its own is asked for.
+		expect(coverOf(ONE).url).toBe('https://pictures.example/11.jpg');
+		expect(await remotePass()).toEqual(['https://pictures.example/11.jpg']);
+		expect(coverOf(ONE)).toMatchObject({
+			key: 'url:https://pictures.example/11.jpg',
+			stamp: 'url:https://pictures.example/11.jpg'
+		});
+		expect(thumb(ONE).equals(shows)).toBe(false);
+	});
+});
+
 describe('reading one', () => {
 	it('is the season’s file and its name, and nothing for a hidden show while reveal is off', async () => {
 		const show = merge(ONE, TWO);
@@ -316,13 +410,28 @@ describe('the covers pass', () => {
 		expect(pictures(show)).toEqual(were(ONE, TWO, THREE));
 	});
 
+	it('takes no picture made under another key, whatever key the show wears', () => {
+		const show = merge(ONE, TWO);
+		forget(show);
+		// The show's key is the one it joined with, but its file was made under another.
+		db.prepare(
+			`UPDATE series SET cover_file_key = 'url:https://pictures.example/31.jpg' WHERE id = ?`
+		).run(show);
+		// The refill alone: a pass would first take that key away (the tail), and hide the rule.
+		books.refillSeasonCovers((file) => existsSync(join(kept, file)));
+		expect(pictures(show)[0]).toBeNull();
+		expect(pictures(show)[1]).toBe(picture(TWO));
+	});
+
 	it('takes no picture that isn’t the season’s', async () => {
 		const show = merge(ONE, TWO, THREE);
 		forget(show);
-		// The show wears another cover now; season 3 had none when it joined.
+		// The show wears another cover now, made by a pass (its file and its stamp
+		// with it); season 3 had none when it joined.
 		db.prepare(
 			`UPDATE series SET cover_url = 'https://pictures.example/new.jpg',
-				cover_key = 'url:https://pictures.example/new.jpg' WHERE id = ?`
+				cover_key = 'url:https://pictures.example/new.jpg',
+				cover_file_key = 'url:https://pictures.example/new.jpg' WHERE id = ?`
 		).run(show);
 		const row = db.prepare(`SELECT facts FROM season_merges WHERE series_id = ?`);
 		const journal = JSON.parse(row.pluck().get(show) as string) as {
