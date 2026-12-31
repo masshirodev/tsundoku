@@ -1,5 +1,6 @@
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -19,16 +20,49 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * every one opened, so a case can tell a reader has come and gone. And the
  * most bytes one read through a handle was asked for. And each file read
  * whole with `readFile`, by path: a whole archive read so sits in memory
- * beside the decoder's own copy.
+ * beside the decoder's own copy. And a failure the file's backing can give,
+ * on the paths that start with `path`: its open, its handle's `stat`, the
+ * `at`th read or write through a handle (from 1, counted across handles),
+ * the close of the `at`th handle written (the tab's row is written there:
+ * web/fs-store.js' `putKept`), or an `rm` that removes nothing, each thrown
+ * as node:fs throws an I/O error, with `code`. And every `rename`, a
+ * statement on the tab's table of files each.
  */
+type Failing = {
+	path: string;
+	on: 'open' | 'stat' | 'read' | 'write' | 'close' | 'rm';
+	at?: number;
+	code?: string;
+	seen?: number;
+};
 const web = vi.hoisted(() => ({
 	noUtimes: false,
 	writeFiles: 0,
 	readFiles: new Map<string, number>(),
 	handles: 0,
 	opens: 0,
-	mostRead: 0
+	mostRead: 0,
+	renames: 0,
+	failing: null as Failing | Failing[] | null
 }));
+const ioError = vi.hoisted(
+	() => (f: Failing) =>
+		Object.assign(new Error(`${f.code ?? 'EIO'}: i/o error, ${f.on} '${f.path}'`), {
+			code: f.code ?? 'EIO'
+		})
+);
+/** The failing set for `path` and `on`, if this is the time it fails. */
+const failsNow = vi.hoisted(
+	() =>
+		(path: unknown, on: Failing['on'], counted = true): Failing | null => {
+			const all = web.failing === null ? [] : [web.failing].flat();
+			const f = all.find((f) => f.on === on && String(path).startsWith(f.path));
+			if (!f) return null;
+			if (!counted) return f;
+			f.seen = (f.seen ?? 0) + 1;
+			return f.seen === (f.at ?? 1) ? f : null;
+		}
+);
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
 	return {
@@ -41,12 +75,23 @@ vi.mock('node:fs/promises', async (real) => {
 			web.writeFiles++;
 			return fs.writeFile(...a);
 		},
+		rename: (...a: Parameters<typeof fs.rename>) => {
+			web.renames++;
+			return fs.rename(...a);
+		},
+		rm: (...a: Parameters<typeof fs.rm>) => {
+			const f = failsNow(a[0], 'rm');
+			return f ? Promise.reject(ioError(f)) : fs.rm(...a);
+		},
 		readFile: ((...a: Parameters<typeof fs.readFile>) => {
 			const path = String(a[0]);
 			web.readFiles.set(path, (web.readFiles.get(path) ?? 0) + 1);
 			return fs.readFile(...a);
 		}) as typeof fs.readFile,
 		open: async (...a: Parameters<typeof fs.open>) => {
+			const at = a[0];
+			const opened = failsNow(at, 'open', false);
+			if (opened) throw ioError(opened);
 			const fh = await fs.open(...a);
 			web.handles++;
 			web.opens++;
@@ -54,12 +99,29 @@ vi.mock('node:fs/promises', async (real) => {
 			fh.read = ((...r: unknown[]) => {
 				// (buffer, offset, length, position), as every reader here calls it.
 				if (typeof r[2] === 'number') web.mostRead = Math.max(web.mostRead, r[2]);
-				return read(...r);
+				const f = failsNow(at, 'read');
+				return f ? Promise.reject(ioError(f)) : read(...r);
 			}) as typeof fh.read;
+			const write = fh.write.bind(fh) as (...w: unknown[]) => ReturnType<typeof fh.write>;
+			fh.write = ((...w: unknown[]) => {
+				const f = failsNow(at, 'write');
+				return f ? Promise.reject(ioError(f)) : write(...w);
+			}) as typeof fh.write;
+			const stat = fh.stat.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.stat>;
+			fh.stat = ((...r: unknown[]) => {
+				const f = failsNow(at, 'stat', false);
+				return f ? Promise.reject(ioError(f)) : stat(...r);
+			}) as typeof fh.stat;
+			const closing = a[1] === 'w' ? failsNow(at, 'close') : null;
 			const close = fh.close.bind(fh);
 			// Counted as closed once it is: what comes after the close in its
 			// caller runs before a check that follows a turn of the event loop.
-			fh.close = () => close().finally(() => web.handles--);
+			fh.close = () =>
+				close()
+					.finally(() => web.handles--)
+					.then(() => {
+						if (closing) throw ioError(closing);
+					});
 			return fh;
 		}
 	};
@@ -186,6 +248,72 @@ describe('the cache', () => {
 	});
 });
 
+describe('what the cache keeps', async () => {
+	const { forget, LIMITS, cacheLimit } = await import('$lib/server/archive/cache');
+	const { utimesSync } = await import('node:fs');
+	const limits = { ...LIMITS };
+	const { afterEach } = await import('vitest');
+	afterEach(() => Object.assign(LIMITS, limits));
+	const MB = 1024 * 1024;
+	/** A comic unpacked `ago` seconds back: a folder of `bytes` in one page. */
+	const held = (name: string, bytes: number, ago: number) => {
+		const at = join(comicCache(), name);
+		mkdirSync(at, { recursive: true });
+		writeFileSync(join(at, '00001.png'), Buffer.alloc(bytes));
+		const when = new Date(Date.now() - ago * 1000);
+		utimesSync(at, when, when);
+	};
+	const kept = () => (existsSync(comicCache()) ? readdirSync(comicCache()).sort() : []);
+
+	it('lets go of the comics opened longest ago past its limit, never the one just unpacked', async () => {
+		LIMITS.cache = 25;
+		held('a', 10, 40);
+		held('b', 10, 30);
+		held('c', 10, 20);
+		held('d', 10, 10);
+		await forget('a');
+		// 40 bytes held: b goes (a is spared as the one just unpacked), then c; 20 are left.
+		expect(kept()).toEqual(['a', 'd']);
+	});
+
+	it('in a tab, keeps at most half the room its share leaves past the library’s reserve', async () => {
+		LIMITS.cache = 4 * 1024 * MB;
+		for (const [i, n] of ['a', 'b', 'c', 'd'].entries()) held(n, MB, 40 - i * 10);
+		// 4 MiB held and 2 MiB free, over a reserve of a tenth of 1 GiB: half of what
+		// the cache and the free room come to past the reserve is under nothing, so
+		// all but the one just unpacked go.
+		const room = { used: 1024 * MB - 2 * MB, free: 2 * MB };
+		await forget('d', async () => room);
+		expect(kept()).toEqual(['d']);
+	});
+
+	it('in a tab with room to spare, keeps up to its own limit and no more', async () => {
+		LIMITS.cache = 4 * MB;
+		for (const [i, n] of ['a', 'b', 'c'].entries()) held(n, MB, 30 - i * 10);
+		// A share of plenty: the limit is the cache's own, never past it.
+		await forget('c', async () => ({ used: 0, free: 10 * 1024 * MB }));
+		expect(kept()).toEqual(['a', 'b', 'c']);
+		LIMITS.cache = 2 * MB;
+		await forget('c', async () => ({ used: 0, free: 10 * 1024 * MB }));
+		expect(kept()).toEqual(['b', 'c']);
+	});
+
+	it('sizes itself from the room, read when it is asked, never past its own limit', () => {
+		LIMITS.cache = 4 * 1024 * MB;
+		const GB = 1024 * MB;
+		// No reading of the room (a computer, or a browser that gives none): its limit.
+		expect(cacheLimit(0, null)).toBe(4 * GB);
+		// A desktop's share: 10 GiB free, 256 MiB kept back; half of 9.75 GiB is past the limit.
+		expect(cacheLimit(0, { used: 0, free: 10 * GB })).toBe(4 * GB);
+		// A phone's: 1 GiB free and nothing held, a tenth kept back: half of 0.9 GiB.
+		expect(cacheLimit(0, { used: 0, free: GB })).toBe((GB - GB / 10) / 2);
+		// What it holds counts as room it could give back.
+		expect(cacheLimit(GB / 2, { used: GB / 2, free: GB / 2 })).toBe((GB - GB / 10) / 2);
+		// A share fuller than its reserve: nothing.
+		expect(cacheLimit(0, { used: GB, free: 10 * MB })).toBe(0);
+	});
+});
+
 describe('the decoder, in Node', async () => {
 	const { comicContents, comicPages } = await import('$lib/server/archive/comic');
 	const { LIMITS } = await import('$lib/server/archive/cache');
@@ -203,6 +331,7 @@ describe('the decoder, in Node', async () => {
 	const { afterEach } = await import('vitest');
 	afterEach(() => {
 		Object.assign(LIMITS, limits);
+		web.failing = null;
 		vi.restoreAllMocks();
 	});
 
@@ -316,6 +445,127 @@ describe('the decoder, in Node', async () => {
 		);
 	});
 
+	describe('a file its backing can’t read just now, which is not damage', () => {
+		// A page of 5 MiB, so the file takes two of the decoder's 4 MiB reads.
+		const big = () =>
+			file(
+				rar5([
+					['1.png', Buffer.alloc(5 * 1024 ** 2, 7)],
+					['2.png', latin('2.png')]
+				]),
+				`io${++n}.cbr`
+			);
+		const decode = (path: string) => unpacked(path, wasmUnpack('CBR', false));
+		const unread = async (path: string) => {
+			web.handles = 0;
+			const why = await said(decode(path));
+			return { why, left: left(), handles: web.handles };
+		};
+		const none = { why: 'unreadable', left: [], handles: 0 };
+
+		it('says a read that fails part-way, as a file moved or changed since the walk, can’t be read just now', async () => {
+			const path = big();
+			web.failing = { path, on: 'read', at: 2 };
+			expect(await unread(path)).toEqual(none);
+			// The first read, too: before any of it is in the decoder's memory.
+			web.failing = { path, on: 'read', at: 1 };
+			expect(await unread(path)).toEqual(none);
+			// The words are their own: not damage, not "still there".
+			web.failing = { path, on: 'read', at: 1, code: 'ENOENT' };
+			const e = await decode(path).catch((e: unknown) => e);
+			expect(e).toBeInstanceOf(ComicError);
+			expect((e as Error).message).not.toMatch(/DAMAGED|STILL THERE/);
+			web.failing = null;
+			expect((await decode(path)).files).toHaveLength(2);
+		});
+
+		it('says a file whose open or measure fails can’t be read just now', async () => {
+			const path = big();
+			web.failing = { path, on: 'open', code: 'ENOENT' };
+			expect(await unread(path)).toEqual(none);
+			web.failing = { path, on: 'stat' };
+			expect(await unread(path)).toEqual(none);
+		});
+
+		it('says a decoder that doesn’t start can’t read it just now, and starts again for the next', async () => {
+			const path = big();
+			vi.spyOn(WebAssembly, 'instantiate').mockRejectedValueOnce(new Error('out of memory'));
+			expect(await unread(path)).toEqual(none);
+			expect((await decode(path)).files).toHaveLength(2);
+		}, 10_000);
+
+		it('still says a cut one is damaged and a locked one locked, the decode’s own refusals', async () => {
+			expect(await said(decode(fixture('cut-short.cb7')))).toBe('broken');
+			expect(await said(decode(file(rar5([['1.png', latin('1')]], { locked: true }))))).toBe(
+				'locked'
+			);
+		});
+	});
+
+	describe('a page the storage refuses to keep, as a full share does', () => {
+		const three = () =>
+			file(
+				rar5([
+					['1.png', latin('1.png')],
+					['2.png', latin('2.png')],
+					['3.png', latin('3.png')]
+				]),
+				`full${++n}.cbr`
+			);
+		const decode = (path: string) => unpacked(path, wasmUnpack('CBR', false));
+		const refused = async (path: string) => {
+			web.handles = 0;
+			const why = await said(decode(path));
+			return { why, left: left(), handles: web.handles };
+		};
+
+		it('says the share is full when a page’s write is refused for room, and leaves nothing of it', async () => {
+			const path = three();
+			// The second page's bytes refused, as kept-files.js says a quota it met.
+			web.failing = { path: comicCache(), on: 'write', at: 2, code: 'ENOSPC' };
+			expect(await refused(path)).toEqual({ why: 'full', left: [], handles: 0 });
+			// Or its row, written as its handle closes (web/fs-store.js' putKept).
+			web.failing = { path: comicCache(), on: 'close', at: 1, code: 'ENOSPC' };
+			expect(await refused(path)).toEqual({ why: 'full', left: [], handles: 0 });
+			// The words are their own: not damage, and not "too large".
+			web.failing = { path: comicCache(), on: 'write', at: 1, code: 'ENOSPC' };
+			const e = await decode(path).catch((e: unknown) => e);
+			expect((e as Error).message).not.toMatch(/DAMAGED|TOO LARGE/);
+			web.failing = null;
+			expect((await decode(path)).files).toHaveLength(3);
+		});
+
+		it('says a write that fails for another reason can’t be read just now, never damaged', async () => {
+			web.failing = { path: comicCache(), on: 'write', at: 1, code: 'EIO' };
+			expect((await refused(three())).why).toBe('unreadable');
+		});
+
+		it('says why as it was said when what it wrote can’t be removed either, as a full share may refuse', async () => {
+			web.failing = [
+				{ path: comicCache(), on: 'write', at: 2, code: 'ENOSPC' },
+				// The second: the first clears the folder before the unpack.
+				{ path: comicCache(), on: 'rm', at: 2, code: 'SQLITE_IOERR' }
+			];
+			expect(await said(decode(three()))).toBe('full');
+		});
+
+		it('tells a full share by the edition’s rule: an I/O error through SQLite is one in a tab, not on a computer', async () => {
+			const { noRoom } = await import('$lib/server/archive/cache');
+			const io = Object.assign(new Error('Unknown write() failure.'), { code: 'SQLITE_IOERR' });
+			expect([noRoom(io, true), noRoom(io, false)]).toEqual([true, false]);
+			const wrapped = new Error('the write failed', { cause: io });
+			expect([noRoom(wrapped, true), noRoom(wrapped, false)]).toEqual([true, false]);
+			for (const e of [
+				Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }),
+				new DOMException('full', 'QuotaExceededError'),
+				Object.assign(new Error('full'), { code: 'SQLITE_FULL' })
+			])
+				expect([noRoom(e, true), noRoom(e, false)]).toEqual([true, true]);
+			expect(noRoom(new Error('EIO'), true)).toBe(false);
+			expect(noRoom(Object.assign(new Error('EIO'), { code: 'EIO' }), true)).toBe(false);
+		});
+	});
+
 	describe('a RAR, as a tab reads it and a computer with no bsdtar', () => {
 		const page = (name: string): [string, Buffer] => [name, Buffer.from(name)];
 		/** The decoder alone, whatever this machine has: comic.ts picks it in a tab. */
@@ -338,6 +588,24 @@ describe('the decoder, in Node', async () => {
 			}
 			// A name RAR 4 marks as Unicode, in UTF-8.
 			expect(bytesOf(await decode(rar4([page('Väg 1.png')])))).toEqual(['Väg 1.png']);
+		});
+
+		it('renames no page already in reading order, and only the pages the order moves', async () => {
+			web.renames = 0;
+			const inOrder = ['1.png', '2.jpg', '3.PNG', '4.webp'].map(page);
+			let got = await decode(rar5(inOrder));
+			expect(got.files).toEqual(['00001.png', '00002.jpg', '00003.png', '00004.webp']);
+			expect(bytesOf(got)).toEqual(['1.png', '2.jpg', '3.PNG', '4.webp']);
+			// The folder alone, from its partial name to its own.
+			expect(web.renames).toBe(1);
+
+			web.renames = 0;
+			got = await decode(rar5(['1.png', '2.png', '10.png', '3.png', '4.png'].map(page)));
+			expect(got.files).toEqual(['00001.png', '00002.png', '00003.png', '00004.png', '00005.png']);
+			expect(bytesOf(got)).toEqual(['1.png', '2.png', '3.png', '4.png', '10.png']);
+			// 10, 3 and 4 move, each set aside first (3 would land on 10), and the folder.
+			expect(web.renames).toBe(7);
+			expect(readdirSync(got.dir).filter((f) => f.startsWith('moving-'))).toEqual([]);
 		});
 
 		it('says one with a password is locked, RAR 5 and RAR 4 alike, and leaves nothing', async () => {
@@ -973,9 +1241,61 @@ describe('a PDF, by the picture rule', async () => {
 		expect(left()).toEqual([]);
 	});
 
+	it('says a drawn page the storage has no room to keep is refused as a full share, keeping nothing', async () => {
+		const draw: Draw = async (_p, index) => ({
+			bytes: Buffer.from(`page ${index}`),
+			type: 'image/webp'
+		});
+		const path = fixture('mixed.pdf');
+		const facts = await pdfFacts(path);
+		web.failing = { path: comicCache(), on: 'write', code: 'ENOSPC' };
+		try {
+			const e = await pdfPage(path, 1, facts, draw).catch((e: unknown) => e);
+			expect([e instanceof ComicError, (e as { why?: string }).why]).toEqual([true, 'full']);
+			expect((e as Error).message).toContain('PDF');
+		} finally {
+			web.failing = null;
+		}
+		const dir = left()[0];
+		expect(dir === undefined ? [] : readdirSync(join(comicCache(), dir))).toEqual([]);
+		// Once there is room it is drawn and kept.
+		expect(Buffer.from((await pdfPage(path, 1, facts, draw)).bytes).toString()).toBe('page 1');
+	});
+
 	it('draws a page at two pixels a point, its longer side at most 16384', () => {
 		expect(drawSize(200, 300)).toEqual({ w: 400, h: 600 });
 		expect(drawSize(10000, 5000)).toEqual({ w: SIDE_MAX, h: 8192 });
 		expect(drawSize(300, 20000)).toEqual({ w: 246, h: SIDE_MAX });
+	});
+});
+
+/**
+ * Last in the file: the decoder is compiled once a process and kept, so only
+ * a fresh module can meet a first compile, and `vi.resetModules` leaves every
+ * later `import()` of the archive modules a fresh copy (a ComicError of
+ * another class).
+ */
+describe('a decoder that doesn’t compile', () => {
+	it('can’t read the file just now, and compiles again for the next', async () => {
+		const { rar5 } = await import('./fixtures/formats/rar');
+		const path = file(rar5([['1.png', latin('1.png')]]), `io${++n}.cbr`);
+		const compile = vi
+			.spyOn(WebAssembly, 'compile')
+			.mockRejectedValueOnce(new Error('CompileError: refused'));
+		try {
+			vi.resetModules();
+			const fresh = await import('$lib/server/archive/libarchive');
+			const cache = await import('$lib/server/archive/cache');
+			const run = () => cache.unpacked(path, fresh.wasmUnpack('CBR', false));
+			const e = await run().catch((e: unknown) => e);
+			expect([e instanceof cache.ComicError, (e as { why?: string }).why]).toEqual([
+				true,
+				'unreadable'
+			]);
+			expect((await run()).files).toHaveLength(1);
+			expect(compile).toHaveBeenCalledTimes(2);
+		} finally {
+			compile.mockRestore();
+		}
 	});
 });

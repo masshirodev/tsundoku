@@ -292,15 +292,46 @@ kilobyte decides (`src/lib/server/archive/format.ts`).
   largest CBR too ("A 7z or a tar", below, has what was measured).
 - **The cache** is `comics/` in the covers folder, a folder a comic, named by
   its path, size and date, so a changed file is unpacked again. It is kept
-  under 4 GB, and in a tab and on THIS PHONE under 1 GB (the browser's share
-  holds the library and any folder copied in too, and a phone's is small):
-  after each comic unpacked the ones opened longest ago go. In a tab, whose
-  files can't be dated again, it is the ones unpacked longest ago. It can be
-  deleted at any time.
+  under 4 GB: after each comic unpacked the ones opened longest ago go. In a
+  tab, whose files can't be dated again, it is the ones unpacked longest ago.
+  It can be deleted at any time.
+- **In a tab and on THIS PHONE the cache keeps at most half its room**, and
+  never past 4 GB (`cacheLimit`). Its room is what it holds now and what the
+  browser's share has free past the library's reserve
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "A full device waits"): the share holds the
+  library, any folder copied in and the chapters kept as well, and a phone's
+  is small, so the other half is left to them. The browser's estimate is
+  read again after each comic unpacked. It is rounded, so it can be wrong
+  either way: too high, the reserve takes it, and a page that still finds no
+  room is said as the share being full (below); too low, a comic is let go
+  early and unpacked again when it is opened. With a fixed 1 GB, as it was,
+  a scan of more than that unpacked the first archives again for their
+  covers, and downloaded them again from a cloud folder: twelve 100 MB 7z
+  were unpacked 24 times, and now 12
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "The mount").
 - **A CBR that is damaged, locked or past a limit**, by whichever read it, is
   listed and its file is here. The scan counts it as failed and logs why, the
   pages it was known to have are kept, and opening it says why (`THIS CBR IS
 LOCKED WITH A PASSWORD…`); a picked folder names it as NOT READ.
+- **A CBR the decoder couldn't read from its file is not called damaged.** A
+  failure before the decode begins says nothing of the archive: the file's
+  open, its size, any of its 4 MB reads, or the decoder's own start (its
+  WebAssembly not compiling or not starting). In a tab that is THIS PHONE's
+  bridge for a file moved off the phone, a picked file changed since the
+  folder was read, a cloud range that failed, or the browser's. A picked
+  folder names it `COULDN’T BE READ JUST NOW · RESCAN TO TRY AGAIN`
+  whichever read fails, the scan's first one included: the look at its first
+  kilobyte that tells its format, which a file changed, gone, or behind a
+  cloud sign-in that ran out fails before any decoder reads it (a read
+  failing with `EIO`, `ENOENT` or `EACCES`, which is also what a CBZ's own
+  reads say then). Opening it says `THIS CBR COULDN’T BE READ JUST NOW: …`
+  (that it may have moved or changed, or that where it is kept isn't
+  answering, and to try again or RESCAN) only when the failure comes after
+  that look: a read failing part-way, the decoder not starting. One whose
+  look fails leaves the reader nothing to show, as before. One word covers
+  them all, since none is the archive's fault and each is mended by trying
+  again once its cause is gone. A decoder that would never start is refused
+  at once, never left waiting: the next comic is read as usual.
 - **Its ComicInfo.xml is not read**, by either: `bsdtar` counts the pages from
   the headers alone, so the decoder leaves it too, and one file has one title
   on every edition.
@@ -311,8 +342,12 @@ the format has no count of its members to check against. A RAR 5 with a
 password stops at its first header in the decoder, and is said locked.
 
 Tests: `tests/rar.spec.ts` (`bsdtar`), `tests/archive.spec.ts` (the decoder: RAR 4
-and RAR 5, locked, cut short), `tests/comics-import-db.spec.ts` (the fallback,
-and both failing), `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts`
+and RAR 5, locked, cut short, a file whose open, size or read fails, a
+decoder that doesn't compile or start, what the cache keeps from the
+room it is given, and no page renamed that the reading order leaves where it
+is), `tests/comics-import-db.spec.ts` (the
+fallback, and both failing), `tests/folder-import-db.spec.ts` (one a read
+fails is named so, and read at the next RESCAN), and `web/tests/folder.e2e.ts`
 for a page that draws in a tab. Their archives are written by hand
 (`tests/fixtures/formats/rar.ts`), with stored members: nothing free makes a
 RAR, and compressed ones can't be made here.
@@ -347,12 +382,52 @@ read as a CBZ's is.
   Measured in a tab with stored archives of made-up pages, 256 MB to just
   under 2 GB: Chromium and Firefox each read a 7z and a CBR of 2,139 MB (130
   pages, the last one drawn), in 34 s and 32 s in Chromium, 53 s and 56 s in
-  Firefox. With the second copy the same files read on a desktop too, but the
-  browsers held about 6.0 GB (Chromium) and 5.7 GB (Firefox) at the peak,
-  against 2.8 GB and 3.8 GB; a phone, where that copy decides, is not
-  measured. A browser's private window can refuse the pages' writes first:
-  Chromium's refused them past about 1 GB of a 1.5 GB 7z, and the scan then
-  stopped without saying why.
+  Firefox. With the second copy (the whole file read into a buffer beside the
+  decoder's memory, as it was) the same files read on a desktop too. What
+  dropping it saves is known only as an upper bound, from one run each: the
+  summed RSS of every headless browser on the box (other programs' included,
+  and a page two processes share counted twice) peaked at about 6.0 GB
+  (Chromium) and 5.7 GB (Firefox) with the copy, and 2.8 GB and 3.8 GB
+  without it. Chromium's two runs read the same 1 to 2 GB archives; Firefox's
+  "with" read only the two 2,139 MB ones, and its "without" its whole ladder
+  from 256 MB, so those two are not of the same reads. A phone, where the copy
+  decides, is not measured.
+- **A tab's scan of an archive spends its time in the browser's storage, not
+  the decoder.** Twenty stored RAR 5s of twenty made-up pages each (122 MB),
+  in a persistent profile, timed inside the server worker: Chromium scanned
+  them in 19 to 21 s and Firefox in 60 to 63 s. The decode was 0.1 to 0.2 s of
+  that in both, the file's 4 MB reads 0.3 s, the hand-offs between slices
+  0.03 to 0.27 s and the decoder's start 0.05 to 0.24 s. The rest is a page's
+  keeping, each page a file of its own in the site's storage and a row in its
+  table of files: per page, making the file and its handle took 1.6 ms in
+  Chromium and 39 ms in Firefox, writing it out 8 ms in both, closing it 0.6
+  and 22 ms, and its row (a SQLite statement written on its own) 15 and 31 ms.
+  The pages were then renamed into reading order, a statement each, 5.6 s and
+  12 s of a scan; now each page is written where it belongs, and only the
+  pages the order moves are renamed, so a scan of the same twenty takes 12 s
+  in Chromium and 45 to 50 s in Firefox. What is left of the gap is the
+  browsers' own storage (a file, its handle and its close, and SQLite's
+  writes, slower in Firefox), and one file and one row a page.
+- **A share with no room left for the pages**, a full one or a private
+  window's small one, refuses a page's write: its bytes (`ENOSPC`), or the
+  row that names them (SQLite's `SQLITE_IOERR` in the browser's pool, which
+  web/fs-store.js says as `ENOSPC` too). The scan then goes on, the archive is
+  listed NOT READ as
+  `NO ROOM LEFT TO KEEP ITS PAGES · FREE SOME SPACE, THEN RESCAN`, and opening
+  it says `THERE IS NO ROOM LEFT HERE TO KEEP THIS 7Z’S PAGES: …`. Its own
+  words, not `TOO LARGE TO OPEN`: a small archive in a full share meets it
+  too, and it reads once there is room. Nothing of it is kept: the page
+  refused is let go, then the rest of what it wrote, so the library's next
+  writes find that room. Measured in Chromium with its quota made small (a
+  256 MB and a 1.5 GB 7z): the refusal came at a page's row, and the scan
+  ended in 4 and 10 s. An earlier measurement saw a private window's refusal
+  leave the scan unended; that did not come back, and a share that stays
+  full past the archive's own pages refuses every write the library makes,
+  archive or not. A PDF's drawn page refused the same way says the same
+  words when it is opened. Nothing is asked of `navigator.storage.estimate()`
+  before unpacking: an archive's unpacked size is its headers' word, and the
+  estimate is rounded, so a check could only refuse what clearly won't fit,
+  and a write can still find the share full.
 - **It shares the server's one thread**, which answers every screen, so it
   decodes a megabyte at a time and gives the thread back whenever a slice has
   run 20 ms.
@@ -368,12 +443,19 @@ read as a CBZ's is.
   header, which is at its end), one locked with a password (none is asked),
   one past a limit. The scan counts it as failed, opening it says why with the
   format's word (`THIS 7Z DOESN’T OPEN: …`), and a picked folder lists it as
-  NOT READ with that why.
+  NOT READ with that why. One whose file couldn't be read, or whose decoder
+  didn't start, is not damaged: a picked folder lists it as
+  `COULDN’T BE READ JUST NOW`, and opening it says
+  `THIS 7Z COULDN’T BE READ JUST NOW…` when the read failed past the look at
+  its format, as a CBR does ("A CBR", above).
 
 Tests: `tests/archive.spec.ts` (every method, the tar, hostile names, cut short,
-each limit, a stop mid-archive), `tests/comics-import-db.spec.ts`,
-`tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for a page that
-draws in a tab. The archives are made by `tests/fixtures/formats/make.ts`
+each limit, a stop mid-archive, a page's write refused for room),
+`tests/comics-import-db.spec.ts`, `tests/folder-import-db.spec.ts` (a scan
+whose archive the storage has no room for ends, and names it),
+`tests/web/kept-files.spec.ts` (a refused row said as `ENOSPC`), and
+`web/tests/folder.e2e.ts` for a page that draws in a tab, and for a share made
+small in Chromium. The archives are made by `tests/fixtures/formats/make.ts`
 (its README says what each is).
 
 ### A PDF
@@ -421,8 +503,29 @@ nothing it doesn't show.
 - **The file is read by offset**, never whole: the trailer, the
   cross-references (tables and streams, object streams, `/Prev` chains), the
   page tree, each page's content and its picture's dictionary, once a file
-  while it is the same. pdf.js, when a page has to be drawn, holds the whole
-  file in memory, and lets it go a minute after its last page.
+  while it is the same. pdf.js, when a page has to be drawn, reads the file
+  by range too, from a handle kept open while it holds the document, and
+  only what that page needs (its `disableAutoFetch`): the trailer, the
+  cross-references, the page and its picture, in 64 KB pieces. It keeps what
+  it has read, and lets it go, and the handle, a minute after the last job in
+  it ends (a page drawn, or an encrypted file measured), never while another
+  is in it: a job whose time ran out may still be at its page when the next
+  one on the same file starts, and the two share the document. A read that
+  fails (a picked file changed or gone, a cloud range refused, THIS PHONE's
+  bridge for a file moved off the phone) refuses the page at once as
+  `THIS PDF COULDN’T BE READ JUST NOW: …`, never as damage, and the document
+  is let go, so the next page opens the file again.
+- **What drawing a page costs in memory, measured** in a tab, a picked
+  folder, persistent profiles, one browser at a time, as the PSS of that
+  browser's processes alone: made-up PDFs of 156 and 468 drawn pages (524 MB
+  and 1.57 GB). When pdf.js was handed the whole file, the browsers held
+  about one copy of it while the document was open and about two while it
+  was read: 1,421 MB at the peak in Chromium and 1,870 MB in Firefox for the
+  smaller one, 3,156 MB and 3,789 MB for the larger, from 450 to 1,000 MB
+  before it was opened. Read by range, the peak did not grow with the file:
+  629 and 650 MB in Chromium, and in Firefox 1,070 and 1,020 MB, no more than
+  before it was opened. A page drew in the same time either way (220 to 340
+  ms). A phone is not measured.
 - **Limits**, those of a CBR: 5,000 pages and 2 GB, both before anything is
   served; five minutes to read what the rule needs (the cross-references, the
   page tree and every page), checked between objects and between pages, after
@@ -467,26 +570,39 @@ WHOLE · COPY IT AGAIN`.
   draws the same offline. Its picture decoders, `openjpeg.wasm` (JPEG 2000)
   and `jbig2.wasm` (JBIG2 and CCITT fax, which pdf.js decodes nowhere else),
   are carried as `data:` URLs in a chunk of their own, loaded only when a page
-  holds such a picture (`src/lib/server/archive/pdf-wasm.ts`). Its cMaps, standard fonts
-  and colour profiles are not: text in a font the file doesn't embed, or in a
-  CJK encoding it names without embedding, is not drawn, and an ICC colour is
-  drawn in the space it names as its alternate. Pictures always draw.
+  holds such a picture (`src/lib/server/archive/pdf-wasm.ts`). Its 168 cMaps
+  are carried the same way, each in a chunk of its own loaded only when a
+  page's font names it (`pdf-cmaps.ts`, 1.6 MB in all). A cMap reads the codes
+  of a font whose encoding names a predefined CMap other than Identity
+  (`UniJIS-UCS2-H`, `GBK-EUC-H`, …), mostly Chinese, Japanese and Korean text;
+  pdf.js fails a font whose cMap it can't have, and draws none of its text. So
+  text in a font the file embeds is drawn, whatever CMap its encoding names.
+  Its standard fonts and colour profiles are not carried: text in a font the
+  file doesn't embed is not drawn (a CJK one would not be even with them:
+  pdf.js' standard fonts are Latin), and an ICC colour is drawn in the space
+  it names as its alternate. Pictures always draw.
 
 **Limits.** A PDF has no ComicInfo.xml: its series, number and title come from
 its name. The standard fonts are left out on purpose: pdf.js draws Helvetica
 from Liberation Sans, under the GPL with a font exception
-([`DISTRIBUTION.md`](DISTRIBUTION.md), "Licences").
+([`DISTRIBUTION.md`](DISTRIBUTION.md), "Licences"); whether to carry some of
+them is the owner's call.
 
 Tests: `tests/archive.spec.ts` ("a PDF, by the picture rule": each refusal of
 the rule, object streams, a locked and a cut-short PDF, an encrypted one with
 no password to open and a locked one under every revision, the limits, a
 stand-in drawing asked page by page and a stand-in pdf.js measuring an
-encrypted one), `tests/comics-import-db.spec.ts` (a computer's
+encrypted one), `tests/pdf-draw.spec.ts` (the document kept between
+pages, with pdf.js stood in for: a late job and the next sharing it, its
+minute run from the latest job, and a timer of an earlier document never
+letting go of a newer one), `tests/comics-import-db.spec.ts` (a computer's
 scan: a PDF of pictures read, one with a page to draw refused),
 `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
-a page taken, pages drawn, a JPEG 2000 and a fax decoded, and an encrypted
-PDF with no password to open drawn in a tab, in
-Chromium and Firefox. The PDFs are
+a page taken, pages drawn, a JPEG 2000 and a fax decoded, an encrypted
+PDF with no password to open drawn, and text in an embedded font whose
+encoding is `UniJIS-UCS2-H` drawn with no `.bcmap` fetched, in a tab, in
+Chromium and Firefox; `tests/pdf-draw.spec.ts` also checks every cMap the
+package ships is carried. The PDFs are
 written by `tests/fixtures/formats/pdf.ts` and made by `make.ts` (its README
 says what each is).
 

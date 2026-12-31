@@ -19,5 +19,17 @@ export const comicWords = {
 	 * An encrypted PDF on a computer, which takes nothing from one, that asks
 	 * no password to open (or whose lock it can't tell): never called locked.
 	 */
-	encrypted: (format: string) => new ComicError(m.comic_encrypted({ format }), 'encrypted')
+	encrypted: (format: string) => new ComicError(m.comic_encrypted({ format }), 'encrypted'),
+	/**
+	 * A file whose bytes couldn't be read just now: moved off the phone,
+	 * changed since the folder was read, a cloud range refused, or a decoder
+	 * the browser wouldn't start. Never damage, and never "still there".
+	 */
+	unreadable: (format: string) => new ComicError(m.comic_unreadable({ format }), 'unreadable'),
+	/**
+	 * Its pages refused by the storage for want of room (cache.ts' `noRoom`):
+	 * said whatever the comic's size, since a small one in a full share meets
+	 * it too, and in words every edition can say (a tab's share, THIS PHONE's).
+	 */
+	full: (format: string) => new ComicError(m.comic_full({ format }), 'full')
 };

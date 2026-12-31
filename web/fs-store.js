@@ -20,6 +20,7 @@
 // its bytes in a file of its own (web/kept-files.js) and its row names it.
 // Those can be read asynchronously only, as a picked folder's are.
 import { Buffer } from 'buffer';
+import { noSpace } from './kept-files.js';
 import * as path from './node-path.js';
 
 /**
@@ -476,6 +477,22 @@ export function createFs(getDb, { now = Date.now, kept } = {}) {
 	}
 
 	/**
+	 * Whether the files' table refused a row for want of room. SQLite's pool in
+	 * a browser (sqlite-wasm's `opfs-sahpool`) says a write the browser refused
+	 * as an I/O error, or as a full database, by its number alone: the error
+	 * the statement throws has a `resultCode` and no `code`, so nothing that
+	 * asks a code (src/lib/web/room.ts' `isFull`) would know it. Measured in
+	 * Chromium with its quota made small: `SQLITE_IOERR` (10) as a page's row
+	 * was written.
+	 * @param {unknown} e
+	 */
+	const refusedForRoom = (e) => {
+		const { resultCode, code } = /** @type {{ resultCode?: unknown, code?: unknown }} */ (e ?? {});
+		const primary = typeof resultCode === 'number' ? resultCode & 0xff : null;
+		return primary === 10 || primary === 13 || /^SQLITE_(IOERR|FULL)/.test(String(code ?? ''));
+	};
+
+	/**
 	 * A file opened to be written. It is there once it is closed, whole: Node
 	 * shows it from the open on, and its callers write beside a file's place
 	 * and rename, so none looks before.
@@ -511,7 +528,8 @@ export function createFs(getDb, { now = Date.now, kept } = {}) {
 					if (was) await bytes.remove(was);
 				} catch (e) {
 					await writer.abandon();
-					throw e;
+					// Said as Node says a full disk, as the bytes' own refusal is.
+					throw refusedForRoom(e) ? noSpace(e) : e;
 				}
 			}
 		};

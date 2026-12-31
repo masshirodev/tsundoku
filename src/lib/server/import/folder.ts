@@ -46,7 +46,9 @@ import { pickedRecord, recordPickedScan, restoreRemembered } from './picked.ts';
  *    (`groupLoose`).
  *
  * A file none of them reads is NOT READ, named with why: an archive that
- * ends early, a PDF that doesn't open whole, either locked or too large, a
+ * ends early, whose file couldn't be read just now or whose pages the
+ * storage had no room to keep, a PDF that doesn't
+ * open whole, either locked or too large, a
  * comic left under `Mihon/` outside its downloads. Pictures and text outside a chapter are neither read
  * nor listed: they were never comics.
  */
@@ -78,17 +80,33 @@ export type PickedReport = { notRead: NotRead[]; files: number };
 
 type Progress = (p: { bytes: number; failed: boolean }) => void;
 
+/** The codes a file's read fails with when the file, not its bytes, is at fault. */
+const UNREAD = new Set(['EIO', 'ENOENT', 'EACCES']);
+
 /**
  * Why the scan names a chapter file that doesn't open: what its reader said,
- * else that it ends early, or for a PDF (by its bytes, or by its name when
- * its bytes are nothing) that it doesn't open whole, since it is no archive.
- * A page only a canvas draws (`pictures`) never stops a tab, which draws it.
+ * else that it couldn't be read just now when its read failed with one of
+ * `UNREAD`'s codes, else that it ends early, or for a PDF (by its bytes, or
+ * by its name when its bytes are nothing) that it doesn't open whole, since
+ * it is no archive. A page only a canvas draws (`pictures`) never stops a
+ * tab, which draws it.
  */
 const refusedWhy = (e: unknown, name: string, format: FileFormat | null): NotReadWhy => {
-	if (e instanceof ComicError && (e.why === 'locked' || e.why === 'large')) return e.why;
+	if (
+		e instanceof ComicError &&
+		(e.why === 'locked' || e.why === 'large' || e.why === 'unreadable' || e.why === 'full')
+	)
+		return e.why;
 	// Only a computer refuses these, and a picked folder is read in a tab: a
 	// stored list, or a spec run in Node, names the format as before.
 	if (e instanceof ComicError && (e.why === 'pictures' || e.why === 'encrypted')) return 'pdf';
+	// A read that failed before anything could be told of the archive: the
+	// format's sniff (the scan's first read of every file), or a CBZ's own
+	// reads. The mounts throw these codes for a picked file changed since the
+	// walk or gone (web/mount.js), a cloud read refused or signed out
+	// (web/cloud-mount.js), or a file moved off the phone (web/phone-files.js).
+	if (!(e instanceof ComicError) && UNREAD.has(String((e as { code?: unknown } | null)?.code)))
+		return 'unreadable';
 	return format === 'pdf' || (format === null && /\.pdf$/i.test(name)) ? 'damaged' : 'broken';
 };
 

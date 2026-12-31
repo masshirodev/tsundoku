@@ -1,4 +1,4 @@
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, type FileHandle } from 'node:fs/promises';
 import { libarchiveWasm, type LibarchiveWasm } from 'libarchive-wasm';
 import { join } from '../fspath.ts';
 import {
@@ -8,6 +8,8 @@ import {
 	isComicInfo,
 	isPage,
 	LIMITS,
+	noRoom,
+	pageName,
 	writeWhole,
 	type Unpack
 } from './cache.ts';
@@ -60,7 +62,11 @@ async function wasmBytes(): Promise<Uint8Array> {
 
 /**
  * A fresh instance, so the memory one archive grew to goes with it instead of
- * staying with the server.
+ * staying with the server. A failure to compile or to instantiate rejects:
+ * Emscripten's glue waits for `done` and has no door for a failure, so a
+ * refused instantiation is raced past it. Left to the glue, it would never
+ * settle, and the unpack would hold cache.ts' turn, and every unpack, draw
+ * and measure behind it, for good.
  */
 async function instance(): Promise<LibarchiveWasm> {
 	compiled ??= wasmBytes().then((b) => WebAssembly.compile(b as Uint8Array<ArrayBuffer>));
@@ -68,15 +74,23 @@ async function instance(): Promise<LibarchiveWasm> {
 		compiled = null;
 		throw e;
 	});
+	let failed: (e: unknown) => void = () => {};
+	const refused = new Promise<never>((_, reject) => (failed = reject));
 	const arg = {
 		instantiateWasm(
 			imports: WebAssembly.Imports,
 			done: (i: WebAssembly.Instance, m: WebAssembly.Module) => void
 		) {
-			void WebAssembly.instantiate(module, imports).then((i) => done(i, module));
+			WebAssembly.instantiate(module, imports)
+				.then((i) => done(i, module))
+				.catch(failed);
 			return {};
 		}
 	};
+	return Promise.race([started(arg), refused]);
+}
+
+function started(arg: Parameters<typeof libarchiveWasm>[0]): Promise<LibarchiveWasm> {
 	if (!inTab()) return libarchiveWasm(arg);
 	// The server worker says it is Node (web/process.js sets
 	// `process.versions.node`), and Emscripten's glue would then reach for
@@ -118,6 +132,31 @@ function endedWell(lib: LibarchiveWasm, archive: number, members: number): boole
 	return /state 'eof'/.test(lib.error_string(archive) ?? '');
 }
 
+/**
+ * What failed before the decode began, as a refusal: the file's open, its
+ * measure, its reads, or the decoder's start. None of these says anything of
+ * the archive (a file moved off the phone, a picked file changed since the
+ * walk, a cloud range that failed, a browser that wouldn't compile the
+ * decoder), so none is called damage. A refusal of ours, a file too large or
+ * cut short since it was measured, is told as it is.
+ */
+function unread(e: unknown, format: string): ComicError {
+	return e instanceof ComicError ? e : comicWords.unreadable(format);
+}
+
+/**
+ * A page or the ComicInfo.xml written to the cache. A write the storage
+ * refuses for want of room is the share being full, any other the storage
+ * failing just now: neither is the archive's damage.
+ */
+async function keep(path: string, bytes: Uint8Array, format: string): Promise<void> {
+	try {
+		await writeWhole(path, bytes);
+	} catch (e) {
+		throw noRoom(e) ? comicWords.full(format) : unread(e, format);
+	}
+}
+
 /** What libarchive said, as a refusal: a passphrase is a locked file, the rest is damage. */
 function refusal(e: unknown, format: string): ComicError {
 	if (e instanceof ComicError) return e;
@@ -129,45 +168,53 @@ function refusal(e: unknown, format: string): ComicError {
 
 /**
  * Unpacks the archive at `path` into `dir` (archive/cache.ts' `Unpack`): its
- * pages as `0`, `1`, … and their names in the archive's order, and its
- * ComicInfo.xml when `info` is asked and it has one at its top. `format` is
- * the word the reader is told it by (CBR, 7Z, CBT).
+ * pages placed, each named by `pageName` at its place in the archive so that
+ * a page already in reading order is never renamed, their names in the
+ * archive's order, and its ComicInfo.xml when `info` is asked and it has one
+ * at its top. `format` is the word the reader is told it by (CBR, 7Z, CBT).
  */
 export function wasmUnpack(format: string, info: boolean): Unpack {
-	return async (path, dir) => {
+	const unpack: Unpack = async (path, dir) => {
 		const deadline = Date.now() + LIMITS.ms;
 		const tick = slicer(deadline, () => comicWords.slow(format));
-		const fh = await open(path, 'r');
+		let fh: FileHandle | null = null;
 		let lib: LibarchiveWasm | null = null;
 		let at = 0;
 		let buf = 0;
 		let archive = 0;
 		try {
-			const length = (await fh.stat()).size;
-			// Refused before it is read: it could never fit.
-			if (length >= HEAP_MAX) throw comicWords.large(format);
-			lib = await instance();
-			const mod = lib.module;
-			at = mod._malloc(length) as number;
-			buf = mod._malloc(CHUNK) as number;
-			if (!at || !buf) throw comicWords.large(format);
-			// Straight into the decoder's memory, a slice at a time, never whole
-			// in a copy of JavaScript's beside it: at its peak the file is held
-			// once, plus a slice. `HEAPU8` is asked again for every read, since a
-			// growth of the module's memory replaces its buffer; nothing runs in
-			// this instance while a read is under way, so none grows it then.
-			for (let got = 0; got < length;) {
-				const { bytesRead } = await fh.read(
-					mod.HEAPU8 as Uint8Array,
-					at + got,
-					Math.min(READ, length - got),
-					got
-				);
-				// The file grew shorter since it was measured: what is left is no archive.
-				if (bytesRead === 0) throw comicWords.broken(format);
-				got += bytesRead;
-				await tick();
+			let length = 0;
+			// The file into the decoder's memory: what fails here is the read, not the archive.
+			try {
+				fh = await open(path, 'r');
+				length = (await fh.stat()).size;
+				// Refused before it is read: it could never fit.
+				if (length >= HEAP_MAX) throw comicWords.large(format);
+				lib = await instance();
+				at = lib.module._malloc(length) as number;
+				buf = lib.module._malloc(CHUNK) as number;
+				if (!at || !buf) throw comicWords.large(format);
+				// Straight into the decoder's memory, a slice at a time, never whole
+				// in a copy of JavaScript's beside it: at its peak the file is held
+				// once, plus a slice. `HEAPU8` is asked again for every read, since a
+				// growth of the module's memory replaces its buffer; nothing runs in
+				// this instance while a read is under way, so none grows it then.
+				for (let got = 0; got < length;) {
+					const { bytesRead } = await fh.read(
+						lib.module.HEAPU8 as Uint8Array,
+						at + got,
+						Math.min(READ, length - got),
+						got
+					);
+					// The file grew shorter since it was measured: what is left is no archive.
+					if (bytesRead === 0) throw comicWords.broken(format);
+					got += bytesRead;
+					await tick();
+				}
+			} catch (e) {
+				throw unread(e, format);
 			}
+			const mod = lib.module;
 			archive = lib.read_new_memory(at, length);
 			const names: string[] = [];
 			let total = 0;
@@ -202,10 +249,10 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 					await tick();
 				}
 				if (page) {
-					await writeWhole(join(dir, String(names.length)), Buffer.concat(kept));
+					await keep(join(dir, pageName(names.length, name)), Buffer.concat(kept), format);
 					names.push(name);
 				} else if (comicInfo && size <= INFO_MAX)
-					await writeWhole(infoPath(dir), Buffer.concat(kept));
+					await keep(infoPath(dir), Buffer.concat(kept), format);
 				await tick();
 			}
 			return names;
@@ -221,7 +268,8 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 				if (buf) lib.module._free(buf);
 				if (at) lib.module._free(at);
 			}
-			await fh.close();
+			await fh?.close();
 		}
 	};
+	return Object.assign(unpack, { placed: true as const });
 }

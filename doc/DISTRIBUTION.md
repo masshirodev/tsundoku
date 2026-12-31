@@ -352,14 +352,18 @@ a build to someone obliges:
   ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"); a computer's server
   never imports it, because its optional `@napi-rs/canvas` is native, and the
   release, which installs what the server imports with `--ignore-platform`,
-  would ship that for every platform. The web build carries its JavaScript and
-  two of its WebAssembly decoders: `openjpeg.wasm` (OpenJPEG, BSD-2-Clause,
+  would ship that for every platform. The web build carries its JavaScript,
+  two of its WebAssembly decoders, `openjpeg.wasm` (OpenJPEG, BSD-2-Clause,
   and Mozilla's wrapper, BSD-2-Clause) and `jbig2.wasm` (PDFium's decoder,
   BSD-3-Clause, and Mozilla's wrapper, Apache-2.0), whose licences are
-  `wasm/LICENSE_*` in the package, not its top-level `LICENSE`. Not carried:
-  its standard fonts, since pdf.js draws Helvetica from Liberation Sans, which
-  is GPL-2.0 with a font exception; its cMaps (Adobe, BSD-3-Clause), colour
-  profiles and other WebAssembly, which nothing asks for.
+  `wasm/LICENSE_*` in the package, not its top-level `LICENSE`, and its 168
+  cMaps (Adobe's, BSD-3-Clause, `cmaps/LICENSE` in the package), each a chunk
+  of the server worker. BSD-3-Clause asks a binary redistribution to
+  reproduce its notice, and the web build and the APK carry no notices file
+  at all yet, so this one does not travel with them either. Not carried: its
+  standard fonts, since pdf.js draws Helvetica from Liberation Sans, which is
+  GPL-2.0 with a font exception; its colour profiles and other WebAssembly,
+  which nothing asks for.
 - Every third-party licence in a bundle is collected into
   `THIRD-PARTY-NOTICES.txt` by the release build: the packages the server
   loads, the ones compiled into `build/` (the fonts are OFL), Node, the JRE,
