@@ -234,10 +234,18 @@ measured**: this machine had no engine to run.
   title or poster the source changed meanwhile gives a new address, written
   over the old (only while the old is still there, so a choice or an edit
   meanwhile stands). Either way the row is read again, and the same pass makes
-  the cover under that address's key. The log names the engine by its host
-  only, as before: `127.0.0.1:<engine port> answered 404`, then
-  `forgot its picture;` and `its source gave it again`, `gave a new one`,
-  `gave none` or `failed: <error>`. The error is named by its `name`:
+  the cover under that address's key. Two passes can meet the same 404 at once
+  (ADD's tries beside a scan's pass, `yarn run covers` beside the server): the
+  first to be answered writes the new address, and the second, finding the
+  dead one already gone, draws the address the row holds now rather than stamp
+  a failure over the cover the first made. It fetches that address once more
+  and makes the same picture in a file of its own, and its stamp moves the
+  cover's version on by one, so a browser fetches the tile once more. The log
+  names the engine by its host only, as before:
+  `127.0.0.1:<engine port> answered 404`, then `forgot its picture;` and
+  `its source gave it again`, `gave a new one`, `gave none`,
+  `failed: <error>`, or, for the second of two passes,
+  `it holds a new one already`. The error is named by its `name`:
   `EngineError` for the engine's and its client's own refusals (a 500, a
   source no installed extension has, an engine not answering or a source
   taking longer than the call's time), and its own name for anything else (a
