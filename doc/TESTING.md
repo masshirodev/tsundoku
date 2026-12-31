@@ -206,7 +206,13 @@ that: Chromium's `estimate` still says the usage and 10 GiB more, so the room it
 gives is the room the browser enforces, with no tenth kept back. Firefox has no such
 switch for one origin, so there the server worker's `estimate` is stood in, its quota
 fixed at a visit's first question, and the case waits for it to be asked before
-REMOVE FILE. Its live-screen case keeps the series screen open 40 s, its chapter's
+REMOVE FILE. Its novel case reads a 250,000-word chapter that opens on a picture
+offline from the book, the picture drawn, and holds that the chapter was laid out
+once: the reading face loaded before the text went in, asked with the words after the
+picture, and the page's scroll written before the text and never after it, watched
+from inside the page; its text has 30 s, and its click-to-text time is an annotation
+(doc/NOVELS.md, "Reading it").
+Its live-screen case keeps the series screen open 40 s, its chapter's
 pages held, before the chapter lands, and holds that the landing is heard there with
 no reload, however the stream is kept up; an annotation says how many streams the
 screen opened and the longest one's life (doc/DOWNLOADS.md, "In a tab").
