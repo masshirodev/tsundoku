@@ -126,6 +126,13 @@ export function workLists(units: WorkUnits, number: string): boolean {
  * every body entry whose number the work lists. On a finished work a chapter
  * past the count waits for Ranobe to count it; matter and unnumbered entries
  * map to nothing.
+ *
+ * A number that body entries of different volumes share maps to nothing:
+ * the comic's numbers restart in each volume (`Vol. 1 Ch. 1`, `Vol. 2 Ch. 1`),
+ * so they are not the work's, which Ranobe counts straight through. A label
+ * that names no volume is a volume of its own here, since `Ch. 1` beside
+ * `Vol. 2 Ch. 1` is the same restart. Two entries of one volume sharing a
+ * number are two copies of one chapter, and both map.
  */
 export function mapWorkUnits(
 	work: string,
@@ -134,10 +141,20 @@ export function mapWorkUnits(
 ): Map<number, string> {
 	const out = new Map<number, string>();
 	if (!units || units.type !== 'chapter') return out;
-	for (const e of entries) {
-		if (e.matter) continue;
+	const body = entries.filter((e) => !e.matter);
+	// Every volume each number is found in, '' standing for none named.
+	const volumes = new Map<string, Set<string>>();
+	for (const e of body) {
 		const n = comicChapterOf(e.label);
-		if (n !== null && workLists(units, n)) out.set(e.id, `${work}:${units.type}:${n}`);
+		if (n === null) continue;
+		const seen = volumes.get(n) ?? new Set<string>();
+		seen.add(entryVolumeOf(e.label) ?? '');
+		volumes.set(n, seen);
+	}
+	for (const e of body) {
+		const n = comicChapterOf(e.label);
+		if (n !== null && volumes.get(n)!.size === 1 && workLists(units, n))
+			out.set(e.id, `${work}:${units.type}:${n}`);
 	}
 	return out;
 }
