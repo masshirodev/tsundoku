@@ -187,7 +187,10 @@ Each file is claimed by exactly one importer, in this order
    placed by the rule the self-hosted scan's loose comics use
    (`src/lib/import/comic-places.ts`): `v01 c001` and `v02 c001` are
    `Vol. 1 Ch. 1` and `Vol. 2 Ch. 1` at two places, never one chapter at
-   one place, and two copies of one chapter take two places.
+   one place, and two copies of one chapter take two places. RESCAN writes
+   each chapter's label and place again from the plan, so a folder read
+   before this gets them at its next RESCAN, and a chapter whose file went
+   (marked gone) keeps a place no other is moved onto.
 
 All but Hentoid's source are named `Folder`: they share the folder's one root
 (a root is found by its path), and the band says FOLDER.

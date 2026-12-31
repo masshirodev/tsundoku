@@ -192,9 +192,29 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   after them moves up one: `c001`…`c005` with a second `c003` are 1 to 6, not 1, 2, 3,
   3, 4, 5. Neither copy is then shadowed as a duplicate (duplicates are told by
   a shared place), and a tracker is sent the furthest place read, so reading
-  `Ch. 5` sends 6, which the catalogue keeps. A rescan never rewrites a comic
-  already there, its label or its place, so a library scanned before this keeps
-  both `c001`s at Ch. 1 until REMOVE and a scan.
+  `Ch. 5` sends 6, which the catalogue keeps.
+- **A rescan writes each file's label and place again** from the plan, so a
+  library scanned before a chapter kept its volume gets both at its next
+  scan: `v01 c001` and `v02 c001`, both `Ch. 1` at 1 with one of them shadowed,
+  become `Vol. 1 Ch. 1` at 1 and `Vol. 2 Ch. 1` at 3 (`Vol. 1 Ch. 2` at 2),
+  and the scan's duplicate pass at its end brings back the one that no longer
+  shares a place. A file added in the middle of a walked series (`v01 c003`
+  beside `v01 c001`, `v01 c002` and `v02 c001` at 1, 2 and 3) takes 3 and moves
+  `v02 c001` on to 4, where it would share 3 and one of the two would be
+  shadowed. A label ComicInfo's `<Volume>` gives reaches a file scanned before
+  it was read the same way. Read state never moves: what an earlier duplicate
+  pass carried from a shadowed copy onto the one standing for it (read, last
+  opened, the page) stays where it is, since nothing tells which it was.
+  **Only where the places are the plan's**: in a series whose own key is the
+  comic's and whose kind collapses copies (`placedByPlan`,
+  `src/lib/server/import/write.ts`). A comic grouped since keeps the place
+  GROUP gave it among the other books, and one taken out keeps TAKE OUT's; a
+  series made a kind of books keeps the order ORDER, TAKE OUT or a book's
+  DELETE gave it. A place that moved sends nothing at the scan. A tracker is
+  sent the furthest place read when the next chapter is finished, so
+  `Vol. 2 Ch. 1` read at 1 and moved to 3 sends 3 then, and a place moved down
+  never lowers what the catalogue has. Ranobe maps by label, and `Ch. 1` and
+  `Vol. 2 Ch. 1` both read as chapter 1.
 - **`ComicInfo.xml`** in a CBZ, a 7z or a tar gives the series and the number
   before the name does, the kind (its genres) and the summary. A RAR's isn't
   read, so neither is a CBR's volume.
@@ -220,7 +240,15 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
 - **The key** is `comic:<folder>//<name, in small letters>` and a volume's is
   `<key>#<file name>`, so the same files again change nothing. An EPUB's is
   `epub:`: a CBZ and an EPUB of one name are two series.
-- **A file that went** is left as it was, as an EPUB is.
+- **A file that went** is left as it was, as an EPUB is: its entry is neither
+  marked nor deleted, and keeps its label and its read state. A rescan places
+  the other files around it, never onto its place: once the plan no longer
+  names every entry, the whole series is walked as one, an entry whose file
+  went read back from the number its label carries and the volume its label
+  or file name gives (`heldPlace`, `comic-places.ts`). So it keeps a place of
+  its own: where it was, unless a file added before it moves it on as it moves
+  the others, or it shared a place in a library scanned before volumes were
+  kept.
 
 ### A CBR
 
@@ -502,6 +530,10 @@ for series.
   1 to n in name order, where all but one were shadowed. Whether two copies
   of one chapter share a place is an open owner's decision; it would now
   move both importers at once.
+  A RESCAN writes each chapter's label and place again as a loose comic's
+  rescan does ("Loose comics", "A rescan writes each file's label and place
+  again"), so a folder read before this gets them then; a file that went is
+  marked gone, as the tab marks it, and keeps a place of its own the same way.
 - **The kind** is what ComicInfo.xml's genres say (`Manhwa`, `Manga`), else
   the default, through `kindOf` (`mihon-plan.ts`): a value, never a
   comparison with a kind's name.

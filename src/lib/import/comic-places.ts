@@ -133,11 +133,11 @@ export type Placed = { number: number; volume: number | null; order: number };
  * by name (a file naming no volume after those that do, one with no number last), and each
  * keeps its number while that moves forward, else takes one past the place before it:
  * `v01 c001`, `v01 c002`, `v02 c001` are 1, 2, 3. Keeping the numbers that do move forward
- * is what lets a file added later land after what a scan placed by number before (a rescan
- * never moves an entry already there): `v03 c010` beside `v01 c010` at 10 and `v02 c011` at
- * 11 is 12, where numbering 1..n would put it at 3, first. `positions` keeps two of one
- * number together on purpose, for a source's two scanlators' copies; a folder's files are
- * one person's, each its own volume or chapter.
+ * is what lets a file added later land after what a scan placed by number before, so the
+ * places a rescan writes (`placesHeld`) move none of those: `v03 c010` beside `v01 c010`
+ * at 10 and `v02 c011` at 11 is 12, where numbering 1..n would put it at 3 and move the
+ * other two. `positions` keeps two of one number together on purpose, for a source's two
+ * scanlators' copies; a folder's files are one person's, each its own volume or chapter.
  */
 export function placesOf(rows: Placed[]): number[] {
 	const numbers = rows.map((r) => r.number).filter((n) => n >= 0);
@@ -159,4 +159,43 @@ export function placesOf(rows: Placed[]): number[] {
 		out[i] = before;
 	}
 	return out;
+}
+
+/**
+ * Where an entry a scan wrote stands in the walk, read back from what it kept: the number
+ * its label carries (`Vol. 2 Ch. 11`, `Ch. 3`, `Vol. 3`; none for a label that is a name)
+ * and the volume its label names, else its file's name (`nameVolume`), else a `Vol. N`
+ * label's own number, as `readName` reads a volume alone. For an entry whose file a plan
+ * no longer names, whose ComicInfo.xml can't be read again; and it gives a planned file the
+ * number and volume its plan placed it by, since its label was made from them. A label
+ * written before volumes were kept (`Ch. 1` for `v02 c001`) takes its file's volume.
+ */
+export function heldPlace(label: string, file: string): { number: number; volume: number | null } {
+	const both = /^Vol\. (\d+(?:\.\d+)?) Ch\. (\d+(?:\.\d+)?)$/.exec(label);
+	if (both) return { number: Number(both[2]), volume: Number(both[1]) };
+	const one = /^(Vol\.|Ch\.) (\d+(?:\.\d+)?)$/.exec(label);
+	const named = nameVolume(file);
+	if (!one) return { number: -1, volume: named };
+	const n = Number(one[2]);
+	return { number: n, volume: named ?? (one[1] === 'Vol.' ? n : null) };
+}
+
+const natural = (a: string, b: string) =>
+	a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
+
+/**
+ * The places of every entry of a series as a rescan writes them (src/lib/server/import/
+ * write.ts): the plan's and those of files it no longer names, read back (`heldPlace`) and
+ * walked as one, in the natural order of their files' names, as the importers order a
+ * folder. So no entry is placed onto one whose file went, which keeps its entry and stays
+ * at the place the walk gives it, where reconcileDuplicates would shadow one of two
+ * sharing a place.
+ */
+export function placesHeld(rows: { label: string; file: string }[]): number[] {
+	const order = rows.map((_, i) => i).sort((a, b) => natural(rows[a].file, rows[b].file));
+	const placed: Placed[] = new Array(rows.length);
+	order.forEach((i, k) => {
+		placed[i] = { ...heldPlace(rows[i].label, rows[i].file), order: k };
+	});
+	return placesOf(placed);
 }

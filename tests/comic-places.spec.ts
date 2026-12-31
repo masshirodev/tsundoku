@@ -7,8 +7,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+	heldPlace,
 	infoVolume,
 	nameVolume,
+	placesHeld,
 	placesOf,
 	volumeLabel,
 	volumesOf,
@@ -103,5 +105,42 @@ describe('the walk', () => {
 
 	it('puts a file with no number last', () => {
 		expect(placesOf([row(-1, null, 0), row(1, 1, 1), row(1, 2, 2)])).toEqual([3, 1, 2]);
+	});
+});
+
+describe('an entry read back, for a rescan', () => {
+	it.each([
+		['Vol. 2 Ch. 11', 'Night Ledger v02 c011.cbz', 11, 2],
+		['Vol. 1 Ch. 12.5', 'nl-a.cbz', 12.5, 1],
+		// Written before a chapter kept its volume: the file says it.
+		['Ch. 1', 'Night Ledger v02 c001.cbz', 1, 2],
+		['Ch. 7', 'Lantern Bay Ch. 7.cbz', 7, null],
+		// A volume alone is its own number, unless the file says another.
+		['Vol. 3', 'The Long Ferry v03.cbz', 3, 3],
+		['Vol. 1', 'nl-b v02.cbz', 1, 2],
+		['Vol. 7', 'th-a.cbz', 7, 7],
+		// A label that is a name has no number.
+		['Wake', 'Wake.cbz', -1, null],
+		['Side Story', 'Night Ledger v01 Side Story.cbz', -1, 1]
+	])('%s from %s', (label, file, number, volume) => {
+		expect(heldPlace(label, file)).toEqual({ number, volume });
+	});
+
+	it('walks the plan’s rows and those it no longer names as one, in name order', () => {
+		// `v01 c002`'s file went: its entry keeps 2, and `v02 c001` walks past it.
+		expect(
+			placesHeld([
+				{ label: 'Vol. 2 Ch. 1', file: 'Night Ledger v02 c001.cbz' },
+				{ label: 'Vol. 1 Ch. 1', file: 'Night Ledger v01 c001.cbz' },
+				{ label: 'Vol. 1 Ch. 2', file: 'Night Ledger v01 c002.cbz' }
+			])
+		).toEqual([3, 1, 2]);
+		// Distinct numbers: the numbers, as `positions` gives them.
+		expect(
+			placesHeld([
+				{ label: 'Vol. 2 Ch. 11', file: 'b v02 c011.cbz' },
+				{ label: 'Vol. 1 Ch. 10', file: 'a v01 c010.cbz' }
+			])
+		).toEqual([11, 10]);
 	});
 });
