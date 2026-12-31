@@ -11,7 +11,8 @@ import {
 	type FlagFact,
 	type SourceFlag
 } from '$lib/server/engine/source-flags';
-import { FACTS_MAX, PACKAGE_ID, decodeFacts, type BandParam } from './select-band';
+import { PACKAGE_ID } from '$lib/browse/package-id';
+import { FACTS_MAX, decodeFacts, type BandParam } from './select-band';
 
 /**
  * EXTENSIONS' SELECT: a press on the bulk bar sets one of

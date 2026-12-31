@@ -1349,10 +1349,15 @@ after SELECT's ✕; an UNDO pressed then undoes and lands on EXTENSIONS as it wa
 left, out of SELECT (it carries `select=1` and the ticks only while
 selecting).
 
-**The band's names are said once.** Its URL parameters (`BAND_PARAMS`), the
-facts' shape (`encodeFacts`, `decodeFacts`, `FACTS_MAX`) and the id a package
-or source may have are in `select-band.ts`, beside the route, which imports
-nothing of the server's, so the band and the server both read it. `bandQuery`
+**The band's names are said once.** Its URL parameters (`BAND_PARAMS`) and the
+facts' shape (`encodeFacts`, `decodeFacts`, `FACTS_MAX`) are in
+`select-band.ts`, beside the route, which imports nothing of the server's, so
+the band and the server both read it. The id a package or source may have
+(`PACKAGE_ID`) is `src/lib/browse/package-id.ts`'s, plain as well, since the
+icon route (`/api/browse/icon/<package>`) takes the same ids and a route never
+imports another's files: SELECT, its presses and the icon route all read it
+(`tests/browse-icon-route.spec.ts` asks the icon route ids on both sides of
+each bound). `bandQuery`
 takes only those names: a new one goes into the list, or `yarn run check`
 refuses the press that writes it, and so ✕ clears every name a press wrote
 (`tests/extensions-select-db.spec.ts` reads the real presses' redirects
