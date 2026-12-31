@@ -1590,7 +1590,10 @@ pure parts in `src/lib/library/anime-files.ts`).
       owner's own install shares the box (the MP4 export runs one at a time).
       A third asker waits up to 8 s for one, then is answered 503; a run
       nobody read from for 8 s (a player gone without a word, or paused with
-      its buffer full) is given to the next asker, its pieces kept.
+      its buffer full) is given to the next asker, its pieces kept. The run
+      that asker starts meets the piece before it as any far run does (the
+      same `startRun` and `convertArgs`), and a case reads the bytes at that
+      seam on a run a takeover made.
     - **Letting go** stops by its child the run only the leaving player read
       from, and the whole copy with its last holder (`letGo` matches the
       height too: a let-go of another mode's copy changes nothing). A run

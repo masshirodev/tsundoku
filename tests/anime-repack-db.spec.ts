@@ -1388,6 +1388,52 @@ describe('a copy whose picture is converted', () => {
 				).toBe(true);
 			}, 60_000);
 
+	// A run stopped idle and taken over (`startRun`'s third place) starts its
+	// successor through the same `convertArgs` as any far run, so the seam it
+	// makes is the same: read here, on a copy whose run is a takeover's.
+	it('starts the run a takeover makes where the piece before it from a run from the start ends its own, two frames before its picture at most, with the same init', async () => {
+		// Two encodes nobody reads, on another copy: `-re` keeps them live.
+		process.env.FFMPEG = SLOW;
+		const [a, b] = await Promise.all([namesFor(A), namesFor(B)]);
+		const [atA, atB] = await Promise.all([piece(a, 0), piece(b, 12)]);
+		expect([atA.status, atB.status]).toEqual([200, 200]);
+		const pids = running(long, 0).map((r) => r.pid!);
+		expect(pids).toHaveLength(2);
+		await new Promise((ok) => setTimeout(ok, repack.PIECE_WAIT_MS + 500));
+		// The third player's runs are the real ffmpeg: `startRun` reads FFMPEG at each spawn.
+		delete process.env.FFMPEG;
+		const query = `?picture=240&holder=${C}`;
+		const names = piecesOf(await (await ask(offGrid, '0', undefined, undefined, query)).text());
+		const at = (i: number) => ask(offGrid, '0', names[i + 1]);
+		const far = await at(12);
+		expect(far.status).toBe(200);
+		// The takeover: one of the idle runs is gone, and the far run is the third player's.
+		await expect.poll(() => pids.filter((pid) => alive(pid)).length).toBe(1);
+		const left = pids.filter((pid) => alive(pid));
+		const c = () => repack.repackCopies().find((x) => x.entry === offGrid && x.picture !== null)!;
+		expect(c().sound).toBe('copy');
+		expect(c().runs.map((r) => r.from)).toEqual([12]);
+		const init = Buffer.from(await (await ask(offGrid, '0', names[0])).arrayBuffer());
+		// A run from the start, asked next, takes the far run's place or the room the takeover left.
+		expect((await at(0)).status).toBe(200);
+		expect(alive(left[0])).toBe(true);
+		expect(c().runs.map((r) => r.from)).toEqual([12, 0]);
+		const before = join(c().dir, 'r2', '11.m4s');
+		await expect.poll(() => existsSync(before), { timeout: 30_000 }).toBe(true);
+		const cut = timesOf(init, Buffer.from(await far.arrayBuffer()));
+		const prior = timesOf(init, readFileSync(before));
+		expect(cut.picture).toBeCloseTo(48, 2);
+		expect(cut.first).toBeLessThanOrEqual(prior.end + 0.0005);
+		expect(cut.first).toBeGreaterThanOrEqual(prior.end - 0.0005);
+		expect(cut.picture - cut.first).toBeLessThanOrEqual(2 / 24 + 0.0015);
+		expect(cut.picture - cut.first).toBeGreaterThan(0);
+		expect(
+			readFileSync(join(c().dir, 'r2', 'init.mp4')).equals(
+				readFileSync(join(c().dir, 'r1', 'init.mp4'))
+			)
+		).toBe(true);
+	}, 90_000);
+
 	it('makes a far run’s init whole at that run’s first piece, with no run from the start', async () => {
 		process.env.FFMPEG = SLOW;
 		const names = await namesFor(A);
