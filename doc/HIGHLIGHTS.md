@@ -1305,14 +1305,34 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   textless ("The MP4"); the next release's smoke test is where to read it.
 - **An ffmpeg that does not start is named nowhere a person reads.** When
   `FFMPEG` or `FFPROBE` names a binary that is missing or will not run, the
-  lane fails each clip at once as THE FILE COULDN'T BE READ (why `file`), SAVE
-  CLIP offers the MP4 and then says THIS WORKSTATION CAN’T MAKE H.264 (501
-  `encoder`; with `FFPROBE` missing, THE CLIP COULDN’T BE READ), and the
-  server logs nothing of the spawn's error. A self-hoster looks at `FFMPEG`
-  and `FFPROBE` in the server's environment instead, and at the bundle's
-  `ffmpeg/bin/`, which the launcher names when neither is set
-  (`ops/release/launcher/plan.ts`). Both failures are pinned in
-  `tests/highlights-clip-export-db.spec.ts` ("a binary that does not start").
+  lane fails each clip at once, and what the player says depends on the
+  episode. A downloaded one's cut fails as THE FILE COULDN'T BE READ (why
+  `file`). A streamed one's fetch is ffmpeg's and its part is read by
+  ffprobe, so every pick of the stream fails, and the player says THE STREAM
+  STOPPED ANSWERING AT the MARK IN (why `stream`, stopped at the in point),
+  which points at the source rather than at the workstation. SAVE CLIP with
+  `FFMPEG` missing offers the MP4 (a binary that lists no encoders is taken
+  to have libx264) and then says THIS WORKSTATION CAN’T MAKE H.264 (501
+  `encoder`). With `FFPROBE` missing, or set but empty, the sheet's first
+  ask, the clip's facts, answers 500 `file`: it says THE CLIP COULDN’T BE
+  READ as it opens and offers neither the MP4 nor the MKV. With `FFMPEG` set
+  but empty, the MP4 is offered, and SAVE ends in Node's TypeError
+  `The argument 'file' cannot be empty`, thrown at the spawn: the route
+  answers a bare 500 with no why, which the sheet reads as THE CLIP COULDN’T
+  BE READ (the lane's why is the one a missing binary gets). The server logs
+  nothing of a spawn's error but that last one, which SvelteKit's default
+  `handleError` prints (`src/hooks.server.ts` has none of its own) as
+  `[500] GET /api/highlights/<id>/mp4` and the error's stack. A self-hoster
+  looks at `FFMPEG` and `FFPROBE` in the server's environment instead. The
+  launcher fills each on its own (`ops/release/launcher/plan.ts`): either
+  one, unset or empty, is the bundle's own in its `ffmpeg/bin/`, so an empty
+  one never reaches a server the launcher starts, while a server started any
+  other way (a checkout's `yarn dev`, `node build`) takes it as it is. The
+  lane's downloaded half, the export with either binary missing and the
+  route's 501 are pinned in `tests/highlights-clip-export-db.spec.ts` ("a
+  binary that does not start"), and the lane's streamed half in
+  `tests/highlights-clips-db.spec.ts` ("a streamed episode"); an empty
+  `FFMPEG` or `FFPROBE` is not.
 - **A picture subtitle track (PGS, DVD) is not burned** into an MP4; it stays
   in the MKV.
 - **The open clip is not the player.** It is the stored copy in a `<video>`
@@ -1430,7 +1450,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   ES at 1), by its language where no place comes, where the place's tag is
   another language's or the place is past the last track; and through the
   POST, the place reaching the clip, and -1, 1.5, `'2'` and `true` taken as
-  none.
+  none; and a streamed episode with `FFMPEG`, then `FFPROBE`, naming a binary
+  that does not start: why `stream`, stopped at the in point, no part and no
+  row, and the same range made once both are back.
 - `tests/player.spec.ts`, `clipAudio`: the track heard over the one chosen,
   the choice and then the first track where none is heard, and a place only
   for a marked file's own list.
