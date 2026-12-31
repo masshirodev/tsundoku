@@ -292,11 +292,23 @@ kilobyte decides (`src/lib/server/archive/format.ts`).
   largest CBR too ("A 7z or a tar", below, has what was measured).
 - **The cache** is `comics/` in the covers folder, a folder a comic, named by
   its path, size and date, so a changed file is unpacked again. It is kept
-  under 4 GB, and in a tab and on THIS PHONE under 1 GB (the browser's share
-  holds the library and any folder copied in too, and a phone's is small):
-  after each comic unpacked the ones opened longest ago go. In a tab, whose
-  files can't be dated again, it is the ones unpacked longest ago. It can be
-  deleted at any time.
+  under 4 GB: after each comic unpacked the ones opened longest ago go. In a
+  tab, whose files can't be dated again, it is the ones unpacked longest ago.
+  It can be deleted at any time.
+- **In a tab and on THIS PHONE the cache keeps at most half its room**, and
+  never past 4 GB (`cacheLimit`). Its room is what it holds now and what the
+  browser's share has free past the library's reserve
+  ([`DOWNLOADS.md`](DOWNLOADS.md), "A full device waits"): the share holds the
+  library, any folder copied in and the chapters kept as well, and a phone's
+  is small, so the other half is left to them. The browser's estimate is
+  read again after each comic unpacked. It is rounded, so it can be wrong
+  either way: too high, the reserve takes it, and a page that still finds no
+  room is said as the share being full (below); too low, a comic is let go
+  early and unpacked again when it is opened. With a fixed 1 GB, as it was,
+  a scan of more than that unpacked the first archives again for their
+  covers, and downloaded them again from a cloud folder: twelve 100 MB 7z
+  were unpacked 24 times, and now 12
+  ([`WEB-CLOUD.md`](WEB-CLOUD.md), "The mount").
 - **A CBR that is damaged, locked or past a limit**, by whichever read it, is
   listed and its file is here. The scan counts it as failed and logs why, the
   pages it was known to have are kept, and opening it says why (`THIS CBR IS
@@ -325,8 +337,9 @@ the format has no count of its members to check against. A RAR 5 with a
 password stops at its first header in the decoder, and is said locked.
 
 Tests: `tests/rar.spec.ts` (`bsdtar`), `tests/archive.spec.ts` (the decoder: RAR 4
-and RAR 5, locked, cut short, a file whose open, size or read fails and a
-decoder that doesn't compile or start), `tests/comics-import-db.spec.ts` (the
+and RAR 5, locked, cut short, a file whose open, size or read fails, a
+decoder that doesn't compile or start, and what the cache keeps from the
+room it is given), `tests/comics-import-db.spec.ts` (the
 fallback, and both failing), `tests/folder-import-db.spec.ts` (one a read
 fails is named so, and read at the next RESCAN), and `web/tests/folder.e2e.ts`
 for a page that draws in a tab. Their archives are written by hand

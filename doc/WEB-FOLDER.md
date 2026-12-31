@@ -224,8 +224,10 @@ CBZ is, its bytes deciding whatever it is called
 server worker decodes it with libarchive compiled to WebAssembly,
 into the comic cache, which in a tab is in the browser's storage (the tab's
 file system, [`WEB-EDITION.md`](WEB-EDITION.md)), in slices that leave the
-screens answering. A tab keeps at most 1 GB of comics unpacked there, a
-quarter of a computer's.
+screens answering. A tab keeps at most half the room its share leaves past
+the library's reserve for the comics unpacked there, and 4 GB at most, as a
+computer does: the covers drawn after the scan read the pages the scan
+unpacked, rather than unpacking each archive again.
 
 A PDF is read the same way ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A
 PDF"): a page that is one JPEG is kept as that JPEG, and every other page is

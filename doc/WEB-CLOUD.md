@@ -323,6 +323,16 @@ size, mtime }` (`CloudFile`, `src/lib/web/cloud/files.ts`). Listing calls
   `tsundoku-cloud/<service>/<file id>`. Otherwise they come from the service,
   one `Range` at a time, so a scan reads a CBZ's directory and ComicInfo.xml,
   not the whole file.
+- **A CBR, a 7z or a tar is downloaded whole by a scan**, once: the decoder
+  reads it through in 4 MB ranges, and its pages are unpacked into the comic
+  cache ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A CBR"), where the covers
+  drawn after the scan read them. The cache keeps at most half the room the
+  browser's share leaves past the library's reserve, and 4 GB at most, so
+  only an archive it has let go by then is downloaded again for its cover,
+  or when it is opened. Measured with twelve 100 MB 7z (1.2 GB) on a
+  stand-in Dropbox: 26 requests an archive at the scan, and one more after
+  it (the cover's 1 KB look at the format). With the fixed 1 GB the cache had
+  before, the covers downloaded each archive a second time: 52 an archive.
 - **A service that can't be read now** (signed out, the sign-in ran out, not
   answering) is not an empty folder: its reads throw, saying why, the way
   `node:fs` would. A sign-in that ran out or was refused is `EACCES`, a file

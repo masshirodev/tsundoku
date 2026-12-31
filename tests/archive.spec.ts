@@ -1,5 +1,6 @@
 import {
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -238,6 +239,72 @@ describe('the cache', () => {
 		await expect(unpacked(path, fails)).rejects.toMatchObject({ why: 'locked' });
 		expect(existsSync(comicCache()) ? readdirSync(comicCache()) : []).toEqual([]);
 		expect(await keptInfo(join(comicCache(), 'nothing'))).toBeNull();
+	});
+});
+
+describe('what the cache keeps', async () => {
+	const { forget, LIMITS, cacheLimit } = await import('$lib/server/archive/cache');
+	const { utimesSync } = await import('node:fs');
+	const limits = { ...LIMITS };
+	const { afterEach } = await import('vitest');
+	afterEach(() => Object.assign(LIMITS, limits));
+	const MB = 1024 * 1024;
+	/** A comic unpacked `ago` seconds back: a folder of `bytes` in one page. */
+	const held = (name: string, bytes: number, ago: number) => {
+		const at = join(comicCache(), name);
+		mkdirSync(at, { recursive: true });
+		writeFileSync(join(at, '00001.png'), Buffer.alloc(bytes));
+		const when = new Date(Date.now() - ago * 1000);
+		utimesSync(at, when, when);
+	};
+	const kept = () => (existsSync(comicCache()) ? readdirSync(comicCache()).sort() : []);
+
+	it('lets go of the comics opened longest ago past its limit, never the one just unpacked', async () => {
+		LIMITS.cache = 25;
+		held('a', 10, 40);
+		held('b', 10, 30);
+		held('c', 10, 20);
+		held('d', 10, 10);
+		await forget('a');
+		// 40 bytes held: b goes (a is spared as the one just unpacked), then c; 20 are left.
+		expect(kept()).toEqual(['a', 'd']);
+	});
+
+	it('in a tab, keeps at most half the room its share leaves past the library’s reserve', async () => {
+		LIMITS.cache = 4 * 1024 * MB;
+		for (const [i, n] of ['a', 'b', 'c', 'd'].entries()) held(n, MB, 40 - i * 10);
+		// 4 MiB held and 2 MiB free, over a reserve of a tenth of 1 GiB: half of what
+		// the cache and the free room come to past the reserve is under nothing, so
+		// all but the one just unpacked go.
+		const room = { used: 1024 * MB - 2 * MB, free: 2 * MB };
+		await forget('d', async () => room);
+		expect(kept()).toEqual(['d']);
+	});
+
+	it('in a tab with room to spare, keeps up to its own limit and no more', async () => {
+		LIMITS.cache = 4 * MB;
+		for (const [i, n] of ['a', 'b', 'c'].entries()) held(n, MB, 30 - i * 10);
+		// A share of plenty: the limit is the cache's own, never past it.
+		await forget('c', async () => ({ used: 0, free: 10 * 1024 * MB }));
+		expect(kept()).toEqual(['a', 'b', 'c']);
+		LIMITS.cache = 2 * MB;
+		await forget('c', async () => ({ used: 0, free: 10 * 1024 * MB }));
+		expect(kept()).toEqual(['b', 'c']);
+	});
+
+	it('sizes itself from the room, read when it is asked, never past its own limit', () => {
+		LIMITS.cache = 4 * 1024 * MB;
+		const GB = 1024 * MB;
+		// No reading of the room (a computer, or a browser that gives none): its limit.
+		expect(cacheLimit(0, null)).toBe(4 * GB);
+		// A desktop's share: 10 GiB free, 256 MiB kept back; half of 9.75 GiB is past the limit.
+		expect(cacheLimit(0, { used: 0, free: 10 * GB })).toBe(4 * GB);
+		// A phone's: 1 GiB free and nothing held, a tenth kept back: half of 0.9 GiB.
+		expect(cacheLimit(0, { used: 0, free: GB })).toBe((GB - GB / 10) / 2);
+		// What it holds counts as room it could give back.
+		expect(cacheLimit(GB / 2, { used: GB / 2, free: GB / 2 })).toBe((GB - GB / 10) / 2);
+		// A share fuller than its reserve: nothing.
+		expect(cacheLimit(0, { used: GB, free: 10 * MB })).toBe(0);
 	});
 });
 

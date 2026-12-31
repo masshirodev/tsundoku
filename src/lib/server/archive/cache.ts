@@ -3,7 +3,7 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, utimes } from 'node:f
 import { dataPaths } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
 import { makeLine } from '../../in-line.ts';
-import { isFull } from '../../web/room.ts';
+import { isFull, readRoom, reserveOf, type Room } from '../../web/room.ts';
 
 /**
  * Where a comic that is not a ZIP is read from: its pages unpacked once, to a
@@ -69,11 +69,29 @@ export const LIMITS = {
 	ms: 5 * 60_000,
 	/**
 	 * Of every comic kept unpacked: the ones opened longest ago go first. A
-	 * tab keeps a quarter of a computer's: the browser's share holds the
-	 * library and any folder copied in as well, and a phone's is small.
+	 * tab keeps less where its share leaves less room (`cacheLimit`).
 	 */
-	cache: (inTab() ? 1 : 4) * 1024 ** 3
+	cache: 4 * 1024 ** 3
 };
+
+/**
+ * How much the cache may hold, with `held` in it now. In a tab and on THIS
+ * PHONE the cache is the browser's share, which holds the library, any
+ * folder copied in and the chapters kept as well, and a phone's is small: so
+ * it keeps at most half of the room it could have, what it holds and what the
+ * share has free past the library's reserve (src/lib/web/room.ts), and never
+ * past its own limit. The other half is left to the downloads and the rest.
+ * `room` is the browser's word, read as the cache is trimmed (after each
+ * unpack), so it is as fresh as the last write it saw. Rounded, it can err
+ * either way by its rounding: high, the reserve takes it, and a write that
+ * still finds no room is told as the share being full; low, a comic is let
+ * go early and unpacked again. With no reading (a computer, or a browser that
+ * gives none) the limit is the cache's own.
+ */
+export function cacheLimit(held: number, room: Room | null): number {
+	if (!room) return LIMITS.cache;
+	return Math.min(LIMITS.cache, Math.max(0, (held + room.free - reserveOf(room)) / 2));
+}
 
 const IMAGE = /\.(jpe?g|png|webp|gif|avif|jxl)$/i;
 export const comicCache = () => join(dataPaths().covers, 'comics');
@@ -280,8 +298,15 @@ export async function keptInfo(dir: string): Promise<string | null> {
 /** Where an unpack writes the ComicInfo.xml it read (`Unpack`). */
 export const infoPath = (dir: string) => join(dir, INFO);
 
-/** Keeps the cache under its limit, `but` aside: the comics opened longest ago go, and what a stopped run left. */
-export async function forget(but: string): Promise<void> {
+/**
+ * Keeps the cache under its limit (`cacheLimit`, from `room`, the browser's
+ * share where there is one), `but` aside: the comics opened longest ago go,
+ * and what a stopped run left.
+ */
+export async function forget(
+	but: string,
+	room: () => Promise<Room | null> = () => (inTab() ? readRoom() : Promise.resolve(null))
+): Promise<void> {
 	const held: { path: string; at: number; bytes: number; whole: boolean }[] = [];
 	for (const name of await readdir(comicCache())) {
 		const path = join(comicCache(), name);
@@ -290,9 +315,10 @@ export async function forget(but: string): Promise<void> {
 		held.push({ path, at: (await stat(path)).mtimeMs, bytes, whole: !name.endsWith('.partial') });
 	}
 	let total = held.reduce((n, h) => n + h.bytes, 0);
+	const limit = cacheLimit(total, await room());
 	for (const h of held.sort((a, b) => a.at - b.at)) {
 		if (h.path.endsWith(but)) continue;
-		if (h.whole ? total <= LIMITS.cache : Date.now() - h.at < 60 * 60_000) continue;
+		if (h.whole ? total <= limit : Date.now() - h.at < 60 * 60_000) continue;
 		await rm(h.path, { recursive: true, force: true });
 		total -= h.bytes;
 	}
