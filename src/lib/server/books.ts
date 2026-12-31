@@ -1564,7 +1564,10 @@ function restoreSeriesRow(db: Database.Database, id: number, kept: JsonRow) {
 	// A merge made before whose each fact is was kept: the live row's marks are the show's, not this one's.
 	// Nor is a picture chosen for the show since, in a journal from before one could be.
 	const row: JsonRow = { ...NO_PICTURE, ...kept, ...marksOfOldRow(kept) };
-	const columns = Object.keys(row).filter((c) => c !== 'id');
+	// The live row's stamp stays: it says what the file under the id holds now, and
+	// the snapshot's what it held then (the show's file may have been made again
+	// since). A key put back beside another stamp is no longer fresh, and is made again.
+	const columns = Object.keys(row).filter((c) => c !== 'id' && c !== 'cover_file_key');
 	db.prepare(
 		`UPDATE series SET ${columns.map((c) => `${quoteName(c)} = ?`).join(', ')} WHERE id = ?`
 	).run(...columns.map((c) => row[c] as never), id);
@@ -2596,8 +2599,9 @@ function keepSeasonCovers(db: Database.Database, ids: number[]): Map<number, str
 /**
  * Covers for the seasons of shows merged before they were kept, or whose file is
  * gone: each absorbed series' thumbnail is still on the disk while the show holds
- * its id for UNGROUP. The show's own season is asked only while the show still
- * wears what it wore then. `holds`: whether a kept file is there.
+ * its id for UNGROUP. The show's own season is asked only while the show's file
+ * is still what it wore then (made under the same key). `holds`: whether a kept
+ * file is there.
  */
 export function refillSeasonCovers(holds: (file: string) => boolean): void {
 	const db = getDb();
@@ -2610,7 +2614,11 @@ export function refillSeasonCovers(holds: (file: string) => boolean): void {
 		.all() as { id: number; season: number; file: string | null }[])
 		if (f.file === null || !holds(f.file))
 			lacking.set(f.id, [...(lacking.get(f.id) ?? []), f.season]);
-	const now = db.prepare(`SELECT cover_key AS key, reserve_at AS held FROM series WHERE id = ?`);
+	// The show's file, by the key it was made under (`cover_file_key`), not the
+	// key its row wears: it is the file that is copied.
+	const now = db.prepare(
+		`SELECT cover_file_key AS key, reserve_at AS held FROM series WHERE id = ?`
+	);
 	const put = db.prepare(
 		`UPDATE series_season_facts SET cover_file = ? WHERE series_id = ? AND season = ?`
 	);
@@ -2619,7 +2627,7 @@ export function refillSeasonCovers(holds: (file: string) => boolean): void {
 		for (const season of journal ? seasons : []) {
 			const id = journal!.order[season - 1];
 			const was = journal!.snapshots[String(id)]?.series;
-			const row = now.get(id) as { key: string; held: number | null } | undefined;
+			const row = now.get(id) as { key: string | null; held: number | null } | undefined;
 			if (!was || was.cover_at == null || !row) continue;
 			if (id === show ? row.key !== was.cover_key : row.held === null) continue;
 			const file = keepSeasonCover(id);

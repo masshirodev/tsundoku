@@ -2386,6 +2386,39 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	(conn) => {
 		const has = conn.prepare(`SELECT name FROM pragma_table_info('highlights')`).pluck().all();
 		if (!has.includes('press_id')) conn.exec(`ALTER TABLE highlights ADD COLUMN press_id TEXT`);
+	},
+
+	// Migration 106: the key a series' thumbnail was made under, beside it, in
+	// `cover_file_key` (doc/COVERS.md, "What keeps a choice"). Only the covers
+	// pass writes it, with `cover_key`, as it writes `covers/<id>.webp`, and a
+	// key is fresh only while both agree: a move that copies a key without its
+	// file can't call another's picture fresh. Null is a file nobody stamped,
+	// never fresh.
+	//
+	// The thumbnails already there: the two moves known to leave a key over
+	// another's picture (a merged show's first season taken out, UNGROUP's
+	// put-back, before each cleared the key) are season merges, and only a
+	// video kind merges. So every other kind's key is trusted and stamped, and a
+	// video row with a key gives it up (`''`, its file and `cover_at` kept, no
+	// stamp). Unstamped, its picture waits for its site (`heldForSite`,
+	// covers.ts): only the site's answer replaces it, and a site that doesn't
+	// answer leaves it drawn for a later pass to ask again, never the link's
+	// cover in its place.
+	// The video kinds are named as they were when this ran (anime, movie and
+	// show), never asked of kinds.ts: a rung is history. Run again, it changes
+	// nothing: a stamped row is left, and a video row's key is gone.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('series')`).pluck().all();
+		if (!has.includes('cover_file_key'))
+			conn.exec(`ALTER TABLE series ADD COLUMN cover_file_key TEXT`);
+		const video = `kind IN ('anime', 'movie', 'show')`;
+		conn.exec(
+			`UPDATE series SET cover_file_key = cover_key
+			WHERE cover_key != '' AND cover_file_key IS NULL AND NOT ${video}`
+		);
+		conn.exec(
+			`UPDATE series SET cover_key = '' WHERE cover_key != '' AND cover_file_key IS NULL AND ${video}`
+		);
 	}
 ];
 

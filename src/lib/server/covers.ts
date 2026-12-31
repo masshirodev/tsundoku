@@ -54,9 +54,12 @@ import { askServer, ServerAway } from './opds/client.ts';
  *
  * `series.cover_key` names what the thumbnail was made from, so a changed
  * source makes a new one and an unchanged one costs nothing; `cover_at` is
- * its version. A fetch that failed is remembered in `cover_failed_at` and not
- * tried again for a week, and the next source down stands in meanwhile; a
- * series just added is first asked again a few times that day (`fetchNewCover`).
+ * its version. `cover_file_key` is the key the file itself was made under,
+ * written only beside the file: a key is fresh only while the two agree, so a
+ * key that reached the row without its file is made again. A fetch that
+ * failed is remembered in `cover_failed_at` and not tried again for a week,
+ * and the next source down stands in meanwhile; a series just added is first
+ * asked again a few times that day (`fetchNewCover`).
  */
 
 export const THUMB_WIDTH = 400;
@@ -99,10 +102,12 @@ type SeriesRow = {
 	cover_cut: number | null;
 	cover_url: string;
 	cover_key: string;
+	/** The key the file under the id was made under; null for one nobody stamped (migration 106). */
+	cover_file_key: string | null;
 	cover_at: number | null;
 	cover_failed_at: number | null;
 };
-const SERIES_COLS = `id, path, kind, cover_entry, cover_page, cover_picture, cover_cut, cover_url, cover_key, cover_at, cover_failed_at`;
+const SERIES_COLS = `id, path, kind, cover_entry, cover_page, cover_picture, cover_cut, cover_url, cover_key, cover_file_key, cover_at, cover_failed_at`;
 
 /**
  * `crop`: cut to the tile's 2:2.9, for a page or a chosen picture rather than a
@@ -389,6 +394,68 @@ export function automaticCover(
 	return 'none';
 }
 
+/**
+ * Whether the thumbnail on the disk is the picture `key` names: the row wears
+ * that key, the file under its id was made under it (`cover_file_key`, which
+ * only `make` writes), and the file is there. A key copied onto a row without
+ * its file (a move between rows) is not fresh, nor is a file nobody stamped.
+ * Every step of `refreshCover` asks it before making anything, and
+ * `linkTakesCover`, `siteStillWanted` and CHANGE COVER's NOW (`coverOptions`)
+ * read it the same way.
+ */
+function fresh(
+	s: Pick<SeriesRow, 'id' | 'cover_key' | 'cover_file_key' | 'cover_at'>,
+	key: string
+): boolean {
+	return (
+		s.cover_key === key &&
+		s.cover_file_key === key &&
+		s.cover_at !== null &&
+		existsSync(thumbPath(s.id))
+	);
+}
+
+/**
+ * Whether a drawn picture is held for its site: no key recorded what the file
+ * was made from (migration 106's anime, films and shows, a season put back from
+ * a journal written before it), and the row has a site that may still answer.
+ * Only a choice, the files or the site's own picture replace it: a site that
+ * doesn't answer (a dead address, the engine not running) leaves it drawn, and
+ * a later pass asks again, so neither the link's cover nor a first page takes
+ * the place of a picture nobody proved wrong. A row with no site to ask isn't
+ * held: nothing but its link could ever make it.
+ */
+function heldForSite(
+	s: Pick<SeriesRow, 'id' | 'cover_file_key' | 'cover_at'>,
+	site: Source | null
+): boolean {
+	return (
+		site !== null && s.cover_file_key === null && s.cover_at !== null && existsSync(thumbPath(s.id))
+	);
+}
+
+/**
+ * Whether the pass a LINK starts (`refreshCovers({ ids, remote: true })`)
+ * would draw the link's cover over what is drawn now, for LINKS' line: by
+ * `refreshCover`'s order, true unless it stops before the link. It stops at a
+ * choice, at an edition's, a first book's or the files' own source, at the
+ * site's picture already drawn under its current address, and at a picture held
+ * for its site (`heldForSite`), which only the site replaces. A site not drawn is
+ * asked first only when its week is over (`RETRY_FAILED_MS`), and a site whose
+ * cover never came most often fails again, so that case reads as the link's
+ * too (doc/LINKS.md, "Covers"). Only looks, as `automaticCover` does: the cheap
+ * readings first, so a series wearing its site's picture costs one row and a
+ * stat, and the entries are asked only past them.
+ */
+export function linkTakesCover(seriesId: number): boolean {
+	const s = seriesRow(seriesId);
+	if (!s) return false;
+	if (chosenSource(s)) return false;
+	const site = remoteSource(s);
+	if (site && (fresh(s, site.key) || heldForSite(s, site))) return false;
+	return !(editionSource(s) || firstBookSource(s) || ownSource(s));
+}
+
 function seriesRow(id: number): SeriesRow | null {
 	return (
 		(getDb().prepare(`SELECT ${SERIES_COLS} FROM series WHERE id = ?`).get(id) as
@@ -624,11 +691,12 @@ export function coverOptions(
 	of: number | null,
 	sourceName: string
 ): CoverOption[] {
-	const worn = seriesRow(seriesId)?.cover_key;
+	const s = seriesRow(seriesId);
 	return offeredOf(seriesId, of, sourceName).map(({ key, from, source }) => ({
 		key,
 		from,
-		now: of === null && source.key === worn
+		// NOW only where the drawn file is that source's picture, not a key alone.
+		now: of === null && !!s && fresh(s, source.key)
 	}));
 }
 
@@ -790,20 +858,20 @@ export async function refreshCover(
 	// Read here, not by the pass that listed it: a site's turn can be minutes later.
 	const s = seriesRow(id);
 	if (!s) return 'none';
-	// Never the same version twice, or a browser keeps the cover before.
+	// Never the same version twice, or a browser keeps the cover before. The file
+	// was just renamed into place, and its stamp says what it holds.
 	const set = db.prepare(
-		`UPDATE series SET cover_key = ?, cover_at = MAX(?, COALESCE(cover_at, 0) + 1) WHERE id = ?`
+		`UPDATE series SET cover_key = ?, cover_file_key = ?, cover_at = MAX(?, COALESCE(cover_at, 0) + 1)
+		WHERE id = ?`
 	);
 	const chosen = chosenSource(s);
 	const wanted = choiceNow(s.id);
-	const fresh = (key: string) =>
-		s.cover_key === key && s.cover_at !== null && existsSync(thumbPath(s.id));
 	/** Another was chosen while this one was read: what is drawn now is that one's. */
 	let late = false;
 	/** The last `make` that failed was refused by this tab, not by its site (`refusedByTab`). */
 	let refusedHere = false;
 	const make = async (source: Source): Promise<boolean> => {
-		if (fresh(source.key)) return true;
+		if (fresh(s, source.key)) return true;
 		refusedHere = false;
 		const bytes = await source.read().catch((e: unknown) => {
 			refusedHere = refusedByTab(e);
@@ -822,7 +890,7 @@ export async function refreshCover(
 				return (late = true);
 			}
 			renameSync(partial, thumbPath(s.id));
-			set.run(source.key, now, s.id);
+			set.run(source.key, source.key, now, s.id);
 		} catch {
 			return false;
 		}
@@ -833,24 +901,27 @@ export async function refreshCover(
 	// disk, its drive isn't mounted) leaves the tile as it is: nothing below may
 	// take its place. Only a series with no tile at all gets a stand-in.
 	if (chosen) {
-		if (fresh(chosen.key)) return 'kept';
+		if (fresh(s, chosen.key)) return 'kept';
 		if (await make(chosen)) return late ? 'kept' : 'made';
 		if (s.cover_at !== null && existsSync(thumbPath(s.id))) return 'kept';
 	}
 	// Then a folded book's opening edition, then a series of books' first book, then the rest.
 	for (const source of [editionSource(s), firstBookSource(s)]) {
 		if (!source) continue;
-		if (fresh(source.key)) return 'kept';
+		if (fresh(s, source.key)) return 'kept';
 		if (await make(source)) return late ? 'kept' : 'made';
 	}
 	const own = ownSource(s);
 	if (own) {
-		if (fresh(own.key)) return 'kept';
+		if (fresh(s, own.key)) return 'kept';
 		if (await make(own)) return late ? 'kept' : 'made';
 	}
 	const site = remoteSource(s);
+	// Read before the site is asked: a picture nobody stamped waits for its site alone.
+	const held = heldForSite(s, site);
+	let refused = false;
 	if (site) {
-		if (fresh(site.key)) return 'kept';
+		if (fresh(s, site.key)) return 'kept';
 		const due =
 			pastTheWeek || s.cover_failed_at === null || now - s.cover_failed_at >= RETRY_FAILED_MS;
 		if (remote && due) {
@@ -866,24 +937,34 @@ export async function refreshCover(
 			const again = site.forgotten() ? await askedAgain(s) : null;
 			const second = again ? await made(again) : null;
 			if (second) return second;
+			refused = true;
 			// Remembered, so a scan doesn't ask a refusing site again for a week.
 			if (!refusedHere)
 				db.prepare(`UPDATE series SET cover_failed_at = ? WHERE id = ?`).run(now, s.id);
 		}
 	}
+	// The site didn't answer, or wasn't asked: the drawn picture stays as it is, key
+	// and all, and the next pass that may ask asks again.
+	if (held) return refused ? 'failed' : 'kept';
 	const linked = linkSource(s);
 	if (linked) {
-		if (fresh(linked.key)) return 'kept';
+		if (fresh(s, linked.key)) return 'kept';
 		if (remote && (await make(linked))) return late ? 'kept' : 'made';
 	}
 	const page = pageSource(s);
 	if (page) {
-		if (fresh(page.key)) return site && remote ? 'failed' : 'kept';
+		if (fresh(s, page.key)) return site && remote ? 'failed' : 'kept';
 		if (await make(page)) return late ? 'kept' : 'made';
 	}
+	// Nothing can be made: a key goes. Its file goes with it only when it is that
+	// key's picture (or isn't there); one made under another key, or stamped by
+	// nobody, is kept drawn with no key, as a take-out leaves it, for a pass that
+	// can make it.
 	if (s.cover_key !== '' && choiceNow(s.id) === wanted) {
-		db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(s.id);
-		await unlink(thumbPath(s.id)).catch(() => undefined);
+		if (s.cover_file_key === s.cover_key || !existsSync(thumbPath(s.id))) {
+			db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(s.id);
+			await unlink(thumbPath(s.id)).catch(() => undefined);
+		} else db.prepare(`UPDATE series SET cover_key = '' WHERE id = ?`).run(s.id);
 	}
 	return site && remote ? 'failed' : 'none';
 }
@@ -998,7 +1079,8 @@ function siteStillWanted(seriesId: number): boolean {
 	if (!s) return false;
 	if (chosenSource(s) || editionSource(s) || firstBookSource(s) || ownSource(s)) return false;
 	const site = remoteSource(s);
-	return site !== null && s.cover_key !== site.key;
+	// The site's picture is the file only when the file was made under its key.
+	return site !== null && !fresh(s, site.key);
 }
 
 /** After a new series' try: the next one while its site's cover is still wanted and a rung is left. */
