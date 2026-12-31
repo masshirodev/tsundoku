@@ -53,16 +53,25 @@ export async function drawn(page: Page) {
 		.toBe(40);
 }
 
+/*
+ * A box's laid-out size, not its bounding box. A screen arriving slides in
+ * sideways and a sheet rises (src/lib/styles/motion.css), each on `translate`,
+ * and a bounding box read mid-move is mapped through it in floats: a 52px cell
+ * reads 51.999996185302734. `offsetWidth` and `offsetHeight` are the layout
+ * box, which no transform moves, so a size needs no wait for the screen to
+ * come to rest. They are whole pixels: a box laid out 67.78px tall reads 68,
+ * so a size here is asserted to the pixel and no finer.
+ */
 export const height = (page: Page, selector: string) =>
 	page
 		.locator(selector)
 		.first()
-		.evaluate((e) => e.getBoundingClientRect().height);
+		.evaluate((e: HTMLElement) => e.offsetHeight);
 export const width = (page: Page, selector: string) =>
 	page
 		.locator(selector)
 		.first()
-		.evaluate((e) => e.getBoundingClientRect().width);
+		.evaluate((e: HTMLElement) => e.offsetWidth);
 
 export const minHeight = (page: Page, selector: string) =>
 	page
