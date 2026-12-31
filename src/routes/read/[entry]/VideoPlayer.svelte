@@ -3589,10 +3589,12 @@
 				     a stream plays on from what has loaded. Kept is the downloaded server
 				     (0), not any file: a hoster's MP4 is a file too, and is a stream.
 				     THIS PHONE keeps no episode, so it has no downloaded server, and what
-				     has loaded is all that plays there. -->
+				     has loaded is all that plays there. The kept words promise the whole
+				     episode, and a kept file `cannotPlay` names does not play whole here,
+				     so it keeps the stream's words. -->
 				<div class="mut">
 					{__WEB_EDITION__
-						? server?.n === 0
+						? server?.n === 0 && !cannot
 							? m.words_kept_plays()
 							: m.words_loaded_plays()
 						: m.player_screen_cached_plays()}

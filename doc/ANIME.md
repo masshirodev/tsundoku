@@ -2295,12 +2295,14 @@ the others play from copies only the workstation makes ("A downloaded copy
 always wins"), and the device keeps no copy (they are not under any address
 it caches).
 
-In a tab the band says which plays: an episode the tab kept plays whole,
-under ○ OFFLINE · KEPT IN THIS TAB · ALL PLAYS (the downloaded server, never
-any file: a hoster's MP4 is a file too), and a stream, that MP4 included,
-plays what has loaded, under ○ OFFLINE · WHAT HAS LOADED STILL PLAYS. THIS
-PHONE keeps no episode, so it says the second. Each fits a 360 px phone on
-one line (`web/tests/anime.e2e.ts`).
+In a tab the band says which plays: an episode the tab kept and this browser
+plays whole, under ○ OFFLINE · KEPT IN THIS TAB · ALL PLAYS (the downloaded
+server, never any file: a hoster's MP4 is a file too), and a stream, that
+MP4 included, plays what has loaded, under ○ OFFLINE · WHAT HAS LOADED STILL
+PLAYS. A kept file whose picture or sound this browser refuses ("What a tab
+can't play, said plainly") does not play whole, so it keeps WHAT HAS LOADED
+STILL PLAYS. THIS PHONE keeps no episode, so it says the second. Each fits a
+360 px phone on one line (`web/tests/anime.e2e.ts`).
 
 **A watch while the workstation is out of reach is not lost**: its FINISH and
 the time it played wait on the device and are sent when the workstation

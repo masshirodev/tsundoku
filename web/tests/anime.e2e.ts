@@ -585,6 +585,13 @@ test('a kept episode whose picture this browser cannot show says so plainly, and
 			timeout: 60_000
 		});
 		await expect(said).toHaveAttribute('data-cannot', 'picture');
+		// The kept words never stand over a file this browser can't play whole.
+		await page.context().setOffline(true);
+		try {
+			await offlineBand(page, 'WHAT HAS LOADED STILL PLAYS');
+		} finally {
+			await page.context().setOffline(false);
+		}
 		// A stream is untouched: the same device, an HLS episode, nothing said.
 		await playFirst(page, 'hls');
 		// Attached: a quality is on, and the rule has been read for it.
