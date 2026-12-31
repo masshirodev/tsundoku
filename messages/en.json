@@ -2261,6 +2261,7 @@
 	"words_no_dictionary": "○ NO DICTIONARY IN THIS EDITION",
 	"words_no_meanings": "The words are split on this device. Their meanings are in {name}, which only the self-hosted app has.",
 	"words_loaded_plays": "WHAT HAS LOADED STILL PLAYS",
+	"words_kept_plays": "KEPT IN THIS TAB · ALL PLAYS",
 	"words_default_scope": "DEFAULT · FOR THE LIBRARY",
 	"words_scope_library": "FOR THE LIBRARY",
 	"words_webview_tab": "JAVA IN A TAB HAS NO WEBVIEW, SO THE EXTENSIONS THAT NEED ONE DON’T RUN HERE YET",

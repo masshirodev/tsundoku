@@ -3574,10 +3574,16 @@
 			<div class="offband">
 				<div>{m.reader_image_offline()}</div>
 				<!-- In a tab, an episode the tab kept plays whole, from its own copy, and
-				     a stream plays on from what has loaded; THIS PHONE keeps no episode,
-				     so what has loaded is all that plays there. -->
+				     a stream plays on from what has loaded. Kept is the downloaded server
+				     (0), not any file: a hoster's MP4 is a file too, and is a stream.
+				     THIS PHONE keeps no episode, so it has no downloaded server, and what
+				     has loaded is all that plays there. -->
 				<div class="mut">
-					{__WEB_EDITION__ ? m.words_loaded_plays() : m.player_screen_cached_plays()}
+					{__WEB_EDITION__
+						? server?.n === 0
+							? m.words_kept_plays()
+							: m.words_loaded_plays()
+						: m.player_screen_cached_plays()}
 				</div>
 			</div>
 		{:else if cannot}

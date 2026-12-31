@@ -2261,6 +2261,7 @@
 	"words_no_dictionary": "○ SEM DICIONÁRIO NESTA EDIÇÃO",
 	"words_no_meanings": "As palavras são separadas neste aparelho. Os significados estão no {name}, que só o app no seu computador tem.",
 	"words_loaded_plays": "O QUE JÁ CARREGOU AINDA TOCA",
+	"words_kept_plays": "GUARDADO NA ABA · TUDO TOCA",
 	"words_default_scope": "PADRÃO · PARA A BIBLIOTECA",
 	"words_scope_library": "PARA A BIBLIOTECA",
 	"words_webview_tab": "O JAVA NUMA ABA NÃO TEM WEBVIEW, ENTÃO AS EXTENSÕES QUE PRECISAM DE UMA AINDA NÃO RODAM AQUI",
