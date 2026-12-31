@@ -38,6 +38,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writePlexFonts } from './fonts.ts';
 import { serverModules, spawnedPackages } from './modules.ts';
+import { entry, licenceText, missingNotices, pkgNotice, walk, type Gathering } from './notices.ts';
 import { checkPins, fetchPinned, PLATFORMS, readPins, sha256, type Platform } from './pins.ts';
 import { forgetSmoked } from './smoked.ts';
 
@@ -178,6 +179,13 @@ const cleanup = () => {
 	}
 };
 process.on('exit', cleanup);
+// The notices read these from the checkout, but only at the end of each
+// platform, after every build: a tag that lacks one fails here, in seconds.
+const noNotice = missingNotices(src);
+if (noNotice.length)
+	throw new Error(
+		`${ref} has no ${noNotice.join(', ')}, which THIRD-PARTY-NOTICES needs for a package its yarn.lock names: release a commit that has it (doc/RELEASE.md).`
+	);
 
 // ---- 2. the app ---------------------------------------------------------------------------
 
@@ -524,7 +532,8 @@ function peSubsystem(file: string): number {
  * Every component in the bundle, its version and licence, with the licence's
  * text: the npm packages the server loads (node_modules, walked), the ones
  * compiled into the build (named below, from the build checkout), and the
- * programs beside them.
+ * programs beside them. The packages' entries are notices.ts', which adds the
+ * texts a package carries without shipping (EXTRA_NOTICES) after its own.
  */
 function notices(
 	dir: string,
@@ -533,50 +542,10 @@ function notices(
 	trayModules: { path: string; version: string; dir: string }[]
 ): string {
 	const parts: string[] = [];
-	const add = (title: string, licence: string, text: string | null, note = '') =>
-		parts.push(
-			[
-				`${title}`,
-				`Licence: ${licence}`,
-				note,
-				text ? `\n${text.trim()}` : '(no licence file shipped by the project)'
-			]
-				.filter(Boolean)
-				.join('\n')
-		);
-	const licenceText = (folder: string) => {
-		const f = existsSync(folder)
-			? readdirSync(folder).find((n) => /^(licen[cs]e|copying|notice)/i.test(n))
-			: undefined;
-		return f ? readFileSync(join(folder, f), 'utf8') : null;
-	};
-	const pkgNotice = (folder: string, seen: Set<string>) => {
-		const p = JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8')) as {
-			name: string;
-			version: string;
-			license?: string;
-		};
-		const key = `${p.name}@${p.version}`;
-		if (seen.has(key)) return;
-		seen.add(key);
-		add(key, p.license ?? 'see text', licenceText(folder));
-	};
-	const walk = (nm: string, seen: Set<string>) => {
-		if (!existsSync(nm)) return;
-		for (const n of readdirSync(nm)) {
-			if (n.startsWith('.')) continue;
-			const d = join(nm, n);
-			if (n.startsWith('@')) {
-				for (const s of readdirSync(d)) {
-					pkgNotice(join(d, s), seen);
-					walk(join(d, s, 'node_modules'), seen);
-				}
-			} else if (existsSync(join(d, 'package.json'))) {
-				pkgNotice(d, seen);
-				walk(join(d, 'node_modules'), seen);
-			}
-		}
-	};
+	const add = (...a: Parameters<typeof entry>) => parts.push(entry(...a));
+	// The packages' half, from the build checkout: what ships is a commit, and
+	// its own ops/release/notices/ files go with its own packages.
+	const gathering: Gathering = { root: src, seen: new Set<string>(), parts };
 
 	parts.push(
 		`tsundoku ${version}: third-party notices\n\n` +
@@ -619,7 +588,6 @@ function notices(
 	// only there.
 	for (const m of trayModules)
 		add(`${m.path} ${m.version} (in the tray)`, 'see text', licenceText(m.dir));
-	const seen = new Set<string>();
 	// Compiled into build/ rather than loaded: every dependency the server doesn't
 	// load (the fonts, hls.js, ...), the UI framework, and kotoba with its
 	// tokenizer and dictionary. A build tool that ships nothing (the adapter)
@@ -632,11 +600,12 @@ function notices(
 		'esm-env'
 	];
 	for (const n of compiled)
-		if (existsSync(join(src, 'node_modules', n))) pkgNotice(join(src, 'node_modules', n), seen);
-	pkgNotice(kotobaRepo, seen);
+		if (existsSync(join(src, 'node_modules', n)))
+			pkgNotice(join(src, 'node_modules', n), gathering);
+	pkgNotice(kotobaRepo, gathering);
 	const kuromoji = join(kotobaRepo, 'node_modules/@patdx/kuromoji');
-	if (existsSync(kuromoji)) pkgNotice(kuromoji, seen);
-	walk(join(dir, 'app/node_modules'), seen);
+	if (existsSync(kuromoji)) pkgNotice(kuromoji, gathering);
+	walk(join(dir, 'app/node_modules'), gathering);
 	// Not shipped: the engine downloads it, on an install that turned its WebView
 	// on, the first time an extension needs one (doc/RELEASE.md, "The engine's
 	// WebView, for a release"). Named because tsundoku is what fetches it.

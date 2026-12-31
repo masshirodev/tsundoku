@@ -5,6 +5,7 @@ import { getDb } from '../db.ts';
 import { zip } from '../zip-write.ts';
 import { imageType } from '../engine/protocol.ts';
 import { pseAddress, manifestPages } from '../../opds/feed.ts';
+import type { ReadWay } from '../../opds/formats.ts';
 import { askServer, ServerAway } from './client.ts';
 import { liveAddress } from './servers.ts';
 import { opdsBook, readWayOf, seriesFolder, type OpdsBook } from './library.ts';
@@ -28,12 +29,14 @@ import type { KeptBook } from '../../library/downloads.ts';
  * owner's answer 2): downloaded into the library's own folder (`OPDS/`, which
  * no scan reads), then read as any file is, at home or away.
  *
- * Two ways in, one file out, a CBZ:
+ * Two ways in, each with the file it writes (`keptName`):
  *
  * - **A book sent whole** (Calibre-Web) is downloaded to be read, and stays
- *   kept. It comes in pieces of 8 MB (`Range`), so a large file never crosses
- *   the fetcher as one message, which Chromium caps at 64 MB; a server that
- *   ignores the range sends it whole, once.
+ *   kept: the server's own file, a CBZ, a CBR, a 7z or a PDF, under its own
+ *   format's extension, read by its bytes as any comic is. It comes in pieces
+ *   of 8 MB (`Range`), so a large file never crosses the fetcher as one
+ *   message, which Chromium caps at 64 MB; a server that ignores the range
+ *   sends it whole, once.
  * - **A book streamed by page** (KEEP OFFLINE) has its pages fetched one by
  *   one and written as a CBZ, so a CBR or a PDF the server pictures page by
  *   page is kept readable too.
@@ -180,8 +183,28 @@ export function cancelKeep(entryId: number, db = getDb()): void {
 	if (going) going.abort();
 	else {
 		const b = opdsBook(entryId, db);
-		if (b) rmSync(`${join(seriesFolder(b.seriesKey), `${entryId}.cbz`)}.partial`, { force: true });
+		const way = b ? readWayOf(b) : null;
+		// A book read neither way is never queued (keepBook, enqueueBooks), so it
+		// left nothing to name; one whose files changed since it was queued may
+		// leave a `.partial` under its old name, which a later start-up sweep
+		// takes once it has lain still (partials.ts).
+		if (b && way && way.way !== 'none')
+			rmSync(`${join(seriesFolder(b.seriesKey), keptName(entryId, way))}.partial`, {
+				force: true
+			});
 	}
+}
+
+/**
+ * A kept book's file name in its series' folder, which its entry's row then
+ * holds. A book sent whole is the server's own file, so it takes its own
+ * format's extension (the reader tells it by its bytes all the same); a book
+ * streamed by page is zipped page by page, so it is a CBZ whatever the server
+ * calls its file. Its half-written copy is this name and `.partial`, renamed
+ * to it once whole, so CANCEL can find it by the same name.
+ */
+function keptName(entryId: number, way: Exclude<ReadWay, { way: 'none' }>): string {
+	return `${entryId}.${way.way === 'file' ? way.file.format : 'cbz'}`;
 }
 
 /** Start keeping a book, or say how it goes: one row per book, so asking twice changes nothing. */
@@ -213,7 +236,11 @@ async function keepOne(row: QueueRow, db: Database.Database, stop: AbortSignal):
 		return;
 	}
 	const dir = seriesFolder(b.seriesKey);
-	const name = `${b.entryId}.cbz`;
+	const way = readWayOf(b);
+	if (!b.server) throw new ServerAway('no server holding this book is added');
+	// Queued before its files changed to ones nothing here reads: nothing is written.
+	if (way.way === 'none') throw new Error('tsundoku reads no file of this book yet');
+	const name = keptName(b.entryId, way);
 	const final = join(dir, name);
 	const partial = `${final}.partial`;
 	const progress = db.prepare(
@@ -227,8 +254,6 @@ async function keepOne(row: QueueRow, db: Database.Database, stop: AbortSignal):
 		}
 	};
 	try {
-		if (!b.server) throw new ServerAway('no server holding this book is added');
-		const way = readWayOf(b);
 		const space = await room(dir);
 		if (way.way === 'file') {
 			job.total = way.file.size ?? 0;
@@ -237,11 +262,9 @@ async function keepOne(row: QueueRow, db: Database.Database, stop: AbortSignal):
 				throw new TooBig(`${way.file.size} bytes, past the room downloads may use`);
 			mkdirSync(dir, { recursive: true });
 			await downloadFile(b, way.file.href, partial, job, stop);
-		} else if (way.way === 'pages') {
+		} else {
 			mkdirSync(dir, { recursive: true });
 			await downloadPages(b, partial, job, space ? roomLeft(space) : null, stop);
-		} else {
-			throw new Error('tsundoku reads no file of this book yet');
 		}
 		if (stop.aborted) throw new Stopped();
 		renameSync(partial, final);

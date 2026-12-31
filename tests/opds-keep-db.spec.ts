@@ -66,8 +66,16 @@ async function seriesOn(s: OpdsServer) {
 	const id = library.addSeries(server, href, await client.feedOf(server, href));
 	const key = library.seriesKey(server, href);
 	const books = library.entriesOfBooks(id, key);
-	// b31 and b33 are CBZs sent whole; b32 (a CBR) and b34 (an EPUB) read nowhere.
-	return { id, key, b31: books.get('urn:fake:b31')!.id, b33: books.get('urn:fake:b33')!.id };
+	// b31 and b33 are CBZs sent whole, and b32 a CBR sent whole: all three
+	// download. b34 (an EPUB) reads nowhere.
+	return {
+		id,
+		key,
+		b31: books.get('urn:fake:b31')!.id,
+		b32: books.get('urn:fake:b32')!.id,
+		b33: books.get('urn:fake:b33')!.id,
+		b34: books.get('urn:fake:b34')!.id
+	};
 }
 
 const rowOf = (entryId: number) =>
@@ -84,7 +92,9 @@ const put = (seriesId: number, ...ids: number[]) =>
 		getDb()
 	);
 
-const fileOf = (key: string, entryId: number) => join(library.seriesFolder(key), `${entryId}.cbz`);
+/** A kept book's file: the server's own format's extension, or a CBZ. */
+const fileOf = (key: string, entryId: number, ext = 'cbz') =>
+	join(library.seriesFolder(key), `${entryId}.${ext}`);
 
 async function until<T>(get: () => T, ok: (v: T) => boolean, ms = 5000): Promise<T> {
 	const end = Date.now() + ms;
@@ -205,6 +215,18 @@ describe('the queue holds a server’s books', () => {
 		expect(keep.keepState(a.b31)?.state).toBe('cancelled');
 		expect(existsSync(fileOf(a.key, a.b31))).toBe(false);
 		expect(existsSync(`${fileOf(a.key, a.b31)}.partial`)).toBe(false);
+	});
+
+	it('leaves no row and no half-written CBR on CANCEL of a book queued but not running', async () => {
+		const a = await seriesOn(one);
+		put(a.id, a.b32);
+		// What a restart leaves of a CBR sent whole: half its file, under its own name.
+		mkdirSync(library.seriesFolder(a.key), { recursive: true });
+		writeFileSync(`${fileOf(a.key, a.b32, 'cbr')}.partial`, 'half');
+		keep.cancelKeep(a.b32);
+		expect(rowOf(a.b32)).toBeUndefined();
+		expect(keep.keepState(a.b32)?.state).toBe('cancelled');
+		expect(existsSync(`${fileOf(a.key, a.b32, 'cbr')}.partial`)).toBe(false);
 	});
 
 	it('resumes after a restart: the book left downloading goes back to the queue and finishes', async () => {
@@ -393,14 +415,16 @@ describe('KEEP OFFLINE on a series', () => {
 		keep.keepSeries(a.id);
 		// Stopped before its first tick: the passes are this case's, and its memory is never read.
 		await lane.laneOf('opds keep')?.stop();
-		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 0, of: 2 });
+		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 0, of: 3 });
 		await keep.runKeepOnce(getDb());
 		const mid = keep.seriesKeepState(a.id);
-		expect(mid).toMatchObject({ at: 1, of: 2 });
-		expect(mid?.book?.entryId).toBe(a.b33);
+		expect(mid).toMatchObject({ at: 1, of: 3 });
+		expect(mid?.book?.entryId).toBe(a.b32);
+		await keep.runKeepOnce(getDb());
+		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 2, of: 3 });
 		await keep.runKeepOnce(getDb());
 		expect(keep.seriesKeepState(a.id)).toBeNull();
-		expect(keep.keptOffline()).toMatchObject({ books: 2 });
+		expect(keep.keptOffline()).toMatchObject({ books: 3 });
 	});
 
 	it('counts a book kept again after REMOVE BOOKS KEPT OFFLINE in KEEPING BOOK n OF m', async () => {
@@ -409,23 +433,26 @@ describe('KEEP OFFLINE on a series', () => {
 		await lane.laneOf('opds keep')?.stop();
 		await keep.runKeepOnce(getDb());
 		await keep.runKeepOnce(getDb());
+		await keep.runKeepOnce(getDb());
 		expect(keep.seriesKeepState(a.id)).toBeNull();
 		// That first keep was an hour ago, so its arrivals cannot tie with this
 		// keep's queued_at by landing in the same millisecond.
 		getDb()
-			.prepare(`UPDATE entries SET arrived_at = arrived_at - 3600000 WHERE id IN (?, ?)`)
-			.run(a.b31, a.b33);
-		expect(keep.forgetKept([a.b31, a.b33])).toBe(2);
+			.prepare(`UPDATE entries SET arrived_at = arrived_at - 3600000 WHERE id IN (?, ?, ?)`)
+			.run(a.b31, a.b32, a.b33);
+		expect(keep.forgetKept([a.b31, a.b32, a.b33])).toBe(3);
 
 		keep.keepSeries(a.id);
 		await lane.laneOf('opds keep')?.stop();
-		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 0, of: 2 });
+		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 0, of: 3 });
 		await keep.runKeepOnce(getDb());
 		const mid = keep.seriesKeepState(a.id);
-		expect(mid).toMatchObject({ at: 1, of: 2 });
-		expect(mid?.book?.entryId).toBe(a.b33);
+		expect(mid).toMatchObject({ at: 1, of: 3 });
+		expect(mid?.book?.entryId).toBe(a.b32);
+		await keep.runKeepOnce(getDb());
+		expect(keep.seriesKeepState(a.id)).toMatchObject({ at: 2, of: 3 });
 		await keep.runKeepOnce(getDb());
 		expect(keep.seriesKeepState(a.id)).toBeNull();
-		expect(keep.keptOffline()).toMatchObject({ books: 2 });
+		expect(keep.keptOffline()).toMatchObject({ books: 3 });
 	});
 });
