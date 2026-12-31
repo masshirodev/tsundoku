@@ -182,10 +182,10 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
  * viewer see it: no lane without a mark has a row of theirs queued, and no row
  * of theirs is DOWNLOADING (downloads-watch.ts' `roomSaid`, which tells why),
  * so NO ROOM LEFT never stands over a live download in either. The mark, and
- * the lanes it holds, are the device's, whoever's series carries it. A tab's network, or the app's network or PAUSE, holds
- * the whole queue, and then the want of room is said whatever the rows say.
- * The app's own reason wins over it. downloads-watch.ts' `besides` tells a
- * screen when either moves.
+ * the lanes it holds, are the device's, whoever's series carries it. A tab's
+ * network, or the app's network or PAUSE, holds the whole queue, and then the
+ * want of room is said whatever the rows say. The app's own reason wins over
+ * it. downloads-watch.ts' `besides` tells a screen when either moves.
  */
 function waits(
 	phone: ReturnType<typeof phoneQueue>,

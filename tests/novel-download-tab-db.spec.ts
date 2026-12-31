@@ -470,6 +470,59 @@ describe('FOLLOW rewriting a book that does not hold its rows’ places', () => 
 		}
 	);
 
+	it.each(['web', 'local'] as const)(
+		'in %s: a rewrite refused again keeps no check from queueing, or REFRESH from adding, what it found',
+		async (edition) => {
+			on.edition = edition;
+			const n = await novel();
+			db.prepare('UPDATE series SET followed_at = ? WHERE id = ?').run(now, n.id);
+			const rowsOf = (id: number) => queue.queueRows(db).filter((r) => r.entryId === id);
+			queue.enqueue([n.entry(1)], now, db);
+			expect(await runNovelOnce(tab)).toBe(1);
+			expect(await attachWritten(library, written.splice(0), now)).toEqual([]);
+			// Followed, the interlude is queued by its check and downloaded: the book names it.
+			extra = [{ name: 'Interlude', path: `${n.path}/inter` }];
+			expect(await checkNovel(n.id, (now += 1000), db)).toEqual({ added: 1, queued: 1 });
+			expect(await runNovelOnce(tab)).toBe(1);
+			expect(await attachWritten(library, written.splice(0), now)).toEqual([]);
+			expect((await places(n.book()))[`${n.path}/inter`]).toBe(at(n.entry('inter')));
+			// The side story moves the interlude, and the rewrite is refused: still said, but
+			// only after the side story is queued.
+			extra = [{ name: 'Aside', path: `${n.path}/aside` }, ...extra];
+			on.refuse = 'SQLITE_FULL';
+			await expect(checkNovel(n.id, (now += 1000), db)).rejects.toThrow(
+				'The book couldn’t be written'
+			);
+			expect(rowsOf(n.entry('aside'))).toHaveLength(1);
+			// Six hours later, room still short: the rewrite is tried again and refused again, and
+			// the chapter the source lists now is queued all the same.
+			extra = [...extra, { name: 'Epilogue', path: `${n.path}/epi` }];
+			expect(await checkNovel(n.id, (now += 6 * 60 * 60 * 1000), db)).toEqual({
+				added: 1,
+				queued: 1
+			});
+			expect(rowsOf(n.entry('epi'))).toHaveLength(1);
+			// Nothing moved this time, and the book is still out of step: its rewrite was refused.
+			expect((await places(n.book()))[`${n.path}/inter`]).not.toBe(at(n.entry('inter')));
+			expect(existsSync(`${n.book()}.partial`)).toBe(false);
+			// REFRESH asks the same, queueing nothing: it reports what it added.
+			extra = [...extra, { name: 'Coda', path: `${n.path}/coda` }];
+			expect(await checkNovel(n.id, (now += 1000), db, { queue: false })).toEqual({
+				added: 1,
+				queued: 0
+			});
+			expect(rowsOf(n.entry('coda'))).toHaveLength(0);
+			// Room again: the book is written, and the chapter is queued once.
+			on.refuse = '';
+			expect(await checkNovel(n.id, (now += 6 * 60 * 60 * 1000), db)).toEqual({
+				added: 0,
+				queued: 0
+			});
+			expect((await places(n.book()))[`${n.path}/inter`]).toBe(at(n.entry('inter')));
+			expect(rowsOf(n.entry('epi'))).toHaveLength(1);
+		}
+	);
+
 	it('a check that finds the book holding its rows’ places leaves it byte for byte', async () => {
 		const n = await novel();
 		queue.enqueue([n.entry(1)], now, db);

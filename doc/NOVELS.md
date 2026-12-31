@@ -1007,7 +1007,13 @@ be asked ([`DOWNLOADS.md`](DOWNLOADS.md), "REFRESH").
   longer has. So a rewrite refused for want of room, which leaves the rows at
   their new places, the book at its old ones and the check recorded, is made
   at the next check (six hours later, at REFRESH, or sooner with the next
-  chapter's own write), not only when a chapter moves again. Only the book's
+  chapter's own write), not only when a chapter moves again. A check queues
+  what it found before it touches the book, so a refused rewrite never keeps
+  a new chapter out of the queue. A catch-up rewrite (nothing moved this
+  time) that is refused again fails nothing: FOLLOW and REFRESH still say
+  what was added, and the next check tries again. A rewrite refused on a
+  check that did move a chapter is still that check's failure, after its
+  queueing. Only the book's
   manifest is read for it, not its chapters' documents. A chapter the book
   doesn't name yet is no difference: it is named at the book's next write. A
   book with no manifest to read is written again only on a move, as before.
