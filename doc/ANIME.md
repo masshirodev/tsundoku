@@ -855,7 +855,9 @@ screen but the video, and the subtitles, until a tap.
   original too), in the source's order, then **MORE · N**, which opens every
   language as a list in the same sheet, one a line, named in full with its
   code at the right. Picking from it closes it and puts focus on the pick's
-  cell, which the row now shows; BACK closes the list before the sheet.
+  cell, which the row now shows; BACK closes the list before the sheet, and
+  focus goes back to MORE, or, once MORE is gone (offline, a downloaded
+  file's AUDIO row down to its own track), to the row's lit cell.
   Twelve is two lines of the sheet's six: past it the row grows taller than
   the rest of the sheet together (on a TV, three lines already), and a
   VidStreaming episode can carry 11 audio languages and a few dozen
@@ -1004,7 +1006,9 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
   focused button, ↑ is a no-op while the bar is down, and ↓ brings the bar
   with focus on the seek bar. The settings sheet is the 420px panel from the
   right that every sheet is there, with the picture playing at the left, and
-  it keeps its focus when a server fails over and the rows redraw under it.
+  it keeps its focus when a server fails over and the rows redraw under it,
+  or the connection goes and the AUDIO row drops the focused cell: focus goes
+  to the panel's start, with no key (`tests/tv-player.e2e.ts`).
   Nothing changes off a TV: the cluster in the middle is the thumb's, and the
   player's own arrows stay the reader's when the bar is hidden.
 - **Resume**: RESUMED AT 9:28, with FROM 0:00, for 5 s; an episode past its

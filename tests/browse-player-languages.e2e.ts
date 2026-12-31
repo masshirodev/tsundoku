@@ -343,6 +343,30 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
 			await expect(more).toHaveCount(0);
 			await page.context().setOffline(false);
 			await expect(list).toHaveCount(13);
+			// BACK and Escape close the list, and with no MORE left to give
+			// focus back to, it goes to the row's lit cell; the sheet stays.
+			const ja = group.getByRole('button', { name: 'Japanese', exact: true });
+			await page.context().setOffline(true);
+			await expect(list).toHaveCount(1);
+			await page.evaluate(() =>
+				window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+			);
+			await expect(list).toHaveCount(0);
+			await expect(sheet).toBeVisible();
+			await expect(ja).toBeFocused();
+			// Offline there is no MORE to open the list again: open it online.
+			await page.context().setOffline(false);
+			await more.click();
+			await expect(list).toHaveCount(13);
+			await page.context().setOffline(true);
+			await expect(list).toHaveCount(1);
+			await page.keyboard.press('Escape');
+			await expect(list).toHaveCount(0);
+			await expect(sheet).toBeVisible();
+			await expect(ja).toBeFocused();
+			await page.context().setOffline(false);
+			await more.click();
+			await expect(list).toHaveCount(13);
 		} finally {
 			await page.context().setOffline(false);
 		}

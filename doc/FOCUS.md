@@ -390,6 +390,16 @@ from the server cell) is still leaving, gives focus back to MORE's cell when
 it closes, not the server cell. `tv-text-reader.e2e.ts` checks the first two;
 `tv-servers.e2e.ts` the opener, in one task so the exit cannot end first.
 
+**A stop that leaves an open scope with focus on it is not the layer's.**
+The browser drops focus to the body, the layer leaves it there, and the next
+arrow lands on the scope's start. Chromium (a TV's WebView too) sends
+`focusout` as a focused node is removed, and Firefox sends none (measured on
+Chromium 153 and Firefox 155), so a sheet that redraws its rows under the
+focus catches it itself: the player's settings panel puts focus on its
+`data-focus-start` a frame after a `focusout` to nothing, when a stream
+fails over and when the connection goes and the AUDIO row drops the focused
+cell (`tests/tv-player.e2e.ts`).
+
 **Opting out.** A screen that already reads the arrows puts `data-focus-off` on
 its root and keeps every one of them:
 
