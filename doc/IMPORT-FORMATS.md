@@ -179,6 +179,10 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   Ranobe's chapter reading knows (`comicChapterOf`, [`RANOBE.md`](RANOBE.md),
   "Comics"): a comic linked to a Ranobe work maps each entry to the work's
   chapter by its label, and `Vol. 2 · Ch. 11` would map to none.
+  A comic whose numbers restart in each volume (`v01 c001`, `v01 c002`,
+  `v02 c001`) is the exception: a number two volumes share is not the work's
+  chapter, so `Vol. 1 Ch. 1` and `Vol. 2 Ch. 1` map to none and the series
+  sends only `Vol. 1 Ch. 2`.
 - **Places.** A file's number is its place while no two files of the series
   share one, so chapters numbered on across volumes (`v01 c010`, `v02 c011`)
   stay at 10 and 11. When two do share one (`v01 c001` and `v02 c001`, or two
@@ -214,7 +218,8 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   sent the furthest place read when the next chapter is finished, so
   `Vol. 2 Ch. 1` read at 1 and moved to 3 sends 3 then, and a place moved down
   never lowers what the catalogue has. Ranobe maps by label, and `Ch. 1` and
-  `Vol. 2 Ch. 1` both read as chapter 1.
+  `Vol. 2 Ch. 1` both read as chapter 1, so in one series neither maps ("A
+  name with both", above).
 - **`ComicInfo.xml`** in a CBZ, a 7z or a tar gives the series and the number
   before the name does, the kind (its genres) and the summary. A RAR's isn't
   read, so neither is a CBR's volume.

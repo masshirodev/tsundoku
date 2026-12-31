@@ -83,7 +83,10 @@ if (args.includes('--fetch-only')) {
 		);
 	const given = flag('--pins');
 	if (args.includes('--pins') && (!given || given.startsWith('--'))) usage('--pins needs a file.');
-	const file = given ? resolve(given) : pinsFile;
+	// `yarn run` starts the script in the package root and leaves the folder the
+	// command was typed in as INIT_CWD: a relative path is read from there, as
+	// whoever typed it meant, and from the current folder when nothing set it.
+	const file = given ? resolve(process.env.INIT_CWD ?? process.cwd(), given) : pinsFile;
 	console.log(`Every pinned archive in ${file}, downloaded from its host and checked:`);
 	let failed = 0;
 	try {

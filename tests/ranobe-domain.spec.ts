@@ -597,6 +597,64 @@ describe('comics, against the work', () => {
 		// A work that counts nothing yet maps nothing: no read goes on a guess.
 		expect(mapWorkUnits('w9', null, [entry(1, 'Ch. 1')]).size).toBe(0);
 	});
+
+	const restartUnits = { type: 'chapter', count: 20, extra: [] };
+	const mapLabels = (...labels: string[]) => [
+		...mapWorkUnits(
+			'w1',
+			restartUnits,
+			labels.map((l, i) => entry(i + 1, l))
+		)
+	];
+
+	it('leaves unmapped a chapter number two volumes share: it restarts, and is not the work’s', () => {
+		expect(mapLabels('Vol. 1 Ch. 1', 'Vol. 1 Ch. 2', 'Vol. 2 Ch. 1')).toEqual([
+			[2, 'w1:chapter:2']
+		]);
+		// A label that names no volume is one of its own: the same restart.
+		expect(mapLabels('Ch. 1', 'Vol. 2 Ch. 1')).toEqual([]);
+	});
+
+	it('still maps a number one volume holds: numbered on, two copies, a leading zero, beside matter', () => {
+		// Numbered straight through the volumes: each is the work's chapter.
+		expect(mapLabels('Vol. 1 Ch. 10', 'Vol. 2 Ch. 11')).toEqual([
+			[1, 'w1:chapter:10'],
+			[2, 'w1:chapter:11']
+		]);
+		// Two copies of one chapter in one volume, and a volume written with a
+		// leading zero, are one volume: both map.
+		expect(mapLabels('Vol. 1 Ch. 3', 'Vol. 1 Ch. 3')).toEqual([
+			[1, 'w1:chapter:3'],
+			[2, 'w1:chapter:3']
+		]);
+		expect(mapLabels('Vol. 01 Ch. 4', 'Vol. 1 Ch. 4')).toEqual([
+			[1, 'w1:chapter:4'],
+			[2, 'w1:chapter:4']
+		]);
+		// Matter is no chapter, so it shares no number.
+		expect([
+			...mapWorkUnits('w1', restartUnits, [
+				entry(1, 'Vol. 1 Ch. 1'),
+				entry(2, 'Vol. 2 Ch. 1', 'back')
+			])
+		]).toEqual([[1, 'w1:chapter:1']]);
+	});
+
+	it('sends a restarting comic’s chapters one volume does not hold back, and takes none back', () => {
+		// Volume 1 read, volume 2 not. Mapped by label, work chapter 1 held both
+		// `Vol. 1 Ch. 1` and `Vol. 2 Ch. 1`, so it stayed unread, and marking
+		// `Vol. 2 Ch. 1` unread after both were sent would DELETE it.
+		const rows = [
+			{ ...entry(1, 'Vol. 1 Ch. 1'), readAt: 10 },
+			{ ...entry(2, 'Vol. 1 Ch. 2'), readAt: 20 },
+			entry(3, 'Vol. 2 Ch. 1')
+		];
+		const mapped = mapWorkUnits('w1', restartUnits, rows);
+		const read = unitsRead(
+			[...mapped].map(([id, unit]) => ({ unit, readAt: rows.find((r) => r.id === id)!.readAt }))
+		);
+		expect(read).toEqual(new Map([['w1:chapter:2', 20]]));
+	});
 });
 
 describe('searchKinds asks the kind registry', async () => {

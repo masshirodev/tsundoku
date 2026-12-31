@@ -1093,6 +1093,34 @@ describe('a streamed episode', () => {
 		expect(j).toMatchObject({ step: 'failed', why: 'stream' });
 		expect(rowCount()).toBe(0);
 	}, 60_000);
+
+	it('with a binary that does not start fails as the stream at the in point, leaves nothing, and is cut once it is back', async () => {
+		// The fetch is ffmpeg's, and its part is read by ffprobe: either one missing
+		// fails every pick of the stream, so the player says THE STREAM STOPPED
+		// ANSWERING AT the MARK IN, not THE FILE COULDN'T BE READ as for a download.
+		for (const [name, path] of [
+			['FFMPEG', join(work, 'no-such-ffmpeg')],
+			['FFPROBE', join(work, 'no-such-ffprobe')]
+		] as const) {
+			restoreBinaries();
+			process.env[name] = path;
+			// The same range each time: a new KEEP replaces the failed job.
+			const { job: j } = await finished(ask(14, 16).id);
+			expect(j.streamed, name).toBe(true);
+			expect({ step: j.step, why: j.why, stoppedAt: j.stoppedAt }, name).toEqual({
+				step: 'failed',
+				why: 'stream',
+				stoppedAt: 14
+			});
+			expect(partsLeft(), name).toEqual([]);
+			expect(rowCount(), name).toBe(0);
+		}
+		restoreBinaries();
+		const { job: again } = await finished(ask(14, 16).id);
+		expect(again.step, `the clip failed: ${again.why}`).toBe('made');
+		expect(rowCount()).toBe(1);
+		expect(partsLeft()).toEqual([]);
+	}, 120_000);
 });
 
 describe('a stream with separate audio (serveMaster’s shape)', () => {

@@ -272,7 +272,12 @@ choose, so it reads against those:
 - **Chapters from the label.** "Ch. 154", "Chapter 12.5", "Episode 3",
   "Vol.2 Ch.15 - …" (`comicChapterOf`). Measured over 15,370 comic chapters,
   14,936 were a plain whole number, 426 a fraction, 8 something else (a
-  prologue, an afterword).
+  prologue, an afterword). A number that body entries of two volumes share
+  maps to nothing (`mapWorkUnits`): `Vol. 1 Ch. 1` and `Vol. 2 Ch. 1` are a
+  comic whose numbers restart in each volume, and Ranobe counts the work's
+  straight through. A label naming no volume counts as a volume of its own,
+  so `Ch. 1` beside `Vol. 2 Ch. 1` maps neither, and nor does `Ch. 20` beside
+  a copy named `Vol. 3 Ch. 20`; two copies in one volume both map.
 - **Only what the work lists.** A chapter maps onto `w…:chapter:N` when N is
   in `1..count` or one of `extra`, since Ranobe refuses anything else, all or
   nothing, and never folds 12.5 into 12. A chapter past the count waits: the
@@ -510,6 +515,17 @@ queue with AniList's: it's one review.
   still go.
 - **A comic's chapter Ranobe doesn't count** is sent once Ranobe's count
   reaches it; a fraction only if an editor adds it as an extra there.
+- **A comic whose numbers restart in each volume still maps the numbers one
+  volume alone holds.** Only a number two volumes share maps to nothing
+  ("Comics"), so with volume 1's `Ch. 1` and `Ch. 2` and volume 2's `Ch. 1`
+  to `Ch. 3`, `Vol. 2 Ch. 3` maps to the work's chapter 3 and is sent as it
+  once read, where Ranobe, counting straight through, has it as chapter 5.
+  A label's number is the work's only in the work's first volume. Mapping
+  nothing in a series whose numbers restart would close this, with a word on
+  its Ranobe line saying why. Unmapping takes nothing back: a chapter an
+  earlier version sent for such a series (`w…:chapter:1`, from both
+  volumes' `Ch. 1`) stays sent, since only a unit some entry still maps is
+  ever read or unread again.
 - **NOT ON RANOBE for the siblings.** The sibling list only follows a LINK, so
   settling a novel imported a volume at a time as not on Ranobe is one
   decision per volume.
