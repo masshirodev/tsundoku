@@ -1017,7 +1017,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(105);
+		expect(db.pragma('user_version', { simple: true })).toBe(106);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1501,7 +1501,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(105);
+		expect(conn.pragma('user_version', { simple: true })).toBe(106);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1682,7 +1682,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(105);
+		expect(conn.pragma('user_version', { simple: true })).toBe(106);
 	});
 });
 
@@ -1808,7 +1808,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(105);
+		expect(conn.pragma('user_version', { simple: true })).toBe(106);
 	});
 });
 
@@ -1921,7 +1921,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(105);
+		expect(conn.pragma('user_version', { simple: true })).toBe(106);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2185,13 +2185,6 @@ describe('migration 104: a word Kumiko refused', () => {
 });
 
 describe('migration 105: the press a quote’s row was inserted by', () => {
-	// The top migration's own block says it is the top; the next one moves this line.
-	it('is the top of a fresh database', () => {
-		const conn = new Database(':memory:');
-		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(105);
-	});
-
 	it('adds it empty to every highlight already there, of every kind, run twice or once', () => {
 		const conn = new Database(':memory:');
 		climb(conn, 104);
@@ -2209,7 +2202,7 @@ describe('migration 105: the press a quote’s row was inserted by', () => {
 			{ id: 2, kind: 'page', quote: '', note: '', press_id: null }
 		];
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(105);
+		expect(conn.pragma('user_version', { simple: true })).toBe(106);
 		expect(rows()).toEqual(before);
 		conn.pragma('user_version = 104');
 		climb(conn);
@@ -2227,6 +2220,75 @@ describe('migration 105: the press a quote’s row was inserted by', () => {
 		expect(conn.prepare(`SELECT COUNT(*) FROM highlights WHERE press_id = 'p'`).pluck().get()).toBe(
 			2
 		);
+	});
+});
+
+describe('migration 106: the key a thumbnail was made under, beside it', () => {
+	// The top migration's own block says it is the top; the next one moves this line.
+	it('is the top of a fresh database', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+	});
+
+	it('stamps every kind that never merges, and takes a video row’s key, its file kept; run twice or once', () => {
+		const conn = new Database(':memory:');
+		climb(conn, 105);
+		conn.exec(`INSERT INTO roots (id, name, path, hidden) VALUES (1, 'Mihon', '/nowhere', 0)`);
+		const add = conn.prepare(
+			`INSERT INTO series (id, root_id, title, kind, added_at, cover_key, cover_at)
+			VALUES (?, 1, ?, ?, 1, ?, ?)`
+		);
+		const shapes: [number, string, string, string, number | null][] = [
+			[1, 'Lantern Row', 'manga', 'url:https://pictures.example/1.jpg', 10],
+			[2, 'Paper Kite', 'manhwa', 'file:/lib/Paper Kite/cover.jpg', 11],
+			[3, 'Slow River', 'manga', 'page:7:Ch. 1.cbz', 12],
+			[4, 'Glass Field', 'novel', 'epub:/lib/Glass Field/v1.epub', 13],
+			[5, 'Two Bells', 'doujin', 'book:9:p0', 14],
+			[6, 'Night Ferry', 'anime', 'url:https://pictures.example/6.jpg', 15],
+			[7, 'Low Tide', 'anime', 'link:anilist:4242', 16],
+			[8, 'Far Shore', 'movie', 'link:tmdb:77', 17],
+			[9, 'Bright Hall', 'show', 'url:https://pictures.example/9.jpg', 18],
+			// A picture kept with no key, and a series with no thumbnail at all.
+			[10, 'Quiet Yard', 'manga', '', 19],
+			[11, 'Empty Lot', 'anime', '', null],
+			[12, 'Bare Room', 'manga', '', null]
+		];
+		for (const s of shapes) add.run(...s);
+		const rows = () =>
+			conn
+				.prepare(
+					`SELECT id, cover_key AS key, cover_file_key AS stamp, cover_at AS at FROM series ORDER BY id`
+				)
+				.all();
+		const after = shapes.map(([id, , kind, key, at]) => {
+			const video = ['anime', 'movie', 'show'].includes(kind);
+			return {
+				id,
+				key: video ? '' : key,
+				stamp: !video && key !== '' ? key : null,
+				at
+			};
+		});
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+		expect(rows()).toEqual(after);
+		// The two choices in this world: marking every thumbnail unstamped would make
+		// all nine with a key again; stamping what can be proven makes the four video
+		// ones again, each at its next pass that may ask its site.
+		expect(shapes.filter(([, , , key]) => key !== '')).toHaveLength(9);
+		expect(after.filter((r, i) => r.key !== shapes[i][3])).toHaveLength(4);
+		// A video row's pass makes it again, key and stamp together; a second run leaves it.
+		const made = 'url:https://pictures.example/6.jpg';
+		conn
+			.prepare(`UPDATE series SET cover_key = ?, cover_file_key = ? WHERE id = 6`)
+			.run(made, made);
+		const again = after.map((r) => (r.id === 6 ? { ...r, key: made, stamp: made } : r));
+		conn.pragma('user_version = 105');
+		climb(conn);
+		expect(rows()).toEqual(again);
+		const columns = conn.prepare(`SELECT name FROM pragma_table_info('series')`).pluck().all();
+		expect(columns.filter((c) => c === 'cover_file_key')).toEqual(['cover_file_key']);
 	});
 });
 

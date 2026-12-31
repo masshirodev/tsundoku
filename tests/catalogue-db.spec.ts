@@ -1021,13 +1021,32 @@ describe('what LINK says of the cover', () => {
 	it('says the cover stays when the site’s picture under its address is drawn', () => {
 		mkdirSync(covers, { recursive: true });
 		writeFileSync(join(covers, `${id}.webp`), 'thumb');
-		cover({ cover_key: `url:${site}`, cover_at: NOW, cover_url: site });
+		// Made by a pass: the file was made under the key it wears.
+		cover({
+			cover_key: `url:${site}`,
+			cover_file_key: `url:${site}`,
+			cover_at: NOW,
+			cover_url: site
+		});
 		expect(item().coverFromLink).toBe(false);
 		// Its file gone, or the site's address changed since, it is made again: the site is asked, then the link.
 		rmSync(join(covers, `${id}.webp`));
 		expect(item().coverFromLink).toBe(true);
 		writeFileSync(join(covers, `${id}.webp`), 'thumb');
 		cover({ cover_url: 'https://covers.example/moved.jpg' });
+		expect(item().coverFromLink).toBe(true);
+	});
+
+	it('says the link’s cover over the site’s key on a file made under another', () => {
+		mkdirSync(covers, { recursive: true });
+		writeFileSync(join(covers, `${id}.webp`), 'thumb');
+		// What a move that copies a key without its file leaves: the pass makes it again.
+		cover({
+			cover_key: `url:${site}`,
+			cover_file_key: `page:${entry}:Ch. 1.cbz`,
+			cover_at: NOW,
+			cover_url: site
+		});
 		expect(item().coverFromLink).toBe(true);
 	});
 

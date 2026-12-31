@@ -64,10 +64,12 @@ first-book cover and an edition's cover for a kind GROUP binds as **books**
 what was chosen (a picture that is gone): ask the choice, never the key. It is one
 of (`picture:`, `chosen:`, `book:`, `volume:`,
 `edition:`, `file:`, `epub:`, `url:`, `link:`, `page:`). A changed source makes
-a new thumbnail, and an unchanged one costs nothing. `cover_at` is when it was
-made, and the version in its URL (`/api/series/<id>/cover?v=<cover_at>`,
-`private`, `immutable`). Hidden means hidden: a hidden series' cover is a 404
-while reveal is off.
+a new thumbnail, and an unchanged one costs nothing. `cover_file_key` is the
+key the file itself was made under, written beside it and by nothing else
+(migration 106), so a key is fresh only while the row and its file agree ("What
+keeps a choice"). `cover_at` is when it was made, and the version in its URL
+(`/api/series/<id>/cover?v=<cover_at>`, `private`, `immutable`). Hidden means
+hidden: a hidden series' cover is a 404 while reveal is off.
 
 A fetch that fails (a 403, a timeout, a site that's gone) is remembered in
 `cover_failed_at` and not tried again for a week. For a pass (START SCAN, an
@@ -107,6 +109,11 @@ covers: series 415: shelf.example failed: ServerAway (no answer in 15 s)
 - **Never in the specs.** `runImport` only makes covers when asked
   (`{ covers: true }`), so tests don't write to the library disk or reach the
   internet.
+- **Once more for every anime, film and show after migration 106.** Their
+  thumbnails were not stamped (what keeps a choice, below), so each one's next
+  pass that may ask its site makes it again: one fetch a video series. Every
+  other kind's thumbnail was stamped and is made again only when its source
+  changes.
 
 On a real library, the files alone gave 6,511 covers in about 4 minutes,
 229 MB in all (about 35 KB each).
@@ -421,14 +428,26 @@ waited for a site stands. Beside the passes:
 | The first season leaves a show                   | the show's goes on with the show                                                      |
 
 **A thumbnail's key names what its file holds.** A pass calls a thumbnail fresh, and
-reads nothing, when the row's `cover_key` is its source's key and the file under its
-id is there. Two moves of a merged show leave a file under an id that another row's
-key would call fresh, so each leaves that row with no key (`''`) instead. No key is
-fresh for nothing, and a pass that can't make the cover clears only a key it holds,
-so the old file stays drawn until a pass that may ask the site makes the right one.
-A row with no key may still draw its file, so whatever asks whether a series has a
-cover asks `cover_at`, never the key (the tile, LINKS and its search order, TMDB, the
-edit page); its COVER line says **KEPT UNTIL ITS SOURCE IS ASKED**. The two moves:
+reads nothing, when the row's `cover_key` is its source's key, the key the file was
+made under (`cover_file_key`, the stamp) is the same, and the file under its id is
+there (`fresh`, covers.ts). The stamp is written only where the file is: the pass
+renames the new file into place and writes key and stamp in one statement, with
+nothing awaited between. So a move that copies a key onto a row without its file
+leaves a key the stamp doesn't match, and the pass makes the picture again. A
+thumbnail nobody stamped (null) is never fresh.
+
+A pass that can make nothing clears the key. It takes the file and `cover_at` with
+it only when the stamp is the key (or the file is gone); a file made under another
+key, or under none recorded, stays drawn with no key, until a pass that may ask the
+site makes the right one. LINKS' line and NOW on CHANGE COVER read the same `fresh`,
+and so does the site's own ladder after ADD (`siteStillWanted`). A row with no key
+may still draw its file, so whatever asks whether a series has a cover asks
+`cover_at`, never the key (the tile, LINKS and its search order, TMDB, Ranobe, the
+edit page); its COVER line says **KEPT UNTIL ITS SOURCE IS ASKED**.
+
+Two moves of a merged show are known to leave a file under an id that another row's
+key would call fresh. Each also leaves that row with no key (`''`), which costs
+nothing and keeps the row honest for the readers that read the key alone:
 
 - **The first season leaves a show** (`takeOutSeason`): the next season's row takes
   the show's address, chosen picture and failure mark, but not its key, since its
@@ -441,9 +460,34 @@ edit page); its COVER line says **KEPT UNTIL ITS SOURCE IS ASKED**. The two move
 
 The route's take-out asks a pass for the taken-out season only, and from this
 computer's files, so the show handed on draws the next season's picture until a
-pass that may ask its site (after an import's scan). A show whose first season was
-taken out before this keeps the old key over the next season's picture until its
-key changes.
+pass that may ask its site (after an import's scan).
+
+**Where a stamp comes from beside a whole row.** A snapshot put back over a live row
+(`restoreSeriesRow`, every UNGROUP and take-out) keeps the live stamp: it says what
+the file under that id holds now, and the snapshot what it held then. A snapshot
+inserted as a new row (a merge's placeholder, a season put back) brings its own, and
+one from a journal written before migration 106 brings none, so that season is made
+once more after its UNGROUP. A library file carries neither key nor stamp, and UNDO
+of an open leaves both as they are now (`NOW`, `src/lib/library-file/putback.ts`).
+
+**What migration 106 did with the thumbnails already there.** Both known moves are
+season merges, and only a video kind merges (`mergeSeasons`). So every other kind's
+key was trusted and stamped, and an anime's, a film's or a show's gave up its key,
+its file and `cover_at` kept: each is drawn as before, says **KEPT UNTIL ITS SOURCE IS
+ASKED** until its next pass that may ask its site, and costs that pass one fetch (an
+engine `/image/` token that died asks its source again, `askedAgain`). Marking every
+thumbnail unstamped would have made every one again (6,511 in the library measured above), the files'
+locally and every site's and link's by a fetch, and a manga whose site no longer
+serves its old address would have lost its real cover to the link's or its first
+page. This is the end of the shows whose first season was taken out before
+`takeOutSeason` cleared the key: their key went at the migration.
+
+**What it can't prove.** A move on a kind that isn't video, before the migration,
+that nobody has found is trusted, since nothing recorded it. A series switched from
+a video kind to another after such a take-out was stamped as trusted. And a writer
+added later that copies a whole row, stamp included, without its file, still lies:
+the four whole-row writers (`restoreSeriesRow`, the snapshot inserts, a placeholder,
+UNDO of an open) are all of them today.
 
 An anime's `poster.jpg` in its download folder is written once, from the cover of
 then, and a later choice doesn't change it.

@@ -139,7 +139,7 @@ export const PUT_BACK: Record<string, PutBack> = {
 
 /** Columns of a series and an entry that are facts of this disk: one still here keeps them as they are now. */
 export const NOW: Record<'series' | 'entries', readonly string[]> = {
-	series: ['path', 'cover_key', 'cover_at', 'cover_failed_at', 'indexed_at'],
+	series: ['path', 'cover_key', 'cover_file_key', 'cover_at', 'cover_failed_at', 'indexed_at'],
 	entries: [
 		'available',
 		'file',

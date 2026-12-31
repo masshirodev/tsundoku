@@ -822,6 +822,49 @@ describe('UNDO', () => {
 		expect(db.pragma('foreign_key_check')).toEqual([]);
 	});
 
+	it('leaves a thumbnail’s stamp as it is now, beside the live key and file', async () => {
+		const { seedSample } = await import('$lib/server/fixtures');
+		const { attached } = await import('$lib/server/library-file/databases');
+		const { copyInto } = await import('$lib/server/backup');
+		const { putBack } = await import('$lib/server/library-file/putback');
+		const db = getDb();
+		seedSample(db);
+		const id = (
+			db.prepare(`SELECT id FROM series WHERE in_library = 1 ORDER BY id LIMIT 1`).get() as {
+				id: number;
+			}
+		).id;
+		const cover = (key: string, at: number) =>
+			db
+				.prepare(`UPDATE series SET cover_key = ?, cover_file_key = ?, cover_at = ? WHERE id = ?`)
+				.run(key, key, at, id);
+		const thumbnail = () =>
+			db
+				.prepare(
+					`SELECT cover_key AS key, cover_file_key AS stamp, cover_at AS at FROM series WHERE id = ?`
+				)
+				.get(id);
+		cover('url:https://pictures.example/before.jpg', 1);
+		const rating = () => db.prepare(`SELECT rating FROM series WHERE id = ?`).pluck().get(id);
+		const was = rating();
+		mkdirSync(importArea(), { recursive: true });
+		const path = undoPath(1);
+		copyInto(db, path);
+		// Made again since the copy: the file under the id is the new key's picture.
+		cover('url:https://pictures.example/since.jpg', 2);
+		db.prepare(`UPDATE series SET rating = ? WHERE id = ?`).run(was === 9 ? 8 : 9, id);
+		attached(db, path, 'kept', () =>
+			db.transaction(() => pointersIndexed(db, () => putBack(db, 1_000))).immediate()
+		);
+		// The row went back to the copy, but for what is true of this disk now.
+		expect(rating()).toBe(was);
+		expect(thumbnail()).toEqual({
+			key: 'url:https://pictures.example/since.jpg',
+			stamp: 'url:https://pictures.example/since.jpg',
+			at: 2
+		});
+	});
+
 	it('is there for seven days and no longer', async () => {
 		const id = await opened(await sampleFile());
 		const at = importRow(id)!.finishedAt!;

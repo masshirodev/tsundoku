@@ -28,6 +28,7 @@ const { getDb } = await import('$lib/server/db');
 const {
 	automaticCover,
 	coverComing,
+	coverOptions,
 	fetchNewCover,
 	linkTakesCover,
 	readBookCover,
@@ -304,7 +305,11 @@ describe('covers', () => {
 				link: false,
 				make: () => {
 					const id = series({ title: 'Worn', available: false, coverUrl: site('worn') });
-					set(id, { cover_key: `url:${site('worn')}`, cover_at: 1 });
+					set(id, {
+						cover_key: `url:${site('worn')}`,
+						cover_file_key: `url:${site('worn')}`,
+						cover_at: 1
+					});
 					thumb(id);
 					return id;
 				}
@@ -365,6 +370,21 @@ describe('covers', () => {
 				link: said
 			});
 		}
+	});
+
+	it('say NOW beside a source only while the file is that source’s picture (coverOptions)', () => {
+		const url = 'https://site.example/covers/now.jpg';
+		const id = series({ title: 'Worn now', available: false, coverUrl: url });
+		mkdirSync(join(work, 'covers'), { recursive: true });
+		writeFileSync(join(work, 'covers', `${id}.webp`), 'drawn');
+		const now = () => coverOptions(id, null, '').find((o) => o.key === 'source')?.now;
+		db.prepare(
+			`UPDATE series SET cover_key = ?, cover_file_key = ?, cover_at = 1 WHERE id = ?`
+		).run(`url:${url}`, `url:${url}`, id);
+		expect(now()).toBe(true);
+		// The key reached the row without its file: the file is another's picture.
+		db.prepare(`UPDATE series SET cover_file_key = 'page:1:x' WHERE id = ?`).run(id);
+		expect(now()).toBe(false);
 	});
 
 	it('are hidden with their series', async () => {

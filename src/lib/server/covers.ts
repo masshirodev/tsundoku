@@ -54,9 +54,12 @@ import { askServer, ServerAway } from './opds/client.ts';
  *
  * `series.cover_key` names what the thumbnail was made from, so a changed
  * source makes a new one and an unchanged one costs nothing; `cover_at` is
- * its version. A fetch that failed is remembered in `cover_failed_at` and not
- * tried again for a week, and the next source down stands in meanwhile; a
- * series just added is first asked again a few times that day (`fetchNewCover`).
+ * its version. `cover_file_key` is the key the file itself was made under,
+ * written only beside the file: a key is fresh only while the two agree, so a
+ * key that reached the row without its file is made again. A fetch that
+ * failed is remembered in `cover_failed_at` and not tried again for a week,
+ * and the next source down stands in meanwhile; a series just added is first
+ * asked again a few times that day (`fetchNewCover`).
  */
 
 export const THUMB_WIDTH = 400;
@@ -99,10 +102,12 @@ type SeriesRow = {
 	cover_cut: number | null;
 	cover_url: string;
 	cover_key: string;
+	/** The key the file under the id was made under; null for one nobody stamped (migration 106). */
+	cover_file_key: string | null;
 	cover_at: number | null;
 	cover_failed_at: number | null;
 };
-const SERIES_COLS = `id, path, kind, cover_entry, cover_page, cover_picture, cover_cut, cover_url, cover_key, cover_at, cover_failed_at`;
+const SERIES_COLS = `id, path, kind, cover_entry, cover_page, cover_picture, cover_cut, cover_url, cover_key, cover_file_key, cover_at, cover_failed_at`;
 
 /**
  * `crop`: cut to the tile's 2:2.9, for a page or a chosen picture rather than a
@@ -390,13 +395,24 @@ export function automaticCover(
 }
 
 /**
- * Whether the thumbnail on the disk is the picture `key` names: the row says it
- * was made from that source, and its file is there. Every step of
- * `refreshCover` asks it before making anything, and `linkTakesCover` reads the
- * order through it.
+ * Whether the thumbnail on the disk is the picture `key` names: the row wears
+ * that key, the file under its id was made under it (`cover_file_key`, which
+ * only `make` writes), and the file is there. A key copied onto a row without
+ * its file (a move between rows) is not fresh, nor is a file nobody stamped.
+ * Every step of `refreshCover` asks it before making anything, and
+ * `linkTakesCover`, `siteStillWanted` and CHANGE COVER's NOW (`coverOptions`)
+ * read it the same way.
  */
-function fresh(s: Pick<SeriesRow, 'id' | 'cover_key' | 'cover_at'>, key: string): boolean {
-	return s.cover_key === key && s.cover_at !== null && existsSync(thumbPath(s.id));
+function fresh(
+	s: Pick<SeriesRow, 'id' | 'cover_key' | 'cover_file_key' | 'cover_at'>,
+	key: string
+): boolean {
+	return (
+		s.cover_key === key &&
+		s.cover_file_key === key &&
+		s.cover_at !== null &&
+		existsSync(thumbPath(s.id))
+	);
 }
 
 /**
@@ -655,11 +671,12 @@ export function coverOptions(
 	of: number | null,
 	sourceName: string
 ): CoverOption[] {
-	const worn = seriesRow(seriesId)?.cover_key;
+	const s = seriesRow(seriesId);
 	return offeredOf(seriesId, of, sourceName).map(({ key, from, source }) => ({
 		key,
 		from,
-		now: of === null && source.key === worn
+		// NOW only where the drawn file is that source's picture, not a key alone.
+		now: of === null && !!s && fresh(s, source.key)
 	}));
 }
 
@@ -821,9 +838,11 @@ export async function refreshCover(
 	// Read here, not by the pass that listed it: a site's turn can be minutes later.
 	const s = seriesRow(id);
 	if (!s) return 'none';
-	// Never the same version twice, or a browser keeps the cover before.
+	// Never the same version twice, or a browser keeps the cover before. The file
+	// was just renamed into place, and its stamp says what it holds.
 	const set = db.prepare(
-		`UPDATE series SET cover_key = ?, cover_at = MAX(?, COALESCE(cover_at, 0) + 1) WHERE id = ?`
+		`UPDATE series SET cover_key = ?, cover_file_key = ?, cover_at = MAX(?, COALESCE(cover_at, 0) + 1)
+		WHERE id = ?`
 	);
 	const chosen = chosenSource(s);
 	const wanted = choiceNow(s.id);
@@ -851,7 +870,7 @@ export async function refreshCover(
 				return (late = true);
 			}
 			renameSync(partial, thumbPath(s.id));
-			set.run(source.key, now, s.id);
+			set.run(source.key, source.key, now, s.id);
 		} catch {
 			return false;
 		}
@@ -910,9 +929,15 @@ export async function refreshCover(
 		if (fresh(s, page.key)) return site && remote ? 'failed' : 'kept';
 		if (await make(page)) return late ? 'kept' : 'made';
 	}
+	// Nothing can be made: a key goes. Its file goes with it only when it is that
+	// key's picture (or isn't there); one made under another key, or stamped by
+	// nobody, is kept drawn with no key, as a take-out leaves it, for a pass that
+	// can make it.
 	if (s.cover_key !== '' && choiceNow(s.id) === wanted) {
-		db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(s.id);
-		await unlink(thumbPath(s.id)).catch(() => undefined);
+		if (s.cover_file_key === s.cover_key || !existsSync(thumbPath(s.id))) {
+			db.prepare(`UPDATE series SET cover_key = '', cover_at = NULL WHERE id = ?`).run(s.id);
+			await unlink(thumbPath(s.id)).catch(() => undefined);
+		} else db.prepare(`UPDATE series SET cover_key = '' WHERE id = ?`).run(s.id);
 	}
 	return site && remote ? 'failed' : 'none';
 }
@@ -1027,7 +1052,8 @@ function siteStillWanted(seriesId: number): boolean {
 	if (!s) return false;
 	if (chosenSource(s) || editionSource(s) || firstBookSource(s) || ownSource(s)) return false;
 	const site = remoteSource(s);
-	return site !== null && s.cover_key !== site.key;
+	// The site's picture is the file only when the file was made under its key.
+	return site !== null && !fresh(s, site.key);
 }
 
 /** After a new series' try: the next one while its site's cover is still wanted and a rung is left. */
