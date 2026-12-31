@@ -14,7 +14,7 @@ export type ComicInfo = {
 	 * The volume the file says, as it says it: NaN when absent or not a number,
 	 * and the schema's -1 or a year (a western run's start, as taggers write it)
 	 * kept as written. What counts as a volume is the planner's rule
-	 * (`infoVolume`, src/lib/server/import/comics.ts). `parseComicInfo` always
+	 * (`infoVolume`, comic-places.ts). `parseComicInfo` always
 	 * sets it; a ComicInfo built by hand may leave it out, which reads as NaN.
 	 */
 	volume?: number;

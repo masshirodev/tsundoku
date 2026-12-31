@@ -1,6 +1,7 @@
 import type { ComicInfo } from './comicinfo.ts';
 import { chapterNumberOf } from './chapter-number.ts';
-import { chapterTitle, formatNumber, kindOf, people, positions } from './mihon-plan.ts';
+import { nameVolume, placesOf, volumeLabel, volumesOf } from './comic-places.ts';
+import { chapterTitle, formatNumber, kindOf, people } from './mihon-plan.ts';
 import type { PlannedEntry, PlannedSeries, PlannedTag } from './plan.ts';
 
 /**
@@ -98,11 +99,22 @@ const entryKey = (seriesKey: string, file: string) => `${seriesKey}#${file}`;
 /** The name a file is listed by, without its extension. */
 const bare = (file: string) => file.replace(/\.(cbz|zip|epub|cbr|rar|pdf|cb7|7z|cbt)$/i, '');
 
+/** A name without its series' title, as `chapterNumberOf` reads it (chapter-number.ts, `cleanName`). */
+const untitled = (title: string, name: string) =>
+	name.toLowerCase().split(title.toLowerCase()).join('');
+
 /**
  * Plans one series of a plain folder. Chapters in a natural sort of their
  * names (never a raw string sort: "Ch 10" after "Ch 9"); each number from
  * ComicInfo.xml, else from the name (chapter-number.ts), and a chapter
  * with neither slots in after the one before it.
+ *
+ * A file that names a volume beside a chapter is numbered, labelled and
+ * placed by the rule loose comics use (comic-places.ts): `v01 c001` and
+ * `v02 c001` are `Vol. 1 Ch. 1` and `Vol. 2 Ch. 1`, and a series whose
+ * numbers collide is walked by volume rather than sharing a place. The number
+ * stays Mihon's reading, and a file with no volume beside its chapter keeps
+ * its `Ch. N`.
  */
 export function planFolderSeries(s: FolderSeries, now: number): PlannedSeries {
 	const info = s.chapters.find((c) => c.info)?.info ?? null;
@@ -119,11 +131,27 @@ export function planFolderSeries(s: FolderSeries, now: number): PlannedSeries {
 				bare(c.file),
 				c.info && Number.isFinite(c.info.number) ? c.info.number : undefined
 			);
+			// Whether the name gives a chapter of its own: Mihon's reading without
+			// ComicInfo's Number, which takes the volume out first, so a volume alone
+			// (`Vol 3`, whose ComicInfo says 3) is no chapter. Both read the name without
+			// the series' title, as `chapterNumberOf` does, or a title's own `V2` would
+			// put every file in volume 2.
+			const volumes = volumesOf(
+				nameVolume(untitled(title, bare(c.file))),
+				c.info,
+				chapterNumberOf(title, bare(c.file)) >= 0
+			);
 			return {
 				number,
+				volume: volumes.walk,
 				order,
 				entry: {
-					label: number >= 0 ? `Ch. ${formatNumber(number)}` : name,
+					label:
+						number >= 0
+							? volumes.label !== null
+								? volumeLabel(volumes.label, number)
+								: `Ch. ${formatNumber(number)}`
+							: name,
 					title: chapterTitle(name),
 					sourceUrl: entryKey(key, c.file),
 					scanlator: c.info?.translator ?? '',
@@ -139,7 +167,7 @@ export function planFolderSeries(s: FolderSeries, now: number): PlannedSeries {
 				} satisfies Omit<PlannedEntry, 'position'>
 			};
 		});
-	const pos = positions(rows);
+	const pos = placesOf(rows);
 	return {
 		originKey: key,
 		source: 'folder',

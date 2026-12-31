@@ -23,7 +23,7 @@ process.env.COVER_DIR = join(top, 'covers');
 
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
-const { readName } = await import('$lib/server/import/comics');
+const { readName } = await import('$lib/import/comic-places');
 const { comicChapterOf } = await import('$lib/library/ranobe');
 const { manifest, readPage } = await import('$lib/server/pages');
 const { readCover, refreshSeriesCover } = await import('$lib/server/covers');
