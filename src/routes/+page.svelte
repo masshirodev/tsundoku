@@ -54,6 +54,7 @@
 	import NewShelfSheet from './NewShelfSheet.svelte';
 	import MoreSheet from './MoreSheet.svelte';
 	import { inUseOf, pageOrigin } from './servers-in-use';
+	import { HOME_BAND_PARAMS } from './home-band';
 	import { isBackupLabel } from '$lib/import/backup-preview';
 	import { FILE_LABEL } from '$lib/library-file/name';
 	import {
@@ -2305,7 +2306,7 @@
 					: gone.kind === 'taken-out'
 						? `${m.library_own_again()}${gone.ended ? ` · ${m.library_gone_ended({ name: upper(gone.name) })}` : ''} · ${m.library_shown_by_undo()}`
 						: m.library_every_own_again()}
-			ondismiss={() => clearBandUrl(['band', 'facts', 'name', 'n'])}
+			ondismiss={() => clearBandUrl(HOME_BAND_PARAMS)}
 		>
 			{#snippet action()}
 				<form

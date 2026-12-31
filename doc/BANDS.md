@@ -38,6 +38,31 @@ first is going, not on the address still shown, which holds the first band's
 parameters (`clearBandUrl`'s `pendingClear`; `band-dismiss-flow`, "two ✕
 during a slow load").
 
+**A URL band's names are said once**, in a plain module beside its route that
+imports nothing, so its ✕ and its writers read the same list:
+
+| Band                                         | Its list                                                                                   |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| The library's (`band`, `name`, `n`, `facts`) | `HOME_BAND_PARAMS`, `src/routes/home-band.ts`                                              |
+| The series screen's eight                    | `SERIES_BANDS`, `src/routes/series/[id]/series-bands.ts`, one list a band                  |
+| BROWSE's ADDED                               | `ADDED_PARAMS`, `src/routes/browse/added-band.ts`; its ✕ takes `ADDED_DISMISS`, with `new` |
+| CONCEAL's                                    | `CONCEAL_PARAMS`, `src/routes/browse/conceal-band.ts`                                      |
+| SETTINGS' sign-in band                       | `SIGNIN_PARAMS`, `src/routes/settings/settings-band.ts`                                    |
+| EXTENSIONS SELECT's                          | `BAND_PARAMS`, `src/routes/browse/extensions/select-band.ts` ([`BROWSE.md`](BROWSE.md))    |
+
+Each writer builds its query through its module's own function
+(`homeBandQuery`, `seriesBandQuery`, `setAdded`, `concealQuery`,
+`signinQuery`, `bandQuery`), which takes only that list's names by type (the
+first five walk the list, in its order, which is the order their writers
+wrote before): a name a writer starts writing goes into the list, or
+`yarn run check` refuses it, and so ✕ clears it. The ADDED band's ✕ also
+takes `new`, its + NEW SHELF sheet open, which the band writes itself.
+`tests/band-params-db.spec.ts` calls every writer as SvelteKit does and reads
+each redirect against its band's list (between them, a band's writers write
+every name it holds). Two ways back still write the sign-in band by hand, the
+server's own sign-in route (`settings/catalogues/[service]/+server.ts`, read
+there too) and the tab's page (`return/+page.svelte`).
+
 **A URL band's ✕ navigates, and SvelteKit resets `form` on navigation**, so it
 also clears any form-answer band on screen, and that band's UNDO goes with it
 (measured in `band-dismiss-flow`). A form-answer band's ✕ does not touch the

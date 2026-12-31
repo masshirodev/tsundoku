@@ -27,6 +27,7 @@ import {
 	takeOutFactsList,
 	workAddFacts
 } from '../../series/[id]/posted-facts';
+import { homeBandQuery } from '../../home-band';
 
 /**
  * A Work's own screen (Work-Screen; doc/WORKS.md, question 2). `workPage` is
@@ -127,7 +128,7 @@ export const actions: Actions = {
 		}
 		const ended = facts.find((f) => f.ended)?.ended ?? null;
 		if (ended) {
-			const gone = new URLSearchParams({
+			const gone = homeBandQuery({
 				band: 'ended',
 				name: ended.work.name,
 				facts: JSON.stringify(facts)
@@ -221,7 +222,7 @@ export const actions: Actions = {
 		} catch (e) {
 			return refused(e);
 		}
-		const gone = new URLSearchParams({
+		const gone = homeBandQuery({
 			band: 'ungrouped',
 			name: facts.work.name,
 			facts: JSON.stringify(facts)

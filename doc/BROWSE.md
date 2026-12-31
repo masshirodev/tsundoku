@@ -1657,7 +1657,9 @@ found outside reveal. That is the usual case for a source someone switched
 ADDED HIDDEN on for, not an edge. So ADD asks after it has run
 (`addedLanding`, `src/routes/browse/added.server.ts`): while the source is
 still found, the band is on its page, its place kept; once it is not, the band
-is on BROWSE (`/browse?added=hidden&…`, the same parameters), as CONCEAL's is,
+is on BROWSE (`/browse?added=hidden&…`, the same parameters, said once as
+`ADDED_PARAMS` in `src/routes/browse/added-band.ts`, which the band's ✕ reads:
+doc/BANDS.md, "A URL band's names are said once"), as CONCEAL's is,
 and names no source outside reveal, since hidden means not named: "ITS SOURCE
 ADDS ITS SERIES HIDDEN · … · THE SOURCE IS HIDDEN WITH IT · REVEAL SHOWS
 BOTH". Inside reveal the source is here, so the band names it and has no tail.
@@ -1774,8 +1776,9 @@ are found by those words and a locator matches by substring.
   hidden is mostly hidden, so its pages are not found: CONCEAL lands on
   BROWSE, whose band names no source ("12 FROM ITS SOURCE · … · THE SOURCE
   IS HIDDEN WITH THEM · REVEAL SHOWS BOTH"), and UNDO there brings both back.
-  The band is its URL (`?concealed=<id>.<mark>,…&of=<source>`), so a reload
-  says the same; it counts only what is still hidden of what it hid, and is
+  The band is its URL (`?concealed=<id>.<mark>,…&of=<source>`, said once as
+  `CONCEAL_PARAMS` in `src/routes/browse/conceal-band.ts`, which its ✕
+  reads), so a reload says the same; it counts only what is still hidden of what it hid, and is
   not drawn once nothing is.
 - **UNDO shows only what this press hid** (`undoConceal`,
   `src/routes/browse/conceal.server.ts`, over `undoHideWhole`). The band

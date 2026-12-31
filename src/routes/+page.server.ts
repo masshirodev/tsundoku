@@ -79,6 +79,8 @@ import {
 	type WholeFacts
 } from '$lib/server/works';
 import { pageSizeOf } from '$lib/library/paging';
+import { HOME_BAND_KINDS, type HomeBandKind } from './home-band';
+import { seriesBandQuery } from './series/[id]/series-bands';
 
 export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 	const { scan } = await parent();
@@ -273,7 +275,7 @@ export const load: PageServerLoad = async ({ url, cookies, parent }) => {
 
 /** The band a Work's own screen or a series screen leaves behind (doc/NAVIGATION.md). */
 function goneBand(url: URL): {
-	kind: 'ended' | 'ungrouped' | 'hidden' | 'taken-out';
+	kind: HomeBandKind;
 	name: string;
 	facts: string;
 	/** SERIES hidden by HIDE ALL n, for the band's own line. */
@@ -281,13 +283,9 @@ function goneBand(url: URL): {
 	/** TAKE OUT of a Work of two leaves one series: the Work ended with it. */
 	ended: boolean;
 } | null {
-	const kind = url.searchParams.get('band');
+	const kind = url.searchParams.get('band') as HomeBandKind | null;
 	const facts = url.searchParams.get('facts') ?? '';
-	if (
-		(kind !== 'ended' && kind !== 'ungrouped' && kind !== 'hidden' && kind !== 'taken-out') ||
-		facts === ''
-	)
-		return null;
+	if (!kind || !HOME_BAND_KINDS.includes(kind) || facts === '') return null;
 	return {
 		kind,
 		name: url.searchParams.get('name') ?? '',
@@ -728,7 +726,7 @@ export const actions: Actions = {
 				if (e instanceof GroupingError) return fail(400, { groupMessage: e.message.toUpperCase() });
 				throw e;
 			}
-			const params = new URLSearchParams({ created: String(made.seasons), merge: '1' });
+			const params = seriesBandQuery('merged', { created: made.seasons, merge: 1 });
 			redirect(303, `/series/${made.seriesId}?${params}`);
 		}
 		const suggested = form.getAll('suggested').map(Number).filter(Number.isInteger);
@@ -744,9 +742,12 @@ export const actions: Actions = {
 		const order = String(form.get('order') ?? '');
 		// Volumes of a novel are counted, and undone, by the volume, not the chapter.
 		const moved = result.volumes ?? result.entryIds;
-		const params = new URLSearchParams({ created: String(moved.length), order });
-		if (result.volumes) params.set('unit', 'volumes');
-		if (into !== undefined) params.set('added', moved.join(','));
+		const params = seriesBandQuery('grouped', {
+			created: moved.length,
+			order,
+			unit: result.volumes ? 'volumes' : undefined,
+			added: into !== undefined ? moved.join(',') : undefined
+		});
 		// The new series' cover, from its first book or volume: off the
 		// request, never waited on.
 		void refreshCovers({ ids: [result.seriesId], remote: false });

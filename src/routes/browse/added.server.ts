@@ -17,12 +17,14 @@ import {
 } from '$lib/server/library';
 import { getDb } from '$lib/server/db';
 import type { Shelf } from '$lib/library/types';
+import { ADDED_PARAMS, setAdded } from './added-band';
+import { SERIES_BANDS, type SeriesBandParam } from '../series/[id]/series-bands';
 
 /**
  * The ADDED band (doc/BROWSE.md, "Added hidden"): what a
  * preview's ADD outside reveal says when the source's ADDED HIDDEN switch hid
  * the series it added, since the series page it would land on is not found.
- * The band is its URL (`ADDED_PARAMS`), so it survives a reload, and it is
+ * The band is its URL (`ADDED_PARAMS`, `added-band.ts`), so it survives a reload, and it is
  * drawn in one of two places:
  *
  * - the source's own page, `/browse/<source>`, while the source is still
@@ -39,9 +41,6 @@ import type { Shelf } from '$lib/library/types';
  * ADD's claim, `claim`), never whether the source is found, so a band that was
  * drawn can always be undone while it is that ADD's.
  */
-
-/** The band's own URL parameters: replaced by a later ADD, never part of another link. */
-export const ADDED_PARAMS = ['added', 'series', 'preview', 'queued', 'catalog', 'claim'] as const;
 
 export type Added = { seriesId: number; hidByThisAdd: boolean };
 
@@ -60,13 +59,25 @@ export function addedLanding(
 	mangaId: string,
 	origin: string,
 	reveal: boolean,
-	params: Record<string, string>
+	/** The series screen's ADD band, as the action knows it: all of it but the claim. */
+	params: { [K in Exclude<SeriesBandParam<'added'>, 'claim'>]?: string }
 ): string {
 	// The ADD's claim, read in the request that added it (`addClaimOf`): the
 	// band's UNDO posts it back, and takes out only this ADD's series.
 	const claim = addClaimOf(added.seriesId);
-	if (reveal || seriesPage(added.seriesId, false))
-		return seriesWithOrigin(added.seriesId, origin, claim ? { ...params, claim } : params);
+	if (reveal || seriesPage(added.seriesId, false)) {
+		// The series screen's band, by its own names only (`SERIES_BANDS.added`).
+		const band: { [K in SeriesBandParam<'added'>]?: string } = {
+			...params,
+			claim: claim || undefined
+		};
+		const written: Record<string, string> = {};
+		for (const k of SERIES_BANDS.added) {
+			const value = band[k];
+			if (value !== undefined) written[k] = value;
+		}
+		return seriesWithOrigin(added.seriesId, origin, written);
+	}
 	const source = sourceOfMangaId(mangaId);
 	// Asked after the ADD: `addToLibrary` forgets BROWSE's counts, so this is fresh.
 	const found = !!source && !!browseSource(source, false);
@@ -76,19 +87,20 @@ export function addedLanding(
 	const [path, search = ''] = page.split('?');
 	const kept = new URLSearchParams(found ? search : '');
 	for (const k of ADDED_PARAMS) kept.delete(k);
-	if (added.hidByThisAdd) {
-		kept.set('added', 'hidden');
-		kept.set('series', String(added.seriesId));
-		kept.set('preview', mangaId);
-		if (params.queued) kept.set('queued', params.queued);
-		if (claim) kept.set('claim', claim);
-		// The catalog the entry was found in, for the band's UNDO to hand back to
-		// the preview: recorded here, where the ADD still knows it, and
-		// only when there was one — a shared link's preview has no catalog behind
-		// it, and an invented `from=` would make ← point at a place the entry was
-		// never found. The page itself is a source's, so the preview answers it.
-		if (found && safe.startsWith('/browse/')) kept.set('catalog', safe);
-	}
+	if (added.hidByThisAdd)
+		setAdded(kept, {
+			added: 'hidden',
+			series: String(added.seriesId),
+			preview: mangaId,
+			queued: params.queued || undefined,
+			claim: claim || undefined,
+			// The catalog the entry was found in, for the band's UNDO to hand back to
+			// the preview: recorded here, where the ADD still knows it, and
+			// only when there was one — a shared link's preview has no catalog behind
+			// it, and an invented `from=` would make ← point at a place the entry was
+			// never found. The page itself is a source's, so the preview answers it.
+			catalog: found && safe.startsWith('/browse/') ? safe : undefined
+		});
 	const q = kept.toString();
 	return q ? `${path}?${q}` : path;
 }
@@ -370,20 +382,20 @@ export const undoRefused = () => m.browse_undo_refused();
  * `undoAdded` asks touched first, so a downloaded series' landing is a `409`.
  */
 export function refusedLanding(form: FormData, queued: string | null, message?: string): string {
-	const p = new URLSearchParams({
-		added: 'hidden',
-		series: String(form.get('series') ?? ''),
-		preview: String(form.get('preview') ?? ''),
-		refused: message === RELINKED ? 'relinked' : '409'
-	});
-	if (queued && /^(\d+|down)$/.test(queued)) p.set('queued', queued);
-	const claim = String(form.get('claim') ?? '');
-	if (claim) p.set('claim', claim);
+	const p = new URLSearchParams();
 	// The ADD's catalog rides along, so the UNDO this band draws once the cause
 	// is gone (a reload asks again) hands the preview a ← that says BROWSE.
 	// Only a catalog of BROWSE's own: `afterUndo` reads no other.
 	const catalog = sourceOrigin(String(form.get('catalog') ?? ''));
-	if (catalog.startsWith('/browse/')) p.set('catalog', catalog);
+	setAdded(p, {
+		added: 'hidden',
+		series: String(form.get('series') ?? ''),
+		preview: String(form.get('preview') ?? ''),
+		refused: message === RELINKED ? 'relinked' : '409',
+		queued: queued && /^(\d+|down)$/.test(queued) ? queued : undefined,
+		claim: String(form.get('claim') ?? '') || undefined,
+		catalog: catalog.startsWith('/browse/') ? catalog : undefined
+	});
 	return `/browse?${p}`;
 }
 
