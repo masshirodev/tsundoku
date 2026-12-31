@@ -52,6 +52,8 @@ export type FolderSeries = {
  * - `unreadable`: an archive whose bytes couldn't be read just now (moved,
  *   changed since the walk, a cloud range refused, a decoder that didn't
  *   start), which says nothing of the archive: the next RESCAN tries again.
+ * - `full`: an archive whose pages the browser's storage had no room to keep
+ *   (a share full, or a private window's small one): it reads once there is room.
  * - `backup`: Mihon's backup, which IMPORT A BACKUP reads, not a scan.
  * - `outside`: a comic in a format read elsewhere, under `Mihon/` outside its
  *   downloads, where no importer of a folder looks.
@@ -65,6 +67,7 @@ export type NotReadWhy =
 	| 'locked'
 	| 'large'
 	| 'unreadable'
+	| 'full'
 	| 'backup'
 	| 'outside';
 

@@ -8,6 +8,7 @@ import {
 	isComicInfo,
 	isPage,
 	LIMITS,
+	noRoom,
 	writeWhole,
 	type Unpack
 } from './cache.ts';
@@ -142,6 +143,19 @@ function unread(e: unknown, format: string): ComicError {
 	return e instanceof ComicError ? e : comicWords.unreadable(format);
 }
 
+/**
+ * A page or the ComicInfo.xml written to the cache. A write the storage
+ * refuses for want of room is the share being full, any other the storage
+ * failing just now: neither is the archive's damage.
+ */
+async function keep(path: string, bytes: Uint8Array, format: string): Promise<void> {
+	try {
+		await writeWhole(path, bytes);
+	} catch (e) {
+		throw noRoom(e) ? comicWords.full(format) : unread(e, format);
+	}
+}
+
 /** What libarchive said, as a refusal: a passphrase is a locked file, the rest is damage. */
 function refusal(e: unknown, format: string): ComicError {
 	if (e instanceof ComicError) return e;
@@ -233,10 +247,10 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 					await tick();
 				}
 				if (page) {
-					await writeWhole(join(dir, String(names.length)), Buffer.concat(kept));
+					await keep(join(dir, String(names.length)), Buffer.concat(kept), format);
 					names.push(name);
 				} else if (comicInfo && size <= INFO_MAX)
-					await writeWhole(infoPath(dir), Buffer.concat(kept));
+					await keep(infoPath(dir), Buffer.concat(kept), format);
 				await tick();
 			}
 			return names;

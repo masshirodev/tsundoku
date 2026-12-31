@@ -20,10 +20,19 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * most bytes one read through a handle was asked for. And each file read
  * whole with `readFile`, by path: a whole archive read so sits in memory
  * beside the decoder's own copy. And a failure the file's backing can give,
- * on one path: its open, its handle's `stat`, or the `at`th read through a
- * handle (from 1), each thrown as node:fs throws an I/O error.
+ * on the paths that start with `path`: its open, its handle's `stat`, the
+ * `at`th read or write through a handle (from 1, counted across handles),
+ * the close of the `at`th handle written (the tab's row is written there:
+ * web/fs-store.js' `putKept`), or an `rm` that removes nothing, each thrown
+ * as node:fs throws an I/O error, with `code`.
  */
-type Failing = { path: string; on: 'open' | 'stat' | 'read'; at?: number; code?: string };
+type Failing = {
+	path: string;
+	on: 'open' | 'stat' | 'read' | 'write' | 'close' | 'rm';
+	at?: number;
+	code?: string;
+	seen?: number;
+};
 const web = vi.hoisted(() => ({
 	noUtimes: false,
 	writeFiles: 0,
@@ -31,13 +40,25 @@ const web = vi.hoisted(() => ({
 	handles: 0,
 	opens: 0,
 	mostRead: 0,
-	failing: null as Failing | null
+	failing: null as Failing | Failing[] | null
 }));
 const ioError = vi.hoisted(
 	() => (f: Failing) =>
 		Object.assign(new Error(`${f.code ?? 'EIO'}: i/o error, ${f.on} '${f.path}'`), {
 			code: f.code ?? 'EIO'
 		})
+);
+/** The failing set for `path` and `on`, if this is the time it fails. */
+const failsNow = vi.hoisted(
+	() =>
+		(path: unknown, on: Failing['on'], counted = true): Failing | null => {
+			const all = web.failing === null ? [] : [web.failing].flat();
+			const f = all.find((f) => f.on === on && String(path).startsWith(f.path));
+			if (!f) return null;
+			if (!counted) return f;
+			f.seen = (f.seen ?? 0) + 1;
+			return f.seen === (f.at ?? 1) ? f : null;
+		}
 );
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
@@ -51,33 +72,49 @@ vi.mock('node:fs/promises', async (real) => {
 			web.writeFiles++;
 			return fs.writeFile(...a);
 		},
+		rm: (...a: Parameters<typeof fs.rm>) => {
+			const f = failsNow(a[0], 'rm');
+			return f ? Promise.reject(ioError(f)) : fs.rm(...a);
+		},
 		readFile: ((...a: Parameters<typeof fs.readFile>) => {
 			const path = String(a[0]);
 			web.readFiles.set(path, (web.readFiles.get(path) ?? 0) + 1);
 			return fs.readFile(...a);
 		}) as typeof fs.readFile,
 		open: async (...a: Parameters<typeof fs.open>) => {
-			const failing = web.failing?.path === String(a[0]) ? web.failing : null;
-			if (failing?.on === 'open') throw ioError(failing);
+			const at = a[0];
+			const opened = failsNow(at, 'open', false);
+			if (opened) throw ioError(opened);
 			const fh = await fs.open(...a);
 			web.handles++;
 			web.opens++;
 			const read = fh.read.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.read>;
-			let reads = 0;
 			fh.read = ((...r: unknown[]) => {
 				// (buffer, offset, length, position), as every reader here calls it.
 				if (typeof r[2] === 'number') web.mostRead = Math.max(web.mostRead, r[2]);
-				if (failing?.on === 'read' && ++reads === (failing.at ?? 1))
-					return Promise.reject(ioError(failing));
-				return read(...r);
+				const f = failsNow(at, 'read');
+				return f ? Promise.reject(ioError(f)) : read(...r);
 			}) as typeof fh.read;
+			const write = fh.write.bind(fh) as (...w: unknown[]) => ReturnType<typeof fh.write>;
+			fh.write = ((...w: unknown[]) => {
+				const f = failsNow(at, 'write');
+				return f ? Promise.reject(ioError(f)) : write(...w);
+			}) as typeof fh.write;
 			const stat = fh.stat.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.stat>;
-			fh.stat = ((...r: unknown[]) =>
-				failing?.on === 'stat' ? Promise.reject(ioError(failing)) : stat(...r)) as typeof fh.stat;
+			fh.stat = ((...r: unknown[]) => {
+				const f = failsNow(at, 'stat', false);
+				return f ? Promise.reject(ioError(f)) : stat(...r);
+			}) as typeof fh.stat;
+			const closing = a[1] === 'w' ? failsNow(at, 'close') : null;
 			const close = fh.close.bind(fh);
 			// Counted as closed once it is: what comes after the close in its
 			// caller runs before a check that follows a turn of the event loop.
-			fh.close = () => close().finally(() => web.handles--);
+			fh.close = () =>
+				close()
+					.finally(() => web.handles--)
+					.then(() => {
+						if (closing) throw ioError(closing);
+					});
 			return fh;
 		}
 	};
@@ -389,6 +426,70 @@ describe('the decoder, in Node', async () => {
 			expect(await said(decode(file(rar5([['1.png', latin('1')]], { locked: true }))))).toBe(
 				'locked'
 			);
+		});
+	});
+
+	describe('a page the storage refuses to keep, as a full share does', () => {
+		const three = () =>
+			file(
+				rar5([
+					['1.png', latin('1.png')],
+					['2.png', latin('2.png')],
+					['3.png', latin('3.png')]
+				]),
+				`full${++n}.cbr`
+			);
+		const decode = (path: string) => unpacked(path, wasmUnpack('CBR', false));
+		const refused = async (path: string) => {
+			web.handles = 0;
+			const why = await said(decode(path));
+			return { why, left: left(), handles: web.handles };
+		};
+
+		it('says the share is full when a page’s write is refused for room, and leaves nothing of it', async () => {
+			const path = three();
+			// The second page's bytes refused, as kept-files.js says a quota it met.
+			web.failing = { path: comicCache(), on: 'write', at: 2, code: 'ENOSPC' };
+			expect(await refused(path)).toEqual({ why: 'full', left: [], handles: 0 });
+			// Or its row, written as its handle closes (web/fs-store.js' putKept).
+			web.failing = { path: comicCache(), on: 'close', at: 1, code: 'ENOSPC' };
+			expect(await refused(path)).toEqual({ why: 'full', left: [], handles: 0 });
+			// The words are their own: not damage, and not "too large".
+			web.failing = { path: comicCache(), on: 'write', at: 1, code: 'ENOSPC' };
+			const e = await decode(path).catch((e: unknown) => e);
+			expect((e as Error).message).not.toMatch(/DAMAGED|TOO LARGE/);
+			web.failing = null;
+			expect((await decode(path)).files).toHaveLength(3);
+		});
+
+		it('says a write that fails for another reason can’t be read just now, never damaged', async () => {
+			web.failing = { path: comicCache(), on: 'write', at: 1, code: 'EIO' };
+			expect((await refused(three())).why).toBe('unreadable');
+		});
+
+		it('says why as it was said when what it wrote can’t be removed either, as a full share may refuse', async () => {
+			web.failing = [
+				{ path: comicCache(), on: 'write', at: 2, code: 'ENOSPC' },
+				// The second: the first clears the folder before the unpack.
+				{ path: comicCache(), on: 'rm', at: 2, code: 'SQLITE_IOERR' }
+			];
+			expect(await said(decode(three()))).toBe('full');
+		});
+
+		it('tells a full share by the edition’s rule: an I/O error through SQLite is one in a tab, not on a computer', async () => {
+			const { noRoom } = await import('$lib/server/archive/cache');
+			const io = Object.assign(new Error('Unknown write() failure.'), { code: 'SQLITE_IOERR' });
+			expect([noRoom(io, true), noRoom(io, false)]).toEqual([true, false]);
+			const wrapped = new Error('the write failed', { cause: io });
+			expect([noRoom(wrapped, true), noRoom(wrapped, false)]).toEqual([true, false]);
+			for (const e of [
+				Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }),
+				new DOMException('full', 'QuotaExceededError'),
+				Object.assign(new Error('full'), { code: 'SQLITE_FULL' })
+			])
+				expect([noRoom(e, true), noRoom(e, false)]).toEqual([true, true]);
+			expect(noRoom(new Error('EIO'), true)).toBe(false);
+			expect(noRoom(Object.assign(new Error('EIO'), { code: 'EIO' }), true)).toBe(false);
 		});
 	});
 
@@ -1047,6 +1148,27 @@ describe('a PDF, by the picture rule', async () => {
 		const path = fixture('mixed.pdf');
 		expect(await said(pdfPage(path, 1, await pdfFacts(path), fails))).toBe('broken');
 		expect(left()).toEqual([]);
+	});
+
+	it('says a drawn page the storage has no room to keep is refused as a full share, keeping nothing', async () => {
+		const draw: Draw = async (_p, index) => ({
+			bytes: Buffer.from(`page ${index}`),
+			type: 'image/webp'
+		});
+		const path = fixture('mixed.pdf');
+		const facts = await pdfFacts(path);
+		web.failing = { path: comicCache(), on: 'write', code: 'ENOSPC' };
+		try {
+			const e = await pdfPage(path, 1, facts, draw).catch((e: unknown) => e);
+			expect([e instanceof ComicError, (e as { why?: string }).why]).toEqual([true, 'full']);
+			expect((e as Error).message).toContain('PDF');
+		} finally {
+			web.failing = null;
+		}
+		const dir = left()[0];
+		expect(dir === undefined ? [] : readdirSync(join(comicCache(), dir))).toEqual([]);
+		// Once there is room it is drawn and kept.
+		expect(Buffer.from((await pdfPage(path, 1, facts, draw)).bytes).toString()).toBe('page 1');
 	});
 
 	it('draws a page at two pixels a point, its longer side at most 16384', () => {

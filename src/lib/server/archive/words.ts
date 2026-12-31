@@ -25,5 +25,11 @@ export const comicWords = {
 	 * changed since the folder was read, a cloud range refused, or a decoder
 	 * the browser wouldn't start. Never damage, and never "still there".
 	 */
-	unreadable: (format: string) => new ComicError(m.comic_unreadable({ format }), 'unreadable')
+	unreadable: (format: string) => new ComicError(m.comic_unreadable({ format }), 'unreadable'),
+	/**
+	 * Its pages refused by the storage for want of room (cache.ts' `noRoom`):
+	 * said whatever the comic's size, since a small one in a full share meets
+	 * it too, and in words every edition can say (a tab's share, THIS PHONE's).
+	 */
+	full: (format: string) => new ComicError(m.comic_full({ format }), 'full')
 };

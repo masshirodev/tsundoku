@@ -26,6 +26,7 @@ import {
 	type Locator,
 	type Page
 } from '@playwright/test';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -601,6 +602,67 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			.click();
 		await openSeries(page, 'Kiln Road');
 		await expect(page.locator('a[href^="/read/"]:visible')).not.toHaveCount(0);
+		await chapterLink(page).click();
+		await drawn(page);
+	});
+
+	test('a CBR whose pages the browser’s share has no room for: the scan ends and names it so, and the rest reads', async ({
+		page,
+		browserName
+	}) => {
+		test.skip(browserName !== 'chromium', 'the share is made small by Chromium’s own quota (CDP)');
+		test.setTimeout(300_000);
+		const root = join(scratchDir('full-'), 'Comics');
+		mkdirSync(join(root, 'Reed Harbor'), { recursive: true });
+		// Noise, which nothing packs smaller: 24 MiB of pages against 8 MiB of room.
+		writeFileSync(
+			join(root, 'Reed Harbor/Reed Harbor 01.cbr'),
+			rar5([
+				['000.png', png],
+				...Array.from({ length: 6 }, (_, i): [string, Buffer] => [
+					`${String(i + 1).padStart(3, '0')}.jpg`,
+					randomBytes(4 * 1024 ** 2)
+				])
+			])
+		);
+		writeFileSync(join(root, 'Reed Harbor/Reed Harbor 02.cbz'), cbz(2));
+		await page.goto('/');
+		await ready(page);
+		// What the site keeps settles first (the service worker fills its caches
+		// after the boot), so the room left is the scan's alone.
+		const usage = () => page.evaluate(async () => (await navigator.storage.estimate()).usage ?? 0);
+		let used = await usage();
+		await expect
+			.poll(
+				async () => {
+					const was = used;
+					used = await usage();
+					return used === was;
+				},
+				{ timeout: 60_000, intervals: [1_000] }
+			)
+			.toBe(true);
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send('Storage.overrideQuotaForOrigin', {
+			origin: new URL(page.url()).origin,
+			quotaSize: used + 8 * 1024 ** 2
+		});
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES · 1 FILE NOT READ')).toBeVisible({ timeout: 120_000 });
+		await page.getByRole('button', { name: 'SHOW THE 1 →' }).click();
+		const list = page.locator('[data-not-read]');
+		await expect(list).toContainText('Reed Harbor/Reed Harbor 01.cbr');
+		await expect(list).toContainText(
+			'NO ROOM LEFT TO KEEP ITS PAGES · FREE SOME SPACE, THEN RESCAN'
+		);
+		await list.getByRole('button', { name: 'CLOSE' }).click();
+		// What it unpacked before the refusal is gone, so the library kept writing.
+		expect(await usage()).toBeLessThan(used + 8 * 1024 ** 2);
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Reed Harbor');
 		await chapterLink(page).click();
 		await drawn(page);
 	});

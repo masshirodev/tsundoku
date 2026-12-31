@@ -136,6 +136,7 @@ describe('the scan’s end and NOT READ', () => {
 			locked: true,
 			large: true,
 			unreadable: true,
+			full: true,
 			backup: true,
 			outside: true
 		};
@@ -150,6 +151,8 @@ describe('the scan’s end and NOT READ', () => {
 		expect(whyLine('damaged')).toBe('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
 		// A file that couldn't be read just now is not called damaged: a RESCAN tries again.
 		expect(whyLine('unreadable')).toBe('COULDN’T BE READ JUST NOW · RESCAN TO TRY AGAIN');
+		// Nor is one whose pages the storage had no room for: it reads once there is room.
+		expect(whyLine('full')).toBe('NO ROOM LEFT TO KEEP ITS PAGES · FREE SOME SPACE, THEN RESCAN');
 	});
 
 	it('SETTINGS’ FOLDER row says how this browser reads it', () => {

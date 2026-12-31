@@ -366,9 +366,27 @@ read as a CBZ's is.
   Firefox. With the second copy the same files read on a desktop too, but the
   browsers held about 6.0 GB (Chromium) and 5.7 GB (Firefox) at the peak,
   against 2.8 GB and 3.8 GB; a phone, where that copy decides, is not
-  measured. A browser's private window can refuse the pages' writes first:
-  Chromium's refused them past about 1 GB of a 1.5 GB 7z, and the scan then
-  stopped without saying why.
+  measured.
+- **A share with no room left for the pages**, a full one or a private
+  window's small one, refuses a page's write: its bytes (`ENOSPC`), or the
+  row that names them (SQLite's `SQLITE_IOERR` in the browser's pool, which
+  web/fs-store.js says as `ENOSPC` too). The scan then goes on, the archive is
+  listed NOT READ as
+  `NO ROOM LEFT TO KEEP ITS PAGES · FREE SOME SPACE, THEN RESCAN`, and opening
+  it says `THERE IS NO ROOM LEFT HERE TO KEEP THIS 7Z’S PAGES: …`. Its own
+  words, not `TOO LARGE TO OPEN`: a small archive in a full share meets it
+  too, and it reads once there is room. Nothing of it is kept: the page
+  refused is let go, then the rest of what it wrote, so the library's next
+  writes find that room. Measured in Chromium with its quota made small (a
+  256 MB and a 1.5 GB 7z): the refusal came at a page's row, and the scan
+  ended in 4 and 10 s. An earlier measurement saw a private window's refusal
+  leave the scan unended; that did not come back, and a share that stays
+  full past the archive's own pages refuses every write the library makes,
+  archive or not. A PDF's drawn page refused the same way says the same
+  words when it is opened. Nothing is asked of `navigator.storage.estimate()`
+  before unpacking: an archive's unpacked size is its headers' word, and the
+  estimate is rounded, so a check could only refuse what clearly won't fit,
+  and a write can still find the share full.
 - **It shares the server's one thread**, which answers every screen, so it
   decodes a megabyte at a time and gives the thread back whenever a slice has
   run 20 ms.
@@ -389,9 +407,12 @@ read as a CBZ's is.
   as a CBR does ("A CBR", above).
 
 Tests: `tests/archive.spec.ts` (every method, the tar, hostile names, cut short,
-each limit, a stop mid-archive), `tests/comics-import-db.spec.ts`,
-`tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for a page that
-draws in a tab. The archives are made by `tests/fixtures/formats/make.ts`
+each limit, a stop mid-archive, a page's write refused for room),
+`tests/comics-import-db.spec.ts`, `tests/folder-import-db.spec.ts` (a scan
+whose archive the storage has no room for ends, and names it),
+`tests/web/kept-files.spec.ts` (a refused row said as `ENOSPC`), and
+`web/tests/folder.e2e.ts` for a page that draws in a tab, and for a share made
+small in Chromium. The archives are made by `tests/fixtures/formats/make.ts`
 (its README says what each is).
 
 ### A PDF

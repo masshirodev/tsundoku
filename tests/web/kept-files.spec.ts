@@ -255,6 +255,62 @@ describe('a full quota', () => {
 	});
 });
 
+describe('a row the files’ table is refused', () => {
+	/**
+	 * As sqlite-wasm's pool says a write the browser refused: an I/O error by
+	 * its number alone (`resultCode`, no `code`), or the plain full one.
+	 */
+	const sqliteSays = (resultCode: number) =>
+		Object.assign(new Error(`sqlite3 result code ${resultCode}`), {
+			name: 'SQLite3Error',
+			resultCode
+		});
+	/** The table's writes of a kept file's row throw `e`, the rest as they are. */
+	function refuseRows(e: Error) {
+		const prepare = db.prepare.bind(db);
+		vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+			const stmt = prepare(sql);
+			if (!/INSERT OR REPLACE INTO files \(path, dir, data, mtime, kept, size\)/.test(sql))
+				return stmt;
+			return new Proxy(stmt, {
+				get: (t, k) =>
+					k === 'run'
+						? () => {
+								throw e;
+							}
+						: Reflect.get(t, k)
+			});
+		}) as typeof db.prepare);
+	}
+
+	it.each([
+		['an I/O error', 10],
+		['an I/O error of a write', 778],
+		['a full one', 13]
+	])(
+		'says ENOSPC for %s, as a full disk is said, and leaves neither a row nor bytes',
+		async (_, rc) => {
+			const said = sqliteSays(rc);
+			refuseRows(said);
+			const fs = opened();
+			await expect(write(fs, '/a', bytes(30))).rejects.toMatchObject({
+				code: 'ENOSPC',
+				cause: said
+			});
+			expect(fs.existsSync('/a')).toBe(false);
+			expect(disk.used()).toBe(0);
+		}
+	);
+
+	it('passes any other refusal on as it was', async () => {
+		const said = sqliteSays(19);
+		refuseRows(said);
+		const fs = opened();
+		await expect(write(fs, '/a', bytes(30))).rejects.toBe(said);
+		expect(disk.used()).toBe(0);
+	});
+});
+
 describe('after a visit that ended midway', () => {
 	it('drops the bytes no row names, and a row whose bytes are gone', async () => {
 		const before = opened();

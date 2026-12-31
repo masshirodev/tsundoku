@@ -15,11 +15,15 @@ import sharp from 'sharp';
  * A read the file's backing fails, as a tab's mounts fail one (EIO for a
  * file changed since the walk or a cloud range refused): the `read`th read
  * through any handle on `path`, counted across handles, so the format's
- * sniff (the first) can be passed over.
+ * sniff (the first) can be passed over. And a write the storage refuses for
+ * room, as a full share does (ENOSPC, web/kept-files.js' `noSpace`): the
+ * `full`th write through any handle opened to write.
  */
 const io = vi.hoisted(() => ({
 	failing: null as { path: string; read: number } | null,
-	reads: 0
+	reads: 0,
+	full: 0,
+	writes: 0
 }));
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
@@ -27,6 +31,17 @@ vi.mock('node:fs/promises', async (real) => {
 		...fs,
 		open: async (...a: Parameters<typeof fs.open>) => {
 			const fh = await fs.open(...a);
+			if (a[1] === 'w' && io.full) {
+				const write = fh.write.bind(fh) as (...w: unknown[]) => ReturnType<typeof fh.write>;
+				fh.write = ((...w: unknown[]) =>
+					++io.writes === io.full
+						? Promise.reject(
+								Object.assign(new Error('ENOSPC: no space left on device, write'), {
+									code: 'ENOSPC'
+								})
+							)
+						: write(...w)) as typeof fh.write;
+			}
 			const failing = io.failing?.path === String(a[0]) ? io.failing : null;
 			if (!failing) return fh;
 			const read = fh.read.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.read>;
@@ -272,6 +287,43 @@ describe('an archive the scan can’t read just now', () => {
 		expect(again.report.notRead).toEqual([]);
 		const pool = seriesOf('folder:Unread/Tide Pool')!;
 		expect(entriesOf(pool.id).map((e) => [e.file, e.page_count])).toEqual([
+			['Vol 1.cb7', 3],
+			['Vol 2.cbz', 2]
+		]);
+	});
+});
+
+describe('an archive whose pages the storage has no room for', () => {
+	it('ends the scan, names it as such and reads the rest, and the next RESCAN reads it', async () => {
+		const root = folder('Full', (at) => {
+			writeFileSync(at('Reed Harbor', 'Vol 1.cb7'), made('paper-lantern.cb7'));
+			writeFileSync(at('Reed Harbor', 'Vol 2.cbz'), pages(2));
+		});
+		// The 7z's second page refused, as a share that fills mid-unpack does.
+		io.full = 2;
+		io.writes = 0;
+		let jobId: number;
+		try {
+			const { summary, report } = await scan(root, 'Full');
+			jobId = summary.jobId;
+			expect(io.writes).toBeGreaterThanOrEqual(2);
+			expect(report.notRead).toEqual([{ path: 'Reed Harbor/Vol 1.cb7', why: 'full' }]);
+		} finally {
+			io.full = 0;
+		}
+		// The job ended: its end is written.
+		expect(
+			(
+				db().prepare(`SELECT finished_at FROM scan_jobs WHERE id = ?`).get(jobId) as {
+					finished_at: number | null;
+				}
+			).finished_at
+		).not.toBeNull();
+		const harbor = seriesOf('folder:Full/Reed Harbor')!;
+		expect(entriesOf(harbor.id).map((e) => e.file)).toEqual(['Vol 2.cbz']);
+		const again = await scan(root, 'Full');
+		expect(again.report.notRead).toEqual([]);
+		expect(entriesOf(harbor.id).map((e) => [e.file, e.page_count])).toEqual([
 			['Vol 1.cb7', 3],
 			['Vol 2.cbz', 2]
 		]);

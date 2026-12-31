@@ -3,6 +3,7 @@ import { mkdir, open, readdir, readFile, rename, rm, stat, utimes } from 'node:f
 import { dataPaths } from '../data-dirs.ts';
 import { join } from '../fspath.ts';
 import { makeLine } from '../../in-line.ts';
+import { isFull } from '../../web/room.ts';
 
 /**
  * Where a comic that is not a ZIP is read from: its pages unpacked once, to a
@@ -27,10 +28,11 @@ import { makeLine } from '../../in-line.ts';
  * `pictures`: a PDF with a page a computer can't draw; `encrypted`: an
  * encrypted PDF a computer can't read, which asks no password; `unreadable`:
  * a file whose bytes couldn't be read just now (its open, its reads, or the
- * decoder's start failed), which says nothing of the archive itself.
+ * decoder's start failed), which says nothing of the archive itself; `full`:
+ * the storage refused to keep its pages for want of room (`noRoom`).
  */
 export type Refusal =
-	'broken' | 'locked' | 'large' | 'tool' | 'pictures' | 'encrypted' | 'unreadable';
+	'broken' | 'locked' | 'large' | 'tool' | 'pictures' | 'encrypted' | 'unreadable' | 'full';
 
 export class ComicError extends Error {
 	readonly why: Refusal;
@@ -46,6 +48,18 @@ export class ComicError extends Error {
  * when it matters, with the guard plain Node's type stripping can run.
  */
 export const inTab = (): boolean => typeof __WEB_EDITION__ !== 'undefined' && __WEB_EDITION__;
+
+/**
+ * Whether a write was refused for want of room, by the house's rule
+ * (src/lib/web/room.ts' `isFull`, asked of the error and of its cause, as
+ * the download lanes ask it). In a tab and on THIS PHONE the cache is the
+ * browser's storage, where SQLite's pool says a refused write as an I/O
+ * error (`SQLITE_IOERR`, the row web/fs-store.js writes as a page's handle
+ * closes); on a computer an I/O error is the disk failing, not a full one.
+ */
+export function noRoom(e: unknown, tab: boolean = inTab()): boolean {
+	return isFull(e, tab) || isFull((e as { cause?: unknown } | null)?.cause, tab);
+}
 
 export const LIMITS = {
 	pages: 5000,
@@ -177,7 +191,10 @@ export async function unpacked(
 			await rm(dir, { recursive: true, force: true });
 			await rename(partial, dir);
 		} catch (e) {
-			await rm(partial, { recursive: true, force: true });
+			// Its why is what is told: a share full enough to refuse the removal
+			// too must not turn a full share into a raw failure. What it leaves
+			// is a stopped run's folder, which `forget` sweeps.
+			await rm(partial, { recursive: true, force: true }).catch(() => {});
 			throw e;
 		}
 		await forget(key).catch(() => {});
@@ -198,12 +215,14 @@ const making = new Map<string, Promise<string>>();
  * for (a PDF's drawn pages, doc/IMPORT-FORMATS.md, "A PDF"), rather than the
  * whole comic unpacked at once: `make` gives its bytes and their extension,
  * once, in turn with every unpack, and the page's path is returned. The
- * folder is forgotten as an unpacked comic's is.
+ * folder is forgotten as an unpacked comic's is. A page the storage has no
+ * room to keep is refused as `full`, said with `format`'s word.
  */
 export async function cachedPage(
 	path: string,
 	index: number,
-	make: () => Promise<{ bytes: Uint8Array; ext: string }>
+	make: () => Promise<{ bytes: Uint8Array; ext: string }>,
+	format = 'PDF'
 ): Promise<string> {
 	const { key, dir } = await cacheDir(path);
 	const name = String(index + 1).padStart(5, '0');
@@ -228,7 +247,15 @@ export async function cachedPage(
 		await mkdir(dir, { recursive: true });
 		const file = join(dir, `${name}.${ext}`);
 		// Whole or not there: a page cut off by a stop would be served as it is.
-		await writeWhole(`${file}.partial`, bytes);
+		try {
+			await writeWhole(`${file}.partial`, bytes);
+		} catch (e) {
+			// Nothing half-written is left, on a computer's disk either.
+			await rm(`${file}.partial`, { force: true }).catch(() => {});
+			if (!noRoom(e)) throw e;
+			// Its words, built where they are said (words.ts imports this module).
+			throw (await import('./words.ts')).comicWords.full(format);
+		}
 		await rename(`${file}.partial`, file);
 		await forget(key).catch(() => {});
 		return file;

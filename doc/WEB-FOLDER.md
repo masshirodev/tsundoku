@@ -211,7 +211,10 @@ past the limits of pages, bytes or time (`TOO LARGE TO OPEN`), a CBR, a 7z
 or a tar whose file couldn't be read just now, which is not damage (`COULDN’T
 BE READ JUST NOW · RESCAN TO TRY AGAIN`: changed since the folder was read,
 moved, or a cloud range refused; [`IMPORT-FORMATS.md`](IMPORT-FORMATS.md),
-"A CBR"), a Mihon backup, and a CBR, a 7z, a tar or a PDF under
+"A CBR"), one whose pages the browser's share had no room to keep (`NO ROOM
+LEFT TO KEEP ITS PAGES · FREE SOME SPACE, THEN RESCAN`: a full share, or a
+private window's small one; "A 7z or a tar" there), a Mihon backup, and a
+CBR, a 7z, a tar or a PDF under
 `Mihon/` outside its downloads. Pictures and text outside a chapter are neither read
 nor listed: they were never comics. The list is tried again at each RESCAN.
 
