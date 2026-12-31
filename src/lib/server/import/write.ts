@@ -15,6 +15,7 @@ import { backupSays } from '../series-edit.ts';
 import { nameFromRoot } from '../books.ts';
 import { kindFacts, type Kind } from '../../library/kinds.ts';
 import { parseKey } from '../../library/downloads.ts';
+import { heldPlace, placesHeld } from '../../import/comic-places.ts';
 
 /**
  * The one writer every importer uses (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md):
@@ -25,7 +26,8 @@ import { parseKey } from '../../library/downloads.ts';
  *   that series, and its own singleton row is gone -- so the book is updated
  *   where it now is, and no second copy is made.
  * - An entry is found by its source URL (or its file, when it has none).
- * - What the source owns is refreshed: files, sizes, pages, availability.
+ * - What the source owns is refreshed: files, sizes, pages, availability,
+ *   and a folder's comics' labels and places (`placedByPlan`).
  *   Read state only moves forward. What the reader edits -- rating,
  *   favourite, hidden, shelves, tags, kind, direction -- is set once, when
  *   the series is created, and never again. That is what an import never
@@ -526,6 +528,9 @@ export function writeSeries(
 			let entriesAdded = 0;
 			let filesAttached = 0;
 			const planned = new Set<string>();
+			// A folder's comics take their labels and places from the plan, once all are written.
+			const byPlan = !created && placedByPlan(db, seriesId, s.originKey);
+			const written: Written[] = [];
 			for (const e of s.entries) {
 				const file = fileOf(e);
 				if (e.available) planned.add(file);
@@ -644,6 +649,7 @@ export function writeSeries(
 							`UPDATE entries SET last_opened_at = ?, last_position = COALESCE(?, last_position) WHERE id = ?`
 						).run(e.lastOpenedAt, e.lastPosition, entryId);
 				}
+				if (byPlan) written.push({ id: entryId, label: e.label, file, position: e.position });
 				if (e.history)
 					log.run({
 						at: e.history.at,
@@ -688,6 +694,9 @@ export function writeSeries(
 					if (!planned.has(r.file))
 						db.prepare(`UPDATE entries SET available = 0 WHERE id = ?`).run(r.id);
 			}
+			// After the tab marks what went: a replaced file's gone copy takes its
+			// replacement's place rather than one of its own (placeFromPlan).
+			if (byPlan) placeFromPlan(db, seriesId, written);
 			// A download folder's own series names no source by its key, so its
 			// source is read from the folder: created before any backup
 			// named it, it arrives hidden as the backup's series would have.
@@ -706,6 +715,79 @@ export function writeSeries(
 			};
 		})
 		.immediate();
+}
+
+/** An entry of a folder's comics this write made or found, as the plan names it. */
+type Written = { id: number; label: string; file: string; position: number };
+
+/**
+ * Whether a rescan writes a folder's comics' labels and places from the plan
+ * (doc/IMPORT-FORMATS.md, "Loose comics", "Places"): a loose comic's
+ * (`comic:`) or a tab's plain folder's (`folder:`), and only where the places
+ * are the plan's to give. That is a series whose own key is the plan's, and
+ * whose kind collapses copies (no GROUP binds it: reconcileDuplicates
+ * shadows a copy only there). A comic grouped since is found in the reader's
+ * series of books, by the key its entry kept or by its address, and holds
+ * GROUP's place in someone else's order; a series made a kind of books takes
+ * its order from ORDER, TAKE OUT and a book's DELETE. Both keep theirs.
+ * Mihon's places are the source's numbers, and stay as they are.
+ */
+function placedByPlan(db: Database.Database, seriesId: number, key: string): boolean {
+	if (!/^(comic|folder):/.test(key)) return false;
+	const row = db.prepare(`SELECT origin_key, kind FROM series WHERE id = ?`).get(seriesId) as {
+		origin_key: string | null;
+		kind: Kind;
+	};
+	return row.origin_key === key && kindFacts(row.kind).grouping === null;
+}
+
+/**
+ * A folder's comics written, their labels and places set from the plan: a
+ * series scanned before a chapter kept its volume gets `Vol. 2 Ch. 1` where
+ * it had `Ch. 1` at a place it shared, and a file added in the middle of a
+ * walked series moves the ones after it on rather than share a place. The
+ * plan's own places stand while it names every entry. The entry of a file
+ * that went is never marked or deleted (a loose comic's) or only marked gone
+ * (a tab's), and keeps a place of its own: then every entry is walked as one
+ * (`placesHeld`), the plan's labels and those kept, so none is moved onto
+ * it. Its label stays as it is. Read state never moves.
+ *
+ * But a tab's file replaced under another name (`c003.cbz` by `c003 (HQ).cbz`)
+ * is the same chapter, not a different one: an entry marked gone whose label
+ * and file read back (`heldPlace`) to a written row's number and volume takes
+ * that row's place and is left out of the walk, so reconcileDuplicates
+ * shadows it behind the copy you can open and carries its read state over
+ * (doc/DUPLICATE-CHAPTERS.md), and the chapters after it keep theirs. Walked,
+ * it would take a place of its own and move every later chapter up one. A
+ * loose comic's gone file is still available (nothing marks it), so it is
+ * always walked: two available copies are the walk's to part.
+ */
+function placeFromPlan(db: Database.Database, seriesId: number, written: Written[]): void {
+	const ours = new Set(written.map((w) => w.id));
+	const kept = (
+		db
+			.prepare(`SELECT id, label, file, available FROM entries WHERE series_id = ?`)
+			.all(seriesId) as { id: number; label: string; file: string; available: number }[]
+	).filter((r) => !ours.has(r.id));
+	const held = written.map((w) => heldPlace(w.label, w.file));
+	const copyOf = new Map<number, number>();
+	const walked = kept.filter((k) => {
+		if (k.available !== 0) return true;
+		const h = heldPlace(k.label, k.file);
+		const i =
+			h.number < 0 ? -1 : held.findIndex((w) => w.number === h.number && w.volume === h.volume);
+		if (i < 0) return true;
+		copyOf.set(k.id, i);
+		return false;
+	});
+	const rows = [...written, ...walked];
+	const at = walked.length === 0 ? written.map((w) => w.position) : placesHeld(rows);
+	const own = db.prepare(`UPDATE entries SET label = ?, position = ? WHERE id = ?`);
+	const place = db.prepare(`UPDATE entries SET position = ? WHERE id = ?`);
+	rows.forEach((r, i) =>
+		i < written.length ? own.run(r.label, at[i], r.id) : place.run(at[i], r.id)
+	);
+	for (const [id, i] of copyOf) place.run(at[i], id);
 }
 
 /**

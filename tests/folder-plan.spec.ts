@@ -21,6 +21,7 @@ const info = (over: Partial<ComicInfo>): ComicInfo => ({
 	title: '',
 	series: '',
 	number: Number.NaN,
+	volume: Number.NaN,
 	summary: '',
 	writer: '',
 	penciller: '',
@@ -147,6 +148,105 @@ describe('a series of a plain folder', () => {
 		);
 		expect(said.kind).toBe(kindOf(['Manhwa'], 0));
 		expect(said.kind).not.toBe(plain.kind);
+	});
+});
+
+describe('a volume beside a chapter: the rule loose comics use', () => {
+	const plan = (chapters: FolderChapter[], title = 'Night Ledger') =>
+		planFolderSeries({ folder: 'F', rel: title, title, path: '/p', chapters }, 1);
+	const placed = (chapters: FolderChapter[], title?: string) =>
+		plan(chapters, title).entries.map((e) => [e.file, e.label, e.position]);
+
+	it('one number in two volumes is two chapters at two places, each labelled with its volume', () => {
+		expect(
+			placed([
+				ch('Night Ledger v02 c001.cbz'),
+				ch('Night Ledger v01 c002.cbz'),
+				ch('Night Ledger v01 c001.cbz')
+			])
+		).toEqual([
+			['Night Ledger v01 c001.cbz', 'Vol. 1 Ch. 1', 1],
+			['Night Ledger v01 c002.cbz', 'Vol. 1 Ch. 2', 2],
+			['Night Ledger v02 c001.cbz', 'Vol. 2 Ch. 1', 3]
+		]);
+	});
+
+	it('a name with a volume and no chapter keeps its label: ComicInfo’s Number alone is a chapter', () => {
+		expect(
+			placed([ch('Vol 3.cb7', { info: info({ number: 3 }) }), ch('Vol 1.cbz')], 'Paper Lantern')
+		).toEqual([
+			['Vol 1.cbz', 'Vol 1', 0.001],
+			['Vol 3.cb7', 'Ch. 3', 3]
+		]);
+	});
+
+	it('a name’s volume keeps its label though ComicInfo gives a Volume beside its Number', () => {
+		expect(placed([ch('Night Ledger v03.cbz', { info: info({ number: 3, volume: 3 }) })])).toEqual([
+			['Night Ledger v03.cbz', 'Ch. 3', 3]
+		]);
+	});
+
+	it('ComicInfo’s Volume beside its Number names the volume, and a year there is none', () => {
+		expect(
+			placed([
+				ch('a.cbz', { info: info({ number: 1, volume: 2 }) }),
+				ch('b.cbz', { info: info({ number: 1, volume: 1 }) })
+			])
+		).toEqual([
+			['a.cbz', 'Vol. 2 Ch. 1', 2],
+			['b.cbz', 'Vol. 1 Ch. 1', 1]
+		]);
+		expect(placed([ch('c.cbz', { info: info({ number: 5, volume: 2016 }) })])).toEqual([
+			['c.cbz', 'Ch. 5', 5]
+		]);
+	});
+
+	it('reads the volume without the series’ title, so a title’s own V2 is none', () => {
+		expect(placed([ch('Hollow V2 c001.cbz'), ch('Hollow V2 c002.cbz')], 'Hollow V2')).toEqual([
+			['Hollow V2 c001.cbz', 'Ch. 1', 1],
+			['Hollow V2 c002.cbz', 'Ch. 2', 2]
+		]);
+	});
+
+	it('two copies of one chapter take two places, and every file after them moves up one', () => {
+		expect(
+			placed([
+				ch('Night Ledger c001.cbz'),
+				ch('Night Ledger c002.cbz'),
+				ch('Night Ledger c003.cbz'),
+				ch('Night Ledger c003 [b].cbz'),
+				ch('Night Ledger c004.cbz')
+			]).map(([file, , position]) => [file, position])
+		).toEqual([
+			['Night Ledger c001.cbz', 1],
+			['Night Ledger c002.cbz', 2],
+			['Night Ledger c003 [b].cbz', 3],
+			['Night Ledger c003.cbz', 4],
+			['Night Ledger c004.cbz', 5]
+		]);
+	});
+
+	it('ComicInfo Numbers alike take places in name order, where they shared one', () => {
+		const one = { info: info({ number: 1 }) };
+		expect(placed([ch('c.cbz', one), ch('a.cbz', one), ch('b.cbz', one)])).toEqual([
+			['a.cbz', 'Ch. 1', 1],
+			['b.cbz', 'Ch. 1', 2],
+			['c.cbz', 'Ch. 1', 3]
+		]);
+	});
+
+	it('when numbers are shared, a file with no number goes last', () => {
+		expect(
+			placed([
+				ch('Night Ledger v02 c001.cbz'),
+				ch('Night Ledger extra.cbz'),
+				ch('Night Ledger v01 c001.cbz')
+			])
+		).toEqual([
+			['Night Ledger extra.cbz', 'Night Ledger extra', 3],
+			['Night Ledger v01 c001.cbz', 'Vol. 1 Ch. 1', 1],
+			['Night Ledger v02 c001.cbz', 'Vol. 2 Ch. 1', 2]
+		]);
 	});
 });
 
