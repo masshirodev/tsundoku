@@ -946,6 +946,12 @@ Measured by walking every screen with the keyboard alone, at the desktop's
   being read and gives the pad back to its cell; and both ends of a book:
   the end page, and, on the spec's own seeded database, END · LAST
   AVAILABLE with its cells marked inside, rated and unrated.
+- `tests/tv-player.e2e.ts`, 'a focused AUDIO cell the row drops as the
+  connection goes gives the pad to the panel’s start, with no key pressed':
+  a downloaded file's two tracks, EN focused on the 420px panel, the
+  connection gone and the AUDIO row down to JA, and the panel's start
+  focused with no key pressed (red with the player's panel `focusout` effect
+  taken out: a stop leaving a scope is not the layer's).
 
 ## Limits
 
