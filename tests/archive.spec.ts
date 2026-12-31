@@ -25,7 +25,8 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * `at`th read or write through a handle (from 1, counted across handles),
  * the close of the `at`th handle written (the tab's row is written there:
  * web/fs-store.js' `putKept`), or an `rm` that removes nothing, each thrown
- * as node:fs throws an I/O error, with `code`.
+ * as node:fs throws an I/O error, with `code`. And every `rename`, a
+ * statement on the tab's table of files each.
  */
 type Failing = {
 	path: string;
@@ -41,6 +42,7 @@ const web = vi.hoisted(() => ({
 	handles: 0,
 	opens: 0,
 	mostRead: 0,
+	renames: 0,
 	failing: null as Failing | Failing[] | null
 }));
 const ioError = vi.hoisted(
@@ -72,6 +74,10 @@ vi.mock('node:fs/promises', async (real) => {
 		writeFile: (...a: Parameters<typeof fs.writeFile>) => {
 			web.writeFiles++;
 			return fs.writeFile(...a);
+		},
+		rename: (...a: Parameters<typeof fs.rename>) => {
+			web.renames++;
+			return fs.rename(...a);
 		},
 		rm: (...a: Parameters<typeof fs.rm>) => {
 			const f = failsNow(a[0], 'rm');
@@ -582,6 +588,24 @@ describe('the decoder, in Node', async () => {
 			}
 			// A name RAR 4 marks as Unicode, in UTF-8.
 			expect(bytesOf(await decode(rar4([page('Väg 1.png')])))).toEqual(['Väg 1.png']);
+		});
+
+		it('renames no page already in reading order, and only the pages the order moves', async () => {
+			web.renames = 0;
+			const inOrder = ['1.png', '2.jpg', '3.PNG', '4.webp'].map(page);
+			let got = await decode(rar5(inOrder));
+			expect(got.files).toEqual(['00001.png', '00002.jpg', '00003.png', '00004.webp']);
+			expect(bytesOf(got)).toEqual(['1.png', '2.jpg', '3.PNG', '4.webp']);
+			// The folder alone, from its partial name to its own.
+			expect(web.renames).toBe(1);
+
+			web.renames = 0;
+			got = await decode(rar5(['1.png', '2.png', '10.png', '3.png', '4.png'].map(page)));
+			expect(got.files).toEqual(['00001.png', '00002.png', '00003.png', '00004.png', '00005.png']);
+			expect(bytesOf(got)).toEqual(['1.png', '2.png', '3.png', '4.png', '10.png']);
+			// 10, 3 and 4 move, each set aside first (3 would land on 10), and the folder.
+			expect(web.renames).toBe(7);
+			expect(readdirSync(got.dir).filter((f) => f.startsWith('moving-'))).toEqual([]);
 		});
 
 		it('says one with a password is locked, RAR 5 and RAR 4 alike, and leaves nothing', async () => {

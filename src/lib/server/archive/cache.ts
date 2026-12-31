@@ -141,14 +141,41 @@ export async function writeWhole(path: string, bytes: Uint8Array): Promise<void>
 /** The pages of an unpacked comic: `00001.png`, … and nothing else of the folder. */
 const PAGE_FILE = /^\d+\.[a-z0-9]+$/;
 
+/** The page at `at` in an unpacked comic's folder, from 0, named `name` in its archive: `00001.png`. */
+export const pageName = (at: number, name: string) =>
+	`${String(at + 1).padStart(5, '0')}.${/[a-z0-9]+$/i.exec(name)![0].toLowerCase()}`;
+
 /**
  * What unpacks one archive: its pages written into `dir` as `0`, `1`, … in
  * the archive's order, their names in the archive returned in that order, and
- * its ComicInfo.xml written as `comicinfo.xml` if it reads one. Any way it
- * fails is a `ComicError`, whose `why` tells the archive's own refusals
- * (damaged, locked, too large) from a file that couldn't be read just now.
+ * its ComicInfo.xml written as `comicinfo.xml` if it reads one. An unpack
+ * that says it `placed` them writes each page as `pageName` would name it at
+ * its place in the archive instead, so a page the reading order leaves where
+ * it is is never renamed. Any way it fails is a `ComicError`, whose `why`
+ * tells the archive's own refusals (damaged, locked, too large) from a file
+ * that couldn't be read just now.
  */
-export type Unpack = (path: string, dir: string) => Promise<string[]>;
+export type Unpack = ((path: string, dir: string) => Promise<string[]>) & { placed?: true };
+
+/**
+ * The pages `unpack` wrote into `dir`, renamed into reading order (`order`,
+ * each with its place `i` in the archive). In a tab a rename is a statement
+ * on the store's table of files, written to disk on its own, so a rename for
+ * every page cost a scan of archives a fifth (Firefox) to a third (Chromium)
+ * of its time (doc/IMPORT-FORMATS.md, "A 7z or a tar"). So pages written
+ * where they belong stay, and the others are set aside first, so none is
+ * renamed over a page that has yet to move.
+ */
+async function place(dir: string, order: { name: string; i: number }[], unpack: Unpack) {
+	const moves = order.map((o, at) => ({ ...o, at })).filter((o) => o.at !== o.i || !unpack.placed);
+	if (!unpack.placed) {
+		for (const o of moves) await rename(join(dir, String(o.i)), join(dir, pageName(o.at, o.name)));
+		return;
+	}
+	const aside = (o: { i: number }) => join(dir, `moving-${o.i}`);
+	for (const o of moves) await rename(join(dir, pageName(o.i, o.name)), aside(o));
+	for (const o of moves) await rename(aside(o), join(dir, pageName(o.at, o.name)));
+}
 
 const files = async (dir: string): Promise<string[]> =>
 	(await readdir(dir)).filter((f) => PAGE_FILE.test(f)).sort();
@@ -198,14 +225,7 @@ export async function unpacked(
 		try {
 			const names = await unpack(path, partial);
 			const order = names.map((name, i) => ({ name, i })).sort((a, b) => natural(a.name, b.name));
-			for (const [at, o] of order.entries())
-				await rename(
-					join(partial, String(o.i)),
-					join(
-						partial,
-						`${String(at + 1).padStart(5, '0')}.${/[a-z0-9]+$/i.exec(o.name)![0].toLowerCase()}`
-					)
-				);
+			await place(partial, order, unpack);
 			await rm(dir, { recursive: true, force: true });
 			await rename(partial, dir);
 		} catch (e) {

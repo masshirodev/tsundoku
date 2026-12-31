@@ -338,8 +338,9 @@ password stops at its first header in the decoder, and is said locked.
 
 Tests: `tests/rar.spec.ts` (`bsdtar`), `tests/archive.spec.ts` (the decoder: RAR 4
 and RAR 5, locked, cut short, a file whose open, size or read fails, a
-decoder that doesn't compile or start, and what the cache keeps from the
-room it is given), `tests/comics-import-db.spec.ts` (the
+decoder that doesn't compile or start, what the cache keeps from the
+room it is given, and no page renamed that the reading order leaves where it
+is), `tests/comics-import-db.spec.ts` (the
 fallback, and both failing), `tests/folder-import-db.spec.ts` (one a read
 fails is named so, and read at the next RESCAN), and `web/tests/folder.e2e.ts`
 for a page that draws in a tab. Their archives are written by hand
@@ -376,10 +377,32 @@ read as a CBZ's is.
   Measured in a tab with stored archives of made-up pages, 256 MB to just
   under 2 GB: Chromium and Firefox each read a 7z and a CBR of 2,139 MB (130
   pages, the last one drawn), in 34 s and 32 s in Chromium, 53 s and 56 s in
-  Firefox. With the second copy the same files read on a desktop too, but the
-  browsers held about 6.0 GB (Chromium) and 5.7 GB (Firefox) at the peak,
-  against 2.8 GB and 3.8 GB; a phone, where that copy decides, is not
-  measured.
+  Firefox. With the second copy (the whole file read into a buffer beside the
+  decoder's memory, as it was) the same files read on a desktop too. What
+  dropping it saves is known only as an upper bound, from one run each: the
+  summed RSS of every headless browser on the box (other programs' included,
+  and a page two processes share counted twice) peaked at about 6.0 GB
+  (Chromium) and 5.7 GB (Firefox) with the copy, and 2.8 GB and 3.8 GB
+  without it. Chromium's two runs read the same 1 to 2 GB archives; Firefox's
+  "with" read only the two 2,139 MB ones, and its "without" its whole ladder
+  from 256 MB, so those two are not of the same reads. A phone, where the copy
+  decides, is not measured.
+- **A tab's scan of an archive spends its time in the browser's storage, not
+  the decoder.** Twenty stored RAR 5s of twenty made-up pages each (122 MB),
+  in a persistent profile, timed inside the server worker: Chromium scanned
+  them in 19 to 21 s and Firefox in 60 to 63 s. The decode was 0.1 to 0.2 s of
+  that in both, the file's 4 MB reads 0.3 s, the hand-offs between slices
+  0.03 to 0.27 s and the decoder's start 0.05 to 0.24 s. The rest is a page's
+  keeping, each page a file of its own in the site's storage and a row in its
+  table of files: per page, making the file and its handle took 1.6 ms in
+  Chromium and 39 ms in Firefox, writing it out 8 ms in both, closing it 0.6
+  and 22 ms, and its row (a SQLite statement written on its own) 15 and 31 ms.
+  The pages were then renamed into reading order, a statement each, 5.6 s and
+  12 s of a scan; now each page is written where it belongs, and only the
+  pages the order moves are renamed, so a scan of the same twenty takes 12 s
+  in Chromium and 45 to 50 s in Firefox. What is left of the gap is the
+  browsers' own storage (a file, its handle and its close, and SQLite's
+  writes, slower in Firefox), and one file and one row a page.
 - **A share with no room left for the pages**, a full one or a private
   window's small one, refuses a page's write: its bytes (`ENOSPC`), or the
   row that names them (SQLite's `SQLITE_IOERR` in the browser's pool, which

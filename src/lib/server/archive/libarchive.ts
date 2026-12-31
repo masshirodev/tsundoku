@@ -9,6 +9,7 @@ import {
 	isPage,
 	LIMITS,
 	noRoom,
+	pageName,
 	writeWhole,
 	type Unpack
 } from './cache.ts';
@@ -167,12 +168,13 @@ function refusal(e: unknown, format: string): ComicError {
 
 /**
  * Unpacks the archive at `path` into `dir` (archive/cache.ts' `Unpack`): its
- * pages as `0`, `1`, … and their names in the archive's order, and its
- * ComicInfo.xml when `info` is asked and it has one at its top. `format` is
- * the word the reader is told it by (CBR, 7Z, CBT).
+ * pages placed, each named by `pageName` at its place in the archive so that
+ * a page already in reading order is never renamed, their names in the
+ * archive's order, and its ComicInfo.xml when `info` is asked and it has one
+ * at its top. `format` is the word the reader is told it by (CBR, 7Z, CBT).
  */
 export function wasmUnpack(format: string, info: boolean): Unpack {
-	return async (path, dir) => {
+	const unpack: Unpack = async (path, dir) => {
 		const deadline = Date.now() + LIMITS.ms;
 		const tick = slicer(deadline, () => comicWords.slow(format));
 		let fh: FileHandle | null = null;
@@ -247,7 +249,7 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 					await tick();
 				}
 				if (page) {
-					await keep(join(dir, String(names.length)), Buffer.concat(kept), format);
+					await keep(join(dir, pageName(names.length, name)), Buffer.concat(kept), format);
 					names.push(name);
 				} else if (comicInfo && size <= INFO_MAX)
 					await keep(infoPath(dir), Buffer.concat(kept), format);
@@ -269,4 +271,5 @@ export function wasmUnpack(format: string, info: boolean): Unpack {
 			await fh?.close();
 		}
 	};
+	return Object.assign(unpack, { placed: true as const });
 }
