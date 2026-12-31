@@ -2457,15 +2457,23 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		/** `held` (a key or column) is the bare key `b`, or carries a memo and strips to it. */
 		const names = (held: string, b: string) =>
 			`(${held} = ${b} OR (${memo(held)} AND ${bare(held)} = ${b}))`;
-		/** Any series but `id` holding the bare key `b`, as `seriesHolding` reads a holder. */
+		/**
+		 * Any series but `id` holding the bare key `b`, as `seriesHolding` reads a
+		 * holder. `b` and `id` name the caller's columns, so the tables in here
+		 * take aliases no caller uses (`s`, `eo`, `e`): one the same would bind to
+		 * the inner table, and `he.series_id != e.series_id` would read as a
+		 * column against itself.
+		 */
 		const heldElsewhere = (b: string, id: string) => `(
 			EXISTS (SELECT 1 FROM series o WHERE o.id != ${id} AND ${names('o.origin_key', b)})
 			OR EXISTS (SELECT 1 FROM series_season_facts f
 				WHERE f.series_id != ${id} AND ${names('f.origin_key', b)})
-			OR EXISTS (SELECT 1 FROM entry_origins eo JOIN entries e ON e.id = eo.entry_id
-				WHERE e.series_id != ${id} AND ${names('eo.origin_key', b)}))`;
-		// Every list is read before anything is written, so each guard reads the
-		// keys as they were.
+			OR EXISTS (SELECT 1 FROM entry_origins ho JOIN entries he ON he.id = ho.entry_id
+				WHERE he.series_id != ${id} AND ${names('ho.origin_key', b)}))`;
+		// `current`, `former` and `books` are read before anything is written, so
+		// each guard reads the keys as they were; `remembered` is read after the
+		// `current` and `former` writes, on purpose, since it asks for the stripped
+		// former key and the url those writes kept.
 		const current = conn
 			.prepare(
 				`SELECT s.id, ${bare('s.origin_key')} AS bare FROM series s

@@ -2647,6 +2647,21 @@ describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where
 			INSERT INTO entries (id, series_id, position, label, added_at) VALUES (82, 8, 3, 'Three', 1);
 			INSERT INTO entry_origins (entry_id, origin_key, source_title) VALUES (82, 'mihon:520:/b82', 'Book');
 		`);
+		// 13. A book of group 8 with a memo'd key and engine url, whose bare form a
+		// book of another group holds; 14. two books of two groups holding two memo'd
+		// forms of one key, each with its engine url. Every one keeps its key.
+		const M2 = '|mangayomi-memo|eyJ5IjoyfQ';
+		add.run(13, 'Other Group', 'doujin', null, null, '', null);
+		add.run(14, 'Third Group', 'doujin', null, null, '', null);
+		conn.exec(`
+			INSERT INTO entries (id, series_id, position, label, added_at) VALUES
+				(83, 8, 4, 'Four', 1), (84, 8, 5, 'Five', 1), (130, 13, 1, 'One', 1), (140, 14, 1, 'One', 1);
+			INSERT INTO entry_origins (entry_id, origin_key, source_title, engine_url) VALUES
+				(83, 'mihon:520:/b13${M}', 'Book', '/b13${M}'),
+				(130, 'mihon:520:/b13', 'Book', NULL),
+				(84, 'mihon:520:/b14${M}', 'Book', '/b14${M}'),
+				(140, 'mihon:520:/b14${M2}', 'Book', '/b14${M2}');
+		`);
 		const mark = conn.prepare(
 			`INSERT INTO highlights (kind, series_title, series_kind, page, made_at, series_id, origin_key)
 			VALUES ('page', ?, 'manga', 1, 1, ?, ?)`
@@ -2685,7 +2700,9 @@ describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where
 				{ id: 9, key: 'mihon:530:/p9', former: null, url: '/p9', left: null },
 				{ id: 10, key: `mihon:520:/m10${M}`, former: null, url: `/elsewhere${M}`, left: null },
 				{ id: 11, key: `mihon:520:/m11${M}`, former: null, url: '/m11', left: null },
-				{ id: 12, key: `mihon:520:/b82${M}`, former: null, url: `/b82${M}`, left: null }
+				{ id: 12, key: `mihon:520:/b82${M}`, former: null, url: `/b82${M}`, left: null },
+				{ id: 13, key: null, former: null, url: null, left: null },
+				{ id: 14, key: null, former: null, url: null, left: null }
 			],
 			remembered: [
 				{ id: 1, key: 'mihon:530:/p1' },
@@ -2697,7 +2714,11 @@ describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where
 			books: [
 				{ id: 80, key: 'mihon:520:/b80' },
 				{ id: 81, key: `mihon:520:/b81${M}` },
-				{ id: 82, key: 'mihon:520:/b82' }
+				{ id: 82, key: 'mihon:520:/b82' },
+				{ id: 83, key: `mihon:520:/b13${M}` },
+				{ id: 84, key: `mihon:520:/b14${M}` },
+				{ id: 130, key: 'mihon:520:/b13' },
+				{ id: 140, key: `mihon:520:/b14${M2}` }
 			],
 			// The highlight follows its series' key; the orphan's keeps its own.
 			marks: [
@@ -2714,11 +2735,15 @@ describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where
 		climb(conn);
 		expect(conn.pragma('user_version', { simple: true })).toBe(107);
 		expect(state()).toEqual(after);
-		// Every key left with a memo has nowhere its memo is kept, or is a twin's.
+		// Every key the climb left with a memo has nowhere its memo is kept, or is a twin's.
 		const memo = (k: unknown) => String(k).includes('|mangayomi-memo|');
-		expect(after.keys.filter((r) => memo(r.key) || memo(r.former)).map((r) => r.id)).toEqual([
-			4, 6, 7, 10, 11, 12
-		]);
+		const withMemo = () => ({
+			series: (keys() as { id: number; key: unknown; former: unknown }[])
+				.filter((r) => memo(r.key) || memo(r.former))
+				.map((r) => r.id),
+			books: (books() as { id: number; key: unknown }[]).filter((r) => memo(r.key)).map((r) => r.id)
+		});
+		expect(withMemo()).toEqual({ series: [4, 6, 7, 10, 11, 12], books: [81, 83, 84, 140] });
 		conn.pragma('user_version = 106');
 		climb(conn);
 		expect(state()).toEqual(after);
