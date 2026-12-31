@@ -33,10 +33,12 @@ import {
 import { adoptPicture, takePictures } from '../series-covers.ts';
 import { refreshSeriesCover } from '../covers.ts';
 import { fillLibrary, type PictureSink } from './fill.ts';
+import { factsOf, matcher, toldOfFile } from './facts.ts';
 import { forget, keep, keptOf, readHolds, withFile } from './kept.ts';
 import type { FileOutcome, Needs } from './outcome.ts';
 import { putBack } from './putback.ts';
 import { rootsUnder } from './roots.ts';
+import { goesIn } from './rule.ts';
 import { idsAbove, planOpen, takeIn, type Above, type How, type Pictures } from './swap.ts';
 import { pointersIndexed } from './tables.ts';
 import { whatGoesIn } from './write.ts';
@@ -126,6 +128,21 @@ const needsOf = (v: View): Needs => ({
 	trackers: v.trackers
 });
 
+/**
+ * The file as a viewer here with reveal off is told of it, by the library as it
+ * stands when OPEN is pressed, which is the one the preview showed: whatever the
+ * preview leaves out for a series or a part hidden here, LEFT TO DO leaves out too
+ * (`toldOfFile`). Kept apart from what the progress counts, which is every series
+ * the file shows, as `follow` counts them.
+ */
+function toldOff(holds: Holds, db = getDb()): View {
+	const { besides, parts } = toldOfFile(
+		holds.series,
+		matcher(factsOf(db, 'main', goesIn('shown')), false)
+	);
+	return viewOf(holds, false, besides, parts);
+}
+
 /** Why an open that began stopped, for the row. */
 class Stopped extends Error {
 	why: NonNullable<FileOutcome['failure']>;
@@ -165,6 +182,7 @@ export async function startOpen(
 		const { holds } = open;
 		const views = { shown: viewOf(holds, false), all: viewOf(holds, true) };
 		const n = { shown: views.shown.series.length, all: views.all.series.length };
+		const needs = { shown: needsOf(toldOff(holds)), all: needsOf(views.all) };
 		const { install, edition, savedAt, app } = holds.manifest;
 		tell(id, {
 			locked: undefined,
@@ -197,7 +215,7 @@ export async function startOpen(
 						...opts.how,
 						takeSettings: bare || opts.how?.takeSettings === true
 					},
-					needs: { shown: needsOf(views.shown), all: needsOf(views.all) }
+					needs
 				}),
 			{
 				covers: opts.covers,

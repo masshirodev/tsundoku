@@ -618,9 +618,11 @@ waits for it, and neither is its extension's repository listed; a group whose fi
 the hidden one is told by the place of the next, so the hidden book's server or cloud is
 named nowhere, and a show whose own season is hidden is named by the first source left, as
 the file names it.
-That is asked of each key of the file's series (`toldPart`, `opened.ts`), so a part with no
-chapter listed counts too. LEFT TO DO's repositories row still names such a repository,
-since it is written when the open starts, before anything is matched. A chapter nobody has opened goes by its
+That is asked of each key of the file's series (`toldPart`, `facts.ts`), so a part with no
+chapter listed counts too. LEFT TO DO's repositories row names no such repository after the
+open either, though the open adds every repository of the file here whatever reveal is
+(EXTENSIONS lists them all): what it keeps for a viewer with reveal off is what the preview
+told one as the open began ("What is left to do"). A chapter nobody has opened goes by its
 book or its season (`unsaid`, over every chapter of the file's: `Chapter`, `holds.ts`), and its
 readings and highlights go with it. **Only the sizes are whole**: what the file weighs and the
 room it takes are the disk's. The hidden part's reading still moves forward, unsaid. The rating, FAV and shelves are a shown part's, or for a group nobody's. One
@@ -661,6 +663,16 @@ LEFT TO DO HERE is asked of the library each time it is drawn, on the result and
 log's entry. The row keeps what the file needed (`needs`), never whether it is done, so a
 row ticks wherever in the app it was done. With reveal off, a row only hidden series need
 is not there.
+
+**What it keeps for reveal off is what the preview with reveal off named**, worked out
+when OPEN is pressed from the library as it stood then, by the one function the preview
+asks too (`toldOfFile`, `facts.ts`), whatever reveal the open itself was done with. So the
+repositories row names no repository that only a part hidden here came from, and the shelves
+UNDO counts leave out one that only a series hidden here is on. It is kept as it was then: a
+series hidden after the open still has its repository named, and whether the row is done is
+still asked each time. A row written before this rule keeps the list it
+was written with. The progress is not that list: it counts every series the file shows, as
+the write passes them (`follow`, `open.ts`).
 
 A tracker the file names is a sign-in for later, in the preview and as a row here, where
 this install can sign in to it at all: with its own app, or with the web build's public
@@ -715,7 +727,8 @@ column needs nothing, unless it is this disk's: then it goes in `NOW`.
 ### What the row keeps
 
 `imports.app` is `tsundoku`, and `outcome.file` (`outcome.ts`) holds what each viewer may be
-told, as `shown` and `all`. **It names hidden series, so no load hands the row on**: every
+told, as `shown` and `all`: `needs.shown` is what a viewer here with reveal off was told as
+the open began ("What is left to do"). **It names hidden series, so no load hands the row on**: every
 page's answer is made by `opened.ts`. Its columns and the job's count only what shows, since
 the band draws them whatever reveal is.
 

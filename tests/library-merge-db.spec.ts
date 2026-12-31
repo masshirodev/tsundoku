@@ -1295,6 +1295,29 @@ describe('hidden, four ways', () => {
 		expect((await preview(id, true)).merge!.shelves).toEqual({ names: [], series: 0 });
 	});
 
+	it('a shelf of the file that only a series hidden here is on is one the open made only with reveal on', async () => {
+		make(getDb(), [2, 4], false);
+		const file = await saved(
+			other((db) => {
+				make(db, [3, 4], true);
+				const c = db
+					.prepare(`INSERT INTO collections (name, position) VALUES ('Second Way Only', 1)`)
+					.run().lastInsertRowid;
+				db.prepare(
+					`INSERT INTO collection_series (collection_id, series_id) SELECT ?, id FROM series WHERE title = 'Way 2'`
+				).run(c);
+			})
+		);
+		expect((await preview(await taken(file), false)).shelves).toEqual([]);
+		expect((await preview(await taken(file), true)).shelves).toEqual(['Second Way Only']);
+		const id = await opened(file, OFF);
+		expect(one(`SELECT COUNT(*) AS n FROM collections WHERE name = 'Second Way Only'`)).toEqual({
+			n: 1
+		});
+		expect(told.undoSheet(id, false)).toMatchObject({ shelves: 0 });
+		expect(told.undoSheet(id, true)).toMatchObject({ shelves: 1 });
+	});
+
 	it('a highlight hidden by itself is counted only with reveal on', async () => {
 		const marks = async (hide: boolean, reveal: boolean) => {
 			const file = await sampleFile(
@@ -1735,72 +1758,85 @@ describe('a series here with a part hidden', () => {
 	/** The hidden part is from source 8, which only the file has; the shown one from 9, installed here. */
 	const keyOf = (x: Part, hide: Part) => `mihon:${x === hide ? 8 : 9}:/${x}`;
 
-	it.each([
+	/**
+	 * The file holds both parts as one group or show, the [eight] one from source 8;
+	 * here holds each as a series of its own, the [eight] one hidden unless [shown].
+	 */
+	const eightfold = async (as: 'book' | 'season', eight: Part, shown = false) => {
+		const hide = eight;
+		const bytes = await saved(
+			other((db) => {
+				db.prepare(
+					`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://repo.made.up/eight', ?, 'f', 1)`
+				).run(REPO);
+				install(db, '8', EIGHT, 1);
+				install(db, '9', 'Ninefold');
+				// As a group is made: its books' one source name, and none for two.
+				const id = series(db, {
+					title: 'Both',
+					kind: as === 'book' ? 'doujin' : 'anime',
+					origin_key: as === 'book' ? null : keyOf('a', hide),
+					source: as === 'book' ? '' : hide === 'a' ? EIGHT : 'Ninefold'
+				});
+				(['a', 'b'] as const).forEach((x, i) => {
+					if (as === 'season')
+						db.prepare(
+							`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, ?)`
+						).run(id, i + 1, keyOf(x, hide));
+					const e = entry(db, id, i + 1, {
+						source_url: `/${x}/1`,
+						season: as === 'season' ? i + 1 : null
+					});
+					if (as === 'book')
+						db.prepare(`INSERT INTO entry_origins (entry_id, origin_key) VALUES (?, ?)`).run(
+							e,
+							keyOf(x, hide)
+						);
+				});
+			})
+		);
+		install(getDb(), '9', 'Ninefold');
+		for (const x of ['a', 'b'] as const) {
+			const secret = x === hide && !shown;
+			const id = series(getDb(), {
+				title: secret ? 'Secret series' : 'Open series',
+				kind: as === 'book' ? 'doujin' : 'anime',
+				origin_key: keyOf(x, hide),
+				hidden: secret ? 1 : 0
+			});
+			entry(getDb(), id, 1, { source_url: `/${x}/1`, season: as === 'season' ? 1 : null });
+		}
+		return bytes;
+	};
+	const sourcesOf = (p: Awaited<ReturnType<typeof preview>>) => ({
+		needs: p.needs.map((n) => [n.id, n.name]),
+		from: p.from.sources,
+		standing: p.rows.map((r) => r.standing),
+		repositories: p.repositories
+	});
+	/** LEFT TO DO's repositories row, as a viewer is told it after the open. */
+	const repositoriesLeft = (id: number, reveal: boolean) =>
+		told.fileResult(importRow(id)!, reveal).entry.left.find((r) => r.what === 'repositories');
+	const WORLDS = [
 		{ as: 'book', hide: 'b' },
 		{ as: 'book', hide: 'a' },
 		{ as: 'season', hide: 'b' },
 		// The show's own season: its key, its source's name and its place are the hidden part's.
 		{ as: 'season', hide: 'a' }
-	] as const)(
+	] as const;
+
+	it.each(WORLDS)(
 		'with reveal off, the hidden $as ($hide) names no source the file needs or comes from',
 		async ({ as, hide }) => {
-			const bytes = await saved(
-				other((db) => {
-					db.prepare(
-						`INSERT INTO engine_repos (id, base, name, fingerprint, added_at) VALUES (1, 'https://repo.made.up/eight', ?, 'f', 1)`
-					).run(REPO);
-					install(db, '8', EIGHT, 1);
-					install(db, '9', 'Ninefold');
-					// As a group is made: its books' one source name, and none for two.
-					const id = series(db, {
-						title: 'Both',
-						kind: as === 'book' ? 'doujin' : 'anime',
-						origin_key: as === 'book' ? null : keyOf('a', hide),
-						source: as === 'book' ? '' : hide === 'a' ? EIGHT : 'Ninefold'
-					});
-					(['a', 'b'] as const).forEach((x, i) => {
-						if (as === 'season')
-							db.prepare(
-								`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, ?, ?)`
-							).run(id, i + 1, keyOf(x, hide));
-						const e = entry(db, id, i + 1, {
-							source_url: `/${x}/1`,
-							season: as === 'season' ? i + 1 : null
-						});
-						if (as === 'book')
-							db.prepare(`INSERT INTO entry_origins (entry_id, origin_key) VALUES (?, ?)`).run(
-								e,
-								keyOf(x, hide)
-							);
-					});
-				})
-			);
-			install(getDb(), '9', 'Ninefold');
-			for (const x of ['a', 'b'] as const) {
-				const secret = x === hide;
-				const id = series(getDb(), {
-					title: secret ? 'Secret series' : 'Open series',
-					kind: as === 'book' ? 'doujin' : 'anime',
-					origin_key: keyOf(x, hide),
-					hidden: secret ? 1 : 0
-				});
-				entry(getDb(), id, 1, { source_url: `/${x}/1`, season: as === 'season' ? 1 : null });
-			}
-			const sources = (p: Awaited<ReturnType<typeof preview>>) => ({
-				needs: p.needs.map((n) => [n.id, n.name]),
-				from: p.from.sources,
-				standing: p.rows.map((r) => r.standing),
-				repositories: p.repositories
-			});
-
+			const bytes = await eightfold(as, hide);
 			const p = await preview(await taken(bytes), false);
-			expect(sources(p)).toEqual({ needs: [], from: 1, standing: ['now'], repositories: [] });
+			expect(sourcesOf(p)).toEqual({ needs: [], from: 1, standing: ['now'], repositories: [] });
 			expect(JSON.stringify(p)).not.toContain(EIGHT);
 			expect(JSON.stringify(p)).not.toContain(REPO);
 			// A show is named by its own season's source, and that is the hidden part's here.
 			expect(p.rows[0].source).toBe(as === 'book' ? '' : 'Ninefold');
 
-			expect(sources(await preview(await taken(bytes), true))).toEqual({
+			expect(sourcesOf(await preview(await taken(bytes), true))).toEqual({
 				needs: [['8', EIGHT]],
 				from: 2,
 				standing: ['extension'],
@@ -1813,6 +1849,44 @@ describe('a series here with a part hidden', () => {
 			expect(JSON.stringify(result)).not.toContain(EIGHT);
 			expect(result.entry.left.find((r) => r.what === 'extensions')).toMatchObject({ done: true });
 			expect(result.standing).toMatchObject({ now: 1, extension: 0 });
+			// What only the hidden part came from is named nowhere, the repository included,
+			// though the open added it: with nothing left to name, the row is not drawn.
+			expect(JSON.stringify(result)).not.toContain(REPO);
+			expect(repositoriesLeft(id, false)).toBeUndefined();
+			expect(repositoriesLeft(id, true)).toEqual({
+				what: 'repositories',
+				done: true,
+				names: [REPO]
+			});
+		}
+	);
+
+	it.each(WORLDS)(
+		'opened with reveal on, the hidden $as ($hide)’s repository is still named to no viewer with reveal off',
+		async ({ as, hide }) => {
+			const id = await opened(await eightfold(as, hide), ON);
+			expect(JSON.stringify(told.fileResult(importRow(id)!, false))).not.toContain(REPO);
+			expect(repositoriesLeft(id, false)).toBeUndefined();
+			expect(repositoriesLeft(id, true)).toMatchObject({ names: [REPO] });
+		}
+	);
+
+	it.each(WORLDS)(
+		'with nothing hidden, the $as ($hide) from source 8 names its repository before and after the open',
+		async ({ as, hide }) => {
+			const bytes = await eightfold(as, hide, true);
+			expect(sourcesOf(await preview(await taken(bytes), false))).toMatchObject({
+				needs: [['8', EIGHT]],
+				repositories: [REPO]
+			});
+			// Here the open's series is the one it went to; the one the other part is here
+			// is no series the open wrote, and its repository is still the file's to name.
+			const id = await opened(bytes, OFF);
+			expect(repositoriesLeft(id, false)).toEqual({
+				what: 'repositories',
+				done: true,
+				names: [REPO]
+			});
 		}
 	);
 

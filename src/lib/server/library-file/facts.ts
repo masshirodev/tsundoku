@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { Chapter, FileSeries } from '../../library-file/holds.ts';
+import type { Chapter, FileSeries, ToldPart } from '../../library-file/holds.ts';
 import {
 	finder,
 	pair,
@@ -8,6 +8,7 @@ import {
 	type Keys,
 	type Mark
 } from '../../library-file/merge.ts';
+import { placeOf } from '../../library-file/places.ts';
 import { HIDDEN_SQL } from '../visibility.ts';
 import type { Rule } from './rule.ts';
 
@@ -411,4 +412,67 @@ export function matcher(here: Map<number, Row>, reveal: boolean) {
 		};
 	};
 	return { match, told };
+}
+
+type Matcher = ReturnType<typeof matcher>;
+/** What a viewer is told of one of the file's series, where it is told anything. */
+export type Told = NonNullable<ReturnType<Matcher['told']>>;
+
+/**
+ * What a viewer is told of each of a file's series (doc/LIBRARY-FILE.md, "Hidden,
+ * four ways"): `besides`, those it is told nothing of although the file shows them,
+ * and `parts`, those with a part hidden here, as they are told; the rest, with what
+ * the matcher found, in `each`. The preview's lists and the ones the open keeps for
+ * LEFT TO DO are both `viewOf` these, so they cannot say two things.
+ */
+export function toldOfFile(
+	series: readonly FileSeries[],
+	{ match, told }: Matcher
+): {
+	each: Map<FileSeries, { found: Match | null; t: Told }>;
+	besides: Set<FileSeries>;
+	parts: Map<FileSeries, ToldPart & { own: boolean }>;
+} {
+	const each = new Map<FileSeries, { found: Match | null; t: Told }>();
+	const besides = new Set<FileSeries>();
+	const parts = new Map<FileSeries, ToldPart & { own: boolean }>();
+	for (const s of series) {
+		const all = factsInFile(s);
+		const found = match(all);
+		const t = told(all, found, s.chapters);
+		if (!t) {
+			if (!s.hidden) besides.add(s);
+			continue;
+		}
+		const part = toldPart(s, t.unsaid);
+		if (part) parts.set(s, part);
+		each.set(s, { found, t });
+	}
+	return { each, besides, parts };
+}
+
+/**
+ * What of a series' sources and place a viewer is told of: its own key's and its
+ * parts' that go to no series hidden here (`told`). Asked of keys, not of
+ * chapters, since a series or a season may have no chapter listed. Null when that
+ * is all of them. `own`: whether its own key is one of them, whose source's name it
+ * carries.
+ */
+function toldPart(
+	s: FileSeries,
+	unsaid: (c: Pick<Chapter, 'mark' | 'home'>) => boolean
+): (ToldPart & { own: boolean }) | null {
+	// Each key once: a group's every book is one of its keys.
+	const keys = [...new Set([s.key, ...s.partKeys])].flatMap((k) => (k === null ? [] : [k]));
+	const kept = keys.filter((home) => !unsaid({ mark: null, home }));
+	if (kept.length === keys.length) return null;
+	const ids = kept.flatMap((k) => {
+		const p = placeOf([k]);
+		return p.at === 'source' ? [p.id] : [];
+	});
+	return {
+		sources: [...new Set(ids)],
+		place: placeOf(kept),
+		own: s.key === null || kept.includes(s.key)
+	};
 }
