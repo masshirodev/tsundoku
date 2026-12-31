@@ -3,6 +3,7 @@ import { WorkError, setHiddenWhole, undoHideWhole, worksTouched } from '$lib/ser
 import { concealable, hiddenOf, ofSource, seriesMarks } from '$lib/server/engine/source-flags';
 import { m } from '$lib/paraglide/messages';
 import { num } from '$lib/i18n/format';
+import { concealQuery } from './conceal-band';
 
 /**
  * CONCEAL ITS SERIES (doc/BROWSE.md, "Conceal its series"): the
@@ -12,15 +13,13 @@ import { num } from '$lib/i18n/format';
  * not a switch: nothing is stored in `settings`, and a series added from the
  * source afterwards is not hidden by it (ADDED HIDDEN is that switch).
  *
- * The band is its URL, so it survives a reload: `concealed` is every series
- * the press hid, each as `<id>.<mark>` (`seriesMarks`), and `of` the source.
+ * The band is its URL (`CONCEAL_PARAMS`, `conceal-band.ts`), so it survives a
+ * reload: `concealed` is every series the press hid, each as `<id>.<mark>`
+ * (`seriesMarks`), and `of` the source.
  * The ids are carried, never "the series from this source", because one
  * added between the press and UNDO is not the press's; and each id carries
  * its mark, because an id is given again once its series is gone.
  */
-
-/** The band's own URL parameters: said once, and never part of another link. */
-export const CONCEAL_PARAMS = ['concealed', 'of'] as const;
 
 /**
  * At most this many ids are carried (and read back), so the band's URL stays
@@ -52,11 +51,11 @@ export function conceal(
 	forgetSourceUse();
 	if (facts.ids.length === 0) return { ok: false, message: m.browse_conceal_none() };
 	const marks = seriesMarks(facts.ids);
-	const q = new URLSearchParams({
+	const query = concealQuery({
 		concealed: facts.ids.map((id) => `${id}.${marks.get(id)}`).join(','),
 		of: sourceId
 	});
-	return { ok: true, query: q.toString() };
+	return { ok: true, query };
 }
 
 /** The ids of a band's `concealed` whose marks still match: the series it may still name. */

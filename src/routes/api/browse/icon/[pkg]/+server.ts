@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { PACKAGE_ID } from '$lib/browse/package-id';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from '$lib/server/fspath';
 import type { RequestHandler } from './$types';
@@ -83,7 +84,7 @@ async function fetchIcon(pkg: string): Promise<Buffer | null> {
 
 export const GET: RequestHandler = async ({ params, cookies }) => {
 	const pkg = params.pkg;
-	if (!/^(ln:)?[A-Za-z0-9._-]{1,200}$/.test(pkg)) error(404, 'no icon');
+	if (!PACKAGE_ID.test(pkg)) error(404, 'no icon');
 	if (!mayShow(pkg, isRevealed(cookies))) error(404, 'no icon');
 	const path = join(iconsDir(), `${pkg.replace(':', '-')}.webp`);
 	let bytes: Buffer | null = existsSync(path) ? readFileSync(path) : null;

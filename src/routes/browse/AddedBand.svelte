@@ -19,6 +19,7 @@
 	import ShelfPicker from '../ShelfPicker.svelte';
 	import NewShelfSheet from '../NewShelfSheet.svelte';
 	import type { AddedBand } from './added.server';
+	import { ADDED_DISMISS } from './added-band';
 	import { m } from '$lib/paraglide/messages';
 	import { upper } from '$lib/i18n/format';
 
@@ -172,8 +173,7 @@
 		n: '1',
 		names: name ? name.toUpperCase() : m.browse_its_source()
 	})} · {addedDetail(band.entries, band.queued, band.video)}{tail}"
-	ondismiss={() =>
-		clearBandUrl(['added', 'series', 'preview', 'queued', 'catalog', 'claim', 'new', 'refused'])}
+	ondismiss={() => clearBandUrl(ADDED_DISMISS)}
 >
 	{#snippet action()}
 		{#if !refused}

@@ -2,6 +2,7 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { publicSignInFinish, publicSignInStart } from '$lib/server/tracking';
 import { SERVICES, type Service } from '$lib/library/tracking';
+import { signinQuery } from '../../../settings-band';
 
 /**
  * A sign-in with the build's public app (doc/TRACKING.md, "In the web
@@ -28,7 +29,7 @@ export const load: PageServerLoad = ({ params, url, cookies }) => {
 	const service = serviceOf(params.service);
 	if (!url.searchParams.has('start')) return { service, to: null };
 	const started = publicSignInStart(service, url.origin);
-	if (!started) redirect(303, `/settings?signin=unconfigured&service=${service}`);
+	if (!started) redirect(303, `/settings?${signinQuery({ signin: 'unconfigured', service })}`);
 	cookies.set(COOKIE, `${service}.${started.keep}`, {
 		path: '/',
 		httpOnly: true,

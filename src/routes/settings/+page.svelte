@@ -82,6 +82,7 @@
 	import { audioLine, differ, inUse, overrideLine, subsLine, when } from '$lib/settings/lines';
 	import { clampZoom, stepZoom, zoomLabel } from '$lib/reader/zoom';
 	import { modeLine } from './mode-line';
+	import { SIGNIN_PARAMS } from './settings-band';
 	import {
 		SUB_BGS,
 		SUB_COLORS,
@@ -1232,7 +1233,7 @@
 	{#if signinBand}<Band
 			title={signinBand.title}
 			detail={signinBand.detail}
-			ondismiss={() => clearBandUrl(['signin', 'service'])}
+			ondismiss={() => clearBandUrl(SIGNIN_PARAMS)}
 		/>{/if}
 
 	{#if form?.tmdbKey === 'saved' && !keyBandGone}

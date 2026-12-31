@@ -6,6 +6,7 @@
 	import { resolve } from '$app/paths';
 	import { formSave, saveKeys, saves, shelvesShown, stillShown } from '$lib/saves.svelte';
 	import EpisodeList from './EpisodeList.svelte';
+	import { SERIES_BANDS } from './series-bands';
 	import FilmStage from './FilmStage.svelte';
 	import KindSheet from './KindSheet.svelte';
 	import { showAround } from '$lib/library/surroundings';
@@ -1320,7 +1321,7 @@
 		<Band
 			title={m.start_done_word_add()}
 			detail={addedDetail(series.entries.length, data.addedQueued, !!data.anime)}
-			ondismiss={() => clearBandUrl(['added', 'queued', 'claim'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.added)}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoSourceAdd" use:enhance={replacing}>
@@ -1404,7 +1405,7 @@
 				? m.series_page_moved_to({ source: data.move.source.toUpperCase() })
 				: m.series_page_moved_elsewhere()}
 			detail={movedDetail}
-			ondismiss={() => clearBandUrl(['moved', 'added', 'kept', 'lost'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.moved)}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoMove" use:enhance>
@@ -1569,7 +1570,7 @@
 				to: String(renumbered.to)
 			})}
 			detail={m.series_page_renumbered_detail()}
-			ondismiss={() => clearBandUrl(['renumbered'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.renumbered)}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/renumberSeasons" use:enhance={undoShow}>
@@ -1588,7 +1589,7 @@
 				n: num(ungrouped.ids.length)
 			})}
 			detail={m.series_page_ungrouped_detail()}
-			ondismiss={() => clearBandUrl(['ungrouped', 'name'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.ungrouped)}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/regroupSeasons" use:enhance={undoShow}>
@@ -1603,7 +1604,7 @@
 		<Band
 			title={m.series_page_season_out({ season: String(takenOutSeason.from) })}
 			detail={m.series_page_season_out_detail({ season: String(takenOutSeason.from) })}
-			ondismiss={() => clearBandUrl(['out', 'from'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.out)}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/putSeasonBack" use:enhance={undoShow}>
@@ -1627,7 +1628,7 @@
 				count: appended.seasons.length,
 				n: num(appended.seasons.length)
 			})}
-			ondismiss={() => clearBandUrl(['created', 'append'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.appended)}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/undoAppend" use:enhance={undoShow}>
@@ -1641,7 +1642,7 @@
 		<Band
 			title={m.series_page_merged({ count: created, n: num(created) })}
 			detail={m.series_page_merged_detail()}
-			ondismiss={() => clearBandUrl(['created', 'merge'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.merged)}
 		>
 			{#snippet action()}
 				<form method="POST" action="?/ungroup" use:enhance={undoShow}>
@@ -1664,7 +1665,7 @@
 			detail={added
 				? m.series_page_at_end()
 				: m.series_page_ordered({ order: orderWord(createdOrder) })}
-			ondismiss={() => clearBandUrl(['created', 'added', 'order', 'unit'])}
+			ondismiss={() => clearBandUrl(SERIES_BANDS.grouped)}
 		>
 			{#snippet action()}
 				<form method="POST" action={added ? '?/undoAdd' : '?/ungroup'} use:enhance={replacing}>

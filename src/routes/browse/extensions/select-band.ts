@@ -1,11 +1,15 @@
 /**
  * What SELECT's band and the server that writes it must agree on, said once:
- * the band's URL parameters, the shape of its UNDO facts, and the id a package
- * or a source may have. The band (`SelectBand.svelte`) and the server
+ * the band's URL parameters and the shape of its UNDO facts (the id a package
+ * or a source may have is `$lib/browse/package-id`'s, which the icon route
+ * reads too). The band (`SelectBand.svelte`) and the server
  * (`select.server.ts`, `+page.server.ts`) both import it, so it imports nothing
  * from `$lib/server/` or any `*.server.ts`, not even a type: SvelteKit refuses
- * a server-only module that client code reaches, and only when it builds.
+ * a server-only module that client code reaches, in the dev server and the
+ * build; svelte-check and Vitest do not, so neither would catch one.
  */
+
+import { PACKAGE_ID } from '$lib/browse/package-id';
 
 /**
  * Every name a press's redirect writes into the band's address, and so every
@@ -35,14 +39,6 @@ export const BAND_PARAMS = [
 ] as const;
 
 export type BandParam = (typeof BAND_PARAMS)[number];
-
-/**
- * A package or a source id, as a form or a band's URL may carry one: an
- * extension's package or a Mihon source's numeric id, or an LNReader plugin's
- * `ln:<id>`. `|` and `,` are in neither, which is what the facts' encoding
- * rests on.
- */
-export const PACKAGE_ID = /^(ln:)?[A-Za-z0-9._-]{1,200}$/;
 
 /** One source's value before a press: what UNDO puts back. */
 export type BandFact = { sourceId: string; previous: boolean };

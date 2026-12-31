@@ -4,6 +4,7 @@
 	import { num } from '$lib/i18n/format';
 	import { m } from '$lib/paraglide/messages';
 	import type { ConcealBand } from './conceal.server';
+	import { CONCEAL_PARAMS } from './conceal-band';
 
 	/**
 	 * CONCEAL ITS SERIES' band (doc/BROWSE.md, "Conceal its
@@ -41,7 +42,7 @@
 <Band
 	title={m.browse_conceal_title({ count: band.hidden, n: num(band.hidden) })}
 	{detail}
-	ondismiss={() => clearBandUrl(['of', 'concealed'])}
+	ondismiss={() => clearBandUrl(CONCEAL_PARAMS)}
 >
 	{#snippet action()}
 		<form method="POST" action={undo} use:enhance>

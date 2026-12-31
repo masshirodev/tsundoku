@@ -17,9 +17,9 @@ vi.mock('$lib/server/db', () => ({
 	getDb: () => ({ prepare: () => ({ get: () => ({ url: `${repoBase}/plugins.min.json` }) }) })
 }));
 vi.mock('$lib/server/prefs', () => ({ isRevealed: () => true }));
-vi.mock('$lib/server/engine/browse', () => ({ browseSources: () => [] }));
+vi.mock('$lib/server/engine/browse', () => ({ browseSources: vi.fn(() => []) }));
 vi.mock('$lib/server/novels/plugins', () => ({
-	findNovelListing: () => ({ iconUrl, repoId: 1 }),
+	findNovelListing: vi.fn(() => ({ iconUrl, repoId: 1 })),
 	installedPlugins: () => []
 }));
 vi.mock('$lib/server/engine/extensions', () => ({
@@ -33,6 +33,9 @@ vi.mock('node:dns/promises', () => ({
 }));
 
 const { GET } = await import('../src/routes/api/browse/icon/[pkg]/+server');
+const { PACKAGE_ID } = await import('../src/lib/browse/package-id');
+const { browseSources } = await import('$lib/server/engine/browse');
+const { findNovelListing } = await import('$lib/server/novels/plugins');
 const get = (pkg: string) =>
 	GET({ params: { pkg }, cookies: {} } as unknown as Parameters<typeof GET>[0]);
 
@@ -138,5 +141,53 @@ describe('an extension’s icon', () => {
 		iconUrl = 'https://icons.example/huge.png';
 		await expect(get('a.huge')).rejects.toMatchObject({ status: 404 });
 		expect(pulled).toBeLessThanOrEqual(6 * 1024 * 1024);
+	});
+});
+
+describe('the id an icon is asked for', () => {
+	// The package-id rule is said once ($lib/browse/package-id) and read by
+	// EXTENSIONS SELECT and this route alike: the route looks up every id the
+	// rule takes and refuses every other before looking, so a rule made longer
+	// or given a prefix reaches the icons too. Ids on both sides of each bound.
+	const ids = [
+		'eu.kanade.tachiyomi.extension.en.sample',
+		'2499283573021220255',
+		'ln:sample.plugin',
+		'a',
+		'a'.repeat(200),
+		'a'.repeat(201),
+		'a'.repeat(300),
+		`ln:${'a'.repeat(200)}`,
+		`ln:${'a'.repeat(201)}`,
+		'ln:',
+		'LN:sample',
+		'mihon:sample',
+		'a:b',
+		'a b',
+		'a/b',
+		'..',
+		'a|b',
+		'a,b',
+		'é'
+	];
+
+	it('is looked up when the package-id rule takes it, and refused before any lookup otherwise', async () => {
+		const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+		vi.stubGlobal('fetch', fetch);
+		// No icon listed: a looked-up id ends in 404 too, after its lookup.
+		iconUrl = '';
+		const answered = [];
+		for (const pkg of ids) {
+			vi.mocked(browseSources).mockClear();
+			vi.mocked(findNovelListing).mockClear();
+			await expect(get(pkg), pkg).rejects.toMatchObject({ status: 404 });
+			const looked =
+				vi.mocked(browseSources).mock.calls.length + vi.mocked(findNovelListing).mock.calls.length;
+			answered.push({ pkg, taken: PACKAGE_ID.test(pkg), looked: looked > 0 });
+		}
+		expect(answered.filter((a) => a.looked !== a.taken)).toEqual([]);
+		// Both sides of the rule were asked.
+		expect(new Set(answered.map((a) => a.taken))).toEqual(new Set([true, false]));
+		expect(fetch).not.toHaveBeenCalled();
 	});
 });

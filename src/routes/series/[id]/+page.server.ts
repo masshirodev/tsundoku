@@ -2,6 +2,8 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { wantPictures } from '$lib/server/anime/pictures';
 import { undoOf } from './edit/posted-kind';
 import { seasonOfferPage, showSeasonLines } from './show-seasons.server';
+import { seriesBandQuery } from './series-bands';
+import { homeBandQuery } from '../../home-band';
 import {
 	automaticCover,
 	coversChanged,
@@ -478,8 +480,13 @@ function highlightsOf(seriesId: number, reveal: boolean) {
  * away, so every URL a move gave before it is the same.
  */
 function movedUrl(id: number, r: { added: number; kept: number; highlightsLost: number }): string {
-	const lost = r.highlightsLost ? `&lost=${r.highlightsLost}` : '';
-	return `/series/${id}?moved=1&added=${r.added}&kept=${r.kept}${lost}`;
+	const q = seriesBandQuery('moved', {
+		moved: 1,
+		added: r.added,
+		kept: r.kept,
+		lost: r.highlightsLost || undefined
+	});
+	return `/series/${id}?${q}`;
 }
 
 /** DELETE THEM TOO: the sheet's switch, posted as `highlights=1`. */
@@ -920,10 +927,10 @@ export const actions: Actions = {
 		}
 		const facts = { hidden: ids, out: [], whole: ids, works: 1 };
 		if (!isRevealed(cookies)) {
-			const gone = new URLSearchParams({
+			const gone = homeBandQuery({
 				band: 'hidden',
 				name: work.name,
-				n: String(ids.length),
+				n: ids.length,
 				facts: JSON.stringify(facts)
 			});
 			redirect(303, `/?${gone}`);
@@ -959,10 +966,10 @@ export const actions: Actions = {
 			// TAKE OUT is not HIDE ALL n: only this series is hidden, and the rest
 			// of the Work is still on the shelf it stands on (`taken-out` says so,
 			// and the band says when the Work ended too).
-			const gone = new URLSearchParams({
+			const gone = homeBandQuery({
 				band: 'taken-out',
 				name: work?.name ?? s.title,
-				n: '1',
+				n: 1,
 				facts: JSON.stringify(facts)
 			});
 			redirect(303, `/?${gone}`);
@@ -1328,10 +1335,7 @@ export const actions: Actions = {
 			if (e instanceof GroupingError) return fail(400, { groupMessage: e.message.toUpperCase() });
 			throw e;
 		}
-		const query = new URLSearchParams({
-			created: String(made.added.length),
-			append: String(made.at)
-		});
+		const query = seriesBandQuery('appended', { created: made.added.length, append: made.at });
 		redirect(303, `/series/${s.id}?${query}`);
 	},
 
@@ -1357,7 +1361,7 @@ export const actions: Actions = {
 		}
 		void refreshCovers({ ids: [out.seriesId], remote: false });
 		const show = out.seriesId === s.id ? seasons.find((x) => x.seriesId !== s.id)!.seriesId : s.id;
-		const query = new URLSearchParams({ out: String(out.seriesId), from: String(season) });
+		const query = seriesBandQuery('out', { out: out.seriesId, from: season });
 		redirect(303, `/series/${show}?${query}`);
 	},
 
@@ -1385,7 +1389,10 @@ export const actions: Actions = {
 		}
 		// The band's UNDO is the same swap; it lands with no band, or UNDO would offer UNDO.
 		if (form.get('undo') === '1') redirect(303, `/series/${s.id}`);
-		redirect(303, `/series/${s.id}?${new URLSearchParams({ renumbered: `${season}-${to}` })}`);
+		redirect(
+			303,
+			`/series/${s.id}?${seriesBandQuery('renumbered', { renumbered: `${season}-${to}` })}`
+		);
 	},
 
 	/**
@@ -1471,7 +1478,7 @@ export const actions: Actions = {
 				if (form.get('edit') === '1')
 					redirect(
 						303,
-						`/series/${made[0]}?${new URLSearchParams({ ungrouped: made.join(','), name })}`
+						`/series/${made[0]}?${seriesBandQuery('ungrouped', { ungrouped: made.join(','), name })}`
 					);
 			} else if (fromShow) {
 				redirect(303, `/series/${s.id}`);

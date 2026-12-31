@@ -1349,10 +1349,15 @@ after SELECT's ✕; an UNDO pressed then undoes and lands on EXTENSIONS as it wa
 left, out of SELECT (it carries `select=1` and the ticks only while
 selecting).
 
-**The band's names are said once.** Its URL parameters (`BAND_PARAMS`), the
-facts' shape (`encodeFacts`, `decodeFacts`, `FACTS_MAX`) and the id a package
-or source may have are in `select-band.ts`, beside the route, which imports
-nothing of the server's, so the band and the server both read it. `bandQuery`
+**The band's names are said once.** Its URL parameters (`BAND_PARAMS`) and the
+facts' shape (`encodeFacts`, `decodeFacts`, `FACTS_MAX`) are in
+`select-band.ts`, beside the route, which imports nothing of the server's, so
+the band and the server both read it. The id a package or source may have
+(`PACKAGE_ID`) is `src/lib/browse/package-id.ts`'s, plain as well, since the
+icon route (`/api/browse/icon/<package>`) takes the same ids and a route never
+imports another's files: SELECT, its presses and the icon route all read it
+(`tests/browse-icon-route.spec.ts` asks the icon route ids on both sides of
+each bound). `bandQuery`
 takes only those names: a new one goes into the list, or `yarn run check`
 refuses the press that writes it, and so ✕ clears every name a press wrote
 (`tests/extensions-select-db.spec.ts` reads the real presses' redirects
@@ -1652,7 +1657,9 @@ found outside reveal. That is the usual case for a source someone switched
 ADDED HIDDEN on for, not an edge. So ADD asks after it has run
 (`addedLanding`, `src/routes/browse/added.server.ts`): while the source is
 still found, the band is on its page, its place kept; once it is not, the band
-is on BROWSE (`/browse?added=hidden&…`, the same parameters), as CONCEAL's is,
+is on BROWSE (`/browse?added=hidden&…`, the same parameters, said once as
+`ADDED_PARAMS` in `src/routes/browse/added-band.ts`, which the band's ✕ reads:
+doc/BANDS.md, "A URL band's names are said once"), as CONCEAL's is,
 and names no source outside reveal, since hidden means not named: "ITS SOURCE
 ADDS ITS SERIES HIDDEN · … · THE SOURCE IS HIDDEN WITH IT · REVEAL SHOWS
 BOTH". Inside reveal the source is here, so the band names it and has no tail.
@@ -1769,8 +1776,9 @@ are found by those words and a locator matches by substring.
   hidden is mostly hidden, so its pages are not found: CONCEAL lands on
   BROWSE, whose band names no source ("12 FROM ITS SOURCE · … · THE SOURCE
   IS HIDDEN WITH THEM · REVEAL SHOWS BOTH"), and UNDO there brings both back.
-  The band is its URL (`?concealed=<id>.<mark>,…&of=<source>`), so a reload
-  says the same; it counts only what is still hidden of what it hid, and is
+  The band is its URL (`?concealed=<id>.<mark>,…&of=<source>`, said once as
+  `CONCEAL_PARAMS` in `src/routes/browse/conceal-band.ts`, which its ✕
+  reads), so a reload says the same; it counts only what is still hidden of what it hid, and is
   not drawn once nothing is.
 - **UNDO shows only what this press hid** (`undoConceal`,
   `src/routes/browse/conceal.server.ts`, over `undoHideWhole`). The band
@@ -1853,10 +1861,16 @@ are found by those words and a locator matches by substring.
   package (a plugin's own id included); the band and its UNDO putting a mixed
   selection back mixed; a ticked row removed elsewhere counted as not changed;
   HIDE leaving the list and UNDO bringing the row back; UPDATE narrowed to the
-  selection with BACK TO as its UNDO; and REMOVE's sheet, an OBSOLETE row
-  staying installed, and no UNDO. `tests/extensions-select-db.spec.ts` holds
+  selection with BACK TO as its UNDO; REMOVE's sheet, an OBSOLETE row
+  staying installed, and no UNDO; and the band's ✕ taking every parameter its
+  press wrote, from each band's own address and after a real press, while
+  SELECT and its ticks stay. `tests/extensions-select-db.spec.ts` holds
   the transaction, the facts, the language BROWSE does not list, a plugin's
-  one id, the refusal whole, and REMOVE's obsolete rule. The frame is
+  one id, the refusal whole, and REMOVE's obsolete rule; the real presses'
+  redirects read against `BAND_PARAMS` (every name they write is in it, and
+  every name in it is written by one), `bandQuery`'s keys typed by it; and the
+  facts' round trip, a malformed part dropped with its neighbours kept, and
+  no more than `FACTS_MAX` parts read. The frame is
   `tests/browse-extensions-select-frame.e2e.ts`, the tablet's selecting state.
   The browse world's seeded packages have no repository listing, so they are
   all NEEDS A HAND: the frame asserts the tab row, one section label and its

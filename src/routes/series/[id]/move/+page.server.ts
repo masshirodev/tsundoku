@@ -6,6 +6,7 @@ import { downloadsBackend } from '$lib/server/engine/run';
 import { parseSourceMangaId } from '$lib/server/engine/backend';
 import { pastedSourceId } from './paste.server';
 import { askOne, compared, movable, offsetOf, seasonScope } from './access.server';
+import { seriesBandQuery } from '../series-bands';
 import { applyMove, candidateOf, moveSources, MoveError, withLanguages } from '$lib/server/move';
 import { isDownloadsError } from '$lib/server/downloads';
 import { m } from '$lib/paraglide/messages';
@@ -126,7 +127,8 @@ export const actions: Actions = {
 				candidate.chapters,
 				{ offset: offset ?? 1, ...(scope ? { season: scope.season } : {}) }
 			);
-			redirect(303, `/series/${id}?moved=1&added=${result.added}&kept=${result.kept}`);
+			const q = seriesBandQuery('moved', { moved: 1, added: result.added, kept: result.kept });
+			redirect(303, `/series/${id}?${q}`);
 		} catch (e) {
 			if (e instanceof MoveError || isDownloadsError(e)) return fail(503, { message: e.message });
 			throw e;

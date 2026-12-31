@@ -75,7 +75,8 @@ import {
 	undoFlagPress,
 	undoRefusal
 } from './select.server';
-import { PACKAGE_ID, decodeFacts, encodeFacts } from './select-band';
+import { PACKAGE_ID } from '$lib/browse/package-id';
+import { decodeFacts, encodeFacts } from './select-band';
 
 /**
  * EXTENSIONS, BROWSE's back room (Index-Extensions: installed, remove,
