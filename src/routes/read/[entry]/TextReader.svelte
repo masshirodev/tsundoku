@@ -114,6 +114,7 @@
 		bookFraction,
 		fontOf,
 		frame,
+		leadingWords,
 		loadReadingFonts,
 		minutesLeft,
 		settingsLabel,
@@ -555,9 +556,9 @@
 
 	/**
 	 * The longest a chapter waits for its reading face before it is laid out
-	 * without it. The service worker keeps the faces (doc/OFFLINE.md), which
-	 * answered in 5 to 14 ms; a first visit fetching one over a slow network
-	 * draws at once in the fallback rather than wait, as before.
+	 * without it: a bound for a first visit fetching the face over a slow
+	 * network. The service worker keeps the faces (doc/OFFLINE.md), which
+	 * answered in 5 to 14 ms.
 	 */
 	const FACE_WAIT_MS = 500;
 
@@ -566,9 +567,10 @@
 	 * first meets in a layout arrives after it (`font-display: swap`), and all
 	 * the text set in it is laid out again: for one 1.75 MB paragraph in
 	 * Chromium, as long again as the first (doc/NOVELS.md, "Reading it"). Asked with the
-	 * chapter's first words, so a face split by script loads the part they
-	 * need. A face already here costs no wait; one that doesn't come in time
-	 * leaves the chapter to the fallback and the swap, as before.
+	 * chapter's leading words, past any block with none (an opening picture;
+	 * `leadingWords`), so a face split by script loads the parts they need. A
+	 * face already here costs no wait; one that doesn't come in time leaves
+	 * the chapter to the fallback and the swap, as before.
 	 */
 	async function faceReady(text: string) {
 		const fonts = typeof document === 'undefined' ? undefined : document.fonts;
@@ -666,7 +668,7 @@
 		// answers. Here because only the chapter knows how long it is;
 		// parseAt reads a URL and has no chapter to ask.
 		if (typeof at === 'object' && !ch.blocks[at.block]) at = 'start';
-		await faceReady(ch.blocks[0]?.textContent?.slice(0, 200) ?? '');
+		await faceReady(leadingWords(ch.blocks));
 		index = i;
 		atEnd = false;
 		chapter = ch;

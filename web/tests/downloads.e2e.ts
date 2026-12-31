@@ -698,11 +698,16 @@ test('a page turned to goes before the chapter being downloaded', async ({
 /** A novel chapter's words: about 1.75 MB of letters, so its book weighs MBs, not bytes. */
 const NOVEL_WORDS = 250_000;
 
-/** A novel plugin that answers from itself, so no site is needed: two novels of two chapters. */
+/**
+ * A novel plugin that answers from itself, so no site is needed: two novels of
+ * two chapters, each opening on a picture of its own (a 1x1 PNG as a `data:`
+ * address, which the book keeps with nothing fetched) before its words.
+ */
 const NOVELS = `
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 var novels = { "/comet": "Paper Comet", "/lamp": "Night Lamp" };
+var picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 exports.default = {
 	id: "shelf", name: "Shelf Novels", site: "https://shelf.example/", version: "1.0.0",
 	popularNovels: async function (page) {
@@ -727,7 +732,7 @@ exports.default = {
 			}
 			words.push(word);
 		}
-		return "<p>The lamp went out. (" + path + ")</p><p>" + words.join(" ") + "</p>";
+		return '<p><img src="' + picture + '"/></p><p>The lamp went out. (' + path + ")</p><p>" + words.join(" ") + "</p>";
 	}
 };`;
 
@@ -806,7 +811,9 @@ type Opening = { faceIn?: boolean; topWrites: boolean[] };
  * (otherwise the face arrives after the first layout and the whole chapter is
  * laid out again), and, for each write of the page's scroll, whether the text
  * was in already (a write after it lays the new text out before `measure` lays
- * it out again).
+ * it out again). The chapter opens on a picture, a block with no words, so the
+ * face must have been asked with the words after it. The text is in once the
+ * blocks' words start with the chapter's first line: the picture adds none.
  */
 async function watchOpening(page: Page) {
 	await page.evaluate(() => {
@@ -902,11 +909,19 @@ test('a novel’s chapter downloads into its book and reads with the network off
 			type: 'click to text',
 			description: `${ms} ms in ${browserName}, most of it the one layout of the chapter's columns`
 		});
-		// Why it is one: the reading face was in before the chapter's text, and
-		// the page went back to its top before the text was in, not after.
+		// The chapter opens on its picture, from the book: a block with no words,
+		// drawn. Without it the case would read a chapter that opens on text.
+		const first = page.locator('.text-reader .blocks > :first-child');
+		await expect(first).toHaveText('');
+		await expect
+			.poll(() => first.locator('img').evaluate((i) => (i as HTMLImageElement).naturalWidth))
+			.toBeGreaterThan(0);
+		// Why it is one: the reading face was in before the chapter's text, asked
+		// with the words after the picture, and the page's scroll was written
+		// once, before the text was in, and never after it.
 		const seen = await opening(page);
 		expect(seen.faceIn).toBe(true);
-		expect(seen.topWrites[0]).toBe(false);
+		expect(seen.topWrites).toEqual([false]);
 		// Nothing was asked of the plugin's repository to read it.
 		expect(repo.asked.slice(asked)).toEqual([]);
 		await context.setOffline(false);
