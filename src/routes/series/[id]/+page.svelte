@@ -493,10 +493,16 @@
 	 * The bulk bar's drawn height, published on `.series` as `--bulk-h` for the
 	 * room it keeps under the list: a line under the cells (`.noted`) or a
 	 * second row of them (`.wrap`) is `height: auto`, which CSS can't add up.
-	 * On `.series`, the bar's ancestor, so it goes with the screen and SELECT,
-	 * never on the root. 0 before the bar is measured: the room is then 76px.
+	 * Its border box, as the browser laid it out, to the fraction (a KEEP line
+	 * makes the bar 119.39px): `offsetHeight` rounds to a whole pixel, which
+	 * left the room short of the bar, and the room must hold the bar's top
+	 * rule and its safe-area padding too. SaveBand reads the stack's height
+	 * as exactly. On `.series`, the bar's ancestor, so it goes with the screen
+	 * and SELECT, never on the root. 0 before the bar is measured: the room is
+	 * then 76px.
 	 */
-	let bulkH = $state(0);
+	let bulkBox = $state<ResizeObserverSize[]>();
+	const bulkH = $derived(bulkBox?.[0]?.blockSize ?? 0);
 	/**
 	 * Whether the details column is drawn beside the list. Only then are the two
 	 * focus sections (doc/FOCUS.md, "Sections"): a lone list has nothing to be
@@ -1843,7 +1849,7 @@
 			class="bulk"
 			class:wrap={(keepsIt && !!dlStates) || !!removable?.size}
 			class:noted={(noCache && !keepOn) || (keepOn && !!keepLine)}
-			bind:offsetHeight={bulkH}
+			bind:borderBoxSize={bulkBox}
 		>
 			{#each [...selected] as id (id)}<input type="hidden" name="entry" value={id} />{/each}
 			{#if keepsIt && dlStates}
@@ -2297,7 +2303,9 @@
 	}
 	/* The bulk bar's room, as tall as the bar really is (a line under its
 	   cells or a second row of them makes it taller than 76px), and a failed
-	   save's stack under it (doc/WAITING.md). */
+	   save's stack under it (doc/WAITING.md). Below 1024px the list is in the
+	   page's flow, so the room ends the page; from 1024px it is the list
+	   column's own (below). */
 	.series.selecting {
 		padding-bottom: calc(var(--bulk-h, 76px) + var(--save-band-h, 0px));
 	}
@@ -2474,6 +2482,17 @@
 			flex: 1;
 			overflow-y: auto;
 			--rail-h: calc(100dvh - var(--header-h) - var(--banner-h, 0px) - var(--bands-h, 0px) - 52px);
+		}
+		/* The list scrolls inside its column here, and the body is the window's
+		   height, so the bar's room goes at the column's own foot: on the page
+		   it made the window scroll too, the last row stayed under the bar at
+		   the column's end until it did, and then the top bar covered the
+		   column's top by as much. One scroll, the column's, reaches the end. */
+		.series.selecting {
+			padding-bottom: 0;
+		}
+		.series.selecting .list-col {
+			padding-bottom: calc(var(--bulk-h, 76px) + var(--save-band-h, 0px));
 		}
 	}
 

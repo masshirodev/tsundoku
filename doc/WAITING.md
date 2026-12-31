@@ -360,18 +360,31 @@ Readers:
 - The series screen (`src/routes/series/[id]/+page.svelte`): its bulk bar's
   `bottom`, and the room it keeps under the list while selecting, which is the
   bar's measured height plus the stack. The bar is 76px, but its KEEP line in
-  the phone app (`.noted`) or, under 600px, its second row of cells (`.wrap`,
-  with DOWNLOAD or REMOVE FILE) makes it taller and `height: auto`, so the
-  screen measures it (`bind:offsetHeight`) and publishes it as `--bulk-h` on
+  the phone app (`.noted`, 119.39px) or, under 600px, its second row of cells
+  (`.wrap`, with DOWNLOAD or REMOVE FILE) makes it taller and `height: auto`,
+  so the screen measures its border box to the fraction
+  (`bind:borderBoxSize`'s `blockSize`: its top rule and safe-area padding
+  included, where `offsetHeight` would round the KEEP line's bar down to
+  119px and leave the room short of it) and publishes it as `--bulk-h` on
   `.series`, the bar's ancestor, never on the root; until it is measured the
-  room is 76px. While nothing is selected, the list column (`.list-col`, which
+  room is 76px. Below 1024px the room is `.series`' own, in the page's flow,
+  so it ends the page. From 1024px the list scrolls inside its column, which
+  is the frame's only one while selecting (the details column is not drawn),
+  and the body is the window's height, so the room is the column's own
+  (`.series.selecting .list-col`) and the page keeps none: the window never
+  scrolls, and the column's end alone brings the last row onto the bar. On
+  the page it had made the window scroll too, left the last row under the
+  bar at the column's end, and then slid the column's top under the sticky
+  top bar by the room. A TV (960px) reads neither 1024px rule and keeps the
+  room on `.series`. While nothing is selected, the list column (`.list-col`, which
   holds every list the screen draws: the PAGES grid with an extra's link
   under it, the books, the chapters, the episodes) keeps a room of the
   stack's height at its foot, so its last row and an extra's link are pressed
   above the stack: below 1024px the column is in the page's flow and the room
   lengthens the page, and from 1024px, where the column scrolls on its own (the
   book view's lone column included), it is the column's own scroll. Not while
-  selecting, whose room on `.series` counts the stack already, and not on a
+  selecting, whose room (`.series`', or the column's from 1024px) counts the
+  stack already, and not on a
   TV, whose two columns leave the band over the list's last rows by design
   (doc/FOCUS.md, "Sections": ↓ reaches it from a row it covers).
 - `PageMenu.svelte`, the PAGES grid's page menu on the series screen: its
@@ -471,7 +484,12 @@ pressed while it is open) and `/highlights`' open item, EXPORT and SAVE
 CLIP's sheet (on a desktop also on a short list, with one band and two, and
 after PUT BACK with no scroll; `tests/panel-fit.spec.ts` holds panelFit's
 arithmetic; and SELECT's bar with its KEEP line, through a stand-in for the
-phone app's keeper, on a tablet and a phone, with the band and without), and
+phone app's keeper, on a tablet and a phone, with the band and without; each
+room read where the browser resolved it equals the bar's border box and the
+stack within a hundredth of a pixel; and on a desktop, at 1440×900, the room
+at the list column's foot, with the band and without: the page does not
+scroll, the column's end puts its last row on or above the bar and a press
+ticks it, and the column's top stays clear of the top bar), and
 `tests/browse-save-band.e2e.ts` for BROWSE's bars and rooms, with the band
 carried in from the library, and for the series screen's two-row bar on a
 phone (DOWNLOAD among its cells, from the world's own source).

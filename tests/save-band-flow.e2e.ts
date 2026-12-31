@@ -384,6 +384,33 @@ async function hitsItself(el: Locator) {
 	expect(hit, 'a press on its middle reaches it').toBe(true);
 }
 
+/**
+ * The room the series screen keeps for SELECT's bar, as the browser resolved
+ * it on `roomOf` (`.series.selecting` below 1024px, the list column from
+ * 1024px), is the bar's border box and the stack under it, exactly. Layout
+ * runs in 1/64 px, so a room laid from the bar's own fractional height
+ * matches it to far within a hundredth, while one laid from a rounded
+ * `offsetHeight` is short by the fraction, and one counting the stack twice
+ * is long by a band. Polled: the bar's height is read by an observer, a
+ * frame after the bar changes (a KEEP line drawn under its cells).
+ */
+async function roomIsBarAndStack(page: Page, roomOf: Locator, bar: Locator) {
+	await expect
+		.poll(
+			async () => {
+				const room = await roomOf.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
+				const tall = await bar.evaluate((n) => n.getBoundingClientRect().height);
+				const stack = await page.evaluate(
+					(sel) => document.querySelector(sel)?.getBoundingClientRect().height ?? 0,
+					STACK
+				);
+				return Math.abs(room - (tall + stack));
+			},
+			{ message: 'the room is the bar’s border box and the stack' }
+		)
+		.toBeLessThanOrEqual(0.01);
+}
+
 function seriesCases() {
 	test('the series screen’s bulk bar sits on the band, and its last cell is pressed', async ({
 		page
@@ -417,12 +444,8 @@ function seriesCases() {
 		await rows.first().click();
 		const bar = page.locator('form.bulk');
 		await expect(bar).toBeVisible();
-		// The room, as the browser resolved it, holds the bar and the stack under it.
-		const room = await page
-			.locator('.series.selecting')
-			.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
-		const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
-		expect(room).toBeGreaterThanOrEqual(under - 1);
+		// The room, as the browser resolved it, is the bar and the stack under it.
+		await roomIsBarAndStack(page, page.locator('.series.selecting'), bar);
 		await scrollToEnd(page);
 		const lastRow = rows.last();
 		await expect(lastRow).toBeInViewport();
@@ -483,7 +506,86 @@ test.describe('the series screen', () => {
 		test.use({ viewport: { width: 412, height: 915 } });
 		seriesCases();
 	});
+
+	test.describe('on a desktop', () => {
+		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
+
+		test('SELECT’s room is at the list column’s own foot: the page never scrolls, and the column’s end clears the bar, band or not', async ({
+			page
+		}) => {
+			await openSeries(page, 'Return of the Mount Hua Sect');
+			await raiseRating(page);
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			const rows = page.locator('.entry .entry-btn');
+			await rows.first().click();
+			const bar = page.locator('form.bulk');
+			await expect(bar).toBeVisible();
+			const col = page.locator('.series.selecting .list-col');
+			// While selecting the details column is not drawn: the list is the
+			// frame's only column, and it scrolls inside itself.
+			await expect(page.locator('.panel-col')).toHaveCount(0);
+			await sitsOnStack(page, bar);
+			const last = await columnEndClearsBar(page, col, rows, bar);
+			await last.click({ timeout: 5_000 });
+			await expect(last).toHaveAttribute('aria-pressed', 'true');
+			// Without the band the room is the bar's alone, and the same holds.
+			await lowerBand(page);
+			const again = await columnEndClearsBar(page, col, rows, bar);
+			await again.click({ timeout: 5_000 });
+			await expect(again).toHaveAttribute('aria-pressed', 'false');
+		});
+	});
 });
+
+/**
+ * From 1024px, with the list scrolling in its own column: the room is the
+ * column's (and none is the page's, so the window never scrolls), and once
+ * the column is scrolled to its end its last row ends on or above the bar,
+ * while its top is still clear of the sticky top bar. At the base the room
+ * was the page's: the window ran past by the room, the column's end left the
+ * last row under the bar, and the window's end slid the column's top under
+ * the top bar by as much.
+ */
+async function columnEndClearsBar(page: Page, col: Locator, rows: Locator, bar: Locator) {
+	await roomIsBarAndStack(page, col, bar);
+	expect(
+		await page.locator('.series.selecting').evaluate((n) => getComputedStyle(n).paddingBottom),
+		'the page keeps no room of its own'
+	).toBe('0px');
+	await page.waitForLoadState('networkidle');
+	await animationsDone(page);
+	await expect
+		.poll(() =>
+			col.evaluate((n) => {
+				n.scrollTop = n.scrollHeight;
+				return n.scrollHeight - (n.scrollTop + n.clientHeight);
+			})
+		)
+		.toBeLessThanOrEqual(1);
+	// The window has nothing to scroll: one scroll, the column's, is the end.
+	expect(
+		await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+		'the page runs no further than the window'
+	).toBe(0);
+	expect(await page.evaluate(() => scrollY)).toBe(0);
+	const lastRow = rows.last();
+	await expect(lastRow).toBeInViewport();
+	const row = (await lastRow.boundingBox())!;
+	const barBox = (await bar.boundingBox())!;
+	expect(row.y + row.height, 'the last row ends on or above the bar').toBeLessThanOrEqual(
+		barBox.y + 1
+	);
+	await hitsItself(lastRow);
+	// A wheel past the column's end chains to the window: with nothing to
+	// scroll there, the column's top stays where it was.
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	const top = (await page.locator('.series.selecting > header.bar').boundingBox())!;
+	const colBox = (await col.boundingBox())!;
+	expect(colBox.y, 'the column starts under the top bar, not behind it').toBeGreaterThanOrEqual(
+		top.y + top.height - 1
+	);
+	return lastRow;
+}
 
 /**
  * The phone app's keeper (phone-app-keep's `keeper`, copied), answering that
@@ -518,17 +620,16 @@ async function keeper(page: Page, list: Record<string, unknown>[] = []) {
 }
 
 /**
- * The room under the list, as the browser resolved it, holds the bar and
+ * The room under the list, as the browser resolved it, is the bar and
  * whatever stack is under it, and at the scroll's end the last row ends
- * above the bar.
+ * above the bar. That last read keeps a pixel: the page's scroll stops at a
+ * whole `scrollHeight`, so with a bar of fractional height (119.39px with
+ * its KEEP line) the scroll's end leaves the last row under the bar's top by
+ * the fraction, 0.39px, however exact the room is. The room's own read is
+ * exact.
  */
 async function roomHoldsBar(page: Page, rows: Locator, bar: Locator) {
-	const room = await page
-		.locator('.series.selecting')
-		.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
-	const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
-	// Soft, so a short room also shows what it does: the last row under the bar.
-	expect.soft(room, 'the room holds the bar and the stack').toBeGreaterThanOrEqual(under - 1);
+	await roomIsBarAndStack(page, page.locator('.series.selecting'), bar);
 	await scrollToEnd(page);
 	const lastRow = rows.last();
 	await expect(lastRow).toBeInViewport();
