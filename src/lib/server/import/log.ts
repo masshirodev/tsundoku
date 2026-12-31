@@ -184,7 +184,7 @@ function visibleRated(row: ImportRow, db: Database.Database): number {
 /**
  * The stored shelf names a visible series this import created is on now.
  * Only created series vouch for a name, since `outcome.shelves` was only
- * ever filled from them (backup.ts, `written`): a visible series merged into
+ * ever filled from them (backup.ts, `committed`): a visible series merged into
  * and put by hand on a shelf of the same name must not name a shelf a hidden
  * created series brought. Matched as `ensureShelf` finds a shelf, by
  * `c.name = ?`, so with the column's own `COLLATE NOCASE`: the file's

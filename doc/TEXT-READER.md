@@ -37,8 +37,11 @@ IS NOT ON THE TABLET, with RETRY.
 
 **A chapter is laid out once** (`openChapter`). Its reading face is loaded
 before the chapter goes in (`faceReady`, half a second at most; the service
-worker keeps the faces), and the page goes back to its top before the text is
-in. A face first met in the layout arrives after it and lays the whole chapter
+worker keeps the faces), asked with up to 200 characters of the chapter's
+leading words (`leadingWords`, `src/lib/reader/text.ts`): past an opening
+picture, a rule or an empty paragraph, and across blocks, so a heading in one
+script before a paragraph in another loads both parts of the face. The page
+goes back to its top before the text is in. A face first met in the layout arrives after it and lays the whole chapter
 out again, and a reset after the text lays it out before `measure` does: for a
 long chapter in Chromium, those were most of the wait
 ([`NOVELS.md`](NOVELS.md), "Reading it").

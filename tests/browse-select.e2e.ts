@@ -22,11 +22,14 @@ import { revealOn } from './helpers/reveal';
  * press, and a hidden ADD's band kept as the list pages on. In the `browse`
  * project, on a world of its own
  * (tests/helpers/select-world.ts), since a press adds series and queues
- * chapters.
+ * chapters. Each case starts from the seed: `afterEach` takes out the series
+ * presses added (their chapters and queue rows go with them) and the shelves
+ * cases made, and a case that turns ADDED HIDDEN or reveal on turns it off
+ * again. So any case runs alone, and the file is not serial: a red case ends
+ * its worker, and the next case starts on a fresh world of its own.
  */
 
 let world: SelectWorld;
-test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
 	world = await startSelectWorld('select');
 });
@@ -151,7 +154,9 @@ test.describe('on a tablet', () => {
 			.getByRole('link', { name: /Paper Moon/ })
 			.first()
 			.click();
-		await expect(page).toHaveURL(url(`/browse/${PAPER.id}`));
+		// The catalog's path: it asks for its next page by itself as its end
+		// nears, and writes `?pages=2` in place, at once on a tablet's height.
+		await expect(page).toHaveURL((u) => u.pathname === `/browse/${PAPER.id}`);
 		await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 		await tick(page, TITLES['/a/3']).click();
 		await page.getByRole('link', { name: 'LATEST' }).click();

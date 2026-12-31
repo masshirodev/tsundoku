@@ -45,6 +45,7 @@ import {
 	DEFAULT_SETTINGS,
 	TEXT_FONTS,
 	fontOf,
+	leadingWords,
 	settingsLabel as textSettingsLabel,
 	TEXT_DIRECTIONS,
 	parseTextDirection,
@@ -540,6 +541,66 @@ describe('the text reader’s fonts', () => {
 			'PAGED · SANS 20 · DARK',
 			'PAGED · DYSLEXIC 20 · DARK'
 		]);
+	});
+
+	describe('the leading words the reading face is asked with', () => {
+		/** A block as chapterBlocks makes one, for its text alone. */
+		const block = (text: string | null) => ({ textContent: text });
+
+		it('passes over an opening picture to the words after it', () => {
+			// A <figure> with its <img>: an element with no text.
+			expect(leadingWords([block(''), block('The lamp went out.')])).toBe('The lamp went out.');
+		});
+
+		it('fills its budget across short blocks, and stops there', () => {
+			expect(leadingWords([block('abcde'), block('fghij'), block('klmno')], 12)).toBe(
+				'abcdefghijkl'
+			);
+			// The default is 200, however long the first block.
+			expect(leadingWords([block('x'.repeat(1_750_000))])).toBe('x'.repeat(200));
+		});
+
+		it('reads no block past the budget', () => {
+			let read = 0;
+			const counted = (text: string) => ({
+				get textContent() {
+					read++;
+					return text;
+				}
+			});
+			const blocks = [counted('a'.repeat(150)), counted('b'.repeat(100)), counted('never')];
+			expect(leadingWords(blocks)).toBe('a'.repeat(150) + 'b'.repeat(50));
+			expect(read).toBe(2);
+		});
+
+		it('spends nothing on a block of spaces, a no-break space or an ideographic one', () => {
+			// The empty paragraphs light novels keep for room, and a rule (<hr>, no text).
+			const spaces = [
+				block(' '.repeat(300)),
+				block('\u00a0'),
+				block('\u3000\u3000'),
+				block('\n\t'),
+				block(null)
+			];
+			expect(leadingWords([...spaces, block('  Words, at last.  ')])).toBe('Words, at last.');
+		});
+
+		it('gives nothing to ask with when no block has words', () => {
+			expect(leadingWords([])).toBe('');
+			expect(leadingWords([block(''), block('   '), block(null)])).toBe('');
+		});
+
+		it('asks for both scripts when a Latin heading comes before a Japanese paragraph', () => {
+			const words = leadingWords([
+				block('Chapter One'),
+				block('\u591c\u306e\u706f\u308a\u304c\u6d88\u3048\u305f\u3002')
+			]);
+			// The faces are split by unicode-range, the Japanese one in ~120 chunks: the heading
+			// alone asked for none of them.
+			expect(words).toMatch(/^Chapter One/);
+			expect(words).toMatch(/\p{Script=Han}/u);
+			expect(words).toMatch(/\p{Script=Hiragana}/u);
+		});
 	});
 });
 

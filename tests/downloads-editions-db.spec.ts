@@ -2104,7 +2104,9 @@ describe('a screen listening to the queue', () => {
 			listen(true, () => {}, web);
 			on.edition = 'self';
 			const stop = listen(true, () => {}, self);
-			// Before Firefox ends the service worker the stream goes through: 30 s.
+			// Within 20 s, by the server itself: nothing tells it a screen closed, so a
+			// closed screen's listener would stay for the tab's life. Firefox no longer
+			// ends the stream at 30 s (doc/DOWNLOADS.md, "In a tab").
 			await vi.advanceTimersByTimeAsync(20_000);
 			expect(web).toHaveBeenCalledTimes(1);
 			await vi.advanceTimersByTimeAsync(3_600_000);

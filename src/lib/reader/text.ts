@@ -103,6 +103,30 @@ export function loadReadingFonts(): Promise<unknown> {
 	return readingFonts;
 }
 
+/**
+ * Up to [max] characters of a chapter's leading words, which the reader asks
+ * its reading face with before the chapter is laid out (TextReader's
+ * `faceReady`). Read across the leading blocks, past any with no words (an
+ * opening picture, a figure, a rule, a paragraph of spaces kept for room), so
+ * a chapter that opens on a picture still asks for the face its words need,
+ * and a heading in one script before a paragraph in another asks for both:
+ * the browser loads each part of a face split by script for the characters
+ * it is given. A block of spaces spends nothing, or it would use the budget
+ * up and leave nothing to ask with. Each block's text is read once, and none
+ * past the budget: a chapter can be one 1.75 MB paragraph, or 10,000 blocks.
+ * Joined with nothing between, since only which characters are there counts:
+ * a space would ask for a script the chapter may not have.
+ */
+export function leadingWords(blocks: readonly { textContent: string | null }[], max = 200): string {
+	let out = '';
+	for (const b of blocks) {
+		if (out.length >= max) break;
+		const words = (b.textContent ?? '').trimStart();
+		if (words) out += words.slice(0, max - out.length).trimEnd();
+	}
+	return out;
+}
+
 export const SIZE_MIN = 14;
 export const SIZE_MAX = 30;
 export const LINES = [1.4, 1.6, 1.8] as const;
