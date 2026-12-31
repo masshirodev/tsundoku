@@ -10,18 +10,27 @@
  * - `kavita`: 1.2 only, at `/api/opds/<key>`, the key in the address its only
  *   sign-in; PSE pages typed `image/jpeg` whatever they are.
  * - `calibre`: 1.2 at `/opds`, behind Basic, whole files only: a CBZ, a CBR,
- *   a book in both CBZ and PDF, and an EPUB (NOT READ YET there; Komga and
- *   Kavita stream it page by page, as they stream every book).
+ *   a book in both CBZ and PDF, a PDF, and an EPUB (NOT READ YET there; Komga
+ *   and Kavita stream it page by page, as they stream every book).
+ *
+ * The whole files are real (`wholeBytes`): a CBZ and a CBR (RAR 5, stored) of
+ * the book's own pages, and a PDF of three JPEG pages, the scan-shaped
+ * `tide-charts.pdf` of tests/fixtures/formats/. Only an EPUB, which nothing
+ * downloads, is a few bytes that are not one. Every file route answers
+ * `Range`, as Calibre-Web's does whatever the file, and each acquisition link
+ * says the length of the bytes it serves.
  *
  * Every request is recorded, with its headers, so a spec can say what a
  * server was sent (an Authorization header, through the fetcher too). A
  * server can be taken down (`setDown`), and one started with `hold` keeps
  * every ranged request unanswered until `release()`.
  */
+import { readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { samplePage } from '../../src/lib/server/pages/sample.ts';
 import { zip } from '../../src/lib/server/zip-write.ts';
+import { rar5, type Member } from '../fixtures/formats/rar.ts';
 
 export const OPDS_USER = 'reader';
 export const OPDS_PASSWORD = 'open-sesame';
@@ -30,11 +39,12 @@ export const KAVITA_KEY = 'kavitakey0123456789c0de';
 
 export type Flavour = 'komga' | 'kavita' | 'calibre';
 
+type FakeFormat = 'cbz' | 'cbr' | 'pdf' | 'epub';
 type FakeBook = {
 	id: string;
 	title: string;
 	pages: number;
-	formats: ('cbz' | 'cbr' | 'pdf' | 'epub')[];
+	formats: FakeFormat[];
 };
 type FakeSeries = { id: string; title: string; library: string; books: FakeBook[] };
 
@@ -90,14 +100,33 @@ export function pageBytes(book: string, n: number): Buffer {
 	return b;
 }
 
+/** A book's pages as an archive's members: PNGs, `001.png` on. */
+const membersOf = (book: FakeBook) =>
+	Array.from({ length: book.pages }, (_, i) => ({
+		name: `${String(i + 1).padStart(3, '0')}.png`,
+		data: pageBytes(book.id, i)
+	}));
+
 /** A book's CBZ: its pages as PNGs, `001.png` on. */
 export function cbzBytes(book: FakeBook): Buffer {
-	return zip(
-		Array.from({ length: book.pages }, (_, i) => ({
-			name: `${String(i + 1).padStart(3, '0')}.png`,
-			data: pageBytes(book.id, i)
-		}))
-	);
+	return zip(membersOf(book));
+}
+
+let pdf: Buffer | undefined;
+/**
+ * A book's file in one of its formats, as the file route serves it: the CBZ;
+ * a CBR of the same pages (a RAR 5 of stored members, which bsdtar and the
+ * decoder both read); for a PDF, `tide-charts.pdf`, three pages that are one
+ * JPEG each, so a computer reads it too, whatever the book's own page count
+ * (the stream's, and Calibre-Web streams nothing). An EPUB is not one: nothing
+ * downloads it.
+ */
+export function wholeBytes(book: FakeBook, format: FakeFormat): Buffer {
+	if (format === 'cbz') return cbzBytes(book);
+	if (format === 'cbr') return rar5(membersOf(book).map((p): Member => [p.name, p.data]));
+	if (format === 'pdf')
+		return (pdf ??= readFileSync(new URL('../fixtures/formats/tide-charts.pdf', import.meta.url)));
+	return Buffer.from(`not really a ${format}`);
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -250,6 +279,25 @@ type Send = (
 const ATOM = 'application/atom+xml;profile=opds-catalog;charset=utf-8';
 const JSON2 = 'application/opds+json';
 
+/**
+ * A whole file, in pieces when a range is asked, as Calibre-Web's file route
+ * gives them whatever the file: a range asked is a range sent, one past the
+ * end is a 416, and none is the file at once.
+ */
+function sendWhole(send: Send, type: string, whole: Buffer, name: string, range?: string): void {
+	const r = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
+	if (r) {
+		const from = Number(r[1]);
+		if (from >= whole.length)
+			return send(416, 'text/plain', '', { 'content-range': `bytes */${whole.length}` });
+		const to = Math.min(Number(r[2]), whole.length - 1);
+		return send(206, type, whole.subarray(from, to + 1), {
+			'content-range': `bytes ${from}-${to}/${whole.length}`
+		});
+	}
+	return send(200, type, whole, { 'content-disposition': `attachment; filename="${name}"` });
+}
+
 function bookById(id: string): FakeBook | undefined {
 	return LIBRARY.flatMap((s) => s.books).find((b) => b.id === id);
 }
@@ -278,24 +326,8 @@ function handle(
 	if (m) {
 		const book = bookById(m[1]);
 		if (!book) return send(404, 'text/plain', 'no book');
-		if (m[2] === 'cbz') {
-			const whole = cbzBytes(book);
-			// Pieces, as Calibre-Web's file route gives them: a range asked is a range sent.
-			const r = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
-			if (r) {
-				const from = Number(r[1]);
-				if (from >= whole.length)
-					return send(416, 'text/plain', '', { 'content-range': `bytes */${whole.length}` });
-				const to = Math.min(Number(r[2]), whole.length - 1);
-				return send(206, TYPES.cbz, whole.subarray(from, to + 1), {
-					'content-range': `bytes ${from}-${to}/${whole.length}`
-				});
-			}
-			return send(200, TYPES.cbz, whole, {
-				'content-disposition': `attachment; filename="${book.id}.cbz"`
-			});
-		}
-		return send(200, TYPES[m[2] as 'cbr' | 'pdf' | 'epub'], Buffer.from(`not really a ${m[2]}`));
+		const format = m[2] as FakeFormat;
+		return sendWhole(send, TYPES[format], wholeBytes(book, format), `${book.id}.${format}`, range);
 	}
 	if (flavour === 'komga2') return komga2(path, url, send);
 	const self = url.pathname + url.search;
@@ -304,7 +336,7 @@ function handle(
 		const files = b.formats
 			.map(
 				(f) =>
-					`<link rel="http://opds-spec.org/acquisition" href="${prefix}/books/${b.id}/file/${f}" type="${TYPES[f]}" title="${f.toUpperCase()}" length="${f === 'cbz' ? cbzBytes(b).length : 1000}"/>`
+					`<link rel="http://opds-spec.org/acquisition" href="${prefix}/books/${b.id}/file/${f}" type="${TYPES[f]}" title="${f.toUpperCase()}" length="${f === 'epub' ? 1000 : wholeBytes(b, f).length}"/>`
 			)
 			.join('');
 		const pse = streams
