@@ -1,14 +1,17 @@
 import type Database from 'better-sqlite3';
+import { existsSync } from 'node:fs';
+import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { writeSeries } from '../import/write.ts';
 import { sourceSays } from '../series-edit.ts';
 import { libraryRoot } from '../import/index.ts';
+import { readEpub } from '../import/epub.ts';
 import { enqueue, queueRows } from '../engine/queue.ts';
 import { planNovel } from '../../import/novel-plan.ts';
 import { followQueue, parseNovelKey } from '../../library/downloads.ts';
 import { installedPlugins, type InstalledPlugin } from './plugins.ts';
 import { NovelSourceError, parseNovel } from './source.ts';
-import { writeBook } from './downloader.ts';
+import { bookFile, writeBook } from './downloader.ts';
 
 /**
  * FOLLOW for a novel (doc/NOVELS.md, "FOLLOW"), as for a manga
@@ -60,12 +63,53 @@ export function novelCheckedAt(seriesId: number, db: Database.Database = getDb()
 }
 
 /**
+ * Whether the series' own book names a chapter at a place its row no longer
+ * has, read from the book's manifest alone (not its chapters' documents). A
+ * chapter the book doesn't name is no difference: it is named at the book's
+ * next write. Null when there is no manifest to read: no file, or one that
+ * doesn't parse.
+ */
+async function bookAstray(
+	seriesId: number,
+	source: string,
+	db: Database.Database
+): Promise<boolean | null> {
+	// The path writeBook takes for the series' own book (nothing arrived).
+	const path = join(libraryRoot(), bookFile(db, seriesId, source));
+	if (!existsSync(path)) return null;
+	const { novel } = await readEpub(path);
+	if (!novel) return null;
+	const at = new Map(
+		(
+			db
+				.prepare(
+					`SELECT source_url, position FROM entries WHERE series_id = ? AND source_url != ''`
+				)
+				.all(seriesId) as { source_url: string; position: number }[]
+		).map((e) => [e.source_url, e.position])
+	);
+	// The book holds each row's position as written, a double through JSON: plain equality.
+	return novel.chapters.some((c) => at.has(c.path) && at.get(c.path) !== c.position);
+}
+
+/**
  * Asks a novel's plugin for its chapters, makes entries of the new ones and
  * queues what FOLLOW should. Returns how many arrived, and how many were
  * queued. Throws when the plugin can't answer: the check isn't recorded, so
  * the next step asks again. As for an anime, FOLLOW is not a condition:
  * REFRESH asks a novel the reader doesn't follow, and queues
  * nothing (`queue: false`).
+ *
+ * What it found is queued before the book is touched, so a book that can't
+ * be written keeps nothing from the queue: the new chapters are entries by
+ * then, and the next check would not find them new. The series' book is
+ * rewritten when this check moved a chapter, and a refused rewrite then
+ * throws, after the queueing. It is rewritten too when nothing moved but the
+ * book names a chapter at a place its row no longer has (an earlier rewrite
+ * was refused, and a rescan would apply the old places): that catch-up, if
+ * refused, fails nothing, and the next check tries it again, since the book
+ * is still out of step. That is asked of the book's manifest; with none to
+ * read, nothing moved rewrites nothing, as before.
  */
 export async function checkNovel(
 	seriesId: number,
@@ -125,30 +169,44 @@ export async function checkNovel(
 			ON CONFLICT (series_id) DO UPDATE SET checked_at = excluded.checked_at`
 		).run(seriesId, now);
 	})();
+	// What it found is queued first, so a book that can't be written holds
+	// nothing back: the chapters are entries now, and the next check would not
+	// find them new.
+	const found = { added: 0, queued: 0 };
+	if (fresh.length) {
+		const rows = db
+			.prepare(`SELECT id, source_url, read_at FROM entries WHERE series_id = ?`)
+			.all(seriesId) as { id: number; source_url: string; read_at: number | null }[];
+		const byUrl = new Map(rows.map((r) => [r.source_url, r]));
+		const arrived = fresh
+			.map((e) => byUrl.get(e.sourceUrl))
+			.filter((r) => r !== undefined)
+			.map((r) => ({ id: r.id, url: r.source_url, fetchedAt: now, downloaded: false }));
+		found.added = arrived.length;
+		if (opts.queue !== false && s.followed_at !== null) {
+			const read = new Set(rows.filter((r) => r.read_at !== null).map((r) => r.source_url));
+			const pick = followQueue(
+				arrived,
+				s.followed_at,
+				new Set(queueRows(db).map((r) => r.entryId)),
+				read
+			);
+			found.queued = enqueue(pick, now, db);
+		}
+	}
 	// The book names each chapter's place, and a rescan applies it: moved
 	// places go into the book too, or the next import would put them back.
 	const hasBook = db.prepare(`SELECT 1 FROM novel_series WHERE series_id = ?`).get(seriesId);
-	if (moved > 0 && hasBook)
-		await writeBook(seriesId, p, [], { db, library: libraryRoot(), now: () => now });
-	if (fresh.length === 0) return { added: 0, queued: 0 };
-
-	const rows = db
-		.prepare(`SELECT id, source_url, read_at FROM entries WHERE series_id = ?`)
-		.all(seriesId) as { id: number; source_url: string; read_at: number | null }[];
-	const byUrl = new Map(rows.map((r) => [r.source_url, r]));
-	const arrived = fresh
-		.map((e) => byUrl.get(e.sourceUrl))
-		.filter((r) => r !== undefined)
-		.map((r) => ({ id: r.id, url: r.source_url, fetchedAt: now, downloaded: false }));
-	if (opts.queue === false || s.followed_at === null) return { added: arrived.length, queued: 0 };
-	const read = new Set(rows.filter((r) => r.read_at !== null).map((r) => r.source_url));
-	const pick = followQueue(
-		arrived,
-		s.followed_at,
-		new Set(queueRows(db).map((r) => r.entryId)),
-		read
-	);
-	return { added: arrived.length, queued: enqueue(pick, now, db) };
+	const write = () => writeBook(seriesId, p, [], { db, library: libraryRoot(), now: () => now });
+	if (hasBook && moved > 0) await write();
+	else if (hasBook && (await bookAstray(seriesId, p.name, db)) === true)
+		try {
+			await write();
+		} catch {
+			// Still out of step, so the next check tries again: the plugin answered,
+			// and FOLLOW and REFRESH say what it added.
+		}
+	return found;
 }
 
 /**

@@ -240,8 +240,9 @@ function fitWebp(img: import('sharp').Sharp, width: number, height: number): imp
 }
 
 /**
- * The copy, as WebP at the page's own size, or scaled to fit WebP's 16383 px
- * limit when a side is past it. A spread is the two pages side
+ * The copy, as WebP at the page's own size, or drawn at the size that fits
+ * WebP's 16383 px limit when a side is past it, never drawn whole and scaled
+ * after (a browser's canvas may refuse the whole). A spread is the two pages side
  * by side as the reader draws them (R→L: the later page on the left), the
  * shorter scaled to the taller's height, so a double page stays one picture.
  */
@@ -251,9 +252,30 @@ export async function pageCopy(
 ): Promise<{ webp: Buffer; width: number; height: number }> {
 	const sharp = await sharpOf();
 	if (images.length === 1) {
-		// Upright first: the size that matters is the one after EXIF's turn.
-		const up = await sharp(images[0]).rotate().png().toBuffer({ resolveWithObject: true });
-		const { data, info } = await fitWebp(sharp(up.data), up.info.width, up.info.height)
+		// Upright first: the size that matters is the one after EXIF's turn, read
+		// without drawing the page (`autoOrient`: `width` and `height` are the
+		// stored size, swapped for an orientation of 5 to 8), as a spread's pages are.
+		const p = sharp(images[0]).rotate();
+		const { width, height } = (await p.metadata()).autoOrient;
+		const k = WEBP_MAX / Math.max(width, height);
+		if (k >= 1) {
+			const up = await p.png().toBuffer({ resolveWithObject: true });
+			const { data, info } = await fitWebp(sharp(up.data), up.info.width, up.info.height)
+				.webp({ quality: 90 })
+				.toBuffer({ resolveWithObject: true });
+			return { webp: data, width: info.width, height: info.height };
+		}
+		// Too large for WebP: drawn straight at its fitted size, as a spread's pages
+		// are, so no picture past the copy's size is made, which a browser's canvas
+		// may refuse. The long side is the limit and the short one rounded as
+		// sharp's `fit: 'inside'` rounds it; both are given, so no side is past
+		// the limit and the copy needs no fitting after.
+		const { data, info } = await p
+			.resize({
+				width: Math.max(1, Math.round(width * k)),
+				height: Math.max(1, Math.round(height * k)),
+				fit: 'fill'
+			})
 			.webp({ quality: 90 })
 			.toBuffer({ resolveWithObject: true });
 		return { webp: data, width: info.width, height: info.height };

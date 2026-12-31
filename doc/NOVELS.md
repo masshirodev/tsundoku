@@ -1001,7 +1001,22 @@ be asked ([`DOWNLOADS.md`](DOWNLOADS.md), "REFRESH").
   source inserts can move another, and FOLLOW moves it. The book names every
   chapter's place, and a rescan applies the book's, so when one moved, the
   book's manifest is written again with the new places
-  ([`IMPORT-EPUB.md`](IMPORT-EPUB.md), "tsundoku's own novels").
+  ([`IMPORT-EPUB.md`](IMPORT-EPUB.md), "tsundoku's own novels"). The rewrite
+  follows the book, not the move: a check that moves nothing still writes the
+  book again when its manifest names a chapter at a place the chapter's row no
+  longer has. So a rewrite refused for want of room, which leaves the rows at
+  their new places, the book at its old ones and the check recorded, is made
+  at the next check (six hours later, at REFRESH, or sooner with the next
+  chapter's own write), not only when a chapter moves again. A check queues
+  what it found before it touches the book, so a refused rewrite never keeps
+  a new chapter out of the queue. A catch-up rewrite (nothing moved this
+  time) that is refused again fails nothing: FOLLOW and REFRESH still say
+  what was added, and the next check tries again. A rewrite refused on a
+  check that did move a chapter is still that check's failure, after its
+  queueing. Only the book's
+  manifest is read for it, not its chapters' documents. A chapter the book
+  doesn't name yet is no difference: it is named at the book's next write. A
+  book with no manifest to read is written again only on a move, as before.
 
 Measured live through the real host on a 1,619-chapter and a 375-chapter
 novel, each with its newest two chapters taken out of the library: FOLLOW
@@ -1013,8 +1028,11 @@ tsundoku can tell.
 `tests/novel-download-db.spec.ts` ("following a novel": asked at once and every
 six hours, new chapters made entries and queued oldest first and never twice,
 a moved interlude written into the book and kept by a rescan, a failing plugin
-asked again, an unfollowed novel left alone) and the FOLLOW cell in
-`tests/browse-novels.e2e.ts`.
+asked again, an unfollowed novel left alone),
+`tests/novel-download-tab-db.spec.ts` ("FOLLOW rewriting a book that does not
+hold its rows’ places": a rewrite refused for room made at the next check, in a
+tab and on THIS PHONE, and a check that finds the book in step leaving it byte
+for byte) and the FOLLOW cell in `tests/browse-novels.e2e.ts`.
 
 ## Limits
 
