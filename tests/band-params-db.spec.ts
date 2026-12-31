@@ -19,7 +19,9 @@ const stand = vi.hoisted(() => ({
 	reveal: false,
 	/** The series screen's page, or null when the viewer cannot see the series. */
 	page: { id: 1, title: 'A series', entries: [{ id: 1 }, { id: 2 }] } as unknown,
-	claim: 'claim-1' as string | null
+	claim: 'claim-1' as string | null,
+	/** The catalogue refuses the sign-in's code (`signInFinish` throws). */
+	signInFails: false
 }));
 
 vi.mock('$lib/server/prefs', async (real) => ({
@@ -109,7 +111,10 @@ vi.mock('$lib/server/library-sources', async (real) => ({
 vi.mock('$lib/server/tracking', async (real) => ({
 	...(await real<typeof import('$lib/server/tracking')>()),
 	publicSignInStart: () => null,
-	configured: () => false
+	configured: () => false,
+	signInFinish: async () => {
+		if (stand.signInFails) throw new Error('the catalogue refused the code');
+	}
 }));
 
 const { sourceMangaId } = await import('$lib/server/engine/backend');
@@ -126,7 +131,8 @@ const { HOME_BAND_PARAMS } = await import('../src/routes/home-band');
 const { SERIES_BANDS } = await import('../src/routes/series/[id]/series-bands');
 const { ADDED_DISMISS, ADDED_PARAMS } = await import('../src/routes/browse/added-band');
 const { CONCEAL_PARAMS } = await import('../src/routes/browse/conceal-band');
-const { SIGNIN_PARAMS } = await import('../src/routes/settings/settings-band');
+const { SIGNIN_OUTCOMES, SIGNIN_PARAMS, signinOutcome, signinQuery } =
+	await import('../src/routes/settings/settings-band');
 
 const cookies = { get: () => undefined, set: () => {}, delete: () => {} };
 
@@ -174,6 +180,7 @@ beforeEach(() => {
 	stand.reveal = false;
 	stand.page = { id: 1, title: 'A series', entries: [{ id: 1 }, { id: 2 }] };
 	stand.claim = 'claim-1';
+	stand.signInFails = false;
 });
 
 describe('a URL band’s ✕ clears every name its writers write', () => {
@@ -290,17 +297,54 @@ describe('a URL band’s ✕ clears every name its writers write', () => {
 				} as unknown as Parameters<typeof publicReturn.load>[0])
 			)
 		);
-		for (const query of ['?error=access_denied', '']) {
-			read(
-				await landing(() =>
-					catalogue.GET({
-						params: { service: 'anilist' },
-						url: new URL(`http://localhost/settings/catalogues/anilist${query}`),
-						cookies
-					} as unknown as Parameters<typeof catalogue.GET>[0])
-				)
+		const signIn = (query: string) =>
+			landing(() =>
+				catalogue.GET({
+					params: { service: 'anilist' },
+					url: new URL(`http://localhost/settings/catalogues/anilist${query}`),
+					cookies
+				} as unknown as Parameters<typeof catalogue.GET>[0])
 			);
+		// Refused, and unconfigured (no code, so `configured` is asked: no app here).
+		for (const query of ['?error=access_denied', '']) read(await signIn(query));
+		// The catalogue's way back with a code: both of its ends, signed in and failed.
+		const ok = await signIn('?code=c&state=s');
+		expect(ok.searchParams.get('signin')).toBe('ok');
+		read(ok);
+		stand.signInFails = true;
+		const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const failed = await signIn('?code=c&state=s');
+			expect(failed.searchParams.get('signin')).toBe('failed');
+			read(failed);
+		} finally {
+			quiet.mockRestore();
 		}
 		expect([...written].sort()).toEqual([...SIGNIN_PARAMS].sort());
+	});
+
+	it('the tab’s way back says only an outcome the band knows, and failed for any other', () => {
+		// The tab's page narrows the action's answer through `signinOutcome`
+		// before its `goto` (a component's onMount cannot be called here): what
+		// the answer can be is the action's to say, and a stray value would
+		// otherwise ride into SETTINGS' address.
+		// The words SETTINGS' band draws (`signinBand`), failed being the rest.
+		expect([...SIGNIN_OUTCOMES].sort()).toEqual([
+			'failed',
+			'ok',
+			'refused',
+			'unconfigured',
+			'unsure'
+		]);
+		for (const outcome of SIGNIN_OUTCOMES) expect(signinOutcome(outcome)).toBe(outcome);
+		for (const stray of ['weird', '', 'OK', undefined, null, 1, { outcome: 'ok' }, ['ok']])
+			expect(signinOutcome(stray), JSON.stringify(stray)).toBe('failed');
+		for (const said of ['ok', 'weird', undefined]) {
+			const at = new URL(
+				`/settings?${signinQuery({ signin: signinOutcome(said), service: 'anilist' })}`,
+				'http://localhost'
+			);
+			expect(bandNames(at, SIGNIN_PARAMS).sort()).toEqual([...SIGNIN_PARAMS].sort());
+		}
 	});
 });

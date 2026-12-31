@@ -6,6 +6,7 @@
 	import { SERVICE_NAME } from '$lib/library/tracking';
 	import { m } from '$lib/paraglide/messages';
 	import { takenOver } from '$lib/web/takeover';
+	import { signinOutcome, signinQuery, type SigninOutcome } from '../../../settings-band';
 
 	/**
 	 * A sign-in with the build's public app, both ends (doc/TRACKING.md, "In the
@@ -29,7 +30,7 @@
 		const body = new FormData();
 		for (const k of ['state', 'access_token', 'expires_in', 'code', 'error'])
 			if (answer[k]) body.set(k, answer[k]);
-		let outcome = 'failed';
+		let outcome: SigninOutcome = 'failed';
 		try {
 			const res = await fetch(location.pathname, {
 				method: 'POST',
@@ -41,14 +42,13 @@
 			// have been kept, so the band must not say it failed.
 			if (result.type === 'failure' && takenOver(result.data)) outcome = 'unsure';
 			else if (result.type === 'success' || result.type === 'failure')
-				outcome = String(result.data?.outcome ?? 'failed');
+				outcome = signinOutcome(result.data?.outcome);
 		} catch {
 			// No answer from the server: the band says the sign-in failed.
 		}
+		const settings = `${resolve('/settings')}?${signinQuery({ signin: outcome, service: data.service })}`;
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve()d, with the band's query
-		await goto(`${resolve('/settings')}?signin=${outcome}&service=${data.service}`, {
-			replaceState: true
-		});
+		await goto(settings, { replaceState: true });
 	});
 </script>
 

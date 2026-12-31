@@ -2,6 +2,7 @@ import { error, redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { configured, signInFinish, signInStart } from '$lib/server/tracking';
 import { SERVICES, type Service } from '$lib/library/tracking';
+import { signinQuery, type SigninOutcome } from '../../settings-band';
 
 const COOKIE = 'tsundoku_oauth';
 
@@ -18,11 +19,12 @@ export const GET: RequestHandler = async ({ params, url, cookies }) => {
 	// The address the catalogue knows: the tailnet's, not 127.0.0.1 behind tailscale serve.
 	const origin = process.env.ORIGIN ?? url.origin;
 	const code = url.searchParams.get('code');
-	const back = (q: string) => redirect(303, `/settings?${q}`);
+	const back = (signin: SigninOutcome) =>
+		redirect(303, `/settings?${signinQuery({ signin, service })}`);
 
 	if (!code) {
-		if (url.searchParams.has('error')) back(`signin=refused&service=${service}`);
-		if (!configured(service)) back(`signin=unconfigured&service=${service}`);
+		if (url.searchParams.has('error')) back('refused');
+		if (!configured(service)) back('unconfigured');
 		const { url: to, keep } = signInStart(service, origin);
 		cookies.set(COOKIE, keep, {
 			path: '/settings/catalogues',
@@ -45,8 +47,8 @@ export const GET: RequestHandler = async ({ params, url, cookies }) => {
 		});
 	} catch (e) {
 		console.error(`tsundoku: signing in to ${service} failed:`, (e as Error).message);
-		back(`signin=failed&service=${service}`);
+		back('failed');
 	}
-	back(`signin=ok&service=${service}`);
+	back('ok');
 	return new Response(null);
 };

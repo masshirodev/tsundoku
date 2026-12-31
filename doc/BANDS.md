@@ -59,9 +59,12 @@ wrote before): a name a writer starts writing goes into the list, or
 takes `new`, its + NEW SHELF sheet open, which the band writes itself.
 `tests/band-params-db.spec.ts` calls every writer as SvelteKit does and reads
 each redirect against its band's list (between them, a band's writers write
-every name it holds). Two ways back still write the sign-in band by hand, the
-server's own sign-in route (`settings/catalogues/[service]/+server.ts`, read
-there too) and the tab's page (`return/+page.svelte`).
+every name it holds). The sign-in band's three ways back all build it through
+`signinQuery`: the server's own sign-in route
+(`settings/catalogues/[service]/+server.ts`), the public app's load and the
+tab's page (`return/+page.server.ts`, `return/+page.svelte`). The tab's page
+first narrows its action's answer with `signinOutcome`, which says `failed`
+for any word outside `SIGNIN_OUTCOMES`, as the band reads one.
 
 **A URL band's ✕ navigates, and SvelteKit resets `form` on navigation**, so it
 also clears any form-answer band on screen, and that band's UNDO goes with it
