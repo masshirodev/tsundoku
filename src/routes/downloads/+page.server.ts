@@ -176,12 +176,15 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
  * row's NO ROOM · WAITS FOR says it instead (doc/DOWNLOADS.md, "A full device
  * waits").
  *
- * On THIS PHONE a novel is this server's to download, into the browser's
- * storage, so it can wait for room the app knows nothing of. The app's own
- * reason wins; otherwise that wait is said as a tab says it, but only while the
- * app's queue stands still too (downloads-watch.ts' `roomSaid`, which tells why),
- * so NO ROOM LEFT never stands over the app's live download. downloads-watch.ts'
- * `besides` tells a screen when either moves.
+ * In a tab, and on THIS PHONE where a novel is this server's to download into
+ * the browser's storage and can wait for room the app knows nothing of, the
+ * want of room is said only while the queue stands still: no lane without a
+ * mark has a row queued, and no row is DOWNLOADING (downloads-watch.ts'
+ * `roomSaid`, which tells why), so NO ROOM LEFT never stands over a live
+ * download in either. A tab's network, or the app's network or PAUSE, holds
+ * the whole queue, and then the want of room is said whatever the rows say.
+ * The app's own reason wins over it. downloads-watch.ts' `besides` tells a
+ * screen when either moves.
  */
 function waits(
 	phone: ReturnType<typeof phoneQueue>

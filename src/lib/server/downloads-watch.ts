@@ -1,12 +1,11 @@
 import { configured, queue } from './downloads.ts';
 import { edition, hasDisk } from './edition.ts';
-import { queueOf, queueRows, waitsForRoom } from './engine/queue.ts';
+import { queueRows, waitsForRoom } from './engine/queue.ts';
 import { phoneQueue, syncPhone } from './engine/worker.ts';
 import { arrivedSince, seriesForKey } from './library-sources.ts';
 import { getDb } from './db.ts';
 import { visibleSeries } from './visibility.ts';
 import { queueView, type QueueItem, type QueueView } from '../library/downloads.ts';
-import { SOURCE_KINDS } from '../library/kinds.ts';
 
 /**
  * Watching the queue (doc/DOWNLOADS.md, "Live"): one look at the engine's
@@ -43,34 +42,59 @@ const STARTED = Date.now();
  * are told, each whatever the other is: on THIS PHONE a novel's want of room
  * is said beside an app's reason the band does not say (downloads/+page.server.ts,
  * `waits`), so the version moves when either does. What is told of the room is
- * whether it is said (`roomSaid`), not the mark: on THIS PHONE a hidden
- * series' chapter coming into the app's queue moves no count a viewer without
- * reveal is told, yet takes NO ROOM LEFT off the band, and its landing puts it
- * back. (Its copying moves neither: a chapter queued is already moving.)
+ * whether it is said (`roomSaid`), not the mark: in a tab the browser's network
+ * going says NO ROOM LEFT over a queue nothing in which changed, and on THIS
+ * PHONE a hidden series' chapter coming into the app's queue moves no count a
+ * viewer without reveal is told, yet takes NO ROOM LEFT off the band, and its
+ * landing puts it back. (Its copying moves neither: a chapter queued is already
+ * moving.) The app's answer is read only where the app is, as the page reads it.
  */
-const besides = (reveal: boolean): string =>
-	hasDisk(edition())
-		? ''
-		: `|${arrivedSince(STARTED, reveal)}|${phoneQueue()?.waiting ?? ''}|${roomSaid(phoneQueue()) ? 'full' : ''}`;
+const besides = (reveal: boolean): string => {
+	const on = edition();
+	if (hasDisk(on)) return '';
+	const phone = on === 'local' ? phoneQueue() : null;
+	return `|${arrivedSince(STARTED, reveal)}|${phone?.waiting ?? ''}|${roomSaid(phone) ? 'full' : ''}`;
+};
 
 /**
  * Whether the queue is said to wait for room (doc/DOWNLOADS.md, "DOWNLOADS
  * says so"), [phone] being the app's last answer on THIS PHONE, null in a tab.
- * In a tab, whenever a chapter is marked so. On THIS PHONE that chapter is a
- * novel, this server's to download into the browser's storage, and its mark
- * outlives the moment it was put on: only a novel that fits takes it off, and
- * the manga lane that clears it in a tab never runs there. So it is said only
- * while the app's queue stands still too: its network or its PAUSE holds it,
- * or no manga chapter moves, none downloading and none queued for anything but
- * room (novels/downloader.ts' `runPass` asks the same before it marks a novel).
- * Otherwise NO ROOM LEFT would stand over the app's live download and hide its
- * progress. The app's own reasons are the caller's to put first.
+ * Only while a row is marked so, and only while nothing moves: NO ROOM LEFT
+ * stands in place of the progress line, so over a live download it would hide
+ * it, and the band would come and go while the queue moves.
+ *
+ * What holds the whole queue says so at once: on THIS PHONE the app's network
+ * or its PAUSE, in a tab the browser's network, which every lane of a tab
+ * waits for (engine/worker.ts' `tabWaits`). Otherwise the queue moves while a
+ * row is DOWNLOADING, or is QUEUED in a lane that carries no mark. A lane is a
+ * row's kind: chapters, novels and episodes each wait for room on their own,
+ * and each holds whole while it waits. The chapters' and the episodes' lanes
+ * mark only the row they would start next (engine/lane.ts' `laneHasRoom`), and
+ * the novels' put theirs on after a pass where nothing went, or on a batch whose
+ * book was refused, and take every one off before any novel goes
+ * (novels/downloader.ts' `runPass` and `runBatch`), so a row behind a mark
+ * stands still however it is marked. A DOWNLOADING row
+ * moves even in a lane with a mark: a write refused mid-pass marks its own row
+ * while another chapter of the pass is still being written.
+ *
+ * On THIS PHONE the marked row is a novel, this server's to download into the
+ * browser's storage: the app's manga never carry the mark, and the episodes'
+ * lane does not run there. The app's own reasons are the caller's to put first.
  */
 export function roomSaid(phone: ReturnType<typeof phoneQueue>): boolean {
 	if (!waitsForRoom()) return false;
-	if (!phone || phone.waiting === 'offline' || phone.waiting === 'paused') return true;
-	return !queueOf(SOURCE_KINDS.mihon).some(
-		(r) => r.state === 'downloading' || (r.state === 'queued' && r.failure !== 'full')
+	if (
+		phone
+			? phone.waiting === 'offline' || phone.waiting === 'paused'
+			: globalThis.navigator?.onLine === false
+	)
+		return true;
+	const rows = queueRows();
+	const held = new Set(
+		rows.filter((r) => r.state === 'queued' && r.failure === 'full').map((r) => r.kind)
+	);
+	return !rows.some(
+		(r) => r.state === 'downloading' || (r.state === 'queued' && !held.has(r.kind))
 	);
 }
 
