@@ -46,7 +46,8 @@ import { pickedRecord, recordPickedScan, restoreRemembered } from './picked.ts';
  *    (`groupLoose`).
  *
  * A file none of them reads is NOT READ, named with why: an archive that
- * ends early, a PDF that doesn't open whole, either locked or too large, a
+ * ends early or whose file couldn't be read just now, a PDF that doesn't
+ * open whole, either locked or too large, a
  * comic left under `Mihon/` outside its downloads. Pictures and text outside a chapter are neither read
  * nor listed: they were never comics.
  */
@@ -85,7 +86,11 @@ type Progress = (p: { bytes: number; failed: boolean }) => void;
  * A page only a canvas draws (`pictures`) never stops a tab, which draws it.
  */
 const refusedWhy = (e: unknown, name: string, format: FileFormat | null): NotReadWhy => {
-	if (e instanceof ComicError && (e.why === 'locked' || e.why === 'large')) return e.why;
+	if (
+		e instanceof ComicError &&
+		(e.why === 'locked' || e.why === 'large' || e.why === 'unreadable')
+	)
+		return e.why;
 	// Only a computer refuses these, and a picked folder is read in a tab: a
 	// stored list, or a spec run in Node, names the format as before.
 	if (e instanceof ComicError && (e.why === 'pictures' || e.why === 'encrypted')) return 'pdf';

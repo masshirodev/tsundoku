@@ -301,6 +301,20 @@ kilobyte decides (`src/lib/server/archive/format.ts`).
   listed and its file is here. The scan counts it as failed and logs why, the
   pages it was known to have are kept, and opening it says why (`THIS CBR IS
 LOCKED WITH A PASSWORD…`); a picked folder names it as NOT READ.
+- **A CBR the decoder couldn't read from its file is not called damaged.** A
+  failure before the decode begins says nothing of the archive: the file's
+  open, its size, any of its 4 MB reads, or the decoder's own start (its
+  WebAssembly not compiling or not starting). In a tab that is THIS PHONE's
+  bridge for a file moved off the phone, a picked file changed since the
+  folder was read, a cloud range that failed, or the browser's. Opening it
+  says `THIS CBR COULDN’T BE READ JUST NOW: …` (that it may have moved or
+  changed, or that where it is kept isn't answering, and to try again or
+  RESCAN), and a picked folder names it
+  `COULDN’T BE READ JUST NOW · RESCAN TO TRY AGAIN`. One word covers the
+  four, since none of them is the archive's fault and each is mended by
+  trying again once its cause is gone. A decoder that would never
+  start is refused at once, never left waiting: the next comic is read as
+  usual.
 - **Its ComicInfo.xml is not read**, by either: `bsdtar` counts the pages from
   the headers alone, so the decoder leaves it too, and one file has one title
   on every edition.
@@ -311,8 +325,10 @@ the format has no count of its members to check against. A RAR 5 with a
 password stops at its first header in the decoder, and is said locked.
 
 Tests: `tests/rar.spec.ts` (`bsdtar`), `tests/archive.spec.ts` (the decoder: RAR 4
-and RAR 5, locked, cut short), `tests/comics-import-db.spec.ts` (the fallback,
-and both failing), `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts`
+and RAR 5, locked, cut short, a file whose open, size or read fails and a
+decoder that doesn't compile or start), `tests/comics-import-db.spec.ts` (the
+fallback, and both failing), `tests/folder-import-db.spec.ts` (one a read
+fails is named so, and read at the next RESCAN), and `web/tests/folder.e2e.ts`
 for a page that draws in a tab. Their archives are written by hand
 (`tests/fixtures/formats/rar.ts`), with stored members: nothing free makes a
 RAR, and compressed ones can't be made here.
@@ -368,7 +384,9 @@ read as a CBZ's is.
   header, which is at its end), one locked with a password (none is asked),
   one past a limit. The scan counts it as failed, opening it says why with the
   format's word (`THIS 7Z DOESN’T OPEN: …`), and a picked folder lists it as
-  NOT READ with that why.
+  NOT READ with that why. One whose file couldn't be read, or whose decoder
+  didn't start, is not damaged: it says `THIS 7Z COULDN’T BE READ JUST NOW…`,
+  as a CBR does ("A CBR", above).
 
 Tests: `tests/archive.spec.ts` (every method, the tar, hostile names, cut short,
 each limit, a stop mid-archive), `tests/comics-import-db.spec.ts`,

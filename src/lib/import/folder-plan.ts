@@ -49,12 +49,24 @@ export type FolderSeries = {
  *   that doesn't open whole, which is no archive.
  * - `locked`: an archive locked with a password; `large`: one past the
  *   limits of pages, bytes or time (src/lib/server/archive/cache.ts).
+ * - `unreadable`: an archive whose bytes couldn't be read just now (moved,
+ *   changed since the walk, a cloud range refused, a decoder that didn't
+ *   start), which says nothing of the archive: the next RESCAN tries again.
  * - `backup`: Mihon's backup, which IMPORT A BACKUP reads, not a scan.
  * - `outside`: a comic in a format read elsewhere, under `Mihon/` outside its
  *   downloads, where no importer of a folder looks.
  */
 export type NotReadWhy =
-	'cbr' | 'pdf' | 'cb7' | 'broken' | 'damaged' | 'locked' | 'large' | 'backup' | 'outside';
+	| 'cbr'
+	| 'pdf'
+	| 'cb7'
+	| 'broken'
+	| 'damaged'
+	| 'locked'
+	| 'large'
+	| 'unreadable'
+	| 'backup'
+	| 'outside';
 
 export type NotRead = { path: string; why: NotReadWhy };
 

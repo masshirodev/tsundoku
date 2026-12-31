@@ -25,9 +25,12 @@ import { makeLine } from '../../in-line.ts';
 /**
  * Why a comic can't be read, said to the reader as it is (pages/index.ts);
  * `pictures`: a PDF with a page a computer can't draw; `encrypted`: an
- * encrypted PDF a computer can't read, which asks no password.
+ * encrypted PDF a computer can't read, which asks no password; `unreadable`:
+ * a file whose bytes couldn't be read just now (its open, its reads, or the
+ * decoder's start failed), which says nothing of the archive itself.
  */
-export type Refusal = 'broken' | 'locked' | 'large' | 'tool' | 'pictures' | 'encrypted';
+export type Refusal =
+	'broken' | 'locked' | 'large' | 'tool' | 'pictures' | 'encrypted' | 'unreadable';
 
 export class ComicError extends Error {
 	readonly why: Refusal;
@@ -110,7 +113,8 @@ const PAGE_FILE = /^\d+\.[a-z0-9]+$/;
  * What unpacks one archive: its pages written into `dir` as `0`, `1`, … in
  * the archive's order, their names in the archive returned in that order, and
  * its ComicInfo.xml written as `comicinfo.xml` if it reads one. Any way it
- * fails is a `ComicError`.
+ * fails is a `ComicError`, whose `why` tells the archive's own refusals
+ * (damaged, locked, too large) from a file that couldn't be read just now.
  */
 export type Unpack = (path: string, dir: string) => Promise<string[]>;
 

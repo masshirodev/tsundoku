@@ -19,16 +19,26 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
  * every one opened, so a case can tell a reader has come and gone. And the
  * most bytes one read through a handle was asked for. And each file read
  * whole with `readFile`, by path: a whole archive read so sits in memory
- * beside the decoder's own copy.
+ * beside the decoder's own copy. And a failure the file's backing can give,
+ * on one path: its open, its handle's `stat`, or the `at`th read through a
+ * handle (from 1), each thrown as node:fs throws an I/O error.
  */
+type Failing = { path: string; on: 'open' | 'stat' | 'read'; at?: number; code?: string };
 const web = vi.hoisted(() => ({
 	noUtimes: false,
 	writeFiles: 0,
 	readFiles: new Map<string, number>(),
 	handles: 0,
 	opens: 0,
-	mostRead: 0
+	mostRead: 0,
+	failing: null as Failing | null
 }));
+const ioError = vi.hoisted(
+	() => (f: Failing) =>
+		Object.assign(new Error(`${f.code ?? 'EIO'}: i/o error, ${f.on} '${f.path}'`), {
+			code: f.code ?? 'EIO'
+		})
+);
 vi.mock('node:fs/promises', async (real) => {
 	const fs = await real<typeof import('node:fs/promises')>();
 	return {
@@ -47,15 +57,23 @@ vi.mock('node:fs/promises', async (real) => {
 			return fs.readFile(...a);
 		}) as typeof fs.readFile,
 		open: async (...a: Parameters<typeof fs.open>) => {
+			const failing = web.failing?.path === String(a[0]) ? web.failing : null;
+			if (failing?.on === 'open') throw ioError(failing);
 			const fh = await fs.open(...a);
 			web.handles++;
 			web.opens++;
 			const read = fh.read.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.read>;
+			let reads = 0;
 			fh.read = ((...r: unknown[]) => {
 				// (buffer, offset, length, position), as every reader here calls it.
 				if (typeof r[2] === 'number') web.mostRead = Math.max(web.mostRead, r[2]);
+				if (failing?.on === 'read' && ++reads === (failing.at ?? 1))
+					return Promise.reject(ioError(failing));
 				return read(...r);
 			}) as typeof fh.read;
+			const stat = fh.stat.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.stat>;
+			fh.stat = ((...r: unknown[]) =>
+				failing?.on === 'stat' ? Promise.reject(ioError(failing)) : stat(...r)) as typeof fh.stat;
 			const close = fh.close.bind(fh);
 			// Counted as closed once it is: what comes after the close in its
 			// caller runs before a check that follows a turn of the event loop.
@@ -203,6 +221,7 @@ describe('the decoder, in Node', async () => {
 	const { afterEach } = await import('vitest');
 	afterEach(() => {
 		Object.assign(LIMITS, limits);
+		web.failing = null;
 		vi.restoreAllMocks();
 	});
 
@@ -314,6 +333,63 @@ describe('the decoder, in Node', async () => {
 		expect(await said(comicPages(file(Buffer.from('7z\xbc\xaf no more'), 'x.cb7'), '7z'))).toBe(
 			'broken'
 		);
+	});
+
+	describe('a file its backing can’t read just now, which is not damage', () => {
+		// A page of 5 MiB, so the file takes two of the decoder's 4 MiB reads.
+		const big = () =>
+			file(
+				rar5([
+					['1.png', Buffer.alloc(5 * 1024 ** 2, 7)],
+					['2.png', latin('2.png')]
+				]),
+				`io${++n}.cbr`
+			);
+		const decode = (path: string) => unpacked(path, wasmUnpack('CBR', false));
+		const unread = async (path: string) => {
+			web.handles = 0;
+			const why = await said(decode(path));
+			return { why, left: left(), handles: web.handles };
+		};
+		const none = { why: 'unreadable', left: [], handles: 0 };
+
+		it('says a read that fails part-way, as a file moved or changed since the walk, can’t be read just now', async () => {
+			const path = big();
+			web.failing = { path, on: 'read', at: 2 };
+			expect(await unread(path)).toEqual(none);
+			// The first read, too: before any of it is in the decoder's memory.
+			web.failing = { path, on: 'read', at: 1 };
+			expect(await unread(path)).toEqual(none);
+			// The words are their own: not damage, not "still there".
+			web.failing = { path, on: 'read', at: 1, code: 'ENOENT' };
+			const e = await decode(path).catch((e: unknown) => e);
+			expect(e).toBeInstanceOf(ComicError);
+			expect((e as Error).message).not.toMatch(/DAMAGED|STILL THERE/);
+			web.failing = null;
+			expect((await decode(path)).files).toHaveLength(2);
+		});
+
+		it('says a file whose open or measure fails can’t be read just now', async () => {
+			const path = big();
+			web.failing = { path, on: 'open', code: 'ENOENT' };
+			expect(await unread(path)).toEqual(none);
+			web.failing = { path, on: 'stat' };
+			expect(await unread(path)).toEqual(none);
+		});
+
+		it('says a decoder that doesn’t start can’t read it just now, and starts again for the next', async () => {
+			const path = big();
+			vi.spyOn(WebAssembly, 'instantiate').mockRejectedValueOnce(new Error('out of memory'));
+			expect(await unread(path)).toEqual(none);
+			expect((await decode(path)).files).toHaveLength(2);
+		}, 10_000);
+
+		it('still says a cut one is damaged and a locked one locked, the decode’s own refusals', async () => {
+			expect(await said(decode(fixture('cut-short.cb7')))).toBe('broken');
+			expect(await said(decode(file(rar5([['1.png', latin('1')]], { locked: true }))))).toBe(
+				'locked'
+			);
+		});
 	});
 
 	describe('a RAR, as a tab reads it and a computer with no bsdtar', () => {
@@ -977,5 +1053,36 @@ describe('a PDF, by the picture rule', async () => {
 		expect(drawSize(200, 300)).toEqual({ w: 400, h: 600 });
 		expect(drawSize(10000, 5000)).toEqual({ w: SIDE_MAX, h: 8192 });
 		expect(drawSize(300, 20000)).toEqual({ w: 246, h: SIDE_MAX });
+	});
+});
+
+/**
+ * Last in the file: the decoder is compiled once a process and kept, so only
+ * a fresh module can meet a first compile, and `vi.resetModules` leaves every
+ * later `import()` of the archive modules a fresh copy (a ComicError of
+ * another class).
+ */
+describe('a decoder that doesn’t compile', () => {
+	it('can’t read the file just now, and compiles again for the next', async () => {
+		const { rar5 } = await import('./fixtures/formats/rar');
+		const path = file(rar5([['1.png', latin('1.png')]]), `io${++n}.cbr`);
+		const compile = vi
+			.spyOn(WebAssembly, 'compile')
+			.mockRejectedValueOnce(new Error('CompileError: refused'));
+		try {
+			vi.resetModules();
+			const fresh = await import('$lib/server/archive/libarchive');
+			const cache = await import('$lib/server/archive/cache');
+			const run = () => cache.unpacked(path, fresh.wasmUnpack('CBR', false));
+			const e = await run().catch((e: unknown) => e);
+			expect([e instanceof cache.ComicError, (e as { why?: string }).why]).toEqual([
+				true,
+				'unreadable'
+			]);
+			expect((await run()).files).toHaveLength(1);
+			expect(compile).toHaveBeenCalledTimes(2);
+		} finally {
+			compile.mockRestore();
+		}
 	});
 });

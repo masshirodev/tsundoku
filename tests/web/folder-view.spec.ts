@@ -135,6 +135,7 @@ describe('the scan’s end and NOT READ', () => {
 			damaged: true,
 			locked: true,
 			large: true,
+			unreadable: true,
 			backup: true,
 			outside: true
 		};
@@ -147,6 +148,8 @@ describe('the scan’s end and NOT READ', () => {
 		expect(whyLine('pdf')).toBe('PDF · READ FROM THE NEXT RESCAN');
 		// A PDF is no archive: one that doesn't open says so in its own words.
 		expect(whyLine('damaged')).toBe('THE PDF DOESN’T OPEN WHOLE · COPY IT AGAIN');
+		// A file that couldn't be read just now is not called damaged: a RESCAN tries again.
+		expect(whyLine('unreadable')).toBe('COULDN’T BE READ JUST NOW · RESCAN TO TRY AGAIN');
 	});
 
 	it('SETTINGS’ FOLDER row says how this browser reads it', () => {

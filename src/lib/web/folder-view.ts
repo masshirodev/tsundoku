@@ -146,6 +146,7 @@ export function whyLine(why: NotReadWhy): string {
 		damaged: m.folder_why_damaged,
 		locked: m.folder_why_locked,
 		large: m.folder_why_large,
+		unreadable: m.folder_why_unreadable,
 		backup: m.folder_why_backup,
 		outside: m.folder_why_outside
 	}[why]();

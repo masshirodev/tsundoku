@@ -8,8 +8,38 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
+
+/**
+ * A read the file's backing fails, as a tab's mounts fail one (EIO for a
+ * file changed since the walk or a cloud range refused): the `read`th read
+ * through any handle on `path`, counted across handles, so the format's
+ * sniff (the first) can be passed over.
+ */
+const io = vi.hoisted(() => ({
+	failing: null as { path: string; read: number } | null,
+	reads: 0
+}));
+vi.mock('node:fs/promises', async (real) => {
+	const fs = await real<typeof import('node:fs/promises')>();
+	return {
+		...fs,
+		open: async (...a: Parameters<typeof fs.open>) => {
+			const fh = await fs.open(...a);
+			const failing = io.failing?.path === String(a[0]) ? io.failing : null;
+			if (!failing) return fh;
+			const read = fh.read.bind(fh) as (...r: unknown[]) => ReturnType<typeof fh.read>;
+			fh.read = ((...r: unknown[]) =>
+				++io.reads === failing.read
+					? Promise.reject(
+							Object.assign(new Error(`EIO: i/o error, read '${failing.path}'`), { code: 'EIO' })
+						)
+					: read(...r)) as typeof fh.read;
+			return fh;
+		}
+	};
+});
 
 process.env.DATABASE_PATH = ':memory:';
 
@@ -217,6 +247,34 @@ describe('a plain folder of comics', () => {
 		await scan(root, 'Comics');
 		const bay = seriesOf('folder:Comics/Lantern Bay')!;
 		expect(entriesOf(bay.id).find((e) => e.file === 'Lantern Bay Ch. 3.cbz')?.available).toBe(0);
+	});
+});
+
+describe('an archive the scan can’t read just now', () => {
+	it('is named as such, not as damaged, the rest is read, and the next RESCAN reads it', async () => {
+		const root = folder('Unread', (at) => {
+			writeFileSync(at('Tide Pool', 'Vol 1.cb7'), made('paper-lantern.cb7'));
+			writeFileSync(at('Tide Pool', 'Vol 2.cbz'), pages(2));
+		});
+		// The second read of the 7z is the decoder's, after the format's sniff.
+		io.failing = { path: join(root, 'Tide Pool', 'Vol 1.cb7'), read: 2 };
+		io.reads = 0;
+		try {
+			const { report } = await scan(root, 'Unread');
+			expect(io.reads).toBeGreaterThanOrEqual(2);
+			expect(report.notRead).toEqual([{ path: 'Tide Pool/Vol 1.cb7', why: 'unreadable' }]);
+			const pool = seriesOf('folder:Unread/Tide Pool')!;
+			expect(entriesOf(pool.id).map((e) => e.file)).toEqual(['Vol 2.cbz']);
+		} finally {
+			io.failing = null;
+		}
+		const again = await scan(root, 'Unread');
+		expect(again.report.notRead).toEqual([]);
+		const pool = seriesOf('folder:Unread/Tide Pool')!;
+		expect(entriesOf(pool.id).map((e) => [e.file, e.page_count])).toEqual([
+			['Vol 1.cb7', 3],
+			['Vol 2.cbz', 2]
+		]);
 	});
 });
 
