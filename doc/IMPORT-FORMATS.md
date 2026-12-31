@@ -563,15 +563,23 @@ WHOLE · COPY IT AGAIN`.
   draws the same offline. Its picture decoders, `openjpeg.wasm` (JPEG 2000)
   and `jbig2.wasm` (JBIG2 and CCITT fax, which pdf.js decodes nowhere else),
   are carried as `data:` URLs in a chunk of their own, loaded only when a page
-  holds such a picture (`src/lib/server/archive/pdf-wasm.ts`). Its cMaps, standard fonts
-  and colour profiles are not: text in a font the file doesn't embed, or in a
-  CJK encoding it names without embedding, is not drawn, and an ICC colour is
-  drawn in the space it names as its alternate. Pictures always draw.
+  holds such a picture (`src/lib/server/archive/pdf-wasm.ts`). Its 168 cMaps
+  are carried the same way, each in a chunk of its own loaded only when a
+  page's font names it (`pdf-cmaps.ts`, 1.6 MB in all). A cMap reads the codes
+  of a font whose encoding names a predefined CMap other than Identity
+  (`UniJIS-UCS2-H`, `GBK-EUC-H`, …), mostly Chinese, Japanese and Korean text;
+  pdf.js fails a font whose cMap it can't have, and draws none of its text. So
+  text in a font the file embeds is drawn, whatever CMap its encoding names.
+  Its standard fonts and colour profiles are not carried: text in a font the
+  file doesn't embed is not drawn (a CJK one would not be even with them:
+  pdf.js' standard fonts are Latin), and an ICC colour is drawn in the space
+  it names as its alternate. Pictures always draw.
 
 **Limits.** A PDF has no ComicInfo.xml: its series, number and title come from
 its name. The standard fonts are left out on purpose: pdf.js draws Helvetica
 from Liberation Sans, under the GPL with a font exception
-([`DISTRIBUTION.md`](DISTRIBUTION.md), "Licences").
+([`DISTRIBUTION.md`](DISTRIBUTION.md), "Licences"); whether to carry some of
+them is the owner's call.
 
 Tests: `tests/archive.spec.ts` ("a PDF, by the picture rule": each refusal of
 the rule, object streams, a locked and a cut-short PDF, an encrypted one with
@@ -583,9 +591,11 @@ minute run from the latest job, and a timer of an earlier document never
 letting go of a newer one), `tests/comics-import-db.spec.ts` (a computer's
 scan: a PDF of pictures read, one with a page to draw refused),
 `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
-a page taken, pages drawn, a JPEG 2000 and a fax decoded, and an encrypted
-PDF with no password to open drawn in a tab, in
-Chromium and Firefox. The PDFs are
+a page taken, pages drawn, a JPEG 2000 and a fax decoded, an encrypted
+PDF with no password to open drawn, and text in an embedded font whose
+encoding is `UniJIS-UCS2-H` drawn with no `.bcmap` fetched, in a tab, in
+Chromium and Firefox; `tests/pdf-draw.spec.ts` also checks every cMap the
+package ships is carried. The PDFs are
 written by `tests/fixtures/formats/pdf.ts` and made by `make.ts` (its README
 says what each is).
 

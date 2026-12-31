@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -103,6 +103,7 @@ vi.mock('pdfjs-dist/build/pdf.worker.mjs', () => ({}));
 const { draw, measure } = await import('../src/lib/server/archive/pdf-draw.ts');
 const { pdfFacts } = await import('../src/lib/server/archive/pdf.ts');
 const { ComicError, LIMITS } = await import('../src/lib/server/archive/cache.ts');
+const { cMapNames } = await import('../src/lib/server/archive/pdf-cmaps.ts');
 
 const fixtures = join(process.cwd(), 'tests/fixtures/formats');
 /** Files that exist, for the handle `documentOf` opens; the stand-in reads only what a case asks of them. */
@@ -424,5 +425,31 @@ describe('the PDF document a tab keeps between pages', () => {
 		} finally {
 			pages.openAll();
 		}
+	});
+});
+
+describe('what pdf.js would fetch, answered from the build', () => {
+	const cmaps = join(process.cwd(), 'node_modules/pdfjs-dist/cmaps');
+
+	it('carries every cMap pdfjs-dist ships', () => {
+		const shipped = readdirSync(cmaps).filter((f) => f.endsWith('.bcmap'));
+		expect(shipped.length).toBeGreaterThan(100);
+		expect(cMapNames().sort()).toEqual(shipped.sort());
+	});
+
+	it('answers a cMap with its bytes, and refuses one it doesn’t carry and a standard font', async () => {
+		await measure(Q, new AbortController().signal);
+		const Carried = pdfjs.asked.at(-1)!.BinaryDataFactory as new () => {
+			fetch: (asked: { kind: string; filename: string }) => Promise<Uint8Array>;
+		};
+		const carried = new Carried();
+		const got = await carried.fetch({ kind: 'cMapUrl', filename: 'UniJIS-UCS2-H.bcmap' });
+		expect(Buffer.from(got).equals(readFileSync(join(cmaps, 'UniJIS-UCS2-H.bcmap')))).toBe(true);
+		await expect(carried.fetch({ kind: 'cMapUrl', filename: 'Made-Up-H.bcmap' })).rejects.toThrow(
+			'is not carried'
+		);
+		await expect(
+			carried.fetch({ kind: 'standardFontDataUrl', filename: 'FoxitSans.pfb' })
+		).rejects.toThrow('is not carried');
 	});
 });

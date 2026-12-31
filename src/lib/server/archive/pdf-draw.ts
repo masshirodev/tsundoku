@@ -32,10 +32,13 @@ import { comicWords } from './words.ts';
  * - glyphs drawn as paths (`disableFontFace`): a worker has no document to
  *   add a font to;
  * - nothing fetched: the WebAssembly picture decoders (JPEG 2000, JBIG2,
- *   CCITT) come from the build itself (pdf-wasm.ts, `Carried`); no cMaps,
- *   standard fonts or colour profiles are shipped, so a page still draws its
- *   pictures and the text its file embeds, and an ICC colour is drawn in the
- *   space it names as its alternate;
+ *   CCITT) and the cMaps come from the build itself (pdf-wasm.ts,
+ *   pdf-cmaps.ts, `Carried`), so a page draws its pictures and the text in
+ *   the fonts its file embeds, whatever CMap their encoding names; no
+ *   standard fonts or colour profiles are shipped, so text in a font the
+ *   file doesn't embed is not drawn (nor would a CJK one be with them: pdf.js'
+ *   standard fonts are Latin), and an ICC colour is drawn in the space it names as its
+ *   alternate;
  * - an `OffscreenCanvas` for every canvas it asks for, since there is no
  *   document, and no SVG filters, which need one.
  */
@@ -96,13 +99,18 @@ class NoFilters {
 
 /**
  * What pdf.js would fetch by URL, answered from the build: its picture
- * decoders, and nothing else, so a cMap or a standard font asked for is
- * missing as it would be offline, which pdf.js draws past.
+ * decoders (pdf-wasm.ts) and its cMaps (pdf-cmaps.ts), and nothing else, so
+ * a standard font asked for is missing as it would be offline, which pdf.js
+ * draws past.
  */
 class Carried {
 	async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
 		const bytes =
-			kind === 'wasmUrl' ? await (await import('./pdf-wasm.ts')).wasmFile(filename) : null;
+			kind === 'wasmUrl'
+				? await (await import('./pdf-wasm.ts')).wasmFile(filename)
+				: kind === 'cMapUrl'
+					? await (await import('./pdf-cmaps.ts')).cMapFile(filename)
+					: null;
 		if (!bytes) throw new Error(`${filename} is not carried`);
 		return bytes;
 	}

@@ -1,10 +1,16 @@
 /**
  * Writes the made-up comics in this folder (README.md says what each is).
  * Run from the repository's root, on a machine with bsdtar (libarchive 3.8 made
- * the committed ones), qpdf (11 made them), opj_compress (OpenJPEG 2.5) and
- * ImageMagick 7, and commit what it writes:
+ * the committed ones), qpdf (11 made them), opj_compress (OpenJPEG 2.5),
+ * ImageMagick 7 and Python's fontTools (4.66), and commit what it writes:
  *
  *     node --experimental-strip-types tests/fixtures/formats/make.ts
+ *
+ * Or name one file to write it alone, the others left as they are (qpdf's
+ * encryption takes a fresh salt each run, so writing them all changes bytes
+ * other specs read):
+ *
+ *     node --experimental-strip-types tests/fixtures/formats/make.ts cjk-encoding.pdf
  *
  * The pages are pictures sharp draws here; the titles are invented. Nothing
  * runs at test time: the specs read the committed files, so a machine without
@@ -214,8 +220,69 @@ async function main() {
 	);
 }
 
+/**
+ * A made-up TrueType font of one glyph, a filled square as large as its em
+ * (glyph 1, after `.notdef`), by fontTools' FontBuilder, dated 1 January
+ * 1904 (its epoch) so the same program comes out each time.
+ */
+function boxFont(): Buffer {
+	const out = join(work, 'box.ttf');
+	const script = `
+import sys
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
+square = TTGlyphPen(None)
+square.moveTo((0, 0)); square.lineTo((0, 1000)); square.lineTo((1000, 1000)); square.lineTo((1000, 0))
+square.closePath()
+fb = FontBuilder(1000, isTTF=True)
+fb.setupGlyphOrder(['.notdef', 'box'])
+fb.setupCharacterMap({0x25A0: 'box'})
+fb.setupGlyf({'.notdef': TTGlyphPen(None).glyph(), 'box': square.glyph()})
+fb.setupHorizontalMetrics({'.notdef': (1000, 0), 'box': (1000, 0)})
+fb.setupHorizontalHeader(ascent=1000, descent=0)
+fb.setupNameTable({'familyName': 'Made Up Box', 'styleName': 'Regular'})
+fb.setupOS2(sTypoAscender=1000, usWinAscent=1000, usWinDescent=0)
+fb.setupPost()
+fb.updateHead(created=0, modified=0)
+fb.save(sys.argv[1])
+`;
+	run('python3', ['-c', script, out]);
+	return readFileSync(out);
+}
+
+/**
+ * One page of text in a font the file embeds, whose codes are read through a
+ * CMap it only names (`UniJIS-UCS2-H`, one pdf.js carries as a `.bcmap` and
+ * fetches): one character, U+3042, set 300 points high, so the font's one
+ * glyph, a square, covers the 200 by 300 page from its foot. Without the
+ * CMap pdf.js fails the font and draws nothing.
+ */
+function cjkEncoding() {
+	writeFileSync(
+		join(here, 'cjk-encoding.pdf'),
+		writePdf([
+			{
+				box: [0, 0, 200, 300],
+				font: { file: boxFont(), encoding: 'UniJIS-UCS2-H' },
+				content: 'BT /F0 300 Tf 0 0 Td <3042> Tj ET'
+			}
+		])
+	);
+}
+
+/** The files that can be written alone, by name. */
+const ALONE: Record<string, () => void | Promise<void>> = { 'cjk-encoding.pdf': cjkEncoding };
+
 try {
-	await main();
+	const only = process.argv[2];
+	if (only) {
+		const make = ALONE[only];
+		if (!make) throw new Error(`${only} is not written alone: ${Object.keys(ALONE).join(', ')}`);
+		await make();
+	} else {
+		await main();
+		for (const make of Object.values(ALONE)) await make();
+	}
 } finally {
 	rmSync(work, { recursive: true, force: true });
 }

@@ -30,7 +30,42 @@ export type PdfPage = {
 	picture?: { bytes: Uint8Array; dict: string };
 	/** The page's annotations, as written: `[<< /Subtype /Square /AP << >> >>]`. */
 	annots?: string;
+	/**
+	 * A Type 0 font, `/F0` in the page's resources, for `content` to show text
+	 * in: `file` its TrueType program, embedded (`/FontFile2`) as a
+	 * `CIDFontType2` whose every CID is drawn as glyph 1, and `encoding` the
+	 * CMap its codes are read through (`UniJIS-UCS2-H`), named, never embedded.
+	 */
+	font?: { file: Uint8Array; encoding: string };
 };
+
+/** A Type 0 font's objects (`PdfPage.font`), added by `add`; its own number. */
+function type0(f: NonNullable<PdfPage['font']>, add: (o: Buffer | string) => number): number {
+	const stream = (dict: string, bytes: Uint8Array) =>
+		Buffer.concat([
+			Buffer.from(`<< ${dict} /Length ${bytes.length} >>\nstream\n`),
+			bytes,
+			Buffer.from('\nendstream')
+		]);
+	const file = add(stream(`/Length1 ${f.file.length}`, f.file));
+	// Every CID from 0 to 65535 to glyph 1: whichever CID the CMap gives a code.
+	const gids = Buffer.alloc(2 * 65536);
+	for (let at = 0; at < gids.length; at += 2) gids.writeUInt16BE(1, at);
+	const map = add(stream('/Filter /FlateDecode', deflateSync(gids)));
+	const descriptor = add(
+		'<< /Type /FontDescriptor /FontName /MadeUpBox /Flags 4 /FontBBox [0 0 1000 1000] ' +
+			`/ItalicAngle 0 /Ascent 1000 /Descent 0 /CapHeight 1000 /StemV 80 /FontFile2 ${file} 0 R >>`
+	);
+	const cid = add(
+		'<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MadeUpBox ' +
+			'/CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> ' +
+			`/FontDescriptor ${descriptor} 0 R /DW 1000 /CIDToGIDMap ${map} 0 R >>`
+	);
+	return add(
+		`<< /Type /Font /Subtype /Type0 /BaseFont /MadeUpBox /Encoding /${f.encoding} ` +
+			`/DescendantFonts [${cid} 0 R] >>`
+	);
+}
 
 /** The size and components a JPEG's frame header says. */
 function frame(jpeg: Uint8Array): { width: number; height: number; components: number } {
@@ -84,6 +119,7 @@ export function writePdf(
 				Buffer.concat([Buffer.from(`${dict}\nstream\n`), p.jpeg, Buffer.from('\nendstream')])
 			);
 		}
+		const font = p.font ? type0(p.font, add) : 0;
 		const text = p.content ?? `q\n${x1 - x0} 0 0 ${y1 - y0} ${x0} ${y0} cm\n/Im0 Do\nQ\n`;
 		const data = compress ? deflateSync(text) : Buffer.from(text);
 		const content = add(
@@ -101,7 +137,8 @@ export function writePdf(
 					(p.cropBox ? ` /CropBox [${p.cropBox.join(' ')}]` : '') +
 					(p.rotate ? ` /Rotate ${p.rotate}` : '') +
 					(p.annots ? ` /Annots ${p.annots}` : '') +
-					` /Resources << ${image ? `/XObject << /Im0 ${image} 0 R >>` : ''} >>` +
+					` /Resources << ${image ? `/XObject << /Im0 ${image} 0 R >>` : ''}` +
+					`${font ? ` /Font << /F0 ${font} 0 R >>` : ''} >>` +
 					` /Contents ${content} 0 R >>`
 			)
 		);

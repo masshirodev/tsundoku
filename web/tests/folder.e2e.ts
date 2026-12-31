@@ -792,6 +792,51 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 		await drawn(page);
 	});
 
+	test('a PDF whose embedded font names a CJK encoding draws its text in a tab, with nothing fetched', async ({
+		page
+	}) => {
+		test.setTimeout(300_000);
+		await noWasmFetched(page);
+		// The encoding's CMap is one pdf.js asks for by name: the build carries it.
+		const fetched: string[] = [];
+		await page.context().route(/\.bcmap(\?|$)/, (r) => {
+			fetched.push(r.request().url());
+			return r.abort();
+		});
+		// Made by tests/fixtures/formats/make.ts: one character, through
+		// UniJIS-UCS2-H, in a made-up font whose one glyph is a square over the page.
+		const root = join(scratchDir('cjk-'), 'Comics');
+		mkdirSync(join(root, 'Kana Ledger'), { recursive: true });
+		writeFileSync(
+			join(root, 'Kana Ledger/Kana Ledger 01.pdf'),
+			readFileSync(join(process.cwd(), 'tests/fixtures/formats/cjk-encoding.pdf'))
+		);
+		await page.goto('/');
+		await ready(page);
+		await pick(page, root);
+		await expect(page.getByText('✓ 1 SERIES')).toBeVisible({ timeout: 120_000 });
+		await page
+			.locator('[data-folder-choice]')
+			.getByRole('button', { name: 'READ FROM THE FOLDER' })
+			.click();
+		await openSeries(page, 'Kana Ledger');
+		const middle = await page.evaluate(async () => {
+			for (let id = 1; id <= 20; id++) {
+				if (!(await fetch(`/api/entries/${id}/pages`)).ok) continue;
+				const blob = await (await fetch(`/api/entries/${id}/pages/0`)).blob();
+				const bitmap = await createImageBitmap(blob);
+				const c = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+				c.drawImage(bitmap, 0, 0);
+				const [r, g, b] = c.getImageData(bitmap.width >> 1, bitmap.height >> 1, 1, 1).data;
+				return [bitmap.width, bitmap.height, r + g + b < 180 ? 'dark' : 'light'];
+			}
+			return null;
+		});
+		// Drawn at two pixels a point, and the glyph's square over its middle.
+		expect(middle).toEqual([400, 600, 'dark']);
+		expect(fetched).toEqual([]);
+	});
+
 	/** The browser's share, stubbed to `quota` bytes with nothing used. */
 	const shareOf = (page: Page, quota: number) =>
 		page.addInitScript((q) => {
