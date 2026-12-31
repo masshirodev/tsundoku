@@ -15,7 +15,7 @@ import { backupSays } from '../series-edit.ts';
 import { nameFromRoot } from '../books.ts';
 import { kindFacts, type Kind } from '../../library/kinds.ts';
 import { parseKey } from '../../library/downloads.ts';
-import { placesHeld } from '../../import/comic-places.ts';
+import { heldPlace, placesHeld } from '../../import/comic-places.ts';
 
 /**
  * The one writer every importer uses (doc/IMPORT-MIHON.md, doc/IMPORT-HENTOID.md):
@@ -661,7 +661,6 @@ export function writeSeries(
 					});
 			}
 			if (volume) placeVolume(db, seriesId, own, s.entries);
-			if (byPlan) placeFromPlan(db, seriesId, written);
 			// A chapter not yet read arrived: the series is on the NEW shelf again
 			// (doc/LIBRARY.md). One already read, downloaded again on another
 			// device, isn't new to anyone.
@@ -695,6 +694,9 @@ export function writeSeries(
 					if (!planned.has(r.file))
 						db.prepare(`UPDATE entries SET available = 0 WHERE id = ?`).run(r.id);
 			}
+			// After the tab marks what went: a replaced file's gone copy takes its
+			// replacement's place rather than one of its own (placeFromPlan).
+			if (byPlan) placeFromPlan(db, seriesId, written);
 			// A download folder's own series names no source by its key, so its
 			// source is read from the folder: created before any backup
 			// named it, it arrives hidden as the backup's series would have.
@@ -749,23 +751,43 @@ function placedByPlan(db: Database.Database, seriesId: number, key: string): boo
  * (a tab's), and keeps a place of its own: then every entry is walked as one
  * (`placesHeld`), the plan's labels and those kept, so none is moved onto
  * it. Its label stays as it is. Read state never moves.
+ *
+ * But a tab's file replaced under another name (`c003.cbz` by `c003 (HQ).cbz`)
+ * is the same chapter, not a different one: an entry marked gone whose label
+ * and file read back (`heldPlace`) to a written row's number and volume takes
+ * that row's place and is left out of the walk, so reconcileDuplicates
+ * shadows it behind the copy you can open and carries its read state over
+ * (doc/DUPLICATE-CHAPTERS.md), and the chapters after it keep theirs. Walked,
+ * it would take a place of its own and move every later chapter up one. A
+ * loose comic's gone file is still available (nothing marks it), so it is
+ * always walked: two available copies are the walk's to part.
  */
 function placeFromPlan(db: Database.Database, seriesId: number, written: Written[]): void {
 	const ours = new Set(written.map((w) => w.id));
 	const kept = (
-		db.prepare(`SELECT id, label, file FROM entries WHERE series_id = ?`).all(seriesId) as {
-			id: number;
-			label: string;
-			file: string;
-		}[]
+		db
+			.prepare(`SELECT id, label, file, available FROM entries WHERE series_id = ?`)
+			.all(seriesId) as { id: number; label: string; file: string; available: number }[]
 	).filter((r) => !ours.has(r.id));
-	const rows = [...written, ...kept];
-	const at = kept.length === 0 ? written.map((w) => w.position) : placesHeld(rows);
+	const held = written.map((w) => heldPlace(w.label, w.file));
+	const copyOf = new Map<number, number>();
+	const walked = kept.filter((k) => {
+		if (k.available !== 0) return true;
+		const h = heldPlace(k.label, k.file);
+		const i =
+			h.number < 0 ? -1 : held.findIndex((w) => w.number === h.number && w.volume === h.volume);
+		if (i < 0) return true;
+		copyOf.set(k.id, i);
+		return false;
+	});
+	const rows = [...written, ...walked];
+	const at = walked.length === 0 ? written.map((w) => w.position) : placesHeld(rows);
 	const own = db.prepare(`UPDATE entries SET label = ?, position = ? WHERE id = ?`);
 	const place = db.prepare(`UPDATE entries SET position = ? WHERE id = ?`);
 	rows.forEach((r, i) =>
 		i < written.length ? own.run(r.label, at[i], r.id) : place.run(at[i], r.id)
 	);
+	for (const [id, i] of copyOf) place.run(at[i], id);
 }
 
 /**

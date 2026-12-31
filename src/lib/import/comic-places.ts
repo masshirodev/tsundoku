@@ -192,7 +192,9 @@ const natural = (a: string, b: string) =>
  * walked as one, in the natural order of their files' names, as the importers order a
  * folder. So no entry is placed onto one whose file went, which keeps its entry and stays
  * at the place the walk gives it, where reconcileDuplicates would shadow one of two
- * sharing a place.
+ * sharing a place. The writer leaves out of these rows a tab's entry marked gone that
+ * reads back to the same number and volume as a planned file (a file replaced under
+ * another name): it takes that file's place instead, to be shadowed behind it.
  */
 export function placesHeld(rows: { label: string; file: string }[]): number[] {
 	const order = rows.map((_, i) => i).sort((a, b) => natural(rows[a].file, rows[b].file));

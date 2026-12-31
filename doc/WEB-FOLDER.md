@@ -190,7 +190,12 @@ Each file is claimed by exactly one importer, in this order
    one place, and two copies of one chapter take two places. RESCAN writes
    each chapter's label and place again from the plan, so a folder read
    before this gets them at its next RESCAN, and a chapter whose file went
-   (marked gone) keeps a place no other is moved onto.
+   (marked gone) keeps a place no other is moved onto. A file replaced under
+   another name (`c003.cbz` by `c003 (HQ).cbz`) is the same chapter: its gone
+   entry shares its replacement's place, the duplicates pass keeps the copy
+   you can open and carries the read state onto it
+   ([`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md)), and the chapters
+   after it keep their places.
 
 All but Hentoid's source are named `Folder`: they share the folder's one root
 (a root is found by its path), and the band says FOLDER.

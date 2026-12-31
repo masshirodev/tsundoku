@@ -251,7 +251,12 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   or file name gives (`heldPlace`, `comic-places.ts`). So it keeps a place of
   its own: where it was, unless a file added before it moves it on as it moves
   the others, or it shared a place in a library scanned before volumes were
-  kept.
+  kept. **The cost:** nothing marks a loose comic gone, so a file replaced
+  under another name (`v01 c002.cbz` by `v01 c002 (HQ).cbz`) can't be told
+  from a second copy: the two take two places, the gone one is still listed,
+  and every file after them moves up one, as two copies do ("Places"). A
+  tab's RESCAN marks what went and so keeps a replaced file at its
+  replacement's place ("A plain folder of comics").
 
 ### A CBR
 
@@ -538,7 +543,15 @@ for series.
   A RESCAN writes each chapter's label and place again as a loose comic's
   rescan does ("Loose comics", "A rescan writes each file's label and place
   again"), so a folder read before this gets them then; a file that went is
-  marked gone, as the tab marks it, and keeps a place of its own the same way.
+  marked gone, as the tab marks it, and keeps a place of its own the same way,
+  so no different chapter is moved onto it. **A file replaced under another
+  name** (`c003.cbz` by `c003 (HQ).cbz`) is the same chapter, not a different
+  one: a gone entry whose label and file read back to a planned file's number
+  and volume shares that file's place, `reconcileDuplicates` shadows it behind
+  the copy you can open and carries its read state over
+  ([`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md)), and the chapters after
+  it keep theirs. A gone entry with no number in its label is no copy of
+  anything, and the same number in another volume is another chapter.
 - **The kind** is what ComicInfo.xml's genres say (`Manhwa`, `Manga`), else
   the default, through `kindOf` (`mihon-plan.ts`): a value, never a
   comparison with a kind's name.

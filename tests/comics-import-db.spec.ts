@@ -545,6 +545,116 @@ describe('a rescan', () => {
 		expect(shadowed()).toBe(0);
 	});
 
+	it('a tab’s file replaced under another name shares its replacement’s place, and the copy you can open stands for it', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const plan = (files: string[]) =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: files.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		const five = [1, 2, 3, 4, 5].map((n) => `Night Ledger c00${n}.cbz`);
+		writeSeries(plan(five), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		const read = db.prepare(`UPDATE entries SET read_at = 9 WHERE file = ?`);
+		for (const f of five.slice(0, 3)) read.run(f);
+		const replaced = five.map((f, i) => (i === 2 ? 'Night Ledger c003 (HQ).cbz' : f));
+		writeSeries(plan(replaced), { rootId, jobId: null, now: 2, markMissing: true }, db);
+		reconcileDuplicates(undefined, db);
+		expect(
+			db
+				.prepare(
+					`SELECT file, label, position, available, shadowed, read_at FROM entries
+					ORDER BY position, available DESC, file`
+				)
+				.all()
+				.map((r) => Object.values(r as object))
+		).toEqual([
+			[five[0], 'Ch. 1', 1, 1, 0, 9],
+			[five[1], 'Ch. 2', 2, 1, 0, 9],
+			['Night Ledger c003 (HQ).cbz', 'Ch. 3', 3, 1, 0, 9],
+			[five[2], 'Ch. 3', 3, 0, 1, 9],
+			[five[3], 'Ch. 4', 4, 1, 0, null],
+			[five[4], 'Ch. 5', 5, 1, 0, null]
+		]);
+	});
+
+	it('a tab’s gone copy shares a place with its own chapter only: the same number in another volume is another chapter', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const four = [...ledger, 'Night Ledger v02 c002.cbz'];
+		const plan = (files: string[]) =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: files.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		writeSeries(plan(four), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		writeSeries(
+			plan(four.filter((f) => f !== four[1])),
+			{ rootId, jobId: null, now: 2, markMissing: true },
+			db
+		);
+		reconcileDuplicates(undefined, db);
+		expect(rows().map((r) => [r.file, r.label, r.position, r.available])).toEqual([
+			[four[0], 'Vol. 1 Ch. 1', 1, 1],
+			[four[1], 'Vol. 1 Ch. 2', 2, 0],
+			[four[2], 'Vol. 2 Ch. 1', 3, 1],
+			[four[3], 'Vol. 2 Ch. 2', 4, 1]
+		]);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a tab’s gone file with no number is no copy of another with none', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const files = ['Night Ledger c001.cbz', 'Night Ledger c002.cbz', 'Extra.cbz', 'Omake.cbz'];
+		const plan = (chosen: string[]) =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: chosen.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		writeSeries(plan(files), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		writeSeries(plan(files.slice(0, 3)), { rootId, jobId: null, now: 2, markMissing: true }, db);
+		reconcileDuplicates(undefined, db);
+		expect(
+			rows()
+				.filter((r) => r.available === 0)
+				.map((r) => r.file)
+		).toEqual(['Omake.cbz']);
+		// It keeps a place no other entry holds.
+		expect(new Set(rows().map((r) => r.position)).size).toBe(4);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a loose comic’s file replaced under another name is walked as a file that went: nothing marks it gone', async () => {
+		for (const f of ledger) put(`Library/${f}`, cbz(['1.png']));
+		await runImport(library);
+		rmSync(join(library, 'Library', ledger[1]));
+		put('Library/Night Ledger v01 c002 (HQ).cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position, r.available])).toEqual([
+			[ledger[0], 'Vol. 1 Ch. 1', 1, 1],
+			['Night Ledger v01 c002 (HQ).cbz', 'Vol. 1 Ch. 2', 2, 1],
+			[ledger[1], 'Vol. 1 Ch. 2', 3, 1],
+			[ledger[2], 'Vol. 2 Ch. 1', 4, 1]
+		]);
+		expect(shadowed()).toBe(0);
+	});
+
 	it('a tab’s folder written before volumes were kept gets its labels and places at the next RESCAN', () => {
 		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
 		const plan = () =>
