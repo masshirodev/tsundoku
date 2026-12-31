@@ -597,26 +597,26 @@ shown within half a second of scrolling to it.
   the point (a gap) keeps nothing.
 - **Nor while the strip moves.** What lands above the page being read waits
   until nothing is moving the strip: a neighbour arriving or leaving above it,
-  or its pages coming in (`splitAbove` and `pagesWait` in
-  `src/lib/reader/reader.ts`, `whenStill` in `ImageReader.svelte`). Changes
-  below it land at once, since they can't shove it. Still is no finger on the
-  screen and no scroll for 250 ms (`STILL_MS`); then everything that waited is
-  made at once, in one `keepPlace`. A chapter's pages wait too while the
-  chapter itself is not on the strip yet: its landing above waits, and its
-  slow list can answer first. Made at once, they found no chapter to go into
-  and were lost, and the chapter landed with none, a LOADING band until the
-  next crossing asked again (c1743, 2026-12-30; `tests/browse-online.e2e.ts`,
-  "lands with its pages once it is still"). Putting the place back is a scroll
-  set by hand, and a touch browser can drop that while a finger or a fling is
-  moving the page: the owner, reading a manhwa online on a tablet over
-  Tailscale, scrolled up into ch. 57 while ch. 56 landed above it, eleven
-  screens of pages, and was at 57's first page two seconds later; crossing
-  into 58 again, the strip walked back to 57 and 56 by itself (c1158,
-  2026-11-27; the library's `reading_events` showed every step).
-  `tests/browse-online.e2e.ts`, "waits for a still strip", models that browser
-  on chapters of 25 tall pages from a source slow to list them, their images
-  late and all one shape, with a finger (CDP touch events): `scrollBy` does
-  nothing from the finger's touchStart to its touchEnd, so a keeping the
+  its pages coming in, or a page above arriving another size (`splitAbove`,
+  `pagesWait` and `boxesHeld` in `src/lib/reader/reader.ts`, `whenStill` in
+  `ImageReader.svelte`). Changes below it land at once, since they can't shove
+  it. Still is no finger on the screen and no scroll for 250 ms (`STILL_MS`);
+  then everything that waited is made at once, in one `keepPlace`. A chapter's
+  pages wait too while the chapter itself is not on the strip yet: its landing
+  above waits, and its slow list can answer first. Made at once, they found no
+  chapter to go into and were lost, and the chapter landed with none, a
+  LOADING band until the next crossing asked again (c1743, 2026-12-30;
+  `tests/browse-online.e2e.ts`, "lands with its pages once it is still").
+  Putting the place back is a scroll set by hand, and a touch browser can drop
+  that while a finger or a fling is moving the page: the owner, reading a
+  manhwa online on a tablet over Tailscale, scrolled up into ch. 57 while
+  ch. 56 landed above it, eleven screens of pages, and was at 57's first page
+  two seconds later; crossing into 58 again, the strip walked back to 57 and
+  56 by itself (c1158, 2026-11-27; the library's `reading_events` showed every
+  step). `tests/browse-online.e2e.ts`, "waits for a still strip", models that
+  browser on chapters of 25 tall pages from a source slow to list them, their
+  images late and all one shape, with a finger (CDP touch events): `scrollBy`
+  does nothing from the finger's touchStart to its touchEnd, so a keeping the
   reader makes while the finger is down is lost, as on the tablet. It waits
   for the states it names, never for a time: the chapter above on the strip
   before it moves, the strip's own crossing (the page under the middle, not
@@ -645,9 +645,17 @@ shown within half a second of scrolling to it.
   its box is a guess that can grow or shrink above the page being read. When
   one arrives, the strip notes the page under the middle, lets the box (and
   any still guessing) take the new shape, and puts that page back, as
-  `keepPlace` does for a chapter. Not the `ResizeObserver` above: it can't
-  tell a page's new shape from a chapter arriving, which `keepPlace` has
-  already put right, and the two corrections fight. The rule for the guess is
+  `keepPlace` does for a chapter. While the strip moves, the boxes above the
+  page being read that would change keep the shape they wore, and take the new
+  one once it is still, in the one keeping of "Nor while the strip moves"
+  (`boxesHeld`): an arrival changes every guessing box, and the scroll putting
+  the page back, tens of thousands of pixels, was dropped under the finger
+  (c1743; `tests/browse-online.e2e.ts`, "arrives another size while the strip
+  moves", holds one page of the chapter above for it). Below the page being
+  read, and on a paged screen, the shape is taken at once. Not the
+  `ResizeObserver` above: it can't tell a page's new shape from a chapter
+  arriving, which `keepPlace` has already put right, and the two corrections
+  fight. The rule for the guess is
   `shapeOf` in `src/lib/reader/reader.ts`; `tests/browse-online.e2e.ts` ("tall
   pages") reads a 600 × 3000 page, paged and on the strip. **The page's move is
   measured in the document, as `keepPlace`'s is, never on the screen.** Every

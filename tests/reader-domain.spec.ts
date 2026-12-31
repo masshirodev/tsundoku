@@ -19,6 +19,7 @@ import {
 	pagesAhead,
 	nearEnd,
 	pagesWait,
+	boxesHeld,
 	splitAbove,
 	stripEager,
 	stripWindow,
@@ -931,6 +932,48 @@ describe('which chapter’s pages, answered, wait for a still strip', () => {
 
 	it('makes them at once on a strip that does not hold the chapter being read', () => {
 		expect(pagesWait([c(56), c(57)], 60, 56)).toBe(false);
+	});
+});
+
+describe('which boxes above the page being read keep their shape while the strip moves', () => {
+	const none = { w: 0, h: 0 };
+	const tall = { w: 720, h: 3600 };
+	const slice = { w: 720, h: 1600 };
+	it('keeps the guesses above, which would wear the shape just learned', () => {
+		const above = [
+			{ key: '56:0', p: none },
+			{ key: '56:1', p: none, own: slice }
+		];
+		expect(boxesHeld(above, slice, { key: '57:3', shape: tall })).toEqual([
+			['56:0', { ...slice, guess: true }]
+		]);
+	});
+
+	it('keeps the page that arrived, if it is above, in the box it guessed', () => {
+		const above = [{ key: '56:4', p: none }];
+		expect(boxesHeld(above, slice, { key: '56:4', shape: tall })).toEqual([
+			['56:4', { ...slice, guess: true }]
+		]);
+		// The same shape as its guess still stops guessing, and a guess is a screen tall at least.
+		expect(boxesHeld(above, slice, { key: '56:4', shape: slice })).toEqual([
+			['56:4', { ...slice, guess: true }]
+		]);
+	});
+
+	it('keeps a guess with no shape yet, drawn as a manga page', () => {
+		expect(boxesHeld([{ key: '56:0', p: none }], null, { key: '57:0', shape: slice })).toEqual([
+			['56:0', { ...none, guess: true }]
+		]);
+	});
+
+	it('keeps nothing whose box would not change', () => {
+		const above = [
+			{ key: '56:0', p: { w: 800, h: 1200 } },
+			{ key: '56:1', p: none, own: tall },
+			{ key: '56:2', p: none }
+		];
+		expect(boxesHeld(above, slice, { key: '57:3', shape: slice })).toEqual([]);
+		expect(boxesHeld([], slice, { key: '57:3', shape: tall })).toEqual([]);
 	});
 });
 

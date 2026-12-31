@@ -384,9 +384,14 @@ test.describe('page images that arrive late', () => {
 	 * come, opened at the third chapter in VERTICAL, with the test's touch
 	 * browser and its finger. The mode is picked for the visit only: REMEMBER
 	 * would open this world's series in the strip for every later spec
-	 * (browse-strip-guess's sheet is R→L's). The caller resets the engine.
+	 * (browse-strip-guess's sheet is R→L's). [image] answers the page images
+	 * instead of the engine, given each one's chapter and index. The caller
+	 * resets the engine.
 	 */
-	async function slowStrip(page: import('@playwright/test').Page) {
+	async function slowStrip(
+		page: import('@playwright/test').Page,
+		image?: (route: import('@playwright/test').Route, entry: number, n: number) => Promise<void>
+	) {
 		await manhwaChapters(25);
 		await slowPageLists(3000);
 		// Each page's image takes its time, as over Tailscale, and is answered
@@ -397,6 +402,8 @@ test.describe('page images that arrive late', () => {
 		// All at one shape, taller than a guess: an arrival changes no box, and
 		// what lands above the page being read is chapters and their pages.
 		await page.route(/\/api\/entries\/\d+\/pages\/\d+/, async (route) => {
+			const [, entry, n] = /\/api\/entries\/(\d+)\/pages\/(\d+)/.exec(route.request().url())!;
+			if (image) return image(route, Number(entry), Number(n));
 			await new Promise((r) => setTimeout(r, 300 + Math.random() * 1700));
 			await answer(route, 720, 1600);
 		});
@@ -637,6 +644,68 @@ test.describe('page images that arrive late', () => {
 				(await pagesOf(second)) - 5
 			);
 		} finally {
+			await resetEngine();
+		}
+	});
+
+	/**
+	 * A page above the one being read arrives another size while a finger
+	 * moves the strip: its box, and every box still guessing (they wear the last
+	 * shape any page arrived at), would grow, and shove the page being read
+	 * further than the dropped scroll could put back. Here one page of the
+	 * chapter above is held until then, and arrives far taller than any other.
+	 * The boxes above keep their shape until the strip is still, and take it
+	 * then in one keeping; the page being read stays under the middle.
+	 */
+	test('on a slow source, a page above the one being read that arrives another size while the strip moves takes it once the strip is still', async ({
+		page
+	}) => {
+		test.setTimeout(240_000);
+		// Every image at slowStrip's one shape, and sooner, but one: page 22 of
+		// the first chapter asked for after the one opened, held for the moment
+		// the case lets it go, and then 720 x 3600.
+		let opened: number | null = null;
+		let heldAsked = false;
+		let release = () => {};
+		const gate = new Promise<void>((r) => (release = r));
+		const fulfil = async (route: import('@playwright/test').Route, entry: number, n: number) => {
+			opened ??= entry;
+			const held = n === 22 && entry !== opened && !heldAsked;
+			if (held) {
+				heldAsked = true;
+				await gate;
+			} else await new Promise((r) => setTimeout(r, 300 + Math.random() * 400));
+			await answer(route, 720, held ? 3600 : 1600);
+		};
+		try {
+			const { third, move, middle, pagesAbove, crossFrom } = await slowStrip(page, fulfil);
+			await expect.poll(() => pagesAbove(third), { timeout: 60_000 }).toBeGreaterThan(0);
+			// Up into the chapter above, past its last pages, so page 22 is asked
+			// for, and back down: it is above the page being read.
+			const second = await crossFrom(third, -60, 150);
+			expect(second, 'crossed up into the chapter before').not.toBe(third);
+			for (let k = 0; k < 60 && !heldAsked; k++) await move(-60, 250);
+			expect(heldAsked, 'page 22 of the chapter above asked for').toBe(true);
+			expect(await crossFrom(second, 60, 150), 'crossed back down').toBe(third);
+			await page.waitForTimeout(1500);
+			const read = await middle();
+			expect(read?.entry).toBe(third);
+			const top = () =>
+				page
+					.locator(`.strip [data-entry="${read!.entry}"][data-index="${read!.index}"]`)
+					.evaluate((e) => e.getBoundingClientRect().top);
+			const before = await top();
+			// The finger back and forth, about where it began, and the held page
+			// arriving while it moves: a dropped keeping is thousands of pixels.
+			setTimeout(release, 1350);
+			for (let k = 0; k < 10; k++) await move(k % 2 ? 15 : -15, 300);
+			await page.waitForTimeout(1500);
+			expect(
+				Math.abs((await top()) - before),
+				'the page being read stayed where it was on the screen'
+			).toBeLessThan(200);
+		} finally {
+			release();
 			await resetEngine();
 		}
 	});
