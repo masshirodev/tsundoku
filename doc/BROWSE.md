@@ -1558,7 +1558,8 @@ THE LIBRARY, AND HIDDEN", then "<SOURCE> ADDS ITS SERIES HIDDEN · 12 CHAPTERS
 `addedDetail`'s words), and UNDO. The band is its URL
 (`?added=hidden&series=<id>&preview=<preview id>&queued=&claim=`), so a reload
 says the same, and so does the list paging on (MORE ↓ and the page-on keep
-those names, `tests/browse-select.e2e.ts`). The id alone is never trusted, since a series' id is given again
+those names, `ADDED_KEPT_ON` in `src/routes/browse/added-band.ts`, which is
+the band's list less `refused` and `catalog`; `tests/browse-select.e2e.ts`). The id alone is never trusted, since a series' id is given again
 once the series is gone: the band and its UNDO name the series only while its
 id **and** the key of the preview it came from both still match, it is in the
 library and the preview is this source's (`addedHere`,
@@ -1591,7 +1592,9 @@ like `refused`, is the band's and not the list's: the grid under the sheet is
 not drawn again, and no link the page builds (FIND, FILTER, a tab, MORE ↓
 and the page-on as the end nears) carries it to another list or the next
 page (`tests/browse-add-shelf.e2e.ts`, and `tests/browse-select.e2e.ts` for
-MORE ↓, whose world has a second page). The band still
+MORE ↓, whose world has a second page). The source page reads what its links
+drop from `ADDED_SAID_ONCE` (`added-band.ts`): what the band's ✕ takes, less
+`catalog`, which rides every link. The band still
 says ADDED TO THE LIBRARY, AND HIDDEN, with the chips under it. The last shelf
 a chip put the series on is offered first next time, per device
 (`tsundoku:add-shelf`, its id; read once as the band mounts, so the order can
@@ -1659,7 +1662,9 @@ ADDED HIDDEN on for, not an edge. So ADD asks after it has run
 still found, the band is on its page, its place kept; once it is not, the band
 is on BROWSE (`/browse?added=hidden&…`, the same parameters, said once as
 `ADDED_PARAMS` in `src/routes/browse/added-band.ts`, which the band's ✕ reads:
-doc/BANDS.md, "A URL band's names are said once"), as CONCEAL's is,
+doc/BANDS.md, "A URL band's names are said once"; the band's two posts without
+script, a chip's and UNDO's, build their addresses from it too, `addedPost`,
+so their answer draws the band again), as CONCEAL's is,
 and names no source outside reveal, since hidden means not named: "ITS SOURCE
 ADDS ITS SERIES HIDDEN · … · THE SOURCE IS HIDDEN WITH IT · REVEAL SHOWS
 BOTH". Inside reveal the source is here, so the band names it and has no tail.
