@@ -2419,6 +2419,124 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		conn.exec(
 			`UPDATE series SET cover_key = '' WHERE cover_key != '' AND cover_file_key IS NULL AND ${video}`
 		);
+	},
+
+	// Migration 107: the url a manga left at its old source, memo and all, kept
+	// beside the engine's row for the new one, in `engine_series.former_url`
+	// (doc/MOVE.md, "The way back"). A 1.6 source hangs a memo off each url
+	// (`<url>|mangayomi-memo|<memo>`), and after an engine restart answers only an
+	// ask that carries it; a key never carries one (ADD keys the bare url), so
+	// MOVE BACK reads the url it asks by here, and the key's own url only where
+	// this is null: a series moved before this, or a row an UNGROUP or a library
+	// file wrote again.
+	//
+	// The keys MOVE gave a memo before it keyed the bare url lose it where it is
+	// kept elsewhere, and only there, so no key's word is lost: a series' key
+	// whose engine row is its source's and carries a memo (MOVE wrote the memo'd
+	// url there); its former key, into the new column, when it has an engine row;
+	// a remembered former key whose url now sits in either; a grouped book's key
+	// whose own engine url carries a memo. Each is a `mihon:` key: an `aniyomi:`
+	// key is asked by its own url, memo and all (FOLLOW), and stays. A key whose
+	// bare form another series holds, or another key with a memo shares, is left
+	// as it is: stripping it would make two series of one source entry, and the
+	// unique index would stop this climb. Joining them is MIGHT BE ONE SERIES'
+	// work, and the owner's. A highlight follows its series' key (the rekey
+	// trigger), and an orphan's keeps its own. The memo's marker and the key's
+	// shape are written here, not asked of `splitMemo` or `parseKey`: a rung is
+	// history. Run again, it changes nothing: a stripped key has no memo, and a
+	// column already set is kept.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('engine_series')`).pluck().all();
+		if (!has.includes('former_url'))
+			conn.exec(`ALTER TABLE engine_series ADD COLUMN former_url TEXT`);
+		const MEMO = `'|mangayomi-memo|'`;
+		const memo = (k: string) => `(substr(${k}, 1, 6) = 'mihon:' AND instr(${k}, ${MEMO}) > 0)`;
+		const bare = (k: string) => `substr(${k}, 1, instr(${k}, ${MEMO}) - 1)`;
+		const sourceOf = (k: string) => `substr(${k}, 7, instr(substr(${k}, 7), ':') - 1)`;
+		const urlOf = (k: string) => `substr(${k}, 7 + instr(substr(${k}, 7), ':'))`;
+		/** `held` (a key or column) is the bare key `b`, or carries a memo and strips to it. */
+		const names = (held: string, b: string) =>
+			`(${held} = ${b} OR (${memo(held)} AND ${bare(held)} = ${b}))`;
+		/**
+		 * Any series but `id` holding the bare key `b`, as `seriesHolding` reads a
+		 * holder. `b` and `id` name the caller's columns, so the tables in here
+		 * take aliases no caller uses (`s`, `eo`, `e`): one the same would bind to
+		 * the inner table, and `he.series_id != e.series_id` would read as a
+		 * column against itself.
+		 */
+		const heldElsewhere = (b: string, id: string) => `(
+			EXISTS (SELECT 1 FROM series o WHERE o.id != ${id} AND ${names('o.origin_key', b)})
+			OR EXISTS (SELECT 1 FROM series_season_facts f
+				WHERE f.series_id != ${id} AND ${names('f.origin_key', b)})
+			OR EXISTS (SELECT 1 FROM entry_origins ho JOIN entries he ON he.id = ho.entry_id
+				WHERE he.series_id != ${id} AND ${names('ho.origin_key', b)}))`;
+		// `current`, `former` and `books` are read before anything is written, so
+		// each guard reads the keys as they were; `remembered` is read after the
+		// `current` and `former` writes, on purpose, since it asks for the stripped
+		// former key and the url those writes kept.
+		const current = conn
+			.prepare(
+				`SELECT s.id, ${bare('s.origin_key')} AS bare FROM series s
+				JOIN engine_series es ON es.series_id = s.id
+				WHERE ${memo('s.origin_key')} AND es.source_id = ${sourceOf('s.origin_key')}
+					AND instr(es.engine_url, ${MEMO}) > 0
+					AND NOT ${heldElsewhere(bare('s.origin_key'), 's.id')}`
+			)
+			.all() as { id: number; bare: string }[];
+		const former = conn
+			.prepare(
+				`SELECT s.id, ${bare('s.former_key')} AS bare, ${urlOf('s.former_key')} AS url FROM series s
+				JOIN engine_series es ON es.series_id = s.id WHERE ${memo('s.former_key')}`
+			)
+			.all() as { id: number; bare: string; url: string }[];
+		const books = conn
+			.prepare(
+				`SELECT eo.entry_id AS id, ${bare('eo.origin_key')} AS bare FROM entry_origins eo
+				JOIN entries e ON e.id = eo.entry_id
+				WHERE ${memo('eo.origin_key')} AND instr(COALESCE(eo.engine_url, ''), ${MEMO}) > 0
+					AND NOT ${heldElsewhere(bare('eo.origin_key'), 'e.series_id')}`
+			)
+			.all() as { id: number; bare: string }[];
+		const rekey = conn.prepare(`UPDATE series SET origin_key = ? WHERE id = ?`);
+		const notFormer = conn.prepare(
+			`DELETE FROM series_former_keys WHERE series_id = ? AND origin_key = ?`
+		);
+		for (const s of current) {
+			rekey.run(s.bare, s.id);
+			// A key the series holds now is not a former one of its own.
+			notFormer.run(s.id, s.bare);
+		}
+		const keepUrl = conn.prepare(
+			`UPDATE engine_series SET former_url = COALESCE(former_url, ?) WHERE series_id = ?`
+		);
+		const formerKey = conn.prepare(`UPDATE series SET former_key = ? WHERE id = ?`);
+		for (const s of former) {
+			keepUrl.run(s.url, s.id);
+			formerKey.run(s.bare, s.id);
+		}
+		// A remembered key whose url now sits in the column (it is the former key's)
+		// or in the engine's row (it is the key the series holds again).
+		const remembered = conn
+			.prepare(
+				`SELECT k.series_id AS id, k.origin_key AS key, ${bare('k.origin_key')} AS bare,
+					s.origin_key AS now FROM series_former_keys k
+				JOIN series s ON s.id = k.series_id JOIN engine_series es ON es.series_id = s.id
+				WHERE ${memo('k.origin_key')} AND (
+					(${bare('k.origin_key')} = s.former_key AND es.former_url IS NOT NULL)
+					OR (${bare('k.origin_key')} = s.origin_key AND es.source_id = ${sourceOf('k.origin_key')}
+						AND instr(es.engine_url, ${MEMO}) > 0))`
+			)
+			.all() as { id: number; key: string; bare: string; now: string | null }[];
+		const remember = conn.prepare(
+			`INSERT OR IGNORE INTO series_former_keys (series_id, origin_key, source, left_at)
+			SELECT series_id, ?, source, left_at FROM series_former_keys WHERE series_id = ? AND origin_key = ?`
+		);
+		for (const k of remembered) {
+			if (k.bare !== k.now) remember.run(k.bare, k.id, k.key);
+			notFormer.run(k.id, k.key);
+		}
+		const bookKey = conn.prepare(`UPDATE entry_origins SET origin_key = ? WHERE entry_id = ?`);
+		for (const b of books) bookKey.run(b.bare, b.id);
 	}
 ];
 

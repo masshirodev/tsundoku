@@ -1408,10 +1408,8 @@ describe('how long a cover is waited for', () => {
 				cover_at: null,
 				cover_failed_at: 8_000
 			});
-			expect(said.mock.calls.flat().join('\n')).toMatch(
-				new RegExp(
-					`covers: series ${id}: 127\\.0\\.0\\.1:4567 forgot its picture; its source failed: \\w+`
-				)
+			expect(said.mock.calls.flat()).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: EngineError`
 			);
 		});
 
@@ -1473,14 +1471,6 @@ describe('how long a cover is waited for', () => {
 		};
 		const engineRow = (id: number) =>
 			db.prepare(`SELECT * FROM engine_series WHERE series_id = ?`).get(id);
-		const chaptersOf = (id: number) =>
-			(
-				db
-					.prepare(
-						`SELECT COUNT(*) AS n FROM engine_chapters c JOIN entries e ON e.id = c.entry_id WHERE e.series_id = ?`
-					)
-					.get(id) as { n: number }
-			).n;
 		/** The urls asked for one series' pictures, and every details call, in order. */
 		const askedOf = (asked: { url: string }[], ...tokens: string[]) =>
 			asked
@@ -1517,9 +1507,9 @@ describe('how long a cover is waited for', () => {
 			);
 			expect(log).not.toContain('mtoken-1');
 			expect(log).not.toContain('mangayomi-memo');
-			// A details ask, not a refresh: nothing the source's chapters or its stamp keep moved.
+			// A details ask, not a refresh: one details call by the url ADD kept (above), and the
+			// source's row as it was, its stamp included, which a refresh writes afresh.
 			expect(engineRow(id)).toEqual(before);
-			expect(chaptersOf(id)).toBe(0);
 			// Made: the next pass asks nothing.
 			asked.length = 0;
 			expect(await refreshCovers({ ids: [id], remote: true, now: at + MIN })).toMatchObject({
@@ -1548,6 +1538,73 @@ describe('how long a cover is waited for', () => {
 			const log = said.mock.calls.flat().join('\n');
 			expect(log).toContain('forgot its picture; its source gave a new one');
 			expect(log).not.toContain('mtoken-');
+		});
+
+		it('two passes at once, the second asking after the first wrote the new address: both draw it, and nothing is stamped failed', async () => {
+			const at = Date.now();
+			const id = manga('manga-two-passes', 'mtoken-dead');
+			const asked = engineAfterRestart({ hands: 'mtoken-alive' });
+			// The second details answer waits until the other pass has ended, its
+			// address written and its cover made: the order the card's two passes meet
+			// in, made certain rather than likely. The held pass can't end before it is
+			// answered, so the first to end is always the other one. Waiting only for
+			// the other pass to ask for the new address is too early: its thumbnail
+			// would still be in the making when the stamp lands, and its own end
+			// clears it.
+			const engine = globalThis.fetch;
+			const order: { firstEnded?: Promise<unknown> } = {};
+			let details = 0;
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(async (u: string | URL, init?: RequestInit) => {
+					if (String(u) === `${ENGINE}/dalvik` && ++details === 2) await order.firstEnded;
+					return engine(u, init);
+				})
+			);
+			const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			const passes = [
+				refreshCovers({ ids: [id], remote: true, now: at }),
+				refreshCovers({ ids: [id], remote: true, now: at })
+			];
+			order.firstEnded = Promise.race(passes);
+			const counts = await Promise.all(passes);
+			// The second pass's ask moved nothing: the first had written the new address.
+			expect(facts(id).cover_failed_at).toBeNull();
+			expect(facts(id)).toMatchObject({
+				cover_url: `${ENGINE}/image/mtoken-alive`,
+				cover_key: `url:${ENGINE}/image/mtoken-alive`
+			});
+			expect(db.prepare(`SELECT cover_file_key FROM series WHERE id = ?`).get(id)).toEqual({
+				cover_file_key: `url:${ENGINE}/image/mtoken-alive`
+			});
+			expect(counts).toEqual([
+				{ made: 1, kept: 0, none: 0, failed: 0 },
+				{ made: 1, kept: 0, none: 0, failed: 0 }
+			]);
+			expect(facts(id).cover_at).not.toBeNull();
+			expect(existsSync(join(work, 'covers', `${id}.webp`))).toBe(true);
+			// Each pass meets the 404 and asks the source; each draws the new address.
+			expect(asked.map((a) => a.url)).toEqual([
+				`${ENGINE}/image/mtoken-dead`,
+				`${ENGINE}/image/mtoken-dead`,
+				`${ENGINE}/dalvik`,
+				`${ENGINE}/image/mtoken-alive`,
+				`${ENGINE}/dalvik`,
+				`${ENGINE}/image/mtoken-alive`
+			]);
+			const log = said.mock.calls.flat();
+			expect(log).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source gave a new one`
+			);
+			expect(log).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; it holds a new one already`
+			);
+			// Drawn: the next pass asks nothing.
+			asked.length = 0;
+			expect(await refreshCovers({ ids: [id], remote: true, now: at + MIN })).toMatchObject({
+				kept: 1
+			});
+			expect(asked).toEqual([]);
 		});
 
 		it('asks once: a new address that answers 404 too is a failure, kept, and the week starts', async () => {
@@ -1596,12 +1653,34 @@ describe('how long a cover is waited for', () => {
 					cover_failed_at: at
 				});
 			const log = said.mock.calls.flat().join('\n');
-			// EngineError sets no name of its own: both read as an Error, the engine's 500 and the missing extension.
+			// Both are the engine's own refusals, named so: its 500, and the extension no one installed.
 			expect(log).toContain(
-				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: Error`
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: EngineError`
 			);
 			expect(log).toContain(
-				`covers: series ${orphan}: 127.0.0.1:4567 forgot its picture; its source failed: Error`
+				`covers: series ${orphan}: 127.0.0.1:4567 forgot its picture; its source failed: EngineError`
+			);
+		});
+
+		it('names a failure that is not the engine’s by its own name: an answer that is not JSON', async () => {
+			const at = Date.now();
+			const id = manga('manga-garbled', 'mtoken-10');
+			const asked = engineAfterRestart({
+				hands: 'mtoken-10',
+				details: () => new Response('not json', { status: 200 })
+			});
+			const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			expect(await refreshCovers({ ids: [id], remote: true, now: at })).toMatchObject({
+				failed: 1
+			});
+			expect(asked.map((a) => a.url)).toEqual([`${ENGINE}/image/mtoken-10`, `${ENGINE}/dalvik`]);
+			expect(facts(id)).toMatchObject({
+				cover_url: `${ENGINE}/image/mtoken-10`,
+				cover_at: null,
+				cover_failed_at: at
+			});
+			expect(said.mock.calls.flat().join('\n')).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: SyntaxError`
 			);
 		});
 

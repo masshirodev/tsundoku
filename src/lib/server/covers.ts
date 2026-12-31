@@ -524,7 +524,9 @@ function deadline(ms: number): { signal: AbortSignal; clear: () => void } {
  * The site's cover, at the series' `cover_url`. `forgotten`: the last read was
  * the engine answering 404 for one of its own /image/ addresses, a token it
  * forgot when it restarted, which only asking the series' source renews
- * (`askedAgain`, read by the pass alone).
+ * (`askedAgain`, read by the pass alone). At tsundoku-engine `7933d34` that
+ * 404 is also a token it still holds whose poster it could not fetch, which
+ * the ask can't revive (doc/COVERS.md, "What it costs").
  */
 function remoteSource(s: SeriesRow): (Source & { forgotten: () => boolean }) | null {
 	if (!/^https?:\/\//.test(s.cover_url)) return null;
@@ -591,9 +593,10 @@ function remoteSource(s: SeriesRow): (Source & { forgotten: () => boolean }) | n
 					signal: wait.signal
 				});
 				if (!res.ok) {
-					// The engine's 404 is a token it forgot (a restart): asking the same
-					// address again can't help, but the pass may ask the source to renew it.
-					// A site's own /image/ path is the site's, and so is its 404.
+					// The engine's 404 is a token it forgot (a restart), or at `7933d34` a
+					// poster it could not fetch, which nothing here tells apart: asking the
+					// same address again can't help, but the pass may ask the source to
+					// renew it. A site's own /image/ path is the site's, and so is its 404.
 					forgotten = res.status === 404 && engineImageToken(url) !== null;
 					said(`answered ${res.status}`);
 					await res.body?.cancel().catch(() => undefined);
@@ -797,7 +800,11 @@ export type CoverResult = 'made' | 'kept' | 'none' | 'failed';
  * gives no poster, or an ask that fails (the engine down, the extension gone,
  * the source no longer listing it), which leaves the old address and costs what
  * the 404 costs, the week. The address changes only if it is still the dead
- * one, so a choice or an edit meanwhile stands.
+ * one, so a choice or an edit meanwhile stands. When it is no longer the dead
+ * one (another pass asked first and wrote the new address, or an edit came in
+ * between), the address the row holds now is the one read: this pass draws
+ * it, under that address's key, rather than count a failure over a cover
+ * another pass made.
  */
 async function askedAgain(s: SeriesRow): Promise<Source | null> {
 	const db = getDb();
@@ -835,7 +842,16 @@ async function askedAgain(s: SeriesRow): Promise<Source | null> {
 		const moved = db
 			.prepare(`UPDATE series SET cover_url = ? WHERE id = ? AND cover_url = ?`)
 			.run(again, s.id, s.cover_url).changes;
-		if (!moved) return null;
+		if (!moved) {
+			// The row is gone, or holds another address: most often another pass
+			// asked the same 404 a moment before and wrote what its source gave.
+			// That address is read as it stands, so this pass draws it too rather
+			// than stamp a failure over the cover the other pass made.
+			const row = seriesRow(s.id);
+			const site = row ? remoteSource(row) : null;
+			if (site) said('it holds a new one already');
+			return site;
+		}
 		said('its source gave a new one');
 	} else said('its source gave it again');
 	// Read again: `make` writes the key of the address it reads, the new one's.

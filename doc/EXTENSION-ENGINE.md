@@ -382,10 +382,19 @@ Routes:
 - `POST /dalvik` is the RPC (below).
 - `GET /image/<token>` returns page or cover bytes, fetched through the
   source's client.
-  - HTTP/1.1, two attempts on 408/425/429/5xx/52x.
+  - A page: HTTP/1.1, two attempts on 408/425/429/5xx/52x. A poster: one
+    attempt, no retry.
   - Sends `Cache-Control: private, max-age=86400`.
-  - 404 "Image not found" for an unknown token; 500 with the message as text
-    on failure.
+  - 404 "Image not found" for an unknown token. A known poster whose fetch
+    failed answers the same 404: its original address, then its resolver's
+    if it has one, each failed by a non-2xx answer, an `IOException` or a
+    content type that is not `image/*`. A failed original is never tried
+    again for that token while the engine runs: asking the same details
+    again hands back the same token with its failure kept
+    (`registerPoster`'s `originalFailed`). This was read in the code at
+    `7933d34`, not run.
+  - 500 with the message as text on any other failure, a page's failed fetch
+    among them.
   - A page's token is a SHA-256 of source id, page index, url and imageUrl; a
     poster's (`registerPoster`, as a details answer hands out its
     `thumbnail_url`) is one of source id, the details' title and the poster's
@@ -971,7 +980,11 @@ dir>/webview/chromium` (`ENGINE_WEBVIEW_DIR`): 169–186 MB per platform, 359
   memo caches live in memory; a restart forgets them all, and an old
   `/image/` URL answers 404. The cover pass asks the source of an anime, or of
   a manga added from BROWSE, for a new poster address when its stored one
-  answers so ([`COVERS.md`](COVERS.md), "Why an anime's cover can fail").
+  answers so ([`COVERS.md`](COVERS.md), "Why an anime's cover can fail"). A
+  live poster the engine could not fetch answers the same 404 (above), so for
+  a poster host that refuses the engine that ask is spent for nothing, on
+  every due try, until the engine answers such a poster with a status of its
+  own.
 - **Calls into one extension are serialised.** A 30-second search timeout holds
   up every page-list call for that source.
 - **Toonily and Toonily.me search fail** (dex2jar, above). Loading Keiyoushi's

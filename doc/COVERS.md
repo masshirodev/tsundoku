@@ -234,11 +234,28 @@ measured**: this machine had no engine to run.
   title or poster the source changed meanwhile gives a new address, written
   over the old (only while the old is still there, so a choice or an edit
   meanwhile stands). Either way the row is read again, and the same pass makes
-  the cover under that address's key. The log names the engine by its host
-  only, as before: `127.0.0.1:<engine port> answered 404`, then
-  `forgot its picture;` and `its source gave it again`, `gave a new one`,
-  `gave none` or `failed: <error>`. The same holds when the engine dropped a
-  token for room (it keeps 4,096) without a restart.
+  the cover under that address's key. Two passes can meet the same 404 at once
+  (ADD's tries beside a scan's pass, `yarn run covers` beside the server): the
+  first to be answered writes the new address, and the second, finding the
+  dead one already gone, draws the address the row holds now rather than stamp
+  a failure over the cover the first made. It fetches that address once more
+  and makes the same picture in a file of its own, and its stamp moves the
+  cover's version on by one, so a browser fetches the tile once more. The log
+  names the engine by its host only, as before:
+  `127.0.0.1:<engine port> answered 404`, then `forgot its picture;` and
+  `its source gave it again`, `gave a new one`, `gave none`,
+  `failed: <error>`, or, for the second of two passes,
+  `it holds a new one already`. The error is named by its `name`:
+  `EngineError` for the engine's and its client's own refusals (a 500, a
+  source no installed extension has, an engine not answering or a source
+  taking longer than the call's time), and its own name for anything else (a
+  `SyntaxError` for an answer that is not JSON). The same holds when the
+  engine dropped a token for room (it keeps 4,096) without a restart. That 404
+  can also be a token the engine still holds whose poster it could not
+  fetch (tsundoku-engine at `7933d34`, read in the code, not run;
+  [`EXTENSION-ENGINE.md`](EXTENSION-ENGINE.md), "API reference"): the pass
+  can't tell it from a forgotten one and asks all the same ("What it costs",
+  below).
   - **Once a pass.** An address that answers 404 again is a failure, as any
     other; a new one is kept, since the old one is dead for certain, and the
     week starts. Nothing loops: the next ask is the next pass's.
@@ -258,9 +275,11 @@ measured**: this machine had no engine to run.
     "the show keeps its first season's" (below) allows that.
   - **How a manga is asked, and why.** By `engine_series.engine_url`, the url
     the source answered ADD with, memo and all (REFRESH moves it to a source's
-    new address and MOVE writes the new source's), else, with no such row or a
-    row another source kept, by its `mihon:` key's url, as `resolveSeries`
-    falls back. Never by the key alone: the key has dropped the memo some
+    new address; MOVE writes the new source's url, memo and all, and MOVE BACK
+    the url the series left, kept beside it since migration 107,
+    `engine_series.former_url`; [`MOVE.md`](MOVE.md), "The way back"), else,
+    with no such row or a row another source kept, by its `mihon:` key's url,
+    as `resolveSeries` falls back. Never by the key alone: the key has dropped the memo some
     sources need to answer (`splitMemo`; [`DOWNLOADS.md`](DOWNLOADS.md),
     "Memos"). The engine also keeps memos in memory and restores one by url,
     so before a restart a call by the bare url can still find its memo; the
@@ -292,6 +311,20 @@ measured**: this machine had no engine to run.
     failing is asked at most four times in about 71 minutes
     ("Right after ADD"), then the week starts, and a try that makes the cover
     ends the tries.
+  - **A poster host that refuses the engine** costs the same, though nothing
+    was forgotten. The engine answers 404 for a poster it holds but could not
+    fetch, as for a token it forgot, so each due try spends one details call
+    in the extension's one-at-a-time lane: four in ADD's tries (the first and
+    the three of `NEW_COVER_RETRIES_MS`), then one per weekly pass. Each gets
+    the same live token back and logs that the engine forgot its picture and
+    its source gave it again, then fails as before: nothing is drawn wrong,
+    and the cost is engine calls and a log that misleads. At `7933d34` the
+    engine also marks a poster's original address failed for as long as it
+    runs, and the ask that hands the same token back keeps the mark
+    (`originalFailed`), so one failed fetch of it, even a passing one, makes
+    that token answer 404 until a resolver finds another address, the engine
+    drops the token for room, or it restarts. Read in the code, not run; it
+    holds until the engine answers such a poster with a status of its own.
   - **The COVER chooser's source option** reads the stored address and never
     asks again (a site is never asked while a screen waits): on a dead token it
     shows nothing until a pass has asked the source again.
