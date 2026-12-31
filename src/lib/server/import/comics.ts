@@ -67,6 +67,9 @@ async function readComic(path: string): Promise<{ pages: number; info: ComicInfo
 	}
 }
 
+/** A year standing alone: part of a name, never a number or a volume. */
+const YEAR = /^(19|20)\d\d$/;
+
 /**
  * What a comic's file name says: the series is what comes before its volume, its chapter
  * or its number, and what comes after is that volume's own name ("The Long Ferry v02 -
@@ -94,7 +97,7 @@ export function readName(file: string): {
 	const volume = marked('v(?:ol(?:ume)?)?');
 	const chapter = marked('(?:ch?|chapter)');
 	const bare = [...name.matchAll(/(?:^|[\s-])#?(\d+(?:\.\d+)?)(?![\d\p{L}])/gu)]
-		.filter((m) => !/^(19|20)\d\d$/.test(m[1]))
+		.filter((m) => !YEAR.test(m[1]))
 		.at(-1);
 	const at = chapter ?? volume ?? bare;
 	const first = Math.min(...[volume, chapter, at].filter((m) => !!m).map((m) => m.index));
@@ -108,17 +111,28 @@ export function readName(file: string): {
 }
 
 /**
- * A chapter's label names its volume first when its file does: `Vol. 2 Ch. 11`. The
- * label is all that carries the volume, since `entries.volume` is a grouped book's
- * title. It is the form Ranobe's chapter reading knows (`comicChapterOf`,
- * library/ranobe.ts: a volume, then `Ch.` straight after it), which maps a linked
- * comic's entries to the work's chapters by label; a separator between the two
- * (` · `) reads as no chapter, and the entry would send no read.
+ * ComicInfo's `<Volume>`, when it counts: a number at or above 0 that is not a year. The
+ * schema's default is -1, and taggers of western comics often write the run's first year
+ * there (`<Volume>2016</Volume>`), which as a volume would label a whole run `Vol. 2016 Ch.
+ * 7`; a year in a name is no number either (`readName`).
  */
-const labelOf = (said: ReturnType<typeof readName>, number: number) =>
-	said.unit === 'Ch.' && said.volume !== null
-		? `Vol. ${formatNumber(said.volume)} Ch. ${formatNumber(number)}`
-		: `${said.unit} ${formatNumber(number)}`;
+export function infoVolume(info: ComicInfo | null): number | null {
+	const v = info?.volume ?? NaN;
+	return Number.isFinite(v) && v >= 0 && !YEAR.test(String(v)) ? v : null;
+}
+
+/**
+ * A chapter's label names its volume first when its file names both (its name, or
+ * ComicInfo's `Volume` beside a chapter): `Vol. 2 Ch. 11`. The label is all that carries
+ * the volume, since `entries.volume` is a grouped book's title. It is the form Ranobe's
+ * chapter reading knows (`comicChapterOf`, library/ranobe.ts: a volume, then `Ch.` straight
+ * after it), which maps a linked comic's entries to the work's chapters by label; a
+ * separator between the two (` · `) reads as no chapter, and the entry would send no read.
+ */
+const labelOf = (volume: number | null, unit: 'Vol.' | 'Ch.', number: number) =>
+	volume !== null
+		? `Vol. ${formatNumber(volume)} Ch. ${formatNumber(number)}`
+		: `${unit} ${formatNumber(number)}`;
 
 /**
  * Where each of a series' comics goes. A number is its place, as a chapter's is, while no
@@ -160,7 +174,10 @@ type Comic = {
 	file: string;
 	title: string;
 	number: number;
-	/** The volume its name says, or its number when that is a volume's; null for neither. */
+	/**
+	 * The volume its name says, else ComicInfo's beside a chapter, else its number when that
+	 * is a volume's; null for none.
+	 */
 	volume: number | null;
 	label: string;
 	bytes: number;
@@ -195,10 +212,20 @@ export async function planComicFolder(
 			const said = readName(file);
 			const title = got.info?.series.trim() || said.series;
 			// The file's own word for its number, then its name's.
-			const number = got.info && got.info.number >= 0 ? got.info.number : said.number;
+			const told = got.info && got.info.number >= 0 ? got.info.number : null;
+			const number = told ?? said.number;
+			// ComicInfo's Volume counts beside a chapter: the name's, or its own Number, which
+			// is then that volume's chapter rather than a volume. A name's volume wins over it:
+			// it is what labels said before, and what a reader renames to put one right.
+			const theirs = infoVolume(got.info);
+			const chapter = said.unit === 'Ch.' || (theirs !== null && told !== null);
+			const named = said.volume ?? (chapter ? theirs : null);
 			const key = title.toLowerCase();
-			const label = number >= 0 ? labelOf(said, number) : file.replace(COMIC, '').trim();
-			const volume = said.volume ?? (said.unit === 'Vol.' && number >= 0 ? number : null);
+			const label =
+				number >= 0
+					? labelOf(chapter ? named : null, said.unit, number)
+					: file.replace(COMIC, '').trim();
+			const volume = named ?? (said.unit === 'Vol.' && number >= 0 ? number : null);
 			groups.set(key, [
 				...(groups.get(key) ?? []),
 				{

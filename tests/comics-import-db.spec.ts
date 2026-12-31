@@ -233,6 +233,61 @@ describe('a scan', () => {
 		]);
 	});
 
+	it('takes ComicInfo’s volume when the name gives none: its Number is then that volume’s chapter', async () => {
+		const info = (volume: number) =>
+			`<ComicInfo><Series>Night Ledger</Series><Number>1</Number><Volume>${volume}</Volume></ComicInfo>`;
+		// By name `nl-a` comes first, so name order is the wrong answer here.
+		put('Library/nl-a.cbz', cbz(['1.png'], info(2)));
+		put('Library/nl-b.cbz', cbz(['1.png'], info(1)));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position])).toEqual([
+			['nl-b.cbz', 'Vol. 1 Ch. 1', 1],
+			['nl-a.cbz', 'Vol. 2 Ch. 1', 2]
+		]);
+		ranobeReads(['1', '1']);
+	});
+
+	it('a chapter in the name takes ComicInfo’s volume beside it', async () => {
+		// By name `- Chapter 1` comes first ('-' before 'v'): its volume, 2, puts it after.
+		put(
+			'Library/Night Ledger - Chapter 1.cbz',
+			cbz(['1.png'], `<ComicInfo><Series>Night Ledger</Series><Volume>2</Volume></ComicInfo>`)
+		);
+		put('Library/Night Ledger v01 c001.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position])).toEqual([
+			['Night Ledger v01 c001.cbz', 'Vol. 1 Ch. 1', 1],
+			['Night Ledger - Chapter 1.cbz', 'Vol. 2 Ch. 1', 2]
+		]);
+	});
+
+	it('the name’s volume wins over ComicInfo’s when the two disagree', async () => {
+		const info = (volume: number) =>
+			`<ComicInfo><Series>Night Ledger</Series><Number>1</Number><Volume>${volume}</Volume></ComicInfo>`;
+		put('Library/Night Ledger v02 c001.cbz', cbz(['1.png'], info(5)));
+		put('Library/Night Ledger v03 c001.cbz', cbz(['1.png'], info(1)));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position])).toEqual([
+			['Night Ledger v02 c001.cbz', 'Vol. 2 Ch. 1', 1],
+			['Night Ledger v03 c001.cbz', 'Vol. 3 Ch. 1', 2]
+		]);
+	});
+
+	it('a ComicInfo Volume that is a year, or the schema’s -1, is no volume', async () => {
+		const info = (n: number, volume: number) =>
+			`<ComicInfo><Series>Tin Harbour</Series><Number>${n}</Number><Volume>${volume}</Volume></ComicInfo>`;
+		// A western run's taggers often write its first year there.
+		put('Library/th-a.cbz', cbz(['1.png'], info(7, 2016)));
+		put('Library/th-b.cbz', cbz(['1.png'], info(8, 2016)));
+		put('Library/th-c.cbz', cbz(['1.png'], info(9, -1)));
+		await runImport(library);
+		expect(rows().map((r) => [r.label, r.position])).toEqual([
+			['Vol. 7', 7],
+			['Vol. 8', 8],
+			['Vol. 9', 9]
+		]);
+	});
+
 	it('leaves the EPUB importer’s books alone, and it leaves these', async () => {
 		put('Library/The Long Ferry v01.cbz', cbz(['1.png']));
 		put('Library/The Long Ferry v01.epub', cbz(['1.png']));

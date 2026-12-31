@@ -10,6 +10,14 @@ export type ComicInfo = {
 	series: string;
 	/** NaN when absent or not a number. */
 	number: number;
+	/**
+	 * The volume the file says, as it says it: NaN when absent or not a number,
+	 * and the schema's -1 or a year (a western run's start, as taggers write it)
+	 * kept as written. What counts as a volume is the planner's rule
+	 * (`infoVolume`, src/lib/server/import/comics.ts). `parseComicInfo` always
+	 * sets it; a ComicInfo built by hand may leave it out, which reads as NaN.
+	 */
+	volume?: number;
 	summary: string;
 	writer: string;
 	penciller: string;
@@ -54,10 +62,12 @@ const list = (s: string) =>
 
 export function parseComicInfo(xml: string): ComicInfo {
 	const number = element(xml, 'Number');
+	const volume = element(xml, 'Volume');
 	return {
 		title: element(xml, 'Title'),
 		series: element(xml, 'Series'),
 		number: number === '' ? NaN : Number(number),
+		volume: volume === '' ? NaN : Number(volume),
 		summary: element(xml, 'Summary'),
 		writer: element(xml, 'Writer'),
 		penciller: element(xml, 'Penciller'),
@@ -95,6 +105,10 @@ export function comicInfoXml(info: Partial<ComicInfo>): string {
 		['Title', info.title ?? ''],
 		['Series', info.series ?? ''],
 		['Number', info.number === undefined || Number.isNaN(info.number) ? '' : String(info.number)],
+		[
+			'Volume',
+			info.volume !== undefined && Number.isFinite(info.volume) ? String(info.volume) : ''
+		],
 		['Web', (info.web ?? []).join(' ')],
 		['Summary', info.summary ?? ''],
 		['Writer', info.writer ?? ''],

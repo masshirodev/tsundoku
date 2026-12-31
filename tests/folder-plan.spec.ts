@@ -21,6 +21,7 @@ const info = (over: Partial<ComicInfo>): ComicInfo => ({
 	title: '',
 	series: '',
 	number: Number.NaN,
+	volume: Number.NaN,
 	summary: '',
 	writer: '',
 	penciller: '',

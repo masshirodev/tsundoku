@@ -166,6 +166,10 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   of its own.
 - **A name with both a volume and a chapter** (`Night Ledger v02 c011.cbz`,
   `Vol. 3 Chapter 4`) is that chapter of that volume, labelled `Vol. 2 Ch. 11`.
+  So is a file whose ComicInfo.xml gives the volume beside a chapter (below):
+  a plain `nl-b.cbz` with `<Volume>1</Volume>` and `<Number>1</Number>` is
+  `Vol. 1 Ch. 1`, and `Night Ledger - Chapter 1.cbz` with `<Volume>2</Volume>`
+  is `Vol. 2 Ch. 1`.
   The label is where the volume is kept: `entries.volume` is a grouped book's
   title ([`BOOKS.md`](BOOKS.md)), and a comic carrying one would draw as a book's
   volume. It is written with nothing between the two because that is the form
@@ -190,7 +194,22 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   both `c001`s at Ch. 1 until REMOVE and a scan.
 - **`ComicInfo.xml`** in a CBZ, a 7z or a tar gives the series and the number
   before the name does, the kind (its genres) and the summary. A RAR's isn't
-  read.
+  read, so neither is a CBR's volume.
+- **ComicInfo's `<Volume>`** is the file's volume when its name gives none,
+  and only beside a chapter: the name's (`c011`, `Chapter 12`), or ComicInfo's
+  own `<Number>`, which is then that volume's chapter rather than a volume
+  (`<Number>3</Number>` alone is still `Vol. 3`). The volume then labels the
+  file (`Vol. 1 Ch. 1`) and orders it in the walk ("Places"), so two files
+  whose `Number`s are alike take their volumes' order, not their names'.
+  **The name's volume wins** when the two disagree
+  (`Night Ledger v02 c001.cbz` with `<Volume>5</Volume>` is `Vol. 2 Ch. 1`):
+  it is what labels said before ComicInfo's was read, and a wrong volume is
+  put right by renaming the file, never by editing the XML inside it. **A year
+  or a negative number is no volume**: the schema's default is -1, and taggers of
+  western comics often write the run's first year there
+  (`<Volume>2016</Volume>`), which would label a whole run `Vol. 2016 Ch. 7`,
+  as a year standing alone in a name is no number either. Such a file is
+  labelled as if `<Volume>` were not there (`<Number>7</Number>` is `Vol. 7`).
 - **The kind** is what `kindOf` says of the genres, which without any is the
   registry's plain comic kind. No kind is a western comic's own, so a series
   with no genres is set to read **left to right**; DIRECTION on its screen
