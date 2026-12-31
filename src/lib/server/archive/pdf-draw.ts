@@ -1,7 +1,12 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- the package types no worker module, and site/ and fetcher/ compile this file without src/ ambient types
 /// <reference path="./pdfjs-worker.d.ts" />
 import { readFile } from 'node:fs/promises';
-import { getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist';
+import {
+	getDocument,
+	type PDFDocumentLoadingTask,
+	type PDFDocumentProxy,
+	type PDFPageProxy
+} from 'pdfjs-dist';
 import * as pdfWorker from 'pdfjs-dist/build/pdf.worker.mjs';
 import { LIMITS } from './cache.ts';
 import { comicWords } from './words.ts';
@@ -101,28 +106,42 @@ class Carried {
 
 /**
  * The document last opened, kept while its pages are drawn one after another
- * (a reader turning pages), and let go a minute after its last page: pdf.js
- * holds the whole file in memory.
+ * (a reader turning pages), and let go a minute after its last job ends:
+ * pdf.js holds the whole file in memory.
  */
 const IDLE_MS = 60_000;
 let idle: ReturnType<typeof setTimeout> | undefined;
-let open: {
+/**
+ * A document opened, with the jobs (`draw`, `measure`) under way in it. Each
+ * opening is its own slot, so a timer armed for one never lets go of another
+ * opened later for the same path.
+ */
+type Slot = {
 	path: string;
 	doc: Promise<PDFDocumentProxy>;
 	task: Promise<PDFDocumentLoadingTask>;
-} | null = null;
+	jobs: number;
+};
+let open: Slot | null = null;
 
 /**
- * The document at `path`, letting go of whatever other one is open, loaded or
- * not: a loading task let go that way fails with 'Loading aborted'. So every
- * caller (`draw`, `measure`) runs in cache.ts' turn, one at a time (pdf.ts'
- * `pdfPage` and `encrypted`). The turn is given back when a job's time is up,
- * not when pdf.js stops, and a `readFile` or `getDocument` under way can't be
- * stopped: the next job then lets that document go, which is harmless only
- * because the late job has already been refused.
+ * The document at `path`, held for one more job until `release`, letting go
+ * of whatever other one is open, loaded or not: a loading task let go that
+ * way fails with 'Loading aborted'. So every caller (`draw`, `measure`) runs
+ * in cache.ts' turn, one at a time (pdf.ts' `pdfPage` and `encrypted`). The
+ * turn is given back when a job's time is up, not when pdf.js stops, so a
+ * late job can still be in the document when the next one starts:
+ * - on the same path, they share it, and its minute runs from the last of
+ *   them to end, never under the other;
+ * - on another, the next lets it go under the late one, whose `readFile`,
+ *   `getDocument` or page can't be stopped, which is harmless only because
+ *   the late job has already been refused.
  */
-function documentOf(path: string): Promise<PDFDocumentProxy> {
-	if (open?.path === path) return open.doc;
+function documentOf(path: string): Slot {
+	if (open?.path === path) {
+		open.jobs++;
+		return open;
+	}
 	if (open) void letGo(open.task);
 	const task = readFile(path).then((data) =>
 		getDocument({
@@ -140,11 +159,25 @@ function documentOf(path: string): Promise<PDFDocumentProxy> {
 		} as Parameters<typeof getDocument>[0])
 	);
 	const doc = task.then((t) => t.promise);
-	open = { path, doc, task };
+	const slot: Slot = { path, doc, task, jobs: 1 };
+	open = slot;
 	doc.catch(() => {
-		if (open?.doc === doc) open = null;
+		if (open === slot) open = null;
 	});
-	return doc;
+	return slot;
+}
+
+/**
+ * A job's end in `slot`. If its document is still the one held, its minute
+ * starts again from here: the countdown before it is cleared, so there is
+ * only ever one, and it runs from the latest job to end. A job that ends in a
+ * document already let go leaves alone the countdown of the one held now.
+ */
+function release(slot: Slot): void {
+	slot.jobs--;
+	if (open !== slot) return;
+	clearTimeout(idle);
+	idle = setTimeout(() => void done(slot), IDLE_MS);
 }
 
 /**
@@ -158,9 +191,19 @@ export async function draw(
 	size: { w: number; h: number },
 	signal: AbortSignal
 ): Promise<{ bytes: Uint8Array; type: string }> {
-	clearTimeout(idle);
-	const doc = await documentOf(path);
-	const page = await doc.getPage(index + 1);
+	const slot = documentOf(path);
+	try {
+		return await drawn(await (await slot.doc).getPage(index + 1), size, signal);
+	} finally {
+		release(slot);
+	}
+}
+
+async function drawn(
+	page: PDFPageProxy,
+	size: { w: number; h: number },
+	signal: AbortSignal
+): Promise<{ bytes: Uint8Array; type: string }> {
 	let task: ReturnType<typeof page.render> | null = null;
 	const cancel = () => task?.cancel();
 	signal.addEventListener('abort', cancel, { once: true });
@@ -183,7 +226,6 @@ export async function draw(
 	} finally {
 		signal.removeEventListener('abort', cancel);
 		page.cleanup();
-		idle = setTimeout(() => void done(path), IDLE_MS);
 	}
 }
 
@@ -197,9 +239,9 @@ export async function measure(
 	path: string,
 	signal: AbortSignal
 ): Promise<{ w: number; h: number }[]> {
-	clearTimeout(idle);
+	const slot = documentOf(path);
 	try {
-		const doc = await documentOf(path);
+		const doc = await slot.doc;
 		if (doc.numPages > LIMITS.pages) throw comicWords.large('PDF');
 		const out: { w: number; h: number }[] = [];
 		for (let i = 1; i <= doc.numPages && !signal.aborted; i++) {
@@ -214,16 +256,19 @@ export async function measure(
 			throw comicWords.locked('PDF');
 		throw e;
 	} finally {
-		idle = setTimeout(() => void done(path), IDLE_MS);
+		release(slot);
 	}
 }
 
-/** Lets the document go, if it is still the one held. */
-async function done(path: string): Promise<void> {
-	if (open?.path !== path) return;
-	const { task } = open;
+/**
+ * Lets the document of `slot` go, if it is still the one held and no job is
+ * in it: a job that began since the countdown started (it is not stopped
+ * then) ends in `release`, which starts it again.
+ */
+async function done(slot: Slot): Promise<void> {
+	if (open !== slot || slot.jobs > 0) return;
 	open = null;
-	await letGo(task);
+	await letGo(slot.task);
 }
 
 const letGo = (task: Promise<PDFDocumentLoadingTask>) =>

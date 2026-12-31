@@ -497,7 +497,10 @@ nothing it doesn't show.
   cross-references (tables and streams, object streams, `/Prev` chains), the
   page tree, each page's content and its picture's dictionary, once a file
   while it is the same. pdf.js, when a page has to be drawn, holds the whole
-  file in memory, and lets it go a minute after its last page.
+  file in memory, and lets it go a minute after the last job in it ends (a
+  page drawn, or an encrypted file measured), never while another is in it: a
+  job whose time ran out may still be at its page when the next one on the
+  same file starts, and the two share the document.
 - **Limits**, those of a CBR: 5,000 pages and 2 GB, both before anything is
   served; five minutes to read what the rule needs (the cross-references, the
   page tree and every page), checked between objects and between pages, after
@@ -556,7 +559,10 @@ Tests: `tests/archive.spec.ts` ("a PDF, by the picture rule": each refusal of
 the rule, object streams, a locked and a cut-short PDF, an encrypted one with
 no password to open and a locked one under every revision, the limits, a
 stand-in drawing asked page by page and a stand-in pdf.js measuring an
-encrypted one), `tests/comics-import-db.spec.ts` (a computer's
+encrypted one), `tests/pdf-draw.spec.ts` (the document kept between
+pages, with pdf.js stood in for: a late job and the next sharing it, its
+minute run from the latest job, and a timer of an earlier document never
+letting go of a newer one), `tests/comics-import-db.spec.ts` (a computer's
 scan: a PDF of pictures read, one with a page to draw refused),
 `tests/folder-import-db.spec.ts`, and `web/tests/folder.e2e.ts` for
 a page taken, pages drawn, a JPEG 2000 and a fax decoded, and an encrypted
