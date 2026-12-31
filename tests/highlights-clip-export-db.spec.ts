@@ -22,7 +22,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * tests/highlights-clip-export-db.spec.ts`, doc/HIGHLIGHTS.md, "The MP4"); the fixtures are made by the
  * system ffmpeg, which has libx264, whichever is under test.
  * When `FFMPEG` or `FFPROBE` names a binary that does not start, the file stops
- * at once in `beforeAll`, naming the variable and its value.
+ * at once in `beforeAll`, naming the variable, its value and the last line the
+ * binary wrote to stderr (for a build that cannot load, the loader's reason).
  *
  * The highlights folder's path holds a space, a `'` and a `:`, each of which
  * breaks a `subtitles=` filter string written with the path in it.
@@ -115,6 +116,9 @@ function srt(name: string, text: string): string {
  * Each binary under test, run with `-version`, so that one that does not start
  * stops the file at once, naming it: otherwise every clip case fails alone, its
  * job's why only `file`. An empty name throws rather than answering an error.
+ * A binary that exists but cannot load (a downloaded build missing a shared
+ * library) exits 127 with the loader's reason as its last line on stderr, and
+ * that line is the one that says why, so it is kept.
  */
 function startsOrStop(variable: 'FFMPEG' | 'FFPROBE', value: string | undefined) {
 	const bin = value ?? variable.toLowerCase();
@@ -126,11 +130,20 @@ function startsOrStop(variable: 'FFMPEG' | 'FFPROBE', value: string | undefined)
 				: `${variable} names ${value}, which`;
 	let why: string | null;
 	try {
-		const r = spawnSync(bin, ['-version'], { stdio: 'ignore', timeout: 10_000 });
+		const r = spawnSync(bin, ['-version'], {
+			stdio: ['ignore', 'ignore', 'pipe'],
+			timeout: 10_000
+		});
+		// Null when the spawn itself failed (ENOENT, EACCES): its error says why.
+		const said = String(r.stderr ?? '')
+			.split('\n')
+			.map((l) => l.trim())
+			.filter(Boolean)
+			.at(-1);
 		why = r.error
 			? r.error.message
 			: r.status !== 0
-				? `${r.signal ?? `exit ${r.status}`} on -version`
+				? `${r.signal ?? `exit ${r.status}`} on -version${said ? `: ${said}` : ''}`
 				: null;
 	} catch (e) {
 		why = (e as Error).message;
@@ -703,12 +716,66 @@ describe('GET /api/highlights/<id>/mp4', () => {
 		const r = await within(get(id, '?burn=none'), 'GET ?burn=none with FFMPEG missing');
 		expect(r.status).toBe(501);
 		expect(await r.json()).toEqual({ why: 'encoder' });
+		// This one can fail: with no encoder listed, libx264 is assumed and the slot is
+		// taken before the spawn fails.
 		expect(exp.exportRunning()).toBeNull();
+		// A guard that cannot fail with a binary that never started: only ffmpeg writes
+		// the part, and makeMp4's finally removes it anyway. It would catch a part
+		// written before the spawn and left behind.
 		expect(partsLeft()).toEqual([]);
 	}, 120_000);
 });
 
 describe('a binary that does not start', () => {
+	/** The start check's refusal, or null when the binary starts. */
+	const refusal = (variable: 'FFMPEG' | 'FFPROBE', bin: string) => {
+		try {
+			startsOrStop(variable, bin);
+			return null;
+		} catch (e) {
+			return (e as Error).message;
+		}
+	};
+	const script = (name: string, body: string) => {
+		const path = join(work, name);
+		writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+		return path;
+	};
+
+	it('is named by the start check with the last line it wrote to stderr, the loader’s reason', () => {
+		// A downloaded build missing a shared library: the loader says why on its
+		// last line and exits 127. The line before it and the blank after it are not the reason.
+		const loader = script(
+			'ffmpeg-loader-127',
+			[
+				'echo "something said first" >&2',
+				'echo "$0: error while loading shared libraries: libavdevice.so.62: cannot open shared object file: No such file or directory" >&2',
+				'echo "" >&2',
+				'exit 127'
+			].join('\n')
+		);
+		expect(refusal('FFMPEG', loader)).toBe(
+			`FFMPEG names ${loader}, which does not start (exit 127 on -version: ${loader}: ` +
+				'error while loading shared libraries: libavdevice.so.62: cannot open shared object file: No such file or directory)'
+		);
+		// Nothing on stderr: the exit alone, with nothing dangling after it.
+		const quiet = script('ffprobe-exit-3', 'exit 3');
+		expect(refusal('FFPROBE', quiet)).toBe(
+			`FFPROBE names ${quiet}, which does not start (exit 3 on -version)`
+		);
+		// Ended by a signal, as a crash is: the signal, and still its last line.
+		const killed = script('ffmpeg-killed', 'echo "Illegal instruction" >&2\nkill -TERM $$');
+		expect(refusal('FFMPEG', killed)).toBe(
+			`FFMPEG names ${killed}, which does not start (SIGTERM on -version: Illegal instruction)`
+		);
+		// One that is not there: the spawn's own error, as before.
+		expect(refusal('FFMPEG', join(work, 'no-such-ffmpeg'))).toBe(
+			`FFMPEG names ${join(work, 'no-such-ffmpeg')}, which does not start (spawnSync ${join(work, 'no-such-ffmpeg')} ENOENT)`
+		);
+		// The system's starts.
+		expect(refusal('FFPROBE', BINARIES.ffprobe ?? 'ffprobe')).toBeNull();
+	});
+
 	it('fails the lane’s clip as a file it could not read, with no part and no row, and the clip is cut once it is back', async () => {
 		for (const [name, path] of [
 			['FFMPEG', join(work, 'no-such-ffmpeg')],
@@ -720,6 +787,9 @@ describe('a binary that does not start', () => {
 			const j = await ended(askClip().id, 20_000);
 			expect(j.step, name).toBe('failed');
 			expect(j.why, name).toBe('file');
+			// Guards that cannot fail with a binary that never started: only a cut that
+			// ran writes a part or a row. They would catch a lane that wrote either before
+			// or despite a failed spawn.
 			expect(lanePartsLeft(), name).toEqual([]);
 			expect(rows(), name).toBe(0);
 		}
@@ -740,14 +810,23 @@ describe('a binary that does not start', () => {
 					`makeMp4 with burn ${burn}, FFMPEG missing`
 				)
 			).rejects.toMatchObject({ why: 'encoder' });
+			// This one can fail: with no encoder listed, libx264 is assumed and the slot is
+			// taken before the spawn fails.
 			expect(exp.exportRunning()).toBeNull();
+			// A guard that cannot fail with a binary that never started: only ffmpeg writes
+			// the part, and makeMp4's finally removes it anyway. It would catch a part
+			// written before the spawn and left behind.
 			expect(partsLeft()).toEqual([]);
 		}
 		restoreBinaries();
 		process.env.FFPROBE = join(work, 'no-such-ffprobe');
+		// `within` is what catches a probe that never settles, its error and close both lost.
 		await expect(
 			within(exp.makeMp4(highlight(id), null, never()), 'makeMp4 with FFPROBE missing')
 		).rejects.toMatchObject({ why: 'file' });
+		// Guards that cannot fail with a binary that never started: the facts' probe
+		// throws before makeMp4 takes its slot, so no slot and no part ever exist. They
+		// would catch a makeMp4 that took its slot, or wrote its part, before the facts.
 		expect(exp.exportRunning()).toBeNull();
 		expect(partsLeft()).toEqual([]);
 		restoreBinaries();

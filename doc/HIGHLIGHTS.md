@@ -1365,9 +1365,14 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   `FFPROBE`, and has been run on the pinned n8.1.3-1018 and the earlier
   n8.1.3-25 as well as the system's. When `FFMPEG` or `FFPROBE` names a binary
   that does not start (missing, not executable, set but empty, or failing
-  `-version`), the file stops at once in its `beforeAll`, naming the variable
-  and its value, rather than failing each clip case on its own; a binary that
-  starts but cannot cut fails each clip case at once with the job's why.
+  `-version`), the file stops at once in its `beforeAll`, naming the variable,
+  its value and the last line the binary wrote to stderr (for a build missing
+  a shared library, the loader's reason, which comes with exit 127), rather
+  than failing each clip case on its own; a case pins those words. A binary
+  that starts but cannot cut fails each clip case at once with the job's why.
+  The pins' checks that no part, no row and (with `FFPROBE` missing) no slot
+  is left cannot fail with a binary that never started, and say so beside
+  them; the slot's check with `FFMPEG` missing can.
 - `tests/highlights-clips-tab-db.spec.ts`: the lane in a tab, with ffmpeg
   pointed at nothing: the cut from the key frame and the row's `clip_in`,
   facts and quality, the sidecars cut from the key frame and named from the
