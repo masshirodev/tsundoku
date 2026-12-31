@@ -458,6 +458,60 @@ export function splitAbove<C extends { id: number }>(
 	return { safe: [...aboveNow, ...next.slice(nextAt)], above };
 }
 
+/**
+ * Whether chapter [id]'s pages, answered now, wait for a still strip like the
+ * rest of what lands above the page being read ([splitAbove]). A chapter above
+ * the one being read waits. So does one the strip does not hold yet: its own
+ * landing above is what waits (`above`), and its pages are made with it, after
+ * it, in the same keeping. Made at once, they found no chapter to go into and
+ * were lost, and the chapter landed later with none and stayed a LOADING
+ * band. Below waits for nothing, since it can't shove the page.
+ */
+export function pagesWait<C extends { id: number }>(
+	strip: C[],
+	currentId: number,
+	id: number
+): boolean {
+	const it = strip.findIndex((c) => c.id === id);
+	if (it < 0) return true;
+	const at = strip.findIndex((c) => c.id === currentId);
+	return at >= 0 && it < at;
+}
+
+/**
+ * The boxes above the page being read that a shape learned while the strip
+ * moves would change, each with the box it wears now, to keep until the strip
+ * is still ([splitAbove]'s reason: the scroll that puts the place back is
+ * dropped while a finger moves the strip). [learnt] is page [key]'s own shape,
+ * and the last shape learned from now on, which every page still guessing
+ * wears. A guess's box is at least a screen tall, so a page that stops
+ * guessing changes even at the same shape. Pages below don't shove the page
+ * being read: they take it at once.
+ */
+export function boxesHeld(
+	above: { key: string; p: Page; own?: Page | null }[],
+	last: Page | null,
+	learnt: { key: string; shape: Page }
+): [string, Page & { guess?: boolean }][] {
+	// The box ImageReader's `shaped` gives a page: `shapeOf`, and whether it is a guess.
+	const boxOf = (
+		p: Page,
+		own: Page | null | undefined,
+		worn: Page | null
+	): Page & { guess?: boolean } => {
+		const shape = shapeOf(p, own, worn);
+		return !(p.w > 0 && p.h > 0) && !own ? { ...shape, guess: true } : shape;
+	};
+	const ratio = (b: Page) => (b.w > 0 && b.h > 0 ? b.h / b.w : 0);
+	const held: [string, Page & { guess?: boolean }][] = [];
+	for (const { key, p, own } of above) {
+		const now = boxOf(p, own, last);
+		const next = boxOf(p, key === learnt.key ? learnt.shape : own, learnt.shape);
+		if (ratio(now) !== ratio(next) || !!now.guess !== !!next.guess) held.push([key, now]);
+	}
+	return held;
+}
+
 /** How many pages ahead of the one being read the strip asks for at once. */
 export const STRIP_AHEAD = 3;
 /** Within this many pages of a chapter's end, the next chapter's first pages are asked for too. */

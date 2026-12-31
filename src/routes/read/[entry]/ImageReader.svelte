@@ -127,6 +127,8 @@
 		type Wide,
 		pagesAhead,
 		nearEnd,
+		pagesWait,
+		boxesHeld,
 		splitAbove,
 		stripEager,
 		stripWindow,
@@ -844,16 +846,52 @@
 	// strip treats it as one. `shapeOf` is the rule for the shape;
 	// `guess` is its other half, passed down rather than read back off the box.
 	const shaped = (entry: number, i: number, p: Page): Page & { guess?: boolean } => {
+		const held = heldBoxes.get(`${entry}:${i}`);
+		if (held) return held;
 		const own = learned.get(`${entry}:${i}`);
 		const shape = shapeOf(p, own, lastShape);
 		return !(p.w > 0 && p.h > 0) && !own ? { ...shape, guess: true } : shape;
 	};
+	/**
+	 * Boxes above the page being read that an image arriving another size
+	 * would have changed while the strip moved, in the box they wore then:
+	 * a box above that grows shoves the page being read, and the scroll that
+	 * puts it back is dropped while a finger moves the strip. They
+	 * take what was learned once the strip is still, in one keeping, with
+	 * whatever else waited (`whenStill`). Below, and on a paged screen,
+	 * nothing waits.
+	 */
+	const heldBoxes = new SvelteMap<string, Page & { guess?: boolean }>();
+	function holdBoxesAbove(key: string, shape: Page) {
+		const anchor = stripSlotAtMiddle();
+		if (!anchor) return;
+		const above = [
+			...document.querySelectorAll<HTMLElement>('[data-role="strip"] [data-role="page"]')
+		]
+			.filter((slot) => slot.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)
+			.map((slot) => {
+				const entry = Number(slot.dataset.entry);
+				const i = Number(slot.dataset.index);
+				const key = `${entry}:${i}`;
+				const p = strip.find((c) => c.id === entry)?.pages?.[i];
+				return { key, p, own: learned.get(key) };
+			})
+			.filter((a): a is { key: string; p: Page; own: Page | undefined } =>
+				Boolean(a.p && !heldBoxes.has(a.key))
+			);
+		const held = boxesHeld(above, lastShape, { key, shape });
+		if (held.length === 0) return;
+		const waiting = heldBoxes.size > 0;
+		for (const [k, box] of held) heldBoxes.set(k, box);
+		if (!waiting) whenStill(() => heldBoxes.clear());
+	}
 	function learnShape(entry: number, i: number, w: number, h: number) {
 		// The page held has its own size now: Strip's reshape, which read the
 		// hold before this, puts its point back once more, and from then on
 		// keeping its top (Strip, keepPlace) keeps the point too.
 		if (pendingPlace?.entry === entry && pendingPlace.page === i) pendingPlace = null;
 		const key = `${entry}:${i}`;
+		if (mode === 'vertical' && !isStill()) holdBoxesAbove(key, { w, h });
 		const had = learned.get(key);
 		if (had?.w !== w || had?.h !== h) learned.set(key, { w, h });
 		if (lastShape?.w !== w || lastShape?.h !== h) lastShape = { w, h };
@@ -1502,15 +1540,10 @@
 			clearTimeout(stillTimer);
 			// Off the strip, nothing is kept: what waited is the strip's to redo.
 			heldAbove = [];
+			heldBoxes.clear();
 			touching = 0;
 		};
 	});
-	/** Whether chapter [id] is above the chapter being read on the strip. */
-	const isAbove = (id: number) => {
-		const at = strip.findIndex((c) => c.id === data.entry.id);
-		const it = strip.findIndex((c) => c.id === id);
-		return at >= 0 && it >= 0 && it < at;
-	};
 
 	async function loadStripPages(id: number) {
 		// Its kept pages, for the page menu on its pages: beside its manifest.
@@ -1522,8 +1555,9 @@
 			const arrive = () => {
 				strip = strip.map((c) => (c.id === id ? { ...c, pages: m.pages, version: m.version } : c));
 			};
-			// A chapter above the one being read: its pages wait for a still strip.
-			if (isAbove(id)) whenStill(arrive);
+			// A chapter above the one being read, or one still waiting to land
+			// there: its pages wait for a still strip.
+			if (pagesWait(strip, data.entry.id, id)) whenStill(arrive);
 			else void keepPlace(arrive);
 		} catch {
 			// Offline and not kept: the band says LOADING, and the chapter opens from the controls.

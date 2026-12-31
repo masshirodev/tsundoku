@@ -356,6 +356,181 @@ test.describe('page images that arrive late', () => {
 		expect(settled).toBe(visited.at(-1));
 	});
 
+	/** A page image of [w] x [h] for [route], as a source sends one: each size made once. */
+	const pngs = new Map<string, Promise<Buffer>>();
+	async function answer(route: import('@playwright/test').Route, w: number, h: number) {
+		const k = `${w}x${h}`;
+		if (!pngs.has(k))
+			pngs.set(
+				k,
+				import('sharp').then(({ default: sharp }) =>
+					sharp({ create: { width: w, height: h, channels: 3, background: '#888' } })
+						.png()
+						.toBuffer()
+				)
+			);
+		await route
+			.fulfill({
+				status: 200,
+				headers: { 'content-type': 'image/png', 'cache-control': 'private, no-store' },
+				body: await pngs.get(k)!
+			})
+			.catch(() => undefined);
+	}
+
+	/**
+	 * The strip on a slow source, for the cases below: every chapter 25 tall
+	 * pages whose list takes 3 s at the engine and whose images come when they
+	 * come, opened at the third chapter in VERTICAL, with the test's touch
+	 * browser and its finger. The mode is picked for the visit only: REMEMBER
+	 * would open this world's series in the strip for every later spec
+	 * (browse-strip-guess's sheet is R→L's). [image] answers the page images
+	 * instead of the engine, given each one's chapter and index. The caller
+	 * resets the engine.
+	 */
+	async function slowStrip(
+		page: import('@playwright/test').Page,
+		image?: (route: import('@playwright/test').Route, entry: number, n: number) => Promise<void>
+	) {
+		await manhwaChapters(25);
+		await slowPageLists(3000);
+		// Each page's image takes its time, as over Tailscale, and is answered
+		// here, not by the engine. This world trusts a page list 15 s, not ten
+		// minutes, and every image read after that asks the source for the list
+		// again, one call at a time an extension and none joined: the images
+		// queued behind lists for minutes, and so did the next chapter's list.
+		// All at one shape, taller than a guess: an arrival changes no box, and
+		// what lands above the page being read is chapters and their pages.
+		await page.route(/\/api\/entries\/\d+\/pages\/\d+/, async (route) => {
+			const [, entry, n] = /\/api\/entries\/(\d+)\/pages\/(\d+)/.exec(route.request().url())!;
+			if (image) return image(route, Number(entry), Number(n));
+			await new Promise((r) => setTimeout(r, 300 + Math.random() * 1700));
+			await answer(route, 720, 1600);
+		});
+		// Every chapter whose page list has been answered, in order.
+		const listed: number[] = [];
+		page.on('response', (r) => {
+			const m = /^\/api\/entries\/(\d+)\/pages$/.exec(new URL(r.url()).pathname);
+			if (m) listed.push(Number(m[1]));
+		});
+		// This world keeps a page list 15 s (`TSUNDOKU_ONLINE_KEEP_MS`,
+		// tests/browse-setup.ts), and the lists read before these knobs have
+		// three pages: the case before these reads this series, and a run of
+		// one leaves list asks queued at the workstation that are answered
+		// after its reset. Met, they made the chapter scrolled up into three
+		// pages long, and the read of its last five could not fail.
+		await page.waitForTimeout(16_000);
+		const entryNow = () => Number(new URL(page.url()).pathname.split('/').pop());
+		await page.goto(`/browse/${SOURCES.open.id}`);
+		await page.locator('.grid .tile', { hasText: 'Open Source 1-5' }).click();
+		await page
+			.locator('li.ch button.open', { has: page.locator('.num', { hasText: /^3$/ }) })
+			.click();
+		await expect(page.locator('.stage')).toBeVisible({ timeout: 30_000 });
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: /R→L ·/ }).click();
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await sheet.getByRole('radio', { name: 'VERTICAL' }).click();
+		await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.strip')).toBeVisible({ timeout: 30_000 });
+		const third = entryNow();
+		// A touch browser's way: a scroll set by hand is dropped while a finger
+		// moves the strip. And every entry the address names, from now on.
+		await page.evaluate(() => {
+			const w = window as unknown as { moving: boolean; dropped: number; names: string[] };
+			w.moving = false;
+			w.dropped = 0;
+			w.names = [location.pathname];
+			const by = window.scrollBy.bind(window);
+			window.scrollBy = ((...args: Parameters<typeof window.scrollBy>) => {
+				if (w.moving) return void (w.dropped += 1);
+				by(...args);
+			}) as typeof window.scrollBy;
+			const frame = () => {
+				if (w.names.at(-1) !== location.pathname) w.names.push(location.pathname);
+				requestAnimationFrame(frame);
+			};
+			requestAnimationFrame(frame);
+		});
+		const setMoving = (on: boolean) =>
+			page.evaluate((on) => ((window as unknown as { moving: boolean }).moving = on), on);
+		const cdp = await page.context().newCDPSession(page);
+		const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+			cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: y === undefined ? [] : [{ x: 400, y }]
+			});
+		/**
+		 * A finger on the strip for [ms], moving it by [dy] each 50 ms, as the
+		 * wheel's deltaY would (the finger goes the other way: up the screen
+		 * to read down). Held still for [rest] ms halfway, and before it
+		 * lifts, so the release flings nothing. It keeps to the screen's
+		 * middle, clear of the controls (READING's close leaves them up, and
+		 * a finger on the scrubber jumps the strip): one that would leave it
+		 * lifts and comes down again. The strip moves, for the test's
+		 * browser, from its touchStart to its touchEnd.
+		 */
+		const move = async (dy: number, ms: number, rest = 0) => {
+			const from = dy > 0 ? 980 : 300;
+			let y = from;
+			await touch('touchStart', y);
+			await setMoving(true);
+			let rested = rest === 0;
+			for (const start = Date.now(); Date.now() < start + ms;) {
+				if (!rested && Date.now() >= start + ms / 2) {
+					rested = true;
+					await page.waitForTimeout(rest);
+				}
+				if (y - dy < 300 || y - dy > 980) {
+					await setMoving(false);
+					await touch('touchEnd');
+					y = from;
+					await touch('touchStart', y);
+					await setMoving(true);
+				}
+				y -= dy;
+				await touch('touchMove', y);
+				await page.waitForTimeout(50);
+			}
+			await page.waitForTimeout(150);
+			await setMoving(false);
+			await touch('touchEnd');
+		};
+		const middle = () =>
+			page.evaluate(() => {
+				const el = document
+					.elementsFromPoint(innerWidth / 2, innerHeight / 2)
+					.map((e) => e.closest<HTMLElement>('[data-entry][data-index]'))
+					.find(Boolean);
+				return el ? { entry: Number(el.dataset.entry), index: Number(el.dataset.index) } : null;
+			});
+		const pagesOf = (entry: number) =>
+			page.locator(`.strip [data-entry="${entry}"][data-index]`).count();
+		/** Page slots on the strip above chapter [entry]'s first. */
+		const pagesAbove = (entry: number) =>
+			page.evaluate((entry) => {
+				const ids = [...document.querySelectorAll<HTMLElement>('.strip [data-index]')].map((e) =>
+					Number(e.dataset.entry)
+				);
+				return Math.max(0, ids.indexOf(entry));
+			}, entry);
+		/**
+		 * Moves the strip by [dy] at a time until a page of another chapter
+		 * than [from] is under the middle (a band is no chapter's), and names it.
+		 * [tries] of a quarter second each: the reader opens a chapter where it
+		 * was last read, so a case run again starts deeper in than its first run.
+		 */
+		const crossFrom = async (from: number, dy: number, tries: number) => {
+			for (let i = 0; i < tries; i++) {
+				const m = await middle();
+				if (m && m.entry !== from) return m.entry;
+				await move(dy, 250);
+			}
+			return from;
+		};
+		return { third, listed, entryNow, move, middle, pagesOf, pagesAbove, crossFrom };
+	}
+
 	/**
 	 * c1158: a manhwa read online on a tablet over a slow link. The owner read
 	 * ch. 57 to its end, crossed into 58, scrolled back up into 57 and, two
@@ -364,100 +539,50 @@ test.describe('page images that arrive late', () => {
 	 * 57 put 56 in above, a chapter of tall pages, and the scroll that keeps the
 	 * place under such a change was lost: a touch browser can drop a scroll set
 	 * by hand while a finger or a fling is moving the page. Here that browser is
-	 * the test's (`scrollBy` does nothing while the strip moves), and what lands
-	 * above the page being read must wait until the strip is still. The mode is
-	 * picked for the visit only: REMEMBER would open this world's series in the
-	 * strip for every later spec (browse-strip-guess's sheet is R→L's).
+	 * the test's, and the finger is a real one (CDP touch events): `scrollBy`
+	 * does nothing from the finger's touchStart to its touchEnd. What lands
+	 * above the page being read must wait until the strip is still.
 	 */
 	test('on a slow source, what lands above the page being read waits for a still strip, and nothing walks back', async ({
 		page
 	}) => {
 		test.setTimeout(240_000);
-		await manhwaChapters(25);
-		await slowPageLists(3000);
-		// Each page's image takes its time, as over Tailscale.
-		await page.route(/\/api\/entries\/\d+\/pages\/\d+/, async (route) => {
-			await new Promise((r) => setTimeout(r, 300 + Math.random() * 1700));
-			await route.continue();
-		});
 		try {
-			const entryNow = () => Number(new URL(page.url()).pathname.split('/').pop());
-			// The third chapter, its neighbours either side, in the strip. Chosen for
-			// this visit only: remembered, the series would open every later spec
-			// of this world's in the strip.
-			await page.goto(`/browse/${SOURCES.open.id}`);
-			await page.locator('.grid .tile', { hasText: 'Open Source 1-5' }).click();
-			await page
-				.locator('li.ch button.open', { has: page.locator('.num', { hasText: /^3$/ }) })
-				.click();
-			await expect(page.locator('.stage')).toBeVisible({ timeout: 30_000 });
-			await page.keyboard.press('Escape');
-			await page.getByRole('button', { name: /R→L ·/ }).click();
-			const sheet = page.getByRole('dialog', { name: 'Reading settings' });
-			await sheet.getByRole('radio', { name: 'VERTICAL' }).click();
-			await sheet.getByRole('button', { name: 'Close', exact: true }).click();
-			await expect(page.locator('.strip')).toBeVisible({ timeout: 30_000 });
-			const third = entryNow();
-			// A touch browser's way: a scroll set by hand is dropped while the strip
-			// is moving. And every entry the address names, from now on.
-			await page.evaluate(() => {
-				const w = window as unknown as { moving: boolean; dropped: number; names: string[] };
-				w.moving = false;
-				w.dropped = 0;
-				w.names = [location.pathname];
-				const by = window.scrollBy.bind(window);
-				window.scrollBy = ((...args: Parameters<typeof window.scrollBy>) => {
-					if (w.moving) return void (w.dropped += 1);
-					by(...args);
-				}) as typeof window.scrollBy;
-				const frame = () => {
-					if (w.names.at(-1) !== location.pathname) w.names.push(location.pathname);
-					requestAnimationFrame(frame);
-				};
-				requestAnimationFrame(frame);
-			});
-			const setMoving = (on: boolean) =>
-				page.evaluate((on) => ((window as unknown as { moving: boolean }).moving = on), on);
-			/** Scrolls by the wheel for [ms], the strip moving all the while. */
-			const move = async (dy: number, ms: number) => {
-				await setMoving(true);
-				for (const until = Date.now() + ms; Date.now() < until;) {
-					await page.mouse.wheel(0, dy);
-					await page.waitForTimeout(50);
-				}
-				await setMoving(false);
-			};
-			const middle = () =>
-				page.evaluate(() => {
-					const el = document
-						.elementsFromPoint(innerWidth / 2, innerHeight / 2)
-						.map((e) => e.closest<HTMLElement>('[data-entry][data-index]'))
-						.find(Boolean);
-					return el ? { entry: Number(el.dataset.entry), index: Number(el.dataset.index) } : null;
-				});
-			const pagesOf = (entry: number) =>
-				page.locator(`.strip [data-entry="${entry}"][data-index]`).count();
-			// The chapters either side on the strip, and still.
-			await page.waitForTimeout(8000);
+			const { third, listed, entryNow, move, middle, pagesOf, pagesAbove, crossFrom } =
+				await slowStrip(page);
+			// The chapters either side on the strip, and still: the chapter above's
+			// pages land only once its slow list has come, and nothing moves the
+			// strip until then.
+			await expect.poll(() => pagesAbove(third), { timeout: 60_000 }).toBeGreaterThan(0);
 			expect(entryNow()).toBe(third);
+			expect((await middle())?.entry).toBe(third);
 
-			// Up into the second chapter, and on moving while the first lands above it.
-			for (let i = 0; i < 60 && entryNow() === third; i++) await move(-60, 100);
-			const second = entryNow();
+			// Up into the second chapter: until its page is under the middle, then
+			// the address follows (its data is asked of the slow source too).
+			const second = await crossFrom(third, -60, 150);
 			expect(second, 'crossed up into the chapter before').not.toBe(third);
-			// On moving, gently, until the chapter above has landed: its page list
-			// takes 3 s, and it must land while the strip moves, as the owner's did.
-			const pagesAbove = () =>
-				page.evaluate((second) => {
-					const ids = [...document.querySelectorAll<HTMLElement>('.strip [data-entry]')].map((e) =>
-						Number(e.dataset.entry)
-					);
-					const at = ids.indexOf(second);
-					return ids.slice(0, at).length;
-				}, second);
-			for (let k = 0; k < 40 && (await pagesAbove()) === 0; k++) await move(-15, 300);
-			await move(-15, 2000);
-			await page.waitForTimeout(2000);
+			await expect.poll(entryNow, { timeout: 60_000 }).toBe(second);
+			expect(await pagesOf(second), 'a chapter of the world’s tall pages').toBe(25);
+			// Its data comes after the address, and with it the chapter above, on
+			// a still strip: its band, and its page list asked.
+			await expect(page.locator(`.strip [data-between$="-${second}"]`)).toHaveCount(1, {
+				timeout: 60_000
+			});
+			// On moving, back and forth near its end, until that list has come: what
+			// can happen while the strip moves is the answer, not its landing.
+			const answered = () => listed.some((id) => id !== second && id !== third);
+			expect(answered(), 'the chapter above’s list, not yet come').toBe(false);
+			await move(-15, 1000);
+			for (let k = 0; k < 150 && !answered(); k++) await move(k % 2 ? 15 : -15, 300);
+			expect(answered(), 'the chapter above’s list came while the strip moved').toBe(true);
+			// On moving a while after it, the finger once held still mid-way: the
+			// landing waits for no finger and no scroll.
+			await move(-15, 1000, 600);
+			await move(15, 1000);
+			expect(await pagesAbove(second), 'nothing landed above while the strip moved').toBe(0);
+			// Still: it lands, and the place stays.
+			await expect.poll(() => pagesAbove(second), { timeout: 30_000 }).toBeGreaterThan(0);
+			await page.waitForTimeout(1000);
 			const there = await middle();
 			expect(there?.entry, 'still in the chapter scrolled up into').toBe(second);
 			expect(there?.index ?? 0, 'near its end, not at its start').toBeGreaterThan(
@@ -465,7 +590,8 @@ test.describe('page images that arrive late', () => {
 			);
 
 			// Down again, moving, across the band: forward only, and it stays.
-			for (let i = 0; i < 80 && entryNow() === second; i++) await move(120, 100);
+			expect(await crossFrom(second, 120, 80), 'crossed down into the chapter after').toBe(third);
+			await expect.poll(entryNow, { timeout: 60_000 }).toBe(third);
 			await move(20, 4000);
 			await page.waitForTimeout(4000);
 			const names = await page.evaluate(() =>
@@ -474,6 +600,112 @@ test.describe('page images that arrive late', () => {
 			expect(names, `the address named ${names.join(' → ')}`).toEqual([third, second, third]);
 			expect((await middle())?.entry).toBe(third);
 		} finally {
+			await resetEngine();
+		}
+	});
+
+	/**
+	 * The chapter scrolled up into comes with the one above it, and both wait
+	 * while the strip moves: its landing above, and its page list, asked of the
+	 * slow source as it is put in. Read on moving until that list has come, and
+	 * the list answers before the chapter is on the strip at all. Its pages were
+	 * then made at once into a strip without it, and lost: the chapter landed
+	 * with none, and stayed a LOADING band, since nothing asks again until the
+	 * next crossing. They wait with it now, and land with it.
+	 */
+	test('on a slow source, a chapter above whose page list comes while the strip moves lands with its pages once it is still', async ({
+		page
+	}) => {
+		test.setTimeout(240_000);
+		try {
+			const { third, listed, entryNow, move, middle, pagesOf, pagesAbove, crossFrom } =
+				await slowStrip(page);
+			await expect.poll(() => pagesAbove(third), { timeout: 60_000 }).toBeGreaterThan(0);
+			const second = await crossFrom(third, -60, 150);
+			expect(second, 'crossed up into the chapter before').not.toBe(third);
+			// On moving from the crossing, back and forth near its end, until the
+			// chapter above's list has come: its data, its band and its list all
+			// meet a moving strip.
+			const answered = () => listed.some((id) => id !== second && id !== third);
+			await move(-15, 1000);
+			for (let k = 0; k < 150 && !answered(); k++) await move(k % 2 ? 15 : -15, 300);
+			expect(answered(), 'the chapter above’s list came while the strip moved').toBe(true);
+			expect(entryNow()).toBe(second);
+			expect(await pagesOf(second), 'a chapter of the world’s tall pages').toBe(25);
+			const band = page.locator(`.strip [data-between$="-${second}"]`);
+			expect(await band.count(), 'nothing landed above while the strip moved').toBe(0);
+			// Still: the chapter above lands, its pages with it, and the place stays.
+			await expect.poll(() => pagesAbove(second), { timeout: 30_000 }).toBeGreaterThan(0);
+			await expect(band).toHaveCount(1);
+			await expect(band.locator('.go')).not.toHaveText(/LOADING/i);
+			const there = await middle();
+			expect(there?.entry, 'still in the chapter scrolled up into').toBe(second);
+			expect(there?.index ?? 0, 'near its end, not at its start').toBeGreaterThan(
+				(await pagesOf(second)) - 5
+			);
+		} finally {
+			await resetEngine();
+		}
+	});
+
+	/**
+	 * A page above the one being read arrives another size while a finger
+	 * moves the strip: its box, and every box still guessing (they wear the last
+	 * shape any page arrived at), would grow, and shove the page being read
+	 * further than the dropped scroll could put back. Here one page of the
+	 * chapter above is held until then, and arrives far taller than any other.
+	 * The boxes above keep their shape until the strip is still, and take it
+	 * then in one keeping; the page being read stays under the middle.
+	 */
+	test('on a slow source, a page above the one being read that arrives another size while the strip moves takes it once the strip is still', async ({
+		page
+	}) => {
+		test.setTimeout(240_000);
+		// Every image at slowStrip's one shape, and sooner, but one: page 22 of
+		// the first chapter asked for after the one opened, held for the moment
+		// the case lets it go, and then 720 x 3600.
+		let opened: number | null = null;
+		let heldAsked = false;
+		let release = () => {};
+		const gate = new Promise<void>((r) => (release = r));
+		const fulfil = async (route: import('@playwright/test').Route, entry: number, n: number) => {
+			opened ??= entry;
+			const held = n === 22 && entry !== opened && !heldAsked;
+			if (held) {
+				heldAsked = true;
+				await gate;
+			} else await new Promise((r) => setTimeout(r, 300 + Math.random() * 400));
+			await answer(route, 720, held ? 3600 : 1600);
+		};
+		try {
+			const { third, move, middle, pagesAbove, crossFrom } = await slowStrip(page, fulfil);
+			await expect.poll(() => pagesAbove(third), { timeout: 60_000 }).toBeGreaterThan(0);
+			// Up into the chapter above, past its last pages, so page 22 is asked
+			// for, and back down: it is above the page being read.
+			const second = await crossFrom(third, -60, 150);
+			expect(second, 'crossed up into the chapter before').not.toBe(third);
+			for (let k = 0; k < 60 && !heldAsked; k++) await move(-60, 250);
+			expect(heldAsked, 'page 22 of the chapter above asked for').toBe(true);
+			expect(await crossFrom(second, 60, 150), 'crossed back down').toBe(third);
+			await page.waitForTimeout(1500);
+			const read = await middle();
+			expect(read?.entry).toBe(third);
+			const top = () =>
+				page
+					.locator(`.strip [data-entry="${read!.entry}"][data-index="${read!.index}"]`)
+					.evaluate((e) => e.getBoundingClientRect().top);
+			const before = await top();
+			// The finger back and forth, about where it began, and the held page
+			// arriving while it moves: a dropped keeping is thousands of pixels.
+			setTimeout(release, 1350);
+			for (let k = 0; k < 10; k++) await move(k % 2 ? 15 : -15, 300);
+			await page.waitForTimeout(1500);
+			expect(
+				Math.abs((await top()) - before),
+				'the page being read stayed where it was on the screen'
+			).toBeLessThan(200);
+		} finally {
+			release();
 			await resetEngine();
 		}
 	});
