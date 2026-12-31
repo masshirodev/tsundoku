@@ -32,7 +32,9 @@ import {
 	type Page,
 	type Route
 } from '@playwright/test';
+import { gzipSync } from 'node:zlib';
 import { CLOUD_TEST_ENV } from '../../playwright.web.config';
+import { backup } from '../../tests/helpers/mihon-fixture';
 import {
 	ACCOUNT,
 	CORS,
@@ -182,6 +184,45 @@ async function drive(route: Route, g: Google) {
 	return json({ error: { code: 400 } }, 400);
 }
 
+/** Google's hosts, which `standInForGoogle` answers for. */
+const GOOGLE = new Set(['accounts.google.com', 'apis.google.com', 'www.googleapis.com']);
+
+/**
+ * Refuses every request that leaves the app's origin, but Google's, which
+ * the stand-ins registered before this answer (import.e2e's `alone`).
+ */
+async function refuseOtherSites(context: BrowserContext, baseURL: string) {
+	const origin = new URL(baseURL).origin;
+	await context.route(
+		(url) => /^https?:/.test(url.href) && url.origin !== origin,
+		(route) => (GOOGLE.has(new URL(route.request().url()).host) ? route.fallback() : route.abort())
+	);
+}
+
+/** SaveBand's own stack (save-band-flow's): other screens draw a `.stack` of their own. */
+const STACK = '.stack:has(> .band[role="alert"])';
+const band = (page: Page) => page.locator('[role="alert"]');
+
+/**
+ * Where the stack is, read once `el` has finished rising (save-band-flow's
+ * `stackAndBox`, copied: a web spec imports no main-suite spec).
+ */
+async function stackAndBox(page: Page, el: Locator) {
+	await el.evaluate((n) => Promise.all(n.getAnimations().map((a) => a.finished)));
+	await page
+		.locator(STACK)
+		.evaluate((n) => Promise.all(n.getAnimations({ subtree: true }).map((a) => a.finished)));
+	const box = (await el.boundingBox())!;
+	const got = await page.evaluate((sel) => {
+		const s = document.querySelector(sel)!.getBoundingClientRect();
+		return { top: s.top, end: s.bottom, height: s.height, vh: innerHeight };
+	}, STACK);
+	// The stack is up, a band tall, and whole on screen.
+	expect(got.height).toBeGreaterThanOrEqual(76);
+	expect(Math.abs(got.end - got.vh)).toBeLessThanOrEqual(1);
+	return { box, stack: got };
+}
+
 /** GET STARTED's Drive row, its sheet, and Google's window: on to Drive-Pick. */
 async function signInToDrive(page: Page, g: Google) {
 	const row = page.locator('[data-cloud-service="drive"]');
@@ -317,27 +358,20 @@ test.describe('Google Drive', () => {
 	});
 
 	/*
-	 * A failed save's band over the Drive screens. The stack is stood in for: a
-	 * save fails in this edition only when the server in this tab refuses it,
-	 * and the tab's requests to it go through its service worker, which
-	 * `page.route` does not reach. So `--save-band-h` is written on the root by
-	 * hand, as SaveBand.svelte writes it, and a fixed element of that height
-	 * sits at the bottom with the stack's z-index, so a press under it lands on
-	 * it and the hit test is real (doc/WAITING.md, "The stack covers nothing").
+	 * A failed save's band over the Drive screens, a real one: the test build's
+	 * switch (doc/TESTING.md, "The web edition") makes the tab's own server
+	 * refuse saves, which no `page.route` can do, since the page
+	 * reaches that server through its service worker. The cloud page saves
+	 * nothing itself, so the band is raised on the library, by a FAV, and
+	 * carried to Drive-Pick in memory, through SETTINGS' sign-in
+	 * (doc/WAITING.md, "The stack covers nothing").
 	 */
-	test('a failed save’s band, stood in for: the foot sits on it, short page or pinned, and its buttons are pressed', async ({
-		page
+	test('a failed save’s band: the foot sits on it, short page or pinned, its buttons are pressed through it, and PUT BACK lets it go', async ({
+		page,
+		context,
+		baseURL
 	}) => {
 		test.setTimeout(180_000);
-		const BAND = 76;
-		const standIn = () =>
-			page.evaluate((h) => {
-				document.documentElement.style.setProperty('--save-band-h', `${h}px`);
-				const band = document.createElement('div');
-				band.setAttribute('data-stand-in', '');
-				band.style.cssText = `position: fixed; left: 0; right: 0; bottom: 0; height: ${h}px; z-index: 45; background: #000;`;
-				document.body.append(band);
-			}, BAND);
 		const foot = page.locator('[data-cloud-page] .foot');
 		const footEnd = async () => (await foot.boundingBox())!.y + (await foot.boundingBox())!.height;
 		const innerHeight = () => page.evaluate(() => innerHeight);
@@ -351,15 +385,63 @@ test.describe('Google Drive', () => {
 			await button.click({ trial: true });
 		};
 
-		await page.goto('/');
+		// A save needs a series, and a series read from Drive would leave
+		// Drive-Pick behind: a backup imported puts its series in this tab's
+		// library with nothing picked. What an import asks of other sites
+		// (links, covers) is refused, as import.e2e's `alone` refuses it;
+		// Google's stand-ins answer as before.
+		await refuseOtherSites(context, baseURL!);
+		await page.goto('/import');
 		await ready(page);
-		await signInToDrive(page, g);
-		await expect(page.locator('[data-drive-pick]')).toBeVisible();
+		await page.getByLabel('The backup file').setInputFiles({
+			name: 'app.mihon_2026-11-04_09-00.tachibk',
+			mimeType: 'application/octet-stream',
+			buffer: gzipSync(backup(), { level: 0 })
+		});
+		await page.getByRole('button', { name: /^IMPORT \d+ SERIES →$/ }).click({ timeout: 60_000 });
+		await expect(page.getByRole('heading', { name: /series came in\.$/ })).toBeVisible({
+			timeout: 60_000
+		});
 
-		// Drive-Pick: a page shorter than the window, so the foot ends the frame.
-		await standIn();
+		// The band: a FAV the tab's server refuses (500, as a refusing workstation
+		// answers). Armed from this tab, which saves next: a page load starts the
+		// server again, and its switch with it. It refuses until disarmed, so
+		// the save each click sends again (`saves.nudge`) is refused too, and
+		// the band stays up on the way.
+		await page.goto('/?shelf=all');
+		await ready(page);
+		const tile = page.locator('.grid .tile:visible').first();
+		await expect(tile).toBeVisible();
+		expect(
+			await page.evaluate(() =>
+				fetch('/__tsundoku-test/refuse-saves', { method: 'POST' }).then((r) => r.status)
+			),
+			'the test build’s switch armed'
+		).toBe(204);
+		// The tile may be under where the stack will be; the stack is what is tested.
+		await tile.getByRole('button', { name: 'Favourite' }).evaluate((b: HTMLElement) => b.click());
+		await expect(band(page)).toHaveCount(1);
+		await expect(band(page)).toContainText('NOT SAVED');
+		// On to Drive-Pick without a page load, so the band comes along: the
+		// sidebar's SETTINGS, its Drive row's SIGN IN (the sidebar draws a
+		// service's row only once it has files picked, and GET STARTED offers
+		// the services only while the library is empty), and a sign-in goes on
+		// to picking.
+		await page
+			.getByRole('complementary', { name: 'Shelves' })
+			.getByRole('link', { name: 'SETTINGS' })
+			.click();
+		await expect(page).toHaveURL(/\/settings$/);
+		await expect(band(page)).toHaveCount(1);
+		await signInToDrive(page, g);
+		await expect(page).toHaveURL(/\/cloud\/drive$/);
+		await expect(page.locator('[data-drive-pick]')).toBeVisible();
+		await expect(band(page)).toHaveCount(1);
+
+		// Drive-Pick: a page shorter than the window, so the foot ends the frame, on the stack.
+		const { stack } = await stackAndBox(page, foot);
 		expect(await page.evaluate(() => scrollY)).toBe(0);
-		expect(Math.abs((await footEnd()) - ((await innerHeight()) - BAND))).toBeLessThanOrEqual(1);
+		expect(Math.abs((await footEnd()) - stack.top)).toBeLessThanOrEqual(1);
 		expect(
 			await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
 			'the band’s room makes no scroll'
@@ -381,7 +463,8 @@ test.describe('Google Drive', () => {
 			await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
 			'the page runs past the window'
 		).toBeGreaterThan(0);
-		expect(Math.abs((await footEnd()) - ((await innerHeight()) - BAND))).toBeLessThanOrEqual(1);
+		const pinned = await stackAndBox(page, foot);
+		expect(Math.abs((await footEnd()) - pinned.stack.top)).toBeLessThanOrEqual(1);
 		await expect
 			.poll(() =>
 				page.evaluate(() => {
@@ -390,7 +473,7 @@ test.describe('Google Drive', () => {
 				})
 			)
 			.toBeLessThanOrEqual(1);
-		expect(await footEnd()).toBeLessThanOrEqual((await innerHeight()) - BAND + 1);
+		expect(await footEnd()).toBeLessThanOrEqual(pinned.stack.top + 1);
 		const body = (await page.locator('[data-cloud-page] .body').boundingBox())!;
 		expect(body.y + body.height, 'the body ends on or above the foot').toBeLessThanOrEqual(
 			(await foot.boundingBox())!.y + 1
@@ -398,13 +481,23 @@ test.describe('Google Drive', () => {
 		await hitsItself(page.locator('[data-open-picker]'));
 		await hitsItself(page.locator('[data-cloud-read]'));
 
-		// The band gone: the foot is back on the window's foot.
-		await page.evaluate(() => {
-			document.documentElement.style.removeProperty('--save-band-h');
-			document.querySelector('[data-stand-in]')?.remove();
-		});
+		// PUT BACK, a real one, with the switch disarmed first, so nothing the
+		// band's going sends is refused again: the band goes, and the foot is
+		// back on the window's foot.
+		expect(
+			await page.evaluate(() =>
+				fetch('/__tsundoku-test/accept-saves', { method: 'POST' }).then((r) => r.status)
+			),
+			'the test build’s switch disarmed'
+		).toBe(204);
+		await band(page)
+			.getByRole('button', { name: /PUT BACK/ })
+			.click();
+		await expect(band(page)).toHaveCount(0);
 		await page.evaluate(() => window.scrollTo(0, 0));
-		expect(Math.abs((await footEnd()) - (await innerHeight()))).toBeLessThanOrEqual(1);
+		await expect
+			.poll(async () => Math.abs((await footEnd()) - (await innerHeight())))
+			.toBeLessThanOrEqual(1);
 	});
 
 	test('refused in Google’s window: the band says so and nothing is kept', async ({ page }) => {

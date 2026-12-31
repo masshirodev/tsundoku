@@ -1,5 +1,5 @@
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,10 +29,11 @@ import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
  * /highlights needs highlights, and the shared seed has none, so this file
  * seeds the seed into a database of its own, adds a quote and a clip, and
  * serves the same build on a port the OS gives it (highlights-flow's
- * arrangement); it writes nothing to the shared database, and nothing to its
- * own. /links' THE SAME WORK FOR THESE? comes only after a Ranobe LINK, which
- * writes, and needs a token and candidates, so its case has a world of its
- * own (`siblingsWorld`). It runs once, in tablet-portrait (a
+ * arrangement); it writes nothing to the shared database, and leaves nothing
+ * in its own (the import preview's case removes the preview its upload
+ * records). /links' THE SAME WORK FOR THESE? comes only after a Ranobe LINK,
+ * which writes, and needs a token and candidates, so its case has a world of
+ * its own (`siblingsWorld`). It runs once, in tablet-portrait (a
  * `*-flow.e2e.ts`), with a phone's width and the desktop's two panes as
  * describes of their own.
  */
@@ -383,6 +384,33 @@ async function hitsItself(el: Locator) {
 	expect(hit, 'a press on its middle reaches it').toBe(true);
 }
 
+/**
+ * The room the series screen keeps for SELECT's bar, as the browser resolved
+ * it on `roomOf` (`.series.selecting` below 1024px, the list column from
+ * 1024px), is the bar's border box and the stack under it, exactly. Layout
+ * runs in 1/64 px, so a room laid from the bar's own fractional height
+ * matches it to far within a hundredth, while one laid from a rounded
+ * `offsetHeight` is short by the fraction, and one counting the stack twice
+ * is long by a band. Polled: the bar's height is read by an observer, a
+ * frame after the bar changes (a KEEP line drawn under its cells).
+ */
+async function roomIsBarAndStack(page: Page, roomOf: Locator, bar: Locator) {
+	await expect
+		.poll(
+			async () => {
+				const room = await roomOf.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
+				const tall = await bar.evaluate((n) => n.getBoundingClientRect().height);
+				const stack = await page.evaluate(
+					(sel) => document.querySelector(sel)?.getBoundingClientRect().height ?? 0,
+					STACK
+				);
+				return Math.abs(room - (tall + stack));
+			},
+			{ message: 'the room is the bar’s border box and the stack' }
+		)
+		.toBeLessThanOrEqual(0.01);
+}
+
 function seriesCases() {
 	test('the series screen’s bulk bar sits on the band, and its last cell is pressed', async ({
 		page
@@ -416,12 +444,8 @@ function seriesCases() {
 		await rows.first().click();
 		const bar = page.locator('form.bulk');
 		await expect(bar).toBeVisible();
-		// The room, as the browser resolved it, holds the bar and the stack under it.
-		const room = await page
-			.locator('.series.selecting')
-			.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
-		const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
-		expect(room).toBeGreaterThanOrEqual(under - 1);
+		// The room, as the browser resolved it, is the bar and the stack under it.
+		await roomIsBarAndStack(page, page.locator('.series.selecting'), bar);
 		await scrollToEnd(page);
 		const lastRow = rows.last();
 		await expect(lastRow).toBeInViewport();
@@ -482,7 +506,86 @@ test.describe('the series screen', () => {
 		test.use({ viewport: { width: 412, height: 915 } });
 		seriesCases();
 	});
+
+	test.describe('on a desktop', () => {
+		test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
+
+		test('SELECT’s room is at the list column’s own foot: the page never scrolls, and the column’s end clears the bar, band or not', async ({
+			page
+		}) => {
+			await openSeries(page, 'Return of the Mount Hua Sect');
+			await raiseRating(page);
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			const rows = page.locator('.entry .entry-btn');
+			await rows.first().click();
+			const bar = page.locator('form.bulk');
+			await expect(bar).toBeVisible();
+			const col = page.locator('.series.selecting .list-col');
+			// While selecting the details column is not drawn: the list is the
+			// frame's only column, and it scrolls inside itself.
+			await expect(page.locator('.panel-col')).toHaveCount(0);
+			await sitsOnStack(page, bar);
+			const last = await columnEndClearsBar(page, col, rows, bar);
+			await last.click({ timeout: 5_000 });
+			await expect(last).toHaveAttribute('aria-pressed', 'true');
+			// Without the band the room is the bar's alone, and the same holds.
+			await lowerBand(page);
+			const again = await columnEndClearsBar(page, col, rows, bar);
+			await again.click({ timeout: 5_000 });
+			await expect(again).toHaveAttribute('aria-pressed', 'false');
+		});
+	});
 });
+
+/**
+ * From 1024px, with the list scrolling in its own column: the room is the
+ * column's (and none is the page's, so the window never scrolls), and once
+ * the column is scrolled to its end its last row ends on or above the bar,
+ * while its top is still clear of the sticky top bar. At the base the room
+ * was the page's: the window ran past by the room, the column's end left the
+ * last row under the bar, and the window's end slid the column's top under
+ * the top bar by as much.
+ */
+async function columnEndClearsBar(page: Page, col: Locator, rows: Locator, bar: Locator) {
+	await roomIsBarAndStack(page, col, bar);
+	expect(
+		await page.locator('.series.selecting').evaluate((n) => getComputedStyle(n).paddingBottom),
+		'the page keeps no room of its own'
+	).toBe('0px');
+	await page.waitForLoadState('networkidle');
+	await animationsDone(page);
+	await expect
+		.poll(() =>
+			col.evaluate((n) => {
+				n.scrollTop = n.scrollHeight;
+				return n.scrollHeight - (n.scrollTop + n.clientHeight);
+			})
+		)
+		.toBeLessThanOrEqual(1);
+	// The window has nothing to scroll: one scroll, the column's, is the end.
+	expect(
+		await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+		'the page runs no further than the window'
+	).toBe(0);
+	expect(await page.evaluate(() => scrollY)).toBe(0);
+	const lastRow = rows.last();
+	await expect(lastRow).toBeInViewport();
+	const row = (await lastRow.boundingBox())!;
+	const barBox = (await bar.boundingBox())!;
+	expect(row.y + row.height, 'the last row ends on or above the bar').toBeLessThanOrEqual(
+		barBox.y + 1
+	);
+	await hitsItself(lastRow);
+	// A wheel past the column's end chains to the window: with nothing to
+	// scroll there, the column's top stays where it was.
+	await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+	const top = (await page.locator('.series.selecting > header.bar').boundingBox())!;
+	const colBox = (await col.boundingBox())!;
+	expect(colBox.y, 'the column starts under the top bar, not behind it').toBeGreaterThanOrEqual(
+		top.y + top.height - 1
+	);
+	return lastRow;
+}
 
 /**
  * The phone app's keeper (phone-app-keep's `keeper`, copied), answering that
@@ -517,17 +620,16 @@ async function keeper(page: Page, list: Record<string, unknown>[] = []) {
 }
 
 /**
- * The room under the list, as the browser resolved it, holds the bar and
+ * The room under the list, as the browser resolved it, is the bar and
  * whatever stack is under it, and at the scroll's end the last row ends
- * above the bar.
+ * above the bar. That last read keeps a pixel: the page's scroll stops at a
+ * whole `scrollHeight`, so with a bar of fractional height (119.39px with
+ * its KEEP line) the scroll's end leaves the last row under the bar's top by
+ * the fraction, 0.39px, however exact the room is. The room's own read is
+ * exact.
  */
 async function roomHoldsBar(page: Page, rows: Locator, bar: Locator) {
-	const room = await page
-		.locator('.series.selecting')
-		.evaluate((n) => parseFloat(getComputedStyle(n).paddingBottom));
-	const under = await bar.evaluate((n) => innerHeight - n.getBoundingClientRect().top);
-	// Soft, so a short room also shows what it does: the last row under the bar.
-	expect.soft(room, 'the room holds the bar and the stack').toBeGreaterThanOrEqual(under - 1);
+	await roomIsBarAndStack(page, page.locator('.series.selecting'), bar);
 	await scrollToEnd(page);
 	const lastRow = rows.last();
 	await expect(lastRow).toBeInViewport();
@@ -949,6 +1051,45 @@ async function carryTo(page: Page, path: string, at: RegExp) {
 	await expect(band(page)).toHaveCount(1);
 }
 
+/**
+ * The import previews named `name` in this worker's world. The preview
+ * server holds the database open, hence the busy timeout.
+ */
+function previewsNamed(name: string): { id: number; stored: string }[] {
+	const db = new Database(dbPath);
+	try {
+		db.pragma('busy_timeout = 5000');
+		return db
+			.prepare(`SELECT id, stored FROM imports WHERE file_name = ? ORDER BY id`)
+			.all(name) as { id: number; stored: string }[];
+	} finally {
+		db.close();
+	}
+}
+
+/**
+ * Removes the previews named `name` from this worker's world, each row and
+ * the upload its `stored` names (no route deletes a preview, and only a day
+ * clears one), and answers the paths it removed.
+ */
+function removePreviewsNamed(name: string): string[] {
+	const db = new Database(dbPath);
+	try {
+		db.pragma('busy_timeout = 5000');
+		const rows = db.prepare(`SELECT id, stored FROM imports WHERE file_name = ?`).all(name) as {
+			id: number;
+			stored: string;
+		}[];
+		for (const r of rows) {
+			if (r.stored) rmSync(r.stored, { force: true });
+			db.prepare(`DELETE FROM imports WHERE id = ?`).run(r.id);
+		}
+		return rows.map((r) => r.stored).filter(Boolean);
+	} finally {
+		db.close();
+	}
+}
+
 function footerCases() {
 	test('/words: SEND’s bar sits on the band, and its last row clears it at the end', async ({
 		page
@@ -1021,17 +1162,46 @@ function footerCases() {
 	test('a backup’s preview: IMPORT’s bar sits on the band, and the preview clears it', async ({
 		page
 	}) => {
-		const file = join(scratch, 'app.mihon_2026-11-04_09-00.tachibk');
+		const name = 'app.mihon_2026-11-04_09-00.tachibk';
+		const file = join(scratch, name);
+		expect(previewsNamed(name), 'no preview of this name before the upload').toEqual([]);
 		writeFileSync(file, gzipSync(backup(), { level: 0 }));
-		await carryTo(page, '/import', /\/import$/);
-		await page.getByLabel('The backup file').setInputFiles(file);
-		await page.waitForURL(/\/import\/\d+$/);
-		await expect(band(page)).toHaveCount(1);
-		const last = await footerOnStack(page, page.locator('form.confirm'), false);
-		// IMPORT writes the library: trial. CANCEL beside it writes nothing.
-		await expect(last).toHaveText(/^IMPORT \d+ SERIES →$/);
-		await last.click({ trial: true, timeout: 5_000 });
-		await lowerBand(page);
+		let stored: string[] = [];
+		let cleanup: unknown = null;
+		try {
+			await carryTo(page, '/import', /\/import$/);
+			await page.getByLabel('The backup file').setInputFiles(file);
+			await page.waitForURL(/\/import\/\d+$/);
+			await expect(band(page)).toHaveCount(1);
+			const last = await footerOnStack(page, page.locator('form.confirm'), false);
+			// IMPORT writes the library: trial. CANCEL beside it writes nothing.
+			await expect(last).toHaveText(/^IMPORT \d+ SERIES →$/);
+			await last.click({ trial: true, timeout: 5_000 });
+			await lowerBand(page);
+			// CANCEL is a plain link that discards nothing: it takes the page off
+			// the preview before the case removes what the upload recorded.
+			await page.locator('form.confirm').getByRole('link', { name: 'CANCEL' }).click();
+			await page.waitForURL(/\/import$/);
+			const rows = previewsNamed(name);
+			expect(rows, 'the upload recorded one preview').toHaveLength(1);
+			stored = rows.map((r) => r.stored);
+			expect(stored[0], 'its upload kept under this world').toContain(scratch);
+			expect(existsSync(stored[0]), 'its upload is on disk').toBe(true);
+		} finally {
+			// A red mid-case can leave a row too (the upload records it before the
+			// URL changes), so this runs whatever happened; its own failure is
+			// thrown below, so it never hides a red of the case's own steps.
+			try {
+				stored = [...stored, ...removePreviewsNamed(name)];
+				rmSync(file, { force: true });
+			} catch (e) {
+				cleanup = e;
+			}
+		}
+		if (cleanup) throw cleanup;
+		expect(previewsNamed(name), 'no preview of this name left').toEqual([]);
+		for (const path of stored) expect(existsSync(path), `${path} removed`).toBe(false);
+		expect(existsSync(file), 'the backup written for the case removed').toBe(false);
 	});
 
 	test('/links: the actions sit on the band and the tools on them, and the candidates clear both', async ({

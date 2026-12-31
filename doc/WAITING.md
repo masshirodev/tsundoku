@@ -360,18 +360,31 @@ Readers:
 - The series screen (`src/routes/series/[id]/+page.svelte`): its bulk bar's
   `bottom`, and the room it keeps under the list while selecting, which is the
   bar's measured height plus the stack. The bar is 76px, but its KEEP line in
-  the phone app (`.noted`) or, under 600px, its second row of cells (`.wrap`,
-  with DOWNLOAD or REMOVE FILE) makes it taller and `height: auto`, so the
-  screen measures it (`bind:offsetHeight`) and publishes it as `--bulk-h` on
+  the phone app (`.noted`, 119.39px) or, under 600px, its second row of cells
+  (`.wrap`, with DOWNLOAD or REMOVE FILE) makes it taller and `height: auto`,
+  so the screen measures its border box to the fraction
+  (`bind:borderBoxSize`'s `blockSize`: its top rule and safe-area padding
+  included, where `offsetHeight` would round the KEEP line's bar down to
+  119px and leave the room short of it) and publishes it as `--bulk-h` on
   `.series`, the bar's ancestor, never on the root; until it is measured the
-  room is 76px. While nothing is selected, the list column (`.list-col`, which
+  room is 76px. Below 1024px the room is `.series`' own, in the page's flow,
+  so it ends the page. From 1024px the list scrolls inside its column, which
+  is the frame's only one while selecting (the details column is not drawn),
+  and the body is the window's height, so the room is the column's own
+  (`.series.selecting .list-col`) and the page keeps none: the window never
+  scrolls, and the column's end alone brings the last row onto the bar. On
+  the page it had made the window scroll too, left the last row under the
+  bar at the column's end, and then slid the column's top under the sticky
+  top bar by the room. A TV (960px) reads neither 1024px rule and keeps the
+  room on `.series`. While nothing is selected, the list column (`.list-col`, which
   holds every list the screen draws: the PAGES grid with an extra's link
   under it, the books, the chapters, the episodes) keeps a room of the
   stack's height at its foot, so its last row and an extra's link are pressed
   above the stack: below 1024px the column is in the page's flow and the room
   lengthens the page, and from 1024px, where the column scrolls on its own (the
   book view's lone column included), it is the column's own scroll. Not while
-  selecting, whose room on `.series` counts the stack already, and not on a
+  selecting, whose room (`.series`', or the column's from 1024px) counts the
+  stack already, and not on a
   TV, whose two columns leave the band over the list's last rows by design
   (doc/FOCUS.md, "Sections": ↓ reaches it from a row it covers).
 - `PageMenu.svelte`, the PAGES grid's page menu on the series screen: its
@@ -422,11 +435,16 @@ Readers:
   are a frame of the window's height, so the frame is that height less the
   stack, and the candidates, the comparison and MOVE's bar end on it; when the
   band goes the frame is the window's again. Below 1024px the comparison's
-  `.confirm` is sticky, but its nearest clipping ancestor (`.cmp`,
-  `overflow: hidden`) never scrolls, so it pins to no window: it ends the
-  page, and what keeps it off the stack is its own `margin-bottom` of the
-  stack's height. Its `bottom` follows the stack too, for wherever it does
-  pin.
+  `.confirm` is sticky with `bottom` of the stack's height, and `.cmp` clips
+  without being a scroll container (`overflow: clip`), so the bar pins to the
+  window's foot, on the stack when one is up, while the comparison runs past
+  the window. At the page's end its own `margin-bottom` of the stack's height
+  keeps the stack off it, so the bar never covers the comparison's last
+  stack-height (the map's SHOW ALL among it). A TV (`pointer: none`, 960px
+  wide, so in the one pane) keeps `.cmp`'s `overflow: hidden`, a scroll
+  container that never scrolls, so there the bar ends the page as before:
+  pinned over the screen's foot, its CANCEL was nearer to ← for ↓ than the
+  comparison's own stops under the fold (doc/MOVE.md, "On a remote").
 
 `/links`' review on a desktop is not such a frame, though its stylesheet gives
 it the window's height from 1200px: it is a column's `flex: 1` item, and in a
@@ -471,7 +489,12 @@ pressed while it is open) and `/highlights`' open item, EXPORT and SAVE
 CLIP's sheet (on a desktop also on a short list, with one band and two, and
 after PUT BACK with no scroll; `tests/panel-fit.spec.ts` holds panelFit's
 arithmetic; and SELECT's bar with its KEEP line, through a stand-in for the
-phone app's keeper, on a tablet and a phone, with the band and without), and
+phone app's keeper, on a tablet and a phone, with the band and without; each
+room read where the browser resolved it equals the bar's border box and the
+stack within a hundredth of a pixel; and on a desktop, at 1440×900, the room
+at the list column's foot, with the band and without: the page does not
+scroll, the column's end puts its last row on or above the bar and a press
+ticks it, and the column's top stays clear of the top bar), and
 `tests/browse-save-band.e2e.ts` for BROWSE's bars and rooms, with the band
 carried in from the library, and for the series screen's two-row bar on a
 phone (DOWNLOAD among its cells, from the world's own source).
@@ -492,13 +515,20 @@ would not otherwise run past), then at the scroll's end the block above it
 ending on or above it, and its last control clear of the stack and reached by
 a press; and `/links` on a desktop with its tools on its actions, and back on
 the window's foot when the band goes. `tests/browse-save-band.e2e.ts` does
-MOVE's comparison on a tablet and a phone (MOVE by trial, CANCEL pressed), MOVE's
+MOVE's comparison on a tablet and a phone (MOVE by trial, CANCEL pressed), and
+on a phone a comparison longer than the window (the map's fold opened): the
+bar on the stack at the page's top and mid-scroll with its MOVE TO clear of
+it, the comparison ending above it at the end, the bar on the window's foot
+mid-scroll after PUT BACK, and nothing pushed sideways at 412px and 360px,
+even by a source name longer than the window; MOVE's
 two panes on a desktop (on the stack once, then on the window's foot when it
 goes), and a catalog's FILTER panel in a window it runs past (APPLY pressed).
-`web/tests/cloud.e2e.ts` does the Drive foot, in Chromium and Firefox, with
-the stack stood in for (the variable written by hand and a fixed element of
-its height): a save fails in the web edition only in the tab's own server,
-which the page reaches through its service worker, out of `page.route`'s reach.
+`web/tests/cloud.e2e.ts` does the Drive foot, in Chromium and Firefox, on a
+real band: a save fails in the web edition only in the tab's own server, which
+the page reaches through its service worker, out of `page.route`'s reach, so
+the suite's build carries a switch that makes that server refuse saves
+(doc/TESTING.md, "The web edition"). A library FAV raises the band, and clicks
+carry it to Drive-Pick.
 `tests/tv-series-sections.e2e.ts` runs PageMenu's TV panel with the remote
 (the `tv` project, `pointer: none`): a band raised by a refused FAV, OK held on
 a page of the PAGES grid, the panel ending on the stack's top, ↓ reaching its

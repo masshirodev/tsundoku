@@ -266,7 +266,10 @@ engine's `/__novideo`.
 
 - **The move page**: candidates on the left (440px, as the series panel), the
   comparison beside them. Below 1024px it is one pane: picking a candidate swaps
-  the list for the comparison, and the MOVE bar is pinned to the bottom. `02 —
+  the list for the comparison, and the MOVE bar is pinned to the window's
+  foot (on a failed save's stack when one is up) while the comparison runs
+  past it, ending the page at its end; on a TV it ends the page ("On a
+  remote"). `02 —
 WHAT THE MOVE DOES` is a closed block whose cells say MOVES, KEPT, UNCHANGED;
   `03 — BY NUMBER` folds matching runs and draws every odd row. On a phone the
   map shows only the odd rows and the reading row until SHOW ALL. The top
@@ -321,8 +324,11 @@ under the top bar is the viewport's height (`.frame`), so the search, OTHER
 NAMES and `13 OF 20` stay put, the list scrolls under them, and the comparison
 and its MOVE bar stay on screen. The app's frame is only `min-height: 100dvh`,
 which would let the page grow with the list and scroll the comparison away.
-One pane (below 1024px, a TV included) keeps the page's own scroll and its
-pinned MOVE bar.
+One pane (below 1024px, a TV included) keeps the page's own scroll, and its
+MOVE bar is pinned to the window's foot: `.cmp` clips without being a scroll
+container (`overflow: clip`), so the sticky bar inside it pins to the window,
+and its own margin keeps a failed save's stack off it at the page's end. A TV
+keeps the bar ending the page instead ("On a remote").
 
 **Picking a candidate asks no source again.** The search depends on `q`, the
 comparison on `to`: the load reads `to` and `offset` untracked (SvelteKit's
@@ -475,7 +481,13 @@ NOTHING and DID NOT ANSWER (a closed `<details>` offers its summary alone,
 `src/lib/focus/dom.ts`); OK opens one in place, and ↓ walks into it: TRY ALL
 AGAIN, then each source's TRY AGAIN, whose OK asks that source again without
 leaving the page (`tests/tv-move.e2e.ts`). MOVE has no TV layout of its own:
-it draws the one-pane shape below 1024px, which a 960-wide TV gets.
+it draws the one-pane shape below 1024px, which a 960-wide TV gets, with one
+difference: the MOVE bar ends the page rather than pinning to the screen's
+foot (a `pointer: none` rule gives `.cmp` back its `overflow: hidden`). The
+focus layer picks the nearest stop below, and a bar pinned over the screen's
+foot is nearer to ← than the comparison's stops under the fold: pinned, ↓
+went ←, CANCEL, SHOW ALL, MOVE, the bar before the map's fold; ending the
+page, ↓ goes ←, SHOW ALL, MOVE, in the page's order.
 
 ## Schema (migrations 57 and 58)
 
@@ -542,6 +554,14 @@ checks the copy, the current-one rule, and the cascade.
 - `tests/browse-move.e2e.ts` — the flow end to end, against the fake engine:
   the SOURCE row, the candidates, the comparison, MOVE, the moved band, the
   kept chapter's badge, and MOVE BACK.
+- `tests/browse-save-band.e2e.ts` — MOVE with a failed save's band carried in:
+  the comparison on a tablet and a phone ending clear of the stack (MOVE by
+  trial, CANCEL pressed), on a phone a comparison longer than the window (the
+  map's fold opened) with the bar pinned on the stack at the top and
+  mid-scroll, the comparison ending above it at the end, the bar on the
+  window's foot after PUT BACK and nothing pushed sideways at 412px and
+  360px, and the two panes on a desktop ending on the stack, then on the
+  window's foot when it goes.
 - `tests/browse-move-pick.e2e.ts` — the list and the pick, in a world of its
   own with seven sources: the order and both folds, the language, TRY ALL
   AGAIN asking only the failed (engine calls counted), a late answer leaving

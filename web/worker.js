@@ -116,6 +116,21 @@ globalThis.fetch = engine.fetch;
 // A page's data before the pictures already waiting (web/request-lanes.js).
 const lanes = requestLanes();
 
+/**
+ * The test build's switch (doc/TESTING.md, "The web edition"): a POST to
+ * `/__tsundoku-test/refuse-saves`, an address no route has, arms it, and
+ * every form action this server is asked is then answered 500, which the
+ * page tells as NOT SAVED, until a POST to `/__tsundoku-test/accept-saves`
+ * disarms it. Until, not once: every navigation sends each failed save again
+ * (`saves.nudge`), so a refusal that let the next one through would take
+ * the band down on the first click, where a workstation that refuses keeps
+ * refusing. `__WEB_TEST_SEAMS__` is true only in the web suite's own build
+ * (vite.config.ts), so a plain build folds every use of it away, the
+ * addresses with it. It lives in this worker, so in one tab, until the tab
+ * starts again.
+ */
+let refusingSaves = false;
+
 self.onmessage = async ({ data, ports }) => {
 	// The tab's word on the engine (web/boot.js): a port when it starts one,
 	// then each change of state.
@@ -130,6 +145,24 @@ self.onmessage = async ({ data, ports }) => {
 	const lane = laneOf({ url, method, destination });
 	const { done, waited } = await lanes.admit(lane);
 	try {
+		if (__WEB_TEST_SEAMS__) {
+			const at = new URL(url);
+			const seam = /^\/__tsundoku-test\/(refuse|accept)-saves$/.exec(at.pathname);
+			if (method === 'POST' && seam) {
+				refusingSaves = seam[1] === 'refuse';
+				self.postMessage({ type: 'tsundoku-response', id, status: 204, headers: [], body: null });
+				return;
+			}
+			// A form action, as `send` and `use:enhance` post one.
+			const action =
+				method === 'POST' &&
+				at.search.startsWith('?/') &&
+				new Headers(headers).get('x-sveltekit-action') === 'true';
+			if (refusingSaves && action) {
+				self.postMessage({ type: 'tsundoku-response', id, status: 500, headers: [], body: null });
+				return;
+			}
+		}
 		const server = await started;
 		const request = withCookie(
 			new Request(url, { method, headers, body: body ?? undefined }),

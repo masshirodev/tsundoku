@@ -599,12 +599,16 @@ building it:
 - `web/tests/cloud.e2e.ts`, in Chromium and Firefox: sign in, pick, read,
   a chapter downloaded once and drawn; refused; the popup blocked and SIGN
   IN IN THIS TAB; the scan's end, SETTINGS, SIGN OUT and REMOVE; RESCAN
-  finding a file gone; a sign-in that ran out; the Drive foot on a failed
-  save's band, on Drive-Pick's short page and pinned over Drive-Back, and
-  clear of it at the end. That band is stood in for (`--save-band-h` written
-  by hand and a fixed element of its height), since a save fails here only in
-  the tab's own server, which the page reaches through its service worker,
-  out of `page.route`'s reach. `web/tests/cloud-dropbox.e2e.ts`,
+  finding a file gone; a sign-in that ran out; the Drive foot on a real
+  failed save's band, on Drive-Pick's short page and pinned over Drive-Back,
+  clear of it at the end, its buttons pressed through it, and back on the
+  window's foot after PUT BACK. A save fails here only in the tab's own
+  server, which the page reaches through its service worker, out of
+  `page.route`'s reach, so the suite's build carries a switch that makes that
+  server refuse saves (doc/TESTING.md, "The web edition", "A failed save"):
+  the case imports a backup, FAVs a series with the switch armed, and carries
+  the band to Drive-Pick by clicks, through SETTINGS' sign-in.
+  `web/tests/cloud-dropbox.e2e.ts`,
   in both browsers: sign in with PKCE (the code traded with the verifier,
   no secret), browse past a page, choose a folder and a file, the choice
   kept across a reload, read by id and range, a chapter downloaded and drawn;
