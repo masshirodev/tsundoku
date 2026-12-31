@@ -15,12 +15,14 @@ import sharp from 'sharp';
  * A read the file's backing fails, as a tab's mounts fail one (EIO for a
  * file changed since the walk or a cloud range refused): the `read`th read
  * through any handle on `path`, counted across handles, so the format's
- * sniff (the first) can be passed over. And a write the storage refuses for
+ * sniff (the first) can be passed over, thrown with `code` (EIO unless the
+ * case names another: ENOENT for a file gone, EACCES for a cloud sign-in
+ * refused). And a write the storage refuses for
  * room, as a full share does (ENOSPC, web/kept-files.js' `noSpace`): the
  * `full`th write through any handle opened to write.
  */
 const io = vi.hoisted(() => ({
-	failing: null as { path: string; read: number } | null,
+	failing: null as { path: string; read: number; code?: string } | null,
 	reads: 0,
 	full: 0,
 	writes: 0
@@ -48,7 +50,9 @@ vi.mock('node:fs/promises', async (real) => {
 			fh.read = ((...r: unknown[]) =>
 				++io.reads === failing.read
 					? Promise.reject(
-							Object.assign(new Error(`EIO: i/o error, read '${failing.path}'`), { code: 'EIO' })
+							Object.assign(new Error(`${failing.code ?? 'EIO'}: read '${failing.path}'`), {
+								code: failing.code ?? 'EIO'
+							})
 						)
 					: read(...r)) as typeof fh.read;
 			return fh;
@@ -290,6 +294,60 @@ describe('an archive the scan can’t read just now', () => {
 			['Vol 1.cb7', 3],
 			['Vol 2.cbz', 2]
 		]);
+	});
+});
+
+describe('an archive the scan can’t even sniff just now', () => {
+	it('is named as such, not as damaged, the rest is read, and the next RESCAN reads it', async () => {
+		const root = folder('Unsniffed', (at) => {
+			writeFileSync(at('Kelp Row', 'Vol 1.cb7'), made('paper-lantern.cb7'));
+			writeFileSync(at('Kelp Row', 'Vol 2.cbz'), pages(2));
+		});
+		// The first read of the 7z is the format's sniff, before any decoder:
+		// a picked file changed since the walk (EIO), gone (ENOENT), or a cloud
+		// read refused for its sign-in (EACCES).
+		try {
+			for (const code of ['EIO', 'ENOENT', 'EACCES']) {
+				io.failing = { path: join(root, 'Kelp Row', 'Vol 1.cb7'), read: 1, code };
+				io.reads = 0;
+				const { report } = await scan(root, 'Unsniffed');
+				expect(io.reads).toBeGreaterThanOrEqual(1);
+				expect([code, report.notRead]).toEqual([
+					code,
+					[{ path: 'Kelp Row/Vol 1.cb7', why: 'unreadable' }]
+				]);
+			}
+			const row = seriesOf('folder:Unsniffed/Kelp Row')!;
+			expect(entriesOf(row.id).map((e) => e.file)).toEqual(['Vol 2.cbz']);
+		} finally {
+			io.failing = null;
+		}
+		const again = await scan(root, 'Unsniffed');
+		expect(again.report.notRead).toEqual([]);
+		const row = seriesOf('folder:Unsniffed/Kelp Row')!;
+		expect(entriesOf(row.id).map((e) => [e.file, e.page_count])).toEqual([
+			['Vol 1.cb7', 3],
+			['Vol 2.cbz', 2]
+		]);
+	});
+});
+
+describe('a CBZ the scan can’t read just now', () => {
+	it('is named as such, not as one that ends early', async () => {
+		const root = folder('UnreadZip', (at) => {
+			writeFileSync(at('Salt Marsh', 'Vol 1.cbz'), pages(2));
+			writeFileSync(at('Salt Marsh', 'Vol 2.cbz'), pages(2));
+		});
+		// Past the sniff: the ZIP's own reads (its directory), raw node:fs errors.
+		io.failing = { path: join(root, 'Salt Marsh', 'Vol 1.cbz'), read: 2 };
+		io.reads = 0;
+		try {
+			const { report } = await scan(root, 'UnreadZip');
+			expect(io.reads).toBeGreaterThanOrEqual(2);
+			expect(report.notRead).toEqual([{ path: 'Salt Marsh/Vol 1.cbz', why: 'unreadable' }]);
+		} finally {
+			io.failing = null;
+		}
 	});
 });
 

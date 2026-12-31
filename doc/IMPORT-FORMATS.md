@@ -318,15 +318,20 @@ LOCKED WITH A PASSWORD…`); a picked folder names it as NOT READ.
   open, its size, any of its 4 MB reads, or the decoder's own start (its
   WebAssembly not compiling or not starting). In a tab that is THIS PHONE's
   bridge for a file moved off the phone, a picked file changed since the
-  folder was read, a cloud range that failed, or the browser's. Opening it
-  says `THIS CBR COULDN’T BE READ JUST NOW: …` (that it may have moved or
-  changed, or that where it is kept isn't answering, and to try again or
-  RESCAN), and a picked folder names it
-  `COULDN’T BE READ JUST NOW · RESCAN TO TRY AGAIN`. One word covers the
-  four, since none of them is the archive's fault and each is mended by
-  trying again once its cause is gone. A decoder that would never
-  start is refused at once, never left waiting: the next comic is read as
-  usual.
+  folder was read, a cloud range that failed, or the browser's. A picked
+  folder names it `COULDN’T BE READ JUST NOW · RESCAN TO TRY AGAIN`
+  whichever read fails, the scan's first one included: the look at its first
+  kilobyte that tells its format, which a file changed, gone, or behind a
+  cloud sign-in that ran out fails before any decoder reads it (a read
+  failing with `EIO`, `ENOENT` or `EACCES`, which is also what a CBZ's own
+  reads say then). Opening it says `THIS CBR COULDN’T BE READ JUST NOW: …`
+  (that it may have moved or changed, or that where it is kept isn't
+  answering, and to try again or RESCAN) only when the failure comes after
+  that look: a read failing part-way, the decoder not starting. One whose
+  look fails leaves the reader nothing to show, as before. One word covers
+  them all, since none is the archive's fault and each is mended by trying
+  again once its cause is gone. A decoder that would never start is refused
+  at once, never left waiting: the next comic is read as usual.
 - **Its ComicInfo.xml is not read**, by either: `bsdtar` counts the pages from
   the headers alone, so the decoder leaves it too, and one file has one title
   on every edition.
@@ -439,8 +444,10 @@ read as a CBZ's is.
   one past a limit. The scan counts it as failed, opening it says why with the
   format's word (`THIS 7Z DOESN’T OPEN: …`), and a picked folder lists it as
   NOT READ with that why. One whose file couldn't be read, or whose decoder
-  didn't start, is not damaged: it says `THIS 7Z COULDN’T BE READ JUST NOW…`,
-  as a CBR does ("A CBR", above).
+  didn't start, is not damaged: a picked folder lists it as
+  `COULDN’T BE READ JUST NOW`, and opening it says
+  `THIS 7Z COULDN’T BE READ JUST NOW…` when the read failed past the look at
+  its format, as a CBR does ("A CBR", above).
 
 Tests: `tests/archive.spec.ts` (every method, the tar, hostile names, cut short,
 each limit, a stop mid-archive, a page's write refused for room),

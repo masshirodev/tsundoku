@@ -207,11 +207,12 @@ silently: an archive that is not whole or doesn't open (`THE ARCHIVE ENDS
 EARLY · COPY IT AGAIN`), a PDF that doesn't (`THE PDF DOESN’T OPEN WHOLE ·
 COPY IT AGAIN`), one locked with a password (`LOCKED WITH A PASSWORD`: a PDF
 encrypted with no password to open is read, every page drawn), one
-past the limits of pages, bytes or time (`TOO LARGE TO OPEN`), a CBR, a 7z
-or a tar whose file couldn't be read just now, which is not damage (`COULDN’T
-BE READ JUST NOW · RESCAN TO TRY AGAIN`: changed since the folder was read,
-moved, or a cloud range refused; [`IMPORT-FORMATS.md`](IMPORT-FORMATS.md),
-"A CBR"), one whose pages the browser's share had no room to keep (`NO ROOM
+past the limits of pages, bytes or time (`TOO LARGE TO OPEN`), a file that
+couldn't be read just now, which is not damage (`COULDN’T BE READ JUST NOW ·
+RESCAN TO TRY AGAIN`: changed since the folder was read, moved, or a cloud
+read refused or signed out, whichever read failed, the first look at its
+format included; for a CBR, a 7z or a tar, also its decoder not starting;
+[`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A CBR"), one whose pages the browser's share had no room to keep (`NO ROOM
 LEFT TO KEEP ITS PAGES · FREE SOME SPACE, THEN RESCAN`: a full share, or a
 private window's small one; "A 7z or a tar" there), a Mihon backup, and a
 CBR, a 7z, a tar or a PDF under
