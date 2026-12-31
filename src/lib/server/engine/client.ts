@@ -52,6 +52,7 @@ export class EngineError extends Error {
 		webview: WebViewStatus | null = null
 	) {
 		super(message);
+		this.name = 'EngineError';
 		this.failure = failure;
 		this.status = status;
 		this.webview = webview;

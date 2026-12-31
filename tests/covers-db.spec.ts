@@ -1408,10 +1408,8 @@ describe('how long a cover is waited for', () => {
 				cover_at: null,
 				cover_failed_at: 8_000
 			});
-			expect(said.mock.calls.flat().join('\n')).toMatch(
-				new RegExp(
-					`covers: series ${id}: 127\\.0\\.0\\.1:4567 forgot its picture; its source failed: \\w+`
-				)
+			expect(said.mock.calls.flat()).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: EngineError`
 			);
 		});
 
@@ -1596,12 +1594,34 @@ describe('how long a cover is waited for', () => {
 					cover_failed_at: at
 				});
 			const log = said.mock.calls.flat().join('\n');
-			// EngineError sets no name of its own: both read as an Error, the engine's 500 and the missing extension.
+			// Both are the engine's own refusals, named so: its 500, and the extension no one installed.
 			expect(log).toContain(
-				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: Error`
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: EngineError`
 			);
 			expect(log).toContain(
-				`covers: series ${orphan}: 127.0.0.1:4567 forgot its picture; its source failed: Error`
+				`covers: series ${orphan}: 127.0.0.1:4567 forgot its picture; its source failed: EngineError`
+			);
+		});
+
+		it('names a failure that is not the engine’s by its own name: an answer that is not JSON', async () => {
+			const at = Date.now();
+			const id = manga('manga-garbled', 'mtoken-10');
+			const asked = engineAfterRestart({
+				hands: 'mtoken-10',
+				details: () => new Response('not json', { status: 200 })
+			});
+			const said = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+			expect(await refreshCovers({ ids: [id], remote: true, now: at })).toMatchObject({
+				failed: 1
+			});
+			expect(asked.map((a) => a.url)).toEqual([`${ENGINE}/image/mtoken-10`, `${ENGINE}/dalvik`]);
+			expect(facts(id)).toMatchObject({
+				cover_url: `${ENGINE}/image/mtoken-10`,
+				cover_at: null,
+				cover_failed_at: at
+			});
+			expect(said.mock.calls.flat().join('\n')).toContain(
+				`covers: series ${id}: 127.0.0.1:4567 forgot its picture; its source failed: SyntaxError`
 			);
 		});
 

@@ -237,8 +237,12 @@ measured**: this machine had no engine to run.
   the cover under that address's key. The log names the engine by its host
   only, as before: `127.0.0.1:<engine port> answered 404`, then
   `forgot its picture;` and `its source gave it again`, `gave a new one`,
-  `gave none` or `failed: <error>`. The same holds when the engine dropped a
-  token for room (it keeps 4,096) without a restart.
+  `gave none` or `failed: <error>`. The error is named by its `name`:
+  `EngineError` for the engine's and its client's own refusals (a 500, a
+  source no installed extension has, an engine not answering or a source
+  taking longer than the call's time), and its own name for anything else (a
+  `SyntaxError` for an answer that is not JSON). The same holds when the
+  engine dropped a token for room (it keeps 4,096) without a restart.
   - **Once a pass.** An address that answers 404 again is a failure, as any
     other; a new one is kept, since the old one is dead for certain, and the
     week starts. Nothing loops: the next ask is the next pass's.
