@@ -133,7 +133,13 @@ One transaction (`applyMove` in `src/lib/server/move.ts`):
    old key with when it was left (`former_key`, `former_at`,
    `former_source`, `former_offset`), and add it to every key the series has
    left (`series_former_keys`, migration 58). The series' `source` and
-   `source_url` are the new source's.
+   `source_url` are the new source's. A manga's key never carries the memo a
+   1.6 source hangs off its urls (`<url>|mangayomi-memo|<memo>`): it is keyed
+   by the bare url, as ADD keys it (`candidateOf`, `splitMemo`), so BROWSE's
+   IN LIBRARY and the one-holder rule find a series ADD made at the same entry,
+   and its `source_url` is the bare url too. The memo lives in
+   `engine_series` (step 7). An anime's key keeps its url whole: FOLLOW asks
+   by it.
 2. **Matched entries** keep their row — so their reading, file, rating and log
    stay attached — and take the new source's chapter URL. The address they had
    is kept as `former_url` and joins every address the entry has left
@@ -150,8 +156,13 @@ One transaction (`applyMove` in `src/lib/server/move.ts`):
    comparison counts it (`1 HAS NO PARTNER · LEAVES THE QUEUE`).
 6. **FOLLOW** is the series' own `followed_at`, untouched: FOLLOW's step
    asks the new source.
-7. **`engine_series`** points at the new source, and `anime_checks` and the
-   episode failures are cleared (the new source's first check is its own).
+7. **`engine_series`** points at the new source, at the url the source
+   answered, memo and all (a 1.6 source answers only an ask that carries it
+   once the engine has restarted), and keeps the url it had for the source
+   being left in `former_url`, for the way back, when the row was that
+   source's (a row another source left names a url that source knew, and
+   gives none). `anime_checks` and the episode failures are cleared (the new
+   source's first check is its own).
 8. **Highlights follow** ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "A move").
    A matched or kept entry is the same row, so its highlights need nothing;
    their key follows the series' by migration 72's trigger, in this
@@ -226,6 +237,26 @@ remembered one, so the way back can itself be undone the same way, and the key
 it returned to leaves `series_former_keys`: a key the series is at is not a
 former one. Every other key it has left stays in the record, so a backup naming
 any of them still resolves.
+
+**The url it asks by** is the one the series left, kept in
+`engine_series.former_url` (migration 107), memo and all, else the former
+key's own url (`moveBackTarget`). The candidate's chapters are asked by it
+(`formerCandidate`), and it is what `engine_series.engine_url` holds after the
+way back; `former_url` then holds the url of the source just left, so the way
+back flips as the key does. A memo source answers a bare ask only until the
+engine restarts, so the key's url alone would fail MOVE BACK to one. The
+key's url is what is left when the column is empty:
+
+- a series that left a memo source before migration 107 by its bare key (ADD's):
+  the move wrote over the only memo'd url it had, so MOVE BACK asks by the bare
+  one, which such a source answers only until the engine restarts. One that
+  had come there by a MOVE before then had the memo in its key, which the
+  migration moved into the column wherever the series had an engine row;
+- after an UNGROUP gave a book its key back (`giveOriginBack` writes the
+  engine's row again whole, `INSERT OR REPLACE`, from what the book kept);
+- after OPEN A FILE, whose library file leaves `engine_series` out and whose
+  UNDO treats the table as gone (`putback.ts`);
+- a move from a source whose engine row was another source's.
 
 After 30 days the SOURCE row stops offering MOVE BACK. The old key stays on the
 series (invisible otherwise), so a device's backup still resolves. Moving
@@ -489,7 +520,7 @@ foot is nearer to ← than the comparison's stops under the fold: pinned, ↓
 went ←, CANCEL, SHOW ALL, MOVE, the bar before the map's fold; ending the
 page, ↓ goes ←, SHOW ALL, MOVE, in the page's order.
 
-## Schema (migrations 57 and 58)
+## Schema (migrations 57, 58 and 107)
 
 Migration 57: `series.former_key`, `former_at`, `former_source`,
 `former_offset`, `move_dismissed_at`; `entries.origin_source`, `former_url`;
@@ -508,6 +539,31 @@ Migrations are append-only (`src/lib/server/db.ts`):
 `tests/move-rung57-db.spec.ts` climbs a file to 56, fills it, and checks 57;
 `tests/move-rung58-db.spec.ts` climbs to 57 with a former key and URL, and
 checks the copy, the current-one rule, and the cascade.
+
+Migration 107: `engine_series.former_url`, the url the series left, memo and
+all, null for none ("The way back"). It also takes the memo out of the
+`mihon:` keys MOVE gave one before it keyed the bare url, and only where the
+memo is kept elsewhere, so no key's word is lost:
+
+- a series' key, when its engine row is that key's source's and carries a memo
+  (MOVE wrote the memo'd url there);
+- its former key, when it has an engine row, the memo'd url going into
+  `former_url`;
+- a remembered key (`series_former_keys`) whose url now sits in either: it is
+  the former key's, or it is the key the series holds again (which then
+  leaves the record, by the current-one rule);
+- a grouped book's key (`entry_origins`), when the engine url the book kept
+  carries a memo.
+
+A key whose bare form another series holds (its own key, a season's or a
+book's), or that another key with a memo shares, is left as it is: stripping
+it would make two series of one source entry, and the unique index would stop
+the climb. Joining such a pair is MIGHT BE ONE SERIES', and the owner's. A
+highlight follows its series' key (migration 72's trigger), so a stripped
+series' highlights lose the memo with it, and an orphan under the bare key
+rejoins it, as after a MOVE; an orphan's own memo'd key stays. `aniyomi:` keys
+are not touched. `tests/migrations-db.spec.ts` ('migration 107') climbs to 106
+with each shape, climbs, and climbs again from 106.
 
 ## Limits
 
@@ -544,6 +600,14 @@ checks the copy, the current-one rule, and the cascade.
 - `tests/move-rung57-db.spec.ts` — migration 57 on a file.
 - `tests/move-rung58-db.spec.ts` — migration 58 on a file: the copy, the
   current-one rule, the cascade.
+- `tests/move-db.spec.ts`, 'a memo source…' — a fake engine whose memo
+  source answers a bare ask with a 500, driven as the route drives MOVE and
+  MOVE BACK: a MOVE onto it keys the manga bare and keeps the memo in
+  `engine_series` (and the url left in `former_url`); a series ADD made there
+  MOVEs away and back, the way back asking by the memo'd url and keeping it,
+  and flipping the column; a series with no engine row, or one another source
+  left, going back by its key's url; and a MOVE onto a manga another series
+  holds by its bare key refused.
 - `tests/move-former-keys-db.spec.ts` — A → B → C answers a backup naming A
   (no twin, no second chapter), MOVE BACK takes the key returned to out of the
   record, and a deleted series takes its rows with it.

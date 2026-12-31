@@ -1017,7 +1017,7 @@ describe('migration 83: OCR per series and language pack', () => {
 		db.pragma('user_version = 82');
 
 		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(106);
+		expect(db.pragma('user_version', { simple: true })).toBe(107);
 		books.ungroupSeasons(1, 10);
 		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 			{ id: 1, title: 'S1' },
@@ -1501,7 +1501,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1682,7 +1682,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
 	});
 });
 
@@ -1808,7 +1808,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
 	});
 });
 
@@ -1921,7 +1921,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2202,7 +2202,7 @@ describe('migration 105: the press a quote’s row was inserted by', () => {
 			{ id: 2, kind: 'page', quote: '', note: '', press_id: null }
 		];
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
 		expect(rows()).toEqual(before);
 		conn.pragma('user_version = 104');
 		climb(conn);
@@ -2224,13 +2224,6 @@ describe('migration 105: the press a quote’s row was inserted by', () => {
 });
 
 describe('migration 106: the key a thumbnail was made under, beside it', () => {
-	// The top migration's own block says it is the top; the next one moves this line.
-	it('is the top of a fresh database', () => {
-		const conn = new Database(':memory:');
-		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(106);
-	});
-
 	it('stamps every kind that never merges, and takes a video row’s key, its file kept; run twice or once', () => {
 		const conn = new Database(':memory:');
 		climb(conn, 105);
@@ -2271,7 +2264,7 @@ describe('migration 106: the key a thumbnail was made under, beside it', () => {
 			};
 		});
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(106);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
 		expect(rows()).toEqual(after);
 		// The two choices in this world: marking every thumbnail unstamped would ask
 		// all nine with a key again; stamping what can be proven asks the four video
@@ -2579,5 +2572,160 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 			expect(sql(name), name).toMatch(/\.hidden = 1 OR \(\w+\.hidden = 1 AND \w+\.public = 0\)\)/);
 		}
 		conn.close();
+	});
+});
+
+describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where it is asked by', () => {
+	// The top migration's own block says it is the top; the next one moves this line.
+	it('is the top of a fresh database', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+	});
+
+	it('strips a key only where its memo is kept, skips a twin, keeps the url a series left; run twice or once', () => {
+		const M = '|mangayomi-memo|eyJ4IjoxfQ';
+		const conn = new Database(':memory:');
+		climb(conn, 106);
+		conn.exec(`INSERT INTO roots (id, name, path, hidden) VALUES (1, 'Mihon', '/nowhere', 0)`);
+		const add = conn.prepare(
+			`INSERT INTO series (id, root_id, title, kind, added_at, origin_key, former_key, former_source, former_at)
+			VALUES (?, 1, ?, ?, 1, ?, ?, ?, ?)`
+		);
+		const engine = conn.prepare(
+			`INSERT INTO engine_series (series_id, source_id, engine_url, title, resolved_at) VALUES (?, ?, ?, ?, 1)`
+		);
+		const remember = conn.prepare(
+			`INSERT INTO series_former_keys (series_id, origin_key, source, left_at) VALUES (?, ?, ?, 5)`
+		);
+		// 1. MOVEd onto the memo source 520 from the plain 530: its key with the memo,
+		// and a highlight that followed it.
+		add.run(1, 'Moved Onto', 'manga', `mihon:520:/m1${M}`, 'mihon:530:/p1', 'Plain', 5);
+		engine.run(1, '520', `/m1${M}`, 'Moved Onto');
+		remember.run(1, 'mihon:530:/p1', 'Plain');
+		// 2. Left a memo'd key for the plain source: the url it left goes into the column.
+		add.run(2, 'Moved Away', 'manga', 'mihon:530:/p2', `mihon:520:/m2${M}`, 'Memo', 5);
+		engine.run(2, '530', '/p2', 'Moved Away');
+		remember.run(2, `mihon:520:/m2${M}`, 'Memo');
+		// 3. A memo'd former key whose bare form is the key the series holds now.
+		add.run(3, 'Came Back', 'manga', 'mihon:520:/m3', 'mihon:530:/p3', 'Plain', 5);
+		engine.run(3, '520', `/m3${M}`, 'Came Back');
+		remember.run(3, `mihon:520:/m3${M}`, 'Memo');
+		remember.run(3, 'mihon:530:/p3', 'Plain');
+		// 4 and 5. A twin: MOVE keyed 4 with the memo, BROWSE's ADD keyed 5 without.
+		add.run(4, 'Twin Moved', 'manga', `mihon:520:/t${M}`, 'mihon:530:/p4', 'Plain', 5);
+		engine.run(4, '520', `/t${M}`, 'Twin Moved');
+		add.run(5, 'Twin Added', 'manga', 'mihon:520:/t', null, '', null);
+		engine.run(5, '520', `/t${M}`, 'Twin Added');
+		// 6. A memo'd former key, and no engine row to keep its url in.
+		add.run(6, 'No Row', 'manga', 'mihon:530:/p6', `mihon:520:/m6${M}`, 'Memo', 5);
+		remember.run(6, `mihon:520:/m6${M}`, 'Memo');
+		// 7. An anime's key, which FOLLOW asks by, memo and all.
+		add.run(7, 'Show Memo', 'anime', `aniyomi:300:/s7${M}`, null, '', null);
+		engine.run(7, '300', `/s7${M}`, 'Show Memo');
+		// 8. A group whose book kept a memo'd key and its engine url, and one whose book kept no url.
+		add.run(8, 'The Group', 'doujin', null, null, '', null);
+		conn.exec(`
+			INSERT INTO entries (id, series_id, position, label, added_at) VALUES (80, 8, 1, 'One', 1), (81, 8, 2, 'Two', 1);
+			INSERT INTO entry_origins (entry_id, origin_key, source_title, engine_url) VALUES
+				(80, 'mihon:520:/b80${M}', 'Book', '/b80${M}'),
+				(81, 'mihon:520:/b81${M}', 'Book', NULL);
+		`);
+		// 9. A plain series, and an orphan highlight whose key carries a memo.
+		add.run(9, 'Plain One', 'manga', 'mihon:530:/p9', null, '', null);
+		engine.run(9, '530', '/p9', 'Plain One');
+		// 10. A memo'd key whose engine row another source left (REFRESH keeps a row's
+		// source), and 11 one whose row is its source's with no memo: neither keeps it.
+		add.run(10, 'Other Row', 'manga', `mihon:520:/m10${M}`, null, '', null);
+		engine.run(10, '540', `/elsewhere${M}`, 'Other Row');
+		add.run(11, 'Bare Row', 'manga', `mihon:520:/m11${M}`, null, '', null);
+		engine.run(11, '520', '/m11', 'Bare Row');
+		// 12. A memo'd key whose bare form a book of another series holds.
+		add.run(12, 'Book Twin', 'manga', `mihon:520:/b82${M}`, null, '', null);
+		engine.run(12, '520', `/b82${M}`, 'Book Twin');
+		conn.exec(`
+			INSERT INTO entries (id, series_id, position, label, added_at) VALUES (82, 8, 3, 'Three', 1);
+			INSERT INTO entry_origins (entry_id, origin_key, source_title) VALUES (82, 'mihon:520:/b82', 'Book');
+		`);
+		const mark = conn.prepare(
+			`INSERT INTO highlights (kind, series_title, series_kind, page, made_at, series_id, origin_key)
+			VALUES ('page', ?, 'manga', 1, 1, ?, ?)`
+		);
+		mark.run('Moved Onto', 1, `mihon:520:/m1${M}`);
+		mark.run('Gone', null, `mihon:520:/m8${M}`);
+
+		const keys = () =>
+			conn
+				.prepare(
+					`SELECT s.id, s.origin_key AS key, s.former_key AS former, es.engine_url AS url,
+						es.former_url AS left FROM series s LEFT JOIN engine_series es ON es.series_id = s.id
+					ORDER BY s.id`
+				)
+				.all();
+		const remembered = () =>
+			conn
+				.prepare(`SELECT series_id AS id, origin_key AS key FROM series_former_keys ORDER BY 1, 2`)
+				.all();
+		const books = () =>
+			conn.prepare(`SELECT entry_id AS id, origin_key AS key FROM entry_origins ORDER BY 1`).all();
+		const marks = () =>
+			conn
+				.prepare(`SELECT series_id AS id, origin_key AS key FROM highlights ORDER BY highlights.id`)
+				.all();
+		const after = {
+			keys: [
+				{ id: 1, key: 'mihon:520:/m1', former: 'mihon:530:/p1', url: `/m1${M}`, left: null },
+				{ id: 2, key: 'mihon:530:/p2', former: 'mihon:520:/m2', url: '/p2', left: `/m2${M}` },
+				{ id: 3, key: 'mihon:520:/m3', former: 'mihon:530:/p3', url: `/m3${M}`, left: null },
+				{ id: 4, key: `mihon:520:/t${M}`, former: 'mihon:530:/p4', url: `/t${M}`, left: null },
+				{ id: 5, key: 'mihon:520:/t', former: null, url: `/t${M}`, left: null },
+				{ id: 6, key: 'mihon:530:/p6', former: `mihon:520:/m6${M}`, url: null, left: null },
+				{ id: 7, key: `aniyomi:300:/s7${M}`, former: null, url: `/s7${M}`, left: null },
+				{ id: 8, key: null, former: null, url: null, left: null },
+				{ id: 9, key: 'mihon:530:/p9', former: null, url: '/p9', left: null },
+				{ id: 10, key: `mihon:520:/m10${M}`, former: null, url: `/elsewhere${M}`, left: null },
+				{ id: 11, key: `mihon:520:/m11${M}`, former: null, url: '/m11', left: null },
+				{ id: 12, key: `mihon:520:/b82${M}`, former: null, url: `/b82${M}`, left: null }
+			],
+			remembered: [
+				{ id: 1, key: 'mihon:530:/p1' },
+				{ id: 2, key: 'mihon:520:/m2' },
+				// 3's memo'd row is the key it holds now, so it goes (the current-one rule).
+				{ id: 3, key: 'mihon:530:/p3' },
+				{ id: 6, key: `mihon:520:/m6${M}` }
+			],
+			books: [
+				{ id: 80, key: 'mihon:520:/b80' },
+				{ id: 81, key: `mihon:520:/b81${M}` },
+				{ id: 82, key: 'mihon:520:/b82' }
+			],
+			// The highlight follows its series' key; the orphan's keeps its own.
+			marks: [
+				{ id: 1, key: 'mihon:520:/m1' },
+				{ id: null, key: `mihon:520:/m8${M}` }
+			]
+		};
+		const state = () => ({
+			keys: keys(),
+			remembered: remembered(),
+			books: books(),
+			marks: marks()
+		});
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(state()).toEqual(after);
+		// Every key left with a memo has nowhere its memo is kept, or is a twin's.
+		const memo = (k: unknown) => String(k).includes('|mangayomi-memo|');
+		expect(after.keys.filter((r) => memo(r.key) || memo(r.former)).map((r) => r.id)).toEqual([
+			4, 6, 7, 10, 11, 12
+		]);
+		conn.pragma('user_version = 106');
+		climb(conn);
+		expect(state()).toEqual(after);
+		const columns = conn
+			.prepare(`SELECT name FROM pragma_table_info('engine_series')`)
+			.pluck()
+			.all();
+		expect(columns.filter((c) => c === 'former_url')).toEqual(['former_url']);
 	});
 });

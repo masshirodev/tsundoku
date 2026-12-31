@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type Database from 'better-sqlite3';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
@@ -9,6 +9,7 @@ const move = await import('$lib/server/move');
 const series = await import('$lib/server/series');
 const library = await import('$lib/server/library');
 const { writeSeries } = await import('$lib/server/import/write');
+const { sourceMangaId } = await import('$lib/server/engine/backend');
 
 /**
  * MOVE as one transaction (doc/MOVE.md): what it re-keys, what it
@@ -793,5 +794,194 @@ describe('where MOVE opens', () => {
 		// The same quiet source in the library has the line.
 		getDb().prepare(`UPDATE series SET in_library = 1 WHERE id = ?`).run(preview);
 		expect(move.staleSource(preview, NOW)?.source).toBeTruthy();
+	});
+});
+
+describe('a memo source: MOVE keys a manga without its memo, and the way back keeps it', () => {
+	/**
+	 * A 1.6 source hangs a memo off each url (`|mangayomi-memo|`), and after an
+	 * engine restart answers only an ask that carries it: an ask by the bare url
+	 * is a 500 here, as that engine answers. The plain source has no memo.
+	 */
+	const MEMO = '|mangayomi-memo|eyJ3aGVyZSI6Im1hZGUtdXAifQ';
+	const MEMO_SOURCE = '520';
+	const PLAIN_SOURCE = '530';
+	const ENGINE = 'http://127.0.0.1:4567';
+	const engine = { url: process.env.ENGINE_URL, token: process.env.ENGINE_TOKEN };
+	/** Every details call the engine was asked, in order: by source and url. */
+	const asked: { sourceId: string; url: string }[] = [];
+
+	beforeAll(() => {
+		const db = getDb();
+		source(db, MEMO_SOURCE, 'e2e.memo', 'Memo Scans');
+		source(db, PLAIN_SOURCE, 'e2e.plain', 'Plain Scans');
+		process.env.ENGINE_URL = ENGINE;
+		process.env.ENGINE_TOKEN = 'engine-token';
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (u: string | URL, init?: RequestInit) => {
+				if (String(u) !== `${ENGINE}/dalvik`) return new Response('', { status: 404 });
+				const body = JSON.parse(String(init?.body)) as {
+					method: string;
+					sourceId: string;
+					mangaData: { url: string };
+				};
+				const url = body.mangaData.url;
+				const memo = body.sourceId === MEMO_SOURCE;
+				if (memo && !url.includes('|mangayomi-memo|'))
+					return Response.json({ error: 'no memo' }, { status: 500 });
+				const bare = url.split('|mangayomi-memo|')[0];
+				if (body.method === 'getDetailsManga') {
+					asked.push({ sourceId: body.sourceId, url });
+					return Response.json({ url: memo ? bare + MEMO : bare, title: '', thumbnail_url: '' });
+				}
+				return Response.json(
+					[1, 2].map((n) => ({
+						url: `${bare}/c${n}${memo ? MEMO : ''}`,
+						name: `Chapter ${n}`,
+						chapter_number: n,
+						date_upload: NOW
+					}))
+				);
+			})
+		);
+	});
+	afterAll(() => {
+		vi.unstubAllGlobals();
+		for (const [name, value] of [
+			['ENGINE_URL', engine.url],
+			['ENGINE_TOKEN', engine.token]
+		] as const)
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+	});
+
+	/** A manga at `src`, keyed by `path`, with two chapters, and the engine row ADD leaves. */
+	function mangaAt(title: string, src: string, path: string, engineUrl: string | null) {
+		const db = getDb();
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, source, status, added_at, indexed_at, origin_key, source_url)
+					VALUES (?, ?, 'manga', 'mihon', 'ongoing', ?, ?, ?, ?)`
+				)
+				.run(root, title, NOW, NOW, `mihon:${src}:${path}`, path).lastInsertRowid
+		);
+		for (const n of [1, 2])
+			db.prepare(
+				`INSERT INTO entries (series_id, position, label, title, added_at, available, source_url)
+				VALUES (?, ?, ?, '', ?, 0, ?)`
+			).run(id, n, `Ch. ${n}`, NOW, `${path}/c${n}`);
+		if (engineUrl !== null)
+			db.prepare(
+				`INSERT INTO engine_series (series_id, source_id, engine_url, title, resolved_at) VALUES (?, ?, ?, ?, ?)`
+			).run(id, src, engineUrl, title, NOW - 60_000);
+		return id;
+	}
+	const facts = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT s.origin_key, s.former_key, s.source_url, es.source_id, es.engine_url, es.former_url
+				FROM series s LEFT JOIN engine_series es ON es.series_id = s.id WHERE s.id = ?`
+			)
+			.get(id) as {
+			origin_key: string;
+			former_key: string | null;
+			source_url: string;
+			source_id: string | null;
+			engine_url: string | null;
+			former_url: string | null;
+		};
+	/** MOVE as the route drives it: the candidate, then the target built from it. */
+	async function moveTo(id: number, src: string, url: string) {
+		const c = await move.candidateOf('manga', sourceMangaId(src, url));
+		return move.applyMove(
+			id,
+			{ key: c.key, source: c.source, sourceId: c.sourceId, url: c.url },
+			c.chapters,
+			{ now: NOW }
+		);
+	}
+
+	it('MOVE onto a memo source keys the manga without its memo, and the engine row keeps it', async () => {
+		const id = mangaAt('Memo Bound', PLAIN_SOURCE, '/plain/bound', '/plain/bound');
+		// A hit of the memo source's search carries its memo, as the engine hands it out.
+		await moveTo(id, MEMO_SOURCE, `/memo/bound${MEMO}`);
+		expect(facts(id)).toEqual({
+			origin_key: `mihon:${MEMO_SOURCE}:/memo/bound`,
+			former_key: `mihon:${PLAIN_SOURCE}:/plain/bound`,
+			source_url: '/memo/bound',
+			source_id: MEMO_SOURCE,
+			engine_url: `/memo/bound${MEMO}`,
+			former_url: '/plain/bound'
+		});
+		expect(facts(id).origin_key).not.toContain('|mangayomi-memo|');
+	});
+
+	it('MOVE BACK to a memo source asks it by the url the series left, memo and all, and keeps it', async () => {
+		// As ADD from BROWSE leaves it: the key bare, the engine row with the memo.
+		const id = mangaAt('Memo Return', MEMO_SOURCE, '/memo/return', `/memo/return${MEMO}`);
+		await moveTo(id, PLAIN_SOURCE, '/plain/return');
+		expect(facts(id)).toEqual({
+			origin_key: `mihon:${PLAIN_SOURCE}:/plain/return`,
+			former_key: `mihon:${MEMO_SOURCE}:/memo/return`,
+			source_url: '/plain/return',
+			source_id: PLAIN_SOURCE,
+			engine_url: '/plain/return',
+			former_url: `/memo/return${MEMO}`
+		});
+		expect(move.moveBackTarget(id)).toMatchObject({
+			key: `mihon:${MEMO_SOURCE}:/memo/return`,
+			sourceId: MEMO_SOURCE,
+			url: `/memo/return${MEMO}`
+		});
+		asked.length = 0;
+		// The engine answers the memo source only with the memo: a bare ask would throw here.
+		const back = await move.formerCandidate(id);
+		expect(asked).toEqual([{ sourceId: MEMO_SOURCE, url: `/memo/return${MEMO}` }]);
+		expect(back?.key).toBe(`mihon:${MEMO_SOURCE}:/memo/return`);
+		move.applyMoveBack(id, back!.chapters, { now: NOW + 1000 });
+		// The way back flips: what the series left now is the plain source's url.
+		expect(facts(id)).toEqual({
+			origin_key: `mihon:${MEMO_SOURCE}:/memo/return`,
+			former_key: `mihon:${PLAIN_SOURCE}:/plain/return`,
+			source_url: '/memo/return',
+			source_id: MEMO_SOURCE,
+			engine_url: `/memo/return${MEMO}`,
+			former_url: '/plain/return'
+		});
+		expect(move.moveBackTarget(id)).toMatchObject({
+			sourceId: PLAIN_SOURCE,
+			url: '/plain/return'
+		});
+	});
+
+	it('a series MOVEd before the column, or whose engine row another source left, goes back by its key’s url', async () => {
+		const id = mangaAt('Plain Return', PLAIN_SOURCE, '/plain/old', null);
+		await moveTo(id, MEMO_SOURCE, `/memo/old${MEMO}`);
+		// No engine row before the move: nothing to keep, and the key's url is the way back.
+		expect(facts(id).former_url).toBeNull();
+		expect(move.moveBackTarget(id)).toMatchObject({ sourceId: PLAIN_SOURCE, url: '/plain/old' });
+		const other = mangaAt('Other Row', PLAIN_SOURCE, '/plain/other', `/memo/elsewhere${MEMO}`);
+		getDb()
+			.prepare(`UPDATE engine_series SET source_id = ? WHERE series_id = ?`)
+			.run(MEMO_SOURCE, other);
+		await moveTo(other, MEMO_SOURCE, `/memo/other${MEMO}`);
+		// The row it replaced named another source's url: not the plain source's to be asked.
+		expect(facts(other).former_url).toBeNull();
+		expect(move.moveBackTarget(other)).toMatchObject({
+			sourceId: PLAIN_SOURCE,
+			url: '/plain/other'
+		});
+	});
+
+	it('refuses a MOVE onto a memo source’s manga that another series already holds by its bare key', async () => {
+		// BROWSE's ADD keyed this one without the memo.
+		mangaAt('Memo Twin', MEMO_SOURCE, '/memo/twin', `/memo/twin${MEMO}`);
+		const id = mangaAt('Twin Seeker', PLAIN_SOURCE, '/plain/seeker', '/plain/seeker');
+		await expect(moveTo(id, MEMO_SOURCE, `/memo/twin${MEMO}`)).rejects.toThrow(
+			'That entry is already another series in the library'
+		);
+		expect(facts(id).origin_key).toBe(`mihon:${PLAIN_SOURCE}:/plain/seeker`);
 	});
 });

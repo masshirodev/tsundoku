@@ -275,9 +275,11 @@ measured**: this machine had no engine to run.
     "the show keeps its first season's" (below) allows that.
   - **How a manga is asked, and why.** By `engine_series.engine_url`, the url
     the source answered ADD with, memo and all (REFRESH moves it to a source's
-    new address and MOVE writes the new source's), else, with no such row or a
-    row another source kept, by its `mihon:` key's url, as `resolveSeries`
-    falls back. Never by the key alone: the key has dropped the memo some
+    new address; MOVE writes the new source's url, memo and all, and MOVE BACK
+    the url the series left, kept beside it since migration 107,
+    `engine_series.former_url`; [`MOVE.md`](MOVE.md), "The way back"), else,
+    with no such row or a row another source kept, by its `mihon:` key's url,
+    as `resolveSeries` falls back. Never by the key alone: the key has dropped the memo some
     sources need to answer (`splitMemo`; [`DOWNLOADS.md`](DOWNLOADS.md),
     "Memos"). The engine also keeps memos in memory and restores one by url,
     so before a restart a call by the bare url can still find its memo; the

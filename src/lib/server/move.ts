@@ -9,6 +9,7 @@ import {
 } from './engine/backend.ts';
 import { fetchAnime, planOf } from './engine/anime-source.ts';
 import { engineDownSince } from './engine/client.ts';
+import { splitMemo } from './engine/protocol.ts';
 import { coverRoute } from './novels/source.ts';
 import { searchSources } from './downloads.ts';
 import { forgetSourceUse } from './library-sources.ts';
@@ -510,11 +511,16 @@ export async function candidateOf(kind: MoveKind, mangaId: string): Promise<Move
 		mangaId,
 		sourceId: m.sourceId,
 		source: m.source,
+		// What the source answered, memo and all: the engine's row keeps it, since a
+		// 1.6 source answers only an ask that carries it after an engine restart.
 		url: m.url,
 		title: m.title,
 		status: m.status,
 		cover: m.cover,
-		key: keyOf(m.sourceId, m.url),
+		// Keyed as ADD keys (`splitMemo`): a key never carries the memo, so BROWSE's
+		// IN LIBRARY and `seriesHolding` find this series, and the comparison finds
+		// a twin ADD made.
+		key: keyOf(m.sourceId, splitMemo(m.url).url),
 		kind,
 		chapters: m.chapters.map((c) => ({
 			number: c.number,
@@ -984,7 +990,7 @@ export function applyMove(
 					oldName,
 					opts.offset ?? 1,
 					target.source,
-					target.url,
+					seriesUrl(target, video),
 					seriesId
 				);
 				// The new source's words are the source's from its next answer on.
@@ -996,12 +1002,7 @@ export function applyMove(
 					db.prepare(`SELECT title FROM engine_series WHERE series_id = ?`).get(seriesId) as
 						{ title: string } | undefined
 				)?.title;
-				db.prepare(
-					`INSERT INTO engine_series (series_id, source_id, engine_url, title, resolved_at)
-					VALUES (?, ?, ?, ?, ?)
-					ON CONFLICT (series_id) DO UPDATE SET source_id = excluded.source_id,
-						engine_url = excluded.engine_url, resolved_at = excluded.resolved_at`
-				).run(seriesId, target.sourceId, target.url, title ?? s.title, now);
+				keepEngineRow(db, seriesId, target, title ?? s.title, oldSource, now);
 			}
 			// A new source's first check is its own, not the old one's.
 			db.prepare(`DELETE FROM anime_checks WHERE series_id = ?`).run(seriesId);
@@ -1023,18 +1024,64 @@ export function applyMove(
 
 // ---- the way back --------------------------------------------------------------------
 
-/** What MOVE BACK returns to, for the 30 days the SOURCE row offers it. */
-export function moveBackTarget(seriesId: number): MoveTarget | null {
-	const s = seriesRow(seriesId);
+/**
+ * What MOVE BACK returns to, for the 30 days the SOURCE row offers it. Its url
+ * is the one the series left, memo and all, kept beside the engine's row
+ * (`engine_series.former_url`, migration 107), else the key's own: a series
+ * moved before that column, or whose row an UNGROUP or a library file wrote
+ * again, asks by the key's url, which a memo source answers only until the
+ * engine restarts.
+ */
+export function moveBackTarget(
+	seriesId: number,
+	db: Database.Database = getDb()
+): MoveTarget | null {
+	const s = seriesRow(seriesId, db);
 	if (!s?.former_key) return null;
 	const at = parseAnimeKey(s.former_key) ?? parseKey(s.former_key);
 	if (!at) return null;
+	const kept = (
+		db.prepare(`SELECT former_url FROM engine_series WHERE series_id = ?`).get(seriesId) as
+			{ former_url: string | null } | undefined
+	)?.former_url;
 	return {
 		key: s.former_key,
 		source: formerName(s),
 		sourceId: at.sourceId,
-		url: at.url
+		url: kept || at.url
 	};
+}
+
+/**
+ * The address `series.source_url` keeps: a manga's bare, as ADD writes it
+ * (`asMihon`), since only the engine is ever asked with the memo. An anime's
+ * key and address keep theirs, as FOLLOW asks by them.
+ */
+const seriesUrl = (target: MoveTarget, video: boolean) =>
+	video ? target.url : splitMemo(target.url).url;
+
+/**
+ * The engine's row for the source the series is going to, at the url it
+ * answered, memo and all. The url it had for the source being left is kept
+ * beside it (`former_url`) for the way back, but only when the row was that
+ * source's: a row another source wrote names a url that source knew.
+ */
+function keepEngineRow(
+	db: Database.Database,
+	seriesId: number,
+	target: MoveTarget,
+	title: string,
+	leaving: string,
+	now: number
+): void {
+	db.prepare(
+		`INSERT INTO engine_series (series_id, source_id, engine_url, title, resolved_at)
+		VALUES (@series, @source, @url, @title, @now)
+		ON CONFLICT (series_id) DO UPDATE SET source_id = excluded.source_id,
+			engine_url = excluded.engine_url, resolved_at = excluded.resolved_at,
+			former_url = CASE WHEN engine_series.source_id = @leaving
+				THEN NULLIF(engine_series.engine_url, '') END`
+	).run({ series: seriesId, source: target.sourceId, url: target.url, title, now, leaving });
 }
 
 /**
@@ -1055,7 +1102,7 @@ export function applyMoveBack(
 	return db
 		.transaction((): ApplyResult => {
 			const s = seriesRow(seriesId, db);
-			const target = moveBackTarget(seriesId);
+			const target = moveBackTarget(seriesId, db);
 			if (!s || !target || !s.origin_key) throw new MoveError('There is no source to move back to');
 			// The key it left may have been taken up since, as another series' own
 			// or a season's: the same one-holder rule as a MOVE to it.
@@ -1192,18 +1239,13 @@ export function applyMoveBack(
 				leftName,
 				s.former_offset || 1,
 				target.source,
-				target.url,
+				seriesUrl(target, video),
 				seriesId
 			);
 			movedSource(seriesId, now, db);
 			followSeasons(db, seriesId, leftKey, target.key);
 			rememberKey(db, seriesId, leftKey, leftName, target.key, now);
-			db.prepare(
-				`INSERT INTO engine_series (series_id, source_id, engine_url, title, resolved_at)
-				VALUES (?, ?, ?, ?, ?)
-				ON CONFLICT (series_id) DO UPDATE SET source_id = excluded.source_id,
-					engine_url = excluded.engine_url, resolved_at = excluded.resolved_at`
-			).run(seriesId, target.sourceId, target.url, s.title, now);
+			keepEngineRow(db, seriesId, target, s.title, leftSource, now);
 			db.prepare(`DELETE FROM anime_checks WHERE series_id = ?`).run(seriesId);
 			clearFailures(db, seriesId, null);
 			forgetSourceUse();
@@ -1230,18 +1272,19 @@ export function applyMoveBack(
 		.immediate();
 }
 
-/** MOVE BACK's candidate list, from the key the series remembers. */
+/**
+ * MOVE BACK's candidate list, from the source the series remembers, asked by
+ * the url `moveBackTarget` gives: the one the series left, memo and all, when
+ * it was kept.
+ */
 export async function formerCandidate(seriesId: number): Promise<MoveCandidate | null> {
 	const s = seriesRow(seriesId);
-	if (!s?.former_key) return null;
-	const id = sourceMangaIdOf(s.former_key);
-	if (!id) return null;
-	return candidateOf(moveKindOf(s.kind), id);
+	const target = moveBackTarget(seriesId);
+	if (!s || !target) return null;
+	return candidateOf(moveKindOf(s.kind), sourceMangaIdOf(target));
 }
 
-/** A key as the opaque result id the candidate fetch takes. */
-function sourceMangaIdOf(key: string): string {
-	const at = parseAnimeKey(key) ?? parseKey(key);
-	if (!at) return '';
-	return `${at.sourceId}~${Buffer.from(at.url).toString('base64url')}`;
+/** Where MOVE BACK goes, as the opaque result id the candidate fetch takes. */
+function sourceMangaIdOf(target: MoveTarget): string {
+	return `${target.sourceId}~${Buffer.from(target.url).toString('base64url')}`;
 }
