@@ -496,11 +496,29 @@ nothing it doesn't show.
 - **The file is read by offset**, never whole: the trailer, the
   cross-references (tables and streams, object streams, `/Prev` chains), the
   page tree, each page's content and its picture's dictionary, once a file
-  while it is the same. pdf.js, when a page has to be drawn, holds the whole
-  file in memory, and lets it go a minute after the last job in it ends (a
-  page drawn, or an encrypted file measured), never while another is in it: a
-  job whose time ran out may still be at its page when the next one on the
-  same file starts, and the two share the document.
+  while it is the same. pdf.js, when a page has to be drawn, reads the file
+  by range too, from a handle kept open while it holds the document, and
+  only what that page needs (its `disableAutoFetch`): the trailer, the
+  cross-references, the page and its picture, in 64 KB pieces. It keeps what
+  it has read, and lets it go, and the handle, a minute after the last job in
+  it ends (a page drawn, or an encrypted file measured), never while another
+  is in it: a job whose time ran out may still be at its page when the next
+  one on the same file starts, and the two share the document. A read that
+  fails (a picked file changed or gone, a cloud range refused, THIS PHONE's
+  bridge for a file moved off the phone) refuses the page at once as
+  `THIS PDF COULDN’T BE READ JUST NOW: …`, never as damage, and the document
+  is let go, so the next page opens the file again.
+- **What drawing a page costs in memory, measured** in a tab, a picked
+  folder, persistent profiles, one browser at a time, as the PSS of that
+  browser's processes alone: made-up PDFs of 156 and 468 drawn pages (524 MB
+  and 1.57 GB). When pdf.js was handed the whole file, the browsers held
+  about one copy of it while the document was open and about two while it
+  was read: 1,421 MB at the peak in Chromium and 1,870 MB in Firefox for the
+  smaller one, 3,156 MB and 3,789 MB for the larger, from 450 to 1,000 MB
+  before it was opened. Read by range, the peak did not grow with the file:
+  629 and 650 MB in Chromium, and in Firefox 1,070 and 1,020 MB, no more than
+  before it was opened. A page drew in the same time either way (220 to 340
+  ms). A phone is not measured.
 - **Limits**, those of a CBR: 5,000 pages and 2 GB, both before anything is
   served; five minutes to read what the rule needs (the cross-references, the
   page tree and every page), checked between objects and between pages, after

@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,14 +11,70 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  */
 const pdfjs = vi.hoisted(() => ({
 	docs: [] as { gone: boolean; destroyed: number }[],
+	/** What each `getDocument` was given, in the same order. */
+	asked: [] as Record<string, unknown>[],
 	pages: 0,
 	hold: (() => Promise.resolve()) as (call: number) => Promise<void>
 }));
 
+/**
+ * The files' side: every `readFile`'s path, every handle opened and closed,
+ * and reads through a handle failing as node:fs fails an I/O error while
+ * `failReads` is set.
+ */
+const io = vi.hoisted(() => ({
+	readFiles: [] as string[],
+	opened: 0,
+	closed: 0,
+	failReads: false
+}));
+vi.mock('node:fs/promises', async (real) => {
+	const fs = await real<typeof import('node:fs/promises')>();
+	return {
+		...fs,
+		readFile: (...a: Parameters<typeof fs.readFile>) => {
+			io.readFiles.push(String(a[0]));
+			return fs.readFile(...a);
+		},
+		open: async (...a: Parameters<typeof fs.open>) => {
+			const fh = await fs.open(...a);
+			io.opened++;
+			const read = fh.read.bind(fh) as (...r: unknown[]) => Promise<unknown>;
+			const close = fh.close.bind(fh);
+			return Object.assign(fh, {
+				read: (...r: unknown[]) =>
+					io.failReads
+						? Promise.reject(Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' }))
+						: read(...r),
+				close: () => {
+					io.closed++;
+					return close();
+				}
+			});
+		}
+	};
+});
+
 vi.mock('pdfjs-dist', () => ({
-	getDocument: () => {
+	// pdf.js' own, as it is (build/pdf.mjs): a range handed to the listener
+	// `transportReady` set, which its worker's stream is.
+	PDFDataRangeTransport: class {
+		#listener: (m: unknown) => void = () => {};
+		constructor(
+			readonly length: number,
+			readonly initialData: Uint8Array
+		) {}
+		onDataRange(begin: number, chunk: Uint8Array) {
+			this.#listener({ type: 'range', begin, chunk });
+		}
+		transportReady(listener: (m: unknown) => void) {
+			this.#listener = listener;
+		}
+	},
+	getDocument: (asked: Record<string, unknown>) => {
 		const state = { gone: false, destroyed: 0 };
 		pdfjs.docs.push(state);
+		pdfjs.asked.push(asked);
 		const doc = {
 			numPages: 1,
 			async getPage() {
@@ -48,7 +105,7 @@ const { pdfFacts } = await import('../src/lib/server/archive/pdf.ts');
 const { ComicError, LIMITS } = await import('../src/lib/server/archive/cache.ts');
 
 const fixtures = join(process.cwd(), 'tests/fixtures/formats');
-/** Files that exist, for `readFile`; the stand-in never reads their bytes. */
+/** Files that exist, for the handle `documentOf` opens; the stand-in reads only what a case asks of them. */
 const P = join(fixtures, 'owner-password.pdf');
 const Q = join(fixtures, 'tide-charts.pdf');
 /** pdf-draw.ts' own, not exported: a document is let go a minute after its last job. */
@@ -275,6 +332,97 @@ describe('the PDF document a tab keeps between pages', () => {
 		} finally {
 			pages.openAll();
 			vi.unstubAllGlobals();
+		}
+	});
+
+	/** The range reader the last `getDocument` was given, and what it answers. */
+	const rangesAsked = () => {
+		const asked = pdfjs.asked.at(-1)!;
+		const range = asked.range as {
+			length: number;
+			transportReady: (listener: (m: unknown) => void) => void;
+			requestDataRange: (begin: number, end: number) => void;
+		};
+		const got: { type: string; begin: number; chunk: Uint8Array }[] = [];
+		range.transportReady((m) => got.push(m as (typeof got)[number]));
+		return { asked, range, got };
+	};
+
+	it('reads the PDF by range from one handle, never whole, and closes it when the document is let go', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		const signal = new AbortController().signal;
+		const [opened, closed, first] = [io.opened, io.closed, pdfjs.docs.length];
+		io.readFiles.length = 0;
+		await measure(Q, signal);
+		expect(io.readFiles).toEqual([]);
+		expect([io.opened - opened, io.closed - closed]).toEqual([1, 0]);
+		const { asked, range, got } = rangesAsked();
+		const size = statSync(Q).size;
+		// pdf.js reads only what it asks for, and never streams the rest.
+		expect([asked.data, asked.disableAutoFetch, asked.disableStream]).toEqual([
+			undefined,
+			true,
+			true
+		]);
+		expect([asked.length, range.length]).toEqual([size, size]);
+		range.requestDataRange(0, 8);
+		range.requestDataRange(size - 6, size);
+		await until(() => got.length === 2);
+		const bytes = readFileSync(Q);
+		expect(got).toEqual([
+			{ type: 'range', begin: 0, chunk: new Uint8Array(bytes.subarray(0, 8)) },
+			{ type: 'range', begin: size - 6, chunk: new Uint8Array(bytes.subarray(size - 6)) }
+		]);
+		expect(io.closed - closed).toBe(0);
+		await settle();
+		expect([pdfjs.docs[first].gone, io.closed - closed]).toEqual([true, 1]);
+	});
+
+	it('refuses a job at once as unreadable when its file can’t be read, and lets the document go', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+		const pages = holding();
+		const signal = new AbortController().signal;
+		const base = pdfjs.pages;
+		const first = pdfjs.docs.length;
+		try {
+			// pdf.js waiting on a range the file can't give: no timer runs, and
+			// the job is refused all the same, with the file's word, not damage.
+			const facts = said(pdfFacts(P, measure));
+			await until(() => pdfjs.pages === base + 1);
+			const closed = io.closed;
+			const { range } = rangesAsked();
+			io.failReads = true;
+			range.requestDataRange(0, 8);
+			expect(await facts).toBe('unreadable');
+			await until(() => io.closed - closed === 1);
+			expect(pdfjs.docs[first].gone).toBe(true);
+			// The next job opens it anew.
+			io.failReads = false;
+			const again = measure(P, signal);
+			pages.open(base + 2);
+			expect(await again).toEqual([{ w: 200, h: 300 }]);
+			expect(pdfjs.docs.length).toBe(first + 2);
+			// One that isn't there is the file's word too.
+			expect(await said(measure(join(fixtures, 'not-here.pdf'), signal))).toBe('unreadable');
+		} finally {
+			io.failReads = false;
+			pages.openAll();
+		}
+	});
+
+	it('refuses a job as unreadable when its file is shorter than when it was opened', async () => {
+		const pages = holding();
+		const signal = new AbortController().signal;
+		const base = pdfjs.pages;
+		try {
+			const job = said(measure(Q, signal));
+			await until(() => pdfjs.pages === base + 1);
+			const { range } = rangesAsked();
+			// A range past what the file now holds: it was cut since.
+			range.requestDataRange(range.length - 4, range.length + 4);
+			expect(await job).toBe('unreadable');
+		} finally {
+			pages.openAll();
 		}
 	});
 });

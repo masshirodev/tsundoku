@@ -333,6 +333,12 @@ size, mtime }` (`CloudFile`, `src/lib/web/cloud/files.ts`). Listing calls
   stand-in Dropbox: 26 requests an archive at the scan, and one more after
   it (the cover's 1 KB look at the format). With the fixed 1 GB the cache had
   before, the covers downloaded each archive a second time: 52 an archive.
+- **A PDF with a page to draw is read by range too**: pdf.js asks for what
+  the page needs (its cross-references, the page and its picture, in 64 KB
+  pieces, those side by side in one request), where it was handed the whole
+  file before, one `Range` from its first byte to its last
+  ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"). How many requests a
+  page costs from a cloud folder is not measured.
 - **A service that can't be read now** (signed out, the sign-in ran out, not
   answering) is not an empty folder: its reads throw, saying why, the way
   `node:fs` would. A sign-in that ran out or was refused is `EACCES`, a file

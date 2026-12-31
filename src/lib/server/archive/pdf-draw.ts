@@ -1,8 +1,9 @@
 // eslint-disable-next-line @typescript-eslint/triple-slash-reference -- the package types no worker module, and site/ and fetcher/ compile this file without src/ ambient types
 /// <reference path="./pdfjs-worker.d.ts" />
-import { readFile } from 'node:fs/promises';
+import { open as openFile, type FileHandle } from 'node:fs/promises';
 import {
 	getDocument,
+	PDFDataRangeTransport,
 	type PDFDocumentLoadingTask,
 	type PDFDocumentProxy,
 	type PDFPageProxy
@@ -20,6 +21,9 @@ import { comicWords } from './words.ts';
  *
  * pdf.js runs here on the server worker's own thread:
  *
+ * - the file is read by range from its handle, as pdf.js asks for what it
+ *   needs (`FileRanges`), never whole into memory: a large PDF is not held
+ *   for a page;
  * - its worker half is handed to it as a module (`globalThis.pdfjsWorker`),
  *   so it starts no Worker of its own, whose `.mjs` THIS PHONE would serve as
  *   `application/octet-stream`;
@@ -105,9 +109,57 @@ class Carried {
 }
 
 /**
+ * A file as pdf.js reads it: by range, from its handle, as it asks. With
+ * `disableAutoFetch` it asks only for what a page needs (the trailer, the
+ * cross-references, the objects drawn), so a page of a large PDF holds that
+ * and not the file: reading the file whole held it once, and about twice
+ * while it was read (doc/IMPORT-FORMATS.md, "A PDF"). A range is read in
+ * full or not at all. pdf.js has no word for a range that fails and would
+ * wait on it for good, so a failed read rejects `failed` instead, which every
+ * job in the document races.
+ */
+class FileRanges extends PDFDataRangeTransport {
+	readonly failed: Promise<never>;
+	#fail: (e: unknown) => void = () => {};
+	constructor(
+		private readonly fh: FileHandle,
+		length: number
+	) {
+		super(length, new Uint8Array(0));
+		this.failed = new Promise<never>((_, reject) => (this.#fail = reject));
+		// Nobody may be racing it when it fails (a document let go under a late
+		// read): the jobs that are see it all the same.
+		this.failed.catch(() => {});
+	}
+	override requestDataRange(begin: number, end: number): void {
+		void this.#read(begin, end)
+			.then((bytes) => this.onDataRange(begin, bytes))
+			.catch(() => this.#fail(comicWords.unreadable('PDF')));
+	}
+	async #read(begin: number, end: number): Promise<Uint8Array> {
+		const bytes = new Uint8Array(end - begin);
+		for (let got = 0; got < bytes.length;) {
+			const { bytesRead } = await this.fh.read(bytes, got, bytes.length - got, begin + got);
+			// Shorter than it was measured: the file changed since it was opened.
+			if (bytesRead === 0) throw new Error('the file ended early');
+			got += bytesRead;
+		}
+		return bytes;
+	}
+}
+
+/**
+ * pdf.js' own: it merges the chunks a read needs that lie side by side into
+ * one request, so a small chunk costs no more reads, and what is read past
+ * what was asked is at most one chunk at each end.
+ */
+const RANGE_CHUNK = 65_536;
+
+/**
  * The document last opened, kept while its pages are drawn one after another
  * (a reader turning pages), and let go a minute after its last job ends:
- * pdf.js holds the whole file in memory.
+ * pdf.js keeps every range of the file it has read, and the file's handle is
+ * open while it is held.
  */
 const IDLE_MS = 60_000;
 let idle: ReturnType<typeof setTimeout> | undefined;
@@ -118,8 +170,11 @@ let idle: ReturnType<typeof setTimeout> | undefined;
  */
 type Slot = {
 	path: string;
+	handle: Promise<FileHandle>;
 	doc: Promise<PDFDocumentProxy>;
 	task: Promise<PDFDocumentLoadingTask>;
+	/** A read of the file that failed: the slot is let go, and its jobs refused. */
+	failed: Promise<never>;
 	jobs: number;
 };
 let open: Slot | null = null;
@@ -142,10 +197,21 @@ function documentOf(path: string): Slot {
 		open.jobs++;
 		return open;
 	}
-	if (open) void letGo(open.task);
-	const task = readFile(path).then((data) =>
+	if (open) void letGo(open);
+	const handle = openFile(path, 'r');
+	// What fails here is the file, not the PDF: it couldn't be read just now.
+	const ranges = handle
+		.then(async (fh) => new FileRanges(fh, (await fh.stat()).size))
+		.catch(() => {
+			throw comicWords.unreadable('PDF');
+		});
+	const task = ranges.then((range) =>
 		getDocument({
-			data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+			range,
+			length: range.length,
+			disableAutoFetch: true,
+			disableStream: true,
+			rangeChunkSize: RANGE_CHUNK,
 			isEvalSupported: false,
 			disableFontFace: true,
 			useSystemFonts: false,
@@ -159,13 +225,22 @@ function documentOf(path: string): Slot {
 		} as Parameters<typeof getDocument>[0])
 	);
 	const doc = task.then((t) => t.promise);
-	const slot: Slot = { path, doc, task, jobs: 1 };
+	const failed = ranges.then((r) => r.failed);
+	const slot: Slot = { path, handle, doc, task, failed, jobs: 1 };
 	open = slot;
 	doc.catch(() => {
 		if (open === slot) open = null;
 	});
+	failed.catch(() => {
+		if (open !== slot) return;
+		open = null;
+		void letGo(slot);
+	});
 	return slot;
 }
+
+/** `work` in `slot`'s document, or the failure of a read of its file, whichever comes first. */
+const within = <T>(slot: Slot, work: Promise<T>): Promise<T> => Promise.race([work, slot.failed]);
 
 /**
  * A job's end in `slot`. If its document is still the one held, its minute
@@ -193,7 +268,11 @@ export async function draw(
 ): Promise<{ bytes: Uint8Array; type: string }> {
 	const slot = documentOf(path);
 	try {
-		return await drawn(await (await slot.doc).getPage(index + 1), size, signal);
+		const page = await within(
+			slot,
+			slot.doc.then((doc) => doc.getPage(index + 1))
+		);
+		return await within(slot, drawn(page, size, signal));
 	} finally {
 		release(slot);
 	}
@@ -241,11 +320,11 @@ export async function measure(
 ): Promise<{ w: number; h: number }[]> {
 	const slot = documentOf(path);
 	try {
-		const doc = await slot.doc;
+		const doc = await within(slot, slot.doc);
 		if (doc.numPages > LIMITS.pages) throw comicWords.large('PDF');
 		const out: { w: number; h: number }[] = [];
 		for (let i = 1; i <= doc.numPages && !signal.aborted; i++) {
-			const page = await doc.getPage(i);
+			const page = await within(slot, doc.getPage(i));
 			const { width, height } = page.getViewport({ scale: 1 });
 			out.push({ w: width, h: height });
 			page.cleanup();
@@ -268,8 +347,18 @@ export async function measure(
 async function done(slot: Slot): Promise<void> {
 	if (open !== slot || slot.jobs > 0) return;
 	open = null;
-	await letGo(slot.task);
+	await letGo(slot);
 }
 
-const letGo = (task: Promise<PDFDocumentLoadingTask>) =>
-	task.then((t) => t.destroy()).catch(() => {});
+/**
+ * pdf.js' document destroyed, then the file's handle closed. A read still
+ * under way then fails into its slot's `failed`, which no job is racing: the
+ * only job a slot can be let go under is one already refused (`documentOf`).
+ */
+const letGo = (slot: Slot) =>
+	slot.task
+		.then((t) => t.destroy())
+		.catch(() => {})
+		.then(() => slot.handle)
+		.then((fh) => fh.close())
+		.catch(() => {});
