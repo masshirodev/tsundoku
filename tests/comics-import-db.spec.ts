@@ -72,7 +72,7 @@ const brief = () => rows().map((r) => `${r.title} | ${r.label} | ${r.pages}`);
  * a label naming a volume and a chapter must still read as that chapter, or the entry
  * sends no read.
  */
-const ranobeReads = (chapters: string[]) =>
+const ranobeReads = (chapters: (string | null)[]) =>
 	expect(rows().map((r) => [r.label, comicChapterOf(r.label)])).toEqual(
 		rows().map((r, i) => [r.label, chapters[i]])
 	);
@@ -293,6 +293,31 @@ describe('a scan', () => {
 			['Vol. 7', 7],
 			['Vol. 8', 8],
 			['Vol. 9', 9]
+		]);
+	});
+
+	it('a name’s volume keeps its label: ComicInfo’s Number beside a Volume makes no chapter of it', async () => {
+		const info = (n: number) =>
+			`<ComicInfo><Series>Night Ledger</Series><Number>${n}</Number><Volume>${n}</Volume></ComicInfo>`;
+		put('Library/Night Ledger v03.cbz', cbz(['1.png'], info(3)));
+		put('Library/Night Ledger v04.cbz', cbz(['1.png'], info(4)));
+		await runImport(library);
+		const labelled = () => rows().map((r) => [r.file, r.label, r.position]);
+		expect(labelled()).toEqual([
+			['Night Ledger v03.cbz', 'Vol. 3', 3],
+			['Night Ledger v04.cbz', 'Vol. 4', 4]
+		]);
+		// A volume file is no chapter to Ranobe: it sends no read.
+		ranobeReads([null, null]);
+		// What a scan that read the Volume first wrote: the rescan puts it right.
+		db.prepare(`UPDATE entries SET label = ? WHERE file = ?`).run(
+			'Vol. 3 Ch. 3',
+			'Night Ledger v03.cbz'
+		);
+		await runImport(library);
+		expect(labelled()).toEqual([
+			['Night Ledger v03.cbz', 'Vol. 3', 3],
+			['Night Ledger v04.cbz', 'Vol. 4', 4]
 		]);
 	});
 

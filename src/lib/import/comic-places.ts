@@ -91,10 +91,13 @@ export function infoVolume(info: Pick<ComicInfo, 'volume'> | null): number | nul
 /**
  * The volume a file is labelled by and the one it is walked by, from the volume its name
  * gives (`named`), its ComicInfo.xml, and whether its name gives a chapter
- * (`nameChapter`, each importer's own reading). ComicInfo's Volume counts beside a
- * chapter only: the name's, or its own Number, which is then that volume's chapter rather
- * than a volume. A name's volume wins over it: it is what labels said before, and what a
- * reader renames to put one right.
+ * (`nameChapter`, each importer's own reading). ComicInfo's Volume is only a fallback for
+ * a name that gives none, and counts beside a chapter only: the name's, or its own Number,
+ * which is then that volume's chapter rather than a volume. A name that gives a volume is
+ * never read for ComicInfo's: it is what labels said before, what a reader renames to put
+ * one right, and with no chapter in it a file is a volume, which ComicInfo's Number beside
+ * its Volume would otherwise turn into a chapter (`Vol. 3 Ch. 3`, which Ranobe reads as
+ * chapter 3).
  *
  * - `label`: the volume the label names (`Vol. 2 Ch. 1`), for a file with a chapter and a
  *   volume; null for one labelled as it was before.
@@ -105,7 +108,7 @@ export function volumesOf(
 	info: Pick<ComicInfo, 'volume' | 'number'> | null,
 	nameChapter: boolean
 ): { label: number | null; walk: number | null } {
-	const theirs = infoVolume(info);
+	const theirs = named === null ? infoVolume(info) : null;
 	const chapter = nameChapter || (theirs !== null && !!info && info.number >= 0);
 	const walk = named ?? (chapter ? theirs : null);
 	return { label: chapter ? walk : null, walk };

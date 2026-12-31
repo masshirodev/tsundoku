@@ -180,6 +180,12 @@ describe('a volume beside a chapter: the rule loose comics use', () => {
 		]);
 	});
 
+	it('a name’s volume keeps its label though ComicInfo gives a Volume beside its Number', () => {
+		expect(placed([ch('Night Ledger v03.cbz', { info: info({ number: 3, volume: 3 }) })])).toEqual([
+			['Night Ledger v03.cbz', 'Ch. 3', 3]
+		]);
+	});
+
 	it('ComicInfo’s Volume beside its Number names the volume, and a year there is none', () => {
 		expect(
 			placed([

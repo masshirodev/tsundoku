@@ -224,10 +224,13 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   (`<Number>3</Number>` alone is still `Vol. 3`). The volume then labels the
   file (`Vol. 1 Ch. 1`) and orders it in the walk ("Places"), so two files
   whose `Number`s are alike take their volumes' order, not their names'.
-  **The name's volume wins** when the two disagree
-  (`Night Ledger v02 c001.cbz` with `<Volume>5</Volume>` is `Vol. 2 Ch. 1`):
-  it is what labels said before ComicInfo's was read, and a wrong volume is
-  put right by renaming the file, never by editing the XML inside it. **A year
+  **A name that gives a volume is never read for ComicInfo's**, so the two
+  never disagree (`Night Ledger v02 c001.cbz` with `<Volume>5</Volume>` is
+  `Vol. 2 Ch. 1`): the name is what labels said before ComicInfo's was read,
+  and a wrong volume is put right by renaming the file, never by editing the
+  XML inside it. A volume file stays a volume: `Night Ledger v03.cbz` with
+  `<Volume>3</Volume>` and `<Number>3</Number>` is `Vol. 3`, not
+  `Vol. 3 Ch. 3`, which Ranobe would read as chapter 3. **A year
   or a negative number is no volume**: the schema's default is -1, and taggers of
   western comics often write the run's first year there
   (`<Volume>2016</Volume>`), which would label a whole run `Vol. 2016 Ch. 7`,
@@ -515,7 +518,9 @@ for series.
   volume: the name's chapter (Mihon's reading of the name alone, which takes
   the volume out first) or ComicInfo's `Number` beside its `<Volume>`, and
   the name's volume (`v01`, `Vol. 2`, read without the series' title, so a
-  title's own `V2` is none), else ComicInfo's. So `Night Ledger v01 c001`,
+  title's own `V2` is none), else ComicInfo's, which is not read when the
+  name gives one (`Night Ledger v03.cbz` whose ComicInfo says `Volume` 3 and
+  `Number` 3 stays `Ch. 3`). So `Night Ledger v01 c001`,
   `v01 c002` and `v02 c001` are `Vol. 1 Ch. 1`, `Vol. 1 Ch. 2` and
   `Vol. 2 Ch. 1`. A volume alone stays as it was: `Vol 3.cb7` whose
   ComicInfo says `Number` 3 is `Ch. 3`, and `Vol 1.cbz` with no ComicInfo is

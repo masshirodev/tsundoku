@@ -62,8 +62,11 @@ describe('ComicInfo’s volume', () => {
 		expect(volumesOf(null, info(2, 1), false)).toEqual({ label: 2, walk: 2 });
 		// A Volume with nothing to be the volume of says nothing.
 		expect(volumesOf(null, info(2), false)).toEqual({ label: null, walk: null });
-		// The name's volume wins, labelled only beside a chapter.
-		expect(volumesOf(3, info(5, 1), false)).toEqual({ label: 3, walk: 3 });
+		// The name's volume wins, labelled only beside a chapter: ComicInfo's Volume is only
+		// a fallback, so its Number never makes a volume file a chapter.
+		expect(volumesOf(3, info(5, 1), false)).toEqual({ label: null, walk: 3 });
+		expect(volumesOf(3, info(3, 3), false)).toEqual({ label: null, walk: 3 });
+		expect(volumesOf(2, info(5), true)).toEqual({ label: 2, walk: 2 });
 		expect(volumesOf(3, null, true)).toEqual({ label: 3, walk: 3 });
 		expect(volumesOf(3, null, false)).toEqual({ label: null, walk: 3 });
 		// A year is no volume.
