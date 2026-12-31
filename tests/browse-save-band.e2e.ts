@@ -372,14 +372,43 @@ async function moveComparing(page: Page) {
 	return confirm;
 }
 
+/**
+ * The comparison pushes nothing sideways: the page is as wide as the window,
+ * with the bar's MOVE TO as the world draws it, and with a source name too
+ * long for the window (written into the cell, which is `white-space:
+ * nowrap`, as a long name would be), which `.cmp`'s clip keeps in. Read
+ * against the root's own width and the window set, not `innerWidth`: a
+ * mobile browser (this project's emulation too) widens its layout viewport
+ * to what overflows, so `innerWidth` grows with the overflow it should show.
+ */
+async function noSideways(page: Page, go: Locator) {
+	const width = page.viewportSize()!.width;
+	const wide = () =>
+		page.evaluate((width) => {
+			const root = document.documentElement;
+			return Math.max(root.scrollWidth, root.clientWidth) - width;
+		}, width);
+	expect(await wide(), 'nothing sideways').toBe(0);
+	const was = await go.evaluate((n) => {
+		const t = n.textContent!;
+		n.textContent = 'MOVE TO A SOURCE WHOSE NAME IS LONGER THAN ANY PHONE →';
+		return t;
+	});
+	try {
+		expect(await wide(), 'nothing sideways with a long source name').toBe(0);
+	} finally {
+		await go.evaluate((n, t) => (n.textContent = t), was);
+	}
+}
+
 function moveCases() {
 	test('MOVE’s comparison ends clear of the band, its MOVE is pressed, and CANCEL', async ({
 		page
 	}) => {
 		const confirm = await moveComparing(page);
-		// One pane: the confirm ends the comparison and the page (it is sticky
-		// inside a box that never scrolls, so it pins to no window), and the
-		// page keeps the stack's room under it.
+		// One pane: at the page's end the confirm ends the comparison, and the
+		// page keeps the stack's room under it (its own margin), so the stack
+		// covers none of the comparison.
 		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 		await clearOfStack(page, confirm);
 		const body = (await page.locator('.cmp-body').boundingBox())!;
@@ -405,6 +434,56 @@ test.describe('MOVE', () => {
 	test.describe('on a phone', () => {
 		test.use({ viewport: { width: 412, height: 915 } });
 		moveCases();
+
+		test('a comparison longer than the window: MOVE’s bar is pinned on the band as it scrolls, and on the window’s foot when it goes', async ({
+			page
+		}) => {
+			const confirm = await moveComparing(page);
+			const go = confirm.getByRole('button', { name: /^MOVE TO / });
+			// The world's comparison is about a window tall; SHOW ALL opens the
+			// map's fold in place (every row of the plan, nothing written), and
+			// then it runs well past the window.
+			await page.locator('details.more > summary').click();
+			await expect(page.locator('details.more')).toHaveAttribute('open', '');
+			await expect
+				.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight))
+				.toBeGreaterThan(300);
+			await noSideways(page, go);
+			// At the page's top and mid-scroll the bar is on the stack, and its
+			// MOVE TO clear of it (MOVE moves the series: trial).
+			for (const at of [0, 0.5]) {
+				await page.evaluate(
+					(at) => window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * at),
+					at
+				);
+				if (at) expect(await page.evaluate(() => scrollY)).toBeGreaterThan(100);
+				await sitsOnStack(page, confirm);
+				await clearOfStack(page, go);
+				await go.click({ trial: true, timeout: 5_000 });
+			}
+			// At its end the comparison ends above the bar, which the stack covers none of.
+			await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+			await clearOfStack(page, confirm);
+			const body = (await page.locator('.cmp-body').boundingBox())!;
+			const c = (await confirm.boundingBox())!;
+			expect(body.y + body.height, 'the comparison ends above the bar').toBeLessThanOrEqual(
+				c.y + 1
+			);
+			// The band goes: mid-scroll the bar is on the window's foot.
+			await lowerBand(page);
+			await page.evaluate(() =>
+				window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) / 2)
+			);
+			expect(await page.evaluate(() => scrollY)).toBeGreaterThan(100);
+			await expect
+				.poll(() =>
+					confirm.evaluate((n) => Math.round(innerHeight - n.getBoundingClientRect().bottom))
+				)
+				.toBe(0);
+			// The narrowest phone: still nothing sideways.
+			await page.setViewportSize({ width: 360, height: 915 });
+			await noSideways(page, go);
+		});
 	});
 
 	test.describe('on a desktop', () => {

@@ -1542,8 +1542,12 @@
 			flex: 1;
 			border-right: 0;
 		}
+		/* A clip that is no scroll container, so the sticky MOVE bar inside it
+		   pins to the window: `hidden` made .cmp the bar's scroll container,
+		   one that never scrolls, and the bar ended the page instead. */
 		.cmp {
 			flex: 1;
+			overflow: clip;
 		}
 		.mv.comparing .cands {
 			display: none;
@@ -1551,10 +1555,11 @@
 		.mv:not(.comparing) .cmp {
 			display: none;
 		}
-		/* Sticky inside .cmp, which clips and never scrolls, so it pins to no
-		   window: it ends the comparison, and the page. Its own room under it
-		   keeps a failed save's stack off it at the page's end; the offset
-		   follows the stack too, for wherever it does pin. */
+		/* Pinned to the window's foot, on a failed save's stack when one is up
+		   (doc/WAITING.md, "The stack covers nothing"), while the comparison
+		   runs past the window (not on a TV, below). Its own room under it
+		   keeps the stack off it at the page's end, where it would otherwise
+		   cover the comparison's last stack-height. */
 		.confirm {
 			position: sticky;
 			bottom: var(--save-band-h, 0px);
@@ -1570,6 +1575,16 @@
 		}
 		.map .more .mr.run {
 			display: grid;
+		}
+	}
+	/* A TV keeps the MOVE bar ending the page, as the one pane did before it
+	   pinned: pinned over the screen's foot, the bar's CANCEL was nearer
+	   below than the comparison's own stops under the fold, so ↓ went from ←
+	   to the bar before them (doc/MOVE.md, "On a remote"). Clipped and never
+	   scrolled, .cmp is the bar's scroll container again. */
+	@media (pointer: none) {
+		.cmp {
+			overflow: hidden;
 		}
 	}
 	@media (max-width: 599px) {

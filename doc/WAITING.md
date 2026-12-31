@@ -435,11 +435,16 @@ Readers:
   are a frame of the window's height, so the frame is that height less the
   stack, and the candidates, the comparison and MOVE's bar end on it; when the
   band goes the frame is the window's again. Below 1024px the comparison's
-  `.confirm` is sticky, but its nearest clipping ancestor (`.cmp`,
-  `overflow: hidden`) never scrolls, so it pins to no window: it ends the
-  page, and what keeps it off the stack is its own `margin-bottom` of the
-  stack's height. Its `bottom` follows the stack too, for wherever it does
-  pin.
+  `.confirm` is sticky with `bottom` of the stack's height, and `.cmp` clips
+  without being a scroll container (`overflow: clip`), so the bar pins to the
+  window's foot, on the stack when one is up, while the comparison runs past
+  the window. At the page's end its own `margin-bottom` of the stack's height
+  keeps the stack off it, so the bar never covers the comparison's last
+  stack-height (the map's SHOW ALL among it). A TV (`pointer: none`, 960px
+  wide, so in the one pane) keeps `.cmp`'s `overflow: hidden`, a scroll
+  container that never scrolls, so there the bar ends the page as before:
+  pinned over the screen's foot, its CANCEL was nearer to ← for ↓ than the
+  comparison's own stops under the fold (doc/MOVE.md, "On a remote").
 
 `/links`' review on a desktop is not such a frame, though its stylesheet gives
 it the window's height from 1200px: it is a column's `flex: 1` item, and in a
@@ -510,7 +515,12 @@ would not otherwise run past), then at the scroll's end the block above it
 ending on or above it, and its last control clear of the stack and reached by
 a press; and `/links` on a desktop with its tools on its actions, and back on
 the window's foot when the band goes. `tests/browse-save-band.e2e.ts` does
-MOVE's comparison on a tablet and a phone (MOVE by trial, CANCEL pressed), MOVE's
+MOVE's comparison on a tablet and a phone (MOVE by trial, CANCEL pressed), and
+on a phone a comparison longer than the window (the map's fold opened): the
+bar on the stack at the page's top and mid-scroll with its MOVE TO clear of
+it, the comparison ending above it at the end, the bar on the window's foot
+mid-scroll after PUT BACK, and nothing pushed sideways at 412px and 360px,
+even by a source name longer than the window; MOVE's
 two panes on a desktop (on the stack once, then on the window's foot when it
 goes), and a catalog's FILTER panel in a window it runs past (APPLY pressed).
 `web/tests/cloud.e2e.ts` does the Drive foot, in Chromium and Firefox, with
