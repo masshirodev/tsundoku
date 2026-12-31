@@ -642,6 +642,16 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 				{ timeout: 60_000, intervals: [1_000] }
 			)
 			.toBe(true);
+		// The file system's share alone (Chromium's own figure): the service
+		// worker's caches can still grow by megabytes while a page is opened.
+		const files = () =>
+			page.evaluate(async () => {
+				const { usageDetails } = (await navigator.storage.estimate()) as {
+					usageDetails?: { fileSystem?: number };
+				};
+				return usageDetails?.fileSystem ?? 0;
+			});
+		const filesBefore = await files();
 		const cdp = await page.context().newCDPSession(page);
 		await cdp.send('Storage.overrideQuotaForOrigin', {
 			origin: new URL(page.url()).origin,
@@ -656,8 +666,10 @@ test.describe('only webkitdirectory: read from the folder, or copy it in', () =>
 			'NO ROOM LEFT TO KEEP ITS PAGES · FREE SOME SPACE, THEN RESCAN'
 		);
 		await list.getByRole('button', { name: 'CLOSE' }).click();
-		// What it unpacked before the refusal is gone, so the library kept writing.
-		expect(await usage()).toBeLessThan(used + 8 * 1024 ** 2);
+		// What it unpacked before the refusal is gone: the files are back near
+		// where they stood before the pick (one page alone is 4 MiB), not merely
+		// under a quota they can't pass anyway.
+		await expect.poll(files, { timeout: 30_000 }).toBeLessThan(filesBefore + 2 * 1024 ** 2);
 		await page
 			.locator('[data-folder-choice]')
 			.getByRole('button', { name: 'READ FROM THE FOLDER' })
