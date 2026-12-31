@@ -18,6 +18,7 @@ import {
 	swipeAction,
 	pagesAhead,
 	nearEnd,
+	pagesWait,
 	splitAbove,
 	stripEager,
 	stripWindow,
@@ -908,6 +909,28 @@ describe('what may land above the page being read while the strip moves (c1158)'
 		const { safe, above } = splitAbove([cur, below], [c(56), cur, below], 57);
 		expect(safe.map((x) => x.id)).toEqual([57, 58]);
 		expect(above).toBe(true);
+	});
+});
+
+describe('which chapter’s pages, answered, wait for a still strip', () => {
+	const c = (id: number) => ({ id });
+	const strip = [c(56), c(57), c(58)];
+	it('holds the pages of a chapter above the one being read', () => {
+		expect(pagesWait(strip, 57, 56)).toBe(true);
+	});
+
+	it('makes the pages of the chapter being read and one below it at once', () => {
+		expect(pagesWait(strip, 57, 57)).toBe(false);
+		expect(pagesWait(strip, 57, 58)).toBe(false);
+	});
+
+	it('holds the pages of a chapter not on the strip yet, whose landing above waits too', () => {
+		// Crossed up into 57 while moving: 56's arrival above waits, and its list answers first.
+		expect(pagesWait([c(57), c(58)], 57, 56)).toBe(true);
+	});
+
+	it('makes them at once on a strip that does not hold the chapter being read', () => {
+		expect(pagesWait([c(56), c(57)], 60, 56)).toBe(false);
 	});
 });
 

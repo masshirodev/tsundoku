@@ -127,6 +127,7 @@
 		type Wide,
 		pagesAhead,
 		nearEnd,
+		pagesWait,
 		splitAbove,
 		stripEager,
 		stripWindow,
@@ -1505,12 +1506,6 @@
 			touching = 0;
 		};
 	});
-	/** Whether chapter [id] is above the chapter being read on the strip. */
-	const isAbove = (id: number) => {
-		const at = strip.findIndex((c) => c.id === data.entry.id);
-		const it = strip.findIndex((c) => c.id === id);
-		return at >= 0 && it >= 0 && it < at;
-	};
 
 	async function loadStripPages(id: number) {
 		// Its kept pages, for the page menu on its pages: beside its manifest.
@@ -1522,8 +1517,9 @@
 			const arrive = () => {
 				strip = strip.map((c) => (c.id === id ? { ...c, pages: m.pages, version: m.version } : c));
 			};
-			// A chapter above the one being read: its pages wait for a still strip.
-			if (isAbove(id)) whenStill(arrive);
+			// A chapter above the one being read, or one still waiting to land
+			// there: its pages wait for a still strip.
+			if (pagesWait(strip, data.entry.id, id)) whenStill(arrive);
 			else void keepPlace(arrive);
 		} catch {
 			// Offline and not kept: the band says LOADING, and the chapter opens from the controls.

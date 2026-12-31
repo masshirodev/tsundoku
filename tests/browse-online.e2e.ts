@@ -596,6 +596,50 @@ test.describe('page images that arrive late', () => {
 			await resetEngine();
 		}
 	});
+
+	/**
+	 * The chapter scrolled up into comes with the one above it, and both wait
+	 * while the strip moves: its landing above, and its page list, asked of the
+	 * slow source as it is put in. Read on moving until that list has come, and
+	 * the list answers before the chapter is on the strip at all. Its pages were
+	 * then made at once into a strip without it, and lost: the chapter landed
+	 * with none, and stayed a LOADING band, since nothing asks again until the
+	 * next crossing. They wait with it now, and land with it.
+	 */
+	test('on a slow source, a chapter above whose page list comes while the strip moves lands with its pages once it is still', async ({
+		page
+	}) => {
+		test.setTimeout(240_000);
+		try {
+			const { third, listed, entryNow, move, middle, pagesOf, pagesAbove, crossFrom } =
+				await slowStrip(page);
+			await expect.poll(() => pagesAbove(third), { timeout: 60_000 }).toBeGreaterThan(0);
+			const second = await crossFrom(third, -60, 150);
+			expect(second, 'crossed up into the chapter before').not.toBe(third);
+			// On moving from the crossing, back and forth near its end, until the
+			// chapter above's list has come: its data, its band and its list all
+			// meet a moving strip.
+			const answered = () => listed.some((id) => id !== second && id !== third);
+			await move(-15, 1000);
+			for (let k = 0; k < 150 && !answered(); k++) await move(k % 2 ? 15 : -15, 300);
+			expect(answered(), 'the chapter above’s list came while the strip moved').toBe(true);
+			expect(entryNow()).toBe(second);
+			expect(await pagesOf(second), 'a chapter of the world’s tall pages').toBe(25);
+			const band = page.locator(`.strip [data-between$="-${second}"]`);
+			expect(await band.count(), 'nothing landed above while the strip moved').toBe(0);
+			// Still: the chapter above lands, its pages with it, and the place stays.
+			await expect.poll(() => pagesAbove(second), { timeout: 30_000 }).toBeGreaterThan(0);
+			await expect(band).toHaveCount(1);
+			await expect(band.locator('.go')).not.toHaveText(/LOADING/i);
+			const there = await middle();
+			expect(there?.entry, 'still in the chapter scrolled up into').toBe(second);
+			expect(there?.index ?? 0, 'near its end, not at its start').toBeGreaterThan(
+				(await pagesOf(second)) - 5
+			);
+		} finally {
+			await resetEngine();
+		}
+	});
 });
 
 /**

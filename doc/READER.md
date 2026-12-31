@@ -597,34 +597,40 @@ shown within half a second of scrolling to it.
   the point (a gap) keeps nothing.
 - **Nor while the strip moves.** What lands above the page being read waits
   until nothing is moving the strip: a neighbour arriving or leaving above it,
-  or its pages coming in (`splitAbove` in `src/lib/reader/reader.ts`,
-  `whenStill` in `ImageReader.svelte`). Changes below it land at once, since
-  they can't shove it. Still is no finger on the screen and no scroll for
-  250 ms (`STILL_MS`); then everything that waited is made at once, in one
-  `keepPlace`. Putting the place back is a scroll set by hand, and a touch
-  browser can drop that while a finger or a fling is moving the page: the
-  owner, reading a manhwa online on a tablet over Tailscale, scrolled up into
-  ch. 57 while ch. 56 landed above it, eleven screens of pages, and was at
-  57's first page two seconds later; crossing into 58 again, the strip walked
-  back to 57 and 56 by itself (c1158, 2026-11-27; the library's
-  `reading_events` showed every step). `tests/browse-online.e2e.ts`, "waits
-  for a still strip", models that browser on chapters of 25 tall pages from a
-  source slow to list them, their images late and all one shape, with a finger
-  (CDP touch events): `scrollBy` does nothing from the finger's touchStart to
-  its touchEnd, so a keeping the reader makes while the finger is down is
-  lost, as on the tablet. It waits for the states it names, never for a time:
-  the chapter above on the strip before it moves, the strip's own crossing
-  (the page under the middle, not the address, which waits for the slow source
-  too), and the chapter above's list answered while the finger moves before it
-  stops. Until c1743 (2026-12-30) the wheel moved the strip, a round trip
-  either side of it set "moving", and an 8 s wait stood for the chapters
-  either side: it was red about one run in five. When the chapter above took
-  longer than the 8 s (its list queued behind the images' own asks for lists,
-  in a world that trusts a list 15 s), the wheel met the top of the document
-  and scrolled nothing, the reader was still under a strip the test called
-  moving, and its keeping of 25 pages was dropped (the reader's still was
-  right: no finger and no scroll). Or the strip walked past its five pages of
-  slack while the loops waited for the address.
+  or its pages coming in (`splitAbove` and `pagesWait` in
+  `src/lib/reader/reader.ts`, `whenStill` in `ImageReader.svelte`). Changes
+  below it land at once, since they can't shove it. Still is no finger on the
+  screen and no scroll for 250 ms (`STILL_MS`); then everything that waited is
+  made at once, in one `keepPlace`. A chapter's pages wait too while the
+  chapter itself is not on the strip yet: its landing above waits, and its
+  slow list can answer first. Made at once, they found no chapter to go into
+  and were lost, and the chapter landed with none, a LOADING band until the
+  next crossing asked again (c1743, 2026-12-30; `tests/browse-online.e2e.ts`,
+  "lands with its pages once it is still"). Putting the place back is a scroll
+  set by hand, and a touch browser can drop that while a finger or a fling is
+  moving the page: the owner, reading a manhwa online on a tablet over
+  Tailscale, scrolled up into ch. 57 while ch. 56 landed above it, eleven
+  screens of pages, and was at 57's first page two seconds later; crossing
+  into 58 again, the strip walked back to 57 and 56 by itself (c1158,
+  2026-11-27; the library's `reading_events` showed every step).
+  `tests/browse-online.e2e.ts`, "waits for a still strip", models that browser
+  on chapters of 25 tall pages from a source slow to list them, their images
+  late and all one shape, with a finger (CDP touch events): `scrollBy` does
+  nothing from the finger's touchStart to its touchEnd, so a keeping the
+  reader makes while the finger is down is lost, as on the tablet. It waits
+  for the states it names, never for a time: the chapter above on the strip
+  before it moves, the strip's own crossing (the page under the middle, not
+  the address, which waits for the slow source too), and the chapter above's
+  list answered while the finger moves before it stops. Until c1743
+  (2026-12-30) the wheel moved the strip, a round trip either side of it set
+  "moving", and an 8 s wait stood for the chapters either side: it was red
+  about one run in five. When the chapter above took longer than the 8 s (its
+  list queued behind the images' own asks for lists, in a world that trusts a
+  list 15 s), the wheel met the top of the document and scrolled nothing, the
+  reader was still under a strip the test called moving, and its keeping of 25
+  pages was dropped (the reader's still was right: no finger and no scroll).
+  Or the strip walked past its five pages of slack while the loops waited for
+  the address.
 - **Nor on turning the device.** Portrait to landscape, or back, changes the
   strip's width, and every page's height scales with it while the scroll
   offset doesn't: in a manhwa that lands several pages away. The strip notes

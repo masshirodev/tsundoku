@@ -458,6 +458,26 @@ export function splitAbove<C extends { id: number }>(
 	return { safe: [...aboveNow, ...next.slice(nextAt)], above };
 }
 
+/**
+ * Whether chapter [id]'s pages, answered now, wait for a still strip like the
+ * rest of what lands above the page being read ([splitAbove]). A chapter above
+ * the one being read waits. So does one the strip does not hold yet: its own
+ * landing above is what waits (`above`), and its pages are made with it, after
+ * it, in the same keeping. Made at once, they found no chapter to go into and
+ * were lost, and the chapter landed later with none and stayed a LOADING
+ * band. Below waits for nothing, since it can't shove the page.
+ */
+export function pagesWait<C extends { id: number }>(
+	strip: C[],
+	currentId: number,
+	id: number
+): boolean {
+	const it = strip.findIndex((c) => c.id === id);
+	if (it < 0) return true;
+	const at = strip.findIndex((c) => c.id === currentId);
+	return at >= 0 && it < at;
+}
+
 /** How many pages ahead of the one being read the strip asks for at once. */
 export const STRIP_AHEAD = 3;
 /** Within this many pages of a chapter's end, the next chapter's first pages are asked for too. */
