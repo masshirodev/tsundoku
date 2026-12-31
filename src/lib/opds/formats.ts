@@ -1,20 +1,31 @@
 /**
  * What an OPDS book's files are, and which of them tsundoku reads
- * (doc/OPDS.md, "Formats"; the handoff's note n4).
+ * (doc/OPDS.md, "A series from a server"; the handoff's note n4).
  *
  * A server that streams pages (OPDS-PSE in 1.2, a page manifest in 2.0) reads
  * any comic page by page, whatever its file, because the pages are pictures.
- * A server that only sends whole files (Calibre-Web) is read only where the
- * file is one tsundoku opens: a CBZ. The rest is listed as NOT READ YET, never
- * left out.
+ * A server that only sends whole files (Calibre-Web) is read where the file
+ * is a comic the library opens: a CBZ, a CBR, a 7z or a PDF, downloaded first
+ * and then read by its bytes, as any comic is. An EPUB sent whole is listed as
+ * NOT READ YET, never left out.
  */
 
 import { bytes } from '../i18n/format.ts';
 
 export type Format = 'cbz' | 'cbr' | 'cb7' | 'pdf' | 'epub' | 'other';
 
-/** The formats read when a server sends the file whole. EPUB waits for the text reader (doc/OPDS.md). */
-export const READ_WHOLE: readonly Format[] = ['cbz'];
+/** A format read when a server sends the file whole. */
+export type WholeFormat = Extract<Format, 'cbz' | 'cbr' | 'cb7' | 'pdf'>;
+
+/**
+ * The formats read when a server sends the file whole, in the order one is
+ * picked when a book comes in several: a CBZ is read in place in every
+ * edition, a CBR or a 7z is unpacked once to the cache first, and a computer
+ * refuses a PDF with a page to draw (doc/IMPORT-FORMATS.md, "A PDF"). An EPUB
+ * waits for the text reader to take a downloaded book (doc/OPDS.md,
+ * "Departures").
+ */
+export const READ_WHOLE: readonly WholeFormat[] = ['cbz', 'cbr', 'cb7', 'pdf'];
 
 const BY_TYPE: Record<string, Format> = {
 	'application/zip': 'cbz',
@@ -70,6 +81,9 @@ export type BookFile = {
 	size: number | null;
 };
 
+/** A file in a format read whole. */
+export type WholeFile = BookFile & { format: WholeFormat };
+
 /** How a book's pages come: one by one from the server, or inside its file. */
 export type Stream =
 	/** OPDS-PSE (1.2): an address template with `{pageNumber}` from 0, and the count. */
@@ -81,15 +95,17 @@ export type ReadWay =
 	/** Page by page from the server: any comic, the file's format aside. */
 	| { way: 'pages'; format: Format | null; pictures: boolean }
 	/** The file, downloaded into the library first, then read as any file is. */
-	| { way: 'file'; file: BookFile; others: Format[] }
+	| { way: 'file'; file: WholeFile; others: Format[] }
 	/** Nothing tsundoku reads yet: listed, named, never missing. */
 	| { way: 'none'; format: Format | null };
 
 /**
- * How a book is read here. Pages streamed win: no disk, and a CBR or a PDF
- * reads because its pages are pictures (`pictures` says when that is the
- * reason it reads at all). Otherwise the first file in a format read whole;
- * otherwise nothing, with the format named.
+ * How a book is read here. Pages streamed win: no disk, and any comic reads,
+ * because its pages are pictures. `pictures` says when the row names that
+ * (A CBR READS HERE: THE PAGES ARE PICTURES): for a file streamed in any
+ * format but a CBZ, and but one of no format known. Otherwise the file in the
+ * first format of `READ_WHOLE` the book comes in, whatever order the feed
+ * lists them in; otherwise nothing, with the format named.
  */
 export function howRead(book: { files: BookFile[]; stream: Stream | null }): ReadWay {
 	const primary = book.files[0]?.format ?? null;
@@ -97,15 +113,14 @@ export function howRead(book: { files: BookFile[]; stream: Stream | null }): Rea
 		return {
 			way: 'pages',
 			format: primary,
-			pictures: primary !== null && !READ_WHOLE.includes(primary) && primary !== 'other'
+			pictures: primary !== null && primary !== 'cbz' && primary !== 'other'
 		};
 	}
-	const readable = book.files.find((f) => READ_WHOLE.includes(f.format));
-	if (readable) {
-		const others = [...new Set(book.files.map((f) => f.format))].filter(
-			(f) => f !== readable.format
-		);
-		return { way: 'file', file: readable, others };
+	for (const format of READ_WHOLE) {
+		const file = book.files.find((f): f is WholeFile => f.format === format);
+		if (!file) continue;
+		const others = [...new Set(book.files.map((f) => f.format))].filter((f) => f !== format);
+		return { way: 'file', file, others };
 	}
 	return { way: 'none', format: primary };
 }
