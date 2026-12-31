@@ -86,6 +86,11 @@ const { listZip, readMember } = await import('$lib/server/zip');
 const { open } = await import('node:fs/promises');
 const { roomLeft } = await import('$lib/web/room');
 const { novelKeyOf } = await import('$lib/library/downloads');
+const { REVEAL_COOKIE, revealValue } = await import('$lib/server/prefs');
+/** A load's cookies, with reveal on or off. */
+const cookiesFor = (reveal: boolean) => ({
+	get: (k: string) => (reveal && k === REVEAL_COOKIE ? revealValue(undefined) : undefined)
+});
 
 const SOURCE = '7301';
 const db = getDb();
@@ -1616,10 +1621,10 @@ describe('on the phone, where the app downloads', () => {
 			await worker.phoneAnswered(10_000);
 			await stop();
 		});
-		const shown = async () => {
+		const shown = async (reveal = false) => {
 			const { load } = await import('../src/routes/downloads/+page.server');
 			return (await (load as (e: unknown) => unknown)({
-				cookies: { get: () => undefined },
+				cookies: cookiesFor(reveal),
 				url: new URL('http://localhost/downloads')
 			})) as {
 				space: { used: number; left: number | null } | null;
@@ -1711,54 +1716,66 @@ describe('on the phone, where the app downloads', () => {
 			}
 		);
 
-		// What the band says moves with the app's manga, and a hidden series' chapter moves no count
-		// a viewer without reveal is told: the version still moves when the band would.
-		it('a screen listening hears the app’s manga take NO ROOM LEFT off, a hidden one’s too', async () => {
+		// What the band says moves with the app's manga the viewer sees. A hidden series' chapter
+		// is no row a viewer without reveal is shown, so for them it moves nothing: NO ROOM LEFT
+		// stays, and hides no progress line of theirs. With reveal it moves the band as any does.
+		it('a screen listening hears the app’s manga take NO ROOM LEFT off, a hidden one’s only with reveal', async () => {
 			const { listen } = await import('$lib/server/downloads-watch');
-			const hears = async () => {
+			const hears = async (reveal: boolean) => {
 				const heard: string[] = [];
-				const stop = listen(false, (m) => void heard.push(m.version));
+				const stop = listen(reveal, (m) => void heard.push(m.version));
 				await vi.waitFor(() => expect(heard.length).toBeGreaterThan(0));
 				stop();
 				return heard[0];
 			};
+			const both = async () => [await hears(false), await hears(true)];
+			const band = async () => [(await shown(false)).view.waits, (await shown(true)).view.waits];
+			const full = { why: 'full', limit: 0 };
 			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(seriesId);
 			const app = theApp();
 			await round(app);
 			queue.waitFor(novelWaiting(), 'full');
-			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
-			const standing = await hears();
+			expect(await band()).toEqual([full, full]);
+			const standing = await both();
 			queue.enqueue([idOf(1)]);
 			await round(app);
-			expect((await shown()).view.waits).toBeNull();
-			const moving = await hears();
-			expect(moving).not.toBe(standing);
-			// Copying it changes nothing the band says: a chapter queued was already moving.
+			expect(await band()).toEqual([full, null]);
+			const moving = await both();
+			expect(moving[0]).toBe(standing[0]);
+			expect(moving[1]).not.toBe(standing[1]);
+			// Copying it changes nothing the band says: a chapter queued was already moving. Its
+			// progress line is drawn only for the viewer who sees it.
 			app.copying = idOf(1);
 			await round(app);
 			expect(row(1)?.state).toBe('downloading');
-			expect(await hears()).toBe(moving);
+			expect(await band()).toEqual([full, null]);
+			expect((await shown(false)).view.downloading).toBeNull();
+			expect((await shown(true)).view.downloading?.chapterId).toBe(idOf(1));
+			expect(await both()).toEqual(moving);
 			// It lands: the app has nothing moving, and the novel still waits.
 			app.land(idOf(1));
 			await round(app);
 			expect(row(1)).toBeUndefined();
-			expect((await shown()).view.waits).toEqual({ why: 'full', limit: 0 });
-			expect(await hears()).toBe(standing);
+			expect(await band()).toEqual([full, full]);
+			const landed = await both();
+			expect(landed[0]).toBe(standing[0]);
+			expect(landed[1]).not.toBe(moving[1]);
 		});
 	});
 });
 
 describe('the queue screen’s rows', () => {
 	const row = (n: number) => queue.queueRows().find((r) => r.entryId === idOf(n));
-	const shown = async (open?: number) => {
+	const shown = async (open?: number, reveal = false) => {
 		const { load } = await import('../src/routes/downloads/+page.server');
 		const url = new URL('http://localhost/downloads');
 		if (open !== undefined) url.searchParams.set('open', String(open));
 		return (await (load as (e: unknown) => unknown)({
-			cookies: { get: () => undefined },
+			cookies: cookiesFor(reveal),
 			url
 		})) as {
 			view: {
+				queued: number;
 				waits: { why: string; limit: number } | null;
 				downloading: { chapterId: number } | null;
 				downloadingEpisode: { chapterId: number } | null;
@@ -1893,6 +1910,53 @@ describe('the queue screen’s rows', () => {
 				letGo();
 				await pass;
 			}
+		});
+
+		// Hidden means hidden: whether the queue moves is asked of the rows the viewer sees. The
+		// mark and the lanes it holds are the device's, whoever's row carries it.
+		it.each(['itself', 'its root'])(
+			'a manga chapter downloading of a series hidden by %s: NO ROOM LEFT without reveal, its progress with it',
+			async (by) => {
+				if (by === 'itself') db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(seriesId);
+				else
+					db.prepare(`UPDATE series SET root_id = ? WHERE id = ?`).run(
+						ensureRoot(db, 'Hidden', join(library, 'Hidden'), true),
+						seriesId
+					);
+				queue.enqueue([idOf(1)]);
+				let letGo!: () => void;
+				const held = new Promise<void>((ok) => (letGo = ok));
+				reply = async (n) => (await held, { body: page(n) });
+				const pass = worker.runOnce(tab);
+				try {
+					await vi.waitFor(() => expect(row(1)?.state).toBe('downloading'));
+					queue.waitFor(novelWaiting(), 'full', 0, db);
+					const off = (await shown(undefined, false)).view;
+					expect([off.queued, off.waits, off.downloading]).toEqual([
+						1,
+						{ why: 'full', limit: 0 },
+						null
+					]);
+					const on = (await shown(undefined, true)).view;
+					expect([on.queued, on.waits, on.downloading?.chapterId]).toEqual([2, null, idOf(1)]);
+				} finally {
+					letGo();
+					await pass;
+				}
+			}
+		);
+
+		it('a hidden chapter carrying the manga lane’s mark holds a visible one behind it: NO ROOM LEFT without reveal', async () => {
+			const hidden = addSeries(`mihon:${SOURCE}:/m/b`, 'B Strip', ['/m/b/1']);
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(hidden);
+			room = { used: 900 * MB, free: 100 * MB };
+			queue.enqueue([idOf(1, hidden), idOf(1)]);
+			expect(await worker.runOnce(tab)).toBe(0);
+			const failure = (id: number) => queue.queueRows().find((r) => r.entryId === id)?.failure;
+			expect([failure(idOf(1, hidden)), failure(idOf(1))]).toEqual(['full', '']);
+			const off = (await shown(undefined, false)).view;
+			expect([off.queued, off.waits]).toEqual([1, { why: 'full', limit: 0 }]);
+			expect((await shown(undefined, true)).view.waits).toEqual({ why: 'full', limit: 0 });
 		});
 
 		it('with no network, NO ROOM LEFT over a manga chapter nothing starts, as before', async () => {

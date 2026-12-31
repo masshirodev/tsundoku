@@ -43,25 +43,28 @@ const STARTED = Date.now();
  * is said beside an app's reason the band does not say (downloads/+page.server.ts,
  * `waits`), so the version moves when either does. What is told of the room is
  * whether it is said (`roomSaid`), not the mark: in a tab the browser's network
- * going says NO ROOM LEFT over a queue nothing in which changed, and on THIS
- * PHONE a hidden series' chapter coming into the app's queue moves no count a
- * viewer without reveal is told, yet takes NO ROOM LEFT off the band, and its
- * landing puts it back. (Its copying moves neither: a chapter queued is already
- * moving.) The app's answer is read only where the app is, as the page reads it.
+ * going says NO ROOM LEFT over a queue nothing in which changed, and a chapter
+ * the viewer sees coming into the queue, or the app's on THIS PHONE, takes NO
+ * ROOM LEFT off, and its landing puts it back. (Its copying moves neither: a
+ * chapter queued is already moving.) Both are worked out from what reveal lets
+ * the viewer see, so a hidden series' chapter moves nothing for a viewer
+ * without reveal. The app's answer is read only where the app is, as the page
+ * reads it.
  */
 const besides = (reveal: boolean): string => {
 	const on = edition();
 	if (hasDisk(on)) return '';
 	const phone = on === 'local' ? phoneQueue() : null;
-	return `|${arrivedSince(STARTED, reveal)}|${phone?.waiting ?? ''}|${roomSaid(phone) ? 'full' : ''}`;
+	return `|${arrivedSince(STARTED, reveal)}|${phone?.waiting ?? ''}|${roomSaid(phone, reveal) ? 'full' : ''}`;
 };
 
 /**
  * Whether the queue is said to wait for room (doc/DOWNLOADS.md, "DOWNLOADS
- * says so"), [phone] being the app's last answer on THIS PHONE, null in a tab.
- * Only while a row is marked so, and only while nothing moves: NO ROOM LEFT
- * stands in place of the progress line, so over a live download it would hide
- * it, and the band would come and go while the queue moves.
+ * says so") to a viewer, [phone] being the app's last answer on THIS PHONE,
+ * null in a tab, and [reveal] whether the viewer sees hidden series. Only
+ * while a row is marked so, and only while nothing the viewer sees moves: NO
+ * ROOM LEFT stands in place of the progress line, so over a live download it
+ * would hide it, and the band would come and go while the queue moves.
  *
  * What holds the whole queue says so at once: on THIS PHONE the app's network
  * or its PAUSE, in a tab the browser's network, which every lane of a tab
@@ -70,18 +73,27 @@ const besides = (reveal: boolean): string => {
  * row's kind: chapters, novels and episodes each wait for room on their own,
  * and each holds whole while it waits. The chapters' and the episodes' lanes
  * mark only the row they would start next (engine/lane.ts' `laneHasRoom`), and
- * the novels' put theirs on after a pass where nothing went, or on a batch whose
- * book was refused, and take every one off before any novel goes
+ * the novels' put theirs on after a pass where nothing went, or on a batch
+ * whose book was refused, and take every one off before any novel goes
  * (novels/downloader.ts' `runPass` and `runBatch`), so a row behind a mark
- * stands still however it is marked. A DOWNLOADING row
- * moves even in a lane with a mark: a write refused mid-pass marks its own row
- * while another chapter of the pass is still being written.
+ * stands still however it is marked. A DOWNLOADING row moves even in a lane
+ * with a mark: a write refused mid-pass marks its own row while another
+ * chapter of the pass is still being written.
+ *
+ * The mark and the lanes it holds are the device's, read over every row, the
+ * hidden series' too: the room is the device's, and a lane held by a hidden
+ * series' chapter holds the visible ones behind it. Whether a row moves is
+ * asked only of the rows the viewer sees (`visibleSeries`, as `keptBooks`
+ * asks it): a hidden series' row moving is no progress line of theirs, so for
+ * a viewer without reveal NO ROOM LEFT hides nothing, and the band's coming
+ * and going says nothing of a hidden series.
  *
  * On THIS PHONE the marked row is a novel, this server's to download into the
  * browser's storage: the app's manga never carry the mark, and the episodes'
- * lane does not run there. The app's own reasons are the caller's to put first.
+ * lane does not run there. The app's own reasons, which are the whole app's,
+ * are the caller's to put first.
  */
-export function roomSaid(phone: ReturnType<typeof phoneQueue>): boolean {
+export function roomSaid(phone: ReturnType<typeof phoneQueue>, reveal: boolean): boolean {
 	if (!waitsForRoom()) return false;
 	if (
 		phone
@@ -89,12 +101,19 @@ export function roomSaid(phone: ReturnType<typeof phoneQueue>): boolean {
 			: globalThis.navigator?.onLine === false
 	)
 		return true;
-	const rows = queueRows();
+	const db = getDb();
+	const rows = queueRows(db);
 	const held = new Set(
 		rows.filter((r) => r.state === 'queued' && r.failure === 'full').map((r) => r.kind)
 	);
+	const seen = new Map<number, boolean>();
+	const sees = (seriesId: number) => {
+		if (!seen.has(seriesId)) seen.set(seriesId, visibleSeries(db, seriesId, reveal) !== null);
+		return seen.get(seriesId);
+	};
 	return !rows.some(
-		(r) => r.state === 'downloading' || (r.state === 'queued' && !held.has(r.kind))
+		(r) =>
+			(r.state === 'downloading' || (r.state === 'queued' && !held.has(r.kind))) && sees(r.seriesId)
 	);
 }
 

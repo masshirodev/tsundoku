@@ -172,33 +172,39 @@ WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` on a phone (below 600 px, where the
   chapter downloading, in place of its progress, or say a hidden series'
   wait. The marked row's `NO ROOM · WAITS FOR` (above) is the computer's way
   of saying it. In a tab and on THIS PHONE the band is said only while the
-  queue stands still: a row is marked, and no row is DOWNLOADING or queued in a
-  lane that carries no mark (`waits`, `src/routes/downloads/+page.server.ts`,
-  and `roomSaid`, `src/lib/server/downloads-watch.ts`, which also moves a
-  listening screen's version when it changes). A tab downloads in three lanes,
-  chapters, novels and episodes, each waiting for room on its own, and a lane
-  that waits carries one mark: the chapters' and the episodes' lanes mark only
-  the row they would start next (`laneHasRoom`), so the rows behind it stand
-  unmarked, and the novels' lane puts its marks on and takes them off together.
-  So a lane with a mark stands still whatever its other rows say, and one
-  without moves: a manga chapter downloading, or queued in a lane with room,
-  beside a novel that waits shows its progress line instead of the band, and an
-  episode downloading takes the band away too (its own line is drawn under the
-  band either way). A DOWNLOADING row moves even in a marked lane, as a chapter
-  still being written does while a refused write of the same pass marks another.
-  What holds the whole queue has the band said whatever the rows say: a tab's
-  network, which its lanes wait for before they start anything, and on THIS
-  PHONE the app's network or its PAUSE (a tab's PAUSE needs no rule: the page
-  hides the band while PAUSED). On THIS PHONE the band says the app's own reason
-  (MOBILE DATA, the LIMIT, its NO ROOM LEFT) when it gives one. Otherwise its
-  marked row is a novel waiting for the browser's room, said as a tab says it,
-  `NO ROOM LEFT · 1 WAIT`: the app's manga never carry the mark and the
-  episodes' lane does not run there, so the rule asks what `runPass` asks before
-  it marks a novel (no manga chapter downloading, none queued for anything but
-  room). While the app downloads, its progress line shows instead: a novel's
-  mark outlives the moment it was put on, since only a novel that fits takes it
-  off. The numbers under it stay the app's, not the browser's room the novel
-  waits for.
+  queue stands still: a row is marked, and no row the viewer sees is DOWNLOADING
+  or queued in a lane that carries no mark (`waits`,
+  `src/routes/downloads/+page.server.ts`, and `roomSaid`,
+  `src/lib/server/downloads-watch.ts`, which also moves a listening screen's
+  version when it changes). A tab downloads in three lanes, chapters, novels and
+  episodes, each waiting for room on its own, and a lane that waits carries one
+  mark: the chapters' and the episodes' lanes mark only the row they would start
+  next (`laneHasRoom`), so the rows behind it stand unmarked, and the novels'
+  lane puts its marks on and takes them off together. So a lane with a mark
+  stands still whatever its other rows say, and one without moves: a manga
+  chapter downloading, or queued in a lane with room, beside a novel that waits
+  shows its progress line instead of the band, and an episode downloading takes
+  the band away too (its own line is drawn under the band either way). A
+  DOWNLOADING row moves even in a marked lane, as a chapter still being written
+  does while a refused write of the same pass marks another. The mark and the
+  lanes it holds are the device's, read over every row: the room is the
+  device's, and a lane held by a hidden series' chapter holds the visible ones
+  behind it. Whether a row moves is asked only of the rows reveal lets the
+  viewer see, so a hidden series' chapter downloading takes NO ROOM LEFT off the
+  band only for a viewer with reveal: without it, its progress line is not drawn
+  for them, and the band hides nothing. What holds the whole queue has the band
+  said whatever the rows say: a tab's network, which its lanes wait for before
+  they start anything, and on THIS PHONE the app's network or its PAUSE (a tab's
+  PAUSE needs no rule: the page hides the band while PAUSED). On THIS PHONE the
+  band says the app's own reason (MOBILE DATA, the LIMIT, its NO ROOM LEFT) when
+  it gives one. Otherwise its marked row is a novel waiting for the browser's
+  room, said as a tab says it, `NO ROOM LEFT · 1 WAIT`: the app's manga never
+  carry the mark and the episodes' lane does not run there, so the rule asks
+  what `runPass` asks before it marks a novel (no manga chapter downloading,
+  none queued for anything but room). While the app downloads, its progress line
+  shows instead: a novel's mark outlives the moment it was put on, since only a
+  novel that fits takes it off. The numbers under it stay the app's, not the
+  browser's room the novel waits for.
 - PAUSE, CANCEL and RETRY work over the wait.
 - **One reader of the room for every lane** (`roomFor`,
   `src/lib/server/engine/lane.ts`): the browser's share in a tab and on THIS
@@ -774,7 +780,9 @@ FOR 1.2 GB` with the size its lane wrote (`roomNeeded`; "A full device
 **Hidden means hidden.** With reveal off, a hidden series' chapters aren't
 listed, named or counted: not in the queue, not in the QUEUE cell, not in the
 failures band. A queue of hidden series alone reads as empty. Every action
-re-reads the queue and acts only on what the viewer can see.
+re-reads the queue and acts only on what the viewer can see. A band that speaks
+for the whole queue, NO ROOM LEFT, says what the viewer's own rows do: a hidden
+series' chapter moving does not take it off for a viewer without reveal.
 
 **Cost.** The queue is tsundoku's own table (`download_queue`), read on every
 page load for the QUEUE cell; nothing goes over the network for it.
@@ -1051,8 +1059,8 @@ server started, the app's reason, and whether NO ROOM LEFT is said (`besides`),
 so the band follows a lane that starts or stops, or a tab's network that goes,
 when no count moves. States and sizes only, never a download's bytes,
 since the series screen listens to the same version. What a viewer is sent is
-worked out from what reveal lets them see. Without script, a screen is as of
-its last load.
+worked out from what reveal lets them see, NO ROOM LEFT included. Without
+script, a screen is as of its last load.
 
 ## Read progress is tsundoku's
 
