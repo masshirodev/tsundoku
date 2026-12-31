@@ -1,14 +1,17 @@
 import type Database from 'better-sqlite3';
+import { existsSync } from 'node:fs';
+import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { writeSeries } from '../import/write.ts';
 import { sourceSays } from '../series-edit.ts';
 import { libraryRoot } from '../import/index.ts';
+import { readEpub } from '../import/epub.ts';
 import { enqueue, queueRows } from '../engine/queue.ts';
 import { planNovel } from '../../import/novel-plan.ts';
 import { followQueue, parseNovelKey } from '../../library/downloads.ts';
 import { installedPlugins, type InstalledPlugin } from './plugins.ts';
 import { NovelSourceError, parseNovel } from './source.ts';
-import { writeBook } from './downloader.ts';
+import { bookFile, writeBook } from './downloader.ts';
 
 /**
  * FOLLOW for a novel (doc/NOVELS.md, "FOLLOW"), as for a manga
@@ -60,12 +63,49 @@ export function novelCheckedAt(seriesId: number, db: Database.Database = getDb()
 }
 
 /**
+ * Whether the series' own book names a chapter at a place its row no longer
+ * has, read from the book's manifest alone (not its chapters' documents). A
+ * chapter the book doesn't name is no difference: it is named at the book's
+ * next write. Null when there is no manifest to read: no file, or one that
+ * doesn't parse.
+ */
+async function bookAstray(
+	seriesId: number,
+	source: string,
+	db: Database.Database
+): Promise<boolean | null> {
+	// The path writeBook takes for the series' own book (nothing arrived).
+	const path = join(libraryRoot(), bookFile(db, seriesId, source));
+	if (!existsSync(path)) return null;
+	const { novel } = await readEpub(path);
+	if (!novel) return null;
+	const at = new Map(
+		(
+			db
+				.prepare(
+					`SELECT source_url, position FROM entries WHERE series_id = ? AND source_url != ''`
+				)
+				.all(seriesId) as { source_url: string; position: number }[]
+		).map((e) => [e.source_url, e.position])
+	);
+	// The book holds each row's position as written, a double through JSON: plain equality.
+	return novel.chapters.some((c) => at.has(c.path) && at.get(c.path) !== c.position);
+}
+
+/**
  * Asks a novel's plugin for its chapters, makes entries of the new ones and
  * queues what FOLLOW should. Returns how many arrived, and how many were
  * queued. Throws when the plugin can't answer: the check isn't recorded, so
  * the next step asks again. As for an anime, FOLLOW is not a condition:
  * REFRESH asks a novel the reader doesn't follow, and queues
  * nothing (`queue: false`).
+ *
+ * The series' book is rewritten when this check moved a chapter, and also
+ * when it moved none but the book names a chapter at a place its row no
+ * longer has: a rewrite refused (no room) throws after the check is
+ * recorded, so the next check finds nothing moved, yet the book still holds
+ * the old places, which a rescan would apply. That is asked of the book's
+ * manifest; with none to read, nothing moved rewrites nothing, as before.
  */
 export async function checkNovel(
 	seriesId: number,
@@ -128,7 +168,7 @@ export async function checkNovel(
 	// The book names each chapter's place, and a rescan applies it: moved
 	// places go into the book too, or the next import would put them back.
 	const hasBook = db.prepare(`SELECT 1 FROM novel_series WHERE series_id = ?`).get(seriesId);
-	if (moved > 0 && hasBook)
+	if (hasBook && (moved > 0 || (await bookAstray(seriesId, p.name, db)) === true))
 		await writeBook(seriesId, p, [], { db, library: libraryRoot(), now: () => now });
 	if (fresh.length === 0) return { added: 0, queued: 0 };
 

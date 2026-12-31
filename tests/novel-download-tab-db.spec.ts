@@ -113,7 +113,7 @@ const source = await import('$lib/server/novels/source');
 const { attachWritten } = await import('$lib/server/import/index');
 const { readEpub } = await import('$lib/server/import/epub');
 const { runNovelOnce, bookFile } = await import('$lib/server/novels/downloader');
-const { checkNovel } = await import('$lib/server/novels/follow');
+const { checkNovel, novelCheckedAt } = await import('$lib/server/novels/follow');
 
 const db = getDb();
 for (const id of ['good', 'fine'])
@@ -415,6 +415,77 @@ describe('FOLLOW rewriting a book whose places moved', () => {
 			).toBeCloseTo(4.002);
 		}
 	);
+});
+
+describe('FOLLOW rewriting a book that does not hold its rows’ places', () => {
+	/** Each chapter the book's manifest names, by its path at the source, at the place it gives. */
+	const places = async (book: string) =>
+		Object.fromEntries(
+			(((await readEpub(book)).novel?.chapters ?? []) as { path: string; position: number }[]).map(
+				(c) => [c.path, c.position]
+			)
+		);
+	const at = (id: number) =>
+		(db.prepare(`SELECT position FROM entries WHERE id = ?`).get(id) as { position: number })
+			.position;
+
+	it.each(['web', 'local'] as const)(
+		'in %s: a rewrite refused for room is made at the next check, though nothing moved since',
+		async (edition) => {
+			on.edition = edition;
+			const n = await novel();
+			queue.enqueue([n.entry(1)], now, db);
+			expect(await runNovelOnce(tab)).toBe(1);
+			expect(await attachWritten(library, written.splice(0), now)).toEqual([]);
+			// Unnumbered, after Chapter 4, and downloaded: the book names it at its place.
+			extra = [{ name: 'Interlude', path: `${n.path}/inter` }];
+			expect(await checkNovel(n.id, (now += 1000), db)).toEqual({ added: 1, queued: 0 });
+			queue.enqueue([n.entry('inter')], now, db);
+			expect(await runNovelOnce(tab)).toBe(1);
+			expect(await attachWritten(library, written.splice(0), now)).toEqual([]);
+			const first = at(n.entry('inter'));
+			expect((await places(n.book()))[`${n.path}/inter`]).toBe(first);
+			// A side story before it: the interlude moves, and the book's rewrite is refused.
+			extra = [{ name: 'Aside', path: `${n.path}/aside` }, ...extra];
+			on.refuse = 'SQLITE_FULL';
+			const refused = (now += 1000);
+			await expect(checkNovel(n.id, refused, db)).rejects.toThrow('The book couldn’t be written');
+			expect(at(n.entry('inter'))).toBeCloseTo(4.002);
+			expect((await places(n.book()))[`${n.path}/inter`]).toBe(first);
+			// The plugin was asked: the check is recorded, refused rewrite or not.
+			expect(novelCheckedAt(n.id, db)).toBe(refused);
+			// Room again. The next check finds nothing moved, and the book still says the old place.
+			on.refuse = '';
+			const next = (now += 6 * 60 * 60 * 1000);
+			expect(await checkNovel(n.id, next, db)).toEqual({ added: 0, queued: 0 });
+			expect(novelCheckedAt(n.id, db)).toBe(next);
+			const book = await places(n.book());
+			expect(book[`${n.path}/inter`]).toBe(at(n.entry('inter')));
+			expect(book[`${n.path}/aside`]).toBe(at(n.entry('aside')));
+			// What the book held, it still holds.
+			const docs = (await readEpub(n.book()))
+				.novel!.chapters.filter((c) => c.href)
+				.map((c) => c.path);
+			expect(docs.sort()).toEqual([`${n.path}/1`, `${n.path}/inter`].sort());
+		}
+	);
+
+	it('a check that finds the book holding its rows’ places leaves it byte for byte', async () => {
+		const n = await novel();
+		queue.enqueue([n.entry(1)], now, db);
+		expect(await runNovelOnce(tab)).toBe(1);
+		expect(await attachWritten(library, written.splice(0), now)).toEqual([]);
+		const was = readFileSync(n.book());
+		expect(await checkNovel(n.id, (now += 1000), db)).toEqual({ added: 0, queued: 0 });
+		expect(readFileSync(n.book()).equals(was)).toBe(true);
+		// A new chapter the book does not name yet is no difference: it is named at its own write.
+		extra = [{ name: 'Interlude', path: `${n.path}/inter` }];
+		expect(await checkNovel(n.id, (now += 1000), db)).toEqual({ added: 1, queued: 0 });
+		expect(readFileSync(n.book()).equals(was)).toBe(true);
+		expect(await places(n.book())).not.toHaveProperty(`${n.path}/inter`);
+		// The check did ask the plugin each time.
+		expect(novelCheckedAt(n.id, db)).toBe(now);
+	});
 });
 
 describe('a database too full even to say a chapter waits', () => {
