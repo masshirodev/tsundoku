@@ -2273,9 +2273,10 @@ describe('migration 106: the key a thumbnail was made under, beside it', () => {
 		climb(conn);
 		expect(conn.pragma('user_version', { simple: true })).toBe(106);
 		expect(rows()).toEqual(after);
-		// The two choices in this world: marking every thumbnail unstamped would make
-		// all nine with a key again; stamping what can be proven makes the four video
-		// ones again, each at its next pass that may ask its site.
+		// The two choices in this world: marking every thumbnail unstamped would ask
+		// all nine with a key again; stamping what can be proven asks the four video
+		// ones' sites again, each at its next pass that may, and only an answer
+		// replaces the picture drawn (covers-db, 'a picture nobody stamped…').
 		expect(shapes.filter(([, , , key]) => key !== '')).toHaveLength(9);
 		expect(after.filter((r, i) => r.key !== shapes[i][3])).toHaveLength(4);
 		// A video row's pass makes it again, key and stamp together; a second run leaves it.

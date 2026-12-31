@@ -1,12 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Before anything imports db.ts: getDb() reads this once and memoises.
 process.env.DATABASE_PATH = ':memory:';
-// Thumbnails of this file's own, never the platform's data folder.
-const covers = join(mkdtempSync(join(tmpdir(), 'tsundoku-catalogue-')), 'covers');
+// Thumbnails of this file's own, never the platform's data folder, gone after it.
+const work = mkdtempSync(join(tmpdir(), 'tsundoku-catalogue-'));
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+const covers = join(work, 'covers');
 process.env.COVER_DIR = covers;
 
 const { getDb } = await import('$lib/server/db');
@@ -979,7 +981,11 @@ describe('what LINK says of the cover', () => {
 				.run(id, NOW).lastInsertRowid
 		);
 	});
-	afterEach(() => forgetSerie(id));
+	afterEach(() => {
+		forgetSerie(id);
+		// Ids are handed out again: no file of this series is the next one's.
+		rmSync(join(covers, `${id}.webp`), { force: true });
+	});
 
 	const item = () => cat.reviewItem(id, false)!;
 	const cover = (o: Record<string, string | number | null>) =>
@@ -997,9 +1003,19 @@ describe('what LINK says of the cover', () => {
 		expect(item().coverFromLink).toBe(true);
 	});
 
+	/** A file under the id, as a picture kept with no key has. */
+	const drawnFile = () => {
+		mkdirSync(covers, { recursive: true });
+		writeFileSync(join(covers, `${id}.webp`), 'thumb');
+	};
+	// Kept with no key over a file made under another, as a take-out leaves it.
+	const other = `url:https://covers.example/the-show.jpg`;
+
 	it('says the link’s cover over a picture kept with no key, its site inside its week', () => {
+		drawnFile();
 		cover({
 			cover_key: '',
+			cover_file_key: other,
 			cover_at: NOW,
 			cover_url: site,
 			cover_failed_at: Date.now() - 3600_000
@@ -1008,8 +1024,24 @@ describe('what LINK says of the cover', () => {
 		expect(item().coverFromLink).toBe(true);
 	});
 
-	it('says the link’s cover when the site is due again: it most often fails again', () => {
+	it('says the cover stays over a picture nobody stamped while its site may answer', () => {
+		drawnFile();
 		cover({ cover_key: '', cover_at: NOW, cover_url: site, cover_failed_at: null });
+		expect(item().coverFromLink).toBe(false);
+		// Inside its week too: only its site replaces it.
+		cover({ cover_failed_at: Date.now() - 3600_000 });
+		expect(item().coverFromLink).toBe(false);
+	});
+
+	it('says the link’s cover when the site is due again: it most often fails again', () => {
+		drawnFile();
+		cover({
+			cover_key: '',
+			cover_file_key: other,
+			cover_at: NOW,
+			cover_url: site,
+			cover_failed_at: null
+		});
 		expect(item().coverFromLink).toBe(true);
 	});
 

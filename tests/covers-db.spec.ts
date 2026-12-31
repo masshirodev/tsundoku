@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -275,12 +283,18 @@ describe('covers', () => {
 					return id;
 				}
 			},
+			// Kept with no key over a file made under another (what a take-out leaves).
 			{
 				name: 'a picture kept with no key, its site inside its week',
 				link: true,
 				make: () => {
 					const id = series({ title: 'Kept', available: false, coverUrl: site('kept') });
-					set(id, { cover_key: '', cover_at: 1, cover_failed_at: ago });
+					set(id, {
+						cover_key: '',
+						cover_file_key: `url:${site('other')}`,
+						cover_at: 1,
+						cover_failed_at: ago
+					});
 					thumb(id);
 					return id;
 				}
@@ -290,7 +304,28 @@ describe('covers', () => {
 				link: true,
 				make: () => {
 					const id = series({ title: 'Due', available: false, coverUrl: site('due') });
+					set(id, { cover_key: '', cover_file_key: `url:${site('other')}`, cover_at: 1 });
+					thumb(id);
+					return id;
+				}
+			},
+			// Drawn and stamped by nobody (migration 106's video rows): held for its site.
+			{
+				name: 'a picture nobody stamped, its site due again and refusing',
+				link: false,
+				make: () => {
+					const id = series({ title: 'Held', available: false, coverUrl: site('held') });
 					set(id, { cover_key: '', cover_at: 1 });
+					thumb(id);
+					return id;
+				}
+			},
+			{
+				name: 'a picture nobody stamped, its site inside its week',
+				link: false,
+				make: () => {
+					const id = series({ title: 'Held Week', available: false, coverUrl: site('held2') });
+					set(id, { cover_key: '', cover_at: 1, cover_failed_at: ago });
 					thumb(id);
 					return id;
 				}
@@ -399,6 +434,128 @@ describe('covers', () => {
 		expect(await readCover(hidden, false)).toBeNull();
 		expect((await readCover(hidden, true))?.at).toBe(5000);
 		expect(await readCover(local, false)).not.toBeNull();
+	});
+});
+
+describe('a picture nobody stamped, with a site to ask (migration 106’s anime, films and shows)', () => {
+	const WEEK = 7 * 24 * 3600_000;
+	const drawn = (id: number) => readFileSync(join(work, 'covers', `${id}.webp`), 'utf8');
+	/** A linked anime as migration 106 leaves one: its picture drawn, no key, no stamp. */
+	const unstamped = (title: string, coverUrl: string) => {
+		const id = series({ title, kind: 'anime', available: false, coverUrl });
+		db.prepare(
+			`UPDATE series SET cover_key = '', cover_file_key = NULL, cover_at = 1 WHERE id = ?`
+		).run(id);
+		mkdirSync(join(work, 'covers'), { recursive: true });
+		writeFileSync(join(work, 'covers', `${id}.webp`), 'the picture drawn');
+		db.prepare(
+			`INSERT INTO series_links (series_id, anilist_id, via, cover_url, linked_at, resolved_at)
+			VALUES (?, ?, 'review', ?, 0, 0)`
+		).run(id, 990_500 + id, `https://s4.anilist.co/cover/${990_500 + id}.jpg`);
+		return id;
+	};
+	const stamp = (id: number) =>
+		(
+			db.prepare(`SELECT cover_file_key AS stamp FROM series WHERE id = ?`).get(id) as {
+				stamp: string | null;
+			}
+		).stamp;
+	/** The site answers as `site` says; the link always would. */
+	const sites = (site: () => Response | Promise<Response>) => {
+		const fetch = vi.fn(async (url: string) =>
+			url.includes('anilist') ? new Response(new Uint8Array(png), { status: 200 }) : site()
+		);
+		vi.stubGlobal('fetch', fetch);
+		return fetch;
+	};
+	const linkAsked = (fetch: ReturnType<typeof vi.fn>) =>
+		fetch.mock.calls.some((c) => String(c[0]).includes('anilist'));
+
+	it('stays drawn when its site doesn’t answer, and the link’s cover never takes its place', async () => {
+		const id = unstamped('Held Gone', 'https://gone.example/held.jpg');
+		const fetch = sites(() => new Response('gone', { status: 404 }));
+		await refreshCovers({ ids: [id], remote: true, now: 100_000 });
+		expect(row(id)).toMatchObject({ cover_key: '', cover_at: 1, cover_failed_at: 100_000 });
+		expect(stamp(id)).toBeNull();
+		expect(drawn(id)).toBe('the picture drawn');
+		expect(linkAsked(fetch)).toBe(false);
+		// Inside its week the site isn't asked, and the link still isn't.
+		fetch.mockClear();
+		await refreshCovers({ ids: [id], remote: true, now: 200_000 });
+		expect(fetch).not.toHaveBeenCalled();
+		expect(drawn(id)).toBe('the picture drawn');
+		// A later pass asks again, and a site that answers then replaces it.
+		sites(() => new Response(new Uint8Array(png), { status: 200 }));
+		await refreshCovers({ ids: [id], remote: true, now: 100_000 + WEEK });
+		expect(row(id).cover_key).toBe('url:https://gone.example/held.jpg');
+		expect(stamp(id)).toBe('url:https://gone.example/held.jpg');
+		expect(drawn(id)).not.toBe('the picture drawn');
+	});
+
+	it('stays drawn when the ask throws (the engine not running)', async () => {
+		const id = unstamped('Held Engine', 'http://engine.example/image/abc');
+		const fetch = sites(() => {
+			throw new TypeError('fetch failed');
+		});
+		await refreshCovers({ ids: [id], remote: true, now: 300_000 });
+		expect(row(id).cover_key).toBe('');
+		expect(drawn(id)).toBe('the picture drawn');
+		expect(linkAsked(fetch)).toBe(false);
+	});
+
+	it('is replaced by its site’s picture when the site answers', async () => {
+		const id = unstamped('Held Answered', 'https://site.example/covers/answered.jpg');
+		const fetch = sites(() => new Response(new Uint8Array(png), { status: 200 }));
+		await refreshCovers({ ids: [id], remote: true, now: 400_000 });
+		expect(row(id).cover_key).toBe('url:https://site.example/covers/answered.jpg');
+		expect(stamp(id)).toBe('url:https://site.example/covers/answered.jpg');
+		expect(drawn(id)).not.toBe('the picture drawn');
+		expect(linkAsked(fetch)).toBe(false);
+	});
+
+	it('holds a row put back with a key and no stamp the same way', async () => {
+		const id = unstamped('Held Keyed', 'https://gone.example/keyed.jpg');
+		db.prepare(
+			`UPDATE series SET cover_key = 'url:https://gone.example/keyed.jpg' WHERE id = ?`
+		).run(id);
+		const fetch = sites(() => new Response('gone', { status: 404 }));
+		await refreshCovers({ ids: [id], remote: true, now: 500_000 });
+		expect(drawn(id)).toBe('the picture drawn');
+		expect(linkAsked(fetch)).toBe(false);
+	});
+
+	it('with its file gone, holds nothing: the link’s cover stands in for a site that fails', async () => {
+		const id = unstamped('Held Fileless', 'https://gone.example/fileless.jpg');
+		rmSync(join(work, 'covers', `${id}.webp`));
+		const fetch = sites(() => new Response('gone', { status: 404 }));
+		await refreshCovers({ ids: [id], remote: true, now: 550_000 });
+		expect(row(id).cover_key).toBe(`link:anilist:${990_500 + id}`);
+		expect(linkAsked(fetch)).toBe(true);
+	});
+
+	it('with no site to ask, is made from its link: nothing else ever could', async () => {
+		const id = unstamped('Held Siteless', '');
+		const fetch = sites(() => new Response('', { status: 404 }));
+		await refreshCovers({ ids: [id], remote: true, now: 600_000 });
+		expect(row(id).cover_key).toBe(`link:anilist:${990_500 + id}`);
+		expect(linkAsked(fetch)).toBe(true);
+	});
+
+	it('says COVER STAYS on LINKS, as the pass keeps it (linkTakesCover)', () => {
+		const id = unstamped('Held Line', 'https://site.example/covers/line.jpg');
+		expect(linkTakesCover(id)).toBe(false);
+		// Made by a pass under its key, it is fresh, and still stays.
+		db.prepare(`UPDATE series SET cover_key = ?, cover_file_key = ? WHERE id = ?`).run(
+			'url:https://site.example/covers/line.jpg',
+			'url:https://site.example/covers/line.jpg',
+			id
+		);
+		expect(linkTakesCover(id)).toBe(false);
+		// Its site's address changed since: no longer held, no longer fresh, the link's.
+		db.prepare(
+			`UPDATE series SET cover_url = 'https://site.example/covers/moved.jpg' WHERE id = ?`
+		).run(id);
+		expect(linkTakesCover(id)).toBe(true);
 	});
 });
 

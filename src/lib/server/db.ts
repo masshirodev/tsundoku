@@ -2398,9 +2398,12 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 	// The thumbnails already there: the two moves known to leave a key over
 	// another's picture (a merged show's first season taken out, UNGROUP's
 	// put-back, before each cleared the key) are season merges, and only a
-	// video kind merges. So every other kind's key is trusted and stamped, and a video
-	// row with a key gives it up (`''`, its file and `cover_at` kept, as a
-	// take-out leaves it), so its next pass that may ask its site makes it again.
+	// video kind merges. So every other kind's key is trusted and stamped, and a
+	// video row with a key gives it up (`''`, its file and `cover_at` kept, no
+	// stamp). Unstamped, its picture waits for its site (`heldForSite`,
+	// covers.ts): only the site's answer replaces it, and a site that doesn't
+	// answer leaves it drawn for a later pass to ask again, never the link's
+	// cover in its place.
 	// The video kinds are named as they were when this ran (anime, movie and
 	// show), never asked of kinds.ts: a rung is history. Run again, it changes
 	// nothing: a stamped row is left, and a video row's key is gone.

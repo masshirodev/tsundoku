@@ -109,11 +109,15 @@ covers: series 415: shelf.example failed: ServerAway (no answer in 15 s)
 - **Never in the specs.** `runImport` only makes covers when asked
   (`{ covers: true }`), so tests don't write to the library disk or reach the
   internet.
-- **Once more for every anime, film and show after migration 106.** Their
-  thumbnails were not stamped (what keeps a choice, below), so each one's next
-  pass that may ask its site makes it again: one fetch a video series. Every
-  other kind's thumbnail was stamped and is made again only when its source
-  changes.
+- **Once more from its site, for every anime, film and show after migration 106.** Their thumbnails were not stamped ("What keeps a choice", below), so
+  each one's next pass that may ask its site asks it: one fetch a video series,
+  and one more of its source for an engine `/image/` token that died
+  (`askedAgain`). Only an answer replaces the picture. A site that doesn't answer
+  (a dead address, the engine not running, an error) leaves it drawn as it was
+  and marks its week, and a pass after the week asks again, as often as it
+  takes; the link's cover never takes its place. A video series with no site
+  is made from its link at its next remote pass. Every other kind's thumbnail
+  was stamped and is made again only when its source changes.
 
 On a real library, the files alone gave 6,511 covers in about 4 minutes,
 229 MB in all (about 35 KB each).
@@ -445,6 +449,16 @@ may still draw its file, so whatever asks whether a series has a cover asks
 `cover_at`, never the key (the tile, LINKS and its search order, TMDB, Ranobe, the
 edit page); its COVER line says **KEPT UNTIL ITS SOURCE IS ASKED**.
 
+**A picture nobody stamped waits for its site** (`heldForSite`). A drawn file
+whose row records no stamp (migration 106's anime, films and shows, a season put
+back from a journal written before it) is no proof of its key, and no proof
+against it either: it may well be the site's real picture. So while the row has a
+site, only a choice, the files or the site's own answer replace it. A site that
+doesn't answer leaves the file, `cover_at` and the key as they are, its week
+marked, and a later pass asks again; neither the link's cover nor a first page
+takes its place, and LINKS' band says **COVER STAYS AS IT IS** for it. A row with
+no site isn't held: its link is the only thing that could ever make it.
+
 Two moves of a merged show are known to leave a file under an id that another row's
 key would call fresh. Each also leaves that row with no key (`''`), which costs
 nothing and keeps the row honest for the readers that read the key alone:
@@ -473,14 +487,20 @@ of an open leaves both as they are now (`NOW`, `src/lib/library-file/putback.ts`
 **What migration 106 did with the thumbnails already there.** Both known moves are
 season merges, and only a video kind merges (`mergeSeasons`). So every other kind's
 key was trusted and stamped, and an anime's, a film's or a show's gave up its key,
-its file and `cover_at` kept: each is drawn as before, says **KEPT UNTIL ITS SOURCE IS
-ASKED** until its next pass that may ask its site, and costs that pass one fetch (an
-engine `/image/` token that died asks its source again, `askedAgain`). Marking every
-thumbnail unstamped would have made every one again (6,511 in the library measured above), the files'
-locally and every site's and link's by a fetch, and a manga whose site no longer
-serves its old address would have lost its real cover to the link's or its first
-page. This is the end of the shows whose first season was taken out before
-`takeOutSeason` cleared the key: their key went at the migration.
+its file and `cover_at` kept, with no stamp. Each is drawn as before and says **KEPT
+UNTIL ITS SOURCE IS ASKED** until a pass that may ask its site gets an answer. That
+pass asks the site first (one fetch; an engine `/image/` token that died asks its
+source again, `askedAgain`), and only the site's picture replaces the one drawn. A
+site that doesn't answer costs the series nothing but the ask: its picture stays,
+its week is marked, and the next pass after the week asks again (a picture nobody
+stamped waits for its site, above). Without that rule the link would come next in
+the chain, and every linked anime whose old address no longer serves, or whose
+engine was down at that pass, would have lost its picture to the link's cover for
+good. Marking every thumbnail unstamped would have asked every one again (6,511 in
+the library measured above), the files' locally and every site's and link's by a
+fetch. This is the end of the shows whose first season was taken out before
+`takeOutSeason` cleared the key: their key went at the migration, and a pass whose
+site answers makes the show's picture over the next season's.
 
 **What it can't prove.** A move on a kind that isn't video, before the migration,
 that nobody has found is trusted, since nothing recorded it. A series switched from

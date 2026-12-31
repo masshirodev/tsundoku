@@ -416,11 +416,31 @@ function fresh(
 }
 
 /**
+ * Whether a drawn picture is held for its site: no key recorded what the file
+ * was made from (migration 106's anime, films and shows, a season put back from
+ * a journal written before it), and the row has a site that may still answer.
+ * Only a choice, the files or the site's own picture replace it: a site that
+ * doesn't answer (a dead address, the engine not running) leaves it drawn, and
+ * a later pass asks again, so neither the link's cover nor a first page takes
+ * the place of a picture nobody proved wrong. A row with no site to ask isn't
+ * held: nothing but its link could ever make it.
+ */
+function heldForSite(
+	s: Pick<SeriesRow, 'id' | 'cover_file_key' | 'cover_at'>,
+	site: Source | null
+): boolean {
+	return (
+		site !== null && s.cover_file_key === null && s.cover_at !== null && existsSync(thumbPath(s.id))
+	);
+}
+
+/**
  * Whether the pass a LINK starts (`refreshCovers({ ids, remote: true })`)
  * would draw the link's cover over what is drawn now, for LINKS' line: by
  * `refreshCover`'s order, true unless it stops before the link. It stops at a
- * choice, at an edition's, a first book's or the files' own source, and at the
- * site's picture already drawn under its current address. A site not drawn is
+ * choice, at an edition's, a first book's or the files' own source, at the
+ * site's picture already drawn under its current address, and at a picture held
+ * for its site (`heldForSite`), which only the site replaces. A site not drawn is
  * asked first only when its week is over (`RETRY_FAILED_MS`), and a site whose
  * cover never came most often fails again, so that case reads as the link's
  * too (doc/LINKS.md, "Covers"). Only looks, as `automaticCover` does: the cheap
@@ -432,7 +452,7 @@ export function linkTakesCover(seriesId: number): boolean {
 	if (!s) return false;
 	if (chosenSource(s)) return false;
 	const site = remoteSource(s);
-	if (site && fresh(s, site.key)) return false;
+	if (site && (fresh(s, site.key) || heldForSite(s, site))) return false;
 	return !(editionSource(s) || firstBookSource(s) || ownSource(s));
 }
 
@@ -897,6 +917,9 @@ export async function refreshCover(
 		if (await make(own)) return late ? 'kept' : 'made';
 	}
 	const site = remoteSource(s);
+	// Read before the site is asked: a picture nobody stamped waits for its site alone.
+	const held = heldForSite(s, site);
+	let refused = false;
 	if (site) {
 		if (fresh(s, site.key)) return 'kept';
 		const due =
@@ -914,11 +937,15 @@ export async function refreshCover(
 			const again = site.forgotten() ? await askedAgain(s) : null;
 			const second = again ? await made(again) : null;
 			if (second) return second;
+			refused = true;
 			// Remembered, so a scan doesn't ask a refusing site again for a week.
 			if (!refusedHere)
 				db.prepare(`UPDATE series SET cover_failed_at = ? WHERE id = ?`).run(now, s.id);
 		}
 	}
+	// The site didn't answer, or wasn't asked: the drawn picture stays as it is, key
+	// and all, and the next pass that may ask asks again.
+	if (held) return refused ? 'failed' : 'kept';
 	const linked = linkSource(s);
 	if (linked) {
 		if (fresh(s, linked.key)) return 'kept';
