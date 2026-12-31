@@ -117,22 +117,48 @@ describe('formats', () => {
 			format: 'cbz',
 			pictures: false
 		});
-		expect(howRead({ files: [f('cbr')], stream })).toEqual({
+		// Any file but a CBZ reads because its pages are pictures, and the row says so.
+		for (const format of ['cbr', 'cb7', 'pdf', 'epub'] as const)
+			expect(howRead({ files: [f(format)], stream })).toEqual({
+				way: 'pages',
+				format,
+				pictures: true
+			});
+		expect(howRead({ files: [f('other')], stream })).toEqual({
 			way: 'pages',
-			format: 'cbr',
-			pictures: true
+			format: 'other',
+			pictures: false
 		});
 		expect(howRead({ files: [], stream })).toEqual({ way: 'pages', format: null, pictures: false });
 	});
-	it('downloads a CBZ sent whole, the CBZ of two, and names the rest NOT READ YET', () => {
-		expect(howRead({ files: [f('cbz')], stream: null })).toMatchObject({ way: 'file', others: [] });
+	it('downloads a CBZ, a CBR, a 7z or a PDF sent whole, the first of them in that order, and names an EPUB NOT READ YET', () => {
+		for (const format of ['cbz', 'cbr', 'cb7', 'pdf'] as const)
+			expect(howRead({ files: [f(format)], stream: null })).toMatchObject({
+				way: 'file',
+				file: { format },
+				others: []
+			});
+		// Of several, the order of preference decides, never the feed's order.
 		expect(howRead({ files: [f('pdf'), f('cbz')], stream: null })).toMatchObject({
 			way: 'file',
 			file: { format: 'cbz' },
 			others: ['pdf']
 		});
-		expect(howRead({ files: [f('cbr')], stream: null })).toEqual({ way: 'none', format: 'cbr' });
+		expect(howRead({ files: [f('pdf'), f('cbr')], stream: null })).toMatchObject({
+			way: 'file',
+			file: { format: 'cbr' },
+			others: ['pdf']
+		});
+		expect(howRead({ files: [f('epub'), f('pdf')], stream: null })).toMatchObject({
+			way: 'file',
+			file: { format: 'pdf' },
+			others: ['epub']
+		});
 		expect(howRead({ files: [f('epub')], stream: null })).toEqual({ way: 'none', format: 'epub' });
+		expect(howRead({ files: [f('other')], stream: null })).toEqual({
+			way: 'none',
+			format: 'other'
+		});
 	});
 	it('writes sizes as the rows do', () => {
 		expect(sizeName(182_000_000)).toBe('182 MB');
@@ -300,7 +326,8 @@ describe('feeds', () => {
 		});
 		expect(tabsOf(cw).map((t) => t.id)).toEqual(['latest', 'series']);
 		const orchard = await get(`${calibre.url}/opds/x/series-s3`);
-		expect(orchard.books.map((b) => howRead(b).way)).toEqual(['file', 'none', 'file', 'none']);
+		expect(orchard.books.map((b) => howRead(b).way)).toEqual(['file', 'file', 'file', 'none']);
+		expect(howRead(orchard.books[1])).toMatchObject({ file: { format: 'cbr' }, others: [] });
 		expect(howRead(orchard.books[2])).toMatchObject({ file: { format: 'cbz' }, others: ['pdf'] });
 		// An EPUB sent whole: listed, NOT READ YET, straight from the feed.
 		expect(howRead(orchard.books[3])).toMatchObject({ way: 'none', format: 'epub' });

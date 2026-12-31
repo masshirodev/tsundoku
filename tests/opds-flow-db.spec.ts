@@ -286,9 +286,10 @@ describe('KEEP OFFLINE on a series in the library', () => {
 		const feed = await client.feedOf(s, href);
 		const id = library.addSeries(s, href, feed);
 		const o = library.libraryOpds(id)!;
-		// Vol. 2 is a CBR sent whole: listed, not kept, not downloaded.
-		expect(o.keepable).toBe(2);
-		expect(o.files).toHaveLength(2);
+		// Vol. 1 to 3 are sent whole and download first, Vol. 2 a CBR among
+		// them; Vol. 4, an EPUB, is listed and never downloaded.
+		expect(o.keepable).toBe(3);
+		expect(o.files).toHaveLength(3);
 		keep.keepSeries(id);
 		keep.cancelSeriesKeep(id);
 		await until(
@@ -296,7 +297,7 @@ describe('KEEP OFFLINE on a series in the library', () => {
 			(v) => v === null,
 			15_000
 		);
-		expect(library.libraryOpds(id)!.kept).toBeLessThan(2);
+		expect(library.libraryOpds(id)!.kept).toBeLessThan(3);
 		keep.cancelSeriesKeep(id);
 		expect(library.libraryOpds(123456)).toBeNull();
 	});
