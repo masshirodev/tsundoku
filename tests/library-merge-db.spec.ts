@@ -615,6 +615,113 @@ describe('a show of the file’s with one season here', () => {
 		}
 	);
 
+	/** Season 1 here is the file's b, season 2 here another key, read in its episode 1. */
+	const hereShow = () => {
+		const id = series(getDb(), { title: 'Here show', kind: 'anime', origin_key: 'mihon:9:/b' });
+		run(
+			`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 1, 'mihon:9:/b'), (?, 2, 'mihon:9:/z')`,
+			id,
+			id
+		);
+		entry(getDb(), id, 1, { source_url: '/b/1', season: 1, episode_number: 1, label: 'Ep. 1' });
+		entry(getDb(), id, 2, {
+			source_url: '/z/1',
+			season: 2,
+			episode_number: 1,
+			label: 'z 1 here',
+			read_at: 400
+		});
+		return id;
+	};
+	const rowsOf = (id: number) =>
+		getDb()
+			.prepare(
+				`SELECT source_url AS at, season, read_at AS read FROM entries WHERE series_id = ? ORDER BY 1`
+			)
+			.all(id);
+
+	it.each([ON, OFF])(
+		'what is read after is ordered by the season numbers here, where the write puts the file’s chapters (%o)',
+		async (how) => {
+			const id = hereShow();
+			// The file's season a is 3, and its one read episode sits between b's two: a slice
+			// of the seasons taken by position, not by chapter, would put b's 3 in season 3.
+			const bytes = await show((db, show) => {
+				db.prepare(
+					`UPDATE series_season_facts SET season = 3 WHERE series_id = ? AND season = 1`
+				).run(show);
+				db.prepare(
+					`UPDATE series_season_links SET season = 3 WHERE series_id = ? AND season = 1`
+				).run(show);
+				db.prepare(`UPDATE entries SET season = 3 WHERE series_id = ? AND season = 1`).run(show);
+				db.prepare(`UPDATE entries SET read_at = NULL WHERE source_url = '/a/1'`).run();
+				entry(db, show, 20, {
+					source_url: '/a/3',
+					season: 3,
+					episode_number: 3,
+					label: 'a 3 there',
+					read_at: 600
+				});
+				entry(db, show, 21, {
+					source_url: '/b/3',
+					season: 2,
+					episode_number: 3,
+					label: 'b 3 there',
+					read_at: 601
+				});
+			});
+			const p = await preview(await taken(bytes), how.reveal!);
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({
+					title: 'The show',
+					what: 'moves',
+					file: 'b 3 there',
+					after: 'z 1 here'
+				})
+			);
+			await opened(bytes, how);
+			expect(rowsOf(id)).toEqual([
+				{ at: '/b/1', season: 1, read: 502 },
+				{ at: '/b/2', season: 1, read: null },
+				{ at: '/b/3', season: 1, read: 601 },
+				{ at: '/z/1', season: 2, read: 400 }
+			]);
+		}
+	);
+
+	it.each([ON, OFF])(
+		'what is read after a show whose every season is here is ordered by the numbers here too (%o)',
+		async (how) => {
+			const id = hereShow();
+			const bytes = await saved(
+				other((db) => {
+					const its = series(db, { title: 'Just b', kind: 'anime', origin_key: 'mihon:9:/b' });
+					db.prepare(
+						`INSERT INTO series_season_facts (series_id, season, origin_key) VALUES (?, 2, 'mihon:9:/b')`
+					).run(its);
+					entry(db, its, 1, { source_url: '/b/1', season: 2, episode_number: 1, read_at: 500 });
+					entry(db, its, 3, {
+						source_url: '/b/3',
+						season: 2,
+						episode_number: 3,
+						label: 'b 3 there',
+						read_at: 501
+					});
+				})
+			);
+			const p = await preview(await taken(bytes), how.reveal!);
+			expect(p.merge!.examples).toContainEqual(
+				expect.objectContaining({ what: 'moves', file: 'b 3 there', after: 'z 1 here' })
+			);
+			await opened(bytes, how);
+			expect(rowsOf(id)).toEqual([
+				{ at: '/b/1', season: 1, read: 500 },
+				{ at: '/b/3', season: 1, read: 501 },
+				{ at: '/z/1', season: 2, read: 400 }
+			]);
+		}
+	);
+
 	it.each([ON, OFF])(
 		'a season that is a flat list here: an episode comes in with no season, and its link at season 0 (%o)',
 		async (how) => {

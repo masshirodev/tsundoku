@@ -598,6 +598,13 @@ reading, and is not downloaded.
 | Settings                          | this library's, unless ALSO TAKE ITS SETTINGS                                                                                            |
 | A source's switches               | the file's, for a source this library neither has nor set anything on                                                                    |
 
+**The preview's example of a series that moves** names the furthest chapter read in the
+file, and the one MOVES TO says it will be read to after (`merged`, `merge.ts`). The file's
+is ordered by the file's own season numbers; the one after by the numbers here, where the
+write puts the file's chapters: a chapter only the file has is ordered among this library's
+under the number its season has here (`Match.seasons`), so a season here that is read
+further, under another key, stays the one after.
+
 **Opening the same file twice changes nothing the second time**, and
 `tests/library-merge-db.spec.ts` compares every row.
 

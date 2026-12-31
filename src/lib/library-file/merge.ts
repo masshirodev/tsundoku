@@ -221,12 +221,20 @@ function furthest(marks: readonly { mark: Mark; readAt: number | null }[]): stri
 
 /**
  * What the file does to one series. `takeRatings` is the reader's tick. `pairs`
- * is `pair`'s answer for `file.marks`, when the caller has it.
+ * is `pair`'s answer for `file.marks`, when the caller has it. `seasons`, beside
+ * `file.marks`, is each one's season number here (`Match.seasons`, facts.ts): a
+ * chapter only the file has comes in under it, so what is read after is ordered
+ * by it, while the file's own furthest keeps the file's numbers.
  */
 export function merged(
 	file: Facts,
 	here: Facts | null,
-	opts: { takeRatings?: boolean; moved?: boolean; pairs?: (number | null)[] } = {}
+	opts: {
+		takeRatings?: boolean;
+		moved?: boolean;
+		pairs?: (number | null)[];
+		seasons?: readonly (number | null)[];
+	} = {}
 ): Verdict {
 	const fileMarks = file.marks.map((mark) => ({ mark, readAt: mark.readAt }));
 	if (!here) {
@@ -253,7 +261,8 @@ export function merged(
 		if (at === null) {
 			// Read in a chapter this library has never listed: it comes in with it.
 			if (f.readAt !== null || f.position !== null) moves = true;
-			after.push({ mark: f, readAt: f.readAt });
+			const season = opts.seasons ? opts.seasons[i] : f.season;
+			after.push({ mark: season === f.season ? f : { ...f, season }, readAt: f.readAt });
 			return;
 		}
 		if (f.readAt !== null) readThere.add(at);

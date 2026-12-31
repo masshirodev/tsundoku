@@ -303,14 +303,16 @@ function linesOf(
 ): Line[] {
 	// Only browsed here: it comes into the library, as a new one does.
 	const m = t.match?.to.inLibrary ? t.match : null;
-	const one = (file: Facts, pairs?: (number | null)[]) => merged(file, m?.facts ?? null, { pairs });
+	// What is read after is told by the numbers here, where the write puts the file's chapters.
+	const one = (file: Facts, pairs?: (number | null)[], seasons?: (number | null)[]) =>
+		merged(file, m?.facts ?? null, { pairs, seasons });
 	const alone = (c: Chapter) =>
 		!unsaid(c) && (c.mark === null ? found!.goes(c.home) : found!.lands[c.mark]) === null;
 	const apart = t.match && !t.match.split ? s.chapters.filter(alone) : [];
 	if (!t.match || apart.length === 0) {
 		// Its other seasons are nobody's to speak of: what comes in is what is left.
 		const left = found && !found.split && !t.match ? s.chapters.filter((c) => !unsaid(c)) : [];
-		return [{ s, title: titleOf(s, left), tally, d: one(t.file, m?.pairs), m }];
+		return [{ s, title: titleOf(s, left), tally, d: one(t.file, m?.pairs, m?.seasons), m }];
 	}
 	const here = t.match.lands.flatMap((id, i) => (id === null ? [] : [i]));
 	const rest = t.match.lands.flatMap((id, i) => (id === null ? [i] : []));
@@ -324,7 +326,8 @@ function linesOf(
 			tally: stays,
 			d: one(
 				marks(here),
-				here.map((i) => match.pairs[i])
+				here.map((i) => match.pairs[i]),
+				here.map((i) => match.seasons[i])
 			),
 			m
 		},
