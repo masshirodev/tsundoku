@@ -389,6 +389,37 @@ export function automaticCover(
 	return 'none';
 }
 
+/**
+ * Whether the thumbnail on the disk is the picture `key` names: the row says it
+ * was made from that source, and its file is there. Every step of
+ * `refreshCover` asks it before making anything, and `linkTakesCover` reads the
+ * order through it.
+ */
+function fresh(s: Pick<SeriesRow, 'id' | 'cover_key' | 'cover_at'>, key: string): boolean {
+	return s.cover_key === key && s.cover_at !== null && existsSync(thumbPath(s.id));
+}
+
+/**
+ * Whether the pass a LINK starts (`refreshCovers({ ids, remote: true })`)
+ * would draw the link's cover over what is drawn now, for LINKS' line: by
+ * `refreshCover`'s order, true unless it stops before the link. It stops at a
+ * choice, at an edition's, a first book's or the files' own source, and at the
+ * site's picture already drawn under its current address. A site not drawn is
+ * asked first only when its week is over (`RETRY_FAILED_MS`), and a site whose
+ * cover never came most often fails again, so that case reads as the link's
+ * too (doc/LINKS.md, "Covers"). Only looks, as `automaticCover` does: the cheap
+ * readings first, so a series wearing its site's picture costs one row and a
+ * stat, and the entries are asked only past them.
+ */
+export function linkTakesCover(seriesId: number): boolean {
+	const s = seriesRow(seriesId);
+	if (!s) return false;
+	if (chosenSource(s)) return false;
+	const site = remoteSource(s);
+	if (site && fresh(s, site.key)) return false;
+	return !(editionSource(s) || firstBookSource(s) || ownSource(s));
+}
+
 function seriesRow(id: number): SeriesRow | null {
 	return (
 		(getDb().prepare(`SELECT ${SERIES_COLS} FROM series WHERE id = ?`).get(id) as
@@ -796,14 +827,12 @@ export async function refreshCover(
 	);
 	const chosen = chosenSource(s);
 	const wanted = choiceNow(s.id);
-	const fresh = (key: string) =>
-		s.cover_key === key && s.cover_at !== null && existsSync(thumbPath(s.id));
 	/** Another was chosen while this one was read: what is drawn now is that one's. */
 	let late = false;
 	/** The last `make` that failed was refused by this tab, not by its site (`refusedByTab`). */
 	let refusedHere = false;
 	const make = async (source: Source): Promise<boolean> => {
-		if (fresh(source.key)) return true;
+		if (fresh(s, source.key)) return true;
 		refusedHere = false;
 		const bytes = await source.read().catch((e: unknown) => {
 			refusedHere = refusedByTab(e);
@@ -833,24 +862,24 @@ export async function refreshCover(
 	// disk, its drive isn't mounted) leaves the tile as it is: nothing below may
 	// take its place. Only a series with no tile at all gets a stand-in.
 	if (chosen) {
-		if (fresh(chosen.key)) return 'kept';
+		if (fresh(s, chosen.key)) return 'kept';
 		if (await make(chosen)) return late ? 'kept' : 'made';
 		if (s.cover_at !== null && existsSync(thumbPath(s.id))) return 'kept';
 	}
 	// Then a folded book's opening edition, then a series of books' first book, then the rest.
 	for (const source of [editionSource(s), firstBookSource(s)]) {
 		if (!source) continue;
-		if (fresh(source.key)) return 'kept';
+		if (fresh(s, source.key)) return 'kept';
 		if (await make(source)) return late ? 'kept' : 'made';
 	}
 	const own = ownSource(s);
 	if (own) {
-		if (fresh(own.key)) return 'kept';
+		if (fresh(s, own.key)) return 'kept';
 		if (await make(own)) return late ? 'kept' : 'made';
 	}
 	const site = remoteSource(s);
 	if (site) {
-		if (fresh(site.key)) return 'kept';
+		if (fresh(s, site.key)) return 'kept';
 		const due =
 			pastTheWeek || s.cover_failed_at === null || now - s.cover_failed_at >= RETRY_FAILED_MS;
 		if (remote && due) {
@@ -873,12 +902,12 @@ export async function refreshCover(
 	}
 	const linked = linkSource(s);
 	if (linked) {
-		if (fresh(linked.key)) return 'kept';
+		if (fresh(s, linked.key)) return 'kept';
 		if (remote && (await make(linked))) return late ? 'kept' : 'made';
 	}
 	const page = pageSource(s);
 	if (page) {
-		if (fresh(page.key)) return site && remote ? 'failed' : 'kept';
+		if (fresh(s, page.key)) return site && remote ? 'failed' : 'kept';
 		if (await make(page)) return late ? 'kept' : 'made';
 	}
 	if (s.cover_key !== '' && choiceNow(s.id) === wanted) {

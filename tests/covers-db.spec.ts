@@ -29,6 +29,7 @@ const {
 	automaticCover,
 	coverComing,
 	fetchNewCover,
+	linkTakesCover,
 	readBookCover,
 	readCover,
 	readPageThumb,
@@ -243,6 +244,127 @@ describe('covers', () => {
 		fetch.mockClear();
 		expect((await refreshCovers({ ids: [dead], remote: false, now: 40_000 })).kept).toBe(1);
 		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it('come from a link exactly where LINKS says they will (linkTakesCover)', async () => {
+		const ago = Date.now() - 3600_000;
+		const thumb = (id: number) => {
+			mkdirSync(join(work, 'covers'), { recursive: true });
+			writeFileSync(join(work, 'covers', `${id}.webp`), 'drawn');
+		};
+		const set = (id: number, o: Record<string, string | number | null>) =>
+			db
+				.prepare(
+					`UPDATE series SET ${Object.keys(o)
+						.map((k) => `${k} = ?`)
+						.join(', ')} WHERE id = ?`
+				)
+				.run(...Object.values(o), id);
+		const site = (name: string) => `https://site.example/covers/${name}.jpg`;
+		const states: { name: string; link: boolean; make: () => Promise<number> | number }[] = [
+			{
+				name: 'a first page drawn in its place',
+				link: true,
+				make: async () => {
+					mkdirSync(join(work, 'Paged'), { recursive: true });
+					writeFileSync(join(work, 'Paged', 'Ch 1.cbz'), zip([{ name: '001.png', data: png }]));
+					const id = series({ title: 'Paged', path: join(work, 'Paged'), file: 'Ch 1.cbz' });
+					await refreshCovers({ ids: [id], remote: false });
+					expect(row(id).cover_key).toMatch(/^page:/);
+					return id;
+				}
+			},
+			{
+				name: 'a picture kept with no key, its site inside its week',
+				link: true,
+				make: () => {
+					const id = series({ title: 'Kept', available: false, coverUrl: site('kept') });
+					set(id, { cover_key: '', cover_at: 1, cover_failed_at: ago });
+					thumb(id);
+					return id;
+				}
+			},
+			{
+				name: 'a picture kept with no key, its site due again and refusing',
+				link: true,
+				make: () => {
+					const id = series({ title: 'Due', available: false, coverUrl: site('due') });
+					set(id, { cover_key: '', cover_at: 1 });
+					thumb(id);
+					return id;
+				}
+			},
+			{
+				name: 'nothing drawn',
+				link: true,
+				make: () => series({ title: 'Undrawn', available: false })
+			},
+			{
+				name: 'the site’s picture under its address',
+				link: false,
+				make: () => {
+					const id = series({ title: 'Worn', available: false, coverUrl: site('worn') });
+					set(id, { cover_key: `url:${site('worn')}`, cover_at: 1 });
+					thumb(id);
+					return id;
+				}
+			},
+			{
+				name: 'the files’ own cover',
+				link: false,
+				make: async () => {
+					mkdirSync(join(work, 'Owned', 'c1'), { recursive: true });
+					writeFileSync(join(work, 'Owned', 'cover.jpg'), png);
+					const id = series({
+						title: 'Owned',
+						path: work,
+						file: 'Owned/c1',
+						coverFile: '../cover.jpg'
+					});
+					await refreshCovers({ ids: [id], remote: false });
+					return id;
+				}
+			},
+			{
+				name: 'a page chosen',
+				link: false,
+				make: async () => {
+					mkdirSync(join(work, 'Chosen'), { recursive: true });
+					writeFileSync(join(work, 'Chosen', 'Ch 1.cbz'), zip([{ name: '001.png', data: png }]));
+					const id = series({ title: 'Chosen', path: join(work, 'Chosen'), file: 'Ch 1.cbz' });
+					const e = (
+						db.prepare(`SELECT id FROM entries WHERE series_id = ?`).get(id) as { id: number }
+					).id;
+					set(id, { cover_entry: e, cover_page: 0 });
+					return id;
+				}
+			}
+		];
+		// The site refuses, as one whose cover never came most often does; the link answers.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) =>
+				url.includes('anilist')
+					? new Response(new Uint8Array(png), { status: 200 })
+					: new Response('gone', { status: 404 })
+			)
+		);
+		let anilist = 990_100;
+		for (const state of states) {
+			const id = await state.make();
+			const said = linkTakesCover(id);
+			anilist += 1;
+			db.prepare(
+				`INSERT INTO series_links (series_id, anilist_id, via, cover_url, linked_at, resolved_at)
+				VALUES (?, ?, 'review', ?, 0, 0)`
+			).run(id, anilist, `https://s4.anilist.co/cover/${anilist}.jpg`);
+			await refreshCovers({ ids: [id], remote: true });
+			expect({ state: state.name, said }).toEqual({ state: state.name, said: state.link });
+			expect({ state: state.name, link: row(id).cover_key.startsWith('link:') }).toEqual({
+				state: state.name,
+				link: said
+			});
+		}
 	});
 
 	it('are hidden with their series', async () => {

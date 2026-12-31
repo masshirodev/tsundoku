@@ -4,6 +4,7 @@ import { retryAfter } from './outbound.ts';
 import { makeLine } from '../in-line.ts';
 import { catalogueClient } from './catalogue-clients.ts';
 import { tmdbPass, type TmdbPassResult } from './tmdb-links.ts';
+import { linkTakesCover } from './covers.ts';
 import {
 	HIDDEN_SQL,
 	IN_LIBRARY_SQL,
@@ -1878,7 +1879,15 @@ export type ReviewItem = {
 	source: string;
 	sourceKind: string;
 	chapters: number;
+	/** A thumbnail is drawn, whatever made it: the tile and the item's cover read it. */
 	hasCover: boolean;
+	/**
+	 * The pass LINK starts would draw the link's cover over what is drawn now
+	 * (covers.ts, `linkTakesCover`): LINK's line says ITS COVER COMES FROM THE
+	 * LINK, else COVER STAYS AS IT IS. Never `hasCover`: a first page or a
+	 * picture kept with no key is drawn, and the link's cover replaces both.
+	 */
+	coverFromLink: boolean;
 	coverAt: number | null;
 	cover: { a: string; b: string };
 	query: string;
@@ -2011,6 +2020,7 @@ function itemOf(r: ItemRow, part = 1): ReviewItem {
 		// Drawn is `cover_at`'s to say, as the tile reads it: a thumbnail kept for a
 		// pass to replace has no key, and is still the picture drawn.
 		hasCover: r.cover_at !== null,
+		coverFromLink: linkTakesCover(r.id),
 		coverAt: r.cover_at,
 		cover: coverLines({
 			key: r.cover_key,
