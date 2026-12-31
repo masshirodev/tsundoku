@@ -792,11 +792,12 @@ screen but the video, and the subtitles, until a tap.
   520px side sheet with the picture playing beside it. QUALITY (this
   server's), SERVER (the hosters by name, the one playing and the ones that
   stopped), AUDIO where there's a choice (a stream's separate audio, or a
-  downloaded file's tracks: "A downloaded copy always wins"), SUBTITLES (OFF, each language, and
-  the LOOK cell, below; "IN THE PICTURE" where there are no tracks, with a
-  second line saying the look is set where a track plays, or in SETTINGS),
-  SPEED, DIM. Qualities are
-  named by height (`2160P`, `qualityName`), never a source's
+  downloaded file's tracks; while the workstation is out of reach, a
+  downloaded file's row stays and offers the file's own track alone: "A
+  downloaded copy always wins"), SUBTITLES (OFF, each language, and the LOOK
+  cell, below; "IN THE PICTURE" where there are no tracks, with a second line
+  saying the look is set where a track plays, or in SETTINGS), SPEED, DIM.
+  Qualities are named by height (`2160P`, `qualityName`), never a source's
   "2160p (3840x2160) - 7.42 Mbps", and a server says "UP TO 2160P". Audio and
   subtitle tracks carry to every episode of the series and to every other
   anime; how the subtitles look is the library's, one value for every series
@@ -854,7 +855,9 @@ screen but the video, and the subtitles, until a tap.
   original too), in the source's order, then **MORE · N**, which opens every
   language as a list in the same sheet, one a line, named in full with its
   code at the right. Picking from it closes it and puts focus on the pick's
-  cell, which the row now shows; BACK closes the list before the sheet.
+  cell, which the row now shows; BACK closes the list before the sheet, and
+  focus goes back to MORE, or, once MORE is gone (offline, a downloaded
+  file's AUDIO row down to its own track), to the row's lit cell.
   Twelve is two lines of the sheet's six: past it the row grows taller than
   the rest of the sheet together (on a TV, three lines already), and a
   VidStreaming episode can carry 11 audio languages and a few dozen
@@ -1003,7 +1006,9 @@ WORKSTATION`. **In incognito** the look applies and a change lasts until
   focused button, ↑ is a no-op while the bar is down, and ↓ brings the bar
   with focus on the seek bar. The settings sheet is the 420px panel from the
   right that every sheet is there, with the picture playing at the left, and
-  it keeps its focus when a server fails over and the rows redraw under it.
+  it keeps its focus when a server fails over and the rows redraw under it,
+  or the connection goes and the AUDIO row drops the focused cell: focus goes
+  to the panel's start, with no key (`tests/tv-player.e2e.ts`).
   Nothing changes off a TV: the cluster in the middle is the thumb's, and the
   player's own arrows stay the reader's when the bar is hidden.
 - **Resume**: RESUMED AT 9:28, with FROM 0:00, for 5 s; an episode past its
@@ -1590,7 +1595,10 @@ pure parts in `src/lib/library/anime-files.ts`).
       owner's own install shares the box (the MP4 export runs one at a time).
       A third asker waits up to 8 s for one, then is answered 503; a run
       nobody read from for 8 s (a player gone without a word, or paused with
-      its buffer full) is given to the next asker, its pieces kept.
+      its buffer full) is given to the next asker, its pieces kept. The run
+      that asker starts meets the piece before it as any far run does (the
+      same `startRun` and `convertArgs`), and a case reads the bytes at that
+      seam on a run a takeover made.
     - **Letting go** stops by its child the run only the leaving player read
       from, and the whole copy with its last holder (`letGo` matches the
       height too: a let-go of another mode's copy changes nothing). A run
@@ -1684,10 +1692,11 @@ pure parts in `src/lib/library/anime-files.ts`).
       is read as a track that is pictures (an English device, `EN` drawn
       beside a text `EN-2`), its own language's text track is on, even
       after another language's (`ES`, `EN`, `EN-2` opens on `EN-2`); the
-      first text track only where none is in that language. The cost: a file whose only
-      subtitles are pictures opens with subtitles off until one is picked.
-      A pick is kept for the series and as the last choice on any anime
-      (`choose`), so only the first open of such a series costs the press.
+      first text track only where none is in that language. The cost: a
+      file whose only subtitles are pictures opens with subtitles off
+      until one is picked. A pick is kept for the series and as the last
+      choice on any anime (`choose`), so only the first open of such a
+      series costs the press.
     - **Where no copy can be made or taken** (offline, after a copy failed,
       no H.264 in this ffmpeg, a device that refuses the converted picture,
       unknown codecs, a tab), the episode plays as it would without the
@@ -2282,9 +2291,18 @@ CACHED and is dimmed; the NEXT page never counts into an episode that can't
 play. On the series screen, the rows the device doesn't keep read NOT CACHED
 and dim. A kept episode whose file has two audio tracks plays its file's own
 track offline, whatever the choice, and its AUDIO row offers that one alone:
-the others play from copies only the
-workstation makes ("A downloaded copy always wins"), and the device keeps no
-copy (they are not under any address it caches).
+the others play from copies only the workstation makes ("A downloaded copy
+always wins"), and the device keeps no copy (they are not under any address
+it caches).
+
+In a tab the band says which plays: an episode the tab kept and this browser
+plays whole, under ○ OFFLINE · KEPT IN THIS TAB · ALL PLAYS (the downloaded
+server, never any file: a hoster's MP4 is a file too), and a stream, that
+MP4 included, plays what has loaded, under ○ OFFLINE · WHAT HAS LOADED STILL
+PLAYS. A kept file whose picture or sound this browser refuses ("What a tab
+can't play, said plainly") does not play whole, so it keeps WHAT HAS LOADED
+STILL PLAYS. THIS PHONE keeps no episode, so it says the second. Each fits a
+360 px phone on one line (`web/tests/anime.e2e.ts`).
 
 **A watch while the workstation is out of reach is not lost**: its FINISH and
 the time it played wait on the device and are sent when the workstation
@@ -2383,24 +2401,27 @@ the fixture clip).
   Every seam a player crosses (a restarted run's first piece after another
   run's piece, the middle of a run after another run's last piece, a run
   stopped idle and taken over, whose new run starts as any far run does)
-  meets with no hole: a run past piece 0 starts its sound where the piece
-  before ends its own and on a run from 0's packet times, copied or
-  encoded (the runs paragraph above). With libx264 and libopenh264 there
-  is no overlap either (measured). Elsewhere one can come: a graphics
-  card's reorder is a bound (below), and a copied sound's seek point is
-  half a millisecond before the split and floored to a whole one, so a
-  packet that starts in that millisecond and a half is in both pieces;
-  MediaSource keeps the one appended last. A copied sound's packets are the same packets, so the seam is
-  not there to hear. An encoded one's are two encodings of the same sound
-  at the same times, and the frame across the seam is the two overlapped
-  (measured on a 440 Hz tone: one 21 ms frame 0.5 dB loud, no dip). The
-  first piece's sound is ahead of its picture by the encoder's reorder
-  delay, as a run from 0's own pieces are (66 ms at 24 fps); on a graphics
-  card that delay is a bound, not a measurement (`reorder` in
-  `H264_FLAGS`: three frames for every one unrun here), so a card with
-  fewer B-frames starts its restarted sound up to a frame or two earlier
-  still, and an attach that starts there is placed that much late. The
-  init stays byte for byte the run from 0's.
+  meets with no hole, with any encoder: a run past piece 0 starts its sound
+  where the piece before ends its own and on a run from 0's packet times,
+  copied or encoded (the runs paragraph above). An overlap can come with any
+  encoder too, since `soundFrom` seeks the sound half a millisecond before
+  the split: a copied sound floors that to a whole millisecond, so its seek
+  is 0.5 to 1.5 ms before the split (1.27 ms at 29.97 fps), and a packet
+  that starts in between is in both pieces; an encoded one starts on the AAC
+  grid's first point at or past it, so a frame that starts in that half
+  millisecond is in both. A graphics card's reorder is a bound (below), so
+  there a frame or two of sound more can be in both. MediaSource keeps the
+  one appended last. A copied sound's packets are the same packets, so the
+  seam is not there to hear. An encoded one's are two encodings of the same
+  sound at the same times, and the frame across the seam is the two
+  overlapped (measured on a 440 Hz tone: one 21 ms frame 0.5 dB loud, no
+  dip). The first piece's sound is ahead of its picture by the encoder's
+  reorder delay, as a run from 0's own pieces are (66 ms at 24 fps); on a
+  graphics card that delay is a bound, not a measurement (`reorder` in
+  `H264_FLAGS`: three frames for every one unrun here), so a card with fewer
+  B-frames starts its restarted sound up to a frame or two earlier still,
+  and an attach that starts there is placed that much late. The init stays
+  byte for byte the run from 0's.
 - **A reader's subtitle file can move the ones after it**: a file added
   or removed beside an episode shifts every `…/subtitle/<n>` after it, and
   a player or device that cached an answer (`max-age` of an hour) may

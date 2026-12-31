@@ -589,9 +589,12 @@
 
 	/**
 	 * The panel's rows are redrawn when the playing server changes under it (a
-	 * stream that fails over), and the row focus was on goes with them. A TV has
-	 * nowhere else to be, so the panel takes focus back rather than dropping the
-	 * mark to nothing.
+	 * stream that fails over), and the row focus was on goes with them; so does
+	 * a cell the AUDIO row stops offering as the connection goes (offline, a
+	 * downloaded file's row offers its own track alone). A TV has nowhere else
+	 * to be, so the panel takes focus back rather than dropping the mark to
+	 * nothing. It hears the removal as a `focusout` to nothing, which Chromium
+	 * (a TV's WebView) sends as a focused node is removed and Firefox does not.
 	 */
 	$effect(() => {
 		if (!sheet) return;
@@ -2429,7 +2432,16 @@
 		const which = moreOf;
 		moreOf = null;
 		await tick();
-		root?.querySelector<HTMLElement>(`.langs[data-which="${which}"] .more`)?.focus();
+		// Focus goes back to MORE, which opened the list. Offline a downloaded
+		// file's AUDIO row can be down to one track, with no MORE left (the list
+		// stays open, offering what the row offers): then to the row's lit
+		// cell, else its first, so it never falls to the page.
+		const row = root?.querySelector<HTMLElement>(`.langs[data-which="${which}"]`);
+		(
+			row?.querySelector<HTMLElement>('.more') ??
+			row?.querySelector<HTMLElement>('.on') ??
+			row?.querySelector<HTMLElement>('button')
+		)?.focus();
 	}
 	async function pickMore(which: 'audio' | 'subs', lang: string) {
 		if (which === 'audio') setAudio(lang);
@@ -3574,10 +3586,18 @@
 			<div class="offband">
 				<div>{m.reader_image_offline()}</div>
 				<!-- In a tab, an episode the tab kept plays whole, from its own copy, and
-				     a stream plays on from what has loaded; THIS PHONE keeps no episode,
-				     so what has loaded is all that plays there. -->
+				     a stream plays on from what has loaded. Kept is the downloaded server
+				     (0), not any file: a hoster's MP4 is a file too, and is a stream.
+				     THIS PHONE keeps no episode, so it has no downloaded server, and what
+				     has loaded is all that plays there. The kept words promise the whole
+				     episode, and a kept file `cannotPlay` names does not play whole here,
+				     so it keeps the stream's words. -->
 				<div class="mut">
-					{__WEB_EDITION__ ? m.words_loaded_plays() : m.player_screen_cached_plays()}
+					{__WEB_EDITION__
+						? server?.n === 0 && !cannot
+							? m.words_kept_plays()
+							: m.words_loaded_plays()
+						: m.player_screen_cached_plays()}
 				</div>
 			</div>
 		{:else if cannot}

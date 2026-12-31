@@ -19,9 +19,15 @@ process.env.LIBRARY_ROOT = library;
 process.env.COVER_DIR = join(work, 'covers');
 // Muxing is ffmpeg's and is run for real by anime-download-db; here only the
 // place an episode lands matters, so these two write and read an empty file.
+// The stand-in ffmpeg writes only the episode's part: anything else it is
+// asked (its HLS demuxer's help, `-h demuxer=hls`) it answers with nothing,
+// rather than emptying a file named by its last word in the working folder.
 process.env.FFMPEG = join(work, 'ffmpeg');
 process.env.FFPROBE = join(work, 'ffprobe');
-writeFileSync(process.env.FFMPEG, '#!/bin/sh\nfor a; do last="$a"; done\n: > "$last"\n');
+writeFileSync(
+	process.env.FFMPEG,
+	'#!/bin/sh\nfor a; do last="$a"; done\ncase "$last" in *.partial) : > "$last";; *) exit 0;; esac\n'
+);
 writeFileSync(
 	process.env.FFPROBE,
 	'#!/bin/sh\nprintf \'{"format":{"duration":"1"},"streams":[{"codec_type":"video"}]}\'\n'

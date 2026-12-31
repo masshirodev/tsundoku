@@ -343,6 +343,30 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
 			await expect(more).toHaveCount(0);
 			await page.context().setOffline(false);
 			await expect(list).toHaveCount(13);
+			// BACK and Escape close the list, and with no MORE left to give
+			// focus back to, it goes to the row's lit cell; the sheet stays.
+			const ja = group.getByRole('button', { name: 'Japanese', exact: true });
+			await page.context().setOffline(true);
+			await expect(list).toHaveCount(1);
+			await page.evaluate(() =>
+				window.dispatchEvent(new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true }))
+			);
+			await expect(list).toHaveCount(0);
+			await expect(sheet).toBeVisible();
+			await expect(ja).toBeFocused();
+			// Offline there is no MORE to open the list again: open it online.
+			await page.context().setOffline(false);
+			await more.click();
+			await expect(list).toHaveCount(13);
+			await page.context().setOffline(true);
+			await expect(list).toHaveCount(1);
+			await page.keyboard.press('Escape');
+			await expect(list).toHaveCount(0);
+			await expect(sheet).toBeVisible();
+			await expect(ja).toBeFocused();
+			await page.context().setOffline(false);
+			await more.click();
+			await expect(list).toHaveCount(13);
 		} finally {
 			await page.context().setOffline(false);
 		}
@@ -355,12 +379,13 @@ test.describe('the settings sheet with many languages, tablet landscape', () => 
  * the file's own track from the file and the other from the copy the
  * workstation makes, through hls.js, and the pick carries to the next episode.
  * Offline the row offers the file's own track alone, since only the
- * workstation makes a copy. The choice is written where a stream's is, which the browse server's other
- * cases read, so this runs on a seeded preview of its own, on an OS port (as
- * offline-flow's hide case does), with two episodes muxed by a download's own
- * arguments (`muxArgs`, its inputs over loopback: tests/helpers/loopback-mux.ts):
- * VP9 at a key frame every 2 s, JA at 440 Hz and EN at 660 Hz, 30 s. What is
- * heard is read off the element by an AnalyserNode.
+ * workstation makes a copy. The choice is written where a stream's is, which
+ * the browse server's other cases read, so this runs on a seeded preview of
+ * its own, on an OS port (as offline-flow's hide case does), with two episodes
+ * muxed by a download's own arguments (`muxArgs`, its inputs over loopback:
+ * tests/helpers/loopback-mux.ts): VP9 at a key frame every 2 s, JA at 440 Hz
+ * and EN at 660 Hz, 30 s. What is heard is read off the element by an
+ * AnalyserNode.
  */
 test.describe('a downloaded episode with two audio tracks, on a seed of its own', () => {
 	const work = join(tmpdir(), `tsundoku-e2e-audio-${process.pid}`);

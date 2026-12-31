@@ -124,6 +124,26 @@ async function markInFits(page: Page, words: string) {
 	});
 }
 
+/**
+ * The offline band (not the one saying what this browser cannot play): ○
+ * OFFLINE, and [words] on its right, read off the band itself and in view.
+ * Answers the words' [lines, fits], as `markInFits` does.
+ */
+async function offlineBand(page: Page, words: string) {
+	const band = page.locator('.player .offband:not([data-cannot])');
+	await expect(band).toBeInViewport();
+	await expect(band.locator('div').first()).toHaveText('○ OFFLINE');
+	const said = band.locator('.mut');
+	await expect(said).toHaveText(words);
+	return said.evaluate((el) => {
+		const range = document.createRange();
+		range.selectNodeContents(el);
+		const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+		const band = el.parentElement!;
+		return [lines.size, el.scrollWidth <= el.clientWidth && band.scrollWidth <= band.clientWidth];
+	});
+}
+
 /** The bar, pressed at a part of its length, as a seek is made with a mouse. */
 async function seekTo(page: Page, part: number) {
 	await wake(page);
@@ -279,6 +299,13 @@ test('an MP4 episode plays, seeks, draws its subtitles and goes on after a reloa
 		await up(page);
 		await walk(w, 'mp4');
 		expect(largest(engine)).toBe(VIDEO_SLICE);
+		// Its video is a file too, but a stream's: offline it plays only what has loaded.
+		await page.context().setOffline(true);
+		try {
+			await offlineBand(page, 'WHAT HAS LOADED STILL PLAYS');
+		} finally {
+			await page.context().setOffline(false);
+		}
 	}));
 
 test('SETTINGS’ QUALITY is the one asked for, and a streamed episode’s MARK IN is lit while the tab is online', async ({
@@ -322,6 +349,8 @@ test('SETTINGS’ QUALITY is the one asked for, and a streamed episode’s MARK 
 			// On a phone held upright it is a third of a 360 px row: one line, whole.
 			await page.setViewportSize({ width: 360, height: 780 });
 			expect(await markInFits(page, 'NOT KEPT HERE')).toEqual([1, true]);
+			// The band says a stream plays what has loaded, on one line there too.
+			expect(await offlineBand(page, 'WHAT HAS LOADED STILL PLAYS')).toEqual([1, true]);
 		} finally {
 			await page.context().setOffline(false);
 		}
@@ -479,6 +508,9 @@ async function keepFirst(
 	return { episode: `/read/${id}`, series, id };
 }
 
+/** The offline band's words over an episode this tab kept (`words_kept_plays`). */
+const KEPT_WORDS = 'KEPT IN THIS TAB · ALL PLAYS';
+
 /** What the tab's own server answers a GET of [path] with. */
 const statusOf = (page: Page, path: string) =>
 	page.evaluate((path) => fetch(path).then((r) => r.status), path);
@@ -504,6 +536,10 @@ for (const show of ['hls', 'mp4'] as const)
 				await lineFits(page);
 				await seekTo(page, 0.1);
 				await landsAt(page, 6);
+				// The tab kept it, so all of it plays, and the band says so: on one
+				// line of a phone held upright too.
+				await page.setViewportSize({ width: 360, height: 780 });
+				expect(await offlineBand(page, KEPT_WORDS)).toEqual([1, true]);
 			} finally {
 				await page.context().setOffline(false);
 			}
@@ -549,6 +585,13 @@ test('a kept episode whose picture this browser cannot show says so plainly, and
 			timeout: 60_000
 		});
 		await expect(said).toHaveAttribute('data-cannot', 'picture');
+		// The kept words never stand over a file this browser can't play whole.
+		await page.context().setOffline(true);
+		try {
+			await offlineBand(page, 'WHAT HAS LOADED STILL PLAYS');
+		} finally {
+			await page.context().setOffline(false);
+		}
 		// A stream is untouched: the same device, an HLS episode, nothing said.
 		await playFirst(page, 'hls');
 		// Attached: a quality is on, and the rule has been read for it.

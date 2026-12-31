@@ -1246,6 +1246,58 @@ test.describe('many languages', () => {
 		await expect(ar).toBeFocused();
 		await expect(subs).toHaveText(['OFF', 'EN', 'AR', 'MORE · 28']);
 	});
+
+	test('a focused AUDIO cell the row drops as the connection goes gives the pad to the panel’s start, with no key pressed', async ({
+		page
+	}) => {
+		// Two tracks with the mark a workstation puts on a downloaded file whose
+		// tracks switch: offline the row offers the file's own alone, and EN
+		// leaves. Another track's copy fails at once, so the file plays as it is.
+		await page.route('**/api/anime/media/fake-audio-*', (route) =>
+			route.fulfill({ status: 502, body: 'the copy failed' })
+		);
+		await page.route('**/api/anime/episode/*/videos**', async (route) => {
+			const response = await route.fetch();
+			const body = (await response.json()) as {
+				servers: { qualities: { audio: unknown[]; fileTrack?: number }[] }[];
+			};
+			for (const q of body.servers.flatMap((s) => s.qualities)) {
+				q.audio = [
+					{ lang: 'JA', name: 'Japanese', src: '/api/anime/media/fake-audio-0' },
+					{ lang: 'EN', name: 'English', src: '/api/anime/media/fake-audio-1' }
+				];
+				q.fileTrack = 0;
+			}
+			await route.fulfill({ response, json: body });
+		});
+		await openEpisode(page);
+		await play(page);
+		await streamReady(page);
+		const settings = page.locator('.cells .grow');
+		await settings.focus();
+		await page.keyboard.press('Enter');
+		const panel = page.getByRole('dialog', { name: 'Playback settings' });
+		await expect(panel).toBeVisible();
+		await slidIn(panel);
+		// The panel's own start first, so its opening frame cannot take focus back
+		// from EN after the case moved it there.
+		const start = panel.locator('.srow2').first().locator('button.on');
+		await expect(start).toBeFocused();
+		const audio = panel.getByRole('group', { name: 'Audio' }).getByRole('button');
+		await expect(audio).toHaveText(['JA', 'EN']);
+		const en = audio.filter({ hasText: 'EN' });
+		await en.focus();
+		await expect(en).toBeFocused();
+		try {
+			await page.context().setOffline(true);
+			await expect(audio).toHaveText(['JA']);
+			// Nothing pressed: the pad is on the panel's start, not on the page.
+			await expect(start).toBeFocused();
+			await expect(panel).toBeVisible();
+		} finally {
+			await page.context().setOffline(false);
+		}
+	});
 });
 
 // ---- the Work card ------------------------------------------------------------
