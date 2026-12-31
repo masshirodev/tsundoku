@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 /**
  * IMPORT A BACKUP's server half (doc/IMPORT-BACKUP.md): the upload in pieces,
@@ -982,6 +982,124 @@ describe('several series in one commit', () => {
 		} finally {
 			db().exec(`DROP TRIGGER IF EXISTS trapping; DROP TABLE IF EXISTS trap;
 				DROP TABLE IF EXISTS trap_parent; DELETE FROM series WHERE title LIKE 'trapped %'`);
+		}
+	});
+
+	/**
+	 * The drop lines wait for the commit (`run`, import/index.ts): a COMMIT that fails names
+	 * no Work its batch folded, on the console or on the job. IMPORT A BACKUP's own run
+	 * folds nothing (its plan carries no download's key), so the batch is a scan's:
+	 * tsundoku's downloads hold a series and the library's backup names it, each
+	 * grouped into a Work of its own while they shared no chapter, and the download that
+	 * makes them share one folds the folder's series into the backup's.
+	 */
+	it('a commit that fails prints no DROPPED FROM line for a Work its batch folded', async () => {
+		const { cbz, comicInfo, WEEB } = await import('./helpers/mihon-fixture');
+		const { createWork } = await import('$lib/server/works');
+		// The backup in the library's Mihon folder, the downloads in tsundoku's: one root.
+		const mihon = join(library, 'Mihon');
+		const devices = join(library, 'devices');
+		const title = 'Quiet Kiln';
+		const folder = (name: string) =>
+			join(devices, 'tsundoku', 'Mihon', 'downloads', 'Weeb Central (EN)', name);
+		const chapter = (name: string, slug: string, n: number) => {
+			mkdirSync(folder(name), { recursive: true });
+			writeFileSync(
+				join(folder(name), `Chapter ${n}.cbz`),
+				cbz(
+					comicInfo({
+						title: `Chapter ${n}`,
+						series: name,
+						number: n,
+						web: `https://weebcentral.com/chapters/${slug}-${n}`,
+						source: 'Weeb Central'
+					})
+				)
+			);
+		};
+		const key = (name: string) =>
+			db().prepare(`SELECT id FROM series WHERE origin_key = ?`).pluck().get(name) as
+				number | undefined;
+		const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+		const said = () =>
+			spy.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[import] DROPPED FROM'));
+		try {
+			for (const n of [1, 2]) chapter(title, 'quiet-kiln', n);
+			chapter('Quiet Kiln Partner One', 'quiet-kiln-partner-one', 1);
+			chapter('Quiet Kiln Partner Two', 'quiet-kiln-partner-two', 1);
+			mkdirSync(join(mihon, 'autobackup'), { recursive: true });
+			const named = [
+				[1, WEEB],
+				[2, '/series/quiet-kiln'],
+				[3, title],
+				...[5, 6].map((n) => [
+					16,
+					[
+						[1, `/chapters/quiet-kiln-${n}`],
+						[2, `Chapter ${n}`],
+						[9, { f32: n }]
+					]
+				])
+			];
+			writeFileSync(
+				join(mihon, 'autobackup', NAME),
+				gzipSync(
+					encode([
+						[1, named],
+						[
+							101,
+							[
+								[1, 'Weeb Central'],
+								[2, WEEB]
+							]
+						]
+					] as never)
+				)
+			);
+			await runImport(library);
+			const from = key(`mihon-dir:Weeb Central (EN)/${title}`)!;
+			const into = key(`mihon:${WEEB}:/series/quiet-kiln`)!;
+			expect(from && into && from !== into).toBe(true);
+			createWork({
+				seriesIds: [from, key('mihon-dir:Weeb Central (EN)/Quiet Kiln Partner One')!],
+				name: 'Kiln Work From'
+			});
+			createWork({
+				seriesIds: [into, key('mihon-dir:Weeb Central (EN)/Quiet Kiln Partner Two')!],
+				name: 'Kiln Work Into'
+			});
+			// The download both now share: the next scan folds `from` into `into`, and the
+			// fold's own delete of `from` fails the batch's COMMIT.
+			chapter(title, 'quiet-kiln', 5);
+			db().exec(`CREATE TABLE trap_parent (id INTEGER PRIMARY KEY);
+				CREATE TABLE trap (parent INTEGER REFERENCES trap_parent(id) DEFERRABLE INITIALLY DEFERRED);
+				CREATE TRIGGER trapping AFTER DELETE ON series WHEN OLD.id = ${from}
+					BEGIN INSERT INTO trap VALUES (-1); END`);
+			spy.mockClear();
+			await expect(runImport(library)).rejects.toThrow();
+			expect(said()).toEqual([]);
+			const job = db().prepare(`SELECT dropped FROM scan_jobs ORDER BY id DESC LIMIT 1`).get() as {
+				dropped: string;
+			};
+			expect(JSON.parse(job.dropped)).toEqual([]);
+			// Rolled back whole: the fold never happened.
+			expect(key(`mihon-dir:Weeb Central (EN)/${title}`)).toBe(from);
+			// The same scan with the commit let through folds, and says so: the fold was in
+			// that batch, and the spy hears the line `run` prints.
+			db().exec(`DROP TRIGGER trapping; DROP TABLE trap; DROP TABLE trap_parent`);
+			spy.mockClear();
+			await runImport(library);
+			expect(key(`mihon-dir:Weeb Central (EN)/${title}`)).toBeUndefined();
+			expect(said()).toEqual([
+				'[import] DROPPED FROM KILN WORK FROM · Quiet Kiln · THE WORK ENDED'
+			]);
+		} finally {
+			spy.mockRestore();
+			db().exec(`DROP TRIGGER IF EXISTS trapping; DROP TABLE IF EXISTS trap;
+				DROP TABLE IF EXISTS trap_parent; DELETE FROM series WHERE title LIKE 'Quiet Kiln%';
+				DELETE FROM works WHERE name LIKE 'Kiln Work%'`);
+			rmSync(mihon, { recursive: true, force: true });
+			rmSync(devices, { recursive: true, force: true });
 		}
 	});
 });

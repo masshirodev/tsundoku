@@ -391,10 +391,10 @@ export type LibraryOpds = {
 	server: string | null;
 	files: number[];
 	/**
-	 * Books in no format tsundoku reads yet (an EPUB, or a CBR or PDF the
-	 * server sends whole), not kept: their rows say NOT READ YET and open
-	 * nothing, as the server's own page draws them. A page held from before
-	 * this field reads it as empty.
+	 * Books in no format tsundoku reads yet (an EPUB the server sends whole),
+	 * not kept: their rows say NOT READ YET and open nothing, as the server's
+	 * own page draws them. A page held from before this field reads it as
+	 * empty.
 	 */
 	notYet: number[];
 	keepable: number;

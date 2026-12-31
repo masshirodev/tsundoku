@@ -285,7 +285,13 @@ resolve `kotoba` means step 2 did not follow the last yarn command, a
 `yarn remove` or a `yarn install` included.
 
 The new package's licence reaches the release's `THIRD-PARTY-NOTICES` with no
-change to the release build ([Licences](#licences)).
+change to the release build ([Licences](#licences)), if the package ships its
+licence file whole. One that ships none, or ships it short (a wasm or a
+bundle with other projects' code compiled in, whose texts it leaves out), gets
+a file under `ops/release/notices/`, with the texts copied byte for byte and a
+first line naming the package and the version it covers, and a line in
+`EXTRA_NOTICES` in `ops/release/notices.ts`; `tests/release-notices.spec.ts`
+holds that line against the installed version, so pin the package exactly.
 
 ## Licences
 
@@ -326,16 +332,21 @@ a build to someone obliges:
 - **FlareSolverr** is MIT, and ships as its own release, unmodified, with
   the Chrome it carries under Chrome's terms. Its archive holds no licence
   file; THIRD-PARTY-NOTICES names it.
-- **libarchive-wasm** is MIT, and is libarchive (BSD-2-Clause) compiled to
-  WebAssembly with zlib (the zlib licence), bzip2 (its BSD-style licence) and
-  liblzma (0BSD) in it, and no crypto library. It reads a 7z or a tar in every
-  edition ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A 7z or a tar"). Its
-  package ships no licence file, only `"license": "MIT"` in its
-  `package.json`, so `THIRD-PARTY-NOTICES` lists it as MIT with `(no licence
-file shipped by the project)`. MIT asks for its text to travel with every
-  copy, so until the release writes that text in for it
-  (`ops/release/release.ts`, `notices`), a bundle that carries it is short
-  of one notice.
+- **libarchive-wasm** is MIT, and is libarchive (BSD-2-Clause, and the
+  University of California's three-clause BSD licence for its `.Z` reader)
+  compiled to WebAssembly with zlib (the zlib licence), bzip2 (its BSD-style
+  licence) and liblzma (0BSD) in it, and no crypto library. It reads a 7z or
+  a tar in every edition ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A 7z or a
+  tar"), and a CBR in the web edition, on THIS PHONE and on a computer with no
+  `bsdtar`, which Windows ships none of under that name, so a Windows bundle
+  reads a CBR with it unless one is installed ("A CBR"). Its package ships no licence file (its `package.json`
+  only says `"license": "MIT"`) and none of the four libraries' texts, so the
+  release writes them in from `ops/release/notices/libarchive-wasm.txt`: its
+  MIT text, naming the author its `package.json` gives, then the libraries'
+  five texts, copied byte for byte from upstream's own files as an Arch Linux
+  box installs them under `/usr/share/licenses/`. Those packages may be newer
+  than what the wasm holds, so a copyright year may run later than the
+  version's; the file's first line names the versions it covers.
 - **pdfjs-dist** (pdf.js) is Apache-2.0, unmodified. It draws a PDF's pages
   in the web edition and on THIS PHONE only
   ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A PDF"); a computer's server
@@ -356,7 +367,11 @@ file shipped by the project)`. MIT asks for its text to travel with every
   the server doesn't load, with the licence file it ships, so a font added
   there is listed with no change to the release: OpenDyslexic
   (`@fontsource/opendyslexic`, OFL-1.1) ships its `LICENSE` and is listed
-  beside Plex.
+  beside Plex. After a package's own file come the files `EXTRA_NOTICES`
+  (`ops/release/notices.ts`) lists for it, read from the tag's
+  `ops/release/notices/`, whichever way the build takes the package: loaded
+  or compiled in. A tag whose `yarn.lock` names such a package but lacks its
+  file is refused right after the checkout.
 
 ## Limits
 

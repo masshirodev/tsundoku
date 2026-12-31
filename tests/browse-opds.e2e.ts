@@ -311,11 +311,13 @@ test('a server that sends whole files: the book downloads first, then opens', as
 	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
 	await expect(page.getByText('THIS SERVER SENDS FILES, NOT PAGES')).toBeVisible();
-	// A CBR sent whole is listed, NOT READ YET, with no READ.
+	// A CBR sent whole is downloaded first, then read, as a CBZ is: it has its READ.
 	const cbr = page.locator('.book', { hasText: 'Quiet Orchard Vol. 2' });
-	await expect(cbr).toContainText('NOT READ YET');
-	await expect(cbr.getByRole('button')).toHaveCount(0);
-	// So is an EPUB, which the text reader does not take from a server yet.
+	await expect(cbr).toContainText('DOWNLOADED FIRST, THEN READ');
+	await expect(cbr).not.toContainText('NOT READ YET');
+	await expect(cbr.getByRole('button')).toHaveCount(1);
+	// An EPUB, which the text reader does not take from a server yet, is listed,
+	// NOT READ YET, with no READ.
 	const epub = page.locator('.book', { hasText: 'Quiet Orchard Vol. 4' });
 	await expect(epub).toContainText('NOT READ YET');
 	await expect(epub.getByRole('button')).toHaveCount(0);
@@ -480,12 +482,13 @@ test.describe('a poll while KEEP OFFLINE runs', () => {
 });
 
 test.describe('the downloads screen lists a server’s books kept offline', () => {
-	test('KEEP OFFLINE’s books on /downloads: KEEPING BOOK 1 OF 2, the first downloading and the next QUEUED, and CANCEL 2 empties it', async ({
+	test('KEEP OFFLINE’s books on /downloads: KEEPING BOOK 1 OF 3, the first downloading and the next two QUEUED, and CANCEL 3 empties it', async ({
 		page
 	}) => {
 		// A Calibre-Web of the case's own, holding each book's download until
 		// `release`, so the first book stays DOWNLOADING while the screen is read.
-		// Its Quiet Orchard keeps two books: Vol. 2 (a CBR) and Vol. 4 (an EPUB) read nowhere.
+		// Its Quiet Orchard keeps three books, the CBR Vol. 2 among them: Vol. 4
+		// (an EPUB) alone reads nowhere.
 		const held = await startOpdsServer({ flavour: 'calibre', hold: true });
 		let keptId: string | undefined;
 		try {
@@ -509,7 +512,7 @@ test.describe('the downloads screen lists a server’s books kept offline', () =
 			await hydrated(page);
 			const strip = page.locator('[data-opds-strip]');
 			await strip.getByRole('button', { name: 'KEEP OFFLINE' }).click();
-			await expect(strip).toContainText('KEEPING BOOK 1 OF 2', { timeout: 15_000 });
+			await expect(strip).toContainText('KEEPING BOOK 1 OF 3', { timeout: 15_000 });
 			await expect.poll(() => held.held(), { timeout: 15_000 }).toBeGreaterThan(0);
 
 			await page.goto('/downloads');
@@ -522,28 +525,30 @@ test.describe('the downloads screen lists a server’s books kept offline', () =
 			await expect(kept).toHaveCount(1);
 			await expect(kept.locator('.g-t')).toHaveText('Quiet Orchard');
 			await expect(kept.locator('.g-m')).toContainText('DOWNLOADING');
-			await expect(kept.locator('.g-m')).toContainText('KEEPING BOOK 1 OF 2');
+			await expect(kept.locator('.g-m')).toContainText('KEEPING BOOK 1 OF 3');
 
 			await kept.getByRole('link', { name: 'MORE ↓' }).click();
 			await expect(page).toHaveURL(new RegExp(`[?&]open=${seriesId}(&|$)`));
 			const rows = kept.locator('.g-ch');
-			await expect(rows).toHaveCount(2);
+			await expect(rows).toHaveCount(3);
 			await expect(rows.locator('.c-t')).toHaveText([
 				'Quiet Orchard Vol. 1',
+				'Quiet Orchard Vol. 2',
 				'Quiet Orchard Vol. 3'
 			]);
 			await expect(rows.nth(0).locator('.c-s')).toHaveText(/^\d+(\.\d)? OF [\d.]+ (B|KB|MB)$/);
 			await expect(rows.nth(1).locator('.c-s')).toHaveText('QUEUED');
+			await expect(rows.nth(2).locator('.c-s')).toHaveText('QUEUED');
 			// One action: no ↑ TO THE TOP, RETRY or ✕ on a book.
-			await expect(kept.locator('.g-acts button')).toHaveText(['CANCEL 2']);
+			await expect(kept.locator('.g-acts button')).toHaveText(['CANCEL 3']);
 
-			await kept.getByRole('button', { name: 'CANCEL 2' }).click();
+			await kept.getByRole('button', { name: 'CANCEL 3' }).click();
 			await expect(kept).toHaveCount(0);
 			// The series page says nothing is being kept any more.
 			await page.goto(`/series/${seriesId}`);
 			await expect(strip).not.toContainText('KEEPING BOOK');
 		} finally {
-			// Only if a step above failed before CANCEL 2: it already left none.
+			// Only if a step above failed before CANCEL 3: it already left none.
 			await cancelKeep(page, keptId);
 			held.release();
 			await held.close();
@@ -612,7 +617,7 @@ test('in the library: START reads an unkept book from the server, as its row doe
 	expect(pages.every((r) => r.headers.authorization)).toBe(true);
 });
 
-test('a book sent whole, from the library’s series page: its row downloads it, then the reader opens, and one read nowhere yet says NOT READ YET', async ({
+test('a book sent whole, from the library’s series page: its row downloads it, then the reader opens, and the EPUB read nowhere yet says NOT READ YET', async ({
 	page
 }) => {
 	await page.goto('/browse/server/add?from=start');
@@ -633,19 +638,19 @@ test('a book sent whole, from the library’s series page: its row downloads it,
 	await page.getByRole('button', { name: '+ ADD TO LIBRARY' }).click();
 	await page.getByRole('link', { name: 'IN LIBRARY →' }).click();
 	await expect(page).toHaveURL(/\/series\/\d+$/);
-	// Vol. 2 is a CBR the server sends whole, and Vol. 4 an EPUB: nothing here
-	// reads either yet. Each row says so and opens nothing.
-	const cbr = page.locator('.entry', { hasText: /Vol\. 2\b/ });
+	// Vol. 4 is an EPUB the server sends whole: nothing here reads it yet. Its
+	// row says so and opens nothing.
 	const epub = page.locator('.entry', { hasText: /Vol\. 4\b/ });
-	await saysNotReadYet(cbr);
 	await saysNotReadYet(epub);
+	// It alone: every other book of the series is one its row downloads.
+	await expect(
+		page.locator('.entry').filter({ has: page.locator('.status', { hasText: 'NOT READ YET' }) })
+	).toHaveCount(1);
 	const here = page.url();
 	const asked: string[] = [];
 	page.on('request', (r) => {
 		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
 	});
-	await cbr.locator('.entry-btn').click({ force: true });
-	await staysPut(page, asked, here);
 	await epub.locator('.entry-btn').click({ force: true });
 	await staysPut(page, asked, here);
 	const opened = await opensOnly(page, asked, page.locator('.entry', { hasText: /Vol\. 1\b/ }));
@@ -653,7 +658,7 @@ test('a book sent whole, from the library’s series page: its row downloads it,
 	await expect(page.locator('img').first()).toBeVisible();
 });
 
-test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ YET and opens nothing, as the panel’s cell does', async ({
+test('a CBR sent whole, from the library’s series page: its row downloads the server’s file, and the reader draws its pages', async ({
 	page
 }) => {
 	await page.goto('/browse/server/add');
@@ -665,43 +670,44 @@ test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ
 	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
 	await searchServer(page, 'orchard');
 	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
-	// The cases above read it, so it may be back as a browsing record or in already.
+	// The case above kept Vol. 1 and read it, so the series may be back as a
+	// browsing record or in already.
 	const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
 	const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
 	await expect(add.or(inLibrary)).toBeVisible();
 	if (await add.isVisible()) await add.click();
 	await inLibrary.click();
 	await expect(page).toHaveURL(/\/series\/\d+$/);
-	// Vol. 1 read through: CONTINUE lands on Vol. 2, the CBR the server sends whole.
-	await page
-		.locator('.entry', { hasText: /Vol\. 1\b/ })
-		.locator('.entry-btn')
-		.click({ button: 'right' });
-	await expect(page.getByText(/MARKED READ THROUGH/)).toBeVisible();
-	const cta = page.locator('a.cta');
-	await expect(cta.locator('.short')).toHaveText('NOT READ YET');
-	await expect(cta).toHaveAttribute('aria-disabled', 'true');
-	await expect(cta).not.toHaveAttribute('href');
-	// Four books are less than a tall screen: a short one lets the cell scroll away.
-	await page.setViewportSize({ width: 800, height: 420 });
-	await page.locator('.entry').last().scrollIntoViewIfNeeded();
-	await page.mouse.wheel(0, 3000);
-	const bar = page.locator('header.bar');
-	await expect(bar).toHaveClass(/compact/);
-	const go = bar.locator('a.cell.go');
-	await expect(go).toBeVisible();
-	await expect(go).toHaveText(/^▶\s+NOT READ YET$/);
-	await expect(go).toHaveAttribute('aria-disabled', 'true');
-	await expect(go).not.toHaveAttribute('href');
-	const here = page.url();
+	await hydrated(page);
+	// Vol. 2, the CBR the server sends whole, is a book its row downloads.
+	const cbr = page.locator('.entry', { hasText: /Vol\. 2\b/ });
+	const id = Number((await cbr.getAttribute('id'))!.replace('entry-', ''));
+	await expect(cbr.locator('.status')).not.toHaveText(/NOT READ YET/);
+	await expect(cbr.locator('.entry-btn')).not.toHaveAttribute('aria-disabled', 'true');
 	const asked: string[] = [];
 	page.on('request', (r) => {
-		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
+		const path = new URL(r.url()).pathname;
+		if (path.startsWith('/read/')) asked.push(path);
 	});
-	await go.click();
-	await staysPut(page, asked, here);
-	// Vol. 1 still opens from its row, and nothing else was asked on the way.
-	await opensOnly(page, asked, page.locator('.entry', { hasText: /Vol\. 1\b/ }));
+	const before = calibre.requests.length;
+	await cbr.locator('.entry-btn').click();
+	// The download's page first (a book this small is often kept before it
+	// loads, which then hands over to the reader at once), then the reader.
+	await expect(page).toHaveURL(new RegExp(`/read/${id}$`), { timeout: 15_000 });
+	expect(asked.some((p) => p.startsWith(`/read/${id}/download`))).toBe(true);
+	// The server was asked for the CBR, every time with the sign-in.
+	const files = calibre.requests.slice(before).filter((r) => r.url.includes('/file/'));
+	expect(files.length).toBeGreaterThan(0);
+	expect(files.every((r) => r.url.endsWith('/books/b32/file/cbr'))).toBe(true);
+	expect(files.every((r) => r.headers.authorization)).toBe(true);
+	// A page drew: its picture has a width, and no refusal stands in its place.
+	const picture = page.locator('.page img').first();
+	await expect
+		.poll(() => picture.evaluate((i: HTMLImageElement) => (i.complete ? i.naturalWidth : 0)), {
+			timeout: 15_000
+		})
+		.toBeGreaterThan(0);
+	await expect(page.getByText(/THIS CBR/)).toHaveCount(0);
 });
 
 test.describe('a book sent whole, from CONTINUE', () => {
@@ -729,14 +735,14 @@ test.describe('a book sent whole, from CONTINUE', () => {
 		await expect(page).toHaveURL(/\/series\/\d+$/);
 		await hydrated(page);
 		// Vol. 2 read through: CONTINUE lands on Vol. 3, whose CBZ the server sends
-		// whole and which no case here keeps before this one.
+		// whole and which no case here keeps before this one (the case above kept
+		// Vol. 2 and read its first page).
 		const vol3 = page.locator('.entry', { hasText: /Vol\. 3\b/ });
 		const id = Number((await vol3.getAttribute('id'))!.replace('entry-', ''));
 		await page
 			.locator('.entry', { hasText: /Vol\. 2\b/ })
 			.locator('.entry-btn')
-			// A book read nowhere yet opens nothing, but still takes a hold.
-			.click({ button: 'right', force: true });
+			.click({ button: 'right' });
 		await expect(page.getByText(/MARKED READ THROUGH/)).toBeVisible();
 		const cta = page.locator('a.cta');
 		// Without the page's script the link is the download's own page, never a reader with nothing to show.
@@ -795,4 +801,56 @@ test.describe('a book sent whole, from CONTINUE', () => {
 		expect(order).toContain('page');
 		await expect(page.locator('img').first()).toBeVisible();
 	});
+});
+
+test('CONTINUE on a book read nowhere yet: the compact bar’s ▶ says NOT READ YET and opens nothing, as the panel’s cell does', async ({
+	page
+}) => {
+	await page.goto('/browse/server/add');
+	await page.getByLabel('ADDRESS').fill(`${hostOf(calibre)}/opds`);
+	await page.getByRole('button', { name: 'CHECK →' }).click();
+	await page.getByLabel('NAME', { exact: true }).fill(OPDS_USER);
+	await page.getByLabel('PASSWORD').fill(OPDS_PASSWORD);
+	await page.getByRole('button', { name: 'SIGN IN AND CHECK →' }).click();
+	await page.getByRole('button', { name: 'ADD THE SERVER →' }).click();
+	await searchServer(page, 'orchard');
+	await page.locator('a.row', { hasText: 'Quiet Orchard' }).click();
+	// The cases above read it, so it may be back as a browsing record or in already.
+	const add = page.getByRole('button', { name: '+ ADD TO LIBRARY' });
+	const inLibrary = page.getByRole('link', { name: 'IN LIBRARY →' });
+	await expect(add.or(inLibrary)).toBeVisible();
+	if (await add.isVisible()) await add.click();
+	await inLibrary.click();
+	await expect(page).toHaveURL(/\/series\/\d+$/);
+	// Vol. 3 read through (the case above read Vol. 2 through and kept Vol. 3):
+	// CONTINUE lands on Vol. 4, the EPUB the server sends whole.
+	await page
+		.locator('.entry', { hasText: /Vol\. 3\b/ })
+		.locator('.entry-btn')
+		.click({ button: 'right' });
+	await expect(page.getByText(/MARKED READ THROUGH/)).toBeVisible();
+	const cta = page.locator('a.cta');
+	await expect(cta.locator('.short')).toHaveText('NOT READ YET');
+	await expect(cta).toHaveAttribute('aria-disabled', 'true');
+	await expect(cta).not.toHaveAttribute('href');
+	// Four books are less than a tall screen: a short one lets the cell scroll away.
+	await page.setViewportSize({ width: 800, height: 420 });
+	await page.locator('.entry').last().scrollIntoViewIfNeeded();
+	await page.mouse.wheel(0, 3000);
+	const bar = page.locator('header.bar');
+	await expect(bar).toHaveClass(/compact/);
+	const go = bar.locator('a.cell.go');
+	await expect(go).toBeVisible();
+	await expect(go).toHaveText(/^▶\s+NOT READ YET$/);
+	await expect(go).toHaveAttribute('aria-disabled', 'true');
+	await expect(go).not.toHaveAttribute('href');
+	const here = page.url();
+	const asked: string[] = [];
+	page.on('request', (r) => {
+		if (new URL(r.url()).pathname.startsWith('/read/')) asked.push(r.url());
+	});
+	await go.click();
+	await staysPut(page, asked, here);
+	// Vol. 1 still opens from its row, and nothing else was asked on the way.
+	await opensOnly(page, asked, page.locator('.entry', { hasText: /Vol\. 1\b/ }));
 });

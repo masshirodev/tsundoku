@@ -21,6 +21,7 @@
  */
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 import { CLOUD_TEST_ENV } from '../../playwright.web.config';
+import { animationsDone } from '../../tests/helpers/settled';
 import {
 	ACCOUNT,
 	CORS,
@@ -211,6 +212,9 @@ test.describe('OneDrive', () => {
 		expect(await minHeight(page, '[data-browse] .row')).toBe('58px');
 		expect(await width(page, '[data-browse-check]')).toBe(52);
 		expect(await height(page, '[data-browse-foot]')).toBe(64);
+		// The screen slides in from the right as it arrives (motion.css), and
+		// until it is still the page is wider than the window.
+		await animationsDone(page);
 		const sideways = await page.evaluate(
 			() => document.documentElement.scrollWidth > document.documentElement.clientWidth
 		);

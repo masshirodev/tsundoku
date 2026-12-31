@@ -6,7 +6,7 @@
  * fake servers (tests/helpers/opds-server.ts), never a real one.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -17,6 +17,7 @@ import {
 	LIBRARY,
 	pageBytes,
 	startOpdsServer,
+	wholeBytes,
 	type OpdsServer
 } from './helpers/opds-server';
 
@@ -35,6 +36,7 @@ const library = await import('$lib/server/opds/library');
 const read = await import('$lib/server/opds/read');
 const keep = await import('$lib/server/opds/keep');
 const online = await import('$lib/server/pages/online');
+const { manifest, readPage } = await import('$lib/server/pages');
 const { knownSecrets } = await import('$lib/server/secrets');
 
 type Found = Extract<Awaited<ReturnType<typeof checkServer>>, { kind: 'found' }>;
@@ -329,7 +331,70 @@ describe('keeping a book', () => {
 		expect(calibre.requests.every((r) => r.headers.authorization)).toBe(true);
 	});
 
-	it('names the books not read here yet for the library’s series page: sent whole as a CBR, or an EPUB', async () => {
+	it('downloads a CBR sent whole in pieces, keeps it under its own name, and reads its pages from it', async () => {
+		keep.forgetKeeps(1000);
+		const c = await added(calibre, BASIC);
+		const href = `${calibre.url}/opds/x/series-s3`;
+		const id = library.addSeries(c, href, await client.feedOf(c, href));
+		const key = library.seriesKey(c, href);
+		const b = library.entriesOfBooks(id, key).get('urn:fake:b32')!;
+		calibre.requests.length = 0;
+		expect(keep.keepBook(b.id)?.state).toBe('running');
+		const done = await until(
+			() => keep.keepState(b.id),
+			(s) => s?.state !== 'running'
+		);
+		expect(done?.state).toBe('done');
+		const want = wholeBytes(LIBRARY[2].books[1], 'cbr');
+		expect(done?.total).toBe(want.length);
+		const e = getDb().prepare(`SELECT available, file FROM entries WHERE id = ?`).get(b.id) as {
+			available: number;
+			file: string;
+		};
+		// The server's file, under its own format's name.
+		expect(e).toEqual({ available: 1, file: `${b.id}.cbr` });
+		const path = join(library.seriesFolder(key), e.file);
+		expect(Buffer.compare(readFileSync(path), want)).toBe(0);
+		expect(existsSync(`${path}.partial`)).toBe(false);
+		const ranges = calibre.requests.filter((r) => r.headers.range).length;
+		expect(ranges).toBe(Math.ceil(want.length / 1000));
+		expect(calibre.requests.every((r) => r.headers.authorization)).toBe(true);
+		// Read as any comic is: told by its bytes, unpacked once, each page its own picture.
+		expect((await manifest(b.id, false))?.pages).toHaveLength(3);
+		for (const i of [0, 1, 2]) {
+			const p = (await readPage(b.id, i, false))!;
+			const out: Buffer[] = [];
+			for await (const chunk of p.body as AsyncIterable<Buffer>) out.push(chunk);
+			expect(p.type).toBe('image/png');
+			expect(Buffer.compare(Buffer.concat(out), pageBytes('b32', i))).toBe(0);
+		}
+	});
+
+	it('downloads a PDF sent whole under its own name, and a computer reads its pages of one JPEG each', async () => {
+		const c = await added(calibre, BASIC);
+		const href = `${calibre.url}/opds/x/series-s2`;
+		const id = library.addSeries(c, href, await client.feedOf(c, href));
+		const key = library.seriesKey(c, href);
+		const b = library.entriesOfBooks(id, key).get('urn:fake:b22')!;
+		expect(keep.keepBook(b.id)?.state).toBe('running');
+		const done = await until(
+			() => keep.keepState(b.id),
+			(s) => s?.state !== 'running'
+		);
+		expect(done?.state).toBe('done');
+		const e = getDb().prepare(`SELECT file FROM entries WHERE id = ?`).get(b.id) as {
+			file: string;
+		};
+		expect(e.file).toBe(`${b.id}.pdf`);
+		const want = wholeBytes(LIBRARY[1].books[1], 'pdf');
+		const path = join(library.seriesFolder(key), e.file);
+		expect(Buffer.compare(readFileSync(path), want)).toBe(0);
+		// tide-charts.pdf's own three pages, not the book's two: Calibre-Web streams nothing.
+		expect((await manifest(b.id, false))?.pages).toHaveLength(3);
+		expect((await readPage(b.id, 0, false))?.type).toBe('image/jpeg');
+	});
+
+	it('names the books not read here yet for the library’s series page: an EPUB sent whole', async () => {
 		const c = await added(calibre, BASIC);
 		const href = `${calibre.url}/opds/x/series-s3`;
 		const id = library.addSeries(c, href, await client.feedOf(c, href));
@@ -341,12 +406,12 @@ describe('keeping a book', () => {
 			'urn:fake:b33',
 			'urn:fake:b34'
 		].map((u) => books.get(u)!.id);
-		// Calibre-Web sends every book whole: the CBZs download first, the CBR
-		// and the EPUB (Vol. 4, as the server lists it) read nowhere.
+		// Calibre-Web sends every book whole: the CBZs and the CBR download
+		// first, and the EPUB (Vol. 4, as the server lists it) reads nowhere.
 		expect(library.libraryOpds(id)).toMatchObject({
-			files: [one, three],
-			notYet: [two, four],
-			keepable: 2,
+			files: [one, two, three],
+			notYet: [four],
+			keepable: 3,
 			kept: 0
 		});
 		// A stored book whose file turns into an EPUB leaves the files: Vol. 1
@@ -357,13 +422,13 @@ describe('keeping a book', () => {
 			)
 			.run(`${calibre.url}/opds/x/b31.epub`, one);
 		expect(library.libraryOpds(id)).toMatchObject({
-			files: [three],
-			notYet: [one, two, four],
-			keepable: 1
+			files: [two, three],
+			notYet: [one, four],
+			keepable: 2
 		});
 		// A kept book is read from its file, whatever the server sends.
-		getDb().prepare(`UPDATE entries SET available = 1 WHERE id = ?`).run(two);
-		expect(library.libraryOpds(id)).toMatchObject({ notYet: [one, four], kept: 1 });
+		getDb().prepare(`UPDATE entries SET available = 1 WHERE id = ?`).run(four);
+		expect(library.libraryOpds(id)).toMatchObject({ notYet: [one], kept: 1 });
 	});
 
 	it('refuses a book bigger than the room left, and keeps nothing of a failed one', async () => {
@@ -387,15 +452,18 @@ describe('keeping a book', () => {
 			)?.state
 		).toBe('too-big');
 
-		const other = library.entriesOfBooks(id, key).get('urn:fake:b32')!;
-		// A CBR sent whole is NOT READ YET: nothing to download.
+		const other = library.entriesOfBooks(id, key).get('urn:fake:b34')!;
+		// An EPUB sent whole is NOT READ YET: nothing to download.
 		keep.keepBook(other.id);
 		const failed = await until(
 			() => keep.keepState(other.id),
 			(s) => s?.state !== 'running'
 		);
 		expect(failed?.state).toBe('failed');
-		expect(existsSync(join(library.seriesFolder(key), `${other.id}.cbz.partial`))).toBe(false);
+		// No file of it at all, under any name.
+		const dir = library.seriesFolder(key);
+		const names = existsSync(dir) ? readdirSync(dir) : [];
+		expect(names.filter((n) => n.startsWith(`${other.id}.`))).toEqual([]);
 	});
 
 	it('stops on CANCEL and keeps nothing', async () => {

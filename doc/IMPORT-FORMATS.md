@@ -154,7 +154,10 @@ fresh.
 
 Every `.cbr`, `.cbz`, `.cb7`, `.cbt` and `.pdf` under the library folder's
 `Library/` (or `Books/`), at any depth, beside the EPUBs there, which [`IMPORT-EPUB.md`](IMPORT-EPUB.md)
-takes. The self-hosted scan only: `src/lib/server/import/comics.ts`.
+takes. The self-hosted scan only: `src/lib/server/import/comics.ts`. What a
+name says, the volume beside a chapter, its label and the walk below are
+`src/lib/import/comic-places.ts`, which a tab's plain folder shares ("A plain
+folder of comics").
 
 - **One file is one volume**, and the files of one folder that say one name
   are one series. What comes before the volume, the chapter or the number is
@@ -166,6 +169,10 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   of its own.
 - **A name with both a volume and a chapter** (`Night Ledger v02 c011.cbz`,
   `Vol. 3 Chapter 4`) is that chapter of that volume, labelled `Vol. 2 Ch. 11`.
+  So is a file whose ComicInfo.xml gives the volume beside a chapter (below):
+  a plain `nl-b.cbz` with `<Volume>1</Volume>` and `<Number>1</Number>` is
+  `Vol. 1 Ch. 1`, and `Night Ledger - Chapter 1.cbz` with `<Volume>2</Volume>`
+  is `Vol. 2 Ch. 1`.
   The label is where the volume is kept: `entries.volume` is a grouped book's
   title ([`BOOKS.md`](BOOKS.md)), and a comic carrying one would draw as a book's
   volume. It is written with nothing between the two because that is the form
@@ -185,12 +192,50 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
   after them moves up one: `c001`…`c005` with a second `c003` are 1 to 6, not 1, 2, 3,
   3, 4, 5. Neither copy is then shadowed as a duplicate (duplicates are told by
   a shared place), and a tracker is sent the furthest place read, so reading
-  `Ch. 5` sends 6, which the catalogue keeps. A rescan never rewrites a comic
-  already there, its label or its place, so a library scanned before this keeps
-  both `c001`s at Ch. 1 until REMOVE and a scan.
+  `Ch. 5` sends 6, which the catalogue keeps.
+- **A rescan writes each file's label and place again** from the plan, so a
+  library scanned before a chapter kept its volume gets both at its next
+  scan: `v01 c001` and `v02 c001`, both `Ch. 1` at 1 with one of them shadowed,
+  become `Vol. 1 Ch. 1` at 1 and `Vol. 2 Ch. 1` at 3 (`Vol. 1 Ch. 2` at 2),
+  and the scan's duplicate pass at its end brings back the one that no longer
+  shares a place. A file added in the middle of a walked series (`v01 c003`
+  beside `v01 c001`, `v01 c002` and `v02 c001` at 1, 2 and 3) takes 3 and moves
+  `v02 c001` on to 4, where it would share 3 and one of the two would be
+  shadowed. A label ComicInfo's `<Volume>` gives reaches a file scanned before
+  it was read the same way. Read state never moves: what an earlier duplicate
+  pass carried from a shadowed copy onto the one standing for it (read, last
+  opened, the page) stays where it is, since nothing tells which it was.
+  **Only where the places are the plan's**: in a series whose own key is the
+  comic's and whose kind collapses copies (`placedByPlan`,
+  `src/lib/server/import/write.ts`). A comic grouped since keeps the place
+  GROUP gave it among the other books, and one taken out keeps TAKE OUT's; a
+  series made a kind of books keeps the order ORDER, TAKE OUT or a book's
+  DELETE gave it. A place that moved sends nothing at the scan. A tracker is
+  sent the furthest place read when the next chapter is finished, so
+  `Vol. 2 Ch. 1` read at 1 and moved to 3 sends 3 then, and a place moved down
+  never lowers what the catalogue has. Ranobe maps by label, and `Ch. 1` and
+  `Vol. 2 Ch. 1` both read as chapter 1.
 - **`ComicInfo.xml`** in a CBZ, a 7z or a tar gives the series and the number
   before the name does, the kind (its genres) and the summary. A RAR's isn't
-  read.
+  read, so neither is a CBR's volume.
+- **ComicInfo's `<Volume>`** is the file's volume when its name gives none,
+  and only beside a chapter: the name's (`c011`, `Chapter 12`), or ComicInfo's
+  own `<Number>`, which is then that volume's chapter rather than a volume
+  (`<Number>3</Number>` alone is still `Vol. 3`). The volume then labels the
+  file (`Vol. 1 Ch. 1`) and orders it in the walk ("Places"), so two files
+  whose `Number`s are alike take their volumes' order, not their names'.
+  **A name that gives a volume is never read for ComicInfo's**, so the two
+  never disagree (`Night Ledger v02 c001.cbz` with `<Volume>5</Volume>` is
+  `Vol. 2 Ch. 1`): the name is what labels said before ComicInfo's was read,
+  and a wrong volume is put right by renaming the file, never by editing the
+  XML inside it. A volume file stays a volume: `Night Ledger v03.cbz` with
+  `<Volume>3</Volume>` and `<Number>3</Number>` is `Vol. 3`, not
+  `Vol. 3 Ch. 3`, which Ranobe would read as chapter 3. **A year
+  or a negative number is no volume**: the schema's default is -1, and taggers of
+  western comics often write the run's first year there
+  (`<Volume>2016</Volume>`), which would label a whole run `Vol. 2016 Ch. 7`,
+  as a year standing alone in a name is no number either. Such a file is
+  labelled as if `<Volume>` were not there (`<Number>7</Number>` is `Vol. 7`).
 - **The kind** is what `kindOf` says of the genres, which without any is the
   registry's plain comic kind. No kind is a western comic's own, so a series
   with no genres is set to read **left to right**; DIRECTION on its screen
@@ -198,7 +243,20 @@ v01 - Ash (1991) (digital).cbr` and `The Long Ferry v02 - Wake.cbz` are Vol. 1
 - **The key** is `comic:<folder>//<name, in small letters>` and a volume's is
   `<key>#<file name>`, so the same files again change nothing. An EPUB's is
   `epub:`: a CBZ and an EPUB of one name are two series.
-- **A file that went** is left as it was, as an EPUB is.
+- **A file that went** is left as it was, as an EPUB is: its entry is neither
+  marked nor deleted, and keeps its label and its read state. A rescan places
+  the other files around it, never onto its place: once the plan no longer
+  names every entry, the whole series is walked as one, an entry whose file
+  went read back from the number its label carries and the volume its label
+  or file name gives (`heldPlace`, `comic-places.ts`). So it keeps a place of
+  its own: where it was, unless a file added before it moves it on as it moves
+  the others, or it shared a place in a library scanned before volumes were
+  kept. **The cost:** nothing marks a loose comic gone, so a file replaced
+  under another name (`v01 c002.cbz` by `v01 c002 (HQ).cbz`) can't be told
+  from a second copy: the two take two places, the gone one is still listed,
+  and every file after them moves up one, as two copies do ("Places"). A
+  tab's RESCAN marks what went and so keeps a replaced file at its
+  replacement's place ("A plain folder of comics").
 
 ### A CBR
 
@@ -456,7 +514,44 @@ for series.
   (`Ch 9` before `Ch 10`), never a raw string sort. A number comes from
   ComicInfo.xml's `Number`, else from the name (`chapter-number.ts`), since a
   file name is not a reliable number; a chapter with neither slots in after
-  the one before it.
+  the one before it. Each is labelled `Ch. N`, or by its name with no number.
+- **A volume beside a chapter** is read, labelled and placed by the rule
+  loose comics use (`src/lib/import/comic-places.ts`; "Loose comics" above:
+  "A name with both", "Places" and "ComicInfo's `<Volume>`"). The number stays
+  `chapter-number.ts`' reading; what is shared is the volume, the label and
+  the walk. A file is labelled `Vol. V Ch. N` when it gives a chapter and a
+  volume: the name's chapter (Mihon's reading of the name alone, which takes
+  the volume out first) or ComicInfo's `Number` beside its `<Volume>`, and
+  the name's volume (`v01`, `Vol. 2`, read without the series' title, so a
+  title's own `V2` is none), else ComicInfo's, which is not read when the
+  name gives one (`Night Ledger v03.cbz` whose ComicInfo says `Volume` 3 and
+  `Number` 3 stays `Ch. 3`). So `Night Ledger v01 c001`,
+  `v01 c002` and `v02 c001` are `Vol. 1 Ch. 1`, `Vol. 1 Ch. 2` and
+  `Vol. 2 Ch. 1`. A volume alone stays as it was: `Vol 3.cb7` whose
+  ComicInfo says `Number` 3 is `Ch. 3`, and `Vol 1.cbz` with no ComicInfo is
+  listed by its name. Places are the numbers while no two are shared, and
+  the walk when they are: 1, 2 and 3 for the three above, where they were
+  1, 2 and 1, and `reconcileDuplicates` hid one of the two chapter 1s. **What
+  the walk costs**, as for loose comics: two copies of one chapter
+  (`c003.cbz` and `c003 [b].cbz`) take two places and every file after them
+  moves up one, where they shared one and one was shadowed; a file with no
+  number goes last once numbers collide, where `positions` kept it in name
+  order; and ComicInfo `Number`s alike (a tagger that wrote 1 everywhere) are
+  1 to n in name order, where all but one were shadowed. Whether two copies
+  of one chapter share a place is an open owner's decision; it would now
+  move both importers at once.
+  A RESCAN writes each chapter's label and place again as a loose comic's
+  rescan does ("Loose comics", "A rescan writes each file's label and place
+  again"), so a folder read before this gets them then; a file that went is
+  marked gone, as the tab marks it, and keeps a place of its own the same way,
+  so no different chapter is moved onto it. **A file replaced under another
+  name** (`c003.cbz` by `c003 (HQ).cbz`) is the same chapter, not a different
+  one: a gone entry whose label and file read back to a planned file's number
+  and volume shares that file's place, `reconcileDuplicates` shadows it behind
+  the copy you can open and carries its read state over
+  ([`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md)), and the chapters after
+  it keep theirs. A gone entry with no number in its label is no copy of
+  anything, and the same number in another volume is another chapter.
 - **The kind** is what ComicInfo.xml's genres say (`Manhwa`, `Manga`), else
   the default, through `kindOf` (`mihon-plan.ts`): a value, never a
   comparison with a kind's name.
@@ -474,4 +569,5 @@ path inside it>` (`folder:<name>//<title>` for a loose group), and a chapter
 
 `src/lib/import/folder-plan.ts` plans a series from its listing;
 `src/lib/server/import/folder.ts` reads the disk. Tests:
-`tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`.
+`tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`, and
+`tests/comic-places.spec.ts` for the rule shared with loose comics.

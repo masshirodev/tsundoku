@@ -23,10 +23,17 @@ process.env.COVER_DIR = join(top, 'covers');
 
 const { getDb } = await import('$lib/server/db');
 const { runImport } = await import('$lib/server/import');
-const { readName } = await import('$lib/server/import/comics');
+const { readName } = await import('$lib/import/comic-places');
 const { comicChapterOf } = await import('$lib/library/ranobe');
 const { manifest, readPage } = await import('$lib/server/pages');
 const { readCover, refreshSeriesCover } = await import('$lib/server/covers');
+const { reconcileDuplicates } = await import('$lib/server/duplicates');
+const { groupIntoSeries, reorderBooks, takeOut } = await import('$lib/server/books');
+const { readFacts, saveSeries } = await import('$lib/server/series-edit');
+const { kindsGrouped } = await import('$lib/library/kinds');
+const { kindOf } = await import('$lib/import/mihon-plan');
+const { planFolderSeries } = await import('$lib/import/folder-plan');
+const { ensureRoot, writeSeries } = await import('$lib/server/import/write');
 
 /** Loose comics under Library/ (doc/IMPORT-FORMATS.md, "Loose comics"), of made-up pages. */
 const there = spawnSync('bsdtar', ['--version']).status === 0;
@@ -65,7 +72,7 @@ const brief = () => rows().map((r) => `${r.title} | ${r.label} | ${r.pages}`);
  * a label naming a volume and a chapter must still read as that chapter, or the entry
  * sends no read.
  */
-const ranobeReads = (chapters: string[]) =>
+const ranobeReads = (chapters: (string | null)[]) =>
 	expect(rows().map((r) => [r.label, comicChapterOf(r.label)])).toEqual(
 		rows().map((r, i) => [r.label, chapters[i]])
 	);
@@ -195,7 +202,8 @@ describe('a scan', () => {
 		put('Library/Night Ledger v01 c010.cbz', cbz(['1.png']));
 		put('Library/Night Ledger v02 c011.cbz', cbz(['1.png']));
 		await runImport(library);
-		// A rescan never moves an entry already there, so only the new file's place is new.
+		// The walk keeps each number that moves forward: the rescan writes the two old files'
+		// places again as they were, and the new file's after them.
 		put('Library/Night Ledger v03 c010.cbz', cbz(['1.png']));
 		await runImport(library);
 		expect(rows().map((r) => [r.label, r.position])).toEqual([
@@ -233,6 +241,86 @@ describe('a scan', () => {
 		]);
 	});
 
+	it('takes ComicInfo’s volume when the name gives none: its Number is then that volume’s chapter', async () => {
+		const info = (volume: number) =>
+			`<ComicInfo><Series>Night Ledger</Series><Number>1</Number><Volume>${volume}</Volume></ComicInfo>`;
+		// By name `nl-a` comes first, so name order is the wrong answer here.
+		put('Library/nl-a.cbz', cbz(['1.png'], info(2)));
+		put('Library/nl-b.cbz', cbz(['1.png'], info(1)));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position])).toEqual([
+			['nl-b.cbz', 'Vol. 1 Ch. 1', 1],
+			['nl-a.cbz', 'Vol. 2 Ch. 1', 2]
+		]);
+		ranobeReads(['1', '1']);
+	});
+
+	it('a chapter in the name takes ComicInfo’s volume beside it', async () => {
+		// By name `- Chapter 1` comes first ('-' before 'v'): its volume, 2, puts it after.
+		put(
+			'Library/Night Ledger - Chapter 1.cbz',
+			cbz(['1.png'], `<ComicInfo><Series>Night Ledger</Series><Volume>2</Volume></ComicInfo>`)
+		);
+		put('Library/Night Ledger v01 c001.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position])).toEqual([
+			['Night Ledger v01 c001.cbz', 'Vol. 1 Ch. 1', 1],
+			['Night Ledger - Chapter 1.cbz', 'Vol. 2 Ch. 1', 2]
+		]);
+	});
+
+	it('the name’s volume wins over ComicInfo’s when the two disagree', async () => {
+		const info = (volume: number) =>
+			`<ComicInfo><Series>Night Ledger</Series><Number>1</Number><Volume>${volume}</Volume></ComicInfo>`;
+		put('Library/Night Ledger v02 c001.cbz', cbz(['1.png'], info(5)));
+		put('Library/Night Ledger v03 c001.cbz', cbz(['1.png'], info(1)));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position])).toEqual([
+			['Night Ledger v02 c001.cbz', 'Vol. 2 Ch. 1', 1],
+			['Night Ledger v03 c001.cbz', 'Vol. 3 Ch. 1', 2]
+		]);
+	});
+
+	it('a ComicInfo Volume that is a year, or the schema’s -1, is no volume', async () => {
+		const info = (n: number, volume: number) =>
+			`<ComicInfo><Series>Tin Harbour</Series><Number>${n}</Number><Volume>${volume}</Volume></ComicInfo>`;
+		// A western run's taggers often write its first year there.
+		put('Library/th-a.cbz', cbz(['1.png'], info(7, 2016)));
+		put('Library/th-b.cbz', cbz(['1.png'], info(8, 2016)));
+		put('Library/th-c.cbz', cbz(['1.png'], info(9, -1)));
+		await runImport(library);
+		expect(rows().map((r) => [r.label, r.position])).toEqual([
+			['Vol. 7', 7],
+			['Vol. 8', 8],
+			['Vol. 9', 9]
+		]);
+	});
+
+	it('a name’s volume keeps its label: ComicInfo’s Number beside a Volume makes no chapter of it', async () => {
+		const info = (n: number) =>
+			`<ComicInfo><Series>Night Ledger</Series><Number>${n}</Number><Volume>${n}</Volume></ComicInfo>`;
+		put('Library/Night Ledger v03.cbz', cbz(['1.png'], info(3)));
+		put('Library/Night Ledger v04.cbz', cbz(['1.png'], info(4)));
+		await runImport(library);
+		const labelled = () => rows().map((r) => [r.file, r.label, r.position]);
+		expect(labelled()).toEqual([
+			['Night Ledger v03.cbz', 'Vol. 3', 3],
+			['Night Ledger v04.cbz', 'Vol. 4', 4]
+		]);
+		// A volume file is no chapter to Ranobe: it sends no read.
+		ranobeReads([null, null]);
+		// What a scan that read the Volume first wrote: the rescan puts it right.
+		db.prepare(`UPDATE entries SET label = ? WHERE file = ?`).run(
+			'Vol. 3 Ch. 3',
+			'Night Ledger v03.cbz'
+		);
+		await runImport(library);
+		expect(labelled()).toEqual([
+			['Night Ledger v03.cbz', 'Vol. 3', 3],
+			['Night Ledger v04.cbz', 'Vol. 4', 4]
+		]);
+	});
+
 	it('leaves the EPUB importer’s books alone, and it leaves these', async () => {
 		put('Library/The Long Ferry v01.cbz', cbz(['1.png']));
 		put('Library/The Long Ferry v01.epub', cbz(['1.png']));
@@ -262,6 +350,339 @@ describe('a scan', () => {
 			['Vol. 1', 1],
 			['Vol. 2', 1]
 		]);
+	});
+});
+
+/**
+ * A rescan writes each comic's label and place from the plan (doc/IMPORT-FORMATS.md, "Loose
+ * comics", "Places"): only in a series whose own key is the plan's and whose kind collapses
+ * copies, and around the entries of files that went, which keep a place of their own.
+ */
+describe('a rescan', () => {
+	const ledger = [
+		'Night Ledger v01 c001.cbz',
+		'Night Ledger v01 c002.cbz',
+		'Night Ledger v02 c001.cbz'
+	];
+	const placed = () => rows().map((r) => [r.file, r.label, r.position]);
+	const shadowed = () =>
+		db.prepare(`SELECT COUNT(*) FROM entries WHERE shadowed = 1`).pluck().get() as number;
+	const idOf = (file: string) =>
+		db.prepare(`SELECT id FROM entries WHERE file = ?`).pluck().get(file) as number;
+	const readAt = (file: string) =>
+		db.prepare(`SELECT read_at FROM entries WHERE file = ?`).pluck().get(file) as number | null;
+	const seriesOf = (file: string) =>
+		db.prepare(`SELECT series_id FROM entries WHERE file = ?`).pluck().get(file) as number;
+	const setKind = (id: number, to: string) => {
+		const saved = saveSeries(id, { kind: { was: readFacts(id)!.kind!.is, to } as never }, true);
+		expect(saved?.kind).toBe('saved');
+	};
+	const books = kindsGrouped('books')[0];
+
+	it('gives a series scanned before volumes were kept its labels and places, shadowing nothing', async () => {
+		for (const f of ledger) put(`Library/${f}`, cbz(['1.png']));
+		await runImport(library);
+		// What a scan before a chapter kept its volume wrote: both chapter 1s at 1.
+		const old = db.prepare(`UPDATE entries SET label = ?, position = ? WHERE file = ?`);
+		old.run('Ch. 1', 1, ledger[0]);
+		old.run('Ch. 2', 2, ledger[1]);
+		old.run('Ch. 1', 1, ledger[2]);
+		db.prepare(`UPDATE entries SET read_at = 5 WHERE file = ?`).run(ledger[2]);
+		db.prepare(`UPDATE entries SET read_at = 7 WHERE file = ?`).run(ledger[1]);
+		reconcileDuplicates(undefined, db);
+		expect(shadowed()).toBe(1);
+		await runImport(library);
+		expect(placed()).toEqual([
+			[ledger[0], 'Vol. 1 Ch. 1', 1],
+			[ledger[1], 'Vol. 1 Ch. 2', 2],
+			[ledger[2], 'Vol. 2 Ch. 1', 3]
+		]);
+		expect(shadowed()).toBe(0);
+		ranobeReads(['1', '2', '1']);
+		// Read state is the writer's never to move: the copy's, carried onto the one that
+		// stood for it while they shared a place, stays carried.
+		expect(ledger.map(readAt)).toEqual([5, 7, 5]);
+	});
+
+	it('a file added in the middle of a walked series takes a place of its own, and moves the rest on', async () => {
+		for (const f of ledger) put(`Library/${f}`, cbz(['1.png']));
+		await runImport(library);
+		put('Library/Night Ledger v01 c003.cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(placed()).toEqual([
+			[ledger[0], 'Vol. 1 Ch. 1', 1],
+			[ledger[1], 'Vol. 1 Ch. 2', 2],
+			['Night Ledger v01 c003.cbz', 'Vol. 1 Ch. 3', 3],
+			[ledger[2], 'Vol. 2 Ch. 1', 4]
+		]);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a file that went keeps its entry and its place, and no other entry is moved onto it', async () => {
+		for (const f of ledger) put(`Library/${f}`, cbz(['1.png']));
+		await runImport(library);
+		db.prepare(`UPDATE entries SET read_at = 9 WHERE file = ?`).run(ledger[1]);
+		rmSync(join(library, 'Library', ledger[1]));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position, r.available])).toEqual([
+			[ledger[0], 'Vol. 1 Ch. 1', 1, 1],
+			[ledger[1], 'Vol. 1 Ch. 2', 2, 1],
+			[ledger[2], 'Vol. 2 Ch. 1', 3, 1]
+		]);
+		expect(shadowed()).toBe(0);
+		expect(readAt(ledger[1])).toBe(9);
+	});
+
+	it('a file that went from a series scanned before volumes were kept is walked by its file’s volume', async () => {
+		const four = [...ledger, 'Night Ledger v02 c002.cbz'];
+		for (const f of four) put(`Library/${f}`, cbz(['1.png']));
+		await runImport(library);
+		const old = db.prepare(`UPDATE entries SET label = ?, position = ? WHERE file = ?`);
+		old.run('Ch. 1', 1, four[0]);
+		old.run('Ch. 2', 2, four[1]);
+		old.run('Ch. 1', 1, four[2]);
+		old.run('Ch. 2', 2, four[3]);
+		reconcileDuplicates(undefined, db);
+		rmSync(join(library, 'Library', four[1]));
+		await runImport(library);
+		// Its label says only Ch. 2; its file says volume 1, so it stays among volume 1's.
+		expect(rows().map((r) => [r.file, r.label, r.position, r.available])).toEqual([
+			[four[0], 'Vol. 1 Ch. 1', 1, 1],
+			[four[1], 'Ch. 2', 2, 1],
+			[four[2], 'Vol. 2 Ch. 1', 3, 1],
+			[four[3], 'Vol. 2 Ch. 2', 4, 1]
+		]);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a comic grouped since keeps the place GROUP gave it, and one taken out keeps TAKE OUT’s', async () => {
+		put('Library/Night Ledger v03.cbz', cbz(['1.png']));
+		put('Library/Tin Harbour v07.cbz', cbz(['1.png']));
+		await runImport(library);
+		const ledgerId = seriesOf('Night Ledger v03.cbz');
+		const harbourId = seriesOf('Tin Harbour v07.cbz');
+		// EDIT makes a series of one chapter a kind of books; GROUP binds books only.
+		setKind(ledgerId, books);
+		setKind(harbourId, books);
+		const { seriesId } = groupIntoSeries({
+			seriesIds: [harbourId, ledgerId],
+			name: 'Shelf of Two'
+		});
+		const at = () =>
+			rows()
+				.sort((a, b) => a.file.localeCompare(b.file))
+				.map((r) => [r.file, seriesOf(r.file) === seriesId ? 'grouped' : 'own', r.position]);
+		expect(at()).toEqual([
+			['Night Ledger v03.cbz', 'grouped', 2],
+			['Tin Harbour v07.cbz', 'grouped', 1]
+		]);
+		await runImport(library);
+		expect(at()).toEqual([
+			['Night Ledger v03.cbz', 'grouped', 2],
+			['Tin Harbour v07.cbz', 'grouped', 1]
+		]);
+		// TAKE OUT gives Tin Harbour its key back, a book at 1, and leaves Night Ledger at 1
+		// in a series of one, which EDIT may then make a kind that collapses copies: its
+		// place is still GROUP's, since the series holds no plan's key as its own.
+		takeOut(seriesId, [idOf('Tin Harbour v07.cbz')]);
+		setKind(seriesId, kindOf([], 0));
+		await runImport(library);
+		expect(at()).toEqual([
+			['Night Ledger v03.cbz', 'grouped', 1],
+			['Tin Harbour v07.cbz', 'own', 1]
+		]);
+	});
+
+	it('a comic made a kind of books keeps the order the reader gave it', async () => {
+		put('Library/Night Ledger v01.cbz', cbz(['1.png']));
+		await runImport(library);
+		const id = seriesOf('Night Ledger v01.cbz');
+		// Of one chapter, as EDIT asks; the files after it join it as books.
+		setKind(id, books);
+		put('Library/Night Ledger v02.cbz', cbz(['1.png']));
+		put('Library/Night Ledger v03.cbz', cbz(['1.png']));
+		await runImport(library);
+		reorderBooks(id, [
+			idOf('Night Ledger v03.cbz'),
+			idOf('Night Ledger v01.cbz'),
+			idOf('Night Ledger v02.cbz')
+		]);
+		const order = [
+			['Night Ledger v03.cbz', 'Vol. 3', 1],
+			['Night Ledger v01.cbz', 'Vol. 1', 2],
+			['Night Ledger v02.cbz', 'Vol. 2', 3]
+		];
+		expect(placed()).toEqual(order);
+		await runImport(library);
+		expect(placed()).toEqual(order);
+	});
+
+	it('a tab’s file that went is marked gone, keeps its place, and no other is moved onto it', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const plan = (files: string[]) =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: files.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		writeSeries(plan(ledger), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		writeSeries(
+			plan([ledger[0], ledger[2]]),
+			{ rootId, jobId: null, now: 2, markMissing: true },
+			db
+		);
+		reconcileDuplicates(undefined, db);
+		expect(rows().map((r) => [r.file, r.label, r.position, r.available])).toEqual([
+			[ledger[0], 'Vol. 1 Ch. 1', 1, 1],
+			[ledger[1], 'Vol. 1 Ch. 2', 2, 0],
+			[ledger[2], 'Vol. 2 Ch. 1', 3, 1]
+		]);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a tab’s file replaced under another name shares its replacement’s place, and the copy you can open stands for it', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const plan = (files: string[]) =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: files.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		const five = [1, 2, 3, 4, 5].map((n) => `Night Ledger c00${n}.cbz`);
+		writeSeries(plan(five), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		const read = db.prepare(`UPDATE entries SET read_at = 9 WHERE file = ?`);
+		for (const f of five.slice(0, 3)) read.run(f);
+		const replaced = five.map((f, i) => (i === 2 ? 'Night Ledger c003 (HQ).cbz' : f));
+		writeSeries(plan(replaced), { rootId, jobId: null, now: 2, markMissing: true }, db);
+		reconcileDuplicates(undefined, db);
+		expect(
+			db
+				.prepare(
+					`SELECT file, label, position, available, shadowed, read_at FROM entries
+					ORDER BY position, available DESC, file`
+				)
+				.all()
+				.map((r) => Object.values(r as object))
+		).toEqual([
+			[five[0], 'Ch. 1', 1, 1, 0, 9],
+			[five[1], 'Ch. 2', 2, 1, 0, 9],
+			['Night Ledger c003 (HQ).cbz', 'Ch. 3', 3, 1, 0, 9],
+			[five[2], 'Ch. 3', 3, 0, 1, 9],
+			[five[3], 'Ch. 4', 4, 1, 0, null],
+			[five[4], 'Ch. 5', 5, 1, 0, null]
+		]);
+	});
+
+	it('a tab’s gone copy shares a place with its own chapter only: the same number in another volume is another chapter', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const four = [...ledger, 'Night Ledger v02 c002.cbz'];
+		const plan = (files: string[]) =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: files.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		writeSeries(plan(four), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		writeSeries(
+			plan(four.filter((f) => f !== four[1])),
+			{ rootId, jobId: null, now: 2, markMissing: true },
+			db
+		);
+		reconcileDuplicates(undefined, db);
+		expect(rows().map((r) => [r.file, r.label, r.position, r.available])).toEqual([
+			[four[0], 'Vol. 1 Ch. 1', 1, 1],
+			[four[1], 'Vol. 1 Ch. 2', 2, 0],
+			[four[2], 'Vol. 2 Ch. 1', 3, 1],
+			[four[3], 'Vol. 2 Ch. 2', 4, 1]
+		]);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a tab’s gone file with no number is no copy of another with none', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const files = ['Night Ledger c001.cbz', 'Night Ledger c002.cbz', 'Extra.cbz', 'Omake.cbz'];
+		const plan = (chosen: string[]) =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: chosen.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		writeSeries(plan(files), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		writeSeries(plan(files.slice(0, 3)), { rootId, jobId: null, now: 2, markMissing: true }, db);
+		reconcileDuplicates(undefined, db);
+		expect(
+			rows()
+				.filter((r) => r.available === 0)
+				.map((r) => r.file)
+		).toEqual(['Omake.cbz']);
+		// It keeps a place no other entry holds.
+		expect(new Set(rows().map((r) => r.position)).size).toBe(4);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a loose comic’s file replaced under another name is walked as a file that went: nothing marks it gone', async () => {
+		for (const f of ledger) put(`Library/${f}`, cbz(['1.png']));
+		await runImport(library);
+		rmSync(join(library, 'Library', ledger[1]));
+		put('Library/Night Ledger v01 c002 (HQ).cbz', cbz(['1.png']));
+		await runImport(library);
+		expect(rows().map((r) => [r.file, r.label, r.position, r.available])).toEqual([
+			[ledger[0], 'Vol. 1 Ch. 1', 1, 1],
+			['Night Ledger v01 c002 (HQ).cbz', 'Vol. 1 Ch. 2', 2, 1],
+			[ledger[1], 'Vol. 1 Ch. 2', 3, 1],
+			[ledger[2], 'Vol. 2 Ch. 1', 4, 1]
+		]);
+		expect(shadowed()).toBe(0);
+	});
+
+	it('a tab’s folder written before volumes were kept gets its labels and places at the next RESCAN', () => {
+		const rootId = ensureRoot(db, 'Folder', join(top, 'picked'), false);
+		const plan = () =>
+			planFolderSeries(
+				{
+					folder: 'Picked',
+					rel: 'Night Ledger',
+					title: 'Night Ledger',
+					path: join(top, 'picked', 'Night Ledger'),
+					chapters: ledger.map((file) => ({ file, bytes: 10, pages: 1, info: null }))
+				},
+				1
+			);
+		writeSeries(plan(), { rootId, jobId: null, now: 1, markMissing: true }, db);
+		const old = db.prepare(`UPDATE entries SET label = ?, position = ? WHERE file = ?`);
+		old.run('Ch. 1', 1, ledger[0]);
+		old.run('Ch. 2', 2, ledger[1]);
+		old.run('Ch. 1', 1, ledger[2]);
+		reconcileDuplicates(undefined, db);
+		expect(shadowed()).toBe(1);
+		writeSeries(plan(), { rootId, jobId: null, now: 2, markMissing: true }, db);
+		reconcileDuplicates(undefined, db);
+		expect(placed()).toEqual([
+			[ledger[0], 'Vol. 1 Ch. 1', 1],
+			[ledger[1], 'Vol. 1 Ch. 2', 2],
+			[ledger[2], 'Vol. 2 Ch. 1', 3]
+		]);
+		expect(shadowed()).toBe(0);
 	});
 });
 

@@ -183,6 +183,19 @@ Each file is claimed by exactly one importer, in this order
 3. **EPUB**, at any depth outside those, keyed `epub:<folder>/<path>`.
 4. **The plain folder of comics** for the rest
    ([`IMPORT-FORMATS.md`](IMPORT-FORMATS.md), "A plain folder of comics").
+   A file that names a volume beside a chapter is numbered, labelled and
+   placed by the rule the self-hosted scan's loose comics use
+   (`src/lib/import/comic-places.ts`): `v01 c001` and `v02 c001` are
+   `Vol. 1 Ch. 1` and `Vol. 2 Ch. 1` at two places, never one chapter at
+   one place, and two copies of one chapter take two places. RESCAN writes
+   each chapter's label and place again from the plan, so a folder read
+   before this gets them at its next RESCAN, and a chapter whose file went
+   (marked gone) keeps a place no other is moved onto. A file replaced under
+   another name (`c003.cbz` by `c003 (HQ).cbz`) is the same chapter: its gone
+   entry shares its replacement's place, the duplicates pass keeps the copy
+   you can open and carries the read state onto it
+   ([`DUPLICATE-CHAPTERS.md`](DUPLICATE-CHAPTERS.md)), and the chapters
+   after it keep their places.
 
 All but Hentoid's source are named `Folder`: they share the folder's one root
 (a root is found by its path), and the band says FOLDER.
@@ -375,7 +388,9 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
   cancelled, CHOOSE AGAIN's compare, and the scan's three answers (lost with
   the tab, refused, started).
 - `tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`: the plain
-  folder, NOT READ, the claim order, RESCAN, REMOVE and the restore.
+  folder, NOT READ, the claim order, RESCAN, REMOVE and the restore;
+  `tests/comic-places.spec.ts`: the volume, the label and the walk the plain
+  folder shares with loose comics.
 - `tests/archive.spec.ts`: the decoder a CBR, a 7z or a tar is read by, and a
   PDF's picture rule and its pages drawn one by one, in Node.
 - `web/tests/folder.e2e.ts`: the browser cases ([`TESTING.md`](TESTING.md),

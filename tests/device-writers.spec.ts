@@ -140,6 +140,7 @@ describe('the ComicInfo tsundoku writes', () => {
 			title: 'Chapter 98 - Ash & <Embers>',
 			series: 'A Series & Its "Title"',
 			number: 98.5,
+			volume: 4,
 			web: ['https://example.org/series/a/chapter/98'],
 			summary: 'Two\nlines',
 			writer: 'Someone',
@@ -151,6 +152,9 @@ describe('the ComicInfo tsundoku writes', () => {
 			source: 'Asura Scans'
 		};
 		expect(parseComicInfo(comicInfoXml(info))).toEqual(info);
+		// What the file says, a year included: what counts as a volume is the planner's rule.
+		expect(parseComicInfo('<ComicInfo><Volume>2016</Volume></ComicInfo>').volume).toBe(2016);
+		expect(parseComicInfo('<ComicInfo><Volume>two</Volume></ComicInfo>').volume).toBeNaN();
 	});
 
 	it('leaves out what it doesn’t know, and reads that back as empty', () => {
@@ -160,6 +164,7 @@ describe('the ComicInfo tsundoku writes', () => {
 			title: 'Chapter 1',
 			writer: '',
 			number: NaN,
+			volume: NaN,
 			genres: []
 		});
 	});
