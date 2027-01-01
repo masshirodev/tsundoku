@@ -73,7 +73,7 @@ it reads from").
 
 `src/lib/server/browsing.ts`. **FORGET** (the RECORD row's cell) and the prune
 do the same thing: the record's place and marks go (`read_at`,
-`last_position`, `last_opened_at` cleared) and `pruned_at` is set (migration
+`last_position`, `last_offset`, `last_opened_at` cleared) and `pruned_at` is set (migration
 51). A preview's kept title goes with it (`forgetTitle`,
 `src/lib/server/engine/kept-answers.ts`; [`BROWSE.md`](BROWSE.md), "What it
 said last time"), or the next wait would draw what was forgotten. **The row

@@ -7,10 +7,11 @@
  *
  * Stored in an image entry's `last_offset` beside `last_position`
  * (doc/READING-LOG.md), sent as the reading event's `offset`, **with the page
- * it was measured on** (`storedPlace`): writers that move `last_position` and
- * leave `last_offset` alone (an import, duplicates, a book's editions) leave
- * behind a place that names another page, which `placeOnPage` refuses, so it
- * never lands seven tenths down the wrong page. Kept in the URL as the bare
+ * it was measured on** (`storedPlace`): the writers that move `last_position`
+ * clear `last_offset` with it, but a row one of them moved before they did
+ * (an import, duplicates, a book's editions) keeps a place that names another
+ * page, which `placeOnPage` refuses, so it never lands seven tenths down the
+ * wrong page. Kept in the URL as the bare
  * place, `?in=` beside `?p=`, which names the page itself. A text entry's
  * `last_offset` is a character instead; an entry is read by one reader, so
  * the two never meet.

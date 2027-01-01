@@ -29,7 +29,8 @@ export function forgetRecord(seriesId: number, now = Date.now(), db = getDb()): 
 			.run(now, seriesId);
 		if (r.changes === 0) return false;
 		db.prepare(
-			`UPDATE entries SET read_at = NULL, last_position = NULL, last_opened_at = NULL WHERE series_id = ?`
+			`UPDATE entries SET read_at = NULL, last_position = NULL, last_offset = NULL, last_opened_at = NULL
+			WHERE series_id = ?`
 		).run(seriesId);
 		const { origin_key: key } = db
 			.prepare(`SELECT origin_key FROM series WHERE id = ?`)

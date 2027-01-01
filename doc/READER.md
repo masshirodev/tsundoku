@@ -752,12 +752,15 @@ or SIDES, or on another device.
   page, and never with `?p=last`. With no `?p`, the server's saved place, only
   when it names the page the entry resumes at (`placeOnPage`, in
   `+page.server.ts`'s `startIn`). An importer, a duplicate's merge or a book's
-  edition can move `last_position` and leave `last_offset` alone; the place
-  then names the old page and is refused, so the new page opens at its top,
-  never seven tenths down a page nobody left there. A folded book read in
-  another edition is the same case when its matched page has another number
-  there (`recordReading` maps the page, not the place). Anything else, an old
-  record with no fraction included, opens the page at its top.
+  UNFOLD that moves `last_position` clears `last_offset` with it
+  ([`READING-LOG.md`](READING-LOG.md), "The place beside the page"), so the new
+  page opens at its top. A row one of them moved before they did keeps the
+  old place, which names the old page and is refused, so it opens at the top
+  too, never seven tenths down a page nobody left there. A folded book read in
+  another edition is another case, when its matched page has another number
+  there (`recordReading` maps the page, not the place): refused the same way.
+  Anything else, an old record with no fraction included, opens the page at
+  its top.
 - **Opening, a reload and a step back in history** each scroll that point to
   the reading line, once the page's box is laid out. A page whose size the
   manifest gives stays put after that: a chapter arriving above is kept by
@@ -779,8 +782,17 @@ or SIDES, or on another device.
   the strip's own placing and keeping scroll too. A reader who has read on
   is never pulled back. While it is held, the settles and the closes send
   the held place, never one measured on the guessed box (which, near the
-  strip's ends, may not even reach the line).
-- **Once:** a mode switch to the strip later opens its page at the top.
+  strip's ends, may not even reach the line). The hold is set when the strip
+  opens, while the page is still loading; an image that fails after that
+  does not end it (nothing is learned), and RETRY is a press on the page, so
+  the place holds through the failure and the image RETRY brings. No opening
+  places a page whose image had already failed: each comes before any image
+  can answer.
+- **Once:** the place belongs to the strip's opening alone. A later mode
+  switch to the strip opens its page at the top, and so does an entry opened
+  in a paged mode and switched to the strip on the same page: its paged open
+  sent no place, so the server's is gone too, and the device keeps none
+  (ImageReader's `startPlace` is set only when the entry opens on the strip).
 - **Two settles, on two timers.** The page's own still comes 800 ms after the
   page under the middle changes, whether the strip is still moving or not.
   A second comes once the strip has been still for 800 ms, so a place moved
@@ -801,7 +813,12 @@ never stops still sending the page it reaches). Its describe "a chapter read
 online" serves the reader's data with no sizes and 800 x 6000 images late:
 page 3 left at 0.7 is back at 0.7 once it and the pages above have arrived,
 and the row still says so; what is sent while the page is a guess is the held
-place; and a wheel before the image arrives lets the place go.
+place; and a wheel before the image arrives lets the place go. A chapter left
+seven tenths down page 3 on the strip and opened paged by ▶ CONTINUE, then
+switched to VERTICAL in the READING sheet, opens page 3 at the top of the
+screen, and its row has no place once the paged open is in. And a page 3 whose
+first image request fails is held while it has failed (the row and `?in`
+exactly the place), and after RETRY brings its image it is back at 0.7.
 
 Tested in `tests/reader-flow.e2e.ts`: across the band and back, that the page
 being read stays put through a rotation both ways, and that nothing moves when

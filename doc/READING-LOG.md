@@ -59,14 +59,24 @@ its merge's "the further of the two" compares it inside the same page,
 UNREAD (which clears it) and MARK READ THROUGH's UNDO (which puts it back,
 [`SERIES.md`](SERIES.md)). The importers from other apps (Mihon, Aniyomi,
 LNReader) bring only a page and write no `last_offset`: a chapter they bring
-in opens at that page's top. They, and the writers that move a place between
-copies (duplicates, books' editions) or clear a browsing record's, set
-`last_position` without touching `last_offset`, so a chapter that already had
-one keeps it beside the new page. For a strip's place that is harmless: it
-names the page it was left on, the reader refuses it for any other, and the
-new page opens at its top. **A known gap remains for a text:** its character
-has no page in it, so the text reader can open the new paragraph at the old
-character. The log's own rows don't keep it: it is a place, not reading.
+in opens at that page's top.
+
+Every other writer that moves or clears `last_position` clears `last_offset`
+with it, by the same rule as an event's: the place goes with the page it was
+in. An import that brings a newer opening with a page (`import/write.ts`; with
+no page it keeps both), a duplicate book's KEEP (`dupes.ts`, whose further page
+is another copy's, so that copy's place is not carried either), a book's
+UNFOLD (each edition's page mapped onto its own pages, `books.ts`; the book's
+own entry keeps its place), FORGET of a browsing record (`browsing.ts`), and a
+take-out the scan brings back (`import/picked.ts`, whose memory keeps no
+place). The duplicate chapters' pass (`duplicates.ts`) runs after every import
+and every swap and mostly writes the representative's own page back: that
+keeps its place, and only a page carried from another copy clears it. Those
+writers did not clear it before, so a row one of them moved earlier keeps the
+old value until the chapter is next read: the strip refuses it, since a
+strip's place names its page, but a text can still open that paragraph at the
+old character. No migration finds them: a stale character cannot be told from
+a good one. The log's own rows don't keep it: it is a place, not reading.
 
 ## What a row means
 

@@ -252,8 +252,11 @@ export function restoreRemembered(db: Database.Database, originKey: string): boo
 		for (const e of was.entries) {
 			const now = entryOf.get(s.id, e.key) as { id: number } | undefined;
 			if (!now) continue;
+			// The memory keeps no place inside the page (`Remembered`), so the page
+			// comes back at its top: no offset the fresh row holds may name a point in it.
 			db.prepare(
-				`UPDATE entries SET read_at = ?, last_position = ?, last_opened_at = ?, rating = ?, favourite = ? WHERE id = ?`
+				`UPDATE entries SET read_at = ?, last_position = ?, last_offset = NULL, last_opened_at = ?,
+					rating = ?, favourite = ? WHERE id = ?`
 			).run(e.read_at, e.last_position, e.last_opened_at, e.rating, e.favourite, now.id);
 			if (e.cover) {
 				const { entry, ...own } = e.cover;

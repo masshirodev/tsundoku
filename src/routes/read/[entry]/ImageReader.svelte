@@ -754,7 +754,9 @@
 	/**
 	 * Where in its first page the strip opens (strip-place.ts): beside a `?p`
 	 * the URL's `?in`, else the server's saved place. Taken by the strip's
-	 * opening, and only for the page it names.
+	 * opening, and only for the page it names. An entry opened in a paged mode
+	 * keeps none: its open sends no place, which clears the server's, so a
+	 * later switch to the strip opens the page at its top on the device too.
 	 */
 	let startPlace: { page: number; in: number } | null = null;
 	$effect(() => {
@@ -780,7 +782,7 @@
 						? keptPlace(appPage.url.searchParams.get(PLACE_PARAM))
 						: null
 					: data.startIn;
-		startPlace = inAt === null ? null : { page: at, in: inAt };
+		startPlace = inAt === null || mode !== 'vertical' ? null : { page: at, in: inAt };
 		atEnd = false;
 		half = 0;
 		shift = false;
@@ -795,7 +797,8 @@
 			if (favNow && !holds(favNow.key)) favNow = null;
 		});
 		clock.resume(Date.now());
-		void send('open', at, false, mode === 'vertical' ? (startPlace?.in ?? null) : null);
+		// The place it opens at is the one it sends: one test decides both.
+		void send('open', at, false, startPlace?.in ?? null);
 		// Keep this chapter and the next ones on the tablet. The cache refuses
 		// a hidden series, reveal and incognito itself: those leave nothing.
 		void keepAhead(data.series.id, data.series.entries, id, {
@@ -1648,7 +1651,10 @@
 	 * document.
 	 */
 	let placeAt: { id: number; page: number; in: number | null } | null = null;
-	/** The place the strip opens [page] at, once: a later opening (a mode switch) starts at its top. */
+	/**
+	 * The place the strip opens [page] at, once: a later opening (a mode switch)
+	 * starts at its top, as does a switch from an entry opened paged, which kept none.
+	 */
 	function startIn(page: number): number | null {
 		const kept = startPlace?.page === page ? startPlace.in : null;
 		startPlace = null;

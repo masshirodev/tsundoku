@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { storedPlace } from '$lib/reader/strip-place';
 
 /**
  * The reader's offline progress queue (src/lib/cache/pending.ts; doc/OFFLINE.md,
@@ -59,7 +60,6 @@ describe('flushPending', () => {
 
 	it.each([500, 502, 503, 504])('keeps every event on a %i', async (status) => {
 		const { flushPending, sent } = await withQueue([status]);
-		vi.stubGlobal('navigator', { onLine: true });
 		await flushPending();
 		expect(sent).toHaveLength(1);
 		expect(queued()).toEqual(['{"n":1}', '{"n":2}', '{"n":3}']);
@@ -414,14 +414,18 @@ describe('sendProgress, the readers’ and the player’s one send', () => {
 		expect(posted).toHaveBeenCalledOnce();
 		expect(store.has(KEY)).toBe(false);
 	});
+	// Pins the transport the strip's place already had (it passes on the queue
+	// as it stood before the strip sent one): the event's body is kept and sent
+	// whole. That the strip's place reaches a send at all is
+	// tests/reader-resume-flow.e2e.ts', through the reader's own `send`.
 	it('keeps the strip’s place in the page with a close left offline, and sends it with the event', async () => {
 		const { sendProgress, flushPending } = await import('$lib/cache/pending');
 		vi.stubGlobal('navigator', { sendBeacon: vi.fn(() => true), onLine: false });
-		const strip = { seriesId: 3, entryId: 7, page: 2, offset: 7001, durationMs: 4_000 };
+		// Stored with its page, as the reader sends it.
+		const offset = storedPlace(2, 7001);
+		const strip = { seriesId: 3, entryId: 7, page: 2, offset, durationMs: 4_000 };
 		expect(await sendProgress('close', strip, { leaving: true })).toBeNull();
-		expect(queued().map((b) => JSON.parse(b))).toMatchObject([
-			{ kind: 'close', page: 2, offset: 7001 }
-		]);
+		expect(queued().map((b) => JSON.parse(b))).toMatchObject([{ kind: 'close', page: 2, offset }]);
 		const sent: string[] = [];
 		vi.stubGlobal(
 			'fetch',
