@@ -901,8 +901,11 @@ Work's parts sit across the boundary ([`WORKS.md`](WORKS.md)).
   (`countListed`).
 - **The rest** comes from `GET /api/library?shelf&tag&sort&offset&limit`. It
   answers the same units the first page does (`listTiles`, one row per Work,
-  one per series in no Work) and takes the same `offset` in tiles. It's
-  asked for when the end of the grid comes within one and a half screens, or
+  one per series in no Work) and takes the same `offset` in tiles. A missing
+  or empty `limit` is a page (`GRID_PAGE`, 120 tiles), never none, and a
+  limit stops at `GRID_MAX` (10,000); a missing `offset` is the start. Only
+  plain digits are read as a number, so `limit=1e2` is a page too, and
+  `limit=0` asks for none. It's asked for when the end of the grid comes within one and a half screens, or
   3,600 px on a TV (an `IntersectionObserver` on the row below the grid, and
   see "never stalls" below). After each page the reader checks again, since on
   a tall screen a page may not push the end out of reach.

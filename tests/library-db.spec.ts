@@ -720,6 +720,65 @@ describe('pages of a shelf', () => {
 		expect(paged).toEqual(ids(42));
 	});
 
+	it('GET /api/library: a missing or empty limit is a page, never none, and a missing offset the start', async () => {
+		const db = getDb();
+		const { GRID_PAGE } = await import('$lib/library/paging');
+		type Page = { series: { id: number }[] };
+		const api = async (query: string) =>
+			(
+				await apiLibrary.GET({
+					url: new URL(`http://localhost/api/library?shelf=all&sort=title${query}`),
+					cookies: { get: () => undefined }
+				} as never)
+			).json() as Promise<Page>;
+		const order = (page: Page) => page.series.map((c) => c.id);
+		// The seed's ALL is under a page, so "a full page" could not tell GRID_PAGE from
+		// any bigger fallback: for this case alone, ALL is five tiles longer than a page.
+		const before = lib.countListed({ reveal: false });
+		const shown = lib.listTiles({ reveal: false, limit: 1 })[0];
+		const root = (
+			db.prepare(`SELECT root_id FROM series WHERE id = ?`).get(shown.id) as { root_id: number }
+		).root_id;
+		const insert = db.prepare(
+			`INSERT INTO series (root_id, title, kind, added_at, in_library, source, origin_key)
+			VALUES (?, ?, 'manga', 1, 1, 'mihon', ?)`
+		);
+		const made: number[] = [];
+		try {
+			db.transaction(() => {
+				for (let i = 0; i < GRID_PAGE + 5 - before; i++)
+					made.push(
+						Number(
+							insert.run(root, `Page filler ${String(i).padStart(3, '0')}`, `mihon:9:/filler/${i}`)
+								.lastInsertRowid
+						)
+					);
+			})();
+			expect(lib.countListed({ reveal: false })).toBe(GRID_PAGE + 5);
+
+			const asked = await api(`&offset=0&limit=${GRID_PAGE}`);
+			expect(asked.series.length).toBe(GRID_PAGE);
+			const none = await api('&offset=0');
+			expect(none.series.length).toBe(GRID_PAGE);
+			expect(order(none)).toEqual(order(asked));
+			expect(order(await api('&offset=0&limit='))).toEqual(order(asked));
+			// Only plain digits are a number: '1e2' is no limit, so a page, not 100.
+			expect(order(await api('&offset=0&limit=1e2'))).toEqual(order(asked));
+			// A limit is still read, under a page and past it.
+			expect((await api('&offset=0&limit=5')).series.length).toBe(5);
+			expect((await api(`&offset=0&limit=${GRID_PAGE + 5}`)).series.length).toBe(GRID_PAGE + 5);
+			// No offset, or an empty one, is the first tile.
+			const first = order(await api('&offset=0&limit=5'));
+			expect(order(await api('&limit=5'))).toEqual(first);
+			expect(order(await api('&offset=&limit=5'))).toEqual(first);
+			expect(order(await api(''))).toEqual(order(asked));
+		} finally {
+			const marks = made.map(() => '?').join(', ');
+			if (made.length) db.prepare(`DELETE FROM series WHERE id IN (${marks})`).run(...made);
+		}
+		expect(lib.countListed({ reveal: false })).toBe(before);
+	});
+
 	it('counts exactly what the shelf shows, hidden left out', () => {
 		// A tile count against a tile list: a Work is one tile, however many
 		// series it holds (tests/works-library-db.spec.ts has that fixture).
