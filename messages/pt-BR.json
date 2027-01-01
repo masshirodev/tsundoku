@@ -282,6 +282,8 @@
 	"nav_reveal_hide": "OCULTAR DE NOVO",
 	"nav_incognito_title": "MODO ANÔNIMO · NADA É SALVO",
 	"nav_incognito_end": "ENCERRAR",
+	"nav_unsaved_title": "NÃO FOI POSSÍVEL BUSCAR O ARQUIVO",
+	"nav_unsaved_detail": "NADA FOI SALVO · TENTE DE NOVO",
 	"nav_shelf_new": "Novidades",
 	"nav_shelf_all": "Tudo",
 	"nav_shelf_manga": "Mangá",

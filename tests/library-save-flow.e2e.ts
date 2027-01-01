@@ -561,6 +561,21 @@ test.describe('the seed’s library', () => {
 		expect(app.whole[1].length).toBeGreaterThan(0);
 		await expect(page).toHaveURL(/\/settings$/);
 		expect(downloads).toBe(0);
+
+		// A report the fetch never got: the page stays and says so, and the door hears nothing.
+		const unsaved = page.locator('.bands .band', { hasText: 'COULD NOT FETCH THE FILE' });
+		await expect(unsaved).toHaveCount(0);
+		await page.route('**/api/report', (route) => route.abort());
+		await page.locator('a[href="/api/report"][download]').click();
+		await expect(unsaved).toBeVisible();
+		await expect(unsaved).toContainText('NOTHING WAS SAVED · TRY AGAIN');
+		await page.unroute('**/api/report');
+		expect(app.sheets).toHaveLength(2);
+		await expect(page).toHaveURL(/\/settings$/);
+		expect(downloads).toBe(0);
+		// It reports what happened, so ✕ puts it away.
+		await unsaved.getByRole('button', { name: 'Dismiss this band' }).click();
+		await expect(unsaved).toHaveCount(0);
 		await context.close();
 	});
 

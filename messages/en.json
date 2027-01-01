@@ -282,6 +282,8 @@
 	"nav_reveal_hide": "HIDE AGAIN",
 	"nav_incognito_title": "INCOGNITO · NOTHING SAVED",
 	"nav_incognito_end": "END",
+	"nav_unsaved_title": "COULD NOT FETCH THE FILE",
+	"nav_unsaved_detail": "NOTHING WAS SAVED · TRY AGAIN",
 	"nav_shelf_new": "New",
 	"nav_shelf_all": "All",
 	"nav_shelf_manga": "Manga",

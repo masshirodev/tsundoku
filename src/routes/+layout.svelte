@@ -374,11 +374,14 @@
 	});
 	// A `download` link must reach the tab's server, which only fetch() does
 	// in every browser, and inside the phone app the app's door, as its WebView
-	// saves no download (src/lib/web/download.ts).
+	// saves no download (src/lib/web/download.ts). There a fetch that fails
+	// leaves the page as it was, so `unsaved` is the band that says so.
+	let unsaved = $state(false);
 	if (takesDownloadLinks())
 		$effect(() => {
-			document.addEventListener('click', saveThroughServer);
-			return () => document.removeEventListener('click', saveThroughServer);
+			const take = (e: MouseEvent) => saveThroughServer(e, () => (unsaved = true));
+			document.addEventListener('click', take);
+			return () => document.removeEventListener('click', take);
 		});
 	// A deploy seen: the web edition fetches the new service worker now, so it
 	// is in by the time the reader goes somewhere.
@@ -738,6 +741,14 @@
 						detail={m.web_takeover_detail()}
 						action={resend ? tryAgainCell : undefined}
 						ondismiss={() => (droppedLost = page.form)}
+					/>
+				{/if}
+				{#if unsaved}
+					<!-- A download the phone app never got: it reports what happened, so it has a ✕. -->
+					<Band
+						title={m.nav_unsaved_title()}
+						detail={m.nav_unsaved_detail()}
+						ondismiss={() => (unsaved = false)}
 					/>
 				{/if}
 				{#if rescanShown}

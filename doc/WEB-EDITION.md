@@ -1243,9 +1243,16 @@ sees the answer. `web/tests/web-edition.e2e.ts` saves the report in both browser
 Inside the phone app, THIS PHONE's page and a paired computer's alike, the
 blob goes to the app instead, whose WebView saves no download, and Android asks
 where it goes ([`ANDROID.md`](ANDROID.md), "Saving a file"). A fetch that fails
-there is logged (`console.warn`) and the page stays: the WebView would leave it
-for the raw answer, or a blank screen, and save nothing. Nothing is said on the
-page (`tests/web/download.spec.ts` holds both ways).
+there is logged (`console.warn`, with the address) and the page stays: the
+WebView would leave it for the raw answer, or a blank screen, and save nothing.
+The layout's band says it, COULD NOT FETCH THE FILE · NOTHING WAS SAVED · TRY
+AGAIN, with a ✕, since it reports what happened ([`BANDS.md`](BANDS.md)):
+`saveThroughServer` calls back to the layout, as `download.ts` draws nothing. It
+is drawn on THIS PHONE's page and on a paired computer's, so its words name
+neither. A tab's failure says nothing of its own: the address it opens is the
+answer. `tests/web/download.spec.ts` holds both ways, and the door case in
+`tests/library-save-flow.e2e.ts` holds the band with SAVE A REPORT's fetch
+aborted.
 
 SAVE THIS LIBRARY ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) is a POST the page makes
 itself, so nothing is taken over: it gathers the answer and saves it with the same

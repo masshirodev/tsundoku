@@ -1326,9 +1326,10 @@ edition's way out") goes through `LibrarySave.kt`, because the app's WebView has
 no download listener: a blob's link does nothing there, without a word. So does
 every other file a page saves (`saveBlob`: SAVE A REPORT, HIGHLIGHTS' `.MD`, SAVE
 CLIP's MP4, any `download` link), on THIS PHONE and on a paired computer's page. A `download` link
-whose fetch fails stays on the page, the failure logged, where a tab would open the
-address as a page: the WebView would leave the page for the bare answer and save
-nothing ([`WEB-EDITION.md`](WEB-EDITION.md), "Saving a file"). Six calls,
+whose fetch fails stays on the page, the failure logged and said in the layout's band
+(COULD NOT FETCH THE FILE), where a tab would open the address as a page: the WebView
+would leave the page for the bare answer and save nothing ([`WEB-EDITION.md`](WEB-EDITION.md),
+"Saving a file"). Six calls,
 answered on one thread of their own in the order they come, by one saver, one
 save at a time. **Who may call them**: LOCAL's page, on `tsundokuNative`
 (its listener's origin rule is LOCAL's alone), and a paired computer's page, on
