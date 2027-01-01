@@ -817,6 +817,32 @@ test.describe('a catalogue that answers', () => {
 		await expect(page.locator('.cand[aria-pressed="true"]')).toHaveCount(0);
 	});
 
+	test('a SEARCH AGAIN that finds: UNDO puts the search and its candidates back as they were', async ({
+		page
+	}) => {
+		// Where the case before left it: the “Ranma ½” search, two candidates.
+		await page.goto(`${BASE}/links?series=${ids.ranma}`);
+		await expect(page.locator('.searched')).toContainText('“Ranma ½”');
+		await expect(page.locator('.cand')).toHaveCount(2);
+		// AniList answers here, so the search finds at once; its UNDO posts the
+		// search's claim back (`searchedAt`), which a page that dropped it
+		// would have refused.
+		await page.getByRole('button', { name: 'SEARCH AGAIN' }).click();
+		await page.getByLabel('Title to search on AniList').fill('Ranma ½ (2024)');
+		await page.getByRole('button', { name: 'SEARCH', exact: true }).click();
+		await expect(page.locator('.searched')).toContainText('“Ranma ½ (2024)” JUST NOW · 1 FOUND');
+		await expect(page.locator('.cand')).toHaveCount(1);
+		const done = page.locator('.band', { has: page.getByRole('button', { name: 'UNDO' }) });
+		await expect(done.locator('.line').first()).toContainText('“Ranma ½ (2024)”');
+		await done.getByRole('button', { name: 'UNDO' }).click();
+		await expect(page.locator('.searched')).toContainText('“Ranma ½”');
+		await expect(page.locator('.cand')).toHaveCount(2);
+		// The server's, not only the page's: a reload reads the search put back.
+		await page.reload();
+		await expect(page.locator('.searched')).toContainText('“Ranma ½”');
+		await expect(page.locator('.cand')).toHaveCount(2);
+	});
+
 	test('one equal title is shown, links nothing until LINK, and UNDO takes it back', async ({
 		page
 	}) => {

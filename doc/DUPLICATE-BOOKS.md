@@ -280,9 +280,11 @@ its decision is gone (another tab's UNDO, a refusal that dropped it), and the
 next decision writes the same pair with a new `at`: an UNDO naming the first
 is refused with a 409, `LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE`, the
 newer decision stays waiting, and the band keeps its UNDO, as the links
-review's does. A post with no `at` at all takes whatever decision of the pair
-waits, as before claims (an older page's, a script's). Two decisions of one
-pair in the same millisecond are one to it.
+review's does. A post with no `at`, or with one that is not a whole number
+(an older page's, a script's), names no decision, and is refused the same way
+whenever a decision of the pair is on record, so it can never take back a
+newer one; with none on record it answers that nothing was undone, as UNDO
+twice does. Two decisions of one pair in the same millisecond are one to it.
 
 UNDO after the decision was carried out says so (`THE DECISION WAS ALREADY
 CARRIED OUT · NOTHING CHANGED`) and takes nothing back; OPEN → after a fold

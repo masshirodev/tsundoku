@@ -54,9 +54,11 @@ export const GET: RequestHandler = ({ cookies }) => json(moveNow(isRevealed(cook
  *
  * A decision's and a batch's answers carry `at`, the moment they were recorded,
  * and their UNDO posts it back (doc/UNDO.md): one decided again since is
- * refused with a 409, `LINKED OR DECIDED AGAIN SINCE`, and stays. An `undoMany`
- * with no `at` is refused the same way. An `undo` with no `at` at all takes
- * whatever decision of the pair waits, as before claims (doc/DUPLICATE-BOOKS.md).
+ * refused with a 409, `LINKED OR DECIDED AGAIN SINCE`, and stays. An `undo` or
+ * an `undoMany` with no `at`, or one that is not a whole number, names no
+ * act, so it is refused the same way whenever a decision of the pair (of the
+ * batch) is on record; with none, it answers `{ undone: false }`, as UNDO
+ * twice does (doc/DUPLICATE-BOOKS.md).
  */
 export const POST: RequestHandler = async ({ request, cookies }) => {
 	const b = (await request.json().catch(() => null)) as {
@@ -90,7 +92,7 @@ export const POST: RequestHandler = async ({ request, cookies }) => {
 	}
 	if (b?.undo) {
 		const pair = b.undo;
-		return claimed(() => undoDecision(pair, 'at' in b ? momentOf(b.at) : undefined));
+		return claimed(() => undoDecision(pair, momentOf(b.at)));
 	}
 	if (!b?.pair || !b.decision || !DECISIONS.includes(b.decision)) error(400, 'pair and decision');
 	let answer: Decided;

@@ -321,6 +321,70 @@ describe('the press as a whole', () => {
 		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(a.seriesId)).toBeDefined();
 	});
 
+	it('a press series ADDed again since is not shelved by the press’s chip, nor counted touched', async () => {
+		const { undoAdd } = await import('$lib/server/downloads');
+		const preview = result(OPEN, '/w/chip-again');
+		const a = await press.pressOne(preview, 'none', false);
+		if (a.status !== 'added') throw new Error('not added');
+		// Another tab's UNDO, then its ADD from the same preview: the same id
+		// and key, another ADD, nothing of it downloaded or read.
+		expect(await undoAdd(a.seriesId, a.claim)).toBe(true);
+		await new Promise((r) => setTimeout(r, 5));
+		const b = await press.pressOne(preview, 'none', false);
+		if (b.status !== 'added') throw new Error('not added');
+		expect(b.seriesId).toBe(a.seriesId);
+		expect(b.claim).not.toBe(a.claim);
+		const shelf = createCollection('Again Since');
+		const rows = () =>
+			db
+				.prepare(`SELECT series_id FROM collection_series WHERE collection_id = ?`)
+				.pluck()
+				.all(shelf);
+		const mine = [{ series: a.seriesId, preview, claim: a.claim }];
+		expect(await press.shelvePress(mine, shelf, true)).toEqual({ shelved: 0 });
+		expect(rows()).toEqual([]);
+		// With no claim at all, no ADD of the press's either.
+		expect(await press.shelvePress([{ series: a.seriesId, preview }], shelf, true)).toEqual({
+			shelved: 0
+		});
+		expect(rows()).toEqual([]);
+		expect(await press.touchedOf(mine)).toEqual([]);
+		// The newer ADD's own press shelves it.
+		const theirs = [{ series: b.seriesId, preview, claim: b.claim }];
+		expect(await press.shelvePress(theirs, shelf, true)).toEqual({ shelved: 1 });
+		expect(rows()).toEqual([b.seriesId]);
+		expect(await press.undoPress(theirs)).toMatchObject({ out: 1 });
+	});
+
+	it('a press series a chapter landed in since is still shelved by the press’s chip, and counted touched', async () => {
+		const preview = result(OPEN, '/w/chip-landed');
+		const a = await press.pressOne(preview, 'none', false);
+		if (a.status !== 'added') throw new Error('not added');
+		// A download's attach, as import/write.ts writes it: the claim moves.
+		const landed = Date.now() + 60_000;
+		const one = `(SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1)`;
+		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE id = ${one}`).run(
+			a.seriesId
+		);
+		db.prepare(`UPDATE entries SET arrived_at = ? WHERE id = ${one}`).run(landed, a.seriesId);
+		db.prepare(
+			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+		).run({ now: landed, series: a.seriesId });
+		const { addClaimOf } = await import('$lib/server/engine/backend');
+		expect(addClaimOf(a.seriesId)).not.toBe(a.claim);
+		const mine = [{ series: a.seriesId, preview, claim: a.claim }];
+		const shelf = createCollection('Landed Since');
+		expect(await press.shelvePress(mine, shelf, true)).toEqual({ shelved: 1 });
+		expect(
+			db
+				.prepare(`SELECT series_id FROM collection_series WHERE collection_id = ?`)
+				.pluck()
+				.all(shelf)
+		).toEqual([a.seriesId]);
+		expect(await press.touchedOf(mine)).toEqual([a.seriesId]);
+	});
+
 	it('reads a body, junk dropped and capped', () => {
 		const p = result(OPEN, '/w/1');
 		expect(

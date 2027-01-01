@@ -16,6 +16,7 @@ import { EngineError } from './engine/client.ts';
 import { addWatchingHidden, addedHere, sourceFlags } from './engine/source-flags.ts';
 import { collectionExists, setInCollection } from './library.ts';
 import { NovelAddError, NovelSourceError } from './novels/source.ts';
+import { SeasonUndoRefused } from './season-links.ts';
 import { seriesPage } from './series.ts';
 import type { FailReason, PressAnswer, UndoAnswer, Which } from '../library/browse-press.ts';
 
@@ -151,6 +152,10 @@ async function stillOurs(items: readonly PressSeries[]) {
 /**
  * Which of a press's series have something downloaded or read now: UNDO
  * leaves those (Results E, before), so the band says so before it is pressed.
+ * It asks no claim: it lists only touched series, and a landing moves the
+ * claim just as an ADD since does, so for a touched series the two look the
+ * same. `undoPress` counts such a series as staying too, so the band before
+ * UNDO and UNDO's answer agree.
  */
 export async function touchedOf(items: readonly PressSeries[]): Promise<number[]> {
 	return (await stillOurs(items)).out.filter((s) => s.touched).map((s) => s.series);
@@ -174,22 +179,23 @@ export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnsw
 	const queuedOf = getDb().prepare(`SELECT COUNT(*) AS n FROM download_queue WHERE series_id = ?`);
 	const answer: UndoAnswer = { out: 0, stayed: 0, gone, queuedOut: 0 };
 	for (const s of ours) {
-		// Touched, then the claim (`addUndoStanding`), read here and not from
-		// `stillOurs`' earlier answer: the reads and `undoAdd`'s removal are one
-		// synchronous run, no await between them, and `undoAdd` reaches the
-		// engine's DELETE before its own first await, so nothing lands between.
-		// A landed chapter moves the claim: touched first counts it as staying.
-		const standing = addUndoStanding(s.series, s.claim);
-		if (standing === 'touched') {
-			answer.stayed++;
-			continue;
-		}
-		if (standing === 'relinked') {
+		// Read before the removal: the queue's rows go with the series.
+		const queued = (queuedOf.get(s.series) as { n: number }).n;
+		// The engine asks touched, then the claim, in the read that takes the
+		// series out, not from `stillOurs`' earlier answer: false is downloaded
+		// or read (staying), a refusal the claim's (not the press's: gone). A
+		// landed chapter moves the claim, so touched first counts it as staying.
+		// An item with no claim is a claim of none (null), never `undefined`,
+		// which would ask nothing and take it out by id and key alone.
+		let undone: boolean;
+		try {
+			undone = await undoAdd(s.series, s.claim ?? null);
+		} catch (e) {
+			if (!(e instanceof SeasonUndoRefused)) throw e;
 			answer.gone++;
 			continue;
 		}
-		const queued = (queuedOf.get(s.series) as { n: number }).n;
-		if (await undoAdd(s.series)) {
+		if (undone) {
 			answer.out++;
 			answer.queuedOut += queued;
 		} else answer.stayed++;
@@ -200,7 +206,12 @@ export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnsw
 /**
  * PUT ON A SHELF for a press (the ADD band's chips, for many): one
  * chip's tap, on or off, for every series of the press still its own. The
- * SHELVES sheet's own write.
+ * SHELVES sheet's own write. Its own means its id and key (`stillOurs`), and
+ * its ADD as UNDO asks it (`addUndoStanding`): a series taken out and ADDed
+ * again since, with nothing downloaded or read, is another ADD's, and skipped,
+ * as UNDO counts it gone. One a chapter landed in is still the press's (the
+ * landing moved the claim), as UNDO counts it staying. `shelved` counts the
+ * series written.
  */
 export async function shelvePress(
 	items: readonly PressSeries[],
@@ -210,12 +221,14 @@ export async function shelvePress(
 	if (!Number.isInteger(collection) || !collectionExists(collection))
 		return { status: 400, message: 'no such shelf' };
 	const { out } = await stillOurs(items);
+	// No await between the claim's read and the write, so nothing lands between.
+	const ours = out.filter((s) => addUndoStanding(s.series, s.claim ?? null) !== 'relinked');
 	setInCollection(
-		out.map((s) => s.series),
+		ours.map((s) => s.series),
 		collection,
 		on
 	);
-	return { shelved: out.length };
+	return { shelved: ours.length };
 }
 
 /** A press's series from a request's body, at most `PRESS_MAX`, junk dropped. */

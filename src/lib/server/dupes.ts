@@ -609,17 +609,18 @@ export async function deleteForCopy(
  * decision is gone (another tab's UNDO, a refusal that dropped it), and the
  * next decision writes the same key with a new `at`: that one is refused
  * (`SeasonUndoRefused`, `RELINKED`) and stays. A decision of its own carried
- * out, or nothing there (UNDO twice), is nothing to take back (false). `at`
- * absent takes whatever decision waits, as before claims: a post that names
- * no decision at all (see the route).
+ * out, or nothing there (UNDO twice), is nothing to take back (false). A null
+ * `at` (a post that names no decision: none, or not a whole number) names none
+ * of them, so it is refused whenever a decision of the pair is on record.
+ * `at` is required: no caller takes whatever waits, as UNDO did before claims.
  */
-export function undoDecision(key: string, at?: number | null): boolean {
+export function undoDecision(key: string, at: number | null): boolean {
 	const db = getDb();
 	return db.transaction((): boolean => {
 		const row = db.prepare(`SELECT at, applied_at FROM dupe_decisions WHERE pair = ?`).get(key) as
 			{ at: number; applied_at: number | null } | undefined;
 		if (!row) return false;
-		if (at !== undefined && row.at !== at) throw new SeasonUndoRefused(RELINKED);
+		if (row.at !== at) throw new SeasonUndoRefused(RELINKED);
 		if (carrying.has(key) || row.applied_at !== null) return false;
 		return (
 			db

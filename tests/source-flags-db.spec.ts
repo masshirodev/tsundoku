@@ -759,6 +759,7 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 					touched: false,
 					claim,
 					relinked: false,
+					relinkedWords: null,
 					sourceHidden: true,
 					sourceName: null
 				});
@@ -854,6 +855,130 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 			}
 		});
 
+		describe('its shelf chips, asked as UNDO asks', () => {
+			const createCollection = async (name: string) =>
+				(await import('$lib/server/library')).createCollection(name);
+			const shelvesOf = (series: number) =>
+				db
+					.prepare(
+						`SELECT collection_id FROM collection_series WHERE series_id = ? ORDER BY collection_id`
+					)
+					.pluck()
+					.all(series) as number[];
+			const shelfCount = () =>
+				(db.prepare(`SELECT COUNT(*) AS n FROM collections`).get() as { n: number }).n;
+			const chip = (series: number, preview: string, collection: number, claim: string) => {
+				const f = new FormData();
+				f.set('series', String(series));
+				f.set('preview', preview);
+				f.set('collection', String(collection));
+				f.set('on', '1');
+				f.set('claim', claim);
+				return f;
+			};
+			const named = (name: string, band: string) => {
+				const f = new FormData();
+				f.set('name', name);
+				f.set('band', band);
+				return f;
+			};
+			// BROWSE's + NEW SHELF, posted from the band's own page.
+			const here = new URL('http://x/browse?/newShelf');
+
+			it('a band whose ADD was taken out and ADDed again since: the chip and + NEW SHELF are refused, nothing is shelved or made, and the band says so before UNDO', async () => {
+				try {
+					install();
+					const first = record('/manga/chip-again');
+					const a = await addOutsideReveal('/manga/chip-again');
+					const at = new URL(a.to, 'http://x');
+					expect(at.pathname).toBe('/browse');
+					const claim = at.searchParams.get('claim')!;
+					// Another tab's UNDO, then its ADD from the same preview: the
+					// same key, another ADD (its own `arrived_at`), nothing of it
+					// downloaded or read.
+					expect(engine.undoAdd(first, claim)).toBe(true);
+					record('/manga/chip-again');
+					const again = (await flags.addWatchingHidden(a.key, () => addToLibrary(a.id, NOW + 5)))
+						.seriesId;
+					expect(again).toBe(first);
+					expect(engine.addClaimOf(again)).not.toBe(claim);
+					const { addedBand, shelveAdded, newShelfAdded } = await added();
+					const shelf = await createCollection('Chip Again');
+					const before = shelfCount();
+					expect(await shelveAdded(chip(again, a.id, shelf, claim), null)).toEqual({
+						status: 409,
+						message: RELINKED
+					});
+					// A post with no claim field at all is a claim of none.
+					const none = chip(again, a.id, shelf, '');
+					none.delete('claim');
+					expect(await shelveAdded(none, null)).toEqual({ status: 409, message: RELINKED });
+					expect(shelvesOf(again)).toEqual([]);
+					expect(await newShelfAdded(named('Made Anyway', a.to), null, here, null)).toEqual({
+						status: 409,
+						message: RELINKED
+					});
+					expect(shelfCount()).toBe(before);
+					expect(shelvesOf(again)).toEqual([]);
+					// The band reads the same refusal, with the server's words.
+					expect(await addedBand(at.searchParams, null, false)).toMatchObject({
+						touched: false,
+						relinked: true,
+						relinkedWords: RELINKED
+					});
+					// The newer ADD's own band shelves it.
+					const theirs = engine.addClaimOf(again)!;
+					expect(await shelveAdded(chip(again, a.id, shelf, theirs), null)).toEqual({
+						collection: shelf,
+						on: true
+					});
+					expect(shelvesOf(again)).toEqual([shelf]);
+				} finally {
+					cleanUp();
+				}
+			});
+
+			it('a band a chapter landed in since: the chip and + NEW SHELF still shelve it, and the band says downloaded, not ADDed again since', async () => {
+				try {
+					install();
+					const first = record('/manga/chip-landed');
+					const a = await addOutsideReveal('/manga/chip-landed');
+					const at = new URL(a.to, 'http://x');
+					const claim = at.searchParams.get('claim')!;
+					// A download's attach, as import/write.ts writes it: the claim moves.
+					const landed = NOW + 60_000;
+					const one = `(SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1)`;
+					db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE id = ${one}`).run(
+						first
+					);
+					db.prepare(`UPDATE entries SET arrived_at = ? WHERE id = ${one}`).run(landed, first);
+					db.prepare(
+						`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+							SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+					).run({ now: landed, series: first });
+					expect(engine.addClaimOf(first)).not.toBe(claim);
+					const { addedBand, shelveAdded, newShelfAdded } = await added();
+					const shelf = await createCollection('Chip Landed');
+					expect(await shelveAdded(chip(first, a.id, shelf, claim), null)).toEqual({
+						collection: shelf,
+						on: true
+					});
+					const made = await newShelfAdded(named('Landed New', a.to), null, here, null);
+					expect(made).toMatchObject({ to: expect.stringMatching(/^\/browse\?/) });
+					const madeId = 'collection' in made ? made.collection : 0;
+					expect(shelvesOf(first)).toEqual([shelf, madeId].sort((x, y) => x - y));
+					// Touched wins, as UNDO asks it first: no claim's words.
+					expect(await addedBand(at.searchParams, null, false)).toMatchObject({
+						touched: true,
+						relinked: false,
+						relinkedWords: null
+					});
+				} finally {
+					cleanUp();
+				}
+			});
+		});
+
 		it('still lands on the source’s page while the source stays found, and UNDO lands on BROWSE once it is not', async () => {
 			try {
 				install();
@@ -890,13 +1015,18 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				// Hide one shown series: 3 of 4 hidden, so the next UNDO lands on BROWSE.
 				db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(shown[0]);
 				forgetSourceUse();
-				// A post with no claim field at all (a page from before claims) is
-				// taken by the id and key alone, as it was; the band's own form
-				// always posts the field.
+				// A post with no claim field at all (a page from before claims, a
+				// script) names no ADD, so it is refused like an empty claim, and
+				// the series stays: the id and key alone would take back a newer
+				// ADD of the same preview. The band's own form always posts it.
 				const g = new FormData();
 				g.set('series', String(second));
 				g.set('preview', b.id);
 				expect(browse.browseSource(LONE, false)).toBeNull();
+				expect(await undoAdded(g, LONE, false)).toEqual({ status: 409, message: RELINKED });
+				expect(flags.addedHere(second, b.key)).not.toBeNull();
+				// Its band's own claim takes it out, and lands on BROWSE.
+				g.set('claim', new URL(b.to, 'http://x').searchParams.get('claim') ?? '');
 				expect(await undoAdded(g, LONE, false)).toEqual({ to: '/browse' });
 				expect(flags.addedHere(second, b.key)).toBeNull();
 			} finally {
@@ -1166,6 +1296,7 @@ describe('a refused UNDO’s landing and words', () => {
 		touched,
 		claim: null,
 		relinked,
+		relinkedWords: relinked ? RELINKED : null,
 		sourceHidden: false,
 		sourceName: null
 	});

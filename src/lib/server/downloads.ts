@@ -276,8 +276,18 @@ export const addToLibrary = (id: string): Promise<number> =>
 				? anime.addAnime(id)
 				: engine.addToLibrary(id)
 	);
-export const undoAdd = async (seriesId: number) => {
-	const undone = engine.undoAdd(seriesId);
+/**
+ * UNDO of an ADD (doc/UNDO.md). `claim` is its band's (`addClaimOf`), handed to
+ * the engine's `undoAdd`, which asks touched, then the claim, in the same
+ * synchronous read that takes the series out: false for a series something of
+ * which is downloaded or read, and `SeasonUndoRefused` (`RELINKED`) for one
+ * whose claim names no ADD of it now, which rejects here with nothing taken
+ * out. So an await added here, before the call or after it, opens no window
+ * between the check and the removal. `undefined` asks no claim (an UNDO that
+ * is not a band's); null and '' are claims of none, and refused.
+ */
+export const undoAdd = async (seriesId: number, claim?: string | null) => {
+	const undone = engine.undoAdd(seriesId, claim);
 	// What ADD AND DOWNLOAD queued went with it: the app hears now, not at its next round.
 	void syncPhone();
 	return undone;

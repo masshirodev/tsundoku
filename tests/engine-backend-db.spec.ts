@@ -360,7 +360,13 @@ describe('UNDO takes out only the ADD its band names', () => {
 		expect(() => engine.undoAdd(again, claim)).toThrow(RELINKED);
 		expect(() => engine.undoAdd(again, null)).toThrow(RELINKED);
 		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(again)).toBeDefined();
-		expect(engine.undoAdd(again, engine.addClaimOf(again))).toBe(true);
+		// So does downloads' UNDO, which every caller goes through: it hands the
+		// claim to the engine, so the check and the removal are one read there,
+		// whatever downloads awaits around it. A claim of none ('' or null) too.
+		for (const stale of [claim, null, ''])
+			await expect(downloads.undoAdd(again, stale)).rejects.toThrow(RELINKED);
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(again)).toBeDefined();
+		expect(await downloads.undoAdd(again, engine.addClaimOf(again))).toBe(true);
 		expect(engine.addClaimOf(again)).toBeNull();
 	});
 
@@ -404,7 +410,10 @@ describe('UNDO takes out only the ADD its band names', () => {
 			arrived_at: landedAt
 		});
 		expect(engine.addClaimOf(id)).not.toBe(claim);
-		// Touched is asked first: the series stays, as downloaded, with no throw.
+		// Touched is asked first: the series stays, as downloaded, with no throw,
+		// through downloads' UNDO and in the engine, given the claim from before
+		// the landing.
+		expect(await downloads.undoAdd(id, claim)).toBe(false);
 		expect(engine.undoAdd(id, claim)).toBe(false);
 		expect(engine.addClaimOf(id)).not.toBeNull();
 		// Out again, so the cases after start without it: the file gone, and

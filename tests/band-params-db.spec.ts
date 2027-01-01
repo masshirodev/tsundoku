@@ -32,7 +32,10 @@ const stand = vi.hoisted(() => ({
 	configured: null as boolean | null,
 	/** Whether the ADD hid its series (`addWatchingHidden`'s `hidByThisAdd`). */
 	hid: true,
-	/** What UNDO finds of the ADD it would take back (`addUndoStanding`). */
+	/**
+	 * What UNDO finds of the ADD it would take back, as downloads' `undoAdd`
+	 * answers it: false when touched, `SeasonUndoRefused` when relinked.
+	 */
 	standing: 'touched' as 'touched' | 'relinked' | 'ok'
 }));
 
@@ -101,8 +104,7 @@ vi.mock('../src/routes/series/[id]/move/access.server', async (real) => ({
 }));
 vi.mock('$lib/server/engine/backend', async (real) => ({
 	...(await real<typeof import('$lib/server/engine/backend')>()),
-	addClaimOf: () => stand.claim,
-	addUndoStanding: () => stand.standing
+	addClaimOf: () => stand.claim
 }));
 vi.mock('$lib/server/engine/browse', async (real) => ({
 	...(await real<typeof import('$lib/server/engine/browse')>()),
@@ -114,7 +116,15 @@ vi.mock('$lib/server/downloads', async (real) => {
 		...downloads,
 		configured: () => stand.configured ?? downloads.configured(),
 		mangaKey: async (id: string) => `key-of-${id}`,
-		queueSeries: async () => ({ queued: 2, missing: 0, already: 0 })
+		queueSeries: async () => ({ queued: 2, missing: 0, already: 0 }),
+		// Where the engine asks touched, then the claim, in the read that removes
+		// the series. The class is the real module's, imported here because a
+		// factory runs before the spec's own imports.
+		undoAdd: async () => {
+			const { RELINKED, SeasonUndoRefused } = await import('$lib/server/season-links');
+			if (stand.standing === 'relinked') throw new SeasonUndoRefused(RELINKED);
+			return stand.standing === 'ok';
+		}
 	};
 });
 vi.mock('$lib/server/engine/run', async (real) => ({

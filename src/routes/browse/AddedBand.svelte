@@ -149,7 +149,11 @@
 		};
 	};
 
-	const refused = $derived(refusal ?? (band.touched ? m.browse_undo_refused() : ''));
+	// Both of UNDO's refusals are drawn before it is pressed: touched first, as
+	// UNDO asks it, then the claim's, in the server's words.
+	const refused = $derived(
+		refusal ?? (band.touched ? m.browse_undo_refused() : (band.relinkedWords ?? ''))
+	);
 	const tail = $derived(
 		refused
 			? ` · ${m.browse_no_undo({ why: upper(refused) })}`
@@ -216,6 +220,8 @@
 				<input type="hidden" name="preview" value={band.preview} />
 				<input type="hidden" name="collection" value={c.id} />
 				<input type="hidden" name="on" value={on.has(c.id) ? '0' : '1'} />
+				<!-- The ADD's claim: a chip shelves only this ADD's series, as UNDO takes out only it. -->
+				<input type="hidden" name="claim" value={band.claim ?? ''} />
 				<button type="submit" class="chip" class:on={on.has(c.id)} aria-pressed={on.has(c.id)}
 					>{on.has(c.id) ? '✓ ' : ''}{c.name.toUpperCase()}</button
 				>

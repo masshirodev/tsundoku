@@ -198,6 +198,17 @@ test('ADDED HIDDEN: + ADD TO LIBRARY from it adds the series hidden, and says so
 	// The band is its URL: a reload says the same.
 	await page.reload();
 	await expect(band.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	// A band whose claim names no ADD of the series now (an older ADD's, as
+	// another tab's UNDO and ADD leave it) says UNDO's refusal before it is
+	// pressed, and offers no UNDO; its own claim offers UNDO again.
+	const stale = new URL(bandUrl);
+	stale.searchParams.set('claim', '1.1');
+	await page.goto(stale.href);
+	await expect(band).toContainText('NO UNDO: LINKED OR DECIDED AGAIN SINCE');
+	await expect(band.getByRole('button', { name: 'UNDO' })).toHaveCount(0);
+	await page.goto(bandUrl);
+	await expect(band.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	await expect(band).not.toContainText('NO UNDO');
 	// Inside reveal the source is here, so the band names it and has no tail to
 	// point at something hidden from this viewer.
 	await reveal(context, true);
@@ -382,7 +393,8 @@ test('ADDED HIDDEN: the first ADD from a source with nothing else here leaves it
 			expect((await page.goto(url(`/browse/${COLD.id}`)))?.status()).toBe(404);
 			const fromSourcePage = await post(`/browse/${COLD.id}?/undoAdd`, {
 				series: again.get('series')!,
-				preview: again.get('preview')!
+				preview: again.get('preview')!,
+				claim: again.get('claim')!
 			});
 			expect(fromSourcePage.status()).toBe(303);
 			expect(fromSourcePage.headers().location).toBe(`/downloads/source/${coldPreviewId}`);
@@ -395,7 +407,11 @@ test('ADDED HIDDEN: the first ADD from a source with nothing else here leaves it
 			// inside reveal, where its settings page is found whatever is hidden.
 			for (const p of landed)
 				await page.request.post(url('/browse?/undoAdd'), {
-					form: { series: p.get('series')!, preview: p.get('preview')! },
+					form: {
+						series: p.get('series')!,
+						preview: p.get('preview')!,
+						claim: p.get('claim') ?? ''
+					},
 					headers: { origin: world.base }
 				});
 			await reveal(context, true);
@@ -653,7 +669,11 @@ test.describe('without script', () => {
 				if (entry && !undone) await mark(series, entry, false);
 				for (const p of added)
 					await page.request.post(url('/browse?/undoAdd'), {
-						form: { series: p.get('series')!, preview: p.get('preview')! },
+						form: {
+							series: p.get('series')!,
+							preview: p.get('preview')!,
+							claim: p.get('claim') ?? ''
+						},
 						headers: { origin: world.base }
 					});
 				await page.request.post(url(`/browse/${SOURCE.id}/settings?/flag`), {
@@ -684,6 +704,7 @@ test.describe('without script', () => {
 		let series = 0;
 		let entry = 0;
 		let preview = '';
+		let claim = '';
 		// Declared here, not in the try: a step that throws before its own close
 		// would leave the context open for the rest of the file.
 		let setup: BrowserContext | undefined;
@@ -716,6 +737,7 @@ test.describe('without script', () => {
 				expect(at.searchParams.get('from')).toBe(origin);
 				series = Number(at.searchParams.get('series'));
 				preview = at.searchParams.get('preview') ?? '';
+				claim = at.searchParams.get('claim') ?? '';
 				expect(series).toBeGreaterThan(0);
 				expect(preview).not.toBe('');
 
@@ -777,7 +799,7 @@ test.describe('without script', () => {
 				if (entry) await mark(series, entry, false);
 				if (series && preview)
 					await page.request.post(url('/browse?/undoAdd'), {
-						form: { series: String(series), preview },
+						form: { series: String(series), preview, claim },
 						headers: { origin: world.base }
 					});
 				await page.request.post(url(`/browse/${SOURCE.id}/settings?/flag`), {

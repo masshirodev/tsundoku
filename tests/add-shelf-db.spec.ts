@@ -13,6 +13,7 @@ const { addToLibrary, sourceMangaId, undoAdd } = await import('$lib/server/engin
 const { createCollection, listShelves, seriesDetail, setInCollection } =
 	await import('$lib/server/library');
 const { keyOf } = await import('$lib/library/downloads');
+const { RELINKED } = await import('$lib/server/season-links');
 const {
 	addedBand,
 	addedLanding,
@@ -102,14 +103,28 @@ async function addHidden(path: string) {
 	const to = new URL(addedLanding(r, id, `/browse/${SRC}`, false, { added: id }), 'http://x');
 	return { id, key, seriesId: r.seriesId, to };
 }
-const chip = (seriesId: number, preview: string, collection: number, on: boolean) => {
+/**
+ * A chip's post, as AddedBand's form makes it: the band's claim (its URL's
+ * `claim`) included. Null leaves the field out, as a page from before the
+ * field would.
+ */
+const chip = (
+	seriesId: number,
+	preview: string,
+	collection: number,
+	on: boolean,
+	claim: string | null
+) => {
 	const f = new FormData();
 	f.set('series', String(seriesId));
 	f.set('preview', preview);
 	f.set('collection', String(collection));
 	f.set('on', on ? '1' : '0');
+	if (claim !== null) f.set('claim', claim);
 	return f;
 };
+/** The claim a band's URL carries. */
+const claimOf = (added: { to: URL }) => added.to.searchParams.get('claim');
 const shelvesOf = (seriesId: number) => seriesDetail(seriesId, true)?.collections ?? [];
 
 describe('a chip on the band', () => {
@@ -122,51 +137,60 @@ describe('a chip on the band', () => {
 		expect(bandShelves(band)).toEqual([]);
 		expect(bandShelves(null)).toEqual([]);
 
-		expect(await shelveAdded(chip(a.seriesId, a.id, later, true), SRC)).toEqual({
+		expect(await shelveAdded(chip(a.seriesId, a.id, later, true, claimOf(a)), SRC)).toEqual({
 			collection: later,
 			on: true
 		});
 		// The same tap twice is the same write: still on it once.
-		expect(await shelveAdded(chip(a.seriesId, a.id, later, true), SRC)).toEqual({
+		expect(await shelveAdded(chip(a.seriesId, a.id, later, true, claimOf(a)), SRC)).toEqual({
 			collection: later,
 			on: true
 		});
-		await shelveAdded(chip(a.seriesId, a.id, faves, true), SRC);
+		await shelveAdded(chip(a.seriesId, a.id, faves, true, claimOf(a)), SRC);
 		expect(bandShelves(band).sort()).toEqual([later, faves].sort());
 		// BROWSE's band (any source's) shelves it the same.
-		await shelveAdded(chip(a.seriesId, a.id, faves, false), null);
+		await shelveAdded(chip(a.seriesId, a.id, faves, false, claimOf(a)), null);
 		expect(bandShelves(band)).toEqual([later]);
 		// Hidden still: the chip did not show it.
 		expect(seriesDetail(a.seriesId, false)).toBeNull();
+		// A post with no claim (a page from before the field) names no ADD:
+		// refused with UNDO's words, and nothing shelved.
+		expect(await shelveAdded(chip(a.seriesId, a.id, faves, true, null), SRC)).toEqual({
+			status: 409,
+			message: RELINKED
+		});
+		expect(bandShelves(band)).toEqual([later]);
 	});
 
 	it('refuses a shelf that does not exist, and a band that is not its series’', async () => {
 		const b = await addHidden('/manga/b');
-		expect(await shelveAdded(chip(b.seriesId, b.id, 9999, true), SRC)).toEqual({
+		expect(await shelveAdded(chip(b.seriesId, b.id, 9999, true, claimOf(b)), SRC)).toEqual({
 			status: 400,
 			message: 'no such shelf'
 		});
-		const bad = chip(b.seriesId, b.id, later, true);
+		const bad = chip(b.seriesId, b.id, later, true, claimOf(b));
 		bad.set('collection', 'x');
 		expect(await shelveAdded(bad, SRC)).toMatchObject({ status: 400 });
 		// Another series' id under this preview: the band's own facts don't hold.
 		const shown = idOf(keyOf(SRC, '/manga/s1'));
-		expect(await shelveAdded(chip(shown, b.id, later, true), SRC)).toEqual({
+		expect(await shelveAdded(chip(shown, b.id, later, true, claimOf(b)), SRC)).toEqual({
 			status: 409,
 			message: SHELVE_GONE
 		});
 		expect(shelvesOf(shown)).toEqual([]);
 		// Another source page's band.
-		expect(await shelveAdded(chip(b.seriesId, b.id, later, true), '999')).toMatchObject({
-			status: 409
-		});
+		expect(await shelveAdded(chip(b.seriesId, b.id, later, true, claimOf(b)), '999')).toMatchObject(
+			{
+				status: 409
+			}
+		);
 		expect(shelvesOf(b.seriesId)).toEqual([]);
 	});
 
 	it('UNDO takes both back: the series and its shelves; a chip tapped after UNDO shelves nothing', async () => {
 		const c = await addHidden('/manga/c');
-		await shelveAdded(chip(c.seriesId, c.id, later, true), SRC);
-		await shelveAdded(chip(c.seriesId, c.id, faves, true), SRC);
+		await shelveAdded(chip(c.seriesId, c.id, later, true, claimOf(c)), SRC);
+		await shelveAdded(chip(c.seriesId, c.id, faves, true, claimOf(c)), SRC);
 		expect(shelvesOf(c.seriesId).length).toBe(2);
 		expect(await undoAdd(c.seriesId)).toBe(true);
 		// The series row is gone, and its shelf rows with it (ON DELETE CASCADE).
@@ -174,7 +198,7 @@ describe('a chip on the band', () => {
 			.prepare(`SELECT COUNT(*) AS n FROM collection_series WHERE series_id = ?`)
 			.get(c.seriesId) as { n: number };
 		expect(rows.n).toBe(0);
-		expect(await shelveAdded(chip(c.seriesId, c.id, later, true), SRC)).toEqual({
+		expect(await shelveAdded(chip(c.seriesId, c.id, later, true, claimOf(c)), SRC)).toEqual({
 			status: 409,
 			message: SHELVE_GONE
 		});
@@ -319,7 +343,7 @@ describe('the band’s own shelves', () => {
 		// Before the tap: the empty shelf is the reader's own, and named.
 		expect(ids(bandShelfList(band, false))).toEqual([shown, empty]);
 
-		await shelveAdded(chip(g.seriesId, g.id, empty, true), SRC);
+		await shelveAdded(chip(g.seriesId, g.id, empty, true, claimOf(g)), SRC);
 		// The rule itself is unchanged: with only a hidden series on it, the library names it nowhere.
 		expect(keys(listShelves({ reveal: false, withNew: false }))).toEqual([`c:${shown}`]);
 		// The band still names it, at the same place, with its visible count (0).
@@ -340,7 +364,7 @@ describe('the band’s own shelves', () => {
 		expect(at.every((i) => i >= 0)).toBe(true);
 		expect(at).toEqual([...at].sort((a, b) => a - b));
 		// Taken off again, the shelf is empty and named by the rule itself.
-		await shelveAdded(chip(g.seriesId, g.id, empty, false), SRC);
+		await shelveAdded(chip(g.seriesId, g.id, empty, false, claimOf(g)), SRC);
 		expect(ids(bandShelfList(band, false))).toEqual([shown, empty]);
 		expect(keys(listShelves({ reveal: false, withNew: false }))).toEqual([
 			`c:${shown}`,
@@ -352,8 +376,8 @@ describe('the band’s own shelves', () => {
 		const i = await addHidden('/manga/i');
 		const band = await addedBand(i.to.searchParams, SRC, false);
 		// A chip tapped inside reveal, or a post naming any shelf's id: the write is taken.
-		await shelveAdded(chip(i.seriesId, i.id, others, true), SRC);
-		await shelveAdded(chip(i.seriesId, i.id, empty, true), SRC);
+		await shelveAdded(chip(i.seriesId, i.id, others, true, claimOf(i)), SRC);
+		await shelveAdded(chip(i.seriesId, i.id, empty, true, claimOf(i)), SRC);
 		expect(shelvesOf(i.seriesId).sort()).toEqual([empty, others].sort());
 		// Outside reveal the shelf other hidden series are on keeps its name theirs;
 		// the one only the band's series is on is still kept.
@@ -369,7 +393,7 @@ describe('the band’s own shelves', () => {
 	it('is the library’s own list with reveal on, and nothing with no band', async () => {
 		const h = await addHidden('/manga/h');
 		const band = await addedBand(h.to.searchParams, SRC, true);
-		await shelveAdded(chip(h.seriesId, h.id, empty, true), SRC);
+		await shelveAdded(chip(h.seriesId, h.id, empty, true, claimOf(h)), SRC);
 		expect(ids(bandShelfList(band, true))).toEqual([shown, empty, others]);
 		expect(bandShelfList(band, true)).toEqual(
 			listShelves({ reveal: true, withNew: false }).filter((s) => s.kind === 'collection')
