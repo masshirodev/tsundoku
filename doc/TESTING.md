@@ -510,7 +510,13 @@ few milliseconds (the matrix now climbs twice and takes about 0.3 s). A copy
 keeps what the file stores and nothing set on the connection, so say each
 pragma the case relies on again, and keep one case that runs a cell on a copy
 and on a climbed world and finds them equal: a matrix that compares two copies
-with each other cannot see what both lost.
+with each other cannot see what both lost. Nor can it see that both copies hold
+the same rule, so the matrix first reads each copy's trigger texts and asserts
+the shipped copy holds the old text and the built one none of it. Give each
+path the matrix means to cover a row it can reach: its Works have two members
+each, so `series_deleted_frees_cover`'s `works` and `works_ended` branches are
+each seen on a direct delete and on a root's cascade, and a read between the
+two deletes shows the first one's marks.
 
 **A spec's reset clears what its own deletes fill.** A trigger can write a
 row when a seed deletes another (`work_ended_kept` keeps an ended Work in
@@ -652,8 +658,10 @@ and copies"). Measured on 2026-12-28: 231 / 236 / 313 ms alone (min / median
 / max of five runs at `--maxWorkers=2`, load 2), 270 and 245 ms in its file
 (two runs, the same), and 468 ms in a whole run at `--maxWorkers=4` and a load
 of 9, of 5 s: under the two fifths this section asks. The copy-and-climb case
-beside it took 203 to 234 ms alone and 414 ms in the whole run. A red there
-now is news.
+beside it took 203 to 234 ms alone and 414 ms in the whole run. Measured again
+on 2026-12-31, once its Works had two members each and a read between the two
+deletes: 272 / 315 / 319 ms alone (three runs at `--maxWorkers=2`, load 5),
+and the copy-and-climb case 250 to 297 ms. A red there now is news.
 
 **Importer specs never read real data.** A real library is copyrighted and
 partly explicit. `tests/helpers/` holds a protobuf encoder and a zip writer, and
