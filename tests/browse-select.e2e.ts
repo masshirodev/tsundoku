@@ -297,7 +297,8 @@ test.describe('on a tablet', () => {
 		// Something of one is downloaded now: UNDO says it leaves that one.
 		// As a download's attach writes it (import/write.ts): the entry is
 		// available and arrived now, and its series with it, the chapter unread,
-		// which moves the ADD's claim (`arrived_at`) as a real landing does.
+		// which moves the series' `arrived_at` (NEW's clock) and leaves the ADD's
+		// claim (`add_claim_at`) as a real landing does.
 		const db = new Database(world.db);
 		const landed = Date.now();
 		db.prepare(
@@ -567,8 +568,8 @@ test.describe('on a tablet', () => {
 	}) => {
 		// The band of an ADD of the seed's series, as ADD AND DOWNLOAD's landing
 		// names it: what it queued, and its claim, built as `addClaimOf` builds it.
-		const row = read<{ id: number; added_at: number | null; arrived_at: number | null }>(
-			`SELECT id, added_at, arrived_at FROM series WHERE origin_key = ?`,
+		const row = read<{ id: number; added_at: number | null; claim_at: number | null }>(
+			`SELECT id, added_at, COALESCE(add_claim_at, arrived_at) AS claim_at FROM series WHERE origin_key = ?`,
 			`mihon:${PAPER.id}:/a/1`
 		);
 		const said = {
@@ -576,7 +577,7 @@ test.describe('on a tablet', () => {
 			series: String(row.id),
 			preview: `${PAPER.id}~${Buffer.from('/a/1').toString('base64url')}`,
 			queued: '3',
-			claim: `${row.added_at}.${row.arrived_at}`
+			claim: `${row.added_at}.${row.claim_at}`
 		};
 		const landing = `/browse/${PAPER.id}?${new URLSearchParams(said)}`;
 		const added = (p: Page) => p.locator('.band:visible', { hasText: 'ADDED TO THE LIBRARY' });

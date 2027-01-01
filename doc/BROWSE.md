@@ -917,24 +917,24 @@ chapters with it (the queue's rows go with their series), through `undoAdd`.
 A series is trusted only while its id and its key are still the ones the press
 added (`addedHere`), since an id is reused once its series is gone, and only
 while it is still the press's own ADD: each answer of the press carries its
-ADD's claim (`claim`: the series' `added_at` and the ADD's own `arrived_at`,
-`addClaimOf`, [`UNDO.md`](UNDO.md)), and UNDO posts it back. A series taken out
+ADD's claim (`claim`: the series' `added_at` and the ADD's own moment,
+`add_claim_at`, `addClaimOf`, [`UNDO.md`](UNDO.md)), and UNDO posts it back. A series taken out
 and ADDed again since (another tab's UNDO, then its ADD from the same preview,
 which gets the same id back) is not the press's: it stays, and is counted with
 what was gone already, which the band does not draw; a press has no refusal of
-its own to say. A chapter landing moves the claim too (the attach writes the
-series' `arrived_at`), so UNDO asks first, fresh, whether anything of a series
-is downloaded or read, and asks the claim only when nothing is: a series a
-chapter landed in since is counted as staying, never as gone. Before it
+its own to say. UNDO asks first, fresh, whether anything of a series is
+downloaded or read, and asks the claim only when nothing is: a series a
+chapter landed in since is counted as staying, never as gone. A landing moves
+the series' `arrived_at` (NEW's clock), never the claim, so once that
+chapter's file is removed (REMOVE DOWNLOADED) the series is the press's to
+take out again. Before it
 is pressed the band says what it would leave (`UNDO 12`, `2 HAVE A CHAPTER
 DOWNLOADED NOW · UNDO LEAVES THOSE 2`; asked when the run ends and every ten
 seconds while the band is up, `touchedOf`). `touchedOf` asks no claim: it
-lists only series something of which is downloaded or read, and for those a
-landing and an ADD since look the same, since both move the claim. UNDO counts
-such a series as staying too, so the band before UNDO and UNDO's answer agree;
-a series ADDed again **and** read or downloaded since is still counted (and
-shelved) as the press's, which only a claim a landing does not move could
-tell apart. After it, the band says what it took and what
+lists only series something of which is downloaded or read. UNDO counts such
+a series as staying too, so the band before UNDO and UNDO's answer agree; a
+series ADDed again **and** read or downloaded since is still counted (and
+shelved) as the press's. After it, the band says what it took and what
 stayed (`UNDONE · 12 TAKEN OUT, WITH THEIR 120 QUEUED CHAPTERS`, `2 STAY:
 SOMETHING OF THEM IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES THEM
 OUT`).
@@ -1579,15 +1579,18 @@ library and the preview is this source's (`addedHere`,
 enough for UNDO: another tab's UNDO, then its ADD from the same preview, gives
 the same id and key back. So the band carries the ADD's claim (`claim`, read by
 `addedLanding` right after the add: the series' `added_at` and the ADD's own
-`arrived_at`, `addClaimOf`, [`UNDO.md`](UNDO.md)), its UNDO posts it, and a
+moment, `add_claim_at`, `addClaimOf`, [`UNDO.md`](UNDO.md)), its UNDO posts it, and a
 series whose claim is not that one, or a band with none (a URL built by hand),
 is refused with `LINKED OR DECIDED AGAIN SINCE`, and the series stays. The band
 asks the same before UNDO is pressed (`relinked`, with the server's words in
 `relinkedWords`), so such a band draws "NO UNDO: LINKED OR DECIDED AGAIN SINCE"
-from the start and offers no UNDO the server would refuse. A chapter landing moves the claim too (the attach writes the
-series' `arrived_at`), so UNDO asks the touched refusal below first, and the
-claim only of a series nothing of which is downloaded or read: one a chapter
-landed in since is refused as downloaded, never as ADDed again since. The
+from the start and offers no UNDO the server would refuse. UNDO asks the
+touched refusal below first, and the claim only of a series nothing of which
+is downloaded or read: one a chapter landed in since is refused as
+downloaded, never as ADDed again since. A landing moves the series'
+`arrived_at` (NEW's clock), never the claim, so once that chapter's file is
+removed (REMOVE DOWNLOADED) the band offers UNDO again and UNDO takes the
+series out. The
 band's form always posts the field; a post without it at all (a page older
 than claims, a script) names no ADD, and is refused as an empty claim is,
 since the id and key alone would take back a newer ADD of the same preview. UNDO is the series page's
@@ -1628,9 +1631,9 @@ SERIES IS NOT IN THE LIBRARY NOW`. The chip posts the band's claim too (a
 (`addUndoStanding`): one taken out and ADDed again since in another tab, with
 nothing of it downloaded or read, is refused with `NOT SHELVED: LINKED OR
 DECIDED AGAIN SINCE` and not shelved. A post with no claim at all (a page from
-before the field) names no ADD and is refused the same way. A chapter landing
-moves the claim, so a series a chapter landed in since is still the band's and
-is shelved. + NEW SHELF asks the same of the band's address (its `claim`)
+before the field) names no ADD and is refused the same way. A series a chapter
+landed in since is still the band's and is shelved (a landing moves the
+series' `arrived_at`, never the claim). + NEW SHELF asks the same of the band's address (its `claim`)
 before the shelf is made, so a refused post leaves no empty shelf behind. A relative `?/newShelf` drops the page's
 query, so `NewShelfSheet` posts the band's address back as `band` beside the
 `name`, and `newShelfAdded` reads it first. It falls back to the post's

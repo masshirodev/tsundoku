@@ -152,10 +152,8 @@ async function stillOurs(items: readonly PressSeries[]) {
 /**
  * Which of a press's series have something downloaded or read now: UNDO
  * leaves those (Results E, before), so the band says so before it is pressed.
- * It asks no claim: it lists only touched series, and a landing moves the
- * claim just as an ADD since does, so for a touched series the two look the
- * same. `undoPress` counts such a series as staying too, so the band before
- * UNDO and UNDO's answer agree.
+ * It asks no claim: it lists only touched series. `undoPress` counts such a
+ * series as staying too, so the band before UNDO and UNDO's answer agree.
  */
 export async function touchedOf(items: readonly PressSeries[]): Promise<number[]> {
 	return (await stillOurs(items)).out.filter((s) => s.touched).map((s) => s.series);
@@ -170,8 +168,8 @@ export async function touchedOf(items: readonly PressSeries[]): Promise<number[]
  * Nor is a series whose ADD is not the press's (`claim`: taken out and ADDed
  * again since, in another tab, or no claim): it stays, counted with what is
  * gone, since a press has no whole refusal to give. The claim is asked only
- * of a series nothing of which is downloaded or read, since a chapter landing
- * moves it: one downloaded since stays, counted as staying. What stays is
+ * of a series nothing of which is downloaded or read (the engine asks touched
+ * first): one downloaded since stays, counted as staying. What stays is
  * counted, and so is what is gone already (UNDO twice).
  */
 export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnswer> {
@@ -183,8 +181,8 @@ export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnsw
 		const queued = (queuedOf.get(s.series) as { n: number }).n;
 		// The engine asks touched, then the claim, in the read that takes the
 		// series out, not from `stillOurs`' earlier answer: false is downloaded
-		// or read (staying), a refusal the claim's (not the press's: gone). A
-		// landed chapter moves the claim, so touched first counts it as staying.
+		// or read (staying), a refusal the claim's (not the press's: gone).
+		// Touched first counts a series downloaded since as staying.
 		// An item with no claim is a claim of none (null), never `undefined`,
 		// which would ask nothing and take it out by id and key alone.
 		let undone: boolean;
@@ -209,9 +207,8 @@ export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnsw
  * SHELVES sheet's own write. Its own means its id and key (`stillOurs`), and
  * its ADD as UNDO asks it (`addUndoStanding`): a series taken out and ADDed
  * again since, with nothing downloaded or read, is another ADD's, and skipped,
- * as UNDO counts it gone. One a chapter landed in is still the press's (the
- * landing moved the claim), as UNDO counts it staying. `shelved` counts the
- * series written.
+ * as UNDO counts it gone. One a chapter landed in is still the press's, as
+ * UNDO counts it staying. `shelved` counts the series written.
  */
 export async function shelvePress(
 	items: readonly PressSeries[],

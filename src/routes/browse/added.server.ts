@@ -142,7 +142,7 @@ export type AddedBand = {
 	/**
 	 * UNDO's other refusal: the claim names no ADD of this series now (taken
 	 * out and ADDed again since, or none). Asked only while it is not
-	 * `touched`, as UNDO asks it: a landed chapter moves the claim too.
+	 * `touched`, as UNDO asks it.
 	 */
 	relinked: boolean;
 	/**
@@ -279,9 +279,9 @@ export const bandUnknown = () => m.browse_band_unknown();
  * and a series whose ADD it no longer names, with nothing downloaded or read
  * (`addUndoStanding`'s `relinked`, what UNDO refuses), is refused with
  * RELINKED's words and not shelved. A post with no claim is a claim of none.
- * A series a chapter landed in is still the band's (the landing moved the
- * claim, and UNDO says downloaded). A second tap of the same chip is the same
- * write again (`INSERT OR IGNORE`, or a delete of nothing).
+ * A series a chapter landed in is still the band's (UNDO says downloaded). A
+ * second tap of the same chip is the same write again (`INSERT OR IGNORE`, or
+ * a delete of nothing).
  */
 export async function shelveAdded(
 	form: FormData,
@@ -432,9 +432,9 @@ export function refusedWords(code: string | null): string | null {
  * `touched` is (the same query `undoAdd` refuses on), and `relinked` is the
  * claim naming no ADD of it now, which the band's own `relinked` is (the same
  * compare UNDO refuses on). Touched wins, as UNDO asks it first: a series
- * downloaded or read stands as that, whichever code the URL carries, since
- * a landed chapter moves the claim too. With no band drawn there is no place
- * for the words, and the code is the URL's alone.
+ * downloaded or read stands as that, whichever code the URL carries. With no
+ * band drawn there is no place for the words, and the code is the URL's
+ * alone.
  */
 export function standingRefusal(code: string | null, band: AddedBand | null): string | null {
 	if (!refusedWords(code) || !band) return null;
@@ -463,9 +463,9 @@ export async function undoAdded(
 	const s = await bandSeries(sourceId, String(form.get('series') ?? ''), preview);
 	if (s) {
 		// The engine asks touched, then the claim, in the read that takes the
-		// series out: false is downloaded or read, a refusal the claim's. A
-		// landed chapter moves the claim, so touched is asked first, and it is
-		// refused as downloaded, never as acted on again since. The band's form
+		// series out: false is downloaded or read, a refusal the claim's.
+		// Touched is asked first, so a series downloaded since is refused as
+		// downloaded, never as acted on again since. The band's form
 		// always posts the field; an empty one (a band URL with none) and a post
 		// without it at all are both refused, since neither names an ADD, and
 		// the id and key alone would take back a newer one.

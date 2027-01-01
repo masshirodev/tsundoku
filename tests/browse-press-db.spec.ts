@@ -310,8 +310,9 @@ describe('the press as a whole', () => {
 			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
 				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
 		).run({ now: landed, series: a.seriesId });
+		// NEW's clock moved; the ADD's claim did not.
 		const { addClaimOf } = await import('$lib/server/engine/backend');
-		expect(addClaimOf(a.seriesId)).not.toBe(a.claim);
+		expect(addClaimOf(a.seriesId)).toBe(a.claim);
 		expect(await press.undoPress([{ series: a.seriesId, preview, claim: a.claim }])).toEqual({
 			out: 0,
 			stayed: 1,
@@ -319,6 +320,33 @@ describe('the press as a whole', () => {
 			queuedOut: 0
 		});
 		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(a.seriesId)).toBeDefined();
+	});
+
+	it('a series a chapter landed in since the press, then removed, is the press’s again: UNDO with its claim takes it out', async () => {
+		const preview = result(OPEN, '/w/landed-removed');
+		const a = await press.pressOne(preview, 'none', false);
+		if (a.status !== 'added') throw new Error('not added');
+		// A download's attach, as import/write.ts writes it (the series'
+		// `arrived_at` moves to the landing, NEW's clock), the chapter unread.
+		const landed = Date.now() + 60_000;
+		const one = `(SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1)`;
+		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE id = ${one}`).run(
+			a.seriesId
+		);
+		db.prepare(`UPDATE entries SET arrived_at = ? WHERE id = ${one}`).run(landed, a.seriesId);
+		db.prepare(
+			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+		).run({ now: landed, series: a.seriesId });
+		// Then REMOVE DOWNLOADED, as `noFile` (downloaded.ts) writes it: the file
+		// goes, and nothing moves the series' `arrived_at` back.
+		db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ${one}`).run(a.seriesId);
+		const { addClaimOf } = await import('$lib/server/engine/backend');
+		expect(addClaimOf(a.seriesId)).toBe(a.claim);
+		const mine = [{ series: a.seriesId, preview, claim: a.claim }];
+		expect(await press.touchedOf(mine)).toEqual([]);
+		expect(await press.undoPress(mine)).toEqual({ out: 1, stayed: 0, gone: 0, queuedOut: 0 });
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(a.seriesId)).toBeUndefined();
 	});
 
 	it('a press series ADDed again since is not shelved by the press’s chip, nor counted touched', async () => {
@@ -360,7 +388,8 @@ describe('the press as a whole', () => {
 		const preview = result(OPEN, '/w/chip-landed');
 		const a = await press.pressOne(preview, 'none', false);
 		if (a.status !== 'added') throw new Error('not added');
-		// A download's attach, as import/write.ts writes it: the claim moves.
+		// A download's attach, as import/write.ts writes it: NEW's clock moves,
+		// and the ADD's claim stays.
 		const landed = Date.now() + 60_000;
 		const one = `(SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1)`;
 		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE id = ${one}`).run(
@@ -372,7 +401,7 @@ describe('the press as a whole', () => {
 				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
 		).run({ now: landed, series: a.seriesId });
 		const { addClaimOf } = await import('$lib/server/engine/backend');
-		expect(addClaimOf(a.seriesId)).not.toBe(a.claim);
+		expect(addClaimOf(a.seriesId)).toBe(a.claim);
 		const mine = [{ series: a.seriesId, preview, claim: a.claim }];
 		const shelf = createCollection('Landed Since');
 		expect(await press.shelvePress(mine, shelf, true)).toEqual({ shelved: 1 });
