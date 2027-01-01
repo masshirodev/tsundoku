@@ -69,6 +69,8 @@ const PICTURES = new Set([
 	'page copy webp',
 	'clip copy mkv',
 	'clip still webp',
+	// A tab whose browser answers PNG when asked for WebP keeps a clip's still as PNG.
+	'clip still png',
 	'clip subtitle vtt',
 	// A browser with no WebP encoder keeps a chosen cover as PNG.
 	'series cover webp',
@@ -202,7 +204,14 @@ export async function* check(
 		} else if (t === 'picture') {
 			const what = `${highlight?.kind} ${String(v.what)} ${String(v.type)}`;
 			const cover = v.what === 'cover';
-			const had = cover ? 'cover' : v.what === 'subtitle' ? subtitleKey(v) : what;
+			// A cover and a still are one of their highlight's whatever their type, a subtitle one by its name.
+			const had = cover
+				? 'cover'
+				: v.what === 'subtitle'
+					? subtitleKey(v)
+					: v.what === 'still'
+						? `${highlight?.kind} still`
+						: what;
 			if (!highlight || !PICTURES.has(what) || highlight.had.has(had))
 				throw damaged('a picture of nothing before it');
 			// Beside its copy, which a reader keeps first.

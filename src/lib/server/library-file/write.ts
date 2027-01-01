@@ -260,12 +260,19 @@ function coverOf(
 	if (name === '') return { row, coverPicture: 0 };
 	if (!pictures || !hasPicture(name))
 		return { row: { ...row, ...NO_PICTURE, cover_page: null }, coverPicture: 0 };
-	const type = name.endsWith('.png') ? 'png' : 'webp';
 	return {
 		row,
 		coverPicture: 1,
-		pictures: [{ what: 'cover', type, path: join(coverPicturesArea(), name) }]
+		pictures: [{ what: 'cover', type: pictureType(name), path: join(coverPicturesArea(), name) }]
 	};
+}
+
+/**
+ * A chosen cover's or a clip's still's type, by its file's extension: whatever
+ * keeps one names it by what it is (a browser with no WebP encoder keeps PNG).
+ */
+function pictureType(name: string): 'png' | 'webp' {
+	return name.endsWith('.png') ? 'png' : 'webp';
 }
 
 /** The next series after an id, with everything that is its own, or null at the end. */
@@ -456,7 +463,10 @@ function orphanReader(
 	};
 }
 
-/** The files a highlight has, by its kind: a page's copy, a clip's and its still. */
+/**
+ * The files a highlight has, by its kind: a page's copy, a clip's and its
+ * still, the still typed by its name, as a tab keeps a PNG one as `.png`.
+ */
 function picturesOf(h: Row, area: SaveOptions['area']): Picture[] {
 	const out: Picture[] = [];
 	if (h.copy_path !== '' && h.kind !== 'quote')
@@ -466,7 +476,11 @@ function picturesOf(h: Row, area: SaveOptions['area']): Picture[] {
 			path: copyFile(h.copy_path as string, area)
 		});
 	if (h.still_path !== '' && h.kind === 'clip')
-		out.push({ what: 'still', type: 'webp', path: copyFile(h.still_path as string, area) });
+		out.push({
+			what: 'still',
+			type: pictureType(h.still_path as string),
+			path: copyFile(h.still_path as string, area)
+		});
 	return out;
 }
 

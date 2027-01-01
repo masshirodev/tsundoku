@@ -379,6 +379,85 @@ describe('the round trip', () => {
 		expect(got(clip.still_path)).toEqual(Buffer.from(pictureBytes(4, 700)));
 	});
 
+	it('keeps a tab’s PNG still of a clip byte for byte, typed as its name says', async () => {
+		// A tab keeps a still its browser can't encode as WebP as `stills/<id>.png`.
+		const png = Buffer.concat([
+			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+			Buffer.from(pictureBytes(8, 900))
+		]);
+		writeFileSync(join(dir, 'stills/3.png'), png);
+		source.prepare(`UPDATE highlights SET still_path = 'stills/3.png' WHERE kind = 'clip'`).run();
+		try {
+			const file = await save(source);
+			const stills = (await recordsOf(file)).filter(
+				(r) => r.t === 'picture' && r.v.what === 'still'
+			);
+			expect(stills.map((r) => r.v.type)).toEqual(['png']);
+			const { db, pictures } = await fill(file);
+			const clip = db
+				.prepare(`SELECT id, still_path FROM highlights WHERE kind = 'clip'`)
+				.get() as Values;
+			expect(clip.still_path).toBe(`stills/${clip.id}.png`);
+			expect(Buffer.from(pictures.kept.get(clip.still_path as string)!)).toEqual(png);
+		} finally {
+			rmSync(join(dir, 'stills/3.png'), { force: true });
+		}
+	});
+
+	it('fills a file of format 2, its clip’s still, copy and subtitle where they were', async () => {
+		const { seal } = await import('$lib/library-file/container');
+		const { pack } = await import('$lib/library-file/pieces');
+		const { noCounts } = await import('$lib/library-file/records');
+		const copy = Buffer.from('a clip');
+		const still = Buffer.from('a still');
+		const vtt = Buffer.from('WEBVTT\n');
+		const records = [
+			{ t: 'library', format: 2, ...by },
+			{ t: 'series', title: 'Harbour of Glass', kind: 'anime' },
+			{ t: 'highlight', kind: 'clip', seriesKind: 'anime', madeAt: T0 },
+			{ t: 'picture', what: 'copy', type: 'mkv' },
+			copy,
+			{ t: 'picture-end', bytes: copy.length, whole: true },
+			{ t: 'picture', what: 'still', type: 'webp' },
+			still,
+			{ t: 'picture-end', bytes: still.length, whole: true },
+			{ t: 'picture', what: 'subtitle', type: 'vtt', lang: 'en' },
+			vtt,
+			{ t: 'picture-end', bytes: vtt.length, whole: true },
+			{
+				t: 'end',
+				...noCounts(),
+				series: 1,
+				highlights: 1,
+				pictures: 3,
+				pictureBytes: copy.length + still.length + vtt.length
+			}
+		];
+		async function* items() {
+			for (const r of records)
+				yield r instanceof Uint8Array ? { bytes: r } : { line: JSON.stringify(r) };
+		}
+		const parts: Uint8Array[] = [];
+		for await (const p of seal(pack(items()), null)) parts.push(p.slice());
+		const file = new Uint8Array(Buffer.concat(parts));
+		expect((await (await opened(file)).checked()).manifest.format).toBe(2);
+		const { db, pictures, counts } = await fill(file);
+		expect(counts).toMatchObject({ highlights: 1, pictures: 3, missingPictures: 0 });
+		const clip = db
+			.prepare(`SELECT id, copy_path, still_path FROM highlights WHERE kind = 'clip'`)
+			.get() as Values;
+		expect(clip).toEqual({
+			id: clip.id,
+			copy_path: `clips/${clip.id}.mkv`,
+			still_path: `stills/${clip.id}.webp`
+		});
+		expect(Object.fromEntries([...pictures.kept].map(([k, v]) => [k, Buffer.from(v)]))).toEqual({
+			[`clips/${clip.id}.mkv`]: copy,
+			[`stills/${clip.id}.webp`]: still,
+			[`clips/${clip.id}.en.vtt`]: vtt
+		});
+	});
+
 	it('leaves the pictures out when asked, and counts one that isn’t there', async () => {
 		const bare = await fill(await save(source, { pictures: false }));
 		expect(bare.pictures.calls.begun).toBe(0);

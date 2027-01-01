@@ -338,6 +338,31 @@ describe('a file opened into an empty library', () => {
 		expect(filesUnder(root)).toEqual([]);
 	});
 
+	it('puts a tab’s PNG still of a clip under its new id, as a PNG, and its UNDO takes it', async () => {
+		// A tab keeps a still its browser can't encode as WebP as `stills/<id>.png`.
+		const png = Buffer.concat([
+			Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+			Buffer.from(pictureBytes(8, 900))
+		]);
+		const id = await opened(
+			await sampleFile({
+				also: (db, there) => {
+					writeFileSync(join(there, 'stills/3.png'), png);
+					db.prepare(`UPDATE highlights SET still_path = 'stills/3.png' WHERE kind = 'clip'`).run();
+				}
+			})
+		);
+		const clip = getDb()
+			.prepare(`SELECT id, still_path FROM highlights WHERE kind = 'clip'`)
+			.get() as { id: number; still_path: string };
+		expect(clip.still_path).toBe(`stills/${clip.id}.png`);
+		const root = highlightsArea().root;
+		expect(readFileSync(join(root, clip.still_path))).toEqual(png);
+		expect(filesUnder(root)).toContain(clip.still_path);
+		expect(await undoOpen(id)).toEqual({ undone: true });
+		expect(filesUnder(root)).toEqual([]);
+	});
+
 	describe('a clip’s subtitles from a file no writer of the app’s made', () => {
 		const vtt = (text: string) => Buffer.from(`WEBVTT\n\n00:00.000 --> 00:01.000\n${text}\n`);
 		const copy = Buffer.from('a clip');
