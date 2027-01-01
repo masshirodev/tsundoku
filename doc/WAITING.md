@@ -405,7 +405,16 @@ Readers:
   selecting, whose room (`.series`', or the column's from 1024px) counts the
   stack already, and not on a
   TV, whose two columns leave the band over the list's last rows by design
-  (doc/FOCUS.md, "Sections": ↓ reaches it from a row it covers).
+  (doc/FOCUS.md, "Sections": ↓ reaches it from a row it covers). From
+  1024px the details column (`.panel-col`) beside the list scrolls on its
+  own too, and keeps the same room at its foot, so its last control scrolls
+  clear of the stack and is pressed: without it, at 1024x600 and 1280x600,
+  that control ended 75 px under the stack's top. The column is not drawn
+  while selecting, so it needs no exception for it. Only from 1024px: below
+  it the details sit above the list in the page's flow, and the list's room
+  already ends the page; and a TV (960px) reads no 1024px rule
+  (save-band-flow, "from 1024px the details column keeps the stack’s
+  room…").
 - `PageMenu.svelte`, the PAGES grid's page menu on the series screen: its
   sheet's `bottom` and `max-height` (90dvh less the stack), and on a TV the
   panel's `bottom`. Its layers sit under the stack as a `Sheet`'s do: the
@@ -513,7 +522,10 @@ room read where the browser resolved it equals the bar's border box and the
 stack within a hundredth of a pixel; and on a desktop, at 1440×900, the room
 at the list column's foot, with the band and without: the page does not
 scroll, the column's end puts its last row on or above the bar and a press
-ticks it, and the column's top stays clear of the top bar), and
+ticks it, and the column's top stays clear of the top bar; and at 1024×600
+and 1280×600, beside the sidebar, the details column scrolled to its end
+with a band up, its last control clear of the stack and reached by a
+press), and
 `tests/browse-save-band.e2e.ts` for BROWSE's bars and rooms, with the band
 carried in from the library, and for the series screen's two-row bar on a
 phone (DOWNLOAD among its cells, from the world's own source).

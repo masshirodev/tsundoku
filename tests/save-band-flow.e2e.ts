@@ -535,6 +535,45 @@ test.describe('the series screen', () => {
 			await expect(again).toHaveAttribute('aria-pressed', 'false');
 		});
 	});
+
+	// From 1024px the details column scrolls on its own beside the list, and
+	// keeps the stack's room at its foot as the list does. 600 px tall, so the
+	// column is longer than the window; at 1024 px the list beside it is at
+	// its narrowest.
+	for (const width of [1024, 1280]) {
+		test.describe(`on a desktop ${width} px wide`, () => {
+			test.use({ viewport: { width, height: 600 }, hasTouch: false, isMobile: false });
+
+			test('from 1024px the details column keeps the stack’s room: its last control scrolls clear of the band, and is pressed', async ({
+				page
+			}) => {
+				await openSeries(page, 'Return of the Mount Hua Sect');
+				await raiseRating(page);
+				// The desktop's two columns beside its sidebar, as a person sees them.
+				await expect(page.locator('aside.sidebar')).toBeVisible();
+				const col = page.locator('.panel-col');
+				expect(
+					await col.evaluate((n) => n.scrollHeight - n.clientHeight),
+					'the column is longer than the window'
+				).toBeGreaterThan(0);
+				await page.waitForLoadState('networkidle');
+				await animationsDone(page);
+				await expect
+					.poll(() =>
+						col.evaluate((n) => {
+							n.scrollTop = n.scrollHeight;
+							return n.scrollHeight - (n.scrollTop + n.clientHeight);
+						})
+					)
+					.toBeLessThanOrEqual(1);
+				const last = lastControl(col);
+				await clearOfStack(page, last);
+				await hitsItself(last);
+				await last.click({ trial: true, timeout: 5_000 });
+				await lowerBand(page);
+			});
+		});
+	}
 });
 
 /**
