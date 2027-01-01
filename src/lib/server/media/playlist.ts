@@ -5,7 +5,8 @@
  * mediabunny here: this runs in Node's specs as it is.
  */
 
-export type Variant = { uri: string; bandwidth: number };
+/** A master's variant: its URI, its bits a second, and its picture's height from `RESOLUTION`, when it says. */
+export type Variant = { uri: string; bandwidth: number; height: number | null };
 
 export type Playlist =
 	| {
@@ -40,7 +41,13 @@ export function readPlaylist(text: string): Playlist | null {
 		lines.forEach((l, i) => {
 			if (!l.startsWith('#EXT-X-STREAM-INF')) return;
 			const uri = lines.slice(i + 1).find((n) => n && !n.startsWith('#'));
-			if (uri) variants.push({ uri, bandwidth: Number(attr(l, 'BANDWIDTH') ?? 0) || 0 });
+			const height = /^\d+x(\d+)$/.exec(attr(l, 'RESOLUTION') ?? '')?.[1];
+			if (uri)
+				variants.push({
+					uri,
+					bandwidth: Number(attr(l, 'BANDWIDTH') ?? 0) || 0,
+					height: height === undefined ? null : Number(height)
+				});
 		});
 		const separateAudio = lines.some(
 			(l) => l.startsWith('#EXT-X-MEDIA') && attr(l, 'TYPE') === 'AUDIO' && attr(l, 'URI') !== null
@@ -70,6 +77,19 @@ export function readPlaylist(text: string): Playlist | null {
 /** The variant a kept episode takes from a master playlist: the one with the most bits a second. */
 export const bestVariant = (variants: Variant[]): Variant | null =>
 	variants.reduce<Variant | null>((a, v) => (a && a.bandwidth >= v.bandwidth ? a : v), null);
+
+/**
+ * The variant a clip reads from a master playlist: the one whose picture is
+ * nearest [height], the QUALITY on the screen, by the rule a computer's clip
+ * reads a master by (`pickVariant`, highlights/clips.ts): a tie goes to the
+ * first in the playlist, and a variant that names no `RESOLUTION` reads as 0.
+ */
+export const nearestVariant = (variants: Variant[], height: number): Variant | null =>
+	variants.reduce<Variant | null>(
+		(a, v) =>
+			a && Math.abs((a.height ?? 0) - height) <= Math.abs((v.height ?? 0) - height) ? a : v,
+		null
+	);
 
 /**
  * How many bytes a playlist's episode likely is: its segments' own lengths

@@ -1,9 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { Readable } from 'node:stream';
 import {
+	copyFileSync,
 	createReadStream,
 	mkdirSync,
 	openSync,
+	readFileSync,
 	readdirSync,
 	rmSync,
 	statSync,
@@ -12,8 +15,14 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join } from '../fspath.ts';
 import { highlightsArea } from '../data-dirs.ts';
+import { clipSubtitles, copyFile, sidecarFiles } from '../highlights.ts';
+import { edition, runsFfmpeg } from '../edition.ts';
+import { foundNoRoom, roomFor } from '../engine/lane.ts';
+import { inTurn } from '../media/turn.ts';
 import { langCode } from '../../library/streams.ts';
-import { progressSeconds } from '../../library/anime-files.ts';
+import { iso3, progressSeconds } from '../../library/anime-files.ts';
+import { toVtt } from '../../library/highlights.ts';
+import { fits } from '../../web/room.ts';
 import { h264Args, holdPart } from './clips.ts';
 import { look as libraryLook } from '../anime/choices.ts';
 import {
@@ -21,6 +30,7 @@ import {
 	LOOK_OUTLINE_SHARE,
 	SUB_COLORS,
 	lookSummary,
+	parseVtt,
 	subtitlePx,
 	type SubLook
 } from '../../library/player.ts';
@@ -71,7 +81,10 @@ const TEXT = new Set([
 ]);
 
 export type ExportTrack = {
-	/** Its place among the file's subtitle tracks: the `si` the filter takes. */
+	/**
+	 * Its place among the file's subtitle tracks, the `si` the filter takes;
+	 * past them, a sidecar's, in the order kept (`sidecarTracks`).
+	 */
 	index: number;
 	/** As the player names it: EN, PT-BR; UND with no language tag. */
 	lang: string;
@@ -215,16 +228,41 @@ export function fontConfig(
 }
 
 /**
- * The `-vf` that burns track [si] of [name] in [look]. `force_style`'s value
- * holds `,` and `=`, so it is quoted; [name] is the clip's bare hex name in
- * its own folder (the cwd), never a path.
+ * The `-vf` that burns track [si] of [name] in [look], or [name]'s one track
+ * with [si] null (a sidecar's copy). `force_style`'s value holds `,` and `=`,
+ * so it is quoted; [name] is a bare hex name in its own folder (the cwd),
+ * never a path.
  */
 export const burnFilter = (
 	name: string,
-	si: number,
+	si: number | null,
 	look: SubLook,
 	frame: { width: number; height: number }
-) => `subtitles=${name}:si=${si}:force_style='${forceStyle(look, frame)}'`;
+) => `subtitles=${name}${si === null ? '' : `:si=${si}`}:force_style='${forceStyle(look, frame)}'`;
+
+/** A clip as SAVE CLIP reads it: its copy, and the language shown at KEEP (`track`). */
+type SavedOf = { id: number; copyPath: string | null; track?: string | null };
+
+/**
+ * A clip's subtitle sidecars as SAVE CLIP carries them and the export offers
+ * them: in the order kept, labelled as /highlights labels them (EN, EN-2),
+ * tagged in ISO 639-2 (`und` for a language the source didn't name), and the
+ * default the one `clipSubtitles` marks (the first of the language shown at
+ * KEEP), so the `<track>`s, the saved MKV and the sheet agree. A tab's clip
+ * has them, and one a library file brought in; a computer's clip has none.
+ */
+function sidecarTracks(
+	h: SavedOf
+): { path: string; label: string; language: string; default: boolean }[] {
+	const copyPath = h.copyPath ?? '';
+	const files = sidecarFiles(copyFile(copyPath));
+	return clipSubtitles({ kind: 'clip', copyPath, track: h.track ?? null }).flatMap((s) => {
+		const file = files[s.n];
+		return file
+			? [{ path: file.path, label: s.label, language: iso3(file.lang), default: s.default }]
+			: [];
+	});
+}
 
 type Probe = {
 	format?: { duration?: string };
@@ -280,11 +318,12 @@ let running: {
 	part: string;
 } | null = null;
 
-/** What SAVE CLIP's sheet offers for a kept clip: read off the file, in its order. */
-export async function exportFacts(h: {
-	id: number;
-	copyPath: string | null;
-}): Promise<ExportFacts> {
+/**
+ * What SAVE CLIP's sheet offers for a kept clip: the file's own subtitle
+ * tracks in its order, then its sidecars (`sidecarTracks`). The default is
+ * the file's, else the sidecar `clipSubtitles` marks.
+ */
+export async function exportFacts(h: SavedOf): Promise<ExportFacts> {
 	const area = highlightsArea();
 	const name = h.copyPath ? bareName(h.copyPath) : null;
 	if (!name) throw new ExportError('file');
@@ -303,7 +342,12 @@ export async function exportFacts(h: {
 		title: s.tags?.title ?? '',
 		picture: !TEXT.has(s.codec_name ?? '')
 	}));
-	const def = subs.findIndex((s, i) => s.disposition?.default === 1 && !tracks[i].picture);
+	const own = subs.findIndex((s, i) => s.disposition?.default === 1 && !tracks[i].picture);
+	const sidecars = sidecarTracks(h);
+	const marked = sidecars.findIndex((t) => t.default);
+	for (const [k, t] of sidecars.entries())
+		tracks.push({ index: subs.length + k, lang: t.label, title: '', picture: false });
+	const def = own >= 0 ? own : marked >= 0 ? subs.length + marked : -1;
 	return {
 		tracks,
 		defaultTrack: def >= 0 ? def : null,
@@ -333,7 +377,7 @@ export type MadeMp4 = {
  * `signal` is the asker's: when it aborts, ffmpeg is killed and the part goes.
  */
 export async function makeMp4(
-	h: { id: number; copyPath: string | null },
+	h: SavedOf,
 	burn: number | null,
 	signal: AbortSignal,
 	limitMs = EXPORT_LIMIT_MS
@@ -349,15 +393,24 @@ export async function makeMp4(
 	// Asked again after the awaits, with none after it before the slot is taken:
 	// two asks in the same moment are one export and one BUSY.
 	if (running) throw new ExportError('busy');
-	const part = `${randomBytes(6).toString('hex')}.mp4.part`;
+	const tag = randomBytes(6).toString('hex');
+	const part = `${tag}.mp4.part`;
 	const slot = { highlightId: h.id, child: null as ChildProcess | null, percent: 0, part };
 	running = slot;
+	// A sidecar is burned from a copy with a bare name: its own holds the language
+	// as the source gave it, whose `,` or `'` would break the filter string.
+	const sidecars = sidecarTracks(h);
+	const ownSubs = facts.tracks.length - sidecars.length;
+	const sidecar = burn !== null && burn >= ownSubs ? (sidecars[burn - ownSubs] ?? null) : null;
+	const text = sidecar ? `${tag}.vtt.part` : null;
 	// The lane's first sweep must not take a part being written.
-	const release = holdPart(part);
+	const released = [part, ...(text ? [text] : [])].map(holdPart);
+	const release = () => released.forEach((r) => r());
 	const full = join(area.clips, part);
 	let handed = false;
 	try {
 		mkdirSync(area.clips, { recursive: true });
+		if (sidecar && text) copyFileSync(sidecar.path, join(area.clips, text));
 		const source = await probe(name, area.clips);
 		const length = Number(source.format?.duration) || 0;
 		// The line is sized and placed in the frame's own pixels.
@@ -395,7 +448,9 @@ export async function makeMp4(
 				// The cwd is the clip's folder and the name its bare hex: a path with
 				// `:`, `\`, `'` or `,` (every Windows path) would break the filter string.
 				// The line is cut in the library's look of the day.
-				...(burn !== null ? ['-vf', burnFilter(name, burn, libraryLook(), frame)] : []),
+				...(burn !== null
+					? ['-vf', burnFilter(text ?? name, text ? null : burn, libraryLook(), frame)]
+					: []),
 				...video,
 				'-c:a',
 				'aac',
@@ -433,12 +488,184 @@ export async function makeMp4(
 		handed = true;
 		return { stream, bytes };
 	} finally {
+		// The burned copy is done with once ffmpeg has exited, sent or not.
+		if (text) rmSync(join(area.clips, text), { force: true });
 		if (!handed) {
 			rmSync(full, { force: true });
 			release();
 		}
 		running = null;
 	}
+}
+
+/**
+ * SAVE CLIP's MKV of a clip whose subtitles are kept beside it (a tab's, or
+ * one a library file brought in): the kept file's packets copied, never
+ * encoded, with each sidecar inside as a SubRip track, as the lane writes
+ * subtitles and every player reads them (`sidecarTracks`: its order, its ISO
+ * 639-2 language, its label as the track's name, and the one default
+ * `clipSubtitles` marks, every other said not to be). A sidecar with no cue
+ * is left out. The sidecars stay where they are, the kept form. Null for a
+ * clip with none: its kept file is what SAVE CLIP hands over, byte for byte.
+ *
+ * Made whole before a byte is sent, into a `.part` in `clips/` held from the
+ * sweep, and removed once sent, cut short or failed, as the MP4 is: a
+ * download needs no range, and a range of this file is not one of the kept
+ * file. In a tab mediabunny copies it in the media jobs' turn (`inTurn`,
+ * `withSubtitles`), asking the room first; on a computer ffmpeg does, the
+ * file's own tracks as they are and its own default subtitle, if it has one,
+ * still the default. [signal] is the asker's: on a computer, ffmpeg is
+ * killed when it aborts.
+ */
+/** SAVE CLIP's MKV made: its bytes, which remove the file once read to the end, cancelled or failed. */
+export type SavedMkv = { body: ReadableStream<Uint8Array>; bytes: number };
+
+/**
+ * [body], calling [done] once: when it has been read to the end, when its
+ * reader cancels it (the asker gone), or when it fails. A web stream on both
+ * doors: in a tab `createReadStream` already makes one (web/fs.js), with no
+ * Node stream's `close` to hear.
+ */
+function removedOnceRead(
+	body: ReadableStream<Uint8Array>,
+	done: () => void
+): ReadableStream<Uint8Array> {
+	const reader = body.getReader();
+	let over = false;
+	const end = () => {
+		if (over) return;
+		over = true;
+		done();
+	};
+	return new ReadableStream<Uint8Array>({
+		async pull(c) {
+			try {
+				const next = await reader.read();
+				if (next.done) {
+					c.close();
+					end();
+				} else c.enqueue(next.value);
+			} catch (e) {
+				end();
+				c.error(e);
+			}
+		},
+		async cancel(why) {
+			await reader.cancel(why).catch(() => {});
+			end();
+		}
+	});
+}
+
+export async function savedClip(h: SavedOf, signal: AbortSignal): Promise<SavedMkv | null> {
+	// A sidecar with no cue inside the clip has nothing to show: it is left out on both doors.
+	const tracks = sidecarTracks(h).flatMap((t) => {
+		const cues = parseVtt(readFileSync(t.path, 'utf8'));
+		return cues.length ? [{ ...t, cues }] : [];
+	});
+	if (!tracks.length) return null;
+	const area = highlightsArea();
+	const name = h.copyPath ? bareName(h.copyPath) : null;
+	if (!name) throw new ExportError('file');
+	const tag = randomBytes(6).toString('hex');
+	const part = `${tag}.mkv.part`;
+	// The tab's writer keeps its body beside the part (`bodyOf`, media/clip.ts).
+	const released = [part, `${tag}.mkv.body.part`].map(holdPart);
+	const release = () => released.forEach((r) => r());
+	const full = join(area.clips, part);
+	let handed = false;
+	try {
+		if (runsFfmpeg(edition())) await muxWithFfmpeg(name, tracks, part, area.clips, signal);
+		else {
+			const media = await import('../media/clip.ts');
+			await inTurn(() =>
+				media.withSubtitles({
+					file: join(area.clips, name),
+					path: full,
+					// A muxer takes cues in order: parseVtt sorts them already, and this keeps
+					// that so should the reading ever change.
+					tracks: tracks.map((t) => ({
+						vtt: toVtt([...t.cues].sort((a, b) => a.start - b.start)),
+						language: t.language,
+						name: t.label,
+						default: t.default
+					})),
+					fits: async (need) => {
+						const room = await roomFor(area.clips);
+						return !room || fits(room, need);
+					}
+				})
+			).catch((e) => {
+				throw e instanceof media.NoRoom || foundNoRoom(e) ? new ExportError('disk') : e;
+			});
+		}
+		const bytes = statSync(full).size;
+		const body = removedOnceRead(
+			Readable.toWeb(createReadStream(full)) as ReadableStream<Uint8Array>,
+			() => {
+				rmSync(full, { force: true });
+				release();
+			}
+		);
+		handed = true;
+		return { body, bytes };
+	} finally {
+		if (!handed) {
+			rmSync(full, { force: true });
+			release();
+		}
+	}
+}
+
+/** The computer's half of `savedClip`: ffmpeg copies [name] into [part] with [tracks] after its own. */
+async function muxWithFfmpeg(
+	name: string,
+	tracks: { path: string; label: string; language: string; default: boolean }[],
+	part: string,
+	cwd: string,
+	signal: AbortSignal
+): Promise<void> {
+	const subs = ((await probe(name, cwd)).streams ?? []).filter((s) => s.codec_type === 'subtitle');
+	const ownDefault = subs.some((s) => s.disposition?.default === 1);
+	await run(
+		[
+			'-nostdin',
+			'-nostats',
+			'-y',
+			'-loglevel',
+			'error',
+			'-i',
+			name,
+			...tracks.flatMap((t) => ['-f', 'webvtt', '-i', t.path]),
+			'-map',
+			'0',
+			...tracks.flatMap((_, i) => ['-map', `${i + 1}:s:0`]),
+			'-c',
+			'copy',
+			...tracks.flatMap((t, i) => {
+				const at = subs.length + i;
+				return [
+					`-c:s:${at}`,
+					'srt',
+					`-metadata:s:s:${at}`,
+					`language=${t.language}`,
+					`-metadata:s:s:${at}`,
+					`title=${t.label}`,
+					`-disposition:s:${at}`,
+					t.default && !ownDefault ? 'default' : '0'
+				];
+			}),
+			'-f',
+			'matroska',
+			part
+		],
+		cwd,
+		undefined,
+		{ child: null },
+		signal,
+		EXPORT_LIMIT_MS,
+		() => {}
+	);
 }
 
 function run(

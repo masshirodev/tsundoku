@@ -23,6 +23,7 @@ import {
 	boundRange,
 	bestVariant,
 	likelyBytes,
+	nearestVariant,
 	notYet,
 	readPlaylist,
 	totalOf
@@ -33,6 +34,7 @@ import {
 	NoRoom as ClipNoRoom,
 	NotKeptYet as ClipNotKeptYet,
 	ROOM_TIMES as CLIP_ROOM_TIMES,
+	clipEnd,
 	cutClip,
 	keyBefore
 } from '../src/lib/server/media/clip';
@@ -177,6 +179,19 @@ describe('a playlist', () => {
 		expect(master.kind).toBe('master');
 		if (master.kind !== 'master') throw new Error();
 		expect(bestVariant(master.variants)?.uri).toBe('high.m3u8');
+		expect(master.variants.map((v) => v.height)).toEqual([null, 720]);
+		// A clip reads the variant nearest the quality on the screen, by a computer's
+		// rule (`pickVariant`): one that names no RESOLUTION reads as 0, a tie goes to
+		// the first.
+		expect(nearestVariant(master.variants, 1080)?.uri).toBe('high.m3u8');
+		expect(nearestVariant(master.variants, 360)?.uri).toBe('low.m3u8');
+		const three = readPlaylist(
+			'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=1920x1080\nfhd.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nsd.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2,RESOLUTION=1280x720\nhd.m3u8'
+		)!;
+		if (three.kind !== 'master') throw new Error();
+		expect(nearestVariant(three.variants, 480)?.uri).toBe('sd.m3u8');
+		expect(nearestVariant(three.variants, 900)?.uri).toBe('fhd.m3u8');
+		expect(nearestVariant([], 720)).toBeNull();
 		expect(notYet(master)).toBeNull();
 		const apart = readPlaylist(
 			'#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",URI="audio.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO="a"\nv.m3u8'
@@ -382,7 +397,7 @@ describe('a clip cut from a kept episode', () => {
 			const got = await cutClip({ file, from: 13.3, to: 21.7, path, fits: yes });
 			// The key frame at or before 13.3: one each 2 s from 0.007.
 			expect(got.start).toBeCloseTo(12.007, 3);
-			expect(await keyBefore({ file }, 13.3)).toBe(got.start);
+			expect((await keyBefore({ file }, 13.3)).key).toBe(got.start);
 			expect(got.end).toBe(21.7);
 			const back = await readBack(path);
 			expect(back.tracks).toEqual(['video:vp9', 'audio:opus']);
@@ -399,6 +414,28 @@ describe('a clip cut from a kept episode', () => {
 		}
 	);
 
+	it('hands on where the copy has got to, in the episode’s seconds, from the key frame to MARK OUT', async () => {
+		const file = await keptOf('mp4');
+		const path = join(work, 'clip-progress.mkv.part');
+		const heard: { done: number; at: number }[] = [];
+		const got = await cutClip({
+			file,
+			from: 30.5,
+			to: 41.7,
+			path,
+			fits: yes,
+			progress: (done, at) => heard.push({ done, at })
+		});
+		expect(heard.length).toBeGreaterThan(2);
+		// mediabunny counts from the trim's start, the key frame at 30.007; an episode
+		// second is that plus its count, so none is before the key frame.
+		expect(heard.every((h) => h.at >= got.start)).toBe(true);
+		expect(heard.some((h) => h.at > 35)).toBe(true);
+		expect(heard.at(-1)!.at).toBeCloseTo(41.7, 0);
+		expect(heard.every((h, i) => i === 0 || h.at >= heard[i - 1].at)).toBe(true);
+		rmSync(path);
+	});
+
 	it('from before the first key frame starts at the episode’s first, and ends at its end', async () => {
 		const file = await keptOf('mp4');
 		const path = join(work, 'clip-edges.mkv.part');
@@ -406,6 +443,12 @@ describe('a clip cut from a kept episode', () => {
 		expect(got.start).toBeLessThan(0.01);
 		expect(got.end).toBeCloseTo(60, 0);
 		expect((await readBack(path)).seconds).toBeCloseTo(60 - got.start, 1);
+		// The end a second KEEP looks for is the cut's own, to the bit: one reading.
+		const found = await keyBefore({ file }, 0);
+		expect(found.key).toBe(got.start);
+		expect(clipEnd(600, found.length)).toBe(got.end);
+		expect(clipEnd(21.7, found.length)).toBe(21.7);
+		expect(clipEnd(21.7, 0)).toBe(21.7);
 		rmSync(path);
 	});
 
@@ -451,12 +494,12 @@ describe('a clip cut from a stream', () => {
 			);
 			const src = show === 'mp4' ? '/v.mp4' : '/s/list.m3u8';
 			const path = join(work, `stream-${show}.mkv.part`);
-			const got = await cutClip({ src, ask, from: 13.3, to: 21.7, path, fits: yes });
+			const got = await cutClip({ src, ask, height: 360, from: 13.3, to: 21.7, path, fits: yes });
 			const cutAsked = asked.slice();
 			// The stream's own key frame: a tab's keep moves the kept one to 12.007 (its sound's pre-skip).
 			expect(got.start).toBeCloseTo(12, 3);
 			expect(got.end).toBe(21.7);
-			expect(await keyBefore({ src, ask }, 13.3)).toBe(got.start);
+			expect((await keyBefore({ src, ask, height: 360 }, 13.3)).key).toBe(got.start);
 			const back = await readBack(path);
 			expect(back.tracks).toEqual(['video:vp9', 'audio:opus']);
 			expect(Math.abs(back.seconds - (21.7 - got.start))).toBeLessThan(0.1);
@@ -479,6 +522,53 @@ describe('a clip cut from a stream', () => {
 		}
 	);
 
+	it('reads a master at the variant nearest the quality on the screen, where a kept episode takes the best', async () => {
+		// The 360p set under /s/, and a 720p one, said to be worth more, under /h/.
+		const files = segmented();
+		for (const [route, body] of [...files]) files.set(route.replace(/^\/s\//, '/h/'), body);
+		files.set(
+			'/m.m3u8',
+			Buffer.from(
+				[
+					'#EXTM3U',
+					'#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360',
+					's/list.m3u8',
+					'#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720',
+					'h/list.m3u8'
+				].join('\n')
+			)
+		);
+		const { ask, asked } = server(files);
+		const under = (prefix: string) => asked.filter((a) => a.route.startsWith(prefix)).length;
+		const path = join(work, 'stream-master.mkv.part');
+		const got = await cutClip({
+			src: '/m.m3u8',
+			ask,
+			height: 360,
+			from: 13.3,
+			to: 21.7,
+			path,
+			fits: yes
+		});
+		expect(got.start).toBeCloseTo(12, 3);
+		expect(under('/s/')).toBeGreaterThan(0);
+		expect(under('/h/')).toBe(0);
+		rmSync(path);
+		// The key frame a TRY AGAIN looks for is the cut's own, read on the same variant.
+		asked.length = 0;
+		expect((await keyBefore({ src: '/m.m3u8', ask, height: 360 }, 13.3)).key).toBe(got.start);
+		expect(under('/s/')).toBeGreaterThan(0);
+		expect(under('/h/')).toBe(0);
+		// An episode kept is the best the host has.
+		asked.length = 0;
+		const kept = place();
+		await keep({ src: '/m.m3u8', ask, path: kept, fits: yes });
+		expect(under('/h/')).toBeGreaterThan(0);
+		expect(under('/s/')).toBe(0);
+		rmSync(kept);
+		expect(clips()).toEqual([]);
+	});
+
 	it('asks for twice the clip’s likely room from the host’s size, and refuses before a byte', async () => {
 		const bytes = video('episode.mp4');
 		const { ask } = server(new Map([['/v.mp4', bytes]]));
@@ -487,6 +577,7 @@ describe('a clip cut from a stream', () => {
 		const err = await cutClip({
 			src: '/v.mp4',
 			ask,
+			height: 360,
 			from: 30.5,
 			to: 40,
 			path,
@@ -503,7 +594,7 @@ describe('a clip cut from a stream', () => {
 		const ts = new Map([['/t.m3u8', Buffer.from('#EXTM3U\n#EXTINF:6,\na.ts\n#EXT-X-ENDLIST')]]);
 		const path = join(work, 'stream-bad.mkv.part');
 		await expect(
-			cutClip({ src: '/t.m3u8', ask: server(ts).ask, from: 1, to: 3, path, fits: yes })
+			cutClip({ src: '/t.m3u8', ask: server(ts).ask, height: 360, from: 1, to: 3, path, fits: yes })
 		).rejects.toBeInstanceOf(ClipNotKeptYet);
 		expect(clips()).toEqual([]);
 		// A segment inside the range that isn't there.
@@ -513,6 +604,7 @@ describe('a clip cut from a stream', () => {
 			cutClip({
 				src: '/s/list.m3u8',
 				ask: server(files).ask,
+				height: 360,
 				from: 13.3,
 				to: 21.7,
 				path,

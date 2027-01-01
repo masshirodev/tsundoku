@@ -4,9 +4,11 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
 	chmodSync,
+	closeSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
 	readFileSync,
 	readdirSync,
 	rmSync,
@@ -731,6 +733,126 @@ function threeTracks(): string {
 	]);
 	return file;
 }
+/**
+ * The fixture's picture and sound, with an English track whose last cue runs
+ * six seconds past the picture's end, made once: the file's own length is the
+ * cue's end (`format=duration`), the picture's is 20 s.
+ */
+function pastTheEnd(): string {
+	const file = join(src, 'past-end.mkv');
+	if (existsSync(file)) return file;
+	const srt = join(src, 'past-end.srt');
+	writeFileSync(
+		srt,
+		'1\n00:00:16,000 --> 00:00:17,000\nbefore the end\n\n2\n00:00:19,000 --> 00:00:26,000\npast the end\n'
+	);
+	ffmpeg([
+		...['-i', join(src, 'plain.mkv'), '-i', srt],
+		...['-map', '0:v', '-map', '0:a', '-map', '1:s'],
+		...['-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng'],
+		file
+	]);
+	return file;
+}
+/** ffmpeg writing Matroska to a pipe, redirected to [file]: no length, no DURATION tag. */
+function piped(file: string, args: string[]): string {
+	if (existsSync(file)) return file;
+	const fd = openSync(file, 'w');
+	try {
+		execFileSync('ffmpeg', ['-v', 'error', ...args, '-f', 'matroska', '-'], {
+			stdio: ['ignore', fd, 'pipe']
+		});
+	} finally {
+		closeSync(fd);
+	}
+	return file;
+}
+/** What ffprobe reads of [path]'s picture's length: its stream's, its tags, the file's. */
+function lengthsOf(path: string) {
+	const read = probe(path, 'stream=duration:stream_tags:format=duration') as {
+		streams: { duration?: string; tags?: Record<string, string> }[];
+		format?: { duration?: string };
+	};
+	return { stream: read.streams[0], file: read.format?.duration };
+}
+/** Where [path]'s last video packet ends, by ffprobe over every packet. */
+function lastPacketEnd(path: string): number {
+	const csv = execFileSync(
+		'ffprobe',
+		[
+			...['-v', 'error', '-select_streams', 'v:0'],
+			...['-show_entries', 'packet=pts_time,duration_time', '-of', 'csv=p=0', path]
+		],
+		{ stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 }
+	).toString();
+	let last = 0;
+	for (const line of csv.split('\n')) {
+		const [pts, d] = line.split(',').map(Number);
+		if (pts + (d || 0) > last) last = pts + (d || 0);
+	}
+	return last;
+}
+/** The 90 s file's picture as mediabunny writes Matroska, a tab's kept episode's shape. */
+async function mediabunnyWrote(): Promise<string> {
+	const file = join(src, 'long-mediabunny.mkv');
+	if (existsSync(file)) return file;
+	const { ALL_FORMATS, BufferSource, BufferTarget, Conversion, Input, MkvOutputFormat, Output } =
+		await import('mediabunny');
+	const target = new BufferTarget();
+	const conversion = await Conversion.init({
+		input: new Input({
+			source: new BufferSource(readFileSync(join(src, 'long.mkv'))),
+			formats: ALL_FORMATS
+		}),
+		output: new Output({ format: new MkvOutputFormat(), target }),
+		showWarnings: false
+	});
+	await conversion.execute();
+	writeFileSync(file, Buffer.from(target.buffer!));
+	return file;
+}
+/**
+ * An ffprobe that writes each ask's arguments to a log before it runs, and
+ * that fails an ask for a part of the file when [refuseParts] says so.
+ */
+function loggingFfprobe(refuseParts = false): () => string[] {
+	const log = join(work, `ffprobe-${refuseParts ? 'refusing' : 'logging'}.log`);
+	writeFileSync(log, '');
+	const fake = join(work, `ffprobe-${refuseParts ? 'refusing' : 'logging'}`);
+	writeFileSync(
+		fake,
+		[
+			'#!/bin/sh',
+			`printf '%s\\n' "$*" >> "${log}"`,
+			refuseParts ? 'for a in "$@"; do [ "$a" = -read_intervals ] && exit 1; done' : '',
+			`exec "${BINARIES.ffprobe ?? 'ffprobe'}" "$@"`,
+			''
+		].join('\n')
+	);
+	chmodSync(fake, 0o755);
+	process.env.FFPROBE = fake;
+	return () =>
+		readFileSync(log, 'utf8')
+			.split('\n')
+			.filter((l) => l.includes('packet='));
+}
+/** How long [path]'s picture runs, by ffprobe: its video stream's, not the file's. */
+function pictureSeconds(path: string): number {
+	const [s] = JSON.parse(
+		execFileSync(
+			'ffprobe',
+			[
+				...['-v', 'error', '-select_streams', 'v:0'],
+				...['-show_entries', 'stream=duration:stream_tags=DURATION', '-of', 'json', path]
+			],
+			{ stdio: ['ignore', 'pipe', 'ignore'] }
+		).toString()
+	).streams as { duration?: string; tags?: { DURATION?: string } }[];
+	if (Number(s.duration) > 0) return Number(s.duration);
+	const [h, m, sec] = (s.tags?.DURATION ?? '').split(':').map(Number);
+	return h * 3600 + m * 60 + sec;
+}
+
 /** Each audio track's default disposition in [file], in order. */
 const audioDefaults = (file: string) => audioStreams(file).map((s) => s.disposition.default);
 const clipOf = (j: { highlightId: number | null }) =>
@@ -969,6 +1091,106 @@ describe('a downloaded episode', () => {
 			expect(audioDefaults(clipOf(j)), JSON.stringify(o)).toEqual(want);
 		}
 	}, 120_000);
+
+	it('a MARK OUT past the picture’s end is cut at it, and the row says where the picture ended', async () => {
+		stand.file = pastTheEnd();
+		// The file runs to its last cue; its picture does not.
+		expect(seconds(stand.file)).toBeGreaterThan(25);
+		expect(pictureSeconds(stand.file)).toBeCloseTo(LENGTH_S, 2);
+		const { job: j } = await finished(ask(15, 30).id);
+		expect(j.step).toBe('made');
+		const r = row(j.highlightId!);
+		expect(r.clip_in).toBe(15);
+		expect(r.clip_out).toBe(pictureSeconds(stand.file));
+		// Once the row is written, the job says what it does.
+		expect(j.to).toBe(r.clip_out);
+		// The clip's picture is the row's range, within a frame (25 a second).
+		const file = clipOf(j);
+		expect(Math.abs(pictureSeconds(file) - (Number(r.clip_out) - 15))).toBeLessThan(0.04);
+		// Its cue stops where the picture does, and stretches the clip no further.
+		expect(seconds(file)).toBeLessThan(Number(r.clip_out) - 15 + 0.1);
+		const srt = execFileSync(
+			'ffmpeg',
+			['-v', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'],
+			{
+				stdio: ['ignore', 'pipe', 'ignore']
+			}
+		).toString();
+		expect(srt).toContain('before the end');
+		expect(srt).toMatch(/00:00:04,000 --> 00:00:05,000\r?\npast the end/);
+		expect(partsLeft()).toEqual([]);
+	}, 60_000);
+
+	it('a second KEEP of the same past-end range is the clip already kept: one row', async () => {
+		stand.file = pastTheEnd();
+		const { job: first } = await finished(ask(15, 30).id);
+		const { job: again } = await finished(ask(15, 30).id);
+		expect(again).toMatchObject({ step: 'made', highlightId: first.highlightId, to: first.to });
+		expect(rowCount()).toBe(1);
+	}, 60_000);
+
+	it('with no length and no DURATION tag, a MARK OUT past the picture’s end is cut at its last packet’s end', async () => {
+		pastTheEnd(); // its SubRip, whose last cue runs past the picture
+		stand.file = piped(join(src, 'past-end-piped.mkv'), [
+			...['-i', join(src, 'plain.mkv'), '-i', join(src, 'past-end.srt')],
+			...['-map', '0:v', '-map', '0:a', '-map', '1:s'],
+			...['-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng']
+		]);
+		// Neither the stream nor its tags say how long the picture runs. The file's
+		// length (ffprobe's guess from its sound and cues) is under a minute: read whole.
+		const { stream, file } = lengthsOf(stand.file);
+		expect(stream.duration).toBeUndefined();
+		expect(Object.keys(stream.tags ?? {}).filter((k) => /^duration/i.test(k))).toEqual([]);
+		expect(Number(file)).toBeLessThan(60);
+		const packets = loggingFfprobe();
+		const { job: j } = await finished(ask(15, 30).id);
+		expect(j.step).toBe('made');
+		const r = row(j.highlightId!);
+		expect(r.clip_out).toBeCloseTo(LENGTH_S, 2);
+		expect(r.clip_out).toBe(lastPacketEnd(stand.file));
+		// Read once for the job, the dedupe's and the cut's, over the whole picture.
+		expect(packets()).toHaveLength(1);
+		expect(packets()[0]).not.toContain('-read_intervals');
+	}, 60_000);
+
+	it('with no length, no tag and more video packets than a spread can hold, an ordinary KEEP is made', async () => {
+		stand.file = piped(join(src, 'many-packets.mkv'), [
+			...['-f', 'lavfi', '-i', 'color=c=black:s=32x32:r=60:d=2400'],
+			...['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '600']
+		]);
+		expect(lengthsOf(stand.file).file).toBeUndefined();
+		expect(videoPackets(stand.file)).toBeGreaterThan(130_000);
+		const { job: j } = await finished(ask(5, 9).id);
+		expect(j).toMatchObject({ step: 'made', why: null });
+		expect(row(j.highlightId!)).toMatchObject({ clip_in: 5, clip_out: 9 });
+		expect(rowCount()).toBe(1);
+	}, 120_000);
+
+	it('as mediabunny writes it (a length, no tag), the picture’s end is read from the file’s last minute', async () => {
+		stand.file = await mediabunnyWrote();
+		const { stream, file } = lengthsOf(stand.file);
+		expect(stream.duration).toBeUndefined();
+		expect(Object.keys(stream.tags ?? {}).filter((k) => /^duration/i.test(k))).toEqual([]);
+		expect(Number(file)).toBeCloseTo(LONG_S, 1);
+		const packets = loggingFfprobe();
+		const { job: j } = await finished(ask(80, 100).id);
+		expect(j.step).toBe('made');
+		expect(row(j.highlightId!).clip_out).toBe(lastPacketEnd(stand.file));
+		expect(row(j.highlightId!).clip_out).toBeCloseTo(LONG_S, 2);
+		expect(packets()).toHaveLength(1);
+		expect(packets()[0]).toContain(`-read_intervals ${Number(file) - 60}%`);
+	}, 60_000);
+
+	it('where the last minute reads no packet, the whole picture is read for its end', async () => {
+		stand.file = await mediabunnyWrote();
+		const packets = loggingFfprobe(true);
+		const { job: j } = await finished(ask(80, 100).id);
+		expect(j.step).toBe('made');
+		expect(row(j.highlightId!).clip_out).toBeCloseTo(LONG_S, 2);
+		expect(packets()).toHaveLength(2);
+		expect(packets()[0]).toContain('-read_intervals');
+		expect(packets()[1]).not.toContain('-read_intervals');
+	}, 60_000);
 
 	it('no track was showing: none is the default', async () => {
 		const { job: j } = await finished(ask(2, 3, { subtitle: null }).id);

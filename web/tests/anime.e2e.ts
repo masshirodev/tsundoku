@@ -603,6 +603,51 @@ test('a kept episode whose picture this browser cannot show says so plainly, and
 		await expect(said).toHaveCount(0);
 	}));
 
+/**
+ * A saved MKV's subtitle tracks, read from its `Tracks` with a walk of the
+ * EBML: mediabunny reads no subtitle track back, and the browsers' CI has no
+ * ffprobe. Each track's codec, its language, and whether it is the default
+ * (`FlagDefault`, which Matroska reads as 1 when it is absent).
+ */
+function subtitleTracksOf(b: Buffer): { codec: string; language: string; default: boolean }[] {
+	const vint = (at: number, id: boolean) => {
+		const length = Math.clz32(b[at]) - 23;
+		let value = id ? b[at] : b[at] & (0xff >> length);
+		for (let i = 1; i < length; i++) value = value * 256 + b[at + i];
+		return { value, length, unknown: !id && value === 2 ** (7 * length) - 1 };
+	};
+	const children = (from: number, to: number) => {
+		const out: { id: number; data: number; end: number }[] = [];
+		for (let at = from; at < to;) {
+			const id = vint(at, true);
+			const size = vint(at + id.length, false);
+			const data = at + id.length + size.length;
+			const end = size.unknown ? to : Math.min(to, data + size.value);
+			out.push({ id: id.value, data, end });
+			at = end;
+		}
+		return out;
+	};
+	const uint = (e: { data: number; end: number }) =>
+		b.subarray(e.data, e.end).reduce((n, x) => n * 256 + x, 0);
+	const text = (e: { data: number; end: number }) =>
+		b.subarray(e.data, e.end).toString('latin1').replace(/\0+$/, '');
+	const segment = children(0, b.length).find((e) => e.id === 0x18538067)!;
+	const tracks = children(segment.data, segment.end).find((e) => e.id === 0x1654ae6b)!;
+	return children(tracks.data, tracks.end)
+		.filter((e) => e.id === 0xae)
+		.map((entry) => {
+			const kids = children(entry.data, entry.end);
+			return (id: number) => kids.find((k) => k.id === id);
+		})
+		.filter((kid) => kid(0x83) && uint(kid(0x83)!) === 17)
+		.map((kid) => ({
+			codec: text(kid(0x86)!),
+			language: kid(0x22b59c) ? text(kid(0x22b59c)!) : 'eng',
+			default: kid(0x88) ? uint(kid(0x88)!) === 1 : true
+		}));
+}
+
 /** The paused picture at [seconds], the bar's clock saying so: where a mark lands. */
 async function pausedAt(page: Page, seconds: number) {
 	await page.evaluate((t) => {
@@ -774,6 +819,10 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		expect(Math.abs(seconds - (20 - 12.007))).toBeLessThan(0.1);
 		expect(first!.timestamp).toBe(0);
 		expect(id).toBeGreaterThan(0);
+		// Its subtitle is inside it, as SubRip, which every player reads: EN, the default.
+		expect(subtitleTracksOf(bytes)).toEqual([
+			{ codec: 'S_TEXT/UTF8', language: 'eng', default: true }
+		]);
 
 		// A second clip of the same episode, kept with no subtitle showing (C turns
 		// EN off): its row's `track` is null, so its sidecar is no default.
@@ -823,6 +872,15 @@ test('a kept episode’s clip is made in the tab from the key frame before MARK 
 		await page.locator(`.hl[data-highlight="${id}"]`).click();
 		await expect(page).toHaveURL(new RegExp(`open=${id}\\b`));
 		await expect.poll(shown).toEqual({ ...clipOf(id), showing: [true], defaults: [true] });
+
+		// The second clip saved: its subtitle inside it too, and no default, as on the page.
+		await page.locator(`.hl[data-highlight="${other}"]`).click();
+		await expect(page).toHaveURL(new RegExp(`open=${other}\\b`));
+		const second = page.waitForEvent('download');
+		await page.getByRole('link', { name: 'SAVE CLIP' }).click();
+		expect(subtitleTracksOf(readFileSync(await (await second).path()))).toEqual([
+			{ codec: 'S_TEXT/UTF8', language: 'eng', default: false }
+		]);
 	}));
 
 test('a streamed episode’s clip is made in the tab from the stream, a slice at a time, and plays', async ({

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
 	existsSync,
 	mkdirSync,
@@ -54,11 +55,20 @@ const on = vi.hoisted(() => ({
 	/** Each range the media route was asked, by token. */
 	asked: [] as { token: string; range: string }[],
 	/** Runs at each ask, before it is answered. */
-	onAsk: null as null | (() => void)
+	onAsk: null as null | (() => void),
+	/** Thrown instead of an answer, by token and the ask's place (0 on): the relay failing. */
+	fail: null as null | ((token: string, n: number) => Error | null),
+	/** The engine client's down mark (`engineDownSince`): null while it answers. */
+	downSince: null as number | null
 }));
 vi.mock('$lib/server/edition', async (orig) => ({
 	...(await orig<typeof import('$lib/server/edition')>()),
 	edition: () => on.edition
+}));
+vi.mock('$lib/server/engine/client', async (orig) => ({
+	...(await orig<typeof import('$lib/server/engine/client')>()),
+	// The mark clears only when a post answers, and nothing here posts: read it from the case.
+	engineDownSince: () => on.downSince
 }));
 vi.mock('$lib/server/anime/streams', async (orig) => {
 	const real = await orig<typeof import('$lib/server/anime/streams')>();
@@ -73,6 +83,8 @@ vi.mock('$lib/server/anime/streams', async (orig) => {
 		serveMedia: async (token: string, range: string | null) => {
 			on.asked.push({ token, range: range ?? '' });
 			on.onAsk?.();
+			const failed = on.fail?.(token, on.asked.length - 1);
+			if (failed) throw failed;
 			const f = on.media.get(token);
 			if (!f) throw new real.StreamError('not found', 404);
 			if (/mpegurl/.test(f.type))
@@ -103,9 +115,16 @@ vi.mock('$lib/server/media/frames', async (orig) => ({
 	}
 }));
 
+// First, so that its `serveMedia` is the mock above: the real streams module the
+// mock spreads reaches anime/download.ts (through engine/backend.ts … tmdb-links.ts),
+// and a module loaded inside a mock's factory is handed the real module. Loaded
+// here, download.ts is mid-load when that chain comes back to it, and takes the
+// mock once the factory ends. A tab's clip asks the relay through its `askRoute`.
+await import('$lib/server/anime/download');
 const { getDb } = await import('$lib/server/db');
 const clips = await import('$lib/server/highlights/clips');
 const { removeHighlights } = await import('$lib/server/highlights');
+const { StreamError } = await import('$lib/server/anime/streams');
 const { keep } = await import('$lib/server/media/keep');
 const { inTurn } = await import('$lib/server/media/turn');
 const { POST } = await import('../src/routes/api/highlights/clips/+server');
@@ -179,6 +198,8 @@ beforeEach(() => {
 	on.subtitles.clear();
 	on.asked = [];
 	on.onAsk = null;
+	on.fail = null;
+	on.downSince = null;
 	vi.stubGlobal('navigator', {
 		storage: { estimate: async () => on.room ?? {} }
 	});
@@ -190,8 +211,8 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-const ask = (from: number, to: number) =>
-	clips.keepClip({ entryId: entry, from, to, subtitle: 'EN' }, true);
+const ask = (from: number, to: number, o: Partial<Parameters<typeof clips.keepClip>[0]> = {}) =>
+	clips.keepClip({ entryId: entry, from, to, subtitle: 'EN', ...o }, true);
 const job = (id: string) => clips.clipJobs(true).find((j) => j.id === id)!;
 async function finished(id: string) {
 	await vi.waitFor(() => expect(['made', 'failed']).toContain(job(id).step), {
@@ -304,6 +325,15 @@ describe('a kept episode, in a tab', () => {
 		expect(again).toMatchObject({ step: 'made', highlightId: first.highlightId });
 		expect(again.from).toBeCloseTo(12.007, 3);
 		expect(rowCount()).toBe(1);
+	});
+
+	it('a second KEEP of the same past-end range is the clip already kept', async () => {
+		const first = await finished(ask(50, 75).id);
+		const again = await finished(ask(50, 75).id);
+		expect(again).toMatchObject({ step: 'made', highlightId: first.highlightId });
+		expect(rowCount()).toBe(1);
+		// The job found kept says what its row does, as the one that cut it.
+		expect(again.to).toBe(first.to);
 	});
 
 	it('a MARK OUT past the episode’s end that fails after the cut keeps the range asked, and the next ask replaces it', async () => {
@@ -485,6 +515,34 @@ describe('a streamed episode, in a tab', () => {
 		expect(on.asked.length - read).toBeLessThanOrEqual(read);
 	});
 
+	it('a KEEP after a kept clip that ends before its MARK IN looks for nothing: one first slice, the cut’s', async () => {
+		const first = await finished(ask(13.3, 21.7).id);
+		expect(first.step).toBe('made');
+		const read = heads();
+		const later = await finished(ask(30.5, 37).id);
+		expect(later.step).toBe('made');
+		expect(later.highlightId).not.toBe(first.highlightId);
+		expect(heads() - read).toBe(1);
+	});
+
+	it('TRY AGAIN beside a nearby kept clip resolves the stream once, for the look and the cut', async () => {
+		// A row ending at the same MARK OUT from an earlier key frame: the look for the
+		// key frame runs, finds another range, and the cut follows it.
+		const first = await finished(ask(5, 21.7).id);
+		expect(first.step).toBe('made');
+		expect(row(first.highlightId!).clip_in).toBeCloseTo(4, 3);
+		on.fresh = [];
+		const read = on.asked.length;
+		const again = await finished(ask(13.3, 21.7, { fresh: true }).id);
+		expect(again.step).toBe('made');
+		expect(again.highlightId).not.toBe(first.highlightId);
+		// The look ran: it read the stream before the cut did.
+		expect(heads()).toBeGreaterThanOrEqual(3);
+		expect(on.asked.length).toBeGreaterThan(read);
+		expect(on.fresh).toEqual([true]);
+		expect(rowCount()).toBe(2);
+	});
+
 	it('tries the next server when one fails, and says the stream stopped when none answers', async () => {
 		on.streams = streams(OTHER, VIDEO);
 		const j = await finished(ask(13.3, 21.7).id);
@@ -520,9 +578,14 @@ describe('a streamed episode, in a tab', () => {
 		expect(rowCount()).toBe(0);
 	});
 
-	it('✕ stops the reading at the next ask: no row, no part', async () => {
-		// The web suite's 360p HLS, a route each segment, each weighed past a slice with a
-		// `free` box, as world.ts serves it: many asks, where the MP4 is one.
+	/** Segment [i]'s route token in `weighedHls`. */
+	const segment = (i: number) => `s${i}`.padEnd(32, '_');
+	/**
+	 * The web suite's 360p HLS as VIDEO's stream, a route each segment of 6 s,
+	 * each weighed past a slice with a `free` box, as world.ts serves it: many
+	 * asks, where the MP4 is one. Answers how many segments it has.
+	 */
+	function weighedHls(): number {
 		const video = (name: string) =>
 			readFileSync(join(process.cwd(), 'web', 'tests', 'video', name));
 		const file = video('hls-360.mp4');
@@ -538,11 +601,11 @@ describe('a streamed episode, in a tab', () => {
 		});
 		const segments = [...list.matchAll(/#EXT-X-BYTERANGE:(\d+)@(\d+)/g)].map((m, i) => {
 			const at = Number(m[2]);
-			on.media.set(token(`s${i}`), {
+			on.media.set(segment(i), {
 				type: 'video/mp4',
 				body: new Uint8Array(Buffer.concat([file.subarray(at, at + Number(m[1])), free]))
 			});
-			return ['#EXTINF:6.0,', token(`s${i}`)];
+			return ['#EXTINF:6.0,', segment(i)];
 		});
 		on.media.set(VIDEO, {
 			type: 'application/vnd.apple.mpegurl',
@@ -557,6 +620,70 @@ describe('a streamed episode, in a tab', () => {
 				].join('\n')
 			)
 		});
+		return segments.length;
+	}
+
+	it('a stream that fails after its fifth slice says where it stopped, past MARK IN', async () => {
+		weighedHls();
+		// Segment 5 (30 to 36 s) is gone, a 404 by its route: the copy reads the segments
+		// before it (2, 3 and 4 after the first and last the reading asks for first)
+		// and stops there. By route, not by a count of asks: mediabunny reads ahead.
+		on.media.delete(segment(5));
+		const j = await finished(ask(13.3, 45, { subtitle: null }).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'stream' });
+		expect(on.asked.map((a) => a.token)).toContain(segment(5));
+		// Past segment 4's start, no later than the gone segment's end: measured 28.9.
+		expect(j.stoppedAt).toBeGreaterThan(24);
+		expect(j.stoppedAt).toBeLessThanOrEqual(36);
+		expect(rowCount()).toBe(0);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('the engine down: one server tried, and the clip fails as the engine’s', async () => {
+		on.streams = streams(OTHER, VIDEO);
+		// What the relay throws for an `EngineError` out of the engine (`serveMedia`),
+		// with the client's mark standing, as a refused connection leaves it.
+		on.downSince = Date.now();
+		on.fail = (token) =>
+			token === OTHER ? new StreamError('The engine is not answering', 503) : null;
+		const j = await finished(ask(13.3, 21.7).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'down', stoppedAt: null });
+		expect(on.asked.length).toBeGreaterThan(0);
+		expect(on.asked.every((a) => a.token === OTHER)).toBe(true);
+		expect(rowCount()).toBe(0);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('a 503 with no down mark is the stream’s, a slow source: the next server is tried', async () => {
+		on.streams = streams(OTHER, VIDEO);
+		// The client's 60 s timeout is an `EngineError` too, and sets no mark.
+		on.fail = (token) =>
+			token === OTHER ? new StreamError('The source took longer than 60 s to answer', 503) : null;
+		const j = await finished(ask(13.3, 21.7).id);
+		expect(j.step).toBe('made');
+		expect(new Set(on.asked.map((a) => a.token))).toEqual(new Set([OTHER, VIDEO]));
+	});
+
+	it('an engine that dies mid-cut fails as the engine’s, with no other server tried', async () => {
+		weighedHls();
+		on.streams = streams(VIDEO, OTHER);
+		// The copy is under way when the relay starts to fail: from the seventh ask on,
+		// the engine refuses, and the client marks it down as it does.
+		on.fail = (_token, n) => {
+			if (n < 6) return null;
+			on.downSince ??= Date.now();
+			return new StreamError('The engine is not answering', 503);
+		};
+		const j = await finished(ask(13.3, 45, { subtitle: null }).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'down', stoppedAt: null });
+		expect(on.asked.length).toBeGreaterThan(6);
+		expect(on.asked.some((a) => a.token === OTHER)).toBe(false);
+		expect(rowCount()).toBe(0);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('✕ stops the reading at the next ask: no row, no part', async () => {
+		weighedHls();
 		const once = await finished(ask(13.3, 21.7).id);
 		expect(once.step).toBe('made');
 		const all = on.asked.length;
@@ -834,6 +961,102 @@ describe('a tab’s clip’s subtitles', () => {
 		const none = await finished(keepWith(27.3, 29.7, null).id);
 		expect((await listed(none.highlightId!)).some((t) => t.default)).toBe(false);
 		expect(await listed(clipRow({ size: 10 }).id)).toEqual([]);
+	});
+
+	/**
+	 * A saved MKV's streams as ffprobe reads them, by its name on the PATH: the
+	 * app's `FFPROBE` points at nothing here, and mediabunny reads no subtitle back.
+	 */
+	const streamsOf = (path: string) =>
+		JSON.parse(
+			execFileSync(
+				'ffprobe',
+				[
+					...['-v', 'error', '-show_entries'],
+					'stream=codec_type,codec_name:stream_disposition=default:stream_tags=language,title',
+					...['-of', 'json', path]
+				],
+				{ stdio: ['ignore', 'pipe', 'ignore'] }
+			).toString()
+		).streams as {
+			codec_type: string;
+			codec_name: string;
+			disposition: { default: number };
+			tags?: { language?: string; title?: string };
+		}[];
+	const subtitlesOf = (path: string) => streamsOf(path).filter((s) => s.codec_type === 'subtitle');
+	/** SAVE CLIP's answer for [id], its body kept at a file of its own. */
+	async function saved(id: number) {
+		const r = (await get(id, 'copy', undefined, '?save=1')) as Response;
+		const bytes = await body(r);
+		const path = join(work, `saved-${id}.mkv`);
+		writeFileSync(path, bytes);
+		return { r, bytes, path };
+	}
+
+	it('SAVE CLIP hands over the MKV with its sidecars inside, the one showing at KEEP the only default', async () => {
+		const j = await finished(keepWith(13.3, 21.7, 'EN').id);
+		const id = j.highlightId!;
+		const kept = join(area, String(row(id).copy_path));
+		const before = inFolder('clips');
+		const { r, bytes, path } = await saved(id);
+		expect(r.status).toBe(200);
+		expect(r.headers.get('content-type')).toBe('video/x-matroska');
+		expect(r.headers.get('content-disposition')).toMatch(/^attachment; filename=".+\.mkv"$/);
+		expect(r.headers.get('cache-control')).toBe('private, no-cache');
+		// Made whole: its length, and no ranges, since one of it is not one of the kept file.
+		expect(r.headers.get('content-length')).toBe(String(bytes.length));
+		expect(r.headers.get('accept-ranges')).toBeNull();
+		expect(bytes.length).toBeGreaterThan(readFileSync(kept).length);
+		// The picture and the sound as kept, the sound's default with them, then the
+		// sidecars in the order kept: EN, JA, EN-2.
+		const all = streamsOf(path);
+		const keptStreams = streamsOf(kept);
+		expect(all.slice(0, keptStreams.length)).toEqual(keptStreams);
+		expect(all.map((s) => s.codec_type)).toEqual([
+			...keptStreams.map((s) => s.codec_type),
+			'subtitle',
+			'subtitle',
+			'subtitle'
+		]);
+		const subs = subtitlesOf(path);
+		// SubRip, which ffmpeg and every player built on it read: not mediabunny's WebVTT.
+		expect(subs.map((s) => s.codec_name)).toEqual(['subrip', 'subrip', 'subrip']);
+		expect(subs.map((s) => s.tags?.language)).toEqual(['eng', 'jpn', 'eng']);
+		expect(subs.map((s) => s.tags?.title)).toEqual(['EN', 'JA', 'EN-2']);
+		expect(subs.map((s) => s.disposition.default)).toEqual([1, 0, 0]);
+		// Each track holds its sidecar's cues, shifted from the key frame as they were kept.
+		const cues = (n: number) =>
+			execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-map', `0:s:${n}`, '-f', 'webvtt', '-'], {
+				stdio: ['ignore', 'pipe', 'ignore']
+			}).toString();
+		expect(cues(0)).toMatch(/00:00(:00)?\.993 --> 00:0(0:0)?1\.993\nen line 13/);
+		expect(cues(1)).toContain('ja line 13');
+		expect(cues(2)).toContain('en2 line 13');
+		// The sidecars stay the kept form, and nothing of the making is left.
+		await vi.waitFor(() => expect(inFolder('clips')).toEqual(before));
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('SAVE CLIP of a clip kept with no subtitle showing has no default track', async () => {
+		const j = await finished(keepWith(27.3, 29.7, null).id);
+		const { path } = await saved(j.highlightId!);
+		const subs = subtitlesOf(path);
+		expect(subs).toHaveLength(3);
+		expect(subs.map((s) => s.disposition.default)).toEqual([0, 0, 0]);
+		await vi.waitFor(() => expect(partsLeft()).toEqual([]));
+	});
+
+	it('SAVE CLIP of a clip with no sidecars is its kept file, byte for byte', async () => {
+		for (const edition of ['web', 'local'] as const) {
+			on.edition = edition;
+			const { id, bytes } = clipRow({ size: 4096 });
+			const { r, bytes: got } = await saved(id);
+			expect(r.status).toBe(200);
+			expect(r.headers.get('accept-ranges')).toBe('bytes');
+			expect(r.headers.get('content-disposition')).toMatch(/^attachment; filename=".+\.mkv"$/);
+			same(got, bytes);
+		}
 	});
 
 	it('copies the kept episode’s audio as it is, its default included', async () => {

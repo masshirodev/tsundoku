@@ -45,6 +45,7 @@ const exp = await import('$lib/server/highlights/export');
 const choices = await import('$lib/server/anime/choices');
 const { getHighlight } = await import('$lib/server/highlights');
 const { GET } = await import('../src/routes/api/highlights/[id]/mp4/+server');
+const { GET: copyRoute } = await import('../src/routes/api/highlights/[id]/[file]/+server');
 
 const db = () => getDb();
 const src = join(work, 'src');
@@ -631,6 +632,153 @@ describe('the MP4', () => {
 		await expect(exp.makeMp4(highlight(id), null, never())).rejects.toMatchObject({
 			why: 'encoder'
 		});
+	}, 120_000);
+});
+
+describe('a clip with its subtitles beside it (a tab’s, brought in by a library file)', () => {
+	/**
+	 * A language as a source may give it, whose `,` and `'` would end a filter
+	 * string: the player reads it as Portuguese (PT, `por`).
+	 */
+	const ODD = "Português, it's";
+	/**
+	 * A clip kept from [file], its subtitles then laid beside it as a tab keeps
+	 * them (`<id>.<lang>.vtt`): EN a wide line of capitals, ODD a short word on
+	 * the left, each 1 s to 3 s of the clip. [track] is the language shown at KEEP.
+	 */
+	async function withSidecars(file: string, track: string | null) {
+		stand.file = file;
+		const id = await keptClip();
+		db().prepare(`UPDATE highlights SET track = ? WHERE id = ?`).run(track, id);
+		const cue = (text: string) => `WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n${text}\n`;
+		writeFileSync(join(area, 'clips', `${id}.en.vtt`), cue('WWWWWWWWWWWWWWWWWWWWWWWWWWWW'));
+		writeFileSync(join(area, 'clips', `${id}.${ODD}.vtt`), cue('MMMMMM'));
+		return id;
+	}
+	const plain = () => join(src, 'plain.mkv');
+	/**
+	 * The clips kept so far, rows and files, gone: each case asks the one range,
+	 * which is otherwise the clip already kept, and a new row may take the old
+	 * one's id and so its sidecars.
+	 */
+	const forget = () => {
+		db().exec(`DELETE FROM highlights`);
+		rmSync(join(area, 'clips'), { recursive: true, force: true });
+	};
+	const streamsOf = (path: string) =>
+		probe(
+			path,
+			'stream=codec_type,codec_name:stream_disposition=default:stream_tags=language,title'
+		).streams as {
+			codec_type: string;
+			codec_name: string;
+			disposition: { default: number };
+			tags?: { language?: string; title?: string };
+		}[];
+
+	it('what the sheet offers: the sidecars after the file’s own tracks, labelled, the one shown at KEEP the default', async () => {
+		const id = await withSidecars(plain(), 'en');
+		const f = await exp.exportFacts(highlight(id));
+		expect(f.tracks).toEqual([
+			{ index: 0, lang: 'EN', title: '', picture: false },
+			{ index: 1, lang: 'PT', title: '', picture: false }
+		]);
+		expect(f.defaultTrack).toBe(0);
+		db().prepare(`UPDATE highlights SET track = ? WHERE id = ?`).run(ODD, id);
+		expect((await exp.exportFacts(highlight(id))).defaultTrack).toBe(1);
+		db().prepare(`UPDATE highlights SET track = NULL WHERE id = ?`).run(id);
+		expect((await exp.exportFacts(highlight(id))).defaultTrack).toBeNull();
+		// A clip with tracks of its own: those first, as the file has them, and its own default.
+		forget();
+		const own = await withSidecars(join(src, 'episode.mkv'), ODD);
+		const g = await exp.exportFacts(highlight(own));
+		expect(g.tracks.map((t) => [t.index, t.lang])).toEqual([
+			[0, 'EN'],
+			[1, 'JA'],
+			[2, 'EN'],
+			[3, 'PT']
+		]);
+		expect(g.defaultTrack).toBe(0);
+	}, 120_000);
+
+	it("an MP4 burns a sidecar, one whose name holds `,` and `'` too, and refuses a track past them", async () => {
+		const id = await withSidecars(plain(), 'en');
+		const out = mkdtempSync(join(work, 'sidecar-'));
+		const en = await exported(id, 0, join(out, 'en.mp4'));
+		const odd = await exported(id, 1, join(out, 'odd.mp4'));
+		const none = await exported(id, null, join(out, 'none.mp4'));
+		const quiet = cueRegionDifference(frameAt(en, 4.5), frameAt(none, 4.5));
+		expect(quiet).toBeLessThan(1.5);
+		expect(cueRegionDifference(frameAt(en, 2), frameAt(none, 2))).toBeGreaterThan(quiet * 4 + 2);
+		expect(cueRegionDifference(frameAt(odd, 2), frameAt(none, 2))).toBeGreaterThan(quiet + 0.5);
+		expect(cueRegionDifference(frameAt(en, 2), frameAt(odd, 2))).toBeGreaterThan(quiet * 4 + 2);
+		await expect(exp.makeMp4(highlight(id), 2, never())).rejects.toMatchObject({ why: 'track' });
+		// Neither the MP4's part nor the sidecar's copy is left, and the sidecars are.
+		expect(partsLeft()).toEqual([]);
+		expect(readdirSync(join(area, 'clips')).sort()).toEqual(
+			[`${id}.${ODD}.vtt`, `${id}.en.vtt`, `${id}.mkv`].sort()
+		);
+	}, 120_000);
+
+	it('SAVE CLIP on a computer hands over the MKV with them inside as SubRip, the one shown at KEEP the default', async () => {
+		const id = await withSidecars(plain(), ODD);
+		const kept = join(area, highlight(id).copyPath);
+		const url = new URL(`http://t/api/highlights/${id}/copy?save=1`);
+		const r = (await copyRoute({
+			params: { id: String(id), file: 'copy' },
+			cookies: { get: () => undefined },
+			url,
+			request: new Request(url)
+		} as never)) as Response;
+		expect(r.status).toBe(200);
+		expect(r.headers.get('accept-ranges')).toBeNull();
+		expect(r.headers.get('content-disposition')).toMatch(/^attachment; filename=".+\.mkv"$/);
+		const bytes = Buffer.from(await r.arrayBuffer());
+		expect(r.headers.get('content-length')).toBe(String(bytes.length));
+		const path = join(work, 'saved.mkv');
+		writeFileSync(path, bytes);
+		const keptStreams = streamsOf(kept);
+		const all = streamsOf(path);
+		// Copied, never encoded: the kept picture and sounds as they are, defaults with them.
+		expect(all.slice(0, keptStreams.length)).toEqual(keptStreams);
+		const subs = all.slice(keptStreams.length);
+		expect(subs.map((s) => `${s.codec_type}:${s.codec_name}`)).toEqual([
+			'subtitle:subrip',
+			'subtitle:subrip'
+		]);
+		expect(subs.map((s) => s.tags?.language)).toEqual(['eng', 'por']);
+		expect(subs.map((s) => s.tags?.title)).toEqual(['EN', 'PT']);
+		expect(subs.map((s) => s.disposition.default)).toEqual([0, 1]);
+		const srt = execFileSync(
+			'ffmpeg',
+			['-v', 'error', '-i', path, '-map', '0:s:1', '-f', 'srt', '-'],
+			{
+				stdio: ['ignore', 'pipe', 'ignore']
+			}
+		).toString();
+		expect(srt).toMatch(/00:00:01,000 --> 00:00:03,000\r?\nMMMMMM/);
+		await vi.waitFor(() => expect(partsLeft()).toEqual([]));
+		// A clip with tracks of its own keeps them and their default; the sidecars follow, none default.
+		forget();
+		const own = await withSidecars(join(src, 'episode.mkv'), 'en');
+		const made = await exp.savedClip(highlight(own), never());
+		const ownPath = join(work, 'saved-own.mkv');
+		writeFileSync(ownPath, Buffer.from(await new Response(made!.body).arrayBuffer()));
+		const ownSubs = streamsOf(ownPath).filter((s) => s.codec_type === 'subtitle');
+		expect(ownSubs.map((s) => s.tags?.language)).toEqual(['eng', 'jpn', 'eng', 'por']);
+		expect(ownSubs.map((s) => s.disposition.default)).toEqual([1, 0, 0, 0]);
+		// Cut short before a byte is read (the asker gone): the part goes all the same.
+		const short = await exp.savedClip(highlight(own), never());
+		expect(partsLeft()).toHaveLength(1);
+		await short!.body.cancel();
+		await vi.waitFor(() => expect(partsLeft()).toEqual([]));
+		// No sidecars, or none with a cue: the kept file, which the route sends as it is.
+		forget();
+		const bare = await keptClip();
+		expect(await exp.savedClip(highlight(bare), never())).toBeNull();
+		writeFileSync(join(area, 'clips', `${bare}.en.vtt`), 'WEBVTT\n\n');
+		expect(await exp.savedClip(highlight(bare), never())).toBeNull();
+		await vi.waitFor(() => expect(partsLeft()).toEqual([]));
 	}, 120_000);
 });
 
