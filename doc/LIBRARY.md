@@ -1024,8 +1024,11 @@ Work's parts sit across the boundary ([`WORKS.md`](WORKS.md)).
   top.
 - **CACHED** isn't paged, and filters on the device. Only the device knows
   which series it holds, so the server sends the whole shelf for it to narrow
-  down. ALL stays the default offline, with uncached tiles dimmed; CACHED is
-  not the default, which would show an empty grid.
+  down. A card carries no public score, so that load, CACHED's and KEPT's
+  alike, also carries every visible series' for PUBLIC SCORE
+  ([`FILTERS.md`](FILTERS.md), "CACHED and KEPT, offline"). ALL stays the
+  default offline, with uncached tiles dimmed; CACHED is not the default,
+  which would show an empty grid.
 - **KEPT** is the same kind of shelf, in the phone app: what KEEP ON PHONE
   copied ([`OFFLINE.md`](OFFLINE.md), "Kept on the phone"). Its tab comes after
   ALL whenever anything is kept, online or not, and its tiles carry ↓N on the

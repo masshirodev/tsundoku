@@ -212,6 +212,9 @@ test('PUBLIC SCORE on CACHED: the device narrows its own shelf, so a series with
 		// world is scored, so that map is empty, and a card with no score fails
 		// every step. Without the device's own score the tile would be drawn.
 		await expect(page.getByText('Nothing on Cached matches these filters.')).toBeVisible();
+		// The same words are drawn before the device has read its cache, with an empty
+		// shelf: only the count of 1 says the read landed and the filter took the tile.
+		await expect(page.getByText('The shelf holds 1.')).toBeVisible();
 		await expect(page.locator('.grid .tile')).toHaveCount(0);
 		await expect(filterCell(page).locator('.badge')).toHaveText('1');
 		await openFilters(page);
