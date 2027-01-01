@@ -230,8 +230,8 @@ follows one rule: **browsing shows the run, finding shows the series**.
   Work's parts too and drops them. `tests/works-library-db.spec.ts` pins the
   rows, order and count.
 - **Sorts** place a Work by its most recent part: its latest read, its
-  newest chapter, its latest added; TITLE by the Work's name; PUBLIC SCORE by
-  its parts' average. The unit
+  newest chapter, its latest added; TITLE by the Work's name; RATING by its
+  rated parts' average; PUBLIC SCORE by its parts' average. The unit
   query aggregates over every part, so a Work sits where the part you would
   open sits.
 - **Counts count tiles**: `countTiles`, `countListed`, `listShelves` and the

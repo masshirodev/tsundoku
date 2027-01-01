@@ -285,6 +285,12 @@ describe('the FILTER panel (doc/FILTERS.md)', () => {
 	const list = (filters: Filters, reveal = false, shelf = 'all') =>
 		lib.listSeries({ reveal, shelf, filters });
 	const everything = (reveal = false) => lib.listSeries({ reveal });
+	const tiles = (reveal: boolean, filters?: Filters) =>
+		lib.listTiles({ reveal, shelf: 'all', filters });
+	// A tile by what it is: the SQL's Work wears a passing part as its face, the
+	// unfiltered one the part CONTINUE would open, and both are the one Work.
+	const units = (cards: { id: number; tile?: { id: number } }[]) =>
+		cards.map((c) => (c.tile ? `work ${c.tile.id}` : `series ${c.id}`)).sort();
 
 	it('DOWNLOADED: a chapter on disk, and NO its complement, counted the same way', () => {
 		const db = getDb();
@@ -397,18 +403,80 @@ describe('the FILTER panel (doc/FILTERS.md)', () => {
 		expect(list(only({ hidden: true }), false).some((c) => c.hidden)).toBe(false);
 	});
 
+	it('RATING on the device: a Work tile by its parts shown, as the SQL asks each part', () => {
+		const db = getDb();
+		const { matches } = filtersMod;
+		const workTile = tiles(false).find((c) => c.tile?.name === WORK_NAME)!;
+		const work = workTile.tile!.id;
+		const unit = `work ${work}`;
+		// The face is the part CONTINUE opens; the 10 goes on a part that is neither it
+		// nor the first in the Work's order, so a rule that reads the face, the first
+		// part or the card's average fails where the SQL passes.
+		const face = workTile.id;
+		const order = workTile.tile!.parts.map((p) => p.seriesId);
+		expect(order.length).toBe(3);
+		const best = order.find((id, i) => id !== face && i > 0)!;
+		const none = order.find((id) => id !== face && id !== best)!;
+		const mine = [face, best, none];
+		const read = db.prepare(`SELECT rating FROM series WHERE id = ?`);
+		const before = mine.map((id) => (read.get(id) as { rating: number }).rating);
+		const rate = db.prepare(`UPDATE series SET rating = ? WHERE id = ?`);
+		const steps: [string, Filters][] = [
+			...Array.from({ length: 10 }, (_, i): [string, Filters] => [
+				`min ${i + 1}`,
+				only({ min: i + 1 })
+			]),
+			['unrated', only({ unrated: true })]
+		];
+		// CACHED's load lists ALL unfiltered (`filters: onDevice ? undefined : filters`)
+		// and the page narrows it through `matches`: that list is the SQL's, Work tiles included.
+		const agree = () => {
+			for (const reveal of [false, true]) {
+				const all = tiles(reveal);
+				for (const [step, filters] of steps) {
+					const device = all.filter((c) => matches(c, filters));
+					expect(units(device), `device ${step}, reveal ${reveal}`).toEqual(
+						units(tiles(reveal, filters))
+					);
+				}
+			}
+		};
+		try {
+			rate.run(4, face);
+			rate.run(10, best);
+			rate.run(0, none);
+			const card = tiles(false).find((c) => c.tile?.id === work)!;
+			expect(card.id).toBe(face);
+			// The card's own rating is its rated parts' average, what a focus line says.
+			expect(card.rating).toBe(7);
+			expect(units(tiles(false, only({ min: 8 })))).toContain(unit);
+			expect(units(tiles(false, only({ min: 10 })))).toContain(unit);
+			expect(units(tiles(false, only({ unrated: true })))).toContain(unit);
+			agree();
+
+			// The 10 hidden: the SQL never sees it with reveal off, nor does the tile's parts.
+			db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(best);
+			try {
+				const shown = tiles(false).find((c) => c.tile?.id === work)!;
+				expect(shown.tile!.parts.map((p) => p.seriesId)).not.toContain(best);
+				expect(units(tiles(false, only({ min: 8 })))).not.toContain(unit);
+				expect(units(tiles(true, only({ min: 8 })))).toContain(unit);
+				agree();
+			} finally {
+				db.prepare(`UPDATE series SET hidden = 0 WHERE id = ?`).run(best);
+			}
+		} finally {
+			mine.forEach((id, i) => rate.run(before[i], id));
+		}
+		expect(mine.map((id) => (read.get(id) as { rating: number }).rating)).toEqual(before);
+	});
+
 	it('PUBLIC SCORE: each catalogue on its own scale, TMDB at its drawn tenth, hidden kept out in SQL', async () => {
 		const db = getDb();
 		const env = { key: process.env.TMDB_API_KEY, rc: process.env.TMDB_API_RC_TOKEN };
 		const { matches, publicScoreOf, PUBLIC_STEPS } = filtersMod;
-		const tiles = (reveal: boolean, filters?: Filters) =>
-			lib.listTiles({ reveal, shelf: 'all', filters });
 		const ids = (cards: { id: number }[]) => cards.map((c) => c.id).sort((a, b) => a - b);
 		const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
-		// A tile by what it is: the SQL's Work wears a passing part as its face, the
-		// unfiltered one the part CONTINUE would open, and both are the one Work.
-		const units = (cards: { id: number; tile?: { id: number } }[]) =>
-			cards.map((c) => (c.tile ? `work ${c.tile.id}` : `series ${c.id}`)).sort();
 		// The seed holds no film and no show: a score is read off the link row,
 		// whatever the series' kind, so series of the seed's kinds carry them.
 		const workTile = tiles(false).find((c) => c.tile?.name === WORK_NAME)!;

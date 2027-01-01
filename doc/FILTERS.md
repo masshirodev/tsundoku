@@ -228,6 +228,11 @@ many are on as a green badge, opens a panel with one row per filter:
   READING has no IN PROGRESS choice. `?progress=reading` is simply no
   filter.
 - **UNRATED wins** over a threshold if a hand-made URL has both.
+- **A Work is on RATING's shelf when any part shown passes**, as with every
+  filter, and wears a passing part: AT LEAST 8 keeps a Work of a 10 and a 4,
+  and UNRATED a Work with any part unrated. The RATING sort puts a Work at its
+  rated parts' average, so a Work listed at `?min=8` can sit below the cut in
+  RATING ↓, as PUBLIC SCORE's Work can.
 - **PUBLIC SCORE is what AniList's and TMDB's users give it**, read where the
   PUBLIC SCORE sort reads it (`publicScoreSql`, `src/lib/server/library.ts`),
   so for a series the two agree: every series a step passes stands above every
@@ -254,11 +259,18 @@ many are on as a green badge, opens a panel with one row per filter:
     catalogue link draws no row that could only empty the grid.
   - Only the four steps are a filter: `?public=75` is no filter, so no row is
     on with no cell lit.
-- **CACHED and KEPT, offline,** filter on the device, with the same rules
-  (`matches`): every filter is answerable there. A card carries no public
-  score, so on those two shelves alone the load carries every visible series'
-  (`publicScores`), and `publicScoreOf` gives a card its own, or a Work tile
-  the best of its parts shown, which is the SQL's any-part rule.
+- **CACHED and KEPT, offline,** filter on the device (`matches`): every
+  filter is answerable there. A card carries no public score, so on those two
+  shelves alone the load carries every visible series' (`publicScores`), and
+  `publicScoreOf` gives a card its own, or a Work tile the best of its parts
+  shown, which is the SQL's any-part rule. RATING takes a Work tile by its
+  parts shown the same way: AT LEAST by its best part, UNRATED by any unrated
+  part. The Work card's own rating, its rated parts' average, is what a focus
+  line says, never what the filter asks. Every other filter reads a Work's
+  card, whose facts are merged (FAV and DOWNLOADED any part's, the chapters
+  summed for READING and FORM, KIND, LANGUAGE and FOLLOWED the face's), so on
+  the device a Work whose parts differ there can be kept or dropped where ALL
+  does the other.
 - **A person's page** has the same panel, filtering on the device (it holds
   every item already) and keeping nothing in its URL, as its own tabs never
   are. Its tabs are ALL, UNREAD and BY SERIES; favourites and ratings are
