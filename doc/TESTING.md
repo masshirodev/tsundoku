@@ -1383,11 +1383,13 @@ mid-step in a case that passes alone. So:
   above), a response the app sends (`page.waitForResponse` on the report, as
   `browse-anime` waits for `/api/reading`'s `finish`), a mark the app draws when
   it is done (a setting's row is `.saved` once its action answered, which
-  `browse-flow` waits for), or the thing that changed (`text-reader-flow`'s turn
-  waits for the flow's transform or the chapter's heading to move, then for the
-  flow to stop moving, not only sliding: a slide into the next chapter starts a
-  whole step off and waits a frame before it slides, so a box read in that frame
-  is a page away). A witness must be something the action changes, and only
+  `browse-flow` waits for; `works-flow`'s ORDER waits for the 'Reorder the
+  run' bar to close before it reloads, because the rows move before DONE posts
+  and the bar goes only once that POST has answered), or the thing that
+  changed (`text-reader-flow`'s turn waits for the flow's transform or the
+  chapter's heading to move, then for the flow to stop moving, not only
+  sliding: a slide into the next chapter starts a whole step off and waits a
+  frame before it slides, so a box read in that frame is a page away). A witness must be something the action changes, and only
   it: the reader rewrites `?at=` in the URL 800 ms after the previous turn, so
   a URL read as "this turn happened" moves with no click at all.
   `waitForTimeout` is for asserting that nothing happens in a while, and
