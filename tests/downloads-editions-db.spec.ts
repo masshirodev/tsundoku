@@ -1979,6 +1979,96 @@ describe('the queue screen’s rows', () => {
 		});
 	});
 
+	describe('the series screen’s rows waiting for room', () => {
+		/** What the series page's load hands its rows (`seriesDownloads`, as the page asks it). */
+		const states = async (series: number, ids: number[], have: number[] = []) => {
+			const { seriesDownloads } = await import('$lib/server/downloads');
+			const d = await seriesDownloads(
+				series,
+				ids.map((id) => ({ id, available: have.includes(id) }))
+			);
+			if (d.kind !== 'ok') throw new Error(d.kind);
+			return d.states;
+		};
+
+		it('a chapter its lane marked says what it waits for, and the row after it stays plain QUEUED', async () => {
+			room = { used: 900 * MB, free: 100 * MB };
+			queue.enqueue([idOf(1), idOf(2)]);
+			expect(await worker.runOnce(tab)).toBe(0);
+			expect(row(1)).toMatchObject({ failure: 'full', error: String(25 * MB) });
+			const s = await states(seriesId, [idOf(1), idOf(2)]);
+			expect(s[idOf(1)]).toEqual({ kind: 'queued', chapterId: idOf(1), room: { need: 25 * MB } });
+			// No `room` at all on a row nothing marked: the shape every family gives.
+			expect(s[idOf(2)]).toEqual({ kind: 'queued', chapterId: idOf(2) });
+			// Room came: the mark goes, and the row is plain QUEUED again.
+			queue.roomCame(db);
+			expect((await states(seriesId, [idOf(1)]))[idOf(1)]).toEqual({
+				kind: 'queued',
+				chapterId: idOf(1)
+			});
+		});
+
+		it('an episode its lane marked says its size, and one with none says NO ROOM alone', async () => {
+			const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1', '/anime/2']);
+			const [one, two] = [idOf(1, anime), idOf(2, anime)];
+			queue.enqueue([one, two]);
+			// What the episode lane leaves on its marked row: the mark, then the size it waits for.
+			queue.waitFor(one, 'full', 0, db);
+			queue.roomNeeded(one, 1_200_000_000, db);
+			queue.waitFor(two, 'full', 0, db);
+			const s = await states(anime, [one, two]);
+			expect(s[one]).toEqual({ kind: 'queued', chapterId: one, room: { need: 1_200_000_000 } });
+			expect(s[two]).toEqual({ kind: 'queued', chapterId: two, room: { need: null } });
+		});
+
+		it('a novel’s chapter its lane marked says NO ROOM, with no size', async () => {
+			// Its plugin installed, so the novel downloader answers for the series.
+			db.prepare(
+				`INSERT INTO novel_plugins (id, name, site, lang, version, hash, installed_at, updated_at, failed)
+				VALUES ('made', 'Made Novels', 'https://made.example/', 'en', '1.0.0', 'h1', 0, 0, '')`
+			).run();
+			try {
+				const id = novelWaiting();
+				queue.waitFor(id, 'full', 0, db);
+				const series = (
+					db.prepare(`SELECT series_id FROM entries WHERE id = ?`).get(id) as { series_id: number }
+				).series_id;
+				expect((await states(series, [id]))[id]).toEqual({
+					kind: 'queued',
+					chapterId: id,
+					room: { need: null }
+				});
+			} finally {
+				db.prepare(`DELETE FROM novel_plugins WHERE id = 'made'`).run();
+			}
+		});
+
+		it('a marked row that is another state now, or another series’, adds nothing', async () => {
+			const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+			queue.enqueue([idOf(1), idOf(1, anime)]);
+			queue.waitFor(idOf(1, anime), 'full', 0, db);
+			queue.roomNeeded(idOf(1, anime), 5 * MB, db);
+			// The chapter series' answer names none of the episode's rows.
+			const s = await states(seriesId, [idOf(1)]);
+			expect(s).toEqual({ [idOf(1)]: { kind: 'queued', chapterId: idOf(1) } });
+			// Its file came while its row still waits: the row is the plain one, with no room.
+			expect((await states(anime, [idOf(1, anime)], [idOf(1, anime)]))[idOf(1, anime)]).toEqual({
+				kind: 'have'
+			});
+			// A row taken by its lane is DOWNLOADING, whatever mark it had.
+			db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`).run(
+				idOf(1, anime)
+			);
+			expect((await states(anime, [idOf(1, anime)]))[idOf(1, anime)]).toEqual({
+				kind: 'downloading',
+				chapterId: idOf(1, anime),
+				page: 0,
+				pages: 0,
+				fraction: 0
+			});
+		});
+	});
+
 	it('FAILED says why a way of sending video a tab doesn’t keep yet, by the row’s failure', async () => {
 		queue.enqueue([idOf(1), idOf(2)]);
 		// What the episode lane's try settles as (anime/download.ts, settleTry → failed).

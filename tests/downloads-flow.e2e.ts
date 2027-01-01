@@ -1145,6 +1145,160 @@ test('a server’s book kept offline is listed with nothing else queued, and NOT
 });
 
 // Last: once the engine stops answering, the screens say so.
+/**
+ * The series screen says what a queued row waits for, as the queue screen
+ * does (doc/DOWNLOADS.md, "The series screen"): a chapter's and an episode's
+ * row its lane marked for room, one with a size and one without, beside a
+ * plain QUEUED. Each row keeps its height and its title whole, at a phone's
+ * width too. The queue is paused, so no lane takes the rows, and it is put
+ * back after.
+ */
+test('the series screen’s rows say NO ROOM for a row waiting for room, and keep their titles whole on a phone', async ({
+	page
+}) => {
+	test.setTimeout(90_000);
+	const db = new Database(dbPath);
+	const before = db.prepare(`SELECT * FROM download_queue ORDER BY position`).all() as Record<
+		string,
+		unknown
+	>[];
+	const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+		.id;
+	db.prepare(
+		`INSERT INTO engine_extensions (pkg, name, kind, version_code, version_name, lib, handle, installed_at, updated_at)
+		VALUES ('e2e.room', 'Roomless Source', 'anime', 1, '14.1', '14', ?, 0, 0)`
+	).run('e2e.room'.padEnd(64, '0'));
+	db.prepare(
+		`INSERT INTO engine_sources (id, pkg, name, lang, base_url) VALUES ('555', 'e2e.room', 'Roomless Source', 'en', 'https://example.org')`
+	).run();
+	const show = Number(
+		db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library)
+				VALUES (?, 'Fullshore Show', 'anime', 'aniyomi', 60, 0, 0, 'aniyomi:555:/fullshore', 1)`
+			)
+			.run(root).lastInsertRowid
+	);
+	const episode = (n: number) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, episode_number, added_at, file, bytes, page_count, available, source_url)
+					VALUES (?, ?, ?, ?, 0, '', 0, 0, 0, ?)`
+				)
+				.run(show, n, `Episode ${n}`, n, `/fullshore/${n}`).lastInsertRowid
+		);
+	const eps = [episode(1), episode(2), episode(3)];
+	// What a lane leaves on the row it holds for room (roomNeeded writes the size
+	// into `error`, or nothing where it knows none), and a plain queued row.
+	const put = db.prepare(
+		`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at)
+		VALUES (?, ?, ?, 'queued', 0, ?, ?, 0)`
+	);
+	db.transaction(() => {
+		db.prepare(`DELETE FROM download_queue`).run();
+		put.run(ch[12], ids.linden, 1, 'full', '1200000000');
+		put.run(ch[13], ids.linden, 2, 'full', '');
+		put.run(ch[15], ids.linden, 3, '', '');
+		put.run(eps[0], show, 4, 'full', '1200000000');
+		put.run(eps[1], show, 5, 'full', '');
+		put.run(eps[2], show, 6, '', '');
+	})();
+	try {
+		const measured: Record<string, unknown>[] = [];
+		/**
+		 * A row's boxes: its title, the status words it draws (the one of `.long`
+		 * and `.short` that shows), whether the title is cut, and its height.
+		 */
+		const at = (row: import('@playwright/test').Locator, title: string, status: string) =>
+			row.evaluate(
+				(r, [title, status]) => {
+					const box = (e: Element) => {
+						const b = e.getBoundingClientRect();
+						return { left: b.left, right: b.right, width: b.width };
+					};
+					const t = r.querySelector(title) as HTMLElement;
+					const s = [...r.querySelectorAll(status)].find(
+						(e) => e.getClientRects().length > 0
+					) as HTMLElement;
+					return {
+						row: box(r),
+						title: box(t),
+						status: box(s),
+						said: s.innerText,
+						cut: t.scrollWidth > t.clientWidth,
+						height: r.getBoundingClientRect().height
+					};
+				},
+				[title, status] as const
+			);
+		for (const [width, lang, sized, queuedWord, none] of [
+			[800, 'en', 'NO ROOM · WAITS FOR 1.2 GB', 'QUEUED', 'NO ROOM'],
+			[600, 'en', 'NO ROOM · WAITS FOR 1.2 GB', 'QUEUED', 'NO ROOM'],
+			[412, 'en', 'NO ROOM · 1.2 GB', 'QUEUED', 'NO ROOM'],
+			[360, 'en', 'NO ROOM · 1.2 GB', 'QUEUED', 'NO ROOM'],
+			[800, 'pt-BR', 'SEM ESPAÇO · AGUARDA 1,2 GB', 'NA FILA', 'SEM ESPAÇO'],
+			[600, 'pt-BR', 'SEM ESPAÇO · AGUARDA 1,2 GB', 'NA FILA', 'SEM ESPAÇO'],
+			[412, 'pt-BR', 'SEM ESPAÇO · 1,2 GB', 'NA FILA', 'SEM ESPAÇO'],
+			[360, 'pt-BR', 'SEM ESPAÇO · 1,2 GB', 'NA FILA', 'SEM ESPAÇO']
+		] as const) {
+			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: world.base }]);
+			await page.setViewportSize({ width, height: 900 });
+			await page.goto(`/series/${show}`);
+			// The episodes' list: a phone keeps NO ROOM and the size, as the queue screen's does.
+			const epRow = (i: number) => page.locator(`#entry-${eps[i]} .entry-btn`);
+			const said = (i: number) => epRow(i).locator('.status .said');
+			await expect(said(0), `${width} ${lang}`).toHaveText(sized, { useInnerText: true });
+			await expect(said(1)).toHaveText(none, { useInnerText: true });
+			await expect(said(2)).toHaveText(queuedWord, { useInnerText: true });
+			const plainEp = await at(epRow(2), '.text .t', '.status .said');
+			for (const i of [0, 1]) {
+				const a = await at(epRow(i), '.text .t', '.status .said');
+				measured.push({ list: 'episodes', width, lang, i, ...a });
+				expect(a.height, `episode ${i} at ${width} ${lang}`).toBe(plainEp.height);
+				expect(a.status.right, `episode ${i} at ${width} ${lang}`).toBeLessThanOrEqual(
+					a.row.right + 0.5
+				);
+				expect(a.cut, `episode ${i} at ${width} ${lang}`).toBe(false);
+			}
+			// The chapters' list: its ↓ cell leaves a phone's row narrower still, so
+			// below 600 px it says NO ROOM alone.
+			await page.goto(`/series/${ids.linden}`);
+			const chRow = (n: number) => page.locator(`#entry-${ch[n]} .entry-btn`);
+			const shown = (n: number) =>
+				chRow(n).locator(width < 600 ? '.status .short' : '.status .long');
+			await expect(shown(12), `${width} ${lang}`).toHaveText(width < 600 ? none : sized);
+			await expect(shown(13)).toHaveText(none);
+			await expect(shown(15)).toHaveText(queuedWord);
+			const plainCh = await at(chRow(15), '.text .t', '.status > span');
+			for (const n of [12, 13]) {
+				const a = await at(chRow(n), '.text .t', '.status > span');
+				measured.push({ list: 'chapters', width, lang, n, ...a });
+				expect(a.height, `chapter ${n} at ${width} ${lang}`).toBe(plainCh.height);
+				expect(a.status.right, `chapter ${n} at ${width} ${lang}`).toBeLessThanOrEqual(
+					a.row.right + 0.5
+				);
+				expect(a.cut, `chapter ${n} at ${width} ${lang}`).toBe(false);
+			}
+		}
+		console.log(`measured: ${JSON.stringify(measured)}`);
+	} finally {
+		db.transaction(() => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			for (const row of before) {
+				const cols = Object.keys(row);
+				db.prepare(
+					`INSERT INTO download_queue (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+				).run(...cols.map((c) => row[c]));
+			}
+			db.prepare(`DELETE FROM series WHERE id = ?`).run(show);
+			db.prepare(`DELETE FROM engine_sources WHERE pkg = 'e2e.room'`).run();
+			db.prepare(`DELETE FROM engine_extensions WHERE pkg = 'e2e.room'`).run();
+		})();
+		db.close();
+	}
+});
+
 test('the engine not answering keeps the row, dimmed, and says so (state 5)', async ({ page }) => {
 	down = true;
 	// A call that fails is what marks the engine down.

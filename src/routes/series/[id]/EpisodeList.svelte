@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { longpress } from '$lib/actions/longpress';
-	import { downloadStatus, type DownloadState } from '$lib/library/downloads';
+	import { downloadStatus, queuedStatus, type DownloadState } from '$lib/library/downloads';
 	import { withLive } from '$lib/downloads-live.svelte';
 	import {
 		episodeCount,
@@ -178,6 +178,17 @@
 		return (dl && dl.kind !== 'none' && downloadStatus(dl)) || episodeStatus(e, isCurrent);
 	}
 
+	/**
+	 * A phone's words for a row its lane holds for room: `NO ROOM · 1.2 GB`, as
+	 * the queue screen's phone says it, since the long form leaves a 360 px
+	 * row's title cut (doc/DOWNLOADS.md, "The series screen"). Null for every
+	 * other row, whose one status line is the same at every width.
+	 */
+	const roomShort = (e: SeriesEntry, dl: DownloadState | undefined) =>
+		dl?.kind === 'queued' && dl.room && (offline.online || cached.has(e.id))
+			? queuedStatus(dl.room, true)
+			: null;
+
 	/** Why the host turned it away, under the FAILED this row says: never under another word. */
 	const whyOf = (e: SeriesEntry, dl: DownloadState | undefined) =>
 		dl?.kind === 'failed' && (offline.online || cached.has(e.id)) ? dl.why : undefined;
@@ -290,6 +301,7 @@
 				{@const on = selected.has(e.id)}
 				{@const dl = withLive(downloads?.get(e.id))}
 				{@const why = whyOf(e, dl)}
+				{@const short = roomShort(e, dl)}
 				{@const state =
 					e.readAt !== null ? 'watched' : row.current && e.lastPosition !== null ? 'progress' : ''}
 				<li
@@ -343,7 +355,9 @@
 								<span class="src">{e.originSource.toUpperCase()}</span>
 							{:else}
 								<span class="said"
-									>{status(e, row.current, dl)}{kept?.get(e.id)?.words
+									>{#if short}<span class="said-long">{status(e, row.current, dl)}</span><span
+											class="said-short">{short}</span
+										>{:else}{status(e, row.current, dl)}{/if}{kept?.get(e.id)?.words
 										? ` · ${kept.get(e.id)!.words}`
 										: selecting && sizes?.get(e.id)
 											? ` · ${sizes.get(e.id)}`
@@ -779,6 +793,9 @@
 		font: 500 14px var(--font-mono);
 		color: var(--text-2);
 	}
+	.said-short {
+		display: none;
+	}
 	/* A phone keeps the number, the title and the status; the picture is the first to go. */
 	@media (max-width: 599px) {
 		.thumb {
@@ -786,6 +803,12 @@
 		}
 		.num {
 			width: 52px;
+		}
+		.said-long {
+			display: none;
+		}
+		.said-short {
+			display: inline;
 		}
 	}
 	/* ---- the TV ----------------------------------------- */

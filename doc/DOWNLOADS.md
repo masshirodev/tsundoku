@@ -139,7 +139,8 @@ a write found no room anyway. The rule:
   `waitFor`. `/downloads` draws it where the row would say QUEUED: `NO ROOM ·
 WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` on a phone (below 600 px, where the
   long words leave a 360 px row's title 60 px), and `NO ROOM` alone where no
-  size was written ("The queue").
+  size was written ("The queue"). So do the series screen's chapter and
+  episode rows, with a phone's words of their own ("The series screen").
 - **The room is asked again each pass**, and the lane goes on once its need
   fits. Then its own rows waiting for room go back to the queue, and only its
   own (`roomCame(db, kind)`): an episode that asked a gigabyte is not let go
@@ -760,6 +761,23 @@ already }`: `already` counts the chapters it was asked for (every unread one
   ink bar (accent stays reading's), FAILED · 3 TRIES with a 3px ink rule on its
   left edge, IMPORTING (written, not yet attached; rare, see "Attaching"), then
   the plain row.
+- **A queued row its lane holds for room says so**, as `/downloads` does ("A
+  full device waits"): `NO ROOM · WAITS FOR 1.2 GB` with the size its lane
+  wrote, `NO ROOM` alone where none was written (a novel's, or a lane only a
+  refused write holds), and QUEUED again once room comes (`roomCame`). The
+  room is put on in `seriesDownloads` (`src/lib/server/downloads.ts`), where
+  every family's states meet, from the queue's own rows by entry: a queued
+  state whose row is `failure = 'full'` carries `room` (`roomWaitOf`), and no
+  other state carries the key at all, so each downloader's answer keeps its
+  shape. `downloadStatus` draws it through `queuedStatus`. Below 600 px an
+  episode's row says `NO ROOM · 1.2 GB`, as `/downloads`' phone does, and a
+  chapter's row `NO ROOM` alone: the chapter row shares its width with the
+  number and the ↓ cell, and even the short size leaves a 360 px row's
+  `Chapter 12` 40 px and cut (68 px at 412 px in Portuguese); with `NO ROOM`
+  its title has 112 px (88 in Portuguese), and the episode row's `Episode 1`
+  has 108 (84), measured in `tests/downloads-flow.e2e.ts` at 800, 600, 412
+  and 360 px in both languages. A film's one file is not a row: its DOWNLOAD
+  row still says QUEUED (SeriesPanel's `filmDownloadRow`).
 - **A failure says how often it was tried**, not why: `FAILED · 3 TRIES`. The
   queue keeps the reason in a word (`download_queue.failure`), and no screen
   shows it. The exception is an episode whose host turned the file away: its
@@ -1110,7 +1128,8 @@ QUEUED → IMPORTING → plain without animation. So does a row the viewer sees
 taking or losing its mark for room, or its size changing (`roomMarks`: the
 rows' ids and sizes, added to the version only while one is marked, so an
 unmarked queue's version is as it always was): no count moves then, yet an
-opened group says NO ROOM. A server's books kept offline are in it too
+opened group says NO ROOM, and so does the series screen's row, which reads its
+states again on the same version. A server's books kept offline are in it too
 (`keptBooks`: each visible book's id, state and failure, read from
 `queueRows(db, 'opds')` and the series' visibility), so a book queued, started,
 landed, failed or cancelled redraws KEPT OFFLINE; with none queued the version

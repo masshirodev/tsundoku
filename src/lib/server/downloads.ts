@@ -10,6 +10,7 @@ import {
 	parseAnimeKey,
 	parseKey,
 	parseNovelKey,
+	roomWaitOf,
 	rowAction,
 	type DownloadState
 } from '../library/downloads.ts';
@@ -100,12 +101,14 @@ export const seriesDownloads = async (
 	entries: { id: number; available: boolean }[]
 ): Promise<SeriesDownloads> => {
 	const fromEngine = () => engine.seriesDownloads(seriesId, entries);
-	const found = byDownloader(seriesId, {
-		lnreader: () => novelDownloads.novelSeriesDownloads(seriesId, entries),
-		aniyomi: () => animeDownloads.animeSeriesDownloads(seriesId, entries),
-		mihon: fromEngine,
-		none: fromEngine
-	});
+	const found = withRoom(
+		byDownloader(seriesId, {
+			lnreader: () => novelDownloads.novelSeriesDownloads(seriesId, entries),
+			aniyomi: () => animeDownloads.animeSeriesDownloads(seriesId, entries),
+			mihon: fromEngine,
+			none: fromEngine
+		})
+	);
 	// A group with no one family of its books' (one-offs from no source) is the engine's.
 	const here = downloadsHere(edition(), seriesFamily(seriesId) ?? 'mihon');
 	const d: SeriesDownloads =
@@ -122,6 +125,32 @@ export const seriesDownloads = async (
 		refreshable: !!row?.in_library && keyFamily(followOrigin(seriesId).key) !== null
 	};
 };
+
+/**
+ * A queued row its lane marked for room says so on the series screen as on
+ * the queue's (doc/DOWNLOADS.md, "A full device waits"): put on here, where
+ * every family's states meet, from the queue's own rows, so no downloader
+ * carries it. Keyed by entry, as every family keys its states (a group of
+ * one-offs answers per book). Only a marked row takes `room`; every other
+ * state keeps the shape its family gave it.
+ */
+function withRoom(d: SeriesDownloads): SeriesDownloads {
+	if (d.kind !== 'ok') return d;
+	const marked = getDb()
+		.prepare(
+			`SELECT entry_id, failure, error FROM download_queue WHERE state = 'queued' AND failure = 'full'`
+		)
+		.all() as { entry_id: number; failure: string; error: string }[];
+	let states: Record<number, DownloadState> | null = null;
+	for (const r of marked) {
+		const s = d.states[r.entry_id];
+		const room = roomWaitOf(r);
+		if (s?.kind !== 'queued' || !room) continue;
+		states ??= { ...d.states };
+		states[r.entry_id] = { ...s, room };
+	}
+	return states ? { ...d, states } : d;
+}
 
 /** [height]: an anime's episodes at a quality of their own (ALL's QUALITY); SETTINGS' otherwise. */
 export const enqueue = async (

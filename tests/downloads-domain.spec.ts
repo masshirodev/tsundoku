@@ -398,6 +398,35 @@ describe('what an opened group’s row waits for', () => {
 		expect(roomWaitOf({ failure: 'source', error: '26214400' })).toBeNull();
 	});
 
+	it('the series screen’s row says the same of a queued state its lane marked, in both languages', () => {
+		const said = () => [
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: 1_200_000_000 } }),
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: 1_200_000_000 } }, true),
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: null } }),
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: null } }, true),
+			downloadStatus({ kind: 'queued', chapterId: 1 }),
+			downloadStatus({ kind: 'queued', chapterId: 1 }, true)
+		];
+		// A chapter row's phone form says NO ROOM alone: the size cuts its title there.
+		expect(said()).toEqual([
+			'NO ROOM · WAITS FOR 1.2 GB',
+			'NO ROOM',
+			'NO ROOM',
+			'NO ROOM',
+			'QUEUED',
+			'QUEUED'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'SEM ESPAÇO · AGUARDA 1,2 GB',
+			'SEM ESPAÇO',
+			'SEM ESPAÇO',
+			'SEM ESPAÇO',
+			'NA FILA',
+			'NA FILA'
+		]);
+	});
+
 	it('says QUEUED, NO ROOM, or NO ROOM · WAITS FOR the size, shorter on a phone, in both languages', () => {
 		const said = () => [
 			queuedStatus(null),

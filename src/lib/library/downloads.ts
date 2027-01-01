@@ -49,7 +49,12 @@ export type DownloadState =
 	| { kind: 'have' }
 	/** Downloaded; tsundoku hasn't imported it yet. */
 	| { kind: 'importing' }
-	| { kind: 'queued'; chapterId: number }
+	/**
+	 * `room`: what it waits for, only on a row its lane marked for room
+	 * (`failure = 'full'`, `roomWaitOf`; server/downloads.ts' `seriesDownloads`
+	 * puts it on). Absent on every other queued row.
+	 */
+	| { kind: 'queued'; chapterId: number; room?: RoomWait }
 	| { kind: 'downloading'; chapterId: number; page: number; pages: number; fraction: number }
 	/** `why`: what an episode's host did to it, only where the host said. */
 	| { kind: 'failed'; chapterId: number; tries: number; why?: HostFailure }
@@ -169,7 +174,10 @@ export function chapterStates(
 
 /**
  * The row's status column for a chapter with no file. Null leaves the row's
- * own word (READ, the page) alone.
+ * own word (READ, the page) alone. A queued row says QUEUED, or, where its
+ * lane marked it for room, NO ROOM · WAITS FOR its size as the queue screen
+ * does (`queuedStatus`), NO ROOM alone where no size was written; [short], a
+ * chapter row's phone form (EntryList.svelte), says NO ROOM alone.
  *
  * There is no FAILED · NOT FOUND: a row says a chapter failed and how often it
  * tried, never why. An episode whose host turned the file away is the one that
@@ -181,7 +189,9 @@ export function downloadStatus(s: DownloadState | undefined, short = false): str
 		case 'importing':
 			return m.downloads_status_importing();
 		case 'queued':
-			return m.downloads_status_queued();
+			// A chapter row's phone form shares its width with the number and the ↓
+			// cell: even NO ROOM · 1.2 GB cuts a 360 px row's title, so it says NO ROOM.
+			return queuedStatus(short && s.room ? { need: null } : (s.room ?? null), short);
 		case 'downloading': {
 			const n = s.pages > 0 ? `${s.page} / ${s.pages}` : `${Math.round(s.fraction * 100)}%`;
 			return short ? n : m.downloads_status_downloading({ n });
