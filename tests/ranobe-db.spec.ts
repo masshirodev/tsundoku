@@ -568,15 +568,29 @@ describe('one flush at a time, and what ends one', () => {
 		rb.afterReading(HONZUKI);
 		rb.afterRating([HONZUKI], 4);
 	};
-	/** Every ask, answered by `answer` while it gives one, else by the fake. */
-	const asking = (answer: (method: string, path: string) => Response | 'down' | void) => {
+	/** The asks a `'timeout'` answer met with no timeout of `api`'s own on them. */
+	let untimed: string[] = [];
+	/**
+	 * Every ask, answered by `answer` while it gives one, else by the fake.
+	 * `'timeout'` is a request nobody answers: it rejects at once with what
+	 * Node's fetch rejects with when `api`'s `AbortSignal.timeout` fires on
+	 * such a request (measured on Node 24.16), rather than 20 s later.
+	 */
+	const asking = (
+		answer: (method: string, path: string) => Response | 'down' | 'timeout' | void
+	) => {
 		const asked: string[] = [];
+		untimed = [];
 		rb.setRanobeFetch(async (input, init) => {
 			const path = new URL(String(input)).pathname.replace('/api/v1', '');
 			const method = init?.method ?? 'GET';
 			asked.push(`${method} ${path}`);
 			const a = answer(method, path);
 			if (a === 'down') throw new TypeError('fetch failed');
+			if (a === 'timeout') {
+				if (!(init?.signal instanceof AbortSignal)) untimed.push(`${method} ${path}`);
+				throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+			}
 			return a ?? fake(input, init);
 		});
 		return asked;
@@ -644,6 +658,8 @@ describe('one flush at a time, and what ends one', () => {
 		};
 	const ALL = [HONZUKI, MUSHOKU, ESTATE];
 	const WORKS = ['w2', 'w51', 'w632'];
+	/** What a throw of tsundoku's own is kept with (`why`), in the English the screens compare. */
+	const OWN_FAULT = 'TSUNDOKU COULDN’T CARRY IT OUT';
 	/**
 	 * One flush, asked under a held line before `wants` are made, so it is the
 	 * flush that meets them; the flushes `wants` kick off queue behind it.
@@ -834,10 +850,202 @@ describe('one flush at a time, and what ends one', () => {
 			expect(workOf(w), w).toMatchObject({ failed_at: null, error: null });
 			expect(workOf(w).sent_at, w).not.toBeNull();
 		}
-		expect(workOf(bad!)).toMatchObject({ sent_at: null, error: 'RANOBE REFUSED IT' });
+		expect(workOf(bad!)).toMatchObject({ sent_at: null, error: OWN_FAULT });
 		expect(workOf(bad!).failed_at).not.toBeNull();
 		expect(out).toEqual({ read: 0, unread: 0, works: 2, failed: 1 });
 		await settleAll([]);
+	});
+
+	it("a throw of tsundoku's own on a reads batch Ranobe took sets the batch aside with its word, and the unreads and works after it go", async () => {
+		const [readAgain, unreadNow] = honzuki().slice(-3, -1);
+		// One unit taken back first, so it is a read waiting below.
+		rb.setRanobeFetch(fake);
+		markEntries(HONZUKI, [readAgain], false, NOW + 85);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+		const unit = unitsOf('w2').find((u) => u.read_at === null && u.sent_at === null)!.unit;
+		// Ranobe records the read and answers an entry whose progress number
+		// `saveRemote` cannot bind: better-sqlite3 throws inside the reads'
+		// transaction, after the request, and the whole batch rolls back.
+		const asked = asking((m, p) =>
+			m === 'POST' && p === '/me/reads'
+				? Response.json({
+						recorded: 1,
+						duplicates: 0,
+						entries: [{ work: 'w2', progress: { type: 'volume', number: { bad: true }, of: null } }]
+					})
+				: undefined
+		);
+		const { out, mine } = await flushOf(asked, () => {
+			markEntries(HONZUKI, [readAgain], true, NOW + 86);
+			markEntries(HONZUKI, [unreadNow], false, NOW + 86);
+			rb.afterReading(HONZUKI);
+			rb.afterRating([MUSHOKU, ESTATE], 6);
+		});
+		expect(mine[0]).toBe('POST /me/reads');
+		expect(unitOf(unit)).toMatchObject({ sent_at: null, error: OWN_FAULT });
+		expect(ranobeSeries(HONZUKI)?.facts.failed).toMatchObject({ unit, error: OWN_FAULT });
+		// A throw of ours is the row's: the unread and both works still go.
+		expect(mine.filter((a) => a.startsWith('DELETE '))).toHaveLength(1);
+		for (const w of ['w51', 'w632']) {
+			expect(mine, w).toContain(`PUT /me/library/${w}`);
+			expect(workOf(w).sent_at, w).not.toBeNull();
+		}
+		expect(out).toEqual({ read: 0, unread: 1, works: 2, failed: 1 });
+		// Ranobe already has that read; the next flush sends it again, and it lands.
+		rb.setRanobeFetch(fake);
+		calls = [];
+		await rb.flush();
+		expect(sentReads()).toContain(unit);
+		expect(unitOf(unit)).toMatchObject({ error: null });
+		expect(unitOf(unit).sent_at).not.toBeNull();
+		await settleAll([readAgain, unreadNow]);
+	});
+
+	it('a read whose stored time no date can hold is set aside with its batch before Ranobe is asked, as tsundoku’s own', async () => {
+		const [late] = honzuki().slice(-2, -1);
+		rb.setRanobeFetch(fake);
+		markEntries(HONZUKI, [late], false, NOW + 87);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+		const unit = unitsOf('w2').find((u) => u.read_at === null && u.sent_at === null)!.unit;
+		// A time past the last one a Date holds (8.64e15 ms), as a Mihon
+		// backup's history may carry one into the library: `iso` throws on it
+		// while the post is built.
+		const asked = asking(() => undefined);
+		const { out, mine } = await flushOf(asked, () => {
+			markEntries(HONZUKI, [late], true, 8.64e15 + 1);
+			rb.afterReading(HONZUKI);
+		});
+		expect(mine).not.toContain('POST /me/reads');
+		expect(unitOf(unit)).toMatchObject({ sent_at: null, error: OWN_FAULT });
+		expect(out).toEqual({ read: 0, unread: 0, works: 0, failed: 1 });
+		rb.setRanobeFetch(fake);
+		markEntries(HONZUKI, [late], false, NOW + 88);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+		await settleAll([late]);
+	});
+
+	// ---- a row whose own request never answers -------------------------------------------------
+
+	it('a work whose own PUT never answers still ends the flush, and goes after the other works on the next', async () => {
+		// The first work whose PUT is asked never answers it, every time; its GET is answered.
+		let bad: string | undefined;
+		const asked = asking((m, p) => {
+			const w = p.match(/^\/me\/library\/(w\d+)$/)?.[1];
+			if (!w || m !== 'PUT') return;
+			bad ??= w;
+			return w === bad ? 'timeout' : undefined;
+		});
+		const { out, mine } = await flushOf(asked, () => rb.afterRating(ALL, 10));
+		expect(bad).toBeDefined();
+		// No answer ends the flush: nothing after the work is asked.
+		expect(mine).toEqual([`GET /me/library/${bad}`, `PUT /me/library/${bad}`]);
+		expect(workOf(bad!)).toMatchObject({ sent_at: null, error: 'RANOBE DID NOT ANSWER' });
+		expect(workOf(bad!).failed_at).not.toBeNull();
+		expect(out).toEqual({ read: 0, unread: 0, works: 0, failed: 1 });
+
+		// The flush the rating kicked off ran behind it; this one runs behind that.
+		await rb.flush();
+		const next = asked.slice(mine.length);
+		const others = WORKS.filter((w) => w !== bad);
+		expect(others).toHaveLength(2);
+		const again = next.indexOf(`PUT /me/library/${bad}`);
+		expect(again, next.join(', ')).toBeGreaterThanOrEqual(0);
+		for (const w of others) {
+			const at = next.indexOf(`PUT /me/library/${w}`);
+			expect(at, `${w}: ${next.join(', ')}`).toBeGreaterThanOrEqual(0);
+			expect(at, `${w}: ${next.join(', ')}`).toBeLessThan(again);
+			expect(workOf(w), w).toMatchObject({ failed_at: null, error: null });
+			expect(workOf(w).sent_at, w).not.toBeNull();
+		}
+		// Still set aside, and still ending each flush it is asked in.
+		expect(workOf(bad!)).toMatchObject({ sent_at: null, error: 'RANOBE DID NOT ANSWER' });
+		expect(workOf(bad!).failed_at).not.toBeNull();
+		// `api` put its own timeout on every request the stand-in held.
+		expect(untimed).toEqual([]);
+		await settleAll([]);
+	});
+
+	it('two works whose PUTs never answer take turns, oldest failure first, and the third goes between them', async () => {
+		// The first two works whose PUT is asked never answer it, every time.
+		const bad: string[] = [];
+		const asked = asking((m, p) => {
+			const w = p.match(/^\/me\/library\/(w\d+)$/)?.[1];
+			if (!w || m !== 'PUT') return;
+			if (!bad.includes(w) && bad.length < 2) bad.push(w);
+			return bad.includes(w) ? 'timeout' : undefined;
+		});
+		const puts = (from: number) => asked.slice(from).filter((a) => a.startsWith('PUT '));
+		// Each flush its own moment, later than the one the rating kicks off,
+		// so no two failures share a millisecond and the key never decides.
+		const at = Date.now() + 60_000;
+		rb.afterRating(ALL, 1);
+		await rb.flush({ now: at + 1 });
+		// The rating's flush ends at the first, the next at the second, each set aside.
+		expect(bad).toHaveLength(2);
+		expect(puts(0)).toEqual(bad.map((w) => `PUT /me/library/${w}`));
+		const [first, second] = bad;
+		const [healthy] = WORKS.filter((w) => !bad.includes(w));
+		// The one never set aside goes first, then the older failure, which ends it.
+		let from = asked.length;
+		expect(await rb.flush({ now: at + 2 })).toEqual({ read: 0, unread: 0, works: 1, failed: 1 });
+		expect(puts(from)).toEqual([`PUT /me/library/${healthy}`, `PUT /me/library/${first}`]);
+		// Now the second is the older failure.
+		from = asked.length;
+		expect(await rb.flush({ now: at + 3 })).toEqual({ read: 0, unread: 0, works: 0, failed: 1 });
+		expect(puts(from)).toEqual([`PUT /me/library/${second}`]);
+		from = asked.length;
+		await rb.flush({ now: at + 4 });
+		expect(puts(from)).toEqual([`PUT /me/library/${first}`]);
+		for (const w of bad)
+			expect(workOf(w), w).toMatchObject({ sent_at: null, error: 'RANOBE DID NOT ANSWER' });
+		expect(workOf(healthy).sent_at).not.toBeNull();
+		expect(untimed).toEqual([]);
+		await settleAll([]);
+	});
+
+	it('an unread whose own DELETE never answers goes after the other unreads on the next flush, and still holds the works', async () => {
+		const units = honzuki().slice(-4, -1);
+		let bad: string | undefined;
+		const asked = asking((m, p) => {
+			if (m !== 'DELETE') return;
+			bad ??= p;
+			return p === bad ? 'timeout' : undefined;
+		});
+		const { out, mine } = await flushOf(asked, () => {
+			markEntries(HONZUKI, units, false, NOW + 84);
+			rb.afterReading(HONZUKI);
+			rb.afterRating([MUSHOKU, ESTATE], 2);
+		});
+		expect(bad).toBeDefined();
+		const badUnit = decodeURIComponent(bad!.replace('/me/reads/', ''));
+		// The first DELETE asked ends the flush: no other unread, no work.
+		expect(mine).toEqual([`DELETE ${bad}`]);
+		expect(unitOf(badUnit)).toMatchObject({ error: 'RANOBE DID NOT ANSWER' });
+		expect(unitOf(badUnit).sent_at).not.toBeNull();
+		const failedAt = db
+			.prepare(`SELECT failed_at FROM ranobe_units WHERE unit = ?`)
+			.get(badUnit) as { failed_at: number | null };
+		expect(failedAt.failed_at).not.toBeNull();
+		expect(out).toEqual({ read: 0, unread: 0, works: 0, failed: 1 });
+
+		await rb.flush();
+		const next = asked.slice(mine.length);
+		const deletes = next.filter((a) => a.startsWith('DELETE '));
+		// The other two unreads first, then the one that never answers, which ends it again.
+		expect(deletes.slice(0, 3)).toHaveLength(3);
+		expect(deletes.slice(0, 2)).not.toContain(`DELETE ${bad}`);
+		expect(deletes[2]).toBe(`DELETE ${bad}`);
+		const gone = unitsOf('w2').filter((u) => u.read_at === null && u.unit !== badUnit);
+		expect(gone).toHaveLength(2);
+		for (const u of gone) expect(u, u.unit).toMatchObject({ sent_at: null, error: null });
+		// Ordering cannot help across steps: the unread still holds every work.
+		expect(next.filter((a) => a.includes('/me/library/'))).toEqual([]);
+		expect(unitOf(badUnit)).toMatchObject({ error: 'RANOBE DID NOT ANSWER' });
+		expect(untimed).toEqual([]);
+		await settleAll(units);
 	});
 });
 
