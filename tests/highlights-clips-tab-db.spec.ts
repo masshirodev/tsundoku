@@ -190,8 +190,8 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-const ask = (from: number, to: number) =>
-	clips.keepClip({ entryId: entry, from, to, subtitle: 'EN' }, true);
+const ask = (from: number, to: number, o: Partial<Parameters<typeof clips.keepClip>[0]> = {}) =>
+	clips.keepClip({ entryId: entry, from, to, subtitle: 'EN', ...o }, true);
 const job = (id: string) => clips.clipJobs(true).find((j) => j.id === id)!;
 async function finished(id: string) {
 	await vi.waitFor(() => expect(['made', 'failed']).toContain(job(id).step), {
@@ -483,6 +483,24 @@ describe('a streamed episode, in a tab', () => {
 		// Its key frame, looked for over the stream: a slice or a few, not the cut's.
 		expect(on.asked.length - read).toBeGreaterThan(0);
 		expect(on.asked.length - read).toBeLessThanOrEqual(read);
+	});
+
+	it('TRY AGAIN beside a nearby kept clip resolves the stream once, for the look and the cut', async () => {
+		// A row ending at the same MARK OUT from an earlier key frame: the look for the
+		// key frame runs, finds another range, and the cut follows it.
+		const first = await finished(ask(5, 21.7).id);
+		expect(first.step).toBe('made');
+		expect(row(first.highlightId!).clip_in).toBeCloseTo(4, 3);
+		on.fresh = [];
+		const read = on.asked.length;
+		const again = await finished(ask(13.3, 21.7, { fresh: true }).id);
+		expect(again.step).toBe('made');
+		expect(again.highlightId).not.toBe(first.highlightId);
+		// The look ran: it read the stream before the cut did.
+		expect(heads()).toBeGreaterThanOrEqual(3);
+		expect(on.asked.length).toBeGreaterThan(read);
+		expect(on.fresh).toEqual([true]);
+		expect(rowCount()).toBe(2);
 	});
 
 	it('tries the next server when one fails, and says the stream stopped when none answers', async () => {

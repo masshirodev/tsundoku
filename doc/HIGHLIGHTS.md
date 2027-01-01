@@ -1020,7 +1020,11 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   finds the key frame first and asks for a row from it (`keptFromKey`). It
   looks only when a kept clip ends at that MARK OUT and starts before MARK IN,
   so a first KEEP looks for nothing; over a stream the look is a slice or a few
-  of the host's, asked of the first stream a cut would read.
+  of the host's, asked of the first stream a cut would read. The episode's
+  streams are resolved once per job, for the look and the cut alike
+  (`picksOf`): TRY AGAIN asks the source afresh once, since a source asked
+  again too soon answers with fewer videos, and a first resolve that fails
+  fails the cut rather than being asked a second time.
 - **The job keeps MARK IN and MARK OUT as asked until its row is written.**
   The key frame and the clip's real end ride in `Made` and reach the job beside
   each other once the row is in (`runJob`). A MARK OUT past the episode's end
@@ -1402,8 +1406,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   episode cut from its stream (the stream's key frame, each ask a slice of the
   media route, the fetch step, read once on a first KEEP), its subtitle tracks
   cut from the key frame and one that won't come left out, the same range
-  twice found by a key frame looked for over the stream, the next server after
-  one that fails, THE STREAM STOPPED ANSWERING at MARK IN with none, THE FILE
+  twice found by a key frame looked for over the stream, TRY AGAIN beside a
+  nearby kept clip resolving the stream once for the look and the cut, the
+  next server after one that fails, THE STREAM STOPPED ANSWERING at MARK IN
+  with none, THE FILE
   COULDN'T BE READ for an HLS of MPEG-TS segments, NO ROOM before a byte, and ✕
   stopping the reading of a weighed HLS at the next ask; a tab's KEEP of a
   stream taken (202) and THIS PHONE's refused (501); and the copy route's

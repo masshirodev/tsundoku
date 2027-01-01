@@ -96,6 +96,11 @@ type Job = ClipJob & {
 	audioAt: number | null;
 	height: number | null;
 	fresh: boolean;
+	/**
+	 * The episode's streams as a tab's clip reads them, asked once per job
+	 * (`picksOf`): a source asked again too soon answers with fewer videos.
+	 */
+	picks: Promise<ReturnType<typeof streamsToTry>> | null;
 	child: ChildProcess | null;
 	dropped: boolean;
 };
@@ -1037,6 +1042,15 @@ async function streamPicks(job: Job) {
 	return streams ? streamsToTry(streams.servers, job.height ?? 1080) : [];
 }
 
+/**
+ * `streamPicks`, resolved once per job and shared by whoever asks first: the
+ * key frame's look (`keptFromKey`) and the cut (`fromStream`). TRY AGAIN is a
+ * new job, so it asks afresh, once. `episodeStreams`' own comment says why
+ * twice is worse: a source asked again too soon answers with fewer videos.
+ * A first ask that failed fails the cut too, rather than being asked again.
+ */
+const picksOf = (job: Job) => (job.picks ??= streamPicks(job));
+
 /** A stream as `cutClip` reads it: a ✕ stops the reading at the next slice, not the copy's end. */
 const streamed = (job: Job, src: string): Episode => ({
 	src,
@@ -1057,7 +1071,7 @@ async function fromStream(
 	copy: (episode: Episode) => Promise<void>,
 	media: typeof import('../media/clip.ts')
 ) {
-	const tries = await streamPicks(job);
+	const tries = await picksOf(job);
 	let last = new Failed('stream', job.from);
 	for (const pick of tries) {
 		try {
@@ -1390,7 +1404,7 @@ async function keptFromKey(job: Job, db: Database.Database): Promise<number | nu
 	const media = await import('../media/clip.ts');
 	let episode: Episode | null = file ? { file } : null;
 	if (!episode) {
-		const first = (await streamPicks(job).catch(() => []))[0];
+		const first = (await picksOf(job).catch(() => []))[0];
 		episode = first ? streamed(job, first.quality.src) : null;
 	}
 	if (!episode) return null;
@@ -1543,6 +1557,7 @@ export function keepClip(ask: KeepClip, reveal: boolean, db: Database.Database =
 		audioAt: ask.audioAt ?? null,
 		height: ask.height ?? null,
 		fresh: ask.fresh ?? false,
+		picks: null,
 		child: null,
 		dropped: false
 	};
