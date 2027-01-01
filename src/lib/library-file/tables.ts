@@ -171,7 +171,9 @@ export const TABLES = {
 			cover_at: DISK,
 			cover_failed_at: DISK,
 			backup_said: 'what the backup in this install’s folder said last',
-			reserve_at: 'set on a merge’s placeholders, which are never written'
+			reserve_at: 'set on a merge’s placeholders, which are never written',
+			add_claim_at:
+				'an ADD’s own moment on this install, which only an ADD band drawn here names (doc/UNDO.md)'
 		}
 	},
 	series_former_keys: {

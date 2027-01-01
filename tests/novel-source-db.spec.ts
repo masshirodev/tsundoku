@@ -220,7 +220,7 @@ describe('a novel', () => {
 		const seriesId = await source.addNovel(id(), 5000);
 		const s = db
 			.prepare(
-				`SELECT s.title, s.kind, s.source, s.origin_key, s.description, s.status, s.cover_url, s.arrived_at, r.name AS root
+				`SELECT s.title, s.kind, s.source, s.origin_key, s.description, s.status, s.cover_url, s.arrived_at, s.add_claim_at, r.name AS root
 				FROM series s JOIN roots r ON r.id = s.root_id WHERE s.id = ?`
 			)
 			.get(seriesId);
@@ -233,6 +233,7 @@ describe('a novel', () => {
 			status: 'on-hiatus',
 			cover_url: 'https://covers.example/long.jpg',
 			arrived_at: 5000,
+			add_claim_at: 5000,
 			root: 'Library'
 		});
 		const entries = db

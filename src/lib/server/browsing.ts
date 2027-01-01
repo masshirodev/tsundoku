@@ -143,10 +143,27 @@ export function recordView(originKey: string, db = getDb()): RecordView | null {
 }
 
 /**
+ * An ADD's own moment, written by every ADD path that makes a series the
+ * library's: `arrived_at`, NEW's clock, and `add_claim_at`, the ADD's claim
+ * (`addClaimOf`, doc/UNDO.md), both `now`. Only an ADD writes the claim's
+ * column: a chapter landing moves `arrived_at` alone (import/write.ts), so a
+ * band's claim still names its ADD once the landed file is taken away. One
+ * writer, so an ADD path added later has one thing to call.
+ */
+export function markAdded(db: Database.Database, seriesId: number, now: number): void {
+	db.prepare(`UPDATE series SET arrived_at = ?, add_claim_at = ? WHERE id = ?`).run(
+		now,
+		now,
+		seriesId
+	);
+}
+
+/**
  * ADD, or another open, of a series that's already here (doc/READING-ONLINE.md):
  * a record opened again is kept another KEEP_DAYS; ADD makes a record the
  * library's, the same series with its place, its added and arrived times
- * now. A library series is left as it is. Returns its id.
+ * now, and its ADD's claim with them (`add_claim_at`, as `markAdded` writes
+ * it). A library series is left as it is. Returns its id.
  */
 export function keepOrPromote(
 	s: { id: number; in_library: number },
@@ -159,8 +176,8 @@ export function keepOrPromote(
 		else {
 			db.transaction(() => {
 				db.prepare(
-					`UPDATE series SET in_library = 1, browsed_at = NULL, pruned_at = NULL, added_at = ?, arrived_at = ? WHERE id = ?`
-				).run(now, now, s.id);
+					`UPDATE series SET in_library = 1, browsed_at = NULL, pruned_at = NULL, added_at = ?, arrived_at = ?, add_claim_at = ? WHERE id = ?`
+				).run(now, now, now, s.id);
 				// A record opened past a DELETE's tombstones (writeSeries' `asked: 'browse'`):
 				// ADD is the reader changing their mind, so they go now (doc/DELETING.md).
 				liftSeries(db, s.id);

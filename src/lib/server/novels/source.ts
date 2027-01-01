@@ -1,5 +1,5 @@
 import { keptSearch } from '../search-kept.ts';
-import { keepOrPromote } from '../browsing.ts';
+import { keepOrPromote, markAdded } from '../browsing.ts';
 import { createHash } from 'node:crypto';
 import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
@@ -424,7 +424,7 @@ export async function addNovel(id: string, now = Date.now(), browsing = false): 
 	const row = seriesHolding(key, db);
 	if (!row) throw new NovelAddError('it couldn’t be added');
 	if (!browsing) {
-		db.prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, row.id);
+		markAdded(db, row.id, now);
 		// ADD from a source that adds hidden: it starts hidden.
 		hideIfAddedHidden(row.id, db);
 		forgetSourceUse();
