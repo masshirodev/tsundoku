@@ -1779,7 +1779,13 @@ describe('the queue screen’s rows', () => {
 				waits: { why: string; limit: number } | null;
 				downloading: { chapterId: number } | null;
 				downloadingEpisode: { chapterId: number } | null;
-				failures: { chapterId: number; why: string | null; tries: number }[];
+				failures: {
+					chapterId: number;
+					why: string | null;
+					tries: number;
+					number: number;
+					episodes: boolean;
+				}[];
 				groups: { mangaId: number; chapters: { number: number; room: unknown }[] }[];
 			};
 		};
@@ -1987,6 +1993,20 @@ describe('the queue screen’s rows', () => {
 		expect(view.failures.map((f) => [f.chapterId, f.why, f.tries])).toEqual([
 			[idOf(1), 'AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET', 1],
 			[idOf(2), null, 3]
+		]);
+	});
+
+	it('FAILED tells an episode from a chapter, so each is named by its own number', async () => {
+		const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+		queue.enqueue([idOf(1), idOf(1, anime)]);
+		for (let i = 0; i < 3; i++) {
+			queue.failed(idOf(1), 'source', 'no answer');
+			queue.failed(idOf(1, anime), 'source', 'no answer');
+		}
+		const { view } = await shown();
+		expect(view.failures.map((f) => [f.chapterId, f.number, f.episodes])).toEqual([
+			[idOf(1), 1, false],
+			[idOf(1, anime), 1, true]
 		]);
 	});
 });

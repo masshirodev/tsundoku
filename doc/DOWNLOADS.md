@@ -795,7 +795,12 @@ in MORE. With no engine set up it is a server's books kept offline alone, and
   arrivals to the NEW shelf: what's finished is the NEW shelf's business, not
   the queue's.
 - **01 — FAILED** comes first, with RETRY ALL, and RETRY and ✕ on each. ✕
-  takes it out of the queue, and the chapter stays NOT DOWNLOADED.
+  takes it out of the queue, and the chapter stays NOT DOWNLOADED. Each is
+  titled by its series and its number: `Lindenborough Heir · Chapter 14`, and
+  an episode by its episode number, `Tidewait Show · Episode 9`, in the words
+  an opened group's rows use (`failedTitle`, `src/lib/library/downloads.ts`;
+  the failure carries the same `episodes` its group would). With no number it
+  says its name; an episode with neither says its series alone.
 - **02 — QUEUE** lists series in the queue's order, each with its count and
   span. MORE ↓ opens one (`?open=<series>`, so without script too): ↑ TO THE
   TOP, CANCEL N, and its next four chapters. After twenty series,

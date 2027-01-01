@@ -1048,11 +1048,14 @@ test('an opened group says NO ROOM · WAITS FOR a size, shorter on a phone, and 
 		// FAILED says the reason, and may take a second line: the server's English,
 		// upper-cased, in either language (doc/I18N.md), as the host's line is.
 		const failed = page.locator('.fail', { hasText: 'Tidewait Show' });
+		// An episode named by its episode number, as its group's rows are.
+		await expect(failed.locator('.f-t')).toHaveText('Tidewait Show · Episódio 9');
 		await expect(failed.locator('.f-m')).toHaveText(
 			'FALHOU · AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET · 1 TENTATIVA'
 		);
 		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: world.base }]);
 		await page.goto('/downloads');
+		await expect(failed.locator('.f-t')).toHaveText('Tidewait Show · Episode 9');
 		await expect(failed.locator('.f-m')).toHaveText(
 			'FAILED · AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET · 1 TRY'
 		);

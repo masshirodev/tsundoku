@@ -151,6 +151,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 				title: f.series?.title ?? f.mangaTitle,
 				name: f.name,
 				number: f.number,
+				episodes: f.episodes,
 				tries: f.tries,
 				why: why(f.chapterId)
 			})),

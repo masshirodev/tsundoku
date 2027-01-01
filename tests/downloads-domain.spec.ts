@@ -17,6 +17,7 @@ import {
 	downloadCounts,
 	downloadRow,
 	downloadStatus,
+	failedTitle,
 	failedWhy,
 	fileOpensOffline,
 	fileQueueMeta,
@@ -308,6 +309,23 @@ describe('the queue', () => {
 		expect(v.queued).toBe(4);
 	});
 
+	it('tells an episode’s failure from a chapter’s, as its groups are told', () => {
+		const v = queueView(
+			[
+				item(3, 'ERROR', { tries: 3 }),
+				item(7, 'ERROR', { key: 'aniyomi:2:/show', mangaId: 5, mangaTitle: 'A Show' }),
+				item(8, 'QUEUED', { key: 'aniyomi:2:/show', mangaId: 5, mangaTitle: 'A Show' })
+			],
+			of,
+			true
+		);
+		expect(v.failures.map((f) => [f.chapterId, f.episodes])).toEqual([
+			[1003, false],
+			[1007, true]
+		]);
+		expect(v.groups.map((g) => [g.title, g.episodes])).toEqual([['A Show', true]]);
+	});
+
 	it('with reveal off, neither names nor counts a hidden series, nor one not imported yet', () => {
 		const v = queueView(items, of, false);
 		expect(v.groups.map((g) => g.title)).toEqual(['Kingdom']);
@@ -324,6 +342,44 @@ describe('the queue', () => {
 			groups: [],
 			queued: 0
 		});
+	});
+});
+
+describe('a failure’s title line', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const said = () =>
+		[
+			{ number: 9, name: 'The Ninth', episodes: true },
+			{ number: 14, name: 'A Chapter', episodes: false },
+			{ number: 2.5, name: '', episodes: true },
+			{ number: -1, name: 'Special', episodes: true },
+			{ number: -1, name: '', episodes: true },
+			{ number: -1, name: 'Extra', episodes: false },
+			{ number: -1, name: '', episodes: false }
+		].map((f) => failedTitle({ title: 'Tidewait Show', ...f }));
+
+	it('names an episode by its episode number and a chapter by its chapter number, in both languages', () => {
+		expect(said()).toEqual([
+			'Tidewait Show · Episode 9',
+			'Tidewait Show · Chapter 14',
+			'Tidewait Show · Episode 2.5',
+			// With no number, its name; an episode with neither says its series alone.
+			'Tidewait Show · Special',
+			'Tidewait Show',
+			'Tidewait Show · Extra',
+			'Tidewait Show · Chapter'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'Tidewait Show · Episódio 9',
+			'Tidewait Show · Capítulo 14',
+			// `formatNumber`'s, as the screen's spans and opened rows write it: a point in either language.
+			'Tidewait Show · Episódio 2.5',
+			'Tidewait Show · Special',
+			'Tidewait Show',
+			'Tidewait Show · Extra',
+			'Tidewait Show · Capítulo'
+		]);
 	});
 });
 

@@ -258,6 +258,33 @@ function unitSpan(lo: number, hi: number, episodes = false): string {
 	});
 }
 
+/**
+ * A row by its number, as the queue screen names it: `Chapter 14`, or
+ * `Episode 9` for an episode ([episodes]); with no number, its name, then
+ * `Chapter` alone for a chapter and nothing for an episode, which has no word
+ * of its own without a number.
+ */
+export function numberLabel(number: number, name: string, episodes = false): string {
+	if (number >= 0)
+		return (episodes ? m.downloads_episode_n : m.downloads_chapter_n)({ n: formatNumber(number) });
+	return name || (episodes ? '' : m.downloads_chapter());
+}
+
+/**
+ * A failure's title line on the queue screen: its series, then the row by its
+ * number (`numberLabel`), `Tidewait Show · Episode 9`; the series alone when an
+ * episode has neither a number nor a name.
+ */
+export function failedTitle(f: {
+	title: string;
+	number: number;
+	name: string;
+	episodes: boolean;
+}): string {
+	const label = numberLabel(f.number, f.name, f.episodes);
+	return label ? `${f.title} · ${label}` : f.title;
+}
+
 /** A tap on a row with no file: queue it, retry it, or nothing. */
 export function rowAction(s: DownloadState | undefined): 'queue' | 'retry' | null {
 	if (s?.kind === 'none' && s.chapterId !== null) return 'queue';
@@ -424,7 +451,8 @@ export type QueueView = {
 	/** The chapter downloading now; an episode downloads beside it, in its own lane. */
 	downloading: (QueueItem & { series: QueueSeries | null }) | null;
 	downloadingEpisode: (QueueItem & { series: QueueSeries | null }) | null;
-	failures: (QueueItem & { series: QueueSeries | null })[];
+	/** `episodes`: an episode's failure, named by its episode number (`failedTitle`), as its group is. */
+	failures: (QueueItem & { series: QueueSeries | null; episodes: boolean })[];
 	groups: QueueGroup[];
 	/** Chapters waiting or downloading, failures not counted. */
 	queued: number;
@@ -459,13 +487,13 @@ export function queueView(
 	let queued = 0;
 	for (const q of shown) {
 		const series = lookup(q.key);
+		const episode = !!parseAnimeKey(q.key);
 		if (q.state === 'ERROR') {
-			failures.push({ ...q, series });
+			failures.push({ ...q, series, episodes: episode });
 			continue;
 		}
 		if (q.state === 'FINISHED') continue;
 		queued++;
-		const episode = !!parseAnimeKey(q.key);
 		if (q.state === 'DOWNLOADING' && episode && !downloadingEpisode)
 			downloadingEpisode = { ...q, series };
 		else if (q.state === 'DOWNLOADING' && !episode && !downloading) downloading = { ...q, series };
