@@ -45,8 +45,10 @@ Portuguese ([`I18N.md`](I18N.md)).
   episode or a novel's chapter, of any series, and leaves out a book kept
   offline from a server of the reader's own (KEEP OFFLINE, doc/OPDS.md), which
   waits in the same queue: a server is the reader's library, not a source, and
-  the queue's own screens leave its books out the same way (`notOpdsSql`,
-  `src/lib/server/engine/queue.ts`). `downloaded` counts `engine_chapters`,
+  the chapters' queue leaves its books out the same way (`notOpdsSql`,
+  `src/lib/server/engine/queue.ts`): its list and its count (`engineQueue`) and
+  PAUSE, while the downloads screen lists the kept books in a section of their
+  own, KEPT OFFLINE (doc/OPDS.md). `downloaded` counts `engine_chapters`,
   `novel_chapters` and `anime_episodes` only, so a kept book is out of it too.
 - **What ticks a step without a reload**. A step is ticked by what
   is there, and much of it arrives from elsewhere: a phone pairing, a
