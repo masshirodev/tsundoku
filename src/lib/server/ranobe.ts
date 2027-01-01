@@ -872,7 +872,10 @@ export function refreshUnits(work?: string): void {
  * longer, that tsundoku once sent, is unread there. Then each work's rating
  * and favourite, with the entry's `rev`. A row's own failure, a 5xx
  * included, sets that row aside and the flush goes on; only `endsTheFlush`
- * stops it. The rules every sender shares are doc/SENDING.md's.
+ * stops it. Each step asks the rows never set aside first, then the set-aside
+ * ones, oldest failure first, then by key: a row that keeps failing goes last
+ * in its step, and two that do take turns. The rules every sender shares are
+ * doc/SENDING.md's.
  */
 export function flush(
 	o: { backfill?: boolean; now?: number } = {}
@@ -893,7 +896,11 @@ export function flush(
  * one work): the row is kept with why and the flush goes on. Ranobe asks a
  * set-aside row again with the next flush, so a row it keeps failing costs
  * one ask a flush and holds nothing behind it; mining remembers the words it
- * sets aside, which is why `stopsThePass` still stops on a 5xx.
+ * sets aside, which is why `stopsThePass` still stops on a 5xx. A row whose
+ * own request times out is no answer, and still ends the flush. Once set
+ * aside it is asked last in its step (`flush`), so it ends a flush only after
+ * the rest of its step has gone (for reads, only once more than one batch of
+ * 500 waits), and it still holds every step after it.
  */
 const endsTheFlush = (e: unknown) =>
 	e instanceof Unreachable ||
@@ -914,7 +921,8 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 		WHERE e.ranobe_unit = u.unit AND ${ELIGIBLE_SQL} AND NOT ${sourceFlagSql('neverTracked', 's.origin_key')})`;
 	let reads = db
 		.prepare(
-			`SELECT unit, read_at FROM ranobe_units u WHERE read_at IS NOT NULL AND sent_at IS NULL AND ${live}`
+			`SELECT unit, read_at FROM ranobe_units u WHERE read_at IS NOT NULL AND sent_at IS NULL AND ${live}
+			ORDER BY u.failed_at IS NOT NULL, u.failed_at, u.unit`
 		)
 		.all() as { unit: string; read_at: number }[];
 	// A failure is written only on a row that still wants what went: a unit
@@ -969,7 +977,8 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 	}
 	const unreads = db
 		.prepare(
-			`SELECT unit FROM ranobe_units u WHERE read_at IS NULL AND sent_at IS NOT NULL AND ${live}`
+			`SELECT unit FROM ranobe_units u WHERE read_at IS NULL AND sent_at IS NOT NULL AND ${live}
+			ORDER BY u.failed_at IS NOT NULL, u.failed_at, u.unit`
 		)
 		.all() as { unit: string }[];
 	for (const { unit } of unreads) {
@@ -998,7 +1007,8 @@ async function flushNow(o: { backfill?: boolean; now?: number }) {
 			WHERE wanted_at IS NOT NULL AND (sent_at IS NULL OR sent_at < wanted_at)
 				AND EXISTS (SELECT 1 FROM ranobe_links l JOIN series s ON s.id = l.series_id
 					JOIN roots r ON r.id = s.root_id
-					WHERE l.work = w.work AND ${ELIGIBLE_SQL} AND NOT ${sourceFlagSql('neverTracked', 's.origin_key')})`
+					WHERE l.work = w.work AND ${ELIGIBLE_SQL} AND NOT ${sourceFlagSql('neverTracked', 's.origin_key')})
+			ORDER BY w.failed_at IS NOT NULL, w.failed_at, w.work`
 		)
 		.all() as { work: string; rating: number | null; favourite: number | null }[];
 	for (const w of works) {
