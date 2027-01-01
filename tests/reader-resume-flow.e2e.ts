@@ -729,4 +729,51 @@ test.describe('the vertical strip resumes inside the page it was left on', () =>
 			true
 		);
 	});
+
+	test('a chapter opened paged and switched to the strip opens its page at the top, not at the place left', async ({
+		page
+	}) => {
+		// A series that opens R→L: the place was left on the strip, then the
+		// chapter is opened in its own mode.
+		const { series, entry } = row('Kusuriya no Hitorigoto', 22);
+		await leaveAt(page, series, entry, 2, 7000);
+		await openSeries(page, series);
+		await continueLink(page).click();
+		await page.waitForURL(new RegExp(`/read/${entry}`));
+		await expect(page.locator('.reader')).not.toHaveClass(/vertical/);
+		await expect.poll(() => new URL(page.url()).searchParams.get('p')).toBe('3');
+		// The paged open sent no place, so the server keeps none.
+		await expect.poll(() => row('Kusuriya no Hitorigoto', 22).offset).toBeNull();
+		expect(row('Kusuriya no Hitorigoto', 22).place).toBe(2);
+
+		// To the strip for this session, in the READING sheet (no REMEMBER:
+		// the series' mode stays R→L for the rest of this serial file).
+		await middle(page);
+		await page.getByRole('button', { name: /R→L · / }).click();
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await sheet.getByRole('radio', { name: 'VERTICAL' }).click();
+		await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.reader')).toHaveClass(/vertical/);
+		const third = page.locator(`[data-entry="${entry}"][data-index="2"]`);
+		await expect(third).toBeVisible({ timeout: 15_000 });
+		// Page 3, about three screens tall, with its top at the top of the
+		// screen once the strip is still: not seven tenths down it at the middle.
+		const top = () => third.evaluate((el) => el.getBoundingClientRect().top);
+		let last: number | null = null;
+		await expect
+			.poll(
+				async () => {
+					const now = await top();
+					const still = last !== null && Math.abs(now - last) < 0.5;
+					last = now;
+					return still;
+				},
+				{ timeout: 20_000, intervals: [500] }
+			)
+			.toBe(true);
+		expect(
+			await third.evaluate((el) => el.getBoundingClientRect().height / innerHeight)
+		).toBeGreaterThan(2);
+		expect(Math.abs(last!)).toBeLessThanOrEqual(2);
+	});
 });

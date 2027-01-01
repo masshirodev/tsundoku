@@ -783,7 +783,11 @@ or SIDES, or on another device.
   is never pulled back. While it is held, the settles and the closes send
   the held place, never one measured on the guessed box (which, near the
   strip's ends, may not even reach the line).
-- **Once:** a mode switch to the strip later opens its page at the top.
+- **Once:** the place belongs to the strip's opening alone. A later mode
+  switch to the strip opens its page at the top, and so does an entry opened
+  in a paged mode and switched to the strip on the same page: its paged open
+  sent no place, so the server's is gone too, and the device keeps none
+  (ImageReader's `startPlace` is set only when the entry opens on the strip).
 - **Two settles, on two timers.** The page's own still comes 800 ms after the
   page under the middle changes, whether the strip is still moving or not.
   A second comes once the strip has been still for 800 ms, so a place moved
@@ -804,7 +808,10 @@ never stops still sending the page it reaches). Its describe "a chapter read
 online" serves the reader's data with no sizes and 800 x 6000 images late:
 page 3 left at 0.7 is back at 0.7 once it and the pages above have arrived,
 and the row still says so; what is sent while the page is a guess is the held
-place; and a wheel before the image arrives lets the place go.
+place; and a wheel before the image arrives lets the place go. A chapter left
+seven tenths down page 3 on the strip and opened paged by ▶ CONTINUE, then
+switched to VERTICAL in the READING sheet, opens page 3 at the top of the
+screen, and its row has no place once the paged open is in.
 
 Tested in `tests/reader-flow.e2e.ts`: across the band and back, that the page
 being read stays put through a rotation both ways, and that nothing moves when
