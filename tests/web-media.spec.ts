@@ -399,6 +399,28 @@ describe('a clip cut from a kept episode', () => {
 		}
 	);
 
+	it('hands on where the copy has got to, in the episode’s seconds, from the key frame to MARK OUT', async () => {
+		const file = await keptOf('mp4');
+		const path = join(work, 'clip-progress.mkv.part');
+		const heard: { done: number; at: number }[] = [];
+		const got = await cutClip({
+			file,
+			from: 30.5,
+			to: 41.7,
+			path,
+			fits: yes,
+			progress: (done, at) => heard.push({ done, at })
+		});
+		expect(heard.length).toBeGreaterThan(2);
+		// mediabunny counts from the trim's start, the key frame at 30.007; an episode
+		// second is that plus its count, so none is before the key frame.
+		expect(heard.every((h) => h.at >= got.start)).toBe(true);
+		expect(heard.some((h) => h.at > 35)).toBe(true);
+		expect(heard.at(-1)!.at).toBeCloseTo(41.7, 0);
+		expect(heard.every((h, i) => i === 0 || h.at >= heard[i - 1].at)).toBe(true);
+		rmSync(path);
+	});
+
 	it('from before the first key frame starts at the episode’s first, and ends at its end', async () => {
 		const file = await keptOf('mp4');
 		const path = join(work, 'clip-edges.mkv.part');

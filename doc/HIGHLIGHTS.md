@@ -1046,8 +1046,9 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   best variant, then the media playlist), and `inputOf` hands mediabunny a
   `UrlSource` whose every read is `askingFetch`'s, a range of at most a slice
   (`SLICE`, the engine port's 2 MiB) of the server's own media route, asked in
-  the process (`askRoute`, as a tab's keep asks it), so the host is asked
-  through the same relay the player's requests take. The packets are copied as
+  the process (`askRoute`, a tab's keep's own, exported from
+  `anime/download.ts` for both), so the host is asked through the same relay
+  the player's requests take. The packets are copied as
   they come: reading the stream is the job's fetch, so the band says FETCHING
   … · 1 OF 2 while it reads and CUTTING · 2 OF 2 while the still is drawn. The
   episode's streams are tried in turn, nearest the quality on the screen first
@@ -1115,8 +1116,19 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   43: a keep that slow was collected before it climbed far.
 
 - **A stream it can't read is said so.** One whose host failed on every
-  server, or no stream at all, is THE STREAM STOPPED ANSWERING at MARK IN; an
-  HLS of a kind no tab reads (MPEG-TS segments, encrypted, or with its audio
+  server is THE STREAM STOPPED ANSWERING AT where the last server's copy had
+  got to (the episode second every track was copied to, `cutClip`'s progress
+  from mediabunny's processed time), or at MARK IN when it failed before a
+  packet inside the range, as no stream at all does. An engine that is not
+  answering, before the copy or in the middle of it, is the engine's and not
+  the stream's: TSUNDOKU DID NOT ANSWER, with no other server tried. The
+  relay's 503 is any `EngineError` (`serveMedia`), so `askRoute` reads it as
+  the engine down only while the engine client's mark stands (a refused or
+  reset connection sets it, an answer clears it), and throws `EngineError`
+  'down'; a 503 with no mark, the client's 60 s timeout of a slow source, stays
+  the stream's and the next server is tried. A tab's keep meets the same throw
+  where it met the 503, and still tries each server (its error text is the
+  engine's words). An HLS of a kind no tab reads (MPEG-TS segments, encrypted, or with its audio
   apart: `keep.ts`' `NotKeptYet`, before a byte is written) is THE FILE
   COULDN'T BE READ, since the stream did answer; no room is NO ROOM ON THE
   DISK, before a byte, from the host's size (or a playlist's likely one) in
@@ -1409,7 +1421,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   twice found by a key frame looked for over the stream, TRY AGAIN beside a
   nearby kept clip resolving the stream once for the look and the cut, the
   next server after one that fails, THE STREAM STOPPED ANSWERING at MARK IN
-  with none, THE FILE
+  with none and past it where a weighed HLS lost its sixth segment mid-copy,
+  the engine down before the copy (one server tried, `down`) and in the
+  middle of it, a 503 with no down mark taken as the stream's, THE FILE
   COULDN'T BE READ for an HLS of MPEG-TS segments, NO ROOM before a byte, and ✕
   stopping the reading of a weighed HLS at the next ask; a tab's KEEP of a
   stream taken (202) and THIS PHONE's refused (501); and the copy route's
@@ -1424,7 +1438,8 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   dispositions copied (one sound, and two with the second the default).
 - `tests/web-media.spec.ts`: the writer a tab's MKV goes through, and the
   clip's copy in Node: from the key frame at zero, its length, its room asked,
-  nothing left of a failure; and from a stream, an MP4 and an HLS each segment
+  where the copy has got to handed on in the episode's seconds, nothing left
+  of a failure; and from a stream, an MP4 and an HLS each segment
   past a slice: the stream's key frame, every ask a slice at most, the MP4's
   first slice asked once, the HLS's segments after the range never asked, the
   room from the host's size, an MPEG-TS playlist refused before a byte, and

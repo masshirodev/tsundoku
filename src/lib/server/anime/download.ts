@@ -660,16 +660,27 @@ export async function downloadEpisode(entryId: number, d: AnimeDeps): Promise<st
 
 // ---- with no ffmpeg ------------------------------------------------------------------------
 
-const MEDIA_ROUTE = /^\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/;
-const SUBTITLE_ROUTE = /^\/api\/anime\/subtitle\/([A-Za-z0-9_-]{32})$/;
+export const MEDIA_ROUTE = /^\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/;
+export const SUBTITLE_ROUTE = /^\/api\/anime\/subtitle\/([A-Za-z0-9_-]{32})$/;
 
-/** The server's own video route, asked in the process: what a player's request reaches. */
-async function askRoute(route: string, range: string): Promise<Response> {
+/**
+ * The server's own video route, asked in the process: what a player's request
+ * reaches, so the host is asked through the same relay, a slice at a time. A
+ * tab's keep and a tab's clip (highlights/clips.ts) both ask it. A failure is
+ * its answer, but for the engine down: the relay's 503 is any `EngineError`
+ * (`serveMedia`), a 60 s timeout of a slow source among them, so it is the
+ * engine down only while the client's mark stands, which a refused connection
+ * has just set and only an answer clears. That throws, as `EngineError`
+ * 'down', so a clip stops its server tries and says so.
+ */
+export async function askRoute(route: string, range: string): Promise<Response> {
 	const token = MEDIA_ROUTE.exec(route)?.[1];
 	if (!token) return new Response('not found', { status: 404 });
 	try {
 		return await serveMedia(token, range);
 	} catch (e) {
+		if (e instanceof StreamError && e.status === 503 && engineDownSince() !== null)
+			throw new EngineError(e.message, 'down');
 		return new Response((e as Error).message, {
 			status: e instanceof StreamError ? e.status : 502
 		});

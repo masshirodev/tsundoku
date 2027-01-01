@@ -16,15 +16,8 @@ import { dirname, join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { highlightsArea } from '../data-dirs.ts';
 import { loopback } from '../anime/loopback.ts';
-import { streamsToTry } from '../anime/download.ts';
-import {
-	StreamError,
-	episodeFile,
-	episodeRow,
-	episodeStreams,
-	serveMedia,
-	serveSubtitle
-} from '../anime/streams.ts';
+import { SUBTITLE_ROUTE, askRoute, streamsToTry } from '../anime/download.ts';
+import { episodeFile, episodeRow, episodeStreams, serveSubtitle } from '../anime/streams.ts';
 import { EngineError } from '../engine/client.ts';
 import { foundNoRoom, roomFor } from '../engine/lane.ts';
 import { drawsFrames, edition, runsFfmpeg } from '../edition.ts';
@@ -963,8 +956,9 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 	const released = names.map(holdPart);
 	const media = await import('../media/clip.ts');
 	// A stream is read while it is copied, so that is its fetch (1 of 2) and the
-	// still its cut; a kept file's copy is the cut.
-	const copy = (episode: Episode) =>
+	// still its cut; a kept file's copy is the cut. [reach] hears where the copy
+	// has got to, in episode seconds.
+	const copy = (episode: Episode, reach?: (at: number) => void) =>
 		inTurn(async () => {
 			job.step = job.streamed ? 'fetching' : 'cutting';
 			job.percent = 0;
@@ -977,7 +971,10 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 					const room = await roomFor(area.clips);
 					return !room || fits(room, need);
 				},
-				progress: (done) => (job.percent = Math.min(99, Math.round(done * 100)))
+				progress: (done, at) => {
+					job.percent = Math.min(99, Math.round(done * 100));
+					reach?.(at);
+				}
 			});
 			made.start = got.start;
 			made.end = got.end;
@@ -1008,26 +1005,6 @@ async function cutInTab(job: Job, area: ReturnType<typeof highlightsArea>): Prom
 		throw e instanceof media.NoRoom ? new Failed('disk') : e;
 	} finally {
 		for (const release of released) release();
-	}
-}
-
-const MEDIA_ROUTE = /^\/api\/anime\/media\/([A-Za-z0-9_-]{32})$/;
-const SUBTITLE_ROUTE = /^\/api\/anime\/subtitle\/([A-Za-z0-9_-]{32})$/;
-
-/**
- * The server's own video route, asked in the process, as a tab's keep asks it
- * (anime/download.ts' `askRoute`): what a player's request reaches, so the
- * host is asked through the same relay, and a slice at a time.
- */
-async function askRoute(route: string, range: string): Promise<Response> {
-	const token = MEDIA_ROUTE.exec(route)?.[1];
-	if (!token) return new Response('not found', { status: 404 });
-	try {
-		return await serveMedia(token, range);
-	} catch (e) {
-		return new Response((e as Error).message, {
-			status: e instanceof StreamError ? e.status : 502
-		});
 	}
 }
 
@@ -1068,20 +1045,25 @@ const streamed = (job: Job, src: string): Episode => ({
  */
 async function fromStream(
 	job: Job,
-	copy: (episode: Episode) => Promise<void>,
+	copy: (episode: Episode, reach?: (at: number) => void) => Promise<void>,
 	media: typeof import('../media/clip.ts')
 ) {
 	const tries = await picksOf(job);
 	let last = new Failed('stream', job.from);
 	for (const pick of tries) {
+		// Where this try's copy got to, never before MARK IN: one server's reach
+		// never dates another's failure, and one that failed before a packet
+		// stopped at MARK IN. A computer's stream keeps its last server's stop
+		// the same way (`fetchPart`).
+		let reached = job.from;
 		try {
-			await copy(streamed(job, pick.quality.src));
+			await copy(streamed(job, pick.quality.src), (at) => (reached = Math.max(reached, at)));
 			return pick;
 		} catch (e) {
 			if (job.dropped || e instanceof media.NoRoom) throw e;
 			const f = e instanceof media.NotKeptYet ? new Failed('file') : classify(e, 'stream');
 			if (f.why === 'disk' || f.why === 'down') throw f;
-			last = f.why === 'stream' && f.stoppedAt === null ? new Failed('stream', job.from) : f;
+			last = f.why === 'stream' && f.stoppedAt === null ? new Failed('stream', reached) : f;
 		}
 	}
 	throw last;

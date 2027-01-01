@@ -54,11 +54,20 @@ const on = vi.hoisted(() => ({
 	/** Each range the media route was asked, by token. */
 	asked: [] as { token: string; range: string }[],
 	/** Runs at each ask, before it is answered. */
-	onAsk: null as null | (() => void)
+	onAsk: null as null | (() => void),
+	/** Thrown instead of an answer, by token and the ask's place (0 on): the relay failing. */
+	fail: null as null | ((token: string, n: number) => Error | null),
+	/** The engine client's down mark (`engineDownSince`): null while it answers. */
+	downSince: null as number | null
 }));
 vi.mock('$lib/server/edition', async (orig) => ({
 	...(await orig<typeof import('$lib/server/edition')>()),
 	edition: () => on.edition
+}));
+vi.mock('$lib/server/engine/client', async (orig) => ({
+	...(await orig<typeof import('$lib/server/engine/client')>()),
+	// The mark clears only when a post answers, and nothing here posts: read it from the case.
+	engineDownSince: () => on.downSince
 }));
 vi.mock('$lib/server/anime/streams', async (orig) => {
 	const real = await orig<typeof import('$lib/server/anime/streams')>();
@@ -73,6 +82,8 @@ vi.mock('$lib/server/anime/streams', async (orig) => {
 		serveMedia: async (token: string, range: string | null) => {
 			on.asked.push({ token, range: range ?? '' });
 			on.onAsk?.();
+			const failed = on.fail?.(token, on.asked.length - 1);
+			if (failed) throw failed;
 			const f = on.media.get(token);
 			if (!f) throw new real.StreamError('not found', 404);
 			if (/mpegurl/.test(f.type))
@@ -103,9 +114,16 @@ vi.mock('$lib/server/media/frames', async (orig) => ({
 	}
 }));
 
+// First, so that its `serveMedia` is the mock above: the real streams module the
+// mock spreads reaches anime/download.ts (through engine/backend.ts … tmdb-links.ts),
+// and a module loaded inside a mock's factory is handed the real module. Loaded
+// here, download.ts is mid-load when that chain comes back to it, and takes the
+// mock once the factory ends. A tab's clip asks the relay through its `askRoute`.
+await import('$lib/server/anime/download');
 const { getDb } = await import('$lib/server/db');
 const clips = await import('$lib/server/highlights/clips');
 const { removeHighlights } = await import('$lib/server/highlights');
+const { StreamError } = await import('$lib/server/anime/streams');
 const { keep } = await import('$lib/server/media/keep');
 const { inTurn } = await import('$lib/server/media/turn');
 const { POST } = await import('../src/routes/api/highlights/clips/+server');
@@ -179,6 +197,8 @@ beforeEach(() => {
 	on.subtitles.clear();
 	on.asked = [];
 	on.onAsk = null;
+	on.fail = null;
+	on.downSince = null;
 	vi.stubGlobal('navigator', {
 		storage: { estimate: async () => on.room ?? {} }
 	});
@@ -538,9 +558,14 @@ describe('a streamed episode, in a tab', () => {
 		expect(rowCount()).toBe(0);
 	});
 
-	it('✕ stops the reading at the next ask: no row, no part', async () => {
-		// The web suite's 360p HLS, a route each segment, each weighed past a slice with a
-		// `free` box, as world.ts serves it: many asks, where the MP4 is one.
+	/** Segment [i]'s route token in `weighedHls`. */
+	const segment = (i: number) => `s${i}`.padEnd(32, '_');
+	/**
+	 * The web suite's 360p HLS as VIDEO's stream, a route each segment of 6 s,
+	 * each weighed past a slice with a `free` box, as world.ts serves it: many
+	 * asks, where the MP4 is one. Answers how many segments it has.
+	 */
+	function weighedHls(): number {
 		const video = (name: string) =>
 			readFileSync(join(process.cwd(), 'web', 'tests', 'video', name));
 		const file = video('hls-360.mp4');
@@ -556,11 +581,11 @@ describe('a streamed episode, in a tab', () => {
 		});
 		const segments = [...list.matchAll(/#EXT-X-BYTERANGE:(\d+)@(\d+)/g)].map((m, i) => {
 			const at = Number(m[2]);
-			on.media.set(token(`s${i}`), {
+			on.media.set(segment(i), {
 				type: 'video/mp4',
 				body: new Uint8Array(Buffer.concat([file.subarray(at, at + Number(m[1])), free]))
 			});
-			return ['#EXTINF:6.0,', token(`s${i}`)];
+			return ['#EXTINF:6.0,', segment(i)];
 		});
 		on.media.set(VIDEO, {
 			type: 'application/vnd.apple.mpegurl',
@@ -575,6 +600,70 @@ describe('a streamed episode, in a tab', () => {
 				].join('\n')
 			)
 		});
+		return segments.length;
+	}
+
+	it('a stream that fails after its fifth slice says where it stopped, past MARK IN', async () => {
+		weighedHls();
+		// Segment 5 (30 to 36 s) is gone, a 404 by its route: the copy reads the segments
+		// before it (2, 3 and 4 after the first and last the reading asks for first)
+		// and stops there. By route, not by a count of asks: mediabunny reads ahead.
+		on.media.delete(segment(5));
+		const j = await finished(ask(13.3, 45, { subtitle: null }).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'stream' });
+		expect(on.asked.map((a) => a.token)).toContain(segment(5));
+		// Past segment 4's start, no later than the gone segment's end: measured 28.9.
+		expect(j.stoppedAt).toBeGreaterThan(24);
+		expect(j.stoppedAt).toBeLessThanOrEqual(36);
+		expect(rowCount()).toBe(0);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('the engine down: one server tried, and the clip fails as the engine’s', async () => {
+		on.streams = streams(OTHER, VIDEO);
+		// What the relay throws for an `EngineError` out of the engine (`serveMedia`),
+		// with the client's mark standing, as a refused connection leaves it.
+		on.downSince = Date.now();
+		on.fail = (token) =>
+			token === OTHER ? new StreamError('The engine is not answering', 503) : null;
+		const j = await finished(ask(13.3, 21.7).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'down', stoppedAt: null });
+		expect(on.asked.length).toBeGreaterThan(0);
+		expect(on.asked.every((a) => a.token === OTHER)).toBe(true);
+		expect(rowCount()).toBe(0);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('a 503 with no down mark is the stream’s, a slow source: the next server is tried', async () => {
+		on.streams = streams(OTHER, VIDEO);
+		// The client's 60 s timeout is an `EngineError` too, and sets no mark.
+		on.fail = (token) =>
+			token === OTHER ? new StreamError('The source took longer than 60 s to answer', 503) : null;
+		const j = await finished(ask(13.3, 21.7).id);
+		expect(j.step).toBe('made');
+		expect(new Set(on.asked.map((a) => a.token))).toEqual(new Set([OTHER, VIDEO]));
+	});
+
+	it('an engine that dies mid-cut fails as the engine’s, with no other server tried', async () => {
+		weighedHls();
+		on.streams = streams(VIDEO, OTHER);
+		// The copy is under way when the relay starts to fail: from the seventh ask on,
+		// the engine refuses, and the client marks it down as it does.
+		on.fail = (_token, n) => {
+			if (n < 6) return null;
+			on.downSince ??= Date.now();
+			return new StreamError('The engine is not answering', 503);
+		};
+		const j = await finished(ask(13.3, 45, { subtitle: null }).id);
+		expect(j).toMatchObject({ step: 'failed', why: 'down', stoppedAt: null });
+		expect(on.asked.length).toBeGreaterThan(6);
+		expect(on.asked.some((a) => a.token === OTHER)).toBe(false);
+		expect(rowCount()).toBe(0);
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('✕ stops the reading at the next ask: no row, no part', async () => {
+		weighedHls();
 		const once = await finished(ask(13.3, 21.7).id);
 		expect(once.step).toBe('made');
 		const all = on.asked.length;

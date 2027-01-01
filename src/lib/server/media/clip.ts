@@ -65,8 +65,11 @@ export type CutJob = Episode & {
 	path: string;
 	/** Whether [need] bytes fit the room left. */
 	fits: (need: number) => Promise<boolean>;
-	/** The share done, 0 to 1. */
-	progress?: (done: number) => void;
+	/**
+	 * The share done, 0 to 1, and [at], the episode second every track has been
+	 * copied to: where a copy that fails had got to.
+	 */
+	progress?: (done: number, at: number) => void;
 };
 
 export type Cut = {
@@ -180,7 +183,8 @@ export async function cutClip(job: CutJob): Promise<Cut> {
 			throw new Error(
 				`the picture could not be copied (${conversion.discardedTracks.map((d) => d.reason).join(', ')})`
 			);
-		if (job.progress) conversion.onProgress = (p) => job.progress!(p);
+		// mediabunny's processed time counts from the trim's start, the key frame.
+		if (job.progress) conversion.onProgress = (p, t) => job.progress!(p, start + t);
 		await conversion.execute();
 		await sink.close();
 		const bytes = sink.size();
