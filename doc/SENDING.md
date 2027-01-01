@@ -26,7 +26,10 @@ browser and the fetcher extension (its own Vite build, typed by `tsc -p
 fetcher/tsconfig.json`) can all take it: `makeLine()` makes a line, each with
 a map of its own, and each adopter makes its own line. A line's `size()`
 counts the keys with something in line, for specs and for the fetcher's
-`pending`. `inLine` and `isInLine` are the senders' line, in `outbound.ts`;
+`pending`, and its `settled()` waits for every key's tail in line when it is
+called (a snapshot: a run put in line after the call is not waited for), never
+rejects, and answers at once on an empty line, for OPDS progress'
+`progressSettled` in the specs. `inLine` and `isInLine` are the senders' line, in `outbound.ts`;
 the device's outbox and AniList's chain make theirs (below). One line each,
 not one map for all: the Node server's bundle holds the senders and the
 outbox together, and a key is one line's business.
@@ -72,6 +75,8 @@ never shared, and each keeps the name its callers and the other docs use:
 | `inTurn`     | `src/lib/server/media/turn.ts`    | one key, `media`       | One media job at a time in a tab, an episode kept, a sheet of its frames drawn or a picture taken: each holds a decoder or megabytes of slices ([`PARITY.md`](PARITY.md) measured a sheet alone at 1.5 to 1.7 GB). Its own line, not the comics': an unpack never waits behind an episode.           |
 | `line`       | `src/lib/server/dupes.ts`         | one key, `carry-out`   | One carrying-out of the duplicates review's decisions at a time ([`DUPLICATE-BOOKS.md`](DUPLICATE-BOOKS.md)): two at once would move one book's files twice. What waits is read and marked as being carried out before the line, so two calls never carry the same pair.                             |
 | `KeyedQueue` | `src/lib/fetcher/schedule.ts`     | method and URL         | One request at a time to the same URL with the same method, in the fetcher extension: two in flight would each match the other's session rule ([`WEB-EDITION.md`](WEB-EDITION.md), "Session rules"). The line is each queue's own, one per service, not the module's, and `pending` is its `size()`. |
+| `sending`    | `src/lib/server/opds/progress.ts` | the book's entry       | One progress send per book at a time to Komga or Kavita ([`OPDS.md`](OPDS.md), "Progress sent back"): each goes once the one before has settled, so a page on its way never lands after the finish. A failed send is a warning inside the run; the specs wait through `settled()`.                   |
+| `pageTurn`   | `src/lib/server/novels/solver.ts` | the page's host        | One page per host at a time in the solver's browser ([`NOVELS.md`](NOVELS.md), "A check bound to the browser"): a plugin firing ten requests must not start ten browsers. A failure is an error answer inside the run. The join `pageAsked` beside it is no line: it answers the same request once.  |
 
 **A tick during a pass does nothing.** The two timers, the relation cache's
 (`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
@@ -220,7 +225,9 @@ purpose").
 ## Tests
 
 `tests/in-line.spec.ts` (the line alone: order, a throw, two keys, a key
-forgotten, re-entry, the count of keys, two lines apart, `skipIfBusy`, and
+forgotten, re-entry, the count of keys, `settled` over every key's tail, a
+throw included, and only over what was in line when it was called, two lines
+apart, `skipIfBusy`, and
 `drain`: a job pushed at each of eleven microtask turns after the run before
 it settles is drained, a call during a drain starts nothing and asks nothing,
 and a throw frees it),
@@ -245,7 +252,14 @@ the first held, the second failing); the duplicates' `line` in
 carry-outs, the first held, the second's delete failing); `KeyedQueue` in
 `tests/fetcher-schedule.spec.ts` ('runs tasks with one key in turn, and
 others at once', with 'keeps two queues apart: the same key on two queues
-runs at once' for the line being each queue's own). The clip lane's drain
+runs at once' for the line being each queue's own); OPDS progress' `sending`
+in `tests/opds-progress-db.spec.ts` ('a page still on its way is let land
+before the finish is sent'); the solver's `pageTurn` in
+`tests/novel-solver.spec.ts` ('fetches one page per host at a time, answers
+the same request once, and lets two hosts run together', with 'asks again for
+the same request made as its answer lands: a request is joined only while
+under way' for the join `pageAsked` forgotten before its askers resume). The
+clip lane's drain
 is held in `tests/highlights-clips-db.spec.ts` ('a KEEP of another range
 waits while the one before it is cut, and goes once it is done'), red with
 no guard; its look again is held by `in-line.spec`'s sweep, red with

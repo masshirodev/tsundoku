@@ -1,5 +1,6 @@
 import { getDb } from '../db.ts';
 import { checkPublic, NotPublicError } from '../net-guard.ts';
+import { makeLine } from '../../in-line.ts';
 
 /**
  * A site's browser check, solved for an LNReader plugin (doc/NOVELS.md, "Past
@@ -244,8 +245,8 @@ const PAGE_MS = 60_000;
  */
 const BROWSER_DIED = /invalid session id|browser has closed the connection|session deleted/i;
 
-/** One page per host at a time: a plugin firing ten requests must not start ten browsers. */
-const pageTurn = new Map<string, Promise<PageAnswer>>();
+/** One page per host at a time, keyed by the host: a plugin firing ten requests must not start ten browsers. */
+const pageTurn = makeLine();
 /** The same request already underway: answered once, for both askers. */
 const pageAsked = new Map<string, Promise<PageAnswer>>();
 
@@ -275,17 +276,18 @@ export function fetchPage(
 	const key = `${method} ${req.url}\n${req.postData ?? ''}`;
 	const same = pageAsked.get(key);
 	if (same) return same;
-	const before = pageTurn.get(host) ?? Promise.resolve();
-	// Forgotten before anyone awaiting it resumes: a request made the moment an
-	// answer lands is a new request, not the old answer again.
-	const one: Promise<PageAnswer> = before
-		.then(() => pageOne({ ...req, method }, host, opts.timeoutMs ?? PAGE_MS))
-		.catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }))
+	// A failure is an answer inside the run. The join is forgotten on the
+	// promise the askers get, before any of them resumes: a request made the
+	// moment an answer lands is a new request, not the old answer again.
+	const one: Promise<PageAnswer> = pageTurn
+		.run(host, () =>
+			pageOne({ ...req, method }, host, opts.timeoutMs ?? PAGE_MS).catch((e: unknown) => ({
+				error: String((e as Error)?.message ?? e)
+			}))
+		)
 		.finally(() => {
-			if (pageTurn.get(host) === one) pageTurn.delete(host);
 			if (pageAsked.get(key) === one) pageAsked.delete(key);
 		});
-	pageTurn.set(host, one);
 	pageAsked.set(key, one);
 	return one;
 }
