@@ -40,7 +40,7 @@ import {
 import { cloudConfig, redirectUri, type CloudService } from './services';
 import { editionHere } from '../room';
 import { takenOver } from '../takeover';
-import { notDone } from '../words';
+import { nobodyAnswered, notDone, refusedIt } from '../words';
 import type { CloudAnswer, CloudEntry } from './view';
 
 /** How a sign-in ended. */
@@ -460,18 +460,28 @@ export const keepFile = (service: CloudService, id: string) =>
 export const keeping = (service: CloudService, id: string) =>
 	tell({ op: 'keeping', service, file: id });
 
+/** REMOVE's answer: confirmed with the series it took out, or the line its sheet says. */
+export type CloudRemoved = { removed: true; takenOut: number } | { removed: false; said: string };
+
 /**
  * REMOVE (note n6): the sign-in is forgotten, the copy deleted, the series
- * kept or taken out; nothing in the cloud is touched.
+ * kept or taken out; nothing in the cloud is touched. The worker forgets the
+ * service whatever the library answered: the reader asked for REMOVE, and the
+ * library's next answer says what it still reads. An answer lost with the tab
+ * is not confirmed (`nobodyAnswered`), never called refused.
  */
-export async function removeCloud(service: CloudService, takeOut: boolean): Promise<number> {
+export async function removeCloud(service: CloudService, takeOut: boolean): Promise<CloudRemoved> {
 	const r = await fetch('/api/cloud', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({ op: 'remove', service, takeOut })
-	});
+	}).catch(() => null);
 	await tell({ op: 'forget', service });
-	return r.ok ? (((await r.json()) as { takenOut?: number }).takenOut ?? 0) : 0;
+	if (r?.ok)
+		return { removed: true, takenOut: ((await r.json()) as { takenOut?: number }).takenOut ?? 0 };
+	if (!r || nobodyAnswered(editionHere(), r))
+		return { removed: false, said: notDone(editionHere(), 'change') };
+	return { removed: false, said: refusedIt(editionHere()) };
 }
 
 /** TAKE THE N OUT (Err-Gone): the gone files' chapters leave the library. */

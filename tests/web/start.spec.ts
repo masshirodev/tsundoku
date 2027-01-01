@@ -253,6 +253,7 @@ describe('the starting screen at each step', () => {
 });
 
 const probe = (over: Partial<Probe> = {}): Probe => ({
+	secure: true,
 	serviceWorker: true,
 	moduleWorkers: true,
 	locks: true,
@@ -262,6 +263,32 @@ const probe = (over: Partial<Probe> = {}): Probe => ({
 
 describe('what a failure to start was', () => {
 	const at = 'registering';
+
+	it('is a plain-http address when the page is no secure context, before anything it takes away', () => {
+		// What a plain-http address measured: every part the context withholds missing too.
+		const plain = probe({
+			secure: false,
+			serviceWorker: false,
+			locks: false,
+			storageDirectory: false
+		});
+		for (const userAgent of [UA.firefox, UA.chrome])
+			expect(classify({ error: new Error('x'), at, probe: plain, userAgent })).toMatchObject({
+				kind: 'insecure',
+				missing: []
+			});
+		// A browser that does not say counts as secure: its missing parts are its own.
+		const unsaid: Probe = {
+			serviceWorker: false,
+			moduleWorkers: true,
+			locks: false,
+			storageDirectory: false
+		};
+		expect(classify({ error: null, at, probe: unsaid, userAgent: UA.firefox }).kind).toBe(
+			'private'
+		);
+		expect(classify({ error: null, at, probe: unsaid, userAgent: UA.chrome }).kind).toBe('old');
+	});
 
 	it('is a private window when Firefox has no service workers', () => {
 		const f = classify({
@@ -339,13 +366,24 @@ describe('what a failure to start was', () => {
 
 describe('the could-not-start screens', () => {
 	const ctx = { host: 'library.example', userAgent: UA.firefox, build: '2026.11.25' };
-	const of = (kind: 'private' | 'storage' | 'old' | 'unknown', extra = {}) =>
+	const of = (kind: 'insecure' | 'private' | 'storage' | 'old' | 'unknown', extra = {}) =>
 		failScreen(
 			{ kind, missing: [], at: 'starting the server', text: 'Error: boom', ...extra },
 			ctx
 		);
 
 	it('say what happened, what to do, and the reason, each in its own words', () => {
+		expect(of('insecure')).toMatchObject({
+			right: 'PLAIN HTTP',
+			title: 'tsundoku needs a secure address.',
+			primary: { label: 'Copy the address', act: 'copy-address' },
+			more: { label: 'How to reach it →' },
+			foot: 'PLAIN HTTP · NOT A SECURE ADDRESS',
+			report: null
+		});
+		expect(of('insecure').body).toContain(
+			'library.example is plain http. Open https://library.example, or localhost on that computer.'
+		);
 		expect(of('private')).toMatchObject({
 			right: 'PRIVATE WINDOW',
 			title: 'A private window can’t keep a library.',
@@ -377,10 +415,11 @@ describe('the could-not-start screens', () => {
 	});
 
 	it('lead each to its part of the web edition’s document', () => {
-		for (const kind of ['private', 'storage', 'old', 'unknown'] as const)
+		for (const kind of ['insecure', 'private', 'storage', 'old', 'unknown'] as const)
 			expect(of(kind).more.href).toMatch(
 				/^https:\/\/github\.com\/masshirodev\/tsundoku\/blob\/main\/doc\/WEB-EDITION\.md#/
 			);
+		expect(of('insecure').more.href).toMatch(/#a-plain-http-address$/);
 	});
 });
 
@@ -556,8 +595,19 @@ describe('the screens’ words, in English and Portuguese', () => {
 
 	it('draw each could-not-start screen in Portuguese, the host and the parts filled in', () => {
 		const ctx = { host: 'library.example', userAgent: UA.firefox, build: '2026.11.25' };
-		const of = (kind: 'private' | 'storage' | 'old' | 'unknown', missing: string[] = []) =>
-			failScreen({ kind, missing, at: 'starting the server', text: 'Error: boom' }, ctx, pt);
+		const of = (
+			kind: 'insecure' | 'private' | 'storage' | 'old' | 'unknown',
+			missing: string[] = []
+		) => failScreen({ kind, missing, at: 'starting the server', text: 'Error: boom' }, ctx, pt);
+		expect(of('insecure')).toMatchObject({
+			right: pt.insecure_right,
+			title: pt.insecure_title,
+			primary: { label: pt.copy_address, act: 'copy-address' },
+			more: { label: pt.insecure_more },
+			foot: pt.insecure_foot,
+			report: null
+		});
+		expect(of('insecure').body).toBe(pt.insecure_body.replaceAll('{host}', 'library.example'));
 		expect(of('private')).toMatchObject({
 			right: pt.private_right,
 			title: pt.private_title,
@@ -582,7 +632,13 @@ describe('the screens’ words, in English and Portuguese', () => {
 		expect(unknown.report).toBe(
 			'At: starting the server\nError: boom\nFirefox 133 · Linux · tsundoku 2026.11.25'
 		);
-		for (const s of [of('private'), of('storage'), of('old', ['WEB LOCKS']), unknown])
+		for (const s of [
+			of('insecure'),
+			of('private'),
+			of('storage'),
+			of('old', ['WEB LOCKS']),
+			unknown
+		])
 			expect(JSON.stringify(s)).not.toMatch(/\{(host|features)\}/);
 		// Without words, the English, as the English cases above read it.
 		expect(failScreen({ kind: 'storage', missing: [], at: '', text: '' }, ctx).title).toBe(

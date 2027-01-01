@@ -371,13 +371,17 @@ native side that can stand in for some of it:
   (`onShowFileChooser`; [`ANDROID.md`](ANDROID.md), "Choosing a file"), and OPEN FILES
   and a phone's OPEN A FOLDER its sheet for several files, so a reader's CBZs and EPUBs
   come in as in a tab. A `webkitdirectory` input gets Android's folder sheet, walked by
-  the app, but its files carry no relative path, so the page reads that pick as
-  cancelled until `folder.ts` names the folder another way. Written in wave 65, not
-  compiled or run.
-- **A file the page saves** (SAVE THIS LIBRARY, SAVE A REPORT, a highlight's `.MD`)
-  goes to the app a piece at a time and on to Android's own "save to" sheet, from
-  THIS PHONE's page and from a paired computer's, which has a door of its own for
-  the six save calls alone ([`ANDROID.md`](ANDROID.md), "Saving a file").
+  the app, but its files carry no relative path, so the page names that folder `Folder`
+  (`TREE_NAME`, `src/lib/web/folder.ts`) and its files sit flat at its top
+  ([`WEB-FOLDER.md`](WEB-FOLDER.md), "The mount"). Written in wave 65, not compiled or
+  run.
+- **A file the page saves** (SAVE THIS LIBRARY, SAVE A REPORT, a highlight's `.MD`,
+  SAVE CLIP) goes to the app a piece at a time and on to Android's own "save to" sheet,
+  from THIS PHONE's page and from a paired computer's, which has a door of its own for
+  the six save calls alone ([`ANDROID.md`](ANDROID.md), "Saving a file"). On a paired
+  computer's page SAVE CLIP's MP4 goes this way (`saveBlob`); THIS PHONE makes no MP4,
+  and its SAVE CLIP is a plain link to the clip as kept, taken as any `download` link is
+  ([`WEB-EDITION.md`](WEB-EDITION.md), "Saving a file").
 
 None of them has been seen on a device.
 

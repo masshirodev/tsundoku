@@ -237,7 +237,7 @@ describe('a taken link whose fetch fails', () => {
 	let anchors: number;
 	let asked: string[];
 	/** A plain click on the report's download link, as the layout's handler gets it. */
-	const click = () => {
+	const click = (unsaved?: () => void) => {
 		const e = {
 			target: new Anchor(HREF, true, 'report.txt'),
 			defaultPrevented: false,
@@ -248,7 +248,7 @@ describe('a taken link whose fetch fails', () => {
 			altKey: false,
 			preventDefault: vi.fn()
 		};
-		saveThroughServer(e as unknown as MouseEvent);
+		saveThroughServer(e as unknown as MouseEvent, unsaved);
 		expect(e.preventDefault).toHaveBeenCalled();
 	};
 	/** Each way a fetch fails: no answer at all, and an error's answer. */
@@ -301,13 +301,16 @@ describe('a taken link whose fetch fails', () => {
 
 	for (const [where, open] of DOORS)
 		for (const [how, fails] of FAILS)
-			it(`${where}, a ${how} fetch is logged and the page stays`, async () => {
+			it(`${where}, a ${how} fetch is logged and said on the page, which stays`, async () => {
 				open();
 				vi.stubGlobal('fetch', fails);
-				click();
+				const unsaved = vi.fn();
+				click(unsaved);
 				await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
 				expect(String(warn.mock.calls[0]![0])).toContain(HREF);
 				await settled();
+				// The page is told once, so the layout's band can say it.
+				expect(unsaved).toHaveBeenCalledTimes(1);
 				expect(assign).not.toHaveBeenCalled();
 				expect(anchors).toBe(0);
 				// Nothing reached the door either: there were no bytes to hand it.
@@ -317,8 +320,11 @@ describe('a taken link whose fetch fails', () => {
 	for (const [how, fails] of FAILS)
 		it(`in a tab, a ${how} fetch opens the address as a page`, async () => {
 			vi.stubGlobal('fetch', fails);
-			click();
+			const unsaved = vi.fn();
+			click(unsaved);
 			await vi.waitFor(() => expect(assign).toHaveBeenCalledWith(HREF));
+			// The opened address says what went wrong itself: the page has nothing to add.
+			expect(unsaved).not.toHaveBeenCalled();
 			expect(warn).not.toHaveBeenCalled();
 			expect(anchors).toBe(0);
 		});

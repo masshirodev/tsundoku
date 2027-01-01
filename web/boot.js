@@ -500,6 +500,8 @@ function moduleWorkers() {
 
 /** What the browser offers, looked at before anything starts (web/start.js, Probe). */
 const probe = {
+	// A plain-http address takes the parts below away: that is its own screen.
+	secure: self.isSecureContext !== false,
 	serviceWorker: !!navigator.serviceWorker,
 	moduleWorkers: typeof Worker === 'function' && moduleWorkers(),
 	locks: !!navigator.locks,

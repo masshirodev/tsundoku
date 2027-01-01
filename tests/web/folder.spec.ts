@@ -6,13 +6,23 @@
  *
  * `$app/forms` is tests/stubs/app-forms.ts, whose `deserialize` reads devalue
  * as SvelteKit's does, so the relay's own `lostAnswer` is answered whole.
+ *
+ * The page is the tab's (`editionHere` answers `web`): folder.ts runs only in
+ * the web edition, and only there is the relay's plain 503 a lost answer
+ * (`nobodyAnswered`), where Vitest's build is the self-hosted app's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify } from 'devalue';
 import type { KeptFolder } from '$lib/web/folder-idb';
+import { m } from '$lib/paraglide/messages';
 import { lostAnswer } from '$lib/web/takeover';
-import { notDone } from '$lib/web/words';
+import { notDone, refusedIt } from '$lib/web/words';
 import { editionHere } from '$lib/web/room';
+
+vi.mock('$lib/web/room', async (orig) => ({
+	...(await orig<typeof import('$lib/web/room')>()),
+	editionHere: () => 'web'
+}));
 
 let kept: KeptFolder | null;
 let keptWrites: KeptFolder[];
@@ -24,7 +34,16 @@ vi.mock('$lib/web/folder-idb', () => ({
 	readKeptFolder: async () => kept
 }));
 
-const { openPickedFolder, pickedName, scanFolder, TREE_NAME } = await import('$lib/web/folder');
+const {
+	keepCopy,
+	notOpenedLine,
+	openKeptFolder,
+	openPickedFolder,
+	pickedName,
+	removeFolder,
+	scanFolder,
+	TREE_NAME
+} = await import('$lib/web/folder');
 
 let told: Record<string, unknown>[];
 let requests: { url: string; init?: RequestInit }[];
@@ -146,5 +165,127 @@ describe('a folder picked through an input', () => {
 		});
 		expect(told).toEqual([]);
 		expect(chosen()).toEqual([]);
+	});
+});
+
+/** The relay's answer to a post lost with the tab that ran the server (takeover.ts). */
+const lostPost = () => lostAnswer(new Request('https://t.test/api/folder', { method: 'POST' }));
+/** The library's own refusal: an error page's JSON, never the relay's plain words. */
+const refused = (status: number) => Response.json({ message: 'no' }, { status });
+const scans = () => requests.filter((r) => r.url === '/?/scan');
+
+describe('the library’s answer to a folder chosen', () => {
+	const files = () => [file('1.cbz', 'Manga/A/1.cbz')];
+
+	it('has the stand-ins it needs: the relay’s answer is a lost one, the refusals are not', () => {
+		expect(editionHere()).toBe('web');
+		expect(lostPost().status).toBe(503);
+		expect(lostPost().headers.get('content-type')).toMatch(/^text\/plain/);
+		expect(refused(503).headers.get('content-type')).toMatch(/json/);
+	});
+
+	it('lost with the tab says the change is not confirmed, never refused, and asks no scan', async () => {
+		answer = lostPost;
+		const r = await openPickedFolder(files());
+		expect(r).toEqual({ opened: false, cancelled: false, said: notDone('web', 'change') });
+		expect(!r.opened && notOpenedLine(r)).toBe(notDone('web', 'change'));
+		expect(JSON.stringify(r)).not.toMatch(/refus/i);
+		expect(chosen()).toEqual([{ op: 'choose', name: 'Manga', way: 'pick' }]);
+		expect(scans()).toEqual([]);
+	});
+
+	it('with no answer at all is lost the same way', async () => {
+		answer = () => {
+			throw new TypeError('Failed to fetch');
+		};
+		expect(await openPickedFolder(files())).toEqual({
+			opened: false,
+			cancelled: false,
+			said: notDone('web', 'change')
+		});
+	});
+
+	it('refused names the status, drawn as the worker’s errors are', async () => {
+		for (const status of [400, 503]) {
+			answer = () => refused(status);
+			const r = await openPickedFolder(files());
+			expect(r).toEqual({
+				opened: false,
+				cancelled: false,
+				error: `the library refused the folder (${status})`
+			});
+			expect(!r.opened && notOpenedLine(r)).toBe(
+				m.folder_failed({ why: `THE LIBRARY REFUSED THE FOLDER (${status})` })
+			);
+		}
+		expect(scans()).toEqual([]);
+	});
+
+	it('kept in Chrome and lost with the tab says the same', async () => {
+		vi.stubGlobal('showDirectoryPicker', async () => ({ name: 'Manga' }));
+		answer = lostPost;
+		expect(await openKeptFolder()).toEqual({
+			opened: false,
+			cancelled: false,
+			said: notDone('web', 'change')
+		});
+		expect(chosen()).toEqual([{ op: 'choose', name: 'Manga', way: 'kept' }]);
+		answer = () => json({ folders: [] });
+		expect(await openKeptFolder()).toEqual({ opened: true, name: 'Manga', files: 0 });
+	});
+
+	it('says nothing for a pick that was cancelled', () => {
+		expect(notOpenedLine({})).toBe('');
+	});
+
+	it('keeps a copy only when the library confirms it, and says why not', async () => {
+		answer = () => json({ folders: [] });
+		expect(await keepCopy('Files', 'files')).toEqual({ kept: true });
+		answer = lostPost;
+		expect(await keepCopy('Files', 'files')).toEqual({
+			kept: false,
+			said: notDone('web', 'change')
+		});
+		answer = () => refused(400);
+		expect(await keepCopy('Files', 'files')).toEqual({
+			kept: false,
+			error: 'the library refused the folder (400)'
+		});
+		expect(told.filter((t) => t.op === 'keep-copy')).toHaveLength(3);
+		expect(chosen()).toHaveLength(3);
+	});
+});
+
+describe('REMOVE’s answer', () => {
+	it('confirmed says how many series left', async () => {
+		answer = () => json({ takenOut: 3 });
+		expect(await removeFolder('Manga', true)).toEqual({ removed: true, takenOut: 3 });
+		expect(chosen()).toEqual([{ op: 'remove', takeOut: true }]);
+		expect(told).toEqual([{ op: 'forget', name: 'Manga' }]);
+	});
+
+	it('lost with the tab is not confirmed, and the worker forgets the folder all the same', async () => {
+		answer = lostPost;
+		expect(await removeFolder('Manga', false)).toEqual({
+			removed: false,
+			said: notDone('web', 'change')
+		});
+		answer = () => {
+			throw new TypeError('Failed to fetch');
+		};
+		expect(await removeFolder('Manga', false)).toEqual({
+			removed: false,
+			said: notDone('web', 'change')
+		});
+		expect(told).toEqual([
+			{ op: 'forget', name: 'Manga' },
+			{ op: 'forget', name: 'Manga' }
+		]);
+	});
+
+	it('refused says the library refused it, and the worker forgets the folder all the same', async () => {
+		answer = () => refused(400);
+		expect(await removeFolder('Manga', false)).toEqual({ removed: false, said: refusedIt('web') });
+		expect(told).toEqual([{ op: 'forget', name: 'Manga' }]);
 	});
 });

@@ -4,7 +4,7 @@
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
 	import { removeFolder } from '$lib/web/folder';
-	import { refreshFolder } from '$lib/web/folder-state.svelte';
+	import { folder, refreshFolder } from '$lib/web/folder-state.svelte';
 
 	/**
 	 * REMOVE asks (handoff `web-edition-folder`, Settings-Remove-Desktop; note
@@ -24,13 +24,29 @@
 	let busy = $state(false);
 	const title = $derived(m.folder_remove_title({ name: name.toUpperCase() }));
 
+	/** Why the last REMOVE was not confirmed: the sheet stays open and says so. */
+	let said = $state('');
+	$effect(() => {
+		if (!open) said = '';
+	});
+
+	/**
+	 * The sheet closes on a REMOVE the library confirmed, and on one whose
+	 * answer was lost with the tab after it landed: the library's next answer
+	 * no longer has the folder, so its row goes, and the sheet must be closed
+	 * through `onclose` rather than unmounted with it, or the page's flag that
+	 * opens it stays set and the sheet opens by itself over the next one. One
+	 * refused, or lost before it landed, keeps the sheet open with its line.
+	 */
 	async function remove() {
 		busy = true;
+		said = '';
 		try {
-			await removeFolder(name, takeOut);
+			const r = await removeFolder(name, takeOut);
 			await refreshFolder();
 			await invalidateAll();
-			onclose();
+			if (r.removed || !folder.now?.present) onclose();
+			else said = r.said;
 		} finally {
 			busy = false;
 		}
@@ -44,6 +60,7 @@
 			<span class="k">{m.folder_meta_series({ count: series, n: num(series) })}</span>
 		</div>
 		<p>{m.folder_remove_lede()}</p>
+		{#if said}<div class="k said" role="status">{said}</div>{/if}
 		<label class="opt">
 			<input
 				type="radio"
@@ -78,6 +95,10 @@
 </Sheet>
 
 <style>
+	/* The answer to the press: the reader's to read, in the body's colour. */
+	.k.said {
+		color: var(--text-1);
+	}
 	.rm {
 		padding: var(--pad);
 		display: flex;

@@ -1243,9 +1243,16 @@ sees the answer. `web/tests/web-edition.e2e.ts` saves the report in both browser
 Inside the phone app, THIS PHONE's page and a paired computer's alike, the
 blob goes to the app instead, whose WebView saves no download, and Android asks
 where it goes ([`ANDROID.md`](ANDROID.md), "Saving a file"). A fetch that fails
-there is logged (`console.warn`) and the page stays: the WebView would leave it
-for the raw answer, or a blank screen, and save nothing. Nothing is said on the
-page (`tests/web/download.spec.ts` holds both ways).
+there is logged (`console.warn`, with the address) and the page stays: the
+WebView would leave it for the raw answer, or a blank screen, and save nothing.
+The layout's band says it, COULD NOT FETCH THE FILE · NOTHING WAS SAVED · TRY
+AGAIN, with a ✕, since it reports what happened ([`BANDS.md`](BANDS.md)):
+`saveThroughServer` calls back to the layout, as `download.ts` draws nothing. It
+is drawn on THIS PHONE's page and on a paired computer's, so its words name
+neither. A tab's failure says nothing of its own: the address it opens is the
+answer. `tests/web/download.spec.ts` holds both ways, and the door case in
+`tests/library-save-flow.e2e.ts` holds the band with SAVE A REPORT's fetch
+aborted.
 
 SAVE THIS LIBRARY ([`LIBRARY-FILE.md`](LIBRARY-FILE.md)) is a POST the page makes
 itself, so nothing is taken over: it gathers the answer and saves it with the same
@@ -2074,12 +2081,13 @@ primary action, one way to read more (the sections below), and the reason in
 mono at the foot. `classify` in `web/start.js` tells them apart from what
 actually failed:
 
-| Reason             | Told by                                                                                                                                                                          | Foot                                            |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| A private window   | Firefox with no `navigator.serviceWorker`                                                                                                                                        | `FIREFOX · PRIVATE WINDOW · NO SERVICE WORKERS` |
-| Storage turned off | a `SecurityError` or `NotAllowedError` from OPFS (`navigator.storage.getDirectory()`, tried first), from registering the service worker, or from the server worker's SQLite pool | `SITE DATA BLOCKED`                             |
-| A browser too old  | a part missing, found before starting (service workers outside Firefox, module workers, Web Locks, OPFS) or by the server worker (synchronous file access)                       | `MISSING · ` and each part                      |
-| Something else     | anything else                                                                                                                                                                    | `NOTHING IN THE LIBRARY WAS CHANGED`            |
+| Reason               | Told by                                                                                                                                                                          | Foot                                            |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| A plain-http address | `isSecureContext` false (any address but https or localhost), checked first                                                                                                      | `PLAIN HTTP · NOT A SECURE ADDRESS`             |
+| A private window     | Firefox with no `navigator.serviceWorker`                                                                                                                                        | `FIREFOX · PRIVATE WINDOW · NO SERVICE WORKERS` |
+| Storage turned off   | a `SecurityError` or `NotAllowedError` from OPFS (`navigator.storage.getDirectory()`, tried first), from registering the service worker, or from the server worker's SQLite pool | `SITE DATA BLOCKED`                             |
+| A browser too old    | a part missing, found before starting (service workers outside Firefox, module workers, Web Locks, OPFS) or by the server worker (synchronous file access)                       | `MISSING · ` and each part                      |
+| Something else       | anything else                                                                                                                                                                    | `NOTHING IN THE LIBRARY WAS CHANGED`            |
 
 The server worker posts the error's name and what it lacks beside its text,
 so a refusal inside it is told apart as well as one in the page. The last
@@ -2091,16 +2099,40 @@ tsundoku 2026.11.25`). TRY AGAIN reloads the page.
 COPY and COPY THE ADDRESS copy as every COPY in the app does (`copyText`,
 `src/lib/clipboard.ts`, which `web/boot.js` imports): on a plain-http address,
 where `navigator.clipboard` is undefined, through a hidden text area and
-`execCommand('copy')`, and they say COPIED only for a copy that took. That is
-where these screens meet plain http: a browser gives no service worker to a
-plain-http address other than localhost (service workers are for secure
-contexts; not measured here), so a tab there stops at one of them, by the rules
-above Firefox's private window and elsewhere a browser too old.
-`web/tests/start.e2e.ts` takes the clipboard away to press COPY that way, since
-localhost is a secure context.
+`execCommand('copy')`, and they say COPIED only for a copy that took (a
+refused `execCommand` says nothing).
+
+A plain-http address other than localhost is no secure context, and a browser
+gives service workers, Web Locks and its storage only to a secure one, so a
+tab there has none of the three. Before it had a screen of its own, that fell
+through to the other screens' rules, and was measured so (2027-01-01,
+`http://plain.tsundoku.test`, a made-up name on loopback, `isSecureContext`
+false in both): Chromium's browser too old (`MISSING · SERVICE WORKERS · WEB
+LOCKS · PRIVATE FILE STORAGE`) and Firefox's private window, each wrong about
+why. So `classify` reads the context before
+anything else, and the page's probe (`web/boot.js`) counts a browser that does
+not say as secure. `web/tests/start.e2e.ts` opens that address in a browser of
+its own for the plain-http screen (the other cases run on localhost, a secure
+context, where no service worker still draws the private window and the browser
+too old), and takes the clipboard away on localhost to press COPY through the
+text area, once with a copy that takes and once with one the browser refuses.
 
 The sections below are where each screen's second button leads, so they are
 written for the person reading that screen.
+
+#### A plain-http address
+
+A browser gives what tsundoku needs (the service worker through which the page
+reaches the app's server in the tab, Web Locks, and its storage for the site)
+only to a secure address: one that starts with `https://`, or `localhost` on
+the computer itself. This address is plain `http://`, so nothing can start
+here, in any browser.
+
+Open the same site over https: the screen names `https://` and this address,
+which works where the host serves https there too. On the computer that serves
+it, open `http://localhost:` and its port instead. A host served only over
+plain http needs https for its name (a certificate) before a tab on another
+device can start there. COPY THE ADDRESS copies this address as it is.
 
 #### A private window
 
@@ -2161,13 +2193,19 @@ after `.ws-fail`), on these screens and no others:
 | Could not start: storage turned off         | drawn, a later visit's included           | cross         |
 | Could not start: a browser too old          | drawn, a later visit's included           | weary         |
 | Could not start: something else             | drawn, a later visit's included           | sorry         |
+| Could not start: a plain-http address       | not drawn: she has no face or line for it |               |
 | Any of these, under 520 px tall             | not drawn                                 |               |
 | The app's own screens (the reader included) | never: she leaves with the starting layer |               |
 
 A failure after the reveal shows the failure's face, not the step's: every
 step's rule carries `:not([data-failed])`. Why not on a later visit: it is
 over in a second or two, and a face seen for one second reads as a flicker,
-not a welcome. Why not under 520 px tall (a phone held sideways): her block
+not a welcome. Why not on a plain-http address: that screen came after her
+handoff, which gives her no face or line for it, and drawn without them she is
+an empty frame. One rule in `START_STYLE` keeps her off it (`.ws.ws[data-failed=insecure]`:
+placed before `TSUMIKO_STYLE`, which must end the sheet, and with the class
+doubled so it outweighs her `.ws[data-failed] .ws-she`) until the design draws
+them; her lines stay seven. Why not under 520 px tall (a phone held sideways): her block
 would push the four steps below the fold. That rule is the last in the
 screen's CSS and `!important`, so nothing later can draw her back. Without
 her the steps still did not fit at 844 × 390 (the last one ended at 495 px),
@@ -2314,14 +2352,37 @@ KIND's CHANGE and a Work's UNDO. So do these:
   screen's (its SAVE already held: a lost answer has no `kind`, so it says
   `noChange`);
 - a folder's and a cloud service's **scan** (`scanFolder`, `scanCloud`):
-  `started` stays false and the message is `notDone`, though some callers draw
-  no message at all (a folder's never do), so the reader sees only what the
-  next read of `/api/folder` or `/api/cloud` shows;
+  `started` stays false and the message is `notDone`, and every caller draws
+  it where it was pressed, as it draws a refused scan's own words: OPEN A
+  FOLDER (in GET STARTED under its press; in SETTINGS under the folder's rows,
+  since that press goes with its row once the folder is read again),
+  SETTINGS' RESCAN and CHANGE, the folder band's CHOOSE IT AGAIN and a copy
+  kept (the folder's own band, with ✕), and the cloud's sidebar rows, SETTINGS
+  and the service's screen. A scan that started says nothing new, and one
+  answered `type: 'error'` says nothing;
+- a **folder chosen** (`choose`, `src/lib/web/folder.ts`: OPEN A FOLDER,
+  CHANGE, CHOOSE IT AGAIN, a copy kept) and a folder's or a cloud service's
+  **REMOVE** (`removeFolder`, `removeCloud`) post to `/api/folder` and
+  `/api/cloud`, not to an action, so a lost one gets the relay's plain 503,
+  and `nobodyAnswered` tells it from a refusal. A choice nobody confirmed
+  says `THE CHANGE IS NOT CONFIRMED · …` where it was pressed, starts no
+  scan, and `/api/folder` is read again, which shows one that landed; a
+  refused one says
+  `THE FOLDER COULDN’T BE READ · THE LIBRARY REFUSED THE FOLDER (<status>)`.
+  REMOVE's sheet closes on a REMOVE the library confirmed, and on one that
+  landed and whose answer was lost, since the library's next answer no longer
+  has the folder or service (its row goes, and the sheet closes with it); one
+  lost before it landed stays open with `notDone`, and a refusal with
+  `refusedIt`, under its question. The server worker forgets the folder or
+  the service whatever came back, since the reader asked for it and the
+  library's next answer says what it still reads;
 - a catalogue's **sign-in coming back**: the way back sends
   `?signin=unsure`, and SETTINGS' band names the service with `unsure` over
   `noAnswer`, never SIGN-IN FAILED.
 
-Each of these is held by a case that goes red with its check removed.
+Each of these is held by a case that goes red with its check removed, but
+for three: UNDO THIS OPEN, the way back from a catalogue and the edit page's
+KIND UNDO have none (below).
 `takenOver` reads only the answer's shape, so most are self-hosted e2e cases
 that answer the post with `lostAnswer(…)` through `page.route`, `{ times: 1 }`
 (the service worker leaves a self-hosted POST alone), and the post never
@@ -2335,11 +2396,20 @@ and a Work's UNDO (`tests/other-forms-flow.e2e.ts`), the search's UNDO
 (`NOTHING CHANGED · THE WORKSTATION DID NOT ANSWER`); `tests/web/words.spec.ts`
 holds each edition's. UNHIDE, DELETE and the search's selection bar are lost in
 a tab by `web/tests/web-edition.e2e.ts`, whose posts go to its own service
-worker, out of `page.route`'s sight. The two scans and INSTALL are unit cases
-(`tests/web/folder.spec.ts`, `tests/web/cloud-page.spec.ts`,
-`tests/web/takeover.spec.ts`). UNDO THIS OPEN and the way back from a
-catalogue have none: their only e2e paths are the web suite's library open and
-a real catalogue's redirect.
+worker, out of `page.route`'s sight; so are a folder's choice, its scans and
+its REMOVE by `web/tests/folder.e2e.ts`, in Chromium's kept folder, with a
+scan refused in the library's own shape beside them: GET STARTED's and
+SETTINGS' OPEN A FOLDER, SETTINGS' RESCAN, the moved band's CHOOSE IT AGAIN and
+REMOVE's sheet, lost both before the write landed and after (the sheet closing
+then). The cloud's REMOVE sheet, closed the same way, has no such e2e case
+(`web/tests/cloud.e2e.ts` presses only a confirmed one). The two scans, a folder's choice, the copy kept, both REMOVEs
+and INSTALL are unit cases (`tests/web/folder.spec.ts`,
+`tests/web/cloud-page.spec.ts`, `tests/web/takeover.spec.ts`), where the page
+is the tab's (`editionHere` mocked to `web`). UNDO THIS OPEN and the way
+back from a catalogue have none: their only e2e paths are the web suite's
+library open and a real catalogue's redirect. Nor has the edit page's KIND
+UNDO: `tests/series-kind-flow.e2e.ts` loses the plan's own post
+(`?/switchKind`), and presses UNDO only where it was answered.
 
 Anything else that was lost (a screen's data, an endpoint) is still answered
 503 with "the tab that ran the server closed; try again".
@@ -2414,9 +2484,12 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   as "Starting, and when it cannot" describes: the steps' marks and the rule,
   FIRST VISIT and its reload, a later visit, the app opening without its
   wordmark moving (desktop and phone), the screen's measurements, each failure
-  it can force (no service workers, no Web Locks, storage refused by the page
-  or by the server worker's pool, a missing part found by the server worker,
-  anything else), Tsumiko (one face and one line per step and per failure, her
+  it can force (a plain-http address, opened by a made-up name on loopback in
+  a browser the case launches, no service workers, no Web Locks, storage
+  refused by the page or by the server worker's pool, a missing part found by
+  the server worker, anything else; COPY through the text area, taken and
+  refused), Tsumiko (one face and one line per step and per failure but the
+  plain-http one, where she is not drawn, her
   line on each real failure, not before the reveal nor on a later visit nor
   under 520 px tall, where all four steps are in view, both themes and the ribbon, and that she is in the served
   `index.html` and not in `boot.js`), and a write lost in a takeover.

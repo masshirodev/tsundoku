@@ -5,7 +5,7 @@
 	import { num } from '$lib/i18n/format';
 	import { removeCloud } from '$lib/web/cloud/page';
 	import { SERVICE_NAME } from '$lib/web/cloud/services';
-	import { refreshCloud } from '$lib/web/cloud/state.svelte';
+	import { cloud, refreshCloud } from '$lib/web/cloud/state.svelte';
 	import { upperName, type CloudAnswer } from '$lib/web/cloud/view';
 	import { size } from '$lib/web/folder-view';
 
@@ -24,13 +24,29 @@
 	let busy = $state(false);
 	const title = $derived(m.cloud_remove_title({ name: upperName(answer.service) }));
 
+	/** Why the last REMOVE was not confirmed: the sheet stays open and says so. */
+	let said = $state('');
+	$effect(() => {
+		if (!open) said = '';
+	});
+
+	/**
+	 * The sheet closes on a REMOVE the library confirmed, and on one whose
+	 * answer was lost with the tab after it landed: the library's next answer
+	 * no longer has the service, so its row goes, and the sheet must be closed
+	 * through `onclose` rather than unmounted with it, or the page's flag that
+	 * opens it stays set and the sheet opens by itself over the next one. One
+	 * refused, or lost before it landed, keeps the sheet open with its line.
+	 */
 	async function remove() {
 		busy = true;
+		said = '';
 		try {
-			await removeCloud(answer.service, takeOut);
+			const r = await removeCloud(answer.service, takeOut);
 			await refreshCloud();
 			await invalidateAll();
-			onclose();
+			if (r.removed || !cloud.now.find((a) => a.service === answer.service)?.present) onclose();
+			else said = r.said;
 		} finally {
 			busy = false;
 		}
@@ -44,6 +60,7 @@
 			<span class="k">{answer.account.toUpperCase()}</span>
 		</div>
 		<p>{m.cloud_remove_q({ count: answer.series, n: num(answer.series) })}</p>
+		{#if said}<div class="k said" role="status">{said}</div>{/if}
 		<label class="opt">
 			<input
 				type="radio"
@@ -88,6 +105,10 @@
 </Sheet>
 
 <style>
+	/* The answer to the press: the reader's to read, in the body's colour. */
+	.k.said {
+		color: var(--text-1);
+	}
 	.rm {
 		display: flex;
 		flex-direction: column;

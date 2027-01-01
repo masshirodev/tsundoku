@@ -23,9 +23,17 @@ vi.mock('$lib/web/cloud/kept', async (importOriginal) => {
 	};
 });
 vi.mock('$app/forms', () => ({ deserialize: (t: string) => JSON.parse(t) }));
+// The page is the tab's: cloud/page.ts runs only in the web edition, and only
+// there is the relay's plain 503 a lost answer (`nobodyAnswered`), where
+// Vitest's build is the self-hosted app's.
+vi.mock('$lib/web/room', async (orig) => ({
+	...(await orig<typeof import('$lib/web/room')>()),
+	editionHere: () => 'web'
+}));
 
 const page = await import('$lib/web/cloud/page');
-const { notDone } = await import('$lib/web/words');
+const { notDone, refusedIt } = await import('$lib/web/words');
+const { lostAnswer } = await import('$lib/web/takeover');
 const { editionHere } = await import('$lib/web/room');
 const { OAUTH_CHANNEL, RETURNED_KEY, SIGNIN_KEY } = await import('$lib/web/cloud/callback');
 
@@ -376,15 +384,49 @@ describe('the server worker and the library', () => {
 
 	it('removes a service, saying how many series left, and forgets it in the worker', async () => {
 		answer = () => json({ takenOut: 3 });
-		expect(await page.removeCloud('drive', true)).toBe(3);
+		expect(await page.removeCloud('drive', true)).toEqual({ removed: true, takenOut: 3 });
 		expect(JSON.parse(String(requests[0]!.init!.body))).toEqual({
 			op: 'remove',
 			service: 'drive',
 			takeOut: true
 		});
 		expect(told).toEqual([{ op: 'forget', service: 'drive' }]);
-		answer = () => json({}, 500);
-		expect(await page.removeCloud('drive', false)).toBe(0);
+	});
+
+	it('says a REMOVE lost with the tab is not confirmed, and forgets the service all the same', async () => {
+		expect(editionHere()).toBe('web');
+		const lost = () => lostAnswer(new Request('https://t.test/api/cloud', { method: 'POST' }));
+		expect(lost().headers.get('content-type')).toMatch(/^text\/plain/);
+		answer = lost;
+		expect(await page.removeCloud('drive', false)).toEqual({
+			removed: false,
+			said: notDone('web', 'change')
+		});
+		answer = () => {
+			throw new TypeError('Failed to fetch');
+		};
+		expect(await page.removeCloud('drive', false)).toEqual({
+			removed: false,
+			said: notDone('web', 'change')
+		});
+		expect(told).toEqual([
+			{ op: 'forget', service: 'drive' },
+			{ op: 'forget', service: 'drive' }
+		]);
+	});
+
+	it('says a refused REMOVE was refused, and forgets the service all the same', async () => {
+		for (const status of [500, 503]) {
+			answer = () => Response.json({ message: 'no' }, { status });
+			expect(await page.removeCloud('drive', false)).toEqual({
+				removed: false,
+				said: refusedIt('web')
+			});
+		}
+		expect(told).toEqual([
+			{ op: 'forget', service: 'drive' },
+			{ op: 'forget', service: 'drive' }
+		]);
 	});
 
 	it('sends the worker each word with the file as `file`', async () => {

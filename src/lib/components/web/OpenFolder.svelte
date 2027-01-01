@@ -5,11 +5,13 @@
 	import { browserName } from '$lib/web/keep';
 	import {
 		copyIn,
+		notOpenedLine,
 		openKeptFolder,
 		openPickedFolder,
 		scanFolder,
 		share,
 		wayHere,
+		type Opened,
 		type WayHere
 	} from '$lib/web/folder';
 	import { folder, refreshFolder } from '$lib/web/folder-state.svelte';
@@ -23,8 +25,16 @@
 	 * the folder, Firefox and Safari read it this visit, a phone or tablet
 	 * picks files and copies them in. `add` is SETTINGS' ADD: more files into
 	 * the same copy.
+	 *
+	 * `onsaid` hears every line a press draws, and '' when a press starts:
+	 * SETTINGS' compact press goes with its row once a folder the library took
+	 * is read again, so SETTINGS draws the line under its folder rows.
 	 */
-	let { add = false, compact = false }: { add?: boolean; compact?: boolean } = $props();
+	let {
+		add = false,
+		compact = false,
+		onsaid
+	}: { add?: boolean; compact?: boolean; onsaid?: (line: string) => void } = $props();
 
 	let way = $state<WayHere>('kept');
 	// The browser's name in capitals (CHROME), or none when it is not one we name.
@@ -49,22 +59,40 @@
 	const named = $derived(brand ?? m.folder_browser_unknown());
 	const namedFirst = $derived(brand ?? m.folder_browser_unknown_first());
 
-	/** The folder is read: the scan starts and the library shows it under way. */
+	function say(line: string) {
+		failed = line;
+		onsaid?.(line);
+	}
+
+	/**
+	 * The folder is read: the scan starts and the library shows it under way.
+	 * A scan refused, or lost with the tab, says the library's words or the
+	 * not-done line (`scanFolder`); one that started says nothing.
+	 */
 	async function scan() {
-		await scanFolder();
+		const r = await scanFolder();
+		if (!r.started && r.message) say(r.message);
 		await refreshFolder();
 		await invalidateAll();
 	}
 
+	/**
+	 * Read, then scanned; or why not, and no scan. A choice nobody confirmed
+	 * may have landed, so the library is asked again, which shows one that did.
+	 */
+	async function opened(r: Opened) {
+		if (r.opened) return scan();
+		say(notOpenedLine(r));
+		if (r.said) await refreshFolder();
+	}
+
 	async function open() {
-		failed = '';
+		say('');
 		if (way === 'pick') return input?.click();
 		if (way === 'files') return files?.click();
 		busy = true;
 		try {
-			const r = await openKeptFolder();
-			if (r.opened) await scan();
-			else if (r.error) failed = m.folder_failed({ why: r.error.toUpperCase() });
+			await opened(await openKeptFolder());
 		} finally {
 			busy = false;
 		}
@@ -77,9 +105,7 @@
 		if (list.length === 0) return;
 		busy = true;
 		try {
-			const r = await openPickedFolder(list);
-			if (r.opened) await scan();
-			else if (r.error) failed = m.folder_failed({ why: r.error.toUpperCase() });
+			await opened(await openPickedFolder(list));
 		} finally {
 			busy = false;
 		}

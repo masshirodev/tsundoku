@@ -103,7 +103,13 @@ export const FAIL_WORDS = {
 	unknown_body:
 		'Something went wrong while it was starting. Trying again usually works. If it keeps happening, the text below is what to send with a report.',
 	unknown_more: 'How to report it →',
-	unknown_foot: 'NOTHING IN THE LIBRARY WAS CHANGED'
+	unknown_foot: 'NOTHING IN THE LIBRARY WAS CHANGED',
+	insecure_right: 'PLAIN HTTP',
+	insecure_title: 'tsundoku needs a secure address.',
+	insecure_body:
+		'A browser gives what tsundoku needs only to an address it trusts: one that starts with https, or localhost on the computer that serves it. {host} is plain http. Open https://{host}, or localhost on that computer.',
+	insecure_more: 'How to reach it →',
+	insecure_foot: 'PLAIN HTTP · NOT A SECURE ADDRESS'
 };
 
 /** @typedef {Record<string, string>} Words One language's `web_start_*` words, keyed without the prefix. */
@@ -342,10 +348,11 @@ export function startView(win, now) {
 }
 
 /** What the could-not-start screens tell apart (handoff `Fail-*`). */
-/** @typedef {'private' | 'storage' | 'old' | 'unknown'} FailKind */
+/** @typedef {'insecure' | 'private' | 'storage' | 'old' | 'unknown'} FailKind */
 
 /**
  * @typedef {object} Probe What the browser offers, looked at before starting.
+ * @property {boolean} [secure] `isSecureContext`; a browser without the property counts as secure
  * @property {boolean} serviceWorker `navigator.serviceWorker` exists (Firefox's private windows have none)
  * @property {boolean} moduleWorkers `new Worker(url, { type: 'module' })` is understood
  * @property {boolean} locks Web Locks (`navigator.locks`)
@@ -425,6 +432,11 @@ export function describeBrowser(ua) {
 /**
  * Tells the failures apart (handoff `Fail-*`):
  *
+ * - **insecure**: the page is not a secure context (plain http, not
+ *   localhost). A browser gives service workers, Web Locks and its storage
+ *   only to a secure one, so without this the missing parts read as a private
+ *   window in Firefox and a browser too old elsewhere (measured in both).
+ *   Checked first for that reason.
  * - **private**: Firefox without service workers. Firefox turns them off in
  *   a private window; nothing else turns them off there.
  * - **old**: a part the web edition needs is missing, from the probe before
@@ -448,6 +460,7 @@ export function classify({ error, at, probe, userAgent }) {
 	// server worker's error arrives as its stack, which already starts so.
 	const text = name && message && !message.startsWith(name) ? `${name}: ${message}` : message;
 	const base = { missing: /** @type {string[]} */ ([]), at, text };
+	if (probe.secure === false) return { ...base, kind: 'insecure' };
 	if (!probe.serviceWorker && browserOf(userAgent) === 'Firefox')
 		return { ...base, kind: 'private' };
 	const missing = [
@@ -499,6 +512,18 @@ function failWord(words, key, fill = {}) {
  */
 export function failScreen(f, { host, userAgent, build }, words) {
 	const say = (/** @type {keyof typeof FAIL_WORDS} */ key) => failWord(words, key, { host });
+	if (f.kind === 'insecure')
+		return {
+			right: say('insecure_right'),
+			title: say('insecure_title'),
+			body: say('insecure_body'),
+			// The address as it is, to open where it can start: an https form of
+			// it would be a guess at an address nobody may serve.
+			primary: { label: say('copy_address'), act: 'copy-address' },
+			more: { label: say('insecure_more'), href: `${DOC}#a-plain-http-address` },
+			foot: say('insecure_foot'),
+			report: null
+		};
 	if (f.kind === 'private')
 		return {
 			right: say('private_right'),
@@ -790,6 +815,11 @@ export const START_STYLE = /* @__PURE__ */ (() => `
 .ws-step{min-height:40px}
 .ws-text{padding:2px 0}
 }
+/* Tsumiko has no face or line for a plain-http address yet (they are the
+ * design's to draw), and drawn without them she would be an empty frame. So
+ * she is not drawn there. Before TSUMIKO_STYLE, which must end this sheet,
+ * so the doubled class outweighs its .ws[data-failed] .ws-she{display:flex}. */
+.ws.ws[data-failed=insecure] .ws-she{display:none}
 ${TSUMIKO_STYLE}
 `)();
 

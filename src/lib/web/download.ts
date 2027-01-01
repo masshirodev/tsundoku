@@ -15,8 +15,8 @@ import { saveDoorHere, saveThroughApp } from '$lib/components/library-file/out';
  * Inside the phone app the same click is taken, on THIS PHONE's page and on a
  * paired computer's: the WebView saves no download, so the blob goes to the
  * app, which asks Android where it goes (doc/ANDROID.md, "Saving a file").
- * When the fetch fails there, the page stays: the WebView would open the raw
- * answer, or a blank screen, and save nothing.
+ * When the fetch fails there, the page stays and says so (the layout's band):
+ * the WebView would open the raw answer, or a blank screen, and save nothing.
  */
 
 /** The name a `Content-Disposition` gives, or `fallback` when it gives none. */
@@ -60,22 +60,28 @@ export function downloadLink(e: MouseEvent, origin: string): HTMLAnchorElement |
  */
 export const takesDownloadLinks = (): boolean => __WEB_EDITION__ || saveDoorHere() !== null;
 
-/** The click handler the layout puts on the document, where `takesDownloadLinks` says. */
-export function saveThroughServer(e: MouseEvent): void {
+/**
+ * The click handler the layout puts on the document, where `takesDownloadLinks`
+ * says. `unsaved` is how the page hears of a file the phone app's door never
+ * got (`save()`): this module draws nothing, and the layout's band says it.
+ */
+export function saveThroughServer(e: MouseEvent, unsaved?: () => void): void {
 	const a = downloadLink(e, location.origin);
 	if (!a) return;
 	e.preventDefault();
-	void save(a);
+	void save(a, unsaved);
 }
 
 /**
  * The file behind a taken link, fetched and saved. When the fetch fails or is
  * answered with an error: in a tab the address is opened as a page, which the
  * service worker sends on to the server, so its answer is at least seen;
- * inside the phone app the failure is logged and the page stays, since the
- * WebView would leave it for a bare answer and save nothing.
+ * inside the phone app the page stays, since the WebView would leave it for a
+ * bare answer and save nothing. There the failure is logged with its address
+ * and `unsaved` is called, so the reader who pressed is told nothing was
+ * saved instead of seeing nothing happen.
  */
-async function save(a: HTMLAnchorElement): Promise<void> {
+async function save(a: HTMLAnchorElement, unsaved?: () => void): Promise<void> {
 	const href = a.href;
 	const fallback = a.download || new URL(href).pathname.split('/').pop() || 'download';
 	let res: Response;
@@ -85,6 +91,7 @@ async function save(a: HTMLAnchorElement): Promise<void> {
 	} catch (e) {
 		if (saveDoorHere() !== null) {
 			console.warn(`the file at ${href} could not be fetched to save: ${String(e)}`);
+			unsaved?.();
 			return;
 		}
 		location.assign(href);
