@@ -663,6 +663,24 @@ on 2026-12-31, once its Works had two members each and a read between the two
 deletes: 272 / 315 / 319 ms alone (three runs at `--maxWorkers=2`, load 5),
 and the copy-and-climb case 250 to 297 ms. A red there now is news.
 
+The file's UNGROUP case, "lets a show merged before it UNGROUP after it, each
+season's setting back" (in "migration 83"), was its slowest since: 827 to
+1,297 ms in wave 84's gates, but 2,390, 3,907 (at a load of 6.9) and 2,661 ms
+alone at `--maxWorkers=2`, the shape of a push's `--changed` run, against its
+5 s. Timed in parts on 2026-12-31, the warm-up was nearly all of it: the cold
+import of `$lib/server/books` took 1,217 to 2,288 ms and the first `getDb()`,
+which climbs every rung, 78 to 149 ms, against 23 to 37 ms for the case's own
+work (five runs alone, two in the file, load 8). Before, alone: 1,197 / 1,342
+/ 1,562 ms (min / median / max of five, load 3 to 4); in the file: 1,348 /
+1,487 / 1,717 ms (five, load 4 to 5). The warm-up now runs once in a
+`beforeAll` of the case's own `describe`, with a limit of 25 s: the worst whole
+case seen, 3,907 ms, times 2.35 is 9.2 s, under two fifths of it. It took
+1,159 to 1,453 ms there (three runs). After, alone: 21 / 22 / 28 ms (load 3);
+in the file: 21 / 22 / 29 ms (load 3.5): times 2.35, 68 ms. Put back into the
+case, the warm-up made it 1,195 ms alone. Vitest's JSON gives a case's
+duration without its hooks, so the case's time and the hook's are separate
+numbers.
+
 **Importer specs never read real data.** A real library is copyrighted and
 partly explicit. `tests/helpers/` holds a protobuf encoder and a zip writer, and
 `mihon-fixture.ts` uses them to synthesise a `Mihon/` folder of the same shape

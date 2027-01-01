@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
-import { climb } from '$lib/server/db';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { climb, getDb } from '$lib/server/db';
+import type * as Books from '$lib/server/books';
 import { KINDS } from '$lib/library/kinds';
 import { HIDDEN_SQL, VISIBLE_SQL } from '$lib/server/visibility';
 
@@ -977,57 +978,72 @@ describe('migration 83: OCR per series and language pack', () => {
 		expect(after.target).toBe(1);
 	});
 
-	it('lets a show merged before it UNGROUP after it, each season’s setting back', async () => {
-		// The app's own database, so the merge and the UNGROUP are the real ones.
-		// Nothing else in this file calls getDb(), so this is its first use.
-		process.env.DATABASE_PATH = ':memory:';
-		const { getDb } = await import('$lib/server/db');
-		const books = await import('$lib/server/books');
-		const db = getDb();
-		db.exec(`
-			INSERT INTO roots (id, name, path) VALUES (1, 'Aniyomi', '/nowhere');
-			INSERT INTO series (id, root_id, title, kind, added_at) VALUES
-				(1, 1, 'S1', 'anime', 1), (2, 1, 'S2', 'anime', 1), (3, 1, 'S3', 'anime', 1);
-			INSERT INTO series_ocr (series_id, pack, ocr) VALUES (2, 'ja', 1), (3, 'ja', 0);
-		`);
-		books.mergeSeasons({ seriesIds: [1, 2, 3], now: 5 });
-		expect(db.prepare(`SELECT COUNT(*) AS n FROM series_ocr`).get()).toEqual({ n: 0 });
+	describe('on the app’s own database', () => {
+		// The warm-up: books' import graph, loaded cold, and the first getDb(),
+		// which climbs every rung (nothing else in this file calls it). Inside
+		// the case they took 1.3 to 2.4 s of its 1.35 to 2.5 s at
+		// --maxWorkers=2, and the case once took 3.9 s under load, the shape the
+		// hidden-rule matrix below failed two pushes in. Paid here, they leave
+		// the case about 25 ms, and another case of this migration run by title
+		// skips them. The limit holds the worst whole case seen, 3.9 s, times
+		// 2.35 (how far a case stretched under load), 9.2 s, under two fifths
+		// of it.
+		let books: typeof Books;
+		beforeAll(async () => {
+			process.env.DATABASE_PATH = ':memory:';
+			books = await import('$lib/server/books');
+			getDb();
+		}, 25_000);
 
-		// The database as v82 left it: the column, each journal's copy of it in the
-		// season's row, and no table. The merge above wrote its journal through
-		// snapshotSeries, which at v82 found the setting in the row.
-		type Snap = {
-			series: Record<string, unknown>;
-			children: { table: string; rows: { ocr: number }[] }[];
-		};
-		const { facts } = db.prepare(`SELECT facts FROM season_merges WHERE series_id = 1`).get() as {
-			facts: string;
-		};
-		const journal = JSON.parse(facts) as { snapshots: Record<string, Snap> };
-		for (const snap of Object.values(journal.snapshots)) {
-			snap.series.ocr = snap.children.find((g) => g.table === 'series_ocr')?.rows[0].ocr ?? null;
-			snap.children = snap.children.filter((g) => g.table !== 'series_ocr');
-		}
-		expect(journal.snapshots['2'].series.ocr).toBe(1);
-		expect(journal.snapshots['3'].series.ocr).toBe(0);
-		db.exec(`ALTER TABLE series ADD COLUMN ocr INTEGER; DROP TABLE series_ocr;`);
-		db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = 1`).run(
-			JSON.stringify(journal)
-		);
-		db.pragma('user_version = 82');
+		it('lets a show merged before it UNGROUP after it, each season’s setting back', () => {
+			// The app's own database, so the merge and the UNGROUP are the real
+			// ones; its first use, the climb, is the beforeAll above.
+			const db = getDb();
+			db.exec(`
+				INSERT INTO roots (id, name, path) VALUES (1, 'Aniyomi', '/nowhere');
+				INSERT INTO series (id, root_id, title, kind, added_at) VALUES
+					(1, 1, 'S1', 'anime', 1), (2, 1, 'S2', 'anime', 1), (3, 1, 'S3', 'anime', 1);
+				INSERT INTO series_ocr (series_id, pack, ocr) VALUES (2, 'ja', 1), (3, 'ja', 0);
+			`);
+			books.mergeSeasons({ seriesIds: [1, 2, 3], now: 5 });
+			expect(db.prepare(`SELECT COUNT(*) AS n FROM series_ocr`).get()).toEqual({ n: 0 });
 
-		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(107);
-		books.ungroupSeasons(1, 10);
-		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
-			{ id: 1, title: 'S1' },
-			{ id: 2, title: 'S2' },
-			{ id: 3, title: 'S3' }
-		]);
-		expect(db.prepare(`SELECT * FROM series_ocr ORDER BY series_id`).all()).toEqual([
-			{ series_id: 2, pack: 'ja', ocr: 1 },
-			{ series_id: 3, pack: 'ja', ocr: 0 }
-		]);
+			// The database as v82 left it: the column, each journal's copy of it in the
+			// season's row, and no table. The merge above wrote its journal through
+			// snapshotSeries, which at v82 found the setting in the row.
+			type Snap = {
+				series: Record<string, unknown>;
+				children: { table: string; rows: { ocr: number }[] }[];
+			};
+			const { facts } = db.prepare(`SELECT facts FROM season_merges WHERE series_id = 1`).get() as {
+				facts: string;
+			};
+			const journal = JSON.parse(facts) as { snapshots: Record<string, Snap> };
+			for (const snap of Object.values(journal.snapshots)) {
+				snap.series.ocr = snap.children.find((g) => g.table === 'series_ocr')?.rows[0].ocr ?? null;
+				snap.children = snap.children.filter((g) => g.table !== 'series_ocr');
+			}
+			expect(journal.snapshots['2'].series.ocr).toBe(1);
+			expect(journal.snapshots['3'].series.ocr).toBe(0);
+			db.exec(`ALTER TABLE series ADD COLUMN ocr INTEGER; DROP TABLE series_ocr;`);
+			db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = 1`).run(
+				JSON.stringify(journal)
+			);
+			db.pragma('user_version = 82');
+
+			climb(db);
+			expect(db.pragma('user_version', { simple: true })).toBe(107);
+			books.ungroupSeasons(1, 10);
+			expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
+				{ id: 1, title: 'S1' },
+				{ id: 2, title: 'S2' },
+				{ id: 3, title: 'S3' }
+			]);
+			expect(db.prepare(`SELECT * FROM series_ocr ORDER BY series_id`).all()).toEqual([
+				{ series_id: 2, pack: 'ja', ocr: 1 },
+				{ series_id: 3, pack: 'ja', ocr: 0 }
+			]);
+		});
 	});
 });
 
