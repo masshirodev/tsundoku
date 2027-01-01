@@ -6,6 +6,9 @@ import {
 	yearIn,
 	type Row
 } from './catalogue.ts';
+import { countShort, decimal } from '../i18n/format.ts';
+// `say`, since `m` is a local name further down.
+import { m as say } from '../paraglide/messages.js';
 
 /**
  * TMDB, the pure half (doc/LINKS.md, "TMDB links"): what a film or
@@ -39,23 +42,16 @@ export type TmdbTitle = {
 	votes?: number | null;
 };
 
-/** `12K`, `1.2K`, `812`: a count of votes, short. */
-const votesShort = (n: number): string => {
-	for (const [of, unit] of [
-		[1e6, 'M'],
-		[1e3, 'K']
-	] as const)
-		if (n >= of) {
-			const x = Math.floor((n / of) * 10) / 10;
-			return `${x < 10 ? x : Math.floor(x)}${unit}`;
-		}
-	return String(n);
-};
-
-/** `TMDB 7.8 · 12K VOTES`, or '' for no score. */
+/**
+ * `TMDB 7.8 · 12K VOTES`, `TMDB 7,8 · 12 MIL VOTOS` in Portuguese, or '' for
+ * no score. The score is `toFixed(1)`'s digits with the language's separator
+ * (format.ts' `decimal`), the tenth the library's PUBLIC SCORE reads; the
+ * votes a short count (format.ts' `countShort`), and the word agrees with the
+ * votes themselves, never with the short figure.
+ */
 export function tmdbScoreWords(t: Pick<TmdbTitle, 'score' | 'votes'> | null): string {
 	if (!t?.score || !t.votes) return '';
-	return `TMDB ${t.score.toFixed(1)} · ${votesShort(t.votes)} VOTE${t.votes === 1 ? '' : 'S'}`;
+	return `TMDB ${decimal(t.score, 1)} · ${say.series_tmdb_votes({ count: t.votes, n: countShort(t.votes) })}`;
 }
 
 // ---- what surrounds an entry --------------------------------------------------------------

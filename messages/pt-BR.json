@@ -8536,6 +8536,16 @@
 	"series_film_on_stage": "EM CENA",
 	"series_film_work_order": "A ORDEM DA OBRA ESTÁ NA LINHA DELA, ACIMA",
 	"series_film_about": "SOBRE",
+	"series_tmdb_votes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOTO",
+				"countPlural=*": "{n} VOTOS"
+			}
+		}
+	],
 	"series_cover_first_volume": "VOL. 1",
 	"series_cover_first_book": "LIVRO 1",
 	"series_list_no_file": "SEM ARQUIVO",

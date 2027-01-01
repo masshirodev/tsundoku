@@ -8524,6 +8524,16 @@
 	"series_film_on_stage": "ON THE STAGE",
 	"series_film_work_order": "THE WORK’S ORDER IS ON ITS ROW, ABOVE",
 	"series_film_about": "ABOUT",
+	"series_tmdb_votes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOTE",
+				"countPlural=*": "{n} VOTES"
+			}
+		}
+	],
 	"series_cover_first_volume": "VOL. 1",
 	"series_cover_first_book": "BOOK 1",
 	"series_list_no_file": "NO FILE",

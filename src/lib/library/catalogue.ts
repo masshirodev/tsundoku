@@ -7,6 +7,7 @@
 import { anilistType, anilistTypeOf, kindFacts, type KindFacts } from './kinds.ts';
 import type { Kind } from './types.ts';
 import { titleFold } from '../i18n/format.ts';
+import { percent } from './labels.ts';
 // `say`, since `m` is a match's name in this module's regex callbacks.
 import { m as say } from '../paraglide/messages.js';
 export type { Kind };
@@ -47,10 +48,14 @@ export const PUBLIC_STALE_MS = 7 * 24 * 3600_000;
 /** What `public_at` says of an ask that failed: due again in a day, never at once. */
 export const publicRetryAt = (now: number) => now - PUBLIC_STALE_MS + 24 * 3600_000;
 
-/** `ANILIST 84%`: the average, else the mean AniList itself shows until there is one; '' for neither. */
+/**
+ * `ANILIST 84%`: the average, else the mean AniList itself shows until there
+ * is one; '' for neither. Out of 100, so a percent as labels.ts writes one
+ * (84% in Portuguese too).
+ */
 export function anilistScoreWords(score: number | null, mean: number | null): string {
 	const n = score ?? mean;
-	return n ? `ANILIST ${n}%` : '';
+	return n ? `ANILIST ${percent(n / 100)}` : '';
 }
 
 /** A title as compared ("Duke’s" = "Duke's"): format.ts' `titleFold`, kept for its importers. */
