@@ -1348,7 +1348,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   2, then sent.
   Saves made offline: a rating and FAV sent on reconnection, by the next open
   after the app was closed, drawn again after a reload with PUT BACK and
-  RETRY, refused and told once, and sent by a second tab; + SHELF and HIDE
+  RETRY, refused and told once, and sent by a second tab; FAV tapped twice on
+  the series screen with the device offline, one waiting item, the last, the
+  screen never loaded whole, and only that value sent; + SHELF and HIDE
   sent oldest first after the screen left, a refused shelf told, and a chip
   sent by another tab losing its dashes; a + SHELF chip and the series
   screen's HIDE whose POST the workstation takes and never answers, waiting

@@ -1834,6 +1834,35 @@ function setHidden(id: number, v: number) {
 		db.close();
 	}
 }
+/**
+ * The seed's rating and FAV back on [id]: a red that sent a value would
+ * otherwise leave the series out of `plainSeries`' pool and move every later
+ * case's pick.
+ */
+function unrate(id: number) {
+	const db = new Database(dbPath, { timeout: 30_000 });
+	try {
+		db.prepare('UPDATE series SET rating = 0, favourite = 0 WHERE id = ?').run(id);
+	} finally {
+		db.close();
+	}
+}
+/** Each whole load of [page]'s main frame from now on, by the address it loaded. */
+function loadsOf(page: Page) {
+	const loads: string[] = [];
+	page.on('framenavigated', (f) => {
+		if (f === page.mainFrame()) loads.push(f.url());
+	});
+	return loads;
+}
+/**
+ * `waitingFields`, or the address the page was loaded whole as: read on the
+ * browser's own offline page, the outbox is a SecurityError that names nothing.
+ */
+const fieldsOrLoad = (page: Page): Promise<Record<string, unknown>> =>
+	page.url().startsWith('http')
+		? waitingFields(page)
+		: Promise.resolve({ 'loaded whole': page.url() });
 const aboutPanel = (page: Page) => page.getByRole('region', { name: 'About this series' });
 const saveBands = (page: Page) => page.locator('.stack .band');
 const savesWaiting = async (page: Page) =>
@@ -1970,6 +1999,58 @@ test('two tabs: made in one, sent by the other, and the first tab’s mark clear
 	await expect(panel.getByRole('button', { name: 'FAV ✓' })).not.toHaveClass(/unsaved/);
 	await expect(saveBands(page)).toHaveCount(0);
 	await other.close();
+});
+
+test('FAV tapped twice on the series screen with the device offline: one waiting item, the last, the screen never loaded whole, and that value is sent', async ({
+	page,
+	context
+}) => {
+	// The pool is what the cases above left unrated and unfaved (each one that
+	// stores a value takes its series out of it), so the first is one none of
+	// them holds a value on.
+	const id = plainSeries(0);
+	const panel = aboutPanel(page);
+	const fav = panel.getByRole('button', { name: 'FAV', exact: true });
+	const faved = panel.getByRole('button', { name: 'FAV ✓' });
+	try {
+		await page.goto(`/series/${id}`);
+		await expect(fav).toBeVisible();
+		await context.setOffline(true);
+		await expect.poll(() => onLine(page)).toBe(false);
+		const loads = loadsOf(page);
+		await fav.click();
+		await expect(faved).toHaveClass(/unsaved/);
+		// The first waits before the second tap: a person's pace, not a double click.
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [`save:fav:${id}`]: { on: '1' } });
+		await faved.click();
+		await expect(fav).toHaveClass(/unsaved/);
+		// One item per field: the newer tap took the older one's place.
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [`save:fav:${id}`]: { on: '0' } });
+		await expect(saveBands(page)).toHaveCount(1);
+		await expect(saveBands(page)).toContainText('WAITS ON THIS DEVICE');
+		// The first item's take-back is not a send: the screen was not read again, so not loaded whole.
+		expect(loads).toEqual([]);
+
+		const sent = postsTo(page, (u) => u.pathname === `/series/${id}` && u.search === '?/favourite');
+		await context.setOffline(false);
+		await expect.poll(() => sent.length, { timeout: RETRY_MS * 2 }).toBeGreaterThan(0);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+		// Multipart, as the outbox posts a form's fields: only the last value ever left.
+		expect(sent.map((body) => /name="on"\r\n\r\n(\d)/.exec(body)?.[1])).toEqual(
+			sent.map(() => '0')
+		);
+		expect(stored(id)).toEqual({ rating: 0, favourite: 0 });
+		await expect(fav).not.toHaveClass(/unsaved/);
+	} finally {
+		await context.setOffline(false);
+		if (!page.url().startsWith('http')) await page.goto(`/series/${id}`);
+		await expect
+			.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 })
+			.toEqual([])
+			.catch(() => undefined);
+		unrate(id);
+	}
 });
 
 // + SHELF to a shelf that exists, and HIDE, on the series screen: the same
