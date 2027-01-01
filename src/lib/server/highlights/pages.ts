@@ -50,12 +50,11 @@ import type { KeptPage } from '../../library/highlights.ts';
 export type { KeptPage };
 
 export class KeepError extends Error {
-	constructor(
-		message: string,
-		/** What the reader's band says: the page is not there, or its source did not send it. */
-		readonly why: 'not_found' | 'source' | 'not_an_image'
-	) {
+	/** What the reader's band says: the page is not there, or its source did not send it. */
+	readonly why: 'not_found' | 'source' | 'not_an_image';
+	constructor(message: string, why: 'not_found' | 'source' | 'not_an_image') {
 		super(message);
+		this.why = why;
 	}
 }
 

@@ -104,12 +104,13 @@ const jobs = new Map<string, Job>();
 const queue: Job[] = [];
 let swept = false;
 
+// Plain fields, not constructor parameter properties, as engine/client.ts' EngineError: Node's
+// type stripping, which the scripts run under, can't load those (tests/strip-types-db.spec.ts).
 export class ClipError extends Error {
-	constructor(
-		message: string,
-		readonly why: 'not_found' | 'bad_range' | 'not_here'
-	) {
+	readonly why: 'not_found' | 'bad_range' | 'not_here';
+	constructor(message: string, why: 'not_found' | 'bad_range' | 'not_here') {
 		super(message);
+		this.why = why;
 	}
 }
 
@@ -353,11 +354,12 @@ function audioDispositions(
 }
 
 class Failed extends Error {
-	constructor(
-		readonly why: ClipFailure,
-		readonly stoppedAt: number | null = null
-	) {
+	readonly why: ClipFailure;
+	readonly stoppedAt: number | null;
+	constructor(why: ClipFailure, stoppedAt: number | null = null) {
 		super(why);
+		this.why = why;
+		this.stoppedAt = stoppedAt;
 	}
 }
 
