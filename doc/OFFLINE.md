@@ -797,10 +797,14 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   unnaming it on the library's bands, the phone letting go of what it kept)
   works on the series and the selection taken at the press: a link to a
   Work's next part reuses the series screen, and SELECT can be changed while
-  the POST is out, so what is shown by then is another series. The screen's
-  own effects (leaving for the library, reading the screen again, the error
-  page) run only while the screen that pressed is still the one shown
-  (`stillShown`).
+  the POST is out, so what is shown by then is another series. That part
+  runs on any answer that went through, a success or a redirect alike: with
+  reveal off the series screen's HIDE ALL n and TAKE OUT answer a redirect to
+  the library (with its band), and the phone lets go of the part pressed on
+  it as on a success, whatever screen is shown by then. The screen's own
+  effects (leaving for the library or following that redirect, reading the
+  screen again, the error page) run only while the screen that pressed is
+  still the one shown (`stillShown`).
 - **One item per field.** A later change replaces the one waiting, so FAV on
   then off sends one save, the last. The tap's own POST leaves at once; the
   item waiting for its field is held from any pass and taken back beside it,
@@ -1140,8 +1144,11 @@ never kept, and reveal and incognito leave nothing on the device.
 - In reveal or incognito the series has no PHONE row and SELECT's KEEP is
   off, with a line saying why; REMOVE stays live, since removing leaves less.
 - **Hiding removes what was kept.** HIDE on a series with kept chapters asks
-  first and says how many go; the page then removes them. Every other path
-  (a bulk HIDE, a Work's, a hide on another device) is the **sweep**: after
+  first and says how many go; the page then removes them. So do the series
+  screen's HIDE ALL n and TAKE OUT for the part pressed, once the workstation
+  took it, on its success or on the redirect it answers with reveal off, or
+  once it waits on the device. Every other path (the other parts of a Work
+  hidden whole, a bulk HIDE, a hide on another device) is the **sweep**: after
   every screen, as the cache's sweep is, the page asks the app to ask this
   computer which kept series it now hides (`keepSweep`, one request a
   computer), and those go. The first sweep of a page's life, and ON THIS
@@ -1345,7 +1352,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   taken as not hidden from SELECT ALL's read; and the series screen's TAKE
   OUT nobody answers, its sheet put away and the next part opened by its
   link, the device and the phone letting go of the part pressed and not the
-  one shown. The library's sheet (rating, FAV,
+  one shown; and the same TAKE OUT, on a Work of the case's own, answered
+  after the next part's link was followed, the phone letting go of the part
+  pressed on the redirect reveal off answers, and the reader staying on the
+  next part. The library's sheet (rating, FAV,
   HIDE), the bulk bar's + SHELF over two, the series screen's HIDE ALL n
   refused as stale and told once, the EDIT sheet's SHELVES row and the band's
   chip of one shelf replacing each other, a list's STATUS waiting for its own

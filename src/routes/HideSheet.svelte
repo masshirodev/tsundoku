@@ -108,7 +108,11 @@
 				 * be left again.
 				 */
 				queued: (action: string, shown: boolean) => void | Promise<void>;
-				/** The workstation took it: what the device lets go of, whatever screen is shown. */
+				/**
+				 * The workstation took it, on a success or a redirect: with reveal off
+				 * HIDE ALL n and TAKE OUT answer a redirect to the library.
+				 * What the device lets go of, whatever screen is shown.
+				 */
 				taken?: () => void;
 			};
 		};
@@ -150,8 +154,10 @@
 					await press?.queued(action, shown());
 					return;
 				}
-				// The device's part of a success, before the screen's (it holds wherever the reader is).
-				if (result.type === 'success') press?.taken?.();
+				// The device's part of an answer that went through, before the screen's
+				// (it holds wherever the reader is): a success, or the redirect HIDE ALL n
+				// and TAKE OUT answer with reveal off, as `hid` reads them.
+				if (result.type === 'success' || result.type === 'redirect') press?.taken?.();
 				// Answered after the reader left (up to ANSWER_MS late): nothing of this screen's runs.
 				if (settle && !shown()) return;
 				// One re-read per answer: a success hands the re-read to the

@@ -169,8 +169,12 @@ still happens, on what was pressed: forgetting what the device keeps,
 unnaming on the library's bands and the phone's unkeep work on the series and
 the selection taken in the submit function, never on the screen's `series` or
 `selected` read when the answer comes, which by then can be the next part a
-link opened or a selection changed since. The screen's own effects (leaving
-for the library, reading the screen again, the error page) run only while the
+link opened or a selection changed since. An answer that went through is a
+success or a redirect alike: with reveal off the series screen's HIDE ALL n
+and TAKE OUT answer a redirect to the library (with its band), and the
+phone's unkeep of the part pressed (HideSheet's `taken`) runs on it as on a
+success. The screen's own effects (leaving for the library or following that
+redirect, reading the screen again, the error page) run only while the
 screen that pressed is still the one shown (`stillShown`).
 
 What came back is read once, here:

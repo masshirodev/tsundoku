@@ -2427,14 +2427,13 @@ test('the bulk bar: SELECT ALL over series the grid never drew, then a HIDE with
 	}
 });
 
-test('the series screen: a TAKE OUT nobody answers, then the next part by its link: the device lets go of the part pressed, not the one shown', async ({
-	page
-}) => {
-	const [p1, p2] = sql<{ id: number }>(
-		'SELECT series_id AS id FROM work_series ORDER BY work_id, position LIMIT 2'
-	).map((r) => r.id);
-	// The phone app's keeper, keeping nothing: the series screen then lets go of
-	// what it keeps of a series hidden, and each `unkeep` is logged.
+/**
+ * The phone app's keeper, keeping nothing: the series screen then lets go of
+ * what it keeps of a series hidden, and each `unkeep` is logged. Keeping
+ * nothing, the layout's sweep after each screen unkeeps nothing, so the log
+ * holds only what the screen's `onhidden` sends. Returns the logged ids.
+ */
+async function stubKeeper(page: Page): Promise<() => Promise<string[]>> {
 	await page.addInitScript(() => {
 		const asked: unknown[][] = [];
 		(window as unknown as { __keep: unknown[][] }).__keep = asked;
@@ -2458,10 +2457,19 @@ test('the series screen: a TAKE OUT nobody answers, then the next part by its li
 		};
 	});
 	await withAppBridge(page);
-	const unkept = () =>
+	return () =>
 		page.evaluate(() =>
 			((window as unknown as { __keep?: unknown[][] }).__keep ?? []).map((a) => String(a[2]))
 		);
+}
+
+test('the series screen: a TAKE OUT nobody answers, then the next part by its link: the device lets go of the part pressed, not the one shown', async ({
+	page
+}) => {
+	const [p1, p2] = sql<{ id: number }>(
+		'SELECT series_id AS id FROM work_series ORDER BY work_id, position LIMIT 2'
+	).map((r) => r.id);
+	const unkept = await stubKeeper(page);
 	const hidePart = (u: URL) =>
 		u.pathname === `/series/${p1}` && /^\?\/hidePart(&|$)/.test(u.search);
 	try {
@@ -2487,6 +2495,62 @@ test('the series screen: a TAKE OUT nobody answers, then the next part by its li
 		expect(hiddenNow(p1)).toBe(0);
 	} finally {
 		setHidden(p1, 0);
+	}
+});
+
+test('the series screen: a TAKE OUT answered after the next part’s link was followed: the phone lets go of the part pressed, and the reader stays', async ({
+	page
+}) => {
+	// A Work of three of the case's own: TAKE OUT leaves a Work of two, which
+	// `dropWork` takes whole (a Work of two would end, and leave its ended row).
+	const [a, b, c] = [
+		ownSeries('Lantern Ferry One'),
+		ownSeries('Lantern Ferry Two'),
+		ownSeries('Lantern Ferry Three')
+	];
+	const work = workOf('Lantern Ferry', [a, b, c]);
+	const unkept = await stubKeeper(page);
+	const hidePart = (u: URL) => u.pathname === `/series/${a}` && /^\?\/hidePart(&|$)/.test(u.search);
+	// The real action answers, with reveal off its redirect to the library's
+	// band, but only once the reader has gone to the next part.
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route(hidePart, async (route) => {
+		await held;
+		await route.continue();
+	});
+	try {
+		await page.goto(`/series/${a}`);
+		await aboutPanel(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+		const sheet = page.getByRole('dialog', { name: 'Hide' });
+		const out = page.waitForRequest((r) => r.method() === 'POST' && hidePart(new URL(r.url())));
+		const pressedAt = Date.now();
+		await sheet.getByRole('button', { name: 'TAKE OUT', exact: true }).click();
+		await out;
+		await sheet.getByRole('button', { name: 'CANCEL', exact: true }).click();
+		await expect(sheet).toHaveCount(0);
+		await page.locator('a.pn', { hasText: '→' }).click();
+		await page.waitForURL((u) => u.pathname === `/series/${b}`);
+		// Answered before the limit: past it the POST is given up and waits,
+		// which is the case above.
+		expect(Date.now() - pressedAt).toBeLessThan(ANSWER_MS);
+		const answered = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && hidePart(new URL(r.url()))
+		);
+		release();
+		await answered;
+		// The phone lets go of the part pressed, on the redirect as on a success.
+		await expect.poll(unkept).toEqual([String(a)]);
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(hiddenNow(a)).toBe(1);
+		// The redirect is the screen's, and the screen was left: it is not followed.
+		await page.waitForTimeout(1_000);
+		await expect(page).toHaveURL((u) => u.pathname === `/series/${b}`);
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		dropWork(work);
+		for (const id of [a, b, c]) deleteNow(id);
 	}
 });
 
