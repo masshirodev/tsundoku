@@ -162,7 +162,14 @@ limits every request); on an engine whose `AbortSignal` has no `reason`,
 where the fetch fails with an `AbortError` whatever is passed, so a slow
 answer cut off would be dropped unheard, and such an engine keeps waiting for
 the answer as before; and on a press that never waits (+ NEW SHELF, UNHIDE,
-the UNDO bands, REFRESH, FOLD), which has nothing to hand to the device. The
+the UNDO bands, REFRESH, FOLD), which has nothing to hand to the device. A
+workstation that sends its headers and then stalls the body is not covered
+yet: the abort then rejects enhance's `response.text()`, not its fetch, and
+Chromium (153, measured) rejects that read with an `AbortError` even when the
+abort carries a reason, so `enhance` returns without calling back and the
+press is given up with nothing waiting and nothing told. The door's callback
+is the only place that knows the url, fields and facts to queue, so the fix
+moves them into each door's submit function (a card of its own). The
 answer can now come up to 20 s after the press, after the reader has gone
 elsewhere by a link or changed the selection. What it does on the device
 still happens, on what was pressed: forgetting what the device keeps,
@@ -175,7 +182,15 @@ and TAKE OUT answer a redirect to the library (with its band), and the
 phone's unkeep of the part pressed (HideSheet's `taken`) runs on it as on a
 success. The screen's own effects (leaving for the library or following that
 redirect, reading the screen again, the error page) run only while the
-screen that pressed is still the one shown (`stillShown`).
+screen that pressed is still the one shown (`stillShown`). Those are what a
+late answer could show on another screen: `enhance` only reads the page
+again on a success and applies no failure of another page's action, so what
+the guard holds back is a redirect followed or the error page. The bulk bar
+guards its `bulkAnswer` the same way (`SelectionBar`), and
+`tests/highlights-queue-flow.e2e.ts` holds it with a FAV answered with an
+action's error after the reader left for `/search`, and the bulk HIDE
+sheet's `pressed` with HIDE ALL and TAKE OUT whose selection changed before
+the limit.
 
 What came back is read once, here:
 

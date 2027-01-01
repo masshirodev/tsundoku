@@ -2554,6 +2554,111 @@ test('the series screen: a TAKE OUT answered after the next part’s link was fo
 	}
 });
 
+test('the bulk bar: a FAV answered with an error after the reader left for /search by the bar’s link puts no error page over the search', async ({
+	page
+}) => {
+	const ids = [ownSeries('Quiet Orchard One'), ownSeries('Quiet Orchard Two')];
+	const held = libraryPost('bulk');
+	// The bytes an action that throws answers. On another screen a success only
+	// reads the page again and a failure is not applied; an error draws the
+	// error page, so it is the answer that shows whether the screen's part ran.
+	let release = () => {};
+	const left = new Promise<void>((r) => (release = r));
+	await page.route(held, async (route) => {
+		await left;
+		await route.fulfill({
+			status: 500,
+			contentType: 'application/json',
+			body: JSON.stringify({ type: 'error', error: { message: 'Internal Error' } })
+		});
+	});
+	try {
+		await openShelfOf(page, ids, 'Left for the search');
+		await selectAll(page, 2);
+		const out = page.waitForRequest((r) => r.method() === 'POST' && held(new URL(r.url())));
+		const pressedAt = Date.now();
+		// FAV can wait (`bulkWaits`), so its answer goes through the guard.
+		await bar(page).getByRole('button', { name: 'FAV', exact: true }).click();
+		await out;
+		// The bar's way to the search, a push: SELECT stays on across it.
+		await page.locator('a.to-tick').click();
+		await page.waitForURL((u) => u.pathname === '/search');
+		// An answer, before the limit: given up at it, nothing reaches `bulkAnswer`.
+		expect(Date.now() - pressedAt).toBeLessThan(ANSWER_MS);
+		const answered = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && held(new URL(r.url()))
+		);
+		release();
+		expect((await answered).status()).toBe(500);
+		// The library's `bulkAnswer` would draw the error page within a frame or two.
+		await page.waitForTimeout(1_000);
+		await expect(errorPage(page)).toHaveCount(0);
+		await expect(page).toHaveURL((u) => u.pathname === '/search');
+		expect(await savesWaiting(page)).toEqual([]);
+		expect(ids.map((id) => stored(id).favourite)).toEqual([0, 0]);
+	} finally {
+		release();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		for (const id of ids) deleteNow(id);
+	}
+});
+
+for (const pressed of ['HIDE ALL', 'TAKE OUT'] as const)
+	test(`the bulk bar on /search: ${pressed} over a part of a Work, then another series ticked in its place before the limit, takes off the device ${pressed === 'HIDE ALL' ? 'the Work pressed' : 'the part pressed'}, not the series ticked since`, async ({
+		page
+	}) => {
+		// All of the case's own, one phrase in every title: the search draws each
+		// part and the loose one as a hit of its own.
+		const phrase = pressed === 'HIDE ALL' ? 'Velvet Compass' : 'Velvet Lantern';
+		const [x, y, z] = [
+			ownSeries(`${phrase} North`),
+			ownSeries(`${phrase} South`),
+			ownSeries(`${phrase} Stray`)
+		];
+		const work = workOf(phrase, [x, y]);
+		const hit = (id: number) =>
+			partHit(page, `${phrase} ${id === x ? 'North' : id === y ? 'South' : 'Stray'}`);
+		// Nothing reaches the workstation here: the press and the outbox's sends are held.
+		const held = libraryPost(pressed === 'HIDE ALL' ? 'hideAll' : 'hideParts');
+		await page.route(held, () => {});
+		try {
+			await page.goto(`/search?q=${encodeURIComponent(phrase)}`);
+			for (const id of [x, y, z]) await expect(hit(id)).toBeVisible();
+			await keepOnDevice(page, [x, y, z]);
+			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+			await hit(x).click();
+			await expect(page.locator('.selected-count').first()).toHaveText('1 SELECTED');
+			await bar(page).getByRole('button', { name: 'HIDE', exact: true }).click();
+			const sheet = page.getByRole('dialog', { name: 'Hide' });
+			const out = page.waitForRequest((r) => r.method() === 'POST' && held(new URL(r.url())));
+			await sheet
+				.getByRole('button', { name: pressed === 'HIDE ALL' ? /^HIDE ALL/ : /^TAKE OUT/ })
+				.click();
+			await out;
+			await sheet.getByRole('button', { name: 'CANCEL', exact: true }).click();
+			await expect(sheet).toHaveCount(0);
+			// The POST still out: the part pressed let go, the loose series ticked,
+			// outside the Work, so what the selection names now is another series.
+			await hit(x).click();
+			await hit(z).click();
+			await expect(hit(x)).toHaveAttribute('aria-checked', 'false');
+			await expect(hit(z)).toHaveAttribute('aria-checked', 'true');
+			await expect
+				.poll(() => savesWaiting(page), { timeout: ANSWER_MS + 10_000 })
+				.toEqual([`save:hide:${x}`]);
+			// HIDE ALL takes the Work pressed from the device whole, TAKE OUT the part
+			// alone; the loose one ticked since keeps its own either way.
+			await expect
+				.poll(() => keptOnDevice(page, [x, y, z]))
+				.toEqual(pressed === 'HIDE ALL' ? [z] : [y, z]);
+			expect([x, y, z].map(hiddenNow)).toEqual([0, 0, 0]);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			dropWork(work);
+			for (const id of [x, y, z]) deleteNow(id);
+		}
+	});
+
 // ---- The library's sheets, and HIDE ALL on a Work ----------------------------
 //
 // The library's SeriesSheet, the bulk bar's + SHELF and the series screen's

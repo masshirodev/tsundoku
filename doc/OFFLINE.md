@@ -790,7 +790,14 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   that reason, the result is an error with no status, no answer like a
   dropped connection. The limit starts on the self-hosted app only, where a
   save can wait, and not on an engine whose `AbortSignal` has no `reason`
-  ([`WAITING.md`](WAITING.md), "One request: `send`"). The answer can then
+  ([`WAITING.md`](WAITING.md), "One request: `send`"). **Not yet for a
+  workstation that sends its headers and then stalls the body**: the abort
+  then rejects enhance's read of the body, not its fetch, and Chromium
+  (153, measured) rejects that read with an `AbortError` whatever the
+  reason, so `enhance` drops it and the press is given up with nothing
+  waiting and nothing told. Only the door's own callback knows what to
+  queue, and it is never called; the fix moves what each door queues into
+  its submit function (a card of its own). The answer can then
   come up to 20 s after the press, with the reader gone elsewhere by a link
   or the selection changed. The save still waits, and the device's part of
   the answer (a HIDE forgetting what the device keeps of the series,
@@ -804,7 +811,13 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   it as on a success, whatever screen is shown by then. The screen's own
   effects (leaving for the library or following that redirect, reading the
   screen again, the error page) run only while the screen that pressed is
-  still the one shown (`stillShown`).
+  still the one shown (`stillShown`). On another screen those effects would
+  show only as the URL moving (a redirect followed) or as the error page
+  (an error applied): SvelteKit's `enhance` only reads the page again on a
+  success, and applies no failure of another page's action. So a late
+  answer's screen effect is what the guard holds back, in each door and in
+  the bulk bar (`SelectionBar`'s `if (waits && !shown()) return;`, before
+  the library's or the search's `bulkAnswer`).
 - **One item per field.** A later change replaces the one waiting, so FAV on
   then off sends one save, the last. The tap's own POST leaves at once; the
   item waiting for its field is held from any pass and taken back beside it,
@@ -1349,7 +1362,14 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   part pressed alone, and a HIDE ALL put away and another search drawn
   before the limit still taking off every part it was pressed over; its
   plain HIDE after SELECT ALL waiting for a series the grid never drew,
-  taken as not hidden from SELECT ALL's read; and the series screen's TAKE
+  taken as not hidden from SELECT ALL's read; its FAV answered with an
+  action's error after the reader left the library for `/search` by the
+  bar's link, which puts no error page over the search (the bar's screen
+  guard); its HIDE ALL and its TAKE OUT over a part of a Work on `/search`,
+  the part unticked and a loose series ticked before the limit, taking off
+  the device the Work pressed (HIDE ALL) or the part pressed (TAKE OUT) and
+  never the series ticked since (the sheet's `pressed`); and the series
+  screen's TAKE
   OUT nobody answers, its sheet put away and the next part opened by its
   link, the device and the phone letting go of the part pressed and not the
   one shown; and the same TAKE OUT, on a Work of the case's own, answered
