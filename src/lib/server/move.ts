@@ -13,6 +13,8 @@ import { splitMemo } from './engine/protocol.ts';
 import { coverRoute } from './novels/source.ts';
 import { searchSources } from './downloads.ts';
 import { forgetSourceUse } from './library-sources.ts';
+import { dropPartials, type EpisodePartial } from './partials.ts';
+import { waitingPartials } from './remove-series.ts';
 import { movedSource } from './series-edit.ts';
 import {
 	entryOriginSql,
@@ -828,8 +830,10 @@ function rekeyEntry(db: Database.Database, entryId: number, url: string, now: nu
  * MOVE as one transaction (doc/MOVE.md, "The move"): re-key the series, match,
  * keep and add chapters by number, carry reading by number, move FOLLOW and
  * the queue, and take an unmatched queued chapter out of the queue. Nothing
- * downloads, nothing is deleted, and a kept chapter keeps the source it came
- * from. The old key and when it was left stay on the series for MOVE BACK.
+ * downloads, nothing of the library's is deleted, and a kept chapter keeps the
+ * source it came from; the half-written `.partial` of a queued episode that
+ * leaves the queue goes once the move has committed. The old key and when it
+ * was left stay on the series for MOVE BACK.
  */
 export function applyMove(
 	seriesId: number,
@@ -840,7 +844,8 @@ export function applyMove(
 	const db = opts.db ?? getDb();
 	const now = opts.now ?? Date.now();
 	const scope = opts.season ?? null;
-	return db
+	let leaving: EpisodePartial[] = [];
+	const result = db
 		.transaction((): ApplyResult => {
 			const s = seriesRow(seriesId, db);
 			const oldKey = s ? (scope === null ? s.origin_key : seasonOrigin(s.id, scope, db)) : null;
@@ -870,6 +875,14 @@ export function applyMove(
 			});
 			if (plan.matches.length === 0 && plan.kept.length === 0 && plan.added.length === 0)
 				throw new MoveError('The source lists nothing to move to');
+			// What a stopped process left half-written of each queued episode that
+			// leaves the queue below, read before the first write: the renumbering
+			// after the additions moves a film part's name with its position
+			// (`filmFile`). Dropped once the move has committed (doc/DOWNLOADS.md,
+			// "What a stopped process left"); a downloading one's is its lane's.
+			const unpartnered = new Set(plan.kept.filter((e) => e.queued).map((e) => e.id));
+			if (unpartnered.size)
+				leaving = waitingPartials(db, seriesId).filter((p) => unpartnered.has(p.entry));
 
 			// Matched: the same chapter, now from the new source. Its file and its
 			// reading state stay; the address it had is kept for the backup's plan,
@@ -1020,6 +1033,8 @@ export function applyMove(
 			};
 		})
 		.immediate();
+	dropPartials(leaving);
+	return result;
 }
 
 // ---- the way back --------------------------------------------------------------------
@@ -1089,8 +1104,10 @@ function keepEngineRow(
  * come from again, reading carries back by number including what was read in
  * between, FOLLOW and the queue go with it, and a chapter the new source
  * added stays if it has a file and goes if it has none. It is a move, so
- * nothing downloads and nothing on disk is deleted. The key just left becomes
- * the remembered one, so the way back can be undone the same way.
+ * nothing downloads and nothing of the library's is deleted; the half-written
+ * `.partial` of a queued episode that leaves the queue goes once it has
+ * committed. The key just left becomes the remembered one, so the way back
+ * can be undone the same way.
  */
 export function applyMoveBack(
 	seriesId: number,
@@ -1099,7 +1116,8 @@ export function applyMoveBack(
 ): ApplyResult {
 	const db = opts.db ?? getDb();
 	const now = opts.now ?? Date.now();
-	return db
+	let leaving: EpisodePartial[] = [];
+	const result = db
 		.transaction((): ApplyResult => {
 			const s = seriesRow(seriesId, db);
 			const target = moveBackTarget(seriesId, db);
@@ -1122,6 +1140,13 @@ export function applyMoveBack(
 				from: leftName,
 				to: target.source
 			});
+			// As MOVE's, read before the first write: besides the renumbering, the
+			// delete of a chapter the source being left added (below) takes the
+			// row its name is read from, and that episode, queued with no file
+			// yet, is the likeliest to have left one.
+			const unpartnered = new Set(plan.kept.filter((e) => e.queued).map((e) => e.id));
+			if (unpartnered.size)
+				leaving = waitingPartials(db, seriesId).filter((p) => unpartnered.has(p.entry));
 
 			const setChapter = db.prepare(
 				`INSERT INTO engine_chapters (entry_id, engine_url, name) VALUES (?, ?, ?)
@@ -1132,7 +1157,7 @@ export function applyMoveBack(
 				setChapter.run(m.entry.id, m.candidate.url, m.candidate.name);
 			}
 			// A chapter only the source just left has: it stays if it has a file
-			// (nothing deletes a file) and goes if it hasn't.
+			// (nothing deletes a library file) and goes if it hasn't.
 			const gone: number[] = [];
 			const keep = db.prepare(
 				`UPDATE entries SET origin_source = CASE WHEN origin_source = '' THEN ?
@@ -1155,7 +1180,7 @@ export function applyMoveBack(
 				// it is: this move is not about it.
 				if (origin !== '' && origin !== target.sourceId && origin !== leftSource) continue;
 				// The chapter the source being left added: a file keeps it, no file
-				// means it goes (nothing on disk is deleted either way).
+				// means it goes (no library file is deleted either way).
 				if ((origin === '' || origin === leftSource) && !e.available) gone.push(e.id);
 				else keep.run(leftSource, target.sourceId, seriesId, e.id);
 			}
@@ -1270,6 +1295,8 @@ export function applyMoveBack(
 			};
 		})
 		.immediate();
+	dropPartials(leaving);
+	return result;
 }
 
 /**

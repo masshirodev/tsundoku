@@ -9,6 +9,7 @@ import { dropPartials, episodePartials, type EpisodePartial } from './partials.t
 import { bury, scopesOf } from './tombstones.ts';
 import { readFacts } from './series-edit.ts';
 import { readChoice } from './series-covers.ts';
+import { forgetSourceUse } from './library-sources.ts';
 import { isChosen, type CoverChoice } from '../library/cover-pick.ts';
 import type { SeriesFacts } from '../library/series-edit.ts';
 
@@ -218,8 +219,12 @@ export function addLeftovers(into: Leftovers, more: Leftovers): Leftovers {
  * [entryId] alone, when given), read before their rows go. The start-up sweep
  * looks for one only beside a queued episode, so once the row is gone none
  * would look again (doc/DOWNLOADS.md, "What a stopped process left"). A
- * `downloading` row's is its lane's, which may be writing it; after `recover`
- * no row is downloading until a lane takes it, so the rest are nobody's.
+ * `downloading` row's is its lane's, which may be writing it. No lane of this
+ * process is writing the rest. At a computer's launcher handover the old
+ * process may still be (partials.ts), its row put back to `queued` by the new
+ * process's `recover`; the file goes all the same, since the episode is no
+ * longer wanted. MOVE and MOVE BACK read it too, for a queued episode with no
+ * partner (move.ts).
  */
 export function waitingPartials(
 	db: Database.Database,
@@ -286,7 +291,8 @@ export function seriesScopes(
  * transaction and never asks reveal: the caller has, with the lookup its
  * path uses. Touches no file: what is left to remove is returned, for
  * `dropLeftovers` once the caller's transaction has committed, so a rollback
- * keeps both the row and its files.
+ * keeps both the row and its files. Forgets the minute's count of each
+ * source's series, so every way out shows in BROWSE at once.
  */
 export function removeSeries(
 	db: Database.Database,
@@ -346,6 +352,10 @@ export function removeSeries(
 					.all(id) as number[])
 			: [];
 	db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+	// A source holds one series fewer (`sourceUse`, kept a minute). Inside the
+	// caller's transaction, as `setHidden`'s forget: the database is
+	// synchronous, and a rollback costs one fresh count.
+	forgetSourceUse();
 	if (opts.highlights?.length) {
 		const { gone, files } = removeHighlightRows(opts.highlights, db);
 		out.highlights = gone;

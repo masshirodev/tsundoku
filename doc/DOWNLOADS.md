@@ -615,27 +615,53 @@ sweep itself fail, `init` logs `[downloads] the start-up sweep failed` and
 starts the fills and the keep lane all the same. What it leaves, the next start
 takes once it can.
 
-**An episode whose queue row goes takes its `.partial` itself.** The sweep
-looks for an episode's only beside one still queued, and on a computer leaves
-a fresh one with no pid for the next start. So a process stopped mid-episode,
-started again within the hour, and the episode then taken out of the queue
-would leave it where no start looks again. DEQUEUE (`dequeue`,
-`engine/queue.ts`), a series' removal (`removeSeries`, through `Leftovers`
-and `dropLeftovers`, after the commit, for every path in doc/DELETING.md's
-"One way out" that drops its files) and DELETE of one episode (`deleteBook`)
-each remove that episode's `<episode path>.partial` at once (and the
+**Each path that takes a waiting episode out of the queue takes its `.partial`
+itself.** The sweep looks for an episode's only beside one still queued, and on
+a computer leaves a fresh one with no pid for the next start. So a process
+stopped mid-episode, started again within the hour, and the episode then taken
+out of the queue would leave it where no start looks again. Each of these
+removes that episode's `<episode path>.partial` (and the
 `<episode path>.body.partial` a keep with no ffmpeg writes first, in a tab and
-on THIS PHONE, `media/keep.ts`), in every folder
-of its series (`episodePartials`, `partials.ts`, which reads the folders as
-the sweep does and never calls the writer's `episodePlace`, which may claim
-one). The hour does not apply there: only a row that is not `downloading` is
-taken, and after `recover` at start-up no row is downloading until a lane
-takes it, so nobody is writing that file. A downloading row's is its lane's,
-and DEQUEUE leaves the row too. Both of the writer's names are tried in each
-folder, a film's and a season's episode's, so a kind changed since the file
-was begun still finds it; a name no file has costs an unlink of nothing. In a
-tab and on THIS PHONE the start-up sweep takes every `.partial` anyway, so
-there this only frees the room before the next start.
+on THIS PHONE, `media/keep.ts`), in every folder of its series
+(`episodePartials`, `partials.ts`, which reads the folders as the sweep does and
+never calls the writer's `episodePlace`, which may claim one):
+
+- DEQUEUE (`dequeue`, `engine/queue.ts`), at once;
+- a series' removal (`removeSeries`, through `Leftovers` and `dropLeftovers`,
+  after the commit, for every path in doc/DELETING.md's "One way out" that drops
+  its files);
+- DELETE of one episode (`deleteBook`, `delete.ts`), after the commit;
+- MOVE and MOVE BACK of a queued episode with no partner (`applyMove`,
+  `applyMoveBack`, `move.ts`), once the move has committed. The names are read
+  before the move's first write: the renumbering after its additions
+  (`resequenceAnime`) moves a film part's name with its position (`filmFile`),
+  and MOVE BACK deletes an episode the source it leaves had added, with no file,
+  before its queue drop, which takes the row the name is read from.
+
+No other path leaves one: the lanes delete their own row once the file is whole,
+and the rest that delete a queue row or an entry (`noFile` and `settled` in
+`downloaded.ts`, a server's book in `opds/keep.ts`, `prunePageless` and a cloud
+folder's take-out in the importer) reach only a chapter, a server's book or an
+entry with its file. REMOVE of an extension takes no episode out of the queue at
+all (`queuedFrom`, `engine/manage.ts`, reads only `mihon:` keys).
+
+The hour does not apply there: only a row that is not `downloading` is taken,
+and no lane of this process is writing that row's file. On a computer another
+process may be: at the launcher's handover the new process's lanes `recover` at
+their first pass, which puts the old process's row back to `queued` while the
+old process may still be writing it (a lane waits only for an old lane of its
+own process, `engine/lane.ts`). A DEQUEUE, a removal or a MOVE in the new
+process then takes that file all the same, which is what is meant: the episode
+is no longer wanted. The old process's try finds no file to probe or rename, and
+fails (`anime/download.ts`); with another server to try it tries that one, whose
+file lands with the queue row already gone, or, should the old process end
+first, is left where no start looks. A downloading row's file is its lane's,
+which renames it whole or removes it when its try fails: DEQUEUE leaves the row
+too, and MOVE takes the row out of the queue all the same. Both of the writer's
+names are tried in each folder, a film's and a season's episode's, so a kind
+changed since the file was begun still finds it; a name no file has costs an
+unlink of nothing. In a tab and on THIS PHONE the start-up sweep takes every
+`.partial` anyway, so there this only frees the room before the next start.
 
 It walks the writers' folders only, never the library, which may be a NAS of a
 hundred thousand files, or OPFS, where a walk costs, and in them it stats only
@@ -986,7 +1012,10 @@ its key. Six unasked books are asked in the background per look at a group; the
 worker asks for itself when it needs to. FOLLOW isn't offered on a group, and
 REFRESH asks each book's source and adds nothing. A queued book stays queued
 through GROUP, UNGROUP, MOVE TO… and FOLD: its row moves with its entry
-([`BOOKS.md`](BOOKS.md), "A queued book goes with its entry").
+([`BOOKS.md`](BOOKS.md), "A queued book goes with its entry"). BROWSE's
+per-source counts count a group once at each source its books' keys name, so
+GROUP, a take-out, MOVE TO…, FOLD and UNFOLD have them asked again at once
+(`forgetSourceUse`).
 
 ## FOLLOW
 

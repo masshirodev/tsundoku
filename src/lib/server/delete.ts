@@ -10,6 +10,7 @@ import { SAMPLE_PREFIX } from './pages/sample.ts';
 import { dataPaths } from './data-dirs.ts';
 import { heldBy, heldByEntry, removeHighlightRows, unlinkCopies } from './highlights.ts';
 import { bury } from './tombstones.ts';
+import { forgetSourceUse } from './library-sources.ts';
 import {
 	addLeftovers,
 	dropLeftovers,
@@ -302,5 +303,8 @@ export async function deleteBook(
 	// Only once the book's delete has committed: a rollback keeps both row and copy.
 	unlinkCopies(copies);
 	dropLeftovers(db, left);
+	// Its key went with its row (`entry_origins` cascades), so a source may hold
+	// one series fewer though none was removed: as `seasonsMoved`, after the commit.
+	forgetSourceUse();
 	return { series: seriesGone ? 1 : 0, entries: 1, files, seriesGone, highlights: removed };
 }

@@ -4,6 +4,9 @@
  * folder and name shape, a fresh one of another running process kept, a stale
  * one taken, nothing outside the writers' folders, and the phone's order (its
  * downloads folder only once the app has answered, in `settleDownloaded`).
+ * Then each path that takes a waiting episode out of the queue, which takes
+ * its `.partial` itself: DEQUEUE, a series' removal, DELETE of one episode,
+ * MOVE and MOVE BACK.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -42,6 +45,7 @@ const { settleDownloaded } = await import('$lib/server/downloaded');
 const queue = await import('$lib/server/engine/queue');
 const rs = await import('$lib/server/remove-series');
 const { deleteBook } = await import('$lib/server/delete');
+const move = await import('$lib/server/move');
 
 const NOW = Date.now();
 const HOUR = 60 * 60 * 1000;
@@ -272,10 +276,11 @@ describe('the phone’s order', () => {
 
 /**
  * An episode whose queue row goes before the next start (DEQUEUE, a series'
- * removal, DELETE of the episode) takes its `.partial` itself: the sweep looks
- * only beside a queued episode, and on a computer leaves a fresh one with no
- * pid for a start that would no longer look there. The names are written out
- * here, not built with the writer's helpers, so a wrong name cannot pass.
+ * removal, DELETE of the episode, MOVE's and MOVE BACK's with no partner)
+ * takes its `.partial` itself: the sweep looks only beside a queued episode,
+ * and on a computer leaves a fresh one with no pid for a start that would no
+ * longer look there. The names are written out here, not built with the
+ * writer's helpers, so a wrong name cannot pass.
  */
 describe('an episode taken out of the queue', () => {
 	/** A video series and its folder (and a season's), as the episode lane records them. */
@@ -415,6 +420,129 @@ describe('an episode taken out of the queue', () => {
 		const r = await deleteBook(s, one, true, NOW);
 		expect(r.seriesGone).toBe(false);
 		expect(existsSync(ones)).toBe(false);
+		expect(existsSync(twos)).toBe(true);
+	});
+
+	/** MOVE's target, another source's show. */
+	const target = (key = 'aniyomi:9:/new') => ({
+		key,
+		source: 'Elsewhere',
+		sourceId: '9',
+		url: key
+	});
+	/** A source's list of episodes [numbers] of [season], each titled as `queued` titles ours. */
+	const list = (numbers: number[], season: number | null = 2, at = '/new') =>
+		numbers.map((n, order) => ({
+			number: n,
+			season,
+			title: `Part ${n}`,
+			url: `${at}/ep-${n}`,
+			name: `Ep. ${n}`,
+			uploaded: 1,
+			order
+		}));
+	const rows = () =>
+		getDb().prepare(`SELECT entry_id FROM download_queue ORDER BY entry_id`).pluck().all();
+
+	it('MOVE takes an unpartnered queued episode’s .partial', () => {
+		const s = videoSeries('anime', 'Anime/A Made Up Show');
+		const one = queued(s, 1);
+		const two = queued(s, 2);
+		queued(s, 3, 'downloading');
+		const [ones, twos, threes] = [1, 2, 3].map((n) =>
+			fresh(show('Season 02', `A Made Up Show S02E0${n} Part ${n}.mkv.partial`))
+		);
+		// A MOVE refused keeps every file: refused at its first check, or rolled back after its queue's drop.
+		const db = getDb();
+		const other = db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, added_at, origin_key)
+				SELECT root_id, 'Another Show', 'anime', 1, 'aniyomi:9:/taken' FROM series WHERE id = ?`
+			)
+			.run(s).lastInsertRowid;
+		expect(() => move.applyMove(s, target('aniyomi:9:/taken'), list([1]))).toThrow(
+			'That entry is already another series in the library'
+		);
+		db.prepare(`DELETE FROM series WHERE id = ?`).run(other);
+		db.exec(
+			`CREATE TEMP TRIGGER fail_move BEFORE UPDATE OF origin_key ON series
+			BEGIN SELECT RAISE(ABORT, 'a later step failed'); END`
+		);
+		try {
+			expect(() => move.applyMove(s, target(), list([1]))).toThrow('a later step failed');
+		} finally {
+			db.exec(`DROP TRIGGER fail_move`);
+		}
+		expect(rows()).toContain(two);
+		expect([ones, twos, threes].map(existsSync)).toEqual([true, true, true]);
+
+		const r = move.applyMove(s, target(), list([1]));
+		expect(r).toMatchObject({ matched: 1, kept: 2 });
+		// Matched, it is still queued: the next start looks beside it.
+		expect(existsSync(ones)).toBe(true);
+		expect(rows()).toContain(one);
+		// Kept with no partner, it leaves the queue and takes its file.
+		expect(rows()).not.toContain(two);
+		expect(existsSync(twos)).toBe(false);
+		// A downloading one's file is its lane's, which renames it whole or removes it.
+		expect(existsSync(threes)).toBe(true);
+	});
+
+	it('MOVE names a kept film part’s .partial by the position it was begun at', () => {
+		const s = videoSeries('movie', 'Movies/A Made Up Film (2001)');
+		const db = getDb();
+		const part = (position: number) => {
+			const entry = db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, added_at, title, source_url)
+					VALUES (?, ?, ?, 1, '', ?)`
+				)
+				.run(s, position, `Part ${position}`, `/p${position}`).lastInsertRowid as number;
+			db.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, queued_at)
+				VALUES (?, ?, ?, 'queued', 1)`
+			).run(entry, s, position);
+			return entry;
+		};
+		part(1);
+		// No part 2 (deleted): the move numbers the parts afresh, and part 3 becomes the second.
+		const third = part(3);
+		const film = (name: string) => join(lib, 'Movies', 'A Made Up Film (2001)', name);
+		const firsts = fresh(film('A Made Up Film (2001).mkv.partial'));
+		const thirds = fresh(film('A Made Up Film (2001) - part3.mkv.partial'));
+		const seconds = fresh(film('A Made Up Film (2001) - part2.mkv.partial'));
+		move.applyMove(s, target(), list([1], null));
+		expect(getDb().prepare(`SELECT position FROM entries WHERE id = ?`).pluck().get(third)).toBe(2);
+		expect(existsSync(thirds)).toBe(false);
+		expect(existsSync(firsts)).toBe(true);
+		// The name part 3 has after the move is no file of it.
+		expect(existsSync(seconds)).toBe(true);
+	});
+
+	it('MOVE BACK takes the .partial of a queued episode it removes', () => {
+		const s = videoSeries('anime', 'Anime/A Made Up Show');
+		const db = getDb();
+		const two = queued(s, 2);
+		for (const n of [1, 4]) queued(s, n);
+		db.prepare(`DELETE FROM download_queue`).run();
+		// The new source lists episode 3, which this series lacks: the move adds it.
+		expect(move.applyMove(s, target(), list([1, 2, 3, 4]))).toMatchObject({ added: 1 });
+		const three = db
+			.prepare(`SELECT id FROM entries WHERE series_id = ? AND episode_number = 3`)
+			.pluck()
+			.get(s) as number;
+		for (const e of [two, three])
+			db.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, queued_at)
+				VALUES (?, ?, 1, 'queued', 1)`
+			).run(e, s);
+		const twos = fresh(show('Season 02', 'A Made Up Show S02E02 Part 2.mkv.partial'));
+		const threes = fresh(show('Season 02', 'A Made Up Show S02E03 Part 3.mkv.partial'));
+		// The old source never had episode 3: it goes, with its row and its file.
+		move.applyMoveBack(s, list([1, 2, 4], 2, '/old'));
+		expect(db.prepare(`SELECT id FROM entries WHERE id = ?`).get(three)).toBeUndefined();
+		expect(existsSync(threes)).toBe(false);
+		expect(rows()).toEqual([two]);
 		expect(existsSync(twos)).toBe(true);
 	});
 });

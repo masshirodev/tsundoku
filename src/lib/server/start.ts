@@ -61,8 +61,9 @@ export function startFacts(reveal: boolean): StartFacts {
 		added: series(`s.in_library = 1 AND ${fromSource}`),
 		// A book kept offline from a server waits in the same queue (opds/keep.ts),
 		// but it is the reader's own library, not a chapter or an episode
-		// downloaded from a source, so it ticks nothing here: the queue's own
-		// screens leave it out the same way (doc/OPDS.md, "GET STARTED").
+		// downloaded from a source, so it ticks nothing here, as the chapters'
+		// queue (`engineQueue`) leaves it out the same way; the downloads screen
+		// lists it apart, under KEPT OFFLINE (doc/OPDS.md, "GET STARTED").
 		queued: n(
 			`SELECT COUNT(*) AS n FROM download_queue q JOIN entries e ON e.id = q.entry_id
 				JOIN series s ON s.id = q.series_id JOIN roots r ON r.id = s.root_id
