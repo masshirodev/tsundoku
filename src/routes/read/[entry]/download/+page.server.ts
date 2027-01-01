@@ -7,6 +7,7 @@ import { isRevealed } from '$lib/server/prefs';
 import { opdsBook, readWayOf } from '$lib/server/opds/library';
 import { cancelKeep, keepBook, keepState } from '$lib/server/opds/keep';
 import { sizeName } from '$lib/opds/formats';
+import { edition, hasDisk } from '$lib/server/edition';
 
 /**
  * READ on a book a server sends only whole (doc/OPDS.md, "A book sent
@@ -47,7 +48,9 @@ export const load: PageServerLoad = ({ params, cookies }) => {
 		seriesId,
 		server: b.server?.name ?? null,
 		size: way.way === 'file' && way.file.size ? sizeName(way.file.size) : null,
-		state: keepState(id)
+		state: keepState(id),
+		// Whose room TOO BIG names: the disk's on a computer, else the browser's share.
+		disk: hasDisk(edition())
 	};
 };
 

@@ -47,7 +47,13 @@ import {
 } from '$lib/library/anime';
 import { filmAction } from '$lib/library/film';
 import { ago as trackingAgo, STATUSES, statusWord, type TrackFacts } from '$lib/library/tracking';
-import { coverLines, viaLabel, type CoverFacts, type SeasonRow } from '$lib/library/catalogue';
+import {
+	anilistScoreWords,
+	coverLines,
+	viaLabel,
+	type CoverFacts,
+	type SeasonRow
+} from '$lib/library/catalogue';
 import type { LinkState } from '$lib/server/catalogue';
 import {
 	browserLanguages,
@@ -61,14 +67,23 @@ import {
 	localeFromLanguages,
 	tabLocale
 } from '$lib/i18n/locale';
-import { bytes, dateWords, dayWord, decimal, monthWord, num, upper } from '$lib/i18n/format';
+import {
+	bytes,
+	countShort,
+	dateWords,
+	dayWord,
+	decimal,
+	monthWord,
+	num,
+	upper
+} from '$lib/i18n/format';
 import { count as downloadsCount } from '$lib/library/downloads';
 import { n as previewN } from '$lib/import/backup-preview';
 import { ranobeLines, remoteLine, unitsLabel, type RanobeFacts } from '$lib/library/ranobe';
 import type { RanobeSeries } from '$lib/server/ranobe-review';
 import { filterRows, filterWords, NO_FILTERS, type Filters } from '$lib/library/filters';
 import { collectionView, dayWords, showView, type HeldFilm } from '$lib/library/surroundings';
-import type { TmdbCollection } from '$lib/library/tmdb';
+import { tmdbScoreWords, type TmdbCollection } from '$lib/library/tmdb';
 import {
 	pageSheetHead,
 	pageSheetLine,
@@ -2459,6 +2474,29 @@ describe('sizes and days in the reader’s language', () => {
 		expect(both(() => decimal(1.15, 1))).toEqual({ pt: '1,1', en: '1.1' });
 	});
 
+	it('a count said short is cut, never rounded, with the language’s separator and its own unit', () => {
+		const counts = [0, 812, 999, 1000, 1290, 2000, 12_345, 999_999, 1e6, 2_500_000, 12_345_678];
+		const { pt, en } = both(() => counts.map((n) => countShort(n)));
+		// One decimal under 10 and none from it, a trailing zero dropped (2K,
+		// never 2.0K), and cut: 1,290 is 1.2K and 999,999 is 999K.
+		expect(en).toEqual(['0', '812', '999', '1K', '1.2K', '2K', '12K', '999K', '1M', '2.5M', '12M']);
+		expect(pt).toEqual([
+			'0',
+			'812',
+			'999',
+			'1 MIL',
+			'1,2 MIL',
+			'2 MIL',
+			'12 MIL',
+			'999 MIL',
+			'1 MI',
+			'2,5 MI',
+			'12 MI'
+		]);
+		// A plain space before the unit, as a size has one, never Intl's no-break one.
+		expect(pt.join('')).not.toMatch(/\u00a0/);
+	});
+
 	it('a count is the language’s at every copy that made its own', () => {
 		expect(both(() => labelCount(1234))).toEqual({ pt: '1.234', en: '1,234' });
 		expect(both(() => downloadsCount(2316))).toEqual({ pt: '2.316', en: '2,316' });
@@ -4179,6 +4217,57 @@ describe('what surrounds a film or a show, in Portuguese', () => {
 		]);
 		expect(s.whole).toBe('THE LONG FERRY COLLECTION · TODAS AS 3 NA OBRA');
 		expect(s.folds).toEqual(['↑ PARTE 1 · 1 FORA', '↓ PARTES 6 – 8 · 1 NA BIBLIOTECA · 2 FORA']);
+	});
+});
+
+describe('the public score’s words on the series screen, in both languages', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	/** Says `fn` in Portuguese, then in English. */
+	const both = <T>(fn: () => T): { pt: T; en: T } => {
+		overwriteGetLocale(() => 'pt-BR');
+		const pt = fn();
+		overwriteGetLocale(() => 'en');
+		return { pt, en: fn() };
+	};
+
+	it('TMDB’s score takes the language’s decimal, and its votes a short count and the language’s word', () => {
+		const tmdb = (score: number, votes: number) => both(() => tmdbScoreWords({ score, votes }));
+		expect(tmdb(7, 12_345)).toEqual({ pt: 'TMDB 7,0 · 12 MIL VOTOS', en: 'TMDB 7.0 · 12K VOTES' });
+		// The word agrees with the votes themselves, never with the short figure.
+		expect(tmdb(7.812, 1_290)).toEqual({
+			pt: 'TMDB 7,8 · 1,2 MIL VOTOS',
+			en: 'TMDB 7.8 · 1.2K VOTES'
+		});
+		expect(tmdb(8, 2_000)).toEqual({ pt: 'TMDB 8,0 · 2 MIL VOTOS', en: 'TMDB 8.0 · 2K VOTES' });
+		expect(tmdb(6.5, 999_999)).toEqual({
+			pt: 'TMDB 6,5 · 999 MIL VOTOS',
+			en: 'TMDB 6.5 · 999K VOTES'
+		});
+		expect(tmdb(6.5, 999)).toEqual({ pt: 'TMDB 6,5 · 999 VOTOS', en: 'TMDB 6.5 · 999 VOTES' });
+		expect(tmdb(10, 1)).toEqual({ pt: 'TMDB 10,0 · 1 VOTO', en: 'TMDB 10.0 · 1 VOTE' });
+		expect(tmdb(9, 2_500_000)).toEqual({
+			pt: 'TMDB 9,0 · 2,5 MI VOTOS',
+			en: 'TMDB 9.0 · 2.5M VOTES'
+		});
+		// toFixed's digits, as the library's PUBLIC SCORE reads the tenth.
+		expect(tmdb(6.85, 10)).toEqual({ pt: 'TMDB 6,8 · 10 VOTOS', en: 'TMDB 6.8 · 10 VOTES' });
+		for (const none of [null, {}, { score: 0, votes: 0 }, { score: 7, votes: 0 }])
+			expect(both(() => tmdbScoreWords(none))).toEqual({ pt: '', en: '' });
+	});
+
+	it('AniList’s is a percent as labels.ts writes one, which reads alike in both', () => {
+		expect(both(() => anilistScoreWords(84, 80))).toEqual({ pt: 'ANILIST 84%', en: 'ANILIST 84%' });
+		expect(both(() => anilistScoreWords(null, 71))).toEqual({
+			pt: 'ANILIST 71%',
+			en: 'ANILIST 71%'
+		});
+		expect(both(() => anilistScoreWords(null, null))).toEqual({ pt: '', en: '' });
+		// Every score AniList gives comes back as itself through the fraction.
+		for (let n = 1; n <= 100; n++)
+			expect(both(() => anilistScoreWords(n, null))).toEqual({
+				pt: `ANILIST ${n}%`,
+				en: `ANILIST ${n}%`
+			});
 	});
 });
 

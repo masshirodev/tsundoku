@@ -75,6 +75,43 @@ function sized(n: number): { v: number; u: number; digits: 0 | 1 } {
 const figure = (v: number, digits: 0 | 1, lang: Lang): string =>
 	digits === 0 ? String(Math.round(v)) : decimalIn(v, 1, lang).replace(/[.,]0$/, '');
 
+/** Each language's short units for a thousand and a million, as Intl names them: K and M, MIL and MI. */
+const shortUnits = new Map<Lang, Map<number, string>>();
+
+function shortUnit(step: 1e3 | 1e6, lang: Lang): string {
+	let units = shortUnits.get(lang);
+	if (!units) shortUnits.set(lang, (units = new Map()));
+	let unit = units.get(step);
+	if (unit === undefined) {
+		const parts = new Intl.NumberFormat(lang, { notation: 'compact' }).formatToParts(step);
+		const word = parts.find((p) => p.type === 'compact')?.value ?? '';
+		// Intl puts a no-break space before `mil`; the app writes a plain one, as a size has.
+		const spaced = parts.some((p) => p.type === 'literal' && /\s/.test(p.value));
+		unit = `${spaced ? ' ' : ''}${word.toLocaleUpperCase(lang)}`;
+		units.set(step, unit);
+	}
+	return unit;
+}
+
+/**
+ * A count said short, as TMDB's votes are: "812", "1.2K", "12K", "2.5M" in
+ * English, "1,2 MIL", "12 MIL", "2,5 MI" in Portuguese. The figure is cut,
+ * never rounded (1,290 is 1.2K, 999,999 is 999K), with one decimal under 10
+ * and none from 10, a trailing zero dropped (2K, never 2.0K), and its
+ * separator the language's. The unit is the language's own compact one,
+ * upper-cased (`Intl`'s `notation: 'compact'`, as `decimalIn` takes the
+ * separator); `Intl` itself would round 1,290 to 1.3K and keep 12.3K.
+ */
+export function countShort(n: number): string {
+	const lang = getLocale();
+	for (const step of [1e6, 1e3] as const)
+		if (n >= step) {
+			const x = Math.floor((n / step) * 10) / 10;
+			return `${x < 10 ? figure(x, 1, lang) : String(Math.floor(x))}${shortUnit(step, lang)}`;
+		}
+	return String(n);
+}
+
 /**
  * A size as every screen says it: "512 B", "1.5 MB", "1,5 MB", "16 GB",
  * "182 MB". The digits are `toFixed`'s (as `decimal()`), and a round number is

@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { pollWhileVisible, refreshUnlessLeaving } from '$lib/refresh';
 	import { sizeName } from '$lib/opds/formats';
+	import { tooBigFree, tooBigHeading } from '$lib/library/downloads';
 	import { m } from '$lib/paraglide/messages';
 	import type { PageData } from './$types';
 
@@ -42,12 +43,8 @@
 	<main>
 		{#if st?.state === 'too-big'}
 			<div class="label">{m.opds_dl_label_failed()}</div>
-			<h1>{m.opds_too_big_h({ size: data.size ?? '' })}</h1>
-			<p class="mono">
-				{st.free !== null
-					? m.opds_too_big_free({ free: sizeName(st.free) })
-					: m.opds_nothing_half()}
-			</p>
+			<h1>{tooBigHeading(data.disk, data.size ?? '')}</h1>
+			<p class="mono">{tooBigFree(data.disk, st.free)}</p>
 			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved -->
 			<a class="act" href={resolve('/settings') + '#servers'}>{m.opds_see_kept()}</a>
 		{:else if st?.state === 'failed' || st?.state === 'cancelled' || !st}

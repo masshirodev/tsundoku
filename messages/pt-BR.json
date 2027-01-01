@@ -2072,6 +2072,8 @@
 	"opds_too_big_h": "Grande demais para a cota deste navegador · {size}",
 	"opds_too_big_free": "CERCA DE {free} DA COTA ESTÁ LIVRE · NADA GUARDADO PELA METADE",
 	"opds_too_big_row": "GRANDE DEMAIS PARA A COTA DESTE NAVEGADOR",
+	"opds_too_big_disk_h": "Grande demais para o espaço livre no disco · {size}",
+	"opds_too_big_disk_free": "CERCA DE {free} LIVRES NO DISCO · NADA GUARDADO PELA METADE",
 	"opds_nothing_half": "NADA GUARDADO PELA METADE",
 	"opds_see_kept": "VER O QUE ESTÁ GUARDADO →",
 	"opds_downloaded_first": "BAIXADO PRIMEIRO, DEPOIS LIDO",
@@ -8534,6 +8536,16 @@
 	"series_film_on_stage": "EM CENA",
 	"series_film_work_order": "A ORDEM DA OBRA ESTÁ NA LINHA DELA, ACIMA",
 	"series_film_about": "SOBRE",
+	"series_tmdb_votes": [
+		{
+			"declarations": ["input count", "input n", "local countPlural = count: plural"],
+			"selectors": ["countPlural"],
+			"match": {
+				"countPlural=one": "{n} VOTO",
+				"countPlural=*": "{n} VOTOS"
+			}
+		}
+	],
 	"series_cover_first_volume": "VOL. 1",
 	"series_cover_first_book": "LIVRO 1",
 	"series_list_no_file": "SEM ARQUIVO",

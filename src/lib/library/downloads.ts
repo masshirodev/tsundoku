@@ -626,11 +626,41 @@ export function keptStatus(b: KeptBook, disk: boolean, short = false): string {
 		case 'failed':
 			return `${m.downloads_status_failed()} · ${tries(b.tries)}`;
 		case 'too-big':
-			if (short) return m.downloads_book_too_big_short();
-			return disk ? m.downloads_book_too_big_disk() : m.opds_too_big_row();
+			return tooBigRow(disk, short);
 		default:
 			return m.downloads_status_queued();
 	}
+}
+
+/*
+ * TOO BIG's words, said once for every screen that draws a book too big for
+ * the room downloads may use (doc/OPDS.md, "Kept offline"): its row here, on
+ * a server's series page and on /downloads, and the book's own page. That room
+ * is the disk's on a computer ([disk], the load's `hasDisk(edition())`) and
+ * the browser's share in a tab and on THIS PHONE, so each edition's words name
+ * the room it has.
+ */
+
+/** A row's TOO BIG: the room it names, or [short], a phone's, TOO BIG alone. */
+export function tooBigRow(disk: boolean, short = false): string {
+	if (short) return m.downloads_book_too_big_short();
+	return disk ? m.downloads_book_too_big_disk() : m.opds_too_big_row();
+}
+
+/** The book's page's heading, with its file's [size] as the load writes it. */
+export function tooBigHeading(disk: boolean, size: string): string {
+	return disk ? m.opds_too_big_disk_h({ size }) : m.opds_too_big_h({ size });
+}
+
+/**
+ * The line under it: about how much of that room is left (keep.ts' `free`,
+ * less the reserve, so ABOUT), or, when nothing says, only that nothing was
+ * kept half-way.
+ */
+export function tooBigFree(disk: boolean, free: number | null): string {
+	if (free === null) return m.opds_nothing_half();
+	const left = bytes(free, { zero: '0 B' });
+	return disk ? m.opds_too_big_disk_free({ free: left }) : m.opds_too_big_free({ free: left });
 }
 
 /** The QUEUE cell's count and the DOWNLOADS row's: what's waiting, then what failed. */

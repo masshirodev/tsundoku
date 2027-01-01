@@ -72,6 +72,21 @@ words and scale.
   `src/lib/library/tmdb.ts`). A show has it in the same place. A film has it in
   ABOUT's foot, where TMDB is named; a TV draws no ABOUT, so there a film's is
   on its identity.
+- **Both are in the reader's language** ([`I18N.md`](I18N.md), "Numbers"),
+  their numbers made where every number is. AniList's is a percent as
+  `percent` (`src/lib/library/labels.ts`) writes one, which reads `ANILIST 84%`
+  in Portuguese too. TMDB's score is `toFixed(1)`'s digits with the language's
+  separator (format.ts' `decimal`), so the tenth the order reads is the one
+  drawn in either language. Its votes are a short count (format.ts'
+  `countShort`: cut, never rounded, so 1,290 is 1.2K and 999,999 is 999K, and
+  2,000 is 2K) in the language's unit, and a word that agrees with the votes
+  themselves (`series_tmdb_votes`):
+  `TMDB 7,0 · 12 MIL VOTOS`, `TMDB 9,0 · 2,5 MI VOTOS`, `TMDB 10,0 · 1 VOTO`.
+  The server writes AniList's words into its answer in the request's
+  language, and keeps only the numbers. Both languages are held by
+  `tests/i18n-domain.spec.ts` ('the public score’s words on the series
+  screen, in both languages'), and the English, byte for byte, by
+  `tests/public-scores-db.spec.ts` ('the words').
 - **No score says nothing.** An entry nobody voted on (TMDB answers 0 of 0) has
   none, and nothing says one is missing. With no TMDB key there is none either,
   the one kept from when there was a key included. A link to an entry of

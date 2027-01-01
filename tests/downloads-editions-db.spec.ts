@@ -2333,6 +2333,66 @@ describe('a screen listening to the queue, with a server’s books kept offline'
 		}
 	});
 
+	it('tells a book’s page and a server’s series page whether TOO BIG names the disk: a computer’s, not a tab’s or THIS PHONE’s', async () => {
+		const { id, b31 } = await orchard();
+		const servers = await import('$lib/server/opds/servers');
+		const server = servers.listServers()[0];
+		const feed = `${calibre.url}/opds/x/series-s3`;
+		// A book the keep lane found too big: failed for good, at once. Put as the
+		// lane leaves it, never queued, so no lane takes it from the fake.
+		db.prepare(
+			`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at)
+			VALUES (?, ?, 1, 'failed', 1, 'too-big', '', ?)`
+		).run(b31, id, Date.now());
+		const bookPage = async () => {
+			const { load } = await import('../src/routes/read/[entry]/download/+page.server');
+			return (await (load as (e: unknown) => unknown)({
+				params: { entry: String(b31) },
+				cookies: cookiesFor(false)
+			})) as { disk: boolean; state: { state: string } | null };
+		};
+		const seriesPage = async (at = feed) => {
+			const { load } = await import('../src/routes/browse/server/[id]/series/+page.server');
+			return (await (load as (e: unknown) => unknown)({
+				params: { id: String(server.id) },
+				url: new URL(
+					`http://localhost/browse/server/${server.id}/series?${new URLSearchParams({ feed: at })}`
+				),
+				cookies: cookiesFor(false)
+			})) as {
+				disk: boolean;
+				series: {
+					books: { entry: { id: number } | null; keep: { state: string } | null }[];
+				} | null;
+				trouble: unknown;
+			};
+		};
+		try {
+			for (const [edition, disk] of [
+				['self', true],
+				['web', false],
+				['local', false]
+			] as const) {
+				on.edition = edition;
+				const book = await bookPage();
+				expect(book.state?.state, edition).toBe('too-big');
+				expect(book.disk, edition).toBe(disk);
+				const shown = await seriesPage();
+				expect(shown.disk, edition).toBe(disk);
+				expect(shown.series?.books.find((b) => b.entry?.id === b31)?.keep?.state, edition).toBe(
+					'too-big'
+				);
+				// A feed the server cannot give: the page says why, and still knows whose room.
+				const trouble = await seriesPage(`${calibre.url}/opds/x/series-none`);
+				expect(trouble.series, edition).toBeNull();
+				expect(trouble.trouble, edition).not.toBeNull();
+				expect(trouble.disk, edition).toBe(disk);
+			}
+		} finally {
+			(await keep()).forgetKeeps();
+		}
+	});
+
 	// With no engine set up there is no chapters' queue, and a server's books need
 	// none: /downloads is KEPT OFFLINE alone while the viewer sees one, and 404 once
 	// they see none. Only the self-hosted app can be there: the tab and THIS PHONE
