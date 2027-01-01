@@ -75,7 +75,10 @@ they come. Until 2026-11-26 the worker read every body whole first, so those
 pages waited for their slowest part with nothing on screen (c1121). A body cut
 off part-way by the server ends in an error, and so does one whose tab is
 lost part-way, rather than hanging; the timing log ("Measuring") keeps both a
-streamed answer's head and its end.
+streamed answer's head and its end. Nothing on the way waits for the page to
+read a piece, so a route that streams a kept file (an episode, a clip's copy)
+answers an open range a slice at a time ([`ANIME.md`](ANIME.md), "How a video
+travels").
 
 **Kept awake while it answers.** A browser ends a service worker that has had
 no event for a while, and the `fetch` event's `respondWith` counts only until
