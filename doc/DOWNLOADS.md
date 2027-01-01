@@ -245,10 +245,20 @@ no file.
 ## Turning it on
 
 **Downloading is off unless `ENGINE_URL` and `ENGINE_TOKEN` are set**
-([`SECRETS.md`](SECRETS.md)): without them no screen draws a DOWNLOAD row, a
-QUEUE cell, DOWNLOADS or BROWSE, and no worker starts. The e2e build depends on
-this: only `tests/downloads-flow.e2e.ts` and the browse specs turn it on, each
-against a fake engine.
+([`SECRETS.md`](SECRETS.md)): without them no worker starts and no screen draws
+BROWSE (`downloadsBackend`, `src/lib/server/engine/run.ts`). The e2e build
+depends on this: only `tests/downloads-flow.e2e.ts` and the browse specs turn it
+on, each against a fake engine.
+
+DOWNLOADS is drawn either way, under HISTORY in the sidebar (the layout's
+`queue` is the queue's counts, read from the database) and in MORE, and leads
+to `/downloads`. Without an engine that screen is KEPT OFFLINE alone while the
+viewer sees a server's book kept there (a book needs no engine: [`OPDS.md`](OPDS.md),
+"Kept offline"), with no PAUSE, band, FAILED or chapters' queue, since nothing
+here would download them; and 404 once they see none, a hidden series' books
+counted only with reveal on. CANCEL N on the last book they see goes back to
+the library (a 303 to `/`, with script or without), since the screen would be a
+404 by then.
 
 With the engine set up, the root layout starts the workers and FOLLOW's step
 once (`ensureEngineWorker`, `src/lib/server/engine/run.ts`): the manga worker,
@@ -777,7 +787,9 @@ DOWNLOADING NEEDS THE WORKSTATION` (in a tab, `DOWNLOADING NEEDS THE INTERNET`).
 
 `/downloads`, reached from a **QUEUE** cell in the library's top bar (QUEUE
 over its count, before SELECT, only while something is queued) and from
-**DOWNLOADS** in the desktop sidebar's foot (always there, under HISTORY).
+**DOWNLOADS** in the desktop sidebar's foot (always there, under HISTORY) and
+in MORE. With no engine set up it is a server's books kept offline alone, and
+404 while the viewer sees none ("Turning it on").
 
 - A progress band names what's downloading now and links the last hour's
   arrivals to the NEW shelf: what's finished is the NEW shelf's business, not
@@ -1103,7 +1115,12 @@ so the band follows a lane that starts or stops, or a tab's network that goes,
 when no count moves. States and sizes only, never a download's bytes,
 since the series screen listens to the same version. What a viewer is sent is
 worked out from what reveal lets them see, NO ROOM LEFT included. Without
-script, a screen is as of its last load.
+script, a screen is as of its last load. So is `/downloads` with no engine set
+up: the events answer 404 and the watcher starts nothing then
+(`src/routes/api/downloads/events/+server.ts`, `ensureWatcher`), so its KEPT
+OFFLINE is not live, as the engine-down screen's is not, and the page does not
+listen without a queue to hear (it would reconnect to a 404 for as long as it
+is open).
 
 ## Read progress is tsundoku's
 
