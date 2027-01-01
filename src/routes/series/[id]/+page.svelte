@@ -2458,9 +2458,12 @@
 	   keeps its height as room under its last row, and whatever ends a list (an
 	   extra's link, the last row) is pressed above it (doc/WAITING.md, "The
 	   stack covers nothing"). Below 1024px the column is in the page's flow and
-	   lengthens it; from 1024px it is the column's own scroll. Nothing while no
-	   band is up, not while selecting, whose room counts the stack already, and
-	   not on a TV (below). */
+	   lengthens it; from 1024px it is the column's own scroll, and the details
+	   column beside it keeps the same room at its own foot (below). Only from
+	   1024px: under it the details sit above the list in the page's flow, and
+	   the list's room already ends the page. Nothing while no band is up, not
+	   while selecting, whose room counts the stack already, and not on a TV
+	   (below). */
 	.series:not(.selecting) .list-col {
 		padding-bottom: var(--save-band-h, 0px);
 	}
@@ -2478,6 +2481,8 @@
 			width: 440px;
 			overflow-y: auto;
 			border-right: var(--hairline);
+			/* Not drawn while selecting, so no :not(.selecting) here. */
+			padding-bottom: var(--save-band-h, 0px);
 		}
 		.list-col {
 			flex: 1;

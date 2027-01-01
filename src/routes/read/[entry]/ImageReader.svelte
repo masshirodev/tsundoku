@@ -2165,6 +2165,9 @@
 		const undo = undoOf(b);
 		const band = bandFor(row, open.page, open.title);
 		menu = null;
+		// A newer choice makes the older one's band moot: no change of the
+		// outbox's says its item was taken back, so nothing else lets it go.
+		saves.clear(coverSaveKey(b));
 		applyLocal(b);
 		showBand({ ...band, undo });
 		const saved = await postCover(b);
@@ -2195,7 +2198,10 @@
 		const undo: CoverBody = was ? { entryId: band.undo.entryId, ...was } : band.undo;
 		applyLocal(undo);
 		const saved = await postCover(undo);
-		if (saved !== true)
+		// Pressed while the choice was out, whose band came up once it waited:
+		// this UNDO took that item back, and stored, nothing of the key waits.
+		if (saved === true) saves.clear(coverSaveKey(undo));
+		else
 			saves.fail(
 				coverBandOf(
 					undo,

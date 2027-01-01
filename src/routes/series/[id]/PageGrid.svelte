@@ -264,6 +264,9 @@
 		if (row.target !== 'book') b.series = row.isThis ? null : { entry: book.id, page: at.page };
 		const text = bandFor(row, at.page, only ? book.title || book.label : series.title);
 		menu = null;
+		// A newer choice makes the older one's band moot: no change of the
+		// outbox's says its item was taken back, so nothing else lets it go.
+		saves.clear(coverSaveKey(b));
 		const takeBack = applyLocal(b);
 		const { was, queued } = await post(b);
 		if (was) {
@@ -305,6 +308,9 @@
 		const u = band?.undo;
 		band = null;
 		if (!u) return;
+		// UNDO stays up while a newer choice of the same cover waits: this press
+		// takes that one back too, as a choice does.
+		saves.clear(coverSaveKey(u));
 		const takeBack = applyLocal(u);
 		const { was, queued } = await post(u);
 		if (was) {

@@ -837,6 +837,12 @@ for (const width of [360, 393, 412, 800, 480, 600, 1024, 1280, 1440]) {
 					const favBox = (await fav(tile).boundingBox())!;
 					const shown = await shownBadge(tile);
 					const face = (await tile.locator('.stk > .face .cover').boundingBox())!;
+					// One read, taken with the boxes: a web-first check would wait for
+					// the class itself, and the numbers could be the editable tile's.
+					expect(
+						await tile.evaluate((n) => n.classList.contains('dimmed')),
+						`${width} ${mode}, ${title}: dimmed only offline, with nothing cached`
+					).toBe(mode === 'offline');
 					console.log(
 						`${width} ${mode}: ${title} face ${face.width.toFixed(1)} container ${shown.container} ` +
 							`badge "${shown.text}" ${shown.box.width.toFixed(1)} FAV ${favBox.width.toFixed(1)} ` +
@@ -865,11 +871,13 @@ for (const width of [360, 393, 412, 800, 480, 600, 1024, 1280, 1440]) {
 			await context.setOffline(true);
 			try {
 				await expect(groupedTile(page, 'Frame Volumes').locator('.fav')).toHaveCount(1);
+				// The page knows it is offline once its banner says so, and only then draws the tile offline.
+				await expect(page.getByText('CACHED STILL OPENS')).toBeVisible();
 				await check('offline', (tile) => tile.locator('.fav .badge'));
 			} finally {
 				await context.setOffline(false);
 			}
-			// SELECT draws it inside the cover too.
+			// SELECT draws it inside the cover.
 			await page.getByRole('button', { name: 'SELECT', exact: true }).click();
 			await expect(groupedTile(page, 'Frame Volumes').locator('.check')).toBeVisible();
 			await check('select', (tile) => tile.locator('.stk > .face .badge.accent.top-right'));

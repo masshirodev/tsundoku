@@ -2,7 +2,7 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, Page, Route } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, hydrated, readerReady, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
@@ -1834,6 +1834,35 @@ function setHidden(id: number, v: number) {
 		db.close();
 	}
 }
+/**
+ * The seed's rating and FAV back on [id]: a red that sent a value would
+ * otherwise leave the series out of `plainSeries`' pool and move every later
+ * case's pick.
+ */
+function unrate(id: number) {
+	const db = new Database(dbPath, { timeout: 30_000 });
+	try {
+		db.prepare('UPDATE series SET rating = 0, favourite = 0 WHERE id = ?').run(id);
+	} finally {
+		db.close();
+	}
+}
+/** Each whole load of [page]'s main frame from now on, by the address it loaded. */
+function loadsOf(page: Page) {
+	const loads: string[] = [];
+	page.on('framenavigated', (f) => {
+		if (f === page.mainFrame()) loads.push(f.url());
+	});
+	return loads;
+}
+/**
+ * `waitingFields`, or the address the page was loaded whole as: read on the
+ * browser's own offline page, the outbox is a SecurityError that names nothing.
+ */
+const fieldsOrLoad = (page: Page): Promise<Record<string, unknown>> =>
+	page.url().startsWith('http')
+		? waitingFields(page)
+		: Promise.resolve({ 'loaded whole': page.url() });
 const aboutPanel = (page: Page) => page.getByRole('region', { name: 'About this series' });
 const saveBands = (page: Page) => page.locator('.stack .band');
 const savesWaiting = async (page: Page) =>
@@ -1970,6 +1999,132 @@ test('two tabs: made in one, sent by the other, and the first tab’s mark clear
 	await expect(panel.getByRole('button', { name: 'FAV ✓' })).not.toHaveClass(/unsaved/);
 	await expect(saveBands(page)).toHaveCount(0);
 	await other.close();
+});
+
+test('FAV tapped twice on the series screen with the device offline: one waiting item, the last, the screen never loaded whole, and that value is sent', async ({
+	page,
+	context
+}) => {
+	// The pool is what the cases above left unrated and unfaved (each one that
+	// stores a value takes its series out of it), so the first is one none of
+	// them holds a value on.
+	const id = plainSeries(0);
+	const panel = aboutPanel(page);
+	const fav = panel.getByRole('button', { name: 'FAV', exact: true });
+	const faved = panel.getByRole('button', { name: 'FAV ✓' });
+	try {
+		await page.goto(`/series/${id}`);
+		await expect(fav).toBeVisible();
+		await context.setOffline(true);
+		await expect.poll(() => onLine(page)).toBe(false);
+		const loads = loadsOf(page);
+		await fav.click();
+		await expect(faved).toHaveClass(/unsaved/);
+		// The first waits before the second tap: a person's pace, not a double click.
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [`save:fav:${id}`]: { on: '1' } });
+		await faved.click();
+		await expect(fav).toHaveClass(/unsaved/);
+		// One item per field: the newer tap took the older one's place.
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [`save:fav:${id}`]: { on: '0' } });
+		await expect(saveBands(page)).toHaveCount(1);
+		await expect(saveBands(page)).toContainText('WAITS ON THIS DEVICE');
+		// The first item's take-back is not a send: the screen was not read again, so not loaded whole.
+		expect(loads).toEqual([]);
+
+		const sent = postsTo(page, (u) => u.pathname === `/series/${id}` && u.search === '?/favourite');
+		await context.setOffline(false);
+		await expect.poll(() => sent.length, { timeout: RETRY_MS * 2 }).toBeGreaterThan(0);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+		// Multipart, as the outbox posts a form's fields: only the last value ever left.
+		expect(sent.map((body) => /name="on"\r\n\r\n(\d)/.exec(body)?.[1])).toEqual(
+			sent.map(() => '0')
+		);
+		expect(stored(id)).toEqual({ rating: 0, favourite: 0 });
+		await expect(fav).not.toHaveClass(/unsaved/);
+	} finally {
+		await context.setOffline(false);
+		if (!page.url().startsWith('http')) await page.goto(`/series/${id}`);
+		await expect
+			.poll(() => savesWaiting(page), { timeout: RETRY_MS * 2 })
+			.toEqual([])
+			.catch(() => undefined);
+		unrate(id);
+	}
+});
+
+test('two tabs: one reads the device while the other’s newer FAV is out, and does not take the take-back for a send', async ({
+	page,
+	context
+}) => {
+	// The second left in the pool: the case above puts its own back first.
+	const id = plainSeries(1);
+	const panel = aboutPanel(page);
+	const other = waitsForHydration(await context.newPage());
+	const otherPanel = aboutPanel(other);
+	const fav = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/favourite';
+	const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	let answer = () => {};
+	try {
+		// The first tab's FAV gets no answer, and waits on the device.
+		await page.goto(`/series/${id}`);
+		await expect(panel.getByRole('button', { name: 'FAV', exact: true })).toBeVisible();
+		await page.route(fav, (route) => route.abort());
+		await panel.getByRole('button', { name: 'FAV', exact: true }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({ [`save:fav:${id}`]: { on: '1' } });
+		await page.unroute(fav);
+		// The second tab opens now: it reads the device, and draws that FAV
+		// waiting. Its own pass at the open gets no answer for it either, or
+		// it would send it.
+		await other.route(fav, (route) => route.abort());
+		await other.goto(`/series/${id}`);
+		await expect(otherPanel.getByRole('button', { name: 'FAV ✓' })).toHaveClass(/unsaved/);
+
+		// The first tab's FAV again, its POST out and held: its take-back left the device.
+		const held = new Promise<void>((r) => (answer = r));
+		await page.route(fav, async (route) => {
+			await held;
+			await route.continue().catch(() => undefined);
+		});
+		// Neither tab's rating is answered, so no pass of either sends the second tab's.
+		await page.route(rate, (route) => route.abort());
+		await panel.getByRole('button', { name: 'FAV ✓' }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({});
+
+		// The second tab reads the device for a press of its own, with the
+		// workstation answering none of its reads: a read of the screen loads it whole.
+		const loads = loadsOf(other);
+		await other.route(rate, (route) => route.abort());
+		await other.route('**/__data.json*', (route) => route.abort());
+		await otherPanel.getByRole('button', { name: 'Rate 3 of 10' }).click();
+		await expect
+			.poll(() => fieldsOrLoad(other))
+			.toEqual({ [`save:rating:${id}`]: { rating: '3' } });
+		await other.waitForTimeout(1_000);
+		expect(loads).toEqual([]);
+
+		// The first tab's POST answered, well inside its time limit: stored, and nothing of it waits.
+		await other.unroute('**/__data.json*');
+		const answered = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && fav(new URL(r.url()))
+		);
+		answer();
+		await answered;
+		await expect(panel.getByRole('button', { name: 'FAV', exact: true })).toBeVisible();
+		expect(stored(id).favourite).toBe(0);
+		// The rating is sent by a pass, and neither tab has anything left waiting.
+		await page.unroute(rate);
+		await other.unroute(rate);
+		await expect.poll(() => stored(id).rating, { timeout: RETRY_MS * 2 }).toBe(3);
+		await expect.poll(() => waitingFields(page)).toEqual({});
+		await expect.poll(() => waitingFields(other)).toEqual({});
+	} finally {
+		answer();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await other.unrouteAll({ behavior: 'ignoreErrors' });
+		await other.close();
+		unrate(id);
+	}
 });
 
 // + SHELF to a shelf that exists, and HIDE, on the series screen: the same
@@ -4082,6 +4237,172 @@ const bookStored = (entry: number) =>
 		'SELECT rating, favourite FROM entries WHERE id = ?',
 		entry
 	)[0];
+
+test('the PAGES grid: a second BOOK COVER nobody answers replaces the first on the device, and the screen is never loaded whole', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	const book = lastEntryOf(id);
+	const coverOf = () =>
+		sql<{ cover_page: number | null }>('SELECT cover_page FROM entries WHERE id = ?', book)[0]
+			.cover_page;
+	const was = coverOf();
+	const key = `save:cover:book:${book}`;
+	const corner = (n: number) => page.locator(`[data-cell="${n}"] .is-cover`);
+	/** BOOK COVER on the grid's cell [n], held as a finger holds it. */
+	const choose = async (n: number) => {
+		const cell = page.locator(`[data-cell="${n}"]`);
+		await cell.scrollIntoViewIfNeeded();
+		const box = (await cell.boundingBox())!;
+		await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+		await stripMenu(page)
+			.getByRole('button', { name: /SET AS BOOK COVER/ })
+			.click();
+		await expect(stripMenu(page)).toHaveCount(0);
+	};
+	// The seed's one series of books sits in a hidden folder, and a hidden series leaves nothing.
+	setRootHidden(id, 0);
+	try {
+		await page.goto(`/series/${id}?book=${book}`);
+		await expect(page.locator('[data-cell="5"]')).toBeVisible();
+		// Nobody answers a cover. The device is online, so the menu's rows are live:
+		// with the device offline they are off, and nothing is chosen.
+		await page.route('**/api/covers', (route) => route.abort());
+		await choose(3);
+		await expect(saveBands(page)).toHaveCount(1);
+		await expect(saveBands(page)).toContainText('WAITS ON THIS DEVICE');
+		await expect.poll(() => savesWaiting(page)).toEqual([key]);
+		await expect(corner(3)).toHaveText('COVER');
+
+		// A second choice, with the workstation answering no read of the screen either.
+		const loads = loadsOf(page);
+		await page.route('**/__data.json*', (route) => route.abort());
+		await choose(4);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: 4 } });
+		await page.waitForTimeout(1_000);
+		// The first choice's take-back is not a send: nothing read the screen again.
+		expect(loads).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(1);
+		await expect(corner(4)).toHaveText('COVER');
+		await expect(corner(3)).toHaveCount(0);
+
+		// The workstation back, and a third choice stored: the waiting one's band goes with it.
+		await page.unroute('**/__data.json*');
+		await page.unroute('**/api/covers');
+		await choose(5);
+		await expect.poll(coverOf).toBe(5);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+		await expect(corner(5)).toHaveText('COVER');
+		// A fourth choice nobody answers waits, and the third's UNDO stays up beside it.
+		await page.route('**/api/covers', (route) => route.abort());
+		await choose(2);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: 2 } });
+		await expect(saveBands(page)).toHaveCount(1);
+		const undo = page.getByRole('button', { name: 'UNDO' });
+		await expect(undo).toBeVisible();
+		// UNDO, answered, puts back what the workstation had and takes the
+		// waiting choice back with it: its band goes at the press.
+		await page.unroute('**/api/covers');
+		await undo.click();
+		await expect.poll(coverOf).toBe(was);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		if (coverOf() !== was) {
+			const db = new Database(dbPath, { timeout: 30_000 });
+			try {
+				db.prepare('UPDATE entries SET cover_page = ? WHERE id = ?').run(was, book);
+			} finally {
+				db.close();
+			}
+		}
+		setRootHidden(id, 1);
+	}
+});
+
+test('the image reader: a second BOOK COVER nobody answers replaces the first on the device, and the reader is never loaded whole', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	const book = lastEntryOf(id);
+	const coverOf = () =>
+		sql<{ cover_page: number | null }>('SELECT cover_page FROM entries WHERE id = ?', book)[0]
+			.cover_page;
+	const was = coverOf();
+	const key = `save:cover:book:${book}`;
+	/** The page menu's row [name] on the page in the middle. */
+	const choose = async (name: RegExp) => {
+		const menu = await pageMenu(page);
+		await menu.getByRole('button', { name }).click();
+		await expect(menu).toHaveCount(0);
+	};
+	setRootHidden(id, 0);
+	try {
+		// Opened from the series screen by a tap, so the step back stays in the
+		// page: a whole load would start the app's saves over.
+		await page.goto(`/series/${id}?book=${book}`);
+		await page.locator('[data-cell="2"]').click();
+		await page.waitForURL(/\/read\//);
+		await readerReady(page);
+		await page.waitForLoadState('networkidle');
+		// Nobody answers a cover, with the device online: the menu's rows are live.
+		await page.route('**/api/covers', (route) => route.abort());
+		await choose(/SET AS BOOK COVER/);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: 2 } });
+
+		// A second choice of the same cover, with no read of the screen answered either.
+		const loads = loadsOf(page);
+		await page.route('**/__data.json*', (route) => route.abort());
+		await choose(/BACK TO AUTOMATIC/);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: null } });
+		await page.waitForTimeout(1_000);
+		expect(loads).toEqual([]);
+
+		// The workstation back, and a third choice stored: nothing waits, and
+		// the screen stepped back to draws no band for it.
+		await page.unroute('**/__data.json*');
+		await page.unroute('**/api/covers');
+		await choose(/SET AS BOOK COVER/);
+		await expect.poll(coverOf).toBe(2);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+
+		// A fourth choice, its POST held, and its UNDO pressed while it is out:
+		// the UNDO posts once the choice is answered. Nobody answers it, so it
+		// waits, its band raised after the press; the UNDO, stored, takes it back.
+		const held: Route[] = [];
+		await page.route('**/api/covers', (route) =>
+			held.length === 0 ? void held.push(route) : route.fallback()
+		);
+		await choose(/BACK TO AUTOMATIC/);
+		await expect.poll(() => held.length).toBe(1);
+		await page.locator('.cover-band').getByRole('button', { name: 'UNDO' }).click();
+		const undone = page.waitForResponse(
+			(r) => r.url().endsWith('/api/covers') && r.request().method() === 'POST'
+		);
+		await held[0].abort();
+		expect((await undone).ok()).toBe(true);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await page.waitForTimeout(1_000);
+		expect(coverOf()).toBe(2);
+		await page.goBack();
+		await expect(page).toHaveURL(new RegExp(`/series/${id}\\?book=${book}$`));
+		await expect(page.locator('[data-cell="2"] .is-cover')).toHaveText('COVER');
+		await expect(saveBands(page)).toHaveCount(0);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		if (coverOf() !== was) {
+			const db = new Database(dbPath, { timeout: 30_000 });
+			try {
+				db.prepare('UPDATE entries SET cover_page = ? WHERE id = ?').run(was, book);
+			} finally {
+				db.close();
+			}
+		}
+		setRootHidden(id, 1);
+	}
+});
 
 test('a book rated on its sheet with nobody answering, then in the reader, is one waiting item, its tile drawing it, and only the last is sent', async ({
 	page
