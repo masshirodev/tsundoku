@@ -139,6 +139,29 @@ test('a novel leads the review with Ranobe’s candidates', async ({ page }) => 
 	);
 });
 
+test('LINK, then UNDO at once: nothing is linked, and the volume leads again with both candidates', async ({
+	page
+}) => {
+	await page.goto('/links');
+	await expect(page.locator('.title')).toHaveText('The Beginning After the End, Vol. 2');
+	await page.locator('.cand').first().click();
+	await page.getByRole('button', { name: 'LINK A' }).click();
+	await expect(band(page)).toHaveText('LINKED · THE BEGINNING AFTER THE END');
+	// The siblings' question waits under the band; UNDO answers before it,
+	// posting the LINK's claim back, which a page that dropped it would have
+	// had refused.
+	await expect(page.locator('.sibq')).toHaveText('THE SAME WORK FOR THESE?');
+	await page.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.sibq')).toHaveCount(0);
+	await expect(page.locator('.title')).toHaveText('The Beginning After the End, Vol. 2');
+	await expect(page.locator('.cand')).toHaveCount(2);
+	// The server's, not only the page's: a reload finds it unlinked, as the
+	// case after this one expects.
+	await page.reload();
+	await expect(page.locator('.title')).toHaveText('The Beginning After the End, Vol. 2');
+	await expect(page.locator('.cand .why').first()).toHaveText('TITLE EQUAL WITHOUT “VOL. 2”');
+});
+
 test('LINK offers the siblings, nothing preselected, and LINK N MORE takes them', async ({
 	page
 }) => {
@@ -201,6 +224,48 @@ test('nothing found: NOT ON RANOBE, and UNDO', async ({ page }) => {
 	await expect(band(page)).toHaveText('NOT ON RANOBE · WON’T ASK AGAIN');
 	await page.getByRole('button', { name: 'UNDO' }).click();
 	await expect(page.locator('.title')).toHaveText('Lord of the Mysteries: 1-1429');
+});
+
+test('nothing found: SEARCH AGAIN, Ranobe out of reach, waits for its pass; UNDO takes it back', async ({
+	page
+}) => {
+	// A SKIP is kept (the volumes come up later), so the case before may
+	// have left the novel leading: SKIP only until it does.
+	const toNovel = async () => {
+		const title = page.locator('.title');
+		await expect(title).toBeVisible();
+		for (let i = 0; i < 5; i++) {
+			const t = (await title.textContent()) ?? '';
+			if (t === 'Lord of the Mysteries: 1-1429') break;
+			await page.getByRole('button', { name: 'SKIP' }).click();
+			await expect(title).not.toHaveText(t);
+		}
+		await expect(title).toHaveText('Lord of the Mysteries: 1-1429');
+	};
+	await page.goto('/links');
+	await toNovel();
+	await page.locator('.actions button', { hasText: 'SEARCH AGAIN' }).click();
+	await page.getByLabel('Title to search on Ranobe').fill('Lord of the Mysteries');
+	await page.getByRole('button', { name: 'SEARCH', exact: true }).click();
+	// Ranobe is off for this preview, so the search waits for its pass, as
+	// AniList's does with AniList off, and the novel leaves the review.
+	const done = page.locator('.band', { has: page.getByRole('button', { name: 'UNDO' }) });
+	await expect(done.locator('.line').first()).toHaveText('QUEUED · “Lord of the Mysteries”');
+	await expect(done.locator('.line').nth(1)).toHaveText(
+		'RANOBE UNREACHABLE · SEARCHED IN THE NEXT PASS'
+	);
+	await expect(page.locator('.title')).not.toHaveText('Lord of the Mysteries: 1-1429');
+	// UNDO posts the queued search's claim back and puts the novel back as it was.
+	await done.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.title')).toHaveText('Lord of the Mysteries: 1-1429');
+	await expect(page.locator('.actions button')).toHaveText([
+		'NOT ON RANOBE',
+		'SEARCH AGAIN',
+		'PASTE A LINK'
+	]);
+	// The server's, not only the page's: the novel is in the queue again.
+	await page.reload();
+	await toNovel();
 });
 
 test('a pasted link reads the id only, and says when Ranobe doesn’t answer', async ({ page }) => {

@@ -1039,4 +1039,41 @@ describe('UNDO takes back only its own switch: switched, linked or decided since
 		).toBe('none');
 		expect(where(a.id).kind).toBe('show');
 	});
+
+	/**
+	 * The series screen's own UNDO post, as series-db calls its actions: the
+	 * band posts its switch's moment (`at`), and the action hands it on. A
+	 * stale one, or none (`Number(null)` is 0, a moment no switch has), is
+	 * refused with the kind as it is; not a number is refused by the action
+	 * itself. Its own moment takes the switch back.
+	 */
+	it('through the series screen’s ?/undoKindSwitch: a stale `at`, none, or not a number is refused, and its own takes it back', async () => {
+		type Act = (e: unknown) => Promise<unknown>;
+		const screen = await import('../src/routes/series/[id]/+page.server');
+		const post = (id: number, at: string | null) => {
+			const body = new FormData();
+			if (at !== null) body.set('at', at);
+			return (screen.actions.undoKindSwitch as unknown as Act)({
+				request: new Request(`http://localhost/series/${id}?/undoKindSwitch`, {
+					method: 'POST',
+					body
+				}),
+				params: { id: String(id) },
+				url: new URL(`http://localhost/series/${id}`),
+				cookies: { get: () => undefined }
+			});
+		};
+		const a = await series('anime', 'Posted Back', [1]);
+		await go(a.id, 'show');
+		const moved = where(a.id);
+		for (const wrong of ['501', null, 'x']) {
+			expect(await post(a.id, wrong), String(wrong)).toMatchObject({
+				status: 409,
+				data: { message: RELINKED }
+			});
+			expect(where(a.id)).toEqual(moved);
+		}
+		expect(await post(a.id, '500')).toEqual({ kindUndone: true });
+		expect(where(a.id).kind).toBe('anime');
+	});
 });

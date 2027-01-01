@@ -133,6 +133,42 @@ test.afterAll(async () => {
 	if (work) rmSync(work, { recursive: true, force: true });
 });
 
+test('NONE OF THESE from the queue, then UNDO: the film is back in the queue with its two candidates', async ({
+	page
+}) => {
+	// From the queue, not FIND: a decision from FIND goes back to the series
+	// screen, which draws no UNDO band. The seed's own series may lead: SKIP
+	// to the film.
+	const toFilm = async () => {
+		const title = page.locator('.title');
+		await expect(title).toBeVisible();
+		for (let i = 0; i < 20; i++) {
+			const t = (await title.textContent()) ?? '';
+			if (t.startsWith('Nosferatu')) break;
+			await page.getByRole('button', { name: 'SKIP' }).click();
+			await expect(title).not.toHaveText(t);
+		}
+		await expect(title).toHaveText(/^Nosferatu/);
+		await expect(page.locator('.cand')).toHaveCount(2);
+	};
+	await page.goto(`${BASE}/links`);
+	await toFilm();
+	await page.getByRole('button', { name: 'NONE OF THESE' }).click();
+	const done = page.locator('.band', { has: page.getByRole('button', { name: 'UNDO' }) });
+	await expect(done.locator('.line').first()).toHaveText('NONE OF THESE · WON’T ASK AGAIN');
+	await expect(page.locator('.title')).not.toHaveText(/^Nosferatu/);
+	// UNDO posts the decision's claim back, which a page that dropped it
+	// would have had refused, and puts the film back where it was.
+	await done.getByRole('button', { name: 'UNDO' }).click();
+	await expect(page.locator('.title')).toHaveText(/^Nosferatu/);
+	await expect(page.locator('.cand')).toHaveCount(2);
+	// The server's, not only the page's: the film is in the queue again, and
+	// the case after this one finds its two candidates from FIND.
+	await page.reload();
+	await toFilm();
+	await expect(page.getByText('SEARCHED TMDB FOR “Nosferatu”')).toBeVisible();
+});
+
 test('a film’s LISTS line, FIND, LINK, and the line names the entry', async ({ page }) => {
 	await page.goto(`${BASE}/series/${filmId}`);
 	const line = page.locator('[data-line="tmdb"]').first();
