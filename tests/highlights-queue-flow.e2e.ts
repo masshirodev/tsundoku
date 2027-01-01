@@ -2053,6 +2053,80 @@ test('FAV tapped twice on the series screen with the device offline: one waiting
 	}
 });
 
+test('two tabs: one reads the device while the other’s newer FAV is out, and does not take the take-back for a send', async ({
+	page,
+	context
+}) => {
+	// The second left in the pool: the case above puts its own back first.
+	const id = plainSeries(1);
+	const panel = aboutPanel(page);
+	const other = waitsForHydration(await context.newPage());
+	const otherPanel = aboutPanel(other);
+	const fav = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/favourite';
+	const rate = (u: URL) => u.pathname === `/series/${id}` && u.search === '?/rate';
+	let answer = () => {};
+	try {
+		// The first tab's FAV gets no answer, and waits on the device.
+		await page.goto(`/series/${id}`);
+		await expect(panel.getByRole('button', { name: 'FAV', exact: true })).toBeVisible();
+		await page.route(fav, (route) => route.abort());
+		await panel.getByRole('button', { name: 'FAV', exact: true }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({ [`save:fav:${id}`]: { on: '1' } });
+		await page.unroute(fav);
+		// The second tab opens now: it reads the device, and draws that FAV
+		// waiting. Its own pass at the open gets no answer for it either, or
+		// it would send it.
+		await other.route(fav, (route) => route.abort());
+		await other.goto(`/series/${id}`);
+		await expect(otherPanel.getByRole('button', { name: 'FAV ✓' })).toHaveClass(/unsaved/);
+
+		// The first tab's FAV again, its POST out and held: its take-back left the device.
+		const held = new Promise<void>((r) => (answer = r));
+		await page.route(fav, async (route) => {
+			await held;
+			await route.continue().catch(() => undefined);
+		});
+		// Neither tab's rating is answered, so no pass of either sends the second tab's.
+		await page.route(rate, (route) => route.abort());
+		await panel.getByRole('button', { name: 'FAV ✓' }).click();
+		await expect.poll(() => waitingFields(page)).toEqual({});
+
+		// The second tab reads the device for a press of its own, with the
+		// workstation answering none of its reads: a read of the screen loads it whole.
+		const loads = loadsOf(other);
+		await other.route(rate, (route) => route.abort());
+		await other.route('**/__data.json*', (route) => route.abort());
+		await otherPanel.getByRole('button', { name: 'Rate 3 of 10' }).click();
+		await expect
+			.poll(() => fieldsOrLoad(other))
+			.toEqual({ [`save:rating:${id}`]: { rating: '3' } });
+		await other.waitForTimeout(1_000);
+		expect(loads).toEqual([]);
+
+		// The first tab's POST answered, well inside its time limit: stored, and nothing of it waits.
+		await other.unroute('**/__data.json*');
+		const answered = page.waitForResponse(
+			(r) => r.request().method() === 'POST' && fav(new URL(r.url()))
+		);
+		answer();
+		await answered;
+		await expect(panel.getByRole('button', { name: 'FAV', exact: true })).toBeVisible();
+		expect(stored(id).favourite).toBe(0);
+		// The rating is sent by a pass, and neither tab has anything left waiting.
+		await page.unroute(rate);
+		await other.unroute(rate);
+		await expect.poll(() => stored(id).rating, { timeout: RETRY_MS * 2 }).toBe(3);
+		await expect.poll(() => waitingFields(page)).toEqual({});
+		await expect.poll(() => waitingFields(other)).toEqual({});
+	} finally {
+		answer();
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		await other.unrouteAll({ behavior: 'ignoreErrors' });
+		await other.close();
+		unrate(id);
+	}
+});
+
 // + SHELF to a shelf that exists, and HIDE, on the series screen: the same
 // outbox. A shelf here is the test's own, made on the workstation's file.
 

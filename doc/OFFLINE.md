@@ -585,9 +585,19 @@ The outbox is the device's, so a write made in one tab is often sent by
 another. A pass tells the other tabs of the app over a `BroadcastChannel`
 named as the database: each sent or refused item by its key (and a
 highlight's entry), with what the other tabs may draw of the workstation's
-answer. A browser with no `BroadcastChannel` re-reads what waits at each of
-its own passes instead, which its timer runs every 15 seconds while its write
-waits.
+answer. Only a pass's sends and refusals cross: a newer press's take-back,
+PUT BACK, a new item and a read of what waits tell no tab anything. So a tab
+reads a waiting save as gone only when a pass names its key, its own or
+another tab's (`#changed` in `saves.svelte.ts`), never because a read finds
+it missing: another tab's take-back, made while its newer POST is out,
+empties the key for a moment, and a read this tab makes then for a reason of
+its own (a press, its open) would otherwise take it for a send and read the
+screen again, loading it whole when the workstation answers no read. A
+browser with no `BroadcastChannel` re-reads what waits at each of its own
+passes instead, which its timer runs every 15 seconds while its write waits;
+it cannot tell which keys another tab sent, so at its pass's end any key
+that left is read as gone, as before, and the race above stays on such a
+browser.
 
 ### The doorstep
 
@@ -1370,7 +1380,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   2, then sent.
   Saves made offline: a rating and FAV sent on reconnection, by the next open
   after the app was closed, drawn again after a reload with PUT BACK and
-  RETRY, refused and told once, and sent by a second tab; FAV tapped twice on
+  RETRY, refused and told once, and sent by a second tab; a second tab
+  reading the device for a rating of its own while the first tab's newer
+  FAV is out, not loaded whole; FAV tapped twice on
   the series screen with the device offline, one waiting item, the last, the
   screen never loaded whole, and only that value sent; the PAGES grid's and
   the image reader's second BOOK COVER nobody answers replacing the first on
