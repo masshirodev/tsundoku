@@ -6,8 +6,9 @@
  * series is the same 404 as a missing one, before anything is answered or
  * started; with reveal on each works. The download page asks the guard and
  * one row, never the whole series page, since its load reruns every half
- * second while a book downloads (`seriesPage` is watched for that). Against
- * the fake OPDS server, as tests/opds-library-db.spec.ts does.
+ * second while a book downloads (`seriesPage` is watched for that, and the
+ * statements one load prepares are counted). Against the fake OPDS server, as
+ * tests/opds-library-db.spec.ts does.
  *
  * Then the route guards (src/lib/server/seen.ts) through the routes' own
  * handlers, one per kind of id: the server's series page (its CANCEL and READ
@@ -213,6 +214,19 @@ describe('the download page of a book sent whole', () => {
 		asked.mockClear();
 		expect((await load(b, false)).value).toMatchObject({ entry: b, seriesId: id });
 		expect((await pageAction('again', b, false)).value).toEqual({ again: true });
+		// The statements one poll prepares while the book downloads. The load is
+		// synchronous, so the keep lane running beside it prepares nothing in
+		// between. It prepares 7: the guard, the book's server record and the
+		// servers (each twice, once more in `keepState`), the one row and the
+		// queue's state. The series page asked as well made 19, and a direct
+		// `seriesDetail` read 11; a first load and a rerun prepare the same.
+		const spy = vi.spyOn(getDb(), 'prepare');
+		try {
+			(download.load as unknown as Fn)({ params: { entry: String(b) }, cookies: cookies(false) });
+			expect(spy.mock.calls.length).toBeLessThanOrEqual(10);
+		} finally {
+			spy.mockRestore();
+		}
 		expect((await pageAction('cancel', b, false)).value).toEqual({ cancelled: true });
 		const s = await until(
 			() => keep.keepState(b),
