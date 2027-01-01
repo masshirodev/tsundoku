@@ -473,9 +473,10 @@ describe('a chapter in a tab', () => {
 	 * three has come: the page that never comes, while a case marks the engine
 	 * down between them. With `first: 'answer'` the first ask is held only
 	 * until `answer` (a page of the try that comes), and `release` answers it
-	 * too, so a cleanup leaves no ask hanging.
+	 * too, so a cleanup leaves no ask hanging. With `first: 'reset'` the first
+	 * ask's connection is reset before any header: a page refused at the port.
 	 */
-	function holdPages({ first }: { first?: 'answer' } = {}) {
+	function holdPages({ first }: { first?: 'answer' | 'reset' } = {}) {
 		let answer!: () => void;
 		const answered = new Promise<void>((ok) => (answer = ok));
 		let letGo!: () => void;
@@ -490,6 +491,7 @@ describe('a chapter in a tab', () => {
 		reply = async (p) => {
 			const i = n++;
 			seen[i]?.();
+			if (i === 0 && first === 'reset') return { reset: true };
 			await (i === 0 && first === 'answer' ? answered : released);
 			return { body: page(p) };
 		};
@@ -642,6 +644,38 @@ describe('a chapter in a tab', () => {
 			expect(queue.queueRows()[0]).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
 		} finally {
 			letList();
+			release();
+			await clearMark();
+		}
+	}, 20_000);
+
+	it('a page refused at the engine’s port marks the engine down: a second attempt that never comes is a wait, no try', async () => {
+		pages = 1;
+		const { release } = holdPages({ first: 'reset' });
+		try {
+			queue.enqueue([idOf(1)]);
+			const before = client.engineDownMark();
+			// Nothing is done mid-pass, and ENGINE_URL never moves: the stand-in's
+			// reset is the only refusal.
+			expect(await worker.runOnce({ ...tab, pageWaitMs: PAGE_WAIT })).toBe(0);
+			// The reset ask and the held one: the page was not asked again unbidden.
+			expect(marks).toHaveLength(2);
+			const [r] = queue.queueRows();
+			expect(r).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+			expect(r.nextAt).toBeGreaterThan(tab.now());
+			expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
+			// The client's own mark, as a refused call sets it, and what it shows.
+			expect(client.engineDownMark()).toBe(before + 1);
+			expect(client.engineDownSince()).not.toBeNull();
+			const { notAnsweringSince, seriesDownloads } = await import('$lib/server/downloads');
+			expect(notAnsweringSince()).not.toBeNull();
+			expect(await seriesDownloads(seriesId, [{ id: idOf(1), available: false }])).toMatchObject({
+				kind: 'down'
+			});
+			// The next call that answers clears it.
+			await clearMark();
+			expect(notAnsweringSince()).toBeNull();
+		} finally {
 			release();
 			await clearMark();
 		}
