@@ -452,7 +452,14 @@ function run(
 ): Promise<string> {
 	return new Promise((ok, no) => {
 		if (signal.aborted) return no(new ExportError('gone'));
-		const p = spawn(FFMPEG(), args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+		let p: ChildProcess;
+		try {
+			p = spawn(FFMPEG(), args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+		} catch {
+			// An empty or malformed name (FFMPEG set but empty) throws here instead of
+			// emitting 'error', as listed() in encoders.ts finds: it is as missing.
+			return no(new ExportError('encoder'));
+		}
 		slot.child = p;
 		let out = '';
 		let err = '';
