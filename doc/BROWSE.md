@@ -879,8 +879,14 @@ the next one moves up under the pointer as it goes.
 applied to the whole press, and live from the run's start: a chip chosen while
 it runs reaches every series added after it, as well as those already added
 (`POST /api/browse/press/shelve`, `shelvePress`, the SHELVES sheet's own
-write). The last chip chosen on this device is first, as on the ADD band.
-Like that band, it keeps a shelf it made one only hidden series are on: a
+write). It shelves only the press's own series, asked as UNDO asks them: its
+id and key still the ones the press added (`addedHere`), and, with nothing of
+it downloaded or read, its ADD still the press's (`addUndoStanding`, the claim
+below). A series taken out and ADDed again since, in another tab, is another
+ADD's and is skipped, as UNDO counts it gone; one a chapter landed in since is
+still the press's and is shelved, as UNDO counts it staying. `shelved` counts
+the series written, and the band draws nothing for a skipped one. The last
+chip chosen on this device is first, as on the ADD band. Like that band, it keeps a shelf it made one only hidden series are on: a
 press from a source that adds hidden, with reveal off, can leave a shelf with
 only its hidden series on it, which the library then names nowhere, and the
 layout read again as the run ends would drop its chip. So the band draws the
@@ -922,7 +928,13 @@ is downloaded or read, and asks the claim only when nothing is: a series a
 chapter landed in since is counted as staying, never as gone. Before it
 is pressed the band says what it would leave (`UNDO 12`, `2 HAVE A CHAPTER
 DOWNLOADED NOW · UNDO LEAVES THOSE 2`; asked when the run ends and every ten
-seconds while the band is up, `touchedOf`), and after it what it took and what
+seconds while the band is up, `touchedOf`). `touchedOf` asks no claim: it
+lists only series something of which is downloaded or read, and for those a
+landing and an ADD since look the same, since both move the claim. UNDO counts
+such a series as staying too, so the band before UNDO and UNDO's answer agree;
+a series ADDed again **and** read or downloaded since is still counted (and
+shelved) as the press's, which only a claim a landing does not move could
+tell apart. After it, the band says what it took and what
 stayed (`UNDONE · 12 TAKEN OUT, WITH THEIR 120 QUEUED CHAPTERS`, `2 STAY:
 SOMETHING OF THEM IS DOWNLOADED OR READ · THE LIBRARY'S DELETE TAKES THEM
 OUT`).
@@ -1569,8 +1581,10 @@ the same id and key back. So the band carries the ADD's claim (`claim`, read by
 `addedLanding` right after the add: the series' `added_at` and the ADD's own
 `arrived_at`, `addClaimOf`, [`UNDO.md`](UNDO.md)), its UNDO posts it, and a
 series whose claim is not that one, or a band with none (a URL built by hand),
-is refused with `LINKED OR DECIDED AGAIN SINCE`, drawn as "NO UNDO: …", and the
-series stays. A chapter landing moves the claim too (the attach writes the
+is refused with `LINKED OR DECIDED AGAIN SINCE`, and the series stays. The band
+asks the same before UNDO is pressed (`relinked`, with the server's words in
+`relinkedWords`), so such a band draws "NO UNDO: LINKED OR DECIDED AGAIN SINCE"
+from the start and offers no UNDO the server would refuse. A chapter landing moves the claim too (the attach writes the
 series' `arrived_at`), so UNDO asks the touched refusal below first, and the
 claim only of a series nothing of which is downloaded or read: one a chapter
 landed in since is refused as downloaded, never as ADDed again since. The
@@ -1609,7 +1623,15 @@ A chip posts to the page's own `?/shelve` (the source page's and BROWSE's,
 sheet's own `setInCollection`, and only for the band's own series
 (`bandSeries`: its id and its preview's key, as UNDO asks), so a chip tapped
 after UNDO, or on a stale band, shelves nothing and says `NOT SHELVED: THE
-SERIES IS NOT IN THE LIBRARY NOW`. A relative `?/newShelf` drops the page's
+SERIES IS NOT IN THE LIBRARY NOW`. The chip posts the band's claim too (a
+`claim` field), and the series must still be that ADD's as UNDO asks it
+(`addUndoStanding`): one taken out and ADDed again since in another tab, with
+nothing of it downloaded or read, is refused with `NOT SHELVED: LINKED OR
+DECIDED AGAIN SINCE` and not shelved. A post with no claim at all (a page from
+before the field) names no ADD and is refused the same way. A chapter landing
+moves the claim, so a series a chapter landed in since is still the band's and
+is shelved. + NEW SHELF asks the same of the band's address (its `claim`)
+before the shelf is made, so a refused post leaves no empty shelf behind. A relative `?/newShelf` drops the page's
 query, so `NewShelfSheet` posts the band's address back as `band` beside the
 `name`, and `newShelfAdded` reads it first. It falls back to the post's
 `Referer` for a page from before that field. It acts only when the address is
@@ -1690,9 +1712,9 @@ own, `refused=relinked`, read as `LINKED OR DECIDED AGAIN SINCE`; it stands
 while the band's claim still names no ADD of its series (the band's own
 `relinked`, the same compare UNDO refuses on, asked only while nothing of it
 is downloaded or read). Touched wins: a series downloaded or read stands as
-`409`'s words, whichever code the URL carries. The touched refusal is drawn
-before UNDO is pressed, the claim's once it was: a band whose series was ADDed
-again in another tab offers UNDO until it is refused. Either way the refusal
+`409`'s words, whichever code the URL carries. Both refusals are drawn before
+UNDO is pressed, touched first: a band whose series was ADDed again in another
+tab draws NO UNDO with the claim's words as it loads. Either way the refusal
 shows its words without script as well. There is no 503: `undoAdd` is a local `DELETE`
 and never asks the engine, so an engine that is down refuses no UNDO, and a
 typed `refused=503` says nothing and hides nothing. The landing carries the

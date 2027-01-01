@@ -198,6 +198,17 @@ test('ADDED HIDDEN: + ADD TO LIBRARY from it adds the series hidden, and says so
 	// The band is its URL: a reload says the same.
 	await page.reload();
 	await expect(band.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	// A band whose claim names no ADD of the series now (an older ADD's, as
+	// another tab's UNDO and ADD leave it) says UNDO's refusal before it is
+	// pressed, and offers no UNDO; its own claim offers UNDO again.
+	const stale = new URL(bandUrl);
+	stale.searchParams.set('claim', '1.1');
+	await page.goto(stale.href);
+	await expect(band).toContainText('NO UNDO: LINKED OR DECIDED AGAIN SINCE');
+	await expect(band.getByRole('button', { name: 'UNDO' })).toHaveCount(0);
+	await page.goto(bandUrl);
+	await expect(band.getByRole('button', { name: 'UNDO' })).toBeVisible();
+	await expect(band).not.toContainText('NO UNDO');
 	// Inside reveal the source is here, so the band names it and has no tail to
 	// point at something hidden from this viewer.
 	await reveal(context, true);

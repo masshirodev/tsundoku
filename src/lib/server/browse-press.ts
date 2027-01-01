@@ -10,7 +10,7 @@ import {
 	undoAdd
 } from './downloads.ts';
 import { isAdding } from './engine/adding.ts';
-import { AddError, addClaimOf } from './engine/backend.ts';
+import { AddError, addClaimOf, addUndoStanding } from './engine/backend.ts';
 import { browseSource } from './engine/browse.ts';
 import { EngineError } from './engine/client.ts';
 import { addWatchingHidden, addedHere, sourceFlags } from './engine/source-flags.ts';
@@ -152,6 +152,10 @@ async function stillOurs(items: readonly PressSeries[]) {
 /**
  * Which of a press's series have something downloaded or read now: UNDO
  * leaves those (Results E, before), so the band says so before it is pressed.
+ * It asks no claim: it lists only touched series, and a landing moves the
+ * claim just as an ADD since does, so for a touched series the two look the
+ * same. `undoPress` counts such a series as staying too, so the band before
+ * UNDO and UNDO's answer agree.
  */
 export async function touchedOf(items: readonly PressSeries[]): Promise<number[]> {
 	return (await stillOurs(items)).out.filter((s) => s.touched).map((s) => s.series);
@@ -202,7 +206,12 @@ export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnsw
 /**
  * PUT ON A SHELF for a press (the ADD band's chips, for many): one
  * chip's tap, on or off, for every series of the press still its own. The
- * SHELVES sheet's own write.
+ * SHELVES sheet's own write. Its own means its id and key (`stillOurs`), and
+ * its ADD as UNDO asks it (`addUndoStanding`): a series taken out and ADDed
+ * again since, with nothing downloaded or read, is another ADD's, and skipped,
+ * as UNDO counts it gone. One a chapter landed in is still the press's (the
+ * landing moved the claim), as UNDO counts it staying. `shelved` counts the
+ * series written.
  */
 export async function shelvePress(
 	items: readonly PressSeries[],
@@ -212,12 +221,14 @@ export async function shelvePress(
 	if (!Number.isInteger(collection) || !collectionExists(collection))
 		return { status: 400, message: 'no such shelf' };
 	const { out } = await stillOurs(items);
+	// No await between the claim's read and the write, so nothing lands between.
+	const ours = out.filter((s) => addUndoStanding(s.series, s.claim ?? null) !== 'relinked');
 	setInCollection(
-		out.map((s) => s.series),
+		ours.map((s) => s.series),
 		collection,
 		on
 	);
-	return { shelved: out.length };
+	return { shelved: ours.length };
 }
 
 /** A press's series from a request's body, at most `PRESS_MAX`, junk dropped. */
