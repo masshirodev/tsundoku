@@ -587,12 +587,16 @@ named as the database: each sent or refused item by its key (and a
 highlight's entry), with what the other tabs may draw of the workstation's
 answer. Only a pass's sends and refusals cross: a newer press's take-back,
 PUT BACK, a new item and a read of what waits tell no tab anything. So a tab
-reads a waiting save as gone only when a pass names its key, its own or
-another tab's (`#changed` in `saves.svelte.ts`), never because a read finds
-it missing: another tab's take-back, made while its newer POST is out,
-empties the key for a moment, and a read this tab makes then for a reason of
-its own (a press, its open) would otherwise take it for a send and read the
-screen again, loading it whole when the workstation answers no read. A
+reads the screen again, and lets its own waiting bands go, only when a pass
+names the key, its own or another tab's (`#changed` in `saves.svelte.ts`),
+or, for a band, when a newer press of the field is made in this tab; never
+because a read finds the key missing. The dashed mark and a band rebuilt
+from what waits follow every read, since they are what waits ("Saves on
+it", "The screen"). Another tab's take-back, made while its newer POST is
+out, empties the key for a moment, and a read this tab makes then for a
+reason of its own (a press, its open) would otherwise take it for a send
+and read the screen again, loading it whole when the workstation answers no
+read. A
 browser with no `BroadcastChannel` re-reads what waits at each of its own
 passes instead, which its timer runs every 15 seconds while its write waits;
 it cannot tell which keys another tab sent, so at its pass's end any key
@@ -882,15 +886,27 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   the device (`saves.waiting`), so after a reload, and in every tab, the mark
   comes back and the band is rebuilt from the item: its words come from the
   key and the fields (`RATING 7 NOT SAVED`, `ON A SHELF · NOT SAVED`), never a
-  title. When a pass names the item as sent or refused, in this tab or
-  another, the screen is read again and the mark and the band go; a pass
-  naming a key this tab never drew reads the screen again too, since what
-  another tab sent may be drawn here. A take-back, PUT BACK or a new item
-  names nothing, so it never reads the screen or takes a band down: a door
-  whose newer press takes back its own older item lets that band go itself
-  (BOOK COVER and its UNDO, on the PAGES grid and in the image reader, at the
-  press, or, for the reader's UNDO pressed while the choice was still out,
-  once it is stored). The series screen's rating label
+  title. Two things follow any read of what waits, named or not: the dashed
+  mark, and a band rebuilt from an item with no band of this tab's (another
+  tab's, or one from before a reload); they go once a read finds the key
+  missing. Two wait for a pass to name the key as sent or refused, in this
+  tab or another: the screen read again, and this tab's own waiting bands,
+  which go after it, their control letting go of the value it held (the
+  band's `done`). A pass naming a key this tab never drew reads the screen
+  again too, since what another tab sent may be drawn here. A take-back, PUT
+  BACK or a new item names nothing, so it never reads the screen. So a newer
+  press of a field, from any door, lets go of this tab's waiting band for it
+  itself, at the press (`saves.replacing`, which every save's way passes):
+  the band goes and its control stops drawing the older value at once,
+  whether the press is that control's own or another door's (the library
+  sheet's over the tile, the book sheet's over the reader, the bulk bar's).
+  If the newer press waits in its turn, its band is the one rebuilt from the
+  newer item. A NOT SAVED band, answered with a failure, is not let go at
+  another door's press (its own RETRY takes the same way and cannot be told
+  from a newer one); its control's own press lets it go, as BOOK COVER and
+  its UNDO do on the PAGES grid and in the image reader (the reader's UNDO,
+  pressed while the choice was still out, once it is stored). The series
+  screen's rating label
   reads **WAITING TO SEND** in place of NOT SAVED while its item waits, with
   its blocks still drawn inside the dashed outline: a waiting value is a
   value, as the dashed shelf chips draw theirs. The readers' READING sheet
@@ -1326,8 +1342,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   the first press's change landing after the second press took the key
   back; a waiting band going only when a pass names its key, and a named key
   going though a read saw it leave first; a pass's end with no
-  BroadcastChannel naming nothing, in this tab only; and an older read
-  landing after a newer one drawing nothing. A press over several
+  BroadcastChannel naming nothing, in this tab only; an older read
+  landing after a newer one drawing nothing; another door's press of the
+  field (`formSave`, `formSaveOrUndo` undoing, `formSaves`, `saveActions`)
+  letting go of this tab's waiting band and its control's value at the
+  press, with nothing left once stored and no reload; and such a press that
+  waits in its turn drawing the band rebuilt from the newer item, gone with
+  one reload when a pass names it. A press over several
   waiting whole or not at all (one that may not wait, or a store that fails
   half way, takes back the ones put); the key builders; the waiting values
   each screen draws (`shelvesShown`, `waits`, the series a waiting HIDE takes
@@ -1461,7 +1482,9 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   of the first is not read as a send) and only the last value sent and
   stored on reconnection; the same with the device online and the
   workstation silent, the second tap made while the first one's POST is
-  still out ("with the device online and the workstation silent"); and a
+  still out ("with the device online and the workstation silent"); a tile's
+  FAV waiting on the device, then FAV off on its sheet, stored, the tile's
+  band gone at that press and the tile drawing the stored value; and a
   waiting rating put back,
   which takes it off the device, so nothing is sent or stored when the
   workstation answers.

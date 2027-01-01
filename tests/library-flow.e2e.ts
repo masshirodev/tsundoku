@@ -1802,6 +1802,60 @@ test.describe('a tile tap while the workstation is out waits on the device', () 
 				await settle(page, context);
 			}
 		});
+
+		test('a tile’s FAV waiting on the device, then FAV off on its sheet, stored: the tile’s band goes, and the tile draws what was stored', async ({
+			page,
+			context
+		}) => {
+			const id = idOf();
+			const fav = tileOf(page).getByRole('button', { name: 'Favourite' });
+			try {
+				await page.goto('/?sort=title');
+				await expect(fav).toHaveAttribute('aria-pressed', 'false');
+				expect(stored()).toEqual({ favourite: 0, rating: 0 });
+				// Nobody answers the tile's tap, nor any pass that would send it (which
+				// would take its band down by the outbox's word): both post multipart.
+				// The sheet's press is its enhanced form's, urlencoded, and answered.
+				await page.route(
+					(u) => u.pathname === '/' && u.search === '?/favourite',
+					(route) =>
+						(route.request().headers()['content-type'] ?? '').startsWith(
+							'application/x-www-form-urlencoded'
+						)
+							? route.fallback()
+							: route.abort()
+				);
+				await fav.click();
+				await expect(fav).toHaveAttribute('aria-pressed', 'true');
+				await expect(alerts(page)).toContainText('WAITS ON THIS DEVICE');
+				await expect
+					.poll(() => waiting(page))
+					.toEqual({ [`save:fav:${id}`]: { id: String(id), on: '1' } });
+
+				// The same field from another door: the library's sheet draws the waiting FAV, and turns it off.
+				const sheet = await longPress(page, TITLE);
+				await expect(sheet.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+				const answered = page.waitForResponse(
+					(r) => r.request().method() === 'POST' && new URL(r.url()).search === '?/favourite'
+				);
+				await sheet.getByRole('switch').click();
+				// Only the sheet's press is ever answered, and it was: stored.
+				const r = await answered;
+				expect(r.ok()).toBe(true);
+				expect(r.request().postData()).toContain('on=0');
+				await expect(sheet.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+				expect(stored()).toEqual({ favourite: 0, rating: 0 });
+				// The tile's band went at that press: nothing of the field waits, and
+				// the tile draws the stored value, not its own tap's.
+				await expect(alerts(page)).toHaveCount(0);
+				await expect.poll(() => waiting(page)).toEqual({});
+				await expect(fav).toHaveAttribute('aria-pressed', 'false');
+				await expect(fav).not.toHaveClass(/unsaved/);
+			} finally {
+				await page.unrouteAll({ behavior: 'ignoreErrors' });
+				await settle(page, context);
+			}
+		});
 	});
 
 	test('PUT BACK on a waiting rating takes it off the device, and nothing is sent when it answers', async ({

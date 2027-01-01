@@ -491,15 +491,25 @@ class Saves {
 	}
 
 	/**
-	 * A newer save of the field `key` takes back the value waiting for it: let
-	 * go of it here first, as PUT BACK does, so the screen stops drawing the
-	 * older value, dashed, while the newer one is out. Whether its going off
-	 * the outbox is read as a send is not this mark's to decide: no change
-	 * names a take-back, so none is (`#changed`), whenever `waiting` was last
-	 * read. The next read puts the key back if the newer save waits in its turn.
+	 * A newer save of the field `key`, from any door, takes back the value
+	 * waiting for it: let go of it here first, as PUT BACK does, so the screen
+	 * stops drawing the older value, dashed, while the newer one is out. This
+	 * tab's waiting band for the key goes with it, at the press, and its `done`
+	 * runs, so the control that raised it stops drawing the older value too: no
+	 * change names a take-back, so `#changed` never would (a send is read only
+	 * when a pass names its key), and a door that is not the raising control's
+	 * (the library sheet over the tile, the book sheet over the reader, the
+	 * bulk bar) would leave both up for good. If the newer save waits in its
+	 * turn, the next read puts the key back, and its band is the one rebuilt
+	 * from the newer item. A NOT SAVED band (not waiting) stays: its own RETRY
+	 * passes here too, and cannot be told from a newer press.
 	 */
 	replacing(key: string) {
 		if (this.waiting.has(key)) this.waiting = new Map([...this.waiting].filter(([k]) => k !== key));
+		const older = this.failed.filter((f) => f.key === key && f.waits === true);
+		if (older.length === 0) return;
+		this.failed = this.failed.filter((f) => !older.includes(f));
+		for (const f of older) f.done?.();
 	}
 
 	/** Its control saved something newer: this failure no longer matters. */

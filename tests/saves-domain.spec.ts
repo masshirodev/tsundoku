@@ -759,6 +759,100 @@ describe('saves that wait on the device', () => {
 			expect(keys()).toEqual([]);
 		});
 
+		/**
+		 * fav:5 waiting on the device with this tab's own band, as the tile
+		 * raises it once its press queued: `done` lets the tile's value go.
+		 */
+		async function bandWaits() {
+			vi.stubGlobal('fetch', nobody());
+			expect(await saveAction('fav:5', '/?/favourite', { id: '5', on: '1' }, {})).toBe('queued');
+			await vi.waitFor(() => expect(saves.waiting.has('fav:5')).toBe(true));
+			const done = vi.fn();
+			saves.fail(failure('fav:5', { what: 'FAV NOT SAVED', waits: true, done }));
+			await quiet();
+			reload.mockClear();
+			return done;
+		}
+		const stored = { type: 'success', status: 200 } as const;
+		const favItem = (on: string): SaveItem => ({
+			key: 'fav:5',
+			url: '/?/favourite',
+			fields: { id: '5', on },
+			facts: {}
+		});
+		/** Stored by another door: nothing waits, no band, and no change named it, so no reload. */
+		async function nothingLeft(done: ReturnType<typeof vi.fn>) {
+			await quiet();
+			expect(items.size).toBe(0);
+			expect(saves.waiting.size).toBe(0);
+			expect(keys()).toEqual([]);
+			expect(done).toHaveBeenCalledOnce();
+			expect(reload).not.toHaveBeenCalled();
+		}
+
+		it('formSave: another door’s press of the field lets go of this tab’s waiting band and its value, and stored, leaves nothing', async () => {
+			const done = await bandWaits();
+			const press = formSave('fav:5', new AbortController());
+			// At the press, before any answer: the band goes, and the control
+			// that raised it stops drawing the value taken back.
+			expect(keys()).toEqual([]);
+			expect(done).toHaveBeenCalledOnce();
+			expect(await press(stored, '/?/favourite', { id: '5', on: '0' }, {})).toBe(true);
+			await nothingLeft(done);
+		});
+
+		it('formSaveOrUndo: a press that undoes what waits lets go of its band too', async () => {
+			const done = await bandWaits();
+			const press = formSaveOrUndo('fav:5', true, new AbortController());
+			expect(keys()).toEqual([]);
+			expect(done).toHaveBeenCalledOnce();
+			expect(await press(stored, '/?/favourite', { id: '5', on: '0' }, {})).toBe(true);
+			await nothingLeft(done);
+		});
+
+		it('formSaves: a press over several lets go of the waiting band of each key it presses', async () => {
+			const done = await bandWaits();
+			const press = formSaves(['fav:5'], new AbortController());
+			expect(keys()).toEqual([]);
+			expect(done).toHaveBeenCalledOnce();
+			expect(await press(stored, [favItem('0')])).toBe(true);
+			await nothingLeft(done);
+		});
+
+		it('saveActions: a press of the same field lets go of its waiting band', async () => {
+			const done = await bandWaits();
+			vi.stubGlobal('fetch', answers({ type: 'success', status: 200 }));
+			const press = saveActions(
+				'/?/favourite',
+				[
+					['id', '5'],
+					['on', '0']
+				],
+				[favItem('0')]
+			);
+			expect(keys()).toEqual([]);
+			expect(done).toHaveBeenCalledOnce();
+			expect(await press).toBe(true);
+			await nothingLeft(done);
+		});
+
+		it('another door’s newer press that waits in its turn: the band is the newer item’s, and goes, with one reload, when a pass names it', async () => {
+			const done = await bandWaits();
+			const press = formSave('fav:5', new AbortController());
+			expect(await press(unanswered, '/?/favourite', { id: '5', on: '0' }, {})).toBe('queued');
+			expect(saves.waitingValue('fav:5')).toEqual({ id: '5', on: '0' });
+			// Never the older band's words for the newer item: the one band is rebuilt from what waits.
+			expect(saves.bands.map((b) => [b.key, b.what, b.waits])).toEqual([
+				['fav:5', 'UNFAV NOT SAVED', true]
+			]);
+			expect(done).toHaveBeenCalledOnce();
+			await quiet();
+			expect(reload).not.toHaveBeenCalled();
+			await sentIsRead();
+			expect(saves.bands).toEqual([]);
+			expect(done).toHaveBeenCalledOnce();
+		});
+
 		it('an older read that lands after a newer one never puts back what the newer saw go', async () => {
 			const h = holdable();
 			try {
