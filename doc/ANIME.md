@@ -1400,7 +1400,9 @@ pure parts in `src/lib/library/anime-files.ts`).
   ([`DOWNLOADS.md`](DOWNLOADS.md), "Attaching"); IMPORTING is only what's
   waiting on a scan.
 - **A downloaded copy always wins**: the player plays the file
-  (`/api/anime/file/<entry>`, Range and all) and its subtitles out of it
+  (`/api/anime/file/<entry>`, Range and all; in a tab and on THIS PHONE an
+  open range is answered a slice at a time, "How a video travels") and its
+  subtitles out of it
   (`…/subtitle/<n>`, through ffmpeg, and the reader's own files beside it;
   in a tab, its sidecars), without asking the source at all, so it
   plays while the engine is down. If the file fails, TRY AGAIN streams.
@@ -2051,6 +2053,10 @@ for more than a **slice** of 2 MB (`VIDEO_SLICE`):
   the original's `Content-Range` on it, which is then not that body's.
 - **No body in this chain waits for its reader**: the server worker reads one as
   fast as it comes. An open-ended body would put the whole episode in memory.
+  So a kept episode's own route (`/api/anime/file/<entry>`) answers an open
+  range with one slice too (2 MiB, its own `SLICE`) and the file's true length,
+  as a clip's copy does ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "The copies"); on a
+  computer, whose Node stream waits for its reader, it runs to the end.
 
 **Why 2 MB.** Nothing reaches the page before a whole slice has, and in a tab a
 page's own call waits behind the one that is running. Timed through the real engine
@@ -2119,6 +2125,11 @@ say nothing ("What a tab can't play, said plainly"). `tests/web-media.spec.ts`
 reads `keptCodecs` on files ffmpeg makes here, `tests/player.spec.ts` holds
 `cannotPlay`'s table and the words in both languages, and
 `tests/anime-repack-db.spec.ts` holds `holdsOf` with no copy.
+`tests/anime-file-route-db.spec.ts` holds a kept episode's route in each
+edition: an open range runs to the end on a computer and is one slice with the
+true length in a tab and on THIS PHONE, its version on a slice too, while a
+bounded range, a suffix, a 416, the whole file and a hidden series' 404 are the
+same in every edition.
 
 ## Episode pictures
 

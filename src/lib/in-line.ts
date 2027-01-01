@@ -19,7 +19,13 @@
  *   one progress send per book at a time, so a page never lands on a finish;
  * - the solver's `pageTurn` (`server/novels/solver.ts`), keyed by the host:
  *   one page per host through the solver's browser at a time, with the join
- *   `pageAsked` beside it, which answers the same request once.
+ *   `pageAsked` beside it, which answers the same request once;
+ * - THIS PHONE's file list (`refresh` in `web/phone-files.js`), under one
+ *   key: one list from the app at a time, so an older one never lands over
+ *   a newer, and its asking again after a removal is the run's own loop;
+ * - the browser's plugin host's `turn` (`web/plugin-host.js`), keyed by the
+ *   plugin's file: one call at a time per plugin, with the count of asks and
+ *   the idle stop beside it, which stay the host's own.
  *
  * The relations and TMDB timers guard their tick with `skipIfBusy`, and the
  * clip lane (`pump` in `server/highlights/clips.ts`) drains its queue with
@@ -31,11 +37,13 @@
  * It sits under `src/lib/`, not `server/`, because the outbox runs in the
  * browser and cannot import `$lib/server`. It imports nothing at all, and
  * uses only TypeScript that type stripping can erase, because three loaders
- * take it: Vite (the app and the web edition), Node's type stripping (the
- * scripts, `yarn run ranobe`, `links`, `dupes` and the rest, load the server
- * code that imports it under `node --experimental-strip-types`), and the
- * fetcher extension's own build (`fetcher/build.ts`, typed by `tsc -p
- * fetcher/tsconfig.json`), which knows no `$lib`.
+ * take it: Vite (the app and the web edition, whose build carries `web/`'s
+ * plain JS too, which imports it by path with its extension), Node's type
+ * stripping (the scripts, `yarn run ranobe`, `links`, `dupes` and the rest,
+ * load the server code that imports it under `node
+ * --experimental-strip-types`), and the fetcher extension's own build
+ * (`fetcher/build.ts`, typed by `tsc -p fetcher/tsconfig.json`), which knows
+ * no `$lib`.
  */
 
 /** A line: one run at a time under each key. */

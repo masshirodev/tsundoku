@@ -156,6 +156,39 @@ describe('removing', () => {
 	});
 });
 
+describe('one list at a time', () => {
+	const lists = () => app.asked.filter((a) => a === 'files');
+
+	it('a list asked for while an older one is out is asked after it lands, so the older never lands last', async () => {
+		let go = () => {};
+		app.hold = new Promise((r) => (go = r));
+		const older = phone.refresh();
+		// The older list is read before the chapter comes, and held.
+		await vi.waitFor(() => expect(lists()).toHaveLength(1));
+		app.kept['Made Up (EN)/A Strip/Ch. 3.cbz'] = 'three';
+		app.hold = null;
+		const newer = phone.refresh();
+		go();
+		await Promise.all([older, newer]);
+		expect(phone.fs.readdirSync(STRIP)).toEqual(['Ch. 1.cbz', 'Ch. 2.cbz', 'Ch. 3.cbz']);
+		expect(lists()).toHaveLength(2);
+	});
+
+	it('a list the app refuses frees the one waiting behind it, which lands', async () => {
+		let fail: (e: Error) => void = () => {};
+		app.hold = new Promise((_, no) => (fail = no));
+		const refused = phone.refresh();
+		await vi.waitFor(() => expect(lists()).toHaveLength(1));
+		app.hold = null;
+		const next = phone.refresh();
+		fail(new Error('the app did not answer files'));
+		await expect(refused).rejects.toThrow('did not answer');
+		await next;
+		expect(phone.fs.readdirSync(STRIP)).toEqual(['Ch. 1.cbz', 'Ch. 2.cbz']);
+		expect(lists()).toHaveLength(2);
+	});
+});
+
 describe('the calls to the app', () => {
 	it('are told apart by number, whatever order they are answered in', async () => {
 		const posted: { id: number; op: string; args: string[] }[] = [];

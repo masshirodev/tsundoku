@@ -407,7 +407,7 @@ function follow(db: Database.Database, id: number, jobId: number) {
 function sinkInto(root: string): PictureSink {
 	const FOLDER: Record<'copy' | 'still', Record<string, string>> = {
 		copy: { webp: 'pages', mkv: 'clips' },
-		still: { webp: 'stills', mkv: 'stills' }
+		still: { webp: 'stills', png: 'stills' }
 	};
 	return async ({ highlight, what, type, lang, k }) => {
 		const rel =

@@ -108,45 +108,83 @@ function helpTopicFor(word: string) {
 
 /**
  * Split a title around the first case-insensitive match, so the match can be
- * highlighted without the title's own casing being changed.
+ * highlighted without the title's own casing being changed. The match is found
+ * by `searchFold`, as the search found the title.
+ *
+ * Lowered, a dotted capital İ (U+0130) becomes two code units, i and a
+ * combining dot, and it is the one code point whose length changes. So past
+ * an İ an offset in the lowered title is not the title's: it is walked back a
+ * code point at a time, and a match that starts or ends inside İ's pair takes
+ * the whole İ.
  */
 export function splitMatch(
 	title: string,
 	query: string
 ): { pre: string; mid: string; post: string } {
-	const q = query.trim().toLowerCase();
-	const at = q === '' ? -1 : title.toLowerCase().indexOf(q);
+	const q = searchFold(query.trim());
+	const low = searchFold(title);
+	const at = q === '' ? -1 : low.indexOf(q);
 	if (at < 0) return { pre: title, mid: '', post: '' };
-	return {
-		pre: title.slice(0, at),
-		mid: title.slice(at, at + q.length),
-		post: title.slice(at + q.length)
-	};
+	let start = at;
+	let end = at + q.length;
+	if (low.length !== title.length) {
+		const stop = end;
+		start = 0;
+		end = title.length;
+		for (let t = 0, l = 0; t < title.length;) {
+			const c = String.fromCodePoint(title.codePointAt(t)!);
+			const next = l + searchFold(c).length;
+			if (next <= at) start = t + c.length;
+			if (next >= stop) {
+				end = t + c.length;
+				break;
+			}
+			l = next;
+			t += c.length;
+		}
+	}
+	return { pre: title.slice(0, start), mid: title.slice(start, end), post: title.slice(end) };
 }
 
-/** Escape a user query for a SQLite LIKE with `ESCAPE '\'`. */
-export function likePattern(query: string): string {
-	return `%${query.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+/**
+ * Escape a user query for a SQLite LIKE with `ESCAPE '\'`: the name holds it
+ * anywhere (`%…%`, a search's), or starts with it (`…%`, the tag field's
+ * suggestions). One escape for both forms.
+ */
+export function likePattern(query: string, at: 'anywhere' | 'start' = 'anywhere'): string {
+	const text = query.trim().replace(/[\\%_]/g, (c) => `\\${c}`);
+	return at === 'start' ? `${text}%` : `%${text}%`;
 }
 
 /**
  * One fold for both sides of a library search, the query and every name it is
- * compared with: case, by the language's rules, and nothing else (an accent
- * stays, as does punctuation). A shelf, a series and a Work are found by the
- * same rule, and so is a series in a Work's + ADD A SERIES picker
- * (`addableSeries`), so `CAFÉ` finds "café" wherever it is.
+ * compared with: case, by Unicode's own mapping, with a final ς folded as σ,
+ * and nothing else (an accent stays, as does punctuation). Lowered, a capital
+ * Σ that ends the text is a final ς, and the same Σ inside a word, a letter
+ * after it, is σ; folded as one, a prefix typed in capitals (ΠΑΣ) still finds
+ * its word (ΠΑΣΑ). The lengths stay as they were. A shelf, a series and a
+ * Work are found by the same rule, and so is a series in a Work's + ADD A
+ * SERIES picker (`addableSeries`) and a tag the tag field suggests
+ * (`suggestTags`), so `CAFÉ` finds "café" wherever it is.
+ *
+ * No locale is asked, so the fold is the same on every host and in every tab:
+ * under a Turkish or Azeri default `toLocaleLowerCase()` lowers I to a dotless
+ * ı wherever the string holds a character past U+00FF (a ’ is enough), and
+ * KITE’S would miss "kite". The cost: İ lowers to i and a combining dot, so a
+ * query typed with İ finds only İ.
  */
-export const searchFold = (s: string) => s.toLocaleLowerCase();
+export const searchFold = (s: string) => s.toLowerCase().replace(/ς/g, 'σ');
 
 /**
  * The `LIKE` that finds at least every name `searchFold` does, for the SQL
- * pass a search narrows first. SQLite's `LIKE` folds ASCII letters only, and
- * no SQL function may fold the rest (the tab's database has no user
- * functions: `web/sqlite.js`), so each letter outside ASCII that has another
- * case is any one character here, and the fold keeps the names that match.
+ * pass a search narrows first (`at` as `likePattern`'s). SQLite's `LIKE` folds
+ * ASCII letters only, and no SQL function may fold the rest (the tab's
+ * database has no user functions: `web/sqlite.js`), so each letter outside
+ * ASCII that has another case (by the same mapping, no locale) is any one
+ * character here, and the fold keeps the names that match.
  */
-export function widePattern(query: string): string {
-	return likePattern(query).replace(/[^\p{ASCII}]/gu, (c) =>
-		c.toLocaleLowerCase() !== c || c.toLocaleUpperCase() !== c ? '_' : c
+export function widePattern(query: string, at: 'anywhere' | 'start' = 'anywhere'): string {
+	return likePattern(query, at).replace(/[^\p{ASCII}]/gu, (c) =>
+		c.toLowerCase() !== c || c.toUpperCase() !== c ? '_' : c
 	);
 }

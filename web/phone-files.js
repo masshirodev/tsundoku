@@ -9,6 +9,7 @@
 // chapters land. Until the first list has come the folder can't be read, and
 // says so. It is never empty for want of an answer: a server that took it for
 // empty would mark every chapter gone.
+import { makeLine } from '../src/lib/in-line.ts';
 import { fromBase64 } from './engine-frame.js';
 import { emptyDir, fsError, mountFs } from './mount.js';
 import * as path from './node-path.js';
@@ -64,8 +65,8 @@ export function phoneFiles(call) {
 	let tree = null;
 	/** How many chapters this side has removed: a list asked for before one is old. */
 	let removed = 0;
-	/** The list being asked for. @type {Promise<void>} */
-	let asking = Promise.resolve();
+	/** The lists' turn: this mount's own, so one mount's list never waits on another's. */
+	const line = makeLine();
 
 	const owns = (/** @type {unknown} */ p) => {
 		const s = path.resolve('/', String(p));
@@ -149,24 +150,22 @@ export function phoneFiles(call) {
 		 * Asks the app what it keeps. Its first answer opens the folder; a refusal
 		 * leaves it as it was. One list at a time, so they can't land out of order,
 		 * and one asked for before a chapter was removed is asked again, since it
-		 * would bring that chapter back.
+		 * would bring that chapter back. The turn is src/lib/in-line.ts' line,
+		 * under one key, so a refused list frees the next; the asking again is
+		 * this run's own loop.
 		 * @returns {Promise<void>}
 		 */
 		refresh() {
-			const mine = asking
-				.catch(() => {})
-				.then(async () => {
-					for (;;) {
-						const before = removed;
-						const files = JSON.parse(await call('files'));
-						if (!Array.isArray(files)) throw new Error('the app’s list is not one');
-						if (before !== removed) continue;
-						tree = grow(files);
-						return;
-					}
-				});
-			asking = mine.catch(() => {});
-			return mine;
+			return line.run('files', async () => {
+				for (;;) {
+					const before = removed;
+					const files = JSON.parse(await call('files'));
+					if (!Array.isArray(files)) throw new Error('the app’s list is not one');
+					if (before !== removed) continue;
+					tree = grow(files);
+					return;
+				}
+			});
 		}
 	};
 }

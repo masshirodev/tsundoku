@@ -191,13 +191,20 @@ show:
   `followed_at`: a last season nobody follows leaves the show unfollowed, and
   an earlier season's follow does not follow it.
 
-It refuses a selection that is not all video (the registry's `medium`, never a
-kind's name), mixed hidden and visible roots (`alike`), a mix of hidden and
-visible series in effect (`isHiddenSeries`, `HIDDEN_SQL`: a series' own flag,
-or a hidden root it is not public in; as ADD TO A SHOW's `appendRefusal`
-does, so a hidden and a visible series in one root are refused too, from any
-door: the library's `/?/group`, a stale one, or UNGROUP's UNDO after one split
-series was hidden or shown), a series already part of a merged show, a selection touching **two Works**, and a series that
+It refuses an id no live library series holds: a merge's placeholder
+(`reserve_at`) or a browsing record (`in_library = 0`), 'a season no longer
+exists', by the test ADD TO A SHOW's `newcomerRefusal` asks (`isLiveSeries`).
+No screen lists either. Only a hand-made `/?/group` can name a placeholder,
+since UNGROUP's UNDO (`?/regroupSeasons`) asks `visibleSeries`, which refuses
+one; a browsing record could also come through a hand-made `?/regroupSeasons`,
+since `visibleSeries` finds a record on purpose. It refuses a selection that
+is not all video (the registry's `medium`, never a kind's name), mixed
+hidden and visible roots (`alike`), a mix of hidden and visible series in
+effect (`isHiddenSeries`, `HIDDEN_SQL`: a series' own flag, or a hidden root
+it is not public in; as ADD TO A SHOW's `appendRefusal` does, so a hidden
+and a visible series in one root are refused too, from any door: the library's
+`/?/group`, a stale one, or UNGROUP's UNDO after one split series was hidden
+or shown), a series already part of a merged show, a selection touching **two Works**, and a series that
 already holds more than one season of its own (its link and source would not
 have one season number to take). The sheet offers ONE SHOW only for what the
 merge would accept: two or more video series, all hidden or all visible, in
@@ -296,7 +303,9 @@ hidden, and a redirect would have to check it is visible under the current
 reveal first, or `/series/<absorbed id>` becomes a way to learn a hidden
 show's id. Before this the page's 404 rested on the browsing-record branch
 (`in_library = 0` with no preview), and a form posted with reveal on wrote
-onto the placeholder. `tests/seasons-merge-db.spec.ts` calls the route's
+onto the placeholder. GROUP AS ONE SHOW refuses it as a season too, as ADD
+TO A SHOW does, so no id is held by two merges and no placeholder becomes a
+show. `tests/seasons-merge-db.spec.ts` calls the route's
 `load` and `?/hide` with reveal on; `tests/seasons-group-flow.e2e.ts` opens
 and posts to both absorbed ids after its merge.
 
