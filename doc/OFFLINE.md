@@ -790,17 +790,34 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   that reason, the result is an error with no status, no answer like a
   dropped connection. The limit starts on the self-hosted app only, where a
   save can wait, and not on an engine whose `AbortSignal` has no `reason`
-  ([`WAITING.md`](WAITING.md), "One request: `send`"). The answer can then
+  ([`WAITING.md`](WAITING.md), "One request: `send`"). **Not yet for a
+  workstation that sends its headers and then stalls the body**: the abort
+  then rejects enhance's read of the body, not its fetch, and Chromium
+  (153, measured) rejects that read with an `AbortError` whatever the
+  reason, so `enhance` drops it and the press is given up with nothing
+  waiting and nothing told. Only the door's own callback knows what to
+  queue, and it is never called; the fix moves what each door queues into
+  its submit function (a card of its own). The answer can then
   come up to 20 s after the press, with the reader gone elsewhere by a link
   or the selection changed. The save still waits, and the device's part of
   the answer (a HIDE forgetting what the device keeps of the series,
   unnaming it on the library's bands, the phone letting go of what it kept)
   works on the series and the selection taken at the press: a link to a
   Work's next part reuses the series screen, and SELECT can be changed while
-  the POST is out, so what is shown by then is another series. The screen's
-  own effects (leaving for the library, reading the screen again, the error
-  page) run only while the screen that pressed is still the one shown
-  (`stillShown`).
+  the POST is out, so what is shown by then is another series. That part
+  runs on any answer that went through, a success or a redirect alike: with
+  reveal off the series screen's HIDE ALL n and TAKE OUT answer a redirect to
+  the library (with its band), and the phone lets go of the part pressed on
+  it as on a success, whatever screen is shown by then. The screen's own
+  effects (leaving for the library or following that redirect, reading the
+  screen again, the error page) run only while the screen that pressed is
+  still the one shown (`stillShown`). On another screen those effects would
+  show only as the URL moving (a redirect followed) or as the error page
+  (an error applied): SvelteKit's `enhance` only reads the page again on a
+  success, and applies no failure of another page's action. So a late
+  answer's screen effect is what the guard holds back, in each door and in
+  the bulk bar (`SelectionBar`'s `if (waits && !shown()) return;`, before
+  the library's or the search's `bulkAnswer`).
 - **One item per field.** A later change replaces the one waiting, so FAV on
   then off sends one save, the last. The tap's own POST leaves at once; the
   item waiting for its field is held from any pass and taken back beside it,
@@ -1140,8 +1157,11 @@ never kept, and reveal and incognito leave nothing on the device.
 - In reveal or incognito the series has no PHONE row and SELECT's KEEP is
   off, with a line saying why; REMOVE stays live, since removing leaves less.
 - **Hiding removes what was kept.** HIDE on a series with kept chapters asks
-  first and says how many go; the page then removes them. Every other path
-  (a bulk HIDE, a Work's, a hide on another device) is the **sweep**: after
+  first and says how many go; the page then removes them. So do the series
+  screen's HIDE ALL n and TAKE OUT for the part pressed, once the workstation
+  took it, on its success or on the redirect it answers with reveal off, or
+  once it waits on the device. Every other path (the other parts of a Work
+  hidden whole, a bulk HIDE, a hide on another device) is the **sweep**: after
   every screen, as the cache's sweep is, the page asks the app to ask this
   computer which kept series it now hides (`keepSweep`, one request a
   computer), and those go. The first sweep of a page's life, and ON THIS
@@ -1342,10 +1362,20 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   part pressed alone, and a HIDE ALL put away and another search drawn
   before the limit still taking off every part it was pressed over; its
   plain HIDE after SELECT ALL waiting for a series the grid never drew,
-  taken as not hidden from SELECT ALL's read; and the series screen's TAKE
+  taken as not hidden from SELECT ALL's read; its FAV answered with an
+  action's error after the reader left the library for `/search` by the
+  bar's link, which puts no error page over the search (the bar's screen
+  guard); its HIDE ALL and its TAKE OUT over a part of a Work on `/search`,
+  the part unticked and a loose series ticked before the limit, taking off
+  the device the Work pressed (HIDE ALL) or the part pressed (TAKE OUT) and
+  never the series ticked since (the sheet's `pressed`); and the series
+  screen's TAKE
   OUT nobody answers, its sheet put away and the next part opened by its
   link, the device and the phone letting go of the part pressed and not the
-  one shown. The library's sheet (rating, FAV,
+  one shown; and the same TAKE OUT, on a Work of the case's own, answered
+  after the next part's link was followed, the phone letting go of the part
+  pressed on the redirect reveal off answers, and the reader staying on the
+  next part. The library's sheet (rating, FAV,
   HIDE), the bulk bar's + SHELF over two, the series screen's HIDE ALL n
   refused as stale and told once, the EDIT sheet's SHELVES row and the band's
   chip of one shelf replacing each other, a list's STATUS waiting for its own
