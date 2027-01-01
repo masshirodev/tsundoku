@@ -7,7 +7,8 @@
 import Database from 'better-sqlite3';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -534,6 +535,119 @@ describe('the round trip', () => {
 			const { pictures, counts } = await fill(file);
 			expect([...pictures.kept.keys()].filter((k) => /\.(mkv|vtt)$/.test(k))).toEqual([]);
 			expect(counts).toMatchObject({ missingPictures: 1 });
+		});
+
+		/** [names] beside the copy for [run] alone: `dir` is every case's, and a stray one is the next case's count. */
+		async function besides<T>(names: Record<string, string>, run: () => Promise<T>): Promise<T> {
+			for (const [rel, text] of Object.entries(names)) writeFileSync(join(dir, rel), text);
+			try {
+				return await run();
+			} finally {
+				for (const rel of Object.keys(names)) rmSync(join(dir, rel), { force: true });
+			}
+		}
+		const stemOf = (db: Db) =>
+			(
+				db.prepare(`SELECT copy_path FROM highlights WHERE kind = 'clip'`).pluck().get() as string
+			).replace(/\.mkv$/, '');
+		const LANE = [
+			{ type: 'vtt', lang: 'en', k: 1 },
+			{ type: 'vtt', lang: 'ja', k: 1 },
+			{ type: 'vtt', lang: 'en', k: 2 }
+		];
+
+		it('two of one name in two cases go as one, the other counted missing, and the file opens', async () => {
+			await besides({ 'clips/3.EN.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nONE\n' }, async () => {
+				// A disk that folds case would hold one file here, and the case would hold nothing.
+				expect(readdirSync(join(dir, 'clips'))).toEqual(
+					expect.arrayContaining(['3.EN.vtt', '3.en.vtt'])
+				);
+				const file = await save(source);
+				expect(await subtitles(file)).toEqual(LANE);
+				const { db, pictures, counts } = await fill(file);
+				expect(Buffer.from(pictures.kept.get(`${stemOf(db)}.en.vtt`)!).toString()).toBe(
+					SIDECARS['clips/3.en.vtt']
+				);
+				expect(counts).toMatchObject({ pictures: 12, missingPictures: 1 });
+			});
+		});
+
+		it('another name the reader would make into one going, or a number under 1, is counted missing, and the lane’s own name is kept', async () => {
+			// ` en` is made `en`, `01` is 1, and 0 is mended to 1: each is `3.en.vtt` where it opens,
+			// and `3.fr.0.vtt` would open as a first `fr` it never was.
+			const OTHERS = {
+				'clips/3. en.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nSpaced\n',
+				'clips/3.en.0.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nNought\n',
+				'clips/3.en.01.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nPadded\n',
+				'clips/3.fr.0.vtt': 'WEBVTT\n\n00:00.000 --> 00:01.000\nZero\n'
+			};
+			await besides(OTHERS, async () => {
+				expect(readdirSync(join(dir, 'clips'))).toEqual(
+					expect.arrayContaining([
+						'3. en.vtt',
+						'3.en.0.vtt',
+						'3.en.01.vtt',
+						'3.fr.0.vtt',
+						'3.en.vtt'
+					])
+				);
+				const file = await save(source);
+				expect(await subtitles(file)).toEqual(LANE);
+				const { db, pictures, counts } = await fill(file);
+				// The lane's own `3.en.vtt`, though ` en` comes before it in the lane's order.
+				expect(Buffer.from(pictures.kept.get(`${stemOf(db)}.en.vtt`)!).toString()).toBe(
+					SIDECARS['clips/3.en.vtt']
+				);
+				expect(counts).toMatchObject({ pictures: 12, missingPictures: 4 });
+			});
+		});
+
+		it('of many clips list their folder once a save', async () => {
+			const clip = source.prepare(`SELECT * FROM highlights WHERE kind = 'clip'`).get() as Values;
+			const first = (source.prepare(`SELECT MAX(id) FROM highlights`).pluck().get() as number) + 1;
+			const names: Record<string, string> = {};
+			for (let id = first; id < first + 20; id++) {
+				const row = {
+					...clip,
+					id,
+					copy_path: `clips/${id}.mkv`,
+					still_path: '',
+					made_at: (clip.made_at as number) + id
+				};
+				const cols = Object.keys(row);
+				source
+					.prepare(
+						`INSERT INTO highlights (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+					)
+					.run(...Object.values(row));
+				names[`clips/${id}.mkv`] = `a clip, ${id}`;
+				// A few of them with subtitles of their own.
+				if (id % 5 === 0)
+					names[`clips/${id}.en.vtt`] = `WEBVTT\n\n00:00.000 --> 00:01.000\n${id}\n`;
+			}
+			const given = Object.keys(names).filter((n) => n.endsWith('.vtt')).length;
+			expect(given).toBeGreaterThan(2);
+			await besides(names, async () => {
+				const real = fs.readdirSync;
+				const listed = new Map<string, number>();
+				fs.readdirSync = ((path: fs.PathLike, ...rest: unknown[]) => {
+					listed.set(String(path), (listed.get(String(path)) ?? 0) + 1);
+					return (real as (...a: unknown[]) => unknown)(path, ...rest);
+				}) as typeof fs.readdirSync;
+				// write.ts reads it by name: only this reaches a named import of a builtin.
+				syncBuiltinESMExports();
+				let file: File;
+				try {
+					file = await save(source);
+				} finally {
+					fs.readdirSync = real;
+					syncBuiltinESMExports();
+				}
+				expect(listed.get(join(dir, 'clips'))).toBe(1);
+				expect([...listed].filter(([, n]) => n > 1)).toEqual([]);
+				// Every clip's sidecars went, each listed from that one reading.
+				expect(await subtitles(file)).toHaveLength(3 + given);
+			});
 		});
 	});
 

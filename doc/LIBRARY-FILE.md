@@ -96,6 +96,13 @@ copy gone from the disk, or one that changed while it was read, takes them out w
 it, and only the copy is counted missing, or they would arrive with no row naming
 them. WITHOUT PICTURES leaves them out with the rest. The writer lists `clips/` once a
 save, not once a clip (a library can hold thousands), and again for a copy kept since.
+It counts missing, and never writes, a sidecar the check would refuse: one whose name,
+as the reader will make it and in one case (`sidecarKey`, the check's own key), is
+already going for that copy (`EN` beside `en`, a hand-placed ` en`, a number written
+`01`), and one whose number is under 1, which the file would mend to 1 and the reader
+open as another (`7.en.0.vtt`). Of two that would be one, the one already named as the
+lane names it goes first, so a hand-placed name never takes the lane's own place; past
+that, the lane's order. So SAVE THIS LIBRARY never writes a file the check refuses whole.
 The reader names each beside the clip's new copy from its language and number
 (`subtitleSidecar`: `<id>.<lang>.vtt`, `<id>.<lang>.<k>.vtt`), the language made safe
 for a file and its dots dropped, never from anything else in the file; the check keys
@@ -866,7 +873,10 @@ its size isn't in it.
 - `tests/library-file-db.spec.ts`: the round trip, by records and by the
   database's own rows; the list of tables; files cut, changed and reordered; a tab's
   clip's subtitles byte for byte, none WITHOUT PICTURES, none after a copy gone, changed
-  or said not whole.
+  or said not whole; two of one name in two cases saved as one, the other counted
+  missing, and the file opening; the other names that repeat one (` en`, `01`, 0) and a
+  number under 1 counted missing, with the lane's own name kept; and `clips/` listed
+  once over a save of many clips.
 - `tests/web/library-file.spec.ts`: both halves over the web edition's
   stand-ins, against Node's bytes.
 - `tests/library-file-flow.e2e.ts`: the route on the built self-hosted app.

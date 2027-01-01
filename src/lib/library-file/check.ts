@@ -78,10 +78,12 @@ const PICTURES = new Set([
 /**
  * A clip's subtitle by the name a reader gives it beside its copy, in one case:
  * two that would be one file (`en` and `EN`, `en.us` and `enus`, `''` and
- * `und`) are one subtitle twice, on any computer's disk.
+ * `und`) are one subtitle twice, on any computer's disk. The writer keys by it
+ * too, so what it writes is what this lets through.
  */
-const subtitleKey = (v: Values) =>
-	`subtitle ${subtitleSidecar('c.mkv', v.lang as string, v.k as number).toLowerCase()}`;
+export const sidecarKey = (lang: string, k: number): string =>
+	subtitleSidecar('c.mkv', lang, k).toLowerCase();
+const subtitleKey = (v: Values) => `subtitle ${sidecarKey(v.lang as string, v.k as number)}`;
 
 function once(children: readonly Child[], v: Values): void {
 	for (const c of children) {

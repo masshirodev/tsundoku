@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import { readdirSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname, join } from '../fspath.ts';
-import { noCase } from '../../library-file/check.ts';
+import { noCase, sidecarKey } from '../../library-file/check.ts';
 import { seal } from '../../library-file/container.ts';
 import { key as keyField, web, type Clean, type Values } from '../../library-file/fields.ts';
 import { LIMITS } from '../../library-file/limits.ts';
@@ -26,6 +26,7 @@ import {
 	SOURCE_SWITCHES
 } from '../../library-file/settings.ts';
 import { camel, columnsOf, type TableName } from '../../library-file/tables.ts';
+import { subtitleSidecar } from '../../library/anime-files.ts';
 import { kindFacts, type Kind } from '../../library/kinds.ts';
 import { rootOf, SERVICES } from '../../web/cloud/services.ts';
 import type { highlightsArea } from '../data-dirs.ts';
@@ -472,10 +473,16 @@ function picturesOf(h: Row, area: SaveOptions['area']): Picture[] {
 /**
  * A clip's copy's subtitle sidecars, the tab's: found by name beside it
  * (`clipSidecars`), its folder listed once a save, not once a clip, since a
- * library can hold thousands. Listed again for a copy kept since, once. One
- * the file's bounds can't say (a language past 35 characters, a 100th of one
- * language) is counted missing, as the name the reader made of it would be
- * another's.
+ * library can hold thousands. Listed again for a copy kept since, once.
+ *
+ * One the file's bounds can't say (a language past 35 characters, a 100th of
+ * one language) is counted missing, never written, as the name the reader
+ * made of it would be another's. So is one the reader would name as another
+ * that is going, in one case (`sidecarKey`, the check's own key): `EN` beside
+ * `en`, ` en`, a number written `01`, or one under 1, which the file mends to
+ * 1. The check refuses a file that holds two such, whole. Of two that would be
+ * one, the one whose name is already the lane's for it goes, so a hand-placed
+ * name never takes the place of the lane's own; past that, the lane's order.
  */
 function sidecarLister() {
 	const folders = new Map<string, Folder>();
@@ -494,12 +501,24 @@ function sidecarLister() {
 			folder = list(dir);
 			folders.set(dir, folder);
 		}
-		return clipSidecars(name, folder).flatMap(({ name: n, lang, k }): Picture[] => {
-			if (lang.length > 35 || k > 99) {
+		const found = clipSidecars(name, folder);
+		const fits = ({ lang, k }: { lang: string; k: number }) =>
+			lang.length <= 35 && k >= 1 && k <= 99;
+		const ownName = (s: (typeof found)[number]) => s.name === subtitleSidecar(name, s.lang, s.k);
+		// Which of each name goes, decided before any is written, so the file keeps the lane's order.
+		const going = new Map<string, (typeof found)[number]>();
+		for (const s of found) {
+			if (!fits(s)) continue;
+			const key = sidecarKey(s.lang, s.k);
+			const held = going.get(key);
+			if (!held || (!ownName(held) && ownName(s))) going.set(key, s);
+		}
+		return found.flatMap((s): Picture[] => {
+			if (!fits(s) || going.get(sidecarKey(s.lang, s.k)) !== s) {
 				counts.missingPictures++;
 				return [];
 			}
-			return [{ what: 'subtitle', type: 'vtt', path: join(dir, n), lang, k }];
+			return [{ what: 'subtitle', type: 'vtt', path: join(dir, s.name), lang: s.lang, k: s.k }];
 		});
 	};
 }
