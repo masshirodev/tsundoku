@@ -161,11 +161,13 @@ phone, which the smoke machines have not got.
    `scripts/test.sh :server:shadowJar` in a JDK container.
 5. **The rest is pinned** in `ops/release/versions.json`: each file's URL
    and SHA-256, downloaded once into `$RELEASE_DIR/cache` and checked every
-   time (a mismatch deletes the file and fails). A download streams to
-   `<file>.part`, hashed as it is written, and becomes the file only once
-   whole and matching; each has 30 minutes, from asking to its last byte
-   (`PIN_DEADLINE_MS`), so a stalled host fails the build instead of holding
-   it. `--fetch-only` makes the
+   time. A cached file whose sum is not the pin's, as after a pin changed
+   under a name that did not (FlareSolverr's carry no version), is deleted
+   and downloaded once more. A download streams to `<file>.part`, hashed as
+   it is written, and becomes the file only once whole and matching; one that
+   does not match fails, naming both sums, and keeps nothing. Each has 30
+   minutes, from asking to its last byte (`PIN_DEADLINE_MS`), so a stalled
+   host fails the build instead of holding it. `--fetch-only` makes the
    same downloads and checks with no build around them, and never reads or
    writes that cache ("Checking the pins", below).
 6. **The tray** ([`TRAY.md`](TRAY.md)) is built from the tag's
@@ -217,7 +219,8 @@ GitHub, which is where the URLs point. To change a pin, take the new file's chec
 a download of your own, and say so in the commit. Edit `versions.json`, then
 run `yarn run release --fetch-only` before committing: it reads the working
 tree's file, so the new pin is downloaded from its host and checked against
-that checksum before anything depends on it.
+that checksum before anything depends on it. The next build then replaces
+the old archive in its cache, even one kept under the same name.
 
 ### Checking the pins: `--fetch-only`
 
@@ -232,7 +235,8 @@ SHA-256, and builds nothing: Go, git and yarn are never asked. Each archive is
 deleted once checked, and the folder at the end, whether the check passed or
 not. It never reads or writes `$RELEASE_DIR/cache`, `work/` or `out/`, so a
 file the build's cache already holds is still fetched again: what it settles
-is that a build with an empty cache would get every archive. A `fetch-*`
+is that a build would get every archive, whether its cache is empty or holds
+an older file under a pin's name, which the build downloads again. A `fetch-*`
 folder left behind by a run stopped with Ctrl-C is safe to delete.
 
 It prints one line per archive, in a fixed order (each component on `win-x64`,
@@ -281,8 +285,8 @@ name (the file starts with a `$comment`), each with a `version`, and refuses:
   `$RELEASE_DIR/cache`, as promised above;
 - a URL that ends in a folder (`…/files/`), which would be kept under the
   folder's name;
-- two pins whose URLs end in the same file name, since a build would find the
-  second already there and never fetch it.
+- two pins whose URLs end in the same file name, since in the build's cache
+  each would take the other's place, a download every time either is asked.
 
 **The pinned ffmpeg fingerprints by itself.** It is built `--enable-chromaprint`
 on both platforms: `ffmpeg -hide_banner -muxers` prints `E chromaprint

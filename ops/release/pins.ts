@@ -61,8 +61,8 @@ export const ownFileName = (name: string) =>
  * Refuses a file missing a component, its version or a platform's pin; a pin
  * whose URL does not parse or gives no file name of its own (it ends in a
  * folder, or its last segment is empty or climbs out of the folder it is kept
- * in); and two pins that would be kept under one name, since the second would
- * be found already there and never fetched.
+ * in); and two pins that would be kept under one name, since in the build's
+ * cache each would take the other's place, a download every time either is asked.
  */
 export function readPins(file: string): Pins {
 	const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -164,7 +164,8 @@ const span = (ms: number) => (ms % 60_000 === 0 ? `${ms / 60_000} min` : `${ms} 
  * A pinned download into `dir`, from there when it is already there, always
  * checked. A download streams to `<file>.part`, hashed as it is written, and is
  * renamed once whole and matching, so a failure or a mismatch leaves no file
- * behind. A file already there whose sum is not the pin's is deleted.
+ * behind. A file already there whose sum is not the pin's is deleted and
+ * downloaded once more, never in a loop: that download matches or fails.
  */
 export async function fetchPinned(
 	pin: Pin,
@@ -179,13 +180,11 @@ export async function fetchPinned(
 	if (existsSync(file)) {
 		const got = await sha256(file);
 		if (got === pin.sha256) return file;
+		// A pin changed under a name that did not (FlareSolverr's carry no version):
+		// the old archive goes, and the pinned one is fetched, once, and checked.
+		say(`  ${basename(file)} is not the pinned file (SHA-256 ${got}): downloading it again`);
 		rmSync(file);
-		throw new PinFailure(
-			pin.url,
-			`SHA-256 ${got}, pinned ${pin.sha256}. Deleted ${basename(file)}.`
-		);
-	}
-	say(`  downloading ${basename(file)}`);
+	} else say(`  downloading ${basename(file)}`);
 	await download(pin, file, deadlineMs);
 	return file;
 }

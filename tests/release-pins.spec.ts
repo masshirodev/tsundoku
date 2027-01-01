@@ -311,15 +311,33 @@ describe('a pinned download (fetchPinned)', () => {
 		expect(asked()).toEqual({ '/files/kept.zip': 1 });
 	});
 
-	it('still checks a file already in the folder, and deletes it when its sum is wrong', async () => {
+	it('downloads the pinned file over a stale one of the same name, and says so', async () => {
 		const dir = scratch();
 		const p = pin('files', 'stale.zip');
-		writeFileSync(join(dir, 'stale.zip'), bytesFor('something else'));
-		await expect(fetchPinned(p, dir, { say: () => {} })).rejects.toThrow(
-			sumOf(bytesFor('something else'))
+		writeFileSync(join(dir, 'stale.zip'), bytesFor('an older release'));
+		const said: string[] = [];
+		expect(await fetchPinned(p, dir, { say: (l) => said.push(l) })).toBe(join(dir, 'stale.zip'));
+		expect(sumOf(readFileSync(join(dir, 'stale.zip')))).toBe(p.sha256);
+		expect(readdirSync(dir)).toEqual(['stale.zip']);
+		expect(asked()).toEqual({ '/files/stale.zip': 1 });
+		expect(said).toEqual([
+			`  stale.zip is not the pinned file (SHA-256 ${sumOf(bytesFor('an older release'))}): downloading it again`
+		]);
+	});
+
+	it('fails once, naming both sums, when the download over a stale file is not the pinned one either', async () => {
+		const dir = scratch();
+		const p = pin('wrong', 'stale.zip');
+		writeFileSync(join(dir, 'stale.zip'), bytesFor('an older release'));
+		const failed = await fetchPinned(p, dir, { say: () => {} }).then(
+			() => null,
+			(e: Error) => e.message
+		);
+		expect(failed).toBe(
+			`${p.url}: SHA-256 ${sumOf(bytesFor('wrong:stale.zip'))}, pinned ${p.sha256}`
 		);
 		expect(readdirSync(dir)).toEqual([]);
-		expect(asked()).toEqual({});
+		expect(asked()).toEqual({ '/wrong/stale.zip': 1 });
 	});
 
 	it.each([
