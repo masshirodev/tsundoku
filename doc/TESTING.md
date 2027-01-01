@@ -27,18 +27,22 @@ Playwright's browsers are installed in a folder of this repository's own,
 `~/.cache/tsundoku/ms-playwright` ("E2E specs", below), so another
 repository's install cannot remove them.
 
-**No proxy reaches a browser the suites start.** Both Playwright configs
-delete `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (each in both cases) before
-any server or worker starts, because no spec reaches the network: every
-outside service is a fake on loopback. Headless Chromium on Linux takes its
-proxy from those variables, and a proxied request never uses the browser's
+**No proxy reaches a browser the suites start.** The app's, the web suite's
+and the fetcher's Playwright configs (`playwright.config.ts`,
+`playwright.web.config.ts`, `fetcher/playwright.config.ts`) delete
+`HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` (each in both cases) before any
+server or worker starts, because no spec reaches the network: every outside
+service is a fake on loopback. Headless Chromium on Linux takes its proxy from
+those variables, and a proxied request never uses the browser's
 `--host-resolver-rules`, so a shell that exports one sent the TV's
 `tsundoku.test` (`tv-pair-origins.e2e.ts`, every case from the third on) and
 the friend world's Wi-Fi address (`friend-wifi.e2e.ts`) to the proxy, which
-answered 501. No spec needs the proxy: the two that want one
-(`web/tests/novels.e2e.ts`, `web/tests/extension.ts`'s fake site) start their
-own and point Firefox at it by preference. `playwright install` is not under
-the configs and still uses a proxy the shell names.
+answered 501, and the fetcher's `rebind.test` ('the fetcher in Chromium',
+"The fetcher extension" below) to a proxy that looked the name up itself, so
+the reader's own network was never refused. No spec needs the proxy: the two
+that want one (`web/tests/novels.e2e.ts`, `web/tests/extension.ts`'s fake
+site) start their own and point Firefox at it by preference. `playwright
+install` is not under the configs and still uses a proxy the shell names.
 
 The tiers, cheapest first:
 
@@ -704,8 +708,28 @@ writes RAR 4 and RAR 5 of stored members by hand, in the spec that needs one.
 ## The fetcher extension
 
 ```sh
-yarn run test:fetcher   # builds both editions, lints the store one for Firefox, runs the browser tests
+mkdir -p t && TMPDIR=t yarn run test:fetcher   # from the checkout's root: builds both editions, lints the store one for Firefox, runs the browser tests
+rm -rf t                                       # before yarn run lint, which would read it
 ```
+
+**Run it with a short `TMPDIR`**, a folder of its own on disk, `t/` at the
+checkout's root, named relatively. Chromium keeps a persistent profile's lock
+as a Unix socket at `$TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket`,
+45 bytes past `TMPDIR`, and a socket's path holds 107 bytes, so `TMPDIR` can be
+62 bytes at most: at 63 every Chromium launch aborts with "Socket path too
+long" (measured with Playwright 1.63's `chromium-1243`, a persistent context,
+as this suite launches it). A wave worktree's `temp/playwright` is past it,
+and an absolute `TMPDIR=$PWD/t` holds only from a checkout whose path is 60
+bytes at most: a short checkout is inside that, a wave's worktree may not be
+(one of wave 115's gave 63). Chromium checks the path as given, so the
+relative `TMPDIR=t` keeps the socket's path at 47 bytes however deep the
+checkout is (a launch with it from a folder 111 bytes deep started, where
+`$PWD/t` aborted; the whole suite ran green with it from a worktree's root).
+Remove `t/` before `yarn run lint`: it is in neither `.gitignore` nor
+`.prettierignore`, so prettier and eslint would read what the run left there.
+The web suite's `fetcherBrowser` gives Chromium a short `TMPDIR` of its own
+([`WEB-EDITION.md`](WEB-EDITION.md), "Testing"); this suite's browsers take
+the run's.
 
 The fetcher (doc/WEB-EDITION.md, "The fetcher") is tested twice. Its logic is
 in `src/lib/fetcher/` with `tests/fetcher-*.spec.ts` in the unit suite, like
@@ -738,9 +762,13 @@ in `fetcher/` or `src/lib/fetcher/`; nothing else runs it, CI included.
   asks for it, and is redirected to it by `/redirect-private`: both are
   refused, and nothing reaches it. Chromium also maps `rebind.test` to
   `127.0.0.2` (`--host-resolver-rules`): its one request does arrive, which
-  is what Chromium can't prevent, and its answer is refused. Firefox's lookup
-  before sending is the unit spec's (`tests/fetcher-service.spec.ts`): its
-  `network.dns.localDomains` maps only to `127.0.0.1`, which is allowed.
+  is what Chromium can't prevent, and its answer is refused. The config
+  deletes the proxy variables ("No proxy reaches a browser the suites start",
+  above), so the name reaches that mapping: through a proxy taken from the
+  shell, the proxy looks it up itself and the refusal is never reached.
+  Firefox's lookup before sending is the unit spec's
+  (`tests/fetcher-service.spec.ts`): its `network.dns.localDomains` maps only
+  to `127.0.0.1`, which is allowed.
 - **Asking the reader** (c1156): Chromium only, in its own profile. The test
   page's ask mode (`?label=ask`) asks once with no press (refused, no
   window), then offers a button the test presses for real, so the page has the

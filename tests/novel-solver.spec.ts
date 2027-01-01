@@ -611,6 +611,23 @@ describe('a page through the solver’s browser', () => {
 		]);
 		expect(most).toBe(2);
 	});
+
+	// The join holds a request only while it is under way: its entry goes
+	// before anyone awaiting the answer resumes. Hop 0, the asker's own
+	// continuation, is the strictest point; a few hops later are asked too.
+	it('asks again for the same request made as its answer lands: a request is joined only while under way', async () => {
+		reply = (a) => ({ status: 200, body: page(`<html>${a.url}</html>`, { url: a.url }) });
+		for (const hops of [0, 1, 2, 3]) {
+			asked = [];
+			const url = `https://www.novel.example/again-${hops}`;
+			const again = fetchPage({ url }).then(async () => {
+				for (let i = 0; i < hops; i++) await Promise.resolve();
+				return fetchPage({ url });
+			});
+			expect(await again).toMatchObject({ page: { url } });
+			expect(asked.map((x) => x.url)).toEqual([url, url]);
+		}
+	});
 });
 
 describe('where the app reaches its solver', () => {

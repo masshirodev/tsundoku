@@ -4,8 +4,9 @@ import { drain, makeLine, skipIfBusy } from '../src/lib/in-line';
 /**
  * The one-at-a-time rule every sender, the device's outbox, AniList's chain
  * and the other lines doc/SENDING.md's "One at a time" names take their line
- * from, the count of its keys, the timers' skip beside it, and the clip
- * lane's drain. Each case makes lines, guards and drains of its own.
+ * from, the count of its keys and the wait for every key's tail that specs
+ * use, the timers' skip beside it, and the clip lane's drain. Each case makes
+ * lines, guards and drains of its own.
  */
 
 /** A promise and the hand that settles it, for holding a run open. */
@@ -135,6 +136,71 @@ describe('a line', () => {
 		await a2;
 		await settle();
 		expect(line.size()).toBe(0);
+	});
+
+	it('settled() waits for every key’s tail, a throw included, and answers without rejecting', async () => {
+		const line = makeLine();
+		const one = gate();
+		const two = gate();
+		const a = line.run('t:one', () => one.p);
+		const b = line.run('t:two', () => two.p);
+		const thrown = line.run('t:two', async () => {
+			throw new Error('the last run failed');
+		});
+		const settled = line.settled();
+		let done = false;
+		let sizeWhenSettled = -1;
+		void settled.then(() => {
+			done = true;
+			sizeWhenSettled = line.size();
+		});
+		await settle();
+		expect(done).toBe(false);
+		one.open();
+		await a;
+		await settle();
+		// One key's tail is still held, behind it a run that will throw.
+		expect(done).toBe(false);
+		two.open();
+		await b;
+		await expect(thrown).rejects.toThrow('the last run failed');
+		await expect(settled).resolves.toBeUndefined();
+		expect(done).toBe(true);
+		// Read in settled()'s own continuation: each key's forgetting was
+		// registered when its run was put in line, before settled() looked at
+		// the tails, so it has run by the time settled() answers.
+		expect(sizeWhenSettled).toBe(0);
+	});
+
+	it('settled() answers at once on an empty line, and waits only for what was in line when it was called', async () => {
+		const line = makeLine();
+		const first = await Promise.race([
+			line.settled().then(() => 'settled'),
+			new Promise((r) => setTimeout(() => r('a turn went by'), 0))
+		]);
+		expect(first).toBe('settled');
+		const early = gate();
+		const late = gate();
+		const lateSameKey = gate();
+		const a = line.run('t:early', () => early.p);
+		const settled = line.settled();
+		// Put in line after the call: neither is waited for, under a new key or
+		// behind the run that was.
+		const b = line.run('t:late', () => late.p);
+		const c = line.run('t:early', () => lateSameKey.p);
+		early.open();
+		await a;
+		const next = await Promise.race([
+			settled.then(() => 'settled'),
+			settle(10).then(() => 'still waiting')
+		]);
+		expect(next).toBe('settled');
+		expect(line.has('t:late')).toBe(true);
+		expect(line.has('t:early')).toBe(true);
+		late.open();
+		lateSameKey.open();
+		await b;
+		await c;
 	});
 
 	it('keeps lines apart: the same key on two lines runs side by side', async () => {

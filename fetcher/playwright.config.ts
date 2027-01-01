@@ -3,6 +3,15 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
+// No proxy for anything this suite starts, as in playwright.config.ts: the
+// test's sites are on loopback or behind a --host-resolver-rules name, and a
+// proxy taken from the environment never resolves such a name (the rebind
+// case was red through one).
+for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']) {
+	delete process.env[name];
+	delete process.env[name.toLowerCase()];
+}
+
 // The browsers' folder of this repository's own, as in playwright.config.ts
 // (doc/TESTING.md, "E2E specs"): the same path, set the same way.
 if (!process.env.PLAYWRIGHT_BROWSERS_PATH && !process.env.CI) {
