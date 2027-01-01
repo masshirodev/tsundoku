@@ -66,7 +66,7 @@ test('reveal off: the library as the screen shows it, under the install’s name
 	);
 	expect(headers['cache-control']).toBe('no-store');
 	const { manifest, counts, db, titles } = await opened(file);
-	expect(manifest).toMatchObject({ format: 2, edition: 'self' });
+	expect(manifest).toMatchObject({ format: 3, edition: 'self' });
 	expect(Math.abs(Date.now() - manifest.savedAt)).toBeLessThan(120_000);
 	// Every sample title shown both before and after the save is in the file; one
 	// another flow took away or put back around it may be either way. Most of the

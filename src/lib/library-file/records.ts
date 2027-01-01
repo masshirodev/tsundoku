@@ -36,14 +36,18 @@ import { columnsOf, type TableName } from './tables.ts';
  * would get wrong does, with a step in STEPS for the files before it.
  *
  * 2: a clip's subtitles, a `picture` of a kind format 1's `oneOf` refuses.
+ * 3: a clip's still as `png`, which format 2's check refuses (`PICTURES`).
  */
-export const FORMAT = 2;
+export const FORMAT = 3;
 
 /** A record of format n as records of n + 1. A file climbs one step a number. */
 export type Step = (record: Values) => Values[];
 export const STEPS: Record<number, Step> = {
 	// Format 2 only added a kind of picture: every record of 1 is one of 2 as it is.
-	1: (r) => [r]
+	1: (r) => [r],
+	// Format 3 only let a clip's still be PNG: every record of 2 is one of 3 as it is. A step
+	// sees no bytes, so a PNG still a writer of 2 typed `webp` stays `webp`.
+	2: (r) => [r]
 };
 
 /** A row's number in the file: the first is 1. */
