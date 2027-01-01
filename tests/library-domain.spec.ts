@@ -149,6 +149,13 @@ describe('search input', () => {
 		expect(splitMatch('KİTE', 'ki')).toEqual({ pre: '', mid: 'Kİ', post: 'TE' });
 	});
 
+	// Lowered, a capital Σ at the end of a word is a final ς and σ inside one,
+	// so a prefix typed in capitals folds its last Σ the way the word does not.
+	it('folds a final sigma as any other, so a prefix typed in capitals still finds its word', () => {
+		expect(searchFold('ΠΑΣΑ').startsWith(searchFold('ΠΑΣ'))).toBe(true);
+		expect(splitMatch('ΠΑΣΑ', 'πας')).toEqual({ pre: '', mid: 'ΠΑΣ', post: 'Α' });
+	});
+
 	// Node reads its default locale once, at start, so a spec cannot become a
 	// Turkish host; handing 'tr' to every case call that names no locale stands
 	// in for one. There a dotless ı is I's lower case, in any string Node does

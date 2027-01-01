@@ -360,6 +360,30 @@ describe('tags', () => {
 		}
 	});
 
+	// A capital Σ that ends the typed text lowers to a final ς, and the same Σ
+	// inside a tag, a letter after it, to σ: the fold makes them one letter.
+	it('suggests a tag whose typed prefix ends in a capital sigma', () => {
+		const [asking, carrier] = (
+			getDb()
+				.prepare(
+					`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+					WHERE ${libraryWhere(false)} ORDER BY s.id LIMIT 2`
+				)
+				.all() as { id: number }[]
+		).map((r) => r.id);
+		const tag = { namespace: 'almanac', value: 'ΠΑΣΑ' };
+		try {
+			series.addTag(carrier, tag);
+			expect(
+				series
+					.suggestTags(asking, { namespace: 'almanac', value: 'ΠΑΣ' }, false, 6)
+					.map((s) => s.value)
+			).toEqual(['ΠΑΣΑ']);
+		} finally {
+			series.removeTag(carrier, tag);
+		}
+	});
+
 	it('does not count hidden series in suggestions while reveal is off', () => {
 		const hidden = idOf('Kōhai no Himitsu Nikki');
 		series.addTag(hidden, { namespace: 'circle', value: 'secret-circle' });

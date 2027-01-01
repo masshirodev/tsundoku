@@ -158,11 +158,14 @@ export function likePattern(query: string, at: 'anywhere' | 'start' = 'anywhere'
 
 /**
  * One fold for both sides of a library search, the query and every name it is
- * compared with: case, by Unicode's own mapping, and nothing else (an accent
- * stays, as does punctuation). A shelf, a series and a Work are found by the
- * same rule, and so is a series in a Work's + ADD A SERIES picker
- * (`addableSeries`) and a tag the tag field suggests (`suggestTags`), so
- * `CAFÉ` finds "café" wherever it is.
+ * compared with: case, by Unicode's own mapping, with a final ς folded as σ,
+ * and nothing else (an accent stays, as does punctuation). Lowered, a capital
+ * Σ that ends the text is a final ς, and the same Σ inside a word, a letter
+ * after it, is σ; folded as one, a prefix typed in capitals (ΠΑΣ) still finds
+ * its word (ΠΑΣΑ). The lengths stay as they were. A shelf, a series and a
+ * Work are found by the same rule, and so is a series in a Work's + ADD A
+ * SERIES picker (`addableSeries`) and a tag the tag field suggests
+ * (`suggestTags`), so `CAFÉ` finds "café" wherever it is.
  *
  * No locale is asked, so the fold is the same on every host and in every tab:
  * under a Turkish or Azeri default `toLocaleLowerCase()` lowers I to a dotless
@@ -170,7 +173,7 @@ export function likePattern(query: string, at: 'anywhere' | 'start' = 'anywhere'
  * KITE’S would miss "kite". The cost: İ lowers to i and a combining dot, so a
  * query typed with İ finds only İ.
  */
-export const searchFold = (s: string) => s.toLowerCase();
+export const searchFold = (s: string) => s.toLowerCase().replace(/ς/g, 'σ');
 
 /**
  * The `LIKE` that finds at least every name `searchFold` does, for the SQL
