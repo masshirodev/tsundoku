@@ -6,7 +6,7 @@
  * is the flow specs'.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OutboxItem, QueueStore } from '$lib/cache/outbox';
+import type { OutboxChange, OutboxItem, QueueStore } from '$lib/cache/outbox';
 
 function memory(): QueueStore & { items: Map<string, OutboxItem> } {
 	const items = new Map<string, OutboxItem>();
@@ -331,6 +331,66 @@ describe('saves on the outbox', () => {
 			{ url: '/series/5?/rate', fields: { rating: '4' } }
 		]);
 		expect(store.items.size).toBe(0);
+	});
+
+	/** A BroadcastChannel that keeps what this tab posts to the others. */
+	function channelPosts() {
+		const posted: unknown[] = [];
+		vi.stubGlobal(
+			'BroadcastChannel',
+			class {
+				postMessage(m: unknown) {
+					posted.push(m);
+				}
+				addEventListener() {}
+			}
+		);
+		return posted;
+	}
+
+	it('the other tabs hear a pass’s sends by key and kind, and nothing of a put or a take-back', async () => {
+		const posted = channelPosts();
+		const { outbox, saves } = await loadSaves();
+		const heard: OutboxChange[] = [];
+		outbox.onOutboxChange((c) => heard.push(c));
+		await saves.queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+		await saves.queueSave('rating:5', '/series/5?/rate', { form: { rating: '4' } }, {});
+		await saves.takeBackSave('rating:5');
+		// This tab's screens read again at each, and no change names a save.
+		expect(heard).toEqual([
+			{ sent: [], refused: [] },
+			{ sent: [], refused: [] },
+			{ sent: [], refused: [] }
+		]);
+		expect(posted).toEqual([]);
+		heard.length = 0;
+		await outbox.flushOutbox();
+		const sent = [{ item: { key: 'save:fav:5', kind: 'save' }, answer: null }];
+		expect(posted).toEqual([{ sent, refused: [] }]);
+		expect(heard).toEqual([{ sent, refused: [] }]);
+	});
+
+	it('with no BroadcastChannel, a pass’s end names nothing and says anything may have gone, in this tab only', async () => {
+		vi.stubGlobal('BroadcastChannel', undefined);
+		const { outbox, saves } = await loadSaves();
+		const heard: OutboxChange[] = [];
+		outbox.onOutboxChange((c) => heard.push(c));
+		await saves.queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+		heard.length = 0;
+		await outbox.flushOutbox();
+		expect(heard).toEqual([
+			{ sent: [{ item: { key: 'save:fav:5', kind: 'save' }, answer: null }], refused: [] },
+			{ sent: [], refused: [], anyKey: true }
+		]);
+		// With one, the same pass says no such thing.
+		vi.resetModules();
+		channelPosts();
+		const again = await loadSaves();
+		const told: OutboxChange[] = [];
+		again.outbox.onOutboxChange((c) => told.push(c));
+		await again.saves.queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+		await again.outbox.flushOutbox();
+		expect(told.some((c) => 'anyKey' in c)).toBe(false);
 	});
 
 	it('taken back, it is never sent', async () => {

@@ -1732,6 +1732,78 @@ test.describe('a tile tap while the workstation is out waits on the device', () 
 		}
 	});
 
+	test.describe('with the device online and the workstation silent', () => {
+		// The case stubs the screen's read (`__data.json`), which the worker answers itself.
+		test.use({ serviceWorkers: 'block' });
+
+		test('a second FAV tap made while the first one’s POST is still out: one waiting item, the last, and the page is never loaded whole', async ({
+			page,
+			context
+		}) => {
+			// The outbox's own pass sends the last tap, and comes round every 15 s.
+			test.setTimeout(60_000);
+			const id = idOf();
+			const fav = tileOf(page).getByRole('button', { name: 'Favourite' });
+			const posts: Route[] = [];
+			try {
+				await page.goto('/?sort=title');
+				await expect(fav).toHaveAttribute('aria-pressed', 'false');
+				expect(stored()).toEqual({ favourite: 0, rating: 0 });
+				const loads: string[] = [];
+				page.on('framenavigated', (f) => {
+					if (f === page.mainFrame()) loads.push(f.url());
+				});
+				// Every FAV POST is held, for the case to answer.
+				await page.route(
+					(u) => u.pathname === '/' && u.search === '?/favourite',
+					(route) => void posts.push(route)
+				);
+				await fav.click();
+				await expect(fav).toHaveAttribute('aria-pressed', 'true');
+				await expect.poll(() => posts.length).toBe(1);
+				// The second tap waits its turn behind the first, whose POST is out.
+				await fav.click();
+				await expect(fav).toHaveAttribute('aria-pressed', 'false');
+				// From here the workstation answers no read of the screen either.
+				await page.route('**/__data.json*', (route) => route.abort());
+				// The first gets no answer: it waits on the device, and the second starts at once.
+				await posts[0].abort();
+				await expect.poll(() => posts.length).toBe(2);
+				await posts[1].abort();
+				// The first item's take-back is not a send: nothing read the screen
+				// again, so the page was not loaded whole, and the last tap waits.
+				const state = async () => ({
+					loads: [...loads],
+					waiting: page.url().startsWith('http') ? await waiting(page) : null
+				});
+				await expect
+					.poll(state)
+					.toEqual({ loads: [], waiting: { [`save:fav:${id}`]: { id: String(id), on: '0' } } });
+				await page.waitForTimeout(1_000);
+				expect(loads).toEqual([]);
+				await expect(alerts(page)).toHaveCount(1);
+				await expect(fav).toHaveClass(/unsaved/);
+
+				// The workstation back: reads first, so the send's own reload lands.
+				await page.unroute('**/__data.json*');
+				const sent = postsOf(page, 'favourite');
+				await page.unrouteAll({ behavior: 'ignoreErrors' });
+				await expect.poll(() => sent.length, { timeout: 30_000 }).toBeGreaterThan(0);
+				await expect.poll(() => waiting(page)).toEqual({});
+				expect(sent.map((body) => /name="on"\r\n\r\n(\d)/.exec(body)?.[1])).toEqual(
+					sent.map(() => '0')
+				);
+				expect(stored()).toEqual({ favourite: 0, rating: 0 });
+				await expect(alerts(page)).toHaveCount(0);
+				await expect(fav).not.toHaveClass(/unsaved/);
+			} finally {
+				for (const r of posts) await r.abort().catch(() => undefined);
+				await page.unrouteAll({ behavior: 'ignoreErrors' });
+				await settle(page, context);
+			}
+		});
+	});
+
 	test('PUT BACK on a waiting rating takes it off the device, and nothing is sent when it answers', async ({
 		page,
 		context

@@ -183,7 +183,13 @@ value the reload found stored. `tests/library-flow.e2e.ts` holds the first FAV
 and rating POSTs, taps twice, and wants the second tap after a reload; a newer
 tap that fails during the earlier tap's reload keeps its band with
 `PUT BACK · FAV`; and a tile tap followed by the series opened before it
-settles shows the screen's tap waiting on the same key.
+settles shows the screen's tap waiting on the same key. The last tap wins
+with the workstation silent too: a second FAV tap made while the first one's
+POST is still out waits its turn, the first, unanswered, waits on the device,
+and the second takes that item back and waits in its place; the take-back is
+never read as a send, so the page is not loaded whole and only the last value
+is sent ([`OFFLINE.md`](OFFLINE.md), "One item per field"; the case "a second
+FAV tap made while the first one's POST is still out").
 
 ## Works
 

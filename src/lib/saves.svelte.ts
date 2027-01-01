@@ -5,7 +5,7 @@ import { editionHere } from '$lib/web/room';
 import { noAnswer, refusedIt } from '$lib/web/words';
 import { num } from '$lib/i18n/format';
 import { m } from '$lib/paraglide/messages';
-import { onOutboxChange } from '$lib/cache/outbox';
+import { onOutboxChange, type OutboxChange } from '$lib/cache/outbox';
 import type { PrivacyFacts } from '$lib/cache/privacy';
 import {
 	flushSaves,
@@ -356,6 +356,9 @@ class Saves {
 	/** Reads the screen again (`refreshInBackground`), given by the layout. */
 	#reload: () => Promise<unknown> = async () => {};
 	#watching = false;
+	/** Reads of the device begun (`reread`), and the newest one `waiting` was last set from. */
+	#reads = 0;
+	#readShown = 0;
 
 	/**
 	 * Every band: this tab's, then one for each save that waits with none here
@@ -489,10 +492,11 @@ class Saves {
 
 	/**
 	 * A newer save of the field `key` takes back the value waiting for it: let
-	 * go of it here first, as PUT BACK does, so its going off the outbox is not
-	 * read as a send, and the screen is not read again for it (offline, that
-	 * read fails and the page is loaded whole). The next read puts it back if
-	 * the newer save waits in its turn.
+	 * go of it here first, as PUT BACK does, so the screen stops drawing the
+	 * older value, dashed, while the newer one is out. Whether its going off
+	 * the outbox is read as a send is not this mark's to decide: no change
+	 * names a take-back, so none is (`#changed`), whenever `waiting` was last
+	 * read. The next read puts the key back if the newer save waits in its turn.
 	 */
 	replacing(key: string) {
 		if (this.waiting.has(key)) this.waiting = new Map([...this.waiting].filter(([k]) => k !== key));
@@ -510,9 +514,17 @@ class Saves {
 		return !this.waiting.has(key);
 	}
 
-	/** Read what waits and what was refused from the device. */
+	/**
+	 * Read what waits and what was refused from the device. Two reads out at
+	 * once may land out of order: one begun before a take-back and landing
+	 * after a newer read would put the taken-back value back, so only the
+	 * newest read begun is drawn from.
+	 */
 	async reread(): Promise<void> {
+		const read = ++this.#reads;
 		const all = await savesOnOutbox();
+		if (read < this.#readShown) return;
+		this.#readShown = read;
 		const waits = all.filter((s) => !s.refused);
 		this.#urls = new Map(waits.map((s) => [saveKeyOf(s), s.url]));
 		this.waiting = new Map(
@@ -533,19 +545,38 @@ class Saves {
 		this.#reload = reload;
 		if (this.#watching) return;
 		this.#watching = true;
-		onOutboxChange(() => void this.#changed());
+		onOutboxChange((c) => void this.#changed(c));
 		void this.reread();
 	}
 
-	async #changed() {
+	/**
+	 * A change on the outbox, this tab's or another's. A save has gone only
+	 * when the change names it, sent or refused by a pass in any tab
+	 * (doc/OFFLINE.md, "Every tab hears it"): a key missing from a read is
+	 * never taken for one, since a newer press's take-back, PUT BACK and a put
+	 * name nothing, and a read begun for any reason, in this tab or another,
+	 * can fall between a take-back and the newer value's put. A named key not
+	 * waiting once read again goes though `waiting` no longer held it: a read
+	 * of this tab's own between a pass's removal and its word may have seen it
+	 * go first. `anyKey`: a pass's end in a browser with no BroadcastChannel,
+	 * which cannot name what another tab sent, so any key that left is read as
+	 * gone, as before.
+	 */
+	async #changed(c: OutboxChange) {
 		const asked = this.#raises;
 		const before = this.waiting;
 		await this.reread();
+		const named = new Set(
+			[...c.sent.map((s) => s.item), ...c.refused]
+				.filter((i) => i.kind === 'save')
+				.map((i) => saveKeyOf(i))
+		);
+		const went = (key: string) => !this.waiting.has(key) && (c.anyKey === true || named.has(key));
 		// Sent or refused since: a band rebuilt after a reload has no value of
 		// the screen's to let go, but the screen still draws the waiting one.
-		const left = [...before.keys()].some((k) => !this.waiting.has(k));
+		const left = c.anyKey ? [...before.keys()].some(went) : [...named].some(went);
 		const gone = this.failed.filter(
-			(f) => f.waits && !this.waiting.has(f.key) && (this.#raised.get(f) ?? 0) <= asked
+			(f) => f.waits && went(f.key) && (this.#raised.get(f) ?? 0) <= asked
 		);
 		if (!left && gone.length === 0) return;
 		await this.#reload();
@@ -714,6 +745,7 @@ export function formSave(
 ) => Promise<Saved> {
 	const answered = answerLimit(controller);
 	holdSave(key, true);
+	saves.replacing(key);
 	saves.pressing([key]);
 	// Released once the older value is gone: nothing then waits under the key to be held.
 	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
@@ -758,6 +790,7 @@ export function formSaveOrUndo(
 	if (!undoes) return formSave(key, controller);
 	const answered = answerLimit(controller);
 	holdSave(key, true);
+	saves.replacing(key);
 	saves.pressing([key]);
 	const takenBack = takeBackSave(key).finally(() => holdSave(key, false));
 	return async (result) => {
@@ -863,7 +896,10 @@ export function formSaves(
 	controller: AbortController
 ): (result: ActionResult, items: readonly SaveItem[]) => Promise<Saved> {
 	const answered = answerLimit(controller);
-	for (const k of keys) holdSave(k, true);
+	for (const k of keys) {
+		holdSave(k, true);
+		saves.replacing(k);
+	}
 	saves.pressing(keys);
 	const takenBack = Promise.all(keys.map((k) => takeBackSave(k).finally(() => holdSave(k, false))));
 	return async (result, items) => {
@@ -905,7 +941,10 @@ export async function saveActions(
 	fields: readonly [string, string][],
 	items: readonly SaveItem[]
 ): Promise<Saved | 'lost'> {
-	for (const i of items) holdSave(i.key, true);
+	for (const i of items) {
+		holdSave(i.key, true);
+		saves.replacing(i.key);
+	}
 	saves.pressing(items.map((i) => i.key));
 	let a: Awaited<ReturnType<typeof send>>;
 	try {

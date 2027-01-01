@@ -198,6 +198,12 @@ export type OutboxChange = {
 	sent: { item: ItemRef; answer: unknown }[];
 	/** Refused by this pass: told once, where what was refused before is told on opening. */
 	refused: ItemRef[];
+	/**
+	 * This tab's pass ended where the browser has no BroadcastChannel: what
+	 * another tab sent meanwhile is named nowhere, and may have gone too. Never
+	 * crosses to another tab.
+	 */
+	anyKey?: true;
 };
 const listeners = new Set<(c: OutboxChange) => void>();
 
@@ -210,9 +216,13 @@ export function onOutboxChange(fn: (c: OutboxChange) => void): () => void {
 	listeners.add(fn);
 	return () => listeners.delete(fn);
 }
-/** Something changed that this tab's screens re-read: an item put, taken back or sent. */
-export const changed = (sent: OutboxChange['sent'] = [], refused: ItemRef[] = []) =>
-	listeners.forEach((fn) => fn({ sent, refused }));
+/**
+ * Something changed that this tab's screens re-read: an item put, taken back
+ * or sent. Only [sent] and [refused] say what went; a put or a take-back names
+ * nothing. [anyKey]: `OutboxChange`'s.
+ */
+export const changed = (sent: OutboxChange['sent'] = [], refused: ItemRef[] = [], anyKey = false) =>
+	listeners.forEach((fn) => fn(anyKey ? { sent, refused, anyKey } : { sent, refused }));
 
 /**
  * The other tabs of this app on this device. One tab's pass sends for all of
@@ -419,8 +429,8 @@ export async function flushOutbox({ again: ask = true } = {}): Promise<void> {
 	}
 	// No word from the other tabs here: what one of them sent is found by
 	// re-reading the device, at this tab's own pass (its timer runs while its
-	// write waits).
-	if (!otherTabs()) changed();
+	// write waits), and nothing names it.
+	if (!otherTabs()) changed([], [], true);
 	const wrote = writes;
 	const waiting = (await everything()).some((i) => !i.refused);
 	const outside = [...kinds.values()].some((k) => k.waitsOutside?.());

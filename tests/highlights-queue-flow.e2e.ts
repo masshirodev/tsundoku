@@ -2,7 +2,7 @@ import { execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import type { BrowserContext, Page } from '@playwright/test';
+import type { BrowserContext, Page, Route } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { expect, hydrated, readerReady, test, waitsForHydration } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
@@ -4163,6 +4163,172 @@ const bookStored = (entry: number) =>
 		'SELECT rating, favourite FROM entries WHERE id = ?',
 		entry
 	)[0];
+
+test('the PAGES grid: a second BOOK COVER nobody answers replaces the first on the device, and the screen is never loaded whole', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	const book = lastEntryOf(id);
+	const coverOf = () =>
+		sql<{ cover_page: number | null }>('SELECT cover_page FROM entries WHERE id = ?', book)[0]
+			.cover_page;
+	const was = coverOf();
+	const key = `save:cover:book:${book}`;
+	const corner = (n: number) => page.locator(`[data-cell="${n}"] .is-cover`);
+	/** BOOK COVER on the grid's cell [n], held as a finger holds it. */
+	const choose = async (n: number) => {
+		const cell = page.locator(`[data-cell="${n}"]`);
+		await cell.scrollIntoViewIfNeeded();
+		const box = (await cell.boundingBox())!;
+		await hold(page, box.x + box.width / 2, box.y + box.height / 2);
+		await stripMenu(page)
+			.getByRole('button', { name: /SET AS BOOK COVER/ })
+			.click();
+		await expect(stripMenu(page)).toHaveCount(0);
+	};
+	// The seed's one series of books sits in a hidden folder, and a hidden series leaves nothing.
+	setRootHidden(id, 0);
+	try {
+		await page.goto(`/series/${id}?book=${book}`);
+		await expect(page.locator('[data-cell="5"]')).toBeVisible();
+		// Nobody answers a cover. The device is online, so the menu's rows are live:
+		// with the device offline they are off, and nothing is chosen.
+		await page.route('**/api/covers', (route) => route.abort());
+		await choose(3);
+		await expect(saveBands(page)).toHaveCount(1);
+		await expect(saveBands(page)).toContainText('WAITS ON THIS DEVICE');
+		await expect.poll(() => savesWaiting(page)).toEqual([key]);
+		await expect(corner(3)).toHaveText('COVER');
+
+		// A second choice, with the workstation answering no read of the screen either.
+		const loads = loadsOf(page);
+		await page.route('**/__data.json*', (route) => route.abort());
+		await choose(4);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: 4 } });
+		await page.waitForTimeout(1_000);
+		// The first choice's take-back is not a send: nothing read the screen again.
+		expect(loads).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(1);
+		await expect(corner(4)).toHaveText('COVER');
+		await expect(corner(3)).toHaveCount(0);
+
+		// The workstation back, and a third choice stored: the waiting one's band goes with it.
+		await page.unroute('**/__data.json*');
+		await page.unroute('**/api/covers');
+		await choose(5);
+		await expect.poll(coverOf).toBe(5);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+		await expect(corner(5)).toHaveText('COVER');
+		// A fourth choice nobody answers waits, and the third's UNDO stays up beside it.
+		await page.route('**/api/covers', (route) => route.abort());
+		await choose(2);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: 2 } });
+		await expect(saveBands(page)).toHaveCount(1);
+		const undo = page.getByRole('button', { name: 'UNDO' });
+		await expect(undo).toBeVisible();
+		// UNDO, answered, puts back what the workstation had and takes the
+		// waiting choice back with it: its band goes at the press.
+		await page.unroute('**/api/covers');
+		await undo.click();
+		await expect.poll(coverOf).toBe(was);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await expect(saveBands(page)).toHaveCount(0);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		if (coverOf() !== was) {
+			const db = new Database(dbPath, { timeout: 30_000 });
+			try {
+				db.prepare('UPDATE entries SET cover_page = ? WHERE id = ?').run(was, book);
+			} finally {
+				db.close();
+			}
+		}
+		setRootHidden(id, 1);
+	}
+});
+
+test('the image reader: a second BOOK COVER nobody answers replaces the first on the device, and the reader is never loaded whole', async ({
+	page
+}) => {
+	const id = seriesNamed('Kaori Mama');
+	const book = lastEntryOf(id);
+	const coverOf = () =>
+		sql<{ cover_page: number | null }>('SELECT cover_page FROM entries WHERE id = ?', book)[0]
+			.cover_page;
+	const was = coverOf();
+	const key = `save:cover:book:${book}`;
+	/** The page menu's row [name] on the page in the middle. */
+	const choose = async (name: RegExp) => {
+		const menu = await pageMenu(page);
+		await menu.getByRole('button', { name }).click();
+		await expect(menu).toHaveCount(0);
+	};
+	setRootHidden(id, 0);
+	try {
+		// Opened from the series screen by a tap, so the step back stays in the
+		// page: a whole load would start the app's saves over.
+		await page.goto(`/series/${id}?book=${book}`);
+		await page.locator('[data-cell="2"]').click();
+		await page.waitForURL(/\/read\//);
+		await readerReady(page);
+		await page.waitForLoadState('networkidle');
+		// Nobody answers a cover, with the device online: the menu's rows are live.
+		await page.route('**/api/covers', (route) => route.abort());
+		await choose(/SET AS BOOK COVER/);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: 2 } });
+
+		// A second choice of the same cover, with no read of the screen answered either.
+		const loads = loadsOf(page);
+		await page.route('**/__data.json*', (route) => route.abort());
+		await choose(/BACK TO AUTOMATIC/);
+		await expect.poll(() => fieldsOrLoad(page)).toEqual({ [key]: { entryId: book, book: null } });
+		await page.waitForTimeout(1_000);
+		expect(loads).toEqual([]);
+
+		// The workstation back, and a third choice stored: nothing waits, and
+		// the screen stepped back to draws no band for it.
+		await page.unroute('**/__data.json*');
+		await page.unroute('**/api/covers');
+		await choose(/SET AS BOOK COVER/);
+		await expect.poll(coverOf).toBe(2);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+
+		// A fourth choice, its POST held, and its UNDO pressed while it is out:
+		// the UNDO posts once the choice is answered. Nobody answers it, so it
+		// waits, its band raised after the press; the UNDO, stored, takes it back.
+		const held: Route[] = [];
+		await page.route('**/api/covers', (route) =>
+			held.length === 0 ? void held.push(route) : route.fallback()
+		);
+		await choose(/BACK TO AUTOMATIC/);
+		await expect.poll(() => held.length).toBe(1);
+		await page.locator('.cover-band').getByRole('button', { name: 'UNDO' }).click();
+		const undone = page.waitForResponse(
+			(r) => r.url().endsWith('/api/covers') && r.request().method() === 'POST'
+		);
+		await held[0].abort();
+		expect((await undone).ok()).toBe(true);
+		await expect.poll(() => savesWaiting(page)).toEqual([]);
+		await page.waitForTimeout(1_000);
+		expect(coverOf()).toBe(2);
+		await page.goBack();
+		await expect(page).toHaveURL(new RegExp(`/series/${id}\\?book=${book}$`));
+		await expect(page.locator('[data-cell="2"] .is-cover')).toHaveText('COVER');
+		await expect(saveBands(page)).toHaveCount(0);
+	} finally {
+		await page.unrouteAll({ behavior: 'ignoreErrors' });
+		if (coverOf() !== was) {
+			const db = new Database(dbPath, { timeout: 30_000 });
+			try {
+				db.prepare('UPDATE entries SET cover_page = ? WHERE id = ?').run(was, book);
+			} finally {
+				db.close();
+			}
+		}
+		setRootHidden(id, 1);
+	}
+});
 
 test('a book rated on its sheet with nobody answering, then in the reader, is one waiting item, its tile drawing it, and only the last is sent', async ({
 	page

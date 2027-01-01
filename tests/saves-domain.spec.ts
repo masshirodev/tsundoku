@@ -19,10 +19,13 @@ import {
 	stillShown,
 	takenOff,
 	tagsShown,
-	type FailedSave
+	type FailedSave,
+	type SaveItem
 } from '../src/lib/saves.svelte';
 import {
+	changed,
 	flushOutbox,
+	told,
 	useOutboxStore,
 	type OutboxItem,
 	type QueueStore
@@ -495,6 +498,286 @@ describe('saves that wait on the device', () => {
 		await vi.waitFor(() => expect(order).toEqual(['reload', 'done']));
 		expect(keys()).toEqual([]);
 		expect(saves.unsaved('fav:5')).toBe(false);
+	});
+
+	describe('a newer press’s take-back is never read as a send', () => {
+		/**
+		 * The describe's items behind a store whose reads of everything, and
+		 * whose removals, the case can hold: a held read takes its list when it
+		 * is asked and answers when let go, as a read begun before a take-back
+		 * and landing after it.
+		 */
+		function holdable() {
+			const held = { reads: [] as (() => void)[], removes: [] as (() => void)[] };
+			const on = { reads: false, removes: false };
+			useOutboxStore({
+				all: async () => {
+					const list = [...items.values()].map((i) => structuredClone(i));
+					if (on.reads) await new Promise<void>((r) => held.reads.push(r));
+					return list;
+				},
+				get: async (k) => items.get(k),
+				put: async (i) => void items.set(i.key, structuredClone(i)),
+				remove: async (k) => {
+					if (on.removes) await new Promise<void>((r) => held.removes.push(r));
+					items.delete(k);
+				}
+			});
+			const free = () => {
+				on.reads = on.removes = false;
+				for (const r of [...held.reads, ...held.removes]) r();
+			};
+			return { held, on, free };
+		}
+		/** Every change the outbox told has been read, and whatever it asked has run. */
+		const quiet = () => new Promise((r) => setTimeout(r, 20));
+		let reload: ReturnType<typeof vi.fn<() => Promise<void>>>;
+		beforeEach(() => {
+			reload = vi.fn(async () => {});
+			saves.watch(reload);
+		});
+		afterEach(() => {
+			// `watch` listens once for the module's life: later cases' changes still call it.
+			saves.watch(async () => {});
+		});
+		/** A send the workstation answers is still one: the screen is read again, once. */
+		async function sentIsRead() {
+			reload.mockClear();
+			vi.stubGlobal('fetch', answers({ type: 'success', status: 204 }));
+			await flushOutbox();
+			await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+			expect(saves.waiting.size).toBe(0);
+		}
+		const unanswered = { type: 'error', error: new TypeError('offline') } as const;
+
+		it('saveRequest: a read begun at the first press’s change lands after the second press took the key back', async () => {
+			const h = holdable();
+			try {
+				vi.stubGlobal('fetch', nobody());
+				h.on.reads = true;
+				expect(await saveAction('fav:5', '/series/5?/favourite', { on: '1' }, {})).toBe('queued');
+				// The change of the first press's put is being read: that read is held.
+				await vi.waitFor(() => expect(h.held.reads).toHaveLength(1));
+				h.on.reads = false;
+				// The second press: its POST out and unanswered, its take-back's removal held.
+				let lose = () => {};
+				vi.stubGlobal(
+					'fetch',
+					vi.fn(() => new Promise((_, no) => (lose = () => no(new TypeError('offline')))))
+				);
+				h.on.removes = true;
+				const second = saveAction('fav:5', '/series/5?/favourite', { on: '0' }, {});
+				await vi.waitFor(() => expect(h.held.removes).toHaveLength(1));
+				// The first read lands now, after `replacing` found nothing to let go of.
+				h.held.reads[0]();
+				await vi.waitFor(() => expect(saves.waitingValue('fav:5')).toEqual({ on: '1' }));
+				h.on.removes = false;
+				h.held.removes[0]();
+				lose();
+				expect(await second).toBe('queued');
+				await vi.waitFor(() => expect(saves.waitingValue('fav:5')).toEqual({ on: '0' }));
+				await quiet();
+				expect(reload).not.toHaveBeenCalled();
+				await sentIsRead();
+			} finally {
+				h.free();
+			}
+		});
+
+		it('saveRequest: from the press the older value is no longer drawn, while the newer is out', async () => {
+			vi.stubGlobal('fetch', nobody());
+			expect(await saveAction('fav:5', '/series/5?/favourite', { on: '1' }, {})).toBe('queued');
+			await vi.waitFor(() => expect(saves.waitingValue('fav:5')).toEqual({ on: '1' }));
+			const second = saveAction('fav:5', '/series/5?/favourite', { on: '0' }, {});
+			expect(saves.waiting.has('fav:5')).toBe(false);
+			expect(await second).toBe('queued');
+			await vi.waitFor(() => expect(saves.waitingValue('fav:5')).toEqual({ on: '0' }));
+			await quiet();
+			expect(reload).not.toHaveBeenCalled();
+			await sentIsRead();
+		});
+
+		it('formSave: a second press of a field that waits', async () => {
+			const url = '/series/5?/shelf';
+			expect(
+				await formSave('shelf:5:3', new AbortController())(
+					unanswered,
+					url,
+					{ collection: '3', on: '1' },
+					{}
+				)
+			).toBe('queued');
+			expect(saves.waitingValue('shelf:5:3')).toEqual({ collection: '3', on: '1' });
+			const second = formSave('shelf:5:3', new AbortController());
+			// From the press the older value is no longer drawn, while the newer is out.
+			expect(saves.waiting.has('shelf:5:3')).toBe(false);
+			expect(await second(unanswered, url, { collection: '3', on: '0' }, {})).toBe('queued');
+			expect(saves.waitingValue('shelf:5:3')).toEqual({ collection: '3', on: '0' });
+			await quiet();
+			expect(reload).not.toHaveBeenCalled();
+			await sentIsRead();
+		});
+
+		it('formSaveOrUndo: a press that undoes what waits leaves nothing, and is no send either', async () => {
+			const key = 'tag:5:genre%3ADrama';
+			expect(
+				await formSave(key, new AbortController())(
+					unanswered,
+					'/series/5?/tag',
+					{ pick: 'genre:Drama' },
+					{}
+				)
+			).toBe('queued');
+			expect(saves.waiting.has(key)).toBe(true);
+			const undo = formSaveOrUndo(key, true, new AbortController());
+			expect(saves.waiting.has(key)).toBe(false);
+			expect(
+				await undo(unanswered, '/series/5?/untag', { namespace: 'genre', value: 'Drama' }, {})
+			).toBe('undone');
+			expect(saves.waiting.size).toBe(0);
+			await quiet();
+			expect(reload).not.toHaveBeenCalled();
+			// Nothing waits, so nothing is sent: a later wait of the field still is.
+			await formSave(key, new AbortController())(
+				unanswered,
+				'/series/5?/tag',
+				{ pick: 'genre:Drama' },
+				{}
+			);
+			await sentIsRead();
+		});
+
+		it('formSaves: a second press over the same series', async () => {
+			const item = (on: string): SaveItem => ({
+				key: 'shelf:5:3',
+				url: '/series/5?/shelf',
+				fields: { collection: '3', on },
+				facts: {}
+			});
+			expect(await formSaves(['shelf:5:3'], new AbortController())(unanswered, [item('1')])).toBe(
+				'queued'
+			);
+			expect(saves.waiting.has('shelf:5:3')).toBe(true);
+			const second = formSaves(['shelf:5:3'], new AbortController());
+			expect(saves.waiting.has('shelf:5:3')).toBe(false);
+			expect(await second(unanswered, [item('0')])).toBe('queued');
+			expect(saves.waitingValue('shelf:5:3')).toEqual({ collection: '3', on: '0' });
+			await quiet();
+			expect(reload).not.toHaveBeenCalled();
+			await sentIsRead();
+		});
+
+		it('saveActions: a second settings press of the same value', async () => {
+			const item = (v: string): SaveItem => ({
+				key: 'setting:reader.zoom',
+				url: '/settings?/set',
+				fields: { id: 'reader.zoom', v },
+				facts: {}
+			});
+			vi.stubGlobal('fetch', nobody());
+			expect(
+				await saveActions(
+					'/settings?/set',
+					[
+						['id', 'reader.zoom'],
+						['v', '1']
+					],
+					[item('1')]
+				)
+			).toBe('queued');
+			expect(saves.waiting.has('setting:reader.zoom')).toBe(true);
+			const second = saveActions(
+				'/settings?/set',
+				[
+					['id', 'reader.zoom'],
+					['v', '2']
+				],
+				[item('2')]
+			);
+			expect(saves.waiting.has('setting:reader.zoom')).toBe(false);
+			expect(await second).toBe('queued');
+			expect(saves.waitingValue('setting:reader.zoom')).toEqual({ id: 'reader.zoom', v: '2' });
+			await quiet();
+			expect(reload).not.toHaveBeenCalled();
+			await sentIsRead();
+		});
+
+		/** fav:5 waiting, as this tab last read it. */
+		async function favWaits() {
+			await queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+			await vi.waitFor(() => expect(saves.waiting.has('fav:5')).toBe(true));
+			await quiet();
+		}
+		const sentFav = () => [{ item: { key: 'save:fav:5', kind: 'save' as const }, answer: null }];
+
+		it('a key the outbox names as sent goes, though a read of another reason saw it leave first', async () => {
+			await favWaits();
+			// A pass took it off the device; a change of this tab's own is read before the pass says so.
+			items.delete('save:fav:5');
+			changed();
+			await vi.waitFor(() => expect(saves.waiting.has('fav:5')).toBe(false));
+			await quiet();
+			expect(reload).not.toHaveBeenCalled();
+			// The pass's word names it: the screen is read again, once.
+			told(sentFav());
+			await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+		});
+
+		it('a waiting band goes only when the outbox names its key, not when a read finds it gone', async () => {
+			const done = vi.fn();
+			await favWaits();
+			saves.fail(failure('fav:5', { waits: true, done }));
+			items.delete('save:fav:5');
+			changed();
+			await vi.waitFor(() => expect(saves.waiting.has('fav:5')).toBe(false));
+			await quiet();
+			expect(keys()).toEqual(['fav:5']);
+			expect(done).not.toHaveBeenCalled();
+			// Another key's send names not this one: the screen is read again for
+			// it, a field another tab sent may be drawn here, but the band stays.
+			told([{ item: { key: 'save:rating:5', kind: 'save' }, answer: null }]);
+			await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+			await quiet();
+			expect(keys()).toEqual(['fav:5']);
+			expect(done).not.toHaveBeenCalled();
+			reload.mockClear();
+			told(sentFav());
+			await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+			expect(keys()).toEqual([]);
+			expect(reload).toHaveBeenCalledOnce();
+		});
+
+		it('a pass’s end with no BroadcastChannel names nothing, and any key that left has gone, as before', async () => {
+			const done = vi.fn();
+			await favWaits();
+			saves.fail(failure('fav:5', { waits: true, done }));
+			// Another tab sent it: this browser cannot say so, only read again.
+			items.delete('save:fav:5');
+			changed([], [], true);
+			await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+			expect(reload).toHaveBeenCalledOnce();
+			expect(keys()).toEqual([]);
+		});
+
+		it('an older read that lands after a newer one never puts back what the newer saw go', async () => {
+			const h = holdable();
+			try {
+				await queueSave('fav:5', '/series/5?/favourite', { form: { on: '1' } }, {});
+				await saves.reread();
+				h.on.reads = true;
+				const older = saves.reread();
+				await vi.waitFor(() => expect(h.held.reads).toHaveLength(1));
+				h.on.reads = false;
+				items.delete('save:fav:5');
+				await saves.reread();
+				expect(saves.waiting.has('fav:5')).toBe(false);
+				h.held.reads[0]();
+				await older;
+				expect(saves.waiting.has('fav:5')).toBe(false);
+			} finally {
+				h.free();
+			}
+		});
 	});
 
 	it('one builder makes every key, so each door of a field marks it alike', () => {

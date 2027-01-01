@@ -821,7 +821,16 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
 - **One item per field.** A later change replaces the one waiting, so FAV on
   then off sends one save, the last. The tap's own POST leaves at once; the
   item waiting for its field is held from any pass and taken back beside it,
-  so the older value is never sent after the newer one. An item that goes
+  so the older value is never sent after the newer one. That take-back is
+  never read as a send, in any door that saves a field (`saveRequest`,
+  `formSave`, `formSaveOrUndo`, `formSaves`, `saveActions`): the screen
+  stops drawing the older value at the press (`saves.replacing`), and a
+  waiting value leaves the screen only when a pass names its key as sent or
+  refused ("Every tab hears it"), never because a read of what waits finds
+  it missing, since any read, this tab's or another's, can fall between a
+  take-back and the newer value's put. Of two reads out at once only the
+  newest begun is drawn, so an older one landing late never puts back a
+  value a newer read saw go. An item that goes
   back to the value the workstation has is still sent: it stores what is
   already there. **A TAG is the one exception**: the screen holds the stored
   list for that very field, so it knows at the press that a tag it takes off
@@ -863,8 +872,15 @@ plain HIDE (`?/bulk`), whose split posts the tile's own `/?/rate`,
   the device (`saves.waiting`), so after a reload, and in every tab, the mark
   comes back and the band is rebuilt from the item: its words come from the
   key and the fields (`RATING 7 NOT SAVED`, `ON A SHELF · NOT SAVED`), never a
-  title. When the outbox says it went, in this tab or another, the screen is
-  read again and the mark and the band go. The series screen's rating label
+  title. When a pass names the item as sent or refused, in this tab or
+  another, the screen is read again and the mark and the band go; a pass
+  naming a key this tab never drew reads the screen again too, since what
+  another tab sent may be drawn here. A take-back, PUT BACK or a new item
+  names nothing, so it never reads the screen or takes a band down: a door
+  whose newer press takes back its own older item lets that band go itself
+  (BOOK COVER and its UNDO, on the PAGES grid and in the image reader, at the
+  press, or, for the reader's UNDO pressed while the choice was still out,
+  once it is stored). The series screen's rating label
   reads **WAITING TO SEND** in place of NOT SAVED while its item waits, with
   its blocks still drawn inside the dashed outline: a waiting value is a
   value, as the dashed shelf chips draw theirs. The readers' READING sheet
@@ -1295,7 +1311,13 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   ("saves that wait on the device"): one item per field, taken back never
   sent, NEW SHELF at every door and the three privacy facts never waiting,
   what each answer means (HIDE's 404 included), PUT BACK taking the item off
-  first, and an enhanced form waiting only on no answer. A press over several
+  first, and an enhanced form waiting only on no answer. A newer press's
+  take-back never read as a send, in each of the five doors, with a read of
+  the first press's change landing after the second press took the key
+  back; a waiting band going only when a pass names its key, and a named key
+  going though a read saw it leave first; a pass's end with no
+  BroadcastChannel naming nothing, in this tab only; and an older read
+  landing after a newer one drawing nothing. A press over several
   waiting whole or not at all (one that may not wait, or a store that fails
   half way, takes back the ones put); the key builders; the waiting values
   each screen draws (`shelvesShown`, `waits`, the series a waiting HIDE takes
@@ -1350,7 +1372,11 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   after the app was closed, drawn again after a reload with PUT BACK and
   RETRY, refused and told once, and sent by a second tab; FAV tapped twice on
   the series screen with the device offline, one waiting item, the last, the
-  screen never loaded whole, and only that value sent; + SHELF and HIDE
+  screen never loaded whole, and only that value sent; the PAGES grid's and
+  the image reader's second BOOK COVER nobody answers replacing the first on
+  the device with the screen never loaded whole, and the waiting choice's
+  band gone at a stored choice's press, and at the grid's UNDO, and at the
+  reader's UNDO pressed while the choice was out; + SHELF and HIDE
   sent oldest first after the screen left, a refused shelf told, and a chip
   sent by another tab losing its dashes; a + SHELF chip and the series
   screen's HIDE whose POST the workstation takes and never answers, waiting
@@ -1421,7 +1447,10 @@ cache); **Clear storage** and uninstalling remove them. SETTINGS › 09 says so.
   gone and the tile drawing the stored values; FAV tapped twice offline, one
   waiting item, the last, with the page never loaded whole (the take-back
   of the first is not read as a send) and only the last value sent and
-  stored on reconnection; and a waiting rating put back,
+  stored on reconnection; the same with the device online and the
+  workstation silent, the second tap made while the first one's POST is
+  still out ("with the device online and the workstation silent"); and a
+  waiting rating put back,
   which takes it off the device, so nothing is sent or stored when the
   workstation answers.
 
