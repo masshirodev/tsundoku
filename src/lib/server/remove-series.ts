@@ -9,6 +9,7 @@ import { dropPartials, episodePartials, type EpisodePartial } from './partials.t
 import { bury, scopesOf } from './tombstones.ts';
 import { readFacts } from './series-edit.ts';
 import { readChoice } from './series-covers.ts';
+import { forgetSourceUse } from './library-sources.ts';
 import { isChosen, type CoverChoice } from '../library/cover-pick.ts';
 import type { SeriesFacts } from '../library/series-edit.ts';
 
@@ -290,7 +291,8 @@ export function seriesScopes(
  * transaction and never asks reveal: the caller has, with the lookup its
  * path uses. Touches no file: what is left to remove is returned, for
  * `dropLeftovers` once the caller's transaction has committed, so a rollback
- * keeps both the row and its files.
+ * keeps both the row and its files. Forgets the minute's count of each
+ * source's series, so every way out shows in BROWSE at once.
  */
 export function removeSeries(
 	db: Database.Database,
@@ -350,6 +352,10 @@ export function removeSeries(
 					.all(id) as number[])
 			: [];
 	db.prepare(`DELETE FROM series WHERE id = ?`).run(id);
+	// A source holds one series fewer (`sourceUse`, kept a minute). Inside the
+	// caller's transaction, as `setHidden`'s forget: the database is
+	// synchronous, and a rollback costs one fresh count.
+	forgetSourceUse();
 	if (opts.highlights?.length) {
 		const { gone, files } = removeHighlightRows(opts.highlights, db);
 		out.highlights = gone;

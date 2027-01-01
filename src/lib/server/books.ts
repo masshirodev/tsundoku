@@ -698,7 +698,7 @@ export function takeOutVolumes(
 	now = Date.now()
 ): number[] {
 	const db = getDb();
-	return db
+	const made = db
 		.transaction((): number[] => {
 			const series = seriesRow(db, seriesId);
 			if (!series || !bindsVolumes(series)) throw new GroupingError('no such novel');
@@ -787,6 +787,9 @@ export function takeOutVolumes(
 			return created;
 		})
 		.immediate();
+	// After the commit, as `seasonsMoved`: a book's key went back to a series of its own.
+	forgetSourceUse();
+	return made;
 }
 
 /**
@@ -796,7 +799,7 @@ export function takeOutVolumes(
  */
 export function takeOut(seriesId: number, entryIds: number[], now = Date.now()): number[] {
 	const db = getDb();
-	return db
+	const made = db
 		.transaction((): number[] => {
 			const series = seriesRow(db, seriesId);
 			if (!series) throw new GroupingError('no such series');
@@ -862,6 +865,9 @@ export function takeOut(seriesId: number, entryIds: number[], now = Date.now()):
 			return created;
 		})
 		.immediate();
+	// After the commit, as `seasonsMoved`: a book's key went back to a series of its own.
+	forgetSourceUse();
+	return made;
 }
 
 /** Close gaps in a series' positions after a book left it. */
@@ -938,6 +944,8 @@ export function moveBook(fromSeries: number, entryId: number, toSeries: number):
 			coverToSeries(db, fromSeries);
 		}
 	}).immediate();
+	// After the commit, as `seasonsMoved`: the book's key goes where its entry went.
+	forgetSourceUse();
 }
 
 export function setBookRating(seriesId: number, entryId: number, rating: Rating): number {
@@ -1289,7 +1297,7 @@ export function unfoldEditions(
 	now = Date.now()
 ): number[] {
 	const db = getDb();
-	return db
+	const made = db
 		.transaction((): number[] => {
 			const base = seriesRow(db, seriesId);
 			const eds = editionsOf(seriesId);
@@ -1357,6 +1365,9 @@ export function unfoldEditions(
 			return created;
 		})
 		.immediate();
+	// After the commit, as `seasonsMoved`: a book's key went back to a series of its own.
+	forgetSourceUse();
+	return made;
 }
 
 // ---- seasons of one show (doc/WORKS.md) ----------------------------

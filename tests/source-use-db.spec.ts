@@ -4,9 +4,12 @@
  * source list, the novel sources and `libraryIndex().nameable` read it. Every
  * writer of a series' hidden flag forgets it, so HIDE and UNHIDE show at the
  * next read, not a minute later; so does every season move (a merge, ADD TO A
- * SHOW, a take-out, their UNDOs and UNGROUP), which changes how many series a
- * source holds. No clock: without the forget, the read straight after returns
- * the map kept before the write.
+ * SHOW, a take-out, their UNDOs and UNGROUP), every book door (GROUP, a
+ * take-out, MOVE TO…, FOLD and UNFOLD) and DELETE, which change how many
+ * series a source holds: `removeSeries` forgets for every way out, and a door
+ * that moves a book's key without removing a series forgets after its commit.
+ * No clock: without the forget, the read straight after returns the map kept
+ * before the write.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -18,6 +21,7 @@ const { sourceUse, forgetSourceUse } = await import('$lib/server/library-sources
 const library = await import('$lib/server/library');
 const works = await import('$lib/server/works');
 const books = await import('$lib/server/books');
+const { deleteBook, deleteSeries } = await import('$lib/server/delete');
 
 const db = getDb();
 
@@ -46,6 +50,11 @@ const add = (title: string, kind: 'manga' | 'anime' = 'manga') => {
 };
 /** The kept count of source 8800, read the way BROWSE reads it. */
 const use = () => sourceUse().get('8800');
+/** Ask the count of [source] again now, and check it, so the next read is the kept one. */
+const warm = (want: { series: number; hidden: number }, source = '8800') => {
+	forgetSourceUse();
+	expect(sourceUse().get(source)).toEqual(want);
+};
 
 describe('the minute’s count of a source’s hidden series', () => {
 	it('shows HIDE and UNHIDE through setHidden at once', () => {
@@ -104,12 +113,6 @@ describe('the minute’s count of a source’s hidden series', () => {
 // forget. Each case warms the count just before its door, so an earlier
 // door's forget cannot hold it either.
 describe('the minute’s count of a source’s series after a season move', () => {
-	/** Ask the count again now, and check it, so the next read is the kept one. */
-	const warm = (want: { series: number; hidden: number }) => {
-		forgetSourceUse();
-		expect(use()).toEqual(want);
-	};
-
 	it('counts three shows merged into one as one at once (mergeSeasons)', () => {
 		const one = add('Show', 'anime');
 		const two = add('Show 2', 'anime');
@@ -194,5 +197,159 @@ describe('the minute’s count of a source’s series after a season move', () =
 		books.putSeasonBack(one, three, 3);
 		expect(books.showSeasons(one).map((s) => s.seriesId)).toEqual([one, two, three]);
 		expect(use()).toEqual({ series: 1, hidden: 0 });
+	});
+});
+
+// A book door moves keys through `entry_origins`: a group of one-offs has no
+// key of its own and counts once at each source its books' keys name, and a
+// book taken out gets its key back as its own series'. Every series here is
+// visible and in the library, so no hide forgets; each case warms the count
+// just before its door and reads it straight after, so only that door's own
+// forget (or `removeSeries`', for a door that removes a series) can hold it.
+describe('the minute’s count of a source’s series after a book door or a DELETE', () => {
+	/** A gallery one-off from [source], as ADD writes it: its key is the series'. */
+	const doujin = (source = '8800', language?: string) => {
+		const id = Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, hidden, public, in_library, origin_key, indexed_at)
+					VALUES (1, ?, 'doujin', ?, 0, 0, 1, ?, 1)`
+				)
+				.run(`Gallery ${++serial}`, serial, `mihon:${source}:/g/${serial}`).lastInsertRowid
+		);
+		const entry = Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, added_at) VALUES (?, 1, 'One', 1)`
+				)
+				.run(id).lastInsertRowid
+		);
+		if (language) {
+			db.prepare(`INSERT OR IGNORE INTO tags (namespace, value) VALUES ('language', ?)`).run(
+				language
+			);
+			db.prepare(
+				`INSERT INTO series_tags (series_id, tag_id)
+				SELECT ?, id FROM tags WHERE namespace = 'language' AND value = ?`
+			).run(id, language);
+		}
+		return { id, entry };
+	};
+	/** A novel ADDed from LNReader plugin 8800 with nothing downloaded: one volume, of the chapters `chapterOf` gives it. */
+	const novel = () =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO series (root_id, title, kind, added_at, hidden, public, in_library, origin_key, indexed_at)
+					VALUES (1, ?, 'novel', ?, 0, 0, 1, ?, 1)`
+				)
+				.run(`Volume ${++serial}`, serial, `lnreader:8800:/novel/${serial}`).lastInsertRowid
+		);
+	const chapterOf = (seriesId: number) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, added_at, available) VALUES (?, 1, 'One', 1, 0)`
+				)
+				.run(seriesId).lastInsertRowid
+		);
+	/** A novel's plugin counts under its own name (`sourceOfKey`). */
+	const LN = 'ln:8800';
+
+	it('counts two one-offs grouped into one series as one at once (groupIntoSeries)', () => {
+		const [a, b] = [doujin(), doujin()];
+		warm({ series: 2, hidden: 0 });
+		books.groupIntoSeries({ seriesIds: [a.id, b.id], name: 'Grouped' });
+		expect(use()).toEqual({ series: 1, hidden: 0 });
+	});
+
+	it('counts two volumes grouped into one novel as one at once (groupIntoSeries)', () => {
+		const [a, b] = [novel(), novel()];
+		chapterOf(a);
+		chapterOf(b);
+		warm({ series: 2, hidden: 0 }, LN);
+		books.groupIntoSeries({ seriesIds: [a, b], name: 'Whole Novel' });
+		expect(sourceUse().get(LN)).toEqual({ series: 1, hidden: 0 });
+	});
+
+	it('counts a volume taken out of a novel at once (takeOutVolumes)', () => {
+		const [a, b] = [novel(), novel()];
+		const first = chapterOf(a);
+		chapterOf(b);
+		const { seriesId } = books.groupIntoSeries({ seriesIds: [a, b], name: 'Whole Novel' });
+		warm({ series: 1, hidden: 0 }, LN);
+		console.log(
+			'DEBUG0',
+			JSON.stringify(
+				db
+					.prepare(
+						`SELECT s.id, s.title, s.origin_key, e.id AS e, e.volume, e.file, e.available FROM series s LEFT JOIN entries e ON e.series_id = s.id`
+					)
+					.all()
+			)
+		);
+		expect(books.takeOutVolumes(seriesId, [first])).toHaveLength(1);
+		console.log(
+			'DEBUG',
+			JSON.stringify(
+				db
+					.prepare(
+						`SELECT s.id, s.title, s.origin_key, s.kind, e.id AS e, e.volume, eo.origin_key AS eo FROM series s LEFT JOIN entries e ON e.series_id = s.id LEFT JOIN entry_origins eo ON eo.entry_id = e.id`
+					)
+					.all()
+			)
+		);
+		expect(sourceUse().get(LN)).toEqual({ series: 2, hidden: 0 });
+	});
+
+	it('counts a book taken out of a group at once (takeOut)', () => {
+		const [a, b] = [doujin(), doujin()];
+		const { seriesId } = books.groupIntoSeries({ seriesIds: [a.id, b.id], name: 'Grouped' });
+		warm({ series: 1, hidden: 0 });
+		expect(books.takeOut(seriesId, [a.entry])).toHaveLength(1);
+		expect(use()).toEqual({ series: 2, hidden: 0 });
+	});
+
+	it('counts a book moved to another source’s one-off at once (moveBook)', () => {
+		const [a, b] = [doujin(), doujin()];
+		const elsewhere = doujin('8801');
+		const { seriesId } = books.groupIntoSeries({ seriesIds: [a.id, b.id], name: 'Grouped' });
+		warm({ series: 1, hidden: 0 });
+		// The book's key follows its entry: the one-off now holds a book of 8800 too.
+		books.moveBook(seriesId, a.entry, elsewhere.id);
+		expect(use()).toEqual({ series: 2, hidden: 0 });
+		expect(sourceUse().get('8801')).toEqual({ series: 1, hidden: 0 });
+	});
+
+	it('counts a book folded into another as its edition at once (foldEditions)', () => {
+		const [a, b] = [doujin('8800', 'english'), doujin('8800', 'japanese')];
+		warm({ series: 2, hidden: 0 });
+		expect(books.foldEditions(a.id, [b.id], () => [])).toEqual([b.entry]);
+		expect(use()).toEqual({ series: 1, hidden: 0 });
+	});
+
+	it('counts an edition unfolded into a book of its own at once (unfoldEditions)', () => {
+		const [a, b] = [doujin('8800', 'english'), doujin('8800', 'japanese')];
+		books.foldEditions(a.id, [b.id], () => []);
+		warm({ series: 1, hidden: 0 });
+		expect(books.unfoldEditions(a.id, () => 0)).toHaveLength(1);
+		expect(use()).toEqual({ series: 2, hidden: 0 });
+	});
+
+	it('counts a series DELETE at once (deleteSeries)', async () => {
+		const a = add('One');
+		add('Two');
+		warm({ series: 2, hidden: 0 });
+		expect(await deleteSeries([a], false)).toMatchObject({ series: 1 });
+		expect(use()).toEqual({ series: 1, hidden: 0 });
+	});
+
+	it('counts the DELETE of a grouped book whose source had no other at once (deleteBook)', async () => {
+		const [a, b] = [doujin(), doujin('8801')];
+		const { seriesId } = books.groupIntoSeries({ seriesIds: [a.id, b.id], name: 'Grouped' });
+		warm({ series: 1, hidden: 0 });
+		expect(await deleteBook(seriesId, a.entry, false)).toMatchObject({ seriesGone: false });
+		expect(use()).toBeUndefined();
+		expect(sourceUse().get('8801')).toEqual({ series: 1, hidden: 0 });
 	});
 });

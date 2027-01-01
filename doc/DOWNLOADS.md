@@ -1012,7 +1012,10 @@ its key. Six unasked books are asked in the background per look at a group; the
 worker asks for itself when it needs to. FOLLOW isn't offered on a group, and
 REFRESH asks each book's source and adds nothing. A queued book stays queued
 through GROUP, UNGROUP, MOVE TO… and FOLD: its row moves with its entry
-([`BOOKS.md`](BOOKS.md), "A queued book goes with its entry").
+([`BOOKS.md`](BOOKS.md), "A queued book goes with its entry"). BROWSE's
+per-source counts count a group once at each source its books' keys name, so
+GROUP, a take-out, MOVE TO…, FOLD and UNFOLD have them asked again at once
+(`forgetSourceUse`).
 
 ## FOLLOW
 

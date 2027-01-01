@@ -210,7 +210,9 @@ with DELETE THEM TOO; everywhere else the triggers mark them ORPHAN. Reveal
 is the caller's to ask, with the lookup its path already uses:
 `removeSeries` takes an id. The trash stays `deleteSeries`' and
 `deleteBook`'s own: it moves the library's files, awaited before the
-transaction, which a synchronous transaction cannot hold.
+transaction, which a synchronous transaction cannot hold. `removeSeries`
+forgets `sourceUse`, so each way out, DELETE included, shows in BROWSE's
+per-source counts at the next read.
 
 **Two deletes of a series row are not a way out.** A merge holds each
 absorbed season's id with a placeholder row (`reserve_at`, books.ts'
