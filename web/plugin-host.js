@@ -15,6 +15,7 @@
 // which plugin it is; an answer counts only for the call that is running; an
 // address is checked here before it is sent; and the clocks are here, ending
 // the worker from outside.
+import { makeLine } from '../src/lib/in-line.ts';
 import { RefusedRequest } from './site-fetch.js';
 
 /** The limits, the Node host's where it has the same one. */
@@ -108,8 +109,8 @@ const STOPPED = 'The plugin host stopped';
  *   seen: number, out: number, waiting: any[], strays: number
  * }} Live a plugin's worker
  * @typedef {{
- *   file: string, live: Live | null, turn: Promise<unknown>, asked: number,
- *   stops: number, rest: () => void, since: number
+ *   file: string, live: Live | null, asked: number, stops: number,
+ *   rest: () => void, since: number
  * }} Plugin
  */
 
@@ -131,6 +132,8 @@ export function pluginHost({ open, runtime, read, fetch, local = false, limits =
 	const max = { ...LIMITS, ...(local ? { requests: 4 } : {}), ...limits };
 	/** @type {Map<string, Plugin>} */
 	const plugins = new Map();
+	/** One call at a time per plugin, keyed by its file (src/lib/in-line.ts): this host's own line. */
+	const turn = makeLine();
 	/** @type {{ control: MessagePort, ready: Promise<MessagePort> } | null} */
 	let box = null;
 	let nextKey = 1;
@@ -382,7 +385,6 @@ export function pluginHost({ open, runtime, read, fetch, local = false, limits =
 		const p = plugins.get(file) ?? {
 			file,
 			live: null,
-			turn: Promise.resolve(),
 			asked: 0,
 			stops: 0,
 			rest: () => {},
@@ -392,7 +394,7 @@ export function pluginHost({ open, runtime, read, fetch, local = false, limits =
 		p.rest();
 		p.asked++;
 		const { stops } = p;
-		const mine = p.turn.then(async () => {
+		const mine = turn.run(file, async () => {
 			if (p.stops !== stops) throw new Error(STOPPED);
 			const live = await started(p);
 			const id = nextCall++;
@@ -415,7 +417,7 @@ export function pluginHost({ open, runtime, read, fetch, local = false, limits =
 				plugins.delete(file);
 			});
 		};
-		p.turn = mine.then(over, over);
+		void mine.then(over, over);
 		return mine;
 	}
 

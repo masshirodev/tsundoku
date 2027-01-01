@@ -22,9 +22,11 @@ together post a word once. The key's entry goes once its last pass settles.
 
 The rule lives in `src/lib/in-line.ts`, which imports nothing, so the server
 (under Vite and under the scripts' `node --experimental-strip-types`), the
-browser and the fetcher extension (its own Vite build, typed by `tsc -p
-fetcher/tsconfig.json`) can all take it: `makeLine()` makes a line, each with
-a map of its own, and each adopter makes its own line. A line's `size()`
+browser, the web build's plain JS in `web/` (which imports it by path, with its
+extension, and which the web build's Vite bundles) and the fetcher extension
+(its own Vite build, typed by `tsc -p fetcher/tsconfig.json`) can all take it:
+`makeLine()` makes a line, each with a map of its own, and each adopter makes
+its own line. A line's `size()`
 counts the keys with something in line, for specs and for the fetcher's
 `pending`, and its `settled()` waits for every key's tail in line when it is
 called (a snapshot: a run put in line after the call is not waited for), never
@@ -77,6 +79,8 @@ never shared, and each keeps the name its callers and the other docs use:
 | `KeyedQueue` | `src/lib/fetcher/schedule.ts`     | method and URL         | One request at a time to the same URL with the same method, in the fetcher extension: two in flight would each match the other's session rule ([`WEB-EDITION.md`](WEB-EDITION.md), "Session rules"). The line is each queue's own, one per service, not the module's, and `pending` is its `size()`. |
 | `sending`    | `src/lib/server/opds/progress.ts` | the book's entry       | One progress send per book at a time to Komga or Kavita ([`OPDS.md`](OPDS.md), "Progress sent back"): each goes once the one before has settled, so a page on its way never lands after the finish. A failed send is a warning inside the run; the specs wait through `settled()`.                   |
 | `pageTurn`   | `src/lib/server/novels/solver.ts` | the page's host        | One page per host at a time in the solver's browser ([`NOVELS.md`](NOVELS.md), "A check bound to the browser"): a plugin firing ten requests must not start ten browsers. A failure is an error answer inside the run. The join `pageAsked` beside it is no line: it answers the same request once.  |
+| `refresh`    | `web/phone-files.js`              | one key, `files`       | One list of THIS PHONE's own downloads from the app at a time ([`OFFLINE.md`](OFFLINE.md), "Downloaded on this phone"), in order, so an older list never lands over a newer, and a refused one frees the next. Its asking again after a removal is the run's own loop. Each mount's own line.        |
+| `turn`       | `web/plugin-host.js`              | the plugin's file      | One call at a time per plugin in the browser's host ([`NOVELS.md`](NOVELS.md), "The browser host"): a request can't say which call it serves. The count of asks and the idle stop stay the host's own, and an ask that waited behind a `stop()` fails in its turn. Each host's own line.             |
 
 **A tick during a pass does nothing.** The two timers, the relation cache's
 (`fillLoop`, `relations-fill.ts`) and TMDB's (`tmdbFillLoop`, `tmdb-fill.ts`),
@@ -258,8 +262,16 @@ before the finish is sent'); the solver's `pageTurn` in
 `tests/novel-solver.spec.ts` ('fetches one page per host at a time, answers
 the same request once, and lets two hosts run together', with 'asks again for
 the same request made as its answer lands: a request is joined only while
-under way' for the join `pageAsked` forgotten before its askers resume). The
-clip lane's drain
+under way' for the join `pageAsked` forgotten before its askers resume);
+THIS PHONE's `refresh` in `tests/web/phone-files.spec.ts` ('a list asked for
+while an older one is out is asked after it lands, so the older never lands
+last', with 'a list the app refuses frees the one waiting behind it, which
+lands' for a refused list, red with a tail that does not catch); the plugin
+host's `turn` in `tests/web/plugin-host.spec.ts` ('starts a call’s clock when
+it is sent, not while it waits behind another', red with the turn made a
+pass-through, as are 'ends one that loops in a call; its own next call runs in
+a new worker' and 'stop() fails what one plugin was asked, running and
+waiting, and leaves the rest'). The clip lane's drain
 is held in `tests/highlights-clips-db.spec.ts` ('a KEEP of another range
 waits while the one before it is cut, and goes once it is done'), red with
 no guard; its look again is held by `in-line.spec`'s sweep, red with
