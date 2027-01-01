@@ -38,6 +38,7 @@ import {
 	type Manifest,
 	type ReleaseFile
 } from '../../src/lib/server/update-manifest.ts';
+import { readPins } from './pins.ts';
 import { smokedProblem } from './smoked.ts';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
@@ -74,11 +75,16 @@ const NAMES: [string, string][] = [
 	[`tsundoku-${version}-win-x64.zip`, 'tsundoku-win-x64.zip'],
 	[`tsundoku-${version}-linux-x64.tar.xz`, 'tsundoku-linux-x64.tar.xz']
 ];
-const solver = JSON.parse(readFileSync(join(repo, 'ops/release/versions.json'), 'utf8')) as {
-	flaresolverr: { version: string };
-};
+// Through readPins, as the build reads it: a pins file the build refuses is refused here too.
+const solverVersion = (() => {
+	try {
+		return readPins(join(repo, 'ops/release/versions.json')).flaresolverr.version;
+	} catch (e) {
+		return fail((e as Error).message);
+	}
+})();
 for (const p of ['win-x64.zip', 'linux-x64.tar.gz']) {
-	const n = `flaresolverr-${solver.flaresolverr.version}-${p}`;
+	const n = `flaresolverr-${solverVersion}-${p}`;
 	NAMES.push([n, n]);
 }
 // The Android apps: ops/release/android-apk.sh builds them beside the

@@ -21,6 +21,7 @@ import {
 	PLATFORMS,
 	checkPins,
 	fetchPinned,
+	ownFileName,
 	readPins,
 	type ComponentName,
 	type Pin,
@@ -345,6 +346,45 @@ describe('a pins file (readPins)', () => {
 		);
 	});
 
+	it('refuses a component with no version, which publishing and the site read', () => {
+		const pins = pinsOf();
+		const unversioned: Partial<(typeof pins)['flaresolverr']> = { ...pins.flaresolverr };
+		delete unversioned.version;
+		expect(() => readPins(writePins({ ...pins, flaresolverr: unversioned }))).toThrow(
+			/: flaresolverr has no version$/
+		);
+	});
+
+	// The URL's last segment is decoded after it is taken, so an encoded slash
+	// climbs out of the folder the file is joined onto.
+	it.each([
+		['an encoded slash', '..%2Fcache%2Fx.zip', '"../cache/x.zip", which is not a file name'],
+		['an encoded backslash', 'a%5Cb.zip', '"a\\\\b.zip", which is not a file name'],
+		['an encoded ..', '%2E%2E', '"", which is not a file name'],
+		['nothing after the host', '', '"", which is not a file name'],
+		['a folder', 'nested/', 'ends in a folder, "/files/nested/", not a file'],
+		['an escape that does not decode', 'x%E0%A4%A.zip', 'does not read: URI malformed']
+	])('refuses a pin whose URL gives no file name of its own: %s', (_, tail, why) => {
+		const pins = pinsOf();
+		pins.flaresolverr['win-x64'].url = tail === '' ? `${origin}/` : `${origin}/files/${tail}`;
+		const thrown = (() => {
+			try {
+				readPins(writePins(pins));
+			} catch (e) {
+				return (e as Error).message;
+			}
+		})();
+		expect(thrown).toContain('flaresolverr win-x64');
+		expect(thrown).toContain(why);
+	});
+
+	it('takes a kept name as a file of its own only inside its folder', () => {
+		for (const name of ['', '.', '..', '../cache/x.zip', 'a\\b.zip', 'a/b.zip'])
+			expect(ownFileName(name), JSON.stringify(name)).toBe(false);
+		for (const name of ['flaresolverr_windows_x64.zip', 'node-v24.16.0-linux-x64.tar.xz', '..zip'])
+			expect(ownFileName(name), name).toBe(true);
+	});
+
 	it('refuses two pins that would download to one file name', () => {
 		const pins = pinsOf();
 		pins.jre['linux-x64'] = { ...pin('files', fileName('node', 'win-x64')) };
@@ -547,6 +587,30 @@ describe('yarn run release --fetch-only', () => {
 		},
 		30_000
 	);
+
+	it('refuses a pin whose URL climbs into the build’s cache, and leaves the cache as it was', async () => {
+		const cache = join(releaseDir, 'cache');
+		mkdirSync(cache, { recursive: true });
+		writeFileSync(join(cache, 'x.zip'), bytesFor('a build’s own'));
+		const pins = pinsOf();
+		// Kept as ../cache/x.zip, which the check's fetch-* folder resolves into the cache.
+		pins.flaresolverr['win-x64'].url = `${origin}/files/..%2Fcache%2Fx.zip`;
+		const ran = await release('--fetch-only', '--pins', writePins(pins));
+		expect(ran.code, ran.all).toBe(1);
+		expect(
+			ran.lines.filter((l) =>
+				/^The check could not run: .*flaresolverr win-x64's URL ends in "\.\.\/cache\/x\.zip"/.test(
+					l
+				)
+			),
+			ran.all
+		).toHaveLength(1);
+		expect(readdirSync(cache)).toEqual(['x.zip']);
+		expect(readFileSync(join(cache, 'x.zip'))).toEqual(bytesFor('a build’s own'));
+		expect(leftUnder(releaseDir)).toEqual(['cache']);
+		expect(asked()).toEqual({});
+		expect(fenced).toEqual([]);
+	}, 30_000);
 
 	// `yarn run` starts the script in the package root; the folder the command was
 	// typed in is INIT_CWD. Vitest's own environment carries one when yarn or npx

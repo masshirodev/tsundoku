@@ -7,11 +7,13 @@
  * `yarn run release --fetch-only` runs checkPins, which fetches every pin of
  * both platforms from its host into a fresh folder and reports each, so a
  * changed or dead pin shows before a build rather than after the app's and the
- * engine's builds. Both read the pins file through readPins, the one way.
+ * engine's builds. Both read the pins file through readPins, the one way, and
+ * so do publish.ts and site/build.ts for FlareSolverr's version: a pin
+ * readPins refuses stops all four.
  *
  * Node runs this file with its own type stripping (no build step), so it keeps
  * to relative, extension-ful imports and Node's builtins, and does nothing at
- * load: the spec imports it.
+ * load: the spec, publish.ts and site/build.ts import it.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -42,11 +44,22 @@ export type Pins = Record<ComponentName, Component>;
 export const pinFile = (pin: Pin) => decodeURIComponent(basename(new URL(pin.url).pathname));
 
 /**
+ * Whether a kept name is a file of its own inside the folder it is joined onto.
+ * The last segment is decoded after it is taken, so `..%2Fcache%2Fx.zip` is
+ * `../cache/x.zip`, which the check's fresh folder would resolve into the
+ * build's cache, and there read and delete whatever file that is.
+ */
+export const ownFileName = (name: string) =>
+	name !== '' && name !== '.' && name !== '..' && !/[/\\]/.test(name);
+
+/**
  * The pins file's four components, taken by name: the file also holds a
  * `$comment`, and anything else in it is not what a bundle is built from.
- * Refuses a file missing a component or a platform's pin, and two pins that
- * would be kept under one name, since the second would be found already there
- * and never fetched.
+ * Refuses a file missing a component, its version or a platform's pin; a pin
+ * whose URL does not parse or gives no file name of its own (it ends in a
+ * folder, or its last segment is empty or climbs out of the folder it is kept
+ * in); and two pins that would be kept under one name, since the second would
+ * be found already there and never fetched.
  */
 export function readPins(file: string): Pins {
 	const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -55,11 +68,13 @@ export function readPins(file: string): Pins {
 	for (const name of COMPONENTS) {
 		const component = json[name] as Component | undefined;
 		if (!component || typeof component !== 'object') throw new Error(`${file}: no ${name}`);
+		// publish.ts and the site read it, and the build names files, notices and release.json by it.
+		if (typeof component.version !== 'string') throw new Error(`${file}: ${name} has no version`);
 		for (const platform of PLATFORMS) {
 			const pin = component[platform] as Pin | undefined;
 			if (typeof pin?.url !== 'string' || typeof pin.sha256 !== 'string')
 				throw new Error(`${file}: ${name} ${platform} has no url and sha256`);
-			const kept = pinFile(pin);
+			const kept = keptName(file, `${name} ${platform}`, pin);
 			const other = names.get(kept);
 			if (other)
 				throw new Error(`${file}: ${other} and ${name} ${platform} would both download to ${kept}`);
@@ -68,6 +83,30 @@ export function readPins(file: string): Pins {
 		pins[name] = component;
 	}
 	return pins;
+}
+
+function keptName(file: string, which: string, pin: Pin) {
+	let kept: string;
+	let path: string;
+	try {
+		path = new URL(pin.url).pathname;
+		kept = pinFile(pin);
+	} catch (e) {
+		throw new Error(
+			`${file}: ${which}'s URL ${JSON.stringify(pin.url)} does not read: ${(e as Error).message}`,
+			{ cause: e }
+		);
+	}
+	if (!ownFileName(kept))
+		throw new Error(
+			`${file}: ${which}'s URL ends in ${JSON.stringify(kept)}, which is not a file name of its own`
+		);
+	// `…/files/` would be kept as "files": a folder's name, not the file the pin is for.
+	if (path.endsWith('/'))
+		throw new Error(
+			`${file}: ${which}'s URL ends in a folder, ${JSON.stringify(path)}, not a file`
+		);
+	return kept;
 }
 
 export async function sha256(file: string) {

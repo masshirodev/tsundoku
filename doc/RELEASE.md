@@ -263,11 +263,21 @@ is read only beside `--fetch-only`: a build given
 reach a bundle.
 
 The fetch is `ops/release/pins.ts`, which the build uses too (`fetchPinned`,
-with `$RELEASE_DIR/cache` as its folder), and both read `versions.json`
-through its `readPins`, which takes the four components by name (the file
-starts with a `$comment`) and refuses two pins whose URLs end in the same
-file name, since a build would find the second already there and never fetch
-it.
+with `$RELEASE_DIR/cache` as its folder). The build, `--fetch-only`,
+`yarn run release:publish` and the website's build (`site/build.ts`, for
+FlareSolverr's version) all read `versions.json` through its `readPins`, so a
+pins file one of them refuses stops all four. It takes the four components by
+name (the file starts with a `$comment`), each with a `version`, and refuses:
+
+- a pin whose URL does not parse, or whose last segment, decoded, is not a
+  file name of its own: empty, `.` or `..`, or holding `/` or `\`, as
+  `…/..%2Fcache%2Fx.zip` would (`../cache/x.zip`). A pin is kept under that
+  name in its folder, so this is what keeps `--fetch-only` out of
+  `$RELEASE_DIR/cache`, as promised above;
+- a URL that ends in a folder (`…/files/`), which would be kept under the
+  folder's name;
+- two pins whose URLs end in the same file name, since a build would find the
+  second already there and never fetch it.
 
 **The pinned ffmpeg fingerprints by itself.** It is built `--enable-chromaprint`
 on both platforms: `ffmpeg -hide_banner -muxers` prints `E chromaprint
