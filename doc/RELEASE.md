@@ -161,7 +161,11 @@ phone, which the smoke machines have not got.
    `scripts/test.sh :server:shadowJar` in a JDK container.
 5. **The rest is pinned** in `ops/release/versions.json`: each file's URL
    and SHA-256, downloaded once into `$RELEASE_DIR/cache` and checked every
-   time (a mismatch deletes the file and fails). `--fetch-only` makes the
+   time (a mismatch deletes the file and fails). A download streams to
+   `<file>.part`, hashed as it is written, and becomes the file only once
+   whole and matching; each has 30 minutes, from asking to its last byte
+   (`PIN_DEADLINE_MS`), so a stalled host fails the build instead of holding
+   it. `--fetch-only` makes the
    same downloads and checks with no build around them, and never reads or
    writes that cache ("Checking the pins", below).
 6. **The tray** ([`TRAY.md`](TRAY.md)) is built from the tag's
@@ -243,8 +247,9 @@ then `linux-x64`), then the count:
 A match names its component, platform, file and its whole sum, to compare with
 the one the project publishes. A failure names its URL and why: the status
 (`404`), a connection refused (`ECONNREFUSED`), a body cut short of its
-length (`cut short: terminated (UND_ERR_SOCKET…)`), or both sums when the
-bytes are not the pinned ones. One failure never stops the rest. It exits 0
+length (`cut short: terminated (UND_ERR_SOCKET…)`), a host that gave no whole
+file within the pin's deadline (`no whole file within 30 min (each pin's
+deadline)`), or both sums when the bytes are not the pinned ones. One failure never stops the rest. It exits 0
 when all eight matched, 1 when any failed or the check could not run at all
 (a pins file it cannot read, a `RELEASE_DIR` it cannot write), and 2 for a
 usage error: a version, `--ref` or `--platform` beside
