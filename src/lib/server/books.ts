@@ -2779,9 +2779,11 @@ export type MergeResult = { seriesId: number; seasons: number; order: number[] }
  * Merge anime series into one show: the first stays the series, and every
  * other season's episodes, log rows, progress, source, folder and link move
  * onto it. The sheet's order is the season numbering. Refuses anything the
- * show cannot be: a selection that is not all anime, mixed hidden and visible
- * roots (`alike`) or series in effect (`isHiddenSeries`), a season already
- * merged, two Works, or a series that already holds more than one season.
+ * show cannot be: an id no live library series holds (`isLiveSeries`: a
+ * merge's placeholder or a browsing record), a selection that is not all
+ * anime, mixed hidden and visible roots (`alike`) or series in effect
+ * (`isHiddenSeries`), a season already merged, two Works, or a series that
+ * already holds more than one season.
  */
 export function mergeSeasons(opts: {
 	seriesIds: number[];
@@ -2797,7 +2799,8 @@ export function mergeSeasons(opts: {
 			if (new Set(order).size !== order.length) throw new GroupingError('a season is named twice');
 			if (order.length < 2) throw new GroupingError('a show needs two seasons');
 			const rows = order.map((id) => seriesRow(db, id));
-			if (rows.some((r) => !r)) throw new GroupingError('a season no longer exists');
+			if (rows.some((r) => !r) || order.some((id) => !isLiveSeries(db, id)))
+				throw new GroupingError('a season no longer exists');
 			const seasons = rows as SeriesRow[];
 			if (seasons.some((s) => kindFacts(s.kind).medium !== 'video'))
 				throw new GroupingError('only anime seasons make a show');
@@ -2983,16 +2986,29 @@ function isHiddenSeries(db: Database.Database, id: number): boolean {
 }
 
 /**
+ * Whether an id is a live library series, the only kind a show takes as a
+ * season. A merge's placeholder (`reserve_at` set) holds an absorbed id for
+ * that merge's own UNGROUP, out of the library and hidden: taken as a season,
+ * a second merge would hold the same id and the placeholder would become a
+ * show. A browsing record (`in_library = 0`) is no library series, and FORGET
+ * would clear the places of every episode a merge had moved onto it. One test
+ * for GROUP AS ONE SHOW (`mergeSeasons`) and ADD TO A SHOW (`newcomerRefusal`),
+ * so the two doors cannot drift apart.
+ */
+function isLiveSeries(db: Database.Database, id: number): boolean {
+	return !!db
+		.prepare(`SELECT 1 FROM series WHERE id = ? AND reserve_at IS NULL AND in_library = 1`)
+		.get(id);
+}
+
+/**
  * Why a series cannot be a newcomer to any show, or null: the merge's own
  * refusals. A newcomer's Work is the show's to judge (`appendRefusal`), since
  * a Work this show's journal names is welcome back where another is not.
  */
 function newcomerRefusal(db: Database.Database, id: number): string | null {
 	const s = seriesRow(db, id);
-	const live = db.prepare(
-		`SELECT 1 FROM series WHERE id = ? AND reserve_at IS NULL AND in_library = 1`
-	);
-	if (!s || !live.get(id)) return 'a season no longer exists';
+	if (!s || !isLiveSeries(db, id)) return 'a season no longer exists';
 	if (kindFacts(s.kind).medium !== 'video') return 'only anime seasons make a show';
 	if (seasonFacts(s.id, db).length > 0) return `"${s.title}" is already part of a merged show`;
 	if (ownSeasonOf(db, s.id) === 0) return `"${s.title}" already holds more than one season`;

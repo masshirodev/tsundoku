@@ -8,6 +8,7 @@ import { seriesDetail } from './library.ts';
 import { scanlatorsOf } from './duplicates.ts';
 import { getSetting, isSettingKey } from './settings.ts';
 import { sourceOfKey } from '../library/downloads.ts';
+import { searchFold, widePattern } from '../library/search.ts';
 import { namesIn } from './series-edit.ts';
 import { entryOriginSql } from './season-facts.ts';
 import type { Kind } from '../library/types.ts';
@@ -506,7 +507,9 @@ export type TagSuggestion = SeriesTag & { count: number; onThis: boolean };
 /**
  * Existing tags that start with what is being typed, so a new tag reuses an
  * old spelling instead of adding a second one. Counts are over visible series
- * only: a suggestion must not reveal how many hidden series carry a tag.
+ * only: a suggestion must not reveal how many hidden series carry a tag. A tag
+ * starts with the text by the library search's fold (`searchFold`), so `ÉTÉ`
+ * is offered for `été`, and the limit counts what the fold kept.
  */
 export function suggestTags(
 	seriesId: number,
@@ -518,7 +521,9 @@ export function suggestTags(
 ): TagSuggestion[] {
 	// Counted over the library: a browsing record's tags suggest nothing.
 	const visible = libraryWhere(reveal);
-	const prefix = `${input.value.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+	// SQL narrows by the wide prefix (`widePattern`) and keeps its order; the
+	// fold drops what the pattern let through, and only then is the limit
+	// counted. SQL sorted every tag the pattern kept before a LIMIT all the same.
 	const rows = getDb()
 		.prepare(
 			`SELECT t.namespace, t.value,
@@ -531,15 +536,20 @@ export function suggestTags(
 			WHERE t.value LIKE ? ESCAPE '\\' ${input.namespace ? 'AND t.namespace = ?' : ''}
 			GROUP BY t.id
 			HAVING n > 0 OR on_this = 1
-			ORDER BY on_this DESC, n DESC, t.value COLLATE NOCASE
-			LIMIT ?`
+			ORDER BY on_this DESC, n DESC, t.value COLLATE NOCASE`
 		)
-		.all(seriesId, prefix, ...(input.namespace ? [input.namespace] : []), limit) as {
+		.all(
+			seriesId,
+			widePattern(input.value, 'start'),
+			...(input.namespace ? [input.namespace] : [])
+		) as {
 		namespace: string;
 		value: string;
 		n: number;
 		on_this: number | null;
 	}[];
+	const want = searchFold(input.value.trim());
+	const kept = rows.filter((r) => searchFold(r.value).startsWith(want)).slice(0, limit);
 	const onBook = entryId
 		? new Set(
 				(
@@ -551,7 +561,7 @@ export function suggestTags(
 				).map((r) => r.k)
 			)
 		: null;
-	return rows.map((r) => ({
+	return kept.map((r) => ({
 		namespace: r.namespace,
 		value: r.value,
 		count: r.n,

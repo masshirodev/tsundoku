@@ -502,6 +502,31 @@ assigned to one name. A destructured one (`const { a } = vi.hoisted(`), or one
 written after other code on its line, shows only as Vitest's warning ("is not
 at the top level of the module") in the run's output.
 
+**Several `import()`s of a `vi.mock`ed module: one started while another is
+pending gets the real module.** Under Vitest 4.1.11 a dynamic `import()` of a
+mocked module started while an earlier one is still pending gets the module
+itself, not the spec's stand-in; once one has settled, every later one gets the
+stand-in. So of three made in the same turn the first gets the mock and the
+other two the real module, warm or cold, with a sync factory or an async
+`importOriginal` one. A stagger of a turn is enough only once the module has
+loaded: cold, the first import stays pending for as long as the module takes to
+load (measured as each module's first import in a spec: 2 to 3 ms for
+`src/lib/library/keep.ts`, 3.5 to 4.8 s for `src/lib/server/delete.ts`, which
+brings the database and the server with it), and imports twenty `setImmediate`s
+apart still got the real module, even keep.ts', as did delete.ts' 100 ms apart.
+So let the first settle, then ask the rest, a turn apart or more. Code that
+imports lazily from concurrent paths meets it: `deleting()` in
+src/lib/server/dupes.ts is `import('./delete.ts')`, and
+tests/dupes-many-db.spec.ts' 'one carrying-out at a time' › 'a carry-out asked
+while one is out waits for it, and one that fails frees the next' waits until
+the first carry-out has reached the stand-in before it asks the second, and
+asks the third turns later (its comment says why). Asked together, a case
+passes or fails for the wrong reason: that case's first version went red under
+a pass-through on Two's answer, not on the line it was about.
+`tests/vitest-concurrent-mock.spec.ts` pins the behaviour on two small modules
+that import nothing; should an upgrade turn it red, say here what Vitest does
+instead, and read the dupes case's comment again.
+
 **A case that needs many fresh databases climbs once and copies.** A climb
 runs every rung, about 65 ms at rest and two or three times that at a gate's
 load, so a case that climbs a database per cell spends its 5 s climbing:
@@ -529,7 +554,8 @@ hands every case the last one's leftovers. A trigger's time is SQLite's own
 clock, to the second, which no fake timer moves, so a case that compares a
 whole dump across such a row is red whenever its two stamps fall in different
 seconds, and the leftover can also stand in for the row a case means to test
-(`seasons-merge-db`'s did, below). Clear both tables, the deleted one first.
+(`seasons-merge-db`'s did, below). Clear both tables, the deleted one first,
+and count a nested `describe`'s hook that deletes as a reset too.
 
 **No spec inherits a git hook's environment.** `pre-push` runs the unit specs
 with `GIT_DIR` (and the other `GIT_*` variables git sets for a hook) pointing at
@@ -646,9 +672,9 @@ the merge kept the row as an end the user made, its own end stamped it
 again, and the dump compared two readings of the clock. The same leftover
 hid the merge's own clean-up from every case: with it removed from
 `mergeSeasons` the file stayed green. The seed now clears `works_ended`
-right after that delete, so a merge's own row goes with the merge and a
-round trip compares no clock, and one case keeps an earlier end through the
-merge on purpose. With a second boundary forced between the seed and each
+right after that delete, as do the nested hooks that delete Work 5 again,
+so a merge's own row goes with the merge and a round trip compares no clock,
+and one case keeps an earlier end through the merge on purpose. With a second boundary forced between the seed and each
 case, those five cases were red before and none after; ten runs of the file
 alone were green after (and, at a load of 3, before too, which is why the
 forced second is the measure).
@@ -661,7 +687,7 @@ since the change above ("A case that needs many fresh databases climbs once
 and copies"). Measured on 2026-12-28: 231 / 236 / 313 ms alone (min / median
 / max of five runs at `--maxWorkers=2`, load 2), 270 and 245 ms in its file
 (two runs, the same), and 468 ms in a whole run at `--maxWorkers=4` and a load
-of 9, of 5 s: under the two fifths this section asks. The copy-and-climb case
+of 9, of 5 s, under two fifths of it. The copy-and-climb case
 beside it took 203 to 234 ms alone and 414 ms in the whole run. Measured again
 on 2026-12-31, once its Works had two members each and a read between the two
 deletes: 272 / 315 / 319 ms alone (three runs at `--maxWorkers=2`, load 5),
@@ -1382,11 +1408,13 @@ mid-step in a case that passes alone. So:
   above), a response the app sends (`page.waitForResponse` on the report, as
   `browse-anime` waits for `/api/reading`'s `finish`), a mark the app draws when
   it is done (a setting's row is `.saved` once its action answered, which
-  `browse-flow` waits for), or the thing that changed (`text-reader-flow`'s turn
-  waits for the flow's transform or the chapter's heading to move, then for the
-  flow to stop moving, not only sliding: a slide into the next chapter starts a
-  whole step off and waits a frame before it slides, so a box read in that frame
-  is a page away). A witness must be something the action changes, and only
+  `browse-flow` waits for; `works-flow`'s ORDER waits for the 'Reorder the
+  run' bar to close before it reloads, because the rows move before DONE posts
+  and the bar goes only once that POST has answered), or the thing that
+  changed (`text-reader-flow`'s turn waits for the flow's transform or the
+  chapter's heading to move, then for the flow to stop moving, not only
+  sliding: a slide into the next chapter starts a whole step off and waits a
+  frame before it slides, so a box read in that frame is a page away). A witness must be something the action changes, and only
   it: the reader rewrites `?at=` in the URL 800 ms after the previous turn, so
   a URL read as "this turn happened" moves with no click at all.
   `waitForTimeout` is for asserting that nothing happens in a while, and

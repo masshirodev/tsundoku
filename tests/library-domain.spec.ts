@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	DEFAULT_MIN,
 	halfOn,
@@ -10,7 +10,7 @@ import {
 	readout,
 	valueAt
 } from '$lib/library/rating';
-import { likePattern, parseSearch, splitMatch } from '$lib/library/search';
+import { likePattern, parseSearch, searchFold, splitMatch, widePattern } from '$lib/library/search';
 import {
 	continueSub,
 	count,
@@ -141,8 +141,58 @@ describe('search input', () => {
 		expect(splitMatch('Lookism', 'isekai')).toEqual({ pre: 'Lookism', mid: '', post: '' });
 	});
 
+	// U+0130 lowers to two code units (i and a combining dot), so a mark found
+	// in the lowered title is cut from the title at the same offsets.
+	it('marks the match after a dotted capital I where the title has it', () => {
+		expect(splitMatch('İKI KITE', 'kite')).toEqual({ pre: 'İKI ', mid: 'KITE', post: '' });
+		expect(splitMatch('KİTE', 'kite')).toEqual({ pre: 'KİTE', mid: '', post: '' });
+		expect(splitMatch('KİTE', 'ki')).toEqual({ pre: '', mid: 'Kİ', post: 'TE' });
+	});
+
+	// Lowered, a capital Σ at the end of a word is a final ς and σ inside one,
+	// so a prefix typed in capitals folds its last Σ the way the word does not.
+	it('folds a final sigma as any other, so a prefix typed in capitals still finds its word', () => {
+		expect(searchFold('ΠΑΣΑ').startsWith(searchFold('ΠΑΣ'))).toBe(true);
+		expect(splitMatch('ΠΑΣΑ', 'πας')).toEqual({ pre: '', mid: 'ΠΑΣ', post: 'Α' });
+	});
+
+	// Node reads its default locale once, at start, so a spec cannot become a
+	// Turkish host; handing 'tr' to every case call that names no locale stands
+	// in for one. There a dotless ı is I's lower case, in any string Node does
+	// not take its one-byte path for, a ’ in a title being enough.
+	it('folds case by no host’s locale: a Turkish host still finds KITE for kite', () => {
+		const lower = String.prototype.toLocaleLowerCase;
+		const upper = String.prototype.toLocaleUpperCase;
+		const asTurkish = (real: typeof lower) =>
+			function (this: string, locales?: Intl.LocalesArgument) {
+				return real.call(this, locales ?? 'tr');
+			};
+		const lowering = vi
+			.spyOn(String.prototype, 'toLocaleLowerCase')
+			.mockImplementation(asTurkish(lower));
+		const uppering = vi
+			.spyOn(String.prototype, 'toLocaleUpperCase')
+			.mockImplementation(asTurkish(upper));
+		try {
+			expect('KITE'.toLocaleLowerCase()).toBe('kıte');
+			expect(searchFold('KITE').includes(searchFold('kite'))).toBe(true);
+			expect(searchFold('A KITE’S WINTER').includes(searchFold('kite’s'))).toBe(true);
+		} finally {
+			lowering.mockRestore();
+			uppering.mockRestore();
+		}
+		expect('KITE'.toLocaleLowerCase()).toBe('kite');
+	});
+
 	it('escapes LIKE wildcards in a query', () => {
 		expect(likePattern('100%_done\\')).toBe('%100\\%\\_done\\\\%');
+	});
+
+	// The tag field's suggestions: the same escape, the text at the start.
+	it('builds a prefix form by the same escape, and widens only a cased letter past ASCII', () => {
+		expect(likePattern(' 100%_done\\ ', 'start')).toBe('100\\%\\_done\\\\%');
+		expect(widePattern('été', 'start')).toBe('_t_%');
+		expect(widePattern('café ★')).toBe('%caf_ ★%');
 	});
 });
 

@@ -281,7 +281,11 @@ test('ORDER reorders the run, TAKE OUT of the second-to-last ends the Work, and 
 	await page.locator('.run .part .rowlink').first().focus();
 	await page.keyboard.press('ArrowDown');
 	await page.getByRole('button', { name: 'DONE' }).click();
+	// The rows move before DONE posts; the bar closes only once that POST has
+	// answered and the page has read its data again. The row after the reload
+	// is what says the order was saved.
 	await expect(rows.nth(0)).toContainText('Isekai Yakkyoku');
+	await expect(page.getByRole('form', { name: 'Reorder the run' })).toHaveCount(0);
 	await page.reload();
 	await expect(page.locator('.run .part').nth(0)).toContainText('Isekai Yakkyoku');
 
