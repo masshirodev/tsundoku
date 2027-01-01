@@ -29,9 +29,13 @@ export const GET: RequestHandler = ({ url, cookies }) => {
 	};
 	const headers = { 'cache-control': 'private, no-store' };
 	if (url.searchParams.has('ids')) return json({ ids: tileIds(opts) }, { headers });
+	// Plain digits only: Number() reads a missing or empty parameter as 0, so a
+	// request without `limit` would get an empty page, and ' ', '1e2' or '0x10'
+	// as numbers too. A number past the safe range is never bound into SQL.
 	const whole = (v: string | null, fallback: number) => {
+		if (v === null || !/^\d+$/.test(v)) return fallback;
 		const n = Number(v);
-		return Number.isInteger(n) && n >= 0 ? n : fallback;
+		return Number.isSafeInteger(n) ? n : fallback;
 	};
 	const limit = Math.min(whole(url.searchParams.get('limit'), GRID_PAGE), GRID_MAX);
 	const offset = whole(url.searchParams.get('offset'), 0);

@@ -342,6 +342,11 @@ export type Filterable = {
 	 * which no step passes; a card without one (a person's page) isn't asked.
 	 */
 	publicScore?: number | null;
+	/**
+	 * A Work tile's parts the viewer may see, each with its own rating: RATING
+	 * asks them (`ratingsOf`), never the card's average. Absent on a series card.
+	 */
+	tile?: { parts: readonly { rating: number }[] } | null;
 };
 
 /**
@@ -358,6 +363,22 @@ export function publicScoreOf(
 	const ids = card.tile ? card.tile.parts.map((p) => p.seriesId) : [card.id];
 	const known = ids.map((id) => scores[id]).filter((n) => n !== undefined);
 	return known.length ? Math.max(...known) : null;
+}
+
+/**
+ * The ratings RATING asks of a card on the device. A series card has its own;
+ * a Work tile each of its parts shown, as the SQL asks `s.rating` of each part
+ * and keeps a Work on the shelf when any part it can see passes (`picked`),
+ * whichever part is its face. So AT LEAST takes a Work by its best part and
+ * UNRATED by any unrated one. The Work card's own `rating` is its rated parts'
+ * average (`workCard`), which is what a focus line says, not what the filter asks.
+ */
+function ratingsOf(item: {
+	rating: number;
+	tile?: { parts: readonly { rating: number }[] } | null;
+}): number[] {
+	const parts = item.tile?.parts;
+	return parts?.length ? parts.map((p) => p.rating) : [item.rating];
 }
 
 /**
@@ -393,8 +414,11 @@ export function isOneOff(item: { kind?: string; entryCount?: number }): boolean 
 }
 
 export function matches(item: Filterable, f: Filters): boolean {
-	if (f.min !== null && item.rating < f.min) return false;
-	if (f.unrated && item.rating !== 0) return false;
+	if (f.min !== null || f.unrated) {
+		const ratings = ratingsOf(item);
+		if (f.min !== null && Math.max(...ratings) < f.min) return false;
+		if (f.unrated && !ratings.includes(0)) return false;
+	}
 	if (
 		f.publicMin !== null &&
 		item.publicScore !== undefined &&
