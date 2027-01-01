@@ -950,14 +950,18 @@ async function keepOne(keepId: number, loseId: number, now: number, moves: boole
 						seriesId
 					);
 				handRecords(db, keepId, lose, page);
-				// Progress: read beats unread; otherwise the further page.
+				// Progress: read beats unread; otherwise the further page. The place
+				// inside the page goes with the page it was in (doc/READING-LOG.md):
+				// the lost copy's is another copy's page, so it is not carried either.
 				if (k.read_at === null && l.read_at !== null)
-					db.prepare(`UPDATE entries SET read_at = ?, last_position = NULL WHERE id = ?`).run(
-						l.read_at,
+					db.prepare(
+						`UPDATE entries SET read_at = ?, last_position = NULL, last_offset = NULL WHERE id = ?`
+					).run(l.read_at, keepId);
+				else if (k.read_at === null && reached !== null && reached > (k.last_position ?? -1))
+					db.prepare(`UPDATE entries SET last_position = ?, last_offset = NULL WHERE id = ?`).run(
+						reached,
 						keepId
 					);
-				else if (k.read_at === null && reached !== null && reached > (k.last_position ?? -1))
-					db.prepare(`UPDATE entries SET last_position = ? WHERE id = ?`).run(reached, keepId);
 				if ((l.last_opened_at ?? 0) > (k.last_opened_at ?? 0))
 					db.prepare(`UPDATE entries SET last_opened_at = ? WHERE id = ?`).run(
 						l.last_opened_at,

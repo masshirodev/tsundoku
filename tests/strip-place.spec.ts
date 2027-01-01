@@ -136,9 +136,10 @@ describe('a place left on a page, read back from the database', () => {
 		expect(resumed()).toBe(7000);
 	});
 
-	it('is none once another writer moves the page and leaves last_offset alone', () => {
-		// What an import of newer progress does (import/write.ts), as do the
-		// duplicates' and editions' writers.
+	it('is none on a row whose page a writer moved before the writers cleared the place', () => {
+		// Such a row keeps the old value (doc/READING-LOG.md, "The place beside
+		// the page"): an import of newer progress, a duplicate's merge or a book's
+		// UNFOLD that ran before they cleared `last_offset` with the page.
 		getDb().prepare(`UPDATE entries SET last_position = 8 WHERE id = ?`).run(entryId);
 		expect(saved()).toEqual({ page: 8, offset: storedPlace(2, 7000) });
 		expect(resumed()).toBeNull();

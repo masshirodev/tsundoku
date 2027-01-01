@@ -230,8 +230,8 @@ follows one rule: **browsing shows the run, finding shows the series**.
   Work's parts too and drops them. `tests/works-library-db.spec.ts` pins the
   rows, order and count.
 - **Sorts** place a Work by its most recent part: its latest read, its
-  newest chapter, its latest added; TITLE by the Work's name; PUBLIC SCORE by
-  its parts' average. The unit
+  newest chapter, its latest added; TITLE by the Work's name; RATING by its
+  rated parts' average; PUBLIC SCORE by its parts' average. The unit
   query aggregates over every part, so a Work sits where the part you would
   open sits.
 - **Counts count tiles**: `countTiles`, `countListed`, `listShelves` and the
@@ -901,8 +901,11 @@ Work's parts sit across the boundary ([`WORKS.md`](WORKS.md)).
   (`countListed`).
 - **The rest** comes from `GET /api/library?shelf&tag&sort&offset&limit`. It
   answers the same units the first page does (`listTiles`, one row per Work,
-  one per series in no Work) and takes the same `offset` in tiles. It's
-  asked for when the end of the grid comes within one and a half screens, or
+  one per series in no Work) and takes the same `offset` in tiles. A missing
+  or empty `limit` is a page (`GRID_PAGE`, 120 tiles), never none, and a
+  limit stops at `GRID_MAX` (10,000); a missing `offset` is the start. Only
+  plain digits are read as a number, so `limit=1e2` is a page too, and
+  `limit=0` asks for none. It's asked for when the end of the grid comes within one and a half screens, or
   3,600 px on a TV (an `IntersectionObserver` on the row below the grid, and
   see "never stalls" below). After each page the reader checks again, since on
   a tall screen a page may not push the end out of reach.
@@ -1021,8 +1024,11 @@ Work's parts sit across the boundary ([`WORKS.md`](WORKS.md)).
   top.
 - **CACHED** isn't paged, and filters on the device. Only the device knows
   which series it holds, so the server sends the whole shelf for it to narrow
-  down. ALL stays the default offline, with uncached tiles dimmed; CACHED is
-  not the default, which would show an empty grid.
+  down. A card carries no public score, so that load, CACHED's and KEPT's
+  alike, also carries every visible series' for PUBLIC SCORE
+  ([`FILTERS.md`](FILTERS.md), "CACHED and KEPT, offline"). ALL stays the
+  default offline, with uncached tiles dimmed; CACHED is not the default,
+  which would show an empty grid.
 - **KEPT** is the same kind of shelf, in the phone app: what KEEP ON PHONE
   copied ([`OFFLINE.md`](OFFLINE.md), "Kept on the phone"). Its tab comes after
   ALL whenever anything is kept, online or not, and its tiles carry ↓N on the

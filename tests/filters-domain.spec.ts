@@ -286,6 +286,36 @@ describe('on the device', () => {
 		expect(matches({ ...item, hidden: false }, f({ hidden: true }))).toBe(false);
 	});
 
+	it('takes a Work tile on RATING by its parts shown, never by its card’s average', () => {
+		// A Work's card is its rated parts' rounded average; the SQL asks each part
+		// and keeps the Work when any part passes, so the device does the same.
+		const work = (...ratings: number[]) => ({
+			...item,
+			rating: Math.round(
+				ratings.filter((r) => r > 0).reduce((n, r) => n + r, 0) /
+					Math.max(1, ratings.filter((r) => r > 0).length)
+			),
+			tile: { parts: ratings.map((rating) => ({ rating })) }
+		});
+		// The 10 is neither the first part nor the last, so no single part stands in.
+		const mixed = work(4, 10, 0);
+		expect(mixed.rating).toBe(7);
+		expect(matches(mixed, f({ min: 8 }))).toBe(true);
+		expect(matches(mixed, f({ min: 10 }))).toBe(true);
+		expect(matches(mixed, f({ unrated: true }))).toBe(true);
+
+		const middling = work(4, 6);
+		expect(middling.rating).toBe(5);
+		expect(matches(middling, f({ min: 8 }))).toBe(false);
+		expect(matches(middling, f({ min: 6 }))).toBe(true);
+		expect(matches(work(6, 8), f({ unrated: true }))).toBe(false);
+
+		// A series card has no tile, and its own rating decides, as before.
+		expect(matches({ ...item, tile: null }, f({ min: 8 }))).toBe(false);
+		expect(matches({ ...item, rating: 0 }, f({ unrated: true }))).toBe(true);
+		expect(matches({ ...item, rating: 0 }, f({ min: 1 }))).toBe(false);
+	});
+
 	it('offers the languages present, once each', () => {
 		expect(
 			languagesAmong([item, { ...item, languages: ['en'] }, { ...item, languages: [] }])

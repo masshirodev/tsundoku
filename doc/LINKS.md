@@ -138,8 +138,17 @@ does not hold, so a film never gets an AniList line; `tmdbLinkState` is its.
   A candidate is FORMAT, YEAR (strong when the source named it) and RUNTIME or
   SEASONS; EXACT TITLE is `tmdbSure`'s title rule. UNDO is remembered by the
   server per series, as Ranobe's is; a restart forgets it, and UNDO then
-  says nothing was undone. The queue holds films and shows last, and only with
-  a key; every TO LINK count adds `tmdbQueueCount`.
+  says nothing was undone. Each UNDO takes back only its own act, which the
+  act's answer names (`claim`): LINK's entry and `linked_at`, NONE OF THESE's
+  or UNLINK's decision and `decided_at`, SEARCH AGAIN's `searched_at`. It is
+  compared with what the server remembers and with those fields of the live
+  row, never the whole row, so the pass's score refresh, which rewrites the
+  public score in place, refuses nothing. A film or show linked or decided
+  since (another tab, the pass's link), and for SEARCH AGAIN one searched
+  again since (another tab, the pass, a kind switch), is refused with a 409,
+  `LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE`, and the newer act stands.
+  The queue holds films and shows last, and only with a key; every TO LINK
+  count adds `tmdbQueueCount`.
 - **The LISTS line** (`tmdbLine`, `series/[id]/lists.ts`) is a film's and a
   show's only line. With no key: `TMDB` · _Not looked up_ · `NO TMDB KEY ·
 TITLE AND COVER FROM <SOURCE>` · `SET UP →` in ink, not the accent, to
@@ -840,6 +849,14 @@ and in tablet landscape.
 - Every decision is carried out at once. UNDO takes back LINK (and a rating it
   gave), NONE OF THESE and SEARCH AGAIN. A search's UNDO puts back the search
   and the candidates it replaced; it never made a link, so it takes none back.
+  Its answer names the search (`claim`: the `searched_at` it wrote, or the
+  query it queued), and its UNDO takes back only that one. A series searched
+  again since (another tab's SEARCH AGAIN, a kind switch's, a pass's search)
+  is refused with a 409, `LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE` in
+  the band, and the newer search stands; a band that posts no claim is
+  refused the same way. A search the server no longer remembers (a restart
+  forgot it, or a queued search since dropped it) says `NOTHING UNDONE`, and
+  a queued search since stands.
   LINK N SEASONS' band has an UNDO too, taking back every season that post
   wrote (below, "The series screen"). SKIP has no UNDO.
 - **LINK's UNDO takes back only the link that LINK made.** LINK's answer

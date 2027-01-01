@@ -49,8 +49,17 @@ export function reconcileDuplicates(seriesIds?: number[], db: Database.Database 
 			);
 			const chosen = db.prepare(`SELECT scanlator FROM series WHERE id = ?`);
 			const shadow = db.prepare(`UPDATE entries SET shadowed = 1 WHERE id = ?`);
+			// The place inside the page goes with the page it was in
+			// (doc/READING-LOG.md). This runs after every import and every swap of
+			// the library file, and mostly writes the representative's own page
+			// back: that keeps its place. A page carried from another copy clears
+			// it, and does not bring that copy's: another scanlator's cut of the
+			// page puts the same fraction somewhere else. `SET` reads the row as
+			// it was, so `last_position` here is the old page; `IS` keeps NULL to NULL.
 			const carry = db.prepare(
-				`UPDATE entries SET read_at = ?, last_opened_at = ?, last_position = ? WHERE id = ?`
+				`UPDATE entries SET read_at = @readAt, last_opened_at = @openedAt, last_position = @page,
+					last_offset = CASE WHEN last_position IS @page THEN last_offset ELSE NULL END
+				WHERE id = @id`
 			);
 			const preferred = new Map<number, string>();
 			let shadowed = 0;
@@ -86,7 +95,12 @@ export function reconcileDuplicates(seriesIds?: number[], db: Database.Database 
 				}));
 				const rep = representative(copies, preferred.get(g.series_id)!);
 				const m = mergedState(copies, rep);
-				carry.run(m.readAt, m.lastOpenedAt, m.lastPosition, rep.id);
+				carry.run({
+					readAt: m.readAt,
+					openedAt: m.lastOpenedAt,
+					page: m.lastPosition,
+					id: rep.id
+				});
 				for (const c of copies)
 					if (c.id !== rep.id) {
 						shadow.run(c.id);

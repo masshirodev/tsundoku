@@ -511,14 +511,35 @@ function zeroSizes(text: string): string {
  * 800 x 6000 and arrive [late] ms after they are asked for. Opened by ▶
  * CONTINUE, a navigation inside the app: a document load would wait behind
  * the held images for its own scripts, every connection to the server taken.
+ * With [fails], page [fails.index]'s first request fails [fails.after] ms
+ * after it is asked for; RETRY's own (PageImage's `retry=`) is served late.
  */
-async function continueOnline(page: Page, series: number, entry: number, late: number) {
+async function continueOnline(
+	page: Page,
+	series: number,
+	entry: number,
+	late: number,
+	fails?: { index: number; after: number }
+) {
 	const tall = await sharp({
 		create: { width: 800, height: 6000, channels: 3, background: { r: 40, g: 50, b: 70 } }
 	})
 		.png()
 		.toBuffer();
+	let failed = false;
 	await page.route(`**/api/entries/${entry}/pages/*`, async (route) => {
+		const url = new URL(route.request().url());
+		if (
+			fails &&
+			!failed &&
+			url.pathname.endsWith(`/pages/${fails.index}`) &&
+			!url.searchParams.has('retry')
+		) {
+			failed = true;
+			await new Promise((r) => setTimeout(r, fails.after));
+			await route.abort();
+			return;
+		}
 		await new Promise((r) => setTimeout(r, late));
 		await route.fulfill({
 			status: 200,
@@ -695,6 +716,46 @@ test.describe('the vertical strip resumes inside the page it was left on', () =>
 			// top where the reader left it, far from seven tenths down.
 			expect(await settledPlace(page, entry, 2)).toBeLessThan(0.5);
 		});
+
+		// A pin of what the reader already does, not the proof of a fix: the
+		// hold is set while page 3 is still loading, its failure does not end
+		// it, and RETRY's press is on a page, which does not let it go. No
+		// opening places a page whose image has already failed (each places
+		// before any image can answer), so that case has no road to test.
+		test('a page read online whose image failed keeps the place through its RETRY', async ({
+			page
+		}) => {
+			const { series, entry } = row('Lookism', 493);
+			await leaveAt(page, series, entry, 2, 7000);
+			await continueOnline(page, series, entry, 2500, { index: 2, after: 0 });
+			const third = page.locator(`[data-entry="${entry}"][data-index="2"]`);
+			const alert = third.getByRole('alert');
+			await expect(alert).toContainText('P. 3 DID NOT LOAD', { timeout: 15_000 });
+			const guessed = await third.evaluate((el) => el.getBoundingClientRect().height / innerHeight);
+			// Held while it has failed: the page above arrives and reshapes, and what
+			// the settles send is exactly the place it opened at, never one measured.
+			await expect(guessing(page, entry, 1)).toHaveCount(0, { timeout: 20_000 });
+			await page.waitForTimeout(1500);
+			expect(row('Lookism', 493)).toMatchObject({ place: 2, offset: storedPlace(2, 7000) });
+			expect(new URL(page.url()).searchParams.get('in')).toBe('7000');
+			await alert.getByRole('button', { name: 'RETRY' }).click();
+			// Its image in at last, far taller than the guess, and the pages above.
+			await expect(guessing(page, entry, 2)).toHaveCount(0, { timeout: 20_000 });
+			await expect(alert).toHaveCount(0);
+			await page
+				.locator(`[data-entry="${entry}"][data-index="0"] img`)
+				.evaluate((img: HTMLImageElement) => (img.loading = 'eager'));
+			for (const i of [0, 1])
+				await expect(guessing(page, entry, i)).toHaveCount(0, { timeout: 20_000 });
+			const real = await third.evaluate((el) => el.getBoundingClientRect().height / innerHeight);
+			expect(real).toBeGreaterThan(guessed * 3);
+			expect(await settledPlace(page, entry, 2)).toBeCloseTo(0.7, 2);
+			await page.waitForTimeout(1500);
+			const { place, offset } = row('Lookism', 493);
+			expect(place).toBe(2);
+			expect(Math.abs(placeOnPage(offset, 2)! - 7000)).toBeLessThanOrEqual(10);
+			expect(Number(new URL(page.url()).searchParams.get('in'))).toBeCloseTo(7000, -1);
+		});
 	});
 
 	test('a strip scrolled on without a stop still sends each page it settles on, before it stops', async ({
@@ -728,5 +789,52 @@ test.describe('the vertical strip resumes inside the page it was left on', () =>
 		expect(await page.evaluate(() => (window as unknown as { scrolling: boolean }).scrolling)).toBe(
 			true
 		);
+	});
+
+	test('a chapter opened paged and switched to the strip opens its page at the top, not at the place left', async ({
+		page
+	}) => {
+		// A series that opens R→L: the place was left on the strip, then the
+		// chapter is opened in its own mode.
+		const { series, entry } = row('Kusuriya no Hitorigoto', 22);
+		await leaveAt(page, series, entry, 2, 7000);
+		await openSeries(page, series);
+		await continueLink(page).click();
+		await page.waitForURL(new RegExp(`/read/${entry}`));
+		await expect(page.locator('.reader')).not.toHaveClass(/vertical/);
+		await expect.poll(() => new URL(page.url()).searchParams.get('p')).toBe('3');
+		// The paged open sent no place, so the server keeps none.
+		await expect.poll(() => row('Kusuriya no Hitorigoto', 22).offset).toBeNull();
+		expect(row('Kusuriya no Hitorigoto', 22).place).toBe(2);
+
+		// To the strip for this session, in the READING sheet (no REMEMBER:
+		// the series' mode stays R→L for the rest of this serial file).
+		await middle(page);
+		await page.getByRole('button', { name: /R→L · / }).click();
+		const sheet = page.getByRole('dialog', { name: 'Reading settings' });
+		await sheet.getByRole('radio', { name: 'VERTICAL' }).click();
+		await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+		await expect(page.locator('.reader')).toHaveClass(/vertical/);
+		const third = page.locator(`[data-entry="${entry}"][data-index="2"]`);
+		await expect(third).toBeVisible({ timeout: 15_000 });
+		// Page 3, about three screens tall, with its top at the top of the
+		// screen once the strip is still: not seven tenths down it at the middle.
+		const top = () => third.evaluate((el) => el.getBoundingClientRect().top);
+		let last: number | null = null;
+		await expect
+			.poll(
+				async () => {
+					const now = await top();
+					const still = last !== null && Math.abs(now - last) < 0.5;
+					last = now;
+					return still;
+				},
+				{ timeout: 20_000, intervals: [500] }
+			)
+			.toBe(true);
+		expect(
+			await third.evaluate((el) => el.getBoundingClientRect().height / innerHeight)
+		).toBeGreaterThan(2);
+		expect(Math.abs(last!)).toBeLessThanOrEqual(2);
 	});
 });
