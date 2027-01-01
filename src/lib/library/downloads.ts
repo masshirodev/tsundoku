@@ -189,8 +189,8 @@ export function downloadStatus(s: DownloadState | undefined, short = false): str
 		case 'importing':
 			return m.downloads_status_importing();
 		case 'queued':
-			// A chapter row's phone form shares its width with the number and the ↓
-			// cell: even NO ROOM · 1.2 GB cuts a 360 px row's title, so it says NO ROOM.
+			// The narrowest a room-waiting row says: NO ROOM. The series screen's
+			// lists choose among `roomWords` by their row's own width instead.
 			return queuedStatus(short && s.room ? { need: null } : (s.room ?? null), short);
 		case 'downloading': {
 			const n = s.pages > 0 ? `${s.page} / ${s.pages}` : `${Math.round(s.fraction * 100)}%`;
@@ -232,6 +232,22 @@ export function queuedStatus(room: RoomWait | null, short = false): string {
 	if (room.need === null) return m.downloads_status_no_room();
 	const size = bytes(room.need);
 	return short ? m.downloads_status_no_room_size({ size }) : m.downloads_status_waits_for({ size });
+}
+
+/**
+ * A room-waiting row's words, longest first: `NO ROOM · WAITS FOR 1.2 GB`,
+ * `NO ROOM · 1.2 GB`, `NO ROOM` (the first two are `NO ROOM` where the lane
+ * knows no size). The series screen's lists draw all three and show the one
+ * their row has room for, by the row's width and not the screen's: beside
+ * the panel a wide screen's list is narrower than a phone's (doc/DOWNLOADS.md,
+ * "The series screen").
+ */
+export function roomWords(room: RoomWait): { long: string; mid: string; none: string } {
+	return {
+		long: queuedStatus(room),
+		mid: queuedStatus(room, true),
+		none: m.downloads_status_no_room()
+	};
 }
 
 /**

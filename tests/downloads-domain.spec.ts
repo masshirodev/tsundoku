@@ -35,6 +35,7 @@ import {
 	queuedStatus,
 	queueView,
 	roomWaitOf,
+	roomWords,
 	rowAction,
 	sourcesToSearch,
 	type KeptBook,
@@ -407,7 +408,8 @@ describe('what an opened group’s row waits for', () => {
 			downloadStatus({ kind: 'queued', chapterId: 1 }),
 			downloadStatus({ kind: 'queued', chapterId: 1 }, true)
 		];
-		// A chapter row's phone form says NO ROOM alone: the size cuts its title there.
+		// The short form is the narrowest, NO ROOM alone (the series screen's
+		// lists choose among `roomWords` by their row's width).
 		expect(said()).toEqual([
 			'NO ROOM · WAITS FOR 1.2 GB',
 			'NO ROOM',
@@ -424,6 +426,19 @@ describe('what an opened group’s row waits for', () => {
 			'SEM ESPAÇO',
 			'NA FILA',
 			'NA FILA'
+		]);
+	});
+
+	it('gives a room-waiting row its three lengths, longest first, in both languages', () => {
+		const said = () => [roomWords({ need: 1_200_000_000 }), roomWords({ need: null })];
+		expect(said()).toEqual([
+			{ long: 'NO ROOM · WAITS FOR 1.2 GB', mid: 'NO ROOM · 1.2 GB', none: 'NO ROOM' },
+			{ long: 'NO ROOM', mid: 'NO ROOM', none: 'NO ROOM' }
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			{ long: 'SEM ESPAÇO · AGUARDA 1,2 GB', mid: 'SEM ESPAÇO · 1,2 GB', none: 'SEM ESPAÇO' },
+			{ long: 'SEM ESPAÇO', mid: 'SEM ESPAÇO', none: 'SEM ESPAÇO' }
 		]);
 	});
 

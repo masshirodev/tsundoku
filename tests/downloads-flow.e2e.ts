@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer as createNet, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import { chromium, type Page } from '@playwright/test';
+import { HOST_ARGS } from './helpers/host-args';
 import { test, expect } from './fixtures';
 import { E2E_TOKEN } from '../playwright.config';
 import { spawnPreview, startPreview, stopPreview } from './highlights-preview';
@@ -1144,19 +1145,19 @@ test('a server’s book kept offline is listed with nothing else queued, and NOT
 	}
 });
 
-// Last: once the engine stops answering, the screens say so.
 /**
  * The series screen says what a queued row waits for, as the queue screen
  * does (doc/DOWNLOADS.md, "The series screen"): a chapter's and an episode's
  * row its lane marked for room, one with a size and one without, beside a
  * plain QUEUED. Each row keeps its height and its title whole, at a phone's
- * width too. The queue is paused, so no lane takes the rows, and it is put
- * back after.
+ * width and beside the series panel (a desktop's, with its sidebar, and the
+ * TV's), where the words follow the row's own width. The queue is paused, so
+ * no lane takes the rows, and it is put back after.
  */
 test('the series screen’s rows say NO ROOM for a row waiting for room, and keep their titles whole on a phone', async ({
 	page
 }) => {
-	test.setTimeout(90_000);
+	test.setTimeout(240_000);
 	const db = new Database(dbPath);
 	const before = db.prepare(`SELECT * FROM download_queue ORDER BY position`).all() as Record<
 		string,
@@ -1232,54 +1233,170 @@ test('the series screen’s rows say NO ROOM for a row waiting for room, and kee
 				},
 				[title, status] as const
 			);
-		for (const [width, lang, sized, queuedWord, none] of [
-			[800, 'en', 'NO ROOM · WAITS FOR 1.2 GB', 'QUEUED', 'NO ROOM'],
-			[600, 'en', 'NO ROOM · WAITS FOR 1.2 GB', 'QUEUED', 'NO ROOM'],
-			[412, 'en', 'NO ROOM · 1.2 GB', 'QUEUED', 'NO ROOM'],
-			[360, 'en', 'NO ROOM · 1.2 GB', 'QUEUED', 'NO ROOM'],
-			[800, 'pt-BR', 'SEM ESPAÇO · AGUARDA 1,2 GB', 'NA FILA', 'SEM ESPAÇO'],
-			[600, 'pt-BR', 'SEM ESPAÇO · AGUARDA 1,2 GB', 'NA FILA', 'SEM ESPAÇO'],
-			[412, 'pt-BR', 'SEM ESPAÇO · 1,2 GB', 'NA FILA', 'SEM ESPAÇO'],
-			[360, 'pt-BR', 'SEM ESPAÇO · 1,2 GB', 'NA FILA', 'SEM ESPAÇO']
-		] as const) {
-			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: world.base }]);
-			await page.setViewportSize({ width, height: 900 });
-			await page.goto(`/series/${show}`);
-			// The episodes' list: a phone keeps NO ROOM and the size, as the queue screen's does.
-			const epRow = (i: number) => page.locator(`#entry-${eps[i]} .entry-btn`);
-			const said = (i: number) => epRow(i).locator('.status .said');
-			await expect(said(0), `${width} ${lang}`).toHaveText(sized, { useInnerText: true });
-			await expect(said(1)).toHaveText(none, { useInnerText: true });
-			await expect(said(2)).toHaveText(queuedWord, { useInnerText: true });
-			const plainEp = await at(epRow(2), '.text .t', '.status .said');
-			for (const i of [0, 1]) {
-				const a = await at(epRow(i), '.text .t', '.status .said');
-				measured.push({ list: 'episodes', width, lang, i, ...a });
-				expect(a.height, `episode ${i} at ${width} ${lang}`).toBe(plainEp.height);
-				expect(a.status.right, `episode ${i} at ${width} ${lang}`).toBeLessThanOrEqual(
-					a.row.right + 0.5
-				);
-				expect(a.cut, `episode ${i} at ${width} ${lang}`).toBe(false);
+		type Words = readonly [sized: string, none: string, plain: string];
+		/**
+		 * Both lists as `p` draws them, each marked row measured against the
+		 * plain QUEUED one beside it. With `words`, each row says them, and a
+		 * marked row keeps its height, its status inside it and its title whole.
+		 * Where even the plain row's title is cut (`cramped`), the marked row's
+		 * title gives up only what its words take beyond the plain row's.
+		 */
+		const lists = async (
+			p: Page,
+			where: string,
+			words?: { ep: Words; ch: Words },
+			cramped = false
+		) => {
+			for (const [list, path, rows, words_] of [
+				['episodes', `/series/${show}`, eps.map((id) => `#entry-${id}`), words?.ep],
+				['chapters', `/series/${ids.linden}`, [12, 13, 15].map((n) => `#entry-${ch[n]}`), words?.ch]
+			] as const) {
+				await p.goto(path);
+				const row = (i: number) => p.locator(`${rows[i]} .entry-btn`);
+				const status = list === 'episodes' ? '.status .said' : '.status > span';
+				await expect(row(2)).toBeVisible();
+				if (words_)
+					for (const i of [0, 1, 2])
+						await expect
+							.soft(row(i).locator(status).filter({ visible: true }), `${list} ${i} at ${where}`)
+							.toHaveText(words_[i], { useInnerText: true });
+				const plain = await at(row(2), '.text .t', status);
+				measured.push({
+					where,
+					list,
+					i: 2,
+					said: plain.said,
+					row: plain.row.width,
+					title: plain.title.width,
+					status: plain.status.width,
+					cut: plain.cut
+				});
+				for (const i of [0, 1]) {
+					const a = await at(row(i), '.text .t', status);
+					measured.push({
+						where,
+						list,
+						i,
+						said: a.said,
+						row: a.row.width,
+						title: a.title.width,
+						status: a.status.width,
+						cut: a.cut
+					});
+					if (!words_) continue;
+					expect.soft(a.height, `${list} ${i} at ${where}`).toBe(plain.height);
+					expect
+						.soft(a.status.right, `${list} ${i} at ${where}`)
+						.toBeLessThanOrEqual(a.row.right + 0.5);
+					if (cramped)
+						expect
+							.soft(
+								Math.abs(a.title.width + a.status.width - plain.title.width - plain.status.width),
+								`${list} ${i} at ${where}`
+							)
+							.toBeLessThanOrEqual(1);
+					else expect.soft(a.cut, `${list} ${i} at ${where}`).toBe(false);
+				}
 			}
-			// The chapters' list: its ↓ cell leaves a phone's row narrower still, so
-			// below 600 px it says NO ROOM alone.
-			await page.goto(`/series/${ids.linden}`);
-			const chRow = (n: number) => page.locator(`#entry-${ch[n]} .entry-btn`);
-			const shown = (n: number) =>
-				chRow(n).locator(width < 600 ? '.status .short' : '.status .long');
-			await expect(shown(12), `${width} ${lang}`).toHaveText(width < 600 ? none : sized);
-			await expect(shown(13)).toHaveText(none);
-			await expect(shown(15)).toHaveText(queuedWord);
-			const plainCh = await at(chRow(15), '.text .t', '.status > span');
-			for (const n of [12, 13]) {
-				const a = await at(chRow(n), '.text .t', '.status > span');
-				measured.push({ list: 'chapters', width, lang, n, ...a });
-				expect(a.height, `chapter ${n} at ${width} ${lang}`).toBe(plainCh.height);
-				expect(a.status.right, `chapter ${n} at ${width} ${lang}`).toBeLessThanOrEqual(
-					a.row.right + 0.5
-				);
-				expect(a.cut, `chapter ${n} at ${width} ${lang}`).toBe(false);
+		};
+		const lang = async (p: Page, value: string) =>
+			p.context().addCookies([{ name: 'tsundoku_lang', value, url: world.base }]);
+		const EN = {
+			long: 'NO ROOM · WAITS FOR 1.2 GB',
+			mid: 'NO ROOM · 1.2 GB',
+			none: 'NO ROOM',
+			plain: 'QUEUED'
+		};
+		const PT = {
+			long: 'SEM ESPAÇO · AGUARDA 1,2 GB',
+			mid: 'SEM ESPAÇO · 1,2 GB',
+			none: 'SEM ESPAÇO',
+			plain: 'NA FILA'
+		};
+		// One column, a touch screen's: from 600 px the long words, below it the
+		// episode keeps the size and the chapter (its ↓ cell beside it) says NO ROOM.
+		for (const width of [800, 600, 412, 360])
+			for (const [code, w] of [
+				['en', EN],
+				['pt-BR', PT]
+			] as const) {
+				await lang(page, code);
+				await page.setViewportSize({ width, height: 900 });
+				await lists(page, `${width} ${code}`, {
+					ep: [width < 600 ? w.mid : w.long, w.none, w.plain],
+					ch: [width < 600 ? w.none : w.long, w.none, w.plain]
+				});
 			}
+		// Two columns: the list beside the panel, with the sidebar on a desktop,
+		// so the row is narrower than the screen says: 1280's list is 592 px,
+		// 1200's 512, 1100's 412, 1024's 336 (where even QUEUED cuts the title),
+		// the TV's 480.
+		const cookies = await page.context().cookies();
+		const opened: { close(): Promise<void> }[] = [];
+		try {
+			for (const width of [1024, 1100, 1200, 1280]) {
+				const ctx = await page
+					.context()
+					.browser()!
+					.newContext({
+						viewport: { width, height: 900 },
+						isMobile: false,
+						hasTouch: false,
+						baseURL: world.base,
+						storageState: { cookies, origins: [] }
+					});
+				opened.push(ctx);
+				const p = await ctx.newPage();
+				for (const [code, w] of [
+					['en', EN],
+					['pt-BR', PT]
+				] as const) {
+					await lang(p, code);
+					await p.goto(`/series/${show}`);
+					expect(
+						await p.evaluate(() => getComputedStyle(document.querySelector('.sidebar')!).display),
+						`the sidebar at ${width}`
+					).not.toBe('none');
+					const sized = width >= 1280 ? w.long : width >= 1200 ? w.mid : w.none;
+					await lists(
+						p,
+						`desktop ${width} ${code}`,
+						{ ep: [sized, w.none, w.plain], ch: [sized, w.none, w.plain] },
+						width === 1024
+					);
+				}
+			}
+			// The TV (doc/TV.md): 960x540, no pointer, as the tv project launches it.
+			const tv = await chromium.launch({
+				args: [...HOST_ARGS, '--blink-settings=availablePointerTypes=none,availableHoverTypes=none']
+			});
+			opened.push(tv);
+			const p = await (
+				await tv.newContext({
+					// The runner gives every context the project's own (a touch
+					// tablet's), which would make the pointer coarse again.
+					viewport: { width: 960, height: 540 },
+					deviceScaleFactor: 1,
+					isMobile: false,
+					hasTouch: false,
+					baseURL: world.base,
+					storageState: { cookies, origins: [] }
+				})
+			).newPage();
+			for (const [code, w] of [
+				['en', EN],
+				['pt-BR', PT]
+			] as const) {
+				await lang(p, code);
+				await p.goto(`/series/${show}`);
+				expect(await p.evaluate(() => matchMedia('(pointer: none)').matches), 'the TV').toBe(true);
+				await lists(p, `tv 960 ${code}`, {
+					ep: [w.none, w.none, w.plain],
+					ch: [w.none, w.none, w.plain]
+				});
+			}
+		} finally {
+			for (const o of opened) await o.close();
 		}
 		console.log(`measured: ${JSON.stringify(measured)}`);
 	} finally {
@@ -1299,6 +1416,7 @@ test('the series screen’s rows say NO ROOM for a row waiting for room, and kee
 	}
 });
 
+// Last: once the engine stops answering, the screens say so.
 test('the engine not answering keeps the row, dimmed, and says so (state 5)', async ({ page }) => {
 	down = true;
 	// A call that fails is what marks the engine down.

@@ -140,7 +140,8 @@ a write found no room anyway. The rule:
 WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` on a phone (below 600 px, where the
   long words leave a 360 px row's title 60 px), and `NO ROOM` alone where no
   size was written ("The queue"). So do the series screen's chapter and
-  episode rows, with a phone's words of their own ("The series screen").
+  episode rows, in words that follow the row's own width ("The series
+  screen").
 - **The room is asked again each pass**, and the lane goes on once its need
   fits. Then its own rows waiting for room go back to the queue, and only its
   own (`roomCame(db, kind)`): an episode that asked a gigabyte is not let go
@@ -769,15 +770,51 @@ already }`: `already` counts the chapters it was asked for (every unread one
   every family's states meet, from the queue's own rows by entry: a queued
   state whose row is `failure = 'full'` carries `room` (`roomWaitOf`), and no
   other state carries the key at all, so each downloader's answer keeps its
-  shape. `downloadStatus` draws it through `queuedStatus`. Below 600 px an
-  episode's row says `NO ROOM · 1.2 GB`, as `/downloads`' phone does, and a
-  chapter's row `NO ROOM` alone: the chapter row shares its width with the
-  number and the ↓ cell, and even the short size leaves a 360 px row's
-  `Chapter 12` 40 px and cut (68 px at 412 px in Portuguese); with `NO ROOM`
-  its title has 112 px (88 in Portuguese), and the episode row's `Episode 1`
-  has 108 (84), measured in `tests/downloads-flow.e2e.ts` at 800, 600, 412
-  and 360 px in both languages. A film's one file is not a row: its DOWNLOAD
+  shape. `downloadStatus` draws it through `queuedStatus`.
+- **Its words follow the row's width, not the screen's.** `roomWords` gives
+  the three lengths, `NO ROOM · WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` and
+  `NO ROOM`; both lists draw all three and show one. From 1024 px the series
+  screen puts the list beside its 440 px panel, with the desktop's 248 px
+  sidebar beside both (a fine pointer), and the TV (doc/TV.md, 960 px) beside
+  a 352 px panel: there a wide screen's list is 336 px (desktop 1024) to
+  592 px (1280), and the TV's 480, narrower than a phone's. So each row is a
+  container (`container-type: inline-size` on the `li`, which holds nothing
+  positioned) and the words switch on `@container`, the way the source
+  screen's WAITS line does. From 600 px, where the episode row draws its
+  picture, a row's other boxes take 248 px of an episode row and 184 px of a
+  chapter row (whose scrub rail is beside the row, not in it); a form is kept
+  while it leaves the title 100 px in Portuguese, the wider: the long words
+  (216 px) down to a 564 px episode row and a 500 px chapter row, the size
+  (152 px) down to 500 and 436, NO ROOM below. Below 600 px the rule is the
+  screen's, as before: an episode's row says `NO ROOM · 1.2 GB`, as
+  `/downloads`' phone does, and a chapter's row `NO ROOM` alone, its ↓ cell
+  beside it. Every other state's words are untouched: the chapter row's
+  `.long` / `.short` pair still switches at 599 px, and a room-waiting row
+  has its own. Measured in `tests/downloads-flow.e2e.ts` (`Episode 1` and
+  `Chapter 12`, title px with the marked row's words, English / Portuguese):
+
+  | layout       | row (episode / chapter) | episode says     | episode title | chapter says     | chapter title |
+  | ------------ | ----------------------- | ---------------- | ------------- | ---------------- | ------------- |
+  | phone 360    | 360 / 260               | NO ROOM · 1.2 GB | 108 / 84      | NO ROOM          | 112 / 88      |
+  | phone 412    | 412 / 312               | NO ROOM · 1.2 GB | 160 / 136     | NO ROOM          | 164 / 140     |
+  | tablet 600   | 600 / 472               | the long words   | 144 / 136     | the long words   | 152 / 144     |
+  | tablet 800   | 800 / 672               | the long words   | 344 / 336     | the long words   | 352 / 344     |
+  | desktop 1024 | 336 / 208               | NO ROOM          | 32 / 8, cut   | NO ROOM          | 40 / 16, cut  |
+  | desktop 1100 | 412 / 284               | NO ROOM          | 108 / 84      | NO ROOM          | 116 / 92      |
+  | desktop 1200 | 512 / 384               | NO ROOM · 1.2 GB | 136 / 112     | NO ROOM · 1.2 GB | 144 / 120     |
+  | desktop 1280 | 592 / 464               | the long words   | 136 / 128     | the long words   | 144 / 136     |
+  | TV 960       | 478 / 350               | NO ROOM          | 167 / 140     | NO ROOM          | 191 / 164     |
+
+  (The row is the button's box; a chapter's ↓ cell is beside it.) At desktop
+  1024 even a plain QUEUED row's title is cut (40 px, 32 in Portuguese): the
+  list is narrower than the two-column layout was drawn for. There the
+  marked row says the shortest words there are, and its title gives up only
+  what `NO ROOM` takes beyond `QUEUED` (8 px; `SEM ESPAÇO` beyond `NA FILA`,
+  24). Before the rule followed the row, the long words cut the title to
+  0 px at desktop 1024, 1100 and on the TV, and to 48-64 px at 1200, where
+  the plain row kept 208-224. A film's one file is not a row: its DOWNLOAD
   row still says QUEUED (SeriesPanel's `filmDownloadRow`).
+
 - **A failure says how often it was tried**, not why: `FAILED · 3 TRIES`. The
   queue keeps the reason in a word (`download_queue.failure`), and no screen
   shows it. The exception is an episode whose host turned the file away: its

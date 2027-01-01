@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { longpress } from '$lib/actions/longpress';
-	import { downloadStatus, queuedStatus, type DownloadState } from '$lib/library/downloads';
+	import { downloadStatus, roomWords, type DownloadState } from '$lib/library/downloads';
 	import { withLive } from '$lib/downloads-live.svelte';
 	import {
 		episodeCount,
@@ -179,14 +179,14 @@
 	}
 
 	/**
-	 * A phone's words for a row its lane holds for room: `NO ROOM · 1.2 GB`, as
-	 * the queue screen's phone says it, since the long form leaves a 360 px
-	 * row's title cut (doc/DOWNLOADS.md, "The series screen"). Null for every
-	 * other row, whose one status line is the same at every width.
+	 * A row its lane holds for room says it in three lengths, and the row's own
+	 * width picks one (the `.room-*` rules below; doc/DOWNLOADS.md, "The series
+	 * screen"). Null for every other row, whose one status line is the same at
+	 * every width.
 	 */
-	const roomShort = (e: SeriesEntry, dl: DownloadState | undefined) =>
+	const roomOf = (e: SeriesEntry, dl: DownloadState | undefined) =>
 		dl?.kind === 'queued' && dl.room && (offline.online || cached.has(e.id))
-			? queuedStatus(dl.room, true)
+			? roomWords(dl.room)
 			: null;
 
 	/** Why the host turned it away, under the FAILED this row says: never under another word. */
@@ -301,7 +301,7 @@
 				{@const on = selected.has(e.id)}
 				{@const dl = withLive(downloads?.get(e.id))}
 				{@const why = whyOf(e, dl)}
-				{@const short = roomShort(e, dl)}
+				{@const room = roomOf(e, dl)}
 				{@const state =
 					e.readAt !== null ? 'watched' : row.current && e.lastPosition !== null ? 'progress' : ''}
 				<li
@@ -355,9 +355,13 @@
 								<span class="src">{e.originSource.toUpperCase()}</span>
 							{:else}
 								<span class="said"
-									>{#if short}<span class="said-long">{status(e, row.current, dl)}</span><span
-											class="said-short">{short}</span
-										>{:else}{status(e, row.current, dl)}{/if}{kept?.get(e.id)?.words
+									>{#if room}<span class="room-long">{room.long}</span><span class="room-mid"
+											>{room.mid}</span
+										><span class="room-none">{room.none}</span>{:else}{status(
+											e,
+											row.current,
+											dl
+										)}{/if}{kept?.get(e.id)?.words
 										? ` · ${kept.get(e.id)!.words}`
 										: selecting && sizes?.get(e.id)
 											? ` · ${sizes.get(e.id)}`
@@ -793,8 +797,40 @@
 		font: 500 14px var(--font-mono);
 		color: var(--text-2);
 	}
-	.said-short {
+	/* Each row is a container, so a room-waiting row's words follow the room
+	   the row has, which beside the series panel (a desktop's 440 px with its
+	   248 px sidebar, the TV's 352 px) is less than a phone's. The row holds
+	   nothing positioned, so the containment changes nothing else. */
+	.entry {
+		container-type: inline-size;
+	}
+	.room-mid,
+	.room-none {
 		display: none;
+	}
+	/* From 600 px the picture is drawn, and a row's number, picture, paddings
+	   and ↓ cell take 248 px. Each form is kept while it leaves the title
+	   100 px in Portuguese, the wider: the long words (216 px) down to a 564 px
+	   row, NO ROOM · 1,2 GB (152) down to 500, NO ROOM below. Measured
+	   (downloads-flow): desktop 1280's 592 px row keeps the long words, 1200's
+	   512 the size, 1100's 412 and the TV's 480 NO ROOM alone. */
+	@media (min-width: 600px) {
+		@container (max-width: 563px) {
+			.room-long {
+				display: none;
+			}
+			.room-mid {
+				display: inline;
+			}
+		}
+		@container (max-width: 499px) {
+			.room-mid {
+				display: none;
+			}
+			.room-none {
+				display: inline;
+			}
+		}
 	}
 	/* A phone keeps the number, the title and the status; the picture is the first to go. */
 	@media (max-width: 599px) {
@@ -804,10 +840,11 @@
 		.num {
 			width: 52px;
 		}
-		.said-long {
+		/* No picture: 124 px beside the title, so NO ROOM · 1.2 GB fits a 360 px row. */
+		.room-long {
 			display: none;
 		}
-		.said-short {
+		.room-mid {
 			display: inline;
 		}
 	}
