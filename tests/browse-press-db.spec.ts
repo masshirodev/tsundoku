@@ -345,6 +345,9 @@ describe('the press as a whole', () => {
 		expect(addClaimOf(a.seriesId)).toBe(a.claim);
 		const mine = [{ series: a.seriesId, preview, claim: a.claim }];
 		expect(await press.touchedOf(mine)).toEqual([]);
+		// Still the press's own, and not touched: its chip shelves it.
+		const shelf = createCollection('Landed Then Removed');
+		expect(await press.shelvePress(mine, shelf, true)).toEqual({ shelved: 1 });
 		expect(await press.undoPress(mine)).toEqual({ out: 1, stayed: 0, gone: 0, queuedOut: 0 });
 		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(a.seriesId)).toBeUndefined();
 	});
@@ -362,6 +365,19 @@ describe('the press as a whole', () => {
 		if (b.status !== 'added') throw new Error('not added');
 		expect(b.seriesId).toBe(a.seriesId);
 		expect(b.claim).not.toBe(a.claim);
+		// Then a chapter of the newer ADD lands, as import/write.ts writes it:
+		// touched now, and still another ADD than the press's, whatever is
+		// downloaded since.
+		const landed = Date.now() + 60_000;
+		const one = `(SELECT id FROM entries WHERE series_id = ? ORDER BY position LIMIT 1)`;
+		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE id = ${one}`).run(
+			b.seriesId
+		);
+		db.prepare(`UPDATE entries SET arrived_at = ? WHERE id = ${one}`).run(landed, b.seriesId);
+		db.prepare(
+			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+		).run({ now: landed, series: b.seriesId });
 		const shelf = createCollection('Again Since');
 		const rows = () =>
 			db
@@ -377,11 +393,15 @@ describe('the press as a whole', () => {
 		});
 		expect(rows()).toEqual([]);
 		expect(await press.touchedOf(mine)).toEqual([]);
-		// The newer ADD's own press shelves it.
+		// UNDO agrees with the band before it: not the press's, so gone, and it stays.
+		expect(await press.undoPress(mine)).toEqual({ out: 0, stayed: 0, gone: 1, queuedOut: 0 });
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(b.seriesId)).toBeDefined();
+		// The newer ADD's own press shelves it, and counts it touched: its UNDO leaves it.
 		const theirs = [{ series: b.seriesId, preview, claim: b.claim }];
 		expect(await press.shelvePress(theirs, shelf, true)).toEqual({ shelved: 1 });
 		expect(rows()).toEqual([b.seriesId]);
-		expect(await press.undoPress(theirs)).toMatchObject({ out: 1 });
+		expect(await press.touchedOf(theirs)).toEqual([b.seriesId]);
+		expect(await press.undoPress(theirs)).toEqual({ out: 0, stayed: 1, gone: 0, queuedOut: 0 });
 	});
 
 	it('a press series a chapter landed in since is still shelved by the press’s chip, and counted touched', async () => {
@@ -412,6 +432,20 @@ describe('the press as a whole', () => {
 				.all(shelf)
 		).toEqual([a.seriesId]);
 		expect(await press.touchedOf(mine)).toEqual([a.seriesId]);
+	});
+
+	it('a press series with a chapter read since is still shelved by the press’s chip, and counted touched', async () => {
+		const preview = result(OPEN, '/w/chip-read');
+		const a = await press.pressOne(preview, 'none', false);
+		if (a.status !== 'added') throw new Error('not added');
+		db.prepare(
+			`UPDATE entries SET read_at = ? WHERE id = (SELECT MIN(id) FROM entries WHERE series_id = ?)`
+		).run(Date.now(), a.seriesId);
+		const mine = [{ series: a.seriesId, preview, claim: a.claim }];
+		const shelf = createCollection('Read Since');
+		expect(await press.shelvePress(mine, shelf, true)).toEqual({ shelved: 1 });
+		expect(await press.touchedOf(mine)).toEqual([a.seriesId]);
+		expect(await press.undoPress(mine)).toEqual({ out: 0, stayed: 1, gone: 0, queuedOut: 0 });
 	});
 
 	it('reads a body, junk dropped and capped', () => {

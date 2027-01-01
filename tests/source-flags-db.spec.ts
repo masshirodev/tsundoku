@@ -880,13 +880,22 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				// file goes, and nothing moves the series' `arrived_at` back.
 				db.prepare(`UPDATE entries SET available = 0, file = '' WHERE id = ${one}`).run(first);
 				expect(engine.addClaimOf(first)).toBe(claim);
-				const { addedBand, undoAdded } = await added();
+				const { addedBand, undoAdded, shelveAdded } = await added();
 				// BROWSE's hidden band: neither refusal, so UNDO is offered.
 				expect(await addedBand(at.searchParams, null, false)).toMatchObject({
 					touched: false,
 					relinked: false,
 					relinkedWords: null
 				});
+				// Still the band's own ADD, and not touched: its chip shelves it.
+				const shelf = (await import('$lib/server/library')).createCollection('Landed Removed');
+				const c = new FormData();
+				c.set('series', String(first));
+				c.set('preview', id);
+				c.set('collection', String(shelf));
+				c.set('on', '1');
+				c.set('claim', claim);
+				expect(await shelveAdded(c, null)).toEqual({ collection: shelf, on: true });
 				const f = new FormData();
 				f.set('series', String(first));
 				f.set('preview', id);
@@ -976,6 +985,93 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 						on: true
 					});
 					expect(shelvesOf(again)).toEqual([shelf]);
+				} finally {
+					cleanUp();
+				}
+			});
+
+			it('a band whose ADD was taken out and ADDed again since, and read since: the chip and + NEW SHELF are refused, and the band says the touched words first', async () => {
+				try {
+					install();
+					const first = record('/manga/chip-again-read');
+					const a = await addOutsideReveal('/manga/chip-again-read');
+					const at = new URL(a.to, 'http://x');
+					const claim = at.searchParams.get('claim')!;
+					// Another tab's UNDO, then its ADD from the same preview, then a
+					// chapter of the newer ADD read: touched, and another ADD than the
+					// band's, whatever is read since.
+					expect(engine.undoAdd(first, claim)).toBe(true);
+					record('/manga/chip-again-read');
+					const again = (await flags.addWatchingHidden(a.key, () => addToLibrary(a.id, NOW + 5)))
+						.seriesId;
+					expect(again).toBe(first);
+					db.prepare(
+						`UPDATE entries SET read_at = ? WHERE id = (SELECT id FROM entries WHERE series_id = ? LIMIT 1)`
+					).run(NOW + 6, again);
+					expect(engine.addClaimOf(again)).not.toBe(claim);
+					const { addedBand, shelveAdded, newShelfAdded, undoAdded } = await added();
+					const shelf = await createCollection('Chip Again Read');
+					const before = shelfCount();
+					expect(await shelveAdded(chip(again, a.id, shelf, claim), null)).toEqual({
+						status: 409,
+						message: RELINKED
+					});
+					expect(shelvesOf(again)).toEqual([]);
+					expect(await newShelfAdded(named('Made Anyway', a.to), null, here, null)).toEqual({
+						status: 409,
+						message: RELINKED
+					});
+					expect(shelfCount()).toBe(before);
+					expect(shelvesOf(again)).toEqual([]);
+					// Both refusals stand; the band draws touched's words first, as
+					// its UNDO answers them (touched is asked first there).
+					expect(await addedBand(at.searchParams, null, false)).toMatchObject({
+						touched: true,
+						relinked: true,
+						relinkedWords: RELINKED
+					});
+					const f = new FormData();
+					f.set('series', String(again));
+					f.set('preview', a.id);
+					f.set('claim', claim);
+					expect(await undoAdded(f, null, false)).toEqual({
+						status: 409,
+						message: 'something of it is downloaded or read now'
+					});
+					// The newer ADD's own band shelves it.
+					const theirs = engine.addClaimOf(again)!;
+					expect(await shelveAdded(chip(again, a.id, shelf, theirs), null)).toEqual({
+						collection: shelf,
+						on: true
+					});
+					expect(shelvesOf(again)).toEqual([shelf]);
+				} finally {
+					cleanUp();
+				}
+			});
+
+			it('a band whose series was read since: still its own ADD, so the chip shelves it, and the band says read, not ADDed again since', async () => {
+				try {
+					install();
+					const first = record('/manga/chip-read');
+					const a = await addOutsideReveal('/manga/chip-read');
+					const at = new URL(a.to, 'http://x');
+					const claim = at.searchParams.get('claim')!;
+					db.prepare(
+						`UPDATE entries SET read_at = ? WHERE id = (SELECT id FROM entries WHERE series_id = ? LIMIT 1)`
+					).run(NOW + 6, first);
+					const { addedBand, shelveAdded } = await added();
+					const shelf = await createCollection('Chip Read');
+					expect(await shelveAdded(chip(first, a.id, shelf, claim), null)).toEqual({
+						collection: shelf,
+						on: true
+					});
+					expect(shelvesOf(first)).toEqual([shelf]);
+					expect(await addedBand(at.searchParams, null, false)).toMatchObject({
+						touched: true,
+						relinked: false,
+						relinkedWords: null
+					});
 				} finally {
 					cleanUp();
 				}

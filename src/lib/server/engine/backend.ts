@@ -801,8 +801,10 @@ export function addClaimOf(seriesId: number, d = db()): string | null {
  * out and ADDed again since (another tab's UNDO, then an ADD from the same
  * preview), nor named by no claim at all. Nothing but an ADD moves it: a
  * chapter landing moves the series' `arrived_at` (import/write.ts), never
- * `add_claim_at` (`addClaimOf`), and neither does its file taken away.
- * `undoAdd` and `addUndoStanding` ask touched first, and this only of a
+ * `add_claim_at` (`addClaimOf`), and neither does its file taken away. So
+ * it alone says whether a series is still its band's or press's own, whatever
+ * was downloaded or read since: their chips, the press's touched list and the
+ * band's NO UNDO ask it so. `undoAdd` asks touched first, and this only of a
  * series nothing of which is downloaded or read.
  */
 export function addStands(seriesId: number, claim: string | null | undefined): boolean {
@@ -817,24 +819,6 @@ export function addTouched(seriesId: number, d = db()): boolean {
 		)
 		.get(seriesId) as { n: number };
 	return touched.n > 0;
-}
-
-/**
- * Where an UNDO of an ADD stands, asked in the order `undoAdd` gives its
- * refusals: `touched` first (something of it is downloaded or read), and only
- * then `relinked` (its claim names no ADD of it now). A series a chapter
- * landed in is refused as downloaded, never as acted on again since, and once
- * that file is taken away its claim, which no landing moved, still stands. It
- * takes nothing out: an UNDO goes through `undoAdd`, which asks the same in
- * the read that removes the series. This is for what must agree with that
- * UNDO beforehand.
- */
-export function addUndoStanding(
-	seriesId: number,
-	claim: string | null | undefined
-): 'touched' | 'relinked' | 'ok' {
-	if (addTouched(seriesId)) return 'touched';
-	return addStands(seriesId, claim) ? 'ok' : 'relinked';
 }
 
 /**
