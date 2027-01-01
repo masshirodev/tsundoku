@@ -708,14 +708,23 @@ writes RAR 4 and RAR 5 of stored members by hand, in the spec that needs one.
 ## The fetcher extension
 
 ```sh
-mkdir -p t && TMPDIR=$PWD/t yarn run test:fetcher   # builds both editions, lints the store one for Firefox, runs the browser tests
-rm -rf t                                            # before yarn run lint, which would read it
+mkdir -p t && TMPDIR=t yarn run test:fetcher   # from the checkout's root: builds both editions, lints the store one for Firefox, runs the browser tests
+rm -rf t                                       # before yarn run lint, which would read it
 ```
 
-**Run it with a short `TMPDIR`**, a folder of its own on disk such as `t/` at
-the checkout's root. Chromium keeps a persistent profile's lock as a Unix
-socket under `TMPDIR`, and a socket's path holds 107 bytes: under a worktree's
-`temp/playwright` every Chromium launch aborts with "Socket path too long".
+**Run it with a short `TMPDIR`**, a folder of its own on disk, `t/` at the
+checkout's root, named relatively. Chromium keeps a persistent profile's lock
+as a Unix socket at `$TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket`,
+45 bytes past `TMPDIR`, and a socket's path holds 107 bytes, so `TMPDIR` can be
+62 bytes at most: at 63 every Chromium launch aborts with "Socket path too
+long" (measured with Playwright 1.63's `chromium-1243`, a persistent context,
+as this suite launches it). A wave worktree's `temp/playwright` is past it,
+and an absolute `TMPDIR=$PWD/t` holds only from a checkout whose path is 60
+bytes at most: a short checkout is inside that, a wave's worktree may not be
+(one of wave 115's gave 63). Chromium checks the path as given, so the
+relative `TMPDIR=t` keeps the socket's path at 47 bytes however deep the
+checkout is (a launch with it from a folder 111 bytes deep started, where
+`$PWD/t` aborted; the whole suite ran green with it from a worktree's root).
 Remove `t/` before `yarn run lint`: it is in neither `.gitignore` nor
 `.prettierignore`, so prettier and eslint would read what the run left there.
 The web suite's `fetcherBrowser` gives Chromium a short `TMPDIR` of its own
