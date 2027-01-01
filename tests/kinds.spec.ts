@@ -773,10 +773,12 @@ describe('the unit and READ/WATCHED words (labels.ts)', () => {
  *
  * What it counts: one line in any `src/**\/*.ts` or `src/**\/*.svelte` where a
  * `kind`, or any name ending in `Kind` (a series', a source's, a candidate's),
- * is compared against one of `KINDS`' own names, either way round:
+ * or a call to one, is compared against one of `KINDS`' own names, either way
+ * round:
  *
  *   s.kind === 'anime'      kind !== 'novel'      'manga' === row.kind
  *   seriesKind === 'anime'      'novel' !== candidateKind
+ *   candidateKind(c) === 'anime'      'anime' === candidateKind(c)
  *
  * and the same comparison spelled through the families'
  * kinds, either way round and dotted or bracketed:
@@ -788,7 +790,9 @@ describe('the unit and READ/WATCHED words (labels.ts)', () => {
  * It does not count a comparison against another word (`kind === 'none'`, a
  * download's state), nor a helper (`movableKind`), nor a question asked
  * through one (`familyOfKind(l.kind) === 'mihon'` names a family, not a kind),
- * nor a call's result (`candidateKind(c) === 'anime'`: the scan reads names).
+ * nor a call whose arguments hold parentheses of their own
+ * (`candidateKind(pick(c)) === 'anime'`: the scan reads `(`, then anything but
+ * a parenthesis, then `)`).
  * SQL's alternatives stay `kind`: SQL names a column, never an identifier
  * ending in `Kind`, and widening them would read a type such as
  * `type TmdbKind = 'movie' | 'show'` as SQL's `kind = 'movie'`.
@@ -851,10 +855,13 @@ const ALLOWED: { file: string; reason: string }[] = [
 const NAME = String.raw`(?:manga|manhwa|doujin|novel|anime|movie|show)`;
 /** A kind written down: a name in quotes, or a family's kind (`SOURCE_KINDS.x`, `SOURCE_KINDS[f]`). */
 const FIXED = String.raw`(?:['"]${NAME}['"]|SOURCE_KINDS(?:\.\w+|\[[^\]]*\]))`;
-/** A kind's name in JS: `kind`, or any name ending in `Kind` (`seriesKind`, `candidateKind`). */
+/**
+ * A kind's name in JS: `kind`, or any name ending in `Kind` (`seriesKind`,
+ * `candidateKind`); COMPARED also takes a call to one, `candidateKind(c)`.
+ */
 const KIND_NAME = String.raw`(?:\bkind|[A-Za-z_$][\w$]*Kind)\b`;
 const COMPARED = new RegExp(
-	String.raw`${KIND_NAME}\s*[!=]==?\s*(?:['"]${NAME}['"]|SOURCE_KINDS\b)|${FIXED}\s*[!=]==?\s*[A-Za-z_$][\w$.]*(?:kind|Kind)\b` +
+	String.raw`${KIND_NAME}(?:\s*\([^()]*\))?\s*[!=]==?\s*(?:['"]${NAME}['"]|SOURCE_KINDS\b)|${FIXED}\s*[!=]==?\s*[A-Za-z_$][\w$.]*(?:kind|Kind)\b` +
 		// SQL: `s.kind = 'anime'`, `kind != 'novel'`, `kind IN ('movie', …)`.
 		// The registry is not a column, so SQL spells the kinds; `videoKindsSql`
 		// (kinds.ts) is where it does, and any other spelling is counted here.
@@ -879,7 +886,9 @@ describe('what the ratchet sees', () => {
 		`seriesKind === 'anime'`,
 		`'novel' !== candidateKind`,
 		`x.seriesKind === "novel"`,
-		`mediaKind === SOURCE_KINDS.mihon`
+		`mediaKind === SOURCE_KINDS.mihon`,
+		`candidateKind(c) === 'anime'`,
+		`'anime' === candidateKind(c)`
 	];
 	const notCounted = [
 		`familyOfKind(l.kind) === 'mihon'`,
@@ -889,7 +898,9 @@ describe('what the ratchet sees', () => {
 		`kind: family === 'lnreader' ? SOURCE_KINDS.mihon : SOURCE_KINDS[family]`,
 		`movableKind(k)`,
 		`export type TmdbKind = 'movie' | 'show';`,
-		`kindFacts(seriesKind).medium === 'text'`
+		`kindFacts(seriesKind).medium === 'text'`,
+		`isAnime(candidateKind(c))`,
+		`kindFacts(candidateKind(c)).medium === 'text'`
 	];
 	it('counts a kind compared with a name or a family\u2019s kind, either way round', () => {
 		for (const line of counted) expect(COMPARED.test(line), line).toBe(true);
