@@ -782,7 +782,12 @@ or SIDES, or on another device.
   the strip's own placing and keeping scroll too. A reader who has read on
   is never pulled back. While it is held, the settles and the closes send
   the held place, never one measured on the guessed box (which, near the
-  strip's ends, may not even reach the line).
+  strip's ends, may not even reach the line). The hold is set when the strip
+  opens, while the page is still loading; an image that fails after that
+  does not end it (nothing is learned), and RETRY is a press on the page, so
+  the place holds through the failure and the image RETRY brings. No opening
+  places a page whose image had already failed: each comes before any image
+  can answer.
 - **Once:** the place belongs to the strip's opening alone. A later mode
   switch to the strip opens its page at the top, and so does an entry opened
   in a paged mode and switched to the strip on the same page: its paged open
@@ -811,7 +816,9 @@ and the row still says so; what is sent while the page is a guess is the held
 place; and a wheel before the image arrives lets the place go. A chapter left
 seven tenths down page 3 on the strip and opened paged by ▶ CONTINUE, then
 switched to VERTICAL in the READING sheet, opens page 3 at the top of the
-screen, and its row has no place once the paged open is in.
+screen, and its row has no place once the paged open is in. And a page 3 whose
+first image request fails is held while it has failed (the row and `?in`
+exactly the place), and after RETRY brings its image it is back at 0.7.
 
 Tested in `tests/reader-flow.e2e.ts`: across the band and back, that the page
 being read stays put through a rotation both ways, and that nothing moves when
