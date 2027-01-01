@@ -233,6 +233,10 @@ describe('an anime, previewed and added', () => {
 			source: 'AnimePahe',
 			origin_key: `aniyomi:${ANIME}:/anime/1`
 		});
+		// The ADD's own moment, in the claim's column beside NEW's clock (`markAdded`).
+		expect(
+			db.prepare(`SELECT add_claim_at = arrived_at AS same FROM series WHERE id = ?`).get(seriesId)
+		).toEqual({ same: 1 });
 		const root = db
 			.prepare(`SELECT name, path FROM roots WHERE id = ?`)
 			.get((s as { root_id: number }).root_id);

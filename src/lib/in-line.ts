@@ -14,7 +14,12 @@
  *   sheet drawn or picture taken at a time in a tab;
  * - the duplicates' `line` (`server/dupes.ts`): one carrying-out at a time;
  * - the fetcher's `KeyedQueue` (`fetcher/schedule.ts`), one line per
- *   service, keyed by method and URL.
+ *   service, keyed by method and URL;
+ * - OPDS progress' `sending` (`server/opds/progress.ts`), keyed by the book:
+ *   one progress send per book at a time, so a page never lands on a finish;
+ * - the solver's `pageTurn` (`server/novels/solver.ts`), keyed by the host:
+ *   one page per host through the solver's browser at a time, with the join
+ *   `pageAsked` beside it, which answers the same request once.
  *
  * The relations and TMDB timers guard their tick with `skipIfBusy`, and the
  * clip lane (`pump` in `server/highlights/clips.ts`) drains its queue with
@@ -56,6 +61,14 @@ export type Line = {
 	 * and for `KeyedQueue`'s `pending` (fetcher/schedule.ts).
 	 */
 	size: () => number;
+	/**
+	 * Settles once every key's tail in line when it is called has settled: a
+	 * snapshot, so a run put in line after the call is not waited for, and a
+	 * spec's hook never hangs on runs that keep coming. Answers at once on an
+	 * empty line, and never rejects, since each tail has already caught its
+	 * run's error. For specs (`progressSettled`, server/opds/progress.ts).
+	 */
+	settled: () => Promise<void>;
 };
 
 /**
@@ -77,7 +90,11 @@ export function makeLine(): Line {
 			return mine;
 		},
 		has: (key: string) => running.has(key),
-		size: () => running.size
+		size: () => running.size,
+		// Each tail's forgetting was registered when its run was put in line,
+		// before this looks at it, so a key whose tail was its last is gone by
+		// the time this answers.
+		settled: () => Promise.all([...running.values()]).then(() => undefined)
 	};
 }
 

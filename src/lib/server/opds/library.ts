@@ -3,7 +3,7 @@ import { join } from '../fspath.ts';
 import { getDb } from '../db.ts';
 import { dataPaths } from '../data-dirs.ts';
 import { ensureNamedRoot, writeSeries } from '../import/write.ts';
-import { keepOrPromote } from '../browsing.ts';
+import { keepOrPromote, markAdded } from '../browsing.ts';
 import { seriesHolding } from '../season-facts.ts';
 import { hideIfAddedHidden } from '../engine/source-flags.ts';
 import { forgetSourceUse } from '../library-sources.ts';
@@ -206,7 +206,7 @@ export function addSeries(
 	if (!row) throw new AddRefused('it couldn’t be added');
 	if (held) keepOrPromote(held, opts.browsing ?? false, now, db);
 	else if (!opts.browsing) {
-		db.prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, row.id);
+		markAdded(db, row.id, now);
 		hideIfAddedHidden(row.id, db);
 		forgetSourceUse();
 	}

@@ -307,16 +307,20 @@ describe('a download’s page in a tab has a time limit', () => {
 			expect(late).toMatchObject({ failure: 'source' });
 			expect((late as Error).message).toMatch(/didn’t come/);
 		} finally {
-			for (const r of held) r.destroy();
+			// Answered, not destroyed: a page refused at the port marks the engine down.
+			for (const r of held) r.writeHead(200).end();
 			process.env.ENGINE_URL = real;
 			await new Promise((r) => server.close(r));
 		}
 	});
 
 	/**
-	 * The engine's down mark is set and cleared only by engine/client.ts' own
-	 * calls (`unreachable`, and the next answer): driven here through `load`,
-	 * against an address nothing listens on, then against an engine that answers.
+	 * The engine's down mark is set by a call of engine/client.ts' refused at the
+	 * port (`unreachable`), or by a page refused there (`markEngineDown`, from
+	 * `pageAt`), and cleared by the next call that answers: driven here through
+	 * `load`, against an address nothing listens on, then against an engine that
+	 * answers. The held pages are answered at the end, never destroyed, so no
+	 * mark outlives the case.
 	 */
 	async function heldPage(
 		run: (o: {
@@ -365,7 +369,7 @@ describe('a download’s page in a tab has a time limit', () => {
 			});
 		} finally {
 			await post(engine);
-			for (const r of held) r.destroy();
+			for (const r of held) r.writeHead(200).end();
 			process.env.ENGINE_URL = real;
 			await new Promise((r) => server.close(r));
 		}

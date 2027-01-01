@@ -107,20 +107,25 @@ let server: Server;
 let pages = 3;
 /** What the source lists, newest first. */
 let chapters = [3, 2, 1];
-let reply: (n: number) => Promise<{ status?: number; body: Buffer }>;
+/** What a page ask gets: an answer, or its connection reset before any header. */
+let reply: (n: number) => Promise<{ status?: number; body: Buffer } | { reset: true }>;
 let marks: (string | undefined)[] = [];
 /** The APKs the engine was sent, base64. */
 let sent: string[] = [];
 /** Every call the engine was asked for, by method, and what it answers instead when it is broken. */
 let asks: string[] = [];
 let broken: string | null = null;
+/** When set, a page list is answered only once `held` settles, and `asked` says it was asked. */
+let listing: { held: Promise<void>; asked: () => void } | null = null;
 
 beforeAll(async () => {
 	server = createServer((req, res) => {
 		const m = /^\/image\/p(\d+)/.exec(req.url ?? '');
 		if (m) {
 			marks.push(req.headers['x-tsundoku-download'] as string | undefined);
-			void reply(Number(m[1])).then((r) => res.writeHead(r.status ?? 200).end(r.body));
+			void reply(Number(m[1])).then((r) =>
+				'reset' in r ? res.destroy() : res.writeHead(r.status ?? 200).end(r.body)
+			);
 			return;
 		}
 		let raw = '';
@@ -143,14 +148,19 @@ beforeAll(async () => {
 						chapter_number: n
 					}))
 				);
-			if (b.method === 'getPageList')
-				return json(
-					Array.from({ length: pages }, (_, i) => ({
-						index: i,
-						url: '',
-						imageUrl: `http://127.0.0.1:8080/image/p${i + 1}`
-					}))
-				);
+			if (b.method === 'getPageList') {
+				const list = () =>
+					json(
+						Array.from({ length: pages }, (_, i) => ({
+							index: i,
+							url: '',
+							imageUrl: `http://127.0.0.1:8080/image/p${i + 1}`
+						}))
+					);
+				if (!listing) return list();
+				listing.asked();
+				return void listing.held.then(list);
+			}
 			if (b.method === 'extensionInfo') {
 				sent.push((b as { data?: string }).data ?? '');
 				return json([]);
@@ -328,6 +338,7 @@ beforeEach(() => {
 	sent = [];
 	asks = [];
 	broken = null;
+	listing = null;
 	pages = 3;
 	chapters = [3, 2, 1];
 	reply = async (n) => ({ body: page(n) });
@@ -458,22 +469,33 @@ describe('a chapter in a tab', () => {
 	const PAGE_WAIT = 1000;
 
 	/**
-	 * Holds every page ask until `release`, and says when the first and the
-	 * second have come: the page that never comes, while a case marks the
-	 * engine down between them.
+	 * Holds every page ask until `release`, and says when each of the first
+	 * three has come: the page that never comes, while a case marks the engine
+	 * down between them. With `first: 'answer'` the first ask is held only
+	 * until `answer` (a page of the try that comes), and `release` answers it
+	 * too, so a cleanup leaves no ask hanging. With `first: 'reset'` the first
+	 * ask's connection is reset before any header: a page refused at the port.
 	 */
-	function holdPages() {
-		let release!: () => void;
-		const released = new Promise<void>((ok) => (release = ok));
+	function holdPages({ first }: { first?: 'answer' | 'reset' } = {}) {
+		let answer!: () => void;
+		const answered = new Promise<void>((ok) => (answer = ok));
+		let letGo!: () => void;
+		const released = new Promise<void>((ok) => (letGo = ok));
+		const release = () => {
+			answer();
+			letGo();
+		};
 		const seen: (() => void)[] = [];
-		const asked = [0, 1].map((i) => new Promise<void>((ok) => (seen[i] = ok)));
+		const asked = [0, 1, 2].map((i) => new Promise<void>((ok) => (seen[i] = ok)));
 		let n = 0;
 		reply = async (p) => {
-			seen[n++]?.();
-			await released;
+			const i = n++;
+			seen[i]?.();
+			if (i === 0 && first === 'reset') return { reset: true };
+			await (i === 0 && first === 'answer' ? answered : released);
 			return { body: page(p) };
 		};
-		return { asked, release };
+		return { asked, release, answer };
 	}
 
 	/**
@@ -560,6 +582,99 @@ describe('a chapter in a tab', () => {
 			expect(await pass).toBe(0);
 			expect(marks).toHaveLength(2);
 			expect(queue.queueRows()[0]).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+		} finally {
+			release();
+			await clearMark();
+		}
+	}, 20_000);
+
+	it('a later page that never comes, after an earlier page of the try met a mark already gone, is still a wait: one reading a try', async () => {
+		pages = 2;
+		const { asked, release, answer } = holdPages({ first: 'answer' });
+		try {
+			queue.enqueue([idOf(1)]);
+			// One page at a time: page 2 is asked only once page 1 has come, so no
+			// attempt starts while `markDown` points ENGINE_URL elsewhere.
+			const pass = worker.runOnce({ ...tab, pace: { lanes: 1, pages: 1 }, pageWaitMs: PAGE_WAIT });
+			await asked[0];
+			const before = client.engineDownMark();
+			// Nothing else between the ask and the answer: page 1 has its own
+			// PAGE_WAIT, and the `marks` count below is what says if it ran out.
+			await markDown();
+			await clearMark();
+			// The mark came and went while page 1 was in flight.
+			expect(client.engineDownSince()).toBeNull();
+			expect(client.engineDownMark()).toBe(before + 1);
+			answer();
+			expect(await pass).toBe(0);
+			// Page 1 once, then page 2's two attempts, both to the limit.
+			expect(marks).toHaveLength(3);
+			const [r] = queue.queueRows();
+			expect(r).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+			expect(r.nextAt).toBeGreaterThan(tab.now());
+			// The `.partial` page 1 went into is gone too.
+			expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
+		} finally {
+			release();
+			await clearMark();
+		}
+	}, 20_000);
+
+	it('a mark set while the try’s own page list is asked, and cleared by its answer, is the try’s: its pages’ wait is no try', async () => {
+		pages = 1;
+		const { asked, release } = holdPages();
+		let listed!: () => void;
+		const list = new Promise<void>((ok) => (listed = ok));
+		let letList!: () => void;
+		listing = { held: new Promise<void>((ok) => (letList = ok)), asked: listed };
+		try {
+			queue.enqueue([idOf(1)]);
+			const pass = worker.runOnce({ ...tab, pageWaitMs: PAGE_WAIT });
+			await list;
+			const before = client.engineDownMark();
+			// The list's call is in flight and nothing else starts until it answers.
+			await markDown();
+			letList();
+			await asked[0];
+			// The try's own list answered, which cleared the mark it met.
+			expect(client.engineDownSince()).toBeNull();
+			expect(client.engineDownMark()).toBe(before + 1);
+			expect(await pass).toBe(0);
+			expect(marks).toHaveLength(2);
+			expect(queue.queueRows()[0]).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+		} finally {
+			letList();
+			release();
+			await clearMark();
+		}
+	}, 20_000);
+
+	it('a page refused at the engine’s port marks the engine down: a second attempt that never comes is a wait, no try', async () => {
+		pages = 1;
+		const { release } = holdPages({ first: 'reset' });
+		try {
+			queue.enqueue([idOf(1)]);
+			const before = client.engineDownMark();
+			// Nothing is done mid-pass, and ENGINE_URL never moves: the stand-in's
+			// reset is the only refusal.
+			expect(await worker.runOnce({ ...tab, pageWaitMs: PAGE_WAIT })).toBe(0);
+			// The reset ask and the held one: the page was not asked again unbidden.
+			expect(marks).toHaveLength(2);
+			const [r] = queue.queueRows();
+			expect(r).toMatchObject({ state: 'queued', tries: 0, failure: 'down' });
+			expect(r.nextAt).toBeGreaterThan(tab.now());
+			expect(readdirSync(join(downloadsFolder(), 'Made Up (EN)', 'A Strip'))).toEqual([]);
+			// The client's own mark, as a refused call sets it, and what it shows.
+			expect(client.engineDownMark()).toBe(before + 1);
+			expect(client.engineDownSince()).not.toBeNull();
+			const { notAnsweringSince, seriesDownloads } = await import('$lib/server/downloads');
+			expect(notAnsweringSince()).not.toBeNull();
+			expect(await seriesDownloads(seriesId, [{ id: idOf(1), available: false }])).toMatchObject({
+				kind: 'down'
+			});
+			// The next call that answers clears it.
+			await clearMark();
+			expect(notAnsweringSince()).toBeNull();
 		} finally {
 			release();
 			await clearMark();

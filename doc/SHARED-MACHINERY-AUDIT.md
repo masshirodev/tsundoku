@@ -82,8 +82,16 @@ c1494 is first: hiding is the library's privacy promise (`doc/PRIVACY.md`).
   mining). Ranobe's `flush` is the template. About nine retry schedules; AniList waited out
   `Retry-After` uncapped, three times, holding every AniList call (since c1508 up to a minute,
   `RETRY_AFTER_CAP_S`, in its chain and three tries at most, and a longer one leaves AniList
-  unasked for an hour at most since c1604; the senders share `src/lib/server/outbound.ts`,
-  [`SENDING.md`](SENDING.md)); six "one at a time" chains.
+  unasked for an hour at most since c1604, said once in the log; the senders share
+  `src/lib/server/outbound.ts`, [`SENDING.md`](SENDING.md)); six "one at a time" chains. The
+  head has one rule for them: ten lines made with `makeLine` in `src/lib/in-line.ts` (since
+  c1605 and c1867; [`SENDING.md`](SENDING.md), "One at a time", names each), the relations and
+  TMDB timers guarded by its `skipIfBusy`, and the clip lane drained by its `drain`.
+  `serial-saves.ts` and MOVE's `inTurn` keep a rule of their own on purpose (below). Still
+  their own, in the web build's plain JS: `web/phone-files.js`' `refresh`, a copy of the line's
+  rule under one key, and `web/plugin-host.js`' turn per plugin, the rule with a count of asks
+  beside it and a stop that fails what waited. And the anime pictures', sprites' and skip
+  marks' queues (`src/lib/server/anime/`) each drain behind a `draining` flag of their own.
 - **Downloads** (c1509). Four worker loops around a well-shared `engine/queue.ts`, with
   different no-try waits, recovery and start and stop guards. The OPDS keep keeps its jobs in
   memory (no limit, no retry, gone at a restart) and its own room check keeps no reserve. Android
@@ -139,6 +147,9 @@ c1494 is first: hiding is the library's privacy promise (`doc/PRIVACY.md`).
   - The tab's download line runs behind everything the reader asks for.
   - Novels download a batch per series into one book.
   - One AniList chain for everything, for AniList's rate limit.
+  - `serial-saves.ts` (the last tap wins) and MOVE's `inTurn` (a newer pick of the same series
+    drops a waiting ask) beside the lines of `src/lib/in-line.ts`: each skips some runs, which a
+    line never does (`doc/SENDING.md`, "One at a time").
   - Systemd timers for OCR, sync and backups (`doc/SYNC.md`).
   - The sweep drops the whole `tsundoku-screens` bucket.
   - A timer and an `AbortController` instead of `AbortSignal.timeout`, for old TV WebViews: a

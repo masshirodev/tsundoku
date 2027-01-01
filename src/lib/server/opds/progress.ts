@@ -1,4 +1,5 @@
 import { getDb } from '../db.ts';
+import { makeLine } from '../../in-line.ts';
 import { kavitaKey } from '../../opds/address.ts';
 import { askServer, SignInRefused } from './client.ts';
 import { KEY_MARK, type Server } from './servers.ts';
@@ -163,8 +164,11 @@ async function send(s: Server, t: ProgressTarget, b: OpdsBook, p: Progress): Pro
 
 /** The page waiting to go, per book, and its timer. */
 const waiting = new Map<number, { page: number; timer: ReturnType<typeof setTimeout> }>();
-/** The last send of each book under way: the next goes after it, so a page never lands on a finish. */
-const sending = new Map<number, Promise<void>>();
+/**
+ * One send per book at a time, keyed by the book's entry: the next goes once
+ * the one before has settled, so a page never lands on a finish.
+ */
+const sending = makeLine();
 
 /** What is said of an error: its name only, since a message may quote an address with a key in it. */
 const named = (e: unknown) => (e instanceof Error ? e.name : 'it could not be reached');
@@ -182,13 +186,10 @@ async function deliver(entryId: number, p: Progress): Promise<void> {
 }
 
 function go(entryId: number, p: Progress): void {
-	const sent = (sending.get(entryId) ?? Promise.resolve())
-		.then(() => deliver(entryId, p))
-		.catch((e) => console.warn(`[opds] progress not sent: ${named(e)}`))
-		.finally(() => {
-			if (sending.get(entryId) === sent) sending.delete(entryId);
-		});
-	sending.set(entryId, sent);
+	// The failure is a warning inside the run, so the line's run never rejects.
+	void sending.run(String(entryId), () =>
+		deliver(entryId, p).catch((e) => console.warn(`[opds] progress not sent: ${named(e)}`))
+	);
 }
 
 /** The page held for a book, let go of: its timer stopped. */
@@ -259,7 +260,7 @@ export function sendProgress(e: {
 /** For the specs: every send under way, and the held pages sent now. */
 export async function progressSettled(): Promise<void> {
 	for (const id of [...waiting.keys()]) flush(id);
-	await Promise.all([...sending.values()]);
+	await sending.settled();
 }
 
 /** For the specs: nothing held, no token, nothing said yet. */
