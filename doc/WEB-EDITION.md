@@ -2339,7 +2339,9 @@ KIND's CHANGE and a Work's UNDO. So do these:
   `?signin=unsure`, and SETTINGS' band names the service with `unsure` over
   `noAnswer`, never SIGN-IN FAILED.
 
-Each of these is held by a case that goes red with its check removed.
+Each of these is held by a case that goes red with its check removed, but
+for three: UNDO THIS OPEN, the way back from a catalogue and the edit page's
+KIND UNDO have none (below).
 `takenOver` reads only the answer's shape, so most are self-hosted e2e cases
 that answer the post with `lostAnswer(…)` through `page.route`, `{ times: 1 }`
 (the service worker leaves a self-hosted POST alone), and the post never
@@ -2361,8 +2363,10 @@ REMOVE's sheet. The two scans, a folder's choice, the copy kept, both REMOVEs
 and INSTALL are unit cases (`tests/web/folder.spec.ts`,
 `tests/web/cloud-page.spec.ts`, `tests/web/takeover.spec.ts`), where the page
 is the tab's (`editionHere` mocked to `web`). UNDO THIS OPEN and the way
-back from a catalogue have none: their only e2e paths are the web suite's library open and
-a real catalogue's redirect.
+back from a catalogue have none: their only e2e paths are the web suite's
+library open and a real catalogue's redirect. Nor has the edit page's KIND
+UNDO: `tests/series-kind-flow.e2e.ts` loses the plan's own post
+(`?/switchKind`), and presses UNDO only where it was answered.
 
 Anything else that was lost (a screen's data, an endpoint) is still answered
 503 with "the tab that ran the server closed; try again".

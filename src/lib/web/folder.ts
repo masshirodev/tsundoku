@@ -154,6 +154,12 @@ export async function openKeptFolder(): Promise<Opened> {
  * it is fixed: a tree picked again on this device is this folder again, and
  * one first named by a real path is refused, naming both. Taking the expected
  * name instead would accept any folder as the library's.
+ *
+ * That is all the fixed name guards. Every tree is this one name, so for a
+ * library first opened as a tree, any tree passes CHOOSE AGAIN and is mounted
+ * in its place, and its scan marks the first tree's chapters gone where a
+ * source marks what is missing (doc/WEB-FOLDER.md, "The mount"). Whether to
+ * keep the fixed name is the owner's call.
  */
 export const TREE_NAME = 'Folder';
 

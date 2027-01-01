@@ -72,7 +72,14 @@ A backing is one of:
   as loose files do (below, "Copying in"), and two files of one name in two
   subfolders collide, the later winning. A folder picked again this way is
   `Folder` again, so CHOOSE AGAIN passes; one first named by a real path and
-  then picked as a tree is refused, naming both.
+  then picked as a tree is refused, naming both. That is all the fixed name
+  does: every tree is `Folder`, so for a library first opened as a tree,
+  **any** tree passes CHOOSE AGAIN (FolderLayer's `expect: f.name`, compared
+  in `openPickedFolder`) and is mounted at `/folders/Folder`, and its scan
+  marks the first tree's chapters gone, since the plain folder's and Mihon's
+  sources mark what is missing (`markMissing`,
+  `src/lib/server/import/folder.ts`; the EPUBs' does not). Keeping the fixed
+  name is an open owner's decision (c1597's).
 
 **A mount that cannot be read is not an empty folder.** Before a later
 visit's ALLOW, after a refusal, after the folder moved, or in Firefox before
