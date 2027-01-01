@@ -1028,9 +1028,16 @@ async function streamPicks(job: Job) {
  */
 const picksOf = (job: Job) => (job.picks ??= streamPicks(job));
 
-/** A stream as `cutClip` reads it: a ✕ stops the reading at the next slice, not the copy's end. */
+/**
+ * A stream as `cutClip` reads it: a ✕ stops the reading at the next slice, not
+ * the copy's end. A master is read at the variant nearest the QUALITY asked,
+ * as `streamPicks` picks the stream and a computer reads its master
+ * (`pickVariant`), so a tab and a computer read the same variant of the same
+ * ask, and the key frame's look (`keptFromKey`) reads the cut's.
+ */
 const streamed = (job: Job, src: string): Episode => ({
 	src,
+	height: job.height ?? 1080,
 	ask: (route, range) =>
 		job.dropped ? Promise.reject(new Failed('stream')) : askRoute(route, range)
 });

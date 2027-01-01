@@ -12,6 +12,7 @@ import {
 	bestVariant,
 	boundRange,
 	likelyBytes,
+	nearestVariant,
 	notYet,
 	readPlaylist,
 	totalOf,
@@ -145,9 +146,11 @@ export type Found = {
 
 /**
  * Reads what [src] is: a playlist and the route mediabunny is to read, or a
- * file and its size. Throws `NotKeptYet` for a kind no tab reads.
+ * file and its size. Throws `NotKeptYet` for a kind no tab reads. A master is
+ * read at its best variant, as an episode is kept, or with a [height] at the
+ * variant nearest it, as a clip is cut from the QUALITY on the screen.
  */
-export async function whatItIs(src: string, ask: Ask): Promise<Found> {
+export async function whatItIs(src: string, ask: Ask, height?: number): Promise<Found> {
 	const first = await ask(src, boundRange(null, SLICE));
 	if (!first.ok) throw new Error(`the video answered ${first.status}`);
 	const type = first.headers.get('content-type') ?? '';
@@ -178,7 +181,10 @@ export async function whatItIs(src: string, ask: Ask): Promise<Found> {
 	if (playlist.kind === 'master') {
 		const why = notYet(playlist);
 		if (why) throw new NotKeptYet(why);
-		const best = bestVariant(playlist.variants);
+		const best =
+			height === undefined
+				? bestVariant(playlist.variants)
+				: nearestVariant(playlist.variants, height);
 		if (!best) throw new Error('the playlist names no video');
 		route = new URL(best.uri, ORIGIN + src).pathname;
 		const res = await ask(route, boundRange(null, SLICE));

@@ -54,8 +54,10 @@ export class NoRoom extends Error {
 /**
  * What a clip is cut from: the kept file, or a stream's route on the server
  * ([src], a whole file or a playlist), asked a slice at a time through [ask].
+ * A master playlist is read at the variant nearest [height], the QUALITY on
+ * the screen (`whatItIs`).
  */
-export type Episode = { file: string } | { src: string; ask: Ask };
+export type Episode = { file: string } | { src: string; ask: Ask; height: number };
 
 export type CutJob = Episode & {
 	/** MARK IN and MARK OUT, in the episode's seconds. */
@@ -114,7 +116,7 @@ async function fileInput(path: string): Promise<{ input: Input; size: number }> 
  */
 async function opened(ep: Episode): Promise<{ input: Input; size: number | null }> {
 	if ('file' in ep) return fileInput(ep.file);
-	const it = await whatItIs(ep.src, ep.ask);
+	const it = await whatItIs(ep.src, ep.ask, ep.height);
 	return { input: inputOf(it, ep.ask), size: it.need };
 }
 

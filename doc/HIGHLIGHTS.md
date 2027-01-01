@@ -1042,8 +1042,8 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   boundary starts the sound 0.4 s before zero, which a browser counts in the
   length. Each clip took 2 to 55 ms.
 - **A streamed episode is cut from its stream**, read as a tab keeps one
-  (`keep.ts`): `whatItIs` reads the first slice (a playlist's master to its
-  best variant, then the media playlist), and `inputOf` hands mediabunny a
+  (`keep.ts`): `whatItIs` reads the first slice (a playlist's master to the
+  variant nearest the quality on the screen, then the media playlist), and `inputOf` hands mediabunny a
   `UrlSource` whose every read is `askingFetch`'s, a range of at most a slice
   (`SLICE`, the engine port's 2 MiB) of the server's own media route, asked in
   the process (`askRoute`, a tab's keep's own, exported from
@@ -1052,8 +1052,14 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   they come: reading the stream is the job's fetch, so the band says FETCHING
   … · 1 OF 2 while it reads and CUTTING · 2 OF 2 while the still is drawn. The
   episode's streams are tried in turn, nearest the quality on the screen first
-  (`streamsToTry`, as a download tries them); an HLS master is read at its best
-  variant, as a tab keeps one. Its subtitles are the stream's tracks, asked of
+  (`streamsToTry`, as a download tries them); an HLS master is read at the
+  variant nearest that quality too (`nearestVariant`, by the rule a computer's
+  clip reads a master by, `pickVariant`: a tie goes to the first, a variant
+  with no `RESOLUTION` reads as 0), so a tab and a computer cut the same
+  variant of the same KEEP, where a tab's keep of the episode takes the best
+  (`bestVariant`). The key frame a TRY AGAIN beside a kept clip looks for
+  (`keptFromKey`) is read through the same `streamed`, on the cut's variant.
+  Its subtitles are the stream's tracks, asked of
   the server's subtitle route (`serveSubtitle`), cut and shifted from the key
   frame as the sidecars are. ✕ stops the reading at the next ask, not at the
   copy's end. Offline a stream can't be read, so its MARK IN says NOT KEPT
@@ -1068,7 +1074,9 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   bytes over a slice, plus the first: about (MiB a minute × 3) / 2 slices, 48
   at the web host's 4.5 Mbit/s, about 90 at 8 Mbit/s, 27 at 2.5 Mbit/s; the
   Node run asked 57 for 30 to 210 s at 32 MiB a minute, and 49 for 60 to 240,
-  a range late in an episode costing its own bytes and not the episode's. In
+  a range late in an episode costing its own bytes and not the episode's.
+  Every count is one variant's: of a master, the one nearest the quality on
+  the screen, which is the one a clip reads. In
   Firefox, on the same four minutes weighed the same way, 30 to 210 s asked 52
   slices, 104 MiB, in 6.6 s, its 96 MiB share with the first slice and a few
   read ahead. Past MARK OUT mediabunny reads ahead, at most as far as its
@@ -1442,8 +1450,12 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   of a failure; and from a stream, an MP4 and an HLS each segment
   past a slice: the stream's key frame, every ask a slice at most, the MP4's
   first slice asked once, the HLS's segments after the range never asked, the
-  room from the host's size, an MPEG-TS playlist refused before a byte, and
-  nothing left of a segment that wasn't there.
+  room from the host's size, a master read at the variant nearest the
+  quality asked (the 360p set, never the 720p one worth more) for the cut
+  and for the key frame, where a keep reads the best, an MPEG-TS playlist
+  refused before a byte, and nothing left of a segment that wasn't there;
+  and a playlist's variants with their heights, the nearest by a computer's
+  rule.
 - `web/tests/anime.e2e.ts`, both browsers: a kept episode's clip marked a
   second past a key frame, CLIP KEPT, `/highlights` with its WebP still and
   its `<video>` playing, the copy's ranges through the tab's relay (206 as
