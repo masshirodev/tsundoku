@@ -10,12 +10,13 @@ import {
 	undoAdd
 } from './downloads.ts';
 import { isAdding } from './engine/adding.ts';
-import { AddError, addClaimOf, addUndoStanding } from './engine/backend.ts';
+import { AddError, addClaimOf } from './engine/backend.ts';
 import { browseSource } from './engine/browse.ts';
 import { EngineError } from './engine/client.ts';
 import { addWatchingHidden, addedHere, sourceFlags } from './engine/source-flags.ts';
 import { collectionExists, setInCollection } from './library.ts';
 import { NovelAddError, NovelSourceError } from './novels/source.ts';
+import { SeasonUndoRefused } from './season-links.ts';
 import { seriesPage } from './series.ts';
 import type { FailReason, PressAnswer, UndoAnswer, Which } from '../library/browse-press.ts';
 
@@ -174,22 +175,23 @@ export async function undoPress(items: readonly PressSeries[]): Promise<UndoAnsw
 	const queuedOf = getDb().prepare(`SELECT COUNT(*) AS n FROM download_queue WHERE series_id = ?`);
 	const answer: UndoAnswer = { out: 0, stayed: 0, gone, queuedOut: 0 };
 	for (const s of ours) {
-		// Touched, then the claim (`addUndoStanding`), read here and not from
-		// `stillOurs`' earlier answer: the reads and `undoAdd`'s removal are one
-		// synchronous run, no await between them, and `undoAdd` reaches the
-		// engine's DELETE before its own first await, so nothing lands between.
-		// A landed chapter moves the claim: touched first counts it as staying.
-		const standing = addUndoStanding(s.series, s.claim);
-		if (standing === 'touched') {
-			answer.stayed++;
-			continue;
-		}
-		if (standing === 'relinked') {
+		// Read before the removal: the queue's rows go with the series.
+		const queued = (queuedOf.get(s.series) as { n: number }).n;
+		// The engine asks touched, then the claim, in the read that takes the
+		// series out, not from `stillOurs`' earlier answer: false is downloaded
+		// or read (staying), a refusal the claim's (not the press's: gone). A
+		// landed chapter moves the claim, so touched first counts it as staying.
+		// An item with no claim is a claim of none (null), never `undefined`,
+		// which would ask nothing and take it out by id and key alone.
+		let undone: boolean;
+		try {
+			undone = await undoAdd(s.series, s.claim ?? null);
+		} catch (e) {
+			if (!(e instanceof SeasonUndoRefused)) throw e;
 			answer.gone++;
 			continue;
 		}
-		const queued = (queuedOf.get(s.series) as { n: number }).n;
-		if (await undoAdd(s.series)) {
+		if (undone) {
 			answer.out++;
 			answer.queuedOut += queued;
 		} else answer.stayed++;

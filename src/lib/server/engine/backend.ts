@@ -794,8 +794,8 @@ export function addClaimOf(seriesId: number, d = db()): string | null {
  * out and ADDed again since (another tab's UNDO, then an ADD from the same
  * preview), nor named by no claim at all. A chapter landing moves it too
  * (the attach writes the series' `arrived_at`, import/write.ts), so it is
- * asked only of a series nothing of which is downloaded or read:
- * `addUndoStanding` asks both, in that order.
+ * asked only of a series nothing of which is downloaded or read: `undoAdd`
+ * and `addUndoStanding` ask both, in that order.
  */
 export function addStands(seriesId: number, claim: string | null | undefined): boolean {
 	return !!claim && addClaimOf(seriesId) === claim;
@@ -812,13 +812,13 @@ export function addTouched(seriesId: number, d = db()): boolean {
 }
 
 /**
- * Where an UNDO of an ADD stands, asked in the order its refusals are given:
- * `touched` first (something of it is downloaded or read), and only then
- * `relinked` (its claim names no ADD of it now). A landed chapter moves the
- * claim, and the series is then refused as downloaded, never as acted on
- * again since. Each UNDO of an ADD (the series band, BROWSE's hidden band, the
- * press) asks this right before `undoAdd`, with no await between the two, so
- * nothing lands between the check and the removal.
+ * Where an UNDO of an ADD stands, asked in the order `undoAdd` gives its
+ * refusals: `touched` first (something of it is downloaded or read), and only
+ * then `relinked` (its claim names no ADD of it now). A landed chapter moves
+ * the claim, and the series is then refused as downloaded, never as acted on
+ * again since. It takes nothing out: an UNDO goes through `undoAdd`, which
+ * asks the same in the read that removes the series. This is for what must
+ * agree with that UNDO beforehand.
  */
 export function addUndoStanding(
 	seriesId: number,
@@ -833,9 +833,11 @@ export function addUndoStanding(
  * With a `claim` (its band's, `addClaimOf`), only that ADD's series: one taken
  * out and ADDed again since, or a claim of none, is refused
  * (`SeasonUndoRefused`, `RELINKED`) in this same read, once touched has been
- * asked: a downloaded or read series answers false whatever its claim.
- * `downloads.ts`' `undoAdd` passes none yet, so its callers ask
- * `addUndoStanding` first.
+ * asked: a downloaded or read series answers false whatever its claim. The
+ * checks and the removal are one synchronous run, so nothing lands between
+ * them. Every band's UNDO reaches it through `downloads.ts`' `undoAdd`, which
+ * hands the claim on (the series band's `undoSourceAdd`, BROWSE's
+ * `undoAdded`, the press's `undoPress`).
  */
 export function undoAdd(seriesId: number, claim?: string | null): boolean {
 	const d = db();

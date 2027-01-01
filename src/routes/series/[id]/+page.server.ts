@@ -42,7 +42,7 @@ import {
 import { tmdbLinkState } from '$lib/server/tmdb-links';
 import { catalogueOf } from '$lib/library/catalogues';
 import { filmPage } from './film.server';
-import { RELINKED, seriesSeasons } from '$lib/server/season-links';
+import { RELINKED, SeasonUndoRefused, seriesSeasons } from '$lib/server/season-links';
 import { unlinkSeries } from '$lib/server/ranobe';
 import { ranobeSeries, retryRanobe } from '$lib/server/ranobe-review';
 import { afterReading, editTracking, sendPending, trackingOf } from '$lib/server/tracking';
@@ -117,7 +117,6 @@ import {
 	setFollowed,
 	undoAdd as undoSourceAdd
 } from '$lib/server/downloads';
-import { addUndoStanding } from '$lib/server/engine/backend';
 import { downloadedHere, removeDownloaded } from '$lib/server/downloaded';
 import { edition, hasDisk, runsOcr } from '$lib/server/edition';
 import {
@@ -1677,16 +1676,14 @@ export const actions: Actions = {
 		const from = String(form.get('from') ?? '');
 		let undone: boolean;
 		try {
-			// Touched, then the claim (`addUndoStanding`), and the removal are one
-			// synchronous run: no await between them, and `undoAdd` reaches the
-			// engine's DELETE before its own first await, so nothing lands
-			// between. A landed chapter moves the claim: touched is asked first,
-			// so it is refused as downloaded, never as acted on again since.
-			const standing = addUndoStanding(s.id, String(form.get('claim') ?? ''));
-			if (standing === 'touched') return fail(409, { message: m.browse_undo_refused() });
-			if (standing === 'relinked') return fail(409, { message: RELINKED });
-			undone = await undoSourceAdd(s.id);
+			// The engine asks touched, then the claim, in the read that takes the
+			// series out: false is downloaded or read, a refusal the claim's. A
+			// landed chapter moves the claim, so touched is asked first, and it is
+			// refused as downloaded, never as acted on again since. No claim
+			// posted is a claim of none, refused.
+			undone = await undoSourceAdd(s.id, String(form.get('claim') ?? ''));
 		} catch (e) {
+			if (e instanceof SeasonUndoRefused) return fail(409, { message: e.message });
 			if (isDownloadsError(e)) return fail(503, { message: (e as Error).message });
 			throw e;
 		}

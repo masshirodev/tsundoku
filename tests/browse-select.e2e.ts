@@ -295,10 +295,18 @@ test.describe('on a tablet', () => {
 			)
 			.toBe(3);
 		// Something of one is downloaded now: UNDO says it leaves that one.
+		// As a download's attach writes it (import/write.ts): the entry is
+		// available and arrived now, and its series with it, the chapter unread,
+		// which moves the ADD's claim (`arrived_at`) as a real landing does.
 		const db = new Database(world.db);
+		const landed = Date.now();
 		db.prepare(
-			`UPDATE entries SET available = 1 WHERE id = (SELECT MIN(e.id) FROM entries e JOIN series s ON s.id = e.series_id WHERE s.origin_key = ?)`
-		).run(`mihon:${PAPER.id}:/a/3`);
+			`UPDATE entries SET available = 1, arrived_at = ? WHERE id = (SELECT MIN(e.id) FROM entries e JOIN series s ON s.id = e.series_id WHERE s.origin_key = ?)`
+		).run(landed, `mihon:${PAPER.id}:/a/3`);
+		db.prepare(`UPDATE series SET arrived_at = ? WHERE origin_key = ?`).run(
+			landed,
+			`mihon:${PAPER.id}:/a/3`
+		);
 		db.close();
 		await expect(band(page)).toContainText('1 HAS A CHAPTER DOWNLOADED NOW · UNDO LEAVES IT', {
 			timeout: 15_000

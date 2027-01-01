@@ -1,7 +1,7 @@
 import { seriesPage } from '$lib/server/series';
 import { isSourceMangaId, mangaKey, sourceOfMangaId, undoAdd } from '$lib/server/downloads';
-import { addClaimOf, addStands, addUndoStanding } from '$lib/server/engine/backend';
-import { RELINKED } from '$lib/server/season-links';
+import { addClaimOf, addStands } from '$lib/server/engine/backend';
+import { RELINKED, SeasonUndoRefused } from '$lib/server/season-links';
 import { browseSource } from '$lib/server/engine/browse';
 import { addedHere } from '$lib/server/engine/source-flags';
 import { seriesWithOrigin, sourceOrigin } from '$lib/library/origin';
@@ -442,18 +442,21 @@ export async function undoAdded(
 	const preview = String(form.get('preview') ?? '');
 	const s = await bandSeries(sourceId, String(form.get('series') ?? ''), preview);
 	if (s) {
-		// Touched, then the claim (`addUndoStanding`), and `undoAdd`'s removal
-		// are one synchronous run: no await between them, and `undoAdd` reaches
-		// the engine's DELETE before its own first await, so nothing lands
-		// between. A landed chapter moves the claim: touched is asked first, so
-		// it is refused as downloaded, never as acted on again since. The
-		// band's form always posts the field; an empty one (a band URL with
-		// none) and a post without it at all are both refused, since neither
-		// names an ADD, and the id and key alone would take back a newer one.
-		const standing = addUndoStanding(s.seriesId, String(form.get('claim') ?? ''));
-		if (standing === 'touched') return { status: 409, message: undoRefused() };
-		if (standing === 'relinked') return { status: 409, message: RELINKED };
-		if (!(await undoAdd(s.seriesId))) return { status: 409, message: undoRefused() };
+		// The engine asks touched, then the claim, in the read that takes the
+		// series out: false is downloaded or read, a refusal the claim's. A
+		// landed chapter moves the claim, so touched is asked first, and it is
+		// refused as downloaded, never as acted on again since. The band's form
+		// always posts the field; an empty one (a band URL with none) and a post
+		// without it at all are both refused, since neither names an ADD, and
+		// the id and key alone would take back a newer one.
+		let undone: boolean;
+		try {
+			undone = await undoAdd(s.seriesId, String(form.get('claim') ?? ''));
+		} catch (e) {
+			if (e instanceof SeasonUndoRefused) return { status: 409, message: RELINKED };
+			throw e;
+		}
+		if (!undone) return { status: 409, message: undoRefused() };
 	}
 	if (isSourceMangaId(preview))
 		return { to: afterUndo(preview, reveal, origin, String(form.get('catalog') ?? '')) };
