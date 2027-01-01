@@ -85,7 +85,10 @@ every push touching one of them. `tests/sticky-footers.spec.ts` reads every
 component's stylesheet at run time the same way, so `--changed` never picks it
 for a component's change, and `tests/worker-stubs.spec.ts` reads every e2e file
 and `src/service-worker.ts`, so it is never picked for theirs: the gate and
-CI's whole unit run hold both. The e2e
+CI's whole unit run hold both. `tests/vi-hoisted.spec.ts` reads every spec at
+run time, and no import leads to it either, so a push that nests a `vi.mock`
+runs only the spec it changed, where Vitest's warning is all there is; the gate
+and CI's whole unit run hold that rule too. The e2e
 suite stays manual because it builds the app.
 
 CI (`.github/workflows/ci.yml`) runs on a push to main and on every pull
@@ -485,9 +488,15 @@ one of them to the top of the module wherever it is written, and warns for one
 inside a block that a future version will refuse it, which would turn the file
 red on an upgrade. Write them where they run, before anything else:
 `rg -n '^\s+((const|let|var) \w+ = (await )?)?vi\.(mock|unmock|hoisted)\(' tests`
-finds none. The sweep sees an indented call only; one written after other code
-on its own line shows as Vitest's warning ("is not at the top level of the
-module") in the run's output.
+finds none, and `tests/vi-hoisted.spec.ts` ('finds none in any .ts file under
+tests/, read from the disk') fails the unit suite on any line it would print,
+naming each by file and line. Its first case holds this command's pattern
+equal to its own, and `vi.doMock`, which is not hoisted, is allowed anywhere.
+Both read one line at a time (over a whole file, `^\s+` would run across a
+blank line onto a call at the top level) and see an indented call, bare or
+assigned to one name. A destructured one (`const { a } = vi.hoisted(`), or one
+written after other code on its line, shows only as Vitest's warning ("is not
+at the top level of the module") in the run's output.
 
 **A case that needs many fresh databases climbs once and copies.** A climb
 runs every rung, about 65 ms at rest and two or three times that at a gate's
