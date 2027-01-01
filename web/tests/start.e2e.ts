@@ -497,6 +497,64 @@ test.describe('could not start', () => {
 		await expect(page.locator('#web-start .ws-rule')).toBeHidden();
 	});
 
+	test('a plain-http address says so, not a private window or a browser too old, and Tsumiko is not drawn', async ({
+		baseURL,
+		browserName,
+		playwright
+	}) => {
+		// A made-up name on loopback is no secure context, as any plain-http
+		// address but localhost is: the browser withholds service workers, Web
+		// Locks and its storage, which read as a private window in Firefox and a
+		// browser too old elsewhere until the context was looked at. A browser
+		// launched here takes none of the project's options, so Firefox's storage
+		// prompt is answered again (playwright.web.config.ts).
+		const host = `plain.tsundoku.test:${new URL(baseURL!).port}`;
+		const name = host.split(':')[0];
+		const browser =
+			browserName === 'firefox'
+				? await playwright.firefox.launch({
+						firefoxUserPrefs: {
+							'dom.storageManager.prompt.testing': true,
+							'dom.storageManager.prompt.testing.allow': true,
+							'network.dns.localDomains': name,
+							'network.proxy.type': 0
+						}
+					})
+				: await playwright.chromium.launch({
+						args: [`--host-resolver-rules=MAP ${name} 127.0.0.1`, '--no-proxy-server']
+					});
+		try {
+			const page = await browser.newPage({
+				baseURL: `http://${host}`,
+				viewport: { width: 1440, height: 900 }
+			});
+			await page.goto('/');
+			expect(await page.evaluate(() => isSecureContext)).toBe(false);
+			await expect(page.locator('html')).toHaveAttribute('data-web-boot', 'failed', {
+				timeout: 30_000
+			});
+			await expect(page.locator('#web-start')).toHaveAttribute('data-failed', 'insecure');
+			const label = page.locator('#web-start .ws-label');
+			await expect(label).toContainText('00 — COULD NOT START');
+			await expect(label).toContainText('PLAIN HTTP');
+			await expect(failure(page).locator('h1')).toHaveText('tsundoku needs a secure address.');
+			await expect(failure(page).locator('p')).toContainText(
+				`${host} is plain http. Open https://${host}, or localhost on that computer.`
+			);
+			await expect(failure(page)).toContainText('PLAIN HTTP · NOT A SECURE ADDRESS');
+			await expect(failure(page)).not.toContainText(/PRIVATE WINDOW|MISSING/);
+			await expect(failure(page).getByRole('button', { name: 'Copy the address' })).toBeVisible();
+			await expect(failure(page).getByRole('link', { name: 'How to reach it →' })).toHaveAttribute(
+				'href',
+				/WEB-EDITION\.md#a-plain-http-address$/
+			);
+			// She has no face or line for it yet: not drawn, rather than an empty frame.
+			await expect(page.locator('#web-start .ws-she')).toBeHidden();
+		} finally {
+			await browser.close();
+		}
+	});
+
 	test('a browser too old names what is missing', async ({ context, page }) => {
 		await context.addInitScript(() =>
 			Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined })
@@ -684,6 +742,48 @@ test.describe('could not start', () => {
 		expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([
 			await report.textContent()
 		]);
+	});
+
+	test('COPY the browser refuses does not say COPIED', async ({ context, page }) => {
+		// As the case above, but `execCommand('copy')` answers false, as a
+		// browser does when it copied nothing: COPY must not claim it did.
+		await context.addInitScript(() => {
+			Object.defineProperty(Navigator.prototype, 'clipboard', {
+				get: () => undefined,
+				configurable: true
+			});
+			const tried: string[] = [];
+			(window as unknown as { tried: string[] }).tried = tried;
+			const exec = document.execCommand.bind(document);
+			document.execCommand = (command: string, ...rest: unknown[]) => {
+				if (command !== 'copy') return exec(command, ...(rest as [boolean, string]));
+				const areas = document.querySelectorAll('body > textarea');
+				tried.push(areas[areas.length - 1]?.value ?? '');
+				return false;
+			};
+		});
+		await standInServer(context, [
+			{ type: 'tsundoku-step', step: 'server' },
+			{ type: 'tsundoku-failed', error: 'Error: an invented failure', name: 'Error', missing: [] }
+		]);
+		await page.goto('/');
+		await expect(page.locator('#web-start .ws-label')).toContainText('UNKNOWN', {
+			timeout: 30_000
+		});
+		const report = failure(page).locator('pre');
+		await expect(report).toContainText('Error: an invented failure');
+		// The button by its place, not its word, which is what is read below.
+		const copy = failure(page).locator('.ws-copy');
+		await expect(copy).toHaveText('COPY');
+		await copy.click();
+		const tried = () => page.evaluate(() => (window as unknown as { tried: string[] }).tried);
+		await expect.poll(tried).toHaveLength(1);
+		expect((await tried())[0]).toBe(await report.textContent());
+		// COPIED would be set once the copy's promise settles: let it settle
+		// before reading, or this passes before it could fail.
+		await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+		expect(await copy.textContent()).toBe('COPY');
+		await expect(failure(page).getByRole('button', { name: 'COPIED' })).toHaveCount(0);
 	});
 });
 

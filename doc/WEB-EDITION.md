@@ -2081,12 +2081,13 @@ primary action, one way to read more (the sections below), and the reason in
 mono at the foot. `classify` in `web/start.js` tells them apart from what
 actually failed:
 
-| Reason             | Told by                                                                                                                                                                          | Foot                                            |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| A private window   | Firefox with no `navigator.serviceWorker`                                                                                                                                        | `FIREFOX · PRIVATE WINDOW · NO SERVICE WORKERS` |
-| Storage turned off | a `SecurityError` or `NotAllowedError` from OPFS (`navigator.storage.getDirectory()`, tried first), from registering the service worker, or from the server worker's SQLite pool | `SITE DATA BLOCKED`                             |
-| A browser too old  | a part missing, found before starting (service workers outside Firefox, module workers, Web Locks, OPFS) or by the server worker (synchronous file access)                       | `MISSING · ` and each part                      |
-| Something else     | anything else                                                                                                                                                                    | `NOTHING IN THE LIBRARY WAS CHANGED`            |
+| Reason               | Told by                                                                                                                                                                          | Foot                                            |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| A plain-http address | `isSecureContext` false (any address but https or localhost), checked first                                                                                                      | `PLAIN HTTP · NOT A SECURE ADDRESS`             |
+| A private window     | Firefox with no `navigator.serviceWorker`                                                                                                                                        | `FIREFOX · PRIVATE WINDOW · NO SERVICE WORKERS` |
+| Storage turned off   | a `SecurityError` or `NotAllowedError` from OPFS (`navigator.storage.getDirectory()`, tried first), from registering the service worker, or from the server worker's SQLite pool | `SITE DATA BLOCKED`                             |
+| A browser too old    | a part missing, found before starting (service workers outside Firefox, module workers, Web Locks, OPFS) or by the server worker (synchronous file access)                       | `MISSING · ` and each part                      |
+| Something else       | anything else                                                                                                                                                                    | `NOTHING IN THE LIBRARY WAS CHANGED`            |
 
 The server worker posts the error's name and what it lacks beside its text,
 so a refusal inside it is told apart as well as one in the page. The last
@@ -2098,16 +2099,40 @@ tsundoku 2026.11.25`). TRY AGAIN reloads the page.
 COPY and COPY THE ADDRESS copy as every COPY in the app does (`copyText`,
 `src/lib/clipboard.ts`, which `web/boot.js` imports): on a plain-http address,
 where `navigator.clipboard` is undefined, through a hidden text area and
-`execCommand('copy')`, and they say COPIED only for a copy that took. That is
-where these screens meet plain http: a browser gives no service worker to a
-plain-http address other than localhost (service workers are for secure
-contexts; not measured here), so a tab there stops at one of them, by the rules
-above Firefox's private window and elsewhere a browser too old.
-`web/tests/start.e2e.ts` takes the clipboard away to press COPY that way, since
-localhost is a secure context.
+`execCommand('copy')`, and they say COPIED only for a copy that took (a
+refused `execCommand` says nothing).
+
+A plain-http address other than localhost is no secure context, and a browser
+gives service workers, Web Locks and its storage only to a secure one, so a
+tab there has none of the three. Before it had a screen of its own, that fell
+through to the other screens' rules, and was measured so (2027-01-01,
+`http://plain.tsundoku.test`, a made-up name on loopback, `isSecureContext`
+false in both): Chromium's browser too old (`MISSING · SERVICE WORKERS · WEB
+LOCKS · PRIVATE FILE STORAGE`) and Firefox's private window, each wrong about
+why. So `classify` reads the context before
+anything else, and the page's probe (`web/boot.js`) counts a browser that does
+not say as secure. `web/tests/start.e2e.ts` opens that address in a browser of
+its own for the plain-http screen (the other cases run on localhost, a secure
+context, where no service worker still draws the private window and the browser
+too old), and takes the clipboard away on localhost to press COPY through the
+text area, once with a copy that takes and once with one the browser refuses.
 
 The sections below are where each screen's second button leads, so they are
 written for the person reading that screen.
+
+#### A plain-http address
+
+A browser gives what tsundoku needs (the service worker through which the page
+reaches the app's server in the tab, Web Locks, and its storage for the site)
+only to a secure address: one that starts with `https://`, or `localhost` on
+the computer itself. This address is plain `http://`, so nothing can start
+here, in any browser.
+
+Open the same site over https: the screen names `https://` and this address,
+which works where the host serves https there too. On the computer that serves
+it, open `http://localhost:` and its port instead. A host served only over
+plain http needs https for its name (a certificate) before a tab on another
+device can start there. COPY THE ADDRESS copies this address as it is.
 
 #### A private window
 
@@ -2168,13 +2193,19 @@ after `.ws-fail`), on these screens and no others:
 | Could not start: storage turned off         | drawn, a later visit's included           | cross         |
 | Could not start: a browser too old          | drawn, a later visit's included           | weary         |
 | Could not start: something else             | drawn, a later visit's included           | sorry         |
+| Could not start: a plain-http address       | not drawn: she has no face or line for it |               |
 | Any of these, under 520 px tall             | not drawn                                 |               |
 | The app's own screens (the reader included) | never: she leaves with the starting layer |               |
 
 A failure after the reveal shows the failure's face, not the step's: every
 step's rule carries `:not([data-failed])`. Why not on a later visit: it is
 over in a second or two, and a face seen for one second reads as a flicker,
-not a welcome. Why not under 520 px tall (a phone held sideways): her block
+not a welcome. Why not on a plain-http address: that screen came after her
+handoff, which gives her no face or line for it, and drawn without them she is
+an empty frame. One rule in `START_STYLE` keeps her off it (`.ws.ws[data-failed=insecure]`:
+placed before `TSUMIKO_STYLE`, which must end the sheet, and with the class
+doubled so it outweighs her `.ws[data-failed] .ws-she`) until the design draws
+them; her lines stay seven. Why not under 520 px tall (a phone held sideways): her block
 would push the four steps below the fold. That rule is the last in the
 screen's CSS and `!important`, so nothing later can draw her back. Without
 her the steps still did not fit at 844 × 390 (the last one ended at 495 px),
@@ -2448,9 +2479,12 @@ Anything else that was lost (a screen's data, an endpoint) is still answered
   as "Starting, and when it cannot" describes: the steps' marks and the rule,
   FIRST VISIT and its reload, a later visit, the app opening without its
   wordmark moving (desktop and phone), the screen's measurements, each failure
-  it can force (no service workers, no Web Locks, storage refused by the page
-  or by the server worker's pool, a missing part found by the server worker,
-  anything else), Tsumiko (one face and one line per step and per failure, her
+  it can force (a plain-http address, opened by a made-up name on loopback in
+  a browser the case launches, no service workers, no Web Locks, storage
+  refused by the page or by the server worker's pool, a missing part found by
+  the server worker, anything else; COPY through the text area, taken and
+  refused), Tsumiko (one face and one line per step and per failure but the
+  plain-http one, where she is not drawn, her
   line on each real failure, not before the reveal nor on a later visit nor
   under 520 px tall, where all four steps are in view, both themes and the ribbon, and that she is in the served
   `index.html` and not in `boot.js`), and a write lost in a takeover.
