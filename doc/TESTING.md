@@ -502,6 +502,31 @@ assigned to one name. A destructured one (`const { a } = vi.hoisted(`), or one
 written after other code on its line, shows only as Vitest's warning ("is not
 at the top level of the module") in the run's output.
 
+**Several `import()`s of a `vi.mock`ed module: one started while another is
+pending gets the real module.** Under Vitest 4.1.11 a dynamic `import()` of a
+mocked module started while an earlier one is still pending gets the module
+itself, not the spec's stand-in; once one has settled, every later one gets the
+stand-in. So of three made in the same turn the first gets the mock and the
+other two the real module, warm or cold, with a sync factory or an async
+`importOriginal` one. A stagger of a turn is enough only once the module has
+loaded: cold, the first import stays pending for as long as the module takes to
+load (measured as each module's first import in a spec: 2 to 3 ms for
+`src/lib/library/keep.ts`, 3.5 to 4.8 s for `src/lib/server/delete.ts`, which
+brings the database and the server with it), and imports twenty `setImmediate`s
+apart still got the real module, even keep.ts', as did delete.ts' 100 ms apart.
+So let the first settle, then ask the rest, a turn apart or more. Code that
+imports lazily from concurrent paths meets it: `deleting()` in
+src/lib/server/dupes.ts is `import('./delete.ts')`, and
+tests/dupes-many-db.spec.ts' 'one carrying-out at a time' › 'a carry-out asked
+while one is out waits for it, and one that fails frees the next' waits until
+the first carry-out has reached the stand-in before it asks the second, and
+asks the third turns later (its comment says why). Asked together, a case
+passes or fails for the wrong reason: that case's first version went red under
+a pass-through on Two's answer, not on the line it was about.
+`tests/vitest-concurrent-mock.spec.ts` pins the behaviour on two small modules
+that import nothing; should an upgrade turn it red, say here what Vitest does
+instead, and read the dupes case's comment again.
+
 **A case that needs many fresh databases climbs once and copies.** A climb
 runs every rung, about 65 ms at rest and two or three times that at a gate's
 load, so a case that climbs a database per cell spends its 5 s climbing:
