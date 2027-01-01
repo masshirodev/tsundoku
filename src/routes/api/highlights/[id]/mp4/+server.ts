@@ -13,7 +13,8 @@ import {
 
 /**
  * SAVE CLIP's MP4 (doc/HIGHLIGHTS.md, "The MP4"). Bare, what the sheet offers:
- * the clip's subtitle tracks as the file has them, its default, whether this
+ * the clip's subtitle tracks as the file has them, then those kept beside it
+ * (a tab's clip's), its default, whether this
  * ffmpeg makes H.264, the MKV's size, and the percent of an export of it under
  * way. `?burn=<track>` or `?burn=none` makes the file and answers it, named as
  * SAVE CLIP names the MKV. Hidden means hidden exactly as the copy is: a hidden

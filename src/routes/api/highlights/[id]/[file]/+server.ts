@@ -8,6 +8,7 @@ import { copyName } from '$lib/library/highlights';
 import { extname } from '$lib/server/fspath';
 import { edition } from '$lib/server/edition';
 import { byteRange } from '$lib/cache/policy';
+import { ExportError, savedClip } from '$lib/server/highlights/export';
 
 /**
  * A highlight's copy (doc/HIGHLIGHTS.md, "The copies"): `copy` is the
@@ -32,6 +33,11 @@ import { byteRange } from '$lib/cache/policy';
  * copy's name, beside it, so a clip made before they were served and one a
  * library file brought in have theirs too. It is served here, under the same
  * hidden rule and cache line as the copy, rather than by a route of its own.
+ *
+ * SAVE CLIP of a clip with sidecars hands over an MKV with them inside, the
+ * one `<track>` default there the default here (`savedClip`): made whole, then
+ * sent with its length and no ranges, since a range of it is not one of the
+ * kept file. A clip with none is its kept file, byte for byte, ranges and all.
  */
 
 const TYPES: Record<string, string> = {
@@ -82,6 +88,26 @@ export const GET: RequestHandler = async ({ params, cookies, url, request }) => 
 	}
 	const path = copyFile(params.file === 'copy' ? h.copyPath : h.stillPath);
 	if (!path || !existsSync(path)) error(404, 'no copy');
+	if (params.file === 'copy' && h.kind === 'clip' && url.searchParams.get('save') === '1') {
+		let saved: Awaited<ReturnType<typeof savedClip>>;
+		try {
+			saved = await savedClip(h, request.signal);
+		} catch (e) {
+			error(
+				e instanceof ExportError && e.why === 'disk' ? 507 : 500,
+				'the clip could not be saved with its subtitles'
+			);
+		}
+		if (saved)
+			return new Response(saved.body, {
+				headers: {
+					'content-type': TYPES['.mkv'],
+					'content-length': String(saved.bytes),
+					'cache-control': 'private, no-cache',
+					'content-disposition': `attachment; filename="${copyName(h, 'mkv')}"`
+				}
+			});
+	}
 	const ext = extname(path).toLowerCase();
 	const size = statSync(path).size;
 	const headers: Record<string, string> = {

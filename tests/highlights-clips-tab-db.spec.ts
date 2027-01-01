@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
 	existsSync,
 	mkdirSync,
@@ -960,6 +961,102 @@ describe('a tab’s clip’s subtitles', () => {
 		const none = await finished(keepWith(27.3, 29.7, null).id);
 		expect((await listed(none.highlightId!)).some((t) => t.default)).toBe(false);
 		expect(await listed(clipRow({ size: 10 }).id)).toEqual([]);
+	});
+
+	/**
+	 * A saved MKV's streams as ffprobe reads them, by its name on the PATH: the
+	 * app's `FFPROBE` points at nothing here, and mediabunny reads no subtitle back.
+	 */
+	const streamsOf = (path: string) =>
+		JSON.parse(
+			execFileSync(
+				'ffprobe',
+				[
+					...['-v', 'error', '-show_entries'],
+					'stream=codec_type,codec_name:stream_disposition=default:stream_tags=language,title',
+					...['-of', 'json', path]
+				],
+				{ stdio: ['ignore', 'pipe', 'ignore'] }
+			).toString()
+		).streams as {
+			codec_type: string;
+			codec_name: string;
+			disposition: { default: number };
+			tags?: { language?: string; title?: string };
+		}[];
+	const subtitlesOf = (path: string) => streamsOf(path).filter((s) => s.codec_type === 'subtitle');
+	/** SAVE CLIP's answer for [id], its body kept at a file of its own. */
+	async function saved(id: number) {
+		const r = (await get(id, 'copy', undefined, '?save=1')) as Response;
+		const bytes = await body(r);
+		const path = join(work, `saved-${id}.mkv`);
+		writeFileSync(path, bytes);
+		return { r, bytes, path };
+	}
+
+	it('SAVE CLIP hands over the MKV with its sidecars inside, the one showing at KEEP the only default', async () => {
+		const j = await finished(keepWith(13.3, 21.7, 'EN').id);
+		const id = j.highlightId!;
+		const kept = join(area, String(row(id).copy_path));
+		const before = inFolder('clips');
+		const { r, bytes, path } = await saved(id);
+		expect(r.status).toBe(200);
+		expect(r.headers.get('content-type')).toBe('video/x-matroska');
+		expect(r.headers.get('content-disposition')).toMatch(/^attachment; filename=".+\.mkv"$/);
+		expect(r.headers.get('cache-control')).toBe('private, no-cache');
+		// Made whole: its length, and no ranges, since one of it is not one of the kept file.
+		expect(r.headers.get('content-length')).toBe(String(bytes.length));
+		expect(r.headers.get('accept-ranges')).toBeNull();
+		expect(bytes.length).toBeGreaterThan(readFileSync(kept).length);
+		// The picture and the sound as kept, the sound's default with them, then the
+		// sidecars in the order kept: EN, JA, EN-2.
+		const all = streamsOf(path);
+		const keptStreams = streamsOf(kept);
+		expect(all.slice(0, keptStreams.length)).toEqual(keptStreams);
+		expect(all.map((s) => s.codec_type)).toEqual([
+			...keptStreams.map((s) => s.codec_type),
+			'subtitle',
+			'subtitle',
+			'subtitle'
+		]);
+		const subs = subtitlesOf(path);
+		// SubRip, which ffmpeg and every player built on it read: not mediabunny's WebVTT.
+		expect(subs.map((s) => s.codec_name)).toEqual(['subrip', 'subrip', 'subrip']);
+		expect(subs.map((s) => s.tags?.language)).toEqual(['eng', 'jpn', 'eng']);
+		expect(subs.map((s) => s.tags?.title)).toEqual(['EN', 'JA', 'EN-2']);
+		expect(subs.map((s) => s.disposition.default)).toEqual([1, 0, 0]);
+		// Each track holds its sidecar's cues, shifted from the key frame as they were kept.
+		const cues = (n: number) =>
+			execFileSync('ffmpeg', ['-v', 'error', '-i', path, '-map', `0:s:${n}`, '-f', 'webvtt', '-'], {
+				stdio: ['ignore', 'pipe', 'ignore']
+			}).toString();
+		expect(cues(0)).toMatch(/00:00(:00)?\.993 --> 00:0(0:0)?1\.993\nen line 13/);
+		expect(cues(1)).toContain('ja line 13');
+		expect(cues(2)).toContain('en2 line 13');
+		// The sidecars stay the kept form, and nothing of the making is left.
+		await vi.waitFor(() => expect(inFolder('clips')).toEqual(before));
+		expect(partsLeft()).toEqual([]);
+	});
+
+	it('SAVE CLIP of a clip kept with no subtitle showing has no default track', async () => {
+		const j = await finished(keepWith(27.3, 29.7, null).id);
+		const { path } = await saved(j.highlightId!);
+		const subs = subtitlesOf(path);
+		expect(subs).toHaveLength(3);
+		expect(subs.map((s) => s.disposition.default)).toEqual([0, 0, 0]);
+		await vi.waitFor(() => expect(partsLeft()).toEqual([]));
+	});
+
+	it('SAVE CLIP of a clip with no sidecars is its kept file, byte for byte', async () => {
+		for (const edition of ['web', 'local'] as const) {
+			on.edition = edition;
+			const { id, bytes } = clipRow({ size: 4096 });
+			const { r, bytes: got } = await saved(id);
+			expect(r.status).toBe(200);
+			expect(r.headers.get('accept-ranges')).toBe('bytes');
+			expect(r.headers.get('content-disposition')).toMatch(/^attachment; filename=".+\.mkv"$/);
+			same(got, bytes);
+		}
 	});
 
 	it('copies the kept episode’s audio as it is, its default included', async () => {

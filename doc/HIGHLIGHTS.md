@@ -236,8 +236,8 @@ a page or a spread past the browser's canvas is kept; each page is still
 decoded whole, and whether a browser decodes a single page past its canvas's
 limit was not measured ([`WEB-EDITION.md`](WEB-EDITION.md), "The stand-ins"). The lines
 here that name the workstation say this browser or this device there
-(`src/lib/web/words.ts`), and SAVE CLIP saves the MKV as kept, since no ffmpeg makes
-an MP4.
+(`src/lib/web/words.ts`), and SAVE CLIP saves the MKV with its subtitles inside
+("Getting them out"), since no ffmpeg makes an MP4.
 
 ### The copy, and one per page
 
@@ -680,7 +680,9 @@ snapshot ([`BACKUPS.md`](BACKUPS.md), "Highlights' copies").
 **A clip's MKV answers byte ranges**, as an episode's file does: one range
 with a start, an end or both is a 206 with its `Content-Range`, a start past
 the end is a 416 (`bytes */<size>`), and no range, or several, is the whole
-file. Every answer keeps `private, no-cache` and SAVE CLIP's name. **Where a
+file. Every answer keeps `private, no-cache` and SAVE CLIP's name. SAVE CLIP
+of a clip whose subtitles are kept beside it is not the kept file: it is made
+whole and sent with its length and no ranges ("Getting them out"). **Where a
 tab relays the answer** (the web edition, and THIS PHONE, whose WebView runs
 the same relay), nothing on the way waits for its reader, so an open range
 (`bytes=N-`, what a `<video>` asks to play and to seek) is answered with **one
@@ -797,9 +799,11 @@ same switch.
   `toMarkdown`, one pure function.
 - **SAVE IMAGE**: the page as kept. **SAVE CLIP** opens a sheet with two
   shapes (Out X2): **MKV · SUBTITLES AS TRACKS**, the clip as kept with every
-  track and its real size, saved by the copy's own `?save=1`; and **MP4 ·
+  track, the subtitles kept beside it carried inside too, and its size as
+  kept, saved by the copy's own `?save=1`; and **MP4 ·
   SUBTITLES BURNED IN**, made on the workstation when asked ("The MP4"), with
-  **BURN IN** offering the clip's own subtitle tracks and NONE, and SAVE
+  **BURN IN** offering the clip's subtitle tracks (its own, then those kept
+  beside it) and NONE, and SAVE
   naming the file `toudai-no-mukou-ep07-1204.mp4` (`copyName`). On a phone or
   a tablet, where the browser can share a file, the MP4 goes to the share
   sheet; on a desktop (`desktop`, a fine pointer from 1024px) it downloads even
@@ -813,8 +817,32 @@ same switch.
   · NAME as the file is handed over, as every save through the door does
   (`tests/browse-player-clip.e2e.ts` stands the door in).
   Where no ffmpeg runs (a tab) there is no sheet: SAVE CLIP is a plain link to
-  the MKV as kept, whose subtitles are its sidecars beside it, so the file
-  saved has none inside ("In a tab").
+  the MKV, with its subtitles inside ("In a tab").
+- **The MKV saved carries its subtitles.** A clip whose subtitles are kept
+  beside it (a tab's, or one a library file brought in) is saved with each
+  inside as a SubRip track, as the lane writes subtitles and every player
+  reads them: in the order kept, tagged in ISO 639-2 (`iso3`; `und` for a
+  language the source didn't name), named by its label (EN, EN-2), and the
+  one `/highlights` plays by default (the first of the language shown at KEEP,
+  `clipSubtitles`) the only default, so a clip kept with none showing has
+  none. The packets are copied, never encoded (`savedClip`, export.ts):
+  mediabunny in a tab, in the media jobs' turn (`inTurn`, `withSubtitles`),
+  the room asked first; ffmpeg (`-c copy`) on a computer, the file's own
+  tracks as they are and its own default subtitle, if it has one, still the
+  default. It is made whole before a byte is sent, into a `.part` in `clips/`
+  held from the sweep and removed once sent, cut short or failed, and sent
+  with its length and no ranges, since a range of it is not one of the kept
+  file (NO ROOM answers 507, another failure 500). A sidecar with no cue is
+  left out; a clip with none is its kept file, byte for byte, ranges and all.
+  The sidecars stay beside the copy, the kept form. mediabunny 1.66.7 writes
+  subtitles only as WebVTT (`S_TEXT/WEBVTT`), which ffmpeg n9.0.2 does not
+  read (ffprobe names no codec, and ffmpeg will not take the track out), nor
+  the players built on it: each track's entry is rewritten in place to
+  SubRip (`S_TEXT/UTF8`), its two spare bytes and its `CodecPrivate` (the
+  WebVTT header) made Void elements, so no byte after them moves
+  (`asSubRip`). A block of either is the cue's text, its time in the block.
+  Read back by ffprobe and ffmpeg in the tab spec and the export spec, and
+  by a walk of the file's EBML in both browsers (`web/tests/anime.e2e.ts`).
 
 ## The way back to a clip
 
@@ -1214,8 +1242,8 @@ kind="subtitles">` of the clip's `<video>`, served beside the copy ("The
   is no sound to choose at KEEP in a tab: a kept file's sound tracks are not
   listed there (`fileTracks`), so the player sends none, and the clip has the
   episode's own default, which is what played.
-- **SAVE CLIP hands the MKV over**, as it is kept: the MP4 is the computer's
-  ("The MP4").
+- **SAVE CLIP hands the MKV over**, with its subtitles inside ("Getting them
+  out"): the MP4 is the computer's ("The MP4").
 
 ### On THIS PHONE
 
@@ -1228,7 +1256,10 @@ so no other door makes one.
 `src/lib/server/highlights/export.ts`, served by `GET /api/highlights/<id>/mp4`.
 Bare, the route answers what the sheet offers: the clip's subtitle tracks as
 ffprobe reads them off the stored MKV (language and title, in the file's
-order), the clip's default track (chosen first; NONE when there is none),
+order), then the subtitles kept beside it (a tab's clip's, brought in by a
+library file), labelled as `/highlights` labels them (EN, EN-2), the clip's
+default track (the file's own, else the one `/highlights` plays by default;
+chosen first; NONE when there is none),
 whether this ffmpeg makes H.264, the MKV's size, and the percent of an export
 of this clip under way (MAKING THE MP4 · 40%, polled by the sheet each
 second). `?burn=<track>` or `?burn=none` makes the file and answers it. Hidden
@@ -1310,6 +1341,10 @@ find any fallback with glyph`. So the export runs at `-loglevel info`, reads
   it. It is served only after ffmpeg exited 0 and ffprobe read it as H.264 with
   no subtitle stream, and removed when it has been sent, when it fails, and when
   the asker goes away: the request's abort kills ffmpeg. No row, no column.
+  A subtitle kept beside the clip is burned from a copy with a bare name
+  (`<hex>.vtt.part`, held and removed as the MP4's part is): its own name
+  holds its language as the source gave it, whose `,` or `'` would end the
+  filter string.
 - **Bounded, one at a time.** A 3:00 clip at 1080p with a track burned in took
   110 s and 114 s on the pinned build with libopenh264 (a 12-thread Ryzen 5
   5600X at a load average of 40), so an export is stopped after ten minutes
@@ -1403,9 +1438,13 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - **A tab's clip starts on the key frame before MARK IN**, not on MARK IN
   ("In a tab"), and a stream's is cut only while the tab is online, and only
   of a kind a tab reads: an HLS of MPEG-TS segments, encrypted, or with its
-  audio apart is not, as for a tab's keep. SAVE CLIP hands over the MKV
-  alone, with no subtitle inside it: they stay beside it, and `/highlights`
-  plays them.
+  audio apart is not, as for a tab's keep. A tab's SAVE CLIP is the MKV,
+  with its subtitles inside; a tab makes no MP4.
+- **The saved MKV's subtitles are SubRip**, not the WebVTT kept beside the
+  clip: each cue's text and timing, with no markup. None is lost there: a
+  kept sidecar holds none (the KEEP writes it through `parseVtt`, which
+  strips a voice or a class around the words and unescapes the entities),
+  and SAVE CLIP reads it through `parseVtt` again.
 - **THIS PHONE makes no clip.**
 
 ## Tests
@@ -1420,7 +1459,12 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
 - `tests/highlights-clip-export-db.spec.ts`: the MP4 made from a clip the lane
   kept, with each track and NONE, the burn-in proven by pixels, one audio, the
   route's refusals and hidden 404, no font, the abort, the time limit, BUSY and
-  the sweep; and a binary that does not start: the lane fails the clip (why
+  the sweep; a clip with subtitles beside it (one named `Português, it's`):
+  the sheet's tracks after the file's own, labelled, the default by `track`
+  or the file's own, each burned (by pixels) and a track past them refused,
+  and SAVE CLIP's MKV through the copy route with them inside as SubRip, the
+  file's own default kept, and none made for a clip with none or only an
+  empty one; and a binary that does not start: the lane fails the clip (why
   `file`, with no part and no row), the export answers `encoder` with `FFMPEG`
   missing or set but empty (`file` for a missing `FFPROBE`) and frees its
   slot, the route answers 501 for either, and both work again once the real
@@ -1462,7 +1506,12 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   edition, an open one to the end on a computer and a slice in a tab and on
   THIS PHONE, 416, the whole file with no range or several, the cache line on
   each, SAVE CLIP's name on a range, a hidden clip's 404, and a still answered
-  whole; the subtitle showing at KEEP kept in `track` (EN, JA, none, one with
+  whole; SAVE CLIP of a clip with three sidecars (the MKV read by ffprobe
+  from the PATH: the picture and sound as kept, then three SubRip tracks in
+  the kept order with their languages, names and EN the one default, their
+  cues shifted as kept; made whole with no ranges, nothing left of it), of one
+  kept with none showing (no default), and of one with none (the kept bytes,
+  on the web edition and THIS PHONE); the subtitle showing at KEEP kept in `track` (EN, JA, none, one with
   no sidecar), the sidecars served by place byte for byte with their 404s
   (past the last, a malformed token, none, hidden, a page), the load's list
   with the default by `track` (JA second in the folder's order), and the sound's
@@ -1485,9 +1534,11 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   its `<video>` playing, the copy's ranges through the tab's relay (206 as
   asked, an open range, 416) and a seek played on from, its one text track
   (EN, the default, showing) holding `Line 2` alone and active at 3 s, SAVE
-  CLIP's MKV read for its length; a second clip kept with subtitles off (C),
-  whose track is no default, and the list moving between the two in the page:
-  the second's track not showing, the first's EN showing again; a streamed
+  CLIP's MKV read for its length and its one subtitle track (SubRip, `eng`,
+  the default, by a walk of its EBML); a second clip kept with subtitles off
+  (C), whose track is no default, and the list moving between the two in the
+  page: the second's track not showing, the first's EN showing again, and the
+  second saved, its track no default; a streamed
   episode's MARK IN lit online, its KEEP taken (202), and NOT KEPT HERE with
   the network off; a streamed episode's clip marked, CLIP KEPT from the
   stream's key frame, playing 8 s on `/highlights` with `Line 2` cut to it, and
