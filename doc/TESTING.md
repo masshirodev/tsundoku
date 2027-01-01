@@ -529,7 +529,8 @@ hands every case the last one's leftovers. A trigger's time is SQLite's own
 clock, to the second, which no fake timer moves, so a case that compares a
 whole dump across such a row is red whenever its two stamps fall in different
 seconds, and the leftover can also stand in for the row a case means to test
-(`seasons-merge-db`'s did, below). Clear both tables, the deleted one first.
+(`seasons-merge-db`'s did, below). Clear both tables, the deleted one first,
+and count a nested `describe`'s hook that deletes as a reset too.
 
 **No spec inherits a git hook's environment.** `pre-push` runs the unit specs
 with `GIT_DIR` (and the other `GIT_*` variables git sets for a hook) pointing at
@@ -646,9 +647,9 @@ the merge kept the row as an end the user made, its own end stamped it
 again, and the dump compared two readings of the clock. The same leftover
 hid the merge's own clean-up from every case: with it removed from
 `mergeSeasons` the file stayed green. The seed now clears `works_ended`
-right after that delete, so a merge's own row goes with the merge and a
-round trip compares no clock, and one case keeps an earlier end through the
-merge on purpose. With a second boundary forced between the seed and each
+right after that delete, as do the nested hooks that delete Work 5 again,
+so a merge's own row goes with the merge and a round trip compares no clock,
+and one case keeps an earlier end through the merge on purpose. With a second boundary forced between the seed and each
 case, those five cases were red before and none after; ten runs of the file
 alone were green after (and, at a load of 3, before too, which is why the
 forced second is the measure).
@@ -661,7 +662,7 @@ since the change above ("A case that needs many fresh databases climbs once
 and copies"). Measured on 2026-12-28: 231 / 236 / 313 ms alone (min / median
 / max of five runs at `--maxWorkers=2`, load 2), 270 and 245 ms in its file
 (two runs, the same), and 468 ms in a whole run at `--maxWorkers=4` and a load
-of 9, of 5 s: under the two fifths this section asks. The copy-and-climb case
+of 9, of 5 s, under two fifths of it. The copy-and-climb case
 beside it took 203 to 234 ms alone and 414 ms in the whole run. Measured again
 on 2026-12-31, once its Works had two members each and a read between the two
 deletes: 272 / 315 / 319 ms alone (three runs at `--maxWorkers=2`, load 5),

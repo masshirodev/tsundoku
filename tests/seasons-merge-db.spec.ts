@@ -1444,7 +1444,7 @@ describe('✕ on a season that was in a Work, then its UNDO', () => {
 
 	it('a Work of the show made while merged, and the season taken out into it', () => {
 		outsider(9, 'A Movie', 'aniyomi:7:/movie');
-		db.exec(`DELETE FROM work_series; DELETE FROM works`);
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 		books.mergeSeasons({ seriesIds: [101, 102, 103], now: NOW });
 		const made = works.createWork({ seriesIds: [101, 9], name: 'Later', now: NOW + 1 }).work;
 		roundTrip(2);
@@ -1864,7 +1864,7 @@ describe('a Work id reissued while merged', () => {
 			[21, 'Another Newcomer', 'aniyomi:7:/newcomer-2']
 		];
 		for (const [id, title, key] of folk) outsider(id, title, key);
-		db.prepare(`DELETE FROM works`).run();
+		db.exec(`DELETE FROM works; DELETE FROM works_ended;`);
 		const older = works.createWork({ seriesIds: [9, 10], name: 'Older', now: at(5) });
 		const run = works.createWork({ seriesIds: [101, 102, 11], name: 'Run', now: at(6) });
 		return { older: older.work.id, run: run.work.id };
@@ -1960,7 +1960,7 @@ describe('a hide made while merged', () => {
 		books.ungroupSeasons(102, NOW);
 	};
 	const handedToAppended = (unhide: boolean) => {
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 		books.mergeSeasons({ seriesIds: [101, 102], name: 'One Show', now: NOW });
 		library.setHidden([101], true);
 		library.setHidden([103], true);
@@ -2061,7 +2061,7 @@ describe('a hide made while merged', () => {
 
 	it('mixed flags in a hidden root: a later season taken out of the handed-on show comes out hidden', () => {
 		// A season in a Work is no newcomer, and the put-back is an append.
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 		mixedInHiddenRoot(102);
 		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
 		books.takeOutSeason(101, 1, NOW); // the show is 102 now, of two
@@ -2097,7 +2097,7 @@ describe('a hide made while merged', () => {
 	});
 
 	it('mixed flags in a hidden root: a season appended with another flag than the show’s comes out hidden from its UNDO and the UNGROUP', () => {
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 		fourth();
 		mixedInHiddenRoot(102, 103, 104);
 		books.mergeSeasons({ seriesIds: [101, 102, 104], name: 'One Show', now: NOW });
@@ -2258,7 +2258,7 @@ function twoWorks() {
 		[21, 'Another Newcomer', 'aniyomi:7:/newcomer-2']
 	];
 	for (const [id, title, key] of folk) outsider(id, title, key);
-	db.prepare(`DELETE FROM works`).run();
+	db.exec(`DELETE FROM works; DELETE FROM works_ended;`);
 	const older = works.createWork({ seriesIds: [9, 10], name: 'Older', now: at(5) });
 	const run = works.createWork({ seriesIds: [101, 102, 11], name: 'Run', now: at(6) });
 	return { older: older.work.id, run: run.work.id, made: run.work.createdAt };
@@ -3293,7 +3293,8 @@ const own = (id: number) =>
  */
 describe('ADD TO A SHOW', () => {
 	beforeEach(() => {
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		// `works_ended` too, as the seed clears it: deleting Work 5 fills it.
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 	});
 
 	it('appends a season last, keeps the show’s rating, FAV and name, and its UNDO puts back the merge exactly', () => {
@@ -3353,7 +3354,6 @@ describe('ADD TO A SHOW', () => {
 	it('the library tile counts the appended season, and stops counting it after the UNDO', () => {
 		// The tile's `SEASONS · n` counts the show's live season rows
 		// (library.ts's `ssum`), which the append writes and its UNDO takes away.
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
 		fourth();
 		const seasons = () =>
 			(library.tilesOf([101], true).find((c) => c.id === 101) as { seasons?: { count: number } })
@@ -3510,7 +3510,7 @@ describe('ADD TO A SHOW', () => {
 		expect(() => books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW })).toThrow(
 			/in a Work/
 		);
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 		library.setHidden([103], true);
 		expect(() => books.appendSeasons({ showId: 101, seriesIds: [103], now: NOW })).toThrow(
 			/hidden and visible/
@@ -3531,7 +3531,8 @@ describe('ADD TO A SHOW', () => {
 
 describe('the shows a selection can join', () => {
 	beforeEach(() => {
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		// `works_ended` too, as the seed clears it: deleting Work 5 fills it.
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 	});
 
 	it('lists merged shows only, closest title first, then the one watched last', () => {
@@ -3709,7 +3710,7 @@ describe('renumbering seasons, and putting one back', () => {
 	});
 
 	it('a put-back keeps the show’s FOLLOW unless it is the last season again', () => {
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 		db.prepare(`UPDATE series SET followed_at = ? WHERE id = 103`).run(at(7));
 		books.mergeSeasons({ seriesIds: [101, 102, 103], name: 'One Show', now: NOW });
 		const followed = () =>
@@ -3748,7 +3749,8 @@ describe('MIGHT BE SEASON N OF <SHOW>', () => {
 		return id;
 	};
 	beforeEach(() => {
-		db.exec(`DELETE FROM work_series; DELETE FROM works;`);
+		// `works_ended` too, as the seed clears it: deleting Work 5 fills it.
+		db.exec(`DELETE FROM work_series; DELETE FROM works; DELETE FROM works_ended;`);
 		lantern(201, 'Harbor Lanterns');
 		lantern(202, 'Harbor Lanterns Season 2');
 	});
