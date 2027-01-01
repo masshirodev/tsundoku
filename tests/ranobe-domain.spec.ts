@@ -339,6 +339,23 @@ describe('the TRACKING line', () => {
 		expect(f('RANOBE REFUSED IT')?.lines[1].l).toBe(
 			'THE EDITION HAS NO VOL. 5 · TRIED AGAIN WITH THE NEXT SEND'
 		);
+		// A throw of tsundoku's own: its word in ink, with TRY AGAIN, and a quiet
+		// line that blames neither the edition nor what Ranobe last said.
+		const own = f('TSUNDOKU COULDN’T CARRY IT OUT');
+		expect(own?.lines[0]).toEqual({
+			l: 'RANOBE · VOL. 5 NOT SENT',
+			r: 'TSUNDOKU COULDN’T CARRY IT OUT · 09:14',
+			strong: true,
+			rStrong: true
+		});
+		expect(own?.retry).toBe(true);
+		expect(own?.lines[1]).toEqual({
+			l: 'RANOBE REFUSED NOTHING · TRIED AGAIN WITH THE NEXT SEND',
+			r: '',
+			strong: false,
+			rStrong: false
+		});
+		expect(own?.lines).toHaveLength(2);
 	});
 
 	it('covers the states without a send (2g–2j)', () => {
@@ -383,6 +400,16 @@ describe('the TRACKING line', () => {
 				failed: { unit: 'w9:chapter:12', error: 'RANOBE REFUSED IT', at: NOW }
 			})?.lines[1].l
 		).toBe('THE WORK HAS NO CH. 12 · TRIED AGAIN WITH THE NEXT SEND');
+		expect(
+			lines({
+				comic: true,
+				counted: true,
+				failed: { unit: 'w9:chapter:12', error: 'TSUNDOKU COULDN’T CARRY IT OUT', at: NOW }
+			})?.lines.map((l) => [l.l, l.r, l.strong])
+		).toEqual([
+			['RANOBE · CH. 12 NOT SENT', 'TSUNDOKU COULDN’T CARRY IT OUT · 09:14', true],
+			['RANOBE REFUSED NOTHING · TRIED AGAIN WITH THE NEXT SEND', '', false]
+		]);
 	});
 
 	it('finds the unit read partway, in order', () => {

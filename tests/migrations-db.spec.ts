@@ -1032,7 +1032,7 @@ describe('migration 83: OCR per series and language pack', () => {
 			db.pragma('user_version = 82');
 
 			climb(db);
-			expect(db.pragma('user_version', { simple: true })).toBe(107);
+			expect(db.pragma('user_version', { simple: true })).toBe(108);
 			books.ungroupSeasons(1, 10);
 			expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
 				{ id: 1, title: 'S1' },
@@ -1517,7 +1517,7 @@ describe('migration 89: the subtitle size becomes the library’s look', () => {
 	it('leaves a fresh database with no settings', () => {
 		const conn = new Database(':memory:');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
 		expect(conn.prepare(`SELECT key FROM settings ORDER BY key`).all()).toEqual([]);
 	});
 });
@@ -1698,7 +1698,7 @@ describe('migration 91: what a source last answered, for the web edition', () =>
 		climb(conn);
 		conn.pragma('user_version = 90');
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
 	});
 });
 
@@ -1824,7 +1824,7 @@ describe('migration 92: whose each of a series’ facts is', () => {
 		conn.pragma('user_version = 91');
 		climb(conn);
 		expect(rows()).toEqual(before);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
 	});
 });
 
@@ -1937,7 +1937,7 @@ describe('migration 97: one Mihon root', () => {
 			[4, 'Mihon local', '/lib/Mihon/local']
 		]);
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
 		expect(rootsOf(conn)).toEqual([
 			{ id: 1, name: 'Mihon', path: '/lib/Mihon' },
 			{ id: 2, name: 'Hentoid', path: '/lib/H/.Hentoid' },
@@ -2218,7 +2218,7 @@ describe('migration 105: the press a quote’s row was inserted by', () => {
 			{ id: 2, kind: 'page', quote: '', note: '', press_id: null }
 		];
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
 		expect(rows()).toEqual(before);
 		conn.pragma('user_version = 104');
 		climb(conn);
@@ -2280,7 +2280,7 @@ describe('migration 106: the key a thumbnail was made under, beside it', () => {
 			};
 		});
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
 		expect(rows()).toEqual(after);
 		// The two choices in this world: marking every thumbnail unstamped would ask
 		// all nine with a key again; stamping what can be proven asks the four video
@@ -2635,13 +2635,6 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 });
 
 describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where it is asked by', () => {
-	// The top migration's own block says it is the top; the next one moves this line.
-	it('is the top of a fresh database', () => {
-		const conn = new Database(':memory:');
-		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
-	});
-
 	it('strips a key only where its memo is kept, skips a twin, keeps the url a series left; run twice or once', () => {
 		const M = '|mangayomi-memo|eyJ4IjoxfQ';
 		const conn = new Database(':memory:');
@@ -2792,7 +2785,7 @@ describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where
 			marks: marks()
 		});
 		climb(conn);
-		expect(conn.pragma('user_version', { simple: true })).toBe(107);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
 		expect(state()).toEqual(after);
 		// Every key the climb left with a memo has nowhere its memo is kept, or is a twin's.
 		const memo = (k: unknown) => String(k).includes('|mangayomi-memo|');
@@ -2811,5 +2804,64 @@ describe('migration 107: a manga’s key loses the memo MOVE gave it, kept where
 			.pluck()
 			.all();
 		expect(columns.filter((c) => c === 'former_url')).toEqual(['former_url']);
+	});
+});
+
+describe('migration 108: an ADD’s own moment, which a landing never moves', () => {
+	// The top migration's own block says it is the top; the next one moves this line.
+	it('is the top of a fresh database', () => {
+		const conn = new Database(':memory:');
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
+	});
+
+	it('fills it from `arrived_at`, records included, so every claim reads as it did; a landing since leaves it; run twice or once', async () => {
+		const conn = new Database(':memory:');
+		climb(conn, 107);
+		conn.exec(`INSERT INTO roots (id, name, path, hidden) VALUES (1, 'Mihon', '/nowhere', 0)`);
+		const add = conn.prepare(
+			`INSERT INTO series (id, root_id, title, kind, added_at, arrived_at, in_library)
+			VALUES (?, 1, ?, 'manga', ?, ?, ?)`
+		);
+		// 1. ADDed: `arrived_at` is the ADD's own moment.
+		add.run(1, 'Lantern Row', 1000, 1500, 1);
+		// 2. A browsing record, which carries the moment its first open wrote.
+		add.run(2, 'Paper Kite', 2000, 2500, 0);
+		// 3. A series no moment ever reached, as the seed writes one.
+		add.run(3, 'Slow River', 3000, null, 1);
+		const { addClaimOf } = await import('$lib/server/engine/backend');
+		// Each claim as a band drawn before the upgrade carries it, built the old way.
+		const before = (
+			conn.prepare(`SELECT id, added_at, arrived_at FROM series ORDER BY id`).all() as {
+				id: number;
+				added_at: number;
+				arrived_at: number | null;
+			}[]
+		).map((r) => `${r.added_at}.${r.arrived_at}`);
+		expect(before).toEqual(['1000.1500', '2000.2500', '3000.null']);
+		const rows = () =>
+			conn.prepare(`SELECT id, arrived_at, add_claim_at FROM series ORDER BY id`).all();
+		const after = [
+			{ id: 1, arrived_at: 1500, add_claim_at: 1500 },
+			{ id: 2, arrived_at: 2500, add_claim_at: 2500 },
+			{ id: 3, arrived_at: null, add_claim_at: null }
+		];
+		climb(conn);
+		expect(conn.pragma('user_version', { simple: true })).toBe(108);
+		expect(rows()).toEqual(after);
+		// Read the new way, by the function every UNDO asks: the same claims.
+		expect([1, 2, 3].map((id) => addClaimOf(id, conn))).toEqual(before);
+		// A chapter lands in the ADDed series, as import/write.ts writes it: NEW's
+		// clock moves, and the claim does not.
+		conn.prepare(`UPDATE series SET arrived_at = ? WHERE id = 1`).run(9000);
+		expect(addClaimOf(1, conn)).toBe('1000.1500');
+		const landed = after.map((r) => (r.id === 1 ? { ...r, arrived_at: 9000 } : r));
+		expect(rows()).toEqual(landed);
+		conn.pragma('user_version = 107');
+		climb(conn);
+		expect(rows()).toEqual(landed);
+		expect(addClaimOf(1, conn)).toBe('1000.1500');
+		const columns = conn.prepare(`SELECT name FROM pragma_table_info('series')`).pluck().all();
+		expect(columns.filter((c) => c === 'add_claim_at')).toEqual(['add_claim_at']);
 	});
 });

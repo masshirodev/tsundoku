@@ -2537,6 +2537,32 @@ const MIGRATIONS: (string | ((conn: Database.Database, from: number) => void))[]
 		}
 		const bookKey = conn.prepare(`UPDATE entry_origins SET origin_key = ? WHERE entry_id = ?`);
 		for (const b of books) bookKey.run(b.bare, b.id);
+	},
+
+	// Migration 108: an ADD's own moment, in `series.add_claim_at` (doc/UNDO.md,
+	// the act's own moment). Only an ADD writes it, beside `arrived_at` and
+	// with the same moment; a chapter landing moves `arrived_at` (NEW's clock)
+	// and never this, so a band's claim (`addClaimOf`: `added_at` and this)
+	// still names its ADD once the landed file is taken away again. Null is a
+	// row no ADD wrote since this: a scan's, an import's, a library file's, a
+	// browsing record's, the seed's; its claim reads `arrived_at` as before.
+	//
+	// The rows already there take their `arrived_at`, records included (an ADD
+	// that promotes one writes its own): a band drawn before this carries
+	// `${added_at}.${arrived_at}` as it was then, so a series nothing landed in
+	// since keeps a claim that still stands. What this cannot help: a series
+	// whose chapter landed before it holds the landing's `arrived_at`, its
+	// ADD's moment written nowhere else, so a band drawn before that landing
+	// stays refused once its file is removed. A rung is history: the column is
+	// named here, never asked of backend.ts. Run again, it adds no second
+	// column and keeps every value already set.
+	(conn) => {
+		const has = conn.prepare(`SELECT name FROM pragma_table_info('series')`).pluck().all();
+		if (!has.includes('add_claim_at'))
+			conn.exec(`ALTER TABLE series ADD COLUMN add_claim_at INTEGER`);
+		conn.exec(
+			`UPDATE series SET add_claim_at = arrived_at WHERE add_claim_at IS NULL AND arrived_at IS NOT NULL`
+		);
 	}
 ];
 

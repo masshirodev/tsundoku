@@ -335,13 +335,16 @@ describe('UNDO takes out only the ADD its band names', () => {
 		const engine = await import('$lib/server/engine/backend');
 		const hits = await downloads.searchSource(SOURCE, 'series', false);
 		const facts = (id: number) =>
-			db.prepare(`SELECT added_at, arrived_at FROM series WHERE id = ?`).get(id) as {
+			db.prepare(`SELECT added_at, arrived_at, add_claim_at FROM series WHERE id = ?`).get(id) as {
 				added_at: number;
 				arrived_at: number;
+				add_claim_at: number | null;
 			};
 		const first = await downloads.addToLibrary(hits[1].mangaId);
 		const claim = engine.addClaimOf(first);
 		const was = facts(first);
+		// The ADD writes its own moment twice in one statement: NEW's clock, and the claim's.
+		expect(was.add_claim_at).toBe(was.arrived_at);
 		expect(await downloads.undoAdd(first)).toBe(true);
 		// A moment later, as another tab's ADD would be.
 		await new Promise((r) => setTimeout(r, 5));
@@ -351,6 +354,7 @@ describe('UNDO takes out only the ADD its band names', () => {
 		// `arrived_at` is each ADD's own moment.
 		expect(again).toBe(first);
 		expect(facts(again).arrived_at).toBeGreaterThan(was.arrived_at);
+		expect(facts(again).add_claim_at).toBe(facts(again).arrived_at);
 		expect(engine.addStands(again, claim)).toBe(false);
 		expect(engine.addStands(again, null)).toBe(false);
 		expect(engine.addStands(again, engine.addClaimOf(again))).toBe(true);
@@ -370,14 +374,23 @@ describe('UNDO takes out only the ADD its band names', () => {
 		expect(engine.addClaimOf(again)).toBeNull();
 	});
 
-	it('ADD, then a chapter lands: the claim moved with it, and UNDO is refused as downloaded, never as ADDed again since', async () => {
+	it('ADD, then a chapter lands: the claim stays, and UNDO is refused as downloaded, never as ADDed again since', async () => {
 		const engine = await import('$lib/server/engine/backend');
 		const hits = await downloads.searchSource(SOURCE, 'series', false);
 		const id = await downloads.addToLibrary(hits[1].mangaId);
 		const claim = engine.addClaimOf(id);
+		const claimAt = () =>
+			(
+				db.prepare(`SELECT add_claim_at FROM series WHERE id = ?`).get(id) as {
+					add_claim_at: number | null;
+				}
+			).add_claim_at;
+		const addedAt = claimAt();
+		expect(addedAt).not.toBeNull();
 		// The landing, by the writer a download's attach goes through
 		// (`attachWritten` -> `writeSeries`): the chapter's file arrives, unread,
-		// so the series' `arrived_at` moves to that moment (import/write.ts).
+		// so the series' `arrived_at` (NEW's clock) moves to that moment
+		// (import/write.ts), and the ADD's own moment, the claim's, does not.
 		const s = db
 			.prepare(`SELECT root_id, origin_key, title, path FROM series WHERE id = ?`)
 			.get(id) as { root_id: number; origin_key: string; title: string; path: string };
@@ -409,17 +422,19 @@ describe('UNDO takes out only the ADD its band names', () => {
 		expect(db.prepare(`SELECT arrived_at FROM series WHERE id = ?`).get(id)).toEqual({
 			arrived_at: landedAt
 		});
-		expect(engine.addClaimOf(id)).not.toBe(claim);
+		// The attach never writes the claim's column.
+		expect(claimAt()).toBe(addedAt);
+		expect(engine.addClaimOf(id)).toBe(claim);
 		// Touched is asked first: the series stays, as downloaded, with no throw,
-		// through downloads' UNDO and in the engine, given the claim from before
-		// the landing.
+		// through downloads' UNDO and in the engine, given the band's claim.
 		expect(await downloads.undoAdd(id, claim)).toBe(false);
 		expect(engine.undoAdd(id, claim)).toBe(false);
-		expect(engine.addClaimOf(id)).not.toBeNull();
-		// Out again, so the cases after start without it: the file gone, and
-		// UNDO by the claim the series has now.
+		expect(engine.addClaimOf(id)).toBe(claim);
+		// The file taken away again, as REMOVE DOWNLOADED writes it (`noFile`,
+		// downloaded.ts): nothing of it downloaded or read, and the band's own
+		// claim, from before the landing, still names this ADD and takes it out.
 		db.prepare(`UPDATE entries SET available = 0, file = '' WHERE series_id = ?`).run(id);
-		expect(engine.undoAdd(id, engine.addClaimOf(id))).toBe(true);
+		expect(engine.undoAdd(id, claim)).toBe(true);
 		expect(engine.addClaimOf(id)).toBeNull();
 	});
 });

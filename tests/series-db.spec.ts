@@ -615,7 +615,12 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 			)
 			.pluck()
 			.all(id) as number[];
-	/** A series just added from a preview: in the library, nothing of it downloaded or read. */
+	const ADDED_AT = 1_800_000_000_000;
+	/**
+	 * A series just added from a preview: in the library, nothing of it
+	 * downloaded or read, and the ADD's own moment written as every ADD path
+	 * writes it (`markAdded`): `arrived_at` and `add_claim_at`, one moment.
+	 */
 	const justAdded = (title: string) => {
 		const db = getDb();
 		const root = (
@@ -624,10 +629,11 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 		const id = Number(
 			db
 				.prepare(
-					`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library)
-					VALUES (?, ?, 'manga', 'mihon', 0, 0, 0, NULL, 1)`
+					`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library,
+						arrived_at, add_claim_at)
+					VALUES (?, ?, 'manga', 'mihon', 0, 0, 0, NULL, 1, @at, @at)`
 				)
-				.run(root, title).lastInsertRowid
+				.run(root, title, { at: ADDED_AT }).lastInsertRowid
 		);
 		db.prepare(
 			`INSERT INTO entries (series_id, position, label, added_at, source_url, available)
@@ -691,8 +697,11 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 		const id = justAdded('Added Again Since');
 		const first = await claimOf(id);
 		// Another tab's UNDO and ADD from the same preview: the same id and
-		// `added_at` (the chapters' earliest fetch), its own `arrived_at`.
-		getDb().prepare(`UPDATE series SET arrived_at = 1234 WHERE id = ?`).run(id);
+		// `added_at` (the chapters' earliest fetch), its own moment, written as
+		// an ADD writes it, to `arrived_at` and `add_claim_at` both.
+		getDb()
+			.prepare(`UPDATE series SET arrived_at = 1234, add_claim_at = 1234 WHERE id = ?`)
+			.run(id);
 		expect(await claimOf(id)).not.toBe(first);
 		for (const claim of [first, '', 'junk'])
 			expect(await act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim })).toMatchObject({
@@ -714,7 +723,8 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 		const id = justAdded('Landed Since');
 		const claim = await claimOf(id);
 		// A download's attach, as import/write.ts writes it: the entry is
-		// available and arrived now, and the series with it, the chapter unread.
+		// available and arrived now, and the series with it (NEW's clock), the
+		// chapter unread. The ADD's claim stays where it was.
 		const now = 1_800_000_100_000;
 		const db = getDb();
 		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE series_id = ?`).run(id);
@@ -723,11 +733,36 @@ describe('PUT ON A SHELF under ADDED TO THE LIBRARY, and its UNDO', () => {
 			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
 				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
 		).run({ now, series: id });
-		expect(await claimOf(id)).not.toBe(claim);
+		expect(await claimOf(id)).toBe(claim);
 		expect(await act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim })).toMatchObject({
 			status: 409,
 			data: { message: 'something of it is downloaded or read now' }
 		});
 		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeDefined();
+	});
+
+	it('a chapter landed since the band was drawn, then removed: UNDO with the band’s claim takes the series out', async () => {
+		const id = justAdded('Landed Then Removed');
+		const claim = await claimOf(id);
+		// A download's attach, as import/write.ts writes it (the series'
+		// `arrived_at` moves to the landing, NEW's clock), the chapter unread.
+		const now = 1_800_000_200_000;
+		const db = getDb();
+		db.prepare(`UPDATE entries SET available = 1, file = 'c1.cbz' WHERE series_id = ?`).run(id);
+		db.prepare(`UPDATE entries SET arrived_at = ? WHERE series_id = ?`).run(now, id);
+		db.prepare(
+			`UPDATE series SET arrived_at = @now WHERE id = @series AND EXISTS (
+				SELECT 1 FROM entries WHERE series_id = @series AND arrived_at = @now AND read_at IS NULL)`
+		).run({ now, series: id });
+		// Then REMOVE DOWNLOADED, as `noFile` (downloaded.ts) writes it: the file
+		// goes, and nothing moves the series' `arrived_at` back.
+		db.prepare(`UPDATE entries SET available = 0, file = '' WHERE series_id = ?`).run(id);
+		// Nothing of it downloaded or read, and the ADD the band names is still
+		// this one: the landing never moved the claim.
+		expect(await claimOf(id)).toBe(claim);
+		await expect(act('undoSourceAdd', id, { from: 'src~cHJldmlldw', claim })).rejects.toMatchObject(
+			{ status: 303, location: '/downloads/source/src~cHJldmlldw' }
+		);
+		expect(db.prepare(`SELECT 1 FROM series WHERE id = ?`).get(id)).toBeUndefined();
 	});
 });

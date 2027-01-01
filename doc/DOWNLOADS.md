@@ -445,7 +445,13 @@ answers 500. `fetchProxied` takes pages and streams through `/image/` and
 engine's loopback proxy addresses, not on `ENGINE_URL`) as any address a source
 names: without the token, on the internet only (`net-guard.ts`), and up to
 64 MB (`MAX_PAGE_BYTES`). `imageType` tells a picture from an error page by its
-bytes. Tested against a fake engine (`tests/engine-client.spec.ts`).
+bytes. The engine's down mark (`engineDownSince`, with its count
+`engineDownMark`) is set, where none stands, by a request of the client's that
+the engine refused or reset (`unreachable`: a call, or a page through
+`fetchProxied`) and by a download's page refused at a tab's port
+(`markEngineDown`, from `worker.ts`' `pageAt`; "A download's page in a tab has
+a time limit", below), and only the next call that answers (`post`) clears it.
+Tested against a fake engine (`tests/engine-client.spec.ts`).
 
 ### Extensions and repositories
 
@@ -551,8 +557,41 @@ too, not the source's try. A mark from before the try is not the try's: the
 try's own `getPageList` is asked fresh (page tokens die with an engine
 restart), and its answer clears any mark before a page is asked.
 
-The mark's time is set only once per outage (`downSince ??=`): an engine
-refused again while a mark stands keeps the first mark's time and count. For a
+**A page refused or reset at the engine's port marks the engine down** as a
+refused call does (`markEngineDown`, `engine/client.ts`, called from `pageAt`'s
+catch), because a port that refuses a page is an engine that is not answering.
+So a first attempt refused at the port, then a second that waits to the
+limit, is a wait with no try: the refusal moved the count the try read. A
+computer's page already did this, since `fetchProxied` reads a refused or reset
+connection to the engine through `unreachable`. In a tab the refusal cannot
+come from a source. The engine answers its own failures, a source's included,
+with a status (a 500 with its trace, a 503 before it has started), which
+`pageAt` reads as the source's try or as not found; and the tab's port
+(`web/engine-port.js`) refuses a fetch only when the engine is off, failed, or
+still starting after 120 s, when it stopped while the call was in it, or when
+no answer came back (an `ERR`, or no frame). The case is
+`tests/downloads-editions-db.spec.ts`' page whose connection the stand-in
+resets.
+
+The mark is what every NOT ANSWERING reading shows: the series screen's
+DOWNLOAD row (`seriesDownloads` answers `down`, which a tab words
+`○ NOT ANSWERING · THE EXTENSION ENGINE IN THIS TAB · SINCE …`, "The series
+screen" below), with DOWNLOAD refused while it stands (`queueSeries`);
+/downloads' NOT ANSWERING band, dated by `notAnsweringSince`, drawn only when
+the queue itself can't be read; MOVE's NOT ANSWERED SINCE; and the episodes
+lane, where a source's failure is a wait when the mark was set during the
+episode's try, so a page refused in the chapter lane counts for an episode in
+the same tab: the same engine, the same outage. Only the next call through the
+client that answers clears it; a page that comes, through `pageAt` or
+`fetchProxied`, does not. In a tab that call is at the latest the chapter's
+next try's page list, `DOWN_WAIT_MS` (30 s) after the wait, or, with the queue
+paused or empty, the next call BROWSE or REFRESH makes: the lifetime a refused
+call's mark already had.
+
+The mark's time is set only once per outage (`unreachable` and
+`markEngineDown`, `engine/client.ts`: only where none stands,
+`if (downSince === null)`): an engine refused again while a mark stands keeps
+the first mark's time and count. For a
 page that hides nothing. Since no mark stands when the first page is asked, a
 page asked while a mark stands belongs to the try that set it, whose count
 has already moved, and the rule cannot tell one outage from two in the same
@@ -564,7 +603,8 @@ though the engine answered between, because the count cannot tell when an
 outage ended; the next try, `DOWN_WAIT_MS` (30 s) later, takes a reading of
 its own, so a source that keeps hanging behind an engine that answers still
 spends its tries and ends FAILED. The cases are `tests/worker-shell.spec.ts`'
-(a page asked alone, which reads the count at its own ask) and
+(a page asked for directly, through `fetchPage`, either with a try's reading,
+as a second attempt asks, or with the count read at its own ask) and
 `tests/downloads-editions-db.spec.ts`' (the chapter's try through `runOnce`,
 on a shorter limit only tests set, `pageWaitMs`).
 

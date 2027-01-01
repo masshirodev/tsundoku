@@ -42,7 +42,7 @@ import { chapterName, namesOf, numbersUnderNames } from './device.ts';
 import * as queue from './queue.ts';
 import { resolveBook, resolveSeries } from './worker.ts';
 import { bookOrigins, entryOriginSql, seriesHolding } from '../season-facts.ts';
-import { keepOrPromote } from '../browsing.ts';
+import { keepOrPromote, markAdded } from '../browsing.ts';
 import { num } from '../../i18n/format.ts';
 import { RELINKED, SeasonUndoRefused } from '../season-links.ts';
 import type {
@@ -763,7 +763,7 @@ export async function addToLibrary(
 	// it always leaves a row: none is a broken invariant, not a reason to give.
 	if (!row) throw new AddError('it couldn’t be added');
 	if (!browsing) {
-		db().prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, row.id);
+		markAdded(db(), row.id, now);
 		// ADD from a source that adds hidden: it starts hidden.
 		hideIfAddedHidden(row.id, db());
 	}
@@ -775,27 +775,37 @@ export async function addToLibrary(
 
 /**
  * What an ADD claims (doc/UNDO.md): the series' `added_at` and the ADD's own
- * moment, `arrived_at`, as one URL-safe string, read right after the add and
- * carried to its band. The id and the preview's key are no claim: SQLite
- * hands a removed newest id to the next row, and a re-ADD from the same
- * preview has the same key, and the same `added_at` too (`planMihon` takes
- * the chapters' earliest fetch). Every ADD path writes its own `arrived_at`:
- * the engine's here, `addAnime`, `addNovel`, a promoted browsing record. Two
- * ADDs in one millisecond are one claim. Null for a series not here.
+ * moment, `add_claim_at` (migration 108), as one URL-safe string, read right
+ * after the add and carried to its band. The id and the preview's key are no
+ * claim: SQLite hands a removed newest id to the next row, and a re-ADD from
+ * the same preview has the same key, and the same `added_at` too
+ * (`planMihon` takes the chapters' earliest fetch). Only an ADD writes
+ * `add_claim_at`, beside its `arrived_at` (`markAdded`, and a promoted
+ * browsing record's `keepOrPromote`): the engine's here, `addAnime`,
+ * `addNovel`, OPDS' `addSeries`. Neither a chapter landing, which moves
+ * `arrived_at` (NEW's clock), nor its file taken away again moves it. A row
+ * no ADD wrote since the rung (a scan's, an import's, a library file's, the
+ * seed's) reads its `arrived_at` instead, as every claim did before; no band
+ * names one, since only an ADD draws a band. Two ADDs in one millisecond are
+ * one claim. Null for a series not here.
  */
 export function addClaimOf(seriesId: number, d = db()): string | null {
-	const r = d.prepare(`SELECT added_at, arrived_at FROM series WHERE id = ?`).get(seriesId) as
-		{ added_at: number | null; arrived_at: number | null } | undefined;
-	return r ? `${r.added_at}.${r.arrived_at}` : null;
+	const r = d
+		.prepare(`SELECT added_at, COALESCE(add_claim_at, arrived_at) AS at FROM series WHERE id = ?`)
+		.get(seriesId) as { added_at: number | null; at: number | null } | undefined;
+	return r ? `${r.added_at}.${r.at}` : null;
 }
 
 /**
  * The ADD `claim` names is still the series it would take out: neither taken
  * out and ADDed again since (another tab's UNDO, then an ADD from the same
- * preview), nor named by no claim at all. A chapter landing moves it too
- * (the attach writes the series' `arrived_at`, import/write.ts), so it is
- * asked only of a series nothing of which is downloaded or read: `undoAdd`
- * and `addUndoStanding` ask both, in that order.
+ * preview), nor named by no claim at all. Nothing but an ADD moves it: a
+ * chapter landing moves the series' `arrived_at` (import/write.ts), never
+ * `add_claim_at` (`addClaimOf`), and neither does its file taken away. So
+ * it alone says whether a series is still its band's or press's own, whatever
+ * was downloaded or read since: their chips, the press's touched list and the
+ * band's NO UNDO ask it so. `undoAdd` asks touched first, and this only of a
+ * series nothing of which is downloaded or read.
  */
 export function addStands(seriesId: number, claim: string | null | undefined): boolean {
 	return !!claim && addClaimOf(seriesId) === claim;
@@ -809,23 +819,6 @@ export function addTouched(seriesId: number, d = db()): boolean {
 		)
 		.get(seriesId) as { n: number };
 	return touched.n > 0;
-}
-
-/**
- * Where an UNDO of an ADD stands, asked in the order `undoAdd` gives its
- * refusals: `touched` first (something of it is downloaded or read), and only
- * then `relinked` (its claim names no ADD of it now). A landed chapter moves
- * the claim, and the series is then refused as downloaded, never as acted on
- * again since. It takes nothing out: an UNDO goes through `undoAdd`, which
- * asks the same in the read that removes the series. This is for what must
- * agree with that UNDO beforehand.
- */
-export function addUndoStanding(
-	seriesId: number,
-	claim: string | null | undefined
-): 'touched' | 'relinked' | 'ok' {
-	if (addTouched(seriesId)) return 'touched';
-	return addStands(seriesId, claim) ? 'ok' : 'relinked';
 }
 
 /**

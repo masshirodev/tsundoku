@@ -363,8 +363,14 @@ sent** (`sent_at`). A send is the difference:
 mark-read-through, a rating or FAV set, and the pass. Always off the request,
 and one flush at a time. A send that fails keeps **RANOBE DID NOT ANSWER**
 (no answer, a 429 past the cap, or a server error, 5xx), **RANOBE REFUSED THE
-TOKEN** (401) or **RANOBE REFUSED IT** (any other refusal), and goes with the
-next flush.
+TOKEN** (401), **RANOBE REFUSED IT** (any other refusal) or **TSUNDOKU
+COULDN’T CARRY IT OUT** (a throw of tsundoku's own, neither a refusal nor no
+answer), and goes with the next flush. A throw of ours mostly comes after
+Ranobe took the request, such as binding what it answered (a reads batch's
+entries, a work's PUT): Ranobe has the read or the rating by then, and the
+next flush sends it again, so Ranobe hears those reads twice. It can also
+come before any request, from a read's stored time no date can hold (`iso`,
+as the post is built; "Limits"). So the word says nothing of Ranobe.
 
 **A want made while its send is out still goes.** A read's or an unread's
 success is written whatever the unit says by then, because `sent_at` says
@@ -379,6 +385,14 @@ read, a batch, an unread or a work it refuses or answers with a server error
 is set aside and the rest of the flush goes, so one row Ranobe keeps failing
 holds nothing behind it. Ranobe's rule, not the shared `stopsThePass`
 ([`SENDING.md`](SENDING.md), "A failure: set aside, or stop", says why).
+
+**Each step asks the rows never set aside first**, then the set-aside ones,
+oldest failure first, then by key (`flush`). So a row whose own request
+times out, which is no answer and still ends the flush, ends it, once set
+aside, only after the rest of its step has gone, and two such rows take
+turns. It cannot help across steps: an unread that times out still holds
+every rating and FAV. Reads go 500 to a request, so a set-aside read goes
+behind the others only once more than 500 wait; fewer go as one batch.
 
 **A 429** is waited out once, as long as its `Retry-After` says (in seconds
 or as a date), up to a minute. One that asks for longer, or a second 429, is
@@ -465,7 +479,10 @@ CHAPTERS READ HERE` / `SENT ONCE ALL 9 ARE`, so a chapter that didn't go
     reads as expected.
   - A failed send: `VOL. 5 NOT SENT` and why, in ink, with the line's own
     TRY AGAIN (`?/retryRanobe`). The quiet line under it says what to do: a
-    new token, or that the edition has no such unit.
+    new token, or that the edition has no such unit; for TSUNDOKU COULDN’T
+    CARRY IT OUT, `RANOBE REFUSED NOTHING · TRIED AGAIN WITH THE NEXT SEND`,
+    never what Ranobe last said, which may be older than the very answer
+    that could not be kept.
   - WAITING ON AN EDITION, with whether the suggestion was refused. AS OF
     14:20 offline. Hidden: nothing sent.
   - Linked but not read yet: `NOT IN YOUR LIBRARY YET` / `ADDED ON THE FIRST
@@ -518,10 +535,25 @@ queue with AniList's: it's one review.
 ## Limits
 
 - **A read Ranobe answers with a 5xx holds the reads batched with it.** A
-  server error names no read, so the batch it came in (up to 500 reads, the
-  same ones each flush, in key order) is set aside whole and asked again with
-  the next flush; the batch is never split. The unreads and works after it
-  still go.
+  server error names no read, so the batch it came in (up to 500 reads) is
+  set aside whole and asked again with the next flush, after the reads never
+  set aside: with more than 500 waiting, those go first in batches of their
+  own. A batch is never split. The unreads and works after it still go.
+- **A read whose stored time no date can hold holds the reads sent with
+  it, every flush.** A read time past the last one a JavaScript `Date` holds
+  (8.64e15 ms; a Mihon or Aniyomi backup's history carries its `lastRead`
+  into the library unchecked) throws in `iso` while the post is built, so
+  the batch it is in is set aside whole with TSUNDOKU COULDN’T CARRY IT OUT,
+  and Ranobe is asked nothing for it. With 500 or fewer waiting, every read,
+  a new one too, shares that batch and waits with it until that entry is
+  marked unread. The unreads and works after it still go.
+- **A row whose own request always times out still ends every flush**, last
+  in its step once set aside: a timeout is no answer. The rest of its step
+  goes before it, and every step after it waits, so an unread that times out
+  holds every rating and FAV. TRY AGAIN clears `failed_at` (SETTINGS' for
+  every unit and work, a series screen's for its own units) and keeps the
+  word, so the flush it starts asks in key order again, and such a row may
+  end that flush first, as it did before it was set aside.
 - **A comic's chapter Ranobe doesn't count** is sent once Ranobe's count
   reaches it; a fraction only if an editor adds it as an extra there.
 - **A comic whose numbers restart in each volume still maps the numbers one

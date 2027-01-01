@@ -19,6 +19,7 @@ import {
 	fetchProxied,
 	EngineError,
 	load,
+	markEngineDown,
 	MAX_PAGE_BYTES
 } from './client.ts';
 import { engineAuth } from './auth.ts';
@@ -613,11 +614,12 @@ export async function fetchPage(
 	const path = behind ? engineMediaPath(url) : null;
 	if (!path) return (await fetchProxied(url)).bytes;
 	const address = `${(process.env.ENGINE_URL ?? '').replace(/\/$/, '')}${path}`;
-	// The engine marked down by any call (engine/client.ts) since the try began,
-	// even if it answers again before the wait ends: a call this try waits on was
-	// in that engine, and nothing brings it back. Told by the count of marks, not
-	// by the mark's time: the answer that clears a mark leaves the count where it
-	// was, so a mark that stood for a millisecond has still moved it, and one set
+	// The engine marked down since the try began, by a call of the client's
+	// (engine/client.ts) or by a page refused at the port (`pageAt`), even if it
+	// answers again before the wait ends: a call this try waits on was in that
+	// engine, and nothing brings it back. Told by the count of marks, not by the
+	// mark's time: the answer that clears a mark leaves the count where it was,
+	// so a mark that stood for a millisecond has still moved it, and one set
 	// while an earlier mark of the try still stands is the same outage. A mark
 	// from before the try is not the try's: its own page list was answered, which
 	// clears any mark, before a page was asked.
@@ -651,6 +653,9 @@ async function pageAt(address: string): Promise<Uint8Array> {
 			headers: { 'user-agent': USER_AGENT, ...engineAuth(address), [DOWNLOAD_HEADER]: '1' }
 		});
 	} catch (e) {
+		// Only the engine or its port refuses here: the engine answers its own
+		// failures, a source's included, with a status (doc/DOWNLOADS.md).
+		markEngineDown();
 		throw new EngineError(`The engine is not answering (${(e as Error).message})`, 'down');
 	}
 	if (!res.ok)

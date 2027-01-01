@@ -9435,6 +9435,7 @@
 	"ranobe_new_token_env": "A NEW RANOBE_TOKEN IN .ENV, THEN TRY AGAIN",
 	"ranobe_work_has_no": "THE WORK HAS NO {unit} · TRIED AGAIN WITH THE NEXT SEND",
 	"ranobe_edition_has_no": "THE EDITION HAS NO {unit} · TRIED AGAIN WITH THE NEXT SEND",
+	"ranobe_refused_nothing": "RANOBE REFUSED NOTHING · TRIED AGAIN WITH THE NEXT SEND",
 	"ranobe_last_said": "{said} · AS RANOBE LAST SAID",
 	"ranobe_nothing_yet": "NOTHING ON RANOBE YET",
 	"ranobe_unit_not_sent": "RANOBE · {unit} NOT SENT",

@@ -4912,6 +4912,7 @@ describe('Ranobe’s lines on LISTS and TRACKING, in Portuguese', () => {
 		failed('RANOBE REFUSED THE TOKEN'),
 		failed('RANOBE REFUSED IT'),
 		failed('RANOBE REFUSED IT', { comic: true, counted: true }),
+		failed('TSUNDOKU COULDN’T CARRY IT OUT'),
 		failed('RANOBE DID NOT ANSWER'),
 		failed('RANOBE DID NOT ANSWER', { remote: null }),
 		said({}),
@@ -4961,6 +4962,10 @@ describe('Ranobe’s lines on LISTS and TRACKING, in Portuguese', () => {
 			[
 				'RANOBE · VOL. 6 NOT SENT | RANOBE REFUSED IT · 09:14',
 				'THE WORK HAS NO VOL. 6 · TRIED AGAIN WITH THE NEXT SEND'
+			],
+			[
+				'RANOBE · VOL. 6 NOT SENT | TSUNDOKU COULDN’T CARRY IT OUT · 09:14',
+				'RANOBE REFUSED NOTHING · TRIED AGAIN WITH THE NEXT SEND'
 			],
 			[
 				'RANOBE · VOL. 6 NOT SENT | RANOBE DID NOT ANSWER · 09:14',
@@ -5019,6 +5024,10 @@ describe('Ranobe’s lines on LISTS and TRACKING, in Portuguese', () => {
 			[
 				'RANOBE · VOL. 6 NÃO ENVIADO | RANOBE REFUSED IT · 09:14',
 				'A OBRA NÃO TEM VOL. 6 · TENTA DE NOVO NO PRÓXIMO ENVIO'
+			],
+			[
+				'RANOBE · VOL. 6 NÃO ENVIADO | TSUNDOKU COULDN’T CARRY IT OUT · 09:14',
+				'O RANOBE NÃO RECUSOU NADA · TENTA DE NOVO NO PRÓXIMO ENVIO'
 			],
 			[
 				'RANOBE · VOL. 6 NÃO ENVIADO | RANOBE DID NOT ANSWER · 09:14',

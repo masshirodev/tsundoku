@@ -178,6 +178,10 @@ describe('ADD and reading page by page', () => {
 			.prepare(`SELECT title, source, origin_key, in_library FROM series WHERE id = ?`)
 			.get(id) as { title: string; source: string; origin_key: string; in_library: number };
 		expect(row).toMatchObject({ title: 'Lantern Harbor', source: 'opds', in_library: 1 });
+		// The ADD's own moment, in the claim's column beside NEW's clock (`markAdded`).
+		expect(
+			getDb().prepare(`SELECT add_claim_at = arrived_at AS same FROM series WHERE id = ?`).get(id)
+		).toEqual({ same: 1 });
 		// The key is kept out of every address but the server's own row.
 		expect(row.origin_key).not.toContain(KAVITA_KEY);
 		expect(library.seriesOfFeed(v, href)).toEqual({ id, inLibrary: true });
@@ -220,6 +224,10 @@ describe('ADD and reading page by page', () => {
 		expect(library.seriesOfFeed(v, href)).toEqual({ id, inLibrary: false });
 		expect(library.addSeries(v, href, feed)).toBe(id);
 		expect(library.seriesOfFeed(v, href)).toEqual({ id, inLibrary: true });
+		// The promotion is an ADD: its own moment, in the claim's column too (`keepOrPromote`).
+		expect(
+			getDb().prepare(`SELECT add_claim_at = arrived_at AS same FROM series WHERE id = ?`).get(id)
+		).toEqual({ same: 1 });
 	});
 
 	it('adds a deleted series back on ADD, and lifts its tombstones (doc/DELETING.md)', async () => {

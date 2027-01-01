@@ -5,7 +5,7 @@ import { getDb } from '../db.ts';
 import { ensureNamedRoot, writeSeries } from '../import/write.ts';
 import { libraryRoot } from '../import/index.ts';
 import { fetchNewCover } from '../covers.ts';
-import { keepOrPromote } from '../browsing.ts';
+import { keepOrPromote, markAdded } from '../browsing.ts';
 import { forgetSourceUse } from '../library-sources.ts';
 import { replanEpisodes } from '../anime/replan.ts';
 import { checkPublic } from '../net-guard.ts';
@@ -191,7 +191,7 @@ export async function addAnime(id: string, now = Date.now()): Promise<number> {
 		return keepOrPromote(existing, false, now, db);
 	}
 	const seriesId = await writeAnime(id, key, now, false);
-	db.prepare(`UPDATE series SET arrived_at = ? WHERE id = ?`).run(now, seriesId);
+	markAdded(db, seriesId, now);
 	// ADD from a source that adds hidden: it starts hidden.
 	if (hideIfAddedHidden(seriesId, db)) forgetSourceUse();
 	return seriesId;
