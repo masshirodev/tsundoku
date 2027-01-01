@@ -146,12 +146,17 @@ describe('the e2e table', () => {
 		);
 		const group = [{ files: ['a.e2e.ts', 'b.e2e.ts'], why: 'Old a.' }];
 		expect(rebuild(group, two, header, past)).toEqual(group);
-		// A group that lost all but one file still speaks for the group.
+		// A group whose other files are gone is a one-file row from this write
+		// on, so this write judges it as one: its Why, an earlier header of its
+		// file, is refreshed now and named, and the next write changes nothing.
 		const shrunk = [{ files: ['a.e2e.ts', 'gone.e2e.ts'], why: 'Old a.' }];
-		expect(rebuild(shrunk, two, header, past)).toEqual([
-			{ files: ['a.e2e.ts'], why: 'Old a.' },
+		const first = rebuild(shrunk, two, header, past);
+		expect(first).toEqual([
+			{ files: ['a.e2e.ts'], why: 'New a.' },
 			{ files: ['b.e2e.ts'], why: 'New b.' }
 		]);
+		expect(refreshedFiles(shrunk, first)).toEqual(['a.e2e.ts']);
+		expect(rebuild(first, two, header, past)).toEqual(first);
 	});
 
 	it('leaves a row that is its header now alone, and asks no history for it', () => {
@@ -193,13 +198,28 @@ describe('the e2e table', () => {
 	});
 
 	it('finds every header a file of this repository had, at any clone depth, and none for the rest', () => {
-		// links-door's last change is an ordinary commit, so the header it has
-		// at HEAD is one version the history names, however shallow the clone.
-		const file = 'links-door.e2e.ts';
-		const atHead = headerText(
-			execFileSync('git', ['show', `HEAD:tests/${file}`], { cwd: process.cwd(), encoding: 'utf8' })
-		);
-		expect(atHead).toMatch(/^The links review/);
+		// The file is picked at run time, the first e2e file at HEAD with a
+		// header, so no file's name or words are pinned here. Any file serves:
+		// `-m` lists a merge's own changes, and a shallow clone's oldest commit
+		// lists every file it holds as added, so the header a file has at HEAD
+		// is one version the history names, however shallow the clone. HEAD,
+		// not the disk: a file not committed yet has no history to find.
+		const git = (args: string[]) =>
+			execFileSync('git', args, { cwd: process.cwd(), encoding: 'utf8' });
+		const placeholder = headerText('');
+		let file = '';
+		let atHead = placeholder;
+		for (const path of git(['ls-tree', '--name-only', 'HEAD', 'tests/']).split('\n')) {
+			if (!path.endsWith('.e2e.ts')) continue;
+			atHead = headerText(git(['show', `HEAD:${path}`]));
+			if (atHead === placeholder) continue;
+			file = path.slice('tests/'.length);
+			break;
+		}
+		expect(file, 'an e2e file at HEAD with a header comment').not.toBe('');
+		// Were headerText to read nothing, every header would be the placeholder
+		// and the containment below would hold with nothing found.
+		expect(atHead).not.toBe(placeholder);
 		const had = pastHeaders([file, 'no-such.e2e.ts']);
 		expect(had.get(file)).toContain(atHead);
 		expect(had.get(file)).not.toContain('A sentence no header ever had.');
