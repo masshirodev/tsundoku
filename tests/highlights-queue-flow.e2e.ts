@@ -1156,13 +1156,15 @@ test('the strip: a read of the next chapter’s list that answers after the cros
 		expect(r.status()).toBe(201);
 
 		// Into [next] the strip's own way: its first page across the middle.
+		// The strip's settled place rides beside the page (doc/READER.md, "The place in the page").
+		const atNext = new RegExp(`/read/${next}\\?p=\\d+(&in=\\d+)?$`);
 		const vp = page.viewportSize()!;
 		await expect(async () => {
 			await slot.evaluate(
 				(el, h) => window.scrollBy(0, el.getBoundingClientRect().top - h * 0.3),
 				vp.height
 			);
-			await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=\\d+$`), { timeout: 1_000 });
+			await expect(page).toHaveURL(atNext, { timeout: 1_000 });
 		}).toPass({ timeout: 20_000 });
 		await readerReady(page);
 		expect(await sameDocument(page)).toBe(true);
@@ -1181,7 +1183,7 @@ test('the strip: a read of the next chapter’s list that answers after the cros
 			.toBe(true);
 		const again = await holdWhere(page, slot);
 		await expect(again.getByRole('button', { name: /✓ HIGHLIGHTED/ })).toContainText('OPEN');
-		await expect(page).toHaveURL(new RegExp(`/read/${next}\\?p=\\d+$`));
+		await expect(page).toHaveURL(atNext);
 		expect(await sameDocument(page)).toBe(true);
 	} finally {
 		release();
