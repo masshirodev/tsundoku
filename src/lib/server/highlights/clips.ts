@@ -94,6 +94,11 @@ type Job = ClipJob & {
 	 * (`picksOf`): a source asked again too soon answers with fewer videos.
 	 */
 	picks: Promise<ReturnType<typeof streamsToTry>> | null;
+	/**
+	 * A downloaded episode's picture length, read once per job on a computer
+	 * (`pictureOf`): the dedupe before the cut and the cut's end are one reading.
+	 */
+	picture: Promise<number | null> | null;
 	child: ChildProcess | null;
 	dropped: boolean;
 };
@@ -232,6 +237,113 @@ function probeJson(path: string): Promise<Record<string, unknown>> {
 		});
 	});
 }
+
+/** What ffprobe prints for [args], whole; empty when it fails. */
+function probeText(args: string[]): Promise<string> {
+	return new Promise((ok) => {
+		const p = spawn(FFPROBE(), ['-v', 'error', ...args]);
+		let out = '';
+		p.stdout.on('data', (d) => (out += String(d)));
+		p.on('error', () => ok(''));
+		p.on('close', () => ok(out));
+	});
+}
+
+/** A clock as a Matroska track's DURATION tag says it, `H:MM:SS.fraction`, in seconds. */
+const clockSeconds = (text: string): number | null => {
+	const m = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(text.trim());
+	return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
+};
+
+/** How much of a file's end [pictureLength] reads for its last packet. */
+const TAIL_S = 60;
+
+/**
+ * The latest end among ffprobe's `pts_time,duration_time` lines; null when
+ * none has a time. A loop, not a spread: a spread of one number a packet
+ * throws past about 125,000 of them, a feature film's picture at 24 a second.
+ */
+function lastEnd(csv: string): number | null {
+	let last = 0;
+	for (const line of csv.split('\n')) {
+		const [pts, d] = line.split(',');
+		if (!pts) continue;
+		const end = Number(pts) + (Number.isFinite(Number(d)) ? Number(d) : 0);
+		if (end > last) last = end;
+	}
+	return last > 0 ? last : null;
+}
+
+/**
+ * How long [path]'s picture runs, which its container may not: a subtitle cue
+ * or a sound past the last frame stretches the file's own length (`facts`'
+ * `format=duration`), never the picture. The video stream's duration (an
+ * MP4's), else its DURATION tag (a Matroska track's, as ffmpeg and mkvmerge
+ * write it to a file), else its last packet's end; null when none reads.
+ *
+ * The last packet is read from the file's last minute (`-read_intervals`),
+ * from the container's length: a Matroska file mediabunny wrote (a tab's kept
+ * episode) has one and no tag, and reading its whole picture before every
+ * KEEP would read the whole episode. ffprobe's times stay the file's own under
+ * `-read_intervals`, and a start past the picture lands on its last key frame,
+ * so the minute's last end is the picture's. A file with no length at all (a
+ * Matroska ffmpeg wrote to a pipe) is read whole, as is one whose last minute
+ * read no packet: there is no other way to its end.
+ */
+async function pictureLength(path: string): Promise<number | null> {
+	const head = await probeText([
+		'-select_streams',
+		'v:0',
+		'-show_entries',
+		'stream=duration:stream_tags:format=duration',
+		'-of',
+		'json',
+		path
+	]);
+	let read: {
+		streams?: { duration?: string; tags?: Record<string, string> }[];
+		format?: { duration?: string };
+	};
+	try {
+		read = JSON.parse(head) as typeof read;
+	} catch {
+		read = {};
+	}
+	const stream = read.streams?.[0];
+	const own = Number(stream?.duration);
+	if (own > 0) return own;
+	const tag = Object.entries(stream?.tags ?? {}).find(([k]) => /^duration(-\w+)?$/i.test(k));
+	const tagged = tag ? clockSeconds(tag[1]) : null;
+	if (tagged !== null && tagged > 0) return tagged;
+	const packets = (from: string[]) =>
+		probeText([
+			...from,
+			'-select_streams',
+			'v:0',
+			'-show_entries',
+			'packet=pts_time,duration_time',
+			'-of',
+			'csv=p=0',
+			path
+		]);
+	const file = Number(read.format?.duration);
+	if (file > TAIL_S) {
+		const tail = lastEnd(await packets(['-read_intervals', `${file - TAIL_S}%`]));
+		if (tail !== null) return tail;
+	}
+	return lastEnd(await packets([]));
+}
+
+/** [job]'s downloaded episode's picture length, read once per job. */
+const pictureOf = (job: Job, file: string) => (job.picture ??= pictureLength(file));
+
+/**
+ * Where a computer's clip of a downloaded episode ends: MARK OUT, or the
+ * picture's end before it, as a tab's does (`clipEnd`, media/clip.ts). A range
+ * that starts past the picture keeps the MARK OUT asked: there is nothing to cut.
+ */
+const fileEnd = (job: Job, picture: number | null) =>
+	picture !== null && picture > job.from ? Math.min(job.to, picture) : job.to;
 
 type Probed = {
 	start: number;
@@ -836,7 +948,8 @@ async function fileSubtitleParts(
 	job: Job,
 	file: string,
 	f: Probed,
-	stem: string
+	stem: string,
+	to: number
 ): Promise<{ path: string; lang: string; index: number }[]> {
 	const text = f.subtitleCodecs.flatMap((c, index) =>
 		CUT_AS_TEXT.has(c)
@@ -852,7 +965,7 @@ async function fileSubtitleParts(
 				'-loglevel',
 				'error',
 				'-t',
-				String(job.to),
+				String(to),
 				'-i',
 				file,
 				...text.flatMap((t) => ['-map', `0:s:${t.index}`, '-c:s', 'webvtt', '-f', 'webvtt', t.path])
@@ -869,7 +982,7 @@ async function fileSubtitleParts(
 	for (const t of text) {
 		try {
 			const cues = parseVtt(readFileSync(t.path, 'utf8'));
-			writeFileSync(t.path, toVtt(cutCues(cues, job.from, job.to)));
+			writeFileSync(t.path, toVtt(cutCues(cues, job.from, to)));
 			out.push(t);
 		} catch {
 			// A track that wouldn't read is left out; the clip still is.
@@ -1154,10 +1267,9 @@ async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>):
 	const clip = join(area.clips, `${tag}.mkv.part`);
 	const still = join(area.stills, `${tag}.webp.part`);
 	const fetched: string[] = [];
-	const length = job.to - job.from;
-	// Where the clip ends: MARK OUT, or the stream's end before it. The job keeps the
-	// MARK OUT asked until its row is written (`Made.end`).
-	let to = job.to;
+	// Where the clip ends: MARK OUT, or the picture's or the stream's end before it. The
+	// job keeps the MARK OUT asked until its row is written (`Made.end`).
+	let to: number;
 	let subs: { path: string; lang: string }[] = [];
 	const clean = () => {
 		for (const f of [...fetched, ...subs.map((s) => s.path)]) rmSync(f, { force: true });
@@ -1167,15 +1279,17 @@ async function cutWithFfmpeg(job: Job, area: ReturnType<typeof highlightsArea>):
 		let args: string[];
 		if (file) {
 			job.streamed = false;
+			// The picture's end, not the container's: a cue past it would stretch the clip.
+			to = fileEnd(job, await pictureOf(job, file));
 			const f = await facts(file);
-			const parts = await fileSubtitleParts(job, file, f, join(area.clips, tag));
+			const parts = await fileSubtitleParts(job, file, f, join(area.clips, tag), to);
 			subs = parts;
 			const tracks = fileSubtitles(f, parts);
 			args = [
 				'-ss',
 				String(job.from),
 				'-t',
-				String(length),
+				String(to - job.from),
 				'-i',
 				file,
 				...parts.flatMap((s) => ['-f', 'webvtt', '-i', s.path]),
@@ -1375,19 +1489,23 @@ function writeRow(
 }
 
 /**
- * A tab's clip already kept from the same key frame to the same out point: the
- * row's `clip_in` is the key frame's, not MARK IN, so `standing` alone can't
- * find it when it is asked again. The key frame is looked for only when a
- * clip ends there and starts before MARK IN: over a stream that costs a slice
- * or a few of the host's, asked of the first stream a cut would read.
+ * A tab's clip already kept from the same key frame to the same end: the
+ * row's `clip_in` is the key frame's, not MARK IN, and its `clip_out` the
+ * episode's end when MARK OUT ran past it, so `standing` alone can't find it
+ * when it is asked again. The key frame and the episode's length are looked
+ * for only when a clip starts before MARK IN and ends at MARK OUT, or inside
+ * the range, where the episode's end would be: over a stream that costs a
+ * slice or a few of the host's, asked of the first stream a cut would read.
+ * A clip that ends before MARK IN is never this range's, and costs nothing.
  */
 async function keptFromKey(job: Job, db: Database.Database): Promise<number | null> {
 	const near = db
 		.prepare(
 			`SELECT 1 FROM highlights WHERE kind = 'clip' AND entry_id = ? AND deleted_at IS NULL
-			AND ABS(clip_out - ?) < 0.05 AND clip_in < ? + 0.05 LIMIT 1`
+			AND clip_in < ? + 0.05
+			AND (ABS(clip_out - ?) < 0.05 OR (clip_out < ? AND clip_out > ?)) LIMIT 1`
 		)
-		.get(job.entryId, job.to, job.from);
+		.get(job.entryId, job.from, job.to, job.to, job.from);
 	if (!near) return null;
 	const file = episodeFile(job.entryId);
 	const media = await import('../media/clip.ts');
@@ -1398,8 +1516,22 @@ async function keptFromKey(job: Job, db: Database.Database): Promise<number | nu
 	}
 	if (!episode) return null;
 	const at = episode;
-	const key = await inTurn(() => media.keyBefore(at, job.from)).catch(() => null);
-	return key === null ? null : standing(db, job.entryId, key, job.to);
+	const found = await inTurn(() => media.keyBefore(at, job.from)).catch(() => null);
+	return found === null
+		? null
+		: standing(db, job.entryId, found.key, media.clipEnd(job.to, found.length));
+}
+
+/**
+ * A computer's clip of a downloaded episode already kept to the picture's
+ * end: its row's `clip_out` is where the picture ended when MARK OUT ran past
+ * it, so `keepClip`'s own `standing` of the range asked can't find it.
+ * Compares the end the cut would write (`fileEnd`), from the same reading.
+ */
+async function keptToEnd(job: Job, db: Database.Database): Promise<number | null> {
+	const file = episodeFile(job.entryId);
+	if (!file) return null;
+	return standing(db, job.entryId, job.from, fileEnd(job, await pictureOf(job, file)));
 }
 
 async function runJob(job: Job): Promise<void> {
@@ -1412,12 +1544,15 @@ async function runJob(job: Job): Promise<void> {
 	try {
 		mkdirSync(area.clips, { recursive: true });
 		mkdirSync(area.stills, { recursive: true });
-		const before = runsFfmpeg(edition()) ? null : await keptFromKey(job, db);
+		const before = runsFfmpeg(edition()) ? await keptToEnd(job, db) : await keptFromKey(job, db);
 		if (before !== null) {
+			// The job says what the row does, as once a cut has written one (below).
+			const kept = db
+				.prepare(`SELECT clip_in, clip_out FROM highlights WHERE id = ?`)
+				.get(before) as { clip_in: number; clip_out: number };
 			job.highlightId = before;
-			job.from = (
-				db.prepare(`SELECT clip_in FROM highlights WHERE id = ?`).get(before) as { clip_in: number }
-			).clip_in;
+			job.from = kept.clip_in;
+			job.to = kept.clip_out;
 			job.step = 'made';
 			job.percent = 100;
 			return;
@@ -1547,6 +1682,7 @@ export function keepClip(ask: KeepClip, reveal: boolean, db: Database.Database =
 		height: ask.height ?? null,
 		fresh: ask.fresh ?? false,
 		picks: null,
+		picture: null,
 		child: null,
 		dropped: false
 	};

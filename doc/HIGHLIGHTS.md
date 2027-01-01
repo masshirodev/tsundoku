@@ -932,7 +932,21 @@ made is lost to a restart without a word: the owner marks it again.
   skips a segment it can't get and exits 0: its warning is read, and a file
   shorter than its segments add up to is a hole. A range ending past the last
   segment is the clip that exists, and `clip_out` says where it ended; a range
-  wholly past the stream makes nothing. The job keeps the MARK OUT asked until
+  wholly past the stream makes nothing. A downloaded episode's MARK OUT past
+  its end is cut at the **picture's** end, and `clip_out` says so: the
+  episode's video stream's length, read once per job by ffprobe
+  (`pictureLength`: the stream's duration, else its DURATION tag, else its
+  last packet's end, read from the file's last minute), never the file's own,
+  which a subtitle cue or a sound past the last frame stretches. A Matroska
+  file mediabunny wrote (a tab's kept episode) has a length and no tag, so
+  ffprobe reads only its last minute's packets (`-read_intervals`); one with
+  no length either (ffmpeg writing to a pipe) is read whole, once per job.
+  The file's subtitle tracks are cut to that
+  end too. A second KEEP of the same past-end range is the clip already kept:
+  before the cut the lane asks for a row ending where the cut would
+  (`keptToEnd`, the same reading), since `keepClip`'s own look compares the
+  range asked. A row kept before this, whose `clip_out` is the MARK OUT asked,
+  is still found by that look. The job keeps the MARK OUT asked until
   its row is written (`Made.end` carries where the stream ended), so a clip
   that fails after its fetch shows, and TRY AGAIN asks, the range asked.
 - **Why it wasn't made**: THE STREAM STOPPED ANSWERING AT m:ss, THE WORKSTATION
@@ -1017,10 +1031,17 @@ It cuts a kept episode from its file, and a streamed one from its stream.
   file's real start. The kept box over the track, the way back (`?t=`), the
   band's `CLIP KEPT · 0:07 · … · 0:12–0:20` and the length all agree with the
   file. A KEEP of the same range again is the clip already kept: the lane
-  finds the key frame first and asks for a row from it (`keptFromKey`). It
-  looks only when a kept clip ends at that MARK OUT and starts before MARK IN,
-  so a first KEEP looks for nothing; over a stream the look is a slice or a few
-  of the host's, asked of the first stream a cut would read. The episode's
+  finds the key frame first and asks for a row from it to where the cut would
+  end (`keptFromKey`: `keyBefore` answers the key frame and the episode's
+  length, and `clipEnd`, `cutClip`'s own rule, says the end, so a MARK OUT
+  past the episode's end finds the row whose `clip_out` is the episode's
+  length). It looks only when a kept clip starts before MARK IN and ends at
+  MARK OUT, or inside the range, where the episode's end would be: a first
+  KEEP looks for nothing, nor one beside a clip that ends before its MARK IN
+  (a second clip further on in the episode); over a stream the
+  look is a slice or a few of the host's, asked of the first stream a cut
+  would read (the episode's length may ask its last segment too). The clip
+  found, the job says what its row does, as a cut one does. The episode's
   streams are resolved once per job, for the look and the cut alike
   (`picksOf`): TRY AGAIN asks the source afresh once, since a source asked
   again too soon answers with fewer videos, and a first resolve that fails
@@ -1421,13 +1442,15 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   copy, a MARK OUT past the episode's end that fails after the cut (the job
   keeps the range asked, the next ask replaces it, the row's `clip_out` is the
   episode's end, a sidecar's cue past it is left out), the still where frames
-  are drawn, the same range twice, NO ROOM before
+  are drawn, the same range twice, the same past-end range twice (one row,
+  the job's end the row's), NO ROOM before
   a byte, the sweep keeping a row's sidecars, a delete taking them; a streamed
   episode cut from its stream (the stream's key frame, each ask a slice of the
   media route, the fetch step, read once on a first KEEP), its subtitle tracks
   cut from the key frame and one that won't come left out, the same range
   twice found by a key frame looked for over the stream, TRY AGAIN beside a
-  nearby kept clip resolving the stream once for the look and the cut, the
+  nearby kept clip resolving the stream once for the look and the cut, a KEEP
+  after a clip that ends before its MARK IN reading one first slice (no look), the
   next server after one that fails, THE STREAM STOPPED ANSWERING at MARK IN
   with none and past it where a weighed HLS lost its sixth segment mid-copy,
   the engine down before the copy (one server tried, `down`) and in the
@@ -1446,8 +1469,9 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   dispositions copied (one sound, and two with the second the default).
 - `tests/web-media.spec.ts`: the writer a tab's MKV goes through, and the
   clip's copy in Node: from the key frame at zero, its length, its room asked,
-  where the copy has got to handed on in the episode's seconds, nothing left
-  of a failure; and from a stream, an MP4 and an HLS each segment
+  where the copy has got to handed on in the episode's seconds, a MARK OUT
+  past the end cut at it with `keyBefore`'s length giving the same end by
+  `clipEnd`, to the bit, nothing left of a failure; and from a stream, an MP4 and an HLS each segment
   past a slice: the stream's key frame, every ask a slice at most, the MP4's
   first slice asked once, the HLS's segments after the range never asked, the
   room from the host's size, a master read at the variant nearest the
@@ -1483,7 +1507,17 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   POST, the place reaching the clip, and -1, 1.5, `'2'` and `true` taken as
   none; and a streamed episode with `FFMPEG`, then `FFPROBE`, naming a binary
   that does not start: why `stream`, stopped at the in point, no part and no
-  row, and the same range made once both are back.
+  row, and the same range made once both are back. A downloaded episode whose
+  last cue runs past its picture (the file 26 s, the picture 20 s), its MARK
+  OUT at 30: `clip_out` the picture's end, the clip's picture the row's range
+  within a frame, its cue stopped at the picture's end; and a second KEEP of
+  that range the clip already kept, one row. The same file written to a pipe
+  (no stream length, no DURATION tag): `clip_out` its last packet's end, read
+  once for the job. A tagless file of 144,000 video packets: an ordinary KEEP
+  made, one row, where a spread of the packets' ends threw. The 90 s file as
+  mediabunny writes it: `clip_out` its picture's end, from one packet ask over
+  its last minute; and where that ask reads nothing (an ffprobe that refuses
+  it), the whole picture read after it.
 - `tests/player.spec.ts`, `clipAudio`: the track heard over the one chosen,
   the choice and then the first track where none is heard, and a place only
   for a marked file's own list.

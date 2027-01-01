@@ -137,11 +137,25 @@ async function keyOf(input: Input, at: number): Promise<number> {
 	return key ? key.timestamp : 0;
 }
 
-/** Where a clip of [ep] from [at] would start: the key frame's second. */
-export async function keyBefore(ep: Episode, at: number): Promise<number> {
+/** The episode's length by mediabunny, 0 when it can't say. */
+const lengthOf = (input: Input) => input.computeDuration().catch(() => 0);
+
+/**
+ * Where a clip to [to] of an episode [length] long ends: an out point past the
+ * episode's end is its end, the clip holds no more. One rule for the cut and
+ * for the clip kept already that a second KEEP looks for (`keyBefore`).
+ */
+export const clipEnd = (to: number, length: number) => (length > 0 ? Math.min(to, length) : to);
+
+/**
+ * Where a clip of [ep] from [at] would start, the key frame's second, and how
+ * long the episode is, for where it would end (`clipEnd`): both read as
+ * `cutClip` reads them.
+ */
+export async function keyBefore(ep: Episode, at: number): Promise<{ key: number; length: number }> {
 	const { input } = await opened(ep);
 	try {
-		return await keyOf(input, at);
+		return { key: await keyOf(input, at), length: await lengthOf(input) };
 	} finally {
 		input.dispose();
 	}
@@ -161,9 +175,8 @@ export async function cutClip(job: CutJob): Promise<Cut> {
 	try {
 		const start = await keyOf(input, job.from);
 		const video = (await input.getPrimaryVideoTrack())!;
-		const length = await input.computeDuration().catch(() => 0);
-		// An out point past the episode's end is its end: the clip holds no more.
-		const end = length > 0 ? Math.min(job.to, length) : job.to;
+		const length = await lengthOf(input);
+		const end = clipEnd(job.to, length);
 		// The file's bytes in proportion to the clip's share of it: its likely size.
 		const likely =
 			size === null ? null : length > 0 ? Math.ceil((size * (end - start)) / length) : size;

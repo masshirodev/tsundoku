@@ -326,6 +326,15 @@ describe('a kept episode, in a tab', () => {
 		expect(rowCount()).toBe(1);
 	});
 
+	it('a second KEEP of the same past-end range is the clip already kept', async () => {
+		const first = await finished(ask(50, 75).id);
+		const again = await finished(ask(50, 75).id);
+		expect(again).toMatchObject({ step: 'made', highlightId: first.highlightId });
+		expect(rowCount()).toBe(1);
+		// The job found kept says what its row does, as the one that cut it.
+		expect(again.to).toBe(first.to);
+	});
+
 	it('a MARK OUT past the episode’s end that fails after the cut keeps the range asked, and the next ask replaces it', async () => {
 		const length = await lengthOf(episode);
 		// A sidecar of the case's own, with a cue past the episode's end: the clip's
@@ -503,6 +512,16 @@ describe('a streamed episode, in a tab', () => {
 		// Its key frame, looked for over the stream: a slice or a few, not the cut's.
 		expect(on.asked.length - read).toBeGreaterThan(0);
 		expect(on.asked.length - read).toBeLessThanOrEqual(read);
+	});
+
+	it('a KEEP after a kept clip that ends before its MARK IN looks for nothing: one first slice, the cut’s', async () => {
+		const first = await finished(ask(13.3, 21.7).id);
+		expect(first.step).toBe('made');
+		const read = heads();
+		const later = await finished(ask(30.5, 37).id);
+		expect(later.step).toBe('made');
+		expect(later.highlightId).not.toBe(first.highlightId);
+		expect(heads() - read).toBe(1);
 	});
 
 	it('TRY AGAIN beside a nearby kept clip resolves the stream once, for the look and the cut', async () => {

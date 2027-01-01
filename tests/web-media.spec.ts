@@ -34,6 +34,7 @@ import {
 	NoRoom as ClipNoRoom,
 	NotKeptYet as ClipNotKeptYet,
 	ROOM_TIMES as CLIP_ROOM_TIMES,
+	clipEnd,
 	cutClip,
 	keyBefore
 } from '../src/lib/server/media/clip';
@@ -396,7 +397,7 @@ describe('a clip cut from a kept episode', () => {
 			const got = await cutClip({ file, from: 13.3, to: 21.7, path, fits: yes });
 			// The key frame at or before 13.3: one each 2 s from 0.007.
 			expect(got.start).toBeCloseTo(12.007, 3);
-			expect(await keyBefore({ file }, 13.3)).toBe(got.start);
+			expect((await keyBefore({ file }, 13.3)).key).toBe(got.start);
 			expect(got.end).toBe(21.7);
 			const back = await readBack(path);
 			expect(back.tracks).toEqual(['video:vp9', 'audio:opus']);
@@ -442,6 +443,12 @@ describe('a clip cut from a kept episode', () => {
 		expect(got.start).toBeLessThan(0.01);
 		expect(got.end).toBeCloseTo(60, 0);
 		expect((await readBack(path)).seconds).toBeCloseTo(60 - got.start, 1);
+		// The end a second KEEP looks for is the cut's own, to the bit: one reading.
+		const found = await keyBefore({ file }, 0);
+		expect(found.key).toBe(got.start);
+		expect(clipEnd(600, found.length)).toBe(got.end);
+		expect(clipEnd(21.7, found.length)).toBe(21.7);
+		expect(clipEnd(21.7, 0)).toBe(21.7);
 		rmSync(path);
 	});
 
@@ -492,7 +499,7 @@ describe('a clip cut from a stream', () => {
 			// The stream's own key frame: a tab's keep moves the kept one to 12.007 (its sound's pre-skip).
 			expect(got.start).toBeCloseTo(12, 3);
 			expect(got.end).toBe(21.7);
-			expect(await keyBefore({ src, ask, height: 360 }, 13.3)).toBe(got.start);
+			expect((await keyBefore({ src, ask, height: 360 }, 13.3)).key).toBe(got.start);
 			const back = await readBack(path);
 			expect(back.tracks).toEqual(['video:vp9', 'audio:opus']);
 			expect(Math.abs(back.seconds - (21.7 - got.start))).toBeLessThan(0.1);
@@ -549,7 +556,7 @@ describe('a clip cut from a stream', () => {
 		rmSync(path);
 		// The key frame a TRY AGAIN looks for is the cut's own, read on the same variant.
 		asked.length = 0;
-		expect(await keyBefore({ src: '/m.m3u8', ask, height: 360 }, 13.3)).toBe(got.start);
+		expect((await keyBefore({ src: '/m.m3u8', ask, height: 360 }, 13.3)).key).toBe(got.start);
 		expect(under('/s/')).toBeGreaterThan(0);
 		expect(under('/h/')).toBe(0);
 		// An episode kept is the best the host has.
