@@ -98,6 +98,14 @@ function unreachable(e: unknown, timeoutMs: number): EngineError {
 	return new EngineError(`The engine is not answering (${(e as Error).message})`, 'down');
 }
 
+/** A refused or reset connection made outside `post` (a page's own fetch): the same mark `unreachable` sets. */
+export function markEngineDown(): void {
+	if (downSince === null) {
+		downSince = Date.now();
+		downMarks++;
+	}
+}
+
 async function post(body: Record<string, unknown>, timeoutMs: number): Promise<Response> {
 	try {
 		const res = await fetch(`${engineUrl()}/dalvik`, {
