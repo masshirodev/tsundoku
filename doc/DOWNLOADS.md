@@ -588,8 +588,10 @@ next try's page list, `DOWN_WAIT_MS` (30 s) after the wait, or, with the queue
 paused or empty, the next call BROWSE or REFRESH makes: the lifetime a refused
 call's mark already had.
 
-The mark's time is set only once per outage (`downSince ??=`): an engine
-refused again while a mark stands keeps the first mark's time and count. For a
+The mark's time is set only once per outage (`unreachable` and
+`markEngineDown`, `engine/client.ts`: only where none stands,
+`if (downSince === null)`): an engine refused again while a mark stands keeps
+the first mark's time and count. For a
 page that hides nothing. Since no mark stands when the first page is asked, a
 page asked while a mark stands belongs to the try that set it, whose count
 has already moved, and the rule cannot tell one outage from two in the same
@@ -601,7 +603,8 @@ though the engine answered between, because the count cannot tell when an
 outage ended; the next try, `DOWN_WAIT_MS` (30 s) later, takes a reading of
 its own, so a source that keeps hanging behind an engine that answers still
 spends its tries and ends FAILED. The cases are `tests/worker-shell.spec.ts`'
-(a page asked alone, which reads the count at its own ask) and
+(a page asked for directly, through `fetchPage`, either with a try's reading,
+as a second attempt asks, or with the count read at its own ask) and
 `tests/downloads-editions-db.spec.ts`' (the chapter's try through `runOnce`,
 on a shorter limit only tests set, `pageWaitMs`).
 
