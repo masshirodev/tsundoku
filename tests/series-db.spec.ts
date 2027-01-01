@@ -10,6 +10,7 @@ const series = await import('$lib/server/series');
 const { sampleEpub } = await import('$lib/server/pages/sample-epub');
 const { kindFacts } = await import('$lib/library/kinds');
 const { Zip } = await import('$lib/epub/unzip');
+const { libraryWhere } = await import('$lib/server/visibility');
 
 beforeAll(() => {
 	seedSample(getDb(), Date.UTC(2026, 8, 22));
@@ -319,6 +320,44 @@ describe('tags', () => {
 		const sugg = series.suggestTags(id, { namespace: 'genre', value: 'is' }, false);
 		expect(sugg[0]).toMatchObject({ namespace: 'genre', value: 'isekai', onThis: true });
 		expect(sugg[0].count).toBeGreaterThan(1);
+	});
+
+	it('suggests an accented capital for its lower case, and the limit counts only what the fold kept', () => {
+		// Series picked by SQL, never by title: in the library, visible with reveal off.
+		const ids = (
+			getDb()
+				.prepare(
+					`SELECT s.id FROM series s JOIN roots r ON r.id = s.root_id
+					WHERE ${libraryWhere(false)} ORDER BY s.id LIMIT 5`
+				)
+				.all() as { id: number }[]
+		).map((r) => r.id);
+		expect(ids).toHaveLength(5);
+		const [asking, ...carriers] = ids;
+		const namespace = 'almanac';
+		// `été` narrows to `_t_%` in SQL, which lets the decoys through; they are
+		// on more series, so SQL sorts them first, and only the fold drops them.
+		// ATÉTÉ holds `été` after its start: a prefix, not a substring, is the rule.
+		const given: [string, number][] = [
+			['ETE', 4],
+			['ATA', 4],
+			['ATÉTÉ', 4],
+			['ÉTÉ', 3],
+			['Étés', 2],
+			['été', 1]
+		];
+		try {
+			for (const [value, n] of given)
+				for (const id of carriers.slice(0, n)) series.addTag(id, { namespace, value });
+			const sugg = series.suggestTags(asking, { namespace, value: 'été' }, false, 2);
+			expect(sugg.map((s) => [s.value, s.count])).toEqual([
+				['ÉTÉ', 3],
+				['Étés', 2]
+			]);
+		} finally {
+			for (const [value, n] of given)
+				for (const id of carriers.slice(0, n)) series.removeTag(id, { namespace, value });
+		}
 	});
 
 	it('does not count hidden series in suggestions while reveal is off', () => {

@@ -361,6 +361,12 @@ links, MOVE and TAKE OUT) and in [`WORKS.md`](WORKS.md)'s flow.
   down with the disabled suggestion first.
 - **Suggestion counts only include visible series**, so the tag field can't be
   used to learn how many hidden series carry a tag.
+- **Suggestions fold case as the library search does** (`searchFold` and the
+  prefix form of `widePattern`; [`I18N.md`](I18N.md), "The library's search
+  folds case alone"), so `ÉTÉ` is offered for `été`, where SQLite's `LIKE`
+  folds ASCII alone. The limit counts what the fold kept, so tags the wide
+  pattern let through and the fold dropped never crowd out a match.
+  `tests/series-db.spec.ts` holds both.
 
 ## FAV and the rating
 
