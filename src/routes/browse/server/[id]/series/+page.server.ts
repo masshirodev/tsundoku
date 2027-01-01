@@ -1,6 +1,7 @@
 import { error, fail, isRedirect, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isRevealed } from '$lib/server/prefs';
+import { edition, hasDisk } from '$lib/server/edition';
 import { getDb } from '$lib/server/db';
 import { seenEntryOr404 } from '$lib/server/seen';
 import { visibleEntry } from '$lib/server/visibility';
@@ -29,7 +30,9 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 	const head = {
 		server: { id: s.id, name: s.name, where: typeof a === 'string' ? '' : hostPort(a) },
 		added: url.searchParams.get('added') === '1',
-		now: Date.now()
+		now: Date.now(),
+		// Whose room a book's TOO BIG names: the disk's on a computer, else the browser's share.
+		disk: hasDisk(edition())
 	};
 	try {
 		return {

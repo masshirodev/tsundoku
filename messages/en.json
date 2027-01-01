@@ -2072,6 +2072,8 @@
 	"opds_too_big_h": "Too big for this browser’s share · {size}",
 	"opds_too_big_free": "ABOUT {free} OF THE SHARE IS FREE · NOTHING KEPT HALF-WAY",
 	"opds_too_big_row": "TOO BIG FOR THIS BROWSER’S SHARE",
+	"opds_too_big_disk_h": "Too big for the room left on the disk · {size}",
+	"opds_too_big_disk_free": "ABOUT {free} LEFT ON THE DISK · NOTHING KEPT HALF-WAY",
 	"opds_nothing_half": "NOTHING KEPT HALF-WAY",
 	"opds_see_kept": "SEE WHAT’S KEPT →",
 	"opds_downloaded_first": "DOWNLOADED FIRST, THEN READ",

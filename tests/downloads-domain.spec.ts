@@ -38,6 +38,9 @@ import {
 	roomWords,
 	rowAction,
 	sourcesToSearch,
+	tooBigFree,
+	tooBigHeading,
+	tooBigRow,
 	type KeptBook,
 	type QueueItem,
 	type QueueSeries
@@ -555,6 +558,66 @@ describe('a server’s books kept offline', () => {
 			'GRANDE DEMAIS PARA O ESPAÇO LIVRE NO DISCO'
 		]);
 		expect(said(false)[4]).toBe('GRANDE DEMAIS PARA A COTA DESTE NAVEGADOR');
+	});
+
+	it('says TOO BIG in one place for every screen: the disk’s room on a computer, the browser’s share elsewhere, in both languages', () => {
+		// A server's row and /downloads' (long, and a phone's short), the book's
+		// own page (its heading, with the file's size, and how much is free):
+		// each edition's words, whoever draws them.
+		// The heading's size comes written, as the page's load writes it.
+		const screens = (disk: boolean, size = '1.2 GB') => ({
+			row: tooBigRow(disk),
+			short: tooBigRow(disk, true),
+			heading: tooBigHeading(disk, size),
+			free: tooBigFree(disk, 340_000_000),
+			unknown: tooBigFree(disk, null)
+		});
+		// A computer: the disk.
+		expect(screens(true)).toEqual({
+			row: 'TOO BIG FOR THE ROOM LEFT ON THE DISK',
+			short: 'TOO BIG',
+			heading: 'Too big for the room left on the disk · 1.2 GB',
+			free: 'ABOUT 340 MB LEFT ON THE DISK · NOTHING KEPT HALF-WAY',
+			unknown: 'NOTHING KEPT HALF-WAY'
+		});
+		// A tab and THIS PHONE: the browser's share, as before.
+		expect(screens(false)).toEqual({
+			row: 'TOO BIG FOR THIS BROWSER’S SHARE',
+			short: 'TOO BIG',
+			heading: 'Too big for this browser’s share · 1.2 GB',
+			free: 'ABOUT 340 MB OF THE SHARE IS FREE · NOTHING KEPT HALF-WAY',
+			unknown: 'NOTHING KEPT HALF-WAY'
+		});
+		// The free line's size is a size as the rows write one, 0 B included.
+		expect(tooBigFree(true, 1_250_000_000)).toBe(
+			'ABOUT 1.3 GB LEFT ON THE DISK · NOTHING KEPT HALF-WAY'
+		);
+		expect(tooBigFree(false, 0)).toBe('ABOUT 0 B OF THE SHARE IS FREE · NOTHING KEPT HALF-WAY');
+		// /downloads' row is the same words.
+		const big: KeptBook = book(5, { state: 'too-big', tries: 1 });
+		for (const disk of [true, false])
+			for (const short of [true, false])
+				expect(keptStatus(big, disk, short)).toBe(tooBigRow(disk, short));
+
+		overwriteGetLocale(() => 'pt-BR');
+		expect(screens(true, '1,2 GB')).toEqual({
+			row: 'GRANDE DEMAIS PARA O ESPAÇO LIVRE NO DISCO',
+			short: 'GRANDE DEMAIS',
+			heading: 'Grande demais para o espaço livre no disco · 1,2 GB',
+			free: 'CERCA DE 340 MB LIVRES NO DISCO · NADA GUARDADO PELA METADE',
+			unknown: 'NADA GUARDADO PELA METADE'
+		});
+		expect(screens(false, '1,2 GB')).toEqual({
+			row: 'GRANDE DEMAIS PARA A COTA DESTE NAVEGADOR',
+			short: 'GRANDE DEMAIS',
+			heading: 'Grande demais para a cota deste navegador · 1,2 GB',
+			free: 'CERCA DE 340 MB DA COTA ESTÁ LIVRE · NADA GUARDADO PELA METADE',
+			unknown: 'NADA GUARDADO PELA METADE'
+		});
+		// A Portuguese size takes a comma.
+		expect(tooBigFree(true, 1_250_000_000)).toBe(
+			'CERCA DE 1,3 GB LIVRES NO DISCO · NADA GUARDADO PELA METADE'
+		);
 	});
 });
 

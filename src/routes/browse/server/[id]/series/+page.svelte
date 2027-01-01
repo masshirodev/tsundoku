@@ -7,6 +7,7 @@
 	import Cover from '$lib/components/content/Cover.svelte';
 	import { sizeName, formatName } from '$lib/opds/formats';
 	import { num, upper } from '$lib/i18n/format';
+	import { tooBigRow } from '$lib/library/downloads';
 	import { m } from '$lib/paraglide/messages';
 	import ServerTop from '../../ServerTop.svelte';
 	import type { BookRow } from '$lib/server/opds/views';
@@ -139,7 +140,7 @@
 									: sizeName(b.keep.got)}</span
 							>
 						{:else if b.keep?.state === 'too-big'}
-							<span class="l wrong">{m.opds_too_big_row()}</span>
+							<span class="l wrong">{tooBigRow(data.disk)}</span>
 						{:else}
 							<span class="l">{line(b)}</span>
 						{/if}

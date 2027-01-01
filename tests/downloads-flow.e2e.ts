@@ -1146,6 +1146,146 @@ test('a server’s book kept offline is listed with nothing else queued, and NOT
 });
 
 /**
+ * A server's book too big for the room downloads may use (doc/OPDS.md, "Kept
+ * offline"): this world is a computer's, so every screen names the disk. Its
+ * row on /downloads says so in full from 600 px up and TOO BIG alone below,
+ * measured on one line with the title whole, and the book's own page says the
+ * disk in its heading and its free line. The tab's words are the domain case's.
+ */
+test('a server’s book too big names the disk on /downloads, TOO BIG alone on a phone, and on its own page', async ({
+	page
+}) => {
+	const db = new Database(dbPath);
+	const before = db.prepare(`SELECT * FROM download_queue ORDER BY position`).all() as Record<
+		string,
+		unknown
+	>[];
+	const root = (db.prepare(`SELECT id FROM roots WHERE name = 'Library'`).get() as { id: number })
+		.id;
+	const shelf = Number(
+		db
+			.prepare(
+				`INSERT INTO series (root_id, title, kind, source, hue, added_at, indexed_at, origin_key, in_library)
+				VALUES (?, 'Cinder Atlas', 'manga', 'opds', 20, 0, 0, 'opds:http://127.0.0.1:9/opds#cinder', 1)`
+			)
+			.run(root).lastInsertRowid
+	);
+	const book = (n: number) =>
+		Number(
+			db
+				.prepare(
+					`INSERT INTO entries (series_id, position, label, title, added_at, file, bytes, page_count, available, source_url)
+					VALUES (?, ?, ?, ?, 0, '', 0, 0, 0, ?)`
+				)
+				.run(shelf, n, `Vol. ${n}`, `Cinder Atlas Vol. ${n}`, `/opds/book/${n}`).lastInsertRowid
+		);
+	const [big, next] = [book(1), book(2)];
+	// One file of a known size, as the feed said it: the page's heading names it.
+	db.prepare(`INSERT INTO opds_books (entry_id, files, seen_at) VALUES (?, ?, 0)`).run(
+		big,
+		JSON.stringify([
+			{ href: '/opds/book/1.cbz', type: 'application/zip', format: 'cbz', size: 1_200_000_000 }
+		])
+	);
+	try {
+		db.transaction(() => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			// What the keep lane leaves of a book bigger than the room: failed for good.
+			db.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at)
+				VALUES (?, ?, 1, 'failed', 1, 'too-big', '', 0)`
+			).run(big, shelf);
+			// And the next one waiting, its try far off, so the lane never takes it.
+			db.prepare(
+				`INSERT INTO download_queue (entry_id, series_id, position, state, tries, failure, error, queued_at, next_at)
+				VALUES (?, ?, 2, 'queued', 0, '', '', 0, ?)`
+			).run(next, shelf, Date.now() + 3_600_000);
+		})();
+		const measured: Record<string, unknown>[] = [];
+		const disk = {
+			en: 'TOO BIG FOR THE ROOM LEFT ON THE DISK',
+			'pt-BR': 'GRANDE DEMAIS PARA O ESPAÇO LIVRE NO DISCO'
+		};
+		const short = { en: 'TOO BIG', 'pt-BR': 'GRANDE DEMAIS' };
+		for (const lang of ['en', 'pt-BR'] as const)
+			for (const width of [800, 600, 412, 360]) {
+				const [words, gone] = width >= 600 ? [disk[lang], short[lang]] : [short[lang], disk[lang]];
+				await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: world.base }]);
+				await page.setViewportSize({ width, height: 900 });
+				await page.goto(`/downloads?open=${shelf}`);
+				const group = page.locator('.groups.kept > .group').filter({ hasText: 'Cinder Atlas' });
+				await expect(group.locator('.g-ch')).toHaveCount(2);
+				const row = group.locator('.g-ch').filter({ hasText: 'Cinder Atlas Vol. 1' });
+				await expect(
+					row.locator('.c-s').getByText(words, { exact: true }),
+					`${lang} ${width}`
+				).toBeVisible();
+				await expect(
+					row.locator('.c-s').getByText(gone, { exact: true }),
+					`${lang} ${width}`
+				).toBeHidden();
+				const at = await row.evaluate((r) => {
+					const box = (e: Element) => {
+						const b = e.getBoundingClientRect();
+						return { left: b.left, right: b.right, width: b.width };
+					};
+					const t = r.querySelector('.c-t') as HTMLElement;
+					return {
+						row: box(r),
+						title: box(t),
+						status: box(r.querySelector('.c-s')!),
+						cut: t.scrollWidth > t.clientWidth,
+						height: r.getBoundingClientRect().height
+					};
+				});
+				measured.push({ width, lang, ...at });
+				// On one line, inside the row, and the title whole beside it.
+				expect(at.height, `${lang} ${width}`).toBe(44);
+				expect(at.status.right, `${lang} ${width}`).toBeLessThanOrEqual(at.row.right + 0.5);
+				expect(at.cut, `${lang} ${width}`).toBe(false);
+			}
+		console.log(`measured: ${JSON.stringify(measured)}`);
+
+		// The book's own page: the disk in its heading, with the file's size, and in
+		// how much is left, a number the real disk gives.
+		await page.setViewportSize({ width: 768, height: 1024 });
+		for (const [lang, heading, free, kept] of [
+			[
+				'en',
+				'Too big for the room left on the disk · 1.2 GB',
+				/^ABOUT \d+([.,]\d)? [KMGT]?B LEFT ON THE DISK · NOTHING KEPT HALF-WAY$/,
+				'SEE WHAT’S KEPT →'
+			],
+			[
+				'pt-BR',
+				'Grande demais para o espaço livre no disco · 1,2 GB',
+				/^CERCA DE \d+(,\d)? [KMGT]?B LIVRES NO DISCO · NADA GUARDADO PELA METADE$/,
+				'VER O QUE ESTÁ GUARDADO →'
+			]
+		] as const) {
+			await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: world.base }]);
+			await page.goto(`/read/${big}/download`);
+			await expect(page.locator('main h1'), lang).toHaveText(heading);
+			await expect(page.locator('main .mono'), lang).toHaveText(free);
+			await expect(page.getByRole('link', { name: kept })).toBeVisible();
+		}
+	} finally {
+		await page.context().addCookies([{ name: 'tsundoku_lang', value: 'en', url: world.base }]);
+		db.transaction(() => {
+			db.prepare(`DELETE FROM download_queue`).run();
+			for (const row of before) {
+				const cols = Object.keys(row);
+				db.prepare(
+					`INSERT INTO download_queue (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`
+				).run(...cols.map((c) => row[c]));
+			}
+			db.prepare(`DELETE FROM series WHERE id = ?`).run(shelf);
+		})();
+		db.close();
+	}
+});
+
+/**
  * The series screen says what a queued row waits for, as the queue screen
  * does (doc/DOWNLOADS.md, "The series screen"): a chapter's and an episode's
  * row its lane marked for room, one with a size and one without, beside a
