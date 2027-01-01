@@ -23,6 +23,7 @@ on:
       - 'src/lib/server/update-manifest.ts'
       - 'ops/release/README.txt'
       - 'ops/release/versions.json'
+      - 'ops/release/pins.ts'
       - 'package.json'
       - 'yarn.lock'
       - '.github/workflows/site.yml'

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, pbkdf2 } from 'node:crypto';
 import { once } from 'node:events';
 import {
 	chmodSync,
@@ -9,18 +9,20 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	writeFileSync
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	COMPONENTS,
 	PLATFORMS,
 	checkPins,
 	fetchPinned,
+	ownFileName,
 	readPins,
 	type ComponentName,
 	type Pin,
@@ -58,6 +60,9 @@ const asked = () => Object.fromEntries(requests);
 let site: Server;
 let origin = '';
 
+/** What the 'held' route waits on before the rest of its body. */
+let held = Promise.resolve();
+
 /** A port nothing listens on: taken from the OS, then let go. */
 let refusedPort = 0;
 
@@ -81,6 +86,28 @@ beforeAll(async () => {
 			return res.end();
 		}
 		if (route === 'blob') return res.end(bytesFor(searchParams.get('for') ?? ''));
+		// A host that took the request and never answers.
+		if (route === 'silent') return;
+		// One that sends its headers and part of the body, then nothing, never closing.
+		if (route === 'stall') {
+			const bytes = bytesFor(decodeURIComponent(name));
+			res.writeHead(200, { 'content-length': String(bytes.length) });
+			return res.write(bytes.subarray(0, bytes.length / 2));
+		}
+		// Headers, a few bytes and the close in one write: the body has failed by the
+		// time its first read is asked.
+		if (route === 'torn') {
+			req.socket.end('HTTP/1.1 200 OK\r\ncontent-length: 4096\r\nconnection: close\r\n\r\nabc');
+			return;
+		}
+		// The first half at once, the second once the case lets it go.
+		if (route === 'held') {
+			const bytes = bytesFor(decodeURIComponent(name));
+			res.writeHead(200, { 'content-length': String(bytes.length) });
+			res.write(bytes.subarray(0, bytes.length / 2));
+			void held.then(() => res.end(bytes.subarray(bytes.length / 2)));
+			return;
+		}
 		if (route === 'cut') {
 			const bytes = bytesFor(decodeURIComponent(name));
 			res.writeHead(200, { 'content-length': String(bytes.length * 4) });
@@ -92,11 +119,6 @@ beforeAll(async () => {
 	});
 	await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
 	origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
-
-	const taken = createServer();
-	await new Promise<void>((ok) => taken.listen(0, '127.0.0.1', ok));
-	refusedPort = (taken.address() as AddressInfo).port;
-	await new Promise<void>((ok) => taken.close(() => ok()));
 
 	// A 502, never a socket closed without an answer: undici sends the CONNECT
 	// again and again to one of those, and the fetch never settles.
@@ -111,6 +133,13 @@ beforeAll(async () => {
 	});
 	await new Promise<void>((ok) => fence.listen(0, '127.0.0.1', ok));
 	fenceUrl = `http://127.0.0.1:${(fence.address() as AddressInfo).port}`;
+
+	// Only once every server of this file listens: a port a listening server holds
+	// is never handed out again, so no later listen(0) here can be given this one.
+	const taken = createServer();
+	await new Promise<void>((ok) => taken.listen(0, '127.0.0.1', ok));
+	refusedPort = (taken.address() as AddressInfo).port;
+	await new Promise<void>((ok) => taken.close(() => ok()));
 
 	// The build's first steps, standing in: each says it was called and fails, so
 	// a check that reached any of them leaves its name in the log and stops there.
@@ -139,7 +168,17 @@ beforeEach(() => {
 
 // ---- pins ---------------------------------------------------------------------------------
 
-type Route = 'files' | 'missing' | 'wrong' | 'moved' | 'cut' | 'refused';
+type Route =
+	| 'files'
+	| 'missing'
+	| 'wrong'
+	| 'moved'
+	| 'cut'
+	| 'refused'
+	| 'silent'
+	| 'stall'
+	| 'held'
+	| 'torn';
 
 /** A pin whose sum is `name`'s good bytes, served the way `route` serves. */
 const pin = (route: Route, name: string): Pin => ({
@@ -272,15 +311,33 @@ describe('a pinned download (fetchPinned)', () => {
 		expect(asked()).toEqual({ '/files/kept.zip': 1 });
 	});
 
-	it('still checks a file already in the folder, and deletes it when its sum is wrong', async () => {
+	it('downloads the pinned file over a stale one of the same name, and says so', async () => {
 		const dir = scratch();
 		const p = pin('files', 'stale.zip');
-		writeFileSync(join(dir, 'stale.zip'), bytesFor('something else'));
-		await expect(fetchPinned(p, dir, { say: () => {} })).rejects.toThrow(
-			sumOf(bytesFor('something else'))
+		writeFileSync(join(dir, 'stale.zip'), bytesFor('an older release'));
+		const said: string[] = [];
+		expect(await fetchPinned(p, dir, { say: (l) => said.push(l) })).toBe(join(dir, 'stale.zip'));
+		expect(sumOf(readFileSync(join(dir, 'stale.zip')))).toBe(p.sha256);
+		expect(readdirSync(dir)).toEqual(['stale.zip']);
+		expect(asked()).toEqual({ '/files/stale.zip': 1 });
+		expect(said).toEqual([
+			`  stale.zip is not the pinned file (SHA-256 ${sumOf(bytesFor('an older release'))}): downloading it again`
+		]);
+	});
+
+	it('fails once, naming both sums, when the download over a stale file is not the pinned one either', async () => {
+		const dir = scratch();
+		const p = pin('wrong', 'stale.zip');
+		writeFileSync(join(dir, 'stale.zip'), bytesFor('an older release'));
+		const failed = await fetchPinned(p, dir, { say: () => {} }).then(
+			() => null,
+			(e: Error) => e.message
+		);
+		expect(failed).toBe(
+			`${p.url}: SHA-256 ${sumOf(bytesFor('wrong:stale.zip'))}, pinned ${p.sha256}`
 		);
 		expect(readdirSync(dir)).toEqual([]);
-		expect(asked()).toEqual({});
+		expect(asked()).toEqual({ '/wrong/stale.zip': 1 });
 	});
 
 	it.each([
@@ -302,7 +359,7 @@ describe('a pinned download (fetchPinned)', () => {
 		}
 	);
 
-	it('refuses bytes whose sum is not the pin’s, naming both sums, and deletes the file', async () => {
+	it('refuses bytes whose sum is not the pin’s, naming both sums, and keeps no file', async () => {
 		const dir = scratch();
 		const p = pin('wrong', 'swapped.zip');
 		const failed = await fetchPinned(p, dir, { say: () => {} }).then(
@@ -314,6 +371,84 @@ describe('a pinned download (fetchPinned)', () => {
 		expect(failed).toContain(sumOf(bytesFor('wrong:swapped.zip')));
 		expect(readdirSync(dir)).toEqual([]);
 		expect(asked()).toEqual({ '/wrong/swapped.zip': 1 });
+	});
+
+	it.each([
+		['a host that never answers', 'silent'],
+		['a body that stops and never ends', 'stall']
+	] as const)(
+		'gives up on %s at the pin’s deadline, naming its URL, and leaves no file and no .part',
+		async (_, route) => {
+			const dir = scratch();
+			const p = pin(route, 'stalled.tar.xz');
+			const started = performance.now();
+			const failed = await fetchPinned(p, dir, { say: () => {}, deadlineMs: 300 }).then(
+				() => null,
+				(e: Error) => e.message
+			);
+			expect(performance.now() - started).toBeLessThan(3_000);
+			expect(failed).toBe(`${p.url}: no whole file within 300 ms (each pin's deadline)`);
+			expect(readdirSync(dir)).toEqual([]);
+			expect(asked()).toEqual({ [`/${route}/stalled.tar.xz`]: 1 });
+		}
+	);
+
+	it('lets a write the disk refuses go up as the disk’s own error, never as a cut', async () => {
+		const dir = scratch();
+		chmodSync(dir, 0o555);
+		try {
+			const p = pin('files', 'unwritable.zip');
+			const failed = await fetchPinned(p, dir, { say: () => {} }).then(
+				() => null,
+				(e: NodeJS.ErrnoException) => e
+			);
+			expect(failed?.code).toBe('EACCES');
+			expect(failed?.message).not.toContain('cut short');
+		} finally {
+			chmodSync(dir, 0o755);
+		}
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it('removes a part whose file is made only after the body failed', async () => {
+		const dir = scratch();
+		const p = pin('torn', 'torn.tar.xz');
+		// Every thread of libuv's pool busy a moment, so the part's open waits behind
+		// them and its file appears after the failure, not before it.
+		const threads = Number(process.env.UV_THREADPOOL_SIZE) || 4;
+		const busy = Array.from(
+			{ length: threads * 2 },
+			() => new Promise((ok) => pbkdf2('x', 'y', 300_000, 32, 'sha256', ok))
+		);
+		const failed = await fetchPinned(p, dir, { say: () => {} }).then(
+			() => null,
+			(e: Error) => e.message
+		);
+		await Promise.all(busy);
+		expect(failed).toContain(`${p.url}: cut short`);
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it('writes the body to its .part as it comes, not once it is whole', async () => {
+		const dir = scratch();
+		const p = pin('held', 'streamed.tar.xz');
+		const half = bytesFor('streamed.tar.xz').length / 2;
+		let letGo = () => {};
+		held = new Promise<void>((ok) => (letGo = ok));
+		try {
+			const got = fetchPinned(p, dir, { say: () => {} });
+			await vi.waitFor(
+				() => expect(statSync(join(dir, 'streamed.tar.xz.part')).size).toBeGreaterThanOrEqual(half),
+				{ timeout: 3_000, interval: 10 }
+			);
+			expect(readdirSync(dir)).toEqual(['streamed.tar.xz.part']);
+			letGo();
+			expect(await got).toBe(join(dir, 'streamed.tar.xz'));
+		} finally {
+			letGo();
+		}
+		expect(readdirSync(dir)).toEqual(['streamed.tar.xz']);
+		expect(sumOf(readFileSync(join(dir, 'streamed.tar.xz')))).toBe(p.sha256);
 	});
 });
 
@@ -341,6 +476,45 @@ describe('a pins file (readPins)', () => {
 		expect(() => readPins(writePins({ ...pins, ffmpeg: winOnly }))).toThrow(
 			/: ffmpeg linux-x64 has no url/
 		);
+	});
+
+	it('refuses a component with no version, which publishing and the site read', () => {
+		const pins = pinsOf();
+		const unversioned: Partial<(typeof pins)['flaresolverr']> = { ...pins.flaresolverr };
+		delete unversioned.version;
+		expect(() => readPins(writePins({ ...pins, flaresolverr: unversioned }))).toThrow(
+			/: flaresolverr has no version$/
+		);
+	});
+
+	// The URL's last segment is decoded after it is taken, so an encoded slash
+	// climbs out of the folder the file is joined onto.
+	it.each([
+		['an encoded slash', '..%2Fcache%2Fx.zip', '"../cache/x.zip", which is not a file name'],
+		['an encoded backslash', 'a%5Cb.zip', '"a\\\\b.zip", which is not a file name'],
+		['an encoded ..', '%2E%2E', '"", which is not a file name'],
+		['nothing after the host', '', '"", which is not a file name'],
+		['a folder', 'nested/', 'ends in a folder, "/files/nested/", not a file'],
+		['an escape that does not decode', 'x%E0%A4%A.zip', 'does not read: URI malformed']
+	])('refuses a pin whose URL gives no file name of its own: %s', (_, tail, why) => {
+		const pins = pinsOf();
+		pins.flaresolverr['win-x64'].url = tail === '' ? `${origin}/` : `${origin}/files/${tail}`;
+		const thrown = (() => {
+			try {
+				readPins(writePins(pins));
+			} catch (e) {
+				return (e as Error).message;
+			}
+		})();
+		expect(thrown).toContain('flaresolverr win-x64');
+		expect(thrown).toContain(why);
+	});
+
+	it('takes a kept name as a file of its own only inside its folder', () => {
+		for (const name of ['', '.', '..', '../cache/x.zip', 'a\\b.zip', 'a/b.zip'])
+			expect(ownFileName(name), JSON.stringify(name)).toBe(false);
+		for (const name of ['flaresolverr_windows_x64.zip', 'node-v24.16.0-linux-x64.tar.xz', '..zip'])
+			expect(ownFileName(name), name).toBe(true);
 	});
 
 	it('refuses two pins that would download to one file name', () => {
@@ -385,6 +559,19 @@ describe('every pin, checked (checkPins)', () => {
 		expect(failed[1].failure).toContain(sumOf(bytesFor('wrong:jre-linux-x64.tar.gz')));
 		// The pins after them were still fetched.
 		expect(asked()['/files/ffmpeg-linux-x64.tar.gz']).toBe(1);
+	});
+
+	it('gives up on a stalled pin at the deadline it is given, and still checks the rest', async () => {
+		const started = performance.now();
+		const results = await checkPins(pinsOf({ 'jre win-x64': 'stall' }), scratch(), undefined, {
+			deadlineMs: 300
+		});
+		expect(performance.now() - started).toBeLessThan(3_000);
+		expect(results.map((r) => `${r.component} ${r.platform}`)).toEqual(ORDER);
+		const failed = results.filter((r) => r.failure);
+		expect(failed.map((r) => `${r.component} ${r.platform}`)).toEqual(['jre win-x64']);
+		expect(failed[0].failure).toBe("no whole file within 300 ms (each pin's deadline)");
+		expect(Object.values(asked())).toEqual(Array(8).fill(1));
 	});
 
 	it('fetches a file again from its host though the folder it is given already holds it', async () => {
@@ -464,6 +651,8 @@ describe('yarn run release --fetch-only', () => {
 		expect(fenced).toEqual([]);
 	}, 30_000);
 
+	// Each refusal is asserted by its own sentence: the usage line printed under
+	// every one of them names both --fetch-only and --pins.
 	it.each([
 		['a version', ['2026.01.01']],
 		['--ref', ['--ref', 'HEAD']],
@@ -473,9 +662,13 @@ describe('yarn run release --fetch-only', () => {
 		async (_, extra) => {
 			const ran = await release('--fetch-only', '--pins', writePins(pinsOf()), ...extra);
 			expect(ran.code, ran.all).toBe(2);
-			expect(ran.all).toContain('--fetch-only');
+			expect(ran.all).toContain('it takes no version, --ref or --platform');
 			expect(standIns()).toBe('');
 			expect(asked()).toEqual({});
+			// A guard that cannot fail here: every pin is loopback, which NO_PROXY keeps
+			// off the fence. It would catch a refusal that came after a fetch of the
+			// committed pins.
+			expect(fenced).toEqual([]);
 		},
 		30_000
 	);
@@ -483,16 +676,85 @@ describe('yarn run release --fetch-only', () => {
 	it('refuses --pins with no file', async () => {
 		const ran = await release('--fetch-only', '--pins');
 		expect(ran.code, ran.all).toBe(2);
+		expect(ran.all).toContain('--pins needs a file.');
 		expect(asked()).toEqual({});
 		expect(fenced).toEqual([]);
+		// A guard that cannot fail here: --fetch-only never reaches go, git or yarn. It
+		// would catch a fetch-only path that started the build's first steps.
+		expect(standIns()).toBe('');
 	}, 30_000);
 
 	it('refuses --pins in a build before anything of the build starts', async () => {
 		const ran = await release('2026.01.01', '--pins', writePins(pinsOf()));
 		expect(ran.code, ran.all).toBe(2);
-		expect(ran.all).toContain('--pins');
+		expect(ran.all).toContain('--pins is read only with --fetch-only');
 		expect(standIns()).toBe('');
 		expect(leftUnder(releaseDir)).toEqual([]);
+		// A guard that cannot fail here: a build fetches nothing before its platform
+		// loop, and go stops it first. It would catch a refusal that came after a
+		// fetch of the committed pins.
+		expect(fenced).toEqual([]);
+	}, 30_000);
+
+	it.each([
+		[
+			'a pins file that is not JSON',
+			() => {
+				const file = join(world, 'torn.json');
+				writeFileSync(file, '{ "node": ');
+				return file;
+			},
+			/^The check could not run: .*JSON/
+		],
+		[
+			'a pins file with no jre',
+			() => {
+				const noJre: Partial<ReturnType<typeof pinsOf>> = pinsOf();
+				delete noJre.jre;
+				return writePins(noJre);
+			},
+			/^The check could not run: .*: no jre$/
+		]
+	])(
+		'exits 1 on %s: the check could not run, and nothing was fetched or kept',
+		async (_, write, line) => {
+			const ran = await release('--fetch-only', '--pins', write());
+			expect(ran.code, ran.all).toBe(1);
+			expect(
+				ran.lines.filter((l) => line.test(l)),
+				ran.all
+			).toHaveLength(1);
+			expect(ran.all).not.toMatch(/pinned archives:/);
+			expect(leftUnder(releaseDir)).toEqual([]);
+			expect(standIns()).toBe('');
+			expect(asked()).toEqual({});
+			expect(fenced).toEqual([]);
+		},
+		30_000
+	);
+
+	it('refuses a pin whose URL climbs into the build’s cache, and leaves the cache as it was', async () => {
+		const cache = join(releaseDir, 'cache');
+		mkdirSync(cache, { recursive: true });
+		writeFileSync(join(cache, 'x.zip'), bytesFor('a build’s own'));
+		const pins = pinsOf();
+		// Kept as ../cache/x.zip, which the check's fetch-* folder resolves into the cache.
+		pins.flaresolverr['win-x64'].url = `${origin}/files/..%2Fcache%2Fx.zip`;
+		const ran = await release('--fetch-only', '--pins', writePins(pins));
+		expect(ran.code, ran.all).toBe(1);
+		expect(
+			ran.lines.filter((l) =>
+				/^The check could not run: .*flaresolverr win-x64's URL ends in "\.\.\/cache\/x\.zip"/.test(
+					l
+				)
+			),
+			ran.all
+		).toHaveLength(1);
+		expect(readdirSync(cache)).toEqual(['x.zip']);
+		expect(readFileSync(join(cache, 'x.zip'))).toEqual(bytesFor('a build’s own'));
+		expect(leftUnder(releaseDir)).toEqual(['cache']);
+		expect(asked()).toEqual({});
+		expect(fenced).toEqual([]);
 	}, 30_000);
 
 	// `yarn run` starts the script in the package root; the folder the command was

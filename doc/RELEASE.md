@@ -161,7 +161,13 @@ phone, which the smoke machines have not got.
    `scripts/test.sh :server:shadowJar` in a JDK container.
 5. **The rest is pinned** in `ops/release/versions.json`: each file's URL
    and SHA-256, downloaded once into `$RELEASE_DIR/cache` and checked every
-   time (a mismatch deletes the file and fails). `--fetch-only` makes the
+   time. A cached file whose sum is not the pin's, as after a pin changed
+   under a name that did not (FlareSolverr's carry no version), is deleted
+   and downloaded once more. A download streams to `<file>.part`, hashed as
+   it is written, and becomes the file only once whole and matching; one that
+   does not match fails, naming both sums, and keeps nothing. Each has 30
+   minutes, from asking to its last byte (`PIN_DEADLINE_MS`), so a stalled
+   host fails the build instead of holding it. `--fetch-only` makes the
    same downloads and checks with no build around them, and never reads or
    writes that cache ("Checking the pins", below).
 6. **The tray** ([`TRAY.md`](TRAY.md)) is built from the tag's
@@ -213,7 +219,8 @@ GitHub, which is where the URLs point. To change a pin, take the new file's chec
 a download of your own, and say so in the commit. Edit `versions.json`, then
 run `yarn run release --fetch-only` before committing: it reads the working
 tree's file, so the new pin is downloaded from its host and checked against
-that checksum before anything depends on it.
+that checksum before anything depends on it. The next build then replaces
+the old archive in its cache, even one kept under the same name.
 
 ### Checking the pins: `--fetch-only`
 
@@ -228,7 +235,8 @@ SHA-256, and builds nothing: Go, git and yarn are never asked. Each archive is
 deleted once checked, and the folder at the end, whether the check passed or
 not. It never reads or writes `$RELEASE_DIR/cache`, `work/` or `out/`, so a
 file the build's cache already holds is still fetched again: what it settles
-is that a build with an empty cache would get every archive. A `fetch-*`
+is that a build would get every archive, whether its cache is empty or holds
+an older file under a pin's name, which the build downloads again. A `fetch-*`
 folder left behind by a run stopped with Ctrl-C is safe to delete.
 
 It prints one line per archive, in a fixed order (each component on `win-x64`,
@@ -243,8 +251,9 @@ then `linux-x64`), then the count:
 A match names its component, platform, file and its whole sum, to compare with
 the one the project publishes. A failure names its URL and why: the status
 (`404`), a connection refused (`ECONNREFUSED`), a body cut short of its
-length (`cut short: terminated (UND_ERR_SOCKET…)`), or both sums when the
-bytes are not the pinned ones. One failure never stops the rest. It exits 0
+length (`cut short: terminated (UND_ERR_SOCKET…)`), a host that gave no whole
+file within the pin's deadline (`no whole file within 30 min (each pin's
+deadline)`), or both sums when the bytes are not the pinned ones. One failure never stops the rest. It exits 0
 when all eight matched, 1 when any failed or the check could not run at all
 (a pins file it cannot read, a `RELEASE_DIR` it cannot write), and 2 for a
 usage error: a version, `--ref` or `--platform` beside
@@ -263,11 +272,21 @@ is read only beside `--fetch-only`: a build given
 reach a bundle.
 
 The fetch is `ops/release/pins.ts`, which the build uses too (`fetchPinned`,
-with `$RELEASE_DIR/cache` as its folder), and both read `versions.json`
-through its `readPins`, which takes the four components by name (the file
-starts with a `$comment`) and refuses two pins whose URLs end in the same
-file name, since a build would find the second already there and never fetch
-it.
+with `$RELEASE_DIR/cache` as its folder). The build, `--fetch-only`,
+`yarn run release:publish` and the website's build (`site/build.ts`, for
+FlareSolverr's version) all read `versions.json` through its `readPins`, so a
+pins file one of them refuses stops all four. It takes the four components by
+name (the file starts with a `$comment`), each with a `version`, and refuses:
+
+- a pin whose URL does not parse, or whose last segment, decoded, is not a
+  file name of its own: empty, `.` or `..`, or holding `/` or `\`, as
+  `…/..%2Fcache%2Fx.zip` would (`../cache/x.zip`). A pin is kept under that
+  name in its folder, so this is what keeps `--fetch-only` out of
+  `$RELEASE_DIR/cache`, as promised above;
+- a URL that ends in a folder (`…/files/`), which would be kept under the
+  folder's name;
+- two pins whose URLs end in the same file name, since in the build's cache
+  each would take the other's place, a download every time either is asked.
 
 **The pinned ffmpeg fingerprints by itself.** It is built `--enable-chromaprint`
 on both platforms: `ffmpeg -hide_banner -muxers` prints `E chromaprint

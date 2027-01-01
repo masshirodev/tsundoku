@@ -65,7 +65,9 @@ its own tests cover it, and `yarn run check` type-checks it with
   is then built with no app row, so a link is never drawn to an APK the
   release did not publish.
 - **FlareSolverr.** It isn't in the signed manifest, so its version comes from
-  `ops/release/versions.json` and its sizes from a HEAD request to `latest/`.
+  `ops/release/versions.json`, read through `readPins` (`ops/release/pins.ts`),
+  which stops the build on a pins file a release build would refuse, and its
+  sizes from a HEAD request to `latest/`.
 - **The colours.** The `:root` and `[data-theme='light']` custom properties of
   `src/lib/styles/colors.css`, copied into the CSS, plus the same light block
   under `prefers-color-scheme: light` (the app decides by its cookie; the
@@ -203,11 +205,12 @@ Both change the data the app shows, never the picture of it.
 
 `.github/workflows/site.yml` runs on a push to main that touches the site (or
 the colours, the manifest code, the friend README, `versions.json`, the
-lockfile), and on dispatch. `ops/release/publish.ts` dispatches it at the end
-of a successful publish (`gh workflow run site.yml`; a failure there only
-warns, since the release is already out), so the download block shows a new
-version within minutes. The job runs the unit tests, builds from the live
-latest.json, and rsyncs `site/build/` to the web server:
+`ops/release/pins.ts` that reads it, the lockfile), and on dispatch.
+`ops/release/publish.ts` dispatches it at the end of a successful publish
+(`gh workflow run site.yml`; a failure there only warns, since the release is
+already out), so the download block shows a new version within minutes. The
+job runs the unit tests, builds from the live latest.json, and rsyncs
+`site/build/` to the web server:
 
 ```sh
 rsync -rlz --delete-delay --delay-updates --checksum \

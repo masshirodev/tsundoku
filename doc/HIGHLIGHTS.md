@@ -1311,28 +1311,25 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   ffprobe, so every pick of the stream fails, and the player says THE STREAM
   STOPPED ANSWERING AT the MARK IN (why `stream`, stopped at the in point),
   which points at the source rather than at the workstation. SAVE CLIP with
-  `FFMPEG` missing offers the MP4 (a binary that lists no encoders is taken
-  to have libx264) and then says THIS WORKSTATION CAN’T MAKE H.264 (501
-  `encoder`). With `FFPROBE` missing, or set but empty, the sheet's first
-  ask, the clip's facts, answers 500 `file`: it says THE CLIP COULDN’T BE
-  READ as it opens and offers neither the MP4 nor the MKV. With `FFMPEG` set
-  but empty, the MP4 is offered, and SAVE ends in Node's TypeError
-  `The argument 'file' cannot be empty`, thrown at the spawn: the route
-  answers a bare 500 with no why, which the sheet reads as THE CLIP COULDN’T
-  BE READ (the lane's why is the one a missing binary gets). The server logs
-  nothing of a spawn's error but that last one, which SvelteKit's default
-  `handleError` prints (`src/hooks.server.ts` has none of its own) as
-  `[500] GET /api/highlights/<id>/mp4` and the error's stack. A self-hoster
-  looks at `FFMPEG` and `FFPROBE` in the server's environment instead. The
+  `FFMPEG` missing, or set but empty, offers the MP4 (a binary that lists no
+  encoders is taken to have libx264) and then says THIS WORKSTATION CAN’T
+  MAKE H.264 (501 `encoder`): Node's spawn refuses an empty name at once
+  rather than failing to start it, and the export takes that as a missing
+  binary, as the lane does. With `FFPROBE` missing, or set but empty, the sheet's first ask, the
+  clip's facts, answers 500 `file`: it says THE CLIP COULDN’T BE READ as it
+  opens and offers neither the MP4 nor the MKV. The server logs nothing of a
+  spawn's error. A self-hoster looks at `FFMPEG` and `FFPROBE` in the
+  server's environment instead. The
   launcher fills each on its own (`ops/release/launcher/plan.ts`): either
   one, unset or empty, is the bundle's own in its `ffmpeg/bin/`, so an empty
   one never reaches a server the launcher starts, while a server started any
   other way (a checkout's `yarn dev`, `node build`) takes it as it is. The
-  lane's downloaded half, the export with either binary missing and the
-  route's 501 are pinned in `tests/highlights-clip-export-db.spec.ts` ("a
-  binary that does not start"), and the lane's streamed half in
+  lane's downloaded half, the export with either binary missing or `FFMPEG`
+  empty, and the route's 501 for `FFMPEG` missing or empty are pinned in
+  `tests/highlights-clip-export-db.spec.ts` ("a binary that does not start"
+  and the route's own cases), and the lane's streamed half in
   `tests/highlights-clips-db.spec.ts` ("a streamed episode"); an empty
-  `FFMPEG` or `FFPROBE` is not.
+  `FFPROBE` is not, nor the lane with an empty `FFMPEG`.
 - **A picture subtitle track (PGS, DVD) is not burned** into an MP4; it stays
   in the MKV.
 - **The open clip is not the player.** It is the stored copy in a `<video>`
@@ -1379,9 +1376,10 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   kept, with each track and NONE, the burn-in proven by pixels, one audio, the
   route's refusals and hidden 404, no font, the abort, the time limit, BUSY and
   the sweep; and a binary that does not start: the lane fails the clip (why
-  `file`, with no part and no row), the export answers `encoder` (`file` for a
-  missing `FFPROBE`) and frees its slot, the route answers 501, and both work
-  again once the real binary is back. Runs on either ffmpeg by `FFMPEG` and
+  `file`, with no part and no row), the export answers `encoder` with `FFMPEG`
+  missing or set but empty (`file` for a missing `FFPROBE`) and frees its
+  slot, the route answers 501 for either, and both work again once the real
+  binary is back. Runs on either ffmpeg by `FFMPEG` and
   `FFPROBE`, and has been run on the pinned n8.1.3-1018 and the earlier
   n8.1.3-25 as well as the system's. When `FFMPEG` or `FFPROBE` names a binary
   that does not start (missing, not executable, set but empty, or failing
@@ -1392,7 +1390,7 @@ PICTURE · 1080P · 1.25×` (237 px), so the stream cell is cut to 110 px.
   that starts but cannot cut fails each clip case at once with the job's why.
   The pins' checks that no part, no row and (with `FFPROBE` missing) no slot
   is left cannot fail with a binary that never started, and say so beside
-  them; the slot's check with `FFMPEG` missing can.
+  them; the slot's check with `FFMPEG` missing or empty can.
 - `tests/highlights-clips-tab-db.spec.ts`: the lane in a tab, with ffmpeg
   pointed at nothing: the cut from the key frame and the row's `clip_in`,
   facts and quality, the sidecars cut from the key frame and named from the

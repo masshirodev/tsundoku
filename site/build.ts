@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DL, facesFor, fontFaces, readRelease, solverNames, themeCss } from './lib/data.ts';
+import { readPins } from '../ops/release/pins.ts';
 import { DEFAULT_HELP, renderPage, type Captures } from './lib/page.ts';
 
 const site = dirname(fileURLToPath(import.meta.url));
@@ -54,10 +55,14 @@ try {
 	fail((e as Error).message);
 }
 
-const versions = JSON.parse(readFileSync(join(repo, 'ops/release/versions.json'), 'utf8')) as {
-	flaresolverr: { version: string };
-};
-const names = solverNames(versions.flaresolverr.version);
+// Through readPins, as the release build reads it: a pins file it refuses stops this build too.
+let pins;
+try {
+	pins = readPins(join(repo, 'ops/release/versions.json'));
+} catch (e) {
+	fail((e as Error).message);
+}
+const names = solverNames(pins.flaresolverr.version);
 async function sizeOf(name: string): Promise<number> {
 	if (offline) return 0;
 	const res = await fetch(`${DL}/latest/${name}`, { method: 'HEAD' });

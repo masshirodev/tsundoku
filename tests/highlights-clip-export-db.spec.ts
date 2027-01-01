@@ -710,20 +710,28 @@ describe('GET /api/highlights/<id>/mp4', () => {
 		expect(partsLeft()).toEqual([]);
 	}, 120_000);
 
-	it('with FFMPEG naming a binary that does not start, ?burn=none answers 501 encoder at once', async () => {
-		const id = await keptClip();
-		process.env.FFMPEG = join(work, 'no-such-ffmpeg');
-		const r = await within(get(id, '?burn=none'), 'GET ?burn=none with FFMPEG missing');
-		expect(r.status).toBe(501);
-		expect(await r.json()).toEqual({ why: 'encoder' });
-		// This one can fail: with no encoder listed, libx264 is assumed and the slot is
-		// taken before the spawn fails.
-		expect(exp.exportRunning()).toBeNull();
-		// A guard that cannot fail with a binary that never started: only ffmpeg writes
-		// the part, and makeMp4's finally removes it anyway. It would catch a part
-		// written before the spawn and left behind.
-		expect(partsLeft()).toEqual([]);
-	}, 120_000);
+	// An empty name never reaches ffmpeg's 'error' event: spawn throws it at once.
+	it.each([
+		['naming a binary that does not start', () => join(work, 'no-such-ffmpeg')],
+		['set but empty', () => '']
+	])(
+		'with FFMPEG %s, ?burn=none answers 501 encoder at once',
+		async (what, ffmpeg) => {
+			const id = await keptClip();
+			process.env.FFMPEG = ffmpeg();
+			const r = await within(get(id, '?burn=none'), `GET ?burn=none with FFMPEG ${what}`);
+			expect(r.status).toBe(501);
+			expect(await r.json()).toEqual({ why: 'encoder' });
+			// This one can fail: with no encoder listed, libx264 is assumed and the slot is
+			// taken before the spawn fails.
+			expect(exp.exportRunning()).toBeNull();
+			// A guard that cannot fail with a binary that never started: only ffmpeg writes
+			// the part, and makeMp4's finally removes it anyway. It would catch a part
+			// written before the spawn and left behind.
+			expect(partsLeft()).toEqual([]);
+		},
+		120_000
+	);
 });
 
 describe('a binary that does not start', () => {
@@ -802,12 +810,18 @@ describe('a binary that does not start', () => {
 
 	it('refuses SAVE CLIP’s MP4 as an encoder it lacks, or a clip it cannot read, frees the slot, and makes it once both are back', async () => {
 		const id = await keptClip();
-		process.env.FFMPEG = join(work, 'no-such-ffmpeg');
-		for (const burn of [null, 0]) {
+		// Missing, and set but empty: spawn throws the second at once instead of emitting 'error'.
+		for (const [ffmpeg, burn] of [
+			[join(work, 'no-such-ffmpeg'), null],
+			[join(work, 'no-such-ffmpeg'), 0],
+			['', null],
+			['', 0]
+		] as const) {
+			process.env.FFMPEG = ffmpeg;
 			await expect(
 				within(
 					exp.makeMp4(highlight(id), burn, never()),
-					`makeMp4 with burn ${burn}, FFMPEG missing`
+					`makeMp4 with burn ${burn}, FFMPEG ${ffmpeg ? 'missing' : 'empty'}`
 				)
 			).rejects.toMatchObject({ why: 'encoder' });
 			// This one can fail: with no encoder listed, libx264 is assumed and the slot is
