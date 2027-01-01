@@ -49,7 +49,12 @@ export type DownloadState =
 	| { kind: 'have' }
 	/** Downloaded; tsundoku hasn't imported it yet. */
 	| { kind: 'importing' }
-	| { kind: 'queued'; chapterId: number }
+	/**
+	 * `room`: what it waits for, only on a row its lane marked for room
+	 * (`failure = 'full'`, `roomWaitOf`; server/downloads.ts' `seriesDownloads`
+	 * puts it on). Absent on every other queued row.
+	 */
+	| { kind: 'queued'; chapterId: number; room?: RoomWait }
 	| { kind: 'downloading'; chapterId: number; page: number; pages: number; fraction: number }
 	/** `why`: what an episode's host did to it, only where the host said. */
 	| { kind: 'failed'; chapterId: number; tries: number; why?: HostFailure }
@@ -169,7 +174,10 @@ export function chapterStates(
 
 /**
  * The row's status column for a chapter with no file. Null leaves the row's
- * own word (READ, the page) alone.
+ * own word (READ, the page) alone. A queued row says QUEUED, or, where its
+ * lane marked it for room, NO ROOM · WAITS FOR its size as the queue screen
+ * does (`queuedStatus`), NO ROOM alone where no size was written; [short], a
+ * chapter row's phone form (EntryList.svelte), says NO ROOM alone.
  *
  * There is no FAILED · NOT FOUND: a row says a chapter failed and how often it
  * tried, never why. An episode whose host turned the file away is the one that
@@ -181,7 +189,9 @@ export function downloadStatus(s: DownloadState | undefined, short = false): str
 		case 'importing':
 			return m.downloads_status_importing();
 		case 'queued':
-			return m.downloads_status_queued();
+			// The narrowest a room-waiting row says: NO ROOM. The series screen's
+			// lists choose among `roomWords` by their row's own width instead.
+			return queuedStatus(short && s.room ? { need: null } : (s.room ?? null), short);
 		case 'downloading': {
 			const n = s.pages > 0 ? `${s.page} / ${s.pages}` : `${Math.round(s.fraction * 100)}%`;
 			return short ? n : m.downloads_status_downloading({ n });
@@ -225,6 +235,22 @@ export function queuedStatus(room: RoomWait | null, short = false): string {
 }
 
 /**
+ * A room-waiting row's words, longest first: `NO ROOM · WAITS FOR 1.2 GB`,
+ * `NO ROOM · 1.2 GB`, `NO ROOM` (the first two are `NO ROOM` where the lane
+ * knows no size). The series screen's lists draw all three and show the one
+ * their row has room for, by the row's width and not the screen's: beside
+ * the panel a wide screen's list is narrower than a phone's (doc/DOWNLOADS.md,
+ * "The series screen").
+ */
+export function roomWords(room: RoomWait): { long: string; mid: string; none: string } {
+	return {
+		long: queuedStatus(room),
+		mid: queuedStatus(room, true),
+		none: m.downloads_status_no_room()
+	};
+}
+
+/**
  * What the episode lane writes before a way of sending video a tab doesn't
  * keep yet (anime/download.ts' `keepWithoutFfmpeg`, as a `'not-yet'` row's
  * error). tests/downloads-domain.spec.ts holds the two together.
@@ -256,6 +282,33 @@ function unitSpan(lo: number, hi: number, episodes = false): string {
 		from: formatNumber(lo),
 		to: formatNumber(hi)
 	});
+}
+
+/**
+ * A row by its number, as the queue screen names it: `Chapter 14`, or
+ * `Episode 9` for an episode ([episodes]); with no number, its name, then
+ * `Chapter` alone for a chapter and nothing for an episode, which has no word
+ * of its own without a number.
+ */
+export function numberLabel(number: number, name: string, episodes = false): string {
+	if (number >= 0)
+		return (episodes ? m.downloads_episode_n : m.downloads_chapter_n)({ n: formatNumber(number) });
+	return name || (episodes ? '' : m.downloads_chapter());
+}
+
+/**
+ * A failure's title line on the queue screen: its series, then the row by its
+ * number (`numberLabel`), `Tidewait Show · Episode 9`; the series alone when an
+ * episode has neither a number nor a name.
+ */
+export function failedTitle(f: {
+	title: string;
+	number: number;
+	name: string;
+	episodes: boolean;
+}): string {
+	const label = numberLabel(f.number, f.name, f.episodes);
+	return label ? `${f.title} · ${label}` : f.title;
 }
 
 /** A tap on a row with no file: queue it, retry it, or nothing. */
@@ -424,7 +477,8 @@ export type QueueView = {
 	/** The chapter downloading now; an episode downloads beside it, in its own lane. */
 	downloading: (QueueItem & { series: QueueSeries | null }) | null;
 	downloadingEpisode: (QueueItem & { series: QueueSeries | null }) | null;
-	failures: (QueueItem & { series: QueueSeries | null })[];
+	/** `episodes`: an episode's failure, named by its episode number (`failedTitle`), as its group is. */
+	failures: (QueueItem & { series: QueueSeries | null; episodes: boolean })[];
 	groups: QueueGroup[];
 	/** Chapters waiting or downloading, failures not counted. */
 	queued: number;
@@ -459,13 +513,13 @@ export function queueView(
 	let queued = 0;
 	for (const q of shown) {
 		const series = lookup(q.key);
+		const episode = !!parseAnimeKey(q.key);
 		if (q.state === 'ERROR') {
-			failures.push({ ...q, series });
+			failures.push({ ...q, series, episodes: episode });
 			continue;
 		}
 		if (q.state === 'FINISHED') continue;
 		queued++;
-		const episode = !!parseAnimeKey(q.key);
 		if (q.state === 'DOWNLOADING' && episode && !downloadingEpisode)
 			downloadingEpisode = { ...q, series };
 		else if (q.state === 'DOWNLOADING' && !episode && !downloading) downloading = { ...q, series };

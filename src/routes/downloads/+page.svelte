@@ -15,11 +15,13 @@
 	import { formatNumber } from '$lib/library/series';
 	import {
 		count,
+		failedTitle,
 		keptMeta,
 		keptStatus,
 		offlineNeeds,
 		queuedStatus,
-		tries
+		tries,
+		numberLabel
 	} from '$lib/library/downloads';
 	import { m } from '$lib/paraglide/messages';
 	import { bytes, num, upper } from '$lib/i18n/format';
@@ -110,8 +112,7 @@
 		if (v.waits.why === 'limit') return m.keep_band_limit({ limit: bytes(v.waits.limit), n });
 		return m.keep_band_full({ n });
 	});
-	const chapterLabel = (n: number, name: string) =>
-		n >= 0 ? m.downloads_chapter_n({ n: formatNumber(n) }) : name || m.downloads_chapter();
+	const chapterLabel = (n: number, name: string) => numberLabel(n, name);
 	const seriesCount = (n: number) => m.downloads_n_series({ count: n, n: num(n) });
 </script>
 
@@ -245,7 +246,7 @@
 			{#each v.failures as f (f.chapterId)}
 				<li class="fail">
 					<div class="f-text">
-						<div class="f-t">{f.title} · {chapterLabel(f.number, f.name)}</div>
+						<div class="f-t">{failedTitle(f)}</div>
 						<!-- How it failed, in a word, and how often it tried; why, for an
 						     episode whose host said, which may take a second line. -->
 						<div class="f-m" class:said={f.why}>

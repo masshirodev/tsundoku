@@ -17,6 +17,7 @@ import {
 	downloadCounts,
 	downloadRow,
 	downloadStatus,
+	failedTitle,
 	failedWhy,
 	fileOpensOffline,
 	fileQueueMeta,
@@ -34,6 +35,7 @@ import {
 	queuedStatus,
 	queueView,
 	roomWaitOf,
+	roomWords,
 	rowAction,
 	sourcesToSearch,
 	type KeptBook,
@@ -308,6 +310,23 @@ describe('the queue', () => {
 		expect(v.queued).toBe(4);
 	});
 
+	it('tells an episode’s failure from a chapter’s, as its groups are told', () => {
+		const v = queueView(
+			[
+				item(3, 'ERROR', { tries: 3 }),
+				item(7, 'ERROR', { key: 'aniyomi:2:/show', mangaId: 5, mangaTitle: 'A Show' }),
+				item(8, 'QUEUED', { key: 'aniyomi:2:/show', mangaId: 5, mangaTitle: 'A Show' })
+			],
+			of,
+			true
+		);
+		expect(v.failures.map((f) => [f.chapterId, f.episodes])).toEqual([
+			[1003, false],
+			[1007, true]
+		]);
+		expect(v.groups.map((g) => [g.title, g.episodes])).toEqual([['A Show', true]]);
+	});
+
 	it('with reveal off, neither names nor counts a hidden series, nor one not imported yet', () => {
 		const v = queueView(items, of, false);
 		expect(v.groups.map((g) => g.title)).toEqual(['Kingdom']);
@@ -327,6 +346,44 @@ describe('the queue', () => {
 	});
 });
 
+describe('a failure’s title line', () => {
+	afterEach(() => overwriteGetLocale(() => 'en'));
+	const said = () =>
+		[
+			{ number: 9, name: 'The Ninth', episodes: true },
+			{ number: 14, name: 'A Chapter', episodes: false },
+			{ number: 2.5, name: '', episodes: true },
+			{ number: -1, name: 'Special', episodes: true },
+			{ number: -1, name: '', episodes: true },
+			{ number: -1, name: 'Extra', episodes: false },
+			{ number: -1, name: '', episodes: false }
+		].map((f) => failedTitle({ title: 'Tidewait Show', ...f }));
+
+	it('names an episode by its episode number and a chapter by its chapter number, in both languages', () => {
+		expect(said()).toEqual([
+			'Tidewait Show · Episode 9',
+			'Tidewait Show · Chapter 14',
+			'Tidewait Show · Episode 2.5',
+			// With no number, its name; an episode with neither says its series alone.
+			'Tidewait Show · Special',
+			'Tidewait Show',
+			'Tidewait Show · Extra',
+			'Tidewait Show · Chapter'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'Tidewait Show · Episódio 9',
+			'Tidewait Show · Capítulo 14',
+			// `formatNumber`'s, as the screen's spans and opened rows write it: a point in either language.
+			'Tidewait Show · Episódio 2.5',
+			'Tidewait Show · Special',
+			'Tidewait Show',
+			'Tidewait Show · Extra',
+			'Tidewait Show · Capítulo'
+		]);
+	});
+});
+
 describe('what an opened group’s row waits for', () => {
 	afterEach(() => overwriteGetLocale(() => 'en'));
 
@@ -340,6 +397,49 @@ describe('what an opened group’s row waits for', () => {
 		expect(roomWaitOf({ failure: '', error: '' })).toBeNull();
 		expect(roomWaitOf({ failure: 'down', error: '26214400' })).toBeNull();
 		expect(roomWaitOf({ failure: 'source', error: '26214400' })).toBeNull();
+	});
+
+	it('the series screen’s row says the same of a queued state its lane marked, in both languages', () => {
+		const said = () => [
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: 1_200_000_000 } }),
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: 1_200_000_000 } }, true),
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: null } }),
+			downloadStatus({ kind: 'queued', chapterId: 1, room: { need: null } }, true),
+			downloadStatus({ kind: 'queued', chapterId: 1 }),
+			downloadStatus({ kind: 'queued', chapterId: 1 }, true)
+		];
+		// The short form is the narrowest, NO ROOM alone (the series screen's
+		// lists choose among `roomWords` by their row's width).
+		expect(said()).toEqual([
+			'NO ROOM · WAITS FOR 1.2 GB',
+			'NO ROOM',
+			'NO ROOM',
+			'NO ROOM',
+			'QUEUED',
+			'QUEUED'
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			'SEM ESPAÇO · AGUARDA 1,2 GB',
+			'SEM ESPAÇO',
+			'SEM ESPAÇO',
+			'SEM ESPAÇO',
+			'NA FILA',
+			'NA FILA'
+		]);
+	});
+
+	it('gives a room-waiting row its three lengths, longest first, in both languages', () => {
+		const said = () => [roomWords({ need: 1_200_000_000 }), roomWords({ need: null })];
+		expect(said()).toEqual([
+			{ long: 'NO ROOM · WAITS FOR 1.2 GB', mid: 'NO ROOM · 1.2 GB', none: 'NO ROOM' },
+			{ long: 'NO ROOM', mid: 'NO ROOM', none: 'NO ROOM' }
+		]);
+		overwriteGetLocale(() => 'pt-BR');
+		expect(said()).toEqual([
+			{ long: 'SEM ESPAÇO · AGUARDA 1,2 GB', mid: 'SEM ESPAÇO · 1,2 GB', none: 'SEM ESPAÇO' },
+			{ long: 'SEM ESPAÇO', mid: 'SEM ESPAÇO', none: 'SEM ESPAÇO' }
+		]);
 	});
 
 	it('says QUEUED, NO ROOM, or NO ROOM · WAITS FOR the size, shorter on a phone, in both languages', () => {

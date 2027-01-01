@@ -3,7 +3,7 @@
 	import { longpress } from '$lib/actions/longpress';
 	import { kindFacts } from '$lib/library/kinds';
 	import { enhance } from '$app/forms';
-	import { downloadStatus, rowAction, type DownloadState } from '$lib/library/downloads';
+	import { downloadStatus, roomWords, rowAction, type DownloadState } from '$lib/library/downloads';
 	import { withLive } from '$lib/downloads-live.svelte';
 	import OtherForms from './OtherForms.svelte';
 	import type { GroupOther, OtherFormRow } from './other-forms.server';
@@ -462,6 +462,7 @@
 					{@const e = row.entry}
 					{@const on = selected.has(e.id)}
 					{@const dl = withLive(downloads?.get(e.id))}
+					{@const room = dl?.kind === 'queued' && dl.room ? roomWords(dl.room) : null}
 					<!-- A server's book in a format not read here yet: nothing to read or fetch. -->
 					{@const later = !e.available && notYet.includes(e.id)}
 					{@const act = !selecting && canDownload && !e.available && !later ? rowAction(dl) : null}
@@ -526,6 +527,11 @@
 								{:else if later}
 									<span class="long">{m.opds_not_read_yet()}</span>
 									<span class="short">{m.opds_not_read_yet()}</span>
+								{:else if room}
+									<!-- Waiting for room: its words follow the row's width (the .room-* rules). -->
+									<span class="room-long">{room.long}{keepWords(e.id)}</span>
+									<span class="room-mid">{room.mid}</span>
+									<span class="room-none">{room.none}</span>
 								{:else}
 									<span class="long"
 										>{downloadStatus(dl) ??
@@ -780,6 +786,10 @@
 	}
 	.entry {
 		scroll-margin-top: calc(var(--list-top, 0px) + 52px);
+		/* A row is a container, so a room-waiting row's words follow the room
+		   the row has (the .room-* rules). It holds nothing positioned, so the
+		   containment changes nothing else. */
+		container-type: inline-size;
 	}
 	.entry-btn[aria-disabled='true'] {
 		cursor: default;
@@ -956,6 +966,45 @@
 			display: none;
 		}
 		.short {
+			display: inline;
+		}
+	}
+	/* A row waiting for room, by the row's own width and not the screen's:
+	   beside the series panel (a desktop's 440 px with its 248 px sidebar, the
+	   TV's 352 px) the list is narrower than a phone's. From 600 px a row's
+	   number, paddings and ↓ cell take 184 px of it (the scrub rail is beside
+	   the row, not in it); each form is kept while it leaves the title 100 px
+	   in Portuguese, the wider: the long words (216 px) down to a 500 px row,
+	   NO ROOM · 1,2 GB (152) down to 436, NO ROOM below. Below 600 px NO ROOM
+	   alone, the ↓ cell beside it (doc/DOWNLOADS.md, "The series screen"). */
+	.room-mid,
+	.room-none {
+		display: none;
+	}
+	@media (min-width: 600px) {
+		@container (max-width: 499px) {
+			.room-long {
+				display: none;
+			}
+			.room-mid {
+				display: inline;
+			}
+		}
+		@container (max-width: 435px) {
+			.room-mid {
+				display: none;
+			}
+			.room-none {
+				display: inline;
+			}
+		}
+	}
+	@media (max-width: 599px) {
+		.room-long,
+		.room-mid {
+			display: none;
+		}
+		.room-none {
 			display: inline;
 		}
 	}

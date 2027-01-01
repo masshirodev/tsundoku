@@ -1,4 +1,4 @@
-import { error, fail } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isRevealed } from '$lib/server/prefs';
 import {
@@ -36,6 +36,11 @@ import { m } from '$lib/paraglide/messages';
  * server's books kept offline. Hidden means hidden, here as everywhere:
  * queueView() leaves out what reveal would hide, keptQueue() never reads it,
  * and every action below acts only on what the viewer can see.
+ *
+ * With no engine set up (`configured()`) there is no chapters' queue to ask,
+ * but a server's books need none: the screen is KEPT OFFLINE alone, as of its
+ * load, while the viewer sees a book kept, and 404 once they see none, so a
+ * hidden series' books say nothing of it either.
  */
 
 /** How many series are listed before "+ N MORE SERIES". */
@@ -44,7 +49,6 @@ const SHOWN = 20;
 const OPENED = 4;
 
 export const load: PageServerLoad = async ({ cookies, url }) => {
-	if (!configured()) error(404, 'not found');
 	const reveal = isRevealed(cookies);
 	const now = Date.now();
 	const recent = {
@@ -68,6 +72,12 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 	const here = SOURCE_FAMILIES.some((f) => downloadsHere(on, f));
 	const open = Number(url.searchParams.get('open')) || null;
 	const kept = keptBooks(reveal, open, hasDisk(on));
+	if (!configured()) {
+		// Nothing is asked of an engine there is none of: no NOT ANSWERING
+		// (`down`), and no chapters' queue, whose rows nothing here downloads.
+		if (kept.books === 0) error(404, 'not found');
+		return { down: null, recent, here, stuck: false, space, kept, view: null };
+	}
 	let q;
 	try {
 		q = await queue();
@@ -141,6 +151,7 @@ export const load: PageServerLoad = async ({ cookies, url }) => {
 				title: f.series?.title ?? f.mangaTitle,
 				name: f.name,
 				number: f.number,
+				episodes: f.episodes,
 				tries: f.tries,
 				why: why(f.chapterId)
 			})),
@@ -281,13 +292,17 @@ export const actions: Actions = {
 	 * CANCEL N on a server's series: every book of it out of the queue, the one
 	 * under way stopped, as the series page's CANCEL does (`cancelSeriesKeep`,
 	 * never `dequeue`, which would leave the lane's download running). Asked of
-	 * the books the viewer sees, read again; no engine is needed.
+	 * the books the viewer sees, read again; no engine is needed. With no engine,
+	 * the last book the viewer sees takes the screen with it (its load answers
+	 * 404 then), so the reader goes back to the library, where its ← goes.
 	 */
 	keepCancel: async ({ request, cookies }) => {
 		const series = Number((await request.formData()).get('series'));
-		const g = keptView(keptQueue(isRevealed(cookies))).find((x) => x.series.id === series);
+		const reveal = isRevealed(cookies);
+		const g = keptView(keptQueue(reveal)).find((x) => x.series.id === series);
 		if (!g) return fail(404, { message: m.downloads_not_in_queue() });
 		cancelSeriesKeep(series);
+		if (!configured() && keptQueue(reveal).length === 0) redirect(303, '/');
 		return { ok: true };
 	},
 

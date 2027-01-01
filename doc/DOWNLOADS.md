@@ -139,7 +139,9 @@ a write found no room anyway. The rule:
   `waitFor`. `/downloads` draws it where the row would say QUEUED: `NO ROOM ·
 WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` on a phone (below 600 px, where the
   long words leave a 360 px row's title 60 px), and `NO ROOM` alone where no
-  size was written ("The queue").
+  size was written ("The queue"). So do the series screen's chapter and
+  episode rows, in words that follow the row's own width ("The series
+  screen").
 - **The room is asked again each pass**, and the lane goes on once its need
   fits. Then its own rows waiting for room go back to the queue, and only its
   own (`roomCame(db, kind)`): an episode that asked a gigabyte is not let go
@@ -245,10 +247,20 @@ no file.
 ## Turning it on
 
 **Downloading is off unless `ENGINE_URL` and `ENGINE_TOKEN` are set**
-([`SECRETS.md`](SECRETS.md)): without them no screen draws a DOWNLOAD row, a
-QUEUE cell, DOWNLOADS or BROWSE, and no worker starts. The e2e build depends on
-this: only `tests/downloads-flow.e2e.ts` and the browse specs turn it on, each
-against a fake engine.
+([`SECRETS.md`](SECRETS.md)): without them no worker starts and no screen draws
+BROWSE (`downloadsBackend`, `src/lib/server/engine/run.ts`). The e2e build
+depends on this: only `tests/downloads-flow.e2e.ts` and the browse specs turn it
+on, each against a fake engine.
+
+DOWNLOADS is drawn either way, under HISTORY in the sidebar (the layout's
+`queue` is the queue's counts, read from the database) and in MORE, and leads
+to `/downloads`. Without an engine that screen is KEPT OFFLINE alone while the
+viewer sees a server's book kept there (a book needs no engine: [`OPDS.md`](OPDS.md),
+"Kept offline"), with no PAUSE, band, FAILED or chapters' queue, since nothing
+here would download them; and 404 once they see none, a hidden series' books
+counted only with reveal on. CANCEL N on the last book they see goes back to
+the library (a 303 to `/`, with script or without), since the screen would be a
+404 by then.
 
 With the engine set up, the root layout starts the workers and FOLLOW's step
 once (`ensureEngineWorker`, `src/lib/server/engine/run.ts`): the manga worker,
@@ -750,6 +762,59 @@ already }`: `already` counts the chapters it was asked for (every unread one
   ink bar (accent stays reading's), FAILED · 3 TRIES with a 3px ink rule on its
   left edge, IMPORTING (written, not yet attached; rare, see "Attaching"), then
   the plain row.
+- **A queued row its lane holds for room says so**, as `/downloads` does ("A
+  full device waits"): `NO ROOM · WAITS FOR 1.2 GB` with the size its lane
+  wrote, `NO ROOM` alone where none was written (a novel's, or a lane only a
+  refused write holds), and QUEUED again once room comes (`roomCame`). The
+  room is put on in `seriesDownloads` (`src/lib/server/downloads.ts`), where
+  every family's states meet, from the queue's own rows by entry: a queued
+  state whose row is `failure = 'full'` carries `room` (`roomWaitOf`), and no
+  other state carries the key at all, so each downloader's answer keeps its
+  shape. `downloadStatus` draws it through `queuedStatus`.
+- **Its words follow the row's width, not the screen's.** `roomWords` gives
+  the three lengths, `NO ROOM · WAITS FOR 1.2 GB`, `NO ROOM · 1.2 GB` and
+  `NO ROOM`; both lists draw all three and show one. From 1024 px the series
+  screen puts the list beside its 440 px panel, with the desktop's 248 px
+  sidebar beside both (a fine pointer), and the TV (doc/TV.md, 960 px) beside
+  a 352 px panel: there a wide screen's list is 336 px (desktop 1024) to
+  592 px (1280), and the TV's 480, narrower than a phone's. So each row is a
+  container (`container-type: inline-size` on the `li`, which holds nothing
+  positioned) and the words switch on `@container`, the way the source
+  screen's WAITS line does. From 600 px, where the episode row draws its
+  picture, a row's other boxes take 248 px of an episode row and 184 px of a
+  chapter row (whose scrub rail is beside the row, not in it); a form is kept
+  while it leaves the title 100 px in Portuguese, the wider: the long words
+  (216 px) down to a 564 px episode row and a 500 px chapter row, the size
+  (152 px) down to 500 and 436, NO ROOM below. Below 600 px the rule is the
+  screen's, as before: an episode's row says `NO ROOM · 1.2 GB`, as
+  `/downloads`' phone does, and a chapter's row `NO ROOM` alone, its ↓ cell
+  beside it. Every other state's words are untouched: the chapter row's
+  `.long` / `.short` pair still switches at 599 px, and a room-waiting row
+  has its own. Measured in `tests/downloads-flow.e2e.ts` (`Episode 1` and
+  `Chapter 12`, title px with the marked row's words, English / Portuguese):
+
+  | layout       | row (episode / chapter) | episode says     | episode title | chapter says     | chapter title |
+  | ------------ | ----------------------- | ---------------- | ------------- | ---------------- | ------------- |
+  | phone 360    | 360 / 260               | NO ROOM · 1.2 GB | 108 / 84      | NO ROOM          | 112 / 88      |
+  | phone 412    | 412 / 312               | NO ROOM · 1.2 GB | 160 / 136     | NO ROOM          | 164 / 140     |
+  | tablet 600   | 600 / 472               | the long words   | 144 / 136     | the long words   | 152 / 144     |
+  | tablet 800   | 800 / 672               | the long words   | 344 / 336     | the long words   | 352 / 344     |
+  | desktop 1024 | 336 / 208               | NO ROOM          | 32 / 8, cut   | NO ROOM          | 40 / 16, cut  |
+  | desktop 1100 | 412 / 284               | NO ROOM          | 108 / 84      | NO ROOM          | 116 / 92      |
+  | desktop 1200 | 512 / 384               | NO ROOM · 1.2 GB | 136 / 112     | NO ROOM · 1.2 GB | 144 / 120     |
+  | desktop 1280 | 592 / 464               | the long words   | 136 / 128     | the long words   | 144 / 136     |
+  | TV 960       | 478 / 350               | NO ROOM          | 167 / 140     | NO ROOM          | 191 / 164     |
+
+  (The row is the button's box; a chapter's ↓ cell is beside it.) At desktop
+  1024 even a plain QUEUED row's title is cut (40 px, 32 in Portuguese): the
+  list is narrower than the two-column layout was drawn for. There the
+  marked row says the shortest words there are, and its title gives up only
+  what `NO ROOM` takes beyond `QUEUED` (8 px; `SEM ESPAÇO` beyond `NA FILA`,
+  24). Before the rule followed the row, the long words cut the title to
+  0 px at desktop 1024, 1100 and on the TV, and to 48-64 px at 1200, where
+  the plain row kept 208-224. A film's one file is not a row: its DOWNLOAD
+  row still says QUEUED (SeriesPanel's `filmDownloadRow`).
+
 - **A failure says how often it was tried**, not why: `FAILED · 3 TRIES`. The
   queue keeps the reason in a word (`download_queue.failure`), and no screen
   shows it. The exception is an episode whose host turned the file away: its
@@ -777,13 +842,20 @@ DOWNLOADING NEEDS THE WORKSTATION` (in a tab, `DOWNLOADING NEEDS THE INTERNET`).
 
 `/downloads`, reached from a **QUEUE** cell in the library's top bar (QUEUE
 over its count, before SELECT, only while something is queued) and from
-**DOWNLOADS** in the desktop sidebar's foot (always there, under HISTORY).
+**DOWNLOADS** in the desktop sidebar's foot (always there, under HISTORY) and
+in MORE. With no engine set up it is a server's books kept offline alone, and
+404 while the viewer sees none ("Turning it on").
 
 - A progress band names what's downloading now and links the last hour's
   arrivals to the NEW shelf: what's finished is the NEW shelf's business, not
   the queue's.
 - **01 — FAILED** comes first, with RETRY ALL, and RETRY and ✕ on each. ✕
-  takes it out of the queue, and the chapter stays NOT DOWNLOADED.
+  takes it out of the queue, and the chapter stays NOT DOWNLOADED. Each is
+  titled by its series and its number: `Lindenborough Heir · Chapter 14`, and
+  an episode by its episode number, `Tidewait Show · Episode 9`, in the words
+  an opened group's rows use (`failedTitle`, `src/lib/library/downloads.ts`;
+  the failure carries the same `episodes` its group would). With no number it
+  says its name; an episode with neither says its series alone.
 - **02 — QUEUE** lists series in the queue's order, each with its count and
   span. MORE ↓ opens one (`?open=<series>`, so without script too): ↑ TO THE
   TOP, CANCEL N, and its next four chapters. After twenty series,
@@ -1093,7 +1165,8 @@ QUEUED → IMPORTING → plain without animation. So does a row the viewer sees
 taking or losing its mark for room, or its size changing (`roomMarks`: the
 rows' ids and sizes, added to the version only while one is marked, so an
 unmarked queue's version is as it always was): no count moves then, yet an
-opened group says NO ROOM. A server's books kept offline are in it too
+opened group says NO ROOM, and so does the series screen's row, which reads its
+states again on the same version. A server's books kept offline are in it too
 (`keptBooks`: each visible book's id, state and failure, read from
 `queueRows(db, 'opds')` and the series' visibility), so a book queued, started,
 landed, failed or cancelled redraws KEPT OFFLINE; with none queued the version
@@ -1103,7 +1176,12 @@ so the band follows a lane that starts or stops, or a tab's network that goes,
 when no count moves. States and sizes only, never a download's bytes,
 since the series screen listens to the same version. What a viewer is sent is
 worked out from what reveal lets them see, NO ROOM LEFT included. Without
-script, a screen is as of its last load.
+script, a screen is as of its last load. So is `/downloads` with no engine set
+up: the events answer 404 and the watcher starts nothing then
+(`src/routes/api/downloads/events/+server.ts`, `ensureWatcher`), so its KEPT
+OFFLINE is not live, as the engine-down screen's is not, and the page does not
+listen without a queue to hear (it would reconnect to a 404 for as long as it
+is open).
 
 ## Read progress is tsundoku's
 

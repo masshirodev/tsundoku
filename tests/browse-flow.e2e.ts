@@ -502,21 +502,29 @@ test.describe('in Portuguese', () => {
 		baseURL: string,
 		lang: 'en' | 'pt-BR',
 		path: string,
-		hide: string[]
+		hide: string[],
+		titles: string[] = []
 	): Promise<Set<string>> {
 		await page.context().addCookies([{ name: 'tsundoku_lang', value: lang, url: baseURL }]);
 		await page.goto(path);
 		await expect(page.locator('html')).toHaveAttribute('lang', lang);
 		await page.waitForLoadState('networkidle');
+		// Data the screen draws again where no selector can hide it (a band's
+		// title in capitals): read off before hiding, and taken out as NAMES are.
+		const drawn: string[] = [];
+		for (const t of titles) drawn.push(...(await page.locator(t).allInnerTexts()));
 		await page.addStyleTag({
 			content: `${['.shelf-scroll', ...hide].join(', ')} { display: none !important; }`
 		});
-		const text = [...NAMES, ...KNOWN].reduce(out, await page.locator('body').innerText());
+		const text = [...NAMES, ...KNOWN, ...drawn.map((t) => t.trim()).filter(Boolean)].reduce(
+			out,
+			await page.locator('body').innerText()
+		);
 		// A run of four letters or more: shorter ones are codes and glyph words (EN, CH., ←).
 		return new Set(text.match(/\p{L}{4,}/gu) ?? []);
 	}
 
-	for (const [path, hide] of [
+	const screens: [path: string, hide: string[], titles?: string[]][] = [
 		['/browse', []],
 		// a tile's title (.t) is the source's
 		[OPEN, ['.t']],
@@ -524,11 +532,17 @@ test.describe('in Portuguese', () => {
 		['/downloads/source/100~L3MxMDAvcDEtMw', ['.about', '.ch .t']],
 		['/browse/extensions', []],
 		['/downloads/search?q=open', ['.t']],
-		['/downloads', []]
-	] as const)
+		// whatever the suite's other cases left queued, failed or kept: a group's
+		// title (.g-t, in the queue's sections and KEPT OFFLINE), an opened row's
+		// name (.c-t) and a failure's title line (.f-t) are the source's; a
+		// downloading band's title repeats a group's in capitals, so the groups'
+		// titles are read off and taken out too
+		['/downloads', ['.g-t', '.c-t', '.f-t'], ['.g-t']]
+	];
+	for (const [path, hide, titles = []] of screens)
 		test(`${path} leaves no English word`, async ({ page, baseURL }) => {
-			const en = await drawnWords(page, baseURL!, 'en', path, [...hide]);
-			const pt = await drawnWords(page, baseURL!, 'pt-BR', path, [...hide]);
+			const en = await drawnWords(page, baseURL!, 'en', path, hide, titles);
+			const pt = await drawnWords(page, baseURL!, 'pt-BR', path, hide, titles);
 			expect(pt.size, `${path} drew no words`).toBeGreaterThan(0);
 			expect([...pt].filter((w) => en.has(w) && !Object.hasOwn(ALLOW, w)).sort()).toEqual([]);
 		});

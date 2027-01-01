@@ -1779,7 +1779,13 @@ describe('the queue screen’s rows', () => {
 				waits: { why: string; limit: number } | null;
 				downloading: { chapterId: number } | null;
 				downloadingEpisode: { chapterId: number } | null;
-				failures: { chapterId: number; why: string | null; tries: number }[];
+				failures: {
+					chapterId: number;
+					why: string | null;
+					tries: number;
+					number: number;
+					episodes: boolean;
+				}[];
 				groups: { mangaId: number; chapters: { number: number; room: unknown }[] }[];
 			};
 		};
@@ -1973,6 +1979,96 @@ describe('the queue screen’s rows', () => {
 		});
 	});
 
+	describe('the series screen’s rows waiting for room', () => {
+		/** What the series page's load hands its rows (`seriesDownloads`, as the page asks it). */
+		const states = async (series: number, ids: number[], have: number[] = []) => {
+			const { seriesDownloads } = await import('$lib/server/downloads');
+			const d = await seriesDownloads(
+				series,
+				ids.map((id) => ({ id, available: have.includes(id) }))
+			);
+			if (d.kind !== 'ok') throw new Error(d.kind);
+			return d.states;
+		};
+
+		it('a chapter its lane marked says what it waits for, and the row after it stays plain QUEUED', async () => {
+			room = { used: 900 * MB, free: 100 * MB };
+			queue.enqueue([idOf(1), idOf(2)]);
+			expect(await worker.runOnce(tab)).toBe(0);
+			expect(row(1)).toMatchObject({ failure: 'full', error: String(25 * MB) });
+			const s = await states(seriesId, [idOf(1), idOf(2)]);
+			expect(s[idOf(1)]).toEqual({ kind: 'queued', chapterId: idOf(1), room: { need: 25 * MB } });
+			// No `room` at all on a row nothing marked: the shape every family gives.
+			expect(s[idOf(2)]).toEqual({ kind: 'queued', chapterId: idOf(2) });
+			// Room came: the mark goes, and the row is plain QUEUED again.
+			queue.roomCame(db);
+			expect((await states(seriesId, [idOf(1)]))[idOf(1)]).toEqual({
+				kind: 'queued',
+				chapterId: idOf(1)
+			});
+		});
+
+		it('an episode its lane marked says its size, and one with none says NO ROOM alone', async () => {
+			const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1', '/anime/2']);
+			const [one, two] = [idOf(1, anime), idOf(2, anime)];
+			queue.enqueue([one, two]);
+			// What the episode lane leaves on its marked row: the mark, then the size it waits for.
+			queue.waitFor(one, 'full', 0, db);
+			queue.roomNeeded(one, 1_200_000_000, db);
+			queue.waitFor(two, 'full', 0, db);
+			const s = await states(anime, [one, two]);
+			expect(s[one]).toEqual({ kind: 'queued', chapterId: one, room: { need: 1_200_000_000 } });
+			expect(s[two]).toEqual({ kind: 'queued', chapterId: two, room: { need: null } });
+		});
+
+		it('a novel’s chapter its lane marked says NO ROOM, with no size', async () => {
+			// Its plugin installed, so the novel downloader answers for the series.
+			db.prepare(
+				`INSERT INTO novel_plugins (id, name, site, lang, version, hash, installed_at, updated_at, failed)
+				VALUES ('made', 'Made Novels', 'https://made.example/', 'en', '1.0.0', 'h1', 0, 0, '')`
+			).run();
+			try {
+				const id = novelWaiting();
+				queue.waitFor(id, 'full', 0, db);
+				const series = (
+					db.prepare(`SELECT series_id FROM entries WHERE id = ?`).get(id) as { series_id: number }
+				).series_id;
+				expect((await states(series, [id]))[id]).toEqual({
+					kind: 'queued',
+					chapterId: id,
+					room: { need: null }
+				});
+			} finally {
+				db.prepare(`DELETE FROM novel_plugins WHERE id = 'made'`).run();
+			}
+		});
+
+		it('a marked row that is another state now, or another series’, adds nothing', async () => {
+			const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+			queue.enqueue([idOf(1), idOf(1, anime)]);
+			queue.waitFor(idOf(1, anime), 'full', 0, db);
+			queue.roomNeeded(idOf(1, anime), 5 * MB, db);
+			// The chapter series' answer names none of the episode's rows.
+			const s = await states(seriesId, [idOf(1)]);
+			expect(s).toEqual({ [idOf(1)]: { kind: 'queued', chapterId: idOf(1) } });
+			// Its file came while its row still waits: the row is the plain one, with no room.
+			expect((await states(anime, [idOf(1, anime)], [idOf(1, anime)]))[idOf(1, anime)]).toEqual({
+				kind: 'have'
+			});
+			// A row taken by its lane is DOWNLOADING, whatever mark it had.
+			db.prepare(`UPDATE download_queue SET state = 'downloading' WHERE entry_id = ?`).run(
+				idOf(1, anime)
+			);
+			expect((await states(anime, [idOf(1, anime)]))[idOf(1, anime)]).toEqual({
+				kind: 'downloading',
+				chapterId: idOf(1, anime),
+				page: 0,
+				pages: 0,
+				fraction: 0
+			});
+		});
+	});
+
 	it('FAILED says why a way of sending video a tab doesn’t keep yet, by the row’s failure', async () => {
 		queue.enqueue([idOf(1), idOf(2)]);
 		// What the episode lane's try settles as (anime/download.ts, settleTry → failed).
@@ -1987,6 +2083,20 @@ describe('the queue screen’s rows', () => {
 		expect(view.failures.map((f) => [f.chapterId, f.why, f.tries])).toEqual([
 			[idOf(1), 'AN HLS OF MPEG-TS SEGMENTS ISN’T KEPT IN A TAB YET', 1],
 			[idOf(2), null, 3]
+		]);
+	});
+
+	it('FAILED tells an episode from a chapter, so each is named by its own number', async () => {
+		const anime = addSeries(`aniyomi:${SOURCE}:/anime`, 'An Anime', ['/anime/1']);
+		queue.enqueue([idOf(1), idOf(1, anime)]);
+		for (let i = 0; i < 3; i++) {
+			queue.failed(idOf(1), 'source', 'no answer');
+			queue.failed(idOf(1, anime), 'source', 'no answer');
+		}
+		const { view } = await shown();
+		expect(view.failures.map((f) => [f.chapterId, f.number, f.episodes])).toEqual([
+			[idOf(1), 1, false],
+			[idOf(1, anime), 1, true]
 		]);
 	});
 });
@@ -2127,8 +2237,8 @@ describe('a screen listening to the queue, with a server’s books kept offline'
 	afterAll(() => calibre.close());
 	const keep = () => import('$lib/server/opds/keep');
 
-	/** The fake Calibre-Web's series s3, added as ADD adds it: its id and two books sent whole. */
-	async function orchard() {
+	/** A series of the fake Calibre-Web's, added as ADD adds it: its id and its books' entries by urn. */
+	async function serverSeries(name: string) {
 		const { parseAddress } = await import('$lib/opds/address');
 		const { checkServer } = await import('$lib/opds/check');
 		const servers = await import('$lib/server/opds/servers');
@@ -2140,9 +2250,14 @@ describe('a screen listening to the queue, with a server’s books kept offline'
 		const found = await checkServer(address, (u, i) => fetch(u, i), basic);
 		if (found.kind !== 'found') throw new Error(found.kind);
 		const server = servers.listServers()[0] ?? servers.addServer(found, '', basic);
-		const href = `${calibre.url}/opds/x/series-s3`;
+		const href = `${calibre.url}/opds/x/${name}`;
 		const id = opds.addSeries(server, href, await client.feedOf(server, href));
-		const books = opds.entriesOfBooks(id, opds.seriesKey(server, href));
+		return { id, books: opds.entriesOfBooks(id, opds.seriesKey(server, href)) };
+	}
+
+	/** The fake Calibre-Web's series s3: its id and two books sent whole. */
+	async function orchard() {
+		const { id, books } = await serverSeries('series-s3');
 		const [b31, b33] = ['urn:fake:b31', 'urn:fake:b33'].map((urn) => books.get(urn)!.id);
 		return { id, b31, b33 };
 	}
@@ -2216,5 +2331,132 @@ describe('a screen listening to the queue, with a server’s books kept offline'
 		} finally {
 			(await keep()).forgetKeeps();
 		}
+	});
+
+	// With no engine set up there is no chapters' queue, and a server's books need
+	// none: /downloads is KEPT OFFLINE alone while the viewer sees one, and 404 once
+	// they see none. Only the self-hosted app can be there: the tab and THIS PHONE
+	// always set an engine (web/process.js).
+	describe('with no engine set up', () => {
+		type Screen = {
+			down: unknown;
+			view: unknown;
+			kept: { books: number; groups: { series: { id: number } }[] };
+		};
+		/** The screen's load as [reveal] sees it: its answer, or the status it threw. */
+		const screen = async (reveal = false) => {
+			const { load } = await import('../src/routes/downloads/+page.server');
+			try {
+				return {
+					value: (await (load as (e: unknown) => unknown)({
+						cookies: cookiesFor(reveal),
+						url: new URL('http://localhost/downloads')
+					})) as Screen
+				};
+			} catch (e) {
+				return { status: (e as { status?: number }).status };
+			}
+		};
+		/** CANCEL N on a server's series, as the page's form posts it: its answer, or what it threw. */
+		const cancel = async (series: number, reveal = false) => {
+			const { actions } = await import('../src/routes/downloads/+page.server');
+			const body = new FormData();
+			body.set('series', String(series));
+			try {
+				return {
+					value: await (actions.keepCancel as (e: unknown) => unknown)({
+						request: new Request('http://localhost/downloads?/keepCancel', {
+							method: 'POST',
+							body
+						}),
+						cookies: cookiesFor(reveal)
+					})
+				};
+			} catch (e) {
+				const { status, location } = e as { status?: number; location?: string };
+				return { status, location };
+			}
+		};
+		/** Runs [run] with ENGINE_URL taken away, then puts back exactly what was there. */
+		const noEngine = async (run: () => Promise<void>) => {
+			const url = process.env.ENGINE_URL;
+			on.edition = 'self';
+			delete process.env.ENGINE_URL;
+			try {
+				const { configured } = await import('$lib/server/downloads');
+				expect(configured()).toBe(false);
+				await run();
+			} finally {
+				process.env.ENGINE_URL = url;
+				(await keep()).forgetKeeps();
+			}
+		};
+
+		it('answers 404 with no book kept, a chapter in the queue or not', () =>
+			noEngine(async () => {
+				expect(await screen()).toEqual({ status: 404 });
+				// A chapter an engine queued before it went: nothing here asks for it.
+				queue.enqueue([idOf(1)]);
+				expect(await screen(true)).toEqual({ status: 404 });
+			}));
+
+		it('lists a kept book in KEPT OFFLINE alone, with no queue and nothing said of an engine', () =>
+			noEngine(async () => {
+				const { id, b31 } = await orchard();
+				queue.putLast([{ id: b31, seriesId: id }], Date.now(), db);
+				queue.enqueue([idOf(1)]);
+				const { value } = await screen();
+				expect(value).toMatchObject({ down: null, view: null, stuck: false, here: true });
+				expect(value?.kept.books).toBe(1);
+				expect(value?.kept.groups.map((g) => g.series.id)).toEqual([id]);
+			}));
+
+		it('counts only the books the viewer sees: a hidden series’ alone is a 404 with reveal off', () =>
+			noEngine(async () => {
+				const { id, b31 } = await orchard();
+				queue.putLast([{ id: b31, seriesId: id }], Date.now(), db);
+				db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(id);
+				expect(await screen(false)).toEqual({ status: 404 });
+				const { value } = await screen(true);
+				expect(value?.kept.groups.map((g) => g.series.id)).toEqual([id]);
+			}));
+
+		it('CANCEL N on the last book the viewer sees goes back to the library; with one left, the screen stays', () =>
+			noEngine(async () => {
+				const orchardSeries = await orchard();
+				const harbor = await serverSeries('series-s1');
+				const h11 = harbor.books.get('urn:fake:b11')!.id;
+				queue.putLast(
+					[
+						{ id: orchardSeries.b31, seriesId: orchardSeries.id },
+						{ id: h11, seriesId: harbor.id }
+					],
+					Date.now(),
+					db
+				);
+				db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(harbor.id);
+				// A series the viewer does not see is refused as one not in the queue, as with an engine.
+				expect(await cancel(harbor.id, false)).toMatchObject({ value: { status: 404 } });
+				// With reveal on the orchard's goes and the harbor's is still listed.
+				expect(await cancel(orchardSeries.id, true)).toEqual({ value: { ok: true } });
+				expect((await screen(true)).value?.kept.books).toBe(1);
+				// Queued again: with reveal off the harbor's hidden book is none of the viewer's,
+				// so cancelling the orchard's leaves them nothing to see.
+				queue.putLast([{ id: orchardSeries.b31, seriesId: orchardSeries.id }], Date.now(), db);
+				expect(await cancel(orchardSeries.id, false)).toEqual({ status: 303, location: '/' });
+				expect(await screen(false)).toEqual({ status: 404 });
+			}));
+
+		it('with an engine, CANCEL N on the last book leaves the screen where it is: it still has its queue', async () => {
+			on.edition = 'self';
+			try {
+				const { id, b31 } = await orchard();
+				queue.putLast([{ id: b31, seriesId: id }], Date.now(), db);
+				expect(await cancel(id)).toEqual({ value: { ok: true } });
+				expect((await screen()).value).toMatchObject({ kept: { books: 0 }, view: { queued: 0 } });
+			} finally {
+				(await keep()).forgetKeeps();
+			}
+		});
 	});
 });
