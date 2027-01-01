@@ -300,9 +300,10 @@ export const load: PageServerLoad = async ({ params, url, cookies }) => {
 		// Where in that page the strip opens, when the start is the saved place
 		// and still a page of the chapter: `last_offset`, ten-thousandths of the
 		// page at the reading line with the page it was measured on
-		// (strip-place.ts). Only that page's: a place an importer, a duplicate's
-		// merge or a book's edition left beside a page it moved names the old
-		// page, and is refused. None is the page's top; a `?p` in the URL
+		// (strip-place.ts). Only that page's: the writers that move the page
+		// clear the place with it, and one an importer, a duplicate's merge or a
+		// book's edition left beside a page it moved before they did names the
+		// old page, and is refused. None is the page's top; a `?p` in the URL
 		// brings its own `?in`, which the reader reads.
 		const startIn =
 			saved && entry.lastPosition === start ? placeOnPage(entry.lastOffset, start) : null;

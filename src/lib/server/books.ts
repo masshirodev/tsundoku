@@ -1318,9 +1318,11 @@ export function unfoldEditions(
 				giveOriginBack(db, single, [e.id]);
 				const rows = JSON.parse(e.edition_rows ?? '[]') as { a: number | null; b: number | null }[];
 				const page = own.last_position === null ? null : toEdition(rows, own.last_position);
+				// The page is mapped onto the edition's own; a place inside the book's
+				// page would name a point of another page, so it goes (doc/READING-LOG.md).
 				db.prepare(
 					`UPDATE entries SET series_id = ?, position = 1, shadowed = 0, edition_of = NULL,
-						edition_rows = NULL, read_at = ?, last_position = ?, last_opened_at = ?
+						edition_rows = NULL, read_at = ?, last_position = ?, last_offset = NULL, last_opened_at = ?
 					WHERE id = ?`
 				).run(single, own.read_at, own.read_at === null ? page : null, own.last_opened_at, e.id);
 				carryQueued(db, single, [e.id]);

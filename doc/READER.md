@@ -752,12 +752,15 @@ or SIDES, or on another device.
   page, and never with `?p=last`. With no `?p`, the server's saved place, only
   when it names the page the entry resumes at (`placeOnPage`, in
   `+page.server.ts`'s `startIn`). An importer, a duplicate's merge or a book's
-  edition can move `last_position` and leave `last_offset` alone; the place
-  then names the old page and is refused, so the new page opens at its top,
-  never seven tenths down a page nobody left there. A folded book read in
-  another edition is the same case when its matched page has another number
-  there (`recordReading` maps the page, not the place). Anything else, an old
-  record with no fraction included, opens the page at its top.
+  UNFOLD that moves `last_position` clears `last_offset` with it
+  ([`READING-LOG.md`](READING-LOG.md), "The place beside the page"), so the new
+  page opens at its top. A row one of them moved before they did keeps the
+  old place, which names the old page and is refused, so it opens at the top
+  too, never seven tenths down a page nobody left there. A folded book read in
+  another edition is another case, when its matched page has another number
+  there (`recordReading` maps the page, not the place): refused the same way.
+  Anything else, an old record with no fraction included, opens the page at
+  its top.
 - **Opening, a reload and a step back in history** each scroll that point to
   the reading line, once the page's box is laid out. A page whose size the
   manifest gives stays put after that: a chapter arriving above is kept by

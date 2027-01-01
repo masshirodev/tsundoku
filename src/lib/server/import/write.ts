@@ -645,9 +645,15 @@ export function writeSeries(
 						e.lastOpenedAt !== null &&
 						(had.last_opened_at === null || e.lastOpenedAt > had.last_opened_at)
 					)
+						// A newer reading elsewhere: its page, whose place inside we do not
+						// know, so the offset goes, as `recordReading` does for a page event
+						// with none. No page from the other app keeps both.
 						db.prepare(
-							`UPDATE entries SET last_opened_at = ?, last_position = COALESCE(?, last_position) WHERE id = ?`
-						).run(e.lastOpenedAt, e.lastPosition, entryId);
+							`UPDATE entries SET last_opened_at = @openedAt,
+								last_offset = CASE WHEN @page IS NULL THEN last_offset ELSE NULL END,
+								last_position = COALESCE(@page, last_position)
+							WHERE id = @id`
+						).run({ openedAt: e.lastOpenedAt, page: e.lastPosition, id: entryId });
 				}
 				if (byPlan) written.push({ id: entryId, label: e.label, file, position: e.position });
 				if (e.history)
