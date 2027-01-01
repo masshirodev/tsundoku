@@ -160,7 +160,11 @@ export function putLast(
  * at once: the start-up sweep looks for one only beside a queued episode, so
  * none would look again (doc/DOWNLOADS.md, "What a stopped process left").
  * The sweep's hour does not apply: a row taken out here is not `downloading`,
- * and after `recover` none is until a lane takes it, so nobody writes it.
+ * so no lane of this process is writing its file. At a computer's launcher
+ * handover the old process may still be (partials.ts), its row put back to
+ * `queued` by the new process's `recover`; the file goes all the same, since
+ * the episode is no longer wanted, and the old process's try then finds no
+ * file to probe or rename, and fails.
  */
 export function dequeue(entryIds: number[], db: Database.Database = getDb()): void {
 	const del = db

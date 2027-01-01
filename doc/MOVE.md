@@ -39,7 +39,8 @@ a gallery source is one book. Both keep their source line as it is.
    too, from the old source. The new source adds what's missing, and downloads
    only that.
 3. **FOLLOW and queued downloads move** with the series. One queued chapter with
-   no partner on the new source leaves the queue.
+   no partner on the new source leaves the queue, and a queued episode takes the
+   `.partial` a stopped process left of it.
 
 The title, cover, rating, FAV, shelves, tags, hidden, tracking links, notes
 and season stay with the series; reading state moves by number; the old
@@ -153,7 +154,10 @@ One transaction (`applyMove` in `src/lib/server/move.ts`):
    old chapter was.
 5. **The queue**: a matched chapter's queue row stays (and downloads from the
    new source); a queued chapter with no partner is deleted from the queue. The
-   comparison counts it (`1 HAS NO PARTNER · LEAVES THE QUEUE`).
+   comparison counts it (`1 HAS NO PARTNER · LEAVES THE QUEUE`). Such an
+   episode's `.partial`, if a stopped process left one, goes once the move has
+   committed, named before the move's first write
+   ([`DOWNLOADS.md`](DOWNLOADS.md), "What a stopped process left").
 6. **FOLLOW** is the series' own `followed_at`, untouched: FOLLOW's step
    asks the new source.
 7. **`engine_series`** points at the new source, at the url the source
@@ -172,15 +176,16 @@ One transaction (`applyMove` in `src/lib/server/move.ts`):
    `6 FOLLOW`, with those on a chapter the new source lacks named under it
    (`KEPT FROM …`).
 
-Nothing downloads because of a move, no file is moved or deleted, and a
-series' title, cover, rating, FAV, shelves, tags, link, notes, history and
-highlights are not touched. Its title, if it was the old source's, counts as set
-here from then on (`movedSource`, [`SERIES.md`](SERIES.md), "How a fact is
-kept"): the new source's title is kept beside it at its next answer and never
-written over it, and if the new source says the same one, the title is its own
-again. A synopsis and a status that weren't set here follow the new source from
-that answer on. MOVE BACK and a move's UNDO are moves, and do the same: the old
-source says the title that is shown, so it is the source's again.
+Nothing downloads because of a move, no file of the library's is moved or
+deleted (only the half-written `.partial` of a queued episode that leaves the
+queue), and a series' title, cover, rating, FAV, shelves, tags, link, notes,
+history and highlights are not touched. Its title, if it was the old source's,
+counts as set here from then on (`movedSource`, [`SERIES.md`](SERIES.md), "How a
+fact is kept"): the new source's title is kept beside it at its next answer and
+never written over it, and if the new source says the same one, the title is its
+own again. A synopsis and a status that weren't set here follow the new source
+from that answer on. MOVE BACK and a move's UNDO are moves, and do the same: the
+old source says the title that is shown, so it is the source's again.
 `forgetSourceUse()` tells the source counts to look again.
 
 ### Re-downloading a kept chapter
@@ -227,7 +232,8 @@ series has come to hold the key it left.
 Back means: the old source is where chapters come from again, FOLLOW and the
 queue go with it, and reading carries back **by number**, including what was
 read in between (entries keep their rows). A chapter the new source added
-**stays if it has a file** (nothing deletes a file) and **goes if it has none**;
+**stays if it has a file** (nothing deletes a library file) and **goes if it
+has none**, a queued one with the `.partial` a stopped process left of it;
 a highlight on one that goes keeps its copy and note and becomes ORPHAN
 (entry), and the MOVED band says `2 HIGHLIGHTS LOST THEIR WAY BACK` (counted
 from the same plan, `ApplyResult.highlightsLost`, `?lost=`).

@@ -129,10 +129,11 @@ export type EpisodePartial = { entry: number; path: string };
  * Where the episode lane writes [entryIds]' `.partial`, if it ever did: for
  * each folder of its series, the name `downloadEpisode` gives it there, and
  * beside it the body a keep with no ffmpeg (a tab, THIS PHONE) writes first
- * (`<file>.body.partial`, media/keep.ts). Read only, so a dequeue or a
- * removal can take the half-written file at once (doc/DOWNLOADS.md, "What a
- * stopped process left"), where the start-up sweep would no longer look once
- * the queue row is gone.
+ * (`<file>.body.partial`, media/keep.ts). Read only, so a dequeue, a
+ * removal, or MOVE and MOVE BACK of a queued episode with no partner can take
+ * the half-written file at once (doc/DOWNLOADS.md, "What a stopped process
+ * left"), where the start-up sweep would no longer look once the queue row is
+ * gone.
  *
  * Both of the writer's names are given, a film's and a season's episode's,
  * rather than asking the kind as the writer does: the kind may have changed
