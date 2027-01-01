@@ -193,15 +193,18 @@ show:
 
 It refuses an id no live library series holds: a merge's placeholder
 (`reserve_at`) or a browsing record (`in_library = 0`), 'a season no longer
-exists', by the test ADD TO A SHOW's `newcomerRefusal` asks (`isLiveSeries`);
-only a hand-made `/?/group` can name one, since no screen lists either. It
-refuses a selection that is not all video (the registry's `medium`, never a
-kind's name), mixed hidden and visible roots (`alike`), a mix of hidden and
-visible series in effect (`isHiddenSeries`, `HIDDEN_SQL`: a series' own flag,
-or a hidden root it is not public in; as ADD TO A SHOW's `appendRefusal`
-does, so a hidden and a visible series in one root are refused too, from any
-door: the library's `/?/group`, a stale one, or UNGROUP's UNDO after one split
-series was hidden or shown), a series already part of a merged show, a selection touching **two Works**, and a series that
+exists', by the test ADD TO A SHOW's `newcomerRefusal` asks (`isLiveSeries`).
+No screen lists either. Only a hand-made `/?/group` can name a placeholder,
+since UNGROUP's UNDO (`?/regroupSeasons`) asks `visibleSeries`, which refuses
+one; a browsing record could also come through a hand-made `?/regroupSeasons`,
+since `visibleSeries` finds a record on purpose. It refuses a selection that
+is not all video (the registry's `medium`, never a kind's name), mixed
+hidden and visible roots (`alike`), a mix of hidden and visible series in
+effect (`isHiddenSeries`, `HIDDEN_SQL`: a series' own flag, or a hidden root
+it is not public in; as ADD TO A SHOW's `appendRefusal` does, so a hidden
+and a visible series in one root are refused too, from any door: the library's
+`/?/group`, a stale one, or UNGROUP's UNDO after one split series was hidden
+or shown), a series already part of a merged show, a selection touching **two Works**, and a series that
 already holds more than one season of its own (its link and source would not
 have one season number to take). The sheet offers ONE SHOW only for what the
 merge would accept: two or more video series, all hidden or all visible, in
