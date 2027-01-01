@@ -191,7 +191,11 @@ show:
   `followed_at`: a last season nobody follows leaves the show unfollowed, and
   an earlier season's follow does not follow it.
 
-It refuses a selection that is not all video (the registry's `medium`, never a
+It refuses an id no live library series holds: a merge's placeholder
+(`reserve_at`) or a browsing record (`in_library = 0`), 'a season no longer
+exists', by the test ADD TO A SHOW's `newcomerRefusal` asks (`isLiveSeries`);
+only a hand-made `/?/group` can name one, since no screen lists either. It
+refuses a selection that is not all video (the registry's `medium`, never a
 kind's name), mixed hidden and visible roots (`alike`), a mix of hidden and
 visible series in effect (`isHiddenSeries`, `HIDDEN_SQL`: a series' own flag,
 or a hidden root it is not public in; as ADD TO A SHOW's `appendRefusal`
@@ -296,7 +300,9 @@ hidden, and a redirect would have to check it is visible under the current
 reveal first, or `/series/<absorbed id>` becomes a way to learn a hidden
 show's id. Before this the page's 404 rested on the browsing-record branch
 (`in_library = 0` with no preview), and a form posted with reveal on wrote
-onto the placeholder. `tests/seasons-merge-db.spec.ts` calls the route's
+onto the placeholder. GROUP AS ONE SHOW refuses it as a season too, as ADD
+TO A SHOW does, so no id is held by two merges and no placeholder becomes a
+show. `tests/seasons-merge-db.spec.ts` calls the route's
 `load` and `?/hide` with reveal on; `tests/seasons-group-flow.e2e.ts` opens
 and posts to both absorbed ids after its merge.
 
