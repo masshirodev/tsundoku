@@ -1574,8 +1574,9 @@ series stays. A chapter landing moves the claim too (the attach writes the
 series' `arrived_at`), so UNDO asks the touched refusal below first, and the
 claim only of a series nothing of which is downloaded or read: one a chapter
 landed in since is refused as downloaded, never as ADDed again since. The
-band's form always posts the field; a post without it at
-all, from a page older than claims, is still taken by the id and key alone. UNDO is the series page's
+band's form always posts the field; a post without it at all (a page older
+than claims, a script) names no ADD, and is refused as an empty claim is,
+since the id and key alone would take back a newer ADD of the same preview. UNDO is the series page's
 (`undoAdd`): out of the library while nothing of it is downloaded or read, then
 the preview again. Once something is, the band draws no UNDO and says "NO
 UNDO: SOMETHING OF IT IS DOWNLOADED OR READ NOW", and an UNDO tapped after

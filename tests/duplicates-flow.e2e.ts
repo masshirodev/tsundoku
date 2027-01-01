@@ -105,11 +105,14 @@ test('✕ clears KEEP’s band and its UNDO; the KEEP still waits, and leaving c
 }) => {
 	await command(page, '/reveal');
 	await page.goto('/duplicates');
-	const decided = page.waitForRequest(
-		(r) => r.method() === 'POST' && 'pair' in (r.postDataJSON() ?? {})
+	const decided = page.waitForResponse(
+		(r) => r.request().method() === 'POST' && 'pair' in (r.request().postDataJSON() ?? {})
 	);
 	await page.getByRole('button', { name: 'KEEP B', exact: true }).click();
-	const pair = ((await decided).postDataJSON() as { pair: string }).pair;
+	// The decision's answer names it (`at`), and its UNDO posts that back.
+	const answered = await decided;
+	const pair = (answered.request().postDataJSON() as { pair: string }).pair;
+	const { at } = (await answered.json()) as { at: number };
 	const status = page.locator('.review .band[role="status"]');
 	await expect(status).toContainText('KEPT B · A TO THE TRASH');
 	await status.getByRole('button', { name: 'Dismiss this band' }).click();
@@ -138,7 +141,7 @@ test('✕ clears KEEP’s band and its UNDO; the KEEP still waits, and leaving c
 	await page.unroute('**/api/dupes');
 
 	// Taken back by hand, as the band's UNDO would have: the pair is there again.
-	const back = await page.request.post('/api/dupes', { data: { undo: pair } });
+	const back = await page.request.post('/api/dupes', { data: { undo: pair, at } });
 	expect(back.ok()).toBe(true);
 	await page.goto('/duplicates');
 	await expect(page.locator('.counter')).toHaveText('01 OF 01');

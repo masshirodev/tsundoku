@@ -429,8 +429,9 @@ export function standingRefusal(code: string | null, band: AddedBand | null): st
  * a reload after UNDO, a stale URL) undoes nothing and lands the same: the id
  * alone is never trusted, since a later series may have been given it. One
  * still here whose ADD is not the band's (`claim`: taken out and ADDed again
- * since, in another tab, or an empty claim) is refused (RELINKED), and the
- * newer series stays. Downloaded or read is asked first, and refused as that.
+ * since, in another tab, or no claim, empty or not posted at all) is refused
+ * (RELINKED), and the newer series stays. Downloaded or read is asked first,
+ * and refused as that.
  */
 export async function undoAdded(
 	form: FormData,
@@ -446,11 +447,10 @@ export async function undoAdded(
 		// the engine's DELETE before its own first await, so nothing lands
 		// between. A landed chapter moves the claim: touched is asked first, so
 		// it is refused as downloaded, never as acted on again since. The
-		// band's form always posts the field (empty for a band URL with none,
-		// which is refused); a post without it at all, from a page before
-		// claims, is taken by the id and key alone, as it was.
-		const claim = form.get('claim');
-		const standing = claim === null ? 'ok' : addUndoStanding(s.seriesId, String(claim));
+		// band's form always posts the field; an empty one (a band URL with
+		// none) and a post without it at all are both refused, since neither
+		// names an ADD, and the id and key alone would take back a newer one.
+		const standing = addUndoStanding(s.seriesId, String(form.get('claim') ?? ''));
 		if (standing === 'touched') return { status: 409, message: undoRefused() };
 		if (standing === 'relinked') return { status: 409, message: RELINKED };
 		if (!(await undoAdd(s.seriesId))) return { status: 409, message: undoRefused() };

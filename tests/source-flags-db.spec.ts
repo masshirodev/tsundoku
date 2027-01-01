@@ -890,13 +890,18 @@ describe('ADDED HIDDEN, and the ADD that hid it', () => {
 				// Hide one shown series: 3 of 4 hidden, so the next UNDO lands on BROWSE.
 				db.prepare(`UPDATE series SET hidden = 1 WHERE id = ?`).run(shown[0]);
 				forgetSourceUse();
-				// A post with no claim field at all (a page from before claims) is
-				// taken by the id and key alone, as it was; the band's own form
-				// always posts the field.
+				// A post with no claim field at all (a page from before claims, a
+				// script) names no ADD, so it is refused like an empty claim, and
+				// the series stays: the id and key alone would take back a newer
+				// ADD of the same preview. The band's own form always posts it.
 				const g = new FormData();
 				g.set('series', String(second));
 				g.set('preview', b.id);
 				expect(browse.browseSource(LONE, false)).toBeNull();
+				expect(await undoAdded(g, LONE, false)).toEqual({ status: 409, message: RELINKED });
+				expect(flags.addedHere(second, b.key)).not.toBeNull();
+				// Its band's own claim takes it out, and lands on BROWSE.
+				g.set('claim', new URL(b.to, 'http://x').searchParams.get('claim') ?? '');
 				expect(await undoAdded(g, LONE, false)).toEqual({ to: '/browse' });
 				expect(flags.addedHere(second, b.key)).toBeNull();
 			} finally {

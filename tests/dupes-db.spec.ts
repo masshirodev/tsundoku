@@ -114,6 +114,45 @@ describe('deciding', () => {
 		expect(at()).toBeUndefined();
 	});
 
+	it('through /api/dupes: an UNDO that names no decision (no `at`, or not a whole number) is refused and the decision waits; its own `at` takes it back', async () => {
+		const { RELINKED } = await import('$lib/server/season-links');
+		const { POST } = await import('../src/routes/api/dupes/+server');
+		const api = async (body: object) => {
+			try {
+				const r = await POST({
+					request: new Request('http://x/api/dupes', {
+						method: 'POST',
+						body: JSON.stringify(body)
+					}),
+					cookies: { get: (n: string) => (n === 'tsundoku_reveal' ? revealValue('1') : '1') }
+				} as never);
+				return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+			} catch (e) {
+				const x = e as { status: number; body: { message: string } };
+				if (typeof x?.status !== 'number') throw e;
+				return { status: x.status, body: { message: x.body.message } };
+			}
+		};
+		const waiting = () =>
+			db.prepare(`SELECT decision, at FROM dupe_decisions WHERE pair = ?`).get(key()) as
+				{ decision: string; at: number } | undefined;
+		// Decided through the route, so `at` is the route's own moment.
+		const decided = await api({ pair: key(), decision: 'keep', keep: entryOf(TWO) });
+		expect(decided.status).toBe(200);
+		const at = decided.body.at as number;
+		expect(Number.isSafeInteger(at)).toBe(true);
+		expect(waiting()).toEqual({ decision: 'keep', at });
+		for (const none of [{ undo: key() }, { undo: key(), at: 'x' }, { undo: key(), at: at + 0.5 }])
+			expect(await api(none)).toEqual({ status: 409, body: { message: RELINKED } });
+		expect(waiting()).toEqual({ decision: 'keep', at });
+		expect(dupes.reviewQueue(true).map((p) => p.key)).not.toContain(key());
+		expect(await api({ undo: key(), at })).toEqual({ status: 200, body: { undone: true } });
+		expect(waiting()).toBeUndefined();
+		expect(dupes.reviewQueue(true).map((p) => p.key)).toContain(key());
+		// Nothing of the pair on record: nothing to take back, a 200 that says so.
+		expect(await api({ undo: key() })).toEqual({ status: 200, body: { undone: false } });
+	});
+
 	it('KEEP BOTH is remembered: found again, the pair stays settled', async () => {
 		await dupes.decide(key(), 'both', null, true);
 		await dupes.applyPending();
