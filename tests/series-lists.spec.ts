@@ -583,6 +583,30 @@ describe('Ranobe’s line', () => {
 		expect(r.cells[0].post).toEqual({ action: '?/retryRanobe', fields: {} });
 	});
 
+	it('a send that met a throw of tsundoku’s own says so, and blames neither the work nor Ranobe', () => {
+		const [, r] = lines(
+			input({
+				link: linked(),
+				tracking: tracking([fact('anilist')]),
+				ranobe: ranobe(
+					{},
+					{ failed: { unit: 'w:chapter:215', error: 'TSUNDOKU COULDN’T CARRY IT OUT', at: NOW } }
+				)
+			})
+		);
+		expect(r.states[0]).toMatchObject({ l: 'CH. 215 NOT SENT', alert: true });
+		expect(r.states[0].r).toMatch(/^TSUNDOKU COULDN’T CARRY IT OUT · \d\d:\d\d$/);
+		expect(r.states[1]).toEqual({
+			l: 'RANOBE REFUSED NOTHING · TRIED AGAIN WITH THE NEXT SEND',
+			r: '',
+			quiet: true,
+			alert: false
+		});
+		expect(r.states).toHaveLength(2);
+		expect(labels(r.cells)).toEqual(['TRY AGAIN', 'EDIT']);
+		expect(r.cells[0].post).toEqual({ action: '?/retryRanobe', fields: {} });
+	});
+
 	it('not linked: FIND and PASTE A LINK; hidden, PASTE A LINK alone', () => {
 		const [, r] = lines(
 			input({

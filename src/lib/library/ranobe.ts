@@ -502,6 +502,14 @@ const sent = (amount: string | null) =>
 const LEAD = 'RANOBE · ';
 
 /**
+ * The word a failed send is kept with when the fault is tsundoku's own
+ * (`why` in server/ranobe.ts), stored and drawn in English as its siblings
+ * are. It says nothing of Ranobe, since the throw may come after Ranobe took
+ * the request (what it answered could not be kept) or before any was made.
+ */
+export const OWN_FAULT = 'TSUNDOKU COULDN’T CARRY IT OUT';
+
+/**
  * The TRACKING row's lines for a novel: the first is what Ranobe
  * says, with what tsundoku did on the right; a second, quiet one only when
  * there's more to say. Null: no Ranobe line at all (no token).
@@ -576,7 +584,10 @@ export function ranobeLines(
 							'',
 							false
 						)
-					: line(said ? say.ranobe_last_said({ said }) : say.ranobe_nothing_yet(), '', false);
+					: f.failed.error === OWN_FAULT
+						? // Not what Ranobe last said: the answer it gave may be the one not kept.
+							line(say.ranobe_refused_nothing(), '', false)
+						: line(said ? say.ranobe_last_said({ said }) : say.ranobe_nothing_yet(), '', false);
 		return {
 			lines: [
 				line(

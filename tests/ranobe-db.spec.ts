@@ -658,6 +658,8 @@ describe('one flush at a time, and what ends one', () => {
 		};
 	const ALL = [HONZUKI, MUSHOKU, ESTATE];
 	const WORKS = ['w2', 'w51', 'w632'];
+	/** What a throw of tsundoku's own is kept with (`why`), in the English the screens compare. */
+	const OWN_FAULT = 'TSUNDOKU COULDN’T CARRY IT OUT';
 	/**
 	 * One flush, asked under a held line before `wants` are made, so it is the
 	 * flush that meets them; the flushes `wants` kick off queue behind it.
@@ -848,10 +850,81 @@ describe('one flush at a time, and what ends one', () => {
 			expect(workOf(w), w).toMatchObject({ failed_at: null, error: null });
 			expect(workOf(w).sent_at, w).not.toBeNull();
 		}
-		expect(workOf(bad!)).toMatchObject({ sent_at: null, error: 'RANOBE REFUSED IT' });
+		expect(workOf(bad!)).toMatchObject({ sent_at: null, error: OWN_FAULT });
 		expect(workOf(bad!).failed_at).not.toBeNull();
 		expect(out).toEqual({ read: 0, unread: 0, works: 2, failed: 1 });
 		await settleAll([]);
+	});
+
+	it("a throw of tsundoku's own on a reads batch Ranobe took sets the batch aside with its word, and the unreads and works after it go", async () => {
+		const [readAgain, unreadNow] = honzuki().slice(-3, -1);
+		// One unit taken back first, so it is a read waiting below.
+		rb.setRanobeFetch(fake);
+		markEntries(HONZUKI, [readAgain], false, NOW + 85);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+		const unit = unitsOf('w2').find((u) => u.read_at === null && u.sent_at === null)!.unit;
+		// Ranobe records the read and answers an entry whose progress number
+		// `saveRemote` cannot bind: better-sqlite3 throws inside the reads'
+		// transaction, after the request, and the whole batch rolls back.
+		const asked = asking((m, p) =>
+			m === 'POST' && p === '/me/reads'
+				? Response.json({
+						recorded: 1,
+						duplicates: 0,
+						entries: [{ work: 'w2', progress: { type: 'volume', number: { bad: true }, of: null } }]
+					})
+				: undefined
+		);
+		const { out, mine } = await flushOf(asked, () => {
+			markEntries(HONZUKI, [readAgain], true, NOW + 86);
+			markEntries(HONZUKI, [unreadNow], false, NOW + 86);
+			rb.afterReading(HONZUKI);
+			rb.afterRating([MUSHOKU, ESTATE], 6);
+		});
+		expect(mine[0]).toBe('POST /me/reads');
+		expect(unitOf(unit)).toMatchObject({ sent_at: null, error: OWN_FAULT });
+		expect(ranobeSeries(HONZUKI)?.facts.failed).toMatchObject({ unit, error: OWN_FAULT });
+		// A throw of ours is the row's: the unread and both works still go.
+		expect(mine.filter((a) => a.startsWith('DELETE '))).toHaveLength(1);
+		for (const w of ['w51', 'w632']) {
+			expect(mine, w).toContain(`PUT /me/library/${w}`);
+			expect(workOf(w).sent_at, w).not.toBeNull();
+		}
+		expect(out).toEqual({ read: 0, unread: 1, works: 2, failed: 1 });
+		// Ranobe already has that read; the next flush sends it again, and it lands.
+		rb.setRanobeFetch(fake);
+		calls = [];
+		await rb.flush();
+		expect(sentReads()).toContain(unit);
+		expect(unitOf(unit)).toMatchObject({ error: null });
+		expect(unitOf(unit).sent_at).not.toBeNull();
+		await settleAll([readAgain, unreadNow]);
+	});
+
+	it('a read whose stored time no date can hold is set aside with its batch before Ranobe is asked, as tsundoku’s own', async () => {
+		const [late] = honzuki().slice(-2, -1);
+		rb.setRanobeFetch(fake);
+		markEntries(HONZUKI, [late], false, NOW + 87);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+		const unit = unitsOf('w2').find((u) => u.read_at === null && u.sent_at === null)!.unit;
+		// A time past the last one a Date holds (8.64e15 ms), as a Mihon
+		// backup's history may carry one into the library: `iso` throws on it
+		// while the post is built.
+		const asked = asking(() => undefined);
+		const { out, mine } = await flushOf(asked, () => {
+			markEntries(HONZUKI, [late], true, 8.64e15 + 1);
+			rb.afterReading(HONZUKI);
+		});
+		expect(mine).not.toContain('POST /me/reads');
+		expect(unitOf(unit)).toMatchObject({ sent_at: null, error: OWN_FAULT });
+		expect(out).toEqual({ read: 0, unread: 0, works: 0, failed: 1 });
+		rb.setRanobeFetch(fake);
+		markEntries(HONZUKI, [late], false, NOW + 88);
+		rb.afterReading(HONZUKI);
+		await rb.flush();
+		await settleAll([late]);
 	});
 
 	// ---- a row whose own request never answers -------------------------------------------------

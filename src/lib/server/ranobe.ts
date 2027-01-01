@@ -8,6 +8,7 @@ import { ranobeToken } from './service-tokens.ts';
 import { cleanTitle, coverOnly, isAnime } from '../library/catalogue.ts';
 import {
 	DEFAULT_LANG,
+	OWN_FAULT,
 	RANOBE_KINDS,
 	byWork,
 	chooseEdition,
@@ -151,16 +152,23 @@ export async function checkRanobeToken(candidate: string): Promise<'ok' | 'refus
 }
 
 /**
- * The word a failure is kept with. A 5xx is Ranobe not answering, not
- * refusing: the series screen reads RANOBE REFUSED IT as the edition lacking
- * the unit, which a server error says nothing about.
+ * The word a failure is kept with. The series screen reads RANOBE REFUSED IT
+ * as the edition lacking the unit, so only a refusal of Ranobe's is written
+ * so. A 5xx is Ranobe not answering, not refusing. A throw that is neither a
+ * `Refused` nor an `Unreachable` is tsundoku's own, and it comes on either
+ * side of the request: binding what Ranobe answered (the reads' transaction,
+ * `putEntry`'s `saveRemote`, a bundle's `settle`), or a stored read time no
+ * date can be written from (`iso`, before the post). Its word, `OWN_FAULT`,
+ * says nothing of Ranobe.
  */
 export const why = (e: unknown) =>
 	e instanceof SignedOut
 		? 'RANOBE REFUSED THE TOKEN'
 		: e instanceof Unreachable || (e instanceof Refused && e.status >= 500)
 			? 'RANOBE DID NOT ANSWER'
-			: 'RANOBE REFUSED IT';
+			: e instanceof Refused
+				? 'RANOBE REFUSED IT'
+				: OWN_FAULT;
 
 /**
  * The series Ranobe may hear of: of a kind it tracks, not hidden, in the
