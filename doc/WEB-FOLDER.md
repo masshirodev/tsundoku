@@ -373,11 +373,14 @@ The handoff's note n5. REMOVE asks (`RemoveFolderSheet.svelte`):
 
 In both, the files on the computer are not touched, and a copy in OPFS is
 deleted, freeing its space. The sheet closes on a REMOVE the library
-confirmed. One lost with the tab stays open with
-`THE CHANGE IS NOT CONFIRMED · TSUNDOKU DID NOT ANSWER` under its question,
-and one refused with `TSUNDOKU REFUSED IT`; the server worker forgets the
-folder either way, since the reader asked for it, and the library's next
-answer says whether it still reads it. **CHANGE** picks another folder; the
+confirmed, and on one that landed but whose answer was lost with the tab: the
+library's next answer no longer has the folder, so the sheet closes with its
+row (through its `onclose`, so SETTINGS' flag that opens it is reset, and the
+next folder opened on the same page does not find it open). One lost before it
+landed stays open with `THE CHANGE IS NOT CONFIRMED · TSUNDOKU DID NOT ANSWER`
+under its question, and one refused with `TSUNDOKU REFUSED IT`; the server
+worker forgets the folder either way, since the reader asked for it, and the
+library's next answer says whether it still reads it. **CHANGE** picks another folder; the
 old folder's series stay, as REMOVE's default keeps them.
 
 What a take-out remembers (`src/lib/server/import/picked.ts`): the series'
@@ -447,9 +450,12 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
   "The web edition"), a 7z's, a CBR's and a PDF's pages drawing in both
   browsers among them. In Chromium's kept folder, the words of a press that
   did not go through: OPEN A FOLDER with its choice lost, then its scan
-  refused and lost, and SETTINGS' own OPEN A FOLDER whose scan is refused
-  ('OPEN A FOLDER says…'); SETTINGS' RESCAN refused for real and lost, and the
+  refused and lost, then SETTINGS' REMOVE that lands with its answer lost,
+  its sheet closing, and SETTINGS' own OPEN A FOLDER on the same page, whose
+  scan is refused and over which no REMOVE sheet opens ('OPEN A FOLDER says…'); SETTINGS' RESCAN refused for real and lost, and the
   moved band's CHOOSE IT AGAIN with its scan lost ('a folder gone since it was
   read…'); REMOVE lost, its sheet staying ('REMOVE: keeping…'). A post is lost
   or refused by wrapping the page's `fetch` for the next one (`answerNext`):
-  the tab's own service worker answers it, out of `page.route`'s sight.
+  the tab's own service worker answers it, out of `page.route`'s sight; one
+  that lands first (`landThenLose`) reaches the server, and its answer is
+  dropped for the relay's lost one.

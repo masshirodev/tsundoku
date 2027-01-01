@@ -190,41 +190,43 @@ async function openSeries(page: Page, title: string) {
 }
 
 /**
- * The next POST whose URL ends in [end] gets [answer] in the page, and never
- * reaches the server: a tab's posts are answered by its own service worker,
- * out of `page.route`'s sight (web-edition.e2e.ts' `loseNext` does the same).
+ * The next POST whose URL ends in [end] gets [answer] in the page: a tab's
+ * posts are answered by its own service worker, out of `page.route`'s sight
+ * (web-edition.e2e.ts' `loseNext` does the same). It never reaches the server,
+ * unless [land]: then it does, and its real answer is dropped for [answer].
  */
-async function answerNext(page: Page, end: string, answer: Response) {
+async function answerNext(page: Page, end: string, answer: Response, land = false) {
 	await page.evaluate(
-		({ end, body, status, type }) => {
+		({ end, body, status, type, land }) => {
 			const real = window.fetch;
 			window.fetch = (input, init) => {
 				if (init?.method !== 'POST' || !String(input).endsWith(end)) return real(input, init);
 				window.fetch = real;
-				return Promise.resolve(new Response(body, { status, headers: { 'content-type': type } }));
+				const said = () => new Response(body, { status, headers: { 'content-type': type } });
+				return land ? real(input, init).then(said, said) : Promise.resolve(said());
 			};
 		},
 		{
 			end,
 			body: await answer.text(),
 			status: answer.status,
-			type: answer.headers.get('content-type')!
+			type: answer.headers.get('content-type')!,
+			land
 		}
 	);
 }
 
 /** The relay's own answer for a post lost with the tab that ran the server (`lostAnswer`). */
-const loseNext = (page: Page, end: string) =>
-	answerNext(
-		page,
-		end,
-		lostAnswer(
-			new Request(`http://x${end}`, {
-				method: 'POST',
-				headers: end.includes('?/') ? { 'x-sveltekit-action': 'true' } : {}
-			})
-		)
+const lostFor = (end: string) =>
+	lostAnswer(
+		new Request(`http://x${end}`, {
+			method: 'POST',
+			headers: end.includes('?/') ? { 'x-sveltekit-action': 'true' } : {}
+		})
 	);
+const loseNext = (page: Page, end: string) => answerNext(page, end, lostFor(end));
+/** A post that reached the library and did its work, whose answer was then lost with the tab. */
+const landThenLose = (page: Page, end: string) => answerNext(page, end, lostFor(end), true);
 
 /** `?/scan` refused as the library refuses it (`fail(400, { scanMessage })`), in invented words. */
 const REFUSAL = 'THE LANTERN SHELF IS SHUT · TRY AGAIN AT DUSK';
@@ -440,19 +442,27 @@ test.describe('Chromium: a kept folder', () => {
 		await open.click();
 		await expect(said).toHaveText(UNSURE);
 
-		// SETTINGS' FOLDER row with no folder: its OPEN A FOLDER goes with the row
-		// once the folder is read again, and the scan's refusal stays, under
-		// SETTINGS' own folder rows.
+		// SETTINGS' REMOVE, done by the library but its answer lost with the tab:
+		// the next answer has no folder, so the row goes and its sheet closes.
 		await page.goto('/settings?section=library');
 		await ready(page);
+		const sheet = page.locator('[data-remove-folder]');
 		await page.locator('[data-row="folder"]').getByRole('button', { name: 'REMOVE' }).click();
-		await page.locator('[data-remove-folder]').getByRole('button', { name: 'REMOVE' }).click();
+		await landThenLose(page, '/api/folder');
+		await sheet.getByRole('button', { name: 'REMOVE' }).click();
 		const row = page.locator('[data-row="folder"]');
 		await expect(row).toContainText('None');
+		await expect(sheet).toHaveCount(0);
+
+		// Then, on the same page, the FOLDER row with no folder: its OPEN A FOLDER
+		// goes with the row once the folder is read again, REMOVE's sheet does not
+		// open by itself over it, and the scan's refusal stays, under SETTINGS'
+		// own folder rows.
 		await refuseNextScan(page);
 		await row.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
 		await expect(row).toContainText('Comics');
 		await expect(page.locator('[data-folder-note]')).toHaveText(REFUSAL);
+		await expect(sheet).toHaveCount(0);
 	});
 
 	test('a folder gone since it was read: RESCAN says it isn’t where it was, and reads nothing', async () => {

@@ -2369,8 +2369,11 @@ KIND's CHANGE and a Work's UNDO. So do these:
   scan, and `/api/folder` is read again, which shows one that landed; a
   refused one says
   `THE FOLDER COULDN’T BE READ · THE LIBRARY REFUSED THE FOLDER (<status>)`.
-  REMOVE's sheet stays open with `notDone` for a lost answer, or `refusedIt` for a refusal, under its question, and closes only
-  on a REMOVE the library confirmed; the server worker forgets the folder or
+  REMOVE's sheet closes on a REMOVE the library confirmed, and on one that
+  landed and whose answer was lost, since the library's next answer no longer
+  has the folder or service (its row goes, and the sheet closes with it); one
+  lost before it landed stays open with `notDone`, and a refusal with
+  `refusedIt`, under its question. The server worker forgets the folder or
   the service whatever came back, since the reader asked for it and the
   library's next answer says what it still reads;
 - a catalogue's **sign-in coming back**: the way back sends
@@ -2397,7 +2400,9 @@ worker, out of `page.route`'s sight; so are a folder's choice, its scans and
 its REMOVE by `web/tests/folder.e2e.ts`, in Chromium's kept folder, with a
 scan refused in the library's own shape beside them: GET STARTED's and
 SETTINGS' OPEN A FOLDER, SETTINGS' RESCAN, the moved band's CHOOSE IT AGAIN and
-REMOVE's sheet. The two scans, a folder's choice, the copy kept, both REMOVEs
+REMOVE's sheet, lost both before the write landed and after (the sheet closing
+then). The cloud's REMOVE sheet, closed the same way, has no such e2e case
+(`web/tests/cloud.e2e.ts` presses only a confirmed one). The two scans, a folder's choice, the copy kept, both REMOVEs
 and INSTALL are unit cases (`tests/web/folder.spec.ts`,
 `tests/web/cloud-page.spec.ts`, `tests/web/takeover.spec.ts`), where the page
 is the tab's (`editionHere` mocked to `web`). UNDO THIS OPEN and the way

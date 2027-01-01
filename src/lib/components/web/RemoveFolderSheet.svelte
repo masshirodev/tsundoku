@@ -4,7 +4,7 @@
 	import { m } from '$lib/paraglide/messages';
 	import { num } from '$lib/i18n/format';
 	import { removeFolder } from '$lib/web/folder';
-	import { refreshFolder } from '$lib/web/folder-state.svelte';
+	import { folder, refreshFolder } from '$lib/web/folder-state.svelte';
 
 	/**
 	 * REMOVE asks (handoff `web-edition-folder`, Settings-Remove-Desktop; note
@@ -31,9 +31,12 @@
 	});
 
 	/**
-	 * The sheet closes on a REMOVE the library confirmed. One it refused, or
-	 * that was lost with the tab, keeps the sheet open with its line; the
-	 * library's next answer shows what it still reads.
+	 * The sheet closes on a REMOVE the library confirmed, and on one whose
+	 * answer was lost with the tab after it landed: the library's next answer
+	 * no longer has the folder, so its row goes, and the sheet must be closed
+	 * through `onclose` rather than unmounted with it, or the page's flag that
+	 * opens it stays set and the sheet opens by itself over the next one. One
+	 * refused, or lost before it landed, keeps the sheet open with its line.
 	 */
 	async function remove() {
 		busy = true;
@@ -42,7 +45,7 @@
 			const r = await removeFolder(name, takeOut);
 			await refreshFolder();
 			await invalidateAll();
-			if (r.removed) onclose();
+			if (r.removed || !folder.now?.present) onclose();
 			else said = r.said;
 		} finally {
 			busy = false;
