@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
-import { climb } from '$lib/server/db';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { climb, getDb } from '$lib/server/db';
+import type * as Books from '$lib/server/books';
 import { KINDS } from '$lib/library/kinds';
 import { HIDDEN_SQL, VISIBLE_SQL } from '$lib/server/visibility';
 
@@ -977,57 +978,72 @@ describe('migration 83: OCR per series and language pack', () => {
 		expect(after.target).toBe(1);
 	});
 
-	it('lets a show merged before it UNGROUP after it, each season’s setting back', async () => {
-		// The app's own database, so the merge and the UNGROUP are the real ones.
-		// Nothing else in this file calls getDb(), so this is its first use.
-		process.env.DATABASE_PATH = ':memory:';
-		const { getDb } = await import('$lib/server/db');
-		const books = await import('$lib/server/books');
-		const db = getDb();
-		db.exec(`
-			INSERT INTO roots (id, name, path) VALUES (1, 'Aniyomi', '/nowhere');
-			INSERT INTO series (id, root_id, title, kind, added_at) VALUES
-				(1, 1, 'S1', 'anime', 1), (2, 1, 'S2', 'anime', 1), (3, 1, 'S3', 'anime', 1);
-			INSERT INTO series_ocr (series_id, pack, ocr) VALUES (2, 'ja', 1), (3, 'ja', 0);
-		`);
-		books.mergeSeasons({ seriesIds: [1, 2, 3], now: 5 });
-		expect(db.prepare(`SELECT COUNT(*) AS n FROM series_ocr`).get()).toEqual({ n: 0 });
+	describe('on the app’s own database', () => {
+		// The warm-up: books' import graph, loaded cold, and the first getDb(),
+		// which climbs every rung (nothing else in this file calls it). Inside
+		// the case they took 1.3 to 2.4 s of its 1.35 to 2.5 s at
+		// --maxWorkers=2, and the case once took 3.9 s under load, the shape the
+		// hidden-rule matrix below failed two pushes in. Paid here, they leave
+		// the case about 25 ms, and another case of this migration run by title
+		// skips them. The limit holds the worst whole case seen, 3.9 s, times
+		// 2.35 (how far a case stretched under load), 9.2 s, under two fifths
+		// of it.
+		let books: typeof Books;
+		beforeAll(async () => {
+			process.env.DATABASE_PATH = ':memory:';
+			books = await import('$lib/server/books');
+			getDb();
+		}, 25_000);
 
-		// The database as v82 left it: the column, each journal's copy of it in the
-		// season's row, and no table. The merge above wrote its journal through
-		// snapshotSeries, which at v82 found the setting in the row.
-		type Snap = {
-			series: Record<string, unknown>;
-			children: { table: string; rows: { ocr: number }[] }[];
-		};
-		const { facts } = db.prepare(`SELECT facts FROM season_merges WHERE series_id = 1`).get() as {
-			facts: string;
-		};
-		const journal = JSON.parse(facts) as { snapshots: Record<string, Snap> };
-		for (const snap of Object.values(journal.snapshots)) {
-			snap.series.ocr = snap.children.find((g) => g.table === 'series_ocr')?.rows[0].ocr ?? null;
-			snap.children = snap.children.filter((g) => g.table !== 'series_ocr');
-		}
-		expect(journal.snapshots['2'].series.ocr).toBe(1);
-		expect(journal.snapshots['3'].series.ocr).toBe(0);
-		db.exec(`ALTER TABLE series ADD COLUMN ocr INTEGER; DROP TABLE series_ocr;`);
-		db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = 1`).run(
-			JSON.stringify(journal)
-		);
-		db.pragma('user_version = 82');
+		it('lets a show merged before it UNGROUP after it, each season’s setting back', () => {
+			// The app's own database, so the merge and the UNGROUP are the real
+			// ones; its first use, the climb, is the beforeAll above.
+			const db = getDb();
+			db.exec(`
+				INSERT INTO roots (id, name, path) VALUES (1, 'Aniyomi', '/nowhere');
+				INSERT INTO series (id, root_id, title, kind, added_at) VALUES
+					(1, 1, 'S1', 'anime', 1), (2, 1, 'S2', 'anime', 1), (3, 1, 'S3', 'anime', 1);
+				INSERT INTO series_ocr (series_id, pack, ocr) VALUES (2, 'ja', 1), (3, 'ja', 0);
+			`);
+			books.mergeSeasons({ seriesIds: [1, 2, 3], now: 5 });
+			expect(db.prepare(`SELECT COUNT(*) AS n FROM series_ocr`).get()).toEqual({ n: 0 });
 
-		climb(db);
-		expect(db.pragma('user_version', { simple: true })).toBe(107);
-		books.ungroupSeasons(1, 10);
-		expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
-			{ id: 1, title: 'S1' },
-			{ id: 2, title: 'S2' },
-			{ id: 3, title: 'S3' }
-		]);
-		expect(db.prepare(`SELECT * FROM series_ocr ORDER BY series_id`).all()).toEqual([
-			{ series_id: 2, pack: 'ja', ocr: 1 },
-			{ series_id: 3, pack: 'ja', ocr: 0 }
-		]);
+			// The database as v82 left it: the column, each journal's copy of it in the
+			// season's row, and no table. The merge above wrote its journal through
+			// snapshotSeries, which at v82 found the setting in the row.
+			type Snap = {
+				series: Record<string, unknown>;
+				children: { table: string; rows: { ocr: number }[] }[];
+			};
+			const { facts } = db.prepare(`SELECT facts FROM season_merges WHERE series_id = 1`).get() as {
+				facts: string;
+			};
+			const journal = JSON.parse(facts) as { snapshots: Record<string, Snap> };
+			for (const snap of Object.values(journal.snapshots)) {
+				snap.series.ocr = snap.children.find((g) => g.table === 'series_ocr')?.rows[0].ocr ?? null;
+				snap.children = snap.children.filter((g) => g.table !== 'series_ocr');
+			}
+			expect(journal.snapshots['2'].series.ocr).toBe(1);
+			expect(journal.snapshots['3'].series.ocr).toBe(0);
+			db.exec(`ALTER TABLE series ADD COLUMN ocr INTEGER; DROP TABLE series_ocr;`);
+			db.prepare(`UPDATE season_merges SET facts = ? WHERE series_id = 1`).run(
+				JSON.stringify(journal)
+			);
+			db.pragma('user_version = 82');
+
+			climb(db);
+			expect(db.pragma('user_version', { simple: true })).toBe(107);
+			books.ungroupSeasons(1, 10);
+			expect(db.prepare(`SELECT id, title FROM series ORDER BY id`).all()).toEqual([
+				{ id: 1, title: 'S1' },
+				{ id: 2, title: 'S2' },
+				{ id: 3, title: 'S3' }
+			]);
+			expect(db.prepare(`SELECT * FROM series_ocr ORDER BY series_id`).all()).toEqual([
+				{ series_id: 2, pack: 'ja', ocr: 1 },
+				{ series_id: 3, pack: 'ja', ocr: 0 }
+			]);
+		});
 	});
 });
 
@@ -2427,6 +2443,22 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 		return bytes;
 	}
 
+	/** `OLD_TRIGGERS` as `sqlite_master` stores them: SQLite keeps no trailing `;`. */
+	const STORED = Object.fromEntries(
+		Object.entries(OLD_TRIGGERS).map(([name, sql]) => [name, sql.replace(/;$/, '')])
+	);
+
+	/** The eight triggers' text as `saved` bytes hold them, by name. */
+	function texts(bytes: Buffer): Record<string, string> {
+		const conn = new Database(bytes);
+		const sql = conn.prepare(`SELECT sql FROM sqlite_master WHERE name = ?`).pluck();
+		const out = Object.fromEntries(
+			Object.keys(OLD_TRIGGERS).map((name) => [name, sql.get(name) as string])
+		);
+		conn.close();
+		return out;
+	}
+
 	/** A world to run a cell on: a copy of `saved` bytes, or `{ old }` for a fresh climb. */
 	function open(from: Buffer | { old: boolean }) {
 		if (!Buffer.isBuffer(from)) return world(from.old);
@@ -2475,13 +2507,21 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 		conn.exec(`UPDATE series SET origin_key = 'k:51' WHERE id = 50`); // highlights_series_rekeyed
 		read();
 		// A Work's cover taken from a part, then the part deleted: series_deleted_frees_cover.
+		// Each Work has two members, so it outlives the first delete that reaches
+		// it and ends at the second: 'Gone root' is still in works when its
+		// part goes by cascade. The hand rows end now, by SQLite's own clock,
+		// which work_ended_kept's week sweep reads, so they are there for both
+		// deletes. Each delete then marks a row in works and one in works_ended.
 		conn.exec(
 			`INSERT INTO works (id, name, created_at, order_mode, cover_part) VALUES
 				(1, 'W', 1, 'hand', ${f.cover ? 10 : 'NULL'}), (2, 'Gone root', 2, 'hand', ${f.cover ? 60 : 'NULL'});
+			INSERT INTO work_series (work_id, series_id, position) VALUES (1, 10, 1), (1, 20, 2), (2, 60, 1), (2, 50, 2);
 			INSERT INTO works_ended (created_at, name, ended_at, cover_part) VALUES
-				(1, 'Ended', 1, ${f.cover ? 10 : 'NULL'}), (2, 'Ended gone root', 1, ${f.cover ? 60 : 'NULL'});`
+				(1, 'Ended', CAST(strftime('%s', 'now') AS INTEGER) * 1000, ${f.cover ? 10 : 'NULL'}),
+				(2, 'Ended gone root', CAST(strftime('%s', 'now') AS INTEGER) * 1000, ${f.cover ? 60 : 'NULL'});`
 		);
 		conn.exec(`DELETE FROM series WHERE id = 10`);
+		read();
 		// A root deleted takes its series by cascade: the trigger runs with no root row to read.
 		conn.exec(`DELETE FROM roots WHERE id = 2`);
 		read();
@@ -2519,6 +2559,12 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 		// Two climbs, one per rule; each of the 32 runs below opens a copy.
 		const shipped = saved(true);
 		const built = saved(false);
+		// Each buffer holds the rule it stands for: the same rule twice would be
+		// equal in every cell.
+		expect(texts(shipped), 'shipped').toEqual(STORED);
+		const stored = new Set(Object.values(STORED));
+		for (const [name, sql] of Object.entries(texts(built)))
+			expect(stored.has(sql), `built ${name}`).toBe(false);
 		let sawHidden = false;
 		let sawFreed = false;
 		for (const sh of [0, 1])
@@ -2539,22 +2585,35 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 	it('runs each cell on a copy that is the world a climb makes: the old copy holds the old text, and a cascade still frees a cover', () => {
 		// The matrix compares a copy with a copy, so what both lost the same way
 		// stays green there: this holds each copy against what it stands for.
-		const shipped = new Database(saved(true));
-		const sql = (name: string) =>
-			shipped.prepare(`SELECT sql FROM sqlite_master WHERE name = ?`).pluck().get(name);
-		for (const name of Object.keys(OLD_TRIGGERS))
-			expect(sql(name), name).toEqual(OLD_TRIGGERS[name].replace(/;$/, ''));
-		shipped.close();
-		// Both Works end when series 10 goes (a Work of fewer than two ends), and
-		// 'Gone root' keeps series 60's cover in works_ended. Deleting root 2
-		// then takes series 60 by cascade, and its trigger frees that cover
-		// (NULL: no root row is left to call it hidden). On a copy without
-		// foreign keys the root goes alone, and the cover stays 60.
+		expect(texts(saved(true))).toEqual(STORED);
+		// Deleting series 10 marks W in works and 'Ended' in works_ended (-1:
+		// its root is hidden and it is not public). W falls to one member and
+		// ends, copied with its mark; 'Gone root' keeps two and stays, still at
+		// series 60's cover. Deleting root 2 then takes series 60 by cascade,
+		// with the root row gone: its trigger marks 'Gone root' in works and
+		// 'Ended gone root' in works_ended (NULL: no root row is left to call it
+		// hidden), and 'Gone root', down to one member, ends with its mark. So
+		// each branch is seen on each path. A copy with foreign keys off would
+		// let the root go alone and keep both covers at 60, and the last line
+		// goes red (better-sqlite3 turns them on for every connection, and
+		// `open` asks again).
 		const f = { sh: 0, pub: 0, rh: 1, cover: true };
 		const climbed = run({ old: false }, f);
+		// After the direct delete: works, then works_ended.
+		expect(climbed.slice(-5, -3)).toEqual([
+			[{ id: 2, cover_part: 60 }],
+			[
+				{ name: 'Ended', cover_part: -1 },
+				{ name: 'Ended gone root', cover_part: 60 },
+				{ name: 'W', cover_part: -1 }
+			]
+		]);
+		// After the cascade.
 		expect(climbed.slice(-2)).toEqual([
 			[],
 			[
+				{ name: 'Ended', cover_part: -1 },
+				{ name: 'Ended gone root', cover_part: null },
 				{ name: 'Gone root', cover_part: null },
 				{ name: 'W', cover_part: -1 }
 			]
@@ -2568,7 +2627,7 @@ describe('the hidden rule in the highlight and Work-cover triggers, built from v
 		const sql = (name: string) =>
 			conn.prepare(`SELECT sql FROM sqlite_master WHERE name = ?`).pluck().get(name) as string;
 		for (const name of Object.keys(OLD_TRIGGERS)) {
-			expect(sql(name), name).not.toEqual(OLD_TRIGGERS[name].replace(/;$/, ''));
+			expect(sql(name), name).not.toEqual(STORED[name]);
 			expect(sql(name), name).toMatch(/\.hidden = 1 OR \(\w+\.hidden = 1 AND \w+\.public = 0\)\)/);
 		}
 		conn.close();

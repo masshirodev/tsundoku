@@ -96,9 +96,7 @@
 		on ? `${m.links_season({ no: on.no })} · ` : '';
 	const keyOf = (c: Cand) => ('key' in c ? c.key : String(c.anilistId));
 	const hrefOf = (c: Cand) =>
-		'href' in c
-			? c.href
-			: anilistUrl(c.anilistId, candidateKind(c) === 'anime' ? 'anime' : 'manga');
+		'href' in c ? c.href : anilistUrl(c.anilistId, isAnime(candidateKind(c)) ? 'anime' : 'manga');
 
 	// svelte-ignore state_referenced_locally
 	const byKey = new SvelteMap(data.items.map((i) => [qk(i), i]));

@@ -16,8 +16,9 @@
  * that is gone, and recomputes every "Runs on". A one-file row whose "Why" is
  * word for word a header its file has had at some commit HEAD reaches is the
  * command's own text, so it takes the header the file has now, and the write
- * names each such row; a "Why" a person rewrote, and a row of several files,
- * are kept (`rebuild`, `pastHeaders`). `--check` reads no "Why". It is what
+ * names each such row; a "Why" a person rewrote, and a row that still has
+ * several files, are kept, while a group whose other files are gone is a
+ * one-file row from the write that drops them (`rebuild`, `pastHeaders`). `--check` reads no "Why". It is what
  * `tests/e2e-table.spec.ts` runs, so the unit suite fails while a spec file is
  * missing from the table or a row names the wrong projects.
  *
@@ -414,9 +415,10 @@ export function pastHeaders(files: string[], root = ROOT): Map<string, Set<strin
  * The table as it should be: files gone dropped, files new added, and every
  * row's Why kept, but one. A one-file row whose Why is word for word a header
  * its file has had (`past`) is this command's own text, not a person's, so it
- * takes the header the file has now. A row of several files speaks for the
- * group and is always kept. `past` is asked once, for the one-file rows whose
- * Why is not the header now.
+ * takes the header the file has now. A row that still has several files speaks
+ * for the group and is always kept; a group whose other files are gone is
+ * judged as a one-file row by the same write that drops them. `past` is asked
+ * once, for the one-file rows whose Why is not the header now.
  */
 export function rebuild(
 	rows: Row[],
@@ -424,19 +426,19 @@ export function rebuild(
 	header: (file: string) => string = headerOf,
 	past: (files: string[]) => Map<string, Set<string>> = pastHeaders
 ): Row[] {
-	// One file as the table has it: a group that lost all but one file still
-	// speaks for the group, so it is never refreshed either.
-	const single = new Set(rows.filter((r) => r.files.length === 1 && files.has(r.files[0])));
+	// Gone files go first, and `single` is read after: a group left with one
+	// file is a one-file row from this write on, and the next write would judge
+	// it as one, so this write does too. Then a second write changes nothing.
+	const present = rows
+		.map((r) => ({ ...r, files: r.files.filter((f) => files.has(f)) }))
+		.filter((r) => r.files.length > 0);
+	const single = new Set(present.filter((r) => r.files.length === 1));
 	const now = new Map([...single].map((r) => [r.files[0], header(r.files[0])]));
 	const asked = [...single].filter((r) => r.why !== now.get(r.files[0])).map((r) => r.files[0]);
 	const had = asked.length ? past(asked) : new Map<string, Set<string>>();
-	const kept = rows
-		.map((r) =>
-			single.has(r) && had.get(r.files[0])?.has(r.why)
-				? { ...r, why: now.get(r.files[0])! }
-				: { ...r, files: r.files.filter((f) => files.has(f)) }
-		)
-		.filter((r) => r.files.length > 0);
+	const kept = present.map((r) =>
+		single.has(r) && had.get(r.files[0])?.has(r.why) ? { ...r, why: now.get(r.files[0])! } : r
+	);
 	const listed = new Set(kept.flatMap((r) => r.files));
 	const added = [...files.keys()]
 		.filter((f) => !listed.has(f))
@@ -445,9 +447,14 @@ export function rebuild(
 	return [...kept, ...added];
 }
 
-/** The files whose one-file row `rebuild` gave a new Why, in the table's order: the rows to read. */
+/**
+ * The files whose one-file row `rebuild` gave a new Why, in the table's order:
+ * the rows to read. The old Why is looked up by every file of every old row, so
+ * a group left with one file and refreshed is named too; a new file has no old
+ * row, and its row is new anyway.
+ */
 export function refreshedFiles(before: Row[], after: Row[]): string[] {
-	const was = new Map(before.filter((r) => r.files.length === 1).map((r) => [r.files[0], r.why]));
+	const was = new Map(before.flatMap((r) => r.files.map((f) => [f, r.why] as const)));
 	return after
 		.filter((r) => r.files.length === 1 && was.has(r.files[0]) && was.get(r.files[0]) !== r.why)
 		.map((r) => r.files[0]);
