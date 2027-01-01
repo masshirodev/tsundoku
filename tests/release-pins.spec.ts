@@ -93,11 +93,6 @@ beforeAll(async () => {
 	await new Promise<void>((ok) => site.listen(0, '127.0.0.1', ok));
 	origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
 
-	const taken = createServer();
-	await new Promise<void>((ok) => taken.listen(0, '127.0.0.1', ok));
-	refusedPort = (taken.address() as AddressInfo).port;
-	await new Promise<void>((ok) => taken.close(() => ok()));
-
 	// A 502, never a socket closed without an answer: undici sends the CONNECT
 	// again and again to one of those, and the fetch never settles.
 	fence = createServer((req, res) => {
@@ -111,6 +106,13 @@ beforeAll(async () => {
 	});
 	await new Promise<void>((ok) => fence.listen(0, '127.0.0.1', ok));
 	fenceUrl = `http://127.0.0.1:${(fence.address() as AddressInfo).port}`;
+
+	// Only once every server of this file listens: a port a listening server holds
+	// is never handed out again, so no later listen(0) here can be given this one.
+	const taken = createServer();
+	await new Promise<void>((ok) => taken.listen(0, '127.0.0.1', ok));
+	refusedPort = (taken.address() as AddressInfo).port;
+	await new Promise<void>((ok) => taken.close(() => ok()));
 
 	// The build's first steps, standing in: each says it was called and fails, so
 	// a check that reached any of them leaves its name in the log and stops there.
@@ -464,6 +466,8 @@ describe('yarn run release --fetch-only', () => {
 		expect(fenced).toEqual([]);
 	}, 30_000);
 
+	// Each refusal is asserted by its own sentence: the usage line printed under
+	// every one of them names both --fetch-only and --pins.
 	it.each([
 		['a version', ['2026.01.01']],
 		['--ref', ['--ref', 'HEAD']],
@@ -473,9 +477,13 @@ describe('yarn run release --fetch-only', () => {
 		async (_, extra) => {
 			const ran = await release('--fetch-only', '--pins', writePins(pinsOf()), ...extra);
 			expect(ran.code, ran.all).toBe(2);
-			expect(ran.all).toContain('--fetch-only');
+			expect(ran.all).toContain('it takes no version, --ref or --platform');
 			expect(standIns()).toBe('');
 			expect(asked()).toEqual({});
+			// A guard that cannot fail here: every pin is loopback, which NO_PROXY keeps
+			// off the fence. It would catch a refusal that came after a fetch of the
+			// committed pins.
+			expect(fenced).toEqual([]);
 		},
 		30_000
 	);
@@ -483,17 +491,62 @@ describe('yarn run release --fetch-only', () => {
 	it('refuses --pins with no file', async () => {
 		const ran = await release('--fetch-only', '--pins');
 		expect(ran.code, ran.all).toBe(2);
+		expect(ran.all).toContain('--pins needs a file.');
 		expect(asked()).toEqual({});
 		expect(fenced).toEqual([]);
+		// A guard that cannot fail here: --fetch-only never reaches go, git or yarn. It
+		// would catch a fetch-only path that started the build's first steps.
+		expect(standIns()).toBe('');
 	}, 30_000);
 
 	it('refuses --pins in a build before anything of the build starts', async () => {
 		const ran = await release('2026.01.01', '--pins', writePins(pinsOf()));
 		expect(ran.code, ran.all).toBe(2);
-		expect(ran.all).toContain('--pins');
+		expect(ran.all).toContain('--pins is read only with --fetch-only');
 		expect(standIns()).toBe('');
 		expect(leftUnder(releaseDir)).toEqual([]);
+		// A guard that cannot fail here: a build fetches nothing before its platform
+		// loop, and go stops it first. It would catch a refusal that came after a
+		// fetch of the committed pins.
+		expect(fenced).toEqual([]);
 	}, 30_000);
+
+	it.each([
+		[
+			'a pins file that is not JSON',
+			() => {
+				const file = join(world, 'torn.json');
+				writeFileSync(file, '{ "node": ');
+				return file;
+			},
+			/^The check could not run: .*JSON/
+		],
+		[
+			'a pins file with no jre',
+			() => {
+				const noJre: Partial<ReturnType<typeof pinsOf>> = pinsOf();
+				delete noJre.jre;
+				return writePins(noJre);
+			},
+			/^The check could not run: .*: no jre$/
+		]
+	])(
+		'exits 1 on %s: the check could not run, and nothing was fetched or kept',
+		async (_, write, line) => {
+			const ran = await release('--fetch-only', '--pins', write());
+			expect(ran.code, ran.all).toBe(1);
+			expect(
+				ran.lines.filter((l) => line.test(l)),
+				ran.all
+			).toHaveLength(1);
+			expect(ran.all).not.toMatch(/pinned archives:/);
+			expect(leftUnder(releaseDir)).toEqual([]);
+			expect(standIns()).toBe('');
+			expect(asked()).toEqual({});
+			expect(fenced).toEqual([]);
+		},
+		30_000
+	);
 
 	// `yarn run` starts the script in the package root; the folder the command was
 	// typed in is INIT_CWD. Vitest's own environment carries one when yarn or npx
