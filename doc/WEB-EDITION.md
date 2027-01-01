@@ -2314,9 +2314,27 @@ KIND's CHANGE and a Work's UNDO. So do these:
   screen's (its SAVE already held: a lost answer has no `kind`, so it says
   `noChange`);
 - a folder's and a cloud service's **scan** (`scanFolder`, `scanCloud`):
-  `started` stays false and the message is `notDone`, though some callers draw
-  no message at all (a folder's never do), so the reader sees only what the
-  next read of `/api/folder` or `/api/cloud` shows;
+  `started` stays false and the message is `notDone`, and every caller draws
+  it where it was pressed, as it draws a refused scan's own words: OPEN A
+  FOLDER (in GET STARTED under its press; in SETTINGS under the folder's rows,
+  since that press goes with its row once the folder is read again),
+  SETTINGS' RESCAN and CHANGE, the folder band's CHOOSE IT AGAIN and a copy
+  kept (the folder's own band, with ✕), and the cloud's sidebar rows, SETTINGS
+  and the service's screen. A scan that started says nothing new, and one
+  answered `type: 'error'` says nothing;
+- a **folder chosen** (`choose`, `src/lib/web/folder.ts`: OPEN A FOLDER,
+  CHANGE, CHOOSE IT AGAIN, a copy kept) and a folder's or a cloud service's
+  **REMOVE** (`removeFolder`, `removeCloud`) post to `/api/folder` and
+  `/api/cloud`, not to an action, so a lost one gets the relay's plain 503,
+  and `nobodyAnswered` tells it from a refusal. A choice nobody confirmed
+  says `THE CHANGE IS NOT CONFIRMED · …` where it was pressed, starts no
+  scan, and `/api/folder` is read again, which shows one that landed; a
+  refused one says
+  `THE FOLDER COULDN’T BE READ · THE LIBRARY REFUSED THE FOLDER (<status>)`.
+  REMOVE's sheet stays open with `notDone` for a lost answer, or `refusedIt` for a refusal, under its question, and closes only
+  on a REMOVE the library confirmed; the server worker forgets the folder or
+  the service whatever came back, since the reader asked for it and the
+  library's next answer says what it still reads;
 - a catalogue's **sign-in coming back**: the way back sends
   `?signin=unsure`, and SETTINGS' band names the service with `unsure` over
   `noAnswer`, never SIGN-IN FAILED.
@@ -2335,10 +2353,15 @@ and a Work's UNDO (`tests/other-forms-flow.e2e.ts`), the search's UNDO
 (`NOTHING CHANGED · THE WORKSTATION DID NOT ANSWER`); `tests/web/words.spec.ts`
 holds each edition's. UNHIDE, DELETE and the search's selection bar are lost in
 a tab by `web/tests/web-edition.e2e.ts`, whose posts go to its own service
-worker, out of `page.route`'s sight. The two scans and INSTALL are unit cases
-(`tests/web/folder.spec.ts`, `tests/web/cloud-page.spec.ts`,
-`tests/web/takeover.spec.ts`). UNDO THIS OPEN and the way back from a
-catalogue have none: their only e2e paths are the web suite's library open and
+worker, out of `page.route`'s sight; so are a folder's choice, its scans and
+its REMOVE by `web/tests/folder.e2e.ts`, in Chromium's kept folder, with a
+scan refused in the library's own shape beside them: GET STARTED's and
+SETTINGS' OPEN A FOLDER, SETTINGS' RESCAN, the moved band's CHOOSE IT AGAIN and
+REMOVE's sheet. The two scans, a folder's choice, the copy kept, both REMOVEs
+and INSTALL are unit cases (`tests/web/folder.spec.ts`,
+`tests/web/cloud-page.spec.ts`, `tests/web/takeover.spec.ts`), where the page
+is the tab's (`editionHere` mocked to `web`). UNDO THIS OPEN and the way
+back from a catalogue have none: their only e2e paths are the web suite's library open and
 a real catalogue's redirect.
 
 Anything else that was lost (a screen's data, an endpoint) is still answered

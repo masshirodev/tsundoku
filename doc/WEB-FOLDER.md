@@ -307,6 +307,30 @@ Neither band polls the library's load; the folder's own answer is asked again
 every 1.5 s only while the folder is being read or copied, for ten minutes at
 most.
 
+**A press says what its write came to, where it was pressed.** The library's
+record of the folder (`choose`, `src/lib/web/folder.ts`) and the scan
+(`scanFolder`) each answer in words when they did not go through, and every
+screen that pressed them draws those words:
+
+- **A folder the library did not confirm** (`choose` after OPEN A FOLDER,
+  CHANGE, CHOOSE IT AGAIN or a copy kept). Lost with the tab that ran the
+  server, or with no answer at all (`nobodyAnswered`), it says
+  `THE CHANGE IS NOT CONFIRMED · TSUNDOKU DID NOT ANSWER`, starts no scan,
+  and reads `/api/folder` again, which shows a choice that did land, with
+  RESCAN beside it. Refused, it says
+  `THE FOLDER COULDN'T BE READ · THE LIBRARY REFUSED THE FOLDER (<status>)`,
+  as the worker's own errors are said.
+- **A scan refused or lost** says the library's words
+  (`<FOLDER> CAN'T BE READ IN THIS VISIT · …`) or
+  `THE CHANGE IS NOT CONFIRMED · …`. A scan that started says nothing new;
+  one answered `type: 'error'` says nothing.
+
+Where: OPEN A FOLDER says it under its press (GET STARTED); SETTINGS under its
+folder rows (`folderNote`, beside the cloud's `cloudNote`), for RESCAN, CHANGE
+and its own OPEN A FOLDER, whose row goes once the folder is read again; the
+folder's own band with ✕ says it for the moved band's CHOOSE IT AGAIN and a
+copy kept (`FolderLayer.svelte`). The next press there clears it.
+
 ## Copying in
 
 Firefox's and Safari's second way, and a phone's only one. After the scan a
@@ -341,8 +365,13 @@ The handoff's note n5. REMOVE asks (`RemoveFolderSheet.svelte`):
   so choosing the folder again brings it back as it was.
 
 In both, the files on the computer are not touched, and a copy in OPFS is
-deleted, freeing its space. **CHANGE** picks another folder; the old folder's
-series stay, as REMOVE's default keeps them.
+deleted, freeing its space. The sheet closes on a REMOVE the library
+confirmed. One lost with the tab stays open with
+`THE CHANGE IS NOT CONFIRMED · TSUNDOKU DID NOT ANSWER` under its question,
+and one refused with `TSUNDOKU REFUSED IT`; the server worker forgets the
+folder either way, since the reader asked for it, and the library's next
+answer says whether it still reads it. **CHANGE** picks another folder; the
+old folder's series stay, as REMOVE's default keeps them.
 
 What a take-out remembers (`src/lib/server/import/picked.ts`): the series'
 title, kind, direction, rating, favourite and hidden as the reader left them;
@@ -395,8 +424,12 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
 - `tests/web/folder.spec.ts`: the page's side of a pick, over a stand-in relay,
   IndexedDB and `/api/folder`: a folder named by its Files' relative path, a
   tree's Files with none opened under `TREE_NAME`, nothing picked as
-  cancelled, CHOOSE AGAIN's compare, and the scan's three answers (lost with
-  the tab, refused, started).
+  cancelled, CHOOSE AGAIN's compare, the scan's three answers (lost with
+  the tab, refused, started), and the library's answer to a folder chosen,
+  a copy kept and REMOVE: confirmed, lost with the tab (the relay's own
+  `lostAnswer`, and no answer at all), and refused (a JSON answer, a 503
+  among them). The page is the tab's: `editionHere` is mocked to `web`, since
+  only there is the relay's plain 503 a lost answer.
 - `tests/folder-plan.spec.ts`, `tests/folder-import-db.spec.ts`: the plain
   folder, NOT READ, the claim order, RESCAN, REMOVE and the restore;
   `tests/comic-places.spec.ts`: the volume, the label and the walk the plain
@@ -405,4 +438,11 @@ whose EPUB keys take a `keyBase`), and REMOVE's take-out (`takeOutUnder`,
   PDF's picture rule and its pages drawn one by one, in Node.
 - `web/tests/folder.e2e.ts`: the browser cases ([`TESTING.md`](TESTING.md),
   "The web edition"), a 7z's, a CBR's and a PDF's pages drawing in both
-  browsers among them.
+  browsers among them. In Chromium's kept folder, the words of a press that
+  did not go through: OPEN A FOLDER with its choice lost, then its scan
+  refused and lost, and SETTINGS' own OPEN A FOLDER whose scan is refused
+  ('OPEN A FOLDER says…'); SETTINGS' RESCAN refused for real and lost, and the
+  moved band's CHOOSE IT AGAIN with its scan lost ('a folder gone since it was
+  read…'); REMOVE lost, its sheet staying ('REMOVE: keeping…'). A post is lost
+  or refused by wrapping the page's `fetch` for the next one (`answerNext`):
+  the tab's own service worker answers it, out of `page.route`'s sight.

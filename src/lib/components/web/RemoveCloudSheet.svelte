@@ -24,13 +24,26 @@
 	let busy = $state(false);
 	const title = $derived(m.cloud_remove_title({ name: upperName(answer.service) }));
 
+	/** Why the last REMOVE was not confirmed: the sheet stays open and says so. */
+	let said = $state('');
+	$effect(() => {
+		if (!open) said = '';
+	});
+
+	/**
+	 * The sheet closes on a REMOVE the library confirmed. One it refused, or
+	 * that was lost with the tab, keeps the sheet open with its line; the
+	 * library's next answer shows what it still reads.
+	 */
 	async function remove() {
 		busy = true;
+		said = '';
 		try {
-			await removeCloud(answer.service, takeOut);
+			const r = await removeCloud(answer.service, takeOut);
 			await refreshCloud();
 			await invalidateAll();
-			onclose();
+			if (r.removed) onclose();
+			else said = r.said;
 		} finally {
 			busy = false;
 		}
@@ -44,6 +57,7 @@
 			<span class="k">{answer.account.toUpperCase()}</span>
 		</div>
 		<p>{m.cloud_remove_q({ count: answer.series, n: num(answer.series) })}</p>
+		{#if said}<div class="k said" role="status">{said}</div>{/if}
 		<label class="opt">
 			<input
 				type="radio"
@@ -88,6 +102,10 @@
 </Sheet>
 
 <style>
+	/* The answer to the press: the reader's to read, in the body's colour. */
+	.k.said {
+		color: var(--text-1);
+	}
 	.rm {
 		display: flex;
 		flex-direction: column;

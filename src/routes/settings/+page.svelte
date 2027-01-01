@@ -127,7 +127,13 @@
 		type CloudAnswer
 	} from '$lib/web/cloud/view';
 	import { folder as folderState, refreshFolder } from '$lib/web/folder-state.svelte';
-	import { askAgain as askFolder, openKeptFolder, scanFolder, share } from '$lib/web/folder';
+	import {
+		askAgain as askFolder,
+		notOpenedLine,
+		openKeptFolder,
+		scanFolder,
+		share
+	} from '$lib/web/folder';
 	import { folderMeta, notReadMeta, size as folderSize } from '$lib/web/folder-view';
 	import { browserName, browserWords } from '$lib/web/keep';
 	import type { FolderAnswer } from '$lib/web/folder-view';
@@ -614,15 +620,30 @@
 		await signOut(service);
 		await refreshCloud();
 	}
+	/**
+	 * What the folder's last press came to, under its rows, as `cloudNote` is
+	 * under the services': a scan refused or lost with the tab, or a folder
+	 * the library did not confirm. OPEN A FOLDER's compact press hands its own
+	 * line here too, since its row goes once the folder is read again.
+	 */
+	let folderNote = $state('');
+	/** The scan of the folder: nothing said once it starts, else why not. */
+	async function scanSaying() {
+		const r = await scanFolder();
+		folderNote = r.started ? '' : (r.message ?? '');
+	}
 	/** CHANGE: another folder, the old one's series kept as REMOVE's default keeps them. */
 	async function changeFolder() {
+		folderNote = '';
 		const r = await openKeptFolder();
-		if (r.opened) await scanFolder();
+		if (r.opened) await scanSaying();
+		else folderNote = notOpenedLine(r);
 		await refreshFolder();
 	}
 	async function rescanFolder() {
+		folderNote = '';
 		if (picked?.why === 'ask' || picked?.why === 'refused') await askFolder();
-		await scanFolder();
+		await scanSaying();
 		await refreshFolder();
 	}
 	// The kind alone, as DEVICES' label cell names it: PHONE, CELULAR.
@@ -2711,7 +2732,9 @@
 			<div class="acct-body">
 				<div class="who">
 					<div class="name">{m.folder_not_read_none()}</div>
-					<div class="meta acts"><OpenFolder compact /></div>
+					<div class="meta acts">
+						<OpenFolder compact onsaid={(line) => (folderNote = line)} />
+					</div>
 				</div>
 			</div>
 		</div>
@@ -2900,6 +2923,7 @@
 			{#if !phone.current}<div class="scope"><span class="sa">{devName}</span></div>{/if}
 		</div>
 	{/if}
+	{#if folderNote}<p class="folder-note" role="status" data-folder-note>{folderNote}</p>{/if}
 	{@const nr = notReadMeta(f.notRead)}
 	<div class="row device" data-row="not-read">
 		<div class="label"><span class="full">{m.settings_not_read()}</span></div>

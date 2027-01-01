@@ -6,11 +6,12 @@
  * folder it is in IndexedDB (folder-idb.ts) and in the library (`/api/folder`).
  */
 import { deserialize } from '$app/forms';
+import { m } from '../paraglide/messages.js';
 import { keepFolder, readKeptFolder, type FolderWay } from './folder-idb';
 import type { FolderAnswer } from './folder-view';
 import { editionHere } from './room';
 import { takenOver } from './takeover';
-import { notDone } from './words';
+import { nobodyAnswered, notDone, refusedIt } from './words';
 
 /**
  * How this device opens a folder, by what the browser has, never by its
@@ -46,14 +47,30 @@ function tell(message: Record<string, unknown>): Promise<Answer> {
 	return relay(message);
 }
 
-async function choose(name: string, way: FolderWay): Promise<FolderAnswer> {
+/**
+ * Why a write to `/api/folder` is not confirmed. `said` is a line drawn as it
+ * is: nobody answered, or the relay answered for a server that went with its
+ * tab (`nobodyAnswered`, takeover.ts), so the write may have been made and the
+ * line says it is not known, never that the library refused. `error` is the
+ * library's refusal, drawn as the worker's own errors are (`notOpenedLine`).
+ */
+export type NotConfirmed = { said: string } | { error: string };
+
+/**
+ * The library reads this folder from now on (OPEN A FOLDER, CHANGE, CHOOSE IT
+ * AGAIN, a copy kept). Null when the library confirms it; otherwise why not,
+ * which the caller says instead of scanning: a folder the library may not
+ * read is not scanned, and one it did take shows on the next `/api/folder`.
+ */
+async function choose(name: string, way: FolderWay): Promise<NotConfirmed | null> {
 	const r = await fetch('/api/folder', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({ op: 'choose', name, way })
-	});
-	if (!r.ok) throw new Error(`the library refused the folder (${r.status})`);
-	return (await r.json()) as FolderAnswer;
+	}).catch(() => null);
+	if (r?.ok) return null;
+	if (!r || nobodyAnswered(editionHere(), r)) return { said: notDone(editionHere(), 'change') };
+	return { error: `the library refused the folder (${r.status})` };
 }
 
 /**
@@ -87,10 +104,22 @@ export async function folderNow(entry?: number): Promise<FolderAnswer | null> {
 	}
 }
 
-/** What became of a pick: read, or why not (the picker closed is `cancelled`, not an error). */
+/**
+ * What became of a pick: read, or why not (the picker closed is `cancelled`,
+ * not an error). `error` is the worker's, or the library's refusal of the
+ * folder; `said` is the line for a choice nobody confirmed (`NotConfirmed`).
+ */
 export type Opened =
 	| { opened: true; name: string; files: number }
-	| { opened: false; cancelled: boolean; error?: string };
+	| { opened: false; cancelled: boolean; error?: string; said?: string };
+
+/**
+ * The line a pick or a copy that did not open says on the screen that
+ * pressed it: `said` as it is, an error inside THE FOLDER COULDN'T BE READ,
+ * and nothing for a pick that was cancelled.
+ */
+export const notOpenedLine = (r: { error?: string; said?: string }): string =>
+	r.said ?? (r.error ? m.folder_failed({ why: r.error.toUpperCase() }) : '');
 
 const cancelled = (e: unknown) => (e as { name?: string })?.name === 'AbortError';
 
@@ -112,7 +141,8 @@ export async function openKeptFolder(): Promise<Opened> {
 	await keepFolder({ name: handle.name, way: 'kept', handle });
 	const a = await tell({ op: 'give', name: handle.name, handle });
 	if (!a.ok) return { opened: false, cancelled: false, error: a.error };
-	await choose(handle.name, 'kept');
+	const not = await choose(handle.name, 'kept');
+	if (not) return { opened: false, cancelled: false, ...not };
 	return { opened: true, name: handle.name, files: a.counts?.files ?? 0 };
 }
 
@@ -154,7 +184,8 @@ export async function openPickedFolder(
 	const kept = await readKeptFolder().catch(() => null);
 	// A folder already copied in stays copied in: this pick only read it.
 	if (kept?.name !== name || kept.way === 'pick') await keepFolder({ name, way: 'pick' });
-	if (!opts.expect) await choose(name, 'pick');
+	const not = opts.expect ? null : await choose(name, 'pick');
+	if (not) return { opened: false, cancelled: false, ...not };
 	return { opened: true, name, files: a.counts?.files ?? files.length };
 }
 
@@ -209,12 +240,19 @@ export async function copyIn(
 	return tell({ op: 'copy', name, files: opts.files, add: opts.add === true });
 }
 
-/** The copy, or what of it was copied, is the folder from now on: no pick on a later visit. */
-export async function keepCopy(name: string, way: 'copy' | 'files'): Promise<boolean> {
+/**
+ * The copy, or what of it was copied, is the folder from now on: no pick on a
+ * later visit. Kept once the library confirms it; otherwise why not, as a
+ * pick says it. A worker that could not keep it says nothing, as before.
+ */
+export async function keepCopy(
+	name: string,
+	way: 'copy' | 'files'
+): Promise<{ kept: true } | { kept: false; error?: string; said?: string }> {
 	const a = await tell({ op: 'keep-copy', name, way });
-	if (!a.ok) return false;
-	await choose(name, way);
-	return true;
+	if (!a.ok) return { kept: false };
+	const not = await choose(name, way);
+	return not ? { kept: false, ...not } : { kept: true };
 }
 
 /** UNDO ALL: nothing of the copy is kept. */
@@ -222,17 +260,27 @@ export async function undoCopy(name: string): Promise<void> {
 	await tell({ op: 'undo-copy', name });
 }
 
+/** REMOVE's answer: confirmed with the series it took out, or the line its sheet says. */
+export type Removed = { removed: true; takenOut: number } | { removed: false; said: string };
+
 /**
  * REMOVE (doc/WEB-FOLDER.md): the library stops reading the folder, keeping
  * its series or taking them out; a copy in this browser is deleted, the
- * files on the computer never touched.
+ * files on the computer never touched. The worker forgets the folder whatever
+ * the library answered: the reader asked for REMOVE, and the library's next
+ * answer says what it still reads. An answer lost with the tab is not
+ * confirmed (`nobodyAnswered`), never called refused.
  */
-export async function removeFolder(name: string, takeOut: boolean): Promise<number> {
+export async function removeFolder(name: string, takeOut: boolean): Promise<Removed> {
 	const r = await fetch('/api/folder', {
 		method: 'POST',
 		headers: { 'content-type': 'application/json' },
 		body: JSON.stringify({ op: 'remove', takeOut })
-	});
+	}).catch(() => null);
 	await tell({ op: 'forget', name });
-	return r.ok ? (((await r.json()) as { takenOut?: number }).takenOut ?? 0) : 0;
+	if (r?.ok)
+		return { removed: true, takenOut: ((await r.json()) as { takenOut?: number }).takenOut ?? 0 };
+	if (!r || nobodyAnswered(editionHere(), r))
+		return { removed: false, said: notDone(editionHere(), 'change') };
+	return { removed: false, said: refusedIt(editionHere()) };
 }

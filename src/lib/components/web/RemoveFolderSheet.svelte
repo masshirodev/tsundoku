@@ -24,13 +24,26 @@
 	let busy = $state(false);
 	const title = $derived(m.folder_remove_title({ name: name.toUpperCase() }));
 
+	/** Why the last REMOVE was not confirmed: the sheet stays open and says so. */
+	let said = $state('');
+	$effect(() => {
+		if (!open) said = '';
+	});
+
+	/**
+	 * The sheet closes on a REMOVE the library confirmed. One it refused, or
+	 * that was lost with the tab, keeps the sheet open with its line; the
+	 * library's next answer shows what it still reads.
+	 */
 	async function remove() {
 		busy = true;
+		said = '';
 		try {
-			await removeFolder(name, takeOut);
+			const r = await removeFolder(name, takeOut);
 			await refreshFolder();
 			await invalidateAll();
-			onclose();
+			if (r.removed) onclose();
+			else said = r.said;
 		} finally {
 			busy = false;
 		}
@@ -44,6 +57,7 @@
 			<span class="k">{m.folder_meta_series({ count: series, n: num(series) })}</span>
 		</div>
 		<p>{m.folder_remove_lede()}</p>
+		{#if said}<div class="k said" role="status">{said}</div>{/if}
 		<label class="opt">
 			<input
 				type="radio"
@@ -78,6 +92,10 @@
 </Sheet>
 
 <style>
+	/* The answer to the press: the reader's to read, in the body's colour. */
+	.k.said {
+		color: var(--text-1);
+	}
 	.rm {
 		padding: var(--pad);
 		display: flex;

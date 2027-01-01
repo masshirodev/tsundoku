@@ -13,6 +13,7 @@
 		copyIn,
 		folderNow,
 		keepCopy,
+		notOpenedLine,
 		openKeptFolder,
 		openPickedFolder,
 		pickedName,
@@ -60,6 +61,12 @@
 	let picker = $state<HTMLInputElement | null>(null);
 	let pickThenCopy = false;
 	let wrong = $state('');
+	/**
+	 * What the layer's own presses came to, when it was not a scan under way:
+	 * a copy or a folder the library did not confirm, or a scan it refused or
+	 * that was lost with the tab. A band of its own, put away with ✕.
+	 */
+	let said = $state('');
 	let quota = $state<{ quota: number; usage: number } | null>(null);
 
 	const f = $derived(folder.now);
@@ -214,28 +221,51 @@
 		return () => removeEventListener('submit', submit, true);
 	});
 
+	/** The scan of a folder the library took: nothing said once it starts, else why not. */
+	async function scanSaying() {
+		const r = await scanFolder();
+		said = r.started ? '' : (r.message ?? '');
+	}
+
 	// ---- copying in (doc/WEB-FOLDER.md, "Copying in") -------------------------------
+	/**
+	 * A copy kept as the folder, then read. One the library did not confirm is
+	 * not scanned and says why; one it did take shows on the next read of the
+	 * folder.
+	 */
+	async function keepThenScan(then: { name: string; way: 'copy' | 'files' }) {
+		said = '';
+		const k = await keepCopy(then.name, then.way);
+		if (k.kept) await scanSaying();
+		else said = notOpenedLine(k);
+		if (k.kept || k.said) {
+			await refreshFolder();
+			await refreshUnlessLeaving();
+		}
+	}
+
 	/** A copy that finished whole is the folder from now on, and is read. */
 	async function afterCopy() {
 		const c = folder.now?.copy;
 		const then = folder.copyThen;
 		if (!c || !c.finished || c.full || c.error || !then || then.name !== c.name) return;
 		folder.copyThen = null;
-		if (await keepCopy(then.name, then.way)) {
-			await scanFolder();
-			await refreshFolder();
-			await refreshUnlessLeaving();
-		}
+		await keepThenScan(then);
 	}
 
 	async function keepSome() {
 		const then = folder.copyThen ?? (f?.copy ? { name: f.copy.name, way: 'files' as const } : null);
 		folder.copyThen = null;
-		if (then && (await keepCopy(then.name, then.way))) {
-			await scanFolder();
-			await refreshFolder();
-			await refreshUnlessLeaving();
-		}
+		if (then) await keepThenScan(then);
+	}
+
+	/** The moved band's CHOOSE IT AGAIN: Chrome's picker, then the scan, or why not. */
+	async function chooseAgain() {
+		said = '';
+		const r = await openKeptFolder();
+		if (r.opened) await scanSaying();
+		else said = notOpenedLine(r);
+		await refreshFolder();
 	}
 
 	async function undoAll() {
@@ -271,14 +301,7 @@
 			wrap
 		>
 			{#snippet action()}
-				<button
-					type="button"
-					onclick={async () => {
-						const r = await openKeptFolder();
-						if (r.opened) await scanFolder();
-						await refreshFolder();
-					}}>{m.folder_choose_again()}</button
-				>
+				<button type="button" onclick={chooseAgain}>{m.folder_choose_again()}</button>
 			{/snippet}
 		</Band>
 	{:else if f?.present && f.why === 'refused' && !refusedPut}
@@ -347,6 +370,14 @@
 			title={m.folder_copying({ done: num(copy.done), total: num(copy.total) })}
 			detail={`${m.folder_still_to_copy({ count: copy.left.length, n: num(copy.left.length) })} · ${size(copy.bytesTotal - copy.bytesDone)}`}
 		/>
+	{/if}
+
+	{#if said}
+		<!-- A refusal or a write not confirmed: it reports what happened, so it has a ✕
+		     (doc/BANDS.md). Its reason, after the first ·, wraps: a scan's refusal names
+		     the folders it looked in, which a phone's width would cut. -->
+		{@const [head, ...why] = said.split(' · ')}
+		<Band title={head} detail={why.join(' · ') || undefined} wrap ondismiss={() => (said = '')} />
 	{/if}
 {/if}
 

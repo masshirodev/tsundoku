@@ -26,12 +26,14 @@ import {
 	type Locator,
 	type Page
 } from '@playwright/test';
+import { stringify } from 'devalue';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { rar4, rar5 } from '../../tests/fixtures/formats/rar';
 import { zip } from '../../tests/helpers/zip-writer';
+import { lostAnswer } from '../../src/lib/web/takeover';
 
 // Each worker's own, so one worker's clean-up never takes another's files.
 mkdirSync(join(process.cwd(), 'temp'), { recursive: true });
@@ -186,6 +188,55 @@ async function openSeries(page: Page, title: string) {
 	await page.locator('.grid .tile:visible', { hasText: title }).first().click();
 	await expect(page).toHaveURL(/\/series\/\d+/);
 }
+
+/**
+ * The next POST whose URL ends in [end] gets [answer] in the page, and never
+ * reaches the server: a tab's posts are answered by its own service worker,
+ * out of `page.route`'s sight (web-edition.e2e.ts' `loseNext` does the same).
+ */
+async function answerNext(page: Page, end: string, answer: Response) {
+	await page.evaluate(
+		({ end, body, status, type }) => {
+			const real = window.fetch;
+			window.fetch = (input, init) => {
+				if (init?.method !== 'POST' || !String(input).endsWith(end)) return real(input, init);
+				window.fetch = real;
+				return Promise.resolve(new Response(body, { status, headers: { 'content-type': type } }));
+			};
+		},
+		{
+			end,
+			body: await answer.text(),
+			status: answer.status,
+			type: answer.headers.get('content-type')!
+		}
+	);
+}
+
+/** The relay's own answer for a post lost with the tab that ran the server (`lostAnswer`). */
+const loseNext = (page: Page, end: string) =>
+	answerNext(
+		page,
+		end,
+		lostAnswer(
+			new Request(`http://x${end}`, {
+				method: 'POST',
+				headers: end.includes('?/') ? { 'x-sveltekit-action': 'true' } : {}
+			})
+		)
+	);
+
+/** `?/scan` refused as the library refuses it (`fail(400, { scanMessage })`), in invented words. */
+const REFUSAL = 'THE LANTERN SHELF IS SHUT · TRY AGAIN AT DUSK';
+const refuseNextScan = (page: Page) =>
+	answerNext(
+		page,
+		'/?/scan',
+		Response.json({ type: 'failure', status: 400, data: stringify({ scanMessage: REFUSAL }) })
+	);
+
+/** What a write nobody confirmed says in a tab (words.ts' `notDone`). */
+const UNSURE = 'THE CHANGE IS NOT CONFIRMED · TSUNDOKU DID NOT ANSWER';
 
 // The series screen draws its ▶ twice (the page's and the panel's), one hidden by layout.
 const chapterLink = (page: Page) => page.locator('a[href^="/read/"]:visible').first();
@@ -362,6 +413,48 @@ test.describe('Chromium: a kept folder', () => {
 		await drawn(tab);
 	});
 
+	test('OPEN A FOLDER says a choice lost with the tab, and a scan refused or lost, where it was pressed', async () => {
+		test.setTimeout(300_000);
+		const page = await context.newPage();
+		await page.goto('/');
+		await ready(page);
+		await fill(page);
+		const open = page.getByRole('button', { name: 'OPEN A FOLDER →' });
+		const said = page.locator('[data-open-folder] [role="status"]');
+
+		// The library's record of the folder, lost with the tab: not confirmed, never refused.
+		await loseNext(page, '/api/folder');
+		await open.click();
+		await expect(said).toHaveText(UNSURE);
+		await expect(page.getByText(/REFUSED/)).toHaveCount(0);
+
+		// Chosen now, and its scan refused: the library's own words. GET STARTED's
+		// step ticks on series, so OPEN A FOLDER stays, and says it.
+		await refuseNextScan(page);
+		await open.click();
+		await expect(said).toHaveText(REFUSAL);
+		await expect(page.locator('[data-folder-row]')).toContainText('Comics');
+
+		// And its scan lost with the tab.
+		await loseNext(page, '/?/scan');
+		await open.click();
+		await expect(said).toHaveText(UNSURE);
+
+		// SETTINGS' FOLDER row with no folder: its OPEN A FOLDER goes with the row
+		// once the folder is read again, and the scan's refusal stays, under
+		// SETTINGS' own folder rows.
+		await page.goto('/settings?section=library');
+		await ready(page);
+		await page.locator('[data-row="folder"]').getByRole('button', { name: 'REMOVE' }).click();
+		await page.locator('[data-remove-folder]').getByRole('button', { name: 'REMOVE' }).click();
+		const row = page.locator('[data-row="folder"]');
+		await expect(row).toContainText('None');
+		await refuseNextScan(page);
+		await row.getByRole('button', { name: 'OPEN A FOLDER →' }).click();
+		await expect(row).toContainText('Comics');
+		await expect(page.locator('[data-folder-note]')).toHaveText(REFUSAL);
+	});
+
 	test('a folder gone since it was read: RESCAN says it isn’t where it was, and reads nothing', async () => {
 		test.setTimeout(300_000);
 		const page = await context.newPage();
@@ -387,6 +480,30 @@ test.describe('Chromium: a kept folder', () => {
 		// And the library is still there, its series as they were.
 		await page.locator('.sidebar a[href="/?shelf=all"]').click();
 		await expect(page.locator('.grid .tile', { hasText: 'Lantern Bay' })).not.toHaveCount(0);
+
+		// SETTINGS' RESCAN says it too, under its own folder rows: the real
+		// refusal, then one lost with the tab. Read there, never page-wide: the
+		// sidebar's RESCAN above wrote the same refusal into the layout's note.
+		await page.goto('/settings?section=library');
+		await ready(page);
+		const rescan = page.locator('[data-row="folder"]').getByRole('button', { name: 'RESCAN' });
+		const note = page.locator('[data-folder-note]');
+		await rescan.click();
+		await expect(note).toContainText('COMICS CAN’T BE READ IN THIS VISIT');
+		await loseNext(page, '/?/scan');
+		await rescan.click();
+		await expect(note).toHaveText(UNSURE);
+
+		// The moved band's CHOOSE IT AGAIN, the folder back and its scan lost:
+		// the layer's own band says so.
+		await fill(page);
+		await loseNext(page, '/?/scan');
+		await page.getByRole('button', { name: 'CHOOSE IT AGAIN' }).click();
+		const band = page.locator('.band', { hasText: 'THE CHANGE IS NOT CONFIRMED' });
+		await expect(band).toContainText('TSUNDOKU DID NOT ANSWER');
+		await expect(page.getByText('○ COMICS ISN’T WHERE IT WAS')).toHaveCount(0);
+		await band.getByRole('button', { name: 'Dismiss this band' }).click();
+		await expect(band).toHaveCount(0);
 	});
 
 	test('refused on a later visit: the band, the next ▶ asks again, and RESCAN refuses rather than read nothing', async () => {
@@ -452,10 +569,15 @@ test.describe('Chromium: a kept folder', () => {
 		await expect(row).toContainText('3 SERIES');
 		await expect(page.locator('[data-row="not-read"]')).toContainText('3 files');
 
-		// Keep its series (the default).
+		// Keep its series (the default). Lost with the tab first: the sheet stays,
+		// saying the change is not confirmed, and REMOVE is pressed again.
 		await row.getByRole('button', { name: 'REMOVE' }).click();
 		const sheet = page.locator('[data-remove-folder]');
 		await expect(sheet.getByRole('radio', { name: /Keep its 3 series/ })).toBeChecked();
+		await loseNext(page, '/api/folder');
+		await sheet.getByRole('button', { name: 'REMOVE' }).click();
+		await expect(sheet.getByRole('status')).toHaveText(UNSURE);
+		await expect(sheet.getByRole('status')).toBeInViewport();
 		await sheet.getByRole('button', { name: 'REMOVE' }).click();
 		await expect(page.locator('[data-row="folder"]')).toContainText('None');
 		await page.goto('/');
