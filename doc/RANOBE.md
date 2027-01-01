@@ -423,6 +423,15 @@ With no token, none of it shows.
   and flag **A SECOND COPY** of one. A sibling left out leads with the work as
   candidate A, **CHOSEN FOR VOL. 2 JUST NOW**. UNDO of the LINK takes that
   back, and gives back the sibling's own find of the work if it had one.
+  Each UNDO in the review (LINK's, LINK N MORE's, NOT ON RANOBE's, SEARCH
+  AGAIN's) takes back only what its act wrote, which the act's answer names:
+  linked, decided or searched again since (another tab, a pass), it is
+  refused, **LINKED OR DECIDED AGAIN SINCE · NOTHING UNDONE**, and the newer
+  act stands. LINK N MORE's takes back the siblings still linked as it left
+  them, keeps one linked again since as it is, and leaves that one out of the
+  queue; with none left to take back and some kept, it is refused the same
+  way. SEARCH AGAIN's, when the server no longer remembers the search (undone
+  already, or a restart), says **NOTHING UNDONE**.
 - **NONE OF THESE**, or **NOT ON RANOBE** with nothing found: settled,
   never asked again, nothing sent. **SUGGEST TO RANOBE** beside them
   ("Suggesting a novel", above).
