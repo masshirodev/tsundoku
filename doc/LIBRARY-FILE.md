@@ -86,7 +86,10 @@ no-room line say covers (`save_pictures`, `save_row_about_with`,
 A picture carries no path: what it is (`copy`, `still`, `cover` or `subtitle`) and its
 type (`webp`, `mkv`, `png` or `vtt`). `picture-end` says how many bytes came and whether
 they are the whole picture; one whose file changed while it was read is dropped by the
-reader.
+reader. A clip's still is `webp` or `png`, by its file's extension, as a chosen cover is:
+a tab whose browser answers PNG when asked for WebP keeps it as `stills/<id>.png`
+([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "In a tab"), and the reader names it `<id>.png` from
+its type.
 
 **A tab's clip's subtitles** ([`HIGHLIGHTS.md`](HIGHLIGHTS.md), "In a tab") are a
 `picture` each, `subtitle` and `vtt`, after its copy and its still: its language
@@ -96,6 +99,13 @@ copy gone from the disk, or one that changed while it was read, takes them out w
 it, and only the copy is counted missing, or they would arrive with no row naming
 them. WITHOUT PICTURES leaves them out with the rest. The writer lists `clips/` once a
 save, not once a clip (a library can hold thousands), and again for a copy kept since.
+It counts missing, and never writes, a sidecar the check would refuse: one whose name,
+as the reader will make it and in one case (`sidecarKey`, the check's own key), is
+already going for that copy (`EN` beside `en`, a hand-placed ` en`, a number written
+`01`), and one whose number is under 1, which the file would mend to 1 and the reader
+open as another (`7.en.0.vtt`). Of two that would be one, the one already named as the
+lane names it goes first, so a hand-placed name never takes the lane's own place; past
+that, the lane's order. So SAVE THIS LIBRARY never writes a file the check refuses whole.
 The reader names each beside the clip's new copy from its language and number
 (`subtitleSidecar`: `<id>.<lang>.vtt`, `<id>.<lang>.<k>.vtt`), the language made safe
 for a file and its dots dropped, never from anything else in the file; the check keys
@@ -107,16 +117,25 @@ keeps them.
 ### The format's number
 
 `FORMAT` is an integer apart from the app's version, and "newer" is decided by
-it. It is **2**: a clip's `subtitle` is a kind of `picture` a reader of 1 refuses
-(`oneOf`), so it raised the number, and `STEPS[1]` takes every record of a format-1
-file as it is. The cost: every file this version writes, with subtitles in it or
-not, is refused by an app of format 1 as from a newer version (`refused.ts`, its
-words name the version that wrote it), where a file without them would have opened.
-It is worth it because the alternative is worse: a format-1 reader handed a file
-with subtitles would refuse it as damaged, a lie about a good file, where NEWER
-says what to do (update). A new record type instead of a new kind of picture would
-raise the number too, and need its own place in the check's order, its counts and
-its sink.
+it. It is **3**. 2 came with a clip's `subtitle`, a kind of `picture` a reader of 1
+refuses (`oneOf`), and 3 with a clip's still as `png`, which a reader of 2 refuses
+(its check's `PICTURES` has no `clip still png`, though the record's field took `png`
+for covers already). `STEPS[1]` and `STEPS[2]` each take a record as it is. The
+cost, the same each time: every file this version writes, with a PNG still in it or
+not, is refused by an app of format 2 as from a newer version (`refused.ts`, its
+words name the version that wrote it), where a file without one would have opened.
+It is worth it because the alternative is worse: a format-2 reader handed a file
+with a PNG still would refuse it as damaged, a lie about a good file, where NEWER
+says what to do (update). Covers raised nothing because no release had the format
+yet; no release has format 2 either, but the web edition is deployed from `main`
+with no release between ([`WEB-EDITION.md`](WEB-EDITION.md), "Deploying"), so a tab
+reading format 2 may be out there, and NEWER is the honest answer to it. A new
+record type instead of a new kind of picture would raise the number too, and need
+its own place in the check's order, its counts and its sink.
+
+A step sees records, never bytes, so a format-2 file keeps what a format-2 writer
+wrote: a tab's PNG still there is typed `webp`, as every still was, and opens as it
+did, as `stills/<id>.webp` holding PNG bytes.
 
 - **A field a reader may pass over** doesn't raise it. A reader skips a field it
   doesn't know, and takes the default for one that isn't there.
@@ -790,8 +809,8 @@ const { left } = await fillLibrary(db, file, { rootFor, pictures }); // the seco
 ### What the check refuses
 
 Besides damage: a record it doesn't know, a field that isn't what it should be,
-a reference to what isn't there, anything twice that the database holds once, a
-picture on a highlight that has none, a subtitle of anything but a clip whose copy came
+a reference to what isn't there, anything twice that the database holds once (a
+cover or a clip's still twice, of any types), a picture on a highlight that has none, a subtitle of anything but a clip whose copy came
 before it, one subtitle twice by the name it would have, a language or a number past its
 bound, a path that is absolute, climbs out, or is
 Windows' (a drive letter, a backslash) on every platform, and an address that
@@ -860,13 +879,20 @@ its size isn't in it.
 - `tests/library-file-domain.spec.ts`: the container, the password, the limits
   each on it and one past it, and every refusal; a clip's subtitles, two of one
   language, one twice by its name, a hostile language and their bounds, and a file
-  of format 2 refused as newer by a reader of 1.
+  of format 2 refused as newer by a reader of 1, which, climbing through `STEPS[2]`,
+  is also the check's word that a format-2 file still opens; a clip's PNG still, and
+  a file with one refused as newer by a reader of 2; two stills of one clip, of two
+  types, refused.
 - `tests/library-file-hidden-db.spec.ts`: the hidden rule, what is in no file at
   all, and a library that changes while it is saved.
 - `tests/library-file-db.spec.ts`: the round trip, by records and by the
   database's own rows; the list of tables; files cut, changed and reordered; a tab's
   clip's subtitles byte for byte, none WITHOUT PICTURES, none after a copy gone, changed
-  or said not whole.
+  or said not whole; two of one name in two cases saved as one, the other counted
+  missing, and the file opening; the other names that repeat one (` en`, `01`, 0) and a
+  number under 1 counted missing, with the lane's own name kept; and `clips/` listed
+  once over a save of many clips; a tab's PNG still byte for byte under its type, and a
+  file of format 2 filled, its still, copy and subtitle where they were.
 - `tests/web/library-file.spec.ts`: both halves over the web edition's
   stand-ins, against Node's bytes.
 - `tests/library-file-flow.e2e.ts`: the route on the built self-hosted app.
@@ -879,6 +905,7 @@ its size isn't in it.
   work, a takeover, and THIS PHONE with the app stood in for.
 - `tests/library-open-db.spec.ts`: the open and UNDO through the upload and the database:
   what comes in, a clip's subtitles named by its new id and by their language made safe,
+  a tab's PNG still named by its new id as a PNG through the open's own sink,
   a process killed at two steps, the seven days, an older copy, what goes back and what
   stays; and that with reveal off every answer about a file is the one the same file
   without its hidden series gets.

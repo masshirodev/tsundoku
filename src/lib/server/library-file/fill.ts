@@ -39,7 +39,7 @@ export type PictureWriter = {
 export type PictureSink = (picture: {
 	highlight: number;
 	what: 'copy' | 'still' | 'subtitle';
-	type: 'webp' | 'mkv' | 'vtt';
+	type: 'webp' | 'mkv' | 'png' | 'vtt';
 	/** A subtitle's language, as the file says it: its name is made safe of it. */
 	lang?: string;
 	/** A subtitle's number among its language's: 1 for the first. */
@@ -155,7 +155,7 @@ export async function fillLibrary(
 					continue;
 				}
 				picture = {
-					to: await opts.pictures({ highlight, what, type: item.v.type as 'webp' | 'mkv' }),
+					to: await opts.pictures({ highlight, what, type: item.v.type as 'webp' | 'mkv' | 'png' }),
 					kept: (path, bytes) => {
 						apply.kept(highlight, what, path, bytes);
 						if (what === 'copy') copied = highlight;

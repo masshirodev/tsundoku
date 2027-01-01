@@ -18,7 +18,7 @@ import { AS_IS, isInside, key, path, ref, web } from '../src/lib/library-file/fi
 import { BLOCK_BYTES, LIMITS, type Limits } from '../src/lib/library-file/limits.ts';
 import { pack, SLICE_BYTES, unpack, type Item } from '../src/lib/library-file/pieces.ts';
 import { openLibraryFile, type ReadOptions } from '../src/lib/library-file/read.ts';
-import { depthOf, FORMAT, noCounts, type Counts } from '../src/lib/library-file/records.ts';
+import { depthOf, FORMAT, noCounts, STEPS, type Counts } from '../src/lib/library-file/records.ts';
 import { LibraryFileRefused, type Refusal } from '../src/lib/library-file/refusal.ts';
 import {
 	lastChoice,
@@ -620,6 +620,21 @@ describe('the records', () => {
 					end({ series: 1, pictures: 2, pictureBytes: 8 })
 				)
 			],
+			...(['webp', 'png'] as const).map((type): [string, Item[]] => [
+				`two stills of one clip, of two types, ${type} first`,
+				lines(
+					manifest,
+					series,
+					{ t: 'highlight', kind: 'clip', seriesKind: 'anime' },
+					{ t: 'picture', what: 'still', type },
+					noise(4),
+					{ t: 'picture-end', bytes: 4, whole: true },
+					{ t: 'picture', what: 'still', type: type === 'png' ? 'webp' : 'png' },
+					noise(4),
+					{ t: 'picture-end', bytes: 4, whole: true },
+					end({ series: 1, highlights: 1, pictures: 2, pictureBytes: 8 })
+				)
+			]),
 			[
 				'a highlight’s copy on a series',
 				lines(
@@ -794,10 +809,27 @@ describe('the records', () => {
 		expect((await refusal(() => opened(titled(2_001)))).reason).toBe('damaged');
 	});
 
+	const clip = { t: 'highlight', kind: 'clip', seriesKind: 'anime' };
+	const copy = { t: 'picture', what: 'copy', type: 'mkv' };
+	const still = { t: 'picture', what: 'still', type: 'webp' };
+	const bytes = (n: number) => [noise(n), { t: 'picture-end', bytes: n, whole: true }];
+	/** A clip with its copy, then [after] each with three bytes. */
+	const clipWith = (after: object[], start: object = manifest, before: object[] = [copy]) =>
+		lines(
+			start,
+			series,
+			clip,
+			...before.flatMap((p) => [p, ...bytes(4)]),
+			...after.flatMap((p) => [p, ...bytes(3)]),
+			end({
+				series: 1,
+				highlights: 1,
+				pictures: before.length + after.length,
+				pictureBytes: 4 * before.length + 3 * after.length
+			})
+		);
+
 	describe('a clip’s subtitles', () => {
-		const clip = { t: 'highlight', kind: 'clip', seriesKind: 'anime' };
-		const copy = { t: 'picture', what: 'copy', type: 'mkv' };
-		const still = { t: 'picture', what: 'still', type: 'webp' };
 		const sub = (lang: unknown, k?: unknown) => ({
 			t: 'picture',
 			what: 'subtitle',
@@ -805,22 +837,6 @@ describe('the records', () => {
 			lang,
 			...(k === undefined ? {} : { k })
 		});
-		const bytes = (n: number) => [noise(n), { t: 'picture-end', bytes: n, whole: true }];
-		/** A clip with its copy, then [after] each with three bytes. */
-		const clipWith = (after: object[], start: object = manifest, before: object[] = [copy]) =>
-			lines(
-				start,
-				series,
-				clip,
-				...before.flatMap((p) => [p, ...bytes(4)]),
-				...after.flatMap((p) => [p, ...bytes(3)]),
-				end({
-					series: 1,
-					highlights: 1,
-					pictures: before.length + after.length,
-					pictureBytes: 4 * before.length + 3 * after.length
-				})
-			);
 
 		it('come after its copy, two of one language told apart by their number', async () => {
 			const { counts } = await opened(clipWith([sub('en'), sub('ja'), sub('en', 2), still]));
@@ -891,6 +907,25 @@ describe('the records', () => {
 			expect(await refusal(() => opened(file, { format: 1, steps: {} }))).toEqual({
 				reason: 'newer',
 				format: 2,
+				app: '2.1'
+			});
+		});
+	});
+
+	describe('a clip’s still', () => {
+		const png = { ...still, type: 'png' };
+
+		it('of PNG comes after its copy, as a WebP one does, and is one picture', async () => {
+			const { counts } = await opened(clipWith([png], { ...manifest, format: FORMAT }));
+			expect(counts).toMatchObject({ highlights: 1, pictures: 2, pictureBytes: 4 + 3 });
+			await opened(clipWith([png]));
+		});
+
+		it('of PNG is refused, as from a newer app, by a reader of the format before it', async () => {
+			const file = clipWith([png], { ...manifest, format: FORMAT });
+			expect(await refusal(() => opened(file, { format: 2, steps: { 1: STEPS[1] } }))).toEqual({
+				reason: 'newer',
+				format: 3,
 				app: '2.1'
 			});
 		});

@@ -69,6 +69,8 @@ const PICTURES = new Set([
 	'page copy webp',
 	'clip copy mkv',
 	'clip still webp',
+	// A tab whose browser answers PNG when asked for WebP keeps a clip's still as PNG.
+	'clip still png',
 	'clip subtitle vtt',
 	// A browser with no WebP encoder keeps a chosen cover as PNG.
 	'series cover webp',
@@ -78,10 +80,12 @@ const PICTURES = new Set([
 /**
  * A clip's subtitle by the name a reader gives it beside its copy, in one case:
  * two that would be one file (`en` and `EN`, `en.us` and `enus`, `''` and
- * `und`) are one subtitle twice, on any computer's disk.
+ * `und`) are one subtitle twice, on any computer's disk. The writer keys by it
+ * too, so what it writes is what this lets through.
  */
-const subtitleKey = (v: Values) =>
-	`subtitle ${subtitleSidecar('c.mkv', v.lang as string, v.k as number).toLowerCase()}`;
+export const sidecarKey = (lang: string, k: number): string =>
+	subtitleSidecar('c.mkv', lang, k).toLowerCase();
+const subtitleKey = (v: Values) => `subtitle ${sidecarKey(v.lang as string, v.k as number)}`;
 
 function once(children: readonly Child[], v: Values): void {
 	for (const c of children) {
@@ -200,7 +204,14 @@ export async function* check(
 		} else if (t === 'picture') {
 			const what = `${highlight?.kind} ${String(v.what)} ${String(v.type)}`;
 			const cover = v.what === 'cover';
-			const had = cover ? 'cover' : v.what === 'subtitle' ? subtitleKey(v) : what;
+			// A cover and a still are one of their highlight's whatever their type, a subtitle one by its name.
+			const had = cover
+				? 'cover'
+				: v.what === 'subtitle'
+					? subtitleKey(v)
+					: v.what === 'still'
+						? `${highlight?.kind} still`
+						: what;
 			if (!highlight || !PICTURES.has(what) || highlight.had.has(had))
 				throw damaged('a picture of nothing before it');
 			// Beside its copy, which a reader keeps first.
